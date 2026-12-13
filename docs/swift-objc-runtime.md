@@ -444,7 +444,8 @@ NSOutlineView, NSTableHeaderView/Cell, NSTableRowView, NSTextFieldCell, NSTabVie
   - **AudioToolbox:** AudioServices (o alerta vira NSBeep).
   - **ImageIO:** CGImageSource/Destination, que ainda devolvem NULL.
   - **ServiceManagement:** SMJob* falham.
-  - **libcompression:** sem codecs.
+  - **libcompression:** sem codecs naquela data. Depois ganhou ZLIB, LZ4, LZFSE, LZMA e Brotli, e o overlay Swift
+    `libswiftCompression` ([swift-runtime-frente.md](swift-runtime-frente.md), item 10).
 
   As constantes CFString usam a literal do clang (`__builtin___CFStringMakeConstantString`).
 - **libz:** `/usr/lib/libz.1.dylib` na imagem, compilada do fonte zlib 1.3.2 (`tools/build-zlib.ps1`). O carregador
