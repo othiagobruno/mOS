@@ -41,20 +41,15 @@ public struct DisclosureGroup<Label, Content>: View where Label: View, Content: 
         external = isExpanded
     }
 
+    @Environment(\._mosDisclosureGroupStyle) private var style
+
     public var body: some View {
         let open = external ?? $expanded
-        VStack(alignment: .leading, spacing: 4) {
-            Button { open.wrappedValue.toggle() } label: {
-                HStack(spacing: 4) {
-                    Text(open.wrappedValue ? "▾" : "▸").frame(width: 12)
-                    label
-                }
-            }
-            .buttonStyle(.plain)
-            if open.wrappedValue {
-                VStack(alignment: .leading, spacing: 4) { content }.padding(.leading, 16)
-            }
+        if let style, #available(macOS 13.0, *) {
+            return _mosDisclosureStyleBody(style, DisclosureGroupStyleConfiguration(
+                label: .init(base: AnyView(label)), content: .init(base: AnyView(content)), isExpanded: open))
         }
+        return AnyView(_MOSDisclosureBody(label: label, content: content, isExpanded: open))
     }
 }
 
