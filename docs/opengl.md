@@ -22,8 +22,10 @@ caminho: a aceleração pela Radeon Vega do Thiago depende do driver da frente 1
 | `gl_arbprog.c` | `ARB_vertex_program`/`ARB_fragment_program`: o assembly vira GLSL 1.20 compat (todas as instruções, vínculos `vertex.*`/`fragment.*`/`result.*`/`state.*`, `program.env/local`, endereçamento relativo, `TEX/TXB/TXP`, `KIL`, `_SAT`, opções de fog e posição invariante) |
 | `gl_debug.c` | `KHR_debug` (também nomes ARB/KHR), `EXT_debug_label`, `EXT_debug_marker`: log de 64 mensagens, callback, `glDebugMessageControl` por regra e por grupo, `glPush/PopDebugGroup`, rótulos na tabela de nomes de cada tipo e de sync; erros do GL viram mensagens da API com `GL_DEBUG_OUTPUT` ligado |
 | `gl_misc.c` | Queries, sync, `APPLE_fence`, objetos de transform feedback, renderização condicional |
+| `gl_imaging.c` | Subconjunto de imaging (`ARB_imaging`, 32 funções): tabelas de cor (`glColorTable`, `glColorSubTable`, `glCopyColorTable`, parâmetros e leitura), convolução 1D/2D/separável (até 9×9, modos de borda), `glPixelTransfer` de pós-convolução e pós-matriz de cor, histograma (com `sink`) e minmax. Aplica só no `glDrawPixels` |
+| `glu_mos.c`, `glu_mipmap.c`, `glu_nurbs.c` | GLU: matrizes (`gluOrtho2D`, `gluPickMatrix`, `gluUnProject4`, `gluGetString`), `gluScaleImage` e `gluBuild{1,2,3}DMipmaps`/`...MipmapLevels`, NURBS (curvas e superfícies, avaliação em grade, recorte por curvas de trim, modo tesselador com callbacks, callback de erro) e as variantes `CTX` |
 | `mtltex.c` | Formatos de pixel e amostragem, divididos com o Metal |
-| `appkit_nsopengl.c` | CGL e NSOpenGL ligados ao contexto GL: framebuffer do tamanho da view, `flushBuffer` → IOSurface BGRA no `contents` do layer, `CGLSetOffScreen`, `kCGLCPSurfaceBackingSize` |
+| `appkit_nsopengl.c` | CGL e NSOpenGL ligados ao contexto GL: framebuffer do tamanho da view, `flushBuffer` → IOSurface BGRA no `contents` do layer, `CGLSetOffScreen`, `kCGLCPSurfaceBackingSize`, pbuffers (`CGLCreatePBuffer`, `CGLSetPBuffer`, `CGLTexImagePBuffer`, retain/describe/destroy) e `CGLCopyContext` |
 
 ## Como o GLSL roda
 
@@ -53,6 +55,20 @@ buffer apagado, GLSL 4.10 core (atributos, uniforms, `out`, função com `out`, 
 e core (4.1), `flushBuffer` pondo o quadro BGRA no layer da view, `CGLSetOffScreen`, opções globais (`NSOpenGLGetOption`/`SetOption`/`GetVersion`), `CVOpenGLTextureCache` com `2vuy` e `420v`
 (cores conferidas na textura). Resultado: 0 falhas.
 
+Medido no host macOS arm64 (13 dez.), com `-Dexp10=__exp10` porque a libm do macOS não tem `exp10` e com
+`tools/gl_host_glu.c`, `gl_imaging.c`, `glu_mos.c`, `glu_mipmap.c` e `glu_nurbs.c` na linha (é a linha do `tools/build.sh`
+agora): `gl_host: 252/252 ok`. Os casos novos conferem tabela de cor, convolução 3×3 com borda, pós-convolução com
+escala e viés, histograma/minmax com `sink`, `gluScaleImage`, a cadeia de `gluBuild2DMipmaps`, `gluPickMatrix`,
+`gluUnProject4` e NURBS (pontos de uma superfície no modo tesselador, recorte que tira o centro, callback de erro e
+desenho no modo renderizador).
+
+`tools/cgl_host.c` (CGL sem runtime de Objective-C; o comando de build está no topo do arquivo): rodado no macOS arm64,
+`cgl_host: 28/28 ok`. Confere a validação do `CGLCreatePBuffer` (alvo, formato, potência de 2, cubo quadrado, rect sem
+mipmap, `max_level`), `CGLDescribePBuffer`, desenho no nível 1 preservado ao trocar de nível, `CGLTexImagePBuffer`
+definindo os níveis 8/4/1 com as cores certas, `CGLCopyContext` com `GL_LINE_BIT | GL_COLOR_BUFFER_BIT` e
+`CGLClearDrawable` soltando o pbuffer. O `tools/nsopengl_host.c` é só do Linux (`off_t` do `sys.h` e `objc_msg.S`
+x86) e não rodou nesta entrega.
+
 Não houve VM nem app real nesta entrega: nada aqui diz que um app OpenGL específico abre.
 
 ## Cobertura
@@ -76,4 +92,10 @@ Não houve VM nem app real nesta entrega: nada aqui diz que um app OpenGL espec�
   `max_anisotropy(n)` no MSL).
 - Subrotinas do GLSL e binários de programa não existem (`GL_NUM_PROGRAM_BINARY_FORMATS` = 0).
 - Desempenho de CPU com o interpretador: UI, ferramentas e cenas simples; jogos pesados ficam lentos.
+- Imaging (`ARB_imaging`) só age no `glDrawPixels`. `glTexImage*`, `glReadPixels` e `glCopyPixels` ignoram tabelas de cor,
+  convolução, histograma e minmax. Tabelas até 256 entradas, filtros até 9×9.
+- NURBS: o recorte por curvas de trim segue a grade de amostragem (a borda sai em degraus de um passo da grade, não
+  na curva exata). `GLU_DOMAIN_DISTANCE` e `GLU_PARAMETRIC_TOLERANCE` viram uma contagem fixa de amostras.
+- Pbuffer guarda RGBA8 (`GL_RGB` vira RGBA com alfa 1); o `NSOpenGLPixelBuffer` do `appkit_sdk_objs.c` (outra frente)
+  ainda não usa o pbuffer da CGL.
 - Processos do Chromium/Electron continuam sem OpenGL (a CGL recusa o pixel format): eles usam o Metal/SwiftShader.
