@@ -6,7 +6,7 @@
 
 `assets/icones/catalogo.json` lista os nomes de execução; há um original RGBA por app em `assets/icones/originais/`. A verificação exige igualdade entre catálogo, registro, tabela de carregamento e arquivos originais, e rejeita originais repetidos.
 
-Cada app tem PNG RGBA em **16, 32, 64, 128, 256, 512 e 1024 px**, mais as respectivas variantes **@2x** (32 a 2048 px): **672 PNGs públicos** em `assets/icones/png/`, mais **10 bases internas** de Calendário e Relógio (16 a 256 px). A imagem do sistema recebe apenas 250 PNGs pequenos (240 variantes normais até 256 px e as 10 bases); as resoluções maiores e @2x ficam fora do payload de boot. 2048 px é interpolado dos originais gerados, sem alegação de detalhe nativo adicional.
+Cada app tem PNG RGBA em **16, 32, 64, 128, 256, 512 e 1024 px**, mais as respectivas variantes **@2x** (32 a 2048 px): **672 PNGs públicos** em `assets/icones/png/` (gerados por `tools/exportar-icones.py`, fora do git), mais **10 bases internas** de Calendário e Relógio (16 a 256 px). A imagem do sistema recebe apenas 250 PNGs pequenos (240 variantes normais até 256 px e as 10 bases); as resoluções maiores e @2x ficam fora do payload de boot. 2048 px é interpolado dos originais gerados, sem alegação de detalhe nativo adicional.
 
 ## Carregamento no sistema
 

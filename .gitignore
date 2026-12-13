@@ -48,3 +48,6 @@ desktop.ini
 # --- Claude Code (configurações locais) ---
 .claude/settings.local.json
 tools/__pycache__/
+
+# --- Ícones exportados (gerados por tools/exportar-icones.py a partir de assets/icones/originais) ---
+/assets/icones/png/
