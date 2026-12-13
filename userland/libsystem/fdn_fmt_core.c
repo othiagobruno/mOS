@@ -330,6 +330,26 @@ int fdn_unit_format(const char *locale, const char *unit, double v, int width, i
     return U_FAILURE(e) ? 0 : put16(out, cap, r, n);
 }
 
+/* um número pelo esqueleto de número da ICU ("measure-unit/duration-hour unit-width-short precision-integer",
+ * "integer-width/+00 .00"...): os FormatStyle do overlay Swift (Duration.UnitsFormatStyle/TimeFormatStyle) */
+int fdn_skeleton_format(const char *locale, const char *skeleton, double v, char *out, int cap) {
+    char loc[160];
+    UChar u16[256], r[256];
+    UErrorCode e = U_ZERO_ERROR;
+    if (cap > 0) out[0] = 0;
+    if (!ICU->ok || !ICU->unumf_openForSkeletonAndLocale) return 0;
+    fdn_loc_canonical(locale, loc, sizeof loc);
+    int32_t sl = fdn_u16_from_utf8(skeleton ? skeleton : "", -1, u16, 256);
+    void *f = ICU->unumf_openForSkeletonAndLocale(u16, sl, loc, &e);
+    if (U_FAILURE(e) || !f) return 0;
+    void *res = ICU->unumf_openResult(&e);
+    ICU->unumf_formatDouble(f, v, res, &e);
+    int32_t n = U_FAILURE(e) ? 0 : ICU->unumf_resultToString(res, r, 256, &e);
+    ICU->unumf_closeResult(res);
+    ICU->unumf_close(f);
+    return U_FAILURE(e) ? 0 : put16(out, cap, r, n);
+}
+
 int fdn_list_format(const char *locale, int type, int width, const char *const *items, int n, char *out, int cap) {
     UErrorCode e = U_ZERO_ERROR;
     char loc[160];

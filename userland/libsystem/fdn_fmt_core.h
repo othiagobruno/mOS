@@ -54,6 +54,8 @@ int fdn_currency_digits(const char *code, double *rounding);
 /* "duration-hour" etc.; width 0 = curto, 1 = estreito, 2 = completo */
 int fdn_unit_format(const char *locale, const char *unit, double v, int width, int frac_digits, char *out, int cap);
 int fdn_list_format(const char *locale, int type, int width, const char *const *items, int n, char *out, int cap);
+/* esqueleto de número da ICU (unumf); devolve o tamanho em UTF-8, 0 se a ICU recusar */
+int fdn_skeleton_format(const char *locale, const char *skeleton, double v, char *out, int cap);
 int fdn_spellout(const char *locale, double v, char *out, int cap);
 /* NSRelativeDateTimeFormatter: unidade URelativeDateTimeUnit, width 0 longo 1 curto 2 estreito */
 int fdn_reldate(const char *locale, double v, int unit, int width, int named, int spellout, char *out, int cap);

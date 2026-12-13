@@ -6,7 +6,7 @@
 
 @_spi(SwiftCorelibsFoundation) import Foundation
 
-// MARK: - capitalização e agrupamento
+// MARK: - capitalização
 
 public struct FormatStyleCapitalizationContext: Hashable, Codable, Sendable {
     public enum Option: Int, Hashable, Codable, Sendable {
@@ -21,19 +21,10 @@ public struct FormatStyleCapitalizationContext: Hashable, Codable, Sendable {
     public static var middleOfSentence: FormatStyleCapitalizationContext { .init(option: .middleOfSentence) }
 }
 
-public enum NumberFormatStyleConfiguration {
-    public struct Grouping: Hashable, Codable, Sendable {
-        public enum Option: Int, Hashable, Codable, Sendable { case automatic, never }
-        public var option: Option
-        public init(option: Option) { self.option = option }
-        public static var automatic: Grouping { .init(option: .automatic) }
-        public static var never: Grouping { .init(option: .never) }
-    }
-}
+// NumberFormatStyleConfiguration.Grouping vem do Foundation (DurationFormat.swift).
 
-// MARK: - Locale.Language (o swift-foundation guarda o código só em Components)
-
-private let _mosRTL: Set<String> = ["ar", "he", "fa", "ur", "yi", "ps", "sd", "ug", "dv", "ckb"]
+// Locale.Language (languageCode, script, region, maximalIdentifier, characterDirection, init(identifier:)) vem do
+// Foundation (LocaleLanguage.swift, sobre a ICU); a cópia daqui deixava os membros ambíguos no OpenSwiftUICore.
 
 private func _mosRoundRaw(_ rule: FloatingPointRoundingRule) -> Int {
     switch rule {
@@ -54,26 +45,6 @@ private func _mosRound(_ raw: Int) -> FloatingPointRoundingRule {
     case 4: .towardZero
     case 5: .awayFromZero
     default: .toNearestOrEven
-    }
-}
-
-extension Locale.Language {
-    public var languageCode: Locale.LanguageCode? { _components.languageCode }
-    public var script: Locale.Script? { _components.script }
-    public var region: Locale.Region? { _components.region }
-    public var maximalIdentifier: String {
-        let id = _components._identifier
-        return id.isEmpty ? "en" : id
-    }
-    public var characterDirection: Locale.LanguageDirection {
-        guard let code = languageCode?.identifier.lowercased(), !code.isEmpty else { return .unknown }
-        return _mosRTL.contains(code) ? .rightToLeft : .leftToRight
-    }
-    public init(identifier: String) {
-        let parts = identifier.split { $0 == "-" || $0 == "_" }.map(String.init)
-        let code = parts.first.map { Locale.LanguageCode($0) }
-        let region = parts.count > 2 ? Locale.Region(parts[2]) : (parts.count > 1 ? Locale.Region(parts[1]) : nil)
-        self.init(languageCode: code, script: nil, region: region)
     }
 }
 
@@ -553,246 +524,8 @@ extension Date.RelativeFormatStyle: DiscreteFormatStyle {
 
 // MARK: - Duration
 
-extension Duration {
-    public func formatted<S: FormatStyle>(_ format: S) -> S.FormatOutput where S.FormatInput == Duration {
-        format.format(self)
-    }
-
-    public struct UnitsFormatStyle: Hashable, Codable, Sendable {
-        public struct Unit: Hashable, Codable, Sendable {
-            public enum Kind: Int, Hashable, Codable, Sendable, CaseIterable {
-                case weeks, days, hours, minutes, seconds, milliseconds, microseconds, nanoseconds
-            }
-            public var kind: Kind
-            public static var weeks: Unit { .init(kind: .weeks) }
-            public static var days: Unit { .init(kind: .days) }
-            public static var hours: Unit { .init(kind: .hours) }
-            public static var minutes: Unit { .init(kind: .minutes) }
-            public static var seconds: Unit { .init(kind: .seconds) }
-            public static var milliseconds: Unit { .init(kind: .milliseconds) }
-            public static var microseconds: Unit { .init(kind: .microseconds) }
-            public static var nanoseconds: Unit { .init(kind: .nanoseconds) }
-            var seconds: Double {
-                switch kind {
-                case .weeks: 604_800
-                case .days: 86_400
-                case .hours: 3_600
-                case .minutes: 60
-                case .seconds: 1
-                case .milliseconds: 0.001
-                case .microseconds: 0.000_001
-                case .nanoseconds: 0.000_000_001
-                }
-            }
-        }
-        public struct UnitWidth: Hashable, Codable, Sendable {
-            public enum Kind: Int, Hashable, Codable, Sendable { case wide, abbreviated, condensedAbbreviated, narrow }
-            public var kind: Kind
-            public static var wide: UnitWidth { .init(kind: .wide) }
-            public static var abbreviated: UnitWidth { .init(kind: .abbreviated) }
-            public static var condensedAbbreviated: UnitWidth { .init(kind: .condensedAbbreviated) }
-            public static var narrow: UnitWidth { .init(kind: .narrow) }
-        }
-        public struct ZeroValueUnitsDisplayStrategy: Hashable, Codable, Sendable {
-            public var length: Int
-            public static var hide: ZeroValueUnitsDisplayStrategy { .init(length: 0) }
-            public static func show(length: Int) -> ZeroValueUnitsDisplayStrategy { .init(length: length) }
-        }
-        public struct FractionalPartDisplayStrategy: Hashable, Codable, Sendable {
-            public var minimumLength: Int
-            public var maximumLength: Int
-            public var roundingRaw: Int
-            public var roundingIncrement: Double?
-            public var roundingRule: FloatingPointRoundingRule {
-                get { _mosRound(roundingRaw) }
-                set { roundingRaw = _mosRoundRaw(newValue) }
-            }
-            public static var hide: FractionalPartDisplayStrategy { .init(minimumLength: 0, maximumLength: 0, roundingRaw: 0, roundingIncrement: nil) }
-            public static func hide(rounded: FloatingPointRoundingRule) -> FractionalPartDisplayStrategy {
-                .init(minimumLength: 0, maximumLength: 0, roundingRaw: _mosRoundRaw(rounded), roundingIncrement: nil)
-            }
-            public static func show(length: Int, rounded rule: FloatingPointRoundingRule = .toNearestOrEven, increment: Double? = nil) -> FractionalPartDisplayStrategy {
-                .init(minimumLength: length, maximumLength: length, roundingRaw: _mosRoundRaw(rule), roundingIncrement: increment)
-            }
-        }
-        public var locale: Locale
-        public var allowedUnits: Set<Unit>
-        public var unitWidth: UnitWidth
-        public var maximumUnitCount: Int?
-        public var zeroValueUnitsDisplay: ZeroValueUnitsDisplayStrategy
-        public var fractionalPartDisplay: FractionalPartDisplayStrategy
-        public var valueLengthLimits: Range<Int>?
-        public init(allowedUnits: Set<Unit>, width: UnitWidth, maximumUnitCount: Int? = nil, zeroValueUnits: ZeroValueUnitsDisplayStrategy = .hide, valueLength: Int? = nil, fractionalPart: FractionalPartDisplayStrategy = .hide) {
-            self.allowedUnits = allowedUnits
-            self.unitWidth = width
-            self.maximumUnitCount = maximumUnitCount
-            self.zeroValueUnitsDisplay = zeroValueUnits
-            self.fractionalPartDisplay = fractionalPart
-            self.locale = .autoupdatingCurrent
-            if let valueLength, valueLength > 0 { self.valueLengthLimits = valueLength..<(valueLength + 1) }
-        }
-        public var attributed: Attributed { .init(base: self) }
-        func fields(of duration: Duration) -> [(Unit, Double)] {
-            var left = Double(duration.components.seconds) + Double(duration.components.attoseconds) / 1e18
-            let negative = left < 0
-            if negative { left = -left }
-            let ordered = Unit.Kind.allCases.map { Unit(kind: $0) }.filter { allowedUnits.contains($0) }
-            let cap = maximumUnitCount ?? ordered.count
-            var out: [(Unit, Double)] = []
-            for (i, unit) in ordered.enumerated() {
-                if out.count >= cap { break }
-                let whole = (i == ordered.count - 1 || out.count + 1 == cap) ? left / unit.seconds : floor(left / unit.seconds)
-                left -= floor(left / unit.seconds) * unit.seconds
-                if whole == 0 && zeroValueUnitsDisplay.length <= 0 && !out.isEmpty { continue }
-                if whole == 0 && out.isEmpty && unit.kind != ordered.last?.kind { continue }
-                out.append((unit, negative ? -whole : whole))
-            }
-            if out.isEmpty, let smallest = ordered.last { out = [(smallest, 0)] }
-            return out
-        }
-        func render(_ duration: Duration) -> String {
-            fields(of: duration).map { unit, value in
-                let n = value.rounded() == value ? String(Int(value)) : String(format: "%g", value)
-                return n + _mosUnitSuffix(unit, width: unitWidth)
-            }.joined(separator: unitWidth.kind == .narrow || unitWidth.kind == .condensedAbbreviated ? " " : ", ")
-        }
-    }
-
-    public struct TimeFormatStyle: Hashable, Codable, Sendable {
-        public struct Pattern: Hashable, Codable, Sendable {
-            public enum Fields: Hashable, Codable, Sendable {
-                case hourMinute(roundSeconds: Int)
-                case hourMinuteSecond(fractionalSecondsLength: Int, roundFractionalSeconds: Int)
-                case minuteSecond(fractionalSecondsLength: Int, roundFractionalSeconds: Int)
-            }
-            public var fields: Fields
-            public var paddingForLargestField: Int?
-            public static var hourMinute: Pattern { .init(fields: .hourMinute(roundSeconds: 0), paddingForLargestField: nil) }
-            public static func hourMinute(padHourToLength: Int, roundSeconds: FloatingPointRoundingRule = .toNearestOrEven) -> Pattern {
-                .init(fields: .hourMinute(roundSeconds: _mosRoundRaw(roundSeconds)), paddingForLargestField: padHourToLength)
-            }
-            public static var hourMinuteSecond: Pattern { .init(fields: .hourMinuteSecond(fractionalSecondsLength: 0, roundFractionalSeconds: 0), paddingForLargestField: nil) }
-            public static func hourMinuteSecond(padHourToLength: Int, fractionalSecondsLength: Int = 0, roundFractionalSeconds: FloatingPointRoundingRule = .toNearestOrEven) -> Pattern {
-                .init(fields: .hourMinuteSecond(fractionalSecondsLength: fractionalSecondsLength, roundFractionalSeconds: _mosRoundRaw(roundFractionalSeconds)), paddingForLargestField: padHourToLength)
-            }
-            public static var minuteSecond: Pattern { .init(fields: .minuteSecond(fractionalSecondsLength: 0, roundFractionalSeconds: 0), paddingForLargestField: nil) }
-            public static func minuteSecond(padMinuteToLength: Int, fractionalSecondsLength: Int = 0, roundFractionalSeconds: FloatingPointRoundingRule = .toNearestOrEven) -> Pattern {
-                .init(fields: .minuteSecond(fractionalSecondsLength: fractionalSecondsLength, roundFractionalSeconds: _mosRoundRaw(roundFractionalSeconds)), paddingForLargestField: padMinuteToLength)
-            }
-        }
-        public var locale: Locale
-        public var pattern: Pattern
-        public var grouping: NumberFormatStyleConfiguration.Grouping
-        public init(pattern: Pattern, locale: Locale = .autoupdatingCurrent) {
-            self.pattern = pattern
-            self.locale = locale
-            self.grouping = .automatic
-        }
-        public var attributed: Attributed { .init(pattern: pattern, locale: locale, grouping: grouping) }
-        public func locale(_ locale: Locale) -> Self { var copy = self; copy.locale = locale; return copy }
-        public func grouping(_ grouping: NumberFormatStyleConfiguration.Grouping) -> Self { var copy = self; copy.grouping = grouping; return copy }
-        public func format(_ value: Duration) -> String { String(attributed.format(value).characters) }
-    }
-}
-
-extension FormatStyle where Self == Duration.TimeFormatStyle {
-    public static func time(pattern: Duration.TimeFormatStyle.Pattern) -> Self { .init(pattern: pattern) }
-}
-
-extension Duration.TimeFormatStyle: FormatStyle {}
-extension Duration.TimeFormatStyle: DiscreteFormatStyle {
-    public func discreteInput(before input: Duration) -> Duration? { input - .seconds(1) }
-    public func discreteInput(after input: Duration) -> Duration? { input + .seconds(1) }
-    public func input(before input: Duration) -> Duration? { discreteInput(before: input) }
-    public func input(after input: Duration) -> Duration? { discreteInput(after: input) }
-}
-
-extension Duration.UnitsFormatStyle: FormatStyle {
-    public func format(_ value: Duration) -> String { render(value) }
-    public func locale(_ locale: Locale) -> Self { var copy = self; copy.locale = locale; return copy }
-}
-extension Duration.UnitsFormatStyle: DiscreteFormatStyle {
-    public func discreteInput(before input: Duration) -> Duration? { input - .seconds(1) }
-    public func discreteInput(after input: Duration) -> Duration? { input + .seconds(1) }
-    public func input(before input: Duration) -> Duration? { discreteInput(before: input) }
-    public func input(after input: Duration) -> Duration? { discreteInput(after: input) }
-}
-
-extension Duration.UnitsFormatStyle {
-    @dynamicMemberLookup
-    public struct Attributed: Hashable, Codable, Sendable {
-        public var base: Duration.UnitsFormatStyle
-        public subscript<T>(dynamicMember key: KeyPath<Duration.UnitsFormatStyle, T>) -> T { base[keyPath: key] }
-        public subscript<T>(dynamicMember key: WritableKeyPath<Duration.UnitsFormatStyle, T>) -> T {
-            get { base[keyPath: key] }
-            set { base[keyPath: key] = newValue }
-        }
-    }
-}
-extension Duration.UnitsFormatStyle.Attributed: FormatStyle {
-    public func format(_ value: Duration) -> AttributedString { AttributedString(base.render(value)) }
-    public func locale(_ locale: Locale) -> Self { var copy = self; copy.base = base.locale(locale); return copy }
-}
-extension Duration.UnitsFormatStyle.Attributed: DiscreteFormatStyle {
-    public func discreteInput(before input: Duration) -> Duration? { base.discreteInput(before: input) }
-    public func discreteInput(after input: Duration) -> Duration? { base.discreteInput(after: input) }
-    public func input(before input: Duration) -> Duration? { base.input(before: input) }
-    public func input(after input: Duration) -> Duration? { base.input(after: input) }
-}
-
-extension Duration.TimeFormatStyle {
-    @dynamicMemberLookup
-    public struct Attributed: Hashable, Codable, Sendable {
-        public var pattern: Pattern
-        public var locale: Locale
-        public var grouping: NumberFormatStyleConfiguration.Grouping
-        public subscript<T>(dynamicMember key: KeyPath<Duration.TimeFormatStyle.Attributed, T>) -> T { self[keyPath: key] }
-        public subscript<T>(dynamicMember key: WritableKeyPath<Duration.TimeFormatStyle.Attributed, T>) -> T {
-            get { self[keyPath: key] }
-            set { self[keyPath: key] = newValue }
-        }
-        public func locale(_ locale: Locale) -> Self { var copy = self; copy.locale = locale; return copy }
-        public func format(_ value: Duration) -> AttributedString {
-            var seconds = Double(value.components.seconds) + Double(value.components.attoseconds) / 1e18
-            if seconds < 0 { seconds = 0 }
-            let frac: Int
-            let showHours: Bool
-            switch pattern.fields {
-            case .hourMinute:
-                frac = 0; showHours = true; seconds = (seconds / 60).rounded() * 60
-            case let .hourMinuteSecond(fractionalSecondsLength, _):
-                frac = fractionalSecondsLength; showHours = true
-            case let .minuteSecond(fractionalSecondsLength, _):
-                frac = fractionalSecondsLength; showHours = false
-            }
-            let total = Int(seconds.rounded(.towardZero))
-            let hours = total / 3600
-            let minutes = showHours ? (total % 3600) / 60 : total / 60
-            let secs = total % 60
-            let pad = pattern.paddingForLargestField ?? 1
-            var text: String
-            if showHours {
-                text = _mosPad(hours, pad) + ":" + _mosPad(minutes)
-                if case .hourMinute = pattern.fields {} else { text += ":" + _mosPad(secs) }
-            } else {
-                text = _mosPad(minutes, pad) + ":" + _mosPad(secs)
-            }
-            if frac > 0 {
-                let fraction = seconds - Double(total)
-                let digits = Int((fraction * pow(10, Double(frac))).rounded())
-                text += "." + String(format: "%0\(frac)d", digits)
-            }
-            return AttributedString(text)
-        }
-    }
-}
-extension Duration.TimeFormatStyle.Attributed: FormatStyle {}
-extension Duration.TimeFormatStyle.Attributed: DiscreteFormatStyle {
-    public func discreteInput(before input: Duration) -> Duration? { input - .seconds(1) }
-    public func discreteInput(after input: Duration) -> Duration? { input + .seconds(1) }
-    public func input(before input: Duration) -> Duration? { discreteInput(before: input) }
-    public func input(after input: Duration) -> Duration? { discreteInput(after: input) }
-}
+// Duration.UnitsFormatStyle e Duration.TimeFormatStyle vêm do Foundation (userland/sdk/swift-objc/Foundation/
+// DurationFormat.swift, com os nomes mangled da Apple); a cópia daqui deixava o tipo ambíguo no OpenSwiftUICore.
 
 // MARK: - texto
 
@@ -868,27 +601,6 @@ private func _mosPad(_ n: Int, _ width: Int = 2) -> String {
     let s = String(n)
     if s.count >= width { return s }
     return String(repeating: "0", count: width - s.count) + s
-}
-private func _mosUnitSuffix(_ unit: Duration.UnitsFormatStyle.Unit, width: Duration.UnitsFormatStyle.UnitWidth) -> String {
-    let wide: String
-    let abbr: String
-    let narrow: String
-    switch unit.kind {
-    case .weeks: (wide, abbr, narrow) = (" weeks", " wk", "w")
-    case .days: (wide, abbr, narrow) = (" days", " days", "d")
-    case .hours: (wide, abbr, narrow) = (" hours", " hr", "h")
-    case .minutes: (wide, abbr, narrow) = (" minutes", " min", "m")
-    case .seconds: (wide, abbr, narrow) = (" seconds", " sec", "s")
-    case .milliseconds: (wide, abbr, narrow) = (" milliseconds", " ms", "ms")
-    case .microseconds: (wide, abbr, narrow) = (" microseconds", " µs", "µs")
-    case .nanoseconds: (wide, abbr, narrow) = (" nanoseconds", " ns", "ns")
-    }
-    switch width.kind {
-    case .wide: return wide
-    case .abbreviated: return abbr
-    case .condensedAbbreviated: return abbr.replacingOccurrences(of: " ", with: "")
-    case .narrow: return narrow
-    }
 }
 private func _mosRelative(_ seconds: TimeInterval, fields: Set<Date.ComponentsFormatStyle.Field>, style: Date.RelativeFormatStyle.UnitsStyle) -> String {
     let past = seconds < 0

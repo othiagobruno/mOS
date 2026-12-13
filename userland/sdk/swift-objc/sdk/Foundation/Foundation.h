@@ -290,6 +290,11 @@ typedef enum __attribute__((enum_extensibility(open))) NS_SWIFT_NAME(NSLocale.La
  * uloc_minimizeSubtags), no formato BCP 47 ("zh-Hant-TW"); fdn_i18n.c */
 FOUNDATION_EXPORT NSString *_MOSLocaleLikelySubtags(NSString *identifier, BOOL maximize);
 
+/* fdn_fmt_core.c (ICU): número por esqueleto (unumf) e lista (ulistfmt; type 2 = unidades, width 0 largo, 1 curto,
+ * 2 estreito), para os FormatStyle do overlay (DurationFormat.swift). Devolvem o tamanho em UTF-8. */
+extern int fdn_skeleton_format(const char *locale, const char *skeleton, double v, char *out, int cap);
+extern int fdn_list_format(const char *locale, int type, int width, const char *const *items, int n, char *out, int cap);
+
 @interface NSTimeZone : NSObject <NSCopying, NSSecureCoding>
 + (nullable instancetype)timeZoneWithName:(NSString *)tzName;
 + (instancetype)timeZoneForSecondsFromGMT:(NSInteger)seconds;

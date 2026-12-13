@@ -1,19 +1,19 @@
 # Stubs restantes da frente Foundation/CoreFoundation
 
-Gerado por `tools/fdn-inventario.py` a partir de `sys_zerados.c`. Total: **96**.
+Gerado por `tools/fdn-inventario.py` a partir de `sys_zerados.c`. Total: **88**.
 
 | Grupo | Quantidade |
 |---|---:|
-| extensões | 15 |
+| extensões | 10 |
 | PredicateExpressions | 9 |
 | FloatingPointFormatStyle | 9 |
 | NSNotificationCenter | 9 |
 | NSURLSession | 8 |
 | AsyncLineSequence | 5 |
 | KeyPathComparator | 5 |
-| NumberFormatStyleConfiguration | 5 |
 | NSProgress | 5 |
 | NSFileHandle | 4 |
+| NumberFormatStyleConfiguration | 3 |
 | NSKeyedUnarchiver | 3 |
 | ListFormatStyle | 2 |
 | _KeyValueCodingAndObserving | 2 |
@@ -21,7 +21,6 @@ Gerado por `tools/fdn-inventario.py` a partir de `sys_zerados.c`. Total: **96**.
 | NSOrderedSet | 2 |
 | NSData | 2 |
 | NSCoder | 2 |
-| FormatStyle | 1 |
 | StringStyle | 1 |
 | DateInterval | 1 |
 | IntegerFormatStyle | 1 |
@@ -29,7 +28,7 @@ Gerado por `tools/fdn-inventario.py` a partir de `sys_zerados.c`. Total: **96**.
 | NSKeyedArchiver | 1 |
 | NSObject | 1 |
 
-## extensões (15)
+## extensões (10)
 
 - `$s11Compression12OutputFilterC5writeyyxSgK10Foundation12DataProtocolRzlFTj`  
   dispatch thunk of Compression.OutputFilter.write<A where A: Foundation.DataProtocol>(A?) throws -> ()
@@ -51,16 +50,6 @@ Gerado por `tools/fdn-inventario.py` a partir de `sys_zerados.c`. Total: **96**.
   protocol conformance descriptor for Swift.Set<A> : Swift.CVarArg in Foundation
 - `$sSy10FoundationE17applyingTransform_7reverseSSSgSo08NSStringC0a_SbtF`  
   (extension in Foundation):Swift.StringProtocol.applyingTransform(_: __C.NSStringTransform, reverse: Swift.Bool) -> Swift.String?
-- `$ss8DurationV10FoundationE15TimeFormatStyleV7PatternV12minuteSecond17padMinuteToLength017fractionalSecondsL0015roundFractionalN0AGSi_Sis25FloatingPointRoundingRuleOtFZ`  
-  static (extension in Foundation):Swift.Duration.TimeFormatStyle.Pattern.minuteSecond(padMinuteToLength: Swift.Int, fractionalSecondsLength: Swift.Int, roundFractionalSeconds: Swift.FloatingPointRoundingRule) -> (extension in Foundation):Swift.Duration.TimeFormatStyle.Pattern
-- `$ss8DurationV10FoundationE15TimeFormatStyleV7PatternVMa`  
-  type metadata accessor for (extension in Foundation):Swift.Duration.TimeFormatStyle.Pattern
-- `$ss8DurationV10FoundationE15TimeFormatStyleVAC0dE0ACMc`  
-  protocol conformance descriptor for (extension in Foundation):Swift.Duration.TimeFormatStyle : Foundation.FormatStyle in Foundation
-- `$ss8DurationV10FoundationE15TimeFormatStyleVMa`  
-  type metadata accessor for (extension in Foundation):Swift.Duration.TimeFormatStyle
-- `$ss8DurationV10FoundationE9formattedy12FormatOutputQzxAC0D5StyleRzAB0D5InputRtzlF`  
-  (extension in Foundation):Swift.Duration.formatted<A where A: Foundation.FormatStyle, A.FormatInput == Swift.Duration>(A) -> A.FormatOutput
 
 ## PredicateExpressions (9)
 
@@ -170,19 +159,6 @@ Gerado por `tools/fdn-inventario.py` a partir de `sys_zerados.c`. Total: **96**.
 - `$s10Foundation17KeyPathComparatorV_5orderACyxGs0bC0Cyxqd__G_AA9SortOrderOtcSLRd__lufC`  
   Foundation.KeyPathComparator.init<A where A1: Swift.Comparable>(_: Swift.KeyPath<A, A1>, order: Foundation.SortOrder) -> Foundation.KeyPathComparator<A>
 
-## NumberFormatStyleConfiguration (5)
-
-- `$s10Foundation30NumberFormatStyleConfigurationO31DecimalSeparatorDisplayStrategyV6alwaysAEvgZ`  
-  static Foundation.NumberFormatStyleConfiguration.DecimalSeparatorDisplayStrategy.always.getter : Foundation.NumberFormatStyleConfiguration.DecimalSeparatorDisplayStrategy
-- `$s10Foundation30NumberFormatStyleConfigurationO31DecimalSeparatorDisplayStrategyVMa`  
-  type metadata accessor for Foundation.NumberFormatStyleConfiguration.DecimalSeparatorDisplayStrategy
-- `$s10Foundation30NumberFormatStyleConfigurationO8GroupingV5neverAEvgZ`  
-  static Foundation.NumberFormatStyleConfiguration.Grouping.never.getter : Foundation.NumberFormatStyleConfiguration.Grouping
-- `$s10Foundation30NumberFormatStyleConfigurationO8GroupingVMa`  
-  type metadata accessor for Foundation.NumberFormatStyleConfiguration.Grouping
-- `$s10Foundation30NumberFormatStyleConfigurationO8NotationV10scientificAEvgZ`  
-  static Foundation.NumberFormatStyleConfiguration.Notation.scientific.getter : Foundation.NumberFormatStyleConfiguration.Notation
-
 ## NSProgress (5)
 
 - `$sSo10NSProgressC10FoundationE14fileTotalCountSiSgvs`  
@@ -206,6 +182,15 @@ Gerado por `tools/fdn-inventario.py` a partir de `sys_zerados.c`. Total: **96**.
   protocol conformance descriptor for (extension in Foundation):__C.NSFileHandle.AsyncBytes : Swift.AsyncSequence in Foundation
 - `$sSo12NSFileHandleC10FoundationE5bytesAbCE10AsyncBytesVvg`  
   (extension in Foundation):__C.NSFileHandle.bytes.getter : (extension in Foundation):__C.NSFileHandle.AsyncBytes
+
+## NumberFormatStyleConfiguration (3)
+
+- `$s10Foundation30NumberFormatStyleConfigurationO31DecimalSeparatorDisplayStrategyV6alwaysAEvgZ`  
+  static Foundation.NumberFormatStyleConfiguration.DecimalSeparatorDisplayStrategy.always.getter : Foundation.NumberFormatStyleConfiguration.DecimalSeparatorDisplayStrategy
+- `$s10Foundation30NumberFormatStyleConfigurationO31DecimalSeparatorDisplayStrategyVMa`  
+  type metadata accessor for Foundation.NumberFormatStyleConfiguration.DecimalSeparatorDisplayStrategy
+- `$s10Foundation30NumberFormatStyleConfigurationO8NotationV10scientificAEvgZ`  
+  static Foundation.NumberFormatStyleConfiguration.Notation.scientific.getter : Foundation.NumberFormatStyleConfiguration.Notation
 
 ## NSKeyedUnarchiver (3)
 
@@ -257,11 +242,6 @@ Gerado por `tools/fdn-inventario.py` a partir de `sys_zerados.c`. Total: **96**.
   (extension in Foundation):__C.NSCoder.decodeObject(of: [Swift.AnyObject.Type]?, forKey: Swift.String) -> Any?
 - `$sSo7NSCoderC10FoundationE20decodeArrayOfObjects7ofClass6forKeySayxGSgxm_SStSo8NSObjectCRbzSo14NSSecureCodingRzlF`  
   (extension in Foundation):__C.NSCoder.decodeArrayOfObjects<A where A: __C.NSObject, A: __C.NSSecureCoding>(ofClass: A.Type, forKey: Swift.String) -> [A]?
-
-## FormatStyle (1)
-
-- `$s10Foundation11FormatStylePAAs8DurationVAAE04TimebC0VRszrlE4time7patternA2G7PatternV_tFZ`  
-  static (extension in Foundation):Foundation.FormatStyle< where A == (extension in Foundation):Swift.Duration.TimeFormatStyle>.time(pattern: (extension in Foundation):Swift.Duration.TimeFormatStyle.Pattern) -> (extension in Foundation):Swift.Duration.TimeFormatStyle
 
 ## StringStyle (1)
 

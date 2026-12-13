@@ -10,7 +10,6 @@
  */
 void $s10Accelerate6vImageO7OptionsV7noFlagsAEvgZ(void) {}
 void $s10Accelerate6vImageO7OptionsVMa(void) {}
-void $s10Foundation11FormatStylePAAs8DurationVAAE04TimebC0VRszrlE4time7patternA2G7PatternV_tFZ(void) {}
 void $s10Foundation11StringStyleVMn(void) {}
 void $s10Foundation12DateIntervalV19_bridgeToObjectiveCSo06NSDateC0CyF(void) {}
 void $s10Foundation15ListFormatStyleV5WidthO5shortyAEyxq__GAGmAA0cD0RzSTR_7ElementQy_0C5InputRtzSS0C6OutputRtzr0_lFWC(void) {}
@@ -48,8 +47,6 @@ void $s10Foundation27_KeyValueCodingAndObservingPAAE010willChangeC03forys0B4Path
 void $s10Foundation27_KeyValueCodingAndObservingPAAE09didChangeC03forys0B4PathCyxqd__Gn_tlF(void) {}
 void $s10Foundation30NumberFormatStyleConfigurationO31DecimalSeparatorDisplayStrategyV6alwaysAEvgZ(void) {}
 void $s10Foundation30NumberFormatStyleConfigurationO31DecimalSeparatorDisplayStrategyVMa(void) {}
-void $s10Foundation30NumberFormatStyleConfigurationO8GroupingV5neverAEvgZ(void) {}
-void $s10Foundation30NumberFormatStyleConfigurationO8GroupingVMa(void) {}
 void $s10Foundation30NumberFormatStyleConfigurationO8NotationV10scientificAEvgZ(void) {}
 void $s10Foundation3URLV27applicationSupportDirectoryACvgZ(void) {}
 void $s11Compression12OutputFilterC5writeyyxSgK10Foundation12DataProtocolRzlFTj(void) {}
@@ -464,10 +461,5 @@ void $sSo9WKWebViewC6WebKitE19callAsyncJavaScript_9arguments2in12contentWorldypS
 void $sSo9WKWebViewC6WebKitE19callAsyncJavaScript_9arguments2in12contentWorldypSgSS_SDySSypGSo11WKFrameInfoCSgSo09WKContentL0CtYaKFTu(void) {}
 void $sSo9WKWebViewC6WebKitE19callAsyncJavaScript_9arguments2inAF17completionHandlerySS_SDySSypGSo11WKFrameInfoCSgSo14WKContentWorldCys6ResultOyyps5Error_pGcSgtF(void) {}
 void $sSy10FoundationE17applyingTransform_7reverseSSSgSo08NSStringC0a_SbtF(void) {}
-void $ss8DurationV10FoundationE15TimeFormatStyleV7PatternV12minuteSecond17padMinuteToLength017fractionalSecondsL0015roundFractionalN0AGSi_Sis25FloatingPointRoundingRuleOtFZ(void) {}
-void $ss8DurationV10FoundationE15TimeFormatStyleV7PatternVMa(void) {}
-void $ss8DurationV10FoundationE15TimeFormatStyleVAC0dE0ACMc(void) {}
-void $ss8DurationV10FoundationE15TimeFormatStyleVMa(void) {}
-void $ss8DurationV10FoundationE9formattedy12FormatOutputQzxAC0D5StyleRzAB0D5InputRtzlF(void) {}
 void SecTaskCopyTeamIdentifier(void) {}
 void SecTaskCreateWithAuditToken(void) {}
