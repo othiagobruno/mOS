@@ -1042,13 +1042,6 @@ int IOReportStateGetCount(id ch) { (void)ch; return 0; }
 i64 IOReportStateGetResidency(id ch, int i) { (void)ch; (void)i; return 0; }
 id IOReportStateGetNameForIndex(id ch, int i) { (void)ch; (void)i; return 0; }
 
-/* ================================================================ MultitouchSupport: sem trackpad multitoque */
-id MTDeviceCreateList(void) { return CFArrayCreate(0, 0, 0, kCFTypeArrayCallBacks); }
-void MTRegisterContactFrameCallback(void *dev, void *cb) { (void)dev; (void)cb; }
-void MTUnregisterContactFrameCallback(void *dev, void *cb) { (void)dev; (void)cb; }
-int MTDeviceStart(void *dev, int mode) { (void)dev; (void)mode; return dev ? 0 : -1; }
-int MTDeviceStop(void *dev) { (void)dev; return 0; }
-
 /* ================================================================ avulsos */
 int ldap_unbind(void *ld) { (void)ld; return 0; }
 int ldap_result(void *ld, int msgid, int all, void *timeout, void **res) { (void)ld; (void)msgid; (void)all; (void)timeout; if (res) *res = 0; return -1; }
