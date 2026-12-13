@@ -484,6 +484,33 @@ bool libsystem_dylib_ok(const char *n) {
                                "/System/Library/PrivateFrameworks/SkyLight.framework/", "/usr/lib/libsandbox.1.dylib",
                                "/usr/lib/libbsm.0.dylib", "/usr/lib/libcups.2.dylib", "/usr/lib/libpmenergy.dylib", "/usr/lib/libpmsample.dylib"};
     for (u32 i = 0; i < ARRAY_LEN(fw); i++) if (!strncmp(n, fw[i], strlen(fw[i]))) return true;
+    /* triagem do corpus (docs/igor-frente.md): frameworks cujas classes e funções o libSystem já exporta
+     * (classes_corpus.c, corpus2.c, misc_corpus.c, services_corpus.c e os arquivos do framework), mas que o
+     * carregador recusava ("requer X, que o mOS ainda não tem") antes de olhar um símbolo. O que faltar vira o
+     * stub que encerra dizendo o nome, como nos outros. */
+    static const char *fw_corpus[] = {
+        "/System/Library/Frameworks/AddressBook.framework/", "/System/Library/Frameworks/AdSupport.framework/",
+        "/System/Library/Frameworks/Automator.framework/", "/System/Library/Frameworks/DirectoryService.framework/",
+        "/System/Library/Frameworks/ExceptionHandling.framework/", "/System/Library/Frameworks/FileProvider.framework/",
+        "/System/Library/Frameworks/FSKit.framework/", "/System/Library/Frameworks/GameplayKit.framework/",
+        "/System/Library/Frameworks/Hypervisor.framework/", "/System/Library/Frameworks/ImageCaptureCore.framework/",
+        "/System/Library/Frameworks/InputMethodKit.framework/", "/System/Library/Frameworks/IOUSBHost.framework/",
+        "/System/Library/Frameworks/iTunesLibrary.framework/", "/System/Library/Frameworks/JavaRuntimeSupport.framework/",
+        "/System/Library/Frameworks/MetalFX.framework/", "/System/Library/Frameworks/ModelIO.framework/",
+        "/System/Library/Frameworks/OpenAL.framework/", "/System/Library/Frameworks/OpenCL.framework/",
+        "/System/Library/Frameworks/OSAKit.framework/", "/System/Library/Frameworks/ParavirtualizedGraphics.framework/",
+        "/System/Library/Frameworks/PCSC.framework/", "/System/Library/Frameworks/QTKit.framework/",
+        "/System/Library/Frameworks/ScreenTime.framework/", "/System/Library/Frameworks/SpriteKit.framework/",
+        "/System/Library/Frameworks/SystemExtensions.framework/",
+        /* privados: datadetectors.c, fontservices.c, mobiledevice.c, applepush.c e as fachadas de classes_corpus.c */
+        "/System/Library/PrivateFrameworks/ApplePushService.framework/",
+        "/System/Library/PrivateFrameworks/AppServerSupport.framework/",
+        "/System/Library/PrivateFrameworks/AuthKit.framework/",
+        "/System/Library/PrivateFrameworks/DataDetectorsCore.framework/",
+        "/System/Library/PrivateFrameworks/FontServices.framework/",
+        "/System/Library/PrivateFrameworks/MobileDevice.framework/",
+    };
+    for (u32 i = 0; i < ARRAY_LEN(fw_corpus); i++) if (!strncmp(n, fw_corpus[i], strlen(fw_corpus[i]))) return true;
     return !strncmp(n, "/usr/lib/system/", 16);
 }
 
@@ -492,9 +519,24 @@ bool libsystem_dylib_ok(const char *n) {
  * Não é um segundo export: o dlopen e o relatório deixam de tratar o caminho como biblioteca que falta. */
 static bool syslib_provided_by_libsystem(const char *n) {
     if (!n) return false;
-    return !strcmp(n, "/usr/lib/libz.1.dylib") || !strcmp(n, "/usr/lib/libz.dylib")
+    if (!strcmp(n, "/usr/lib/libz.1.dylib") || !strcmp(n, "/usr/lib/libz.dylib")
         || !strcmp(n, "/usr/lib/libcompression.dylib")
-        || !strcmp(n, "/usr/lib/libunwind.dylib");
+        || !strcmp(n, "/usr/lib/libunwind.dylib")) return true;
+    /* bibliotecas abertas de /usr/lib que o libSystem também implementa: a fórmula do Homebrew ou o arquivo da
+     * imagem ganham (link_abs_dep e usrlib_alias); sem eles o LC_LOAD_DYLIB não recusa o processo.
+     * ncurses/panel: curses_mos.c; libedit (API readline): readline_mos.c; libarchive: libarchive_mos.c;
+     * libffi: ffi_mos.c; libpcap: corpus2.c e services_corpus.c; liblzma: xz em tools/build.sh; libxslt,
+     * libsasl2 e libpam sem processador/mecanismo: corpus2.c; IOReport sem canais: corpus2.c */
+    static const char *const usrlib[] = {
+        "/usr/lib/libncurses.5.4.dylib", "/usr/lib/libncurses.dylib", "/usr/lib/libcurses.dylib",
+        "/usr/lib/libpanel.5.4.dylib", "/usr/lib/libpanel.dylib",
+        "/usr/lib/libedit.3.dylib", "/usr/lib/libedit.dylib", "/usr/lib/libreadline.dylib",
+        "/usr/lib/libarchive.2.dylib", "/usr/lib/libffi.dylib", "/usr/lib/libpcap.A.dylib", "/usr/lib/libpcap.dylib",
+        "/usr/lib/liblzma.5.dylib", "/usr/lib/liblzma.dylib", "/usr/lib/libxslt.1.dylib",
+        "/usr/lib/libsasl2.2.dylib", "/usr/lib/libpam.2.dylib", "/usr/lib/libpam.1.dylib", "/usr/lib/libIOReport.dylib",
+    };
+    for (u32 i = 0; i < ARRAY_LEN(usrlib); i++) if (!strcmp(n, usrlib[i])) return true;
+    return false;
 }
 
 /* QuickLookUI, StoreKit e Core Data também estão no libSystem. Se o Mach-O do framework
@@ -1860,7 +1902,7 @@ static int link_add(link_t *K, const char *path, const u8 *file, usize flen, boo
         }
         if (!strcmp(dn, "/usr/lib/libz.1.dylib") || !strcmp(dn, "/usr/lib/libcurl.4.dylib") ||
             !strcmp(dn, "/usr/lib/libcompression.dylib") || !strcmp(dn, "/usr/lib/libsqlite3.dylib") ||
-            !strcmp(dn, "/usr/lib/libxml2.2.dylib")) continue;
+            !strcmp(dn, "/usr/lib/libxml2.2.dylib") || syslib_provided_by_libsystem(dn)) continue;
         note_absent(K, dn);
     }
     return I->idx;

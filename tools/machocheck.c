@@ -705,6 +705,39 @@ static int sys_ok(const char *n) {
     };
     for (size_t i = 0; i < sizeof ok / sizeof *ok; i++) if (!strcmp(n, ok[i])) return 1;
     for (size_t i = 0; i < sizeof fw / sizeof *fw; i++) if (!strncmp(n, fw[i], strlen(fw[i]))) return 1;
+    /* espelho de fw_corpus (libsystem_dylib_ok) e da lista usrlib de syslib_provided_by_libsystem no carregador */
+    static const char *fw_corpus[] = {
+        "/System/Library/Frameworks/AddressBook.framework/", "/System/Library/Frameworks/AdSupport.framework/",
+        "/System/Library/Frameworks/Automator.framework/", "/System/Library/Frameworks/DirectoryService.framework/",
+        "/System/Library/Frameworks/ExceptionHandling.framework/", "/System/Library/Frameworks/FileProvider.framework/",
+        "/System/Library/Frameworks/FSKit.framework/", "/System/Library/Frameworks/GameplayKit.framework/",
+        "/System/Library/Frameworks/Hypervisor.framework/", "/System/Library/Frameworks/ImageCaptureCore.framework/",
+        "/System/Library/Frameworks/InputMethodKit.framework/", "/System/Library/Frameworks/IOUSBHost.framework/",
+        "/System/Library/Frameworks/iTunesLibrary.framework/", "/System/Library/Frameworks/JavaRuntimeSupport.framework/",
+        "/System/Library/Frameworks/MetalFX.framework/", "/System/Library/Frameworks/ModelIO.framework/",
+        "/System/Library/Frameworks/OpenAL.framework/", "/System/Library/Frameworks/OpenCL.framework/",
+        "/System/Library/Frameworks/OSAKit.framework/", "/System/Library/Frameworks/ParavirtualizedGraphics.framework/",
+        "/System/Library/Frameworks/PCSC.framework/", "/System/Library/Frameworks/QTKit.framework/",
+        "/System/Library/Frameworks/ScreenTime.framework/", "/System/Library/Frameworks/SpriteKit.framework/",
+        "/System/Library/Frameworks/SystemExtensions.framework/",
+        "/System/Library/PrivateFrameworks/ApplePushService.framework/",
+        "/System/Library/PrivateFrameworks/AppServerSupport.framework/",
+        "/System/Library/PrivateFrameworks/AuthKit.framework/",
+        "/System/Library/PrivateFrameworks/DataDetectorsCore.framework/",
+        "/System/Library/PrivateFrameworks/FontServices.framework/",
+        "/System/Library/PrivateFrameworks/MobileDevice.framework/",
+    };
+    for (size_t i = 0; i < sizeof fw_corpus / sizeof *fw_corpus; i++) if (!strncmp(n, fw_corpus[i], strlen(fw_corpus[i]))) return 1;
+    static const char *usrlib[] = {
+        "/usr/lib/libncurses.5.4.dylib", "/usr/lib/libncurses.dylib", "/usr/lib/libcurses.dylib",
+        "/usr/lib/libpanel.5.4.dylib", "/usr/lib/libpanel.dylib",
+        "/usr/lib/libedit.3.dylib", "/usr/lib/libedit.dylib", "/usr/lib/libreadline.dylib",
+        "/usr/lib/libarchive.2.dylib", "/usr/lib/libffi.dylib", "/usr/lib/libpcap.A.dylib", "/usr/lib/libpcap.dylib",
+        "/usr/lib/liblzma.5.dylib", "/usr/lib/liblzma.dylib", "/usr/lib/libxslt.1.dylib",
+        "/usr/lib/libsasl2.2.dylib", "/usr/lib/libpam.2.dylib", "/usr/lib/libpam.1.dylib", "/usr/lib/libIOReport.dylib",
+        "/usr/lib/libunwind.dylib", "/usr/lib/libz.dylib",
+    };
+    for (size_t i = 0; i < sizeof usrlib / sizeof *usrlib; i++) if (!strcmp(n, usrlib[i])) return 1;
     return !strncmp(n, "/usr/lib/system/", 16);
 }
 static int is_bundled(const char *n) { return n[0] == '@'; }
