@@ -4,7 +4,7 @@
  *   - OpenCL: nenhuma plataforma (CL_PLATFORM_NOT_FOUND_KHR); o app cai no caminho de CPU;
  *   - vmnet e Hypervisor: sem a extensão de virtualização (VMNET_FAILURE, HV_UNSUPPORTED);
  *   - PC/SC (cartões inteligentes): SCARD_E_NO_SERVICE; libpcap: sem dispositivo de captura;
- *   - libxar: arquivo sem assinatura; Network.framework (nw_framer): sem protocolo próprio;
+ *   - libxar: arquivo sem assinatura (o nw_framer saiu daqui: é de verdade no nwnet.c);
  *   - DNS-SD: o mDNSResponder não roda (kDNSServiceErr_ServiceNotRunning, igual ao bunsys.c);
  *   - GLU (gluCheckExtension, gluUnProject) e VNImageRectForNormalizedRect: matemática de verdade;
  *   - o lote pequeno do libSystem.B (vis/strvis, wordexp, gcvt/fcvt, carg/cabs, tempnam, errc, htons...).
@@ -249,24 +249,6 @@ int xar_signature_get_x509certificate_data(void *s, int i, const u8 **data, u32 
 int xar_signature_copy_signed_data(void *s, u8 **data, u32 *len, u8 **sig, u32 *slen, long *off) {
     (void)s; if (data) *data = 0; if (len) *len = 0; if (sig) *sig = 0; if (slen) *slen = 0; if (off) *off = 0; return -1;
 }
-
-/* ================================================================ Network.framework: framers */
-void *nw_framer_create_definition(const char *id, u32 flags, void *start) { (void)id; (void)flags; (void)start; return 0; }
-void *nw_framer_create_options(void *def) { (void)def; return 0; }
-void *nw_framer_message_create(void *framer) { (void)framer; return 0; }
-void nw_framer_set_output_handler(void *f, void *h) { (void)f; (void)h; }
-void nw_framer_set_input_handler(void *f, void *h) { (void)f; (void)h; }
-void nw_framer_set_stop_handler(void *f, void *h) { (void)f; (void)h; }
-void nw_framer_set_cleanup_handler(void *f, void *h) { (void)f; (void)h; }
-void nw_framer_set_wakeup_handler(void *f, void *h) { (void)f; (void)h; }
-u8 nw_framer_parse_output(void *f, size_t min, size_t max, u8 *buf, void *parse) { (void)f; (void)min; (void)max; (void)buf; (void)parse; return 0; }
-u8 nw_framer_parse_input(void *f, size_t min, size_t max, u8 *buf, void *parse) { (void)f; (void)min; (void)max; (void)buf; (void)parse; return 0; }
-void nw_framer_deliver_input(void *f, const u8 *b, size_t n, void *msg, u8 complete) { (void)f; (void)b; (void)n; (void)msg; (void)complete; }
-u8 nw_framer_deliver_input_no_copy(void *f, size_t n, void *msg, u8 complete) { (void)f; (void)n; (void)msg; (void)complete; return 0; }
-void nw_framer_write_output(void *f, const u8 *b, size_t n) { (void)f; (void)b; (void)n; }
-void nw_framer_mark_ready(void *f) { (void)f; }
-void nw_framer_mark_failed_with_error(void *f, int err) { (void)f; (void)err; }
-void nw_framer_async(void *f, blk_t *b) { (void)f; if (b && b->invoke) b->invoke(b); }
 
 /* ================================================================ DNS-SD (igual ao bunsys.c: serviço parado) */
 #define kDNSServiceErr_ServiceNotRunning (-65563)
