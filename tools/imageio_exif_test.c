@@ -51,6 +51,31 @@ static size_t build_tiff(size_t base) {
     return ed + 86 - T;
 }
 
+/* TIFF little-endian com IFD0 -> Exif (ExifVersion, UserComment, LensSerialNumber) e GPS (LatitudeRef, Latitude,
+ * TimeStamp, ProcessingMethod, GPSVersion) */
+static void build_gps_tiff(void) {
+    memset(buf, 0, sizeof buf); len = 0; le = 1;
+    p8(0, 'I'); p8(1, 'I'); p16(2, 42); p32(4, 8);
+    p16(8, 2);                                            /* IFD0: Exif e GPS */
+    entry(10, 0x8769, 4, 1, 100);
+    entry(22, 0x8825, 4, 1, 300);
+    p32(34, 0);
+    p16(100, 3);                                          /* Exif */
+    entry(102, 0x9000, 7, 4, 0); memcpy(buf + 110, "0232", 4);
+    entry(114, 0x9286, 7, 13, 200); memcpy(buf + 200, "ASCII\0\0\0Teste", 13); len = 213;
+    entry(126, 0xA435, 2, 8, 220); pstr(220, "LS12345");
+    p32(138, 0);
+    p16(300, 5);                                          /* GPS */
+    entry(302, 0x0000, 1, 4, 0); p8(310, 2); p8(311, 3); p8(312, 0); p8(313, 0);
+    entry(314, 0x0001, 2, 2, 0); p8(322, 'N'); p8(323, 0);
+    entry(326, 0x0002, 5, 3, 400);
+    p32(400, 37); p32(404, 1); p32(408, 46); p32(412, 1); p32(416, 3036); p32(420, 100);
+    entry(338, 0x0007, 5, 3, 430);
+    p32(430, 18); p32(434, 1); p32(438, 56); p32(442, 1); p32(446, 9); p32(450, 1);
+    entry(350, 0x001B, 7, 11, 460); memcpy(buf + 460, "ASCII\0\0\0GPS", 11); if (len < 471) len = 471;
+    p32(362, 0);
+}
+
 int main(void) {
     mos_exif x;
     /* JPEG: SOI, APP1 "Exif\0\0" + TIFF, EOI */
@@ -94,6 +119,28 @@ int main(void) {
     CHECK(e && e->num[0] == 6, "big-endian: Orientation = 6");
     e = mos_exif_find(&x, EXIF_IFD_EXIF, 0x8827);
     CHECK(e && e->num[0] == 200, "big-endian: ISO 200");
+
+    /* GPS IFD, ExifVersion e os textos com código de caracteres */
+    build_gps_tiff();
+    CHECK(mos_exif_parse(buf, len, &x) == 0, "TIFF com GPS");
+    e = mos_exif_find(&x, EXIF_IFD_GPS, 0x0001);
+    CHECK(e && e->kind == EXIF_STR && !strcmp(e->str, "N"), "GPS LatitudeRef = N");
+    e = mos_exif_find(&x, EXIF_IFD_GPS, 0x0002);
+    CHECK(e && e->nnum == 3 && e->num[0] == 37 && e->num[1] == 46 && fabs(e->num[2] - 30.36) < 1e-12, "GPS Latitude 37 46 30,36");
+    e = mos_exif_find(&x, EXIF_IFD_GPS, 0x0007);
+    CHECK(e && e->nnum == 3 && e->num[0] == 18 && e->num[2] == 9, "GPS TimeStamp 18:56:09");
+    e = mos_exif_find(&x, EXIF_IFD_GPS, 0x001B);
+    CHECK(e && e->kind == EXIF_STR && !strcmp(e->str, "GPS"), "GPS ProcessingMethod sem o código ASCII");
+    e = mos_exif_find(&x, EXIF_IFD_GPS, 0x0000);
+    CHECK(e && e->nnum == 4 && e->num[0] == 2 && e->num[1] == 3, "GPSVersion 2.3.0.0");
+    e = mos_exif_find(&x, EXIF_IFD_EXIF, 0x9000);
+    CHECK(e && e->kind == EXIF_NUM && e->nnum == 3 && e->num[0] == 2 && e->num[1] == 3 && e->num[2] == 2, "ExifVersion (2, 3, 2)");
+    e = mos_exif_find(&x, EXIF_IFD_EXIF, 0x9286);
+    CHECK(e && e->kind == EXIF_STR && !strcmp(e->str, "Teste"), "UserComment sem o código ASCII");
+    e = mos_exif_find(&x, EXIF_IFD_EXIF, 0xA435);
+    CHECK(e && !strcmp(e->str, "LS12345"), "LensSerialNumber");
+    CHECK(!strcmp(mos_exif_name(EXIF_IFD_GPS, 0x0014), "DestLat") && !strcmp(mos_exif_name(EXIF_IFD_GPS, 0x0000), "GPSVersion"),
+          "nomes do GPS como no ImageIO");
 
     /* sem EXIF e truncado */
     uint8_t plain[] = {0xFF, 0xD8, 0xFF, 0xDB, 0x00, 0x04, 0, 0, 0xFF, 0xD9};

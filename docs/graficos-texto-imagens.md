@@ -365,3 +365,65 @@ estilo, tabulação, truncagem, run delegate, nomes/idiomas de uma fonte real re
   sublinhado do post, caixa do head), conferidas com o FreeType em 5 fontes (`tools/ct_outline_host.py`). Ruby
   desenhado: acima, abaixo e inline, os 7 alinhamentos, `ScaleToFit`, overhang (None/Start/End abrem espaço em volta da
   base), a linha mais alta pelo ruby e as posições do `CTRun` com o espaço do overhang (`tools/coretext_host.c`, 10 casos).
+
+### Passo 9 — lacunas do corpus: Swift overlay, GPS, chaves públicas e SPI (branch `claude/pend-mariana`, 13 dez. 2026)
+
+O que entrou, por framework. "Medido" diz onde foi conferido; nada aqui rodou na VM.
+
+- **libswiftCoreGraphics** (`userland/sdk/swift-objc/CoreGraphics/CGTypesAPI.swift`): os 22 símbolos `$s...` que o
+  corpus importa (`CGColor.white`, `CGMutablePath.addEllipse/addRoundedRect/addLines`, `CGPath.copy(strokingWithWidth:)`,
+  `CGPath.union(_:using:)`, `debugDescription` de `CGRect/CGPoint/CGSize`...). Medido: o overlay compila em x86_64 e
+  arm64 com o `swift-frontend` do Xcode, e os 22 nomes estão no `nm` do resultado.
+- **ImageIO**: dicionário `{GPS}` do EXIF (IFD 0x8825): latitude/longitude/destino em graus decimais, `TimeStamp` em
+  `HH:MM:SS`, `GPSVersion` como array, `ProcessingMethod` e `UserComment` como texto (sem o código de 8 bytes do
+  charset). ~60 tags Exif/TIFF novas. `imageio_keys.c`: as 565 chaves públicas `kCGImageProperty*`/`kCGImageMetadata*`
+  do SDK (valor = nome sem o prefixo do grupo, com as exceções da Apple: `{MakerCanon}`, `Caption/Abstract`,
+  `DestLat`...). SPI: `CGImageSourceGetTypeWithData`, `CGImageSourceSetAllowableTypes` (filtra o tipo detectado),
+  `CGImageSourceDisableHardwareDecoding`/`EnableRestrictedDecoding` (aceitas, sem efeito: não há decodificador de
+  hardware). Medido: `tools/imageio_exif_test.c` 28 ok/0 falhas (caso GPS novo) e `tools/imageio_cf_host.c` ok/0
+  falhas (casos 3b `{GPS}` e 3c SPI), ambos no macOS.
+- **PDFKit** (`pdfkit.c`): as metaclasses exportadas (`OBJC_METACLASS_$_PDFView`, `PDFDocument`, `PDFPage`,
+  `PDFAnnotation`...) e as 84 constantes que faltavam (chaves de widget/anotação, modos de destaque, finais de linha,
+  ícones de texto, subtipos `/Btn /Ch /Sig /Tx`, `PDFPageImageInitializationOption*`, `kPDFDestinationUnspecifiedValue
+  = FLT_MAX`). Medido: `nm` do objeto. As `PDFPageImageInitializationOption*` têm o próprio nome como valor (não
+  conferido com a Apple).
+- **ColorSync** (`colorsync_more.inc`): 114 chaves; `ColorSyncAPIVersion`, `ProfileCopyTagSignatures`,
+  `CreateMutableCopy`, `CreateWithURLAndOptions`, `IsMatrixBased/IsPQBased/IsHLGBased/IsWideGamut` (área xy >
+  1,1× sRGB), `EstimateGamma`, a tabela `vcgt` (`CreateDisplayTransferTablesFromVCGT`,
+  `GetDisplayTransferFormulaFromVCGT`), `IterateInstalledProfiles` (varre `~/Library`, `/Library` e
+  `/System/Library` `ColorSync/Profiles`), `ProfileInstall/Uninstall`, propriedades do transform, o CMM embutido
+  ("Apple CMM"). **Só no processo**: `RegisterDevice`/`DeviceSetCustomProfiles` (não há daemon de dispositivos).
+  **Stubs**: `ColorSyncCMMCreate` (NULL), `CreateLink`, as funções de `HeadroomAdaptiveGainCurve`;
+  `CreateWithDisplayID` devolve sRGB. As chaves que o SDK não documenta têm o valor `com.apple.ColorSync.<Nome>`
+  (padrão das documentadas, não conferido um a um). Medido: compila em x86_64/arm64, `nm` com todos os nomes públicos.
+- **CoreGraphics SPI** (`cg_spi2.inc`): getters das opções de fonte, `GetBaseCTM`, `SetCompositeOperation` (mapeada
+  para blend mode), `CGGState*`, `CGContextDelegate*` (o `CreateWithDelegate` devolve NULL),
+  `CGPathAddContinuousRoundedRect` (cantos "squircle" de 3 cúbicas), `AddUnevenCornersRoundedRect`,
+  `CGImageWriteToFile` (PNG pelo ImageIO), `CGColorTransform*`, `CGIOSurfaceContext*` (sobre o
+  `IOSurfaceGetBaseAddress`). **Sem efeito**: `CGDataProviderSetProperty`, `CGImageSetCachingFlags` (guardado e
+  devolvido), `SetStyle` (guardado); **NULL**: `CGDataProviderCreateMultiRangeDirectAccess`.
+- **CoreGraphics público** (`cg_pub.inc`): `CGPDFDocumentGet{Media,Crop,Bleed,Trim,Art}Box`/`GetRotationAngle` (pela
+  página), `CGColorSpaceCreateWithColorSyncProfile`, `CGColorConversionInfoCreateFromListWithArguments`,
+  `CGPDFTagTypeGetName` (nomes da ISO 32000). Sem HDR: `CGColorCreateWithContentHeadroom` cria a cor comum,
+  `CGColorGetContentHeadroom` devolve 1, `CreateForToneMapping` é a conversão sem tone mapping. **Stubs**:
+  `CGFontCreatePostScriptEncoding/Subset` (NULL), `CGColorConversionInfoConvertData` (false).
+- **Core Text SPI** (`coretext_spi.inc`): glifos por intervalo de code points e verticais (iguais aos horizontais: o
+  mOS não aplica `vert`), `CTFontCreateForCharactersWithLanguage(AndOption)` com o comprimento coberto,
+  `CTFontDescriptorCreateForCSSFamily` (`system-ui`, `-apple-system`, `ui-*`; `ui-monospace` → Menlo),
+  `CreateLastResort` (a fonte do sistema), `CreateWithTextStyle`, `CTLineCreateWithUniCharProvider` e
+  `CTTypesetterCreateWithUniCharProviderAndOptions` (os trechos viram um NSAttributedString). Respostas fixas
+  coerentes com as fontes do mOS: `CopyColorGlyphCoverage` NULL, `IsAppleColorEmoji` false, tamanho sbix zero,
+  `CTRunGetInitialAdvance` zero, `SetCompositionLanguage` ignorado. As assinaturas dessas SPI seguem o uso no
+  WebKit/Blink; não há header público para conferir.
+- **ImageKit** (`imagekit.c`): as 86 constantes NSString dos headers (`IKPictureTaker*Key`, `IKImageBrowser*`,
+  `IKFilterBrowser*`...), valor = o próprio nome. As classes continuam cascas (`classes_corpus.c`).
+
+Verificação deste passo: cada `.c` mudado compilado com as flags x86_64 freestanding do `tools/build.sh` e com as
+arm64 do `tools/build-libsystem-arm64.sh`, sem erro. **Não rodados**: o build completo, o QEMU, o `machocheck`, os
+testes `imageio_host.py`/`colorsync_host.py` (o host não tem PIL) e `pdfkit_host`/`cg_context_test`/`coretext_host`
+(só ligam em Linux ELF; no macOS faltam `__CFConstantStringClassReference` e o `objc_msgSend` do harness).
+
+Fica para depois: HEIC/HEIF/AVIF (passo 3 do plano), `CTFontShapeGlyphs`/`TransformGlyphsWithLanguage`,
+`CGPathIntersectsRect` e `CGPDFPageLayoutGetAreaOfInterestAtPoint` (assinatura não confirmada), a árvore de estrutura
+do `CGPDFContext` (macOS 27) e o `CGRenderingBuffer`/`CGBitmapContextCreateAdaptive` (macOS 26). Os `CPS*` são da
+frente de processos.

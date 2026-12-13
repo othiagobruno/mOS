@@ -109,6 +109,9 @@ typedef struct {
     cx_class_t *isa; u32 magic;
     cs_prof src, dst;
     int ok;
+    void *seq;                   /* a sequência de perfis recebida (ColorSyncTransformGetProfileSequence) */
+    void *props;                 /* ColorSyncTransformSetProperty */
+    u32 sspace, dspace;          /* espaços da fonte e do destino (kColorSyncTransformInfo) */
 } csxf_t;
 #define CSP_MAGIC 0x43535046u
 #define CSX_MAGIC 0x43535846u
@@ -130,6 +133,8 @@ static void xf_dealloc(id self, SEL s) {
     csxf_t *x = (csxf_t *)self;
     cs_free(&x->src);
     cs_free(&x->dst);
+    if (x->seq) CFRelease(x->seq);
+    if (x->props) CFRelease(x->props);
     x->magic = 0;
     cx_object_free(self);
 }
@@ -393,6 +398,9 @@ void *ColorSyncTransformCreate(void *seq, void *options) {
     ok = ok && prof_engine(pd, intent_of(last, pd), &x->dst) == 0;
     if (!ok) { x->magic = 0; CFRelease(x); return 0; }
     x->ok = 1;
+    x->seq = CFRetain(seq);
+    x->sspace = ps->prof.space;
+    x->dspace = pd->prof.space;
     return x;
 }
 /* um componente lido/gravado na profundidade pedida */
@@ -526,6 +534,7 @@ char *getenv(const char *name);
 int snprintf(char *b, size_t n, const char *f, ...);
 int mkdir(const char *p, int m);
 ssize_t write(int fd, const void *b, size_t n);
+static void *cs_custom;                  /* perfis próprios do monitor (ColorSyncDeviceSetCustomProfiles) */
 static void *cs_display_url(void) {
     static char path[512];
     if (!path[0]) {
@@ -567,7 +576,7 @@ void *ColorSyncDeviceCopyDeviceInfo(const void *deviceClass, const void *deviceI
     CFDictionarySetValue(info, kColorSyncDeviceID, dev);
     CFDictionarySetValue(info, kColorSyncDeviceDescription, CFStringCreateWithCString(0, "mOS Display", 0x08000100));
     CFDictionarySetValue(info, kColorSyncFactoryProfiles, fact);
-    CFDictionarySetValue(info, kColorSyncCustomProfiles, CFDictionaryCreateMutable(0, 0, 0, 0));
+    CFDictionarySetValue(info, kColorSyncCustomProfiles, cs_custom ? cs_custom : CFDictionaryCreateMutable(0, 0, 0, 0));
     CFDictionarySetValue(info, kColorSyncDeviceUserScope, CFStringCreateWithCString(0, "kCFPreferencesAnyUser", 0x08000100));
     CFDictionarySetValue(info, kColorSyncDeviceHostScope, CFStringCreateWithCString(0, "kCFPreferencesCurrentHost", 0x08000100));
     return info;
@@ -586,3 +595,5 @@ void ColorSyncIterateDeviceProfiles(cs_iter_fn fn, void *userInfo) {
     CFDictionarySetValue(d, kColorSyncDeviceProfileIsCurrent, kCFBooleanTrue);
     (void)fn(d, userInfo);
 }
+
+#include "colorsync_more.inc"

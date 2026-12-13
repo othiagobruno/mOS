@@ -384,11 +384,22 @@ static isrc_t *src_new(u8 *bytes, usize n, int final, void *opts) {
     if (h) { usize k = strlen(h); if (k > 63) k = 63; memcpy(s->hint, h, k); s->hint[k] = 0; }
     return s;
 }
+/* CGImageSourceSetAllowableTypes (macOS 14.2): lista de UTIs que o processo aceita decodificar; vazia = todas.
+ * Um tipo fora da lista não decodifica (a fonte fica com status de formato desconhecido, como no macOS). */
+long CFArrayGetCount(void *a);
+void *CFArrayGetValueAtIndex(void *a, long i);
+static char iio_allowed[16][48];
+static int iio_nallowed, iio_allow_set;
+static int iio_type_allowed(const char *uti) {
+    if (!iio_allow_set || !uti) return 1;
+    for (int i = 0; i < iio_nallowed; i++) if (!strcmp(iio_allowed[i], uti)) return 1;
+    return 0;
+}
 static int src_ensure(isrc_t *s) {
     if (!s) return 0;
     if (s->tried) return s->ok;
     s->tried = 1;
-    s->ok = s->n && iio_decode(s->bytes, s->n, &s->img) == 0;
+    s->ok = s->n && iio_type_allowed(iio_sniff(s->bytes, s->n)) && iio_decode(s->bytes, s->n, &s->img) == 0;
     return s->ok;
 }
 static u8 *dup_bytes(const u8 *p, usize n) {
@@ -454,6 +465,41 @@ const void *CGImageSourceGetType(void *src) {
     const char *u = src_uti(as_src(src));
     return u ? uti_cfstr(u) : 0;
 }
+/* SPI do ImageIO (WebKit): o tipo direto dos bytes, sem criar a fonte. isComplete diz se os bytes bastaram para decidir
+ * (com menos de 16 bytes e sem tipo reconhecido, ainda pode ser qualquer um). Não é "Copy": constante estável. */
+const void *CGImageSourceGetTypeWithData(void *data, void *hint, bool *isComplete) {
+    const u8 *p = data ? CFDataGetBytePtr(data) : 0;
+    long n = data ? CFDataGetLength(data) : 0;
+    const char *u = p && n > 0 ? iio_sniff(p, (usize)n) : 0;
+    if (isComplete) *isComplete = u || n >= 16;
+    if (!u && hint && str_of(hint)) {
+        const void *h = uti_cfstr(str_of(hint));
+        if (h) return h;
+    }
+    return u ? uti_cfstr(u) : 0;
+}
+/* lista de UTIs aceitas (CFArray de CFString); NULL ou vazia volta a aceitar todas. 0 = noErr, -50 = paramErr */
+int CGImageSourceSetAllowableTypes(void *types) {
+    if (!types) { iio_allow_set = 0; iio_nallowed = 0; return 0; }
+    long n = CFArrayGetCount(types);
+    if (n < 0) return -50;
+    iio_nallowed = 0;
+    for (long i = 0; i < n && iio_nallowed < 16; i++) {
+        const char *u = str_of(CFArrayGetValueAtIndex(types, i));
+        if (!u) return -50;
+        usize k = strlen(u);
+        if (k >= sizeof iio_allowed[0]) k = sizeof iio_allowed[0] - 1;
+        memcpy(iio_allowed[iio_nallowed], u, k);
+        iio_allowed[iio_nallowed++][k] = 0;
+    }
+    iio_allow_set = n > 0;
+    return 0;
+}
+/* o mOS decodifica tudo em software e os decodificadores já são os "restritos" (sem formatos fora da lista de
+ * iio_read_types): as duas chaves de processo ficam registradas e não mudam o resultado */
+static int iio_hw_disabled, iio_restricted;
+void CGImageSourceDisableHardwareDecoding(void) { iio_hw_disabled = 1; }
+void CGImageSourceEnableRestrictedDecoding(void) { iio_restricted = 1; }
 size_t CGImageSourceGetCount(void *src) {
     isrc_t *s = as_src(src);
     return src_ensure(s) ? (size_t)s->img.nframes : 0;
@@ -557,9 +603,25 @@ static void exif_into(void *d, const mos_exif *x, int ifd) {
         const char *name = mos_exif_name(ifd, e->tag);
         if (!name) continue;
         void *k = cfs(name), *v = 0;
-        if (e->kind == EXIF_STR) v = cfs(e->str);
+        int gps_deg = ifd == EXIF_IFD_GPS && (e->tag == 0x0002 || e->tag == 0x0004 || e->tag == 0x0014 || e->tag == 0x0016);
+        if (gps_deg && e->kind == EXIF_NUM) {
+            /* graus, minutos, segundos -> graus decimais (o ImageIO devolve um número só; o sinal fica no ...Ref) */
+            double g = e->num[0] + (e->nnum > 1 ? e->num[1] / 60 : 0) + (e->nnum > 2 ? e->num[2] / 3600 : 0);
+            v = num_d(g);
+        } else if (ifd == EXIF_IFD_GPS && e->tag == 0x0007 && e->kind == EXIF_NUM && e->nnum >= 3) {
+            /* hora UTC: "HH:MM:SS" (com centésimos se houver fração) */
+            char b[32];
+            int hh = (int)e->num[0], mm = (int)e->num[1], ss = (int)e->num[2];
+            int cs = (int)((e->num[2] - ss) * 100 + 0.5);
+            b[0] = (char)('0' + hh / 10 % 10); b[1] = (char)('0' + hh % 10); b[2] = ':';
+            b[3] = (char)('0' + mm / 10 % 10); b[4] = (char)('0' + mm % 10); b[5] = ':';
+            b[6] = (char)('0' + ss / 10 % 10); b[7] = (char)('0' + ss % 10); b[8] = 0;
+            if (cs > 0 && cs < 100) { b[8] = '.'; b[9] = (char)('0' + cs / 10); b[10] = (char)('0' + cs % 10); b[11] = 0; }
+            v = cfs(b);
+        } else if (e->kind == EXIF_STR) v = cfs(e->str);
         else if (e->kind == EXIF_BYTES) v = CFDataCreate(0, e->bytes, (long)e->nbytes);
-        else if (e->nnum == 1 && e->tag != 0x8827 && e->tag != 0xA432) v = num_d(e->num[0]);
+        else if (e->nnum == 1 && !(ifd == EXIF_IFD_EXIF && (e->tag == 0x8827 || e->tag == 0xA432)) &&
+                 !(ifd == EXIF_IFD_GPS && e->tag == 0x0000)) v = num_d(e->num[0]);
         else {
             const void *vs[4];
             for (int j = 0; j < e->nnum; j++) vs[j] = num_d(e->num[j]);
@@ -628,6 +690,13 @@ void *CGImageSourceCopyPropertiesAtIndex(void *src, size_t i, void *opts) {
             exif_into(ex, &x, EXIF_IFD_EXIF);
             ntiff = 1;
             put(d, kCGImagePropertyExifDictionary, ex);
+            int ngps = 0;
+            for (int g = 0; g < x.n; g++) ngps += x.e[g].ifd == EXIF_IFD_GPS;
+            if (ngps) {
+                void *gd = CFDictionaryCreateMutable(0, 0, 0, 0);
+                exif_into(gd, &x, EXIF_IFD_GPS);
+                put(d, kCGImagePropertyGPSDictionary, gd);
+            }
         }
     }
     if (!strcmp(u, "public.tiff")) {

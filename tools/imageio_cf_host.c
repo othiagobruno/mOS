@@ -1,7 +1,9 @@
 /*
  * Teste de host da casca CF do ImageIO (userland/libsystem/imageio_cf.inc) com uma CF mínima.
- *   gcc -O1 -DIIO_CF_HOST -Iuserland/libsystem -Itools tools/imageio_cf_host.c userland/libsystem/imageio.c -lz -lm -o /tmp/imageio_cf_host && /tmp/imageio_cf_host
+ *   gcc -O1 -DIIO_CF_HOST -Iuserland/libsystem -Itools tools/imageio_cf_host.c userland/libsystem/imageio.c \
+ *     userland/libsystem/iio_xmp.c -lz -lm -o /tmp/imageio_cf_host && /tmp/imageio_cf_host
  */
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -153,11 +155,15 @@ void *CGImageSourceCreateImageAtIndex(void *, size_t, void *);
 void *CGImageSourceCreateThumbnailAtIndex(void *, size_t, void *);
 void *CGImageSourceCopyTypeIdentifiers(void);
 u64 CGImageSourceGetTypeID(void);
+const void *CGImageSourceGetTypeWithData(void *, void *, bool *);
+int CGImageSourceSetAllowableTypes(void *);
 extern const void *kCGImagePropertyPixelWidth, *kCGImagePropertyPixelHeight, *kCGImagePropertyHasAlpha, *kCGImagePropertyOrientation,
     *kCGImagePropertyGIFDictionary, *kCGImagePropertyGIFDelayTime, *kCGImagePropertyGIFLoopCount, *kCGImagePropertyDPIWidth,
     *kCGImageDestinationLossyCompressionQuality, *kCGImageSourceCreateThumbnailFromImageAlways, *kCGImageSourceThumbnailMaxPixelSize,
     *kCGImageSourceCreateThumbnailWithTransform, *kCGImagePropertyColorModel, *kCGImageDestinationBackgroundColor,
-    *kCGImagePropertyTIFFDictionary, *kCGImagePropertyTIFFCompression, *kCGImageDestinationImageMaxPixelSize;
+    *kCGImagePropertyTIFFDictionary, *kCGImagePropertyTIFFCompression, *kCGImageDestinationImageMaxPixelSize,
+    *kCGImagePropertyGPSDictionary, *kCGImagePropertyGPSLatitude, *kCGImagePropertyGPSLatitudeRef, *kCGImagePropertyGPSTimeStamp,
+    *kCGImagePropertyGPSAltitude;
 
 static int fails;
 #define CHECK(c, m) do { if (!(c)) { printf("FALHA %s\n", m); fails++; } else printf("ok   %s\n", m); } while (0)
@@ -269,6 +275,54 @@ int main(void) {
     CFDictionarySetValue(to, kCGImageSourceThumbnailMaxPixelSize, N(8));
     img_t *th = CGImageSourceCreateThumbnailAtIndex(src, 0, to);
     CHECK(th && th->w == 4 && th->h == 8, "miniatura girada 4x8");
+
+    /* 3b. {GPS}: um APP1 Exif com IFD GPS posto logo depois do SOI do JPEG acima */
+    {
+        static const u8 tif[] = {
+            'I', 'I', 42, 0, 8, 0, 0, 0,
+            1, 0, 0x25, 0x88, 4, 0, 1, 0, 0, 0, 26, 0, 0, 0, 0, 0, 0, 0,   /* IFD0: ponteiro GPS -> 26 */
+            4, 0,                                                       /* GPS: 4 entradas */
+            1, 0, 2, 0, 2, 0, 0, 0, 'S', 0, 0, 0,                         /* LatitudeRef "S" */
+            2, 0, 5, 0, 3, 0, 0, 0, 80, 0, 0, 0,                          /* Latitude -> 80 */
+            7, 0, 5, 0, 3, 0, 0, 0, 104, 0, 0, 0,                         /* TimeStamp -> 104 */
+            6, 0, 5, 0, 1, 0, 0, 0, 128, 0, 0, 0,                         /* Altitude -> 128 */
+            0, 0, 0, 0,
+            23, 0, 0, 0, 1, 0, 0, 0, 30, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0,   /* 23 30 0 */
+            18, 0, 0, 0, 1, 0, 0, 0, 56, 0, 0, 0, 1, 0, 0, 0, 9, 0, 0, 0, 1, 0, 0, 0,   /* 18:56:09 */
+            0xE8, 3, 0, 0, 10, 0, 0, 0};                                                /* 100,0 m */
+        data_t *jd = data;
+        size_t seg = sizeof tif + 8, nn = (size_t)jd->n + 2 + seg;
+        u8 *b = malloc(nn);
+        memcpy(b, jd->b, 2);
+        b[2] = 0xFF; b[3] = 0xE1; b[4] = (u8)(seg >> 8); b[5] = (u8)seg;
+        memcpy(b + 6, "Exif\0\0", 6);
+        memcpy(b + 12, tif, sizeof tif);
+        memcpy(b + 12 + sizeof tif, jd->b + 2, (size_t)jd->n - 2);
+        void *gsrc = CGImageSourceCreateWithData(CFDataCreate(0, b, (long)nn), 0);
+        void *gp = CGImageSourceCopyPropertiesAtIndex(gsrc, 0, 0);
+        void *g = gp ? CFDictionaryGetValue(gp, kCGImagePropertyGPSDictionary) : 0;
+        CHECK(g != 0, "{GPS} presente");
+        CHECK(g && fabs(numv(g, kCGImagePropertyGPSLatitude) - 23.5) < 1e-9, "GPS Latitude em graus decimais (23,5)");
+        void *lr = g ? CFDictionaryGetValue(g, kCGImagePropertyGPSLatitudeRef) : 0;
+        CHECK(lr && !strcmp(cx_cstr(lr), "S"), "GPS LatitudeRef S");
+        void *ts = g ? CFDictionaryGetValue(g, kCGImagePropertyGPSTimeStamp) : 0;
+        CHECK(ts && !strcmp(cx_cstr(ts), "18:56:09"), "GPS TimeStamp 18:56:09");
+        CHECK(g && fabs(numv(g, kCGImagePropertyGPSAltitude) - 100) < 1e-9, "GPS Altitude 100");
+        free(b);
+    }
+
+    /* 3c. SPI: tipo direto dos bytes e lista de tipos aceitos */
+    {
+        bool comp = 0;
+        const void *ty = CGImageSourceGetTypeWithData(data, 0, &comp);
+        CHECK(ty && !strcmp(cx_cstr((id)ty), "public.jpeg") && comp, "GetTypeWithData: public.jpeg, completo");
+        CHECK(!CGImageSourceGetTypeWithData(CFDataCreate(0, (const u8 *)"ab", 2), 0, &comp) && !comp, "2 bytes: sem tipo, incompleto");
+        const void *only_png[] = {S("public.png")};
+        CHECK(CGImageSourceSetAllowableTypes(CFArrayCreate(0, only_png, 1, 0)) == 0, "SetAllowableTypes(png)");
+        CHECK(CGImageSourceGetCount(CGImageSourceCreateWithData(data, 0)) == 0, "JPEG fora da lista não decodifica");
+        CGImageSourceSetAllowableTypes(0);
+        CHECK(CGImageSourceGetCount(CGImageSourceCreateWithData(data, 0)) == 1, "lista NULL: aceita de novo");
+    }
 
     /* 4. TIFF por URL, duas páginas, LZW pedido em {TIFF} */
     void *url = S("/tmp/mariana-cf.tif");

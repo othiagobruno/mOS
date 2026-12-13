@@ -49,9 +49,7 @@ extension _MOSCFFactoryInitializable where Self == CGColor {
         guard let c = _mosTake(CGColorCreate(space, components)) else { return nil }
         self = c
     }
-    @_alwaysEmitIntoClient public init(red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat) {
-        self = _mosTake(CGColorCreateSRGB(red, green, blue, alpha))
-    }
+    // init(red:green:blue:alpha:) é o CGColorCreateGenericRGB (swift_name no cabeçalho, como nas API notes da Apple)
     @_alwaysEmitIntoClient public init(srgbRed red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat) {
         self = _mosTake(CGColorCreateSRGB(red, green, blue, alpha))
     }
@@ -119,8 +117,9 @@ extension _MOSCFFactoryInitializable where Self == CGMutablePath {
     @_alwaysEmitIntoClient public init() { self = _mosTake(CGPathCreateMutable()) }
 }
 extension CGMutablePath {
-    // addLine, addQuadCurve, addCurve e addArc(center:...) têm símbolo próprio no libswiftCoreGraphics da Apple (os
-    // binários os importam): aqui também, sem @_alwaysEmitIntoClient
+    // addLine, addQuadCurve, addCurve, addArc(center:...), addRects, addEllipse, addRoundedRect, addRelativeArc e
+    // addLines têm símbolo próprio no libswiftCoreGraphics da Apple (os binários os importam): aqui também, sem
+    // @_alwaysEmitIntoClient
     public func addLine(to point: CGPoint, transform: CGAffineTransform = .identity) {
         var t = transform; CGPathAddLineToPoint(self, &t, point.x, point.y)
     }
@@ -134,13 +133,12 @@ extension CGMutablePath {
     @_alwaysEmitIntoClient public func addRect(_ rect: CGRect, transform: CGAffineTransform = .identity) {
         var t = transform; CGPathAddRect(self, &t, rect)
     }
-    @_alwaysEmitIntoClient public func addRects(_ rects: [CGRect], transform: CGAffineTransform = .identity) {
-        for r in rects { addRect(r, transform: transform) }
+    public func addRects(_ rects: [CGRect], transform: CGAffineTransform = .identity) {
+        var t = transform; CGPathAddRects(self, &t, rects, rects.count)
     }
-    @_alwaysEmitIntoClient public func addEllipse(in rect: CGRect, transform: CGAffineTransform = .identity) {
+    public func addEllipse(in rect: CGRect, transform: CGAffineTransform = .identity) {
         var t = transform; CGPathAddEllipseInRect(self, &t, rect)
     }
-    @_alwaysEmitIntoClient
     public func addRoundedRect(in rect: CGRect, cornerWidth: CGFloat, cornerHeight: CGFloat, transform: CGAffineTransform = .identity) {
         var t = transform; CGPathAddRoundedRect(self, &t, rect, cornerWidth, cornerHeight)
     }
@@ -148,17 +146,14 @@ extension CGMutablePath {
                        transform: CGAffineTransform = .identity) {
         var t = transform; CGPathAddArc(self, &t, center.x, center.y, radius, startAngle, endAngle, clockwise)
     }
-    @_alwaysEmitIntoClient
     public func addRelativeArc(center: CGPoint, radius: CGFloat, startAngle: CGFloat, delta: CGFloat, transform: CGAffineTransform = .identity) {
         var t = transform; CGPathAddRelativeArc(self, &t, center.x, center.y, radius, startAngle, delta)
     }
     @_alwaysEmitIntoClient public func addPath(_ path: CGPath, transform: CGAffineTransform = .identity) {
         var t = transform; CGPathAddPath(self, &t, path)
     }
-    @_alwaysEmitIntoClient public func addLines(between points: [CGPoint], transform: CGAffineTransform = .identity) {
-        guard let first = points.first else { return }
-        move(to: first, transform: transform)
-        for p in points.dropFirst() { addLine(to: p, transform: transform) }
+    public func addLines(between points: [CGPoint], transform: CGAffineTransform = .identity) {
+        var t = transform; CGPathAddLines(self, &t, points, points.count)
     }
 }
 
@@ -201,5 +196,115 @@ extension CGContext {
     public var textPosition: CGPoint {
         get { _mosCGContextGetTextPosition(self) }
         set { _mosCGContextSetTextPosition(self, newValue.x, newValue.y) }
+    }
+}
+
+// MARK: - API com símbolo próprio no libswiftCoreGraphics da Apple (os binários importam estes nomes)
+
+// CGColor.white/black/clear: as cores constantes do CGColorGetConstantColor (as mesmas instâncias que o C devolve)
+@_silgen_name("CGColorGetConstantColor") internal func _mosCGColorGetConstantColor(_ name: CFString) -> Unmanaged<CGColor>?
+@_silgen_name("kCGColorWhite") internal var _mosKCGColorWhite: CFString
+@_silgen_name("kCGColorBlack") internal var _mosKCGColorBlack: CFString
+@_silgen_name("kCGColorClear") internal var _mosKCGColorClear: CFString
+
+extension CGColor {
+    public static var white: CGColor {
+        _mosCGColorGetConstantColor(_mosKCGColorWhite)?.takeUnretainedValue() ?? CGColor(gray: 1, alpha: 1)
+    }
+    public static var black: CGColor {
+        _mosCGColorGetConstantColor(_mosKCGColorBlack)?.takeUnretainedValue() ?? CGColor(gray: 0, alpha: 1)
+    }
+    public static var clear: CGColor {
+        _mosCGColorGetConstantColor(_mosKCGColorClear)?.takeUnretainedValue() ?? CGColor(gray: 0, alpha: 0)
+    }
+}
+
+// #colorLiteral(red:green:blue:alpha:) com CGColor: o _CGColorInitTrampoline do overlay da Apple
+public protocol _CGColorInitTrampoline {
+    init(red: CGFloat, green: CGFloat, blue: CGFloat, alpha: CGFloat)
+}
+extension _CGColorInitTrampoline {
+    public init(_colorLiteralRed red: Float, green: Float, blue: Float, alpha: Float) {
+        self.init(red: CGFloat(red), green: CGFloat(green), blue: CGFloat(blue), alpha: CGFloat(alpha))
+    }
+}
+extension CGColor: _CGColorInitTrampoline {}
+
+// CGPoint/CGSize/CGRect: debugDescription como no overlay da Apple ("(x, y)", "(w, h)", "(x, y, w, h)")
+extension CGPoint: CustomDebugStringConvertible {
+    public var debugDescription: String { "(\(x), \(y))" }
+}
+extension CGSize: CustomDebugStringConvertible {
+    public var debugDescription: String { "(\(width), \(height))" }
+}
+extension CGRect: CustomDebugStringConvertible {
+    public var debugDescription: String { "(\(origin.x), \(origin.y), \(size.width), \(size.height))" }
+}
+
+// CGPath: traço e operações booleanas (macOS 13+), sobre as funções C de coregraphics.c e cg_pathbool.c
+extension CGPath {
+    public func copy(strokingWithWidth lineWidth: CGFloat, lineCap: CGLineCap, lineJoin: CGLineJoin, miterLimit: CGFloat,
+                     transform: CGAffineTransform = .identity) -> CGPath {
+        var t = transform
+        return _mosTake(CGPathCreateCopyByStrokingPath(self, &t, lineWidth, lineCap, lineJoin, miterLimit)) ?? CGPath(rect: .null, transform: nil)
+    }
+    public func normalized(using rule: CGPathFillRule = .winding) -> CGPath {
+        _mosTake(CGPathCreateCopyByNormalizing(self, rule == .evenOdd)) ?? self
+    }
+    public func union(_ other: CGPath, using rule: CGPathFillRule = .winding) -> CGPath {
+        _mosTake(CGPathCreateCopyByUnioningPath(self, other, rule == .evenOdd)) ?? self
+    }
+    public func intersection(_ other: CGPath, using rule: CGPathFillRule = .winding) -> CGPath {
+        _mosTake(CGPathCreateCopyByIntersectingPath(self, other, rule == .evenOdd)) ?? CGMutablePath()
+    }
+    public func subtracting(_ other: CGPath, using rule: CGPathFillRule = .winding) -> CGPath {
+        _mosTake(CGPathCreateCopyBySubtractingPath(self, other, rule == .evenOdd)) ?? self
+    }
+    public func symmetricDifference(_ other: CGPath, using rule: CGPathFillRule = .winding) -> CGPath {
+        _mosTake(CGPathCreateCopyBySymmetricDifferenceOfPath(self, other, rule == .evenOdd)) ?? self
+    }
+    public func lineIntersection(_ other: CGPath, using rule: CGPathFillRule = .winding) -> CGPath {
+        _mosTake(CGPathCreateCopyOfLineByIntersectingPath(self, other, rule == .evenOdd)) ?? CGMutablePath()
+    }
+    public func lineSubtracting(_ other: CGPath, using rule: CGPathFillRule = .winding) -> CGPath {
+        _mosTake(CGPathCreateCopyOfLineBySubtractingPath(self, other, rule == .evenOdd)) ?? self
+    }
+    public func flattened(threshold: CGFloat) -> CGPath {
+        _mosTake(CGPathCreateCopyByFlattening(self, threshold)) ?? self
+    }
+    public func intersects(_ other: CGPath, using rule: CGPathFillRule = .winding) -> Bool {
+        CGPathIntersectsPath(self, other, rule == .evenOdd)
+    }
+}
+
+// CGContext: segmentos, recorte por retângulos, camada, curva quadrática e glifos
+@_silgen_name("CGContextStrokeLineSegments")
+internal func _mosCGContextStrokeLineSegments(_ c: CGContext, _ p: UnsafePointer<CGPoint>?, _ n: Int)
+@_silgen_name("CGContextClipToRects")
+internal func _mosCGContextClipToRects(_ c: CGContext, _ r: UnsafePointer<CGRect>?, _ n: Int)
+@_silgen_name("CGContextDrawLayerInRect")
+internal func _mosCGContextDrawLayerInRect(_ c: CGContext, _ r: CGRect, _ l: CGLayer)
+@_silgen_name("CGContextAddQuadCurveToPoint")
+internal func _mosCGContextAddQuadCurveToPoint(_ c: CGContext, _ cx: CGFloat, _ cy: CGFloat, _ x: CGFloat, _ y: CGFloat)
+@_silgen_name("CGContextShowGlyphsAtPositions")
+internal func _mosCGContextShowGlyphsAtPositions(_ c: CGContext, _ g: UnsafePointer<CGGlyph>?, _ p: UnsafePointer<CGPoint>?, _ n: Int)
+
+extension CGContext {
+    public func strokeLineSegments(between points: [CGPoint]) {
+        points.withUnsafeBufferPointer { _mosCGContextStrokeLineSegments(self, $0.baseAddress, $0.count) }
+    }
+    public func clip(to rects: [CGRect]) {
+        rects.withUnsafeBufferPointer { _mosCGContextClipToRects(self, $0.baseAddress, $0.count) }
+    }
+    public func draw(_ layer: CGLayer, in rect: CGRect) { _mosCGContextDrawLayerInRect(self, rect, layer) }
+    public func addQuadCurve(to end: CGPoint, control: CGPoint) {
+        _mosCGContextAddQuadCurveToPoint(self, control.x, control.y, end.x, end.y)
+    }
+    /// Como na Apple: desenha min(glyphs.count, positions.count) glifos
+    public func showGlyphs(_ glyphs: [CGGlyph], at positions: [CGPoint]) {
+        let n = Swift.min(glyphs.count, positions.count)
+        glyphs.withUnsafeBufferPointer { g in
+            positions.withUnsafeBufferPointer { p in _mosCGContextShowGlyphsAtPositions(self, g.baseAddress, p.baseAddress, n) }
+        }
     }
 }

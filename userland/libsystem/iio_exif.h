@@ -1,17 +1,17 @@
 /*
  * mOS — EXIF/TIFF de um JPEG (segmento APP1 "Exif\0\0") ou de um TIFF solto, sem runtime.
- * imageio.c monta {TIFF}, {Exif} e Orientation com isto; tools/imageio_exif_test.c testa.
+ * imageio.c monta {TIFF}, {Exif}, {GPS} e Orientation com isto; tools/imageio_exif_test.c testa.
  */
 #ifndef MOS_IMAGEIO_EXIF_H
 #define MOS_IMAGEIO_EXIF_H
 #include <stddef.h>
 #include <stdint.h>
 
-enum { EXIF_IFD_TIFF = 0, EXIF_IFD_EXIF = 1 };
+enum { EXIF_IFD_TIFF = 0, EXIF_IFD_EXIF = 1, EXIF_IFD_GPS = 2 };
 enum { EXIF_NUM = 0, EXIF_STR = 1, EXIF_BYTES = 2 };
 
 typedef struct {
-    int ifd;                     /* EXIF_IFD_TIFF (IFD0) ou EXIF_IFD_EXIF */
+    int ifd;                     /* EXIF_IFD_TIFF (IFD0), EXIF_IFD_EXIF ou EXIF_IFD_GPS */
     uint16_t tag;
     int kind;                    /* EXIF_NUM: num[0..nnum); EXIF_STR: str; EXIF_BYTES: bytes/nbytes */
     int nnum;
@@ -22,7 +22,7 @@ typedef struct {
 } mos_exif_entry;
 
 typedef struct {
-    mos_exif_entry e[64];
+    mos_exif_entry e[96];
     int n;
 } mos_exif;
 
