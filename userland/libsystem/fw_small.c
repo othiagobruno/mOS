@@ -54,6 +54,8 @@ CK(UNNotificationAttachmentOptionsThumbnailHiddenKey, "UNNotificationAttachmentO
 CK(kODAttributeTypeUserShell, "dsAttrTypeStandard:UserShell")
 CK(kODAttributeTypeFullName, "dsAttrTypeStandard:RealName")
 const double kCLLocationAccuracyReduced = 3000.0;
+/* CLLocationManager.distanceFilter: sem filtro (todas as atualizações), valor do CLLocation.h */
+const double kCLDistanceFilterNone = -1.0;
 /* UTType *const: objetos UTType criados no início (a classe é de vscode_media.c) */
 id UTTypeFramework, UTTypeResolvable, UTTypeTabSeparatedText;
 

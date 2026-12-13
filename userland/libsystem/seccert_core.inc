@@ -793,3 +793,61 @@ out:
     if (rc) p12_free(o);
     return rc;
 }
+
+/* ---- SecSignatureHashAlgorithm do certificado (SecCertificatePriv.h): o hash do signatureAlgorithm que fica fora do
+ * TBSCertificate. 0 desconhecido (Ed25519, OID estranho), 1 MD2, 2 MD4, 3 MD5, 4 SHA-1, 5 SHA-224, 6 SHA-256,
+ * 7 SHA-384, 8 SHA-512. No RSASSA-PSS o hash vem dos parâmetros (sem eles, SHA-1, o padrão do RFC 4055). */
+static int sc_hash_oid(const u8 *v, usize n) {   /* 2.16.840.1.101.3.4.2.x e 1.3.14.3.2.26 (SHA-1) */
+    static const u8 NIST_H[] = {0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x02}, SHA1[] = {0x2b, 0x0e, 0x03, 0x02, 0x1a};
+    if (oid_is(v, n, SHA1, sizeof SHA1)) return 4;
+    if (n == sizeof NIST_H + 1 && !memcmp(v, NIST_H, sizeof NIST_H))
+        switch (v[n - 1]) { case 1: return 6; case 2: return 7; case 3: return 8; case 4: return 5; }
+    return 0;
+}
+static int sc_sig_hash_alg(const u8 *der, usize len) {
+    static const u8 RSA[] = {0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01};   /* 1.2.840.113549.1.1.x */
+    static const u8 ECDSA1[] = {0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x01};      /* ecdsa-with-SHA1 */
+    static const u8 ECDSA2[] = {0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04, 0x03};      /* ecdsa-with-SHA2: + 1..4 */
+    static const u8 DSA1[] = {0x2a, 0x86, 0x48, 0xce, 0x38, 0x04, 0x03};        /* dsa-with-sha1 */
+    static const u8 NIST_S[] = {0x60, 0x86, 0x48, 0x01, 0x65, 0x03, 0x04, 0x03}; /* dsa-with-sha224/256: 1, 2 */
+    be_rd top = {der, der + len}, cert, alg;
+    const u8 *v, *ov;
+    usize n, on;
+    u8 t;
+    if (be_expect(&top, 0x30, &v, &n)) return 0;
+    cert.p = v; cert.end = v + n;
+    if (be_expect(&cert, 0x30, &v, &n)) return 0;          /* TBSCertificate */
+    if (be_expect(&cert, 0x30, &v, &n)) return 0;          /* AlgorithmIdentifier */
+    alg.p = v; alg.end = v + n;
+    if (be_expect(&alg, 0x06, &ov, &on)) return 0;
+    if (on == sizeof RSA + 1 && !memcmp(ov, RSA, sizeof RSA)) {
+        switch (ov[on - 1]) {
+        case 2: return 1;
+        case 3: return 2;
+        case 4: return 3;
+        case 5: return 4;
+        case 11: return 6;
+        case 12: return 7;
+        case 13: return 8;
+        case 14: return 5;
+        case 10: {                                          /* RSASSA-PSS-params: [0] hashAlgorithm */
+            be_rd pr;
+            if (be_expect(&alg, 0x30, &v, &n)) return 4;
+            pr.p = v; pr.end = v + n;
+            if (be_get(&pr, &t, &v, &n, 0) || t != 0xa0) return 4;
+            be_rd h0 = {v, v + n}, h1;
+            if (be_expect(&h0, 0x30, &v, &n)) return 0;
+            h1.p = v; h1.end = v + n;
+            if (be_expect(&h1, 0x06, &ov, &on)) return 0;
+            return sc_hash_oid(ov, on);
+        }
+        }
+        return 0;
+    }
+    if (oid_is(ov, on, ECDSA1, sizeof ECDSA1) || oid_is(ov, on, DSA1, sizeof DSA1)) return 4;
+    if (on == sizeof ECDSA2 + 1 && !memcmp(ov, ECDSA2, sizeof ECDSA2))
+        switch (ov[on - 1]) { case 1: return 5; case 2: return 6; case 3: return 7; case 4: return 8; }
+    if (on == sizeof NIST_S + 1 && !memcmp(ov, NIST_S, sizeof NIST_S))
+        switch (ov[on - 1]) { case 1: return 5; case 2: return 6; }
+    return 0;
+}

@@ -1,6 +1,7 @@
 /*
  * mOS libSystem — o resto pequeno do corpus (docs/lacunas/, 3 a 5 apps cada):
- *   - CoreServices: FSMoveObjectToTrashSync (pelo trashItemAtURL: do NSFileManager), TECGetTextEncodingFromInternetName,
+ *   - CoreServices: FSMoveObjectToTrashSync (pelo trashItemAtURL: do NSFileManager), FSPathCopyObjectSync,
+ *     TECGetTextEncodingFromInternetName,
  *     UCConvertUTCDateTimeToCFAbsoluteTime/UCConvertLongDateTimeToCFAbsoluteTime (relógio de 1904);
  *   - CoreFoundation: CFStringTokenizerGetCurrentSubTokens (o CFNetDiagnostic foi para cfnet_diagnostic.c);
  *   - CoreText: kCTFontMacintoshEncodingsAttribute; bzip2: BZ2_bzread/bzwrite/bzWriteClose (API "zlib" do libbz2);
@@ -43,6 +44,29 @@ OSStatus FSPathMoveObjectToTrashSync(const char *src, char **target, u32 opts) {
     if (!MSG(BOOL, fm, "trashItemAtURL:resultingItemURL:error:", url, &out, (id *)0)) return -36;
     if (target) {
         const char *p = out ? cx_cstr(MSG0(id, out, "path")) : 0;
+        *target = p ? strdup(p) : 0;
+    }
+    return 0;
+}
+
+/* ---- FSPathCopyObjectSync(source, destDir, destName, targetPath, options): copia arquivo ou pasta inteira para
+ * destDir/destName (sem nome, o do original). kFSFileOperationOverwrite (1) troca o que já existe; sem ele, um destino
+ * existente dá dupFNErr (-48), como no macOS. targetPath volta com malloc; quem chama libera com free. */
+OSStatus FSPathCopyObjectSync(const char *src, const char *dir, id name, char **target, u32 opts) {
+    if (target) *target = 0;
+    if (!src || !dir) return paramErr;
+    id fm = MSG0(id, (id)cx_class_named("NSFileManager"), "defaultManager");
+    id s = cx_str(src);
+    if (!MSG(BOOL, fm, "fileExistsAtPath:", s)) return fnfErr;
+    id leaf = name ? name : MSG0(id, s, "lastPathComponent");
+    id dst = MSG(id, cx_str(dir), "stringByAppendingPathComponent:", leaf);
+    if (MSG(BOOL, fm, "fileExistsAtPath:", dst)) {
+        if (!(opts & 1)) return -48;                   /* dupFNErr */
+        if (!MSG(BOOL, fm, "removeItemAtPath:error:", dst, (id *)0)) return -47;   /* fBsyErr */
+    }
+    if (!MSG(BOOL, fm, "copyItemAtPath:toPath:error:", s, dst, (id *)0)) return -36;   /* ioErr */
+    if (target) {
+        const char *p = cx_cstr(dst);
         *target = p ? strdup(p) : 0;
     }
     return 0;

@@ -255,7 +255,7 @@ CK_SWIFT_NAME(__CKRecordObjCValue)
 @end
 @interface CKRecordZoneSubscription : CKSubscription
 - (instancetype)initWithZoneID:(CKRecordZoneID *)zoneID;
-- (instancetype)initWithZoneID:(CKRecordZoneID *)zoneID subscriptionID:(NSString *)subscriptionID;
+- (instancetype)initWithZoneID:(CKRecordZoneID *)zoneID subscriptionID:(NSString *)subscriptionID CK_REFINED;
 @property (readonly, copy) CKRecordZoneID *zoneID;
 @property (nullable, copy) NSString *recordType;
 @end
@@ -270,6 +270,22 @@ CK_SWIFT_NAME(__CKRecordObjCValue)
 @property (nullable, readonly, copy) NSString *containerIdentifier;
 @property (nullable, readonly, copy) NSString *subscriptionID CK_REFINED;
 @property (readonly) BOOL isPruned;
+@end
+typedef NS_ENUM(NSInteger, CKQueryNotificationReason) {
+    CKQueryNotificationReasonRecordCreated = 1, CKQueryNotificationReasonRecordUpdated, CKQueryNotificationReasonRecordDeleted
+};
+@interface CKQueryNotification : CKNotification
+@property (readonly) CKQueryNotificationReason queryNotificationReason;
+@property (nullable, readonly, copy) NSDictionary<NSString *, id> *recordFields;
+@property (nullable, readonly, copy) CKRecordID *recordID;
+@property (readonly) CKDatabaseScope databaseScope;
+@end
+@interface CKRecordZoneNotification : CKNotification
+@property (nullable, readonly, copy) CKRecordZoneID *recordZoneID;
+@property (readonly) CKDatabaseScope databaseScope;
+@end
+@interface CKDatabaseNotification : CKNotification
+@property (readonly) CKDatabaseScope databaseScope;
 @end
 
 /* ---------------------------------------------------------------- contêiner e banco */
@@ -384,7 +400,7 @@ CK_SWIFT_NAME(__CKRecordObjCValue)
 @property NSUInteger resultsLimit;
 @property (nullable, copy) NSArray<NSString *> *desiredKeys;
 @property (nullable, copy) void (^recordFetchedBlock)(CKRecord *record);
-@property (nullable, copy) void (^recordMatchedBlock)(CKRecordID *recordID, CKRecord *_Nullable record, NSError *_Nullable error);
+@property (nullable, copy) void (^recordMatchedBlock)(CKRecordID *recordID, CKRecord *_Nullable record, NSError *_Nullable error) CK_REFINED;
 @property (nullable, copy) void (^queryCompletionBlock)(CKQueryCursor *_Nullable cursor, NSError *_Nullable operationError);
 @end
 

@@ -485,6 +485,8 @@ echo "==> readline do libedit e opções do CUPS (teste de host)"
 ht "$ROOT/tools/readline_cups_hosttest.sh" ht_bash "$OUT/readline-cups-hosttest"
 echo "==> serviços ausentes e libc pequena (vis, wordexp, TXT do DNS-SD, GLU; teste de host)"
 ht "$ROOT/tools/services_corpus_hosttest.sh" ht_bash "$OUT/services-corpus-hosttest"
+echo "==> Security: hash da assinatura do certificado (SecCertificateGetSignatureHashAlgorithm; teste de host)"
+ht "$ROOT/tools/sighashtest.sh" ht_bash "$OUT/sighash-test"
 echo "==> Accelerate: vImage (inclui YpCbCr de tom médio), vDSP, vBigNum, posv/gels (testes de host)"
 cc -O1 -w -o "$OUT/accelerate_vimage_test" "$ROOT/tools/accelerate_vimage_test.c" "$ROOT/userland/libsystem/accelerate_vimage.c" -lm
 "$OUT/accelerate_vimage_test"

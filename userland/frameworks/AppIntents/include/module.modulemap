@@ -1,0 +1,6 @@
+// mOS — módulo clang AppIntents vazio: o AppIntents da Apple é só Swift, e o build-frameworks-objc.sh compila com
+// -import-underlying-module
+module AppIntents [system] {
+    header "AppIntents_mos.h"
+    export *
+}

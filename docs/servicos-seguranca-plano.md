@@ -218,3 +218,71 @@ login items, CloudKit/iCloud sem crash. Cada item só vira ✅ com teste de host
   "“X” é um app baixado da Internet…" com o agente e a data; Abrir grava a marca e abre; Cancelar não abre.
   O mOS não confere assinatura nem notarização (fase 4).
 
+
+## Lacunas do corpus (13 dez.)
+
+As lacunas de `docs/lacunas/natalia.md` vêm da medição de 17 nov. Cada item foi conferido no código antes de mexer:
+os de C (CoreServices, Security, CoreLocation) já tinham entrado ou entraram agora; o que sobrava era quase todo Swift.
+
+O que entrou:
+
+- **LaunchServices SPI** (`userland/libsystem/openurl.c`): `_LSGetCurrentApplicationASN`, `_LSApplicationCheckIn`,
+  `_LSCopyApplicationInformationItem`/`_LSSetApplicationInformationItem` (dicionário do próprio processo; outro ASN
+  devolve -600), `_LSOpenURLsUsingBundleIdentifierWithCompletionHandler`. **Stub**: `_LSCopyLibraryItemURLs` devolve
+  a lista vazia; as informações de outro processo não existem.
+- **Security** (`security.c`, `seccert.c`, `seccert_core.inc`):
+  - `SecAccessControlCreateWithFlags` guarda a proteção e as flags, e `SecAccessControlCopyData`/`CreateFromData`
+    fazem a ida e volta. O formato é um texto do mOS (`mOS-access-control:<prot>:<flags>`), não o DER da Apple.
+  - `SecTrustSerialize`/`SecTrustDeserialize` em plist binário: certificados, política (SSL/cliente/X.509 + host),
+    âncoras, `anchorsOnly` e data. O resultado da avaliação não vai junto: o trust volta para ser avaliado de novo.
+  - `SecCertificateGetSignatureHashAlgorithm` lê o OID da assinatura (RSA, RSA-PSS com o hash do parâmetro, ECDSA, DSA).
+  - **Stub**: `SecTrustSetClientAuditToken` aceita e não muda nada.
+- **CoreServices pequeno**: `MDQuerySetSortComparatorBlock`, `MDQueryCopySortingAttributes`, `TECClearConverterContextInfo`,
+  `TECGetWebTextEncodings`, `FSPathCopyObjectSync`; `kCLDistanceFilterNone` (CoreLocation).
+- **CloudKit**: `CKQueryNotification`, `CKRecordZoneNotification` e `CKDatabaseNotification` a partir do campo `ck` do
+  push; no overlay Swift, a API async do `CKDatabase` (`records(for:)`, `modifyRecords`, `subscription(for:)`,
+  `modifySubscriptions`, `recordZoneChanges`), os blocos com `Result` de `CKQueryOperation` e
+  `CKFetchShareMetadataOperation`, `CKRecord.SystemType`, `CKRecordZoneSubscription(zoneID:subscriptionID:)` e o
+  `fetchWebAuthTokenResultBlock`.
+- **StoreKit**: `SKCloudServiceController` responde autorização negada e as consultas falham com `SKErrorDomain` 6;
+  `SKStoreProductViewController` é um `NSViewController` cujo carregamento falha com o erro 7. **Stub honesto**: não
+  há loja.
+- **ExtensionKit**: `EXHostViewController` (subclasse de `NSViewController`, com `delegate`, `placeholderView` e
+  `configuration`) e `AppExtensionSceneConfiguration(_:)` só com a cena. **Stub**: não há cena remota; a conexão XPC
+  falha com `EXErrorDomain` 2.
+- **Intents**: `INFocusStatus.isFocused` devolve `nil` (o mOS não tem Foco).
+- **AppIntents.framework** (novo, `userland/frameworks/AppIntents`, só Swift, segunda passada do
+  `build-frameworks-objc.sh`): `AppIntent`, `AppEntity`, `AppEnum`, `EntityQuery`/`EntityStringQuery`,
+  `DynamicOptionsProvider`, `@Parameter` (texto com `inputOptions`, números com `controlStyle`, enum, entidade,
+  arquivo, Bool com `displayName`), `@Property`, `IntentResult`/`IntentResultContainer` e os `.result(...)`,
+  `IntentDialog`, `IntentDescription`, `DisplayRepresentation`, `TypeDisplayRepresentation`, `AppShortcutsProvider`,
+  `AppShortcut` e as frases, `IntentFile`, `OpenIntent`, `WidgetConfigurationIntent`, os valores padrão (`String`,
+  `Bool`, `Int`, `Double`, `Date`, `URL`, `Optional`, `Array`, `Never`).
+  - `LocalizedStringResource` e `CustomLocalizedStringResourceConvertible` ficam neste módulo com
+    `@_originallyDefinedIn(module: "Foundation", macOS 13)`, que dá o nome mangled do Foundation. Saem daqui quando o
+    Foundation Swift do mOS tiver os dois.
+  - **Stub**: não há Siri, Atalhos nem Spotlight de intents. Nada chama `perform()` sozinho, `requestConfirmation()`
+    segue como se o usuário confirmasse, `updateAppShortcutParameters()` não faz nada. Um `@Parameter` obrigatório sem
+    valor nem padrão para o processo (no macOS a Siri pediria o valor).
+- **Swift de outras frentes, mínimo**: `UTType.calendarEvent` e `.log`, `Digest.description` do CryptoKit.
+
+Onde foi verificado (macOS, host; nada rodou na VM):
+
+- `tools/sighashtest.sh` (novo, no `tools/build.sh`): 14/14 casos de `SecCertificateGetSignatureHashAlgorithm` com
+  certificados gerados pelo `openssl` (RSA SHA-1/256/384/512, PSS, ECDSA, DSA).
+- Os `.c` mudados do libSystem compilam com o `zig cc` freestanding, em x86_64 e arm64. `CloudKit.m`, `StoreKit.m` e
+  `ExtensionKit.m` compilam com `-target x86_64-macos`.
+- Os overlays Swift compilam com o swift-frontend 6.4.2 do Xcode contra o `build/swift/objc` do checkout principal, e
+  os nomes exportados foram comparados com as lacunas: ExtensionKit 15/15; AppIntents 274 dos 432 símbolos
+  (92 % das ocorrências pesadas por app); CloudKit sem os 81 do `CKSyncEngine` e o `CKQuery(recordType:predicate:)`
+  (o Foundation Swift do mOS não tem `NSPredicate`). Um cliente de teste com `AppEnum`, `AppEntity`, `EntityQuery`,
+  `@Parameter`, `.result(value:)` e `AppShortcutsProvider` passa no typecheck contra o módulo AppIntents.
+- Não rodou: o build completo, a imagem e o QEMU. Nenhum app do corpus foi aberto com estas mudanças.
+
+O que falta:
+
+- AppIntents: `SetFocusFilterIntent`, `AppIntentsExtension` (precisa do ExtensionFoundation), `TransientAppEntity`,
+  `IndexedEntity` (CoreSpotlight), os esquemas do assistente, `ParameterSummaryBuilder`/`When`/`Switch`,
+  `EntityQueryComparator`, `IntentParameterDependency` e as variantes com `optionsProvider`/`query`/`resolvers`.
+- StoreKit 2 em Swift (`Product`, `Transaction`, `AppStore`; ~269 símbolos, até 12 apps).
+- `CKSyncEngine` (81 símbolos) e o Swift do AuthenticationServices (20).

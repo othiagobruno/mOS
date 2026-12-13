@@ -50,6 +50,12 @@ public struct AppExtensionSceneConfiguration: AppExtensionConfiguration {
         if let configuration { _extra = { configuration.accept(connection: $0) } } else { _extra = nil }
     }
 
+    /// só a cena, sem configuração extra para as conexões que ela recusar
+    public init<E: AppExtensionScene>(_ scene: @autoclosure @escaping () -> E) {
+        _scene = { scene()._makeScene(with: "") }
+        _extra = nil
+    }
+
     public func accept(connection: NSXPCConnection) -> Bool {
         if let s = _scene(), s._onConnection(connection) { return true }
         return _extra?(connection) ?? false
@@ -62,5 +68,37 @@ extension AppExtension where Configuration == AppExtensionSceneConfiguration {
         let ext = Self()
         let cfg = ext.configuration
         _MOSAppExtensionListener.run { cfg.accept(connection: $0) }
+    }
+}
+
+/// a extensão e a cena que o EXHostViewController mostra. O mOS guarda a configuração (o app a lê de volta), mas não
+/// tem o processo de cenas remotas: a view continua vazia e makeXPCConnection() lança EXErrorDomain (ExtensionKit.m).
+extension EXHostViewController {
+    public struct Configuration {
+        public var appExtension: AppExtensionIdentity
+        public var sceneID: String
+        public init(appExtension: AppExtensionIdentity, sceneID: String) {
+            self.appExtension = appExtension
+            self.sceneID = sceneID
+        }
+    }
+
+    private final class _ConfigurationBox {
+        let value: Configuration
+        init(_ value: Configuration) { self.value = value }
+    }
+    private static var _configurationKey: UInt8 = 0
+
+    public var configuration: Configuration? {
+        get {
+            withUnsafePointer(to: &EXHostViewController._configurationKey) {
+                (objc_getAssociatedObject(self, $0) as? _ConfigurationBox)?.value
+            }
+        }
+        set {
+            withUnsafePointer(to: &EXHostViewController._configurationKey) {
+                objc_setAssociatedObject(self, $0, newValue.map { _ConfigurationBox($0) }, .OBJC_ASSOCIATION_RETAIN)
+            }
+        }
     }
 }

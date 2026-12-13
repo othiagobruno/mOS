@@ -5,6 +5,11 @@ Ordenados pelo número de apps que pedem o símbolo. Gerado por `tools/corpus/ha
 
 **1085** símbolos distintos.
 
+> Situação em 13 dez. (sem nova medição do corpus): os itens de C desta lista estão no libSystem, o ExtensionKit e boa
+> parte do AppIntents e do CloudKit em Swift entraram. O que foi feito, onde foi verificado e o que falta está em
+> [servicos-seguranca-plano.md](../servicos-seguranca-plano.md#lacunas-do-corpus-13-dez). A tabela abaixo continua a
+> de 17 nov. até o `harness.py donos` rodar de novo.
+
 | biblioteca | símbolo | apps | exemplos |
 |---|---|---:|---|
 | AppIntents.framework | `_$s10AppIntents09_SupportsA12DependenciesMp` | 22 | bartender, bbedit, betterdisplay, codexbar |

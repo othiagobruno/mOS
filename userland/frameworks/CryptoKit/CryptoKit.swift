@@ -79,6 +79,10 @@ extension Digest {
     public static func == (lhs: Self, rhs: Self) -> Bool { safeCompare(bytes(contiguous: lhs), bytes(contiguous: rhs)) }
     public static func == <D: DataProtocol>(lhs: Self, rhs: D) -> Bool { safeCompare(bytes(contiguous: lhs), bytes(rhs)) }
 }
+/// o texto padrão de um resumo que não define o seu ("<Tipo>: <hex>"), como o swift-crypto da Apple
+extension Digest {
+    public var description: String { "\(Self.self): " + hexString(bytes(contiguous: self)) }
+}
 public protocol HashFunction: Sendable {
     associatedtype Digest: CryptoKit.Digest
     static var blockByteCount: Int { get }

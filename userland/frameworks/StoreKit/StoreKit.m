@@ -12,6 +12,10 @@
 extern int pthread_main_np(void);
 extern void *dispatch_get_main_queue(void);
 extern void dispatch_async_f(void *q, void *ctx, void (*fn)(void *));
+extern void *_Block_copy(const void *b);
+extern void _Block_release(const void *b);
+#define Block_copy(b) ((__typeof(b))_Block_copy((const void *)(b)))
+#define Block_release(b) _Block_release((const void *)(b))
 
 @interface NSError (MOSStoreKit)
 + (instancetype)errorWithDomain:(NSString *)domain code:(NSInteger)code userInfo:(NSDictionary *)userInfo;
@@ -131,6 +135,31 @@ typedef NS_ENUM(NSInteger, SKPaymentTransactionState) {
 - (id)appStoreReceiptURL;
 @end
 
+/* Apple Music (MusicKit em ObjC): o mOS não tem o serviço; autorização negada, sem capacidades, pedidos com erro */
+typedef NS_ENUM(NSInteger, SKCloudServiceAuthorizationStatus) {
+    SKCloudServiceAuthorizationStatusNotDetermined = 0, SKCloudServiceAuthorizationStatusDenied,
+    SKCloudServiceAuthorizationStatusRestricted, SKCloudServiceAuthorizationStatusAuthorized,
+};
+@interface SKCloudServiceController : NSObject
++ (SKCloudServiceAuthorizationStatus)authorizationStatus;
++ (void)requestAuthorization:(void (^)(SKCloudServiceAuthorizationStatus))handler;
+- (void)requestCapabilitiesWithCompletionHandler:(void (^)(NSUInteger, NSError *))handler;
+- (void)requestStorefrontIdentifierWithCompletionHandler:(void (^)(NSString *, NSError *))handler;
+- (void)requestStorefrontCountryCodeWithCompletionHandler:(void (^)(NSString *, NSError *))handler;
+- (void)requestUserTokenForDeveloperToken:(NSString *)token completionHandler:(void (^)(NSString *, NSError *))handler;
+- (void)requestPersonalizationTokenForClientToken:(NSString *)token withCompletionHandler:(void (^)(NSString *, NSError *))handler;
+@end
+
+/* a ficha de um produto da App Store dentro do app (NSViewController no macOS). Só a interface do AppKit que usamos:
+ * a classe-mãe de verdade vem do libSystem na carga. Sem ivars (o estado vai em objetos associados). */
+@interface NSViewController : NSObject
+@end
+@interface SKStoreProductViewController : NSViewController
+@property (assign) id delegate;
+- (void)loadProductWithParameters:(NSDictionary *)parameters completionBlock:(void (^)(BOOL, NSError *))block;
+- (void)loadProductWithParameters:(NSDictionary *)parameters impression:(id)impression completionBlock:(void (^)(BOOL, NSError *))block;
+@end
+
 static void bind_tx(int tx);
 static SKPaymentQueue *g_queue;
 static SKPayment *g_pay_for_bind;
@@ -161,6 +190,11 @@ static void tx_unbind(int tx) {
         g_tx_id[i] = 0;
         g_tx_obj[i] = nil;
     }
+}
+
+static void sk_run_block(void *b) {
+    ((void (^)(void))b)();
+    Block_release(b);
 }
 
 static void drain_main(void *unused) {
@@ -391,4 +425,62 @@ static void on_req(void *ctx, int err) {
 
 @implementation NSBundle (MOSStoreKit)
 - (id)appStoreReceiptURL { return nil; }
+@end
+
+/* SKErrorCloudServicePermissionDenied (6): o usuário não deu acesso ao serviço de nuvem (aqui: o serviço não existe) */
+static NSError *sk_cloud_err(void) {
+    return [NSError errorWithDomain:@"SKErrorDomain" code:6 userInfo:@{
+        @"NSLocalizedDescription": @"o Apple Music não está disponível no mOS (SKErrorCloudServicePermissionDenied)"
+    }];
+}
+static void sk_on_main(void (^b)(void)) {
+    if (pthread_main_np()) b();
+    else dispatch_async_f(dispatch_get_main_queue(), (void *)Block_copy(b), sk_run_block);
+}
+@implementation SKCloudServiceController
++ (SKCloudServiceAuthorizationStatus)authorizationStatus { return SKCloudServiceAuthorizationStatusDenied; }
++ (void)requestAuthorization:(void (^)(SKCloudServiceAuthorizationStatus))handler {
+    if (!handler) return;
+    void (^h)(SKCloudServiceAuthorizationStatus) = Block_copy(handler);
+    sk_on_main(^{ h(SKCloudServiceAuthorizationStatusDenied); Block_release(h); });
+}
+- (void)requestCapabilitiesWithCompletionHandler:(void (^)(NSUInteger, NSError *))handler {
+    if (!handler) return;
+    void (^h)(NSUInteger, NSError *) = Block_copy(handler);
+    sk_on_main(^{ h(0, sk_cloud_err()); Block_release(h); });
+}
+static void sk_str_fail(void (^handler)(NSString *, NSError *)) {
+    if (!handler) return;
+    void (^h)(NSString *, NSError *) = Block_copy(handler);
+    sk_on_main(^{ h(nil, sk_cloud_err()); Block_release(h); });
+}
+- (void)requestStorefrontIdentifierWithCompletionHandler:(void (^)(NSString *, NSError *))handler { sk_str_fail(handler); }
+- (void)requestStorefrontCountryCodeWithCompletionHandler:(void (^)(NSString *, NSError *))handler { sk_str_fail(handler); }
+- (void)requestUserTokenForDeveloperToken:(NSString *)token completionHandler:(void (^)(NSString *, NSError *))handler {
+    (void)token;
+    sk_str_fail(handler);
+}
+- (void)requestPersonalizationTokenForClientToken:(NSString *)token withCompletionHandler:(void (^)(NSString *, NSError *))handler {
+    (void)token;
+    sk_str_fail(handler);
+}
+@end
+
+extern void objc_setAssociatedObject(id o, const void *k, id v, NSUInteger policy);
+extern id objc_getAssociatedObject(id o, const void *k);
+static char sk_pvc_delegate;
+@implementation SKStoreProductViewController
+- (id)delegate { return objc_getAssociatedObject(self, &sk_pvc_delegate); }
+- (void)setDelegate:(id)d { objc_setAssociatedObject(self, &sk_pvc_delegate, d, 0); }   /* OBJC_ASSOCIATION_ASSIGN */
+/* a ficha vem da App Store: sem ela, o carregamento falha como sem rede */
+- (void)loadProductWithParameters:(NSDictionary *)parameters completionBlock:(void (^)(BOOL, NSError *))block {
+    (void)parameters;
+    if (!block) return;
+    void (^h)(BOOL, NSError *) = Block_copy(block);
+    sk_on_main(^{ h(NO, sk_nserr(7)); Block_release(h); });
+}
+- (void)loadProductWithParameters:(NSDictionary *)parameters impression:(id)impression completionBlock:(void (^)(BOOL, NSError *))block {
+    (void)impression;
+    [self loadProductWithParameters:parameters completionBlock:block];
+}
 @end
