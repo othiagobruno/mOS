@@ -84,8 +84,9 @@ Stooq/Yahoo Finance e Wikimedia (Wikcionário/Wikipédia). Os apps mostram a atr
 
 - **Exigem conta Apple**: App Store, FaceTime, Mensagens (iMessage), Buscar, Casa, TV, News, Espelhamento do iPhone,
   Telefone, Image Playground. Não serão feitos.
-- **Photo Booth** e **Captura de Imagem**: o mOS ainda não tem driver de câmera/scanner (UVC exige transferências
-  isócronas no xHCI).
+- **Photo Booth** e **Captura de Imagem**: ainda não existem como apps do sistema. O driver de câmera USB já existe
+  (`kernel/dev/uvc.c`, UVC 1.0–1.5, isócrono e bulk, exposto por `DEV_CAMERA_*` em `kernel/include/compat_gui.h` e
+  testado no host por `tools/uvc_core_test.c`); falta o app em cima dele. Não há driver de scanner.
 - **Podcasts**: ainda não existe. O MP3 já toca na Música e no QuickTime (`kernel/apps/audiostream.c`: minimp3, CC0,
   decodificação aos poucos no `tick`, gapless pelo cabeçalho LAME/Info igual ao ffmpeg; teste de host
   `tools/audiostream_host.c`). AAC, ALAC e Opus ainda não tocam nos apps do sistema.
