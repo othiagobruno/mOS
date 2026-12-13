@@ -194,4 +194,45 @@ i64 wifi_user_info(process_t *p, u64 uptr) {
     if (uptr && !uvm_copy_out(p, uptr, &o, sizeof o)) return -MOS_EFAULT;
     return o.present;
 }
+
+/* cache da última varredura, um item por SSID, mais fortes primeiro (CWInterface cachedScanResults) */
+i64 wifi_user_net(process_t *p, u64 idx, u64 uptr) {
+    static wifi_network_t list[32];
+    int n = wifi_networks(list, (int)ARRAY_LEN(list));
+    if (idx >= (u64)n) return 0;
+    gui_wifi_net_t o;
+    memset(&o, 0, sizeof o);
+    wifi_network_t *w = &list[idx];
+    snprintf(o.ssid, sizeof o.ssid, "%s", w->ssid);
+    mac_str(w->bssid, o.bssid);
+    o.rssi = w->rssi;
+    o.channel = w->channel;
+    o.band = w->channel > 14 ? 2 : 1;
+    o.security = w->security;
+    o.supported = w->supported;
+    return uvm_copy_out(p, uptr, &o, sizeof o) ? 1 : -MOS_EFAULT;
+}
+
+/* setPower:, scanForNetworks..., associateToNetwork:password:, disassociate */
+#define WIFI_ENETDOWN 50                                /* ENETDOWN do macOS: rádio desligado */
+i64 wifi_user_ctl(process_t *p, u64 op, u64 arg) {
+    if (!wifi_radio()) return -MOS_ENXIO;
+    switch (op) {
+    case WIFI_CTL_SCAN: return wifi_scan() ? 0 : wifi_enabled() ? -MOS_EBUSY : -WIFI_ENETDOWN;
+    case WIFI_CTL_POWER: wifi_set_enabled(arg != 0); return 0;
+    case WIFI_CTL_JOIN: {
+        gui_wifi_join_t j;
+        if (!uvm_copy_in(p, &j, arg, sizeof j)) return -MOS_EFAULT;
+        j.ssid[sizeof j.ssid - 1] = 0;
+        j.pass[sizeof j.pass - 1] = 0;
+        if (!wifi_enabled()) return -WIFI_ENETDOWN;
+        bool ok = wifi_connect(j.ssid, j.pass);
+        memset(&j, 0, sizeof j);                        /* a senha não fica na pilha do kernel */
+        return ok ? 0 : -MOS_EINVAL;
+    }
+    case WIFI_CTL_LEAVE: wifi_disconnect(); return 0;
+    case WIFI_CTL_SCANSEQ: return (i64)wifi_scan_seq();
+    }
+    return -MOS_EINVAL;
+}
 #endif

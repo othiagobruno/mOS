@@ -134,7 +134,7 @@ extern cx_class_t NSConstantString_c __asm__("__CFConstantStringClassReference")
     X(IOUSBHostControllerInterface, "NSObject") X(IOUSBHostCIEndpointStateMachine, "NSObject") \
     X(IOUSBHostCIDeviceStateMachine, "NSObject") X(IOBluetoothDevicePair, "NSObject") \
     X(PGDeviceDescriptor, "NSObject") X(PGDisplayDescriptor, "NSObject") X(PGDisplayMode, "NSObject") \
-    X(TKSmartCardSlotManager, "NSObject") X(TKSmartCard, "NSObject") X(CWNetwork, "NSObject") X(CWNetworkProfile, "NSObject") \
+    X(TKSmartCardSlotManager, "NSObject") X(TKSmartCard, "NSObject") \
     X(CMMotionManager, "NSObject") X(CMAltimeter, "NSObject") X(CBBlueLightClient, "NSObject") X(CBTrueToneClient, "NSObject") \
     X(AUGenericView, "NSView") X(AUPannerView, "NSView") X(APSConnection, "NSObject") X(APSURLTokenInfo, "NSObject") \
     X(INStartCallIntent, "INIntent") X(INSearchForMessagesIntent, "INIntent") \

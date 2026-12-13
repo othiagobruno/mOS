@@ -25,6 +25,7 @@ static wifi_network_t nets[MAX_NETS];
 static int nnets;
 static int scan_ch, scan_list[32], scan_nch;
 static u64 scan_until;
+static u32 scan_seq;          /* varreduras concluídas (CoreWLAN: scanForNetworks espera este número mudar) */
 
 /* ---- conexão */
 static wifi_network_t target;
@@ -417,10 +418,12 @@ void wifi_register_radio(wifi_radio_t *r) {
 }
 
 bool wifi_present(void) { return radio != NULL; }
+u32 wifi_scan_seq(void) { return scan_seq; }
+bool wifi_enabled(void) { return enabled; }
 wifi_radio_t *wifi_radio(void) { return radio; }
 
 static void scan_next(void) {
-    if (scan_ch >= scan_nch) { state = target.ssid[0] && want_ssid[0] ? WIFI_IDLE : WIFI_IDLE; scan_ch = 0; return; }
+    if (scan_ch >= scan_nch) { state = WIFI_IDLE; scan_ch = 0; scan_seq++; return; }
     int ch = scan_list[scan_ch++];
     radio->set_channel(radio, ch);
     u8 p[64];

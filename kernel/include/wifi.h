@@ -49,6 +49,8 @@ bool wifi_connect(const char *ssid, const char *password);
 void wifi_disconnect(void);
 void wifi_status(wifi_status_t *st);
 void wifi_set_enabled(bool on);
+u32  wifi_scan_seq(void);                   /* muda a cada varredura concluída */
+bool wifi_enabled(void);
 
 /* ---------------- interface dos drivers de rádio (softMAC: a pilha monta os quadros 802.11) */
 /* o que a pilha sabe da rede associada; o driver usa para rate adaptation, filtros e economia de energia */

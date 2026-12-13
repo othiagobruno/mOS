@@ -94,6 +94,21 @@ typedef struct { unsigned int w, h; unsigned int px[GUI_DOCK_ICON_MAX * GUI_DOCK
 #define DEV_FOCUS_PID 25      /* (pid) foca a janela da frente desse processo. 0 ou -MOS_ESRCH */
 #define DEV_FRONT_PID 26
 #define DEV_WIFI_INFO 27     /* (gui_wifi_info_t *) -> 1 se há placa Wi-Fi (CoreWLAN: CWInterface/CWChannel) */      /* () pid da janela em foco, ou 0 */
+/* CoreWLAN, varredura e controle (kernel/wifi/wifi.c):
+ *   DEV_WIFI_NET (índice, gui_wifi_net_t *) 1 = preencheu, 0 = acabou: o cache da última varredura, mais fortes primeiro
+ *   DEV_WIFI_CTL (WIFI_CTL_*, arg)          0 ou -errno (-MOS_ENXIO sem placa, -50 ENETDOWN com o rádio desligado)
+ *     WIFI_CTL_SCAN    ()                   começa uma varredura (~2 s); -MOS_EBUSY se já varre ou conecta
+ *     WIFI_CTL_POWER   (ligar)              liga/desliga o rádio (setPower:)
+ *     WIFI_CTL_JOIN    (gui_wifi_join_t *)  associa (associateToNetwork:password:); a conexão segue em segundo plano
+ *     WIFI_CTL_LEAVE   ()                   disassociate
+ *     WIFI_CTL_SCANSEQ ()                   número da varredura concluída (muda a cada scan terminado) */
+#define DEV_WIFI_NET 48
+#define DEV_WIFI_CTL 49
+#define WIFI_CTL_SCAN 0
+#define WIFI_CTL_POWER 1
+#define WIFI_CTL_JOIN 2
+#define WIFI_CTL_LEAVE 3
+#define WIFI_CTL_SCANSEQ 4
 typedef struct {
     unsigned int number;           /* kCGWindowNumber */
     int pid;                       /* kCGWindowOwnerPID; 0 se a janela não é de um processo convidado */
@@ -225,6 +240,16 @@ typedef struct {
     int security;                  /* WIFI_SEC_* */
     int phy;                       /* 1 11a, 2 11b, 3 11g, 4 11n, 5 11ac (os números do CWPHYMode) */
 } gui_wifi_info_t;
+typedef struct {
+    char ssid[33], bssid[18];
+    int rssi, channel, band;       /* banda 1 = 2,4 GHz, 2 = 5 GHz */
+    int security;                  /* WIFI_SEC_* */
+    int supported;                 /* o mOS sabe se conectar (aberta ou WPA2-PSK) */
+} gui_wifi_net_t;
+typedef struct {
+    char ssid[33];
+    char pass[64];                 /* "" = rede aberta */
+} gui_wifi_join_t;
 typedef struct {
     int state;                     /* 0 livre, 1 conectando, 2 pronto (ATT cru), 3 falhou */
     int mtu;
