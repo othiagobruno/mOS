@@ -15,7 +15,8 @@
  *   message), my.choice (a escolha avaliada), choices.<id>.
  * Limites (stub honesto, ver docs/pkg-instalador.md): system.applications não enumera processos (fromIdentifier
  * devolve null, all() []), system.ioregistry devolve vazio, localizedString devolve a própria chave (o
- * Localizable.strings do pacote não é lido) e plistAtPath só lê plist XML.
+ * Localizable.strings do pacote não é lido) e de um plist binário plistAtPath/bundleAtPath só leem o dicionário de
+ * cima com valores simples (string, número, booleano).
  * Incluído só por userland/cli-macos/installer.c, depois de pkgengine.c.
  */
 #ifndef DISTCHECK_C
@@ -71,14 +72,8 @@ static jv dc_version_obj(js *J, const char *vol) {
     else {
         char pth[1300];
         snprintf(pth, sizeof pth, "%s/System/Library/CoreServices/SystemVersion.plist", vol);
-        u64 n;
-        u8 *d = read_file(pth, &n);
-        if (!d) return jnull();
-        xnode *x = xparse((char *)d, n);
-        free(d);
-        plist_get(x, "ProductVersion", ver, sizeof ver);
-        plist_get(x, "ProductBuildVersion", build, sizeof build);
-        xfree(x);
+        plist_file_get(pth, "ProductVersion", ver, sizeof ver);
+        plist_file_get(pth, "ProductBuildVersion", build, sizeof build);
         if (!ver[0]) return jnull();
     }
     jo *o = jnewo(J);
@@ -112,11 +107,21 @@ static jv dc_plist_val(js *J, xnode *v) {
     }
     return jundef();
 }
+typedef struct { js *J; jo *o; } dc_bp_t;
+static void dc_bp_cb(void *ctx, const char *k, int kind, const char *s, double num) {
+    dc_bp_t *b = ctx;
+    jset(b->J, b->o, k, kind == 's' ? jsv(jstr(b->J, s)) : kind == 'b' ? jbool(num != 0) : jnum(num));
+}
 static jv dc_read_plist(js *J, const char *path) {
     u64 n;
     u8 *d = read_file(path, &n);
     if (!d) return jnull();
-    if (n >= 6 && !memcmp(d, "bplist", 6)) { free(d); return jnull(); }   /* plist binário: não lido aqui */
+    if (n >= 8 && !memcmp(d, "bplist00", 8)) {                 /* binário: o dicionário de cima, valores simples */
+        dc_bp_t b = {J, jnewo(J)};
+        int r = bplist_top_each(d, n, dc_bp_cb, &b);
+        free(d);
+        return r == 0 ? jobjv(b.o) : jnull();
+    }
     xnode *x = xparse((char *)d, n);
     free(d);
     xnode *pl = xfind(x, "plist");

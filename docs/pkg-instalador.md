@@ -65,6 +65,17 @@ O Installer da Apple roda JavaScript na Distribution. O mOS agora também roda, 
   installer não enumera processos); `system.ioregistry.*` devolve vazio; `localizedString` devolve a própria chave (o
   `Localizable.strings` do pacote não é lido); `plistAtPath`/`bundleAtPath` só leem plist XML.
 
+## Bundles relocáveis e plist binário (13 dez. 2026)
+
+- **`<relocate>`** do PackageInfo (o `pkgbuild` grava `BundleIsRelocatable` verdadeiro por padrão): para cada
+  `<relocate><bundle id>` com o `<bundle id path>` correspondente, o installer procura no volume de destino um bundle
+  com aquele `CFBundleIdentifier` (`Applications`, `Aplicativos`, `Users/*/Applications`, até três níveis, sem entrar
+  em bundles). Achando em outro lugar (o usuário moveu o app para uma subpasta), as entradas do Payload dentro do
+  bundle vão para lá; o resto do Payload continua no `install-location`.
+- **Info.plist binário** (`bplist00`, o que o Xcode grava): o motor lê o dicionário de cima (strings ASCII e UTF-16,
+  inteiros, reais, booleanos) para a relocação, para o pacote em pasta do formato antigo e para o
+  `bundleAtPath`/`plistAtPath`/`systemVersion` da Distribution.
+
 ## installer
 
 `-pkg`, `-target` (`/`, `LocalSystem`, `CurrentUserHomeDirectory`, `/Volumes/X` ou uma pasta), `-pkginfo`,
@@ -82,17 +93,20 @@ O Installer da Apple roda JavaScript na Distribution. O mOS agora também roda, 
   `system.ioregistry` vazios).
 - Sem root de verdade no mOS (a conta é 501), o dono dos arquivos do Payload fica com quem instala, e um script que
   exige root (chown, launchctl de sistema) pode falhar; quem resolve privilégios é a frente da Renata/Natalia.
-- Relocação de bundles (`relocatable`) não é feita: instala no `install-location`.
+- A relocação só procura o bundle em `Applications`, `Aplicativos` e `Users/*/Applications` do volume, até três
+  níveis (o macOS usa o Spotlight no volume inteiro).
 
 ## Testes
 
-`sh tools/installer_test.sh` (41 verificações, ASan/UBSan; 13 dez. 2026 no macOS do host, clang da Apple: 41/41).
+`sh tools/installer_test.sh` (44 verificações, ASan/UBSan; 13 dez. 2026 no macOS do host, clang da Apple: 44/44).
 Os 11 casos novos cobrem a Distribution com JavaScript: `installation-check` falso recusa com a mensagem do script e
 verdadeiro instala; `start_selected` com `packageUpgradeAction` (a reinstalação pula a escolha); `hostArchitectures`
 que não é a da máquina recusa; `allowed-os-versions` recusa um volume com `SystemVersion.plist` 13.5 contra `min=14.0`
 e aceita contra `13.0`–`14`, junto com um `volume-check` em script; volume sem `SystemVersion.plist` recusado;
 `pkg-ref active` falso, escolha desabilitada que o `-applyChoiceChangesXML` não muda e `Warning` que só avisa;
-`SyntaxError` recusa. O interpretador tem o próprio teste: `cc -std=gnu11 -O1 -fsanitize=address,undefined
+`SyntaxError` recusa. Mais três: o pacote relocável segue o bundle que está em `Applications/Utils` (Info.plist
+binário com UTF-16), sem bundle anterior instala no `install-location`, e o pacote em pasta com Info.plist binário.
+O interpretador tem o próprio teste: `cc -std=gnu11 -O1 -fsanitize=address,undefined
 tools/minijs_test.c -o /tmp/minijs_test -lm && /tmp/minijs_test` (90 casos, 90 ok no host). O `installer` e o
 `pkgutil` compilam com o `zig cc -target x86_64-macos` do `tools/build.sh`, e o `machocheck` dá 0 imports ausentes
 no `libSystem.mos` de referência; não rodaram na VM.

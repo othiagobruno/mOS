@@ -190,6 +190,31 @@ check('<string>base</string>\n\t\t<key>choiceIsSelected</key>\n\t\t<integer>1</i
 pk = js_pkg('js-sintaxe.pkg', dist_js('<script>function f( { return 1; }</script>', CH, ''))
 rc, out = run(inst, '-pkg', pk, '-target', vact)
 check(rc == 1 and 'SyntaxError' in out, 'erro de sintaxe no script recusa: ' + out)
+# 7) relocatable: o bundle que já está noutro lugar do volume (Info.plist binário) recebe a atualização
+vrel = D + '/vrel'
+os.makedirs(vrel + '/Applications/Utils/Rel.app/Contents/MacOS')
+plistlib.dump({'CFBundleIdentifier': 'com.mos.teste.rel', 'CFBundleShortVersionString': '1.0', 'CFBundleName': 'Relocável ç'},
+              open(vrel + '/Applications/Utils/Rel.app/Contents/Info.plist', 'wb'), fmt=plistlib.FMT_BINARY)
+rel_extra = '<bundle id="com.mos.teste.rel" path="./Rel.app" CFBundleShortVersionString="2.0"/><relocate><bundle id="com.mos.teste.rel"/></relocate>'
+rel_payload = gzip.compress(mkpkg.cpio_odc([('.', 0o40755, b''), ('./Rel.app', 0o40755, b''), ('./Rel.app/Contents', 0o40755, b''),
+                                            ('./Rel.app/Contents/MacOS', 0o40755, b''), ('./Rel.app/Contents/MacOS/rel', 0o100755, b'v2'),
+                                            ('./Leia.txt', 0o100644, b'fora do bundle')]))
+mkpkg.build_xar([('PackageInfo', mkpkg.pkginfo('com.mos.teste.rel', '2.0', '/Applications', scripts=False, extra=rel_extra)), ('Payload', rel_payload)], D + '/rel.pkg')
+rc, out = run(inst, '-pkg', D + '/rel.pkg', '-target', vrel, '-verbose')
+check(rc == 0 and open(vrel + '/Applications/Utils/Rel.app/Contents/MacOS/rel', 'rb').read() == b'v2'
+      and not os.path.exists(vrel + '/Applications/Rel.app') and os.path.exists(vrel + '/Applications/Leia.txt'), 'relocatable segue o bundle movido: ' + out)
+vrel2 = D + '/vrel2'
+os.makedirs(vrel2)
+rc, out = run(inst, '-pkg', D + '/rel.pkg', '-target', vrel2)
+check(rc == 0 and os.path.exists(vrel2 + '/Applications/Rel.app/Contents/MacOS/rel'), 'relocatable sem bundle anterior instala no install-location: ' + out)
+# pacote em pasta com Info.plist binário
+b = D + '/Bin.pkg/Contents'
+os.makedirs(b)
+plistlib.dump({'CFBundleIdentifier': 'com.mos.teste.bin', 'CFBundleShortVersionString': '4.2', 'IFPkgFlagDefaultLocation': '/opt/bin'}, open(b + '/Info.plist', 'wb'), fmt=plistlib.FMT_BINARY)
+open(b + '/Archive.pax.gz', 'wb').write(gzip.compress(mkpkg.cpio_odc([('.', 0o40755, b''), ('./b.txt', 0o100644, b'bin')])))
+rc, out = run(inst, '-pkg', D + '/Bin.pkg', '-target', vol)
+r = plistlib.load(open(vol + '/var/db/receipts/com.mos.teste.bin.plist', 'rb')) if os.path.exists(vol + '/var/db/receipts/com.mos.teste.bin.plist') else {}
+check(rc == 0 and open(vol + '/opt/bin/b.txt').read() == 'bin' and r.get('PackageVersion') == '4.2', 'pacote em pasta com Info.plist binário: ' + out)
 print('installer: %d verificações, %d falha(s)' % (ok + fails, fails))
 sys.exit(1 if fails else 0)
 PY
