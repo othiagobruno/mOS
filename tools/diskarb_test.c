@@ -5,6 +5,7 @@
 #include <string.h>
 #include <stdint.h>
 #include <stdarg.h>
+#include <unistd.h>
 typedef uint8_t u8; typedef uint32_t u32; typedef uint64_t u64;
 typedef void *id;
 /* ---- CF falso: string, número, booleano, URL e dicionário (chave comparada por CFEqual) */
@@ -41,6 +42,20 @@ const void *CFDictionaryGetValue(id d, const void *k) { obj_t *o = d; for (int i
 long CFDictionaryGetCount(id d) { return ((obj_t *)d)->nk; }
 id CFRetain(id o) { if (is_obj(o)) ((obj_t *)o)->rc++; return o; }
 void CFRelease(id o) { if (is_obj(o)) ((obj_t *)o)->rc--; }
+typedef struct { int t; id v[64]; int n; } arr_t;
+const char kCFTypeArrayCallBacks = 0;
+id CFArrayCreateMutable(void *a, long c, const void *cb) { (void)a; (void)c; (void)cb; return calloc(1, sizeof(arr_t)); }
+void CFArrayAppendValue(id a, const void *v) { arr_t *r = a; r->v[r->n++] = CFRetain((id)v); }
+id CFArrayCreate(void *a, const void **v, long n, const void *cb) { arr_t *r = CFArrayCreateMutable(a, n, cb); for (long i = 0; i < n; i++) CFArrayAppendValue(r, v[i]); return r; }
+/* blocos à mão (layout do clang), para não depender de -fblocks no host */
+#ifdef __APPLE__
+extern char _NSConcreteGlobalBlock[];
+#else
+char _NSConcreteGlobalBlock[32], _NSConcreteStackBlock[32], _NSConcreteMallocBlock[32];
+void *_Block_copy(const void *b) { return (void *)b; }
+void _Block_release(const void *b) { (void)b; }
+#endif
+typedef struct { void *isa; int flags, reserved; void *invoke; void *desc; } blk_t;
 /* ---- sistema falso */
 int cx_errno;
 void *dispatch_get_main_queue(void) { return (void *)1; }
@@ -78,6 +93,12 @@ const char *DADiskGetBSDName(id); id DADiskCopyDescription(id); id DADiskCopyWho
 void DADiskUnmount(id, unsigned, void (*)(id, id, void *), void *); int DADissenterGetStatus(id);
 void DARegisterDiskAppearedCallback(id, id, void *, void *); void DARegisterDiskDisappearedCallback(id, id, void *, void *);
 void DASessionSetDispatchQueue(id, void *); void cx_da_poll_once(void);
+void DARegisterDiskAppearedCallbackBlock(id, id, void *); void DARegisterIdleCallback(id, void *, void *);
+void DARegisterDiskListCompleteCallback(id, void *, void *); void DAUnregisterCallback(id, void *, void *);
+void DADiskUnmountWithBlock(id, unsigned, void *); id DACopyAllDiskDescriptions(id); int DADissenterGetProcessID(id);
+id DADissenterCreate(void *, int, id); unsigned long DAApprovalSessionGetTypeID(void), DASessionGetTypeID(void);
+extern const void *kDAApprovalRunLoopMode, *kDADiskDescriptionAppearanceTimeKey, *kDADiskDescriptionFSKitPrefix,
+    *kDADiskDescriptionWatchVolumeName, *kDADiskDescriptionMatchMediaUnformatted, *kDADiskDescriptionMediaSizeKey;
 extern const void *kDADiskDescriptionVolumeNameKey, *kDADiskDescriptionVolumeKindKey, *kDADiskDescriptionMediaBSDNameKey,
     *kDADiskDescriptionMediaWritableKey, *kDADiskDescriptionMediaRemovableKey, *kDADiskDescriptionDeviceProtocolKey,
     *kDADiskDescriptionVolumePathKey, *kDADiskDescriptionMediaWholeKey, *kDADiskDescriptionMatchVolumeMountable;
@@ -87,7 +108,11 @@ static int appeared, gone;
 static char last[64];
 static void on_app(id d, void *ctx) { (void)ctx; appeared++; snprintf(last, sizeof last, "%s", DADiskGetBSDName(d)); }
 static void on_gone(id d, void *ctx) { (void)ctx; gone++; snprintf(last, sizeof last, "%s", DADiskGetBSDName(d)); }
-static int un_status = -1;
+static int un_status = -1, blk_seen, blk_un = -1, idle, listdone;
+static void blk_app(void *b, id d) { (void)b; (void)d; blk_seen++; }
+static void blk_unm(void *b, id d, id dis) { (void)b; (void)d; blk_un = dis ? DADissenterGetStatus(dis) : 0; }
+static void on_idle(void *ctx) { (void)ctx; idle++; }
+static void on_list(void *ctx) { (void)ctx; listdone++; }
 static void on_un(id d, id dis, void *ctx) { (void)d; (void)ctx; un_status = dis ? DADissenterGetStatus(dis) : 0; }
 
 int main(void) {
@@ -125,9 +150,14 @@ int main(void) {
     /* callbacks: os existentes chegam ao agendar; um novo e um que sai */
     DARegisterDiskAppearedCallback(s, (id)kDADiskDescriptionMatchVolumeMountable, (void *)on_app, 0);
     DARegisterDiskDisappearedCallback(s, 0, (void *)on_gone, 0);
+    blk_t ba = {_NSConcreteGlobalBlock, 1 << 28, 0, (void *)blk_app, 0};
+    DARegisterDiskAppearedCallbackBlock(s, 0, &ba);
+    DARegisterIdleCallback(s, (void *)on_idle, 0);
+    DARegisterDiskListCompleteCallback(s, (void *)on_list, 0);
     DASessionSetDispatchQueue(s, (void *)2);
     cx_da_poll_once();
-    CHECK(appeared == 2);
+    CHECK(appeared == 2 && blk_seen == 2);
+    CHECK(listdone == 1 && idle == 1);
     addvol("/Volumes/Pen", "/dev/disk3s1", "msdos", 0);
     cx_da_poll_once();
     CHECK(appeared == 3 && !strcmp(last, "disk3s1"));
@@ -136,6 +166,24 @@ int main(void) {
     CHECK(gone == 1 && !strcmp(last, "disk3s1"));
     cx_da_poll_once();
     CHECK(appeared == 3 && gone == 1);
+    CHECK(listdone == 1 && idle == 3 && blk_seen == 3);                  /* ocioso só quando algo mudou */
+    DAUnregisterCallback(s, &ba, 0);
+    addvol("/Volumes/Pen", "/dev/disk3s1", "msdos", 0);
+    cx_da_poll_once();
+    CHECK(appeared == 4 && blk_seen == 3);
+    /* variantes com bloco e SPI */
+    blk_t bu = {_NSConcreteGlobalBlock, 1 << 28, 0, (void *)blk_unm, 0};
+    DADiskUnmountWithBlock(d0, 0, &bu);
+    CHECK(blk_un == (int)0xF8DA0007);
+    id all = DACopyAllDiskDescriptions(s);
+    CHECK(all && ((arr_t *)all)->n == 3);
+    id dis = DADissenterCreate(0, (int)0xF8DA0002, 0);
+    CHECK(DADissenterGetProcessID(dis) == getpid());
+    CHECK(DAApprovalSessionGetTypeID() == DASessionGetTypeID());
+    CHECK(!strcmp(str_of((id)kDAApprovalRunLoopMode), "kDAApprovalRunLoopMode") && !strcmp(str_of((id)kDADiskDescriptionFSKitPrefix), "FS"));
+    CHECK(!strcmp(str_of((id)kDADiskDescriptionAppearanceTimeKey), "DAAppearanceTime"));
+    CHECK(kDADiskDescriptionWatchVolumeName && ((arr_t *)kDADiskDescriptionWatchVolumeName)->n == 1);
+    CHECK(CFDictionaryGetValue((id)kDADiskDescriptionMatchMediaUnformatted, kDADiskDescriptionMediaSizeKey) != 0);
     printf("diskarb: %d verificações, %d falha(s)\n", checks, fails);
     return fails != 0;
 }

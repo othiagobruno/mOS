@@ -28,7 +28,16 @@ id CFNumberCreate(void *alloc, long type, const void *p);
 id CFURLCreateWithFileSystemPath(void *alloc, id path, long style, u8 dir);
 u8 CFURLGetFileSystemRepresentation(id url, u8 resolve, u8 *buf, long max);
 u8 CFEqual(id a, id b);
-extern const char kCFTypeDictionaryKeyCallBacks, kCFTypeDictionaryValueCallBacks;
+extern const char kCFTypeDictionaryKeyCallBacks, kCFTypeDictionaryValueCallBacks, kCFTypeArrayCallBacks;
+id CFArrayCreate(void *alloc, const void **vals, long n, const void *cb);
+id CFArrayCreateMutable(void *alloc, long cap, const void *cb);
+void CFArrayAppendValue(id a, const void *v);
+void *_Block_copy(const void *b);
+void _Block_release(const void *b);
+extern char _NSConcreteGlobalBlock[], _NSConcreteStackBlock[], _NSConcreteMallocBlock[];
+int getpid(void);
+int mkdir(const char *p, int mode);
+int rmdir(const char *p);
 extern void *kCFBooleanTrue, *kCFBooleanFalse;
 void *dispatch_get_main_queue(void);
 void dispatch_async_f(void *q, void *ctx, void (*fn)(void *));
@@ -85,6 +94,15 @@ K(kDADiskDescriptionDeviceUnitKey, "DADeviceUnit")
 K(kDADiskDescriptionDeviceVendorKey, "DADeviceVendor")
 K(kDADiskDescriptionBusNameKey, "DABusName")
 K(kDADiskDescriptionBusPathKey, "DABusPath")
+K(kDADiskDescriptionAppearanceTimeKey, "DAAppearanceTime")
+K(kDADiskDescriptionDeviceTDMLockedKey, "DADeviceTDMLocked")
+K(kDADiskDescriptionFSKitPrefix, "FS")
+K(kDADiskDescriptionMediaEncryptionDetailKey, "DAMediaEncryptionDetail")
+K(kDADiskDescriptionMediaIconKey, "DAMediaIcon")
+K(kDADiskDescriptionMediaMatchKey, "DAMediaMatch")
+K(kDADiskDescriptionRepairRunningKey, "DARepairRunning")
+K(kDADiskDescriptionVolumeLifsURLKey, "DAVolumeLifsURL")
+K(kDAApprovalRunLoopMode, "kDAApprovalRunLoopMode")      /* os valores são os do macOS (medidos no DiskArbitration do host) */
 K(kDA_BSDNAME_KEY, "DA.mOS.BSDName")       /* dentro do objeto disco */
 K(kDA_MNT_KEY, "DA.mOS.MountPoint")
 K(kDA_KIND_KEY, "DA.mOS.Kind")
@@ -105,9 +123,16 @@ static void da_consts(void) {
     id c = CFDictionaryCreateMutable(0, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     CFDictionarySetValue(c, kDADiskDescriptionVolumeMountableKey, kCFBooleanFalse);
     kDADiskDescriptionMatchVolumeUnrecognized = c;
-    kDADiskDescriptionMatchMediaUnformatted = c;
-    kDADiskDescriptionWatchVolumeName = 0;
-    kDADiskDescriptionWatchVolumePath = 0;
+    /* como no macOS: Unformatted = {DAMediaSize = 0}; Watch* = [chave] */
+    id u = CFDictionaryCreateMutable(0, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    long long zero = 0;
+    id z = CFNumberCreate(0, 4, &zero);
+    if (u && z) CFDictionarySetValue(u, kDADiskDescriptionMediaSizeKey, z);
+    if (z) CFRelease(z);
+    kDADiskDescriptionMatchMediaUnformatted = u;
+    const void *vn = kDADiskDescriptionVolumeNameKey, *vp = kDADiskDescriptionVolumePathKey;
+    kDADiskDescriptionWatchVolumeName = CFArrayCreate(0, &vn, 1, &kCFTypeArrayCallBacks);
+    kDADiskDescriptionWatchVolumePath = CFArrayCreate(0, &vp, 1, &kCFTypeArrayCallBacks);
 }
 
 /* ======================================================================== volumes */
@@ -192,6 +217,7 @@ id DAApprovalSessionCreate(void *alloc) { return DASessionCreate(alloc); }
 unsigned long DASessionGetTypeID(void) { return 0x4441; }
 unsigned long DADiskGetTypeID(void) { return 0x4442; }
 unsigned long DADissenterGetTypeID(void) { return 0x4443; }
+unsigned long DAApprovalSessionGetTypeID(void) { return 0x4441; }      /* no macOS é o mesmo tipo da sessão */
 
 id DADiskCreateFromBSDName(void *alloc, id session, const char *name) {
     (void)alloc; (void)session;
@@ -297,8 +323,16 @@ id DADissenterCreate(void *alloc, int status, id str) {
     id d = CFDictionaryCreateMutable(0, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     if (!d) return 0;
     set_num(d, kDA_KIND_KEY, (long long)(unsigned)status);
+    set_num(d, kDA_BSDNAME_KEY, getpid());                     /* o processo que discordou: quem criou (como no macOS) */
     if (str) CFDictionarySetValue(d, kDA_MNT_KEY, str);
     return d;
+}
+int DADissenterGetProcessID(id d) {
+    const void *n = d ? CFDictionaryGetValue(d, kDA_BSDNAME_KEY) : 0;
+    long long v = 0;
+    extern u8 CFNumberGetValue(id n, long type, void *out);
+    if (n) CFNumberGetValue((id)n, 4, &v);
+    return (int)v;
 }
 int DADissenterGetStatus(id d) {
     const void *n = d ? CFDictionaryGetValue(d, kDA_KIND_KEY) : 0;
@@ -343,7 +377,14 @@ void DADiskUnclaim(id disk) { (void)disk; }
 
 /* ======================================================================== callbacks de disco */
 typedef void (*da_disk_cb)(id disk, void *ctx);
-typedef struct { id session, match; da_disk_cb cb; void *ctx; int kind; } da_reg_t;   /* kind 0 apareceu, 1 sumiu, 2 mudou */
+/* kind 0 apareceu, 1 sumiu, 2 mudou, 3 ocioso, 4 lista completa; blk = bloco copiado (cb guarda o original p/ o unregister) */
+typedef struct { id session, match; da_disk_cb cb; void *ctx; int kind; void *blk; } da_reg_t;
+/* bloco do clang: isa, flags, reservado, invoke */
+typedef struct { void *isa; int flags, reserved; void *invoke; } da_blk_t;
+static int is_block(const void *b) {
+    const da_blk_t *k = b;
+    return k && (k->isa == _NSConcreteGlobalBlock || k->isa == _NSConcreteStackBlock || k->isa == _NSConcreteMallocBlock) && k->invoke;
+}
 #define DA_REGS 32
 static da_reg_t regs[DA_REGS];
 static int nregs;
@@ -372,16 +413,30 @@ static int matches(id match, id disk) {
     CFRelease(desc);
     return ok;
 }
-typedef struct { da_disk_cb cb; id disk; void *ctx; } da_call_t;
-static void call_now(void *p) { da_call_t *c = p; c->cb(c->disk, c->ctx); CFRelease(c->disk); free(c); }
+typedef struct { da_disk_cb cb; id disk; void *ctx; void *blk; int kind; } da_call_t;
+static void call_now(void *p) {
+    da_call_t *c = p;
+    if (c->blk) {
+        da_blk_t *b = c->blk;
+        if (c->kind >= 3) ((void (*)(void *))b->invoke)(b);
+        else if (c->kind == 2) ((void (*)(void *, id, id))b->invoke)(b, c->disk, 0);
+        else ((void (*)(void *, id))b->invoke)(b, c->disk);
+        _Block_release(b);
+    } else if (c->kind >= 3) ((void (*)(void *))c->cb)(c->ctx);
+    else c->cb(c->disk, c->ctx);
+    if (c->disk) CFRelease(c->disk);
+    free(c);
+}
 static void deliver(da_reg_t *r, id disk) {
     void *q = 0;
     for (int i = 0; i < DA_REGS; i++) if (sess_of_queue[i] == r->session) q = sess_queue[i];
     da_call_t *c = malloc(sizeof *c);
     if (!c) return;
-    c->cb = r->cb; c->disk = CFRetain(disk); c->ctx = r->ctx;
+    c->cb = r->cb; c->disk = disk ? CFRetain(disk) : 0; c->ctx = r->ctx; c->kind = r->kind;
+    c->blk = r->blk ? _Block_copy(r->blk) : 0;
     dispatch_async_f(q ? q : dispatch_get_main_queue(), c, call_now);
 }
+static int list_done;
 static void notify(int kind, const da_vol_t *v) {
     id disk = disk_make(v->bsd, v->mnt, v->kind);
     if (!disk) return;
@@ -402,8 +457,14 @@ void cx_da_poll_once(void) {                          /* uma volta do vigia (o t
         for (int i = 0; i < n; i++) if (!strcmp(known[k].mnt, now[i].mnt)) still = 1;
         if (!still) notify(1, &known[k]);
     }
+    int changed = n != nknown || !list_done;
+    for (int i = 0; !changed && i < n; i++) if (strcmp(known[i].mnt, now[i].mnt)) changed = 1;
     memcpy(known, now, sizeof(da_vol_t) * (size_t)n);
     nknown = n;
+    /* depois da primeira volta, "lista completa" uma vez; "ocioso" a cada volta em que algo mudou */
+    for (int i = 0; i < nregs; i++)
+        if ((regs[i].kind == 4 && !list_done) || (regs[i].kind == 3 && changed)) deliver(&regs[i], 0);
+    list_done = 1;
     ulk();
 }
 static void *watch(void *a) {
@@ -417,9 +478,11 @@ static void start(void) {
     ulk();
     if (!watching) { unsigned long t; watching = 1; pthread_create(&t, 0, watch, 0); }
 }
-static void reg(id s, id match, void *cb, void *ctx, int kind) {
+static void reg2(id s, id match, void *cb, void *ctx, int kind, int block) {
+    if (!cb || (block && !is_block(cb))) return;
     lk();
-    if (nregs < DA_REGS) { regs[nregs++] = (da_reg_t){s, match ? CFRetain(match) : 0, (da_disk_cb)cb, ctx, kind}; }
+    if (nregs >= DA_REGS) { ulk(); return; }
+    regs[nregs++] = (da_reg_t){s, match ? CFRetain(match) : 0, (da_disk_cb)cb, ctx, kind, block ? _Block_copy(cb) : 0};
     /* registro depois do agendamento: os existentes também chegam (como no macOS) */
     if (kind == 0 && primed) for (int i = 0; i < nknown; i++) {
         id disk = disk_make(known[i].bsd, known[i].mnt, known[i].kind);
@@ -428,6 +491,7 @@ static void reg(id s, id match, void *cb, void *ctx, int kind) {
     }
     ulk();
 }
+static void reg(id s, id match, void *cb, void *ctx, int kind) { reg2(s, match, cb, ctx, kind, 0); }
 void DARegisterDiskAppearedCallback(id s, id match, void *cb, void *ctx) { reg(s, match, cb, ctx, 0); }
 void DARegisterDiskDisappearedCallback(id s, id match, void *cb, void *ctx) { reg(s, match, cb, ctx, 1); }
 void DARegisterDiskDescriptionChangedCallback(id s, id match, id watchk, void *cb, void *ctx) { (void)watchk; reg(s, match, cb, ctx, 2); }
@@ -439,7 +503,12 @@ void DAUnregisterCallback(id s, void *cb, void *ctx) {
     (void)s;
     lk();
     for (int i = 0; i < nregs; i++)
-        if ((void *)regs[i].cb == cb && regs[i].ctx == ctx) { if (regs[i].match) CFRelease(regs[i].match); regs[i] = regs[--nregs]; i--; }
+        if ((void *)regs[i].cb == cb && regs[i].ctx == ctx) {
+            if (regs[i].match) CFRelease(regs[i].match);
+            if (regs[i].blk) _Block_release(regs[i].blk);
+            regs[i] = regs[--nregs];
+            i--;
+        }
     ulk();
 }
 void DAUnregisterApprovalCallback(id s, void *cb, void *ctx) { DAUnregisterCallback(s, cb, ctx); }
@@ -455,3 +524,83 @@ void DASessionSetDispatchQueue(id s, void *q) {
     ulk();
     if (q) start();
 }
+
+/* ======================================================================== variantes com bloco e SPI (DAPrivate.h) */
+/* registro: o bloco vale como o ponteiro de função (DAUnregisterCallback(sessão, bloco, NULL) desfaz) */
+void DARegisterDiskAppearedCallbackBlock(id s, id match, void *blk) { reg2(s, match, blk, 0, 0, 1); }
+void DARegisterDiskDisappearedCallbackBlock(id s, id match, void *blk) { reg2(s, match, blk, 0, 1, 1); }
+void DARegisterDiskDescriptionChangedCallbackBlock(id s, id match, id watchk, void *blk) { (void)watchk; reg2(s, match, blk, 0, 2, 1); }
+void DARegisterIdleCallback(id s, void *cb, void *ctx) { reg2(s, 0, cb, ctx, 3, 0); }
+void DARegisterIdleCallbackWithBlock(id s, void *blk) { reg2(s, 0, blk, 0, 3, 1); }
+void DARegisterDiskListCompleteCallback(id s, void *cb, void *ctx) { reg2(s, 0, cb, ctx, 4, 0); }
+/* aprovação, peek e saída: o mOS não tem quem peça aprovação (não há diskarbitrationd), então nunca são chamados */
+void DARegisterDiskEjectApprovalCallbackBlock(id s, id match, void *blk) { (void)s; (void)match; (void)blk; }
+void DARegisterDiskMountApprovalCallbackBlock(id s, id match, void *blk) { (void)s; (void)match; (void)blk; }
+void DARegisterDiskUnmountApprovalCallbackBlock(id s, id match, void *blk) { (void)s; (void)match; (void)blk; }
+void DARegisterDiskPeekCallbackBlock(id s, id match, long order, void *blk) { (void)s; (void)match; (void)order; (void)blk; }
+void DARegisterExitCallback(id s, void *cb, void *ctx) { (void)s; (void)cb; (void)ctx; }
+void DARegisterExitCallbackWithBlock(id s, void *blk) { (void)s; (void)blk; }
+void DASessionKeepAlive(id s, void *q) { (void)s; (void)q; }
+
+/* operações: o bloco recebe (disco, dissenter) no lugar de (disco, dissenter, contexto) */
+typedef struct { void *blk; } da_bctx_t;
+static void blk_done(id disk, id dis, void *ctx) {
+    da_bctx_t *c = ctx;
+    da_blk_t *b = c->blk;
+    ((void (*)(void *, id, id))b->invoke)(b, disk, dis);
+    _Block_release(b);
+    free(c);
+}
+static void *bctx(void *blk) {
+    if (!is_block(blk)) return 0;
+    da_bctx_t *c = malloc(sizeof *c);
+    if (c) c->blk = _Block_copy(blk);
+    return c;
+}
+void DADiskMountWithBlock(id disk, id path, unsigned opts, void *blk) { void *c = bctx(blk); DADiskMount(disk, path, opts, c ? blk_done : 0, c); }
+void DADiskMountWithArgumentsAndBlock(id disk, id path, unsigned opts, void *blk, id *args) { (void)args; DADiskMountWithBlock(disk, path, opts, blk); }
+/* as variantes "AndAuditToken" recebem o audit_token_t por valor depois do bloco: ignorado (não há outro processo) */
+void DADiskMountWithBlockAndAuditToken(id disk, id path, unsigned opts, void *blk) { DADiskMountWithBlock(disk, path, opts, blk); }
+void DADiskMountWithArgumentsAndBlockAndAuditToken(id disk, id path, unsigned opts, void *blk) { DADiskMountWithBlock(disk, path, opts, blk); }
+void DADiskMountWithOptionsAndBlockAndAuditToken(id disk, id path, unsigned opts, void *blk) { DADiskMountWithBlock(disk, path, opts, blk); }
+void DADiskUnmountWithBlock(id disk, unsigned opts, void *blk) { void *c = bctx(blk); DADiskUnmount(disk, opts, c ? blk_done : 0, c); }
+void DADiskUnmountWithBlockAndAuditToken(id disk, unsigned opts, void *blk) { DADiskUnmountWithBlock(disk, opts, blk); }
+void DADiskEjectWithBlock(id disk, unsigned opts, void *blk) { void *c = bctx(blk); DADiskEject(disk, opts, c ? blk_done : 0, c); }
+void DADiskEjectWithBlockAndAuditToken(id disk, unsigned opts, void *blk) { DADiskEjectWithBlock(disk, opts, blk); }
+void DADiskRenameWithBlock(id disk, id name, unsigned opts, void *blk) { void *c = bctx(blk); DADiskRename(disk, name, opts, c ? blk_done : 0, c); }
+void DADiskRenameWithBlockAndAuditToken(id disk, id name, unsigned opts, void *blk) { DADiskRenameWithBlock(disk, name, opts, blk); }
+void DADiskClaimWithBlock(id disk, unsigned opts, void *rel, void *blk) { (void)rel; void *c = bctx(blk); DADiskClaim(disk, opts, 0, 0, c ? blk_done : 0, c); }
+/* probe: o mOS não reprova volumes (não há fsck/probe de sistema de arquivos aqui): responde "sem suporte" */
+void DADiskProbeWithBlock(id disk, void *blk) { void *c = bctx(blk); finish(c ? blk_done : 0, disk, (int)kDAReturnUnsupported, "probe não é suportado no mOS", c); }
+
+/* todas as descrições (no macOS só com o direito com.apple.private.diskarbitration; aqui para todos) */
+id DACopyAllDiskDescriptions(id session) {
+    (void)session;
+    da_vol_t t[DA_MAX];
+    int n = scan(t, DA_MAX);
+    id a = CFArrayCreateMutable(0, n, &kCFTypeArrayCallBacks);
+    if (!a) return 0;
+    for (int i = 0; i < n; i++) {
+        id disk = disk_make(t[i].bsd, t[i].mnt, t[i].kind);
+        id d = disk ? DADiskCopyDescription(disk) : 0;
+        if (d) { CFArrayAppendValue(a, d); CFRelease(d); }
+        if (disk) CFRelease(disk);
+    }
+    return a;
+}
+
+/* SPI de FSKit e do diskarbitrationd: sem módulos FSKit no mOS */
+int DADiskSetFSKitAdditions(id disk, id additions, void *blk) {
+    (void)additions;
+    void *c = bctx(blk);
+    finish(c ? blk_done : 0, disk, (int)kDAReturnUnsupported, "FSKit não existe no mOS", c);
+    return (int)kDAReturnUnsupported;
+}
+id _DACreateFSKitMountpoint(void *a, ...) { (void)a; return 0; }
+id _DADiskCreateFromSerialization(void *alloc, id session, id data) { (void)alloc; (void)session; (void)data; return 0; }
+id _DADiskGetSession(id disk) { (void)disk; return 0; }
+void _DADiskSetAdoption(id disk, u8 v) { (void)disk; (void)v; }
+void _DADiskSetEncoding(id disk, u32 enc) { (void)disk; (void)enc; }
+/* o diskarbitrationd cria o ponto de montagem com o dono do usuário */
+int _DAmkdir(const char *path, int mode) { return mkdir(path, mode); }
+int _DArmdir(const char *path) { return rmdir(path); }
