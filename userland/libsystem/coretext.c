@@ -3049,3 +3049,4 @@ ct_rect_t CTRunGetImageBounds(id run, void *ctx, ct_range_t range) {
 
 #include "coretext_frame.inc"
 #include "coretext_fonts.inc"
+#include "coretext_spi.inc"
