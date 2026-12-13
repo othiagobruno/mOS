@@ -58,6 +58,10 @@ tail -1 /tmp/agentes_host.log
 gcc -O2 -Wall -Wextra -DMOS_HOST_TEST -I kernel/include -I tools tools/r8169_host.c kernel/dev/r8169.c \
     -o /tmp/r8169_host
 /tmp/r8169_host
+# DisplayServices: brilho por DDC/CI, avisos de mudança e luz ambiente (docs/gpu-amd.md, F4b-1)
+gcc -O1 -Wall -Wno-incompatible-library-redeclaration -I userland/libsystem tools/displayservices_host.c \
+    userland/libsystem/displayservices.c -o /tmp/displayservices_host
+/tmp/displayservices_host
 # RTL8821CE: tabelas da Realtek contra o estado real do chip, energia, eFuse e firmware (docs/rede-hardware.md)
 gcc -O1 -Wall -Wextra -DMOS_HOST_TEST -I tools -I kernel/include -I kernel/wifi/rtw88 tools/rtw88_host.c \
     kernel/wifi/rtw88/rtw_core.c kernel/wifi/rtw88/rtw_pwr.c kernel/wifi/rtw88/rtw8821c_table.c -o /tmp/rtw88_host
