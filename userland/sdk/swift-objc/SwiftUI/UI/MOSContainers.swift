@@ -15,6 +15,10 @@ final class MOSScrollSlot {
     var viewport = CGSize.zero
     var content = CGSize.zero
     var offset = CGPoint.zero
+    /// o offset com que o conteúdo foi posto no último render (os quadros anotados para o scrollTo são desse render)
+    var measuredOffset = CGPoint.zero
+    /// a âncora de defaultScrollAnchor já foi aplicada
+    var anchorApplied = false
     var vertical = true
     var horizontal = false
     var showsIndicators = true
@@ -75,17 +79,22 @@ private struct MOSScrollMeasure: View {
     var vertical: Bool
     var horizontal: Bool
     var showsIndicators: Bool
+    var targets: _MOSScrollTargets?
+    var anchor: UnitPoint?
 
     var body: some View {
         GeometryReader { inner in
             MOSScrollNote(slot: slot, content: inner.size, viewport: viewport, frame: frame,
-                          vertical: vertical, horizontal: horizontal, showsIndicators: showsIndicators)
+                          vertical: vertical, horizontal: horizontal, showsIndicators: showsIndicators,
+                          targets: targets, anchor: anchor)
         }
     }
 }
 
 private struct MOSScrollNote: View {
-    init(slot: MOSScrollSlot, content: CGSize, viewport: CGSize, frame: CGRect, vertical: Bool, horizontal: Bool, showsIndicators: Bool) {
+    init(slot: MOSScrollSlot, content: CGSize, viewport: CGSize, frame: CGRect, vertical: Bool, horizontal: Bool, showsIndicators: Bool,
+         targets: _MOSScrollTargets?, anchor: UnitPoint?) {
+        slot.measuredOffset = slot.offset
         slot.content = content
         slot.viewport = viewport
         slot.frame = frame
@@ -93,6 +102,14 @@ private struct MOSScrollNote: View {
         slot.horizontal = horizontal
         slot.showsIndicators = showsIndicators
         MOSScrollHub.register(slot)
+        targets?.addSlot(slot)
+        // defaultScrollAnchor: na primeira medida com conteúdo, o offset vai para a âncora (ex.: .bottom = fim)
+        if let anchor, !slot.anchorApplied, content.width > 0 || content.height > 0 {
+            slot.anchorApplied = true
+            let maxY = max(content.height - viewport.height, 0), maxX = max(content.width - viewport.width, 0)
+            if vertical { slot.offset.y = maxY * anchor.y }
+            if horizontal { slot.offset.x = maxX * anchor.x }
+        }
     }
 
     var body: some View { Color.clear }
@@ -146,6 +163,11 @@ public struct ScrollView<Content>: View where Content: View {
     public var axes: Axis.Set
     public var showsIndicators: Bool
     @State private var slot = MOSScrollSlot()
+    @Environment(\._mosScrollTargets) private var scrollTargets
+    @Environment(\._mosScrollGeneration) private var scrollGeneration
+    @Environment(\._mosScrollIndicators) private var scrollIndicators
+    @Environment(\._mosScrollContentMargins) private var contentMargins
+    @Environment(\._mosDefaultScrollAnchor) private var defaultAnchor
 
     public init(_ axes: Axis.Set = .vertical, showsIndicators: Bool = true, @ViewBuilder content: () -> Content) {
         self.axes = axes
@@ -156,9 +178,13 @@ public struct ScrollView<Content>: View where Content: View {
     public var body: some View {
         let vertical = axes.contains(.vertical)
         let horizontal = axes.contains(.horizontal)
-        GeometryReader { proxy in
+        let shows = showsIndicators
+            && (!vertical || scrollIndicators.vertical.shows) && (!horizontal || scrollIndicators.horizontal.shows)
+        _ = scrollGeneration   // dependência: o scrollTo muda a geração e este corpo roda de novo com o offset novo
+        return GeometryReader { proxy in
             ZStack(alignment: .topLeading) {
                 content
+                    .padding(contentMargins)
                     .fixedSize(horizontal: horizontal, vertical: vertical)
                     // no eixo que não rola o conteúdo ocupa ao menos o viewport e fica centralizado, como na Apple
                     .frame(minWidth: vertical && !horizontal ? proxy.size.width : nil,
@@ -166,7 +192,8 @@ public struct ScrollView<Content>: View where Content: View {
                            alignment: vertical && !horizontal ? .top : (horizontal && !vertical ? .leading : .topLeading))
                     .background(
                         MOSScrollMeasure(slot: slot, viewport: proxy.size, frame: proxy.frame(in: .global),
-                                         vertical: vertical, horizontal: horizontal, showsIndicators: showsIndicators)
+                                         vertical: vertical, horizontal: horizontal, showsIndicators: shows,
+                                         targets: scrollTargets, anchor: defaultAnchor)
                     )
                     .offset(x: horizontal ? -slot.offset.x : 0, y: vertical ? -slot.offset.y : 0)
                 MOSScrollThumb(slot: slot, viewport: proxy.size)
