@@ -46,10 +46,19 @@ Ainda não feitos, em ordem de contagem (WhatsApp; os apps Electron só pararam 
 
 A lista do Electron na VM (com mais tempo de execução) ainda vai ser mandada pelo RUNTIME. Quando chegar, reordenar.
 
+**Revisto contra o código em 2026-12-13 (leitura de `userland/a64/jit_simd.h`, sem rodar):** todas as linhas da
+tabela já têm caminho nativo. SSHR/SSRA de 64 bits com sinal (`psrlq` + `psrad 31`/`pshufd 0xF5`), SSHL/USHL
+(`s_shlreg`), SCVTF/UCVTF escalar e vetorial (`s_scvtf`), CNT (`s_cnt`), REV16/32/64 (`s_rev`), FP→inteiro
+além de FCVTZ* (`s_fcvt_gpr`), SMAXP/UMAXP/SMINP/UMINP (`s_pairwise_mm`, menos lanes de 64) e ABS escalar
+(`s_iabs`). Nenhuma medida nova de contagem (`jit-fbstat`) foi feita depois disso, e o JIT não rodou nesta
+revisão (o Mac da sessão não executa x86_64: o Rosetta 2 estava travado). A tabela fica como histórico.
+
 ## 3. Ainda pela chamada leve ao interpretador (corretos, sem aceleração)
 
-- SHA1/SHA256/SHA512: SHA-NI divide a rodada de outro jeito (estado ABEF/CDGH); só emitir com
-  prova de equivalência.
+- SHA1C/SHA1P/SHA1M/SHA1SU0/SHA1SU1: SHA-NI divide a rodada de outro jeito (estado ABEF/CDGH); só emitir
+  com prova de equivalência. SHA256H/H2/SU0/SU1, SHA512H/H2/SU0/SU1 e SHA1H já saem nativos em código inteiro
+  x86 (sem SHA-NI), e AESE/AESD/AESMC/AESIMC com AES-NI (`s_sha256h`, `s_sha256su0`, `s_sha512`, `s_sha1h`,
+  `s_aes` em `jit_simd.h`).
 - SQSHL/UQSHL/SQRSHL/UQRSHL, SQDMULH/SQRDMULH de 32 bits e por elemento, SQDMLAL e afins.
 - Estimativas FP (FRECPE/FRSQRTE/FRECPX/FRECPS/FRSQRTS): tabelas do ARM, o `rcpps` não reproduz.
 - FP half: FMLA/FMLS (o produto não é half, então o teorema do arredondamento duplo não vale) e

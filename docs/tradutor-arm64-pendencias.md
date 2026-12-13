@@ -2,7 +2,8 @@
 
 Levantamento de 8 nov. 2026, depois que as sessões das frentes foram interrompidas. A arquitetura, o
 critério de "100% completo" e o placar completo estão em [tradutor-arm64.md](tradutor-arm64.md).
-**Nada do tradutor foi commitado ainda.**
+**Nada do tradutor foi commitado ainda.** (Nota de 2026-12-13: o tradutor está no git há tempos; as seções 6 e 7
+foram revistas contra o código nessa data.)
 
 ## Resumo
 
@@ -112,18 +113,28 @@ casos de uma instrução (o `br.reg` passa a 1614 execuções: o `ret x11` entra
 avisos de STXR sobem de 182 para 183) e 0 divergências nas 27 900 sequências. O JIT não entrou nessas
 rodadas.
 
-## 6. Achados fora do tradutor (no libSystem x86_64)
+## 6. Achados fora do tradutor (no libSystem x86_64) — os dois já estão corrigidos no código
 
-Encontrados ao comparar com a referência x86_64. Não são do tradutor, mas afetam os apps x86_64:
-- o `printf` lê `long double` (80 bits) como 8 bytes e desalinha os argumentos seguintes;
-- o `NSInvocation` não passa argumentos na pilha (mais de 6 inteiros ou 8 FP).
+Encontrados ao comparar com a referência x86_64. Conferido no código em 2026-12-13 (leitura, sem rodar):
+- o `printf` com `%Lf` consome `long double` com 16 bytes no x86_64 e 8 no arm64
+  (`userland/libsystem/stdio.c`, `_Static_assert` no topo e o ramo `ldbl`). A formatação continua em
+  `double`: a mantissa de 80 bits além disso se perde;
+- o `NSInvocation` passa o que excede 6 inteiros e 8 XMM na pilha (SysV, `ffi_x64.S`) e segue o PCS da
+  Apple no arm64 (`userland/libsystem/foundation_extra.c`, comentário do topo).
 
 ## 7. Limites conhecidos (documentados, não bloqueiam)
 
 - Não há commpage arm64: a região baixa não é do usuário no mOS. Até agora nada precisou dela.
-- A página de 16 KiB do processo arm64 (anúncio e operações) está em `docs/pagesize-arm64.md`. O kernel segue em 4 KiB. O que ainda não é página guest: a pilha principal não desmapeia, `MAP_FIXED` de arquivo não honra o endereço, e não há commpage.
-- O `svc #0x80` "cru" do Darwin só trata exit/read/write/getpid/kill/thread_selfid/TSD. O resto vira
-  SIGSYS. Os apps usam o libSystem, então isso só aparece em binários que fazem syscall direto.
+- A página de 16 KiB do processo arm64 (anúncio e operações) está em `docs/pagesize-arm64.md`. O kernel segue em 4 KiB. O que ainda não é página guest: a pilha principal não desmapeia e não há commpage. O `MAP_FIXED` de arquivo já honra o endereço (`SYS_MMAP` b = 8/9, `docs/pagesize-arm64.md`).
+- O `svc #0x80` "cru" do Darwin (`darwin_svc` em `userland/a64rt/rt.c`) trata, desde 2026-12-13:
+  exit, fork, vfork, execve, posix_spawn, read/write (e os `_nocancel`), pread/pwrite (e os `_nocancel`),
+  open (e `open_nocancel`, flags e modo convertidos, caminho nulo = `EFAULT`), close (e `close_nocancel`),
+  lseek, dup, dup2, pipe (os dois fds em x0/x1), ftruncate, chdir, rename, getuid/geteuid/getgid/getegid,
+  issetugid (= 0), getpid, kill, thread_selfid, os sockets que já existiam (socket, socketpair, bind,
+  listen, connect, accept, shutdown, get/setsockopt, getsockname/getpeername, sendto/sendmsg,
+  recvfrom/recvmsg) e o TSD. O resto vira SIGSYS.
+  Os apps usam o libSystem, então isso só aparece em binários que fazem syscall direto. Verificado só
+  compilando o `a64rt` com o comando do `tools/build.sh`; não rodou na VM.
 
 ## 8. Fechamento
 
