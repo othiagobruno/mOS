@@ -98,6 +98,11 @@ typedef NSUInteger NSStringEncoding;
 - (BOOL)hasPrefix:(NSString *)str;
 - (BOOL)hasSuffix:(NSString *)str;
 - (NSRange)rangeOfString:(NSString *)searchString;
+/* formas de normalização Unicode (fdn_string.c, tabelas do libSystem) */
+@property (readonly, copy) NSString *decomposedStringWithCanonicalMapping;
+@property (readonly, copy) NSString *precomposedStringWithCanonicalMapping;
+@property (readonly, copy) NSString *decomposedStringWithCompatibilityMapping;
+@property (readonly, copy) NSString *precomposedStringWithCompatibilityMapping;
 @end
 
 @interface NSMutableString : NSString
