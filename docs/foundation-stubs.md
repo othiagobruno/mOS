@@ -1,45 +1,36 @@
 # Stubs restantes da frente Foundation/CoreFoundation
 
-Gerado por `tools/fdn-inventario.py` a partir de `sys_zerados.c`. Total: **146**.
+Gerado por `tools/fdn-inventario.py` a partir de `sys_zerados.c`. Total: **107**.
 
 | Grupo | Quantidade |
 |---|---:|
-| extensões | 23 |
-| NSURLSession | 14 |
-| NSNotificationCenter | 12 |
+| extensões | 22 |
 | PredicateExpressions | 9 |
 | FloatingPointFormatStyle | 9 |
-| NSRunLoop | 7 |
-| NSURLSessionWebSocketTask | 6 |
+| NSNotificationCenter | 9 |
+| NSURLSession | 8 |
 | AsyncLineSequence | 5 |
 | KeyPathComparator | 5 |
 | NumberFormatStyleConfiguration | 5 |
 | NSProgress | 5 |
 | AttributedString | 4 |
-| URL | 4 |
 | NSFileHandle | 4 |
-| NSKeyedUnarchiver | 4 |
-| NSTimer | 3 |
+| NSKeyedUnarchiver | 3 |
 | ListFormatStyle | 2 |
-| URLResourceValues | 2 |
-| _AsyncBytesBuffer | 2 |
 | _KeyValueCodingAndObserving | 2 |
 | NSExpression | 2 |
 | NSOrderedSet | 2 |
 | NSData | 2 |
 | NSCoder | 2 |
-| NSObject | 2 |
 | FormatStyle | 1 |
 | StringStyle | 1 |
 | DateInterval | 1 |
-| NSLocalizedString | 1 |
 | IntegerFormatStyle | 1 |
-| _KeyValueCodingAndObservingPublishing | 1 |
-| Data | 1 |
-| NSPredicate | 1 |
+| URL | 1 |
 | NSKeyedArchiver | 1 |
+| NSObject | 1 |
 
-## extensões (23)
+## extensões (22)
 
 - `$s11Compression12OutputFilterC5writeyyxSgK10Foundation12DataProtocolRzlFTj`  
   dispatch thunk of Compression.OutputFilter.write<A where A: Foundation.DataProtocol>(A?) throws -> ()
@@ -73,8 +64,6 @@ Gerado por `tools/fdn-inventario.py` a partir de `sys_zerados.c`. Total: **146**
   protocol conformance descriptor for Swift.Set<A> : Swift.CVarArg in Foundation
 - `$sSi10Foundation18_FormatSpecifiableAAWP`  
   protocol witness table for Swift.Int : Foundation._FormatSpecifiable in Foundation
-- `$sSy10FoundationE12commonPrefix4with7optionsSSqd___So22NSStringCompareOptionsVtSyRd__lF`  
-  (extension in Foundation):Swift.StringProtocol.commonPrefix<A where A1: Swift.StringProtocol>(with: A1, options: __C.NSStringCompareOptions) -> Swift.String
 - `$sSy10FoundationE17applyingTransform_7reverseSSSgSo08NSStringC0a_SbtF`  
   (extension in Foundation):Swift.StringProtocol.applyingTransform(_: __C.NSStringTransform, reverse: Swift.Bool) -> Swift.String?
 - `$ss8DurationV10FoundationE15TimeFormatStyleV7PatternV12minuteSecond17padMinuteToLength017fractionalSecondsL0015roundFractionalN0AGSi_Sis25FloatingPointRoundingRuleOtFZ`  
@@ -87,64 +76,6 @@ Gerado por `tools/fdn-inventario.py` a partir de `sys_zerados.c`. Total: **146**
   type metadata accessor for (extension in Foundation):Swift.Duration.TimeFormatStyle
 - `$ss8DurationV10FoundationE9formattedy12FormatOutputQzxAC0D5StyleRzAB0D5InputRtzlF`  
   (extension in Foundation):Swift.Duration.formatted<A where A: Foundation.FormatStyle, A.FormatInput == Swift.Duration>(A) -> A.FormatOutput
-
-## NSURLSession (14)
-
-- `$sSo12NSURLSessionC10FoundationE10AsyncBytesV04makeC8IteratorAE0F0VyF`  
-  (extension in Foundation):__C.NSURLSession.AsyncBytes.makeAsyncIterator() -> (extension in Foundation):__C.NSURLSession.AsyncBytes.Iterator
-- `$sSo12NSURLSessionC10FoundationE10AsyncBytesV4taskSo0A8DataTaskCvg`  
-  (extension in Foundation):__C.NSURLSession.AsyncBytes.task.getter : __C.NSURLSessionDataTask
-- `$sSo12NSURLSessionC10FoundationE10AsyncBytesVMa`  
-  type metadata accessor for (extension in Foundation):__C.NSURLSession.AsyncBytes
-- `$sSo12NSURLSessionC10FoundationE10AsyncBytesVMn`  
-  nominal type descriptor for (extension in Foundation):__C.NSURLSession.AsyncBytes
-- `$sSo12NSURLSessionC10FoundationE17DataTaskPublisherVMa`  
-  type metadata accessor for (extension in Foundation):__C.NSURLSession.DataTaskPublisher
-- `$sSo12NSURLSessionC10FoundationE17DataTaskPublisherVMn`  
-  nominal type descriptor for (extension in Foundation):__C.NSURLSession.DataTaskPublisher
-- `$sSo12NSURLSessionC10FoundationE17dataTaskPublisher3forAbCE04DatadE0VAC10URLRequestV_tF`  
-  (extension in Foundation):__C.NSURLSession.dataTaskPublisher(for: Foundation.URLRequest) -> (extension in Foundation):__C.NSURLSession.DataTaskPublisher
-- `$sSo12NSURLSessionC10FoundationE17dataTaskPublisher3forAbCE04DatadE0VAC3URLV_tF`  
-  (extension in Foundation):__C.NSURLSession.dataTaskPublisher(for: Foundation.URL) -> (extension in Foundation):__C.NSURLSession.DataTaskPublisher
-- `$sSo12NSURLSessionC10FoundationE4data4from8delegateAC4DataV_So13NSURLResponseCtAC3URLV_So0A12TaskDelegate_pSgtYaKF`  
-  (extension in Foundation):__C.NSURLSession.data(from: Foundation.URL, delegate: __C.NSURLSessionTaskDelegate?) async throws -> (Foundation.Data, __C.NSURLResponse)
-- `$sSo12NSURLSessionC10FoundationE4data4from8delegateAC4DataV_So13NSURLResponseCtAC3URLV_So0A12TaskDelegate_pSgtYaKFTu`  
-  async function pointer to (extension in Foundation):__C.NSURLSession.data(from: Foundation.URL, delegate: __C.NSURLSessionTaskDelegate?) async throws -> (Foundation.Data, __C.NSURLResponse)
-- `$sSo12NSURLSessionC10FoundationE5bytes3for8delegateAbCE10AsyncBytesV_So13NSURLResponseCtAC10URLRequestV_So0A12TaskDelegate_pSgtYaKF`  
-  (extension in Foundation):__C.NSURLSession.bytes(for: Foundation.URLRequest, delegate: __C.NSURLSessionTaskDelegate?) async throws -> ((extension in Foundation):__C.NSURLSession.AsyncBytes, __C.NSURLResponse)
-- `$sSo12NSURLSessionC10FoundationE5bytes3for8delegateAbCE10AsyncBytesV_So13NSURLResponseCtAC10URLRequestV_So0A12TaskDelegate_pSgtYaKFTu`  
-  async function pointer to (extension in Foundation):__C.NSURLSession.bytes(for: Foundation.URLRequest, delegate: __C.NSURLSessionTaskDelegate?) async throws -> ((extension in Foundation):__C.NSURLSession.AsyncBytes, __C.NSURLResponse)
-- `$sSo12NSURLSessionC10FoundationE8download4from8delegateAC3URLV_So13NSURLResponseCtAH_So0A12TaskDelegate_pSgtYaKF`  
-  (extension in Foundation):__C.NSURLSession.download(from: Foundation.URL, delegate: __C.NSURLSessionTaskDelegate?) async throws -> (Foundation.URL, __C.NSURLResponse)
-- `$sSo12NSURLSessionC10FoundationE8download4from8delegateAC3URLV_So13NSURLResponseCtAH_So0A12TaskDelegate_pSgtYaKFTu`  
-  async function pointer to (extension in Foundation):__C.NSURLSession.download(from: Foundation.URL, delegate: __C.NSURLSessionTaskDelegate?) async throws -> (Foundation.URL, __C.NSURLResponse)
-
-## NSNotificationCenter (12)
-
-- `$sSo20NSNotificationCenterC10FoundationE13NotificationsC17makeAsyncIteratorAE0G0VyF`  
-  (extension in Foundation):__C.NSNotificationCenter.Notifications.makeAsyncIterator() -> (extension in Foundation):__C.NSNotificationCenter.Notifications.Iterator
-- `$sSo20NSNotificationCenterC10FoundationE13NotificationsC8IteratorV4nextAC12NotificationVSgyYaF`  
-  (extension in Foundation):__C.NSNotificationCenter.Notifications.Iterator.next() async -> Foundation.Notification?
-- `$sSo20NSNotificationCenterC10FoundationE13NotificationsC8IteratorV4nextAC12NotificationVSgyYaFTu`  
-  async function pointer to (extension in Foundation):__C.NSNotificationCenter.Notifications.Iterator.next() async -> Foundation.Notification?
-- `$sSo20NSNotificationCenterC10FoundationE13NotificationsC8IteratorVMa`  
-  type metadata accessor for (extension in Foundation):__C.NSNotificationCenter.Notifications.Iterator
-- `$sSo20NSNotificationCenterC10FoundationE13NotificationsC8IteratorVScIACMc`  
-  protocol conformance descriptor for (extension in Foundation):__C.NSNotificationCenter.Notifications.Iterator : Swift.AsyncIteratorProtocol in Foundation
-- `$sSo20NSNotificationCenterC10FoundationE13NotificationsCMa`  
-  type metadata accessor for (extension in Foundation):__C.NSNotificationCenter.Notifications
-- `$sSo20NSNotificationCenterC10FoundationE13NotificationsCMn`  
-  nominal type descriptor for (extension in Foundation):__C.NSNotificationCenter.Notifications
-- `$sSo20NSNotificationCenterC10FoundationE13NotificationsCSciACMc`  
-  protocol conformance descriptor for (extension in Foundation):__C.NSNotificationCenter.Notifications : Swift.AsyncSequence in Foundation
-- `$sSo20NSNotificationCenterC10FoundationE13notifications5named6objectAbCE13NotificationsCSo0A4Namea_yXlSgtF`  
-  (extension in Foundation):__C.NSNotificationCenter.notifications(named: __C.NSNotificationName, object: Swift.AnyObject?) -> (extension in Foundation):__C.NSNotificationCenter.Notifications
-- `$sSo20NSNotificationCenterC10FoundationE9PublisherVMa`  
-  type metadata accessor for (extension in Foundation):__C.NSNotificationCenter.Publisher
-- `$sSo20NSNotificationCenterC10FoundationE9PublisherVMn`  
-  nominal type descriptor for (extension in Foundation):__C.NSNotificationCenter.Publisher
-- `$sSo20NSNotificationCenterC10FoundationE9publisher3for6objectAbCE9PublisherVSo0A4Namea_yXlSgtF`  
-  (extension in Foundation):__C.NSNotificationCenter.publisher(for: __C.NSNotificationName, object: Swift.AnyObject?) -> (extension in Foundation):__C.NSNotificationCenter.Publisher
 
 ## PredicateExpressions (9)
 
@@ -188,37 +119,45 @@ Gerado por `tools/fdn-inventario.py` a partir de `sys_zerados.c`. Total: **146**
 - `$s10Foundation24FloatingPointFormatStyleVyxGAA0dE0AAMc`  
   protocol conformance descriptor for Foundation.FloatingPointFormatStyle<A> : Foundation.FormatStyle in Foundation
 
-## NSRunLoop (7)
+## NSNotificationCenter (9)
 
-- `$sSo9NSRunLoopC10FoundationE16SchedulerOptionsVMa`  
-  type metadata accessor for (extension in Foundation):__C.NSRunLoop.SchedulerOptions
-- `$sSo9NSRunLoopC10FoundationE16SchedulerOptionsVMn`  
-  nominal type descriptor for (extension in Foundation):__C.NSRunLoop.SchedulerOptions
-- `$sSo9NSRunLoopC10FoundationE17SchedulerTimeTypeV6StrideV12floatLiteralAGSd_tcfC`  
-  (extension in Foundation):__C.NSRunLoop.SchedulerTimeType.Stride.init(floatLiteral: Swift.Double) -> (extension in Foundation):__C.NSRunLoop.SchedulerTimeType.Stride
-- `$sSo9NSRunLoopC10FoundationE17SchedulerTimeTypeV6StrideV12millisecondsyAGSiFZ`  
-  static (extension in Foundation):__C.NSRunLoop.SchedulerTimeType.Stride.milliseconds(Swift.Int) -> (extension in Foundation):__C.NSRunLoop.SchedulerTimeType.Stride
-- `$sSo9NSRunLoopC10FoundationE17SchedulerTimeTypeV6StrideV7secondsyAGSdFZ`  
-  static (extension in Foundation):__C.NSRunLoop.SchedulerTimeType.Stride.seconds(Swift.Double) -> (extension in Foundation):__C.NSRunLoop.SchedulerTimeType.Stride
-- `$sSo9NSRunLoopC10FoundationE17SchedulerTimeTypeV6StrideVMa`  
-  type metadata accessor for (extension in Foundation):__C.NSRunLoop.SchedulerTimeType.Stride
-- `$sSo9NSRunLoopC10FoundationE17SchedulerTimeTypeV6StrideVMn`  
-  nominal type descriptor for (extension in Foundation):__C.NSRunLoop.SchedulerTimeType.Stride
+- `$sSo20NSNotificationCenterC10FoundationE13NotificationsC17makeAsyncIteratorAE0G0VyF`  
+  (extension in Foundation):__C.NSNotificationCenter.Notifications.makeAsyncIterator() -> (extension in Foundation):__C.NSNotificationCenter.Notifications.Iterator
+- `$sSo20NSNotificationCenterC10FoundationE13NotificationsC8IteratorV4nextAC12NotificationVSgyYaF`  
+  (extension in Foundation):__C.NSNotificationCenter.Notifications.Iterator.next() async -> Foundation.Notification?
+- `$sSo20NSNotificationCenterC10FoundationE13NotificationsC8IteratorV4nextAC12NotificationVSgyYaFTu`  
+  async function pointer to (extension in Foundation):__C.NSNotificationCenter.Notifications.Iterator.next() async -> Foundation.Notification?
+- `$sSo20NSNotificationCenterC10FoundationE13NotificationsC8IteratorVMa`  
+  type metadata accessor for (extension in Foundation):__C.NSNotificationCenter.Notifications.Iterator
+- `$sSo20NSNotificationCenterC10FoundationE13NotificationsC8IteratorVScIACMc`  
+  protocol conformance descriptor for (extension in Foundation):__C.NSNotificationCenter.Notifications.Iterator : Swift.AsyncIteratorProtocol in Foundation
+- `$sSo20NSNotificationCenterC10FoundationE13NotificationsCMa`  
+  type metadata accessor for (extension in Foundation):__C.NSNotificationCenter.Notifications
+- `$sSo20NSNotificationCenterC10FoundationE13NotificationsCMn`  
+  nominal type descriptor for (extension in Foundation):__C.NSNotificationCenter.Notifications
+- `$sSo20NSNotificationCenterC10FoundationE13NotificationsCSciACMc`  
+  protocol conformance descriptor for (extension in Foundation):__C.NSNotificationCenter.Notifications : Swift.AsyncSequence in Foundation
+- `$sSo20NSNotificationCenterC10FoundationE13notifications5named6objectAbCE13NotificationsCSo0A4Namea_yXlSgtF`  
+  (extension in Foundation):__C.NSNotificationCenter.notifications(named: __C.NSNotificationName, object: Swift.AnyObject?) -> (extension in Foundation):__C.NSNotificationCenter.Notifications
 
-## NSURLSessionWebSocketTask (6)
+## NSURLSession (8)
 
-- `$sSo25NSURLSessionWebSocketTaskC10FoundationE4send_17completionHandleryAbCE7MessageO_ys5Error_pSgctF`  
-  (extension in Foundation):__C.NSURLSessionWebSocketTask.send(_: (extension in Foundation):__C.NSURLSessionWebSocketTask.Message, completionHandler: (Swift.Error?) -> ()) -> ()
-- `$sSo25NSURLSessionWebSocketTaskC10FoundationE7MessageO4datayAeC4DataVcAEmFWC`  
-  enum case for (extension in Foundation):__C.NSURLSessionWebSocketTask.Message.data((extension in Foundation):__C.NSURLSessionWebSocketTask.Message.Type) -> (Foundation.Data) -> (extension in Foundation):__C.NSURLSessionWebSocketTask.Message
-- `$sSo25NSURLSessionWebSocketTaskC10FoundationE7MessageO6stringyAESScAEmFWC`  
-  enum case for (extension in Foundation):__C.NSURLSessionWebSocketTask.Message.string((extension in Foundation):__C.NSURLSessionWebSocketTask.Message.Type) -> (Swift.String) -> (extension in Foundation):__C.NSURLSessionWebSocketTask.Message
-- `$sSo25NSURLSessionWebSocketTaskC10FoundationE7MessageOMa`  
-  type metadata accessor for (extension in Foundation):__C.NSURLSessionWebSocketTask.Message
-- `$sSo25NSURLSessionWebSocketTaskC10FoundationE7MessageOMn`  
-  nominal type descriptor for (extension in Foundation):__C.NSURLSessionWebSocketTask.Message
-- `$sSo25NSURLSessionWebSocketTaskC10FoundationE7receive17completionHandleryys6ResultOyAbCE7MessageOs5Error_pGc_tF`  
-  (extension in Foundation):__C.NSURLSessionWebSocketTask.receive(completionHandler: (Swift.Result<(extension in Foundation):__C.NSURLSessionWebSocketTask.Message, Swift.Error>) -> ()) -> ()
+- `$sSo12NSURLSessionC10FoundationE10AsyncBytesV04makeC8IteratorAE0F0VyF`  
+  (extension in Foundation):__C.NSURLSession.AsyncBytes.makeAsyncIterator() -> (extension in Foundation):__C.NSURLSession.AsyncBytes.Iterator
+- `$sSo12NSURLSessionC10FoundationE10AsyncBytesV4taskSo0A8DataTaskCvg`  
+  (extension in Foundation):__C.NSURLSession.AsyncBytes.task.getter : __C.NSURLSessionDataTask
+- `$sSo12NSURLSessionC10FoundationE10AsyncBytesVMa`  
+  type metadata accessor for (extension in Foundation):__C.NSURLSession.AsyncBytes
+- `$sSo12NSURLSessionC10FoundationE10AsyncBytesVMn`  
+  nominal type descriptor for (extension in Foundation):__C.NSURLSession.AsyncBytes
+- `$sSo12NSURLSessionC10FoundationE5bytes3for8delegateAbCE10AsyncBytesV_So13NSURLResponseCtAC10URLRequestV_So0A12TaskDelegate_pSgtYaKF`  
+  (extension in Foundation):__C.NSURLSession.bytes(for: Foundation.URLRequest, delegate: __C.NSURLSessionTaskDelegate?) async throws -> ((extension in Foundation):__C.NSURLSession.AsyncBytes, __C.NSURLResponse)
+- `$sSo12NSURLSessionC10FoundationE5bytes3for8delegateAbCE10AsyncBytesV_So13NSURLResponseCtAC10URLRequestV_So0A12TaskDelegate_pSgtYaKFTu`  
+  async function pointer to (extension in Foundation):__C.NSURLSession.bytes(for: Foundation.URLRequest, delegate: __C.NSURLSessionTaskDelegate?) async throws -> ((extension in Foundation):__C.NSURLSession.AsyncBytes, __C.NSURLResponse)
+- `$sSo12NSURLSessionC10FoundationE8download4from8delegateAC3URLV_So13NSURLResponseCtAH_So0A12TaskDelegate_pSgtYaKF`  
+  (extension in Foundation):__C.NSURLSession.download(from: Foundation.URL, delegate: __C.NSURLSessionTaskDelegate?) async throws -> (Foundation.URL, __C.NSURLResponse)
+- `$sSo12NSURLSessionC10FoundationE8download4from8delegateAC3URLV_So13NSURLResponseCtAH_So0A12TaskDelegate_pSgtYaKFTu`  
+  async function pointer to (extension in Foundation):__C.NSURLSession.download(from: Foundation.URL, delegate: __C.NSURLSessionTaskDelegate?) async throws -> (Foundation.URL, __C.NSURLResponse)
 
 ## AsyncLineSequence (5)
 
@@ -283,17 +222,6 @@ Gerado por `tools/fdn-inventario.py` a partir de `sys_zerados.c`. Total: **146**
 - `$s10Foundation16AttributedStringV9localized7options5table6bundle6locale7commentACSSAAE17LocalizationValueV_AC17FormattingOptionsVSSSgSo8NSBundleCSgAA6LocaleVSgs06StaticC0VSgtcfC`  
   Foundation.AttributedString.init(localized: (extension in Foundation):Swift.String.LocalizationValue, options: Foundation.AttributedString.FormattingOptions, table: Swift.String?, bundle: __C.NSBundle?, locale: Foundation.Locale?, comment: Swift.StaticString?) -> Foundation.AttributedString
 
-## URL (4)
-
-- `$s10Foundation3URLV10AsyncBytesV04makeC8IteratorAE0cF0VyF`  
-  Foundation.URL.AsyncBytes.makeAsyncIterator() -> Foundation.URL.AsyncBytes.AsyncIterator
-- `$s10Foundation3URLV10AsyncBytesVMa`  
-  type metadata accessor for Foundation.URL.AsyncBytes
-- `$s10Foundation3URLV13resourceBytesAC05AsyncD0Vvg`  
-  Foundation.URL.resourceBytes.getter : Foundation.URL.AsyncBytes
-- `$s10Foundation3URLV27applicationSupportDirectoryACvgZ`  
-  static Foundation.URL.applicationSupportDirectory.getter : Foundation.URL
-
 ## NSFileHandle (4)
 
 - `$sSo12NSFileHandleC10FoundationE10AsyncBytesVMa`  
@@ -305,10 +233,8 @@ Gerado por `tools/fdn-inventario.py` a partir de `sys_zerados.c`. Total: **146**
 - `$sSo12NSFileHandleC10FoundationE5bytesAbCE10AsyncBytesVvg`  
   (extension in Foundation):__C.NSFileHandle.bytes.getter : (extension in Foundation):__C.NSFileHandle.AsyncBytes
 
-## NSKeyedUnarchiver (4)
+## NSKeyedUnarchiver (3)
 
-- `$sSo17NSKeyedUnarchiverC10FoundationE16unarchivedObject7ofClass4fromxSgxm_AC4DataVtKSo8NSObjectCRbzSo8NSCodingRzlFZ`  
-  static (extension in Foundation):__C.NSKeyedUnarchiver.unarchivedObject<A where A: __C.NSObject, A: __C.NSCoding>(ofClass: A.Type, from: Foundation.Data) throws -> A?
 - `$sSo17NSKeyedUnarchiverC10FoundationE16unarchivedObject9ofClasses4fromypSgSayyXlXpG_AC4DataVtKFZ`  
   static (extension in Foundation):__C.NSKeyedUnarchiver.unarchivedObject(ofClasses: [Swift.AnyObject.Type], from: Foundation.Data) throws -> Any?
 - `$sSo17NSKeyedUnarchiverC10FoundationE23decodeTopLevelDecodable_6forKeyxSgxm_SStKSeRzlF`  
@@ -316,35 +242,12 @@ Gerado por `tools/fdn-inventario.py` a partir de `sys_zerados.c`. Total: **146**
 - `$sSo17NSKeyedUnarchiverC10FoundationE31unarchiveTopLevelObjectWithDatayypSgAC0I0VKFZ`  
   static (extension in Foundation):__C.NSKeyedUnarchiver.unarchiveTopLevelObjectWithData(Foundation.Data) throws -> Any?
 
-## NSTimer (3)
-
-- `$sSo7NSTimerC10FoundationE14TimerPublisherCMa`  
-  type metadata accessor for (extension in Foundation):__C.NSTimer.TimerPublisher
-- `$sSo7NSTimerC10FoundationE14TimerPublisherCMn`  
-  nominal type descriptor for (extension in Foundation):__C.NSTimer.TimerPublisher
-- `$sSo7NSTimerC10FoundationE7publish5every9tolerance2on2in7optionsAbCE14TimerPublisherCSd_SdSgSo9NSRunLoopCSo0kL4ModeaAnCE16SchedulerOptionsVSgtFZ`  
-  static (extension in Foundation):__C.NSTimer.publish(every: Swift.Double, tolerance: Swift.Double?, on: __C.NSRunLoop, in: __C.NSRunLoopMode, options: (extension in Foundation):__C.NSRunLoop.SchedulerOptions?) -> (extension in Foundation):__C.NSTimer.TimerPublisher
-
 ## ListFormatStyle (2)
 
 - `$s10Foundation15ListFormatStyleV5WidthO5shortyAEyxq__GAGmAA0cD0RzSTR_7ElementQy_0C5InputRtzSS0C6OutputRtzr0_lFWC`  
   enum case for Foundation.ListFormatStyle.Width.short<A, B where A: Foundation.FormatStyle, B: Swift.Sequence, A.FormatInput == B.Element, A.FormatOutput == Swift.String>(Foundation.ListFormatStyle<A, B>.Width.Type) -> Foundation.ListFormatStyle<A, B>.Width
 - `$s10Foundation15ListFormatStyleV5WidthO8standardyAEyxq__GAGmAA0cD0RzSTR_7ElementQy_0C5InputRtzSS0C6OutputRtzr0_lFWC`  
   enum case for Foundation.ListFormatStyle.Width.standard<A, B where A: Foundation.FormatStyle, B: Swift.Sequence, A.FormatInput == B.Element, A.FormatOutput == Swift.String>(Foundation.ListFormatStyle<A, B>.Width.Type) -> Foundation.ListFormatStyle<A, B>.Width
-
-## URLResourceValues (2)
-
-- `$s10Foundation17URLResourceValuesV16isUbiquitousItemSbSgvg`  
-  Foundation.URLResourceValues.isUbiquitousItem.getter : Swift.Bool?
-- `$s10Foundation17URLResourceValuesV31ubiquitousItemDownloadingStatusSo015NSURLUbiquitousefG0aSgvg`  
-  Foundation.URLResourceValues.ubiquitousItemDownloadingStatus.getter : __C.NSURLUbiquitousItemDownloadingStatus?
-
-## _AsyncBytesBuffer (2)
-
-- `$s10Foundation17_AsyncBytesBufferV06reloadD7AndNexts5UInt8VSgyYaKF`  
-  Foundation._AsyncBytesBuffer.reloadBufferAndNext() async throws -> Swift.UInt8?
-- `$s10Foundation17_AsyncBytesBufferV06reloadD7AndNexts5UInt8VSgyYaKFTu`  
-  async function pointer to Foundation._AsyncBytesBuffer.reloadBufferAndNext() async throws -> Swift.UInt8?
 
 ## _KeyValueCodingAndObserving (2)
 
@@ -381,13 +284,6 @@ Gerado por `tools/fdn-inventario.py` a partir de `sys_zerados.c`. Total: **146**
 - `$sSo7NSCoderC10FoundationE20decodeArrayOfObjects7ofClass6forKeySayxGSgxm_SStSo8NSObjectCRbzSo14NSSecureCodingRzlF`  
   (extension in Foundation):__C.NSCoder.decodeArrayOfObjects<A where A: __C.NSObject, A: __C.NSSecureCoding>(ofClass: A.Type, forKey: Swift.String) -> [A]?
 
-## NSObject (2)
-
-- `$sSo8NSObjectC10FoundationE26KeyValueObservingPublisherVMn`  
-  nominal type descriptor for (extension in Foundation):__C.NSObject.KeyValueObservingPublisher
-- `$sSo8NSObjectCs23CustomStringConvertible10FoundationMc`  
-  protocol conformance descriptor for __C.NSObject : Swift.CustomStringConvertible in Foundation
-
 ## FormatStyle (1)
 
 - `$s10Foundation11FormatStylePAAs8DurationVAAE04TimebC0VRszrlE4time7patternA2G7PatternV_tFZ`  
@@ -403,32 +299,22 @@ Gerado por `tools/fdn-inventario.py` a partir de `sys_zerados.c`. Total: **146**
 - `$s10Foundation12DateIntervalV19_bridgeToObjectiveCSo06NSDateC0CyF`  
   Foundation.DateInterval._bridgeToObjectiveC() -> __C.NSDateInterval
 
-## NSLocalizedString (1)
-
-- `$s10Foundation17NSLocalizedString_9tableName6bundle5value7commentS2S_SSSgSo8NSBundleCS2StF`  
-  Foundation.NSLocalizedString(_: Swift.String, tableName: Swift.String?, bundle: __C.NSBundle, value: Swift.String, comment: Swift.String) -> Swift.String
-
 ## IntegerFormatStyle (1)
 
 - `$s10Foundation18IntegerFormatStyleV8groupingyACyxGAA06NumbercD13ConfigurationO8GroupingVF`  
   Foundation.IntegerFormatStyle.grouping(Foundation.NumberFormatStyleConfiguration.Grouping) -> Foundation.IntegerFormatStyle<A>
 
-## _KeyValueCodingAndObservingPublishing (1)
+## URL (1)
 
-- `$s10Foundation37_KeyValueCodingAndObservingPublishingPAASo8NSObjectCRbzrlE9publisher3for7optionsAeAE0bcF9PublisherVy_xqd__Gs0B4PathCyxqd__G_So05NSKeycF7OptionsVtlF`  
-  (extension in Foundation):Foundation._KeyValueCodingAndObservingPublishing< where A: __C.NSObject>.publisher<A>(for: Swift.KeyPath<A, A1>, options: __C.NSKeyValueObservingOptions) -> (extension in Foundation):__C.NSObject.KeyValueObservingPublisher<A, A1>
-
-## Data (1)
-
-- `$s10Foundation4DataV6append10contentsOfySays5UInt8VG_tF`  
-  Foundation.Data.append(contentsOf: [Swift.UInt8]) -> ()
-
-## NSPredicate (1)
-
-- `$sSo11NSPredicateC10FoundationE6format_ABSSh_s7CVarArg_pdtcfC`  
-  (extension in Foundation):__C.NSPredicate.init(format: __shared Swift.String, _: Swift.CVarArg...) -> __C.NSPredicate
+- `$s10Foundation3URLV27applicationSupportDirectoryACvgZ`  
+  static Foundation.URL.applicationSupportDirectory.getter : Foundation.URL
 
 ## NSKeyedArchiver (1)
 
 - `$sSo15NSKeyedArchiverC10FoundationE15encodeEncodable_6forKeyyx_SStKSERzlF`  
   (extension in Foundation):__C.NSKeyedArchiver.encodeEncodable<A where A: Swift.Encodable>(_: A, forKey: Swift.String) throws -> ()
+
+## NSObject (1)
+
+- `$sSo8NSObjectCs23CustomStringConvertible10FoundationMc`  
+  protocol conformance descriptor for __C.NSObject : Swift.CustomStringConvertible in Foundation
