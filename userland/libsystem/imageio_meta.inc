@@ -390,7 +390,7 @@ void CGImageMetadataEnumerateTagsUsingBlock(void *meta, void *rootPath, void *op
 
 /* ---- propriedades do ImageIO ↔ XMP */
 static const struct { const char *dict, *prop, *path; } iptc_map[] = {
-    {"{IPTC}", "Keywords", "dc:subject"}, {"{IPTC}", "CaptionAbstract", "dc:description"}, {"{IPTC}", "ObjectName", "dc:title"},
+    {"{IPTC}", "Keywords", "dc:subject"}, {"{IPTC}", "Caption/Abstract", "dc:description"}, {"{IPTC}", "ObjectName", "dc:title"},
     {"{IPTC}", "Byline", "dc:creator"}, {"{IPTC}", "CopyrightNotice", "dc:rights"}, {"{IPTC}", "City", "photoshop:City"},
     {"{IPTC}", "CountryPrimaryLocationName", "photoshop:Country"}, {"{IPTC}", "ProvinceState", "photoshop:State"},
     {"{IPTC}", "Headline", "photoshop:Headline"}, {"{IPTC}", "Credit", "photoshop:Credit"}, {"{IPTC}", "Source", "photoshop:Source"},
