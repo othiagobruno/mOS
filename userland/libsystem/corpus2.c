@@ -608,17 +608,7 @@ int IOI2CInterfaceClose(void *conn, u32 opts) { (void)conn; (void)opts; return 0
 int IOI2CSendRequest(void *conn, u32 opts, void *req) { (void)conn; (void)opts; (void)req; return kIOReturnUnsupported; }
 int IOFBGetI2CInterfaceCount(u32 fb, u32 *n) { (void)fb; if (n) *n = 0; return 0; }
 int IOFBCopyI2CInterfaceForBus(u32 fb, u32 bus, u32 *iface) { (void)fb; (void)bus; if (iface) *iface = 0; return kIOReturnBadArgument; }
-void IOHIDServiceClientRegisterRemovalBlock(void *svc, void *blk, void *t, void *r) { (void)svc; (void)blk; (void)t; (void)r; }
-void IOHIDEventSystemClientScheduleWithDispatchQueue(void *c, void *q) { (void)c; (void)q; }
-void IOHIDEventSystemClientUnscheduleFromDispatchQueue(void *c, void *q) { (void)c; (void)q; }
-void IOHIDEventSystemClientRegisterDeviceMatchingBlock(void *c, void *blk, void *t, void *r) { (void)c; (void)blk; (void)t; (void)r; }
-void IOHIDEventSystemClientUnregisterDeviceMatchingBlock(void *c) { (void)c; }
-void IOHIDEventSystemClientSetMatching(void *client, id matching);
-void IOHIDEventSystemClientSetMatchingMultiple(void *c, id arr) {
-    id first = arr && MSG0(u64, arr, "count") ? MSG(id, arr, "objectAtIndex:", (u64)0) : 0;
-    IOHIDEventSystemClientSetMatching(c, first);
-}
-void IOHIDEventSetFloatValue(void *ev, u32 field, double v) { (void)ev; (void)field; (void)v; }
+/* IOHIDEventSystemClient, IOHIDServiceClient e IOHIDEvent: iohid_eventsystem.c */
 
 /* ================================================================ libpcap: pcap_open_dead e arquivos de captura */
 typedef struct { int dead; int linktype; int snaplen; char err[256]; } c2pcap_t;

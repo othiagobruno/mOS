@@ -297,6 +297,91 @@ IOReturn IOPMCopyBatteryInfo(u32 main_port, id *info) {
     return kIOReturnUnsupported;
 }
 
+/* Preferências de energia (IOPMLibPrivate). O formato é o do IOPMCopyPMPreferences: um dicionário por fonte de
+ * energia. A máquina só tem "AC Power" (sem bateria nem UPS) e não dorme sozinha: os temporizadores são 0
+ * (nunca), como IOPMGetAggressiveness responde, e acordar pela rede ou pelo botão não existe. */
+static void pm_set_num(id d, const char *k, i64 v) { id n = iok_num(v); dset(d, k, n); objc_release(n); }
+id IOPMCopyActivePMPreferences(void) {
+    id ac = iok_dict();
+    pm_set_num(ac, "System Sleep Timer", 0);
+    pm_set_num(ac, "Display Sleep Timer", 0);
+    pm_set_num(ac, "Disk Sleep Timer", 0);
+    pm_set_num(ac, "Wake On LAN", 0);
+    pm_set_num(ac, "Wake On AC Change", 0);
+    pm_set_num(ac, "Automatic Restart On Power Loss", 0);
+    pm_set_num(ac, "Sleep On Power Button", 0);
+    pm_set_num(ac, "Hibernate Mode", 0);
+    pm_set_num(ac, "PrioritizeNetworkReachabilityOverSleep", 0);
+    pm_set_num(ac, "TTYSPreventSleep", 1);
+    id all = iok_dict();
+    dset(all, "AC Power", ac);
+    objc_release(ac);
+    return all;
+}
+/* ajustes do sistema inteiro: o sono está desligado (IOPMSleepEnabled é falso) */
+id IOPMCopySystemPowerSettings(void) {
+    id d = iok_dict();
+    id yes = iok_bool(1);
+    dset(d, "SleepDisabled", yes);
+    objc_release(yes);
+    return d;
+}
+/* gravar pede root no macOS; o root recebe kIOReturnUnsupported porque o mOS não guarda esses ajustes */
+IOReturn IOPMSetSystemPowerSetting(id key, id value) {
+    if (!key || !value) return kIOReturnBadArgument;
+    return need_root();
+}
+
+/* ================================================================ IOPMConnection (sono e despertar) */
+/* O cliente recebe o aviso antes de dormir e depois de acordar, com um token para confirmar. O processo do mOS não
+ * recebe esses eventos (o repouso é decidido no kernel, kernel/dev/pm.c), então o handler nunca é chamado e as
+ * capacidades são as de máquina acordada: CPU, vídeo, áudio, rede e disco (kIOPMCapability*). */
+#define IOPM_CAP_FULL 0x1Fu
+typedef struct { u32 magic; u32 interests; id name; void *handler, *param, *queue; } pmconn_t;
+#define PMCONN_MAGIC 0x504d434eu
+void *malloc(size_t n);
+void free(void *p);
+IOReturn IOPMConnectionCreate(id name, u32 interests, void **out) {
+    if (!out) return kIOReturnBadArgument;
+    *out = 0;
+    pmconn_t *c = malloc(sizeof *c);
+    if (!c) return kIOReturnNoMemory;
+    memset(c, 0, sizeof *c);
+    c->magic = PMCONN_MAGIC;
+    c->interests = interests;
+    c->name = name ? objc_retain(name) : 0;
+    *out = c;
+    return kIOReturnSuccess;
+}
+static pmconn_t *pmconn(void *p) { pmconn_t *c = p; return c && c->magic == PMCONN_MAGIC ? c : 0; }
+IOReturn IOPMConnectionSetNotification(void *conn, void *param, void *handler) {
+    pmconn_t *c = pmconn(conn);
+    if (!c) return kIOReturnBadArgument;
+    c->param = param;
+    c->handler = handler;
+    return kIOReturnSuccess;
+}
+IOReturn IOPMConnectionSetDispatchQueue(void *conn, void *queue) {
+    pmconn_t *c = pmconn(conn);
+    if (!c) return kIOReturnBadArgument;
+    c->queue = queue;
+    return kIOReturnSuccess;
+}
+IOReturn IOPMConnectionScheduleWithRunLoop(void *conn, void *rl, id mode) { (void)rl; (void)mode; return pmconn(conn) ? kIOReturnSuccess : kIOReturnBadArgument; }
+IOReturn IOPMConnectionUnscheduleFromRunLoop(void *conn, void *rl, id mode) { (void)rl; (void)mode; return pmconn(conn) ? kIOReturnSuccess : kIOReturnBadArgument; }
+/* nenhum evento foi entregue, então nenhum token está pendente */
+IOReturn IOPMConnectionAcknowledgeEvent(void *conn, u32 token) { (void)token; return pmconn(conn) ? kIOReturnSuccess : kIOReturnBadArgument; }
+IOReturn IOPMConnectionAcknowledgeEventWithOptions(void *conn, u32 token, id opts) { (void)opts; return IOPMConnectionAcknowledgeEvent(conn, token); }
+IOReturn IOPMConnectionRelease(void *conn) {
+    pmconn_t *c = pmconn(conn);
+    if (!c) return kIOReturnBadArgument;
+    if (c->name) objc_release(c->name);
+    c->magic = 0;
+    free(c);
+    return kIOReturnSuccess;
+}
+u32 IOPMConnectionGetSystemCapabilities(void) { return IOPM_CAP_FULL; }
+
 /* ================================================================ carga do sistema */
 /* IOSystemLoadAdvisoryLevel: 1 = ruim, 2 = ok, 3 = ótima. A parte do usuário vem da carga média por núcleo;
  * bateria (na tomada) e temperatura (sem aviso) ficam em ótima */
