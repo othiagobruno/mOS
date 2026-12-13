@@ -1,5 +1,7 @@
 /*
- * mOS — harness do tradutor arm64 no Linux (medição e regressão interp × JIT).
+ * mOS — harness do tradutor arm64 no Linux e no macOS (medição e regressão interp × JIT).
+ * No macOS só x86_64 (nativo ou Rosetta 2): num processo arm64 do Apple Silicon o cache compartilhado do dyld ocupa
+ * 0x180000000..0x2E4000000, justamente as faixas fixas dos testes (FZ_IMG_LO, FZ_CODE_VA).
  * Mesmo contrato de tools/a64test.c: ELF64 AArch64 estático, endereços de tools/a64oracle/fz.h,
  * syscalls svc #0x80 (x16: 1 exit, 4 write, 20 getpid, 0x4000 dump) e svc #0x4001/#0x4002.
  *
@@ -21,9 +23,17 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#ifdef __APPLE__
+#include <sys/ucontext.h>
+#else
 #include <ucontext.h>
+#endif
 #include <unistd.h>
 #include <sys/mman.h>
+#ifdef __APPLE__
+#include <mach/mach.h>
+#include <mach/mach_vm.h>
+#endif
 #include "../userland/a64/a64.h"
 #include "../userland/a64/a64_xmon.h"
 #include "a64oracle/fz.h"
@@ -45,6 +55,27 @@ a64_u64 a64_host_cntvct(void) {
 void a64_host_icache_inval(a64_cpu *c, a64_u64 addr, a64_u64 len) { (void)c; a64_invalidate(addr, len); }
 void a64_host_yield(a64_cpu *c) { (void)c; sched_yield(); }
 
+#ifdef __APPLE__
+/* macOS (x86_64 nativo ou Rosetta 2): proteção pela região do Mach, no lugar do /proc/self/maps */
+static int page_prot(a64_u64 page, char *perm) {
+    mach_vm_address_t a = (mach_vm_address_t)page;
+    mach_vm_size_t sz = 0;
+    vm_region_basic_info_data_64_t info;
+    mach_msg_type_number_t cnt = VM_REGION_BASIC_INFO_COUNT_64;
+    mach_port_t obj = MACH_PORT_NULL;
+    if (mach_vm_region(mach_task_self(), &a, &sz, VM_REGION_BASIC_INFO_64, (vm_region_info_t)&info, &cnt, &obj) != KERN_SUCCESS)
+        return 0;
+    if (page < a || page >= a + sz) return 0;
+    if (perm) {
+        perm[0] = (info.protection & VM_PROT_READ) ? 'r' : '-';
+        perm[1] = (info.protection & VM_PROT_WRITE) ? 'w' : '-';
+        perm[2] = (info.protection & VM_PROT_EXECUTE) ? 'x' : '-';
+        perm[3] = 'p';
+        perm[4] = 0;
+    }
+    return 1;
+}
+#else
 static int page_prot(a64_u64 page, char *perm) {
     FILE *f = fopen("/proc/self/maps", "r");
     if (!f) return 0;
@@ -62,6 +93,7 @@ static int page_prot(a64_u64 page, char *perm) {
     fclose(f);
     return ok;
 }
+#endif
 
 void *a64_host_jit_alloc(a64_u64 len) {
     void *p = mmap(NULL, (size_t)len, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
@@ -89,6 +121,20 @@ static void dump(const a64_cpu *c) {
     fflush(stdout);
 }
 
+/* contexto do host para o JIT (só x86_64: o JIT emite código x86) */
+#if defined(A64_HAVE_JIT) && defined(__APPLE__)
+static void hostctx_from(a64_hostctx *h, ucontext_t *uc) {
+    const _STRUCT_X86_THREAD_STATE64 *ss = &uc->uc_mcontext->__ss;
+    h->gpr[0] = ss->__rax; h->gpr[1] = ss->__rcx; h->gpr[2] = ss->__rdx; h->gpr[3] = ss->__rbx;
+    h->gpr[4] = ss->__rsp; h->gpr[5] = ss->__rbp; h->gpr[6] = ss->__rsi; h->gpr[7] = ss->__rdi;
+    h->gpr[8] = ss->__r8; h->gpr[9] = ss->__r9; h->gpr[10] = ss->__r10; h->gpr[11] = ss->__r11;
+    h->gpr[12] = ss->__r12; h->gpr[13] = ss->__r13; h->gpr[14] = ss->__r14; h->gpr[15] = ss->__r15;
+    h->rip = ss->__rip;
+    h->rflags = ss->__rflags;
+    memset(h->xmm, 0, sizeof h->xmm);
+}
+#define HOST_FAULT_ERR(uc) ((unsigned long)(uc)->uc_mcontext->__es.__err)
+#elif defined(A64_HAVE_JIT)
 static void hostctx_from(a64_hostctx *h, ucontext_t *uc) {
     mcontext_t *mc = &uc->uc_mcontext;
     h->gpr[0] = (a64_u64)mc->gregs[REG_RAX];
@@ -111,12 +157,14 @@ static void hostctx_from(a64_hostctx *h, ucontext_t *uc) {
     h->rflags = (a64_u64)mc->gregs[REG_EFL];
     memset(h->xmm, 0, sizeof h->xmm);
 }
+#define HOST_FAULT_ERR(uc) ((unsigned long)(uc)->uc_mcontext.gregs[REG_ERR])
+#endif
 
 static void on_fault(int sig, siginfo_t *si, void *ud) {
     ucontext_t *uc = ud;
-    unsigned long err = (unsigned long)uc->uc_mcontext.gregs[REG_ERR];
     a64_u64 addr = si && si->si_addr ? (a64_u64)(uintptr_t)si->si_addr : 0;
 #ifdef A64_HAVE_JIT
+    unsigned long err = HOST_FAULT_ERR(uc);
     if ((sig == SIGSEGV || sig == SIGBUS) && (err & 2) && a64_jit_write_fault(addr)) return;
 #endif
     if (!g_in_guest) {
@@ -127,15 +175,17 @@ static void on_fault(int sig, siginfo_t *si, void *ud) {
         raise(sig);
         return;
     }
+#ifdef A64_HAVE_JIT
     if (g_cpu) {
         a64_hostctx h;
         memset(&h, 0, sizeof h);
         hostctx_from(&h, uc);
-#ifdef A64_HAVE_JIT
         a64_jit_recover(g_cpu, &h);
         a64_jit_abort(g_cpu);
-#endif
     }
+#else
+    (void)uc;
+#endif
     g_fault_sig = sig;
     g_fault_addr = addr;
     g_faulted = 1;
@@ -146,9 +196,21 @@ static void on_fault(int sig, siginfo_t *si, void *ud) {
 static int map_span(a64_u64 va, a64_u64 len) {
     a64_u64 lo = va & ~0xFFFFull, hi = (va + len + 0xFFFF) & ~0xFFFFull;
     if (hi <= lo) return 0;
+#ifdef MAP_FIXED_NOREPLACE
     void *p = mmap((void *)(uintptr_t)lo, (size_t)(hi - lo), PROT_READ | PROT_WRITE,
                    MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
     if (p != MAP_FAILED) return 1;
+#else
+    /* sem MAP_FIXED_NOREPLACE (macOS): só usa a faixa se ela estiver livre inteira */
+    int livre = 1;
+    for (a64_u64 a = lo; a < hi; a += 0x1000)
+        if (page_prot(a, NULL)) { livre = 0; break; }
+    if (livre) {
+        void *p = mmap((void *)(uintptr_t)lo, (size_t)(hi - lo), PROT_READ | PROT_WRITE,
+                       MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+        if (p != MAP_FAILED) return 1;
+    }
+#endif
     /* já mapeado por um PT_LOAD anterior: confere que cobre o intervalo */
     char perm[8];
     for (a64_u64 a = lo; a < hi; a += 0x10000)
