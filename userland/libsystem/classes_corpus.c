@@ -136,8 +136,6 @@ extern cx_class_t NSConstantString_c __asm__("__CFConstantStringClassReference")
     X(PGDeviceDescriptor, "NSObject") X(PGDisplayDescriptor, "NSObject") X(PGDisplayMode, "NSObject") \
     X(TKSmartCardSlotManager, "NSObject") X(TKSmartCard, "NSObject") X(CWNetwork, "NSObject") X(CWNetworkProfile, "NSObject") \
     X(CMMotionManager, "NSObject") X(CMAltimeter, "NSObject") X(CBBlueLightClient, "NSObject") X(CBTrueToneClient, "NSObject") \
-    /* OSD.framework (HUD de brilho/volume): o desktop do mOS só mostra o HUD dele; showImage:... não desenha */ \
-    X(OSDManager, "NSObject") \
     X(AUGenericView, "NSView") X(AUPannerView, "NSView") X(APSConnection, "NSObject") X(APSURLTokenInfo, "NSObject") \
     X(INStartCallIntent, "INIntent") X(INSearchForMessagesIntent, "INIntent") \
     X(SecKeyProxy, "NSObject") X(SFAuthorization, "NSObject") X(RPSystemBroadcastPickerView, "NSView") \
