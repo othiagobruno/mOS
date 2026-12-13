@@ -614,7 +614,8 @@ void CTFontManagerRegisterFontsWithAssetNames(id names, id bundle, u32 scope, u8
         objc_release(url);
         if (ok) continue;
         id info = MSG0(id, cls("NSMutableDictionary"), "dictionary");
-        MSG(void, info, "setObject:forKey:", MSG(id, cls("NSArray"), "arrayWithObject:", nm), (id)kCTFontManagerErrorFontAssetNameKey);
+        id nomes = MSG(id, cls("NSArray"), "arrayWithObject:", nm);
+        MSG(void, info, "setObject:forKey:", nomes, (id)kCTFontManagerErrorFontAssetNameKey);
         id err = CFErrorCreate(0, (id)kCTFontManagerErrorDomain, url ? 105 : 101, info);  /* 101 FileNotFound, 105 AlreadyRegistered */
         if (err) { MSG(void, errs, "addObject:", err); objc_release(err); }
     }

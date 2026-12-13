@@ -240,9 +240,9 @@ static void form_align_titles(id self) {
 static id form_setup(id self) {
     if (!self) return 0;
     MSG(void, self, "setCellClass:", (id)&NSFormCell_c);
-    MSG(void, self, "setIntercellSpacing:", (S){0, 8});
+    MSG(void, self, "setIntercellSpacing:", ((S){0, 8}));
     R b = msg_rect(self, "bounds");
-    MSG(void, self, "setCellSize:", (S){b.w > 0 ? b.w : 200, 22});
+    MSG(void, self, "setCellSize:", ((S){b.w > 0 ? b.w : 200, 22}));
     return self;
 }
 static id form_init_frame(id self, SEL c, R f) { (void)c; return form_setup(((id (*)(id, SEL, R))super_imp("NSMatrix", "initWithFrame:"))(self, sl("initWithFrame:"), f)); }
@@ -257,7 +257,8 @@ static id form_insert_entry(id self, SEL c, id title, i64 i) {
         /* matriz vazia: a primeira linha cria a coluna */
         id cell = objc_autorelease(MSG0(id, MSG0(id, (id)&NSFormCell_c, "alloc"), "init"));
         MSG(void, cell, "setTitle:", title);
-        MSG(void, self, "addRowWithCells:", MSG(id, (id)kls("NSArray"), "arrayWithObject:", cell));
+        id cells = MSG(id, (id)kls("NSArray"), "arrayWithObject:", cell);
+        MSG(void, self, "addRowWithCells:", cells);
         if (responds(cell, "setControlView:")) MSG(void, cell, "setControlView:", self);
         form_align_titles(self);
         return cell;
@@ -288,8 +289,8 @@ static void form_each_b(id self, const char *sel, BOOL v) {
     for (i64 i = 0; i < form_n(self); i++) { id cl = form_cell_at(self, 0, i); if (cl && responds(cl, sel)) MSG(void, cl, sel, v); }
     redraw(self);
 }
-static void form_set_entry_w(id self, SEL c, double w) { (void)c; S z = msg_size(self, "cellSize"); MSG(void, self, "setCellSize:", (S){w, z.h}); }
-static void form_set_spacing(id self, SEL c, double sp) { (void)c; MSG(void, self, "setIntercellSpacing:", (S){0, sp}); }
+static void form_set_entry_w(id self, SEL c, double w) { (void)c; S z = msg_size(self, "cellSize"); MSG(void, self, "setCellSize:", ((S){w, z.h})); }
+static void form_set_spacing(id self, SEL c, double sp) { (void)c; MSG(void, self, "setIntercellSpacing:", ((S){0, sp})); }
 static void form_set_bordered(id self, SEL c, BOOL b) { (void)c; form_each_b(self, "setBordered:", b); }
 static void form_set_bezeled(id self, SEL c, BOOL b) { (void)c; form_each_b(self, "setBezeled:", b); }
 static void form_set_title_align(id self, SEL c, i64 a) { (void)c; form_each_i(self, "setTitleAlignment:", a); }
@@ -309,7 +310,7 @@ static void form_set_frame_size(id self, SEL c, S z) {
     (void)c;
     ((void (*)(id, SEL, S))super_imp("NSMatrix", "setFrameSize:"))(self, sl("setFrameSize:"), z);
     S cs = msg_size(self, "cellSize");
-    MSG(void, self, "setCellSize:", (S){z.w, cs.h});   /* a coluna acompanha a largura do formulário */
+    MSG(void, self, "setCellSize:", ((S){z.w, cs.h}));   /* a coluna acompanha a largura do formulário */
 }
 DP(formPreferredW, "preferredW", -1)
 /* ---- edição: um NSTextField sobre o campo da célula */
@@ -417,7 +418,7 @@ static id dr_content(id self, SEL c) {
     id v = pget(self, "contentView");
     if (!v) {
         S z = size_of(pget(self, "contentSize"), (S){150, 150});
-        v = objc_autorelease(MSG(id, MSG0(id, (id)kls("NSView"), "alloc"), "initWithFrame:", (R){0, 0, z.w, z.h}));
+        v = objc_autorelease(MSG(id, MSG0(id, (id)kls("NSView"), "alloc"), "initWithFrame:", ((R){0, 0, z.w, z.h})));
         pset(self, "contentView", v);
     }
     return v;
@@ -638,7 +639,7 @@ static id tl_mix(id from, id to, double t) {
     id m = objc_autorelease(MSG(id, from, "copyWithZone:", (void *)0));
     if (!to) return m;
     R a = msg_rect(from, "frame"), b = msg_rect(to, "frame");
-    MSG(void, m, "setFrame:", (R){lerp(a.x, b.x, t), lerp(a.y, b.y, t), lerp(a.w, b.w, t), lerp(a.h, b.h, t)});
+    MSG(void, m, "setFrame:", ((R){lerp(a.x, b.x, t), lerp(a.y, b.y, t), lerp(a.w, b.w, t), lerp(a.h, b.h, t)}));
     if (responds(from, "alpha") && responds(m, "setAlpha:")) MSG(void, m, "setAlpha:", lerp(MSG0(double, from, "alpha"), MSG0(double, to, "alpha"), t));
     return m;
 }
@@ -1189,7 +1190,7 @@ static void pp_begin(id self, SEL c, id info, id win, void *done) {
         if (!(opts & (1u << 24))) {
             id fname = MSG(id, name, "stringByAppendingPathExtension:", cx_str("pdf"));
             if (fname && responds(sp, "setNameFieldStringValue:")) MSG(void, sp, "setNameFieldStringValue:", fname);
-            if (responds(sp, "setAllowedFileTypes:")) MSG(void, sp, "setAllowedFileTypes:", MSG(id, (id)kls("NSArray"), "arrayWithObject:", cx_str("pdf")));
+            if (responds(sp, "setAllowedFileTypes:")) { id tipos = MSG(id, (id)kls("NSArray"), "arrayWithObject:", cx_str("pdf")); MSG(void, sp, "setAllowedFileTypes:", tipos); }
         } else if (responds(sp, "setCanCreateDirectories:")) MSG(void, sp, "setCanCreateDirectories:", (BOOL)YES);
         id acc = pget(self, "accessory");
         if (acc && responds(acc, "view") && responds(sp, "setAccessoryView:")) MSG(void, sp, "setAccessoryView:", MSG0(id, acc, "view"));

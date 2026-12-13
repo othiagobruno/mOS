@@ -16,7 +16,6 @@ typedef struct { void *isa; u64 flags; const char *s; u64 n; } ctcs_t;
 #define K(var, text) \
     static ctcs_t var##_cs = {cx_cfconst_isa, 0x7c8, text, sizeof(text) - 1}; \
     const void *var = &var##_cs;
-K(NSTextEncapsulationAttributeName, "NSTextEncapsulation")
 K(kCTBaselineAttributeName, "CTBaseline")
 K(kCTBaselineClassICFBottom, "CTBaselineClassICFBottom")
 K(kCTBaselineClassICFTop, "CTBaselineClassICFTop")

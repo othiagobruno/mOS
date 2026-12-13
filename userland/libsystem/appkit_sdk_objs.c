@@ -341,7 +341,7 @@ static void bev_draw(id self, SEL c, R dirty) {
     id rep = ((id (*)(id, SEL, R))objc_msgSend)(cv, sl("bitmapImageRepForCachingDisplayInRect:"), cb);
     if (!rep) return;
     ((void (*)(id, SEL, R, id))objc_msgSend)(cv, sl("cacheDisplayInRect:toBitmapImageRep:"), cb, rep);
-    id img = MSG(id, MSG0(id, (id)kls("NSImage"), "alloc"), "initWithSize:", (S){cb.w, cb.h});
+    id img = MSG(id, MSG0(id, (id)kls("NSImage"), "alloc"), "initWithSize:", ((S){cb.w, cb.h}));
     if (!img) return;
     MSG(void, img, "addRepresentation:", rep);
     ((void (*)(id, SEL, R, R, u64, double))objc_msgSend)(img, sl("drawInRect:fromRect:operation:fraction:"), b, (R){0, 0, 0, 0}, (u64)2, 1.0);
@@ -538,13 +538,13 @@ static id cp_button_image(id self, SEL c) {
     (void)c;
     id img = pget(self, "buttonImage");
     if (img) return img;
-    img = objc_autorelease(MSG(id, MSG0(id, (id)kls("NSImage"), "alloc"), "initWithSize:", (S){32, 32}));
+    img = objc_autorelease(MSG(id, MSG0(id, (id)kls("NSImage"), "alloc"), "initWithSize:", ((S){32, 32})));
     if (!img) return 0;
     id panel = cp_panel(self, 0);
     id col = panel && responds(panel, "color") ? MSG0(id, panel, "color") : cx_color(0.5, 0.5, 0.5, 1);
     MSG0(void, img, "lockFocus");
     MSG0(void, col, "setFill");
-    id path = MSG(id, (id)kls("NSBezierPath"), "bezierPathWithOvalInRect:", (R){4, 4, 24, 24});
+    id path = MSG(id, (id)kls("NSBezierPath"), "bezierPathWithOvalInRect:", ((R){4, 4, 24, 24}));
     MSG0(void, path, "fill");
     MSG0(void, img, "unlockFocus");
     pset(self, "buttonImage", img);
@@ -661,7 +661,8 @@ static id tp_init_full(id self, SEL c, void *img, R frame, id rects) {
     return self;
 }
 static id tp_init(id self, SEL c, void *img, R frame) {
-    return tp_init_full(self, c, img, frame, MSG(id, (id)kls("NSArray"), "arrayWithObject:", MSG(id, (id)kls("NSValue"), "valueWithRect:", frame)));
+    id r = MSG(id, (id)kls("NSValue"), "valueWithRect:", frame);
+    return tp_init_full(self, c, img, frame, MSG(id, (id)kls("NSArray"), "arrayWithObject:", r));
 }
 static void *tp_image(id self, SEL c) { (void)c; return block_of(pget(self, "img")); }
 static R tp_frame(id self, SEL c) { (void)c; id v = pget(self, "frame"); return v ? ((R (*)(id, SEL))objc_msgSend_stret)(v, sl("rectValue")) : (R){0, 0, 0, 0}; }

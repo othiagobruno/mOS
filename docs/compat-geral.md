@@ -108,15 +108,16 @@ mas ela só roda no Linux e o `tools/build-libswift-real.sh` não a refaz. No bu
 
 #### Medido em 13 dez. 2026 (S1/S2, host Mac)
 
-Fonte da medição: o `tools/build-libswift-real.sh` inteiro, rodado do zero (`MOS_SWIFT_REBUILD=1`) numa cópia com
-saída fora do `build/`. Depois, `tools/sdk-cobertura.py --disco <saída>/dylib` contra os `.tbd` do MacOSX.sdk do
-Xcode instalado. Os números contam nomes exportados (presença). Nada disto rodou na VM: não se sabe ainda se um app
-Swift carrega e anda com estes dylibs.
+Fonte da medição: o `tools/build-libswift-real.sh` e o `tools/build-swift-combine.sh` inteiros, rodados do zero
+(`MOS_SWIFT_REBUILD=1`) numa cópia com saída fora do `build/`. Depois, `tools/sdk-cobertura.py --disco <saída>/dylib`
+contra os `.tbd` do MacOSX.sdk do Xcode instalado. Os números contam nomes exportados (presença), não comportamento.
+O que rodou na VM está na subseção seguinte.
 
 | dylib | nomes do SDK presentes |
 |---|---|
 | libswiftCore | 15.017 / 15.017 |
 | libswift_Concurrency | 1.343 / 1.343 |
+| libswiftRuntime | 1.940 / 1.940 |
 | libswiftSwiftOnoneSupport | 1.365 / 1.365 |
 | libswiftsimd | 1.550 / 1.550 (conferido nome a nome; o placar agregado mostrou 1.548) |
 | libswiftRemoteMirror | 444 / 444 |
@@ -127,7 +128,7 @@ Swift carrega e anda com estes dylibs.
 | libswiftObjectiveC | 81 / 81 |
 | libswift_Builtin_float | 23 / 23 |
 | libswift_Volatile | 13 / 13 |
-| libswiftDispatch | 619 / 749 |
+| libswiftDispatch | 739 / 749 (depois do `build-swift-combine.sh`, que religa o Dispatch com o `Scheduler`) |
 
 O que entrou para isso:
 - **libswiftCore**: as pré-especializações `Ts5` (`userland/sdk/swift-objc/Swift/Prespecializations.swift`), os tipos
@@ -137,19 +138,70 @@ O que entrou para isso:
   `userland/sdk/swift-objc/_DarwinFoundation`, cada um sobre um módulo clang de base próprio. O `tgmath`, as `M_*`, o
   `MachError` e os `TIOC*` vêm dos fontes 6.4.2 e 5.2.5.
 - **simd**: o overlay da Apple do fonte 5.2.5 mais o `SIMDMath.swift.gyb`, que é do mOS.
-- **Do fonte 6.4.2**: `_Volatile`, `SwiftOnoneSupport`, `Distributed` com o `DistributedActor.cpp`, e
-  `_Differentiation`. Este último não tem `.tbd` no SDK, então não entra no placar.
+- **Do fonte 6.4.2**: `_Volatile`, `SwiftOnoneSupport`, `Distributed` com o `DistributedActor.cpp`, `_Differentiation`
+  (sem `.tbd` no SDK, fora do placar) e o `Runtime` (`RuntimeModule`, backtrace e simbolização, com o
+  `get-cpu-context.S`). O `<mach/mach_vm.h>` que o Runtime inclui é do mOS (`userland/sdk/swift-objc/sdk/mach`).
 - **libswiftRemoteMirror e libswiftDemangle**: C++ do fonte 6.4.2.
-- **Dispatch**: entrou o `Private.swift` do 5.2.5. O `DispatchData` e as fontes de dados do usuário são do mOS.
+- **Dispatch**: o `Private.swift` do 5.2.5; do mOS, o `DispatchData`, as fontes de dados do usuário, as filas
+  `DispatchConcurrentQueue`/`DispatchWorkloop` com `Attributes`, `asyncUnsafe`, o `DispatchQueue` como `TaskExecutor` e
+  o `DispatchTimeoutResult` `@frozen`, como no SDK.
 - **ObjectiveC**: `objc_enumerateClasses`.
+- **libSystem**: a classe `OS_dispatch_queue_serial_executor` (pai das filas seriais e do workloop, como no macOS 14),
+  `_dyld_process_info_*` da própria task e `realpath$DARWIN_EXTSN`.
 
 O que falta no Swift:
-- **Dispatch, 130 nomes.** 87 são a conformidade `DispatchQueue: Combine.Scheduler`, que no SDK fica no Dispatch e
-  importa o Combine. O resto é `DispatchQueue.Attributes` das subclasses, `DispatchWorkloop`, os executores e
-  `DispatchIO.init`.
-- **libswiftRuntime**: 1.940 nomes, o `RuntimeModule` de backtrace.
-- **Overlays com 0% ou perto disso**: os e CoreFoundation estão em parte. Os overlays dos frameworks de mídia e de
-  sistema ficam com `tools/build-swift-overlays-sdk.sh`.
+- **Dispatch, 10 nomes.** Oito são as entradas de inicialização (`fc`) dos `init` de conveniência das extensões
+  (`DispatchQueue(label:...)`, as subclasses, o `DispatchIO`): o swiftc 6.4.2 só emite a entrada de alocação (`fC`), a
+  que os apps chamam. Dois são o `makeExclavesNotificationSource`, de um tipo privado.
+- **os**: o SDK tem `OSLogMessage`, `OSLogInterpolation` e `OSLogPrivacy` como `@frozen`, e os nossos não são. Num app
+  que usa `Logger`, esse código é todo inline (`@_transparent`): o app serializa o buffer sozinho e só importa do
+  `libswiftos` o `Logger.init(subsystem:category:)`, o `logObject`, os níveis e o `OSLog.default`, que existem. Ficaria
+  errado um app que passe esses tipos para uma função não inline do overlay; não achei uma no caminho do `Logger`.
+- **Overlays dos frameworks de mídia e de sistema**: ficam com `tools/build-swift-overlays-sdk.sh`.
+
+#### Rodado na VM em 13 dez. 2026 (QEMU/TCG no Mac)
+
+`userland/tests-swiftrt/main.swift` é um Mach-O compilado pelo `swiftc` do Xcode (`-target x86_64-apple-macos26`),
+como um app: liga `libswiftCore`, `Darwin` e os três `_DarwinFoundation`, `Dispatch`, `_Concurrency`, `simd`, `Runtime`
+e `ObjectiveC`. O `teste` (`userland/teste.c`) o chama no autoteste. No macOS do host (x86_64 sob Rosetta) ele dá
+24/24, o que confere o próprio teste.
+
+Na VM, com a ESP de um build completo do `tools/build-mac.sh`, o kernel e o libSystem recompilados com as mudanças
+acima e as dylibs Swift da medição, `tools/qemu-mac.sh --sem-janela`:
+
+```
+proc: iniciado swiftrtteste (Mach-O, pid 25, 50856 KiB)
+swiftrt: APROVADO
+  ok  swiftrtteste (Mach-O Swift): Core, Darwin, Dispatch, Concurrency, simd e Runtime
+```
+
+As 24 linhas `swiftrt: ok` saíram com `--smp 1` e com `--smp 4`. Depois entrou um caso de `Logger` e `os_log` (25
+no total, `--smp 4`). O buffer que o app serializa inline chega ao `_os_log_impl` do libSystem e sai formatado:
+
+```
+swiftrtteste[29] swiftrt-log inteiro 42 texto mOS real 3.500000 hex 2a
+swiftrtteste[29] swiftrt-log legado 7
+swiftrt: APROVADO
+```
+
+O `os_log` variádico do overlay só escrevia erro e falha no stderr e jogava fora os outros níveis; agora vai ao log
+unificado no nível pedido, como o `Logger`. O carregador ainda registra 74 símbolos ausentes
+nesse libSystem: 73 `__simd_*`, que este teste não chama (o `libm_simd.c` que os exporta não estava nesse libSystem),
+e o `dyld_stub_binder`.
+
+Duas coisas achadas no caminho:
+- Antes da correção do `DispatchTimeoutResult`, o teste caía com SIGSEGV em `DispatchTimeoutResult.==`: o app passava
+  o valor em registrador e o overlay esperava um endereço.
+- Com o `build/esp` mais antigo da mesma árvore, qualquer Mach-O Swift travava no `macho_load` com `--smp 2` ou mais,
+  sem mensagem, e carregava com `--smp 1`. Um Mach-O em C carregava nos dois casos. Com o kernel e a ESP atuais isso não se
+  repetiu; a causa não foi investigada.
+
+A fatia arm64 (`MOS_ARCH=arm64 tools/build-libswift-real.sh`, do zero) também fecha com rc=0. O placar arm64 dá
+menos (libswiftCore 14.745/15.017, Runtime 1.925/1.940, `_DarwinFoundation1` 95/132) porque o medidor soma os nomes de
+todas as arquiteturas do `.tbd`: os ausentes que olhei são do x86_64 (`Float80`, as sobrecargas do `tgmath` com
+`Float80`, especializações do unwinder do x86), mas isso não foi conferido arquitetura por arquitetura.
+
+Não testado: apps Swift reais de terceiros, SwiftUI, Foundation Swift neste teste, nada arm64 na VM.
 
 ### E. Electron/Chromium: a superfície Darwin inteira
 

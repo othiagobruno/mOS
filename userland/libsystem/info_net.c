@@ -1,6 +1,6 @@
 /*
- * mOS libSystem — libsystem_info, rede: opções e cabeçalho de roteamento do IPv6 (RFC 3542 inet6_opt_*/inet6_rth_*
- * e a API antiga da RFC 2292 inet6_option_*/inet6_rthdr_*, sobre cmsghdr), os endereços multicast in6addr_*,
+ * mOS libSystem — libsystem_info, rede: opções e cabeçalho de roteamento do IPv6 (RFC 3542 inet6_opt_* e inet6_rth_*
+ * e a API antiga da RFC 2292 inet6_option_* e inet6_rthdr_*, sobre cmsghdr), os endereços multicast in6addr_*,
  * ether_aton/ether_line/ether_ntohost/ether_hostton (/etc/ethers), herror, getipnodebyname/addr + freehostent,
  * gethostent (/etc/hosts), getnetent/getnetbyname/getnetbyaddr (/etc/networks) e ntohl.
  * Código próprio, escrito a partir das RFCs e de <netinet6/in6.h>/<netdb.h> do SDK.
@@ -11,6 +11,7 @@ void *malloc(size_t n);
 void *calloc(size_t n, size_t s);
 void free(void *p);
 void *memcpy(void *d, const void *s, size_t n);
+int memcmp(const void *a, const void *b, size_t n);
 void *memset(void *d, int c, size_t n);
 size_t strlen(const char *s);
 char *strdup(const char *s);

@@ -1,7 +1,7 @@
 /*
  * mOS libSystem — coleções do CoreFoundation que faltavam: CFStorage (vetor de valores de tamanho fixo), CFRunArray
  * (sequência de trechos com um valor cada, a base dos atributos do CFAttributedString), CFDictionaryGetKeyIfPresent,
- * os auxiliares _CFArray*/_CFDataFindBytes e kCFCopyStringBagCallBacks.
+ * os auxiliares _CFArray* e _CFDataFindBytes e kCFCopyStringBagCallBacks.
  *
  * CFStorage: no CF é uma árvore B de blocos; aqui é um bloco contíguo só. A interface é a mesma: GetValueAtIndex
  * devolve o ponteiro do valor e, em validConsecutiveValueRange, o trecho em que os valores estão em memória

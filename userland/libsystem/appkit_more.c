@@ -864,7 +864,7 @@ static void fl_draw(id self, SEL c, R dirty) {
         id d = MSG0(id, (id)kls("NSMutableDictionary"), "dictionary");
         MSG(void, d, "setObject:forKey:", sys_font(12), NSFontAttributeName);
         MSG(void, d, "setObject:forKey:", on ? cx_color(1, 1, 1, 1) : cx_color(0, 0, 0, 1), NSForegroundColorAttributeName);
-        ((void (*)(id, SEL, R, id))objc_msgSend)(MSG(id, items, "objectAtIndex:", i), sl("drawInRect:withAttributes:"), (R){row.x + 4, row.y + 2, row.w - 8, row.h - 2}, d);
+        ((void (*)(id, SEL, R, id))objc_msgSend)(MSG(id, items, "objectAtIndex:", i), sl("drawInRect:withAttributes:"), ((R){row.x + 4, row.y + 2, row.w - 8, row.h - 2}), d);
     }
 }
 static BOOL fl_flipped(id self, SEL c) { (void)self; (void)c; return YES; }

@@ -183,8 +183,11 @@ double _simd_insphere_pd3(const double *p) {
     return (double)insphere_ld(A, B, C, D, X);
 }
 /* half: cada coordenada passa por float (conversão exata) antes do long double */
-#define H2(v) {(ld)(float)(v)[0], (ld)(float)(v)[1]}
-#define H3(v) {(ld)(float)(v)[0], (ld)(float)(v)[1], (ld)(float)(v)[2]}
+/* hf fora de linha: o compilador junta (ld)(float)h numa conversão half -> long double direta (__extendhfxf2), que o
+ * compiler-rt do freestanding x86_64 não tem; half -> float (__extendhfsf2) existe */
+static __attribute__((noinline)) float hf(_Float16 h) { return (float)h; }
+#define H2(v) {(ld)hf((v)[0]), (ld)hf((v)[1])}
+#define H3(v) {(ld)hf((v)[0]), (ld)hf((v)[1]), (ld)hf((v)[2])}
 _Float16 _simd_orient_vh2(h2v x, h2v y) { ld X[2] = H2(x), Y[2] = H2(y); return (_Float16)(double)det2(X[0], X[1], Y[0], Y[1]); }
 _Float16 _simd_orient_ph2(h2v a, h2v b, h2v c) {
     ld A[2] = H2(a), B[2] = H2(b), C[2] = H2(c);

@@ -335,7 +335,6 @@ K(_kTCPKeepAliveParametersIdleTime, "_kTCPKeepAliveParametersIdleTime")
 K(_kTCPKeepAliveParametersInterval, "_kTCPKeepAliveParametersInterval")
 
 /* outros */
-K(CFNetDiagnosticSetName, "SudCnemtjC.")
 K(NSHTTPCookieSetByJavaScript, "SetInJavaScript")
 K(NSTCPConnectionConditionsUnmetReasonErrorDomain, "NSTCPConnectionConditionsUnmetReasonErrorDomain")
 

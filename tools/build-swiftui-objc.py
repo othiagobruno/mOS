@@ -441,6 +441,12 @@ CORE_PATCHES = [
 ]
 
 
+UI_PATCHES = [
+    # no SDK o SceneBuilder é struct; enum muda o nome mangled (…12SceneBuilderO… em vez de …V…) e o
+    # SceneBuilder.buildBlock que os apps chamam não acha o símbolo
+    ('App/Scene/SceneBuilder.swift', 'public enum SceneBuilder {', 'public struct SceneBuilder {'),
+]
+
 def swift_files(d):
     out = []
     for r, _, fs in os.walk(d):
@@ -559,6 +565,7 @@ def stage_core():
 def stage_ui():
     mos = os.path.join(SDKSWIFT, 'OpenSwiftUIMOS')
     ui = prepare_src('OpenSwiftUI', OSUI + '/OpenSwiftUI', [mos + '/Replace/Sources/OpenSwiftUI', os.path.join(MINE, 'Replace', 'OpenSwiftUI')], 'up')
+    apply_patches(ui, UI_PATCHES)
     for p in swift_files(ui):
         txt = open(p).read()
         o = txt.replace('#isolation', 'nil')

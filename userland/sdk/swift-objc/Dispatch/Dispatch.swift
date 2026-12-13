@@ -208,7 +208,8 @@ public class DispatchWorkItem {
     public var isCancelled: Bool { _cancelled }
 }
 
-public enum DispatchTimeoutResult {
+/// @frozen como no SDK: o app passa o valor direto em registrador (um byte), não por endereço
+@frozen public enum DispatchTimeoutResult: Sendable {
     case success
     case timedOut
 }

@@ -328,7 +328,8 @@ static void lazy_props(int n) {
     id keys = MSG0(id, info, "allKeys");
     for (long i = 0; i < arr_count(keys); i++) {
         id k = arr_at(keys, i);
-        MSG(void, g_n[n].props, "setObject:forKey:", MSG(id, info, "objectForKey:", k), k);
+        id v = MSG(id, info, "objectForKey:", k);
+        MSG(void, g_n[n].props, "setObject:forKey:", v, k);
     }
     objc_release(info);
 }

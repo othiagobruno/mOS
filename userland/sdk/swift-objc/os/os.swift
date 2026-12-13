@@ -114,15 +114,12 @@ internal func _mosFormat(_ format: StaticString, _ args: [CVarArg]) -> String {
 
 public func os_log(_ type: OSLogType, dso: UnsafeRawPointer = #dsohandle, log: OSLog = .default,
                    _ message: StaticString, _ args: CVarArg...) {
-    guard type == .error || type == .fault else { return }
-    let text = _mosFormat(message, args)
-    fputs(text + "\n", __stderrp)
+    _mosEmit(log, type, _mosFormat(message, args))   // como no macOS: vai ao log unificado no nível pedido
 }
 
 public func os_log(_ message: StaticString, dso: UnsafeRawPointer? = #dsohandle, log: OSLog = .default,
                    type: OSLogType = .default, _ args: CVarArg...) {
-    guard type == .error || type == .fault else { return }
-    fputs(_mosFormat(message, args) + "\n", __stderrp)
+    _mosEmit(log, type, _mosFormat(message, args))
 }
 
 // MARK: - Logger (o que o swift-foundation e os apps usam; como o MOSos do caminho sem ObjC: erro/falha no stderr)

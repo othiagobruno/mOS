@@ -255,7 +255,7 @@ u64 __kdebug_trace_string(u32 code, u64 str_id, const char *str) { return 0; }
 /* typefilter: o mapa compartilhado de filtros só existe com kdebug; sem ele não há o que mapear */
 void *kdebug_typefilter(void) { return 0; }
 int __kdebug_typefilter(void **addr, size_t *size) { if (addr) *addr = 0; if (size) *size = 0; return (int)fail(E_NOTSUP); }
-int __log_data(u32 tag, u32 flags, void *buf, u32 size) { return (int)fail(E_NOTSUP); }
+/* __log_data fica de fora: no ELF do libSystem o nome colide com a tabela __log_data do log() da libm (musl) */
 int log_data_as_kernel(u32 tag, u32 flags, void *buf, u32 size) { return (int)fail(E_NOTSUP); }
 int __oslog_coproc_reg(void *uuid, char *path, size_t len) { return (int)fail(E_NOTSUP); }
 int __oslog_coproc(void *buf, u64 size, u32 type, const char *uuid, u64 ts, u32 off, int stream) { return (int)fail(E_NOTSUP); }

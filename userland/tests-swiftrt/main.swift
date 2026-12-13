@@ -9,6 +9,7 @@ import Darwin
 import Dispatch
 import simd
 import Runtime
+import os
 
 var falhas = 0
 func confere(_ cond: Bool, _ nome: String) {
@@ -120,6 +121,14 @@ if let bt = try? Backtrace.capture() {
 } else {
     confere(false, "Backtrace.capture")
 }
+
+// MARK: - os (Logger e os_log: o app serializa o buffer inline, como no SDK; o _os_log_impl do mOS formata)
+setenv("OS_ACTIVITY_DT_MODE", "YES", 1)   // como o Xcode: o log também ecoa no stderr (sai no serial da VM)
+let registro = Logger(subsystem: "com.mos.teste", category: "swiftrt")
+let numero = 42, rotulo = "mOS", real = 3.5
+registro.notice("swiftrt-log inteiro \(numero) texto \(rotulo, privacy: .public) real \(real) hex \(UInt(numero), format: .hex)")
+os_log("swiftrt-log legado %d", log: .default, type: .default, 7)
+confere(true, "Logger e os_log sem queda (o texto sai no log do sistema)")
 
 print("swiftrt: \(falhas == 0 ? "APROVADO" : "\(falhas) FALHA(S)")")
 exit(falhas == 0 ? 0 : 1)

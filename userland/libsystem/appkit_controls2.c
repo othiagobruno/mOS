@@ -87,7 +87,7 @@ static void sf_draw(id self, SEL c, R r) {
         R b = msg_rect(self, "bounds");
         double cy = b.y + b.h / 2;
         fill((R){sf_btn_x(self) + 3, cy - 7, 14, 14}, 0.6, 0.6, 0.62, 1);
-        m_draw_at(cx_str("\xC3\x97"), (P){sf_btn_x(self) + 6, cy - 9}, attrs(MSG(id, (id)kls("NSFont"), "systemFontOfSize:", 12.0), cx_color(1, 1, 1, 1)));
+        m_draw_at(cx_str("\xC3\x97"), ((P){sf_btn_x(self) + 6, cy - 9}), attrs(MSG(id, (id)kls("NSFont"), "systemFontOfSize:", 12.0), cx_color(1, 1, 1, 1)));
     }
 }
 static void sf_changed(id self) {

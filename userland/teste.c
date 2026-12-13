@@ -242,7 +242,7 @@ void _start(const char *arg) {
     }
     if (file_size("/Sistema/Programas/swiftrtteste") > 0) {   /* Mach-O do swiftc: runtime Swift real (userland/tests-swiftrt) */
         int sr = spawn("swiftrtteste", 0);
-        CHECK(sr > 0 && wait(sr) == 0, "swiftrtteste (Mach-O Swift): Core, Darwin, Dispatch, Concurrency, simd e Runtime");
+        CHECK(sr > 0 && wait(sr) == 0, "swiftrtteste (Mach-O Swift): Core, Darwin, Dispatch, Concurrency, simd, Runtime e os");
     }
     if (file_size("/Sistema/Programas/unixipc") > 0) {   /* ELF: AF_UNIX entre processos (userland/unixipc.c) */
         int ux = spawn("unixipc", 0);

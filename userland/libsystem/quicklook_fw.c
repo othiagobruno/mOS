@@ -550,7 +550,7 @@ static void show_icon_info(id self, R b, id url) {
     id icon = path ? MSG(id, ws, "iconForFile:", path) : 0;
     double cy = b.h / 2;
     id iv = mkview("NSImageView", (R){b.w / 2 - 64, cy, 128, 128});
-    if (icon) { ((void (*)(id, SEL, S))objc_msgSend)(icon, sl("setSize:"), (S){128, 128}); MSG(void, iv, "setImage:", icon); }
+    if (icon) { ((void (*)(id, SEL, S))objc_msgSend)(icon, sl("setSize:"), ((S){128, 128})); MSG(void, iv, "setImage:", icon); }
     MSG(void, iv, "setAutoresizingMask:", (u64)(1 | 4 | 8 | 32));
     MSG(void, self, "addSubview:", iv); objc_release(iv);
     const char *name = path ? cx_cstr(MSG0(id, path, "lastPathComponent")) : "";

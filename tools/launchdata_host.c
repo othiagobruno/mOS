@@ -25,6 +25,9 @@ static int err; int *__error(void) { return &err; }
 long cx_syscall(long n, long a, long b, long c, long d, long e) { (void)a; (void)b; (void)c; (void)d; (void)e; return n == 2 ? 4242 : -38; }
 unsigned bootstrap_port = 0x303;
 static int checkins;
+/* o SPI do liblaunch em launchdata.c fala com o launchd do mOS por svcclient.c; aqui não há launchd: falha como sem serviço */
+int cx_launchd_cmd(unsigned op, const char *arg, char *out, unsigned cap) { (void)op; (void)arg; (void)out; (void)cap; return -1; }
+int cx_launchd_submit(const char *label, const char *program) { (void)label; (void)program; return -1; }
 int bootstrap_check_in(unsigned bp, const char *name, unsigned *port) { (void)bp; checkins++; *port = !strcmp(name, "com.ex.a") ? 0x1107 : 0x1203; return 0; }
 static int fails, oks;
 #define CHECK(c, m) do { if (c) oks++; else { fails++; printf("FALHA %d: %s\n", __LINE__, m); } } while (0)
