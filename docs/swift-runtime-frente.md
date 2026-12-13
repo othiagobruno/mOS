@@ -39,6 +39,13 @@ o runtime de verdade e o app chamava um `ret`.
    `os_signpost_type_t.event/begin/end`; em C, `os_signpost_id_generate` e `os_signpost_id_make_with_pointer` (`oslog.c`).
    Sem Instruments, `os_signpost_enabled` é falso (como o macOS fora de um trace).
    Teste: overlay compilado com o swift-frontend 6.4.2; os 16 nomes da ABI conferidos no `os.o` (`llvm-nm`).
+   Depois (2026-12-13): `OSSignposter.init()` (log `.default`), `beginAnimationInterval` (com e sem mensagem, que
+   acrescenta `isAnimation=YES` como o macOS), `os_signpost(.animationBegin, ...)`, `OSLog.signpostsEnabled`,
+   `OSSignpostError.none` e `OSSignpostIntervalState` como classe não final com `_hasValue(id:isOpen:)` e
+   `init(from:)` required, como no SDK. Teste: `os.o` compilado (swift-frontend 6.4.2 do Xcode, só compilação) e
+   comparado com o `libswiftos.tbd` do MacOSX.sdk: de 764 para 585 nomes ausentes; nenhum ausente de
+   `OSSignposter`/`OSSignpostIntervalState`. O resto é a máquina de `OSLogInterpolation`/`OSMetric`, que nenhum app do
+   corpus pede. Não rodou na VM.
 4. **System**: o swift-system 1.9.0 (Apache 2.0, SHA-256 fixado) compilado com o nome `System`, em
    `/System/Library/Frameworks/System.framework/Versions/A/System`, e `_System_Foundation`
    (`userland/sdk/swift-objc/System/SystemFoundation.swift`: `FilePath(URL)`, `URL(FilePath)`) em
@@ -47,6 +54,16 @@ o runtime de verdade e o app chamava um `ret`.
    Teste: os 31 nomes que eram stub saem de `System.o`/`_System_Foundation.o` (`llvm-nm`), com o swift-frontend 6.4.2.
    Não conferido: em qual dylib o macOS põe o `_System_Foundation` (não há app no
    corpus local que o importe); o carregador procura o nome em todas as imagens carregadas.
+   Depois (2026-12-13), pelos `.tbd` do MacOSX.sdk: o módulo sai em `/usr/lib/swift/libswiftSystem.dylib` (o install
+   name do `libswiftSystem.tbd`, que é o que os apps gravam no LC_LOAD_DYLIB) e o `System.framework` virou uma casca
+   que reexporta essa dylib (LC_REEXPORT_DYLIB, aplicado por `tools/macho-reexport.py` depois do link, porque o
+   linker do zig não aceita `-reexport_library`). O `_System_Foundation` sai como `libswiftSystem_Foundation.dylib`
+   com `-module-link-name swiftSystem_Foundation`, os nomes do SDK. Entraram também o `_duplicate(as:retryOnInterrupt:)`
+   com `throws` (ABI antiga, em `SystemABI.swift`) e o `SensitiveRawBuffer` (SPI do macOS 27, implementação própria em
+   `SensitiveRawBuffer.swift`: memória zerada com `memset_s` no deinit). Teste: `System.o` compilado (swift-frontend
+   6.4.2 do Xcode) e comparado com o `libswiftSystem.tbd` (840 nomes): falta só `$s6System13MachPortRightTL`, o
+   descritor de um protocolo sem requisitos que nenhum app pede; os 50 nomes de `docs/lacunas/fernanda.md` estão no
+   `.o`. Links feitos com o zig fora da árvore (`otool -l` mostra o LC_REEXPORT_DYLIB). Não rodou na VM.
 5. ✅ **libdispatch reescrita** (`userland/libsystem/dispatch.c`, `dispatch_source.c`, `dispatch_data.c`, `dispatch_io.c`,
    `dispatch_plat.h`). Antes, todo `dispatch_async` rodava na hora, na thread de quem chamava. Agora:
    pool de threads por QoS (6 classes, normal e overcommit, cresce quando o trabalho bloqueia), filas serial,
@@ -76,6 +93,48 @@ o runtime de verdade e o app chamava um `ret`.
 9. ✅ **Runtime de blocos** (`objc.c`): a variável `__block` já no heap ganha referência em vez de nova cópia (o
    dispatch_async aninhado lia valor velho; 2 falhas do dispatchteste na VM). Teste: `tools/blocks_hosttest.sh` 3/3
    com blocos reais (2/3 com o código antigo). Os três testes de host entram no `tools/build.sh`.
+
+10. **Compression** (`userland/sdk/swift-objc/Compression/Compression.swift`, `libswiftCompression.dylib`, compilado
+    por `tools/build-swift-foundation-objc.sh` depois do Foundation): `Algorithm` (com `.lzbitmap`, `.brotli` e
+    `CaseIterable`), `FilterOperation`, `FilterError`, `OutputFilter` e `InputFilter<D: DataProtocol>`. O corpo segue o
+    overlay Compression do Swift 5.2.5 (Apache 2.0) sobre o `compression_stream_*` do libcompression do mOS
+    (`userland/frameworks/libcompression/compression.c`, que entra no libSystem). O módulo clang `Compression` é um
+    cabeçalho próprio (`userland/sdk/swift-objc/sdk/Compression/compression.h`, escrito pela API pública).
+    No C, duas correções que o overlay expôs: (a) LZ4, LZFSE, LZMA e Brotli acumulam a entrada e só codificam no
+    FINALIZE, e a saída inteira tinha de caber no `dst` de uma chamada (o filtro usa 64 KiB); agora a saída fica num
+    buffer interno e sai em pedaços a cada `process`. (b) A decodificação de `.xz` e Brotli usa os decodificadores de
+    fluxo do liblzma e do Brotli (antes, um buffer pequeno demais virava erro). LZBITMAP continua sem codec: o init do
+    filtro lança `FilterError.invalidState`.
+    Teste: `tools/compression_stream_hosttest.c` no host macOS (dst de 4 KiB, ida e volta dos 5 algoritmos com 300 KB
+    mistos e 1 MiB de zeros, `.xz` corrompido dá erro, fluxo vazio): tudo ok; o código antigo falhava em LZ4, LZFSE,
+    LZMA e Brotli. `compression_host.c` e `compression_libsystem_host.c` continuam passando (host macOS, com o
+    liblzma do host). O overlay compilado no host contra o código do mOS (`swiftc` do Xcode, módulo com outro nome)
+    fez ida e volta com `OutputFilter`/`InputFilter` nos 5 algoritmos. `Compression.o` (swift-frontend 6.4.2, flags do
+    script) contra o `libswiftCompression.tbd`: os 70 nomes presentes. `compression.c` compila no alvo freestanding do
+    libSystem. Não rodou na VM.
+11. **XPC: API de sessões** (`userland/sdk/swift-objc/XPC/XPCSession.swift` e `XPCCoding.swift`, no
+    `libswiftXPC.dylib`): `XPCSession` (inits por `xpcService:`/`machService:` com e sem `requirement:`, mensagens
+    `XPCReceivedMessage` ou Decodable, `send`, `send` com resposta assíncrona, `sendSync`, `activate`, `cancel`,
+    `setTargetQueue`, `setPeerRequirement`, `rejectPeer`, `auditToken`), `XPCListener` (por serviço, anônimo, com
+    `requirement:`), `IncomingSessionRequest.accept`/`reject`, `XPCReceivedMessage` (`decode`, `reply`,
+    `expectsReply`), `XPCRichError` e `XPCPeerRequirement`. Implementação própria sobre `xpc_session_*`,
+    `xpc_listener_*`, `xpc_rich_error_*` e `xpc_peer_requirement_*` do `xpc.c`, por `@_silgen_name` (não há módulo C
+    do XPC no include). As mensagens Codable usam uma codificação própria (contêiner com chaves -> dicionário XPC,
+    sem chaves -> array; valor de topo sem chaves na chave `root`); o formato do macOS não é documentado.
+    O overlay XPC passou a compilar depois do Dispatch em `tools/build-libswift-real.sh` (as assinaturas usam
+    `DispatchQueue`) e liga no `libswiftDispatch`.
+    Teste: `XPC.o` (swift-frontend 6.4.2, flags do `ov()`) contra o `libswiftXPC.tbd`: os 36 nomes de
+    `docs/lacunas/fernanda.md` presentes (faltam 453 dos 634 do `.tbd`: `XPCDictionary`, `XPCEndpoint`,
+    `XPCPeerHandler` e as variantes com eles). No host macOS, os mesmos fontes compilados como outro módulo e ligados
+    à libxpc da Apple: ida e volta Codable (struct, enum com valores associados, `superEncoder`, erros de tipo e de
+    intervalo) e uma sessão real com ouvinte anônimo no mesmo processo (`sendSync`, `send` com resposta, envio sem
+    resposta, par recusado). Não rodou no mOS: o par sessão/ouvinte do `xpc.c` não foi exercitado por este overlay.
+    Fora: `XPCDictionary` e as variantes com ele, `XPCEndpoint`, `XPCPeerHandler`, `handoffReply`, `isSync`,
+    `senderSatisfies`, `XPCSession(fromConnection:)`/`extractConnection()` (pedem o tipo `xpc_object_t`).
+12. **simd**: `simd_float3x3.init(simd_quatf)`, o único nome de `libswiftsimd` nas lacunas, já existe em
+    `Quaternion.swift.gyb` do fonte. O overlay vazio da build antiga vinha do `module.modulemap` sem o módulo `simd`;
+    o da árvore tem. Não conferido aqui: compilar o simd fora do `build-libswift-real.sh` pede o include que ele monta
+    (`Darwin.C.tgmath`).
 
 ## Decisão: os `swift_*` do libSystem
 O libSystem exporta ~209 `swift_*` de um runtime próprio (o caminho sem ObjC, usado pelo código C de SwiftUI/OpenBot do

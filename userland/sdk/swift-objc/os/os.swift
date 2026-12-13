@@ -83,9 +83,12 @@ internal let _mosSignpostNext = _MOSCounter()
 /// impresso pela descrição Swift dele (cobre %d %s %@ %f %ld %lu %x...).
 @usableFromInline
 internal func _mosFormat(_ format: StaticString, _ args: [CVarArg]) -> String {
+    _mosFormat(UnsafeBufferPointer(start: format.utf8Start, count: format.utf8CodeUnitCount), args)
+}
+
+internal func _mosFormat(_ bytes: UnsafeBufferPointer<UInt8>, _ args: [CVarArg]) -> String {
     var out = ""
     var it = args.makeIterator()
-    let bytes = UnsafeBufferPointer(start: format.utf8Start, count: format.utf8CodeUnitCount)
     var i = 0
     var lit: [UInt8] = []
     func flush() { if !lit.isEmpty { out += String(decoding: lit, as: UTF8.self); lit.removeAll() } }
@@ -222,10 +225,39 @@ public func os_signpost(_ type: os_signpost_type_t, dso: UnsafeRawPointer = #dso
 
 public enum OSSignpostError: Error {
     case doubleEnd
+    case none
+}
+
+/// os_signpost(.animationBegin, ...): o começo de um intervalo de animação (o Instruments mostra no trilho de
+/// animações). Vira um .begin com "isAnimation=YES" no fim do formato, como no macOS.
+public enum OSSignpostAnimationBegin {
+    case animationBegin
+}
+
+extension OSLog {
+    /// se um coletor (Instruments) está gravando signposts deste log; sem coletor, falso como no macOS
+    public var signpostsEnabled: Bool { os_signpost_enabled(self) }
+}
+
+@usableFromInline
+internal func animationBeginSignpostHelper(dso: UnsafeRawPointer, log: OSLog, name: StaticString, signpostID: OSSignpostID,
+                                           formatStringPointer: UnsafePointer<CChar>, arguments: [CVarArg]) {
+    guard os_signpost_enabled(log) else { return }
+    let n = strlen(formatStringPointer)
+    let text = formatStringPointer.withMemoryRebound(to: UInt8.self, capacity: n) {
+        _mosFormat(UnsafeBufferPointer(start: $0, count: n), arguments)
+    }
+    _mosSignpost(.begin, dso, log, name, signpostID, text + " isAnimation=YES")
+}
+
+public func os_signpost(_ animationBegin: OSSignpostAnimationBegin, dso: UnsafeRawPointer = #dsohandle, log: OSLog,
+                        name: StaticString, signpostID: OSSignpostID = .exclusive) {
+    _mosSignpost(.begin, dso, log, name, signpostID, "isAnimation=YES")
 }
 
 /// Estado de um intervalo de OSSignposter: o id e se ainda está aberto (fechar duas vezes é OSSignpostError.doubleEnd).
-public final class OSSignpostIntervalState: Codable, @unchecked Sendable {
+/// Não é final, como no SDK: o código inlinado dos apps chama _hasValue e encode pelo dispatch thunk.
+public class OSSignpostIntervalState: Codable, @unchecked Sendable {
     public let signpostID: OSSignpostID
     let _open: OSAllocatedUnfairLock<Bool>
     public init(id: OSSignpostID, isOpen: Bool) {
@@ -233,12 +265,17 @@ public final class OSSignpostIntervalState: Codable, @unchecked Sendable {
         _open = OSAllocatedUnfairLock(uncheckedState: isOpen)
     }
     public static func beginState(id: OSSignpostID) -> OSSignpostIntervalState { OSSignpostIntervalState(id: id, isOpen: true) }
+    /// o código inlinado dos apps confere o estado por aqui (id igual e aberto/fechado igual)
+    public func _hasValue(id: OSSignpostID, isOpen: Bool) -> Bool {
+        signpostID == id && _open.withLockUnchecked { $0 } == isOpen
+    }
     /// fecha; devolve se estava aberto
     func _consume() -> Bool { _open.withLockUnchecked { o in let was = o; o = false; return was } }
     enum CodingKeys: String, CodingKey { case id, isOpen }
-    public convenience init(from decoder: Decoder) throws {
+    public required init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
-        self.init(id: OSSignpostID(try c.decode(UInt64.self, forKey: .id)), isOpen: try c.decode(Bool.self, forKey: .isOpen))
+        signpostID = OSSignpostID(try c.decode(UInt64.self, forKey: .id))
+        _open = OSAllocatedUnfairLock(uncheckedState: try c.decode(Bool.self, forKey: .isOpen))
     }
     public func encode(to encoder: Encoder) throws {
         var c = encoder.container(keyedBy: CodingKeys.self)
@@ -259,6 +296,8 @@ public struct OSSignposter: @unchecked Sendable {
     public init(subsystem: String, category: OSLog.Category) { logHandle = os_log_create(subsystem, category.rawValue) }
     public init(logger: Logger) { logHandle = logger.logObject }
     public init(logHandle: OSLog) { self.logHandle = logHandle }
+    /// o signposter do log padrão (OSLog.default)
+    public init() { logHandle = .default }
     public static var disabled: OSSignposter { OSSignposter(logHandle: .disabled) }
     public var isEnabled: Bool { os_signpost_enabled(logHandle) }
 
@@ -277,6 +316,15 @@ public struct OSSignposter: @unchecked Sendable {
     }
     public func beginInterval(_ name: StaticString, id: OSSignpostID = .exclusive, _ message: OSLogMessage) -> OSSignpostIntervalState {
         _mosSignpost(.begin, nil, logHandle, name, id, message._text)
+        return .beginState(id: id)
+    }
+    public func beginAnimationInterval(_ name: StaticString, id: OSSignpostID = .exclusive) -> OSSignpostIntervalState {
+        _mosSignpost(.begin, nil, logHandle, name, id, "isAnimation=YES")
+        return .beginState(id: id)
+    }
+    public func beginAnimationInterval(_ name: StaticString, id: OSSignpostID = .exclusive,
+                                       _ message: OSLogMessage) -> OSSignpostIntervalState {
+        _mosSignpost(.begin, nil, logHandle, name, id, message._text + " isAnimation=YES")
         return .beginState(id: id)
     }
     public func endInterval(_ name: StaticString, _ state: OSSignpostIntervalState) {

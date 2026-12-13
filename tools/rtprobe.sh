@@ -34,9 +34,9 @@ rm -rf "$out/mc"
     -Xcc -Wno-nullability-completeness "$root/tools/rtprobe/main.swift" -o "$out/rtprobe.o"
 libs=()
 for l in libswiftCore libswift_Concurrency libswiftDispatch libswiftDarwin libswiftObjectiveC libswiftos libswiftObservation \
-         libswiftSynchronization libswift_StringProcessing libswift_RegexParser libswiftRegexBuilder; do libs+=("$dy/$l.dylib"); done
+         libswiftSynchronization libswift_StringProcessing libswift_RegexParser libswiftRegexBuilder libswiftSystem; do libs+=("$dy/$l.dylib"); done
 "$zig" cc -target x86_64-macos -o "$out/rtprobe" "$out/rtprobe.o" "${libs[@]}" \
-    "$objc/dylib/System/Library/Frameworks/System.framework/Versions/A/System" -Wl,-undefined,dynamic_lookup
+    -Wl,-undefined,dynamic_lookup
 
 echo "==> esp de teste"
 esp="$out/esp"

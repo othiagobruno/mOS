@@ -97,3 +97,9 @@ module UniformTypeIdentifiers [system] [extern_c] {
     header "UniformTypeIdentifiers/UniformTypeIdentifiers.h"
     export *
 }
+
+// libcompression (cabeçalho do mOS em sdk/Compression): o módulo de base do overlay Swift Compression
+module Compression [system] [extern_c] {
+    header "Compression/compression.h"
+    export *
+}

@@ -174,7 +174,102 @@ typedef struct {
     z_stream z;
     uint8_t *acc;
     size_t n, cap;
+    uint8_t *out;          /* saída inteira (não zlib), entregue em pedaços do tamanho do dst a cada process */
+    size_t outn, outoff;
+    int out_ready;
 } mos_st;
+
+/* decodificação de .xz e Brotli num buffer que cresce: as duas bibliotecas têm decodificador de fluxo, então uma
+ * passada só, sem adivinhar o tamanho da saída, e dado inválido é erro na hora (não "falta espaço"). */
+static int grow(uint8_t **b, size_t *cap) {
+    size_t c = *cap ? *cap * 2 : 65536;
+    uint8_t *g;
+    if (c < *cap) return 0;
+    g = (uint8_t *)realloc(*b, c);
+    if (!g) return 0;
+    *b = g;
+    *cap = c;
+    return 1;
+}
+
+static int xz_decode_all(const uint8_t *src, size_t sn, uint8_t **out, size_t *outn) {
+    lzma_stream z = LZMA_STREAM_INIT;
+    uint8_t *b = NULL;
+    size_t cap = 0;
+    lzma_ret r;
+    if (lzma_stream_decoder(&z, UINT64_MAX, 0) != LZMA_OK) return 0;
+    z.next_in = src;
+    z.avail_in = sn;
+    for (;;) {
+        if (!grow(&b, &cap)) break;
+        z.next_out = b + z.total_out;
+        z.avail_out = cap - (size_t)z.total_out;
+        r = lzma_code(&z, LZMA_FINISH);
+        if (r == LZMA_STREAM_END) { *out = b; *outn = (size_t)z.total_out; lzma_end(&z); return 1; }
+        if (r != LZMA_OK && !(r == LZMA_BUF_ERROR && z.avail_out == 0)) break;
+    }
+    lzma_end(&z);
+    free(b);
+    return 0;
+}
+
+static int brotli_decode_all(const uint8_t *src, size_t sn, uint8_t **out, size_t *outn) {
+    BrotliDecoderState *d = BrotliDecoderCreateInstance(NULL, NULL, NULL);
+    uint8_t *b = NULL, *o;
+    size_t cap = 0, n = 0, ai = sn, ao;
+    const uint8_t *ni = src;
+    BrotliDecoderResult r;
+    if (!d) return 0;
+    for (;;) {
+        if (!grow(&b, &cap)) break;
+        o = b + n;
+        ao = cap - n;
+        r = BrotliDecoderDecompressStream(d, &ai, &ni, &ao, &o, NULL);
+        n = cap - ao;
+        if (r == BROTLI_DECODER_RESULT_SUCCESS) { BrotliDecoderDestroyInstance(d); *out = b; *outn = n; return 1; }
+        if (r != BROTLI_DECODER_RESULT_NEEDS_MORE_OUTPUT) break;   /* erro, ou entrada truncada */
+    }
+    BrotliDecoderDestroyInstance(d);
+    free(b);
+    return 0;
+}
+
+/* codifica/decodifica o acumulado inteiro num buffer que cresce até caber: o dst do chamador (o OutputFilter e o
+ * InputFilter do Swift usam 64 KiB) costuma ser menor que a saída. Decodificar que encheu o buffer pode ter
+ * truncado (o LZFSE e o LZ4 devolvem o tamanho do dst), então repete com o dobro até sobrar espaço. */
+static int whole_output(mos_st *st) {
+    size_t cap = st->n + st->n / 2 + 4096, r;
+    if (st->n == 0 && !st->encode) { st->out_ready = 1; return 1; }   /* fluxo vazio: nada a decodificar */
+    if (!st->encode && (st->algo == COMPRESSION_LZMA || st->algo == COMPRESSION_BROTLI)) {
+        int ok = st->algo == COMPRESSION_LZMA ? xz_decode_all(st->acc, st->n, &st->out, &st->outn)
+                                              : brotli_decode_all(st->acc, st->n, &st->out, &st->outn);
+        if (ok) st->out_ready = 1;
+        return ok;
+    }
+    if (!st->encode && cap < st->n * 4) cap = st->n * 4;
+    for (;;) {
+        uint8_t *b = (uint8_t *)malloc(cap);
+        void *scr = NULL;
+        size_t sz = st->encode ? compression_encode_scratch_buffer_size(st->algo)
+                               : compression_decode_scratch_buffer_size(st->algo);
+        if (!b) return 0;
+        if (sz && !(scr = malloc(sz))) { free(b); return 0; }
+        r = st->encode ? compression_encode_buffer(b, cap, st->acc, st->n, scr, st->algo)
+                       : compression_decode_buffer(b, cap, st->acc, st->n, scr, st->algo);
+        free(scr);
+        if (r && (st->encode || r < cap)) { st->out = b; st->outn = r; st->out_ready = 1; return 1; }
+        free(b);
+        if (!st->encode && !r) {
+            /* 0 na decodificação: erro ou fluxo que decodifica para nada (o cabeçalho e o fim, uns poucos bytes).
+             * O buffer cheio dá cap, nunca 0, então crescer não adianta. */
+            if (st->n > 32) return 0;
+            st->out_ready = 1;
+            return 1;
+        }
+        if (cap > ((size_t)1 << 32) || (st->encode && cap > 4 * st->n + 65536)) return 0;
+        cap *= 2;
+    }
+}
 
 int compression_stream_init(compression_stream *s, int op, int algo) {
     mos_st *st;
@@ -236,13 +331,14 @@ int compression_stream_process(compression_stream *s, int flags) {
         s->src_size = 0;
     }
     if (!(flags & COMPRESSION_STREAM_FINALIZE)) return COMPRESSION_STATUS_OK;
-    if (st->encode)
-        n = compression_encode_buffer(s->dst_ptr, s->dst_size, st->acc, st->n, NULL, st->algo);
-    else
-        n = compression_decode_buffer(s->dst_ptr, s->dst_size, st->acc, st->n, NULL, st->algo);
-    if (!n) return COMPRESSION_STATUS_ERROR;
+    if (!st->out_ready && !whole_output(st)) return COMPRESSION_STATUS_ERROR;
+    n = st->outn - st->outoff;
+    if (n > s->dst_size) n = s->dst_size;
+    if (n) memcpy(s->dst_ptr, st->out + st->outoff, n);
+    st->outoff += n;
     s->dst_ptr += n;
     s->dst_size -= n;
+    if (st->outoff < st->outn) return COMPRESSION_STATUS_OK;      /* falta espaço no dst: o chamador volta */
     st->done = 1;
     return COMPRESSION_STATUS_END;
 }
@@ -253,6 +349,7 @@ int compression_stream_destroy(compression_stream *s) {
     st = (mos_st *)s->state;
     if (st->zlib) cz_raw_end(&st->z, st->encode);
     free(st->acc);
+    free(st->out);
     free(st);
     s->state = NULL;
     return COMPRESSION_STATUS_OK;

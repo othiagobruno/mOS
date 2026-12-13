@@ -401,9 +401,6 @@ ov CoreGraphics -import-underlying-module "$objc/overlays-src/CGFloat.swift" "$s
 ov os -import-underlying-module "$sdk"/os/*.swift
 "$zig" cc -target "$zt" -O2 -c "$sdk/Metal/mos_mtl_modify.c" -o "$out/mos_mtl_modify.o"
 ov Metal -import-underlying-module "$sdk/Metal/MTLBuffer.swift"
-# XPC: XPC_TYPE_*, XPC_ERROR_*, XPC_BOOL_* do overlay do projeto Swift, sobre o xpc.c do libSystem (sem módulo C do
-# XPC no include: os endereços vêm por dlsym)
-ov XPC "$sdk"/XPC/*.swift
 for m in _Builtin_float QuartzCore IOKit OSLog Spatial CoreAudio CoreImage CoreMIDI QuickLookUI; do
     printf '%s\n' "// módulo vazio: só o _swift_FORCE_LOAD" > "$objc/overlays-src/$m.swift"
     ov "$m" "$objc/overlays-src/$m.swift"
@@ -539,6 +536,10 @@ done
 # + o Private.swift do overlay da Apple (fonte 5.2.5): as funções C antigas (dispatch_async, dispatch_after...)
 # redeclaradas como indisponíveis, que o libswiftDispatch do SDK exporta
 ov Dispatch -import-underlying-module "$sdk"/Dispatch/*.swift "$ov525/Dispatch/Private.swift"
+# XPC: XPC_TYPE_*, XPC_ERROR_*, XPC_BOOL_* do overlay do projeto Swift e a API de sessões (XPCSession, XPCListener,
+# mensagens Codable), sobre o xpc.c do libSystem (sem módulo C do XPC no include: endereços por dlsym, funções por
+# @_silgen_name). Importa o Dispatch (DispatchQueue nas assinaturas): vem depois dele
+ov XPC "$sdk"/XPC/*.swift
 
 # --- módulos da stdlib fora do libswiftCore, do mesmo fonte 6.4.2: _Volatile, SwiftOnoneSupport (as especializações
 # que o código -Onone chama), Distributed (Swift + DistributedActor.cpp), _Differentiation e Runtime. Flags dos CMakeLists.txt
@@ -609,7 +610,9 @@ fi
 mapfile -t CCOBJS < <(find "$out" -name '_Concurrency_*.o' | sort)
 link_one libswift_Concurrency "$out/_Concurrency.o" "${CCOBJS[@]}"
 link_one libswiftDispatch "$out/Dispatch.o" "$dest/libswift_Concurrency.dylib"
-for m in XPC QuartzCore IOKit OSLog Spatial CoreAudio CoreImage CoreMIDI QuickLookUI simd; do
+# o XPC usa o DispatchQueue (metadados e o objeto por baixo): liga no libswiftDispatch
+link_one libswiftXPC "$out/XPC.o" "$dest/libswiftDispatch.dylib"
+for m in QuartzCore IOKit OSLog Spatial CoreAudio CoreImage CoreMIDI QuickLookUI simd; do
     link_one "libswift$m" "$out/$m.o"
 done
 link_one libswift_Volatile "$out/_Volatile.o"
