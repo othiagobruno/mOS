@@ -40,7 +40,8 @@ O caminho que importa é o do **Linux** (`tools/build.sh`, o que o `build-final.
 ## SwiftUI: o que entrou em 13 dez. (branch `claude/pend-ricardo`)
 
 Medida: exports do `SwiftUI.framework` gerado no worktree (`nm`) contra os símbolos SwiftUI de `docs/lacunas/ricardo.md`
-(machocheck de 17 nov.). Os símbolos que os apps pedem e o framework não exporta caíram de **1256 para 889**. Só
+(machocheck de 17 nov.). Os símbolos que os apps pedem e o framework não exporta caíram de **1256 para 673** (889
+no primeiro lote, 673 depois do segundo). Só
 compilado com `tools/build-swiftui-objc.py --from Core` no macOS; nenhum app rodou em VM, então nada aqui diz que um
 app abre.
 
@@ -74,7 +75,35 @@ toque; `listRowSeparator*`, `scrollBounceBehavior`, `scrollTargetBehavior`/`scro
 (`resolveSymbol` devolve nil), `clipToLayer`, recorte inverso e rotação de texto/imagem; os comandos não entram no menu;
 `Settings` não vira janela e `openSettings` não faz nada; `windowStyle`/`windowToolbarStyle` não mudam a janela.
 
-Falta (maiores no placar): `Table`/`TableColumn` (19 apps), `_TaskValueModifier` (`.task(id:)`, 18: a ação async some
-no build), `Text(LocalizedStringResource)` (16), `ContentTransition.symbolEffect` (14), `ShareLink`, `swipeActions`,
-`DisclosureGroupStyle`, keyframes, `dropDestination` (Transferable), WidgetKit, Charts.
+Segundo lote (889 -> 673, mesma medida, mesmo limite: só compilado):
+
+- `Table` com `TableColumnContent`/`TableRowContent` (requisitos na ordem da Apple), `TupleTableColumnContent`
+  (@frozen), os builders, `TableColumn` (título, `value:` de `String`, `sortUsing:`, `width`), `alignment(_:)`,
+  `TableRow`, `TableForEachContent`, `DynamicTableRowContent`, `TableStyle` (inset/bordered/automatic). O corpo coleta
+  colunas (Mirror nas tuplas) e linhas em tempo de execução e desenha cabeçalho, linhas alternadas, seleção simples ou
+  múltipla; clicar no cabeçalho de uma coluna com comparador troca a ordem no binding `sortOrder`;
+- `DatePicker` (todos os inits de rótulo, título e intervalo), `DatePickerComponents` e `DatePickerStyle` com os
+  estilos do macOS: o campo mostra data e hora no fuso local e anda um dia/uma hora dentro do intervalo;
+  `DisclosureGroupStyle` e `GroupBoxStyle` (os grupos chamam o estilo do ambiente);
+- Core: `_AnchorWritingModifier`/`anchorPreference` (primitivo: a âncora sai da geometria animada da view),
+  `_FlipForRTLEffect`, `_ColorMultiplyEffect`, `OffsetShape`/`ScaledShape`/`RotatedShape`/`TransformedShape` e os
+  atalhos de `Shape`, `Animation.spring(_:blendDuration:)`, `MenuOrder`, `menuOrder`, `isSearching` (true enquanto o
+  campo do `searchable` tem texto), `defaultMinListHeaderHeight`, `textContentType` (só guarda);
+- `popover(item:)` nas duas formas de `arrowEdge`, `alert(_: LocalizedStringKey, presenting:...)`,
+  `navigationDestination(item:)`, `TextField(..., axis:)` (continua de uma linha), `WindowBackgroundShapeStyle`,
+  `NSHostingView`/`Controller.safeAreaRegions` e `sceneBridgingOptions` (guardam o valor), `PresentationDetent`.
+
+Stubs do segundo lote: `swipeActions`, `presentationDetents`, `MenuBarExtra`/`MenuBarExtraStyle` (a cena não cria item
+de status), `Gesture.modifiers` (não confere as teclas), `containerRelativeFrame` (ocupa o espaço proposto; não divide
+por `count`/`span`), `badge`, `navigationBarBackButtonHidden`, `accessibilityInputLabels`/`RespondsToUserInteraction`/
+`ScrollAction`; no `DatePicker`, `.graphical`/`.compact`/`.field` desenham o mesmo campo (sem calendário); `Table` sem
+`KeyPathComparator` (o Foundation do mOS não tem), sem personalização de colunas, linhas com filhos nem largura
+ajustável com o mouse.
+
+Falta (maiores no placar): `_TaskValueModifier` (`.task(id:)`, 18 apps: a ação async some no build),
+`Text(LocalizedStringResource)` (16, depende do Foundation), `ContentTransition.symbolEffect` (14), WidgetKit
+(`Widget`/`WidgetBundle`, 10), `ShareLink`/`SharePreview` e `dropDestination`/`draggable` (dependem de
+`CoreTransferable`), `containerBackground`, keyframes (`keyframeAnimator`, `KeyframeTrack`), leitura atrasada de
+preferência (`overlayPreferenceValue`, `_PreferenceValue`, `_DelayedPreferenceView`), `TabViewStyle`,
+`ControlGroupStyle`, `FileDocument`, `refreshable`, `presentationBackground`/`CompactAdaptation`, Charts.
 
