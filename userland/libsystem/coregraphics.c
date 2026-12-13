@@ -1597,4 +1597,5 @@ void *CGDataProviderCopyData(void *p) {
 #include "coregraphics_pdf.inc"
 #include "cg_spi.inc"
 #include "cg_spi2.inc"
+#include "cg_pub.inc"
 static void pw_dealloc(cgobj_t *o) { pw_close(o); pw_free(o->pdf); o->pdf = 0; }
