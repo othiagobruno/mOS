@@ -467,7 +467,7 @@ static void tick_job(term_t *t) {
     u64 now = timer_ticks();
     if ((t->job == J_PING || t->job == J_DNS) && t->job_resolving) {
         int r = dns_resolve(t->job_host, &t->job_ip);
-        if (r < 0 || now - t->job_t > 6000) { ERR("%s: não foi possível resolver %s", t->job == J_PING ? "ping" : "nslookup", t->job_host); t->job = 0; return; }
+        if (r < 0 || now - t->job_t > 6000) { ERR("%s: não foi possível resolver %s: %s", t->job == J_PING ? "ping" : "nslookup", t->job_host, r < 0 ? dns_error(t->job_host) : "tempo esgotado"); t->job = 0; return; }
         if (r == 0) return;
         t->job_resolving = false;
         if (t->job == J_DNS) {

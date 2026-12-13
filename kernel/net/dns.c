@@ -2,18 +2,23 @@
  * DHCP (opção 6, até DNS_SERVERS, IPv4); numa rede só IPv6, o do RA (RDNSS, ipv6.c) por UDP sobre IPv6.
  * Cada nova tentativa de uma consulta vai ao servidor seguinte da lista: um servidor fora do ar, ou que responde
  * SERVFAIL/REFUSED, não derruba a resolução enquanto houver outro. Só o NXDOMAIN encerra na primeira resposta.
- * A resposta só vale se vier do servidor consultado, com o id, o nome e o tipo da pergunta. */
+ * A resposta só vale se vier do servidor consultado, com o id, o nome e o tipo da pergunta.
+ * Cada falha guarda o motivo (dns_error): o nome não existe, não tem endereço do tipo pedido, os servidores falharam
+ * ou não responderam. Só o que é do nome (NXDOMAIN, sem dados, nome inválido) fica 10 s no cache negativo; falha de
+ * servidor ou tempo esgotado fica 2 s, para a próxima tentativa do usuário sair de novo quando a rede voltar. */
 #include "netpriv.h"
 
 #define DNS_CACHE     32
 #define DNS_NAME_MAX  254
 #define DNS_RETRY_MS  1500
 #define DNS_TRIES     4
-#define DNS_NEG_MS    10000      /* cache negativo */
+#define DNS_NEG_MS    10000      /* cache negativo: falhas do nome */
+#define DNS_NEG_SRV_MS 2000      /* cache negativo: servidor falhou ou não respondeu */
 #define DNS_MAX_CNAME 6
 #define DNS_SERVERS   3
 
 enum { DE_FREE, DE_PENDING, DE_OK, DE_FAIL };
+enum { DW_NONE, DW_NXDOMAIN, DW_NODATA, DW_SERVFAIL, DW_TIMEOUT, DW_BADNAME };
 
 typedef struct {
     int  state;
@@ -25,6 +30,7 @@ typedef struct {
     u16  id;
     u32  srv;                       /* servidor IPv4 da última consulta (0 = IPv6 do RA) */
     u8   tries, cnames;
+    u8   why;                       /* DW_*: motivo da falha */
     u64  sent, expires, used;
 } dns_entry_t;
 
@@ -52,6 +58,12 @@ static u32 dns_server(int try_no) {
 }
 
 static bool name_eq(const char *a, const char *b) { return !strcasecmp(a, b); }
+
+static void set_fail(dns_entry_t *e, int why, u64 now) {
+    e->state = DE_FAIL;
+    e->why = (u8)why;
+    e->expires = now + (why == DW_SERVFAIL || why == DW_TIMEOUT ? DNS_NEG_SRV_MS : DNS_NEG_MS);
+}
 
 /* codifica "www.exemplo.com" em rótulos */
 static int encode_name(u8 *o, const char *name) {
@@ -85,7 +97,7 @@ static void send_query(dns_entry_t *e) {
     wr16(q + 2, 0x0100);          /* RD */
     wr16(q + 4, 1); wr16(q + 6, 0); wr16(q + 8, 0); wr16(q + 10, 0);
     int n = encode_name(q + 12, e->qname);
-    if (n < 0) { e->state = DE_FAIL; e->expires = timer_ticks() + DNS_NEG_MS; return; }
+    if (n < 0) { set_fail(e, DW_BADNAME, timer_ticks()); return; }
     wr16(q + 12 + n, e->qtype ? e->qtype : 1);   /* tipo A ou AAAA */
     wr16(q + 14 + n, 1);          /* classe IN */
     if (v6) udp6_send(g6.dns, dns_port, DNS_PORT, q, (u16)(16 + n));
@@ -139,14 +151,12 @@ static void dns_rx(u32 src, u16 sport, const u8 *m, u16 len) {
     if (rcode == 2 || rcode == 5) {
         /* SERVFAIL/REFUSED: o problema é do servidor, não do nome. Tenta o próximo, se houver tentativas */
         if (e->tries < DNS_TRIES && (nservers > 1 || e->tries < 2)) { send_query(e); return; }
-        e->state = DE_FAIL;
-        e->expires = now + DNS_NEG_MS;
+        set_fail(e, DW_SERVFAIL, now);
         return;
     }
     if (rcode != 0) {
         /* NXDOMAIN (3) e o resto: falha definitiva para este nome */
-        e->state = DE_FAIL;
-        e->expires = now + DNS_NEG_MS;
+        set_fail(e, rcode == 3 ? DW_NXDOMAIN : DW_SERVFAIL, now);
         return;
     }
     /* percorre as respostas seguindo a cadeia de CNAMEs a partir do nome consultado */
@@ -198,8 +208,7 @@ static void dns_rx(u32 src, u16 sport, const u8 *m, u16 len) {
         send_query(e);
         return;
     }
-    e->state = DE_FAIL;
-    e->expires = now + DNS_NEG_MS;
+    set_fail(e, DW_NODATA, now);          /* o nome existe, mas sem registro do tipo pedido */
 }
 
 /* procura (nome, tipo) no cache ou inicia a consulta; 1 com *out preenchido, 0 pendente, -1 falha */
@@ -259,6 +268,23 @@ int dns_resolve6(const char *host, u8 *ip6) {
     return r;
 }
 
+/* motivo da última falha ao resolver host (registro A; sem ele, AAAA), para mostrar ao usuário */
+const char *dns_error(const char *host) {
+    int why = DW_NONE;
+    if (host && strlen(host) > DNS_NAME_MAX) why = DW_BADNAME;
+    for (int pass = 0; pass < 2 && why == DW_NONE && host; pass++)
+        for (int i = 0; i < DNS_CACHE; i++)
+            if (cache[i].state == DE_FAIL && cache[i].qtype == (pass ? 28 : 1) && name_eq(cache[i].name, host)) { why = cache[i].why; break; }
+    switch (why) {
+    case DW_NXDOMAIN: return "o nome não existe (confira se está escrito certo)";
+    case DW_NODATA:   return "o nome existe, mas não tem endereço IPv4";
+    case DW_SERVFAIL: return "os servidores DNS não conseguiram resolver o nome";
+    case DW_TIMEOUT:  return "os servidores DNS não responderam";
+    case DW_BADNAME:  return "nome inválido";
+    default:          return g_net.configured || g6.dns_ok ? "falha na resolução do nome" : "sem conexão de rede";
+    }
+}
+
 void dns_tick(u64 now) {
     for (int i = 0; i < DNS_CACHE; i++) {
         dns_entry_t *e = &cache[i];
@@ -266,7 +292,7 @@ void dns_tick(u64 now) {
         /* aguardando configuração da rede: não gasta tentativas */
         if (!g_net.configured && !g6.dns_ok) { e->sent = now; continue; }
         if (e->tries == 0 || now - e->sent >= DNS_RETRY_MS * (u64)e->tries) {
-            if (e->tries >= DNS_TRIES) { e->state = DE_FAIL; e->expires = now + DNS_NEG_MS; continue; }
+            if (e->tries >= DNS_TRIES) { set_fail(e, DW_TIMEOUT, now); continue; }
             send_query(e);
         }
     }

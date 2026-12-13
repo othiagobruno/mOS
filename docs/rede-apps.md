@@ -229,7 +229,13 @@ Ainda não ligado a nenhuma API pública: isso entra nas etapas 2–4.
 vai ao servidor seguinte: um primário fora do ar resolve pelo secundário na 2ª tentativa (1,5 s), e SERVFAIL/REFUSED
 mandam a consulta ao próximo na hora, em vez de deixar o nome em falha por 10 s. Só o NXDOMAIN encerra na primeira
 resposta. A resposta só vale se vier do servidor consultado e ecoar o nome e o tipo da pergunta (antes bastava o id de
-16 bits). Teste: `tools/dns_host_test.c` (24/24, no `tools/build.sh`), o `dns.c` real contra servidores falsos.
+16 bits). Teste: `tools/dns_host_test.c` (33/33, no `tools/build.sh`), o `dns.c` real contra servidores falsos.
+
+Cada falha guarda o motivo, e `dns_error(host)` o devolve em texto. O `http_get` (Terminal, navegador e apps) e o
+`ping`/`nslookup` do Terminal mostram "o nome não existe (confira se está escrito certo)", "o nome existe, mas não tem
+endereço IPv4", "os servidores DNS não conseguiram resolver o nome" ou "os servidores DNS não responderam", em vez de só
+"não foi possível resolver". O cache negativo é de 10 s para o que é do nome (NXDOMAIN, sem dados, nome inválido) e de
+2 s para falha do servidor ou tempo esgotado: quando a rede volta, a nova tentativa sai na hora.
 
 
 ### TCP do kernel: janela grande, fora de ordem e SACK (13 dez.)

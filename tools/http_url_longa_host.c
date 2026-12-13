@@ -41,6 +41,7 @@ static u64 now_ms;
 u64 timer_ticks(void) { return now_ms; }
 bool net_configured(void) { return true; }
 int dns_resolve(const char *h, u32 *ip) { (void)h; *ip = 0x01020304; return 1; }
+const char *dns_error(const char *h) { (void)h; return "teste"; }
 
 /* ------------------------------------------------------------------ servidor falso: uma resposta por conexão */
 #define MAXC 8
