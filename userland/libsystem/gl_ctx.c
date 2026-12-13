@@ -84,6 +84,9 @@ static const GLenum caps[] = {
     GL_MAP2_TEXTURE_COORD_3, GL_MAP2_TEXTURE_COORD_4, GL_MAP1_INDEX, GL_MAP2_INDEX, GL_VERTEX_PROGRAM_POINT_SIZE,
     GL_CLIP_PLANE0, GL_CLIP_PLANE1, GL_CLIP_PLANE2, GL_CLIP_PLANE3, GL_CLIP_PLANE4, GL_CLIP_PLANE5,
     GL_STENCIL_TEST_TWO_SIDE_EXT, GL_DEBUG_OUTPUT, GL_DEBUG_OUTPUT_SYNCHRONOUS, GL_VERTEX_PROGRAM_ARB, GL_FRAGMENT_PROGRAM_ARB,
+    /* ARB_imaging (gl_imaging.c) */
+    GL_COLOR_TABLE, GL_POST_CONVOLUTION_COLOR_TABLE, GL_POST_COLOR_MATRIX_COLOR_TABLE, GL_CONVOLUTION_1D, GL_CONVOLUTION_2D,
+    GL_SEPARABLE_2D, GL_HISTOGRAM, GL_MINMAX,
     0};
 /* capacidades por unidade de textura (compat): bit = base + unidade */
 static int tex_cap(GLenum cap) {
@@ -292,6 +295,7 @@ void gl_ctx_destroy(gl_ctx_t *C) {
     free(C->ext_list);
     { void gl_eval_free(gl_ctx_t *C); gl_eval_free(C); }
     { void gl_arb_free(gl_ctx_t *C); gl_arb_free(C); }
+    { void gl_imaging_free(gl_ctx_t *C); gl_imaging_free(C); }
     share_free(C);
     free(C);
 }
@@ -315,6 +319,20 @@ void gl_ctx_read_bgra(gl_ctx_t *C, u8 *dst, u64 dbpr, int w, int h) {
             dp[x * 4 + 3] = C->fb_alpha ? sp[x * 4 + 3] : 255;
         }
     }
+}
+/* pbuffer da CGL: copia entre o framebuffer padrão e uma imagem RGBA8 com a linha 0 embaixo (a ordem do GL).
+   to_fb = 1 grava a imagem no back buffer (todas as amostras); 0 lê o back buffer (resolvido) para a imagem. */
+void gl_ctx_fb_rgba(gl_ctx_t *C, u8 *pix, int w, int h, int to_fb) {
+    msl_tex_t *t = &C->fb_back;
+    if (!t->data) return;
+    int cw = w < t->w ? w : t->w, ch = h < t->h ? h : t->h;
+    if (to_fb) {
+        for (int s = 0; s < mx_nsamp(t); s++)
+            for (int y = 0; y < ch; y++) memcpy(mx_texel(t, 0, y, 0, s, 0), pix + (u64)y * w * 4, (u64)cw * 4);
+        return;
+    }
+    const msl_tex_t *r = gl_fb_resolved(C, t);
+    for (int y = 0; y < ch; y++) memcpy(pix + (u64)y * w * 4, mx_texel(r, 0, y, 0, 0, 0), (u64)cw * 4);
 }
 
 /* ================================================================ estado simples */
@@ -916,6 +934,7 @@ static int get_any(gl_ctx_t *C, GLenum p, gv_t *g) {
     case GL_BLEND: gb(g, 1, (u8[]){(u8)C->blend_on[0]}); return 1;
     }
     { long long dv; if (gl_debug_get(C, p, &dv)) { I1(dv); return 1; } }
+    { int gl_imaging_get(gl_ctx_t *, GLenum, float *); float iv; if (gl_imaging_get(C, p, &iv)) { gfv(g, 1, &iv); return 1; } }
     int b = cap_bit(C, p);
     if (b >= 0) { gb(g, 1, (u8[]){(u8)get_bit(C, b)}); return 1; }
     return 0;

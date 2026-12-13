@@ -1512,6 +1512,7 @@ void glPixelTransferf(GLenum p, GLfloat v) {
     case GL_ALPHA_BIAS: C->pmap_bias[3] = v; return;
     case GL_MAP_COLOR: case GL_MAP_STENCIL: case GL_INDEX_SHIFT: case GL_INDEX_OFFSET: case GL_DEPTH_SCALE: case GL_DEPTH_BIAS: return;
     }
+    { int gl_imaging_transfer(gl_ctx_t *, GLenum, float); if (gl_imaging_transfer(C, p, v)) return; }
     GLERR(GL_INVALID_ENUM, );
 }
 void glPixelTransferi(GLenum p, GLint v) { glPixelTransferf(p, (float)v); }
@@ -1553,6 +1554,14 @@ void glDrawPixels(GLsizei w, GLsizei h, GLenum f, GLenum ty, const void *px) {
     float *img = malloc((size_t)w * h * 16 + 1);
     if (!img) GLERR(GL_OUT_OF_MEMORY, );
     gl_unpack_pixels(C, w, h, 1, f, ty, src, dfmt, (u8 *)img, depth ? GL_DEPTH_COMPONENT : stencil ? GL_STENCIL_INDEX : GL_RGBA);
+    if (!depth && !stencil) {
+        /* escala/viés de glPixelTransfer e depois o estágio de imaging (ARB_imaging, gl_imaging.c),
+           que pode mudar o tamanho (convolução REDUCE) ou consumir os pixels (sink) */
+        int gl_imaging_apply(gl_ctx_t *C, float **pimg, int *pw, int *ph, int dims);
+        for (i64 i = 0; i < (i64)w * h; i++)
+            for (int k = 0; k < 4; k++) img[i * 4 + k] = img[i * 4 + k] * C->pmap_scale[k] + C->pmap_bias[k];
+        if (!gl_imaging_apply(C, &img, &w, &h, 2)) { free(img); return; }
+    }
     float zx = C->pzoom[0], zy = C->pzoom[1];
     for (int r = 0; r < h; r++)
         for (int c = 0; c < w; c++) {
@@ -1560,7 +1569,7 @@ void glDrawPixels(GLsizei w, GLsizei h, GLenum f, GLenum ty, const void *px) {
             float z = C->raster_pos[2];
             if (depth) { z = ((float *)img)[r * w + c]; memcpy(col, C->raster_col, 16); }
             else if (stencil) memcpy(col, C->raster_col, 16);
-            else for (int k = 0; k < 4; k++) col[k] = img[(r * w + c) * 4 + k] * C->pmap_scale[k] + C->pmap_bias[k];
+            else memcpy(col, img + (r * w + c) * 4, 16);
             int xa = (int)floor(C->raster_pos[0] + c * zx), xb = (int)floor(C->raster_pos[0] + (c + 1) * zx);
             int ya = (int)floor(C->raster_pos[1] + r * zy), yb = (int)floor(C->raster_pos[1] + (r + 1) * zy);
             if (xa > xb) { int t = xa; xa = xb; xb = t; }
@@ -1687,13 +1696,9 @@ void glPushAttrib(GLbitfield mask) {
     C->attr_stack[C->attr_top++] = s;
 }
 #define RESTORE(f) memcpy(&C->f, &o->f, sizeof C->f)
-void glPopAttrib(void) {
-    GLC();
-    RECU(DL_POPA, 0);
-    if (!C->attr_top) GLERR(GL_STACK_UNDERFLOW, );
-    attr_snap_t *s = C->attr_stack[--C->attr_top];
-    gl_ctx_t *o = &s->snap;
-    GLbitfield m = s->mask;
+/* copia para C os grupos de estado de m tirados de o (glPopAttrib e CGLCopyContext). Os vínculos de textura só
+   passam entre contextos do mesmo grupo de compartilhamento: em outro grupo os objetos não existem. */
+static void attr_apply(gl_ctx_t *C, const gl_ctx_t *o, GLbitfield m) {
     if (m & GL_CURRENT_BIT) { RESTORE(cur_col); RESTORE(cur_col2); RESTORE(cur_nrm); RESTORE(cur_tc); RESTORE(cur_fog); RESTORE(raster_pos); RESTORE(raster_valid); RESTORE(raster_col); RESTORE(raster_tc); RESTORE(cur_edge); }
     if (m & GL_ENABLE_BIT) { RESTORE(en); RESTORE(blend_on); for (int i = 0; i < GLX_LIGHTS; i++) C->light[i].on = o->light[i].on; }
     if (m & GL_COLOR_BUFFER_BIT) {
@@ -1712,7 +1717,7 @@ void glPopAttrib(void) {
     if (m & GL_POINT_BIT) { RESTORE(point_s); RESTORE(point_min); RESTORE(point_max); RESTORE(point_fade); RESTORE(point_att); RESTORE(point_origin); }
     if (m & GL_LIGHTING_BIT) { RESTORE(light); RESTORE(lm_amb); RESTORE(lm_local); RESTORE(lm_two); RESTORE(lm_sep_spec); RESTORE(mat); RESTORE(cm_face); RESTORE(cm_mode); RESTORE(shade); }
     if (m & GL_FOG_BIT) { RESTORE(fog_mode); RESTORE(fog_src); RESTORE(fog_d); RESTORE(fog_s); RESTORE(fog_e); RESTORE(fog_c); RESTORE(fog_index); }
-    if (m & GL_TEXTURE_BIT) { RESTORE(te); RESTORE(unit); RESTORE(tex); }
+    if (m & GL_TEXTURE_BIT) { RESTORE(te); RESTORE(unit); if (C->sh == o->sh) RESTORE(tex); }
     if (m & GL_TRANSFORM_BIT) { RESTORE(mmode); RESTORE(clip_plane); }
     if (m & GL_HINT_BIT) RESTORE(hint);
     if (m & GL_PIXEL_MODE_BIT) { RESTORE(pzoom); RESTORE(pmap_scale); RESTORE(pmap_bias); RESTORE(def_read_buf); }
@@ -1721,7 +1726,19 @@ void glPopAttrib(void) {
     /* os bits de enable que pertencem a cada grupo também voltam */
     if (m & (GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT | GL_POLYGON_BIT | GL_LIGHTING_BIT | GL_FOG_BIT | GL_TEXTURE_BIT | GL_SCISSOR_BIT | GL_TRANSFORM_BIT | GL_LINE_BIT | GL_POINT_BIT | GL_MULTISAMPLE_BIT | GL_POLYGON_STIPPLE_BIT))
         RESTORE(en);
+}
+void glPopAttrib(void) {
+    GLC();
+    RECU(DL_POPA, 0);
+    if (!C->attr_top) GLERR(GL_STACK_UNDERFLOW, );
+    attr_snap_t *s = C->attr_stack[--C->attr_top];
+    attr_apply(C, &s->snap, s->mask);
     free(s);
+}
+/* CGLCopyContext: os grupos de glPushAttrib de src vão para dst */
+void gl_ctx_copy_attrib(gl_ctx_t *dst, const gl_ctx_t *src, GLbitfield mask) {
+    if (!dst || !src || dst == src) return;
+    attr_apply(dst, src, mask);
 }
 void glPushClientAttrib(GLbitfield mask) {
     GLC();

@@ -7,7 +7,9 @@
  * O framebuffer acompanha o tamanho da view (bounds × escala com wantsBestResolutionOpenGLSurface) ou o
  * kCGLCPSurfaceBackingSize; flushBuffer/CGLFlushDrawable trocam os buffers e copiam o quadro para um IOSurface
  * BGRA que vira o contents do layer da view (o compositor do QuartzCore desenha). CGLSetOffScreen copia para a
- * memória do app. CGLTexImageIOSurface2D cria a textura a partir dos pixels do IOSurface.
+ * memória do app. CGLTexImageIOSurface2D cria a textura a partir dos pixels do IOSurface. Os pbuffers da CGL
+ * (CGLCreatePBuffer/CGLSetPBuffer/CGLTexImagePBuffer) guardam RGBA8 por face e nível; CGLCopyContext copia os
+ * grupos de glPushAttrib.
  * CGLChoosePixelFormat recusa só nos processos do Chromium/Electron: o caminho deles é o Metal/SwiftShader
  * (metal_gate.c), e o OpenGL por software seria mais lento que esse.
  * Registro: cx_appkit_nsopengl_init(), chamado no cx_appkit_input_init (appkit_input.c), junto do Postico.
@@ -214,6 +216,8 @@ typedef struct cgl_ctx {
     void *off_base;              /* CGLSetOffScreen */
     int off_w, off_h, off_rb;
     int bsize[2];                /* kCGLCPSurfaceBackingSize */
+    struct cgl_pb *pb;           /* CGLSetPBuffer: o drawable é o pbuffer (retido) */
+    int pb_face, pb_level;
 } cgl_ctx_t;
 enum { kCGLCESurfaceBackingSize = 305, kCGLCPSwapRectangle = 200, kCGLCPSwapInterval = 222, kCGLCPSurfaceOrder = 235, kCGLCPSurfaceOpacity = 236,
        kCGLCPSurfaceBackingSize = 304, kCGLCPSurfaceSurfaceVolatile = 306, kCGLCPHasDrawable = 314,
@@ -261,7 +265,10 @@ int CGLSetCurrentContext(void *ctx) {
     gl_ctx_make_current(ctx ? ((cgl_ctx_t *)ctx)->gl : 0);
     return kCGLNoError;
 }
+static void pb_detach(cgl_ctx_t *c);
+static void pb_pull(cgl_ctx_t *c);
 static void ctx_free(cgl_ctx_t *c) {
+    pb_detach(c);
     if (CGLGetCurrentContext() == c) CGLSetCurrentContext(0);
     gl_ctx_destroy(c->gl);
     if (c->surf) objc_release(c->surf);
@@ -350,7 +357,7 @@ int CGLGetVirtualScreen(void *ctx, int *vs) { cgl_ctx_t *c = ctx_of(ctx); if (!c
 /* tamanho do framebuffer: o da view (em pixels) ou o kCGLCPSurfaceBackingSize */
 static char glv_best_key;
 static void ctx_sync_size(cgl_ctx_t *c) {
-    if (c->off_base) return;
+    if (c->off_base || c->pb) return;
     int w = 0, h = 0;
     if (c->enabled[kCGLCESurfaceBackingSize]) { w = c->bsize[0]; h = c->bsize[1]; }
     if ((!w || !h) && c->view) {
@@ -399,15 +406,17 @@ int CGLFlushDrawable(void *ctx) {
         int w, h;
         gl_ctx_size(c->gl, &w, &h);
         gl_ctx_read_bgra(c->gl, c->off_base, (u64)c->off_rb, w < c->off_w ? w : c->off_w, h < c->off_h ? h : c->off_h);
-    } else if (c->view) present_view(c);
+    } else if (c->pb) pb_pull(c);
+    else if (c->view) present_view(c);
     return kCGLNoError;
 }
 int CGLUpdateContext(void *ctx) { cgl_ctx_t *c = ctx_of(ctx); if (!c) return kCGLBadContext; ctx_sync_size(c); return kCGLNoError; }
-int CGLClearDrawable(void *ctx) { cgl_ctx_t *c = ctx_of(ctx); if (!c) return kCGLBadContext; c->view = 0; c->off_base = 0; return kCGLNoError; }
+int CGLClearDrawable(void *ctx) { cgl_ctx_t *c = ctx_of(ctx); if (!c) return kCGLBadContext; pb_detach(c); c->view = 0; c->off_base = 0; return kCGLNoError; }
 int CGLSetOffScreen(void *ctx, int w, int h, int rowbytes, void *base) {
     cgl_ctx_t *c = ctx_of(ctx);
     if (!c) return kCGLBadContext;
     if (w <= 0 || h <= 0 || rowbytes < w * 4 || !base) return kCGLBadValue;
+    pb_detach(c);
     c->off_base = base;
     c->off_w = w;
     c->off_h = h;
@@ -441,6 +450,149 @@ int CGLTexImageIOSurface2D(void *ctx, u32 target, u32 ifmt, int w, int h, u32 fm
     int r = gl_tex_from_surface(c->gl, target, ifmt, w, h, fmt, type, base, bpr);
     IOSurfaceUnlock(surf, 1, 0);
     return r ? kCGLNoError : kCGLBadValue;
+}
+/* ================================================================ CGLPBufferObj (CGL.h, obsoleto desde o 10.7) */
+/* O pbuffer guarda RGBA8 por face e nível, com a linha 0 embaixo. Com CGLSetPBuffer ele vira o drawable do
+   contexto: o framebuffer padrão assume o tamanho do nível e recebe o conteúdo; o que se desenha volta para o
+   pbuffer quando ele sai do contexto (outro drawable, CGLClearDrawable, contexto liberado), no CGLFlushDrawable e
+   antes do CGLTexImagePBuffer. Um pbuffer fica em um contexto por vez (o último CGLSetPBuffer ganha). */
+enum { PB_TEX_2D = 0x0DE1, PB_TEX_RECT = 0x84F5, PB_TEX_CUBE = 0x8513, PB_CUBE_PX = 0x8515, PB_RGB = 0x1907, PB_RGBA = 0x1908,
+       PB_FRONT = 0x0404, PB_BACK = 0x0405, PB_FRONT_LEFT = 0x0400, PB_BACK_LEFT = 0x0402, PB_UBYTE = 0x1401, PB_MAXDIM = 16384 };
+#define PB_MAGIC 0x43474C50u   /* 'CGLP' */
+typedef struct cgl_pb {
+    u32 magic;
+    int refs;
+    int w, h, maxl, nfaces;
+    u32 target, ifmt;
+    u8 *img[6][16];
+    cgl_ctx_t *att;              /* contexto em que está (fraco: o contexto retém o pbuffer) */
+} cgl_pb_t;
+static cgl_pb_t *pb_of(void *p) { cgl_pb_t *x = p; return x && x->magic == PB_MAGIC ? x : 0; }
+static int pb_lw(const cgl_pb_t *p, int l) { int v = p->w >> l; return v < 1 ? 1 : v; }
+static int pb_lh(const cgl_pb_t *p, int l) { int v = p->h >> l; return v < 1 ? 1 : v; }
+void gl_ctx_fb_rgba(gl_ctx_t *C, u8 *pix, int w, int h, int to_fb);
+int gl_tex_image2d_raw(gl_ctx_t *C, u32 target, int lvl, u32 ifmt, int w, int h, u32 fmt, u32 type, const void *px);
+void gl_ctx_copy_attrib(gl_ctx_t *dst, const gl_ctx_t *src, u32 mask);
+/* o que o contexto desenhou volta para a face/nível do pbuffer */
+static void pb_pull(cgl_ctx_t *c) {
+    cgl_pb_t *p = c->pb;
+    if (!p) return;
+    u8 *img = p->img[c->pb_face][c->pb_level];
+    if (img) gl_ctx_fb_rgba(c->gl, img, pb_lw(p, c->pb_level), pb_lh(p, c->pb_level), 0);
+}
+void CGLReleasePBuffer(void *pb);
+static void pb_detach(cgl_ctx_t *c) {
+    cgl_pb_t *p = c->pb;
+    if (!p) return;
+    pb_pull(c);
+    if (p->att == c) p->att = 0;
+    c->pb = 0;
+    CGLReleasePBuffer(p);
+}
+static int pow2(int v) { return v > 0 && !(v & (v - 1)); }
+int CGLCreatePBuffer(int w, int h, u32 target, u32 ifmt, int max_level, void **pbuffer) {
+    if (!pbuffer) return kCGLBadAddress;
+    *pbuffer = 0;
+    if (target != PB_TEX_2D && target != PB_TEX_RECT && target != PB_TEX_CUBE) return kCGLBadValue;
+    if (ifmt != PB_RGB && ifmt != PB_RGBA) return kCGLBadValue;
+    if (w <= 0 || h <= 0 || w > PB_MAXDIM || h > PB_MAXDIM || max_level < 0) return kCGLBadValue;
+    /* como no NSOpenGLPixelBuffer: 2D e cubo em potência de 2, cubo quadrado, retângulo sem mipmap */
+    if (target != PB_TEX_RECT && (!pow2(w) || !pow2(h))) return kCGLBadValue;
+    if (target == PB_TEX_CUBE && w != h) return kCGLBadValue;
+    int top = 0;
+    for (int m = w > h ? w : h; m > 1; m >>= 1) top++;
+    if (max_level > top || (target == PB_TEX_RECT && max_level)) return kCGLBadValue;
+    cgl_pb_t *p = calloc(1, sizeof *p);
+    if (!p) return kCGLBadAlloc;
+    p->magic = PB_MAGIC;
+    p->refs = 1;
+    p->w = w; p->h = h; p->maxl = max_level; p->target = target; p->ifmt = ifmt;
+    p->nfaces = target == PB_TEX_CUBE ? 6 : 1;
+    for (int f = 0; f < p->nfaces; f++)
+        for (int l = 0; l <= max_level; l++) {
+            p->img[f][l] = calloc((size_t)pb_lw(p, l) * pb_lh(p, l), 4);
+            if (!p->img[f][l]) { p->refs = 0; for (int a = 0; a < 6; a++) for (int b = 0; b < 16; b++) free(p->img[a][b]); free(p); return kCGLBadAlloc; }
+        }
+    *pbuffer = p;
+    return kCGLNoError;
+}
+int CGLDescribePBuffer(void *pb, int *w, int *h, u32 *target, u32 *ifmt, int *mipmap) {
+    cgl_pb_t *p = pb_of(pb);
+    if (!p) return kCGLBadAddress;
+    if (w) *w = p->w;
+    if (h) *h = p->h;
+    if (target) *target = p->target;
+    if (ifmt) *ifmt = p->ifmt;
+    if (mipmap) *mipmap = p->maxl;
+    return kCGLNoError;
+}
+void *CGLRetainPBuffer(void *pb) { cgl_pb_t *p = pb_of(pb); if (p) __atomic_add_fetch(&p->refs, 1, __ATOMIC_ACQ_REL); return pb; }
+void CGLReleasePBuffer(void *pb) {
+    cgl_pb_t *p = pb_of(pb);
+    if (!p || __atomic_sub_fetch(&p->refs, 1, __ATOMIC_ACQ_REL) != 0) return;
+    p->magic = 0;
+    for (int f = 0; f < 6; f++) for (int l = 0; l < 16; l++) free(p->img[f][l]);
+    free(p);
+}
+int CGLDestroyPBuffer(void *pb) { if (!pb_of(pb)) return kCGLBadAddress; CGLReleasePBuffer(pb); return kCGLNoError; }
+unsigned CGLGetPBufferRetainCount(void *pb) { cgl_pb_t *p = pb_of(pb); return p ? (unsigned)p->refs : 0; }
+int CGLSetPBuffer(void *ctx, void *pb, u32 face, int level, int screen) {
+    cgl_ctx_t *c = ctx_of(ctx);
+    cgl_pb_t *p = pb_of(pb);
+    if (!c) return kCGLBadContext;
+    if (!p) return kCGLBadAddress;
+    int fi = 0;
+    if (p->target == PB_TEX_CUBE) {
+        if (face < PB_CUBE_PX || face > PB_CUBE_PX + 5) return kCGLBadValue;
+        fi = (int)(face - PB_CUBE_PX);
+    } else if (face) return kCGLBadValue;
+    if (level < 0 || level > p->maxl || screen != 0) return kCGLBadValue;
+    CGLRetainPBuffer(p);
+    pb_detach(c);
+    if (p->att && p->att != c) pb_detach(p->att);   /* sai do contexto anterior com o que ele desenhou */
+    c->view = 0;
+    c->off_base = 0;
+    c->pb = p;
+    c->pb_face = fi;
+    c->pb_level = level;
+    p->att = c;
+    int w = pb_lw(p, level), h = pb_lh(p, level);
+    gl_fb_resize(c->gl, w, h);
+    gl_ctx_fb_rgba(c->gl, p->img[fi][level], w, h, 1);
+    return kCGLNoError;
+}
+int CGLGetPBuffer(void *ctx, void **pb, u32 *face, int *level, int *screen) {
+    cgl_ctx_t *c = ctx_of(ctx);
+    if (!c) return kCGLBadContext;
+    if (pb) *pb = c->pb;
+    if (face) *face = c->pb && c->pb->target == PB_TEX_CUBE ? PB_CUBE_PX + (u32)c->pb_face : 0;
+    if (level) *level = c->pb ? c->pb_level : 0;
+    if (screen) *screen = 0;
+    return kCGLNoError;
+}
+/* a textura vinculada ao alvo do pbuffer no contexto recebe todos os níveis (e faces) do pbuffer */
+int CGLTexImagePBuffer(void *ctx, void *pb, u32 source) {
+    cgl_ctx_t *c = ctx_of(ctx);
+    cgl_pb_t *p = pb_of(pb);
+    if (!c) return kCGLBadContext;
+    if (!p) return kCGLBadAddress;
+    if (source != PB_FRONT && source != PB_BACK && source != PB_FRONT_LEFT && source != PB_BACK_LEFT) return kCGLBadValue;
+    if (p->att) pb_pull(p->att);
+    cgl_ctx_t *cur = ctx_of(CGLGetCurrentContext());
+    int ok = 1;
+    for (int f = 0; f < p->nfaces && ok; f++)
+        for (int l = 0; l <= p->maxl && ok; l++)
+            ok = gl_tex_image2d_raw(c->gl, p->nfaces == 6 ? PB_CUBE_PX + (u32)f : p->target, l, p->ifmt, pb_lw(p, l), pb_lh(p, l),
+                                    PB_RGBA, PB_UBYTE, p->img[f][l]);
+    gl_ctx_make_current(cur ? cur->gl : 0);
+    return ok ? kCGLNoError : kCGLBadMatch;
+}
+/* os grupos de estado de glPushAttrib (mask) de src vão para dst */
+int CGLCopyContext(void *src, void *dst, u32 mask) {
+    cgl_ctx_t *s = ctx_of(src), *d = ctx_of(dst);
+    if (!s || !d) return kCGLBadContext;
+    gl_ctx_copy_attrib(d->gl, s->gl, mask);
+    return kCGLNoError;
 }
 void CGLGetVersion(int *major, int *minor) { if (major) *major = 1; if (minor) *minor = 2; }
 /* opções globais: kCGLGOFormatCacheSize (501) .. kCGLGOUseBuildCache (506), as mesmas do NSOpenGLGlobalOption */
@@ -605,7 +757,7 @@ static void ctx_flush(id self, SEL c) { (void)c; CGLFlushDrawable(gl_get(self));
 static void ctx_set_view(id self, SEL c, id v) {
     (void)c;
     cgl_ctx_t *x = ctx_of(gl_get(self));
-    if (x) { x->view = v; x->off_base = 0; ctx_sync_size(x); }
+    if (x) { pb_detach(x); x->view = v; x->off_base = 0; ctx_sync_size(x); }
 }
 static id ctx_view(id self, SEL c) { (void)c; cgl_ctx_t *x = ctx_of(gl_get(self)); return x ? x->view : 0; }
 static void ctx_clear_drawable(id self, SEL c) { (void)c; CGLClearDrawable(gl_get(self)); }

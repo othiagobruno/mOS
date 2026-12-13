@@ -1427,3 +1427,23 @@ int gl_tex_from_surface(gl_ctx_t *C, u32 target, u32 ifmt, int w, int h, u32 fmt
     t->dirty = 1;
     return 1;
 }
+
+/* glTexImage2D em C com os modos de unpack neutros e sem buffer de unpack (pbuffer da CGL: a imagem vem de uma
+   memória do sistema, não dos parâmetros do app). Deixa C corrente; devolve 0 se o GL acusou erro. */
+int gl_tex_image2d_raw(gl_ctx_t *C, GLenum target, int lvl, GLenum ifmt, int w, int h, GLenum fmt, GLenum type, const void *px) {
+    if (!C) return 0;
+    gl_ctx_make_current(C);
+    int sr = C->up_row, sa = C->up_align, ssr = C->up_skrow, ssp = C->up_skpix, sih = C->up_imgh, ssi = C->up_skimg, ssw = C->up_swap, slsb = C->up_lsb;
+    gl_buf_t *pb = C->b_unpack;
+    GLenum e0 = C->err;
+    C->err = GL_NO_ERROR;
+    C->up_row = C->up_skrow = C->up_skpix = C->up_imgh = C->up_skimg = C->up_swap = C->up_lsb = 0;
+    C->up_align = 1;
+    C->b_unpack = 0;
+    glTexImage2D(target, lvl, (GLint)ifmt, w, h, 0, fmt, type, px);
+    int ok = C->err == GL_NO_ERROR;
+    C->err = e0;   /* o erro (se houver) é da CGL, não do app */
+    C->up_row = sr; C->up_align = sa; C->up_skrow = ssr; C->up_skpix = ssp; C->up_imgh = sih; C->up_skimg = ssi; C->up_swap = ssw; C->up_lsb = slsb;
+    C->b_unpack = pb;
+    return ok;
+}

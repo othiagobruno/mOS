@@ -24,6 +24,10 @@ void glTexCoord2d(double s, double t) { (void)s; (void)t; }
 void glMultMatrixd(const double *m) { (void)m; }
 void glTranslated(double x, double y, double z) { (void)x; (void)y; (void)z; }
 void glFrustum(double l, double r, double b, double t, double n, double f) { (void)l; (void)r; (void)b; (void)t; (void)n; (void)f; }
+void glOrtho(double l, double r, double b, double t, double n, double f) { (void)l; (void)r; (void)b; (void)t; (void)n; (void)f; }
+void glScaled(double x, double y, double z) { (void)x; (void)y; (void)z; }
+void *CGLGetCurrentContext(void) { return 0; }
+int CGLSetCurrentContext(void *c) { (void)c; return 0; }
 void *mos_gluNewQuadric(void);
 void mos_gluSphere(void *, double, int, int);
 

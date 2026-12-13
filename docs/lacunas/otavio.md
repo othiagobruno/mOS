@@ -5,6 +5,19 @@ Ordenados pelo número de apps que pedem o símbolo. Gerado por `tools/corpus/ha
 
 **280** símbolos distintos.
 
+> **Nota (13 dez., branch `claude/pend-otavio`, escrita à mão; some quando o `harness.py donos` regenerar o arquivo).**
+> A lista abaixo é a medição de 17 nov. e não foi refeita. Desde então, conferido no fonte: os `cl*` do OpenCL já
+> existiam com a semântica de sem plataforma (`services_corpus.c`) e entraram `clCompileProgram`, `clLinkProgram`,
+> `clEnqueueNativeKernel`, `clSetMemObjectDestructorCallback`, `clGetExtensionFunctionAddressForPlatform`; os
+> `kCAFilter*` que faltavam, `CARenderServerGetServerPort` e `CABackingStoreCollectBlocking` (`ca_api_extra.c`);
+> `SCNLightType*` e `SCNParticleProperty*` (`scenekit.c`, só constantes); `MLModelDescriptionKey` e vizinhos
+> (`coreml.c`); `kIOSurfaceContentHeadroom` e `IOSurfaceSetOwnershipIdentity` (`iosurface.c`, só valida); as descrições
+> de formato do CoreVideo (`corevideo.c`); `setFragmentTextures(_:range:)` e a família de lista + range dos encoders
+> (`mtl_didmodify.c`); a ponte `CATransform3D` do overlay Swift (`ca_swift_bridge.c`). Continuam ausentes: as classes
+> do CoreML e do MPS que não existem no libSystem, `MLShapedArray`/`MLMultiArray` e os métodos `async` do overlay Swift
+> do CoreML (não há runtime de modelos), e as classes do SceneKit além das vazias do `classes_corpus.c`. Nada disso
+> foi medido com o `machocheck` nem rodado na VM.
+
 | biblioteca | símbolo | apps | exemplos |
 |---|---|---:|---|
 | CoreML.framework | `_OBJC_CLASS_$_MLFeatureDescription` | 6 | fluidvoice, macwhisper, openclaw, opensuperwhisper |

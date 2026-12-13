@@ -28,6 +28,11 @@ id objc_retain(id o);
 void objc_release(id o);
 id objc_autorelease(id o);
 void _Block_release(const void *b);
+
+/* chaves do MLModelDescription.metadata (MLModelCreatorDefinedKey fica no corpus2.c) */
+extern cx_class_t NSConstantString_c __asm__("__CFConstantStringClassReference");
+#define ML_KS(sym) static nsstr_t sym##_o = {&NSConstantString_c, 0, (char *)#sym, sizeof(#sym) - 1}; id sym = (id)&sym##_o;
+ML_KS(MLModelDescriptionKey) ML_KS(MLModelAuthorKey) ML_KS(MLModelLicenseKey) ML_KS(MLModelVersionStringKey)
 void *dispatch_get_global_queue(long prio, unsigned long flags);
 void dispatch_async_f(void *q, void *ctx, void (*fn)(void *));
 void *calloc(size_t n, size_t s);

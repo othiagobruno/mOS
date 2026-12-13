@@ -119,7 +119,22 @@ formato `C:/...`, senão o `MACHOTEST_PATH` vira um caminho do Windows.
 - **`CVOpenGLTextureCache`/`CVOpenGLTexture`**: o `CVPixelBuffer` vira textura `GL_TEXTURE_RECTANGLE` no contexto CGL do
   cache, convertida para BGRA (BGRA, ARGB, RGBA, `420v`, `420f`, `2vuy`, `yuvs`). `CVPixelBufferCreateWithPlanarBytes`,
   anexos com e sem propagação (`CVBufferGetAttachments`), tamanhos codificado/de exibição. Teste em `tools/nsopengl_host.c`.
-- **MetalPerformanceShaders**: `MPSSupportsMTLDevice`, `MPSImageBilinearScale` e `MPSImageLanczosScale`
+- **Descrições de formato de pixel** (13 dez.): `CVPixelFormatDescriptionCreateWithPixelFormatType` devolve o dicionário
+  (+1) dos formatos que o `CVPixelBuffer` do mOS lê: BGRA, 32ARGB, RGBA, 24RGB, L008, `2vuy`, `yuvs`, `420v`, `420f`
+  (nome, `kCVPixelFormatConstant`/`CodecType`/`FourCC`, bits por bloco, bloco, planos com subamostragem 2×2 nos
+  bi-planares, `ContainsAlpha`/`RGB`/`YCbCr`/`Grayscale`, faixa de componente, compatibilidade com CGImage/CGBitmapContext
+  e `CGBitmapInfo`). Formato desconhecido devolve NULL. `CVPixelFormatDescriptionArrayCreateWithAllPixelFormatTypes`
+  lista esses nove. Só compilado (x86_64 e arm64): não há teste de host que monte o dicionário, porque ele precisa do
+  runtime de Objective-C do libSystem. Ainda não há `CVPixelFormatDescriptionRegisterDescriptionWithPixelFormatType`.
+- **Overlay Swift do Metal** (`mtl_didmodify.c`): além de `didModifyRange` e `setVertexBuffers(_:offsets:range:)`,
+  `setFragmentTextures`, `setVertexTextures`, `setFragmentSamplerStates`, `setVertexSamplerStates`,
+  `setFragmentBuffers(_:offsets:range:)` e, no compute, `setTextures`, `setSamplerStates` e `setBuffers` viram o
+  seletor do Objective-C (trampolins x86_64 e arm64). Ficam de fora as variantes `lodMinClamps`, `attributeStrides`,
+  mesh/object e as tabelas de função, cujo seletor o encoder do mOS não implementa. O `CATransform3D` ganha
+  `_bridgeToObjectiveC` e `_conditionally`/`_forceBridgeFromObjectiveC_` (`ca_swift_bridge.c`, sobre o `NSValue` do
+  `coreanimation.c`). `tools/mtl_swift_overlay_test.c` chama os símbolos com `swiftcall`: 5/5 no macOS arm64 (o
+  caminho x86_64 só foi compilado e desmontado; o `tools/mtl_vbufs_test.c` antigo é só x86_64).
+- **MetalPerformanceShaders**: `MPSSupportsMTLDevice`- **MetalPerformanceShaders**: `MPSSupportsMTLDevice`, `MPSImageBilinearScale` e `MPSImageLanczosScale`
   (com `scaleTransform`; na redução o destino é a média da área coberta).
 
 ## CoreAnimation (`coreanimation.c`)
@@ -157,6 +172,10 @@ arquivo próprio, em cima do `CALayer` do `quartzcore.c`, inicializado pelo `cx_
   não são geradas), `CATiledLayer`, `CAEmitterLayer`/`CAEmitterCell` (sem partículas), `CAScrollLayer`.
   `CARenderer` existe sem desenhar. Também `CATransform3DMakeRotation`/`Rotate`, `CAFrameRateRange` e as
   constantes `kCA*`.
+- **Privados do QuartzCore** (13 dez.): os nomes de filtro `kCAFilter*` que faltavam (`colorMatrix`, `colorInvert`,
+  `plusD`, `plusL`, os modos de mistura lineares e de matiz/saturação/luminosidade...) são só constantes: o
+  compositor não aplica filtros. `CARenderServerGetServerPort` devolve `MACH_PORT_NULL` (o compositor está no kernel,
+  sem porta de render server) e `CABackingStoreCollectBlocking` não faz nada.
 - O quartzcore.c continua desenhando só escala e translação do `transform`: rotações animadas mudam o valor,
   mas não aparecem rotacionadas.
 

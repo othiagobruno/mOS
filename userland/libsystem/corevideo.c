@@ -46,6 +46,20 @@ CFCONST(kCVImageBufferContentLightLevelInfoKey, "ContentLightLevelInfo")
 CFCONST(kCVImageBufferAmbientViewingEnvironmentKey, "AmbientViewingEnvironment")
 CFCONST(kCVImageBufferChromaLocationTopFieldKey, "CVImageBufferChromaLocationTopField")
 CFCONST(kCVImageBufferCGColorSpaceKey, "CVImageBufferCGColorSpace")
+CFCONST(kCVImageBufferDisplayDimensionsKey, "CVImageBufferDisplayDimensions")
+CFCONST(kCVImageBufferDisplayWidthKey, "Width") CFCONST(kCVImageBufferDisplayHeightKey, "Height")
+CFCONST(kCVPixelBufferExtendedPixelsLeftKey, "ExtendedPixelsLeft") CFCONST(kCVPixelBufferExtendedPixelsTopKey, "ExtendedPixelsTop")
+/* chaves das descrições de formato (CVPixelFormatDescription.h) */
+CFCONST(kCVPixelFormatName, "Name") CFCONST(kCVPixelFormatConstant, "PixelFormat") CFCONST(kCVPixelFormatCodecType, "CodecType")
+CFCONST(kCVPixelFormatFourCC, "FourCC") CFCONST(kCVPixelFormatContainsAlpha, "ContainsAlpha")
+CFCONST(kCVPixelFormatContainsYCbCr, "ContainsYCbCr") CFCONST(kCVPixelFormatContainsRGB, "ContainsRGB")
+CFCONST(kCVPixelFormatContainsGrayscale, "ContainsGrayscale") CFCONST(kCVPixelFormatPlanes, "Planes")
+CFCONST(kCVPixelFormatBlockWidth, "BlockWidth") CFCONST(kCVPixelFormatBlockHeight, "BlockHeight")
+CFCONST(kCVPixelFormatBitsPerBlock, "BitsPerBlock") CFCONST(kCVPixelFormatBitsPerComponent, "BitsPerComponent")
+CFCONST(kCVPixelFormatHorizontalSubsampling, "HorizontalSubsampling") CFCONST(kCVPixelFormatVerticalSubsampling, "VerticalSubsampling")
+CFCONST(kCVPixelFormatCGImageCompatibility, "CGImageCompatibility")
+CFCONST(kCVPixelFormatCGBitmapContextCompatibility, "CGBitmapContextCompatibility") CFCONST(kCVPixelFormatCGBitmapInfo, "CGBitmapInfo")
+CFCONST(kCVPixelFormatComponentRange_VideoRange, "VideoRange") CFCONST(kCVPixelFormatComponentRange_WideRange, "WideRange")
 
 #define kCVReturnSuccess 0
 #define kCVReturnError -6660
@@ -552,7 +566,85 @@ const void *CVYCbCrMatrixGetStringForIntegerCodePoint(int c) {
 }
 
 u8 CVIsCompressedPixelFormatAvailable(u32 fmt) { (void)fmt; return 0; }
-id CVPixelFormatDescriptionCreateWithPixelFormatType(void *alloc, u32 fmt) { (void)alloc; (void)fmt; return 0; }
+/* descrições dos formatos que o CVPixelBuffer do mOS sabe ler (to_bgra) e criar (IOSurface). Os valores seguem
+   os do CoreVideo: bits por bloco, bloco, subamostragem dos planos de croma, alfa, RGB/YCbCr e faixa. */
+extern const void *kCVPixelFormatComponentRange, *kCVPixelFormatComponentRange_FullRange;
+extern char kcf_true[] __asm__("__kCFBooleanTrue");
+typedef struct { u32 fmt; const char *name; u8 bpb, bw, alpha, rgb, ycc, gray, planar, full; u32 bminfo; } cvfmt_t;
+static const cvfmt_t g_cvfmts[] = {
+    {0x42475241, "BGRA", 32, 1, 1, 1, 0, 0, 0, 0, 2 | 8192},          /* kCGImageAlphaPremultipliedFirst | 32Little */
+    {0x00000020, "32ARGB", 32, 1, 1, 1, 0, 0, 0, 0, 2 | 16384},       /* PremultipliedFirst | 32Big */
+    {0x52474241, "RGBA", 32, 1, 1, 1, 0, 0, 0, 0, 1 | 16384},         /* PremultipliedLast | 32Big */
+    {0x00000018, "24RGB", 24, 1, 0, 1, 0, 0, 0, 0, 0},
+    {0x4C303038, "L008", 8, 1, 0, 0, 0, 1, 0, 0, 0},
+    {0x32767579, "2vuy", 32, 2, 0, 0, 1, 0, 0, 0, 0},
+    {0x79757673, "yuvs", 32, 2, 0, 0, 1, 0, 0, 0, 0},
+    {0x34323076, "420v", 8, 1, 0, 0, 1, 0, 1, 0, 0},
+    {0x34323066, "420f", 8, 1, 0, 0, 1, 0, 1, 1, 0},
+};
+static const cvfmt_t *cvfmt_find(u32 fmt) {
+    for (unsigned i = 0; i < sizeof g_cvfmts / sizeof g_cvfmts[0]; i++) if (g_cvfmts[i].fmt == fmt) return &g_cvfmts[i];
+    return 0;
+}
+static void dset(id d, const void *k, id v) { if (v) { MSG(void, d, "setObject:forKey:", v, (id)k); objc_release(v); } }
+static void dset_b(id d, const void *k) { MSG(void, d, "setObject:forKey:", (id)kcf_true, (id)k); }
+static id plane_desc(u32 bpb, u32 hs, u32 vs) {
+    id d = MSG0(id, MSG0(id, (id)cx_class_named("NSMutableDictionary"), "alloc"), "init");
+    dset(d, kCVPixelFormatBitsPerBlock, cx_num_i(bpb));
+    dset(d, kCVPixelFormatBlockWidth, cx_num_i(1));
+    dset(d, kCVPixelFormatBlockHeight, cx_num_i(1));
+    if (hs > 1) dset(d, kCVPixelFormatHorizontalSubsampling, cx_num_i(hs));
+    if (vs > 1) dset(d, kCVPixelFormatVerticalSubsampling, cx_num_i(vs));
+    return d;
+}
+/* CFDictionaryRef (+1) ou NULL para um formato desconhecido */
+id CVPixelFormatDescriptionCreateWithPixelFormatType(void *alloc, u32 fmt) {
+    (void)alloc;
+    const cvfmt_t *f = cvfmt_find(fmt);
+    if (!f) return 0;
+    id d = MSG0(id, MSG0(id, (id)cx_class_named("NSMutableDictionary"), "alloc"), "init");
+    if (!d) return 0;
+    dset(d, kCVPixelFormatName, MSG(id, MSG0(id, (id)cx_class_named("NSString"), "alloc"), "initWithUTF8String:", f->name));
+    dset(d, kCVPixelFormatConstant, cx_num_i(fmt));
+    dset(d, kCVPixelFormatCodecType, cx_num_i(fmt));
+    dset(d, kCVPixelFormatFourCC, cx_num_i(fmt));
+    if (f->planar) {
+        id arr = MSG0(id, MSG0(id, (id)cx_class_named("NSMutableArray"), "alloc"), "init");
+        id y = plane_desc(8, 1, 1), c = plane_desc(16, 2, 2);
+        MSG(void, arr, "addObject:", y); MSG(void, arr, "addObject:", c);
+        objc_release(y); objc_release(c);
+        dset(d, kCVPixelFormatPlanes, arr);
+    } else {
+        dset(d, kCVPixelFormatBitsPerBlock, cx_num_i(f->bpb));
+        dset(d, kCVPixelFormatBlockWidth, cx_num_i(f->bw));
+        dset(d, kCVPixelFormatBlockHeight, cx_num_i(1));
+    }
+    if (f->alpha) dset_b(d, kCVPixelFormatContainsAlpha);
+    if (f->rgb) dset_b(d, kCVPixelFormatContainsRGB);
+    if (f->gray) dset_b(d, kCVPixelFormatContainsGrayscale);
+    if (f->ycc) {
+        dset_b(d, kCVPixelFormatContainsYCbCr);
+        MSG(void, d, "setObject:forKey:", (id)(f->full ? kCVPixelFormatComponentRange_FullRange : kCVPixelFormatComponentRange_VideoRange),
+            (id)kCVPixelFormatComponentRange);
+    }
+    if (f->rgb || f->gray) {
+        dset_b(d, kCVPixelFormatCGImageCompatibility);
+        dset_b(d, kCVPixelFormatCGBitmapContextCompatibility);
+        dset(d, kCVPixelFormatCGBitmapInfo, cx_num_i(f->bminfo));
+    }
+    return d;
+}
+/* CFArrayRef (+1) com os CFNumber dos formatos acima */
+id CVPixelFormatDescriptionArrayCreateWithAllPixelFormatTypes(void *alloc) {
+    (void)alloc;
+    id arr = MSG0(id, MSG0(id, (id)cx_class_named("NSMutableArray"), "alloc"), "init");
+    for (unsigned i = 0; arr && i < sizeof g_cvfmts / sizeof g_cvfmts[0]; i++) {
+        id n = cx_num_i(g_cvfmts[i].fmt);
+        MSG(void, arr, "addObject:", n);
+        objc_release(n);
+    }
+    return arr;
+}
 
 /* ================================================================ sem OpenGL */
 /* Metal: metal.c (por software). A CGL (CGLChoosePixelFormat continua recusando, para o Chromium cair no

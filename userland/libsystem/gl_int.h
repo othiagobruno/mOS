@@ -372,6 +372,7 @@ typedef struct gl_ctx {
     void *ffp_state;           /* gl_ffp.c: matrizes derivadas e texturas do draw */
     void *glsl_state;          /* gl_glsl.c */
     void *eval_state;          /* gl_eval.c: avaliadores */
+    void *imaging_state;       /* gl_imaging.c: tabelas de cor, convolução, histograma, minmax */
     float *accum; int accum_w, accum_h;   /* buffer de acumulação (RGBA float) */
     /* dono (CGL) */
     void *cgl;

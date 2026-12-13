@@ -4,6 +4,9 @@
  * tesselador (gluNewTess...): projeta os contornos no plano do polígono, liga cada furo ao contorno de fora por uma
  * ponte até um vértice visível e corta orelhas, entregando GL_TRIANGLES pelos callbacks (ou só os contornos com
  * GLU_TESS_BOUNDARY_ONLY). Desenha pelo pipeline fixo do gl_ffp.c. gluCheckExtension/gluUnProject: services_corpus.c.
+ * gluOrtho2D, gluPickMatrix, gluUnProject4, gluGetString e as variantes *CTX (o primeiro argumento é o
+ * CGLContextObj em que a chamada roda: o GLU troca o contexto corrente durante a chamada). Imagens e mipmaps:
+ * glu_mipmap.c.
  */
 #include "libc.h"
 
@@ -17,6 +20,10 @@ void glTexCoord2d(double s, double t);
 void glMultMatrixd(const double *m);
 void glTranslated(double x, double y, double z);
 void glFrustum(double l, double r, double b, double t, double n, double f);
+void glOrtho(double l, double r, double b, double t, double n, double f);
+void glScaled(double x, double y, double z);
+void *CGLGetCurrentContext(void);
+int CGLSetCurrentContext(void *ctx);
 double sin(double);
 double cos(double);
 double tan(double);
@@ -64,6 +71,54 @@ int gluProject(double ox, double oy, double oz, const double *model, const doubl
     if (wz) *wz = (c[2] + 1) / 2;
     return 1;
 }
+void gluOrtho2D(double l, double r, double b, double t) { glOrtho(l, r, b, t, -1, 1); }
+/* região de seleção de delX×delY pixels em volta de (x, y) na janela: mapeia para todo o volume de recorte */
+void gluPickMatrix(double x, double y, double dx, double dy, int *vp) {
+    if (!vp || dx <= 0 || dy <= 0) return;
+    glTranslated((vp[2] - 2 * (x - vp[0])) / dx, (vp[3] - 2 * (y - vp[1])) / dy, 0);
+    glScaled(vp[2] / dx, vp[3] / dy, 1.0);
+}
+static int glu_inv4(const double *m, double *o) {
+    double a[4][8];
+    for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) { a[i][j] = m[j * 4 + i]; a[i][4 + j] = i == j; }
+    for (int c = 0; c < 4; c++) {
+        int p = c;
+        for (int r = c + 1; r < 4; r++) if ((a[r][c] < 0 ? -a[r][c] : a[r][c]) > (a[p][c] < 0 ? -a[p][c] : a[p][c])) p = r;
+        if (a[p][c] == 0) return 0;
+        if (p != c) for (int k = 0; k < 8; k++) { double t = a[c][k]; a[c][k] = a[p][k]; a[p][k] = t; }
+        double d = a[c][c];
+        for (int k = 0; k < 8; k++) a[c][k] /= d;
+        for (int r = 0; r < 4; r++) if (r != c) { double f = a[r][c]; for (int k = 0; k < 8; k++) a[r][k] -= f * a[c][k]; }
+    }
+    for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) o[j * 4 + i] = a[i][4 + j];
+    return 1;
+}
+/* como gluUnProject, com w de recorte dado e a faixa de profundidade [near, far] do glDepthRange */
+int gluUnProject4(double wx, double wy, double wz, double cw, const double *model, const double *proj, const int *vp,
+                  double zn, double zf, double *ox, double *oy, double *oz, double *ow) {
+    if (!model || !proj || !vp || !vp[2] || !vp[3] || zf == zn) return 0;
+    double pm[16], inv[16];
+    for (int i = 0; i < 4; i++) for (int j = 0; j < 4; j++) {
+        double s = 0;
+        for (int k = 0; k < 4; k++) s += proj[k * 4 + i] * model[j * 4 + k];
+        pm[j * 4 + i] = s;
+    }
+    if (!glu_inv4(pm, inv)) return 0;
+    double in[4] = {(wx - vp[0]) / vp[2] * 2 - 1, (wy - vp[1]) / vp[3] * 2 - 1, (wz - zn) / (zf - zn) * 2 - 1, cw}, out[4];
+    for (int i = 0; i < 4; i++) out[i] = inv[i] * in[0] + inv[4 + i] * in[1] + inv[8 + i] * in[2] + inv[12 + i] * in[3];
+    if (out[3] == 0) return 0;
+    if (ox) *ox = out[0];
+    if (oy) *oy = out[1];
+    if (oz) *oz = out[2];
+    if (ow) *ow = out[3];
+    return 1;
+}
+/* GLU_VERSION, GLU_EXTENSIONS */
+const u8 *gluGetString(GLenum name) {
+    if (name == 100800) return (const u8 *)"1.3 mOS";
+    if (name == 100801) return (const u8 *)"GLU_EXT_nurbs_tessellator GLU_EXT_object_space_tess";
+    return 0;
+}
 const u8 *gluErrorString(GLenum e) {
     switch (e) {
     case 0: return (const u8 *)"no error";
@@ -81,6 +136,25 @@ const u8 *gluErrorString(GLenum e) {
     case 100154: return (const u8 *)"gluTessEndContour() must follow a gluTessBeginContour()";
     case 100155: return (const u8 *)"a coordinate is too large";
     case 100156: return (const u8 *)"need combine callback";
+    case 100904: return (const u8 *)"invalid operation";
+    }
+    if (e >= 100251 && e <= 100287) {
+        static const char *const nurbs[] = {
+            "spline order un-supported", "too few knots", "valid knot range is empty", "decreasing knot sequence knot",
+            "knot multiplicity greater than order of spline", "gluEndCurve() must follow gluBeginCurve()",
+            "gluBeginCurve() must precede gluEndCurve()", "missing or extra geometric data",
+            "can't draw piecewise linear trimming curves", "missing or extra domain data", "missing or extra domain data",
+            "gluEndTrim() must precede gluEndSurface()", "gluBeginSurface() must precede gluEndSurface()",
+            "curve of improper type passed as trimming curve", "gluBeginSurface() must precede gluBeginTrim()",
+            "gluEndTrim() must follow gluBeginTrim()", "gluBeginTrim() must precede gluEndTrim()",
+            "invalid or missing trim curve", "gluBeginTrim() must precede gluPwlCurve()",
+            "piecewise linear trimming curve referenced twice", "piecewise linear trimming curve and nurbs curve mixed",
+            "improper usage of trim data type", "nurbs curve referenced twice", "nurbs curve and piecewise linear trimming curve mixed",
+            "nurbs surface referenced twice", "invalid property", "gluEndSurface() must follow gluBeginSurface()",
+            "intersecting or misoriented trim curves", "intersecting trim curves", "UNUSED", "unconnected trim curves",
+            "unknown knot error", "negative vertex count encountered", "negative byte-stride encounteed",
+            "unknown type descriptor", "null control point reference", "duplicate point on piecewise linear trimming curve"};
+        return (const u8 *)nurbs[e - 100251];
     }
     return 0;
 }
@@ -443,3 +517,26 @@ void gluTessEndPolygon(tess_t *t) {
 void gluBeginPolygon(tess_t *t) { gluTessBeginPolygon(t, 0); gluTessBeginContour(t); }
 void gluNextContour(tess_t *t, GLenum type) { (void)type; gluTessEndContour(t); gluTessBeginContour(t); }
 void gluEndPolygon(tess_t *t) { gluTessEndContour(t); gluTessEndPolygon(t); }
+
+/* ================================================================ variantes *CTX e *CFM do libGLU da Apple */
+#define IN_CTX(ctx, stmt) do { void *old_ = CGLGetCurrentContext(); if ((ctx) != old_) CGLSetCurrentContext(ctx); stmt; if ((ctx) != old_) CGLSetCurrentContext(old_); } while (0)
+void gluLookAtCTX(void *ctx, double ex, double ey, double ez, double cx, double cy, double cz, double ux, double uy, double uz) {
+    IN_CTX(ctx, gluLookAt(ex, ey, ez, cx, cy, cz, ux, uy, uz));
+}
+void gluOrtho2DCTX(void *ctx, double l, double r, double b, double t) { IN_CTX(ctx, gluOrtho2D(l, r, b, t)); }
+void gluPerspectiveCTX(void *ctx, double fovy, double aspect, double zn, double zf) { IN_CTX(ctx, gluPerspective(fovy, aspect, zn, zf)); }
+void gluPickMatrixCTX(void *ctx, double x, double y, double dx, double dy, int *vp) { IN_CTX(ctx, gluPickMatrix(x, y, dx, dy, vp)); }
+/* o objeto não guarda o contexto: as chamadas seguintes desenham no contexto corrente, como no libGLU */
+quad_t *gluNewQuadricCTX(void *ctx) { (void)ctx; return gluNewQuadric(); }
+tess_t *gluNewTessCTX(void *ctx) { (void)ctx; return gluNewTess(); }
+void gluCylinderCTX(void *ctx, quad_t *q, double base, double top, double height, int slices, int stacks) {
+    IN_CTX(ctx, gluCylinder(q, base, top, height, slices, stacks));
+}
+void gluDiskCTX(void *ctx, quad_t *q, double inner, double outer, int slices, int loops) { IN_CTX(ctx, gluDisk(q, inner, outer, slices, loops)); }
+void gluPartialDiskCTX(void *ctx, quad_t *q, double inner, double outer, int slices, int loops, double start, double sweep) {
+    IN_CTX(ctx, gluPartialDisk(q, inner, outer, slices, loops, start, sweep));
+}
+void gluSphereCTX(void *ctx, quad_t *q, double r, int slices, int stacks) { IN_CTX(ctx, gluSphere(q, r, slices, stacks)); }
+/* *CFM: callbacks registrados por código CFM (Carbon); no x86_64 o ponteiro já é o da função */
+void gluQuadricCallbackCFM(quad_t *q, GLenum which, void (*fn)(GLenum)) { gluQuadricCallback(q, which, fn); }
+void gluTessCallbackCFM(tess_t *t, GLenum which, void (*fn)(void)) { gluTessCallback(t, which, fn); }
