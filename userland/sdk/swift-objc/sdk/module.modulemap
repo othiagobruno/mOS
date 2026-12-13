@@ -5,11 +5,18 @@ module Darwin [system] [extern_c] {
     umbrella header "mos_darwin.h"
     export *
     // submódulos que o swift-foundation importa (import Darwin.uuid...): recortes do guarda-chuva, sem cabeçalho próprio
+    module C { module tgmath { header "tgmath.h" export * } }   // Darwin.C.tgmath, como no SDK: o <simd/math.h> e o _Differentiation
     module crt_externs { export * }
     module sysdir { export * }
     module uuid { export * }
     module Mach { export * }   // import Darwin.Mach (swift-system: MachPort.swift)
     module os { module lock { export * } }   // import Darwin.os.lock (Observation: Locking.swift)
+}
+
+// <simd/simd.h> do zig (cabeçalhos do macOS): vetores, matrizes e quatérnios do overlay Swift "simd"
+module simd [system] [extern_c] {
+    umbrella header "simd/simd.h"
+    export *
 }
 
 module MachO [system] [extern_c] {

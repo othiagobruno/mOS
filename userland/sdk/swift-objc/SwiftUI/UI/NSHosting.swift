@@ -126,6 +126,14 @@ open class NSHostingView<Content>: NSView where Content: View {
         _mosSetUp()
     }
 
+    /// Criado por um nib/storyboard com a raiz dada (como na Apple). O mOS não lê estado da NSView do arquivo:
+    /// a view nasce com quadro vazio e ganha o tamanho pelo layout de quem a contém.
+    public init?(coder: NSCoder, rootView: Content) {
+        _rootView = rootView
+        super.init(frame: CGRect(x: 0, y: 0, width: 0, height: 0))
+        _mosSetUp()
+    }
+
     public required override init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }

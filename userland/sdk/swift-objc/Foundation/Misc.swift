@@ -7,6 +7,43 @@ public func NSLog(_ format: String, _ args: CVarArg...) {
     withVaList(args) { NSLogv(f, $0) }
 }
 
+/// a tradução de `key` na tabela (Localizable se nil) do bundle; sem tradução, `value` (ou a própria chave), como no macOS
+public func NSLocalizedString(_ key: String, tableName: String? = nil, bundle: Bundle = Bundle.main, value: String = "",
+                              comment: String) -> String {
+    _mosString(bundle.localizedString(forKey: _mosNSString(key), value: _mosNSString(value), table: tableName.map(_mosNSString)))
+}
+
+// MARK: - NSPredicate(format:_:)
+
+extension NSPredicate {
+    /// os argumentos vão como objetos pelo +predicateWithFormat:argumentArray: (%d, %f... viram %@ com NSNumber; %K
+    /// continua nome de chave), que é como o NSPredicate da Apple os compara
+    public convenience init(format predicateFormat: __shared String, _ args: CVarArg...) {
+        let (f, objs) = _mosPredicateArguments(predicateFormat, args)
+        self.init(format: _mosNSString(f), argumentArray: objs._bridgeToObjectiveC())
+    }
+}
+
+/// o formato com cada especificador trocado por %@ (ou %K) e os argumentos como objetos ObjC, na ordem
+internal func _mosPredicateArguments(_ format: String, _ args: [CVarArg]) -> (String, [AnyObject]) {
+    let u = Array(format.unicodeScalars)
+    let mods = "0123456789.-+ #'hlqLzjt".unicodeScalars
+    var out = String.UnicodeScalarView()
+    var objs: [AnyObject] = []
+    var i = 0
+    while i < u.count {
+        guard u[i] == "%", i + 1 < u.count else { out.append(u[i]); i += 1; continue }
+        if u[i + 1] == "%" { out.append(contentsOf: "%%".unicodeScalars); i += 2; continue }
+        var j = i + 1
+        while j < u.count, mods.contains(u[j]) { j += 1 }   // flags, largura, precisão e tamanho (%ld, %.2f...)
+        guard j < u.count else { out.append(contentsOf: u[i...]); break }
+        out.append(contentsOf: (u[j] == "K" ? "%K" : "%@").unicodeScalars)
+        objs.append(objs.count < args.count ? _mosObject(args[objs.count]) : NSNull() as AnyObject)
+        i = j + 1
+    }
+    return (String(out), objs)
+}
+
 extension String {
     // assinaturas da Apple (__shared entra no nome mangled)
     public init(format: __shared String, _ arguments: CVarArg...) {

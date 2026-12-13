@@ -28,6 +28,20 @@ extension NSCoder {
     }
 }
 
+// MARK: - NSKeyedUnarchiver
+
+extension NSKeyedUnarchiver {
+    public static func unarchivedObject<DecodedObjectType>(ofClass cls: DecodedObjectType.Type, from data: Data) throws -> DecodedObjectType?
+        where DecodedObjectType: NSObject, DecodedObjectType: NSCoding {
+        do {
+            return try __unarchivedObject(of: cls as AnyClass, from: data._bridgeToObjectiveC()) as? DecodedObjectType
+        } catch let e as NSError where e.domain.isEqual(_mosNSString("Foundation._GenericObjCError")) {
+            // nil sem NSError (o importador lança o erro genérico): no macOS é nil, sem erro
+            return nil
+        }
+    }
+}
+
 // MARK: - NSFileManager
 
 extension NSFileManager {

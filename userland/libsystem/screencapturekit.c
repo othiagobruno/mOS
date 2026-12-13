@@ -930,4 +930,6 @@ void cx_screencapturekit_init(void) {
     add("SCScreenshotManager", "captureImageWithFilter:configuration:completionHandler:", (void *)shot_image, 1);
     add("SCScreenshotManager", "captureSampleBufferWithFilter:configuration:completionHandler:", (void *)shot_sample, 1);
     add("SCScreenshotManager", "captureImageInRect:completionHandler:", (void *)shot_rect, 1);
+    /* seletor de conteúdo, gravação em arquivo e SCStream addRecordingOutput: (sck_picker_recording.c) */
+    { void cx_sck_picker_recording_init(void); cx_sck_picker_recording_init(); }
 }

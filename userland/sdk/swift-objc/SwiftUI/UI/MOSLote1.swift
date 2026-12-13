@@ -333,6 +333,7 @@ struct _MOSSearchable: ViewModifier {
             HStack(spacing: 4) {
                 Text("⌕").foregroundColor(.secondary)
                 TextField(text: text, prompt: prompt) { prompt ?? Text("Buscar") }
+                    .environment(\._mosSubmitTrigger, .search)   // Return roda os onSubmit(of: .search)
             }
             .padding(.horizontal, 8).padding(.vertical, 4)
             .background(RoundedRectangle(cornerRadius: 6).fill(Color.gray.opacity(0.12)))

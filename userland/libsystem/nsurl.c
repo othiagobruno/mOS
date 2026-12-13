@@ -425,6 +425,7 @@ static void frame_class_init(void) {
     cx_add_method(&NSThemeFrame_c, "rightMouseDown:", (void *)tf_event);
     extern void *class_replaceMethod(cx_class_t *c, SEL s, void *imp, const char *types);
     orig_superview = (id (*)(id, SEL))class_replaceMethod(view, sel_registerName("superview"), (void *)v_superview_frame, "@@:");
+    { void cx_theme_widget_init(void); cx_theme_widget_init(); }   /* _NSThemeWidget (appkit_themewidget.c) */
 }
 
 /* KVO do NSObject: kvo.c */
@@ -522,7 +523,7 @@ void cx_darwin_init(void) {
     cx_foundation_more_init();                  /* o resto do Foundation (classes e símbolos que os apps importam) */
     { void cx_urlsession_init(void); cx_urlsession_init(); }   /* NSURLSession, cookies, cache (nsurlsession.c) */
     extern void cx_coreml_init(void);
-    cx_coreml_init();                           /* MLDictionaryFeatureProvider (voz do OpenBot) */
+    cx_coreml_init();                           /* CoreML sem runtime de modelos (coreml.c) */
     extern void **cx_tsd(void);
     cx_tsd();                                   /* GS da thread principal antes do código do app */
     extern int cx_main_tid;

@@ -63,7 +63,7 @@ extension CGColor {
     @_alwaysEmitIntoClient public var alpha: CGFloat { CGColorGetAlpha(self) }
     @_alwaysEmitIntoClient public var colorSpace: CGColorSpace? { CGColorGetColorSpace(self)?.takeUnretainedValue() }
     @_alwaysEmitIntoClient public var numberOfComponents: Int { Int(CGColorGetNumberOfComponents(self)) }
-    // Símbolo de dylib (ABI estável). O OpenBot importa este getter de libswiftCoreGraphics;
+    // Símbolo de dylib (ABI estável). Os binários importam este getter de libswiftCoreGraphics;
     // @_alwaysEmitIntoClient não o exportava.
     public var components: [CGFloat]? {
         guard let p = CGColorGetComponents(self) else { return nil }
@@ -119,13 +119,14 @@ extension _MOSCFFactoryInitializable where Self == CGMutablePath {
     @_alwaysEmitIntoClient public init() { self = _mosTake(CGPathCreateMutable()) }
 }
 extension CGMutablePath {
-    @_alwaysEmitIntoClient public func addLine(to point: CGPoint, transform: CGAffineTransform = .identity) {
+    // addLine, addQuadCurve, addCurve e addArc(center:...) têm símbolo próprio no libswiftCoreGraphics da Apple (os
+    // binários os importam): aqui também, sem @_alwaysEmitIntoClient
+    public func addLine(to point: CGPoint, transform: CGAffineTransform = .identity) {
         var t = transform; CGPathAddLineToPoint(self, &t, point.x, point.y)
     }
-    @_alwaysEmitIntoClient public func addQuadCurve(to end: CGPoint, control: CGPoint, transform: CGAffineTransform = .identity) {
+    public func addQuadCurve(to end: CGPoint, control: CGPoint, transform: CGAffineTransform = .identity) {
         var t = transform; CGPathAddQuadCurveToPoint(self, &t, control.x, control.y, end.x, end.y)
     }
-    @_alwaysEmitIntoClient
     public func addCurve(to end: CGPoint, control1: CGPoint, control2: CGPoint, transform: CGAffineTransform = .identity) {
         var t = transform; CGPathAddCurveToPoint(self, &t, control1.x, control1.y, control2.x, control2.y, end.x, end.y)
     }
@@ -143,7 +144,6 @@ extension CGMutablePath {
     public func addRoundedRect(in rect: CGRect, cornerWidth: CGFloat, cornerHeight: CGFloat, transform: CGAffineTransform = .identity) {
         var t = transform; CGPathAddRoundedRect(self, &t, rect, cornerWidth, cornerHeight)
     }
-    @_alwaysEmitIntoClient
     public func addArc(center: CGPoint, radius: CGFloat, startAngle: CGFloat, endAngle: CGFloat, clockwise: Bool,
                        transform: CGAffineTransform = .identity) {
         var t = transform; CGPathAddArc(self, &t, center.x, center.y, radius, startAngle, endAngle, clockwise)
@@ -187,4 +187,19 @@ extension CGContext {
     @_alwaysEmitIntoClient public func saveGState() { _mosCGContextSaveGState(self) }
     @_alwaysEmitIntoClient public func restoreGState() { _mosCGContextRestoreGState(self) }
     @_alwaysEmitIntoClient public func makeImage() -> CGImage? { _mosCGBitmapContextCreateImage(self)?.takeRetainedValue() }
+}
+
+// CGContext.move(to:), addLine(to:) e textPosition: com símbolo próprio, como no libswiftCoreGraphics da Apple
+@_silgen_name("CGContextMoveToPoint") internal func _mosCGContextMoveToPoint(_ c: CGContext, _ x: CGFloat, _ y: CGFloat)
+@_silgen_name("CGContextAddLineToPoint") internal func _mosCGContextAddLineToPoint(_ c: CGContext, _ x: CGFloat, _ y: CGFloat)
+@_silgen_name("CGContextSetTextPosition") internal func _mosCGContextSetTextPosition(_ c: CGContext, _ x: CGFloat, _ y: CGFloat)
+@_silgen_name("CGContextGetTextPosition") internal func _mosCGContextGetTextPosition(_ c: CGContext) -> CGPoint
+
+extension CGContext {
+    public func move(to point: CGPoint) { _mosCGContextMoveToPoint(self, point.x, point.y) }
+    public func addLine(to point: CGPoint) { _mosCGContextAddLineToPoint(self, point.x, point.y) }
+    public var textPosition: CGPoint {
+        get { _mosCGContextGetTextPosition(self) }
+        set { _mosCGContextSetTextPosition(self, newValue.x, newValue.y) }
+    }
 }

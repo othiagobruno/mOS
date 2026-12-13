@@ -52,7 +52,7 @@ extension CGContext {
     }
 }
 
-// MARK: - caminhos (o helper "Computer Use" do Grok Bot desenha o realce do cursor com eles)
+// MARK: - caminhos (CGPathFillRule, CGContext.fillPath, CGMutablePath.move/addArc(tangent1End:...))
 
 public enum CGPathFillRule: Int, Sendable {
     case winding

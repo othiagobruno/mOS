@@ -9,9 +9,16 @@
 #   zig 0.17.1 ELF (MOS_ZIG ou .tools/zig-*/zig)
 #   swift-frontend 6.4.2 (SWIFTC, ou .tools/swift-6.4.2/usr/bin/swift-frontend)
 #   fonte swift-6.4.2-RELEASE (SWIFT_SRC ou .tools/swift-src)
-# Se o dylib real já existe, para. MOS_SWIFT_REBUILD=1 refaz.
-# Sem toolchain: avisa e sai 0 (o stage completa com stub). Com toolchain e erro de compilação: sai 1.
-set -eu
+# Se o dylib real e os módulos pequenos (lista "pequenos" abaixo) já existem, para. MOS_SWIFT_REBUILD=1 refaz.
+# Sem toolchain: avisa e sai 0 (o stage completa com stub). Com toolchain e erro de compilação: sai 1, e o trap ERR
+# diz a etapa, a linha, o comando e o código de saída (antes o set -e saía calado: o log acabava nos warnings).
+set -eEu
+etapa=início
+_err_dito=
+trap 'rc=$?; if [ -z "$_err_dito" ]; then _err_dito=1
+    echo "build-libswift-real: ERRO na etapa \"$etapa\" (linha $LINENO, código $rc): $BASH_COMMAND" >&2
+    if [ "$rc" -ge 128 ]; then echo "build-libswift-real: morto pelo sinal $((rc - 128)) (9 = SIGKILL: falta de memória?)" >&2; fi
+fi' ERR
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 . "$root/tools/zig-link.sh"   # zig_link: no macOS, refaz com o clang do Xcode quando o linker do zig cai
 case "${MOS_ARCH:-x86_64}" in
@@ -22,9 +29,23 @@ esac
 smod=${st%26}   # nome do módulo no .swiftmodule: x86_64-apple-macos / arm64-apple-macos
 dest="$objc/dylib/usr/lib/swift"
 core="$dest/libswiftCore.dylib"
+# overlays dos módulos C que o SDK do macOS 15+ separou do Darwin: cada um só exporta o __swift_FORCE_LOAD_$_swift<X>
+# (libswift_errno.tbd...). O _Builtin_float é o float.swift.gyb do fonte (FLT_*, DBL_*, LDBL_* com ABI Darwin).
+pequenos="_Builtin_float _errno _math _signal _stdio _time sys_time unistd"
+falta_pequeno=
+for m in $pequenos; do
+    if [ ! -f "$dest/libswift$m.dylib" ] || grep -a -q 'STUB mOS libswift' "$dest/libswift$m.dylib"; then
+        falta_pequeno=$m
+    fi
+done
 if [ -z "${MOS_SWIFT_REBUILD:-}" ] && [ -f "$core" ] && ! grep -a -q 'STUB mOS libswift' "$core"; then
-    echo "libswift real já está em $dest (MOS_SWIFT_REBUILD=1 para refazer)"
-    exit 0
+    if [ -z "$falta_pequeno" ]; then
+        echo "libswift real já está em $dest (MOS_SWIFT_REBUILD=1 para refazer)"
+        exit 0
+    fi
+    # só faltam os módulos pequenos (árvore de antes deles): reaproveita a stdlib e o runtime já compilados
+    if [ -f "$objc/swiftCore.o" ]; then MOS_SWIFT_SKIP_CORE=1; fi
+    echo "libswift real em $dest sem libswift$falta_pequeno.dylib: refaz o resto"
 fi
 
 zig=${MOS_ZIG:-}
@@ -53,8 +74,16 @@ out="$objc/overlays"
 inc="$objc/sdk/include"
 sdk="$root/userland/sdk/swift-objc"
 shims="$src/stdlib/public/SwiftShims/swift/shims"
-res=/tmp/mos-swift-resdir
-mkdir -p "$objc/Swift.swiftmodule" "$out" "$objc/modcache" "$objc/overlays-src" "$objc/concurrency-src" "$objc/runtime" "$dest" "$src/gen/stubs" "$src/include/swift/Runtime"
+# arquivos de trabalho dentro da árvore do alvo, não em /tmp: dois checkouts (ou x86_64 e arm64) rodando ao mesmo
+# tempo apagavam o resource-dir e trocavam a lista de fontes um do outro no meio do swift-frontend
+wrk="$objc/tmp"
+res="$wrk/resdir"
+dalvo=${st##*macos}   # versão do -target (26): teto do StdlibDeploymentTarget, como o CMake faz
+# plugins de macro do toolchain (libSwiftMacros: os @_SwiftifyImport... da stdlib). O driver passa -plugin-path; aqui
+# o frontend é chamado direto e, sem isso, avisa "plugin for module 'SwiftMacros' not found"
+plug=()
+if [ -d "$tc/host/plugins" ]; then plug=(-plugin-path "$tc/host/plugins"); fi
+mkdir -p "$wrk" "$objc/Swift.swiftmodule" "$out" "$objc/modcache" "$objc/overlays-src" "$objc/concurrency-src" "$objc/runtime" "$dest" "$src/gen/stubs" "$src/include/swift/Runtime"
 
 echo "build-libswift-real: $fe"
 rm -rf "$res"
@@ -85,9 +114,12 @@ cat > "$src/include/swift/Runtime/CMakeConfig.h" << 'EOF'
 #endif
 EOF
 
-python3 - "$src" << 'PY'
+etapa="lista de fontes da stdlib"
+python3 - "$src" "$wrk" "$dalvo" "$root" << 'PY'
 import pathlib, re, sys
 src = pathlib.Path(sys.argv[1])
+wrk = pathlib.Path(sys.argv[2])
+alvo = tuple(int(x) for x in sys.argv[3].split("."))
 core = src / "stdlib/public/core"
 files = []
 for raw in (core / "CMakeLists.txt").read_text(errors="replace").splitlines():
@@ -99,6 +131,8 @@ for raw in (core / "CMakeLists.txt").read_text(errors="replace").splitlines():
         continue
     files.append(str(src / "gen" / f[:-4]) if f.endswith(".gyb") else str(core / f))
 files.append(str(core / "SIMDVector.swift"))
+# mOS: pré-especializações exportadas e acessores que o libswiftCore do macOS tem e o fonte aberto não traz
+files.append(str(pathlib.Path(sys.argv[4]) / "userland/sdk/swift-objc/Swift/Prespecializations.swift"))
 seen, out = set(), []
 for f in files:
     if f not in seen:
@@ -108,21 +142,46 @@ missing = [f for f in out if not pathlib.Path(f).is_file()]
 if missing:
     sys.stderr.write("fontes da stdlib ausentes: %s\n" % missing[:8])
     sys.exit(1)
-pathlib.Path("/tmp/mos-swift-files.txt").write_text("\n".join(out) + "\n")
-avail = []
-for line in (src / "utils/availability-macros.def").read_text().splitlines():
-    if line and not line.startswith("#"):
-        avail += ["-define-availability", line.split(":", 1)[0] + ":macOS 10.15"]
-pathlib.Path("/tmp/mos-swift-avail.txt").write_text("\n".join(avail) + "\n")
+(wrk / "swift-files.txt").write_text("\n".join(out) + "\n")
+# Macros de availability-macros.def. Para cada SwiftStdlib x.y o CMake (AddSwiftStdlib.cmake e
+# Runtimes/Core/cmake/modules/AvailabilityMacros.cmake) define também StdlibDeploymentTarget x.y, com a versão
+# limitada à do -target (9999 fica 9999). Sem ele o frontend avisa "unrecognized platform name
+# 'StdlibDeploymentTarget'" e ignora o @available inteiro.
+# Stdlib: tudo em macOS 10.15 (como antes), e o StdlibDeploymentTarget igual. _Concurrency: as versões reais.
+defs = [l.strip() for l in (src / "utils/availability-macros.def").read_text().splitlines()
+        if l.strip() and not l.strip().startswith("#")]
+def implantacao(d):
+    nome, plats = d.split(":", 1)
+    if not nome.startswith("SwiftStdlib "):
+        return None
+    sdt = "StdlibDeploymentTarget " + nome.split(" ", 1)[1]
+    m = re.search(r"(?:macOS|anyAppleOS)\s+([0-9]+(?:\.[0-9]+)*)", plats)
+    if m:
+        v = tuple(int(x) for x in m.group(1).split("."))
+        if v[0] != 9999 and v > alvo:
+            return sdt + ":macOS " + ".".join(map(str, alvo))
+    return sdt + ":" + plats
+stdlib, conc = [], []
+for d in defs:
+    curto = d.split(":", 1)[0] + ":macOS 10.15"
+    stdlib += ["-define-availability", curto]
+    conc += ["-define-availability", d]
+    i = implantacao(d)
+    if i:
+        stdlib += ["-define-availability", implantacao(curto)]
+        conc += ["-define-availability", i]
+(wrk / "swift-avail.txt").write_text("\n".join(stdlib) + "\n")
+(wrk / "conc-avail.txt").write_text("\n".join(conc) + "\n")
 print("stdlib: %d fontes" % len(out))
 PY
 
-mapfile -t FILES < /tmp/mos-swift-files.txt
-mapfile -t AVAIL < /tmp/mos-swift-avail.txt
+mapfile -t FILES < "$wrk/swift-files.txt"
+mapfile -t AVAIL < "$wrk/swift-avail.txt"
 feat="Macros FreestandingMacros Extern BitwiseCopyable ValueGenerics AddressableParameters AddressableTypes AllowUnsafeAttribute SuppressedAssociatedTypesWithDefaults Reparenting Lifetimes BorrowAndMutateAccessors BorrowInout LifetimeDependence"
 fargs=()
 for x in $feat; do fargs+=(-enable-experimental-feature "$x"); done
 
+etapa=stdlib
 echo "==> stdlib"
 if [ -n "${MOS_SWIFT_SKIP_CORE:-}" ] && [ -f "$objc/swiftCore.o" ]; then
     echo "stdlib: reusa $objc/swiftCore.o"
@@ -134,11 +193,12 @@ else
     -strict-memory-safety -Xcc -Wno-nullability-completeness -Xcc -DSWIFT_OBJC_INTEROP=1 \
     -D SWIFT_ENABLE_REFLECTION -D SWIFT_RUNTIME_OS_VERSIONING -D SWIFT_STDLIB_ENABLE_VECTOR_TYPES \
     -D SWIFT_STDLIB_HAS_COMMANDLINE -D SWIFT_STDLIB_HAS_STDIN \
-    -enable-library-evolution "${fargs[@]}" "${AVAIL[@]}" \
+    -enable-library-evolution "${fargs[@]}" "${AVAIL[@]}" "${plug[@]}" \
     -emit-module-path "$objc/Swift.swiftmodule/$smod.swiftmodule" \
     -o "$objc/swiftCore.o" "${FILES[@]}"
 fi
 
+etapa="runtime C++"
 echo "==> runtime C++"
 if [ -n "${MOS_SWIFT_SKIP_CORE:-}" ] && ls "$objc/runtime/"*.o >/dev/null 2>&1; then
     echo "runtime: reusa objetos"
@@ -149,10 +209,12 @@ root, zig, src, objc = map(pathlib.Path, sys.argv[1:5])
 zt = sys.argv[5]
 rt = src / "stdlib/public/runtime"
 out = objc / "runtime"
-skip = {"ImageInspectionELF","ImageInspectionCOFF","ImageInspectionStatic","ImageInspectionWasm","WindowsUnicode","Backtrace","BacktraceUtils","CrashHandlerMacOS","CrashHandlerLinux","CrashHandlerWindows","SwiftRT-COFF","SwiftRT-ELF-WASM","Leaks"}
+skip = {"ImageInspectionELF","ImageInspectionCOFF","ImageInspectionStatic","ImageInspectionWasm","WindowsUnicode","CrashHandlerLinux","CrashHandlerWindows","SwiftRT-COFF","SwiftRT-ELF-WASM","Leaks"}
 files = [p for p in sorted(rt.glob("*.cpp")) if p.stem not in skip]
 files += [p for p in sorted(rt.glob("*.mm")) if p.stem != "Leaks"]
 files.append(src / "stdlib/public/CompatibilityOverride/CompatibilityOverride.cpp")
+# _swift_stdlib_overrideUnsafeArgvArgc (CommandLine.arguments)
+files.append(src / "stdlib/public/CommandLineSupport/CommandLine.cpp")
 files += sorted((src / "lib/Demangling").glob("*.cpp"))
 files += sorted((src / "stdlib/public/LLVMSupport").glob("*.cpp"))
 files += [p for p in sorted((src / "lib/Threading").glob("*.cpp")) if p.stem in ("Pthreads", "ThreadSanitizer")]
@@ -161,18 +223,28 @@ for p in sorted((src / "stdlib/public/stubs").glob("*.cpp")):
         continue
     files.append(p)
 files += sorted((src / "stdlib/public/stubs").glob("*.mm"))
+# swift_stdlib_NSStringHashValue*: compilado com ARC, como na Apple
+files += sorted((src / "stdlib/public/stubs").glob("*.m"))
 gen = src / "gen/stubs/SwiftNativeNSXXXBase.mm"
 if gen.is_file():
     files.append(gen)
 files += sorted((src / "stdlib/public/stubs/Unicode").glob("*.cpp"))
-defs = ["-DswiftCore_EXPORTS","-DSWIFT_RUNTIME","-DSWIFT_OBJC_INTEROP=1","-DSWIFT_THREADING_PTHREADS","-DSWIFT_LIBRARY_EVOLUTION=1","-DSWIFT_TARGET_LIBRARY_NAME=swiftRuntimeCore","-DSWIFT_STDLIB_HAS_TYPE_PRINTING=1","-DSWIFT_ENABLE_REFLECTION=1","-DLLVM_DISABLE_ABI_BREAKING_CHECKS_ENFORCING=1","-DSWIFT_RUNTIME_ENABLE_LEAK_CHECKER=0","-DSWIFT_STDLIB_HAS_DLADDR","-DSWIFT_STDLIB_OVERRIDABLE_RETAIN_RELEASE=1","-DSWIFT_STDLIB_HAS_STDIN","-DSWIFT_STDLIB_HAS_ENVIRON","-DSWIFT_STDLIB_HAS_LOCALE","-DSWIFT_STDLIB_ENABLE_UNICODE_DATA=1","-DSWIFT_INLINE_NAMESPACE=__runtime","-DSWIFT_RUNTIME_OS_VERSIONING=0","-DNDEBUG"]
+# mOS: o que o libswiftCore do macOS exporta e o fonte aberto não traz (userland/sdk/swift-objc/Swift)
+files.append(root / "userland/sdk/swift-objc/Swift/mos_runtime_stubs.c")
+defs = ["-DswiftCore_EXPORTS","-DSWIFT_RUNTIME","-DSWIFT_OBJC_INTEROP=1","-DSWIFT_THREADING_PTHREADS","-DSWIFT_LIBRARY_EVOLUTION=1","-DSWIFT_TARGET_LIBRARY_NAME=swiftRuntimeCore","-DSWIFT_STDLIB_HAS_TYPE_PRINTING=1","-DSWIFT_ENABLE_REFLECTION=1","-DLLVM_DISABLE_ABI_BREAKING_CHECKS_ENFORCING=1","-DSWIFT_RUNTIME_ENABLE_LEAK_CHECKER=0","-DSWIFT_STDLIB_HAS_DLADDR","-DSWIFT_STDLIB_OVERRIDABLE_RETAIN_RELEASE=1","-DSWIFT_STDLIB_HAS_STDIN","-DSWIFT_STDLIB_HAS_ENVIRON","-DSWIFT_STDLIB_HAS_LOCALE","-DSWIFT_STDLIB_ENABLE_UNICODE_DATA=1","-DSWIFT_INLINE_NAMESPACE=__runtime","-DSWIFT_RUNTIME_OS_VERSIONING=0","-DNDEBUG","-DSWIFT_STDLIB_ENABLE_VECTOR_TYPES=1"]
 inc = ["-I"+str(src/"include"),"-I"+str(src/"stdlib/include"),"-I"+str(src/"stdlib/public/SwiftShims"),"-I"+str(src/"stdlib/public"),"-I"+str(rt),"-I"+str(root/"userland/sdk/objc/include")]
 fl = ["-target",zt,"-std=c++20","-O2","-fno-exceptions","-fno-rtti","-ffunction-sections","-fno-sanitize=all","-w","-c"]
 bad = 0
 for f in files:
     o = out / (f.parent.name + "_" + f.stem + ".o")
     lang = ["-x","objective-c++","-fobjc-runtime=macosx-14.0"] if f.suffix == ".mm" else []
-    r = subprocess.run([str(zig),"c++",*lang,*fl,*defs,*inc,str(f),"-o",str(o)], capture_output=True, text=True)
+    if f.suffix == ".c":
+        cmd = [str(zig),"cc","-target",zt,"-O2","-w","-c",str(f),"-o",str(o)]
+    elif f.suffix == ".m":
+        cmd = [str(zig),"cc","-x","objective-c","-fobjc-arc","-fobjc-runtime=macosx-14.0","-target",zt,"-O2","-w","-c",*defs,*inc,str(f),"-o",str(o)]
+    else:
+        cmd = [str(zig),"c++",*lang,*fl,*defs,*inc,str(f),"-o",str(o)]
+    r = subprocess.run(cmd, capture_output=True, text=True)
     if r.returncode:
         bad += 1
         err = [ln for ln in ((r.stderr or "") + (r.stdout or "")).splitlines() if "error:" in ln][:2]
@@ -198,6 +270,7 @@ link_one() {
     echo "$name: $(wc -c < "$dest/$name.dylib") bytes"
 }
 
+etapa="link do libswiftCore"
 echo "==> libswiftCore"
 # lista em array: o caminho do repo pode ter espaço ("Área de trabalho")
 mapfile -t RTOBJS < <(find "$objc/runtime" -name '*.o' | sort)
@@ -282,11 +355,79 @@ ov CoreGraphics -import-underlying-module "$objc/overlays-src/CGFloat.swift" "$s
 ov os -import-underlying-module "$sdk"/os/*.swift
 "$zig" cc -target "$zt" -O2 -c "$sdk/Metal/mos_mtl_modify.c" -o "$out/mos_mtl_modify.o"
 ov Metal -import-underlying-module "$sdk/Metal/MTLBuffer.swift"
-for m in _Builtin_float simd XPC QuartzCore IOKit OSLog Spatial CoreAudio CoreImage CoreMIDI QuickLookUI; do
+# XPC: XPC_TYPE_*, XPC_ERROR_*, XPC_BOOL_* do overlay do projeto Swift, sobre o xpc.c do libSystem (sem módulo C do
+# XPC no include: os endereços vêm por dlsym)
+ov XPC "$sdk"/XPC/*.swift
+for m in _Builtin_float QuartzCore IOKit OSLog Spatial CoreAudio CoreImage CoreMIDI QuickLookUI; do
     printf '%s\n' "// módulo vazio: só o _swift_FORCE_LOAD" > "$objc/overlays-src/$m.swift"
     ov "$m" "$objc/overlays-src/$m.swift"
 done
 
+# --- simd: o overlay aberto do Swift 5.2.5 (simd.swift.gyb, Quaternion.swift.gyb; tools/fetch-swift-toolchain.sh)
+# mais a matemática por elemento do mOS (userland/sdk/swift-objc/simd). O _descriptionAsArray dos SIMD2/3/4 é
+# @usableFromInline no SDK (o .tbd exporta o getter). -D__CLANG_TGMATH_H: o <simd/math.h> inclui o <tgmath.h>, e o
+# do clang (resource-dir) redefiniria os __tg_* do da Apple, que vem pelo submódulo Darwin.C.tgmath.
+ov525="$root/.tools/swift-overlays-525/stdlib/public/Darwin"
+etapa="overlay simd"
+simd_ok=
+if [ -f "$ov525/simd/simd.swift.gyb" ]; then
+    for g in "$ov525/simd/simd.swift.gyb" "$ov525/simd/Quaternion.swift.gyb" "$sdk/simd/SIMDMath.swift.gyb"; do
+        python3 "$src/utils/gyb.py" -o "$objc/overlays-src/$(basename "$g" .gyb)" "$g"
+    done
+    sed -i 's/^internal extension SIMD\([234]\) {/extension SIMD\1 {\n  @usableFromInline/' "$objc/overlays-src/simd.swift"
+    if ov simd -import-underlying-module -Xcc -D__CLANG_TGMATH_H "$objc/overlays-src/simd.swift" \
+        "$objc/overlays-src/Quaternion.swift" "$objc/overlays-src/SIMDMath.swift"; then
+        simd_ok=1
+    fi
+fi
+if [ -z "$simd_ok" ]; then
+    echo "aviso: overlay simd do fonte 5.2.5 não compilou (ou falta .tools/swift-overlays-525); fica o módulo vazio" >&2
+    printf '%s\n' "// módulo vazio: só o _swift_FORCE_LOAD" > "$objc/overlays-src/simd.swift"
+    ov simd "$objc/overlays-src/simd.swift"
+fi
+
+# --- _Builtin_float e os módulos C pequenos (lista "pequenos" no topo) ---
+# _Builtin_float: o stdlib/public/ClangOverlays/float.swift.gyb do fonte, com -module-abi-name Darwin como o
+# ClangOverlays/CMakeLists.txt faz no Darwin (os FLT_*/DBL_*/LDBL_* saem $s6Darwin..., os nomes do .tbd do SDK). Ele
+# substitui o módulo vazio do laço acima em $out; se não compilar, o vazio fica (o FORCE_LOAD continua). O
+# linker-support/magic-symbols-for-install-name.c (só $ld$previous para o ld64) não entra: não muda nada em runtime.
+# _errno, _math, _signal, _stdio, _time, sys_time, unistd: no SDK cada libswift<X>.tbd só exporta o
+# __swift_FORCE_LOAD_$_swift<X>; aqui é o mesmo módulo Swift sem API. O .swiftmodule deles não vai para $out (nem
+# para pasta nenhuma de -I): um módulo Swift vazio com o nome do módulo clang esconderia o <errno.h>, o <stdio.h>...
+# dos overlays seguintes. Falha aqui só avisa: não pode derrubar o _Concurrency e as dylibs que vêm depois.
+etapa="_Builtin_float e módulos C pequenos"
+echo "==> _Builtin_float e módulos C pequenos"
+peq="$objc/pequenos"
+rm -rf "$peq"
+mkdir -p "$peq"
+if python3 "$src/utils/gyb.py" -o "$peq/float.swift" "$src/stdlib/public/ClangOverlays/float.swift.gyb" &&
+   "$fe" -frontend -c -target "$st" -resource-dir "$res" \
+       -module-name _Builtin_float -module-abi-name Darwin -parse-as-library -swift-version 5 -O \
+       -enable-library-evolution -I "$objc" -module-cache-path "$objc/modcache" \
+       -disable-implicit-concurrency-module-import -disable-implicit-string-processing-module-import \
+       -Xcc "-isystem$inc" -Xcc -Wno-nullability-completeness \
+       -emit-module-path "$peq/_Builtin_float.swiftmodule" -o "$peq/_Builtin_float.o" \
+       -module-link-name swift_Builtin_float -autolink-force-load "$peq/float.swift"; then
+    cp "$peq/_Builtin_float.o" "$out/_Builtin_float.o"
+    cp "$peq/_Builtin_float.swiftmodule" "$out/_Builtin_float.swiftmodule"
+    echo "_Builtin_float: float.swift.gyb do fonte"
+else
+    echo "aviso: _Builtin_float do fonte não compilou; fica o módulo vazio (só o FORCE_LOAD)" >&2
+fi
+for m in $pequenos; do
+    [ "$m" = _Builtin_float ] && continue
+    printf '%s\n' "// overlay sem API: só o __swift_FORCE_LOAD_\$_swift$m, como no libswift$m.tbd do SDK" > "$peq/$m.swift"
+    if ! "$fe" -frontend -c -target "$st" -resource-dir "$res" \
+        -module-name "$m" -parse-as-library -swift-version 5 -O \
+        -enable-library-evolution -I "$objc" -module-cache-path "$objc/modcache" \
+        -disable-implicit-concurrency-module-import -disable-implicit-string-processing-module-import \
+        -module-link-name "swift$m" -autolink-force-load -o "$peq/$m.o" "$peq/$m.swift"; then
+        echo "aviso: módulo $m não compilou; libswift$m.dylib fica de fora" >&2
+        rm -f "$peq/$m.o"
+    fi
+done
+
+etapa=_Concurrency
 echo "==> _Concurrency"
 ccdir="$src/stdlib/public/Concurrency"
 okc=0
@@ -321,25 +462,20 @@ done
 for g in Task+init.swift.gyb TaskGroup+addTask.swift.gyb Task+immediate.swift.gyb; do
     python3 "$src/utils/gyb.py" -o "$objc/concurrency-src/${g%.gyb}" "$ccdir/$g"
 done
-python3 - "$ccdir" "$objc/concurrency-src" << 'PY'
+python3 - "$ccdir" "$objc/concurrency-src" "$wrk" << 'PY'
 import re, pathlib, sys
-cc, gen = map(pathlib.Path, sys.argv[1:3])
+cc, gen, wrk = map(pathlib.Path, sys.argv[1:4])
 m = re.search(r"set\(SWIFT_RUNTIME_CONCURRENCY_SWIFT_SOURCES(.*?)\)", (cc / "CMakeLists.txt").read_text(), re.S)
 files = [str(cc / t) for t in m.group(1).split() if t.endswith(".swift")]
 for extra in ("DispatchExecutor.swift", "CFExecutor.swift", "ExecutorImpl.swift"):
     files.append(str(cc / extra))
 files += [str(p) for p in gen.glob("*.swift")]
-src = cc.parents[2]
-avail = []
-for line in (src / "utils/availability-macros.def").read_text().splitlines():
-    if line and not line.startswith("#"):
-        avail += ["-define-availability", line.strip()]
-pathlib.Path("/tmp/mos-conc-files.txt").write_text("\n".join(files) + "\n")
-pathlib.Path("/tmp/mos-conc-avail.txt").write_text("\n".join(avail) + "\n")
+# as macros de disponibilidade (com o StdlibDeploymentTarget) saem do passo da stdlib, em $wrk/conc-avail.txt
+(wrk / "conc-files.txt").write_text("\n".join(files) + "\n")
 print("concurrency: %d fontes" % len(files))
 PY
-mapfile -t CFILES < /tmp/mos-conc-files.txt
-mapfile -t CAVAIL < /tmp/mos-conc-avail.txt
+mapfile -t CFILES < "$wrk/conc-files.txt"
+mapfile -t CAVAIL < "$wrk/conc-avail.txt"
 cfargs=()
 for x in IsolatedAny AllowUnsafeAttribute Extern Macros FreestandingMacros BitwiseCopyable Lifetimes LifetimeDependence \
     SuppressedAssociatedTypesWithDefaults AddressableParameters AddressableTypes ValueGenerics; do
@@ -351,16 +487,19 @@ done
     -disable-implicit-concurrency-module-import -disable-implicit-string-processing-module-import \
     -I "$objc" -I "$out" -I "$shims" -I "$ccdir/InternalShims" -module-cache-path "$objc/modcache" \
     -Xcc "-isystem$inc" -Xcc -DMOS_SWIFT_OBJC=1 -Xcc -Wno-nullability-completeness \
-    -module-link-name swift_Concurrency -autolink-force-load "${cfargs[@]}" "${CAVAIL[@]}" \
+    -module-link-name swift_Concurrency -autolink-force-load "${cfargs[@]}" "${CAVAIL[@]}" "${plug[@]}" \
     -emit-module-path "$out/_Concurrency.swiftmodule" -o "$out/_Concurrency.o" "${CFILES[@]}"
 # o Dispatch importa o _Concurrency (DispatchSerialQueue como SerialExecutor): vem depois dele
 ov Dispatch -import-underlying-module "$sdk"/Dispatch/*.swift
 
+etapa="link das dylibs"
 echo "==> dylibs"
 link_one libswiftDarwin "$out/Darwin.o" "$out/_Builtin_float.o"
 link_one libswiftObjectiveC "$out/ObjectiveC.o"
-link_one libswiftCoreFoundation "$out/CoreFoundation.o"
 link_one libswiftCoreGraphics "$out/CoreGraphics.o"
+# no SDK o CGFloat ($s12CoreGraphics7CGFloatV...) é do libswiftCoreFoundation; aqui ele sai do overlay CoreGraphics.
+# O libswiftCoreFoundation depende do libswiftCoreGraphics para o carregador trazê-lo junto (busca plana acha o CGFloat)
+link_one libswiftCoreFoundation "$out/CoreFoundation.o" "$dest/libswiftCoreGraphics.dylib"
 # o overlay os (os_log, OSLogType.fault...) era compilado e nunca ligado: os apps caíam no stub do libSystem
 link_one libswiftos "$out/os.o"
 link_one libswiftMetal "$out/Metal.o" "$out/mos_mtl_modify.o"
@@ -374,6 +513,18 @@ link_one libswift_Concurrency "$out/_Concurrency.o" "${CCOBJS[@]}"
 link_one libswiftDispatch "$out/Dispatch.o" "$dest/libswift_Concurrency.dylib"
 for m in XPC QuartzCore IOKit OSLog Spatial CoreAudio CoreImage CoreMIDI QuickLookUI simd; do
     link_one "libswift$m" "$out/$m.o"
+done
+# os pequenos: o _Builtin_float ligado sozinho também (no SDK é dylib própria; o libswiftDarwin acima continua com
+# ele, como o $ld$previous do .tbd manda para quem foi ligado contra o SDK antigo)
+etapa="link dos módulos pequenos"
+for m in $pequenos; do
+    o="$peq/$m.o"
+    [ "$m" = _Builtin_float ] && o="$out/_Builtin_float.o"
+    [ -f "$o" ] || continue
+    link_one "libswift$m" "$o"
+    if ! grep -a -q "_swift_FORCE_LOAD_\$_swift$m" "$dest/libswift$m.dylib"; then
+        echo "aviso: libswift$m.dylib sem __swift_FORCE_LOAD_\$_swift$m" >&2
+    fi
 done
 echo "libswift real em $dest"
 if ! grep -a -q '_objc_addLoadImageFunc' "$dest/libswiftCore.dylib"; then

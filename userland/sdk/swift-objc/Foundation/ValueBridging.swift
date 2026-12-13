@@ -31,6 +31,23 @@ extension Data: _ObjectiveCBridgeable {
     }
 }
 
+// MARK: - Data: ABI antiga do append(contentsOf: [UInt8])
+
+// No swift-foundation este ponto de entrada só existe sob FOUNDATION_FRAMEWORK (Data.swift); os binários compilados
+// contra o Foundation de antes da troca pelos caminhos genéricos ainda o importam ($s10Foundation4DataV6append10contentsOfySays5UInt8VG_tF).
+extension Data {
+    @available(macOS, obsoleted: 1.0)
+    @available(iOS, obsoleted: 1.0)
+    @available(watchOS, obsoleted: 1.0)
+    @available(tvOS, obsoleted: 1.0)
+    @available(visionOS, obsoleted: 1.0)
+    @abi(mutating func append(contentsOf bytes: [UInt8]))
+    @usableFromInline
+    internal mutating func __legacy_append(contentsOf bytes: [UInt8]) {
+        self.append(contentsOf: bytes)
+    }
+}
+
 // MARK: - URL <-> NSURL
 
 extension URL: _ObjectiveCBridgeable {

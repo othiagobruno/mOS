@@ -306,6 +306,11 @@ __attribute__((swift_name("FileHandle")))
 /* ---- tipos do marco B: IndexSet, Notification, URLRequest, URLResourceValues, KVO, URLSession */
 typedef NSString *NSURLResourceKey NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(URLResourceKey);
 typedef NSString *NSNotificationName NS_TYPED_EXTENSIBLE_ENUM;
+/* URLResourceValues.ubiquitousItemDownloadingStatus (o tipo do valor; as constantes estão no fdn_consts.c) */
+typedef NSString *NSURLUbiquitousItemDownloadingStatus NS_STRING_ENUM NS_SWIFT_NAME(URLUbiquitousItemDownloadingStatus);
+FOUNDATION_EXPORT NSURLUbiquitousItemDownloadingStatus const NSURLUbiquitousItemDownloadingStatusNotDownloaded NS_SWIFT_NAME(URLUbiquitousItemDownloadingStatus.notDownloaded);
+FOUNDATION_EXPORT NSURLUbiquitousItemDownloadingStatus const NSURLUbiquitousItemDownloadingStatusDownloaded NS_SWIFT_NAME(URLUbiquitousItemDownloadingStatus.downloaded);
+FOUNDATION_EXPORT NSURLUbiquitousItemDownloadingStatus const NSURLUbiquitousItemDownloadingStatusCurrent NS_SWIFT_NAME(URLUbiquitousItemDownloadingStatus.current);
 
 typedef NS_ENUM(NSUInteger, NSURLRequestCachePolicy) {
     NSURLRequestUseProtocolCachePolicy = 0,
@@ -373,6 +378,26 @@ NS_SWIFT_NAME(URLSession)
 @property (class, readonly, strong) NSURLSession *sharedSession;
 - (NSURLSessionDataTask *)dataTaskWithRequest:(NSURLRequest *)request completionHandler:(void (^)(NSData * _Nullable data, NSURLResponse * _Nullable response, NSError * _Nullable error))completionHandler;
 - (NSURLSessionDataTask *)dataTaskWithURL:(NSURL *)url completionHandler:(void (^)(NSData * _Nullable data, NSURLResponse * _Nullable response, NSError * _Nullable error))completionHandler;
+@end
+
+/* WebSocket (nsurlsession.c): a mensagem ObjC e a tarefa; o enum URLSessionWebSocketTask.Message e o
+ * send/receive com ele são do overlay Swift (NSURLSession.swift da Apple), sobre estes métodos refinados */
+typedef NS_ENUM(NSInteger, NSURLSessionWebSocketMessageType) {
+    NSURLSessionWebSocketMessageTypeData = 0,
+    NSURLSessionWebSocketMessageTypeString = 1,
+};
+@interface NSURLSessionWebSocketMessage : NSObject
+- (instancetype)initWithData:(NSData *)data;
+- (instancetype)initWithString:(NSString *)string;
+@property (readonly) NSURLSessionWebSocketMessageType type;
+@property (nullable, readonly, copy) NSData *data;
+@property (nullable, readonly, copy) NSString *string;
+@end
+NS_SWIFT_NAME(URLSessionWebSocketTask)
+@interface NSURLSessionWebSocketTask : NSURLSessionTask
+- (void)sendMessage:(NSURLSessionWebSocketMessage *)message completionHandler:(void (^)(NSError * _Nullable error))completionHandler NS_SWIFT_NAME(__mosSend(_:completionHandler:));
+- (void)receiveMessageWithCompletionHandler:(void (^)(NSURLSessionWebSocketMessage * _Nullable message, NSError * _Nullable error))completionHandler NS_SWIFT_NAME(__mosReceive(completionHandler:));
+- (void)sendPingWithPongReceiveHandler:(void (^)(NSError * _Nullable error))pongReceiveHandler;
 @end
 
 /* ---- run loop, timer, centro de notificações e filas de operação (classes do libSystem: foundation.c,
@@ -508,6 +533,25 @@ FOUNDATION_EXPORT void NSLogv(NSString *format, va_list args) NS_FORMAT_FUNCTION
 @interface NSCoder : NSObject
 - (nullable id)decodeObjectForKey:(NSString *)key;
 - (nullable id)decodeObjectOfClass:(Class)aClass forKey:(NSString *)key;
+@end
+
+/* NSKeyedUnarchiver (foundation_more.c): o unarchivedObject(ofClass:from:) genérico é do overlay Swift (Coders.swift).
+ * Os mesmos métodos que o SwiftUI.framework usa (antes declarados em SwiftUI/sdk/Foundation/NSFoundationSwiftUI.h) */
+@interface NSKeyedUnarchiver : NSCoder
+- (nullable instancetype)initForReadingFromData:(NSData *)data error:(NSError **)error;
+@property BOOL requiresSecureCoding;
+- (void)finishDecoding;
++ (nullable id)unarchivedObjectOfClass:(Class)cls fromData:(NSData *)data error:(NSError **)error NS_REFINED_FOR_SWIFT;
++ (nullable id)unarchivedObjectOfClasses:(NSSet<Class> *)classes fromData:(NSData *)data error:(NSError **)error NS_REFINED_FOR_SWIFT;
++ (nullable id)unarchiveTopLevelObjectWithData:(NSData *)data error:(NSError **)error NS_SWIFT_NAME(unarchiveTopLevelObjectWithData(_:));
+@end
+
+/* NSPredicate (foundation_more.c): o init(format:_:) com CVarArg é do overlay Swift (Misc.swift), sobre o
+ * +predicateWithFormat:argumentArray: */
+@interface NSPredicate : NSObject <NSSecureCoding, NSCopying>
++ (NSPredicate *)predicateWithFormat:(NSString *)predicateFormat argumentArray:(nullable NSArray *)arguments;
++ (NSPredicate *)predicateWithValue:(BOOL)value;
+- (BOOL)evaluateWithObject:(nullable id)object;
 @end
 
 typedef NS_OPTIONS(NSUInteger, NSDirectoryEnumerationOptions) {

@@ -113,6 +113,17 @@ extension StringProtocol {
         _mosCompare(String(self), String(aString), [.caseInsensitive])
     }
 
+    /// o maior prefixo comum, com os caracteres de self (caseInsensitive/diacriticInsensitive comparam dobrados)
+    public func commonPrefix<T: StringProtocol>(with aString: T, options: String.CompareOptions = []) -> String {
+        var out = ""
+        var other = aString.makeIterator()
+        for c in self {
+            guard let d = other.next(), _mosFold(c, options) == _mosFold(d, options) else { break }
+            out.append(c)
+        }
+        return out
+    }
+
     public func localizedCompare<T: StringProtocol>(_ aString: T) -> ComparisonResult {
         _mosCompare(String(self), String(aString), [])
     }

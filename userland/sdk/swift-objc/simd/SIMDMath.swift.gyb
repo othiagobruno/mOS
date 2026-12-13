@@ -1,0 +1,49 @@
+// mOS — overlay Swift "simd": a matemática por elemento dos vetores (cos, exp, pow, isnan...) que o libswiftsimd do
+// SDK exporta e o overlay aberto do Swift 5.2.5 (stdlib/public/Darwin/simd) não tem. Escrito para o mOS com os nomes e
+// as assinaturas da interface pública do SDK; cada função chama o __tg_* de <simd/math.h>.
+// Os simd_floatN / simd_doubleN do C são os SIMDN<Float> / SIMDN<Double> do Swift.
+%{
+tipos = [('float', [2, 3, 4, 8, 16], 'int'), ('double', [2, 3, 4, 8], 'long')]
+unarias = ['acos', 'asin', 'atan', 'cos', 'sin', 'tan', 'cospi', 'sinpi', 'tanpi',
+           'acosh', 'asinh', 'atanh', 'cosh', 'sinh', 'tanh',
+           'exp', 'exp2', 'exp10', 'expm1', 'log', 'log2', 'log10', 'log1p',
+           'cbrt', 'erf', 'erfc', 'tgamma', 'lgamma', 'round']
+binarias = ['atan2', 'hypot', 'pow', 'fmod', 'remainder', 'nextafter']
+classes = ['isfinite', 'isinf', 'isnan', 'isnormal']
+}%
+
+import Swift
+import Darwin
+@_exported import simd
+
+% for (escalar, ns, mascara) in tipos:
+%   for n in ns:
+%     v = 'simd_%s%d' % (escalar, n)
+%     m = 'simd_%s%d' % (mascara, n)
+// --- ${v}
+%     for f in unarias:
+@_transparent public func ${f}(_ x: ${v}) -> ${v} { return __tg_${f}(x) }
+%     end
+%     for f in binarias:
+@_transparent public func ${f}(_ x: ${v}, _ y: ${v}) -> ${v} { return __tg_${f}(x, y) }
+%     end
+@_transparent public func fma(_ x: ${v}, _ y: ${v}, _ z: ${v}) -> ${v} { return __tg_fma(x, y, z) }
+%     for f in classes:
+@_transparent public func ${f}(_ x: ${v}) -> ${m} { return __tg_${f}(x) }
+%     end
+%     for f in ['sincos', 'sincospi']:
+@_transparent public func ${f}(_ x: ${v}) -> (sin: ${v}, cos: ${v}) {
+  var s = ${v}(), c = ${v}()
+  __tg_${f}(x, &s, &c)
+  return (s, c)
+}
+%     end
+
+%   end
+% end
+// --- quatérnios como chave de dicionário: o SDK exporta a conformidade Hashable de simd_quatf / simd_quatd
+% for q in ['simd_quatf', 'simd_quatd']:
+extension ${q}: Hashable {
+  public func hash(into hasher: inout Hasher) { hasher.combine(vector) }
+}
+% end

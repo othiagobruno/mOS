@@ -1,6 +1,6 @@
 # GPU AMD nativa (família Raven: Raven, Picasso, Raven2)
 
-Código em [kernel/dev/amdgpu/](../../../kernel/dev/amdgpu/) (~13 mil linhas). Alvo: a APU do PC de referência do
+Código em [kernel/dev/amdgpu/](../../../kernel/dev/amdgpu/) (~12,4 mil linhas). Alvo: a APU do PC de referência do
 projeto, Ryzen Embedded R2544, `1002:15d8` (Picasso). Registro de fases e dos valores do hardware:
 [docs/gpu-amd.md](../../gpu-amd.md).
 

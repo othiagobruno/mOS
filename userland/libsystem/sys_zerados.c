@@ -526,7 +526,6 @@ void getfsent(void) {}
 void mach_port_guard(void) {}
 void mach_port_set_mscount(void) {}
 void mach_port_unguard(void) {}
-void nftw$INODE64(void) {}
 void setfsent(void) {}
 void vm_read(void) {}
 void xpc_dictionary_get_audit_token(void) {}

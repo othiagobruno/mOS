@@ -15,7 +15,7 @@ flowchart TD
     EM --> WD["SetWatchdogTimer(0): desliga o watchdog do firmware"]
     WD --> VID["setup_video: escolhe modo GOP"]
     VID --> ACPI["find_acpi: RSDP (ACPI 2.0 antes de 1.0)"]
-    ACPI --> LF["load_files: copia \\mOS\\ para a RAM"]
+    ACPI --> LF["load_files: copia a pasta mOS do volume para a RAM"]
     LF --> STK["AllocatePages: pilha de 1 MiB"]
     STK --> EBS["GetMemoryMap + ExitBootServices<br/>até 8 tentativas"]
     EBS --> MAP["Converte o mapa de memória em regions[]"]

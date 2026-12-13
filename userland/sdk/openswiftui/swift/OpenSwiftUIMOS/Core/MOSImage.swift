@@ -88,6 +88,10 @@ package enum MOSImage {
     }
 
     package static func lookup(_ name: String, directory: String?) -> Found? {
+        // Image(nsImage:): o NSImage registrado é a própria alça (OpenSwiftUIMOS/Core/UI_PlatformImages.swift)
+        if let platform = MOSPlatformImages.lookup(name) {
+            return Found(handle: platform.handle, width: platform.width, height: platform.height, scale: 1)
+        }
         // [largura, altura, escala] devolvidos pela ponte (ponteiros explícitos: sem conversão &var implícita)
         var out: [Double] = [0, 0, 1]
         let handle: UnsafeMutableRawPointer? = out.withUnsafeMutableBufferPointer { o in

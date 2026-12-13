@@ -75,6 +75,10 @@ typedef CGPoint NSPoint;
 @interface NSImage : NSObject
 - (nullable instancetype)initWithContentsOfFile:(NSString *)fileName;
 + (nullable NSImage *)imageNamed:(NSString *)name;
+/* imagem vazia de um tamanho; lockFocusFlipped:/unlockFocus desenham nela (appkit_offscreen.c): ImageRenderer.nsImage */
+- (instancetype)initWithSize:(NSSize)size;
+- (void)lockFocusFlipped:(BOOL)flipped;
+- (void)unlockFocus;
 @property NSSize size;
 @end
 

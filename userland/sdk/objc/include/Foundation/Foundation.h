@@ -30,6 +30,8 @@ typedef struct _NSZone NSZone;
 - (const char *)UTF8String;
 - (NSUInteger)length;
 - (BOOL)isEqualToString:(NSString *)s;
+- (NSUInteger)hash;
+@property (readonly, copy) NSString *decomposedStringWithCanonicalMapping;   /* SwiftNativeNSXXXBaseARC.m (hash do String) */
 @end
 #define NSUTF8StringEncoding 4
 

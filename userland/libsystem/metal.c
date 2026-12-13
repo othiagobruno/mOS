@@ -3034,6 +3034,10 @@ void cx_metal_init(void) {
     { void mtl_argenc_register(cx_class_t *, cx_class_t *, cx_class_t *); mtl_argenc_register(&MObj_c, &MDev_c, &MFunc_c); }
     /* binary archives (metal_archive.c) */
     { void mtl_archive_register(cx_class_t *, cx_class_t *); mtl_archive_register(&MObj_c, &MDev_c); }
+    /* MTLCommandQueueDescriptor, MTLLogStateDescriptor e o MTLLogState do device (mtl_queue_log.c) */
+    { void mtl_queue_log_register(cx_class_t *); mtl_queue_log_register(&MDev_c); }
+    /* CAMetalDisplayLink (ca_metal_display_link.c): depois do CAMetalLayer e do CADisplayLink */
+    { void ca_metal_display_link_register(void); ca_metal_display_link_register(); }
     mdev_t *d = (mdev_t *)cx_alloc_instance(&MDev_c);
     d->name = cx_str("mOS Software GPU");
     d->dev = (id)d;

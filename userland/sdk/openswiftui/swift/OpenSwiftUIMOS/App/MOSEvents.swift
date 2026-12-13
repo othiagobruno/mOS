@@ -88,13 +88,18 @@ final class MOSEventRouter {
         let modifiers = MOSEventRouter.modifiers(UInt(ev.modifiers))
         switch Int(ev.kind) {   // enum anônimo do C chega ao Swift como constantes Int
         case MOS_INPUT_MOUSE_DOWN:
+            MOSHoverInput.pointerMoved(location)
             MOSFocusManager.shared.mouseDown()
             sendMouse(button: .primary, key: 0, phase: .began, at: location, modifiers: modifiers)
         case MOS_INPUT_MOUSE_DRAGGED:
+            MOSHoverInput.pointerMoved(location)
             sendMouse(button: .primary, key: 0, phase: .active, at: location, modifiers: modifiers)
         case MOS_INPUT_MOUSE_UP:
+            MOSHoverInput.pointerMoved(location)
             sendMouse(button: .primary, key: 0, phase: .ended, at: location, modifiers: modifiers)
             MOSFocusManager.shared.mouseUp()
+        case 7:   // MOS_INPUT_MOUSE_MOVED (ponteiro sem botão): só o hover (onHover, UI/UI_HoverCommands.swift)
+            MOSHoverInput.pointerMoved(location)
         case MOS_INPUT_RIGHT_MOUSE_DOWN:
             // o AppKit do mOS não entrega rightMouseUp: o clique secundário é um toque completo
             sendMouse(button: .secondary, key: 1, phase: .began, at: location, modifiers: modifiers)
@@ -143,6 +148,7 @@ final class MOSEventRouter {
         // 1) controle focado do mOS (TextField, navegação por Tab)
         if MOSFocusManager.shared.handleKey(key) { return }
         // 2) onKeyPress e afins: KeyEvent de descida e subida (o AppKit do mOS não entrega keyUp)
+        var handled = false
         for phase in [EventPhase.began, .ended] {
             let event = KeyEvent(
                 phase: phase,
@@ -152,7 +158,11 @@ final class MOSEventRouter {
                 stringValue: key.characters,
                 keyID: AnyHashable(key.keyCode)
             )
-            send(event, serial: keyTracker.serial(for: event))
+            if send(event, serial: keyTracker.serial(for: event)), phase == .began { handled = true }
+        }
+        // 3) Esc que ninguém tratou: comando de saída (onExitCommand, UI/UI_HoverCommands.swift)
+        if !handled, key.keyCode == MOSKeyInput.escapeKey {
+            _ = MOSCommandInput.exitCommand()
         }
     }
 

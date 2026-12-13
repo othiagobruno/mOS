@@ -10,6 +10,7 @@
 //  digitação ao fim do texto, Delete apaga, Return confirma (onCommit/onSubmit do formato), Esc e clique fora
 //  soltam o foco, Tab passa ao próximo campo. O foco é do gerenciador do mOS (Core/MOSFocus.swift); as teclas
 //  chegam pelo roteador de eventos (App/MOSEvents.swift). Ainda sem seleção, cursor no meio, copiar/colar.
+//  O estilo (.textFieldStyle) e as ações de onSubmit(of:) vêm do ambiente (SwiftUI/UI/UI_TextFieldStyle.swift).
 
 public import Foundation
 public import OpenSwiftUICore
@@ -23,15 +24,64 @@ public struct TextField<Label>: View where Label: View {
     var prompt: Text?
     var onEditingChanged: (Bool) -> Void = { _ in }
     var onCommit: () -> Void = {}
+    /// mOS: já passou por um TextFieldStyle (é a configuração que o estilo recebeu); o estilo do ambiente não
+    /// se aplica de novo.
+    var _mosStyled = false
+    /// mOS: sem caixa nem borda (PlainTextFieldStyle).
+    var _mosPlain = false
 
     public var body: some View {
-        MOSTextFieldBody(
-            text: text,
-            label: label,
-            prompt: prompt,
-            onEditingChanged: onEditingChanged,
-            onCommit: onCommit
-        )
+        MOSTextFieldStyleSwitch(field: self)
+    }
+}
+
+// MARK: - TextField + estilo
+
+extension TextField {
+    init(_mosText text: Binding<String>, label: Label, prompt: Text?) {
+        self.text = text
+        self.label = label
+        self.prompt = prompt
+    }
+
+    /// A configuração que um TextFieldStyle recebe: o mesmo campo, com o rótulo apagado.
+    var _mosConfiguration: TextField<_TextFieldStyleLabel> {
+        var field = TextField<_TextFieldStyleLabel>(_mosText: text, label: _TextFieldStyleLabel(base: AnyView(label)), prompt: prompt)
+        field.onEditingChanged = onEditingChanged
+        field.onCommit = onCommit
+        field._mosStyled = true
+        return field
+    }
+
+    /// O campo desenhado pelo mOS, com ou sem caixa (o que os estilos do macOS devolvem).
+    func _mosStyledField(plain: Bool) -> TextField<Label> {
+        var field = self
+        field._mosStyled = true
+        field._mosPlain = plain
+        return field
+    }
+}
+
+/// Aplica o TextFieldStyle do ambiente, se houver e o campo ainda não passou por ele.
+private struct MOSTextFieldStyleSwitch<Label>: View where Label: View {
+    var field: TextField<Label>
+
+    @Environment(\._mosTextFieldStyle)
+    private var style: _MOSAnyTextFieldStyle?
+
+    var body: some View {
+        if !field._mosStyled, let style {
+            style.make(field._mosConfiguration)
+        } else {
+            MOSTextFieldBody(
+                text: field.text,
+                label: field.label,
+                prompt: field.prompt,
+                onEditingChanged: field.onEditingChanged,
+                onCommit: field.onCommit,
+                plain: field._mosPlain
+            )
+        }
     }
 }
 
@@ -162,6 +212,7 @@ private struct MOSTextFieldBody<Label>: View where Label: View {
     var prompt: Text?
     var onEditingChanged: (Bool) -> Void
     var onCommit: () -> Void
+    var plain: Bool = false
 
     /// Identidade estável do campo para o gerenciador de foco do mOS.
     @State private var target = MOSFocusTarget()
@@ -170,15 +221,21 @@ private struct MOSTextFieldBody<Label>: View where Label: View {
     @Environment(\.isEnabled)
     private var isEnabled: Bool
 
+    /// Ações de onSubmit em vigor e o gatilho deste campo (.text, ou .search no campo do searchable).
+    @Environment(\._mosSubmitActions)
+    private var submitActions: _MOSSubmitActions
+    @Environment(\._mosSubmitTrigger)
+    private var submitTrigger: SubmitTriggers
+
     var body: some View {
         configureTarget()
         let current = text.wrappedValue
         return ZStack(alignment: .leading) {
             RoundedRectangle(cornerRadius: 6)
-                .fill(Color.white)
+                .fill(plain ? Color.clear : Color.white)
             RoundedRectangle(cornerRadius: 6)
                 .strokeBorder(
-                    isFocused ? Color.accentColor : Color.gray.opacity(0.45),
+                    plain ? Color.clear : (isFocused ? Color.accentColor : Color.gray.opacity(0.45)),
                     lineWidth: isFocused ? 2 : 1
                 )
             HStack(spacing: 0) {
@@ -197,7 +254,7 @@ private struct MOSTextFieldBody<Label>: View where Label: View {
                     }
                 }
             }
-            .padding(.horizontal, 6)
+            .padding(.horizontal, plain ? 0 : 6)
         }
         .frame(minHeight: 22)
         .contentShape(Rectangle())
@@ -231,6 +288,8 @@ private struct MOSTextFieldBody<Label>: View where Label: View {
         let focused = $isFocused
         let onEditingChanged = onEditingChanged
         let onCommit = onCommit
+        let submitActions = submitActions
+        let submitTrigger = submitTrigger
         target.canFocus = isEnabled
         target.focusDidChange = { isFocused in
             focused.wrappedValue = isFocused
@@ -240,6 +299,7 @@ private struct MOSTextFieldBody<Label>: View where Label: View {
             switch key.keyCode {
             case MOSKeyInput.returnKey, MOSKeyInput.enterKey:
                 onCommit()
+                submitActions.run(submitTrigger)
                 return true
             case MOSKeyInput.deleteKey:
                 var value = text.wrappedValue

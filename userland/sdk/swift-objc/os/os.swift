@@ -42,6 +42,12 @@ extension OS_os_log {
     public static func _mosMake(subsystem: String, category: Category) -> OSLog {
         os_log_create(subsystem, category.rawValue)
     }
+
+    /// OSLog(subsystem:category:) com a categoria em String, pelo mesmo caminho (nome do inicializador da Apple)
+    @_silgen_name("$sSo9OS_os_logC0B0E9subsystem8categoryABSS_SStcfC")
+    public static func _mosMake(subsystem: String, category: String) -> OSLog {
+        os_log_create(subsystem, category)
+    }
 }
 
 // MARK: - OSSignpostID

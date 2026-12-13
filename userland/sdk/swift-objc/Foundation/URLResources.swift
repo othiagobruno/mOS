@@ -56,6 +56,9 @@ public struct URLResourceValues {
     public var volumeAvailableCapacity: Int? { _get("NSURLVolumeAvailableCapacityKey") }
     /// sem purga de cache no mOS: é o mesmo espaço livre do volume
     public var volumeAvailableCapacityForImportantUsage: Int64? { _get("NSURLVolumeAvailableCapacityForImportantUsageKey") }
+    /// o mOS não tem iCloud Drive: os itens locais não são ubíquos e o estado de download fica nil, como no macOS
+    public var isUbiquitousItem: Bool? { _get("NSURLIsUbiquitousItemKey") }
+    public var ubiquitousItemDownloadingStatus: URLUbiquitousItemDownloadingStatus? { _get("NSURLUbiquitousItemDownloadingStatusKey") }
 }
 
 extension URL {
@@ -85,6 +88,7 @@ extension URL {
         v._set("NSURLIsWritableKey", fm.isWritableFile(atPath: p))
         v._set("NSURLIsExecutableKey", fm.isExecutableFile(atPath: p))
         v._set("NSURLHasHiddenExtensionKey", false)
+        v._set("NSURLIsUbiquitousItemKey", false)
         if let n = attrs[.size] as? Int { v._set("NSURLFileSizeKey", n) }
         else if let n = attrs[.size] as? UInt64 { v._set("NSURLFileSizeKey", Int(n)) }
         if let d = attrs[.creationDate] as? Date { v._set("NSURLCreationDateKey", d) }

@@ -216,7 +216,7 @@ public func _dispatchPreconditionTest(_ condition: DispatchPredicate) -> Bool {
     return true
 }
 
-// MARK: - fontes de sinal e de processo (o helper "Computer Use" do Grok Bot observa SIGTERM e o fim do app pai)
+// MARK: - fontes de sinal e de processo (DISPATCH_SOURCE_TYPE_SIGNAL / _PROC)
 
 extension DispatchSource {
     public struct ProcessEvent: OptionSet, RawRepresentable {
@@ -243,6 +243,37 @@ extension DispatchSourceProcess {
     public var handle: pid_t { pid_t(truncatingIfNeeded: _mos_source_handle(_mos_src(self))) }
     public var data: DispatchSource.ProcessEvent { DispatchSource.ProcessEvent(rawValue: _mos_source_data(_mos_src(self))) }
     public var mask: DispatchSource.ProcessEvent { DispatchSource.ProcessEvent(rawValue: _mos_source_mask(_mos_src(self))) }
+}
+
+// MARK: - fontes Mach (DISPATCH_SOURCE_TYPE_MACH_SEND / _MACH_RECV, de dispatch_source.c do libSystem)
+
+extension DispatchSource {
+    public struct MachSendEvent: OptionSet, RawRepresentable {
+        public let rawValue: UInt
+        public init(rawValue: UInt) { self.rawValue = rawValue }
+        public static let dead = MachSendEvent(rawValue: 0x1)   // DISPATCH_MACH_SEND_DEAD
+    }
+
+    public static func makeMachSendSource(port: mach_port_t, eventMask: MachSendEvent,
+                                          queue: DispatchQueue? = nil) -> DispatchSourceMachSend {
+        _mos_as(_mos_source_create(_mos_source_type("_dispatch_source_type_mach_send"), UInt(port), eventMask.rawValue, queue),
+                DispatchSourceMachSend.self)
+    }
+
+    public static func makeMachReceiveSource(port: mach_port_t, queue: DispatchQueue? = nil) -> DispatchSourceMachReceive {
+        _mos_as(_mos_source_create(_mos_source_type("_dispatch_source_type_mach_recv"), UInt(port), 0, queue),
+                DispatchSourceMachReceive.self)
+    }
+}
+
+extension DispatchSourceMachSend {
+    public var handle: mach_port_t { mach_port_t(truncatingIfNeeded: _mos_source_handle(_mos_src(self))) }
+    public var data: DispatchSource.MachSendEvent { DispatchSource.MachSendEvent(rawValue: _mos_source_data(_mos_src(self))) }
+    public var mask: DispatchSource.MachSendEvent { DispatchSource.MachSendEvent(rawValue: _mos_source_mask(_mos_src(self))) }
+}
+
+extension DispatchSourceMachReceive {
+    public var handle: mach_port_t { mach_port_t(truncatingIfNeeded: _mos_source_handle(_mos_src(self))) }
 }
 
 // MARK: - DispatchData.copyBytes(to:from:) (a forma genérica do overlay da Apple)
