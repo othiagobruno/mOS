@@ -31,7 +31,50 @@ O caminho que importa é o do **Linux** (`tools/build.sh`, o que o `build-final.
 - [x] 1 libswiftUIKit no Linux (15 nov.): `tools/build-swift-uikit-objc.sh` no `build.sh`; ligação em dois níveis (0 `_swift_*` em busca plana); `tools/test-uikit-swift.sh` **28/28** no `build/machotest`; os 278 `$s5UIKit…` saíram de `sys_zerados.c` (o overlay exporta os 278 com o mesmo nome)
 - [x] 2 PhotosUI do Catalyst (15 nov.): framework ObjC + `libswiftPhotosUI`, `tools/test-photosui.sh` **18/18**, 27 stubs fora; detalhes em `docs/photosui.md`. Falta o PhotosUI do macOS (AppKit)
 - [x] 3 Combine × Foundation (16 nov.): `userland/sdk/swift-objc/Foundation/CombinePublishers.swift` (Timer.publish/TimerPublisher, NotificationCenter.Publisher, URLSession.DataTaskPublisher, KeyValueObservingPublisher, RunLoop e OperationQueue como Scheduler; JSONDecoder: TopLevelDecoder já vinha do swift-foundation); `tools/test-combine-foundation.sh` **17/17**; os 6 stubs `…7Combine…` restantes saíram. O DataTaskPublisher só foi provado no caminho de erro: o fetch real depende do NSURLSession (frente da Patricia)
-- [ ] 4 SwiftUI.framework no Linux
-- [ ] 5 SwiftUI completo
+- [x] 4 SwiftUI.framework no build: `tools/build-swiftui-objc.py` (Deps, Core, UI, Link), chamado pelo `tools/build.sh` (x86_64 e arm64). No macOS o link do zig cai e o script repete com o `clang++` do Xcode
+- [ ] 5 SwiftUI completo — em andamento (13 dez., branch `claude/pend-ricardo`), ver a seção abaixo
+
 - [ ] 6 UIKit Catalyst completo
 - [ ] 7 Apps e build final
+
+## SwiftUI: o que entrou em 13 dez. (branch `claude/pend-ricardo`)
+
+Medida: exports do `SwiftUI.framework` gerado no worktree (`nm`) contra os símbolos SwiftUI de `docs/lacunas/ricardo.md`
+(machocheck de 17 nov.). Os símbolos que os apps pedem e o framework não exporta caíram de **1256 para 889**. Só
+compilado com `tools/build-swiftui-objc.py --from Core` no macOS; nenhum app rodou em VM, então nada aqui diz que um
+app abre.
+
+Regra de nome que apareceu no caminho: membro de tipo do core (`EnvironmentValues`, `Color`, `Image`, `Binding`, `Text`,
+`GraphicsContext`) declarado no módulo de UI ganha contexto de extensão no nome mangled (`...VAAE...`) e não casa com o
+da Apple. Esses membros moram em `userland/sdk/swift-objc/SwiftUI/Core/*.swift`.
+
+Implementado (com o comportamento do macOS):
+
+- ambiente: `dismiss`, `isPresented`, `dismissWindow`, `presentationMode`, `isScrollEnabled`, `scenePhase` (sempre
+  `.active`), `menuIndicatorVisibility`, `disableAutocorrection`, `defaultMinListRowHeight`, `openWindow`;
+  `Color(_:bundle:)`, `Color`/`Image` de recurso do catálogo, `Binding(get:set:)` com `Transaction`, `Color.gradient`;
+- rolagem: `ScrollViewReader`/`ScrollViewProxy.scrollTo` (com a âncora da Apple), `scrollIndicators`,
+  `contentMargins`, `defaultScrollAnchor`, `scrollPosition(id:)` (só de ida);
+- `navigationTitle`/`navigationSubtitle` põem o título/subtítulo no `NSWindow`; `SecureField` (texto mascarado sobre o
+  `TextField`); `listRowBackground`, `MutableCollection.move(fromOffsets:toOffset:)`; `onContinuousHover` (sobre
+  `onHover`); `AnyShape`; `TabView(selection:content:)` para qualquer tipo (o binding só liga com `Int`);
+- `Canvas` e `GraphicsContext`: o contexto grava fill/stroke/texto/imagem com transformação, opacidade e recortes, e o
+  Canvas desenha o gravado com as views de forma (cor, estilo, gradientes linear/radial/cônico);
+- `AttributeScopes.SwiftUIAttributes` (o build renomeia o escopo do upstream e as chaves `"SwiftUI.Font"`...);
+- `Grid` com o armazenamento da Apple (`_LayoutRoot<GridLayout>`), `GridLayout` público, `gridColumnAlignment`,
+  `gridCellAnchor`, `gridCellUnsizedAxes` (o layout dos campos dos modificadores `_Grid*Modifier` foi inferido da API);
+- cenas: `Window`, `Settings`, `CommandGroup`/`CommandGroupPlacement`/`CommandMenu` e os grupos prontos,
+  `WindowStyle`/`WindowToolbarStyle` e os estilos.
+
+Stubs honestos (o app liga, o efeito não acontece): `ColorPicker` (mostra a amostra, sem painel de cores);
+`onDrop`/`onDrag`/`DropDelegate` (o window server não entrega arrastos ao SwiftUI); `fileImporter` (o `NSOpenPanel`
+do mOS responde Cancelar, então fecha sem chamar `onCompletion`); `LongPressGesture`/`onLongPressGesture` terminam no
+toque; `listRowSeparator*`, `scrollBounceBehavior`, `scrollTargetBehavior`/`scrollTargetLayout`,
+`accessibilityHidden`, `Text.accessibilityLabel`, `onDeleteCommand`, `onCommand`; no Canvas, filtros, símbolos
+(`resolveSymbol` devolve nil), `clipToLayer`, recorte inverso e rotação de texto/imagem; os comandos não entram no menu;
+`Settings` não vira janela e `openSettings` não faz nada; `windowStyle`/`windowToolbarStyle` não mudam a janela.
+
+Falta (maiores no placar): `Table`/`TableColumn` (19 apps), `_TaskValueModifier` (`.task(id:)`, 18: a ação async some
+no build), `Text(LocalizedStringResource)` (16), `ContentTransition.symbolEffect` (14), `ShareLink`, `swipeActions`,
+`DisclosureGroupStyle`, keyframes, `dropDestination` (Transferable), WidgetKit, Charts.
+
