@@ -525,8 +525,8 @@ static int po_pid = -1;
 static u64 po_va;
 
 static int pageout_batch(process_t *p, u64 **pte, u64 *vas, int n) {
-    u64 old[PO_BATCH];
-    int got = 0;
+    u64 old[PO_BATCH], pend[PO_BATCH];
+    int got = 0, npend = 0;
     u64 fl = irq_save();
     for (int k = 0; k < n; k++) { old[k] = *pte[k]; *pte[k] = old[k] & ~PTE_P; }
     {
@@ -538,14 +538,23 @@ static int pageout_batch(process_t *p, u64 **pte, u64 *vas, int n) {
     for (int k = 0; k < n; k++) {
         u64 phys = old[k] & PTE_ADDR;
         u64 neu = swap_store(phys, old[k]);
+        bool disk = false;
+        if (!neu && (neu = swap_store_disk(phys, old[k]))) disk = true;   /* não comprime: arquivo de swap (mm/swapfile.c) */
         if (!neu) { *pte[k] = old[k]; continue; }
         *pte[k] = neu;
-        page_put(phys);
+        if (disk) pend[npend++] = neu;                  /* o frame fica preso no slot até a gravação */
+        else page_put(phys);
         if (p->mem_pages) p->mem_pages--;
         p->swap_pages++;
         got++;
     }
     irq_restore(fl);
+    /* gravação no disco fora do lote, com as interrupções ligadas e a trava grande; uma falta nesse meio tempo copia do
+     * frame preso (swap_load). Gravou: o frame volta ao PMM. */
+    for (int k = 0; k < npend; k++) {
+        u64 fr = swap_disk_finish(pend[k]);
+        if (fr) page_put(fr);
+    }
     return got;
 }
 
@@ -653,7 +662,9 @@ static u64 vm_limit_kill(process_t *p, int_frame_t *f) {
 static void pageout_main(void *arg) {
     (void)arg;
     u64 crit_since = 0;
+    extern void swapfile_poll(void);
     for (;;) {
+        swapfile_poll();                 /* liga o arquivo de swap quando o volume do sistema fica gravável (mm/swapfile.c) */
         u64 fl = swap_floor();
         if (fl && pmm_free_pages() < fl + fl / 2) {
             __atomic_store_n(&pageout_req, 0, __ATOMIC_RELAXED);
@@ -747,6 +758,7 @@ static i64 vmctl(process_t *p, u64 op, u64 a, u64 b) {
     return -MOS_EINVAL;
 }
 void vm_pageout_start(void) {
+    swap_set_frame_free(page_put);       /* frame de um slot que morreu antes de ir para o disco (mm/swap.c) */
     if (!pageout_th) pageout_th = kthread_create("vm_pageout", pageout_main, NULL);
 }
 
