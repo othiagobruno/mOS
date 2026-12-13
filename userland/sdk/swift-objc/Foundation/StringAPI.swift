@@ -209,9 +209,16 @@ extension StringProtocol {
     // addingPercentEncoding(withAllowedCharacters:) e removingPercentEncoding vêm do URLEncoder.swift do swift-foundation
 
     // normalização Unicode: a stdlib compara já normalizado; o texto sai como está (o mOS ainda não tem as tabelas)
-    public var decomposedStringWithCanonicalMapping: String { String(self) }
-    public var precomposedStringWithCanonicalMapping: String { String(self) }
-    public var precomposedStringWithCompatibilityMapping: String { String(self) }
+    // NFD/NFC/NFKC pelo NSString do libSystem (fdn_string.c); NFKD em StringExtras.swift
+    public var decomposedStringWithCanonicalMapping: String {
+        _mosString(_mosNSString(String(self)).decomposedStringWithCanonicalMapping)
+    }
+    public var precomposedStringWithCanonicalMapping: String {
+        _mosString(_mosNSString(String(self)).precomposedStringWithCanonicalMapping)
+    }
+    public var precomposedStringWithCompatibilityMapping: String {
+        _mosString(_mosNSString(String(self)).precomposedStringWithCompatibilityMapping)
+    }
 
     public func rangeOfComposedCharacterSequence(at anIndex: Index) -> Range<Index> {
         // o Character que contém o índice (os índices de self são de Character)
@@ -322,12 +329,7 @@ extension String {
         self = String(data: d, encoding: .utf8) ?? String(data: d, encoding: .isoLatin1) ?? ""
     }
 
-    /// texto localizável (SwiftUI/Text); o mOS não traduz, guarda o literal
-    public struct LocalizationValue: Equatable, ExpressibleByStringInterpolation, Sendable {
-        internal var _key: String
-        public init(stringLiteral value: String) { _key = value }
-        public init(_ value: String) { _key = value }
-    }
+    // String.LocalizationValue e String(localized:): Localization.swift
 }
 
 extension String {

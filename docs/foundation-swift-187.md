@@ -2,7 +2,7 @@
 
 Gerado por `tools/gen_fi_thunks.py`. Estado no x86_64.
 
-Real: **104**. Stub justificado: **14**. Total: **118**.
+Real: **98**. Stub justificado: **14**. Total: **112**.
 
 `real` quer dizer que o thunk tem miolo (constante, metadata com tamanho, ou chamada para o C em `fi_behavior.inc`) e o `fitest` entrou nele. O oráculo de macOS (as mesmas frases do `fmttest`) cobre os grupos de data, ISO8601, inteiro, percentual, moeda, compacto, lista, comparação, `String` format, pessoa, attributed string, decimal, measurement e plist. Os irmãos de um grupo compartilham a função C; o teste chama cada thunk, e a frase de macOS é conferida no representante do grupo mais nos caminhos nomeados em `tools/fitest.c`.
 
@@ -21,8 +21,6 @@ Nada desta lista ficou sem thunk. O que não foi exercitado é o arm64 (os 204 n
 | `$s10Foundation4DateV11FormatStyleVAadAMc` | stub | descritor de conformidade: a testemunha devolve 0 porque o índice dos requisitos do protocolo não foi confirmado com o swift-frontend |
 | `$s10Foundation4DateV11FormatStyleVMa` | real |  |
 | `$s10Foundation20PersonNameComponentsVMn` | real |  |
-| `$s10Foundation16AttributedStringV22MarkdownParsingOptionsV13FailurePolicyO10throwErroryA2GmFWC` | real |  |
-| `$s10Foundation16AttributedStringV22MarkdownParsingOptionsV17InterpretedSyntaxO30inlineOnlyPreservingWhitespaceyA2GmFWC` | real |  |
 | `$sSo9NSDecimala10FoundationE11FormatStyleVAcdCMc` | stub | descritor de conformidade: a testemunha devolve 0 porque o índice dos requisitos do protocolo não foi confirmado com o swift-frontend |
 | `$sSo9NSDecimala10FoundationE11FormatStyleVMa` | real |  |
 | `$s10Foundation15ListFormatStyleVyxq_GAA0cD0AAMc` | stub | descritor de conformidade: a testemunha devolve 0 porque o índice dos requisitos do protocolo não foi confirmado com o swift-frontend |
@@ -72,10 +70,6 @@ Nada desta lista ficou sem thunk. O que não foi exercitado é o arm64 (os 204 n
 | `$s10Foundation20PersonNameComponentsV9formattedSSyF` | real |  |
 | `$sSo18NSAttributedStringC10FoundationEyAbC010AttributedB0VcfC` | real |  |
 | `$sSo18NSAttributedStringC10FoundationE8markdown7options7baseURLABSS_AC010AttributedB0V22MarkdownParsingOptionsVAC0G0VSgtKcfC` | real |  |
-| `$s10Foundation16AttributedStringV22MarkdownParsingOptionsV24allowsExtendedAttributes17interpretedSyntax13failurePolicy12languageCodeAESb_AE011InterpretedK0OAE07FailureM0OSSSgtcfC` | real |  |
-| `$s10Foundation16AttributedStringV22MarkdownParsingOptionsVMa` | real |  |
-| `$s10Foundation16AttributedStringV22MarkdownParsingOptionsV17InterpretedSyntaxOMa` | real |  |
-| `$s10Foundation16AttributedStringV22MarkdownParsingOptionsV13FailurePolicyOMa` | real |  |
 | `$s10Foundation20PersonNameComponentsV19_bridgeToObjectiveCSo08NSPersoncD0CyF` | stub | NSPersonNameComponents não é classe deste libSystem |
 | `$s10Foundation20ParseableFormatStylePA2A4DateV0cD0VRszrlE8dateTimeAGvgZ` | real |  |
 | `$sSo9NSDecimala10FoundationE11FormatStyleV8notationyAeC06NumbercD13ConfigurationO8NotationVF` | real |  |

@@ -33,29 +33,23 @@ const fi_md fi_md_8 = { &fi_vwt_cow, 0 };
 
 const fi_md fi_md_9 = { &fi_vwt_cow, 0 };
 
-const fi_md fi_md_10 = { &fi_vwt_cow, 0 };
+const fi_md fi_md_10 = { &fi_vwt_pod8, 0 };
 
 const fi_md fi_md_11 = { &fi_vwt_pod8, 0 };
 
-const fi_md fi_md_12 = { &fi_vwt_pod8, 0 };
+const fi_md fi_md_12 = { &fi_vwt_cow, 0 };
 
 const fi_md fi_md_13 = { &fi_vwt_pod8, 0 };
 
 const fi_md fi_md_14 = { &fi_vwt_pod8, 0 };
 
-const fi_md fi_md_15 = { &fi_vwt_cow, 0 };
+const fi_md fi_md_15 = { &fi_vwt_pod8, 0 };
 
 const fi_md fi_md_16 = { &fi_vwt_pod8, 0 };
 
 const fi_md fi_md_17 = { &fi_vwt_pod8, 0 };
 
 const fi_md fi_md_18 = { &fi_vwt_pod8, 0 };
-
-const fi_md fi_md_19 = { &fi_vwt_pod8, 0 };
-
-const fi_md fi_md_20 = { &fi_vwt_pod8, 0 };
-
-const fi_md fi_md_21 = { &fi_vwt_pod8, 0 };
 
 __asm__(
 ".section .data\n"
@@ -185,22 +179,6 @@ __asm__(
 "  .long 0\n"
 "  .asciz \"ndation20PersonNameComponentsVMn\"\n"
 ".section .text\n"
-);
-__asm__(
-".text\n"
-".globl \"$s10Foundation16AttributedStringV22MarkdownParsingOptionsV13FailurePolicyO10throwErroryA2GmFWC\"\n"
-"\"$s10Foundation16AttributedStringV22MarkdownParsingOptionsV13FailurePolicyO10throwErroryA2GmFWC\":\n"
-"  movl $1, %eax\n"
-"  xor %edx, %edx\n"
-"  ret\n"
-);
-__asm__(
-".text\n"
-".globl \"$s10Foundation16AttributedStringV22MarkdownParsingOptionsV17InterpretedSyntaxO30inlineOnlyPreservingWhitespaceyA2GmFWC\"\n"
-"\"$s10Foundation16AttributedStringV22MarkdownParsingOptionsV17InterpretedSyntaxO30inlineOnlyPreservingWhitespaceyA2GmFWC\":\n"
-"  movl $2, %eax\n"
-"  xor %edx, %edx\n"
-"  ret\n"
 );
 __asm__(
 ".section .data\n"
@@ -656,33 +634,6 @@ __asm__(
 );
 __asm__(
 ".text\n"
-".globl \"$s10Foundation16AttributedStringV22MarkdownParsingOptionsV24allowsExtendedAttributes17interpretedSyntax13failurePolicy12languageCodeAESb_AE011InterpretedK0OAE07FailureM0OSSSgtcfC\"\n"
-"\"$s10Foundation16AttributedStringV22MarkdownParsingOptionsV24allowsExtendedAttributes17interpretedSyntax13failurePolicy12languageCodeAESb_AE011InterpretedK0OAE07FailureM0OSSSgtcfC\":\n"
-"  jmp fi_mdopt_new\n"
-);
-__asm__(
-".text\n"
-".globl \"$s10Foundation16AttributedStringV22MarkdownParsingOptionsVMa\"\n"
-"\"$s10Foundation16AttributedStringV22MarkdownParsingOptionsVMa\":\n"
-"  leaq fi_md_10(%rip), %rax\n"
-"  ret\n"
-);
-__asm__(
-".text\n"
-".globl \"$s10Foundation16AttributedStringV22MarkdownParsingOptionsV17InterpretedSyntaxOMa\"\n"
-"\"$s10Foundation16AttributedStringV22MarkdownParsingOptionsV17InterpretedSyntaxOMa\":\n"
-"  leaq fi_md_11(%rip), %rax\n"
-"  ret\n"
-);
-__asm__(
-".text\n"
-".globl \"$s10Foundation16AttributedStringV22MarkdownParsingOptionsV13FailurePolicyOMa\"\n"
-"\"$s10Foundation16AttributedStringV22MarkdownParsingOptionsV13FailurePolicyOMa\":\n"
-"  leaq fi_md_12(%rip), %rax\n"
-"  ret\n"
-);
-__asm__(
-".text\n"
 ".globl \"$s10Foundation20PersonNameComponentsV19_bridgeToObjectiveCSo08NSPersoncD0CyF\"\n"
 "\"$s10Foundation20PersonNameComponentsV19_bridgeToObjectiveCSo08NSPersoncD0CyF\":\n"
 "  xor %eax, %eax\n"
@@ -729,7 +680,7 @@ __asm__(
 ".text\n"
 ".globl \"$s10Foundation30NumberFormatStyleConfigurationO8NotationVMa\"\n"
 "\"$s10Foundation30NumberFormatStyleConfigurationO8NotationVMa\":\n"
-"  leaq fi_md_13(%rip), %rax\n"
+"  leaq fi_md_10(%rip), %rax\n"
 "  ret\n"
 );
 __asm__(
@@ -783,7 +734,7 @@ __asm__(
 ".text\n"
 ".globl \"$s10Foundation30NumberFormatStyleConfigurationO19SignDisplayStrategyVMa\"\n"
 "\"$s10Foundation30NumberFormatStyleConfigurationO19SignDisplayStrategyVMa\":\n"
-"  leaq fi_md_14(%rip), %rax\n"
+"  leaq fi_md_11(%rip), %rax\n"
 "  ret\n"
 );
 __asm__(
@@ -881,7 +832,7 @@ __asm__(
 ".text\n"
 ".globl \"$s10Foundation4DateV19IntervalFormatStyleVMa\"\n"
 "\"$s10Foundation4DateV19IntervalFormatStyleVMa\":\n"
-"  leaq fi_md_15(%rip), %rax\n"
+"  leaq fi_md_12(%rip), %rax\n"
 "  ret\n"
 );
 __asm__(
@@ -1002,7 +953,7 @@ __asm__(
 ".text\n"
 ".globl \"$s10Foundation30NumberFormatStyleConfigurationO9PrecisionVMa\"\n"
 "\"$s10Foundation30NumberFormatStyleConfigurationO9PrecisionVMa\":\n"
-"  leaq fi_md_16(%rip), %rax\n"
+"  leaq fi_md_13(%rip), %rax\n"
 "  ret\n"
 );
 __asm__(
@@ -1192,35 +1143,35 @@ __asm__(
 ".text\n"
 ".globl \"$s10Foundation4DateV11FormatStyleV6SymbolV7WeekdayVMa\"\n"
 "\"$s10Foundation4DateV11FormatStyleV6SymbolV7WeekdayVMa\":\n"
-"  leaq fi_md_17(%rip), %rax\n"
+"  leaq fi_md_14(%rip), %rax\n"
 "  ret\n"
 );
 __asm__(
 ".text\n"
 ".globl \"$s10Foundation4DateV11FormatStyleV6SymbolV4HourVMa\"\n"
 "\"$s10Foundation4DateV11FormatStyleV6SymbolV4HourVMa\":\n"
-"  leaq fi_md_18(%rip), %rax\n"
+"  leaq fi_md_15(%rip), %rax\n"
 "  ret\n"
 );
 __asm__(
 ".text\n"
 ".globl \"$s10Foundation4DateV11FormatStyleV6SymbolV4HourV9AMPMStyleVMa\"\n"
 "\"$s10Foundation4DateV11FormatStyleV6SymbolV4HourV9AMPMStyleVMa\":\n"
-"  leaq fi_md_19(%rip), %rax\n"
+"  leaq fi_md_16(%rip), %rax\n"
 "  ret\n"
 );
 __asm__(
 ".text\n"
 ".globl \"$s10Foundation32FormatStyleCapitalizationContextVMa\"\n"
 "\"$s10Foundation32FormatStyleCapitalizationContextVMa\":\n"
-"  leaq fi_md_20(%rip), %rax\n"
+"  leaq fi_md_17(%rip), %rax\n"
 "  ret\n"
 );
 __asm__(
 ".text\n"
 ".globl \"$s10Foundation4DateV11FormatStyleV6SymbolV6MinuteVMa\"\n"
 "\"$s10Foundation4DateV11FormatStyleV6SymbolV6MinuteVMa\":\n"
-"  leaq fi_md_21(%rip), %rax\n"
+"  leaq fi_md_18(%rip), %rax\n"
 "  ret\n"
 );
 __asm__(
@@ -1242,8 +1193,6 @@ const fi_cat_row fi_catalog[] = {
   {"$s10Foundation4DateV11FormatStyleVAadAMc", 1, "descritor de conformidade: a testemunha devolve 0 porque o índice dos requisitos do protocolo não foi confirmado com o swift-frontend"},
   {"$s10Foundation4DateV11FormatStyleVMa", 0, ""},
   {"$s10Foundation20PersonNameComponentsVMn", 0, ""},
-  {"$s10Foundation16AttributedStringV22MarkdownParsingOptionsV13FailurePolicyO10throwErroryA2GmFWC", 0, ""},
-  {"$s10Foundation16AttributedStringV22MarkdownParsingOptionsV17InterpretedSyntaxO30inlineOnlyPreservingWhitespaceyA2GmFWC", 0, ""},
   {"$sSo9NSDecimala10FoundationE11FormatStyleVAcdCMc", 1, "descritor de conformidade: a testemunha devolve 0 porque o índice dos requisitos do protocolo não foi confirmado com o swift-frontend"},
   {"$sSo9NSDecimala10FoundationE11FormatStyleVMa", 0, ""},
   {"$s10Foundation15ListFormatStyleVyxq_GAA0cD0AAMc", 1, "descritor de conformidade: a testemunha devolve 0 porque o índice dos requisitos do protocolo não foi confirmado com o swift-frontend"},
@@ -1293,10 +1242,6 @@ const fi_cat_row fi_catalog[] = {
   {"$s10Foundation20PersonNameComponentsV9formattedSSyF", 0, ""},
   {"$sSo18NSAttributedStringC10FoundationEyAbC010AttributedB0VcfC", 0, ""},
   {"$sSo18NSAttributedStringC10FoundationE8markdown7options7baseURLABSS_AC010AttributedB0V22MarkdownParsingOptionsVAC0G0VSgtKcfC", 0, ""},
-  {"$s10Foundation16AttributedStringV22MarkdownParsingOptionsV24allowsExtendedAttributes17interpretedSyntax13failurePolicy12languageCodeAESb_AE011InterpretedK0OAE07FailureM0OSSSgtcfC", 0, ""},
-  {"$s10Foundation16AttributedStringV22MarkdownParsingOptionsVMa", 0, ""},
-  {"$s10Foundation16AttributedStringV22MarkdownParsingOptionsV17InterpretedSyntaxOMa", 0, ""},
-  {"$s10Foundation16AttributedStringV22MarkdownParsingOptionsV13FailurePolicyOMa", 0, ""},
   {"$s10Foundation20PersonNameComponentsV19_bridgeToObjectiveCSo08NSPersoncD0CyF", 1, "NSPersonNameComponents não é classe deste libSystem"},
   {"$s10Foundation20ParseableFormatStylePA2A4DateV0cD0VRszrlE8dateTimeAGvgZ", 0, ""},
   {"$sSo9NSDecimala10FoundationE11FormatStyleV8notationyAeC06NumbercD13ConfigurationO8NotationVF", 0, ""},

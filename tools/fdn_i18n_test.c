@@ -26,6 +26,15 @@ int main(void) {
     fdn_loc_canonical("zh-Hant-TW", b, sizeof b); STR(b, "zh_Hant_TW");
     fdn_loc_canonical("en_US@calendar=buddhist", b, sizeof b); STR(b, "en_US@calendar=buddhist");
     fdn_loc_language_tag("pt_BR", b, sizeof b); STR(b, "pt-BR");
+    /* Locale.Language.maximalIdentifier/minimalIdentifier e o LCID do Windows (valores do macOS) */
+    fdn_loc_likely("zh-TW", 1, b, sizeof b); STR(b, "zh-Hant-TW");
+    fdn_loc_likely("en", 1, b, sizeof b); STR(b, "en-Latn-US");
+    fdn_loc_likely("pt", 1, b, sizeof b); STR(b, "pt-Latn-BR");
+    fdn_loc_likely("en-Latn-US", 0, b, sizeof b); STR(b, "en");
+    fdn_loc_likely("zh-Hant-TW", 0, b, sizeof b); STR(b, "zh-TW");
+    CHK(fdn_loc_lcid("en_US") == 0x409, "lcid en_US %x", fdn_loc_lcid("en_US"));
+    CHK(fdn_loc_lcid("pt_BR") == 0x416, "lcid pt_BR %x", fdn_loc_lcid("pt_BR"));
+    fdn_loc_from_lcid(0x416, b, sizeof b); STR(b, "pt_BR");
     fdn_locale_part("zh_Hant_TW", FDN_LP_SCRIPT, b, sizeof b); STR(b, "Hant");
     fdn_locale_part("pt_BR", FDN_LP_REGION, b, sizeof b); STR(b, "BR");
     fdn_locale_part("en_US@calendar=japanese", FDN_LP_CALENDAR, b, sizeof b); STR(b, "japanese");

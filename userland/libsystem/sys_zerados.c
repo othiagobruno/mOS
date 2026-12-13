@@ -14,10 +14,6 @@ void $s10Foundation11StringStyleVMn(void) {}
 void $s10Foundation12DateIntervalV19_bridgeToObjectiveCSo06NSDateC0CyF(void) {}
 void $s10Foundation15ListFormatStyleV5WidthO5shortyAEyxq__GAGmAA0cD0RzSTR_7ElementQy_0C5InputRtzSS0C6OutputRtzr0_lFWC(void) {}
 void $s10Foundation15ListFormatStyleV5WidthO8standardyAEyxq__GAGmAA0cD0RzSTR_7ElementQy_0C5InputRtzSS0C6OutputRtzr0_lFWC(void) {}
-void $s10Foundation16AttributedStringV17FormattingOptionsVMa(void) {}
-void $s10Foundation16AttributedStringV17FormattingOptionsVMn(void) {}
-void $s10Foundation16AttributedStringV17FormattingOptionsVs10SetAlgebraAAMc(void) {}
-void $s10Foundation16AttributedStringV9localized7options5table6bundle6locale7commentACSSAAE17LocalizationValueV_AC17FormattingOptionsVSSSgSo8NSBundleCSgAA6LocaleVSgs06StaticC0VSgtcfC(void) {}
 void $s10Foundation17AsyncLineSequenceV04makeB8IteratorAC0bF0Vyx_GyF(void) {}
 void $s10Foundation17AsyncLineSequenceV0B8IteratorV4nextSSSgyYaKF(void) {}
 void $s10Foundation17AsyncLineSequenceV0B8IteratorV4nextSSSgyYaKFTu(void) {}
@@ -203,16 +199,9 @@ void $s7Network9NWBrowserC6ResultVMn(void) {}
 void $s7Network9NWBrowserC6cancelyyF(void) {}
 void $s7Network9NWBrowserCMa(void) {}
 void $s8Dispatch0A4DataV10Foundation0B8ProtocolADMc(void) {}
-void $sSS10FoundationE17LocalizationValueV19StringInterpolationV06appendE0_9specifieryx_SStAA18_FormatSpecifiableRzlF(void) {}
-void $sSS10FoundationE17LocalizationValueV19StringInterpolationV06appendE0yySSF(void) {}
-void $sSS10FoundationE17LocalizationValueV19StringInterpolationV13appendLiteralyySSF(void) {}
-void $sSS10FoundationE17LocalizationValueV19StringInterpolationV15literalCapacity18interpolationCountAESi_SitcfC(void) {}
-void $sSS10FoundationE17LocalizationValueV19StringInterpolationVMa(void) {}
-void $sSS10FoundationE17LocalizationValueV19stringInterpolationA2C06StringE0V_tcfC(void) {}
 void $sSayxGs7CVarArg10FoundationMc(void) {}
 void $sSci10Foundations5UInt8V7ElementRtzrlE5linesAA17AsyncLineSequenceVyxGvg(void) {}
 void $sShyxGs7CVarArg10FoundationMc(void) {}
-void $sSi10Foundation18_FormatSpecifiableAAWP(void) {}
 void $sSo10CGColorRefa12CoreGraphicsE5blackABvgZ(void) {}
 void $sSo10CGColorRefa12CoreGraphicsE5clearABvgZ(void) {}
 void $sSo10NSProgressC10FoundationE14fileTotalCountSiSgvs(void) {}

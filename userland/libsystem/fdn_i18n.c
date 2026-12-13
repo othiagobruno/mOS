@@ -296,6 +296,12 @@ static id loc_s_from_components(id k, SEL c, id dict) { (void)k; (void)c; return
 static id loc_s_canon_loc(id k, SEL c, id s) { (void)k; (void)c; char b[160]; fdn_loc_canonical(cs(s), b, sizeof b); return str(b); }
 static id loc_s_canon_lang(id k, SEL c, id s) { (void)k; (void)c; char b[160]; fdn_loc_language_tag(cs(s), b, sizeof b); return str(b); }
 static i64 loc_s_char_dir(id k, SEL c, id s) { (void)k; (void)c; return fdn_loc_direction(cs(s), 0); }
+static u32 loc_s_lcid(id k, SEL c, id s) { (void)k; (void)c; return fdn_loc_lcid(cs(s)); }
+static id loc_s_from_lcid(id k, SEL c, u32 lcid) {
+    char b[160];
+    (void)k; (void)c;
+    return fdn_loc_from_lcid(lcid, b, sizeof b) > 0 ? str(b) : 0;
+}
 static i64 loc_s_line_dir(id k, SEL c, id s) { (void)k; (void)c; return fdn_loc_direction(cs(s), 1); }
 static BOOL loc_equal(id self, SEL c, id o) {
     (void)c;
@@ -1021,6 +1027,12 @@ id CFLocaleCopyISOCurrencyCodes(void) { return ret(loc_s_iso_cur(0, 0)); }
 id CFLocaleCopyCommonISOCurrencyCodes(void) { return ret(loc_s_common_cur(0, 0)); }
 id CFLocaleCopyPreferredLanguages(void) { return ret(loc_s_preferred(0, 0)); }
 id CFLocaleCreateCanonicalLocaleIdentifierFromString(void *alloc, id s) { (void)alloc; return ret(loc_s_canon_loc(0, 0, s)); }
+/* Locale.Language.maximalIdentifier/minimalIdentifier do overlay Swift (userland/sdk/swift-objc/Foundation) */
+id _MOSLocaleLikelySubtags(id ident, BOOL maximize) {
+    char b[160];
+    fdn_loc_likely(cs(ident), maximize ? 1 : 0, b, sizeof b);
+    return str(b);
+}
 id CFLocaleCreateCanonicalLanguageIdentifierFromString(void *alloc, id s) { (void)alloc; return ret(loc_s_canon_lang(0, 0, s)); }
 id CFLocaleCreateCanonicalLocaleIdentifierFromScriptManagerCodes(void *alloc, short lang, short region) {
     (void)alloc; (void)region;
@@ -1317,6 +1329,8 @@ void cx_fdn_i18n_init(void) {
     CM(NSLocale, "canonicalLocaleIdentifierFromString:", loc_s_canon_loc);
     CM(NSLocale, "canonicalLanguageIdentifierFromString:", loc_s_canon_lang);
     CM(NSLocale, "characterDirectionForLanguage:", loc_s_char_dir); CM(NSLocale, "lineDirectionForLanguage:", loc_s_line_dir);
+    CM(NSLocale, "windowsLocaleCodeFromLocaleIdentifier:", loc_s_lcid);
+    CM(NSLocale, "localeIdentifierFromWindowsLocaleCode:", loc_s_from_lcid);
     CM(NSLocale, "supportsSecureCoding", yes_m);
     IM(NSLocale, "init", loc_init); IM(NSLocale, "initWithLocaleIdentifier:", loc_init_ident);
     IM(NSLocale, "localeIdentifier", loc_ident); IM(NSLocale, "objectForKey:", loc_object);

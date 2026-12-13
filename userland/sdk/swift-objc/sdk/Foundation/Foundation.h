@@ -98,6 +98,11 @@ typedef NSUInteger NSStringEncoding;
 - (BOOL)hasPrefix:(NSString *)str;
 - (BOOL)hasSuffix:(NSString *)str;
 - (NSRange)rangeOfString:(NSString *)searchString;
+/* formas de normalização Unicode (fdn_string.c, tabelas do libSystem) */
+@property (readonly, copy) NSString *decomposedStringWithCanonicalMapping;
+@property (readonly, copy) NSString *precomposedStringWithCanonicalMapping;
+@property (readonly, copy) NSString *decomposedStringWithCompatibilityMapping;
+@property (readonly, copy) NSString *precomposedStringWithCompatibilityMapping;
 @end
 
 @interface NSMutableString : NSString
@@ -255,13 +260,60 @@ FOUNDATION_EXPORT NSErrorUserInfoKey const NSURLErrorFailingURLStringErrorKey;
 @interface NSLocale : NSObject <NSCopying, NSSecureCoding>
 @property (class, readonly, copy) NSLocale *currentLocale;
 @property (readonly, copy) NSString *localeIdentifier;
+/* fdn_i18n.c (ICU): os do Locale/Locale.Language do overlay (CalendarLocale.swift) */
++ (instancetype)localeWithLocaleIdentifier:(NSString *)ident;
+@property (class, readonly, copy) NSArray<NSString *> *availableLocaleIdentifiers;
+@property (class, readonly, copy) NSArray<NSString *> *ISOLanguageCodes;
+@property (class, readonly, copy) NSArray<NSString *> *ISOCountryCodes;
+@property (class, readonly, copy) NSArray<NSString *> *ISOCurrencyCodes;
++ (NSDictionary<NSString *, NSString *> *)componentsFromLocaleIdentifier:(NSString *)string;
++ (NSString *)canonicalLanguageIdentifierFromString:(NSString *)string;
++ (uint32_t)windowsLocaleCodeFromLocaleIdentifier:(NSString *)localeIdentifier;
++ (nullable NSString *)localeIdentifierFromWindowsLocaleCode:(uint32_t)lcid;
 @end
+
+/* NSLocale.LanguageDirection: o tipo de Locale.Language.characterDirection (o mangling é So27NSLocaleLanguageDirectionV) */
+typedef enum __attribute__((enum_extensibility(open))) NS_SWIFT_NAME(NSLocale.LanguageDirection) NSLocaleLanguageDirection : NSUInteger {
+    NSLocaleLanguageDirectionUnknown = 0,
+    NSLocaleLanguageDirectionLeftToRight = 1,
+    NSLocaleLanguageDirectionRightToLeft = 2,
+    NSLocaleLanguageDirectionTopToBottom = 3,
+    NSLocaleLanguageDirectionBottomToTop = 4
+} NSLocaleLanguageDirection;
+
+@interface NSLocale (NSLocaleLanguageDirection)
++ (NSLocaleLanguageDirection)characterDirectionForLanguage:(NSString *)isoLangCode;
++ (NSLocaleLanguageDirection)lineDirectionForLanguage:(NSString *)isoLangCode;
+@end
+
+/* as provas de idioma de Locale.Language.maximalIdentifier/minimalIdentifier (ICU uloc_addLikelySubtags e
+ * uloc_minimizeSubtags), no formato BCP 47 ("zh-Hant-TW"); fdn_i18n.c */
+FOUNDATION_EXPORT NSString *_MOSLocaleLikelySubtags(NSString *identifier, BOOL maximize);
+
+/* fdn_fmt_core.c (ICU): número por esqueleto (unumf) e lista (ulistfmt; type 2 = unidades, width 0 largo, 1 curto,
+ * 2 estreito), para os FormatStyle do overlay (DurationFormat.swift). Devolvem o tamanho em UTF-8. */
+extern int fdn_skeleton_format(const char *locale, const char *skeleton, double v, char *out, int cap);
+extern int fdn_list_format(const char *locale, int type, int width, const char *const *items, int n, char *out, int cap);
 
 @interface NSTimeZone : NSObject <NSCopying, NSSecureCoding>
 + (nullable instancetype)timeZoneWithName:(NSString *)tzName;
 + (instancetype)timeZoneForSecondsFromGMT:(NSInteger)seconds;
 @property (readonly, copy) NSString *name;
 @property (readonly) NSInteger secondsFromGMT;
+@property (class, readonly, copy) NSArray<NSString *> *knownTimeZoneNames;
+@end
+
+typedef enum __attribute__((enum_extensibility(open))) NS_SWIFT_NAME(NSTimeZone.NameStyle) NSTimeZoneNameStyle : NSInteger {
+    NSTimeZoneNameStyleStandard = 0,
+    NSTimeZoneNameStyleShortStandard = 1,
+    NSTimeZoneNameStyleDaylightSaving = 2,
+    NSTimeZoneNameStyleShortDaylightSaving = 3,
+    NSTimeZoneNameStyleGeneric = 4,
+    NSTimeZoneNameStyleShortGeneric = 5
+} NSTimeZoneNameStyle;
+
+@interface NSTimeZone (NSTimeZoneNameStyle)
+- (nullable NSString *)localizedName:(NSTimeZoneNameStyle)style locale:(nullable NSLocale *)locale;
 @end
 
 /* NSDateComponents (bridging de DateComponents) e NSFileHandle (FileHandle.write(contentsOf:)): o helper "Computer Use"
@@ -327,6 +379,18 @@ typedef NS_ENUM(NSUInteger, NSURLRequestCachePolicy) {
     NSURLRequestReturnCacheDataDontLoad = 3,
     NSURLRequestReloadRevalidatingCacheData = 5,
 };
+
+/* InlinePresentationIntent do AttributedString(markdown:) (Markdown.swift); os valores são os do NSAttributedString.h */
+typedef NS_OPTIONS(NSUInteger, NSInlinePresentationIntent) {
+    NSInlinePresentationIntentEmphasized = 1 << 0,
+    NSInlinePresentationIntentStronglyEmphasized = 1 << 1,
+    NSInlinePresentationIntentCode = 1 << 2,
+    NSInlinePresentationIntentStrikethrough = 1 << 5,
+    NSInlinePresentationIntentSoftBreak = 1 << 6,
+    NSInlinePresentationIntentLineBreak = 1 << 7,
+    NSInlinePresentationIntentInlineHTML = 1 << 8,
+    NSInlinePresentationIntentBlockHTML = 1 << 9
+} NS_SWIFT_NAME(InlinePresentationIntent);
 
 typedef NS_OPTIONS(NSUInteger, NSKeyValueObservingOptions) {
     NSKeyValueObservingOptionNew __attribute__((swift_name("new"))) = 0x01,

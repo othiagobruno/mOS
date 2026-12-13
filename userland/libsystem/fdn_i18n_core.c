@@ -79,6 +79,37 @@ int fdn_loc_language_tag(const char *in, char *out, int cap) {
     return put(out, cap, tag, -1);
 }
 
+/* subtags prováveis (CLDR likelySubtags): maximize "zh_TW" -> "zh-Hant-TW", minimize "en-Latn-US" -> "en". Saída em
+ * BCP 47, como Locale.Language.maximalIdentifier/minimalIdentifier do macOS. Sem ICU, devolve a forma canônica. */
+int fdn_loc_likely(const char *in, int maximize, char *out, int cap) {
+    char canon[160], res[160];
+    UErrorCode e = U_ZERO_ERROR;
+    fdn_loc_canonical(in, canon, sizeof canon);
+    if (!ICU->ok || !(maximize ? ICU->uloc_addLikelySubtags : ICU->uloc_minimizeSubtags))
+        return fdn_loc_language_tag(canon, out, cap);
+    if (maximize) ICU->uloc_addLikelySubtags(canon, res, sizeof res, &e);
+    else ICU->uloc_minimizeSubtags(canon, res, sizeof res, &e);
+    if (U_FAILURE(e)) put(res, sizeof res, canon, -1);
+    return fdn_loc_language_tag(res, out, cap);
+}
+
+/* LCID do Windows (uloc_getLCID); 0 quando a ICU não conhece */
+unsigned fdn_loc_lcid(const char *in) {
+    char canon[160];
+    if (!ICU->ok || !ICU->uloc_getLCID) return 0;
+    fdn_loc_canonical(in, canon, sizeof canon);
+    return ICU->uloc_getLCID(canon);
+}
+
+int fdn_loc_from_lcid(unsigned lcid, char *out, int cap) {
+    char res[160];
+    UErrorCode e = U_ZERO_ERROR;
+    if (!ICU->ok || !ICU->uloc_getLocaleForLCID) return 0;
+    int32_t n = ICU->uloc_getLocaleForLCID(lcid, res, sizeof res, &e);
+    if (U_FAILURE(e) || n <= 0) return 0;
+    return fdn_loc_canonical(res, out, cap);
+}
+
 static const char *kw_of(int part) {
     switch (part) {
     case FDN_LP_CALENDAR: return "calendar";

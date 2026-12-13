@@ -991,7 +991,8 @@ fi_attr *fi_attr_markdown(const char *src, const fi_opt *opt) {
     fi_attr *a;
     int i;
     if (ns < 0) {
-        if (opt && opt->failure == 1) return 0;
+        /* as opções podem vir do MarkdownParsingOptions real do overlay (outro layout): só confia no fi_opt */
+        if (opt && opt->magic == FI_MAGIC_OPT && opt->failure == 1) return 0;
         return fi_attr_new(src ? src : "", -1);
     }
     a = fi_attr_new(plain, (int)strlen(plain));

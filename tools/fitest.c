@@ -147,7 +147,7 @@ static void extra(void) {
     unsigned long long bits = dbits(731289600.0);
     fi_obj *st, *iso, *num;
     char txt[80];
-    CHECK(fi_catalog_n == 118);   /* 187 menos os 69 do libswiftFoundation real (tools/fi_swift_real.txt) */
+    CHECK(fi_catalog_n == 112);   /* 187 menos os 75 do libswiftFoundation real (tools/fi_swift_real.txt) */
     for (i = 0; i < fi_catalog_n; i++) {
         void *p = dlsym(RTLD_DEFAULT, fi_catalog[i].name);
         checks++;
@@ -175,7 +175,7 @@ static void extra(void) {
             (void)call_rax(p);
         }
     }
-    CHECK(real == 104);
+    CHECK(real == 98);
     CHECK(stub == 14);
 
     st = fi_style_date_default();

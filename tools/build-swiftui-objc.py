@@ -447,6 +447,38 @@ CORE_PATCHES = [
     ('Log/Logging.swift', '@usableFromInline\npackage enum Log {', 'public enum Log {'),
     ('Log/Logging.swift', 'runtimeIssuesLog', '_mosRuntimeIssuesLogger'),
     ('Data/Environment/Environment.swift', 'Log.runtimeIssuesLog', 'Log._mosRuntimeIssuesLogger'),
+    # o Foundation desta variante (userland/sdk/swift-objc/Foundation/Markdown.swift) já tem o Hashable do
+    # InlinePresentationIntent e o AttributeScopes.FoundationAttributes.InlinePresentationIntentAttribute, com os nomes
+    # mangled da Apple; a cópia do shim deixava o tipo ambíguo. A variante sem ObjC continua com o shim.
+    ('Shim/TextNonDarwinShims.swift', '''extension InlinePresentationIntent: @retroactive Hashable {
+    public func hash(into hasher: inout Hasher) {
+        rawValue.hash(into: &hasher)
+    }
+}
+
+extension AttributeScopes.FoundationAttributes {
+    public var inlinePresentationIntent: AttributeScopes.FoundationAttributes.InlinePresentationIntentAttribute {
+        get {
+            _openSwiftUIUnreachableCode()
+        }
+    }
+
+    @frozen public enum InlinePresentationIntentAttribute: CodableAttributedStringKey {
+        public typealias Value = InlinePresentationIntent
+        public static let name: String = "NSInlinePresentationIntent"
+
+        public static func decode(from decoder: any Decoder) throws -> Value {
+            let container = try decoder.singleValueContainer()
+            return Value(rawValue: try container.decode(Value.RawValue.self))
+        }
+
+        public static func encode(_ value: Value, to encoder: any Encoder) throws {
+            var container = encoder.singleValueContainer()
+            try container.encode(value.rawValue)
+        }
+    }
+}
+''', '// mOS: InlinePresentationIntent e o InlinePresentationIntentAttribute vêm do Foundation (Markdown.swift).\n'),
 ]
 
 
