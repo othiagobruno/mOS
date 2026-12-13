@@ -132,6 +132,16 @@ id CFHTTPMessageCreateCopy(void *alloc, id msg) {
     return o;
 }
 unsigned char CFHTTPMessageIsRequest(id msg) { hm_t *h = HM(msg); return h && h->m.is_request; }
+/* SPI: a URL de onde a resposta veio (é a que kCFStreamPropertyHTTPFinalURL e a autenticação usam) */
+void _CFHTTPMessageSetResponseURL(id msg, id url) {
+    hm_t *h = HM(msg);
+    if (!h || h->m.is_request) return;
+    const char *u = url ? cs(MSG0(id, url, "absoluteString")) : 0;
+    free(h->final_url);
+    h->final_url = u ? dupc(u) : 0;
+}
+/* o proxy da resposta não muda nada que o CFHTTPMessage do mOS devolva */
+void _CFHTTPMessageSetResponseProxyURL(id msg, id url) { (void)msg; (void)url; }
 id CFHTTPMessageCopyVersion(id msg) {
     hm_t *h = HM(msg);
     char v[12];

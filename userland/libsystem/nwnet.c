@@ -8,7 +8,9 @@
  * interface exigida/proibida, cara/restrita, endpoint local, reuso), opções TCP/UDP/TLS/WebSocket, conexão (estados,
  * send/receive/receive_message, contexto, metadados TLS e WS, caminho), listener TCP/UDP/WS (TLS de servidor: o motor
  * ainda não tem lado servidor, falha com erro TLS), monitor de caminho com interfaces reais, erros.
- * Fora: nw_browser/Bonjour (etapa de mDNS) e nw_framer.
+ * nw_framer: o protocolo de moldura do app roda no fio da conexão, por cima do transporte (TCP/UDP, com o TLS do
+ * transporte por baixo): a entrada lida vai para o input handler e cada send passa pelo output handler.
+ * Fora: nw_browser/Bonjour (etapa de mDNS).
  */
 #include "foundation.h"
 #include "libc.h"
@@ -84,6 +86,7 @@ CLASS(OS_nw_object) CLASS(OS_nw_endpoint) CLASS(OS_nw_parameters) CLASS(OS_nw_pr
 CLASS(OS_nw_protocol_definition) CLASS(OS_nw_protocol_metadata) CLASS(OS_nw_connection) CLASS(OS_nw_listener)
 CLASS(OS_nw_path) CLASS(OS_nw_path_monitor) CLASS(OS_nw_interface) CLASS(OS_nw_content_context) CLASS(OS_nw_error)
 CLASS(OS_sec_protocol_options) CLASS(OS_sec_protocol_metadata) CLASS(OS_nw_ws_request) CLASS(OS_nw_ws_response)
+CLASS(OS_nw_framer) CLASS(OS_nw_array) CLASS(OS_nw_context) CLASS(OS_nw_resolver) CLASS(OS_nw_path_evaluator)
 static int g_ready;
 static void nw_init_classes(void);
 static id nwnew(cx_class_t *k, size_t sz) { nw_init_classes(); id o = cx_alloc_instance(k); memset((u8 *)o + 8, 0, sz - 8); return o; }
@@ -193,7 +196,9 @@ static id ep_desc(id s, SEL c) {
 }
 
 /* ---------------------------------------------------------------- opções de protocolo */
-enum { PR_TCP = 1, PR_UDP, PR_TLS, PR_WS, PR_IP, PR_QUIC };
+enum { PR_TCP = 1, PR_UDP, PR_TLS, PR_WS, PR_IP, PR_QUIC, PR_FRAMER };
+/* chave/valor dos framers (opções e mensagens): objeto retido ou ponteiro com bloco de descarte */
+typedef struct kv { char *key; id obj; void *val, *dispose; struct kv *next; } kv_t;
 typedef struct {
     cx_class_t *isa; int kind;
     /* tcp */ int no_delay, keepalive, ka_idle, ka_count, ka_interval, conn_timeout, no_push, fast_open, persist_timeout, drop_time;
@@ -202,6 +207,7 @@ typedef struct {
     /* ws */ int ws_version, auto_reply_ping, skip_handshake; size_t max_msg; mnet_hdrs_t ws_hdrs; char **ws_protos; int nprotos;
     void *ws_handler; void *ws_queue;
     /* ip */ int ip_version, hop_limit, use_minimum_mtu, disable_fragmentation;
+    /* framer */ id fr_def; kv_t *fr_kv;
 } NWOptions_t;
 #define PO(o) ((NWOptions_t *)(o))
 typedef struct {
@@ -213,8 +219,34 @@ typedef struct {
     int tickets, false_start;
 } SecOpts_t;
 #define SO(o) ((SecOpts_t *)(o))
+static void kv_free(kv_t *k) {
+    while (k) {
+        kv_t *n = k->next;
+        rel(k->obj);
+        if (k->dispose) { ((void (*)(void *, void *))BLK(k->dispose)->invoke)(k->dispose, k->val); brel(k->dispose); }
+        free(k->key); free(k);
+        k = n;
+    }
+}
+static kv_t *kv_find(kv_t *k, const char *key) { for (; k && key; k = k->next) if (!strcmp(k->key, key)) return k; return 0; }
+/* troca o valor da chave (some com o anterior); obj e val/dispose são exclusivos */
+static void kv_set(kv_t **h, const char *key, id obj, void *val, void *dispose) {
+    if (!key) return;
+    LK();
+    kv_t **pp = h;
+    while (*pp && strcmp((*pp)->key, key)) pp = &(*pp)->next;
+    kv_t *old = *pp;
+    if (old) { *pp = old->next; old->next = 0; }
+    if (obj || dispose || val) {
+        kv_t *k = calloc(1, sizeof *k);
+        k->key = dupc(key); k->obj = retain(obj); k->val = val; k->dispose = bcopy_(dispose);
+        k->next = *h; *h = k;
+    }
+    ULK();
+    kv_free(old);
+}
 static void po_dealloc(id s, SEL c) {
-    rel(PO(s)->sec); mnet_hdrs_free(&PO(s)->ws_hdrs);
+    rel(PO(s)->sec); mnet_hdrs_free(&PO(s)->ws_hdrs); rel(PO(s)->fr_def); kv_free(PO(s)->fr_kv);
     for (int i = 0; i < PO(s)->nprotos; i++) free(PO(s)->ws_protos[i]);
     free(PO(s)->ws_protos); brel(PO(s)->ws_handler);
     IMP sup = cx_lookup(&OS_nw_object_c, c); if (sup) ((void (*)(id, SEL))sup)(s, c);
@@ -334,6 +366,13 @@ void *sec_trust_create(void *t) { return t ? (void *)retain((id)t) : 0; }
 
 /* definições de protocolo (comparar opções/metadados) */
 typedef struct { cx_class_t *isa; int kind; } NWDef_t;
+/* definição de framer: um objeto por nw_framer_create_definition (a igualdade é por ponteiro, como as outras) */
+typedef struct { cx_class_t *isa; int kind; char *ident; u32 flags; void *start; } FrDef_t;
+#define FD(o) ((FrDef_t *)(o))
+static void def_dealloc(id s, SEL c) {
+    if (FD(s)->kind == PR_FRAMER) { free(FD(s)->ident); brel(FD(s)->start); }
+    IMP sup = cx_lookup(&OS_nw_object_c, c); if (sup) ((void (*)(id, SEL))sup)(s, c);
+}
 static id defs[8];
 static id def_of(int kind) {
     LK();
@@ -347,7 +386,7 @@ id nw_protocol_copy_tls_definition(void) { return retain(def_of(PR_TLS)); }
 id nw_protocol_copy_ws_definition(void) { return retain(def_of(PR_WS)); }
 id nw_protocol_copy_ip_definition(void) { return retain(def_of(PR_IP)); }
 id nw_protocol_copy_quic_definition(void) { return retain(def_of(PR_QUIC)); }
-id nw_protocol_options_copy_definition(void *o) { return is_opts(o, 0) ? retain(def_of(PO(o)->kind)) : 0; }
+id nw_protocol_options_copy_definition(void *o) { return is_opts(o, PR_FRAMER) ? retain(PO(o)->fr_def) : is_opts(o, 0) ? retain(def_of(PO(o)->kind)) : 0; }
 u8 nw_protocol_definition_is_equal(void *a, void *b) { return a == b; }
 u8 nw_protocol_options_is_tcp(void *o) { return is_opts(o, PR_TCP); }
 u8 nw_protocol_options_is_udp(void *o) { return is_opts(o, PR_UDP); }
@@ -360,11 +399,11 @@ typedef struct { cx_class_t *isa; id app[4]; int napp; id transport, internet; }
 #define ST(o) ((NWStack_t *)(o))
 typedef struct {
     cx_class_t *isa; id stack; id local; int req_type, proh[5], nproh, expensive_ok, constrained_ok, reuse, p2p, fast_open,
-    service_class, local_only, prefer_no_proxy, multipath; id req_iface; int udp;
+    service_class, local_only, prefer_no_proxy, multipath; id req_iface; int udp; id context;
 } NWParams_t;
 #define PA(o) ((NWParams_t *)(o))
 static void st_dealloc(id s, SEL c) { for (int i = 0; i < ST(s)->napp; i++) rel(ST(s)->app[i]); rel(ST(s)->transport); rel(ST(s)->internet); IMP sup = cx_lookup(&OS_nw_object_c, c); if (sup) ((void (*)(id, SEL))sup)(s, c); }
-static void pa_dealloc(id s, SEL c) { rel(PA(s)->stack); rel(PA(s)->local); rel(PA(s)->req_iface); IMP sup = cx_lookup(&OS_nw_object_c, c); if (sup) ((void (*)(id, SEL))sup)(s, c); }
+static void pa_dealloc(id s, SEL c) { rel(PA(s)->stack); rel(PA(s)->local); rel(PA(s)->req_iface); rel(PA(s)->context); IMP sup = cx_lookup(&OS_nw_object_c, c); if (sup) ((void (*)(id, SEL))sup)(s, c); }
 /* constantes de bloco: _nw_parameters_configure_protocol_default_configuration / _disable_protocol */
 static void cfg_noop(void *b, void *o) { (void)b; (void)o; }
 static struct { unsigned long r, size; } blk_desc = {0, sizeof(blk_t)};
@@ -404,6 +443,7 @@ id nw_parameters_copy(void *src) {
     for (int i = 0; i < o->napp; i++) ST(st)->app[i] = retain(o->app[i]);
     ST(st)->napp = o->napp; ST(st)->transport = retain(o->transport); ST(st)->internet = retain(o->internet);
     PA(p)->stack = st; PA(p)->local = retain(PA(src)->local); PA(p)->req_iface = retain(PA(src)->req_iface);
+    PA(p)->context = retain(PA(src)->context);
     return p;
 }
 id nw_parameters_copy_default_protocol_stack(void *p) { return p ? retain(PA(p)->stack) : 0; }
@@ -568,19 +608,21 @@ void nw_content_context_set_expiration_milliseconds(void *c, u64 v) { if (c) CT(
 double nw_content_context_get_relative_priority(void *c) { return c ? CT(c)->relative_priority : 0.5; }
 void nw_content_context_set_relative_priority(void *c, double v) { if (c) CT(c)->relative_priority = v; }
 void nw_content_context_set_metadata_for_protocol(void *c, void *m) { if (c && m && CT(c)->nmetas < 4) CT(c)->metas[CT(c)->nmetas++] = retain((id)m); }
+static id meta_def(id m);
+static int meta_kind(id m) { return object_getClass(m) == &OS_sec_protocol_metadata_c ? PR_TLS : ((NWOptions_t *)m)->kind; }
 id nw_content_context_copy_protocol_metadata(void *c, void *def) {
     for (int i = 0; c && i < CT(c)->nmetas; i++) {
         id m = CT(c)->metas[i];
-        int kind = object_getClass(m) == &OS_sec_protocol_metadata_c ? PR_TLS : ((NWOptions_t *)m)->kind;
-        if (!def || ((NWDef_t *)def)->kind == kind) return retain(m);
+        int kind = meta_kind(m);
+        if (!def || (((NWDef_t *)def)->kind == kind && (kind != PR_FRAMER || meta_def(m) == (id)def))) return retain(m);
     }
     return 0;
 }
 void nw_content_context_foreach_protocol_metadata(void *c, void *b) {
     for (int i = 0; c && b && i < CT(c)->nmetas; i++) {
         id m = CT(c)->metas[i];
-        int kind = object_getClass(m) == &OS_sec_protocol_metadata_c ? PR_TLS : ((NWOptions_t *)m)->kind;
-        ((void (*)(void *, id, id))BLK(b)->invoke)(b, def_of(kind), m);
+        int kind = meta_kind(m);
+        ((void (*)(void *, id, id))BLK(b)->invoke)(b, kind == PR_FRAMER ? meta_def(m) : def_of(kind), m);
     }
 }
 void nw_content_context_set_antecedent(void *c, void *a) { if (!c) return; id o = CT(c)->antecedent; CT(c)->antecedent = retain((id)a); rel(o); }
@@ -589,8 +631,12 @@ id nw_content_context_copy_antecedent(void *c) { return c ? retain(CT(c)->antece
 /* metadados de WebSocket (opcode e código de fechamento) */
 typedef struct { cx_class_t *isa; int kind; int opcode, close_code; } NWWsMeta_t;
 #define WSM(o) ((NWWsMeta_t *)(o))
+/* mensagem de framer e metadados IP: o mesmo objeto de metadados, com mais campos (a classe é registrada com o maior) */
+typedef struct { cx_class_t *isa; int kind; int opcode, close_code; id def; kv_t *kv; int service_class, ecn; id resp; } NWMeta_t;
+#define FM(o) ((NWMeta_t *)(o))
+static id meta_def(id m) { return FM(m)->def; }
 enum { WSO_INVALID = -1, WSO_CONT = 0, WSO_TEXT = 1, WSO_BINARY = 2, WSO_CLOSE = 8, WSO_PING = 9, WSO_PONG = 10 };
-id nw_ws_create_metadata(int opcode) { id m = nwnew(&OS_nw_protocol_metadata_c, sizeof(NWWsMeta_t)); WSM(m)->kind = PR_WS; WSM(m)->opcode = opcode; WSM(m)->close_code = 1000; return m; }
+id nw_ws_create_metadata(int opcode) { id m = nwnew(&OS_nw_protocol_metadata_c, sizeof(NWMeta_t)); WSM(m)->kind = PR_WS; WSM(m)->opcode = opcode; WSM(m)->close_code = 1000; return m; }
 int nw_ws_metadata_get_opcode(void *m) { return m && object_getClass((id)m) == &OS_nw_protocol_metadata_c ? WSM(m)->opcode : WSO_INVALID; }
 void nw_ws_metadata_set_close_code(void *m, int c) { if (m && object_getClass((id)m) == &OS_nw_protocol_metadata_c) WSM(m)->close_code = c; }
 int nw_ws_metadata_get_close_code(void *m) { return m && object_getClass((id)m) == &OS_nw_protocol_metadata_c ? WSM(m)->close_code : 0; }
@@ -616,21 +662,26 @@ typedef struct {
     mnet_wsconn_t *ws;
     int accepted_fd;                /* conexão que veio de um listener */
     int is_ws, eof_in;
+    id ws_resp;                     /* nw_ws_response da resposta 101 */
     sendq_t *sq, *sq_tail;
     recvq_t *rq, *rq_tail;
     mnet_buf_t inbuf;               /* bytes recebidos ainda não entregues (TCP) */
     struct dgram { mnet_buf_t b; int op; struct dgram *next; } *dq, *dq_tail;   /* datagramas/mensagens */
+    id framer;                      /* nw_framer_t da pilha, se houver */
+    struct frq { mnet_buf_t b; id msg; int complete; struct frq *next; } *fq, *fq_tail;   /* mensagens do framer */
     u8 local_sa[28], remote_sa[28];
     unsigned long thread;
 } NWConn_t;
 #define CN(o) ((NWConn_t *)(o))
 static void cn_dealloc(id s, SEL c) {
     NWConn_t *n = CN(s);
-    rel(n->endpoint); rel(n->params); rel(n->path); rel(n->tls_meta); rel(n->error);
+    rel(n->endpoint); rel(n->params); rel(n->path); rel(n->tls_meta); rel(n->error); rel(n->ws_resp);
     brel(n->state_h); brel(n->viab_h); brel(n->better_h); brel(n->path_h);
     if (n->queue) dispatch_release(n->queue);
     mnet_buf_free(&n->inbuf);
     while (n->dq) { struct dgram *d = n->dq; n->dq = d->next; mnet_buf_free(&d->b); free(d); }
+    while (n->fq) { struct frq *q = n->fq; n->fq = q->next; mnet_buf_free(&q->b); rel(q->msg); free(q); }
+    rel(n->framer);
     IMP sup = cx_lookup(&OS_nw_object_c, c); if (sup) ((void (*)(id, SEL))sup)(s, c);
 }
 id nw_connection_create(void *endpoint, void *params) {
@@ -654,7 +705,7 @@ u32 nw_connection_get_maximum_datagram_size(void *c) { return c && PA(CN(c)->par
 id nw_connection_copy_protocol_metadata(void *c, void *def) {
     if (!c) return 0;
     if (def && ((NWDef_t *)def)->kind == PR_TLS) return retain(CN(c)->tls_meta);
-    if (def && ((NWDef_t *)def)->kind == PR_WS && CN(c)->is_ws) return nw_ws_create_metadata(WSO_BINARY);
+    if (def && ((NWDef_t *)def)->kind == PR_WS && CN(c)->is_ws) { id m = nw_ws_create_metadata(WSO_BINARY); FM(m)->resp = retain(CN(c)->ws_resp); return m; }
     return 0;
 }
 id nw_connection_copy_description(void *c) { (void)c; return 0; }
@@ -731,6 +782,8 @@ static void ws_in(void *x, int op, const u8 *d, size_t n) {
     LK(); if (CN(c)->dq_tail) CN(c)->dq_tail->next = g; else CN(c)->dq = g; CN(c)->dq_tail = g; ULK();
 }
 static void nwws_rand(void *ctx, uint8_t *b, size_t n) { (void)ctx; arc4random_buf(b, n); }
+static int fr_passing_in(id f);
+static id ws_resp_from(mnet_wsconn_t *w);
 /* entrega o que já dá para entregar */
 static void pump_recv(id c) {
     NWConn_t *n = CN(c);
@@ -738,6 +791,28 @@ static void pump_recv(id c) {
         LK();
         recvq_t *r = n->rq;
         if (!r) { ULK(); return; }
+        if (n->framer) {
+            /* as mensagens que o framer entregou vêm primeiro; sem pass-through, só elas */
+            struct frq *q = n->fq;
+            if (q) {
+                n->rq = r->next; if (!n->rq) n->rq_tail = 0;
+                n->fq = q->next; if (!n->fq) n->fq_tail = 0;
+                ULK();
+                id ctx = nw_content_context_create("framer");
+                if (q->msg) nw_content_context_set_metadata_for_protocol(ctx, q->msg);
+                size_t k = q->b.n < r->max ? q->b.n : r->max;
+                post_recv(c, r, q->b.p, k, ctx, q->complete, 0);
+                rel(ctx); mnet_buf_free(&q->b); rel(q->msg); free(q);
+                continue;
+            }
+            if (!fr_passing_in(n->framer)) {
+                if (!n->eof_in) { ULK(); return; }
+                n->rq = r->next; if (!n->rq) n->rq_tail = 0;
+                ULK();
+                post_recv(c, r, 0, 0, _nw_content_context_final_send, 1, 0);
+                continue;
+            }
+        }
         int dgram = PA(n->params)->udp || n->is_ws;
         if (dgram) {
             struct dgram *g = n->dq;
@@ -798,6 +873,257 @@ static long io_write_all(id c, const u8 *d, size_t len) {
     }
     return (long)off;
 }
+/* ---------------------------------------------------------------- nw_framer
+ * O framer da pilha (nw_framer_create_options numa nw_protocol_stack_prepend_application_protocol) roda no fio da
+ * conexão: o start handler quando o transporte fica pronto, o input handler a cada leitura, o output handler a cada
+ * send, o wakeup no prazo pedido, os blocos de nw_framer_async no próximo giro do laço. Os bytes de baixo são os do
+ * transporte (TCP, UDP, ou TLS quando a pilha tem TLS: o TLS do mOS é do transporte, então fica por baixo do framer). */
+enum { FR_START_READY = 1, FR_START_WILL_MARK_READY = 2 };
+typedef struct fr_async { void *blk; struct fr_async *next; } fr_async_t;
+typedef struct {
+    cx_class_t *isa;
+    id conn;                                  /* não retido: o framer vive dentro da conexão */
+    id opts, def;
+    void *in_h, *out_h, *wake_h, *stop_h, *cleanup_h;
+    mnet_buf_t in;
+    int eof, pass_in, pass_out, ready, stopped;
+    const u8 *out_p; size_t out_n, out_pos;
+    unsigned long long wake_at;               /* ns de mach_absolute_time; 0 = sem wakeup */
+    fr_async_t *aq;
+} NWFramer_t;
+#define FR(o) ((NWFramer_t *)(o))
+typedef struct { unsigned numer, denom; } fr_tb_t;
+int mach_timebase_info(fr_tb_t *tb);
+unsigned long long mach_absolute_time(void);
+static unsigned long long fr_now_ns(void) {
+    static fr_tb_t tb;
+    if (!tb.denom) { mach_timebase_info(&tb); if (!tb.denom) tb.numer = tb.denom = 1; }
+    return mach_absolute_time() * tb.numer / tb.denom;
+}
+static int is_framer(void *f) { return f && object_getClass((id)f) == &OS_nw_framer_c; }
+static int fr_passing_in(id f) { return is_framer(f) && FR(f)->pass_in; }
+static void fr_dealloc(id s, SEL c) {
+    NWFramer_t *f = FR(s);
+    rel(f->opts); rel(f->def);
+    brel(f->in_h); brel(f->out_h); brel(f->wake_h); brel(f->stop_h); brel(f->cleanup_h);
+    mnet_buf_free(&f->in);
+    while (f->aq) { fr_async_t *a = f->aq; f->aq = a->next; brel(a->blk); free(a); }
+    IMP sup = cx_lookup(&OS_nw_object_c, c); if (sup) ((void (*)(id, SEL))sup)(s, c);
+}
+
+id nw_framer_create_definition(const char *identifier, u32 flags, void *start_handler) {
+    id d = nwnew(&OS_nw_protocol_definition_c, sizeof(FrDef_t));
+    FD(d)->kind = PR_FRAMER;
+    FD(d)->ident = dupc(identifier ? identifier : "framer");
+    FD(d)->flags = flags;
+    FD(d)->start = bcopy_(start_handler);
+    return d;
+}
+id nw_framer_create_options(void *def) {
+    if (!def || object_getClass((id)def) != &OS_nw_protocol_definition_c || FD(def)->kind != PR_FRAMER) return 0;
+    id o = opts_new(PR_FRAMER);
+    PO(o)->fr_def = retain((id)def);
+    return o;
+}
+void nw_framer_options_set_object_value(void *o, const char *key, void *value) { if (is_opts(o, PR_FRAMER)) kv_set(&PO(o)->fr_kv, key, (id)value, 0, 0); }
+id nw_framer_options_copy_object_value(void *o, const char *key) {
+    if (!is_opts(o, PR_FRAMER)) return 0;
+    LK(); kv_t *k = kv_find(PO(o)->fr_kv, key); id v = k ? retain(k->obj) : 0; ULK();
+    return v;
+}
+
+/* mensagens: metadados do framer */
+id nw_framer_protocol_create_message(void *def) {
+    if (!def || object_getClass((id)def) != &OS_nw_protocol_definition_c || FD(def)->kind != PR_FRAMER) return 0;
+    id m = nwnew(&OS_nw_protocol_metadata_c, sizeof(NWMeta_t));
+    FM(m)->kind = PR_FRAMER; FM(m)->opcode = -1; FM(m)->def = retain((id)def);
+    return m;
+}
+id nw_framer_message_create(void *f) { return is_framer(f) ? nw_framer_protocol_create_message(FR(f)->def) : 0; }
+u8 nw_protocol_metadata_is_framer_message(void *m) { return m && object_getClass((id)m) == &OS_nw_protocol_metadata_c && FM(m)->kind == PR_FRAMER; }
+void nw_framer_message_set_value(void *m, const char *key, void *value, void *dispose) {
+    if (nw_protocol_metadata_is_framer_message(m)) kv_set(&FM(m)->kv, key, 0, value, dispose);
+}
+u8 nw_framer_message_access_value(void *m, const char *key, void *access) {
+    if (!nw_protocol_metadata_is_framer_message(m) || !access) return 0;
+    LK(); kv_t *k = kv_find(FM(m)->kv, key); void *v = k ? k->val : 0; ULK();
+    return ((u8 (*)(void *, const void *))BLK(access)->invoke)(access, v);
+}
+void nw_framer_message_set_object_value(void *m, const char *key, void *value) {
+    if (nw_protocol_metadata_is_framer_message(m)) kv_set(&FM(m)->kv, key, (id)value, 0, 0);
+}
+id nw_framer_message_copy_object_value(void *m, const char *key) {
+    if (!nw_protocol_metadata_is_framer_message(m)) return 0;
+    LK(); kv_t *k = kv_find(FM(m)->kv, key); id v = k ? retain(k->obj) : 0; ULK();
+    return v;
+}
+
+/* handlers */
+#define FR_SET(nome, campo) void nw_framer_set_##nome##_handler(void *f, void *h) { if (is_framer(f)) { brel(FR(f)->campo); FR(f)->campo = bcopy_(h); } }
+FR_SET(input, in_h) FR_SET(output, out_h) FR_SET(wakeup, wake_h) FR_SET(stop, stop_h) FR_SET(cleanup, cleanup_h)
+#undef FR_SET
+
+id nw_framer_copy_remote_endpoint(void *f) { return is_framer(f) && FR(f)->conn ? retain(CN(FR(f)->conn)->endpoint) : 0; }
+id nw_framer_copy_local_endpoint(void *f) { return is_framer(f) && FR(f)->conn && CN(FR(f)->conn)->path ? retain(PT(CN(FR(f)->conn)->path)->local) : 0; }
+id nw_framer_copy_parameters(void *f) { return is_framer(f) && FR(f)->conn ? retain(CN(FR(f)->conn)->params) : 0; }
+id nw_framer_copy_options(void *f) { return is_framer(f) ? retain(FR(f)->opts) : 0; }
+/* a pilha é montada antes do transporte começar: não dá para pôr um protocolo por cima depois */
+u8 nw_framer_prepend_application_protocol(void *f, void *o) { (void)f; (void)o; return 0; }
+
+void nw_framer_mark_ready(void *f) {
+    if (!is_framer(f) || FR(f)->ready) return;
+    FR(f)->ready = 1;
+    if (FR(f)->conn) set_state(FR(f)->conn, CS_READY, 0);
+}
+void nw_framer_mark_failed_with_error(void *f, int err) {
+    if (!is_framer(f) || !FR(f)->conn) return;
+    set_state(FR(f)->conn, CS_FAILED, err_new(ED_POSIX, err ? err : 100));   /* EPROTO */
+    CN(FR(f)->conn)->cancel = 1;
+}
+void nw_framer_pass_through_input(void *f) { if (is_framer(f)) FR(f)->pass_in = 1; }
+void nw_framer_pass_through_output(void *f) { if (is_framer(f)) FR(f)->pass_out = 1; }
+void nw_framer_schedule_wakeup(void *f, u64 ms) {
+    if (!is_framer(f)) return;
+    FR(f)->wake_at = ms == ~0ull ? 0 : fr_now_ns() + ms * 1000000ull + 1;      /* NW_FRAMER_WAKEUP_TIME_FOREVER */
+}
+void nw_framer_async(void *f, void *b) {
+    if (!is_framer(f) || !b) return;
+    fr_async_t *a = calloc(1, sizeof *a);
+    a->blk = bcopy_(b);
+    LK();
+    fr_async_t **pp = &FR(f)->aq;
+    while (*pp) pp = &(*pp)->next;
+    *pp = a;
+    ULK();
+}
+
+/* entrada: o que o transporte leu e o input handler ainda não consumiu */
+u8 nw_framer_parse_input(void *f, size_t min, size_t max, u8 *temp, void *parse) {
+    (void)temp;
+    if (!is_framer(f) || !parse) return 0;
+    NWFramer_t *F = FR(f);
+    if (F->in.n < min || (!F->in.n && min)) return 0;
+    size_t n = F->in.n < max ? F->in.n : max;
+    size_t used = ((size_t (*)(void *, u8 *, size_t, u8))BLK(parse)->invoke)(parse, n ? F->in.p : 0, n, (u8)(F->eof && n == F->in.n));
+    if (used > n) used = n;
+    mnet_buf_consume(&F->in, used);
+    return 1;
+}
+static void fr_deliver(id f, const u8 *b, size_t n, void *msg, u8 complete) {
+    id c = FR(f)->conn;
+    if (!c) return;
+    struct frq *q = calloc(1, sizeof *q);
+    if (n) mnet_buf_put(&q->b, b, n);
+    q->msg = msg ? retain((id)msg) : nw_framer_message_create(f);
+    q->complete = complete;
+    LK(); if (CN(c)->fq_tail) CN(c)->fq_tail->next = q; else CN(c)->fq = q; CN(c)->fq_tail = q; ULK();
+}
+void nw_framer_deliver_input(void *f, const u8 *b, size_t n, void *msg, u8 complete) { if (is_framer(f)) fr_deliver(f, b, n, msg, complete); }
+u8 nw_framer_deliver_input_no_copy(void *f, size_t n, void *msg, u8 complete) {
+    if (!is_framer(f) || FR(f)->in.n < n) return 0;
+    fr_deliver(f, FR(f)->in.p, n, msg, complete);
+    mnet_buf_consume(&FR(f)->in, n);
+    return 1;
+}
+
+/* saída: os bytes do send que o output handler está tratando */
+u8 nw_framer_parse_output(void *f, size_t min, size_t max, u8 *temp, void *parse) {
+    (void)temp;
+    if (!is_framer(f) || !parse) return 0;
+    NWFramer_t *F = FR(f);
+    size_t left = F->out_n - F->out_pos;
+    if (left < min) return 0;
+    size_t n = left < max ? left : max;
+    size_t used = ((size_t (*)(void *, u8 *, size_t, u8))BLK(parse)->invoke)(parse, n ? (u8 *)F->out_p + F->out_pos : 0, n, (u8)(n == left));
+    F->out_pos += used < n ? used : n;
+    return 1;
+}
+void nw_framer_write_output(void *f, const u8 *b, size_t n) { if (is_framer(f) && FR(f)->conn && n) io_write_all(FR(f)->conn, b, n); }
+void nw_framer_write_output_data(void *f, void *data) {
+    if (!is_framer(f) || !data) return;
+    const void *p = 0; size_t n = 0;
+    void *map = dispatch_data_create_map(data, &p, &n);
+    nw_framer_write_output(f, p, n);
+    if (map) dispatch_release(map);
+}
+u8 nw_framer_write_output_no_copy(void *f, size_t n) {
+    if (!is_framer(f) || FR(f)->out_n - FR(f)->out_pos < n) return 0;
+    nw_framer_write_output(f, FR(f)->out_p + FR(f)->out_pos, n);
+    FR(f)->out_pos += n;
+    return 1;
+}
+
+/* fio da conexão */
+static id fr_new(id c, id opts) {
+    id f = nwnew(&OS_nw_framer_c, sizeof(NWFramer_t));
+    FR(f)->conn = c; FR(f)->opts = retain(opts); FR(f)->def = retain(PO(opts)->fr_def);
+    return f;
+}
+/* 1 se a conexão já pode ficar pronta */
+static int fr_start(id c, id opts) {
+    id f = CN(c)->framer = fr_new(c, opts);
+    void *sh = FD(FR(f)->def)->start;
+    int r = sh ? ((int (*)(void *, id))BLK(sh)->invoke)(sh, f) : FR_START_READY;
+    if (r != FR_START_WILL_MARK_READY) FR(f)->ready = 1;
+    return FR(f)->ready;
+}
+static void fr_output(id c, const u8 *p, size_t len, id ctx, int complete) {
+    id f = CN(c)->framer;
+    NWFramer_t *F = FR(f);
+    if (!F->out_h) { if (len) io_write_all(c, p, len); return; }
+    id m = nw_content_context_copy_protocol_metadata(ctx, F->def);
+    if (!m) m = nw_framer_message_create(f);
+    F->out_p = p; F->out_n = len; F->out_pos = 0;
+    ((void (*)(void *, id, id, size_t, u8))BLK(F->out_h)->invoke)(F->out_h, f, m, len, (u8)complete);
+    if (F->pass_out && F->out_pos < len) io_write_all(c, p + F->out_pos, len - F->out_pos);
+    F->out_p = 0; F->out_n = F->out_pos = 0;
+    rel(m);
+}
+/* bytes do transporte: para o framer, ou direto para a conexão depois do pass-through */
+static void fr_input_bytes(id c, const u8 *b, size_t n) {
+    NWFramer_t *F = FR(CN(c)->framer);
+    if (!F->pass_in) { mnet_buf_put(&F->in, b, n); return; }
+    if (PA(CN(c)->params)->udp) ws_in(c, 0, b, n);
+    else { LK(); mnet_buf_put(&CN(c)->inbuf, b, n); ULK(); }
+}
+/* um giro: blocos async, wakeup vencido e o input handler enquanto ele consumir */
+static void fr_tick(id c, int got) {
+    id f = CN(c)->framer;
+    NWFramer_t *F = FR(f);
+    if (F->stopped) return;
+    for (;;) {
+        LK(); fr_async_t *a = F->aq; if (a) F->aq = a->next; ULK();
+        if (!a) break;
+        ((void (*)(void *))BLK(a->blk)->invoke)(a->blk);
+        brel(a->blk); free(a);
+    }
+    if (F->wake_at && fr_now_ns() >= F->wake_at) {
+        F->wake_at = 0;
+        if (F->wake_h) ((void (*)(void *, id))BLK(F->wake_h)->invoke)(F->wake_h, f);
+    }
+    if (CN(c)->eof_in && !F->eof) { F->eof = 1; got = 1; }
+    if (!got || !F->in_h) return;
+    for (int i = 0; i < 64 && !F->pass_in; i++) {
+        size_t before = F->in.n;
+        ((size_t (*)(void *, id))BLK(F->in_h)->invoke)(F->in_h, f);
+        if (!F->in.n || F->in.n == before) break;
+    }
+    if (F->pass_in && F->in.n) {
+        mnet_buf_t rest = F->in;
+        memset(&F->in, 0, sizeof F->in);
+        fr_input_bytes(c, rest.p, rest.n);
+        mnet_buf_free(&rest);
+    }
+}
+static void fr_stop(id c) {
+    id f = CN(c)->framer;
+    if (!f || FR(f)->stopped) return;
+    FR(f)->stopped = 1;
+    if (FR(f)->stop_h) ((u8 (*)(void *, id))BLK(FR(f)->stop_h)->invoke)(FR(f)->stop_h, f);
+    if (FR(f)->cleanup_h) ((void (*)(void *, id))BLK(FR(f)->cleanup_h)->invoke)(FR(f)->cleanup_h, f);
+    FR(f)->conn = 0;
+}
+
 static void *conn_thread(void *arg) {
     id c = arg;
     NWConn_t *n = CN(c);
@@ -848,7 +1174,7 @@ static void *conn_thread(void *arg) {
         char msg[160];
         err = mnet_ws_open(cx_mnet_client(), &q, (char *)pb.p, n->ws, msg, sizeof msg);
         mnet_buf_free(&pb);
-        if (!err) n->tconn = n->ws->conn;
+        if (!err) { n->tconn = n->ws->conn; n->ws_resp = ws_resp_from(n->ws); }
     } else {
         int e = 0;
         n->tconn = io->connect(0, host, port, PO(ST(PA(n->params)->stack)->transport)->conn_timeout > 0 ? PO(ST(PA(n->params)->stack)->transport)->conn_timeout * 1000 : 30000, &e);
@@ -894,7 +1220,8 @@ static void *conn_thread(void *arg) {
         set_state(c, n->cancel ? CS_CANCELLED : CS_FAILED, e);
         goto out;
     }
-    set_state(c, CS_READY, 0);
+    id fo = find_app(n->params, PR_FRAMER);
+    if (!fo || !PO(fo)->fr_def || fr_start(c, fo)) set_state(c, CS_READY, 0);
     u8 buf[32768];
     while (!n->cancel) {
         /* envios */
@@ -904,7 +1231,9 @@ static void *conn_thread(void *arg) {
             const void *p = 0; size_t len = 0;
             void *map = s->data ? dispatch_data_create_map(s->data, &p, &len) : 0;
             id e = 0;
-            if (n->is_ws) {
+            if (n->framer && !FR(n->framer)->pass_out) {
+                fr_output(c, p, len, s->ctx, s->complete);
+            } else if (n->is_ws) {
                 int op = MNET_WS_BINARY;
                 id m = nw_content_context_copy_protocol_metadata(s->ctx, def_of(PR_WS));
                 if (m) { int o = WSM(m)->opcode; op = o == WSO_TEXT ? MNET_WS_TEXT : o == WSO_PING ? MNET_WS_PING : o == WSO_PONG ? MNET_WS_PONG : o == WSO_CLOSE ? MNET_WS_CLOSE : MNET_WS_BINARY;
@@ -926,18 +1255,23 @@ static void *conn_thread(void *arg) {
             } else if (n->udp_fd >= 0) {
                 pfd_t pf = {n->udp_fd, 1, 0};
                 k = poll(&pf, 1, 50) > 0 ? recv(n->udp_fd, buf, sizeof buf, 0) : 0;
-                if (k > 0) ws_in(c, 0, buf, (size_t)k);
+                if (k > 0) { if (n->framer) fr_input_bytes(c, buf, (size_t)k); else ws_in(c, 0, buf, (size_t)k); }
             } else {
                 k = io->read(0, n->tconn, buf, sizeof buf, 50);
-                if (k > 0) { LK(); mnet_buf_put(&n->inbuf, buf, (size_t)k); ULK(); }
+                if (k > 0) { if (n->framer) fr_input_bytes(c, buf, (size_t)k); else { LK(); mnet_buf_put(&n->inbuf, buf, (size_t)k); ULK(); } }
                 else if (k == 0 || k == -1) n->eof_in = 1;
             }
-        } else usleep(20000);
+            if (n->framer) fr_tick(c, k > 0);
+        } else {
+            if (n->framer) fr_tick(c, 0);
+            usleep(20000);
+        }
         pump_recv(c);
     }
     fail_pending(c, 0);
     set_state(c, CS_CANCELLED, 0);
 out:
+    fr_stop(c);
     if (n->ws) { mnet_wsconn_free(n->ws); free(n->ws); n->ws = 0; n->tconn = 0; }
     if (n->tconn) { io->close(0, n->tconn); n->tconn = 0; }
     if (n->udp_fd >= 0) { close(n->udp_fd); n->udp_fd = -1; }
@@ -1042,7 +1376,9 @@ static void *listener_thread(void *arg) {
             setsockopt(cfd, 0xffff, 0x200, &one, sizeof one);   /* SO_REUSEPORT */
             bind(cfd, got, got[0]);
             connect(cfd, peer, pl);
-            id c = nw_connection_create(nw_endpoint_create_address(peer), L->params);
+            id ep = nw_endpoint_create_address(peer);
+            id c = nw_connection_create(ep, L->params);
+            rel(ep);
             CN(c)->accepted_fd = cfd;
             ws_in(c, 0, d, (size_t)k);
             lev_t *e = calloc(1, sizeof *e); e->l = retain(l); e->conn = c;
@@ -1073,6 +1409,180 @@ void nw_listener_start(void *l) {
 }
 void nw_listener_cancel(void *l) { if (l) LI(l)->cancel = 1; }
 
+/* ---------------------------------------------------------------- metadados IP e resposta do WebSocket */
+static void meta_dealloc(id s, SEL c) {
+    rel(FM(s)->def); kv_free(FM(s)->kv); rel(FM(s)->resp);
+    IMP sup = cx_lookup(&OS_nw_object_c, c); if (sup) ((void (*)(id, SEL))sup)(s, c);
+}
+static int is_ip_meta(void *m) { return m && object_getClass((id)m) == &OS_nw_protocol_metadata_c && FM(m)->kind == PR_IP; }
+id nw_ip_create_metadata(void) { id m = nwnew(&OS_nw_protocol_metadata_c, sizeof(NWMeta_t)); FM(m)->kind = PR_IP; FM(m)->opcode = -1; return m; }
+u8 nw_protocol_metadata_is_ip(void *m) { return is_ip_meta(m); }
+void nw_ip_metadata_set_service_class(void *m, int v) { if (is_ip_meta(m)) FM(m)->service_class = v; }
+int nw_ip_metadata_get_service_class(void *m) { return is_ip_meta(m) ? FM(m)->service_class : 0; }
+void nw_ip_metadata_set_ecn_flag(void *m, int v) { if (is_ip_meta(m)) FM(m)->ecn = v; }
+int nw_ip_metadata_get_ecn_flag(void *m) { return is_ip_meta(m) ? FM(m)->ecn : 0; }
+u64 nw_ip_metadata_get_receive_time(void *m) { (void)m; return 0; }   /* nw_ip_options_set_calculate_receive_time é ignorado */
+u8 nw_ip_metadata_get_hop_limit(void *m) { (void)m; return 0; }
+
+/* nw_ws_response: status (nw_ws_response_status_t), subprotocolo escolhido e cabeçalhos extras */
+enum { WSR_INVALID, WSR_ACCEPT, WSR_REJECT };
+typedef struct { cx_class_t *isa; int kind; int status; char *proto; mnet_hdrs_t hdrs; } NWWsResp_t;
+#define WR(o) ((NWWsResp_t *)(o))
+static void wr_dealloc(id s, SEL c) { free(WR(s)->proto); mnet_hdrs_free(&WR(s)->hdrs); IMP sup = cx_lookup(&OS_nw_object_c, c); if (sup) ((void (*)(id, SEL))sup)(s, c); }
+static int is_wr(void *r) { return r && object_getClass((id)r) == &OS_nw_ws_response_c; }
+id nw_ws_response_create(int status, const char *proto) {
+    id r = nwnew(&OS_nw_ws_response_c, sizeof(NWWsResp_t));
+    WR(r)->status = status; WR(r)->proto = proto && proto[0] ? dupc(proto) : 0;
+    return r;
+}
+int nw_ws_response_get_status(void *r) { return is_wr(r) ? WR(r)->status : WSR_INVALID; }
+const char *nw_ws_response_get_selected_subprotocol(void *r) { return is_wr(r) ? WR(r)->proto : 0; }
+void nw_ws_response_add_additional_header(void *r, const char *n, const char *v) { if (is_wr(r) && n && v) mnet_hdrs_add(&WR(r)->hdrs, n, strlen(n), v, strlen(v)); }
+u8 nw_ws_response_enumerate_additional_headers(void *r, void *b) {
+    if (!is_wr(r) || !b) return 0;
+    for (int i = 0; i < WR(r)->hdrs.n; i++)
+        if (!((u8 (*)(void *, const char *, const char *))BLK(b)->invoke)(b, WR(r)->hdrs.v[i].name, WR(r)->hdrs.v[i].value)) break;
+    return 1;
+}
+static int is_ws_meta(void *m) { return m && object_getClass((id)m) == &OS_nw_protocol_metadata_c && FM(m)->kind == PR_WS; }
+id nw_ws_metadata_copy_server_response(void *m) { return is_ws_meta(m) ? retain(FM(m)->resp) : 0; }
+void nw_ws_metadata_set_server_response(void *m, void *r) { if (!is_ws_meta(m)) return; id o = FM(m)->resp; FM(m)->resp = retain((id)r); rel(o); }
+/* resposta 101 da conexão cliente: status, subprotocolo e os cabeçalhos que não são do próprio handshake */
+static id ws_resp_from(mnet_wsconn_t *w) {
+    id r = nw_ws_response_create(w->resp.status == 101 ? WSR_ACCEPT : WSR_REJECT, w->protocol);
+    for (int i = 0; i < w->resp.hdrs.n; i++) {
+        const char *k = w->resp.hdrs.v[i].name;
+        if (!strcasecmp(k, "upgrade") || !strcasecmp(k, "connection") || !strcasecmp(k, "sec-websocket-accept") ||
+            !strcasecmp(k, "sec-websocket-protocol") || !strcasecmp(k, "sec-websocket-extensions")) continue;
+        nw_ws_response_add_additional_header(r, k, w->resp.hdrs.v[i].value);
+    }
+    return r;
+}
+/* nw_ws_request: o lado servidor (listener WS) ainda não chama o handler do app, então ninguém recebe um destes */
+u8 nw_ws_request_enumerate_subprotocols(void *q, void *b) { (void)q; (void)b; return 0; }
+u8 nw_ws_request_enumerate_additional_headers(void *q, void *b) { (void)q; (void)b; return 0; }
+
+/* ---------------------------------------------------------------- nw_array (SPI): lista de objetos retidos */
+typedef struct { cx_class_t *isa; id *v; size_t n; } NWArray_t;
+#define AR(o) ((NWArray_t *)(o))
+static void ar_dealloc(id s, SEL c) { for (size_t i = 0; i < AR(s)->n; i++) rel(AR(s)->v[i]); free(AR(s)->v); IMP sup = cx_lookup(&OS_nw_object_c, c); if (sup) ((void (*)(id, SEL))sup)(s, c); }
+static int is_arr(void *a) { return a && object_getClass((id)a) == &OS_nw_array_c; }
+id nw_array_create(void) { return nwnew(&OS_nw_array_c, sizeof(NWArray_t)); }
+void nw_array_append(void *a, void *o) {
+    if (!is_arr(a) || !o) return;
+    AR(a)->v = realloc(AR(a)->v, (AR(a)->n + 1) * sizeof(id));
+    AR(a)->v[AR(a)->n++] = retain((id)o);
+}
+size_t nw_array_get_count(void *a) { return is_arr(a) ? AR(a)->n : 0; }
+id nw_array_get_object_at_index(void *a, size_t i) { return is_arr(a) && i < AR(a)->n ? AR(a)->v[i] : 0; }
+u8 nw_array_is_empty(void *a) { return !is_arr(a) || !AR(a)->n; }
+u8 nw_array_apply(void *a, void *b) {
+    if (!is_arr(a) || !b) return 1;
+    for (size_t i = 0; i < AR(a)->n; i++) if (!((u8 (*)(void *, size_t, id))BLK(b)->invoke)(b, i, AR(a)->v[i])) return 0;
+    return 1;
+}
+
+/* ---------------------------------------------------------------- nw_context: o mOS tem um contexto só (todos os fios
+ * de conexão são próprios); o objeto guarda o nome e o nível de privacidade que o app pediu */
+typedef struct { cx_class_t *isa; char *ident; int privacy; } NWContext_t;
+#define CX(o) ((NWContext_t *)(o))
+static void cx_dealloc(id s, SEL c) { free(CX(s)->ident); IMP sup = cx_lookup(&OS_nw_object_c, c); if (sup) ((void (*)(id, SEL))sup)(s, c); }
+static int is_ctx(void *x) { return x && object_getClass((id)x) == &OS_nw_context_c; }
+id nw_context_create(const char *ident) { id x = nwnew(&OS_nw_context_c, sizeof(NWContext_t)); CX(x)->ident = dupc(ident ? ident : "context"); return x; }
+void nw_context_set_privacy_level(void *x, int level) { if (is_ctx(x)) CX(x)->privacy = level; }
+int nw_context_get_privacy_level(void *x) { return is_ctx(x) ? CX(x)->privacy : 0; }
+const char *nw_context_get_identifier(void *x) { return is_ctx(x) ? CX(x)->ident : 0; }
+void nw_context_activate(void *x) { (void)x; }
+void nw_context_set_scheduling_mode(void *x, int m) { (void)x; (void)m; }
+void nw_parameters_set_context(void *p, void *x) { if (!p) return; id o = PA(p)->context; PA(p)->context = retain((id)x); rel(o); }
+id nw_parameters_copy_context(void *p) { return p ? retain(PA(p)->context) : 0; }
+/* atribuição de tráfego a outro app (só vale com entitlement no macOS): sem efeito */
+void nw_parameters_set_source_application_by_bundle_id(void *p, const char *b) { (void)p; (void)b; }
+void nw_parameters_set_source_application(void *p, const void *token) { (void)p; (void)token; }
+/* o mOS não tem a lista de rastreadores conhecidos: nenhum endpoint é rastreador */
+const char *nw_endpoint_get_known_tracker_name(void *e) { (void)e; return 0; }
+
+/* ---------------------------------------------------------------- avaliador de caminho (SPI) */
+typedef struct { cx_class_t *isa; id endpoint, params; } NWEval_t;
+#define EV(o) ((NWEval_t *)(o))
+static void ev_dealloc(id s, SEL c) { rel(EV(s)->endpoint); rel(EV(s)->params); IMP sup = cx_lookup(&OS_nw_object_c, c); if (sup) ((void (*)(id, SEL))sup)(s, c); }
+id nw_path_create_evaluator_for_endpoint(void *e, void *p) {
+    id v = nwnew(&OS_nw_path_evaluator_c, sizeof(NWEval_t));
+    EV(v)->endpoint = retain((id)e); EV(v)->params = p ? nw_parameters_copy(p) : 0;
+    return v;
+}
+/* foto do caminho agora, com as interfaces que os parâmetros permitem e o endpoint remoto pedido */
+id nw_path_evaluator_copy_path(void *v) {
+    if (!v || object_getClass((id)v) != &OS_nw_path_evaluator_c) return 0;
+    NWParams_t *pa = EV(v)->params ? PA(EV(v)->params) : 0;
+    id p = path_snapshot(pa ? pa->req_type : -1, pa ? pa->proh : 0, pa ? pa->nproh : 0, 0);
+    PT(p)->remote = retain(EV(v)->endpoint);
+    return p;
+}
+void nw_path_evaluator_cancel(void *v) { (void)v; }
+
+/* ---------------------------------------------------------------- nw_resolver (SPI): getaddrinfo num fio, resultado
+ * (nw_resolver_status_t, nw_array de endpoints de endereço) no bloco do app, na fila dele */
+enum { RS_INVALID, RS_IN_PROGRESS, RS_COMPLETE };
+typedef struct { cx_class_t *isa; id endpoint; void *h, *queue; int cancel, started; } NWResolver_t;
+#define RV(o) ((NWResolver_t *)(o))
+static void rv_dealloc(id s, SEL c) { rel(RV(s)->endpoint); brel(RV(s)->h); if (RV(s)->queue) dispatch_release(RV(s)->queue); IMP sup = cx_lookup(&OS_nw_object_c, c); if (sup) ((void (*)(id, SEL))sup)(s, c); }
+static int is_rv(void *r) { return r && object_getClass((id)r) == &OS_nw_resolver_c; }
+id nw_resolver_create_with_endpoint(void *e, void *p) {
+    (void)p;
+    id r = nwnew(&OS_nw_resolver_c, sizeof(NWResolver_t));
+    RV(r)->endpoint = retain((id)e);
+    return r;
+}
+id nw_resolver_create_with_path(void *path) { return nw_resolver_create_with_endpoint(path ? PT(path)->remote : 0, 0); }
+typedef struct { id r; int status; id arr; } rvev_t;
+static void rv_post_run(void *x) {
+    rvev_t *e = x;
+    if (!RV(e->r)->cancel && RV(e->r)->h) ((void (*)(void *, int, id))BLK(RV(e->r)->h)->invoke)(RV(e->r)->h, e->status, e->arr);
+    rel(e->arr); rel(e->r); free(e);
+}
+static void rv_post(id r, int status, id arr) {
+    rvev_t *e = calloc(1, sizeof *e);
+    e->r = retain(r); e->status = status; e->arr = retain(arr);
+    dispatch_async_f(RV(r)->queue ? RV(r)->queue : dispatch_get_main_queue(), e, rv_post_run);
+}
+static void *rv_thread(void *x) {
+    id r = x;
+    void *pool = objc_autoreleasePoolPush();
+    id arr = nw_array_create();
+    NWEndpoint_t *ep = RV(r)->endpoint ? EP(RV(r)->endpoint) : 0;
+    if (ep && ep->type == EP_ADDRESS) nw_array_append(arr, RV(r)->endpoint);
+    else if (ep && ep->type == EP_HOST && ep->host) {
+        char ps[8]; snprintf(ps, sizeof ps, "%u", ep->port);
+        struct mos_ai hint, *res = 0;
+        memset(&hint, 0, sizeof hint); hint.socktype = 1;
+        if (!getaddrinfo(ep->host, ps, &hint, (void **)&res)) {
+            for (struct mos_ai *a = res; a && !RV(r)->cancel; a = a->next) {
+                id e = nw_endpoint_create_address(a->addr);
+                if (e) { nw_array_append(arr, e); rel(e); }
+            }
+            freeaddrinfo(res);
+        }
+    }
+    if (!RV(r)->cancel) rv_post(r, RS_COMPLETE, arr);
+    rel(arr);
+    objc_autoreleasePoolPop(pool);
+    rel(r);
+    return 0;
+}
+u8 nw_resolver_set_update_handler(void *r, void *q, void *h) {
+    if (!is_rv(r) || RV(r)->started) return 0;
+    RV(r)->h = bcopy_(h);
+    if (q) { dispatch_retain(q); RV(r)->queue = q; }
+    RV(r)->started = 1;
+    rv_post((id)r, RS_IN_PROGRESS, 0);
+    retain((id)r);
+    unsigned long t;
+    if (!pthread_create(&t, 0, rv_thread, r)) pthread_detach(t); else rel((id)r);
+    return 1;
+}
+u8 nw_resolver_cancel(void *r) { if (!is_rv(r)) return 0; RV(r)->cancel = 1; return 1; }
+
 /* ---------------------------------------------------------------- registro das classes */
 void cx_nw_init(void) { nw_init_classes(); }       /* chamado no início do processo (nsurlsession.c): os contextos globais já valem */
 static void nw_init_classes(void) {
@@ -1083,11 +1593,13 @@ static void nw_init_classes(void) {
         cx_define_class(&OS_nw_object_c, &OS_nw_object_m, "OS_nw_object", ob, 0);
 #define D(N, T) cx_define_class(&N##_c, &N##_m, #N, &OS_nw_object_c, (u32)(sizeof(T) - 8))
         D(OS_nw_endpoint, NWEndpoint_t); D(OS_nw_parameters, NWParams_t); D(OS_nw_protocol_stack, NWStack_t);
-        D(OS_nw_protocol_options, NWOptions_t); D(OS_nw_protocol_definition, NWDef_t); D(OS_nw_protocol_metadata, NWWsMeta_t);
+        D(OS_nw_protocol_options, NWOptions_t); D(OS_nw_protocol_definition, FrDef_t); D(OS_nw_protocol_metadata, NWMeta_t);
+        D(OS_nw_framer, NWFramer_t);
         D(OS_nw_connection, NWConn_t); D(OS_nw_listener, NWListener_t); D(OS_nw_path, NWPath_t); D(OS_nw_path_monitor, NWMonitor_t);
         D(OS_nw_interface, NWIface_t); D(OS_nw_content_context, NWCtx_t); D(OS_nw_error, NWError_t);
         D(OS_sec_protocol_options, SecOpts_t); D(OS_sec_protocol_metadata, SecMeta_t);
-        D(OS_nw_ws_request, NWDef_t); D(OS_nw_ws_response, NWDef_t);
+        D(OS_nw_ws_request, NWDef_t); D(OS_nw_ws_response, NWWsResp_t);
+        D(OS_nw_array, NWArray_t); D(OS_nw_context, NWContext_t); D(OS_nw_resolver, NWResolver_t); D(OS_nw_path_evaluator, NWEval_t);
 #undef D
         cx_add_method(&OS_nw_endpoint_c, "dealloc", (void *)ep_dealloc); cx_add_method(&OS_nw_endpoint_c, "description", (void *)ep_desc);
         cx_add_method(&OS_nw_protocol_options_c, "dealloc", (void *)po_dealloc);
@@ -1100,6 +1612,14 @@ static void nw_init_classes(void) {
         cx_add_method(&OS_nw_content_context_c, "dealloc", (void *)ct_dealloc);
         cx_add_method(&OS_nw_connection_c, "dealloc", (void *)cn_dealloc);
         cx_add_method(&OS_nw_listener_c, "dealloc", (void *)li_dealloc);
+        cx_add_method(&OS_nw_framer_c, "dealloc", (void *)fr_dealloc);
+        cx_add_method(&OS_nw_protocol_metadata_c, "dealloc", (void *)meta_dealloc);
+        cx_add_method(&OS_nw_protocol_definition_c, "dealloc", (void *)def_dealloc);
+        cx_add_method(&OS_nw_ws_response_c, "dealloc", (void *)wr_dealloc);
+        cx_add_method(&OS_nw_array_c, "dealloc", (void *)ar_dealloc);
+        cx_add_method(&OS_nw_context_c, "dealloc", (void *)cx_dealloc);
+        cx_add_method(&OS_nw_resolver_c, "dealloc", (void *)rv_dealloc);
+        cx_add_method(&OS_nw_path_evaluator_c, "dealloc", (void *)ev_dealloc);
         cx_add_method(&OS_nw_error_c, "description", (void *)err_desc);
         __sync_synchronize();
         g_ready = 1;
