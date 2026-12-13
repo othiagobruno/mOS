@@ -75,5 +75,40 @@ _objc_msgForward:
     leave
     ret
     .size _objc_msgForward, .-_objc_msgForward
+
+/* _objc_msgForward_stret: o mesmo quadro, com o ponteiro do retorno em rdi e self/_cmd em rsi/rdx.
+ * Devolve o ponteiro do retorno em rax, como a convenção de retorno indireto pede. */
+    .globl _objc_msgForward_stret
+    .type _objc_msgForward_stret, @function
+    .p2align 4
+_objc_msgForward_stret:
+    pushq %rbp
+    movq %rsp, %rbp
+    subq $512, %rsp
+    movq %rdi, 0(%rsp)
+    movq %rsi, 8(%rsp)
+    movq %rdx, 16(%rsp)
+    movq %rcx, 24(%rsp)
+    movq %r8, 32(%rsp)
+    movq %r9, 40(%rsp)
+    movdqu %xmm0, 80(%rsp)
+    movdqu %xmm1, 96(%rsp)
+    movdqu %xmm2, 112(%rsp)
+    movdqu %xmm3, 128(%rsp)
+    movdqu %xmm4, 144(%rsp)
+    movdqu %xmm5, 160(%rsp)
+    movdqu %xmm6, 176(%rsp)
+    movdqu %xmm7, 192(%rsp)
+    cld
+    leaq 208(%rsp), %rdi
+    leaq 16(%rbp), %rsi
+    movq $256, %rcx
+    rep movsb
+    movq %rsp, %rdi
+    call cx_objc_forward_stret
+    movq 464(%rsp), %rax
+    leave
+    ret
+    .size _objc_msgForward_stret, .-_objc_msgForward_stret
     .section .note.GNU-stack, "", @progbits
 #endif

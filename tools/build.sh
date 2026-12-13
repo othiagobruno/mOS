@@ -179,6 +179,14 @@ tail -1 /tmp/axremote_host.log
 gcc -std=c11 -Wall -Wextra -I userland/libsystem userland/libsystem/cgpid.c tools/cgpid_host.c -o /tmp/cgpid_host
 /tmp/cgpid_host > /tmp/cgpid_host.log || { cat /tmp/cgpid_host.log; exit 1; }
 tail -1 /tmp/cgpid_host.log
+# DataDetectorsCore: links, e-mails e telefones achados num texto (datadetectors.c)
+gcc -w -O1 -fno-builtin -DMOS_HOST_TEST -I userland/libsystem -I userland/libsystem/kshim -I kernel/include \
+    tools/datadetectors_hosttest.c -o /tmp/datadetectors_host
+# FontServices: faces de sfnt/ttcf com o leitor que confere limites (fontservices.c)
+gcc -w -O1 -fno-builtin -DMOS_HOST_TEST -I userland/libsystem -I userland/libsystem/kshim -I kernel/include \
+    tools/fontservices_hosttest.c -o /tmp/fontservices_host
+/tmp/fontservices_host "$ROOT"
+/tmp/datadetectors_host
 
 # OpenGL por software: fixed function, GLSL (core e compat), texturas, FBO, UBO, transform feedback
 L=userland/libsystem

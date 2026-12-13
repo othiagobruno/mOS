@@ -75,9 +75,12 @@ static void invoke_imp(cx_fwd_frame_t *f, IMP imp) {
 #endif
 }
 
-void cx_objc_forward(cx_fwd_frame_t *f) {
-    id cur = (id)f->gpr[0];
-    SEL cmd = (SEL)f->gpr[1];
+/* stret: retorno indireto do x86_64 (_objc_msgForward_stret). O ponteiro do retorno vem em gpr[0] e os argumentos
+ * do método começam um registrador depois; o IMP achado recebe o quadro como veio. */
+static void forward(cx_fwd_frame_t *f, int stret) {
+    const int a0 = stret ? 1 : 0;
+    id cur = (id)f->gpr[a0];
+    SEL cmd = (SEL)f->gpr[a0 + 1];
     f->ret_gpr = 0;
     f->ret_gpr2 = 0;
     memset(f->ret_fpr, 0, sizeof f->ret_fpr);
@@ -94,7 +97,7 @@ void cx_objc_forward(cx_fwd_frame_t *f) {
         if (!cx_lookup(cur->isa, tgt)) break;
         id t = ((id (*)(id, SEL, SEL))objc_msgSend)(cur, tgt, cmd);
         if (!t || t == cur || !t->isa) break;
-        f->gpr[0] = (unsigned long long)t;
+        f->gpr[a0] = (unsigned long long)t;
         cur = t;
     }
 
@@ -113,7 +116,7 @@ void cx_objc_forward(cx_fwd_frame_t *f) {
 #else
     const int ngpr = 6;
 #endif
-    int gi = 0, fi = 0, sp = 0;
+    int gi = a0, fi = 0, sp = 0;
     for (unsigned long long i = 0; i < nargs; i++) {
         const char *ty = ((const char *(*)(id, SEL, unsigned long long))objc_msgSend)(sig, sel("getArgumentTypeAtIndex:"), i);
         char k = type_kind(ty);
@@ -133,6 +136,11 @@ void cx_objc_forward(cx_fwd_frame_t *f) {
     ((void (*)(id, SEL, id))objc_msgSend)(cur, fwd, inv);
 
     unsigned long long rlen = ((unsigned long long (*)(id, SEL))objc_msgSend)(sig, sel("methodReturnLength"));
+    if (stret) {
+        /* o valor inteiro vai para a memória de quem chamou; o tamanho é o da assinatura do método */
+        if (rlen && f->gpr[0]) ((void (*)(id, SEL, void *))objc_msgSend)(inv, sel("getReturnValue:"), (void *)f->gpr[0]);
+        return;
+    }
     if (!rlen) return;
     unsigned char ret[16];
     memset(ret, 0, sizeof ret);
@@ -141,3 +149,12 @@ void cx_objc_forward(cx_fwd_frame_t *f) {
     memcpy(&f->ret_gpr, ret, rlen > 8 ? 8 : (size_t)rlen);
     memcpy(f->ret_fpr, ret, 16);
 }
+void cx_objc_forward(cx_fwd_frame_t *f) { forward(f, 0); }
+#if !defined(__aarch64__)
+/* o rax de volta é o ponteiro do retorno, em qualquer caminho */
+void cx_objc_forward_stret(cx_fwd_frame_t *f) {
+    unsigned long long r = f->gpr[0];
+    forward(f, 1);
+    f->ret_gpr = r;
+}
+#endif

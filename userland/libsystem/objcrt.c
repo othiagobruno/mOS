@@ -609,7 +609,11 @@ BOOL imp_removeBlock(IMP imp) {
 
 /* ================================================================ encaminhamento e exceções */
 /* _objc_msgForward está em objc_forward.S: o corpo em C descartava os argumentos. */
-void _objc_msgForward_stret(void *ret, id self, SEL sel, ...) { (void)self; (void)sel; if (ret) memset(ret, 0, 32); }
+/* _objc_msgForward_stret (x86_64) também está lá. No arm64 o retorno indireto vai em x8 e o macOS não tem a variante
+ * _stret; o nome fica só para quem o importar, sem encaminhar. */
+#if defined(__aarch64__)
+void _objc_msgForward_stret(void *ret, id self, SEL sel, ...) { (void)ret; (void)self; (void)sel; }
+#endif
 
 /* typeinfo das exceções ObjC (objc_ehtype_vtable, OBJC_EHTYPE_id): objc_exc.c */
 

@@ -68,6 +68,8 @@ void cx_x64_call(void *fn, void *frame) {
 static unsigned long long args[8];
 static int nargs_seen;
 static unsigned long long ret_word = 0xA1B2C3D4E5F60718ULL;
+static int stret_mode;                  /* 1: o método devolve uma struct de 24 bytes (retorno indireto) */
+static const unsigned long long ret_big[3] = {0x1111, 0x2222, 0x3333};
 
 unsigned long long objc_msgSend(unsigned long long self, unsigned long long sel, unsigned long long a,
                                 unsigned long long b, unsigned long long c, unsigned long long d) {
@@ -88,9 +90,10 @@ unsigned long long objc_msgSend(unsigned long long self, unsigned long long sel,
         (void)self; (void)c;
         return 0;
     }
-    if (!strcmp(s, "methodReturnLength")) return 8;
+    if (!strcmp(s, "methodReturnLength")) return stret_mode ? 24 : 8;
     if (!strcmp(s, "getReturnValue:")) {
-        memcpy((void *)a, &ret_word, 8);
+        if (stret_mode) memcpy((void *)a, ret_big, 24);
+        else memcpy((void *)a, &ret_word, 8);
         return 0;
     }
     fprintf(stderr, "FALHA: objc_msgSend inesperado: %s\n", s ? s : "(nil)");
@@ -99,6 +102,9 @@ unsigned long long objc_msgSend(unsigned long long self, unsigned long long sel,
 }
 
 unsigned long long _objc_msgForward(void *self, const char *sel, unsigned long long a, unsigned long long b, unsigned long long c);
+#if defined(__x86_64__)
+void *_objc_msgForward_stret(void *ret, void *self, const char *sel, unsigned long long a, unsigned long long b);
+#endif
 
 int main(void) {
     if (setjmp(jb) == 0) {
@@ -116,5 +122,18 @@ int main(void) {
           nargs_seen >= 5 && args[0] == (unsigned long long)&obj && !strcmp((char *)args[1], "take:b:c:") &&
           args[2] == 11 && args[3] == 22 && args[4] == 33);
     CHECK("_objc_msgForward devolveu o valor do invocation", r == ret_word);
+#if defined(__x86_64__)
+    /* _stret: ponteiro do retorno em rdi; o invocation vê self, _cmd e os argumentos a partir de rsi */
+    memset(args, 0, sizeof args);
+    nargs_seen = 0;
+    stret_mode = 1;
+    unsigned long long big[4] = {0, 0, 0, 0xFEEDu};
+    void *rp = _objc_msgForward_stret(big, &obj, "rect:b:c:", 44, 55);
+    CHECK("_objc_msgForward_stret: self, _cmd e argumentos deslocados",
+          args[0] == (unsigned long long)&obj && !strcmp((char *)args[1], "rect:b:c:") && args[2] == 44 && args[3] == 55);
+    CHECK("_objc_msgForward_stret: struct de 24 bytes na memória de quem chamou",
+          big[0] == 0x1111 && big[1] == 0x2222 && big[2] == 0x3333 && big[3] == 0xFEED);
+    CHECK("_objc_msgForward_stret devolve o ponteiro do retorno", rp == big);
+#endif
     return fails ? 1 : 0;
 }
