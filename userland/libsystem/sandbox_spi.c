@@ -269,3 +269,10 @@ int rootless_apply_relative(const char *root, const char *rel) { return sb_enots
 int rootless_apply_internal(void *manifest, const char *root) { return sb_enotsup(); }
 int rootless_preflight(const char *root) { return 0; }
 int rootless_suspend(int suspend) { return 0; }
+
+/* Stubs de SPI privado sem cabeçalho público (assinaturas não conferidas): devolvem 0 sem escrever nos argumentos.
+ * 0 é "permitido" para o sandbox_check_bulk (tudo é permitido no mOS, darwin.c), "nada a soltar" para o
+ * sandbox_extension_reap e "sem container esperado" para o sandbox_get_container_expected (o mOS não muda o HOME). */
+int sandbox_check_bulk(void) { return 0; }
+int sandbox_extension_reap(void) { return 0; }
+int sandbox_get_container_expected(void) { return 0; }
