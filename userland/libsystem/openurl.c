@@ -684,6 +684,71 @@ OSStatus LSCanURLAcceptURL(id target, id app, u32 roles, u32 flags, u8 *accepts)
     return 0;
 }
 
+/* ================================================================ SPI do LaunchServices (LSInfo privado)
+ * Os navegadores WebKit/Chromium e os ajudantes do Electron perguntam e mudam o dicionário de informação do próprio
+ * processo (nome de exibição, identificador) pelo ASN dele. O ASN aqui é um NSNumber com o pid; só o do processo
+ * atual tem dicionário. O nome mudado fica no processo (o Dock do mOS continua com o nome do bundle). */
+u8 CFEqual(id a, id b);
+static id g_ls_asn, g_ls_info;
+static id ls_cur_asn(void) {
+    if (!g_ls_asn) g_ls_asn = objc_retain(MSG(id, cls("NSNumber"), "numberWithInt:", getpid()));
+    return g_ls_asn;
+}
+static int ls_is_cur(id asn) { return asn && (asn == g_ls_asn || CFEqual(asn, ls_cur_asn())); }
+static id ls_info(void) {
+    if (g_ls_info) return g_ls_info;
+    g_ls_info = objc_retain(MSG0(id, cls("NSMutableDictionary"), "dictionary"));
+    id b = MSG0(id, cls("NSBundle"), "mainBundle");
+    id bid = b ? MSG0(id, b, "bundleIdentifier") : 0;
+    id path = b ? MSG0(id, b, "bundlePath") : 0;
+    id name = b ? MSG(id, b, "objectForInfoDictionaryKey:", cx_str("CFBundleName")) : 0;
+    if (!name && path) name = MSG0(id, MSG0(id, path, "lastPathComponent"), "stringByDeletingPathExtension");
+    if (bid) MSG(void, g_ls_info, "setObject:forKey:", bid, cx_str("CFBundleIdentifier"));
+    if (path) MSG(void, g_ls_info, "setObject:forKey:", path, cx_str("LSBundlePath"));
+    if (name) {
+        MSG(void, g_ls_info, "setObject:forKey:", name, cx_str("CFBundleName"));
+        MSG(void, g_ls_info, "setObject:forKey:", name, cx_str("LSDisplayName"));
+    }
+    id pid = MSG(id, cls("NSNumber"), "numberWithInt:", getpid());
+    MSG(void, g_ls_info, "setObject:forKey:", pid, cx_str("pid"));
+    MSG(void, g_ls_info, "setObject:forKey:", cx_str("Foreground"), cx_str("ApplicationType"));
+    return g_ls_info;
+}
+id _LSGetCurrentApplicationASN(void) { return ls_cur_asn(); }
+/* LSASNRef _LSApplicationCheckIn(LSSessionID, CFDictionaryRef info): junta o dicionário e devolve o ASN */
+id _LSApplicationCheckIn(int session, id info) {
+    (void)session;
+    if (info) MSG(void, ls_info(), "addEntriesFromDictionary:", info);
+    return ls_cur_asn();
+}
+id _LSCopyApplicationInformationItem(int session, id asn, id key) {
+    (void)session;
+    if (!key || !ls_is_cur(asn)) return 0;
+    id v = MSG(id, ls_info(), "objectForKey:", key);
+    return v ? objc_retain(v) : 0;
+}
+/* OSStatus _LSSetApplicationInformationItem(session, asn, key, value, CFDictionaryRef *newInformation) */
+OSStatus _LSSetApplicationInformationItem(int session, id asn, id key, id value, id *newinfo) {
+    (void)session;
+    if (newinfo) *newinfo = 0;
+    if (!key) return -50;
+    if (!ls_is_cur(asn)) return -600;                       /* procNotFound: o mOS só guarda o do próprio processo */
+    if (value) MSG(void, ls_info(), "setObject:forKey:", value, key);
+    else MSG(void, ls_info(), "removeObjectForKey:", key);
+    if (newinfo) *newinfo = objc_retain(MSG0(id, ls_info(), "copy"));
+    return 0;
+}
+/* a lista de itens de uma "library" (favoritos da barra lateral etc.): o mOS não tem essas listas; vazia */
+id _LSCopyLibraryItemURLs(void) { return objc_retain(MSG0(id, cls("NSArray"), "array")); }
+/* _LSOpenURLsUsingBundleIdentifierWithCompletionHandler(urls, bundleID, options, ^(LSASNRef, Boolean, CFErrorRef)) */
+void _LSOpenURLsUsingBundleIdentifierWithCompletionHandler(id urls, id ident, id opts, void *done) {
+    (void)opts;
+    ls_line_t a;
+    const char *b = ident && cx_is_str(ident) ? cx_cstr(ident) : 0;
+    BOOL ok = b && ls_one(MOS_LS_APP_BY_ID, b, 0, &a) > 0 && open_urls_with(urls, &a);
+    if (done) ((void (*)(void *, id, u8, id))((ou_block_t *)done)->invoke)(done, (id)0, ok, ok ? (id)0 : ls_error());
+}
+
 /* ================================================================ UTType em C (CoreServices) */
 id kUTTagClassFilenameExtension, kUTTagClassMIMEType;
 id UTTypeCreatePreferredIdentifierForTag(id cls_, id tag, id conf) {

@@ -271,6 +271,22 @@ CK_SWIFT_NAME(__CKRecordObjCValue)
 @property (nullable, readonly, copy) NSString *subscriptionID CK_REFINED;
 @property (readonly) BOOL isPruned;
 @end
+typedef NS_ENUM(NSInteger, CKQueryNotificationReason) {
+    CKQueryNotificationReasonRecordCreated = 1, CKQueryNotificationReasonRecordUpdated, CKQueryNotificationReasonRecordDeleted
+};
+@interface CKQueryNotification : CKNotification
+@property (readonly) CKQueryNotificationReason queryNotificationReason;
+@property (nullable, readonly, copy) NSDictionary<NSString *, id> *recordFields;
+@property (nullable, readonly, copy) CKRecordID *recordID;
+@property (readonly) CKDatabaseScope databaseScope;
+@end
+@interface CKRecordZoneNotification : CKNotification
+@property (nullable, readonly, copy) CKRecordZoneID *recordZoneID;
+@property (readonly) CKDatabaseScope databaseScope;
+@end
+@interface CKDatabaseNotification : CKNotification
+@property (readonly) CKDatabaseScope databaseScope;
+@end
 
 /* ---------------------------------------------------------------- contêiner e banco */
 @interface CKOperationConfiguration : NSObject <NSCopying>

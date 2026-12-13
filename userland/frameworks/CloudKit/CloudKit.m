@@ -424,22 +424,45 @@ CK_DEALLOC(CKSubscription)
 @end
 
 @implementation CKNotification {
+@public
     CKNotificationType _type;
     NSString *_sid, *_cid;
 }
-/* o payload do push tem "ck": {"ce": contêiner, "qry"/"fet"/"met": {"sid": assinatura}}; no mOS nenhum push chega
- * do iCloud, mas um dicionário montado pelo app é lido do mesmo jeito */
+/* o payload do push tem "ck": {"cid": contêiner, "qry"/"fet"/"met": {"sid": assinatura, "dbs", "zid", "zoo", "rid",
+ * "fo", "af"}}; no mOS nenhum push chega do iCloud, mas um dicionário montado pelo app é lido do mesmo jeito. Como no
+ * macOS, o objeto devolvido é da subclasse do tipo (CKQueryNotification, CKRecordZoneNotification,
+ * CKDatabaseNotification). "dbs" segue os payloads publicados: 0 público, 1 privado, 2 compartilhado. */
+static CKDatabaseScope ck_push_scope(NSDictionary *k) {
+    id v = [k objectForKey:@"dbs"];
+    NSInteger n = [v respondsToSelector:@selector(integerValue)] ? [v integerValue] : 1;
+    return n == 0 ? CKDatabaseScopePublic : n == 2 ? CKDatabaseScopeShared : CKDatabaseScopePrivate;
+}
+static CKRecordZoneID *ck_push_zone(NSDictionary *k) {
+    NSString *z = [k objectForKey:@"zid"], *o = [k objectForKey:@"zoo"];
+    if (![z isKindOfClass:[NSString class]]) return nil;
+    return [[[CKRecordZoneID alloc] initWithZoneName:z ownerName:[o isKindOfClass:[NSString class]] ? o : CKCurrentUserDefaultName] autorelease];
+}
+- (void)__setPush:(NSDictionary *)k {}
 + (nullable instancetype)notificationFromRemoteNotificationDictionary:(NSDictionary *)d {
     NSDictionary *ck = [d isKindOfClass:[NSDictionary class]] ? [d objectForKey:@"ck"] : nil;
     if (![ck isKindOfClass:[NSDictionary class]]) return nil;
-    CKNotification *n = [[[self alloc] init] autorelease];
-    n->_cid = [[ck objectForKey:@"cid"] copy];
     NSString *kinds[] = {@"qry", @"fet", @"met"};
     CKNotificationType types[] = {CKNotificationTypeQuery, CKNotificationTypeRecordZone, CKNotificationTypeDatabase};
-    n->_type = CKNotificationTypeQuery;
-    for (int i = 0; i < 3; i++) {
-        NSDictionary *k = [ck objectForKey:kinds[i]];
-        if ([k isKindOfClass:[NSDictionary class]]) { n->_type = types[i]; n->_sid = [[k objectForKey:@"sid"] copy]; break; }
+    Class classes[] = {[CKQueryNotification class], [CKRecordZoneNotification class], [CKDatabaseNotification class]};
+    NSDictionary *k = nil;
+    int i = 0;
+    for (; i < 3; i++) {
+        k = [ck objectForKey:kinds[i]];
+        if ([k isKindOfClass:[NSDictionary class]]) break;
+    }
+    if (i == 3) { i = 0; k = nil; }
+    /* chamado numa subclasse que não é a do payload: o macOS devolve a subclasse certa, não nil */
+    CKNotification *n = [[[classes[i] alloc] init] autorelease];
+    n->_cid = [[ck objectForKey:@"cid"] copy];
+    n->_type = types[i];
+    if (k) {
+        n->_sid = [[k objectForKey:@"sid"] copy];
+        [n __setPush:k];
     }
     return n;
 }
@@ -448,6 +471,47 @@ CK_DEALLOC(CKSubscription)
 - (NSString *)subscriptionID { return _sid; }
 - (BOOL)isPruned { return NO; }
 - (void)dealloc { [_sid release]; [_cid release]; [super dealloc]; }
+@end
+@implementation CKQueryNotification {
+    CKQueryNotificationReason _reason;
+    NSDictionary *_fields;
+    CKRecordID *_rid;
+    CKDatabaseScope _scope;
+}
+/* "fo": 1 criado, 2 atualizado, 3 apagado; "af": campos pedidos em desiredKeys */
+- (void)__setPush:(NSDictionary *)k {
+    id fo = [k objectForKey:@"fo"];
+    NSInteger r = [fo respondsToSelector:@selector(integerValue)] ? [fo integerValue] : 1;
+    _reason = r >= 1 && r <= 3 ? (CKQueryNotificationReason)r : CKQueryNotificationReasonRecordCreated;
+    id af = [k objectForKey:@"af"];
+    if ([af isKindOfClass:[NSDictionary class]]) _fields = [af copy];
+    NSString *rid = [k objectForKey:@"rid"];
+    if ([rid isKindOfClass:[NSString class]]) {
+        CKRecordZoneID *z = ck_push_zone(k);
+        _rid = [[CKRecordID alloc] initWithRecordName:rid zoneID:z];
+    }
+    _scope = ck_push_scope(k);
+}
+- (CKQueryNotificationReason)queryNotificationReason { return _reason ?: CKQueryNotificationReasonRecordCreated; }
+- (NSDictionary *)recordFields { return _fields; }
+- (CKRecordID *)recordID { return _rid; }
+- (CKDatabaseScope)databaseScope { return _scope ?: CKDatabaseScopePrivate; }
+- (void)dealloc { [_fields release]; [_rid release]; [super dealloc]; }
+@end
+@implementation CKRecordZoneNotification {
+    CKRecordZoneID *_zid;
+    CKDatabaseScope _scope;
+}
+- (void)__setPush:(NSDictionary *)k { _zid = [ck_push_zone(k) retain]; _scope = ck_push_scope(k); }
+- (CKRecordZoneID *)recordZoneID { return _zid; }
+- (CKDatabaseScope)databaseScope { return _scope ?: CKDatabaseScopePrivate; }
+- (void)dealloc { [_zid release]; [super dealloc]; }
+@end
+@implementation CKDatabaseNotification {
+    CKDatabaseScope _scope;
+}
+- (void)__setPush:(NSDictionary *)k { _scope = ck_push_scope(k); }
+- (CKDatabaseScope)databaseScope { return _scope ?: CKDatabaseScopePrivate; }
 @end
 
 /* ================================================================ contêiner e banco */

@@ -283,6 +283,13 @@ OSStatus TECFlushText(void *conv, u8 *out, ByteCount cap, ByteCount *wrote) {
     t->npend = 0;
     return had ? kTextMalformedInputErr : 0;
 }
+/* volta o conversor ao estado inicial: descarta o pedaço de caractere guardado entre chamadas */
+OSStatus TECClearConverterContextInfo(void *conv) {
+    cs_tec *t = conv;
+    if (!t || t->magic != CS_TEC_MAGIC) return cs_paramErr;
+    t->npend = 0;
+    return 0;
+}
 id CFStringConvertEncodingToIANACharSetName(u32 cf);
 u32 CFStringConvertIANACharSetNameToEncoding(id name);
 /* nome de internet em Str255 (Pascal) */
@@ -327,6 +334,21 @@ OSStatus TECGetAvailableTextEncodings(unsigned *out, ItemCount max, ItemCount *g
     const u32 *l = enc_list();
     ItemCount k = 0;
     for (; l[k] != ENC_INVALID && k < max; k++) if (out) out[k] = l[k];
+    if (got) *got = k;
+    return 0;
+}
+/* as codificações que têm nome de internet (IANA): as que um navegador pode anunciar e ler. O macOS devolve a
+ * lista do TextEncodingConverter com nome registrado; aqui, a mesma regra sobre as codificações disponíveis */
+OSStatus TECGetWebTextEncodings(unsigned *out, ItemCount max, ItemCount *got) {
+    const u32 *l = enc_list();
+    ItemCount k = 0;
+    if (!got && !out) return cs_paramErr;
+    for (ItemCount i = 0; l[i] != ENC_INVALID; i++) {
+        if (!CFStringConvertEncodingToIANACharSetName(cs_cf_enc(l[i]))) continue;
+        if (out && k >= max) break;
+        if (out) out[k] = l[i];
+        k++;
+    }
     if (got) *got = k;
     return 0;
 }

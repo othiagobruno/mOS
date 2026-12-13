@@ -1324,13 +1324,40 @@ OSStatus SecTrustedApplicationCreateFromPath(const char *path, id_ *app) {
 OSStatus SecAccessCopyMatchingACLList(id_ acc, id_ tag, id_ *list) { (void)acc; (void)tag; if (list) *list = 0; return errSecUnimplemented; }
 OSStatus SecAddSharedWebCredential(id_ fqdn, id_ acc, id_ pw, void *block) { (void)fqdn; (void)acc; (void)pw; (void)block; return errSecUnimplemented; }
 
-/* SecAccessControl: aceito e ignorado (o mOS não tem biometria nem Secure Enclave); é um marcador CF */
+/* SecAccessControl: o mOS não tem biometria nem Secure Enclave, então as restrições não são aplicadas; o objeto é um
+ * CFString "mOS-access-control:<proteção>:<flags>" que guarda o que o app pediu, para SecAccessControlCopyData e
+ * SecAccessControlCreateFromData darem a volta (o macOS serializa em DER; aqui o dado é esse texto). */
 id_ SecAccessControlCreateWithFlags(void *alloc, id_ prot, u64 flags, id_ *err) {
-    (void)alloc; (void)prot; (void)flags;
+    char b[200];
+    const char *p = prot ? utf8(prot) : 0;
+    (void)alloc;
     if (err) *err = 0;
-    return str_n("mOS-access-control", 18);
+    int n = cx_snprintf(b, sizeof b, "mOS-access-control:%s:%llu", p ? p : "", (unsigned long long)flags);
+    return str_n(b, (u64)n);
 }
 u64 SecAccessControlGetTypeID(void) { return 0x5EC0A; }
+id_ CFErrorCreate(void *alloc, id_ domain, long code, id_ info);
+extern const void *kCFErrorDomainOSStatus;
+static int is_access_control(id_ ac, const char **text) {
+    const char *t = ac && CFGetTypeID(ac) == CFStringGetTypeID() ? utf8(ac) : 0;
+    if (!t || memcmp(t, "mOS-access-control", 18) || (t[18] && t[18] != ':')) return 0;
+    if (text) *text = t;
+    return 1;
+}
+id_ SecAccessControlCopyData(id_ ac) {
+    const char *t;
+    return is_access_control(ac, &t) ? cx_data_new((const u8 *)t, strlen(t)) : 0;
+}
+id_ SecAccessControlCreateFromData(void *alloc, id_ data, id_ *err) {
+    (void)alloc;
+    if (err) *err = 0;
+    long n = data && CFGetTypeID(data) == CFDataGetTypeID() ? CFDataGetLength(data) : -1;
+    const u8 *b = n > 0 ? CFDataGetBytePtr(data) : 0;
+    if (b && n >= 18 && n < 200 && !memcmp(b, "mOS-access-control", 18) && (n == 18 || b[18] == ':'))
+        return str_n((const char *)b, (u64)n);
+    if (err) *err = CFErrorCreate(0, K_(kCFErrorDomainOSStatus), errSecParam, 0);
+    return 0;
+}
 
 /* ================================================================ certificados e confiança */
 #define TID_SEC_CERT 0x5EC01
@@ -1618,6 +1645,74 @@ static void trust_unmark(id_ t) {
     }
     ts_unlock();
 }
+/* SecTrustSerialize/SecTrustDeserialize (SPI dos navegadores para levar a confiança entre processos): um plist
+ * binário com a cadeia (DER), as políticas, as âncoras do app, "só âncoras" e a data de verificação. O resultado da
+ * avaliação não vai junto: o destino avalia de novo, como o trustd faz com uma confiança desserializada. */
+id_ CFPropertyListCreateData(void *alloc, id_ plist, long format, unsigned long opt, id_ *err);
+id_ CFPropertyListCreateWithData(void *alloc, id_ data, unsigned long opt, long *fmt, id_ *err);
+u64 CFDictionaryGetTypeID(void);
+u8 CFNumberGetValue(id_ n, long type, void *out);
+id_ SecTrustSerialize(id_ trust, id_ *err) {
+    if (err) *err = 0;
+    if (!trust || CFGetTypeID(trust) != CFArrayGetTypeID()) return 0;
+    id_ d = CFDictionaryCreateMutable(0, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    id_ certs = CFArrayCreateMutable(0, 0, &kCFTypeArrayCallBacks);
+    for (long i = 0; i < CFArrayGetCount(trust); i++) CFArrayAppendValue(certs, CFArrayGetValueAtIndex(trust, i));
+    CFDictionarySetValue(d, str_n("certificates", 12), certs);
+    CFRelease(certs);
+    ts_lock();
+    tstate_t *st = ts_get(trust, 0);
+    id_ pol = 0, anc = 0;
+    int only = 0, has_date = 0;
+    double date = 0;
+    if (st) {
+        char b[300];
+        int n = cx_snprintf(b, sizeof b, "mOS-policy:%s:%s", st->policy == 1 ? "ssl" : st->policy == 2 ? "sslc" : "x509", st->host);
+        pol = str_n(b, (u64)n);
+        anc = st->anchors ? CFRetain(st->anchors) : 0;
+        only = st->anchors_only;
+        has_date = st->has_date;
+        date = st->date;
+    }
+    ts_unlock();
+    if (pol) { CFDictionarySetValue(d, str_n("policy", 6), pol); CFRelease(pol); }
+    if (anc) { CFDictionarySetValue(d, str_n("anchors", 7), anc); CFRelease(anc); }
+    int o = only;
+    id_ on = CFNumberCreate(0, 3, &o);                     /* kCFNumberSInt32Type */
+    CFDictionarySetValue(d, str_n("anchorsOnly", 11), on);
+    CFRelease(on);
+    if (has_date) { id_ dt = CFDateCreate(0, date); CFDictionarySetValue(d, str_n("verifyDate", 10), dt); CFRelease(dt); }
+    id_ out = CFPropertyListCreateData(0, d, 200, 0, err);   /* kCFPropertyListBinaryFormat_v1_0 */
+    CFRelease(d);
+    return out;
+}
+id_ SecTrustDeserialize(id_ data, id_ *err) {
+    long fmt = 0;
+    if (err) *err = 0;
+    id_ d = data ? CFPropertyListCreateWithData(0, data, 0, &fmt, 0) : 0;
+    id_ certs = d && CFGetTypeID(d) == CFDictionaryGetTypeID() ? CFDictionaryGetValue(d, str_n("certificates", 12)) : 0;
+    id_ t = 0;
+    if (!certs || CFGetTypeID(certs) != CFArrayGetTypeID() || !CFArrayGetCount(certs) ||
+        SecTrustCreateWithCertificates(certs, CFDictionaryGetValue(d, str_n("policy", 6)), &t) != errSecSuccess) {
+        if (d) CFRelease(d);
+        if (err) *err = CFErrorCreate(0, K_(kCFErrorDomainOSStatus), errSecDecode, 0);
+        return 0;
+    }
+    id_ anc = CFDictionaryGetValue(d, str_n("anchors", 7)), on = CFDictionaryGetValue(d, str_n("anchorsOnly", 11));
+    id_ dt = CFDictionaryGetValue(d, str_n("verifyDate", 10));
+    if (anc && CFGetTypeID(anc) == CFArrayGetTypeID()) SecTrustSetAnchorCertificates(t, anc);
+    int only = 0;
+    if (on && CFNumberGetValue(on, 3, &only)) SecTrustSetAnchorCertificatesOnly(t, only != 0);
+    if (dt) SecTrustSetVerifyDate(t, dt);
+    CFRelease(d);
+    return t;
+}
+/* o token de auditoria do cliente serve ao trustd para os ajustes de confiança por app; o mOS não tem ajustes por app,
+ * então ele é aceito e não muda a avaliação */
+OSStatus SecTrustSetClientAuditToken(id_ trust, id_ token) {
+    (void)token;
+    return trust ? errSecSuccess : errSecParam;
+}
 static int trust_verified(id_ t) { for (int i = 0; t && i < 64; i++) if (g_verified[i] == t) return 1; return 0; }
 extern int cx_sectrust_eval(const u8 *const *ders, const u32 *lens, unsigned n, const u8 *const *anc, const u32 *alens,
                             unsigned na, int use_system, int policy, const char *host, long long at_unix, char *err,
@@ -1739,8 +1834,7 @@ OSStatus SecTrustGetTrustResult(id_ trust, u32 *result) {
     *result = ev ? r : kSecTrustResultInvalid;
     return errSecSuccess;
 }
-id_ CFErrorCreate(void *alloc, id_ domain, long code, id_ info);
-extern const void *kCFErrorDomainOSStatus, *kCFErrorLocalizedDescriptionKey;
+extern const void *kCFErrorLocalizedDescriptionKey;
 static id_ trust_error(int xerr, const char *msg) {
     id_ info = CFDictionaryCreateMutable(0, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     id_ m = str_n(msg && msg[0] ? msg : "certificado não confiável", strlen(msg && msg[0] ? msg : "certificado não confiável"));

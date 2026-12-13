@@ -20,6 +20,7 @@
 #include "foundation.h"
 #include "mdq_core.h"
 #include "sys.h"
+void _Block_release(const void *b);
 
 int cx_ls_type_of_file(const char *path, char *out, size_t cap);
 int cx_ls_type_info(const char *uti, char *desc, size_t dcap, char *parents, size_t pcap);
@@ -418,6 +419,7 @@ struct mdquery_s {
     id sort_attrs;           /* MDQueryCreate(sortingAttrs) */
     int (*sort_cmp)(const void **, const void **, void *);   /* MDQuerySetSortComparator */
     void *sort_ctx;
+    void *sort_blk;          /* MDQuerySetSortComparatorBlock (cópia do bloco) */
     u32 sort_flags[8];       /* MDQuerySetSortOptionFlagsForAttribute: 1 = decrescente */
     id sort_flag_attr[8];
     u64 batch[6];            /* MDQueryBatchingParams: guardados (a coleta do mOS entrega tudo de uma vez) */
@@ -439,6 +441,7 @@ static void query_dealloc(id self, SEL c) {
         mdq_free(q->pred);
         if (q->results) objc_release(q->results);
         if (q->sort_attrs) objc_release(q->sort_attrs);
+        if (q->sort_blk) _Block_release(q->sort_blk);
         for (int i = 0; i < 8; i++) if (q->sort_flag_attr[i]) objc_release(q->sort_flag_attr[i]);
         if (q->query_text) objc_release(q->query_text);
         if (q->stream) { FSEventStreamStop(q->stream); FSEventStreamInvalidate(q->stream); FSEventStreamRelease(q->stream); }
@@ -600,7 +603,11 @@ static int sort_one(const void *x, const void *y) {
         vb[i] = MDItemCopyAttribute(b, k);
     }
     int r = 0;
-    if (q->sort_cmp) r = q->sort_cmp(va, vb, q->sort_ctx);
+    if (q->sort_blk) {
+        /* CFComparisonResult (^)(const CFTypeRef attrs1[], const CFTypeRef attrs2[]): invoke no deslocamento 16 */
+        typedef long (*blk_fn)(void *, const void **, const void **);
+        r = (int)(*(blk_fn *)((u8 *)q->sort_blk + 16))(q->sort_blk, va, vb);
+    } else if (q->sort_cmp) r = q->sort_cmp(va, vb, q->sort_ctx);
     else
         for (long i = 0; i < n && !r; i++) {
             id k = MSG(id, q->sort_attrs, "objectAtIndex:", (u64)i);
@@ -1036,7 +1043,24 @@ void cx_mdquery_init(void) {
 void MDQuerySetMaxCount(id query, long n) { mdquery_t *q = query_of(query); if (q) q->max_count = n > 0 ? n : 0; }
 void MDQuerySetSortComparator(id query, void *cmp, void *ctx) {
     mdquery_t *q = query_of(query);
-    if (q) { q->sort_cmp = (int (*)(const void **, const void **, void *))cmp; q->sort_ctx = ctx; }
+    if (!q) return;
+    q->sort_cmp = (int (*)(const void **, const void **, void *))cmp;
+    q->sort_ctx = ctx;
+    if (q->sort_blk) { _Block_release(q->sort_blk); q->sort_blk = 0; }   /* o último definido vale, como no macOS */
+}
+/* o mesmo comparador em forma de bloco (macOS 10.7); NULL volta à ordem natural */
+void MDQuerySetSortComparatorBlock(id query, void *blk) {
+    mdquery_t *q = query_of(query);
+    if (!q) return;
+    if (q->sort_blk) _Block_release(q->sort_blk);
+    q->sort_blk = blk ? _Block_copy(blk) : 0;
+    if (blk) { q->sort_cmp = 0; q->sort_ctx = 0; }
+}
+/* os atributos de ordenação dados ao MDQueryCreate (cópia; NULL sem eles) */
+id MDQueryCopySortingAttributes(id query) {
+    mdquery_t *q = query_of(query);
+    if (!q || !q->sort_attrs) return 0;
+    return MSG0(id, q->sort_attrs, "copy");
 }
 u8 MDQuerySetSortOptionFlagsForAttribute(id query, id attr, u32 flags) {
     mdquery_t *q = query_of(query);
