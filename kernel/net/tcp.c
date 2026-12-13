@@ -1,12 +1,18 @@
 /* mOS — TCP (RFC 793/1122/5681/6298) sobre IPv4 e IPv6, abertura ativa e passiva (listen/accept)
  * Janela deslizante com retransmissão (go-back-N + retransmissão rápida), controle de congestionamento
- * simples (slow start / congestion avoidance), opção MSS, buffer de recepção de 64 KiB, FIN nos dois
- * sentidos e RST. Segmentos fora de ordem são descartados (o remetente os retransmite). */
+ * simples (slow start / congestion avoidance), opção MSS, FIN nos dois sentidos e RST.
+ * Recepção: buffer de 512 KiB anunciado com escala de janela (RFC 7323; sem ela a janela para em 64 KiB e o
+ * download para em 64 KiB por ida e volta), segmentos fora de ordem guardados no próprio anel dentro da janela
+ * (até RX_HOLES trechos; os 4 mais recentes em blocos SACK, RFC 2018), para o servidor reenviar só o que falta.
+ * SACK recebido nos nossos envios é aceito e ignorado (o envio segue go-back-N). */
 #include "netpriv.h"
 
 #define TCP_SOCKS     64        /* o Chromium abre dezenas de conexões (antes 16, só o navegador do kernel) */
-#define TX_BUF        (64 * 1024)
-#define RX_BUF        (64 * 1024)
+#define TX_BUF        (256 * 1024)
+#define RX_BUF        (512 * 1024)
+#define RCV_WSCALE    4         /* 512 KiB >> 4 cabe nos 16 bits do campo de janela */
+#define RX_HOLES      16        /* trechos fora de ordem guardados (os 4 mais recentes vão no SACK) */
+#define SACK_BLOCKS   4
 #define OUR_MSS       1460
 #define RTO_INIT      1000
 #define RTO_MIN       200
@@ -48,6 +54,12 @@ typedef struct {
     u8  dupacks;
 
     u32 rcv_nxt, rcv_adv;   /* rcv_adv: borda direita da janela já anunciada */
+    u8  snd_ws, rcv_ws;     /* escala de janela em uso (0 = sem escala: o par não ofereceu) */
+    bool sack_ok;           /* o par mandou SACK-permitted: os ACKs levam blocos SACK */
+    /* fora de ordem: trechos [l, r) de números de sequência já copiados para o anel, além de rcv_nxt */
+    u32 ooo_l[RX_HOLES], ooo_r[RX_HOLES];
+    u8  n_ooo;
+    bool ooo_fin; u32 ooo_fin_seq;  /* FIN chegou fora de ordem, em ooo_fin_seq */
 
     u8 *tx; u32 tx_head, tx_len;   /* bytes a partir de snd_una (não confirmados + não enviados) */
     u8 *rx; u32 rx_head, rx_len;
@@ -77,9 +89,10 @@ static void tcb_free(tcb_t *t) {
 
 static u16 our_mss(const tcb_t *t) { return ip6_is_v4mapped(t->rip) ? OUR_MSS : OUR_MSS - 20; }   /* IPv6: cabeçalho de 40 */
 
-static u16 rx_window(tcb_t *t) {
+/* janela de recepção em bytes (os trechos fora de ordem ficam dentro dela, no espaço livre do anel) */
+static u32 rx_window(tcb_t *t) {
     u32 free_ = RX_BUF - t->rx_len;
-    return (u16)MIN(free_, 65535u);
+    return MIN(free_, 65535u << t->rcv_ws);
 }
 
 /* monta e envia um segmento; dados copiados do anel de TX a partir de off (relativo a snd_una) */
@@ -110,13 +123,26 @@ static void send_raw(const u8 *lip, const u8 *rip, u16 lport, u16 rport, u32 seq
 }
 
 static void xmit(tcb_t *t, u32 seq, u8 flags, u32 off, u16 dlen) {
-    u8 opt[4];
+    u8 opt[40];
     int optlen = 0;
-    if (flags & F_SYN) { opt[0] = 2; opt[1] = 4; wr16(opt + 2, our_mss(t)); optlen = 4; }
-    u16 win = rx_window(t);
-    send_raw(t->lip, t->rip, t->lport, t->rport, seq, (flags & F_ACK) ? t->rcv_nxt : 0, flags, win, opt, optlen, t, off, dlen);
+    if (flags & F_SYN) {
+        opt[0] = 2; opt[1] = 4; wr16(opt + 2, our_mss(t)); optlen = 4;
+        /* SYN: sempre; SYN+ACK: só se o SYN do par trouxe a opção (RFC 7323 §2.2, RFC 2018 §2) */
+        bool active = !(flags & F_ACK);
+        if (active || t->rcv_ws) { opt[optlen++] = 1; opt[optlen++] = 3; opt[optlen++] = 3; opt[optlen++] = RCV_WSCALE; }
+        if (active || t->sack_ok) { opt[optlen++] = 1; opt[optlen++] = 1; opt[optlen++] = 4; opt[optlen++] = 2; }
+    } else if ((flags & F_ACK) && !dlen && t->sack_ok && t->n_ooo) {
+        /* blocos SACK: o trecho mais recente primeiro (ooo_l[0], ver rx_ooo_add) */
+        int nb = MIN((int)t->n_ooo, SACK_BLOCKS);
+        opt[0] = 1; opt[1] = 1; opt[2] = 5; opt[3] = (u8)(2 + 8 * nb);
+        optlen = 4;
+        for (int i = 0; i < nb; i++) { wr32(opt + optlen, t->ooo_l[i]); wr32(opt + optlen + 4, t->ooo_r[i]); optlen += 8; }
+    }
+    u32 win = rx_window(t);
+    u16 wf = (flags & F_SYN) ? (u16)MIN(win, 65535u) : (u16)(win >> t->rcv_ws);   /* janela do SYN nunca escala */
+    send_raw(t->lip, t->rip, t->lport, t->rport, seq, (flags & F_ACK) ? t->rcv_nxt : 0, flags, wf, opt, optlen, t, off, dlen);
     if (flags & F_ACK) {
-        t->rcv_adv = t->rcv_nxt + win;
+        t->rcv_adv = t->rcv_nxt + ((flags & F_SYN) ? wf : (u32)wf << t->rcv_ws);
         t->ack_now = false;
     }
 }
@@ -414,6 +440,8 @@ void tcp_close(int s) {
     if (!t || t->user_closed) return;
     t->user_closed = true;
     t->rx_len = 0;
+    t->n_ooo = 0;
+    t->ooo_fin = false;
     switch (t->st) {
     case S_SYN_SENT:
     case S_SYN_RCVD:
@@ -445,7 +473,11 @@ static void reply_rst(const u8 *src, const u8 *dst, const u8 *p, u16 dlen) {
     }
 }
 
-static void parse_mss(tcb_t *t, const u8 *p, int hl) {
+/* opções do SYN/SYN+ACK do par: MSS, escala de janela (3) e SACK-permitted (4) */
+static void parse_syn_opts(tcb_t *t, const u8 *p, int hl) {
+    bool ws = false;
+    u8 shift = 0;
+    t->sack_ok = false;
     for (int i = 20; i < hl;) {
         u8 k = p[i];
         if (k == 0) break;
@@ -456,8 +488,77 @@ static void parse_mss(tcb_t *t, const u8 *p, int hl) {
         if (k == 2 && l == 4) {
             u16 m = rd16(p + i + 2);
             if (m >= 64) t->mss = (u16)MIN(m, our_mss(t));
+        } else if (k == 3 && l == 3) {
+            ws = true;
+            shift = MIN(p[i + 2], (u8)14);
+        } else if (k == 4 && l == 2) {
+            t->sack_ok = true;
         }
         i += l;
+    }
+    /* escala só quando os dois lados mandaram a opção */
+    t->snd_ws = ws ? shift : 0;
+    t->rcv_ws = ws ? RCV_WSCALE : 0;
+}
+
+/* ---- fora de ordem (RFC 2018): trechos guardados no anel de recepção, além de rcv_nxt */
+static void rx_copy_at(tcb_t *t, u32 off, const u8 *data, u32 n) {
+    u32 pos = (t->rx_head + t->rx_len + off) % RX_BUF;
+    u32 first = MIN(n, RX_BUF - pos);
+    memcpy(t->rx + pos, data, first);
+    if (first < n) memcpy(t->rx, data + first, n - first);
+}
+
+/* guarda [seq, seq+n) fora de ordem; junta com trechos vizinhos e põe o resultado em primeiro (bloco mais recente) */
+static void rx_ooo_add(tcb_t *t, u32 seq, const u8 *data, u32 n) {
+    u32 off = seq - t->rcv_nxt, room = RX_BUF - t->rx_len;
+    if (off >= room) return;
+    if (n > room - off) n = room - off;
+    if (!n) return;
+    rx_copy_at(t, off, data, n);
+    u32 l = seq, r = seq + n;
+    for (int i = 0; i < t->n_ooo;) {
+        if (SEQ_LE(t->ooo_l[i], r) && SEQ_GE(t->ooo_r[i], l)) {   /* sobrepõe ou encosta: junta */
+            if (SEQ_LT(t->ooo_l[i], l)) l = t->ooo_l[i];
+            if (SEQ_GT(t->ooo_r[i], r)) r = t->ooo_r[i];
+            t->ooo_l[i] = t->ooo_l[t->n_ooo - 1];
+            t->ooo_r[i] = t->ooo_r[t->n_ooo - 1];
+            t->n_ooo--;
+            continue;
+        }
+        i++;
+    }
+    if (t->n_ooo == RX_HOLES) {
+        /* sem lugar: esquece o trecho mais distante de rcv_nxt (o menos urgente; o par o reenvia) */
+        int far = 0;
+        for (int i = 1; i < t->n_ooo; i++) if (SEQ_GT(t->ooo_l[i], t->ooo_l[far])) far = i;
+        if (SEQ_GT(l, t->ooo_l[far])) return;     /* o novo é o mais distante: não guarda */
+        for (int i = far; i + 1 < t->n_ooo; i++) { t->ooo_l[i] = t->ooo_l[i + 1]; t->ooo_r[i] = t->ooo_r[i + 1]; }
+        t->n_ooo--;
+    }
+    for (int i = t->n_ooo; i > 0; i--) { t->ooo_l[i] = t->ooo_l[i - 1]; t->ooo_r[i] = t->ooo_r[i - 1]; }
+    t->ooo_l[0] = l;
+    t->ooo_r[0] = r;
+    t->n_ooo++;
+}
+
+/* rcv_nxt avançou: trechos que agora encostam viram dados em ordem (já estão no lugar certo do anel) */
+static void rx_ooo_merge(tcb_t *t) {
+    bool again = true;
+    while (again) {
+        again = false;
+        for (int i = 0; i < t->n_ooo; i++) {
+            if (SEQ_GT(t->ooo_l[i], t->rcv_nxt)) continue;
+            if (SEQ_GT(t->ooo_r[i], t->rcv_nxt)) {
+                u32 add = t->ooo_r[i] - t->rcv_nxt;
+                t->rx_len += add;
+                t->rcv_nxt += add;
+            }
+            for (int j = i; j + 1 < t->n_ooo; j++) { t->ooo_l[j] = t->ooo_l[j + 1]; t->ooo_r[j] = t->ooo_r[j + 1]; }
+            t->n_ooo--;
+            again = true;
+            break;
+        }
     }
 }
 
@@ -478,7 +579,7 @@ void tcp_input(u32 src, u32 dst, const u8 *p, u16 len) {
 }
 
 /* SYN para um ouvinte: nova conexão em SYN_RCVD, responde SYN+ACK */
-static void passive_open(listener_t *l, const u8 *src, const u8 *dst, const u8 *p, int hl, u16 sport, u16 dport, u32 seq, u16 win) {
+static void passive_open(listener_t *l, const u8 *src, const u8 *dst, const u8 *p, int hl, u16 sport, u16 dport, u32 seq, u32 win) {
     int idx = (int)(l - lsn) + 1, pend = 0;
     for (int i = 0; i < TCP_SOCKS; i++) if (socks[i].st != S_FREE && socks[i].from_l == idx) pend++;
     if (pend >= l->backlog) return;               /* fila cheia: ignora o SYN (o cliente tenta de novo) */
@@ -490,7 +591,7 @@ static void passive_open(listener_t *l, const u8 *src, const u8 *dst, const u8 *
     t->rcv_nxt = seq + 1;
     t->rcv_adv = t->rcv_nxt;
     t->snd_wnd = win;
-    parse_mss(t, p, hl);
+    parse_syn_opts(t, p, hl);
     t->st = S_SYN_RCVD;
     xmit(t, t->iss, F_SYN | F_ACK, 0, 0);
     t->rtt_on = true; t->rtt_seq = t->iss; t->rtt_t0 = timer_ticks();
@@ -506,7 +607,7 @@ void tcp_input6(const u8 *src, const u8 *dst, const u8 *p, u16 len) {
     u16 sport = rd16(p), dport = rd16(p + 2);
     u32 seq = rd32(p + 4), ack = rd32(p + 8);
     u8 flags = p[13];
-    u16 win = rd16(p + 14);
+    u32 win = rd16(p + 14);              /* escalada abaixo, fora dos SYN */
     const u8 *data = p + hl;
     u32 dlen = len - hl;
     u64 now = timer_ticks();
@@ -526,7 +627,7 @@ void tcp_input6(const u8 *src, const u8 *dst, const u8 *p, u16 len) {
         if (!(flags & F_ACK)) return;
         if (ack != t->iss + 1) { reply_rst(src, dst, p, (u16)dlen); return; }
         t->snd_una = t->snd_nxt = t->snd_max = ack;
-        t->snd_wnd = win;
+        t->snd_wnd = (u32)win << t->snd_ws;
         t->st = S_ESTAB;
         t->rto_at = 0;
         if (t->retries == 0) rtt_sample(t, (u32)(now - t->rtt_t0));
@@ -545,7 +646,7 @@ void tcp_input6(const u8 *src, const u8 *dst, const u8 *p, u16 len) {
         if ((flags & F_SYN) && (flags & F_ACK)) {
             t->rcv_nxt = seq + 1;
             t->rcv_adv = t->rcv_nxt;
-            parse_mss(t, p, hl);
+            parse_syn_opts(t, p, hl);
             t->snd_una = ack;
             t->snd_nxt = ack;
             t->snd_max = ack;
@@ -574,6 +675,8 @@ void tcp_input6(const u8 *src, const u8 *dst, const u8 *p, u16 len) {
     }
     if (flags & F_SYN) { t->ack_now = true; return; }   /* SYN-ACK duplicado: nosso ACK se perdeu */
     if (!(flags & F_ACK)) return;
+
+    win <<= t->snd_ws;
 
     /* ---- processamento do ACK */
     if (SEQ_GT(ack, t->snd_max)) { t->ack_now = true; return; }
@@ -619,22 +722,32 @@ void tcp_input6(const u8 *src, const u8 *dst, const u8 *p, u16 len) {
             if (dup > dlen || (dup == dlen && !fin)) { t->ack_now = true; goto out; }
             data += dup; dlen -= dup; seq = t->rcv_nxt;
         }
-        if (seq != t->rcv_nxt) { t->ack_now = true; goto out; }   /* fora de ordem: descarta, ACK duplicado */
+        if (seq != t->rcv_nxt) {
+            /* fora de ordem: guarda no anel (dentro da janela) e responde ACK duplicado com SACK */
+            if (!t->user_closed) {
+                rx_ooo_add(t, seq, data, dlen);
+                if (fin && SEQ_LE(seq + dlen, t->rcv_nxt + (RX_BUF - t->rx_len))) { t->ooo_fin = true; t->ooo_fin_seq = seq + dlen; }
+            }
+            t->ack_now = true;
+            goto out;
+        }
         u32 n = dlen;
         if (t->user_closed) {
             /* aplicativo já fechou: confirma e descarta */
+            t->rcv_nxt += n;
         } else {
             u32 room = RX_BUF - t->rx_len;
             if (n > room) n = room;
-            u32 tail = (t->rx_head + t->rx_len) % RX_BUF;
-            u32 first = MIN(n, RX_BUF - tail);
-            memcpy(t->rx + tail, data, first);
-            if (first < n) memcpy(t->rx, data + first, n - first);
+            rx_copy_at(t, 0, data, n);
             t->rx_len += n;
+            t->rcv_nxt += n;
+            if (t->n_ooo) rx_ooo_merge(t);
         }
-        t->rcv_nxt += n;
         t->ack_now = true;
-        if (fin && n == dlen) {
+        bool fin_now = fin && n == dlen;
+        if (!fin_now && t->ooo_fin && t->rcv_nxt == t->ooo_fin_seq) fin_now = true;   /* o FIN guardado agora vale */
+        if (fin_now) {
+            t->ooo_fin = false;
             t->rcv_nxt++;
             t->peer_fin = true;
             switch (t->st) {

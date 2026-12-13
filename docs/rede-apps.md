@@ -231,3 +231,20 @@ mandam a consulta ao próximo na hora, em vez de deixar o nome em falha por 10 s
 resposta. A resposta só vale se vier do servidor consultado e ecoar o nome e o tipo da pergunta (antes bastava o id de
 16 bits). Teste: `tools/dns_host_test.c` (24/24, no `tools/build.sh`), o `dns.c` real contra servidores falsos.
 
+
+### TCP do kernel: janela grande, fora de ordem e SACK (13 dez.)
+
+`kernel/net/tcp.c` anunciava no máximo 64 KiB sem escala (RFC 7323) e descartava tudo o que chegava depois de um
+segmento perdido, forçando o servidor a reenviar a janela inteira. Agora:
+
+- O SYN leva MSS, escala de janela 4 e SACK-permitted; no SYN+ACK (abertura passiva) só o que o cliente ofereceu. A
+  janela de recepção vai a 512 KiB (buffer de 512 KiB, envio 256 KiB), que é o que um download longo precisa com RTT
+  de 50–100 ms.
+- Os dados fora de ordem ficam no próprio anel de recepção (até 16 trechos, juntando os vizinhos; se encher, sai o
+  mais distante do `rcv_nxt`), e o FIN que chega antes de um buraco é guardado. Quando o buraco fecha, o ACK salta
+  tudo o que já estava lá.
+- Os ACKs puros levam até 4 blocos SACK (RFC 2018), o mais recente primeiro, e o servidor só reenvia o que faltou.
+
+Teste: `tools/tcp_host_test.c` (23/23, no `tools/build.sh`), o `tcp.c` real com IP falso. Ele inclui uma transferência
+de 4 MiB com 2,7% de perda e troca de ordem contra um emissor com placar SACK: chega íntegra e só os 113 880 bytes
+perdidos são reenviados. O `tcp.c` anterior passa em 8/23 e, no mesmo cenário, não termina em 20 000 rodadas.
