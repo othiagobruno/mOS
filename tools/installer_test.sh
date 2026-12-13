@@ -112,6 +112,84 @@ rc, out = run(inst, '-pkg', D + '/Velho.pkg', '-target', vol)
 check(rc == 0 and open(vol + '/Applications/Velho.app/v').read() == 'velho', 'pacote em pasta: ' + out)
 check(open(vol + '/flight.txt').read() == 'preflight\npostflight\n', 'preflight e postflight')
 check(os.path.exists(vol + '/var/db/receipts/com.mos.teste.velho.plist'), 'recibo do pacote em pasta')
+# 6) Distribution com JavaScript: <script>, installation-check, volume-check, escolhas e pkg-ref active
+def dist_js(head, choices_xml, refs):
+    return ('<?xml version="1.0" encoding="utf-8"?>\n<installer-gui-script minSpecVersion="2"><title>JS</title>\n' + head +
+            '\n<pkg-ref id="com.mos.teste.js"/><pkg-ref id="com.mos.teste.extra"/>\n' + choices_xml + refs +
+            '<pkg-ref id="com.mos.teste.js" version="1.0">#js.pkg</pkg-ref>\n<pkg-ref id="com.mos.teste.extra" version="1.0">#extra.pkg</pkg-ref>\n'
+            '</installer-gui-script>\n').encode()
+CH = ('<choices-outline><line choice="base"/><line choice="extra"/></choices-outline>\n'
+      '<choice id="base" title="Base"><pkg-ref id="com.mos.teste.js"/></choice>\n'
+      '<choice id="extra" title="Extra" start_selected="my.choice.packageUpgradeAction == \'clean\'"><pkg-ref id="com.mos.teste.extra"/></choice>\n')
+def js_pkg(name, dist):
+    mkpkg.build_xar([('Distribution', dist),
+                     ('js.pkg/PackageInfo', mkpkg.pkginfo('com.mos.teste.js', '1.0', '/js', scripts=False)),
+                     ('js.pkg/Payload', gzip.compress(mkpkg.cpio_odc([('.', 0o40755, b''), ('./base.txt', 0o100644, b'base')]))),
+                     ('extra.pkg/PackageInfo', mkpkg.pkginfo('com.mos.teste.extra', '1.0', '/js', scripts=False)),
+                     ('extra.pkg/Payload', gzip.compress(mkpkg.cpio_odc([('.', 0o40755, b''), ('./extra.txt', 0o100644, b'extra')])))], D + '/' + name)
+    return D + '/' + name
+check_fn = """<script><![CDATA[
+function precisa(v) {
+    var partes = system.version.ProductVersion.split('.');
+    if (partes.length < 2 || isNaN(parseInt(partes[0]))) { my.result.message = 'versão estranha'; return false; }
+    if (system.compareVersions(system.version.ProductVersion, v) < 0) {
+        my.result.type = 'Fatal';
+        my.result.title = 'Sistema antigo';
+        my.result.message = system.localizedStringWithFormat('Precisa do macOS %@ ou mais novo', v);
+        return false;
+    }
+    return true;
+}
+]]></script>"""
+pk = js_pkg('js-velho.pkg', dist_js(check_fn + '<installation-check script="precisa(\'99.0\')"/>', CH, ''))
+vjs = D + '/vjs'
+os.makedirs(vjs)
+rc, out = run(inst, '-pkg', pk, '-target', vjs)
+check(rc == 1 and 'Precisa do macOS 99.0 ou mais novo' in out and not os.path.exists(vjs + '/js/base.txt'), 'installation-check falso recusa: ' + out)
+pk = js_pkg('js-ok.pkg', dist_js(check_fn + '<installation-check script="precisa(\'10.0\')"/><options hostArchitectures="x86_64,arm64,i386"/>', CH, ''))
+rc, out = run(inst, '-pkg', pk, '-target', vjs)
+check(rc == 0 and open(vjs + '/js/base.txt').read() == 'base' and os.path.exists(vjs + '/js/extra.txt'), 'installation-check verdadeiro instala: ' + out)
+os.unlink(vjs + '/js/extra.txt')
+rc, out = run(inst, '-pkg', pk, '-target', vjs)
+check(rc == 0 and not os.path.exists(vjs + '/js/extra.txt'), 'start_selected com packageUpgradeAction: reinstalação pula o extra: ' + out)
+rc, out = run(inst, '-showChoicesXML', '-pkg', pk, '-target', vjs)
+check('<string>extra</string>\n\t\t<key>choiceIsSelected</key>\n\t\t<integer>0</integer>' in out, '-showChoicesXML com a expressão: ' + out)
+# arquitetura, volume-check com allowed-os-versions e script
+pk = js_pkg('js-ppc.pkg', dist_js('<options hostArchitectures="ppc"/>', CH, ''))
+rc, out = run(inst, '-pkg', pk, '-target', vjs)
+check(rc == 1 and 'ppc' in out, 'hostArchitectures recusa: ' + out)
+vol13 = D + '/vol13'
+os.makedirs(vol13 + '/System/Library/CoreServices')
+plistlib.dump({'ProductVersion': '13.5', 'ProductBuildVersion': '22G74'}, open(vol13 + '/System/Library/CoreServices/SystemVersion.plist', 'wb'), fmt=plistlib.FMT_XML)
+pk = js_pkg('js-v14.pkg', dist_js('<volume-check><allowed-os-versions><os-version min="14.0"/></allowed-os-versions></volume-check>', CH, ''))
+rc, out = run(inst, '-pkg', pk, '-target', vol13)
+check(rc == 1 and '13.5' in out and '14.0' in out, 'allowed-os-versions recusa o 13.5: ' + out)
+vc = """<script>function vc() { var v = my.target.systemVersion; if (v == null) return false;
+  if (!system.files.fileExistsAtPath(my.target.mountpoint + '/System')) { my.result.message = 'sem System'; return false; }
+  return v.ProductBuildVersion == '22G74'; }</script>
+<volume-check script="vc()"><allowed-os-versions><os-version min="13.0" before="14"/></allowed-os-versions></volume-check>"""
+pk = js_pkg('js-v13.pkg', dist_js(vc, CH, ''))
+rc, out = run(inst, '-pkg', pk, '-target', vol13)
+check(rc == 0 and os.path.exists(vol13 + '/js/base.txt'), 'allowed-os-versions e volume-check aceitam o 13.5: ' + out)
+rc, out = run(inst, '-pkg', pk, '-target', vjs)
+check(rc == 1 and 'não tem um sistema' in out, 'volume sem SystemVersion recusado: ' + out)
+# pkg-ref active, escolha desabilitada que -applyChoiceChangesXML não muda, aviso (Warning) e erro de sintaxe
+CH2 = ('<choices-outline><line choice="base"/><line choice="extra"/></choices-outline>\n'
+       '<choice id="base" title="Base" enabled="system.compareVersions(\'1\', \'2\') &gt; 0"><pkg-ref id="com.mos.teste.js"/></choice>\n'
+       '<choice id="extra" title="Extra"><pkg-ref id="com.mos.teste.extra"/></choice>\n')
+warn = '<script>function w() { my.result.type = "Warning"; my.result.message = "só um aviso"; return false; }</script><installation-check script="w()"/>'
+pk = js_pkg('js-active.pkg', dist_js(warn, CH2, '<pkg-ref id="com.mos.teste.extra" active="1 == 2"/>\n'))
+vact = D + '/vact'
+os.makedirs(vact)
+plistlib.dump([{'choiceIdentifier': 'base', 'choiceAttribute': 'selected', 'attributeSetting': 0}], open(ch, 'wb'))
+rc, out = run(inst, '-pkg', pk, '-target', vact, '-applyChoiceChangesXML', ch)
+check(rc == 0 and os.path.exists(vact + '/js/base.txt') and not os.path.exists(vact + '/js/extra.txt') and 'só um aviso' in out,
+      'active falso, escolha desabilitada e aviso: ' + out)
+rc, out = run(inst, '-showChoicesXML', '-pkg', pk)
+check('<string>base</string>\n\t\t<key>choiceIsSelected</key>\n\t\t<integer>1</integer>\n\t\t<key>choiceIsEnabled</key>\n\t\t<false/>' in out, '-showChoicesXML com enabled falso: ' + out)
+pk = js_pkg('js-sintaxe.pkg', dist_js('<script>function f( { return 1; }</script>', CH, ''))
+rc, out = run(inst, '-pkg', pk, '-target', vact)
+check(rc == 1 and 'SyntaxError' in out, 'erro de sintaxe no script recusa: ' + out)
 print('installer: %d verificações, %d falha(s)' % (ok + fails, fails))
 sys.exit(1 if fails else 0)
 PY

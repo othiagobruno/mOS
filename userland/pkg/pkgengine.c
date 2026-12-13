@@ -749,9 +749,13 @@ typedef struct {
     char pre[256], post[256];                                /* nomes dos scripts (relativos ao Scripts) */
     char auth[32];
     int selected;
+    int inactive;                                            /* pkg-ref active="false" (Distribution) */
     u64 kbytes, nfiles;
     xnode *bundles;
 } comp_t;
+/* estado de uma <choice> da Distribution: start_* dá o valor inicial, selected/enabled/visible podem ser JavaScript
+ * (userland/pkg/distcheck.c), -applyChoiceChangesXML muda o selected das que estão habilitadas */
+typedef struct { char id[128], title[256]; int sel, en, vis; xnode *x; } choice_t;
 typedef struct {
     xar_t x;
     char path[1024], name[512], title[256];
@@ -761,6 +765,8 @@ typedef struct {
     int bundle;                                              /* formato antigo: pasta .pkg/.mpkg (Contents/Archive.pax.gz) */
     xnode *dist;
     u8 *dist_raw;
+    choice_t ch[128];
+    int nch;
 } pkg_t;
 static void pkg_close(pkg_t *p) {
     for (int i = 0; i < p->nc; i++) xfree(p->c[i].bundles);
@@ -905,22 +911,46 @@ static int pkg_open(pkg_t *p, const char *path) {
     if (!p->title[0]) snprintf(p->title, sizeof p->title, "%s", p->name);
     return 0;
 }
-/* escolhas: as <choice> da Distribution com seus pkg-ref; start_selected="false" desliga */
-static void pkg_apply_dist_choices(pkg_t *p) {
-    if (!p->dist) return;
+/* a raiz da Distribution (installer-gui-script ou o antigo installer-script) */
+static xnode *pkg_dist_root(pkg_t *p) {
+    if (!p->dist) return 0;
     xnode *gs = xfind(p->dist, "installer-gui-script");
-    if (!gs) gs = xfind(p->dist, "installer-script");
-    for (xnode *ch = gs ? gs->child : 0; ch; ch = ch->next) {
-        if (strcmp(ch->name, "choice")) continue;
-        const char *ss = xattr_of(ch, "start_selected"), *se = xattr_of(ch, "selected");
-        int off = (ss && !strcmp(ss, "false")) || (se && !strcmp(se, "false"));
-        if (!off) continue;
-        for (xnode *r = ch->child; r; r = r->next) {
-            if (strcmp(r->name, "pkg-ref")) continue;
-            const char *id = xattr_of(r, "id");
-            for (int i = 0; id && i < p->nc; i++) if (!strcmp(p->c[i].id, id)) p->c[i].selected = 0;
-        }
+    return gs ? gs : xfind(p->dist, "installer-script");
+}
+static int attr_false(const char *v) { return v && (!strcmp(v, "false") || !strcmp(v, "FALSE") || !strcmp(v, "no")); }
+/* componentes a partir das escolhas: um pacote citado por alguma <choice> vai se alguma delas está escolhida;
+ * um pacote que nenhuma escolha cita vai sempre; pkg-ref com active falso nunca vai */
+static void pkg_choices_to_comps(pkg_t *p) {
+    for (int i = 0; i < p->nc; i++) {
+        comp_t *c = &p->c[i];
+        int cited = 0, sel = 0;
+        for (int k = 0; k < p->nch; k++)
+            for (xnode *r = p->ch[k].x->child; r; r = r->next)
+                if (!strcmp(r->name, "pkg-ref") && xattr_of(r, "id") && !strcmp(xattr_of(r, "id"), c->id)) { cited = 1; if (p->ch[k].sel) sel = 1; }
+        c->selected = (cited ? sel : 1) && !c->inactive;
     }
+}
+/* escolhas: as <choice> da Distribution com seus pkg-ref; start_selected/selected (e enabled, visible) com valor
+ * literal. Expressões JavaScript nesses atributos ficam com o padrão aqui e são avaliadas por distcheck.c */
+static void pkg_apply_dist_choices(pkg_t *p) {
+    xnode *gs = pkg_dist_root(p);
+    p->nch = 0;
+    for (xnode *ch = gs ? gs->child : 0; ch && p->nch < 128; ch = ch->next) {
+        if (strcmp(ch->name, "choice") || !xattr_of(ch, "id")) continue;
+        choice_t *c = &p->ch[p->nch++];
+        memset(c, 0, sizeof *c);
+        c->x = ch;
+        snprintf(c->id, sizeof c->id, "%s", xattr_of(ch, "id"));
+        snprintf(c->title, sizeof c->title, "%s", xattr_of(ch, "title") ? xattr_of(ch, "title") : c->id);
+        c->sel = !attr_false(xattr_of(ch, "start_selected")) && !attr_false(xattr_of(ch, "selected"));
+        c->en = !attr_false(xattr_of(ch, "start_enabled")) && !attr_false(xattr_of(ch, "enabled"));
+        c->vis = !attr_false(xattr_of(ch, "start_visible")) && !attr_false(xattr_of(ch, "visible"));
+    }
+    for (xnode *r = gs ? gs->child : 0; r; r = r->next) {
+        if (strcmp(r->name, "pkg-ref") || !attr_false(xattr_of(r, "active")) || !xattr_of(r, "id")) continue;
+        for (int i = 0; i < p->nc; i++) if (!strcmp(p->c[i].id, xattr_of(r, "id"))) p->c[i].inactive = 1;
+    }
+    pkg_choices_to_comps(p);
 }
 
 /* ======================================================================== instalação */
