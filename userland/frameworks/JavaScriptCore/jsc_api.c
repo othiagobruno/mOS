@@ -57,8 +57,16 @@ void panic(const char *fmt, ...) {
     for (;;) {}
 }
 
+/* timeval do Darwin: tv_usec é suseconds_t (int32) e os 4 bytes depois dele são enchimento que o gettimeofday não
+ * escreve. Lido como long, o lixo da pilha entrava nos milissegundos e o relógio pulava (o limite de tempo do
+ * grupo não vencia) */
+#ifdef __APPLE__
+typedef struct { long sec; int usec; } jsc_timeval_t;
+#else
+typedef struct { long sec; long usec; } jsc_timeval_t;   /* glibc (teste de host no Linux) */
+#endif
 u64 timer_ticks(void) {
-    struct { long sec; long usec; } tv;
+    jsc_timeval_t tv;
     gettimeofday(&tv, 0);
     return (u64)tv.sec * 1000 + (u64)tv.usec / 1000;
 }
@@ -66,7 +74,7 @@ u64 rdtsc(void) {
 #ifdef __APPLE__
     return mach_absolute_time();
 #else
-    struct { long sec; long usec; } tv;
+    jsc_timeval_t tv;
     gettimeofday(&tv, 0);
     return (u64)tv.sec * 1000000 + (u64)tv.usec;
 #endif
@@ -154,7 +162,9 @@ static inline JSObjectRef RO(jsv v) { return (JSObjectRef)(uptr)(v ^ JSC_XOR); }
 static inline jsv V(JSValueRef r) { return r ? ((u64)(uptr)r ^ JSC_XOR) : JS_UNDEF; }
 static inline jsobj *O(JSObjectRef r) { jsv v = V(r); return r && jv_isobj(v) ? jv_o(v) : NULL; }
 
-struct OpaqueJSContextGroup { int rc; };
+typedef bool (*JSShouldTerminateCallback)(JSContextRef ctx, void *context);
+/* o grupo guarda o limite de tempo (JSContextGroupSetExecutionTimeLimit), que vale para todos os contextos dele */
+struct OpaqueJSContextGroup { int rc; double limit; JSShouldTerminateCallback should_terminate; void *terminate_ctx; };
 struct OpaqueJSContext {
     jsrealm *realm;
     struct OpaqueJSContextGroup *group;
@@ -186,7 +196,30 @@ static struct OpaqueJSContext *ctx_of_realm(jsrealm *r) {
     return g_contexts;
 }
 static struct OpaqueJSContext *cur_ctx(void) { return ctx_of_realm(J.realm); }
-static void use_ctx(JSContextRef c) { if (c && c->realm) J.realm = ((struct OpaqueJSContext *)c)->realm; }
+/* limite de tempo: armado na entrada de fora no motor (J.entry == 1), no primeiro contexto usado nela */
+static struct OpaqueJSContext *g_limit_ctx;
+static u64 limit_ms(double s) { double ms = s * 1000.0; return ms < 1 ? 1 : ms > 1e12 ? (u64)1e12 : (u64)ms; }
+static void arm_limit(struct OpaqueJSContext *c) {
+    struct OpaqueJSContextGroup *g = c->group;
+    if (!g || !(g->limit > 0)) return;
+    g_limit_ctx = c;
+    J.deadline = timer_ticks() + limit_ms(g->limit);
+}
+static void use_ctx(JSContextRef c) {
+    if (!c || !c->realm) return;
+    J.realm = ((struct OpaqueJSContext *)c)->realm;
+    if (J.entry == 1 && !J.deadline) arm_limit((struct OpaqueJSContext *)c);
+}
+/* prazo vencido (js_tick_budget): o callback do app decide; false = seguir com o prazo rearmado */
+static bool jsc_deadline(void) {
+    struct OpaqueJSContext *c = g_limit_ctx;
+    struct OpaqueJSContextGroup *g = c ? c->group : NULL;
+    if (!g || !(g->limit > 0)) { J.deadline = 0; return true; }   /* limite tirado durante o script */
+    if (!g->should_terminate) return false;
+    if (g->should_terminate(c, g->terminate_ctx)) return false;
+    J.deadline = timer_ticks() + limit_ms(g->limit);
+    return true;
+}
 
 /* exceção pendente → *exception (ou descarta) */
 static void take_exc(JSValueRef *exception) {
@@ -369,6 +402,34 @@ static void host_finalize(jsobj *o) {
     if (o->cls == CL_HOST) o->u.host.node = NULL;
 }
 
+/* convertToType: a primeira classe da cadeia que responde; NULL segue a conversão normal (valueOf/toString) */
+static jsv host_toprim(jsobj *o, int hint, bool *handled) {
+    hostdata_t *h = any_hdata(o);
+    if (!h || (o->cls == CL_NATIVE && o->u.nat.magic == 3)) return JS_UNDEF;
+    for (JSClassRef c = h->cls; c; c = c->parent) {
+        if (!c->def.convertToType) continue;
+        JSValueRef exc = NULL;
+        JSValueRef r = c->def.convertToType(cur_ctx(), RO(jv_obj(o)), hint == 2 ? kJSTypeString : kJSTypeNumber, &exc);
+        if (exc) { *handled = true; return js_throw(V(exc)); }
+        if (r) { *handled = true; return V(r); }
+    }
+    return JS_UNDEF;
+}
+/* hasInstance: `x instanceof objetoDeClasse` pergunta à classe (a do objeto, não a do construtor interno) */
+static int host_hasinstance(jsobj *ctor, jsv v, bool *handled) {
+    hostdata_t *h = any_hdata(ctor);
+    if (!h || (ctor->cls == CL_NATIVE && ctor->u.nat.magic == 3)) return 0;
+    for (JSClassRef c = h->cls; c; c = c->parent) {
+        if (!c->def.hasInstance) continue;
+        JSValueRef exc = NULL;
+        bool r = c->def.hasInstance(cur_ctx(), RO(jv_obj(ctor)), R(v), &exc);
+        *handled = true;
+        if (exc) { js_throw(V(exc)); return -1; }
+        return r ? 1 : 0;
+    }
+    return 0;
+}
+
 static bool g_init;
 static void init_once(void) {
     if (g_init) return;
@@ -377,6 +438,9 @@ static void init_once(void) {
     js_host_finalize_hook = host_finalize;
     js_host_delete_hook = host_delete;
     js_host_keys_hook = host_keys;
+    js_host_toprim_hook = host_toprim;
+    js_host_hasinstance_hook = host_hasinstance;
+    js_deadline_hook = jsc_deadline;
     js_core_init();
 }
 
@@ -483,6 +547,27 @@ JSC_EXPORT JSContextGroupRef JSContextGroupRetain(JSContextGroupRef g) {
     if (g) __atomic_add_fetch(&((struct OpaqueJSContextGroup *)g)->rc, 1, __ATOMIC_RELAXED);
     return g;
 }
+/* JSContextGroupSetExecutionTimeLimit (JSContextRefPrivate.h, usado por apps): cada entrada no motor por um
+ * contexto do grupo tem `limit` segundos; vencido, o callback decide (true ou sem callback = termina o script com
+ * uma exceção que o script não pega; false = segue por mais `limit` segundos) */
+JSC_EXPORT void JSContextGroupSetExecutionTimeLimit(JSContextGroupRef g, double limit, JSShouldTerminateCallback cb, void *context) {
+    if (!g) return;
+    lock();
+    struct OpaqueJSContextGroup *gg = (struct OpaqueJSContextGroup *)g;
+    gg->limit = limit > 0 ? limit : 0;
+    gg->should_terminate = cb;
+    gg->terminate_ctx = context;
+    unlock();
+}
+JSC_EXPORT void JSContextGroupClearExecutionTimeLimit(JSContextGroupRef g) {
+    if (!g) return;
+    lock();
+    struct OpaqueJSContextGroup *gg = (struct OpaqueJSContextGroup *)g;
+    gg->limit = 0;
+    gg->should_terminate = NULL;
+    gg->terminate_ctx = NULL;
+    unlock();
+}
 JSC_EXPORT void JSContextGroupRelease(JSContextGroupRef g) {
     if (g && !__atomic_sub_fetch(&((struct OpaqueJSContextGroup *)g)->rc, 1, __ATOMIC_ACQ_REL)) kfree((void *)g);
 }
@@ -525,6 +610,7 @@ JSC_EXPORT void JSGlobalContextRelease(JSGlobalContextRef c) {
     lock();
     if (--c->rc == 0) {
         for (struct OpaqueJSContext **pp = &g_contexts; *pp; pp = &(*pp)->next) if (*pp == c) { *pp = c->next; break; }
+        if (g_limit_ctx == c) { g_limit_ctx = NULL; if (J.entry) J.deadline = 0; }
         int frame;
         js_enter(&frame);
         js_realm_free(c->realm);

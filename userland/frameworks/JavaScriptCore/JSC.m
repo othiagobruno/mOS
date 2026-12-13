@@ -160,6 +160,14 @@ static const char *skip_type(const char *t, char *code, char *clsname, int cap) 
 typedef struct jsc_frame { JSContext *ctx; JSValue *callee, *thisv; NSArray *args; struct jsc_frame *prev; } jsc_frame;
 static __thread jsc_frame *g_frame;
 
+/* chaves do descritor de -[JSValue defineProperty:descriptor:] (JSValue.h): os nomes do Object.defineProperty */
+NSString *const JSPropertyDescriptorWritableKey = @"writable";
+NSString *const JSPropertyDescriptorEnumerableKey = @"enumerable";
+NSString *const JSPropertyDescriptorConfigurableKey = @"configurable";
+NSString *const JSPropertyDescriptorValueKey = @"value";
+NSString *const JSPropertyDescriptorGetKey = @"get";
+NSString *const JSPropertyDescriptorSetKey = @"set";
+
 @interface JSVirtualMachine : NSObject { @public JSContextGroupRef _group; NSMutableArray *_managed; }
 @end
 @interface JSContext : NSObject {

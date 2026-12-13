@@ -54,8 +54,9 @@ O motor não emite o evento, então chamar o delegate seria inventar uma respost
 
 - `webView:didReceiveAuthenticationChallenge:completionHandler:` e
   `webView:authenticationChallenge:shouldAllowDeprecatedTLS:` (Setapp, WhatsApp, MSAL, guardian)
-- `webView:navigationAction:didBecomeDownload:` e `webView:navigationResponse:didBecomeDownload:`
-  (os mesmos). Não há classe `WKDownload`; ninguém a importa forte
+- `webView:navigationResponse:didBecomeDownload:` (os mesmos). O `WKDownload` existe desde 2026-12-13
+  (`startDownloadUsingRequest:` e a política `WKNavigationActionPolicyDownload`, que chama
+  `webView:navigationAction:didBecomeDownload:`), mas a resposta que o motor não exibe não vira download
 - `webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:` (WhatsApp, MSAL)
 - `webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:` e
   `webView:requestDeviceOrientationAndMotionPermissionForOrigin:initiatedByFrame:decisionHandler:` (WhatsApp, MSAL)

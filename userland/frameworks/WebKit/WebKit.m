@@ -16,11 +16,17 @@
  *    síncrono do WebKit1); sem delegate, alert segue, confirm é false e prompt é null, como no WebKit. Com o diálogo
  *    aberto, cargas, navegação e evaluateJavaScript da vista esperam e rodam quando ele fecha. window.close() chega
  *    ao webViewDidClose:.
- * Limites: um mundo de conteúdo só (WKContentWorld é aceito e ignorado), sem mídia, sem impressão/PDF, e os
+ * Limites: um mundo de conteúdo só (WKContentWorld é aceito e ignorado), sem mídia, sem impressão, e os
  * recursos de esquemas próprios só valem para o documento principal. Iframes carregam no motor (kernel/web/frame.c).
+ * createPDFWithConfiguration: é raster: a página (inteira, ou o rect pedido) é pintada pelo motor numa imagem e vira um
+ * PDF de uma página pelo CGPDFContext; o texto não fica selecionável. createWebArchiveData guarda o HTML serializado do
+ * documento (doctype + outerHTML) como recurso principal, sem sub-recursos.
  * WebArchive/WebResource (WebKit1) guardam o plist da Apple (WebMainResource / WebSubresources /
- * WebSubframeArchives). `data` grava XML; `initWithData:` lê XML e bplist. Não há desafio de autenticação,
- * download (WKDownload) nem painel de arquivo: o motor não emite esses eventos, então o delegate não é chamado.
+ * WebSubframeArchives). `data` grava XML; `initWithData:` lê XML e bplist. Não há desafio de autenticação nem painel
+ * de arquivo: o motor não emite esses eventos. WKDownload baixa pelo NSURLSession (startDownloadUsingRequest: e a
+ * política WKNavigationActionPolicyDownload); o download que o motor descobre sozinho (resposta não exibível) não vira
+ * WKDownload. Os elementos do DOM (WebKit1) ganham a classe ObjC pela etiqueta (div, pre, table, thead/tbody/tfoot, tr,
+ * td/th); o resto fica DOMHTMLElement. WKView e a API C do inspetor existem para ligar; o mOS não tem Web Inspector.
  *   tools/build-frameworks-objc.ps1 -Only WebKit
  */
 #import <AppKit/AppKit.h>
@@ -140,6 +146,8 @@ typedef struct _NSZone NSZone;
 @end
 
 void *_Block_copy(const void *b);
+void *dispatch_get_main_queue(void);   /* libSystem: a fila principal como função */
+void dispatch_async(void *q, void (^b)(void));
 void _Block_release(const void *b);
 /* libSystem (appkit.c): a conversão da view em drawRect: e a composição de uma imagem ARGB em pixels da janela */
 void cx_gfx_view_xform(double *ox, double *oy, double *sy);
@@ -150,6 +158,20 @@ void *CGImageCreate(size_t w, size_t h, size_t bpc, size_t bpp, size_t bpr, cons
                     const CGFloat *decode, bool interp, int intent);
 void *CGColorSpaceCreateDeviceRGB(void);
 void CGColorSpaceRelease(void *s);
+void CGImageRelease(void *i);
+/* CGPDFContext do libSystem (coregraphics_pdf.inc), para o createPDF */
+void *CFDataCreateMutable(void *alloc, long cap);
+void *CGDataConsumerCreateWithCFData(void *data);
+void CGDataConsumerRelease(void *c);
+void *CGPDFContextCreate(void *consumer, const NSRect *mediaBox, void *aux);
+void CGPDFContextBeginPage(void *c, void *info);
+void CGPDFContextEndPage(void *c);
+void CGPDFContextClose(void *c);
+void CGContextRelease(void *c);
+void CGContextDrawImage(void *c, NSRect r, void *img);
+void CGContextSetRGBFillColor(void *c, CGFloat r, CGFloat g, CGFloat b, CGFloat a);
+void CGContextFillRect(void *c, NSRect r);
+static NSData *wk_archive_data(NSString *html, NSURL *url);   /* WebArchive, mais abaixo */
 
 #if defined(__aarch64__)
 /* slice arm64 (tradutor arm64, docs/tradutor-arm64.md): svc #0x4d4f, número em x8, argumentos x0..x3 */
@@ -847,9 +869,126 @@ static WKFrameInfo *wk_frame(WKWebView *wv, NSString *url, BOOL main) {
 @end
 @interface WKPDFConfiguration : NSObject <NSCopying>
 @property NSRect rect;
+@property BOOL allowTransparentBackground;
 @end
 @implementation WKPDFConfiguration
-- (id)copyWithZone:(NSZone *)z { return [self retain]; }
+/* o padrão é CGRectNull: a página inteira */
+- (instancetype)init { if ((self = [super init])) _rect = NSMakeRect(__builtin_inf(), __builtin_inf(), 0, 0); return self; }
+- (id)copyWithZone:(NSZone *)z {
+    WKPDFConfiguration *c = [[WKPDFConfiguration alloc] init];
+    c.rect = _rect;
+    c.allowTransparentBackground = _allowTransparentBackground;
+    return c;
+}
+@end
+
+/* ---------------------------------------------------------------- WKDownload
+ * Download de verdade pelo NSURLSession do sistema (fila principal): startDownloadUsingRequest:, a política
+ * WKNavigationActionPolicyDownload e resumeDownloadFromResumeData: (sem retomada parcial: recomeça do início).
+ * Ordem do WebKit: o app recebe o WKDownload, define o delegate; chegada a resposta, o delegate escolhe o destino em
+ * download:decideDestinationUsingResponse:suggestedFilename:completionHandler: (nil cancela); os bytes vão para o
+ * arquivo e vem downloadDidFinish: ou download:didFailWithError:resumeData:. Arquivo já existente no destino falha
+ * (NSCocoaErrorDomain 516, NSFileWriteFileExistsError), como no WebKit. */
+@interface NSURLSession : NSObject
++ (NSURLSession *)sessionWithConfiguration:(id)c delegate:(id)d delegateQueue:(id)q;
+- (id)dataTaskWithRequest:(NSURLRequest *)r completionHandler:(void (^)(NSData *, NSURLResponse *, NSError *))h;
+@end
+@interface NSURLSessionConfiguration : NSObject
++ (id)defaultSessionConfiguration;
+@end
+@interface NSOperationQueue : NSObject
++ (id)mainQueue;
+@end
+@interface NSProgress : NSObject
++ (NSProgress *)progressWithTotalUnitCount:(long long)n;
+@property long long totalUnitCount, completedUnitCount;
+@property (copy) void (^cancellationHandler)(void);
+@end
+@interface NSObject (WKMOSTask)
+- (void)resume;
+- (void)cancel;
+- (NSString *)suggestedFilename;
+- (long long)expectedContentLength;
+- (BOOL)writeToURL:(NSURL *)u atomically:(BOOL)a;
+- (BOOL)fileExistsAtPath:(NSString *)p;
+@end
+@class WKWebView, WKFrameInfo;
+@interface WKDownload : NSObject
+@property (readonly) NSURLRequest *originalRequest;
+@property (readonly, assign) WKWebView *webView;
+@property (assign) id delegate;
+@property (readonly, retain) NSProgress *progress;
+@property (readonly) BOOL userInitiated;
+@property (readonly, retain) WKFrameInfo *originatingFrame;
+- (void)cancel:(void (^)(NSData *resumeData))h;
+@end
+@implementation WKDownload {
+@public
+    id _task;
+    BOOL _cancelled, _done;
+}
+@synthesize originalRequest = _originalRequest, webView = _webView, progress = _progress, userInitiated = _userInitiated, originatingFrame = _originatingFrame;
+- (instancetype)_mosInitWithRequest:(NSURLRequest *)r view:(WKWebView *)wv user:(BOOL)u frame:(WKFrameInfo *)f {
+    if ((self = [super init])) {
+        _originalRequest = [r copy];
+        _webView = wv;
+        _userInitiated = u;
+        _originatingFrame = [f retain];
+        _progress = [[NSProgress progressWithTotalUnitCount:-1] retain];
+    }
+    return self;
+}
+- (void)dealloc { [_originalRequest release]; [_progress release]; [_originatingFrame release]; [_task release]; [super dealloc]; }
+- (NSError *)_mosErr:(NSString *)domain code:(NSInteger)c msg:(NSString *)m {
+    return wk_error(domain, c, m, [NSDictionary dictionaryWithObject:[[_originalRequest URL] absoluteString] ?: @"" forKey:@"NSErrorFailingURLStringKey"]);
+}
+- (void)_mosFail:(NSError *)e {
+    if (_done) return;
+    _done = YES;
+    id d = _delegate;
+    if ([d respondsToSelector:@selector(download:didFailWithError:resumeData:)]) [d download:self didFailWithError:e resumeData:nil];
+    [self release];   /* a referência do download em andamento */
+}
+- (void)_mosStart {
+    [self retain];   /* vive até terminar, como no WebKit */
+    NSURLSession *ss = [NSURLSession sessionWithConfiguration:[NSURLSessionConfiguration defaultSessionConfiguration] delegate:nil
+                                                delegateQueue:[NSOperationQueue mainQueue]];
+    _task = [[ss dataTaskWithRequest:_originalRequest completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
+        if (_done) return;
+        if (_cancelled) { [self _mosFail:[self _mosErr:@"NSURLErrorDomain" code:-999 msg:@"cancelled"]]; return; }
+        if (err || !resp) { [self _mosFail:err ?: [self _mosErr:@"NSURLErrorDomain" code:-1 msg:@"download falhou"]]; return; }
+        long long n = (long long)[data length];
+        _progress.totalUnitCount = [resp expectedContentLength] > 0 ? [resp expectedContentLength] : n;
+        NSString *name = [resp suggestedFilename] ?: [[[_originalRequest URL] path] lastPathComponent];
+        if (![name length]) name = @"Unknown";
+        [data retain];
+        void (^gravar)(NSURL *) = ^(NSURL *dst) {
+            [data autorelease];
+            if (_done) return;
+            if (!dst || _cancelled) { [self _mosFail:[self _mosErr:@"NSURLErrorDomain" code:-999 msg:@"cancelled"]]; return; }
+            if (![dst isFileURL]) { [self _mosFail:[self _mosErr:@"NSURLErrorDomain" code:-1100 msg:@"o destino não é um arquivo"]]; return; }
+            if ([[NSFileManager defaultManager] fileExistsAtPath:[dst path]]) {
+                [self _mosFail:[self _mosErr:@"NSCocoaErrorDomain" code:516 msg:@"já existe um arquivo no destino"]];
+                return;
+            }
+            if (![data writeToURL:dst atomically:YES]) { [self _mosFail:[self _mosErr:@"NSCocoaErrorDomain" code:512 msg:@"não foi possível gravar o arquivo"]]; return; }
+            _progress.completedUnitCount = n;
+            _done = YES;
+            id d = _delegate;
+            if ([d respondsToSelector:@selector(downloadDidFinish:)]) [d downloadDidFinish:self];
+            [self release];
+        };
+        id d = _delegate;
+        if ([d respondsToSelector:@selector(download:decideDestinationUsingResponse:suggestedFilename:completionHandler:)])
+            [d download:self decideDestinationUsingResponse:resp suggestedFilename:name completionHandler:gravar];
+        else gravar(nil);   /* sem delegate não há destino: o WebKit cancela */
+    }] retain];
+    [_task resume];
+}
+- (void)cancel:(void (^)(NSData *))h {
+    if (!_done && !_cancelled) { _cancelled = YES; [_task cancel]; }
+    if (h) { void (^b)(NSData *) = [[h copy] autorelease]; dispatch_async(dispatch_get_main_queue(), ^{ b(nil); }); }
+}
 @end
 
 @interface WKOpenPanelParameters : NSObject
@@ -1287,6 +1426,15 @@ static int wk_mods(NSEvent *e) {
     if (!allow) { [_pendingNav release]; _pendingNav = nil; }
 }
 
+/* WKNavigationActionPolicyDownload: a navegação é cancelada e o pedido vira um WKDownload, entregue ao
+ * webView:navigationAction:didBecomeDownload: (sem esse método o WebKit também não baixa) */
+- (void)_mosBecomeDownload:(WKNavigationAction *)act {
+    id d = _navigationDelegate;
+    NSURLRequest *r = act.request;
+    if (!r || ![d respondsToSelector:@selector(webView:navigationAction:didBecomeDownload:)]) return;
+    WKDownload *dl = [self _mosDownload:r user:YES];
+    [d webView:self navigationAction:act didBecomeDownload:dl];
+}
 - (void)_mosNavRequest:(mos_web_info_t *)I {
     int seq = ++_reqSeq;
     NSString *url = wk_cstr(I->req_url);
@@ -1300,12 +1448,14 @@ static int wk_mods(NSEvent *e) {
                 if (called) return;
                 called = YES;
                 [self _mosDecide:p == WKNavigationActionPolicyAllow seq:seq url:url];
+                if (p == WKNavigationActionPolicyDownload) [self _mosBecomeDownload:act];
             }];
     } else if (d && [d respondsToSelector:@selector(webView:decidePolicyForNavigationAction:decisionHandler:)]) {
         [d webView:self decidePolicyForNavigationAction:act decisionHandler:^(WKNavigationActionPolicy p) {
             if (called) return;
             called = YES;
             [self _mosDecide:p == WKNavigationActionPolicyAllow seq:seq url:url];
+            if (p == WKNavigationActionPolicyDownload) [self _mosBecomeDownload:act];
         }];
     } else [self _mosLegacyDecide:act url:url seq:seq];   /* WebView: o policyDelegate do WebKit1; senão permite */
 }
@@ -1894,11 +2044,96 @@ static int wk_mods(NSEvent *e) {
     [e retain];
     [self _mosDefer:^{ h(img, e); [img release]; [e release]; }];
 }
-- (void)createPDFWithConfiguration:(WKPDFConfiguration *)c completionHandler:(void (^)(NSData *, NSError *))h {
-    if (h) [self _mosDefer:^{ h(nil, wk_error(WKErrorDomain, WKErrorUnknown, @"PDF não é suportado pelo motor web do mOS", nil)); }];
+/* PDF de uma página com a pintura do motor (imagem, não texto vetorial): sem retângulo (CGRectNull), a página inteira,
+ * pintada com a vista do motor do tamanho do documento (até 16384 pt de altura) e depois devolvida ao tamanho da
+ * vista; com retângulo, o recorte da área visível, nas coordenadas da vista */
+- (NSData *)_mosPDF:(WKPDFConfiguration *)cfg {
+    NSRect r = cfg ? cfg.rect : NSMakeRect(__builtin_inf(), __builtin_inf(), 0, 0);
+    BOOL whole = !(r.origin.x == r.origin.x && r.origin.x < 1e300 && r.origin.y < 1e300) || r.size.width <= 0 || r.size.height <= 0;
+    int vw = _sw, vh = _sh;
+    if (vw <= 0 || vh <= 0 || _wid <= 0) return nil;
+    int pw = vw, ph = vh;
+    BOOL resized = NO;
+    if (whole) {
+        id dim = [self _mosEval:@"(function(){var e=document.documentElement,b=document.body;"
+                                 "return [Math.max(e?e.scrollHeight:0,b?b.scrollHeight:0,innerHeight|0),scrollY|0];})()" error:NULL];
+        int full = [dim isKindOfClass:[NSArray class]] && [dim count] == 2 ? [[dim objectAtIndex:0] intValue] : vh;
+        int sy = [dim isKindOfClass:[NSArray class]] && [dim count] == 2 ? [[dim objectAtIndex:1] intValue] : 0;
+        if (full > 16384) full = 16384;
+        if (full > vh) {
+            ph = full;
+            _sh = ph;
+            wk_sys(MOS_WEB_SIZE, _wid, pw, ph);
+            wk_sys(MOS_WEB_SCROLL, _wid, 0, 0);
+            resized = YES;
+        }
+        if (![self _mosPaint]) ph = 0;
+        if (resized) {
+            _sh = vh;
+            wk_sys(MOS_WEB_SIZE, _wid, vw, vh);
+            wk_sys(MOS_WEB_SCROLL, _wid, sy, 0);
+        }
+    } else if (![self _mosPaint]) ph = 0;
+    if (ph <= 0) { if (resized) [self setNeedsDisplay:YES]; return nil; }
+    /* recorte (só com retângulo): em pixels do buffer, origem no alto */
+    int x0 = 0, y0 = 0, cw = pw, ch = ph;
+    if (!whole) {
+        x0 = (int)r.origin.x; y0 = (int)r.origin.y; cw = (int)(r.size.width + 0.5); ch = (int)(r.size.height + 0.5);
+        if (x0 < 0) { cw += x0; x0 = 0; }
+        if (y0 < 0) { ch += y0; y0 = 0; }
+        if (x0 + cw > pw) cw = pw - x0;
+        if (y0 + ch > ph) ch = ph - y0;
+        if (cw <= 0 || ch <= 0) return nil;
+    }
+    size_t n = (size_t)cw * ch * 4;
+    unsigned char *px = malloc(n);
+    if (!px) return nil;
+    for (int y = 0; y < ch; y++) memcpy(px + (size_t)y * cw * 4, (unsigned char *)_buf + ((size_t)(y0 + y) * pw + x0) * 4, (size_t)cw * 4);
+    if (resized) [self setNeedsDisplay:YES];
+    void *prov = CGDataProviderCreateWithData(NULL, px, n, NULL);
+    void *cs = CGColorSpaceCreateDeviceRGB();
+    void *img = CGImageCreate((size_t)cw, (size_t)ch, 8, 32, (size_t)cw * 4, cs, 2 | (2 << 12), prov, NULL, false, 0);
+    CGColorSpaceRelease(cs);
+    CGDataProviderRelease(prov);
+    NSData *out = nil;
+    if (img) {
+        void *data = CFDataCreateMutable(NULL, 0);
+        void *cons = data ? CGDataConsumerCreateWithCFData(data) : NULL;
+        NSRect box = NSMakeRect(0, 0, cw, ch);
+        void *pdf = cons ? CGPDFContextCreate(cons, &box, NULL) : NULL;
+        if (pdf) {
+            CGPDFContextBeginPage(pdf, NULL);
+            if (!(cfg && cfg.allowTransparentBackground)) { CGContextSetRGBFillColor(pdf, 1, 1, 1, 1); CGContextFillRect(pdf, box); }
+            CGContextDrawImage(pdf, box, img);
+            CGPDFContextEndPage(pdf);
+            CGPDFContextClose(pdf);
+            CGContextRelease(pdf);
+            out = [[(NSData *)data copy] autorelease];
+        }
+        if (cons) CGDataConsumerRelease(cons);
+        if (data) [(id)data release];
+        CGImageRelease(img);
+    }
+    free(px);
+    return out;
 }
+- (void)createPDFWithConfiguration:(WKPDFConfiguration *)c completionHandler:(void (^)(NSData *, NSError *))h {
+    if (!h) return;
+    NSData *d = [[self _mosPDF:c] retain];
+    NSError *e = d ? nil : [wk_error(WKErrorDomain, WKErrorUnknown, @"O PDF não pôde ser criado (vista sem conteúdo pintado)", nil) retain];
+    [self _mosDefer:^{ h(d, e); [d release]; [e release]; }];
+}
+/* WebArchive do documento atual: o HTML serializado do DOM (com o estado que os scripts deixaram) como recurso
+ * principal. Os sub-recursos (imagens, folhas) não entram: o motor não expõe os bytes que baixou */
 - (void)createWebArchiveDataWithCompletionHandler:(void (^)(NSData *, NSError *))h {
-    if (h) [self _mosDefer:^{ h(nil, wk_error(WKErrorDomain, WKErrorUnknown, @"arquivo web não é suportado pelo motor web do mOS", nil)); }];
+    if (!h) return;
+    NSError *err = nil;
+    id html = [self _mosEval:@"(function(){var d=document,t=d.doctype,s='';"
+                              "if(t&&t.name)s='<!DOCTYPE '+t.name+(t.publicId?' PUBLIC \"'+t.publicId+'\"':'')+(t.systemId?' \"'+t.systemId+'\"':'')+'>\\n';"
+                              "return d.documentElement?s+d.documentElement.outerHTML:null;})()" error:&err];
+    NSData *d = [html isKindOfClass:[NSString class]] ? [wk_archive_data(html, _URL) retain] : nil;
+    NSError *e = d ? nil : [(err ?: wk_error(WKErrorDomain, WKErrorUnknown, @"Não há documento para arquivar", nil)) retain];
+    [self _mosDefer:^{ h(d, e); [d release]; [e release]; }];
 }
 - (id)printOperationWithPrintInfo:(id)info { return nil; }
 - (void)pauseAllMediaPlaybackWithCompletionHandler:(void (^)(void))h { if (h) [self _mosDefer:h]; }
@@ -1908,8 +2143,29 @@ static int wk_mods(NSEvent *e) {
 - (void)requestMediaPlaybackStateWithCompletionHandler:(void (^)(NSInteger))h { if (h) [self _mosDefer:^{ h(0); }]; }
 - (void)setCameraCaptureState:(NSInteger)s completionHandler:(void (^)(void))h { if (h) [self _mosDefer:h]; }
 - (void)setMicrophoneCaptureState:(NSInteger)s completionHandler:(void (^)(void))h { if (h) [self _mosDefer:h]; }
-- (void)startDownloadUsingRequest:(NSURLRequest *)r completionHandler:(void (^)(id))h { if (h) [self _mosDefer:^{ h(nil); }]; }
-- (void)resumeDownloadFromResumeData:(NSData *)d completionHandler:(void (^)(id))h { if (h) [self _mosDefer:^{ h(nil); }]; }
+- (WKDownload *)_mosDownload:(NSURLRequest *)r user:(BOOL)user {
+    WKDownload *d = [[[WKDownload alloc] _mosInitWithRequest:r view:self user:user frame:wk_frame(self, [_URL absoluteString], YES)] autorelease];
+    /* o app recebe o download e define o delegate antes de a rede começar */
+    [d retain];
+    dispatch_async(dispatch_get_main_queue(), ^{ [d _mosStart]; [d release]; });
+    return d;
+}
+- (void)startDownloadUsingRequest:(NSURLRequest *)r completionHandler:(void (^)(WKDownload *))h {
+    if (!r) { if (h) [self _mosDefer:^{ h(nil); }]; return; }
+    WKDownload *d = [[self _mosDownload:r user:YES] retain];
+    if (h) [self _mosDefer:^{ h(d); [d release]; }];
+    else [d release];
+}
+/* os dados de retomada não guardam progresso parcial (o download só grava no fim): recomeça pelo pedido guardado */
+- (void)resumeDownloadFromResumeData:(NSData *)data completionHandler:(void (^)(WKDownload *))h {
+    id pl = data ? [NSPropertyListSerialization propertyListWithData:data options:0 format:NULL error:NULL] : nil;
+    NSString *us = [pl isKindOfClass:[NSDictionary class]] ? [pl objectForKey:@"NSURLSessionDownloadURL"] : nil;
+    NSURL *u = [us isKindOfClass:[NSString class]] ? [NSURL URLWithString:us] : nil;
+    if (!u) { if (h) [self _mosDefer:^{ h(nil); }]; return; }
+    [self startDownloadUsingRequest:[NSURLRequest requestWithURL:u] completionHandler:h];
+}
+/* WKView do WebKit2 antigo e WKPageRef: o próprio WKWebView faz as vezes da página */
+- (void *)_pageRefForTransitionToWKWebView { return (void *)self; }
 
 /* ---------------------------------------------------------------- esquemas próprios */
 - (void)_mosStartSchemeTask:(id)handler request:(NSURLRequest *)rq {
@@ -2154,6 +2410,14 @@ static NSData *wa_bytes(id v) { return [v isKindOfClass:[NSData class]] ? v : ni
 - (void)dealloc { [_main release]; [_subs release]; [_frames release]; [super dealloc]; }
 @end
 
+static NSData *wk_archive_data(NSString *html, NSURL *url) {
+    NSData *bytes = [html dataUsingEncoding:NSUTF8StringEncoding];
+    WebResource *main = [[[WebResource alloc] initWithData:bytes URL:url ?: [NSURL URLWithString:@"about:blank"] MIMEType:@"text/html"
+                                          textEncodingName:@"UTF-8" frameName:@""] autorelease];
+    WebArchive *a = [[[WebArchive alloc] initWithMainResource:main subresources:nil subframeArchives:nil] autorelease];
+    return [a data];
+}
+
 /* ================================================================ WebKit1 (WebView legada) sobre o WKWebView */
 @interface WebPreferences : NSObject
 + (instancetype)standardPreferences;
@@ -2267,6 +2531,34 @@ NSString *const WebElementIsContentEditableKey = @"WebElementIsContentEditableKe
 NSString *const WebViewProgressStartedNotification = @"WebProgressStartedNotification";
 NSString *const WebViewProgressEstimateChangedNotification = @"WebProgressEstimateChangedNotification";
 NSString *const WebViewProgressFinishedNotification = @"WebProgressFinishedNotification";
+NSString *const WebKitErrorDomain = @"WebKitErrorDomain";
+NSString *const WebArchivePboardType = @"Apple Web Archive pasteboard type";
+
+/* WKView: a vista do WebKit2 antigo (C API). Aqui é um WKWebView; o pageRef é a própria vista, e a API C do
+ * inspetor (WKPageGetInspector, WKInspectorShowConsole, WKInspectorDetach) responde sem efeito: o mOS não tem o Web
+ * Inspector. */
+@interface WKView : WKWebView
+@end
+@implementation WKView
+- (instancetype)initWithFrame:(NSRect)f contextRef:(void *)ctx pageGroupRef:(void *)pg { return [self initWithFrame:f configuration:nil]; }
+- (instancetype)initWithFrame:(NSRect)f contextRef:(void *)ctx pageGroupRef:(void *)pg relatedToPage:(void *)rel { return [self initWithFrame:f configuration:nil]; }
+- (instancetype)initWithFrame:(NSRect)f processGroup:(id)pg browsingContextGroup:(id)bg { return [self initWithFrame:f configuration:nil]; }
+- (void *)pageRef { return (void *)self; }
+@end
+typedef struct { int magic; void *page; } wk_inspector_t;
+__attribute__((visibility("default"))) void *WKPageGetInspector(void *page) {
+    if (!page) return NULL;
+    static wk_inspector_t tab[16];
+    for (int i = 0; i < 16; i++) if (tab[i].page == page) return &tab[i];
+    for (int i = 0; i < 16; i++) if (!tab[i].page) { tab[i].magic = 0x494e5350; tab[i].page = page; return &tab[i]; }
+    return &tab[0];
+}
+__attribute__((visibility("default"))) void WKInspectorShowConsole(void *inspector) { (void)inspector; }
+__attribute__((visibility("default"))) void WKInspectorShow(void *inspector) { (void)inspector; }
+__attribute__((visibility("default"))) void WKInspectorClose(void *inspector) { (void)inspector; }
+__attribute__((visibility("default"))) void WKInspectorDetach(void *inspector) { (void)inspector; }
+__attribute__((visibility("default"))) void WKInspectorAttach(void *inspector) { (void)inspector; }
+__attribute__((visibility("default"))) bool WKInspectorIsVisible(void *inspector) { (void)inspector; return false; }
 /* WebUndefined: o valor "undefined" do JavaScript nas pontes do WebScriptObject */
 @interface WebUndefined : NSObject <NSCopying>
 + (WebUndefined *)undefined;
@@ -2287,7 +2579,22 @@ NSString *const WebViewProgressFinishedNotification = @"WebProgressFinishedNotif
 static NSString *const kDomShim =
     @"(window.__mosDom||(window.__mosDom={n:[null],d:document,id:function(x){if(!x)return 0;var t=this;if(t.d!==document){t.n=[null];t.d=document;}"
      "for(var i=1;i<t.n.length;i++)if(t.n[i]===x)return i;t.n.push(x);return t.n.length-1;},"
-     "kind:function(i){var x=this.n[i];return x?x.nodeType:0;}}))";
+     "kind:function(i){var x=this.n[i];if(!x)return '0';return x.nodeType===1&&x.tagName?'1:'+String(x.tagName).toLowerCase():String(x.nodeType);},"
+     /* linhas de uma tabela ou seção (as dela, não as de tabelas aninhadas), na ordem thead, tbody/tr, tfoot */
+     "own:function(t,x){for(var p=x.parentNode;p;p=p.parentNode){if(p===t)return true;if(p.nodeType===1&&/^table$/i.test(p.tagName))return false;}return false;},"
+     "rows:function(t){var r=[],h=[],f=[],l=t.getElementsByTagName('tr');for(var i=0;i<l.length;i++){var x=l[i];if(!this.own(t,x)&&x.parentNode!==t)continue;"
+     "var s=x.parentNode&&x.parentNode.tagName?String(x.parentNode.tagName).toLowerCase():'';if(/^table$/i.test(t.tagName)&&s==='thead')h.push(x);else if(/^table$/i.test(t.tagName)&&s==='tfoot')f.push(x);else r.push(x);}"
+     "return h.concat(r,f);},"
+     "kids:function(e,tags){var r=[];for(var c=e.firstChild;c;c=c.nextSibling)if(c.nodeType===1&&tags.test(c.tagName))r.push(c);return r;},"
+     /* IndexSizeError: o DOMException quando o motor o tem, senão um Error com esse nome */
+     "err:function(){var m='índice fora da tabela';if(typeof DOMException==='function')return new DOMException(m,'IndexSizeError');var e=new Error(m);e.name='IndexSizeError';return e;},"
+     "ids:function(a){var o=[];for(var i=0;i<a.length;i++)o.push(this.id(a[i]));return o;},"
+     /* insertRow do HTML: -1 ou o fim vai para o último tbody (criado se faltar) ou para o fim da seção */
+     "insRow:function(t,i){var rs=this.rows(t),n=rs.length;if(i<-1||i>n)throw this.err();var tr=t.ownerDocument.createElement('tr');"
+     "if(i===-1||i===n){if(/^table$/i.test(t.tagName)){var bs=this.kids(t,/^tbody$/i),p=bs[bs.length-1];"
+     "if(!p){p=t.ownerDocument.createElement('tbody');t.appendChild(p);}p.appendChild(tr);}else t.appendChild(tr);}"
+     "else rs[i].parentNode.insertBefore(tr,rs[i]);return tr;},"
+     "delRow:function(t,i){var rs=this.rows(t);if(i===-1)i=rs.length-1;if(i<0||i>=rs.length){if(i===-1)return;throw this.err();}rs[i].parentNode.removeChild(rs[i]);}}))";
 
 @interface DOMObject : NSObject {
 @public
@@ -2318,6 +2625,29 @@ static NSString *const kDomShim =
 @end
 @interface DOMHTMLCollection : DOMNodeList
 @end
+@interface DOMHTMLDivElement : DOMHTMLElement
+@end
+@interface DOMHTMLPreElement : DOMHTMLElement
+@end
+@interface DOMHTMLTableElement : DOMHTMLElement
+@end
+@interface DOMHTMLTableSectionElement : DOMHTMLElement
+@end
+@interface DOMHTMLTableRowElement : DOMHTMLElement
+@end
+@interface DOMHTMLTableCellElement : DOMHTMLElement
+@end
+
+/* a classe ObjC do elemento pela etiqueta, como o WebKit1 (o resto fica DOMHTMLElement) */
+static Class dom_element_class(NSString *tag) {
+    if ([tag isEqualToString:@"div"]) return [DOMHTMLDivElement class];
+    if ([tag isEqualToString:@"pre"] || [tag isEqualToString:@"listing"] || [tag isEqualToString:@"xmp"]) return [DOMHTMLPreElement class];
+    if ([tag isEqualToString:@"table"]) return [DOMHTMLTableElement class];
+    if ([tag isEqualToString:@"thead"] || [tag isEqualToString:@"tbody"] || [tag isEqualToString:@"tfoot"]) return [DOMHTMLTableSectionElement class];
+    if ([tag isEqualToString:@"tr"]) return [DOMHTMLTableRowElement class];
+    if ([tag isEqualToString:@"td"] || [tag isEqualToString:@"th"]) return [DOMHTMLTableCellElement class];
+    return [DOMHTMLElement class];
+}
 
 static id dom_eval(WKWebView *wv, NSString *js) {
     if (!wv) return nil;
@@ -2326,8 +2656,11 @@ static id dom_eval(WKWebView *wv, NSString *js) {
 static DOMNode *dom_wrap(WKWebView *wv, id num) {
     int i = [num isKindOfClass:[NSNumber class]] ? [num intValue] : 0;
     if (i <= 0) return nil;
-    int t = [dom_eval(wv, [NSString stringWithFormat:@"return D.kind(%d)", i]) intValue];
-    Class c = t == 1 ? [DOMHTMLElement class] : t == 3 ? [DOMText class] : t == 8 ? [DOMComment class] : t == 9 ? [DOMHTMLDocument class] : [DOMNode class];
+    id k = dom_eval(wv, [NSString stringWithFormat:@"return D.kind(%d)", i]);
+    NSString *ks = [k isKindOfClass:[NSString class]] ? k : @"0";
+    int t = [ks intValue];
+    Class c = t == 1 ? dom_element_class([ks length] > 2 ? [ks substringFromIndex:2] : @"") : t == 3 ? [DOMText class] : t == 8 ? [DOMComment class]
+            : t == 9 ? [DOMHTMLDocument class] : [DOMNode class];
     DOMNode *n = [[[c alloc] init] autorelease];
     n->_wv = wv;
     n->_nid = i;
@@ -2437,6 +2770,106 @@ static DOMNodeList *dom_list(WKWebView *wv, id arr, Class cls) {
 - (NSString *)title { return [self getAttribute:@"title"]; }
 - (NSString *)lang { return [self getAttribute:@"lang"]; }
 - (void)click { [self _js:@"if(N.click)N.click();"]; }
+@end
+
+/* atributo refletido como texto (o "" do WebKit1 quando falta) e como inteiro */
+#define DOM_ATTR_STR(getter, setter, attr) \
+    - (NSString *)getter { return [self getAttribute:@attr] ?: @""; } \
+    - (void)setter:(NSString *)v { [self setAttribute:@attr value:v ?: @""]; }
+#define DOM_ATTR_INT(getter, setter, attr, def) \
+    - (int)getter { NSString *v = [self getAttribute:@attr]; return v && [v length] ? [v intValue] : (def); } \
+    - (void)setter:(int)v { [self setAttribute:@attr value:[NSString stringWithFormat:@"%d", v]]; }
+
+@implementation DOMHTMLDivElement
+DOM_ATTR_STR(align, setAlign, "align")
+@end
+@implementation DOMHTMLPreElement
+DOM_ATTR_INT(width, setWidth, "width", 0)
+- (BOOL)wrap { return [self hasAttribute:@"wrap"]; }
+- (void)setWrap:(BOOL)w { if (w) [self setAttribute:@"wrap" value:@""]; else [self removeAttribute:@"wrap"]; }
+@end
+
+@implementation DOMHTMLTableElement
+- (DOMHTMLElement *)_kid:(NSString *)tag { return (DOMHTMLElement *)[self _node:[NSString stringWithFormat:@"D.kids(N,/^%@$/i)[0]", tag]]; }
+- (DOMHTMLElement *)caption { return [self _kid:@"caption"]; }
+- (DOMHTMLTableSectionElement *)tHead { return (DOMHTMLTableSectionElement *)[self _kid:@"thead"]; }
+- (DOMHTMLTableSectionElement *)tFoot { return (DOMHTMLTableSectionElement *)[self _kid:@"tfoot"]; }
+- (DOMHTMLCollection *)rows { return (DOMHTMLCollection *)dom_list(_wv, [self _js:@"return D.ids(D.rows(N));"], [DOMHTMLCollection class]); }
+- (DOMHTMLCollection *)tBodies { return (DOMHTMLCollection *)dom_list(_wv, [self _js:@"return D.ids(D.kids(N,/^tbody$/i));"], [DOMHTMLCollection class]); }
+- (DOMHTMLElement *)_create:(NSString *)tag before:(NSString *)beforeJS {
+    return (DOMHTMLElement *)[self _node:[NSString stringWithFormat:@"(function(){var e=D.kids(N,/^%@$/i)[0];if(e)return e;e=N.ownerDocument.createElement('%@');"
+                                          "N.insertBefore(e,%@);return e;})()", tag, tag, beforeJS]];
+}
+- (DOMHTMLElement *)createCaption { return [self _create:@"caption" before:@"N.firstChild"]; }
+- (DOMHTMLElement *)createTHead { return [self _create:@"thead" before:@"D.kids(N,/^(tbody|tr|tfoot)$/i)[0]||null"]; }
+- (DOMHTMLElement *)createTFoot { return [self _create:@"tfoot" before:@"null"]; }
+- (void)_delete:(NSString *)tag { [self _js:[NSString stringWithFormat:@"var e=D.kids(N,/^%@$/i)[0];if(e)N.removeChild(e);", tag]]; }
+- (void)deleteCaption { [self _delete:@"caption"]; }
+- (void)deleteTHead { [self _delete:@"thead"]; }
+- (void)deleteTFoot { [self _delete:@"tfoot"]; }
+- (DOMHTMLElement *)insertRow:(int)i { return (DOMHTMLElement *)[self _node:[NSString stringWithFormat:@"D.insRow(N,%d)", i]]; }
+- (void)deleteRow:(int)i { [self _js:[NSString stringWithFormat:@"D.delRow(N,%d);", i]]; }
+DOM_ATTR_STR(align, setAlign, "align")
+DOM_ATTR_STR(bgColor, setBgColor, "bgcolor")
+DOM_ATTR_STR(border, setBorder, "border")
+DOM_ATTR_STR(cellPadding, setCellPadding, "cellpadding")
+DOM_ATTR_STR(cellSpacing, setCellSpacing, "cellspacing")
+DOM_ATTR_STR(frameBorders, setFrameBorders, "frame")
+DOM_ATTR_STR(rules, setRules, "rules")
+DOM_ATTR_STR(summary, setSummary, "summary")
+DOM_ATTR_STR(width, setWidth, "width")
+@end
+
+@implementation DOMHTMLTableSectionElement
+- (DOMHTMLCollection *)rows { return (DOMHTMLCollection *)dom_list(_wv, [self _js:@"return D.ids(D.kids(N,/^tr$/i));"], [DOMHTMLCollection class]); }
+- (DOMHTMLElement *)insertRow:(int)i { return (DOMHTMLElement *)[self _node:[NSString stringWithFormat:@"D.insRow(N,%d)", i]]; }
+- (void)deleteRow:(int)i { [self _js:[NSString stringWithFormat:@"D.delRow(N,%d);", i]]; }
+DOM_ATTR_STR(align, setAlign, "align")
+DOM_ATTR_STR(ch, setCh, "char")
+DOM_ATTR_STR(chOff, setChOff, "charoff")
+DOM_ATTR_STR(vAlign, setVAlign, "valign")
+@end
+
+@implementation DOMHTMLTableRowElement
+- (int)rowIndex {
+    return [[self _js:@"for(var t=N.parentNode;t&&!(t.nodeType===1&&/^table$/i.test(t.tagName));t=t.parentNode);return t?D.rows(t).indexOf(N):-1;"] intValue];
+}
+- (int)sectionRowIndex {
+    return [[self _js:@"var p=N.parentNode;return p?(/^table$/i.test(p.tagName)?D.rows(p):D.kids(p,/^tr$/i)).indexOf(N):-1;"] intValue];
+}
+- (DOMHTMLCollection *)cells { return (DOMHTMLCollection *)dom_list(_wv, [self _js:@"return D.ids(D.kids(N,/^t[dh]$/i));"], [DOMHTMLCollection class]); }
+- (DOMHTMLElement *)insertCell:(int)i {
+    return (DOMHTMLElement *)[self _node:[NSString stringWithFormat:@"(function(){var cs=D.kids(N,/^t[dh]$/i),i=%d;"
+                                          "if(i<-1||i>cs.length)throw D.err();"
+                                          "var td=N.ownerDocument.createElement('td');N.insertBefore(td,i===-1||i===cs.length?null:cs[i]);return td;})()", i]];
+}
+- (void)deleteCell:(int)i {
+    [self _js:[NSString stringWithFormat:@"var cs=D.kids(N,/^t[dh]$/i),i=%d;if(i===-1)i=cs.length-1;if(i>=0&&i<cs.length)N.removeChild(cs[i]);", i]];
+}
+DOM_ATTR_STR(align, setAlign, "align")
+DOM_ATTR_STR(bgColor, setBgColor, "bgcolor")
+DOM_ATTR_STR(ch, setCh, "char")
+DOM_ATTR_STR(chOff, setChOff, "charoff")
+DOM_ATTR_STR(vAlign, setVAlign, "valign")
+@end
+
+@implementation DOMHTMLTableCellElement
+- (int)cellIndex { return [[self _js:@"var p=N.parentNode;return p&&/^tr$/i.test(p.tagName)?D.kids(p,/^t[dh]$/i).indexOf(N):-1;"] intValue]; }
+DOM_ATTR_INT(colSpan, setColSpan, "colspan", 1)
+DOM_ATTR_INT(rowSpan, setRowSpan, "rowspan", 1)
+DOM_ATTR_STR(abbr, setAbbr, "abbr")
+DOM_ATTR_STR(align, setAlign, "align")
+DOM_ATTR_STR(axis, setAxis, "axis")
+DOM_ATTR_STR(bgColor, setBgColor, "bgcolor")
+DOM_ATTR_STR(ch, setCh, "char")
+DOM_ATTR_STR(chOff, setChOff, "charoff")
+DOM_ATTR_STR(headers, setHeaders, "headers")
+DOM_ATTR_STR(height, setHeight, "height")
+DOM_ATTR_STR(scope, setScope, "scope")
+DOM_ATTR_STR(vAlign, setVAlign, "valign")
+DOM_ATTR_STR(width, setWidth, "width")
+- (BOOL)noWrap { return [self hasAttribute:@"nowrap"]; }
+- (void)setNoWrap:(BOOL)w { if (w) [self setAttribute:@"nowrap" value:@""]; else [self removeAttribute:@"nowrap"]; }
 @end
 
 @implementation DOMCharacterData

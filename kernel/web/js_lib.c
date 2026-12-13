@@ -488,9 +488,10 @@ NATIVE(fnp_tostring) {
 
 NATIVE(fnp_hasinstance) {
     UNUSED_ARGS;
-    int r = js_instanceof(ARG(0), thisv);
+    int r = js_ordinary_hasinstance(ARG(0), thisv);
     return r < 0 ? JS_EXC : jv_bool(r);
 }
+bool js_is_default_hasinstance(jsv f) { return jv_isobj(f) && jv_o(f)->cls == CL_NATIVE && jv_o(f)->u.nat.fn == fnp_hasinstance; }
 
 /* ============================================================ Array */
 NATIVE(arr_ctor) {

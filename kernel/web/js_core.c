@@ -150,6 +150,8 @@ static void consider(uptr w) {
 void (*js_host_finalize_hook)(jsobj *o);
 int  (*js_host_delete_hook)(jsobj *o, jsstr *k);      /* 1 apagou, 0 não é dele, -1 exceção */
 void (*js_host_keys_hook)(jsobj *o, jsobj *out);
+jsv (*js_host_toprim_hook)(jsobj *o, int hint, bool *handled);
+int (*js_host_hasinstance_hook)(jsobj *ctor, jsv v, bool *handled);
 u64 js_ref_xor;                                        /* referências que o hospedeiro guarda codificadas */
 
 __attribute__((no_sanitize("address"))) static void scan_range(uptr lo, uptr hi) {
@@ -1119,7 +1121,29 @@ jsstr *js_num_tostr(double d) {
     return js_strz(b);
 }
 
+/* ToPrimitive: primeiro o Symbol.toPrimitive do objeto (Date, objetos de classe do JavaScriptCore, os do script),
+ * com a dica "default"/"number"/"string"; sem ele, o OrdinaryToPrimitive */
 jsv js_toprim(jsv v, int hint) {
+    if (!jv_isobj(v)) return v;
+    if (js_host_toprim_hook && (jv_o(v)->cls == CL_HOST || jv_o(v)->cls == CL_NATIVE)) {
+        bool handled = false;
+        jsv r = js_host_toprim_hook(jv_o(v), hint, &handled);
+        if (handled) return r;
+    }
+    jsv f = js_getk(v, A[A_sym_toPrimitive]);
+    if (f == JS_EXC) return JS_EXC;
+    if (f != JS_UNDEF && f != JS_NULL) {
+        if (!js_iscallable(f)) return js_throw_err(E_TYPE, "Symbol.toPrimitive não é uma função");
+        jsv h = jv_str(js_intern(hint == 1 ? "number" : hint == 2 ? "string" : "default", -1));
+        jsv r = js_call(f, v, 1, &h);
+        if (r == JS_EXC) return JS_EXC;
+        if (jv_isobj(r)) return js_throw_err(E_TYPE, "Não é possível converter o objeto em valor primitivo");
+        return r;
+    }
+    return js_ordinary_toprim(v, hint);
+}
+
+jsv js_ordinary_toprim(jsv v, int hint) {
     if (!jv_isobj(v)) return v;
     jsobj *o = jv_o(v);
     if (hint == 0 && o->cls == CL_DATE) hint = 2;
@@ -1469,8 +1493,29 @@ jsv js_invoke(jsv obj, jsstr *name, int argc, jsv *argv) {
     return js_call(f, obj, argc, argv);
 }
 
+/* InstanceofOperator: o Symbol.hasInstance do lado direito (o padrão do Function.prototype vai direto ao
+ * OrdinaryHasInstance); sem ele, o lado direito precisa ser chamável */
 int js_instanceof(jsv v, jsv ctor) {
+    if (!jv_isobj(ctor)) { js_throw_err(E_TYPE, "O lado direito de 'instanceof' não é um objeto"); return -1; }
+    if (js_host_hasinstance_hook && (jv_o(ctor)->cls == CL_HOST || jv_o(ctor)->cls == CL_NATIVE)) {
+        bool handled = false;
+        int r = js_host_hasinstance_hook(jv_o(ctor), v, &handled);
+        if (handled) return r;
+    }
+    jsv h = js_getk(ctor, A[A_sym_hasInstance]);
+    if (h == JS_EXC) return -1;
+    if (h != JS_UNDEF && h != JS_NULL && !js_is_default_hasinstance(h)) {
+        if (!js_iscallable(h)) { js_throw_err(E_TYPE, "Symbol.hasInstance não é uma função"); return -1; }
+        jsv r = js_call(h, ctor, 1, &v);
+        if (r == JS_EXC) return -1;
+        return js_truthy(r) ? 1 : 0;
+    }
     if (!js_iscallable(ctor)) { js_throw_err(E_TYPE, "O lado direito de 'instanceof' não é chamável"); return -1; }
+    return js_ordinary_hasinstance(v, ctor);
+}
+
+int js_ordinary_hasinstance(jsv v, jsv ctor) {
+    if (!js_iscallable(ctor)) return 0;
     jsobj *c = jv_o(ctor);
     if (c->cls == CL_BOUND) return js_instanceof(v, c->u.bound.target);
     if (!jv_isobj(v)) return 0;
@@ -1510,12 +1555,15 @@ bool js_check_stack(void) {
     return true;
 }
 
+bool (*js_deadline_hook)(void);
 void js_set_budget(u32 ms) { J.deadline = timer_ticks() + ms; J.steps = 0; }
 
 bool js_tick_budget(void) {
     if (J.interrupted) { if (!js_pending()) js_throw_err(E_ERROR, "Tempo de execução do script esgotado"); return false; }
     if ((++J.steps & 1023) != 0) return true;
     if (J.deadline && timer_ticks() > J.deadline) {
+        /* o dono do relógio (o limite de tempo do JavaScriptCore) pode deixar o script seguir: ele rearma o prazo */
+        if (js_deadline_hook && js_deadline_hook()) return true;
         J.interrupted = true;
         js_throw_err(E_ERROR, "Tempo de execução do script esgotado");
         return false;
