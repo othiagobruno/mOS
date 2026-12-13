@@ -13,6 +13,12 @@ module Darwin [system] [extern_c] {
     module os { module lock { export * } }   // import Darwin.os.lock (Observation: Locking.swift)
 }
 
+// _DarwinFoundation1/2/3: módulos de base dos overlays Swift de mesmo nome (o overlay Darwin do SDK do macOS 15+ é
+// quatro módulos). Cada um só inclui cabeçalhos do guarda-chuva Darwin
+module _DarwinFoundation1 [system] [extern_c] { header "_DarwinFoundation/DarwinFoundation1.h" export * }
+module _DarwinFoundation2 [system] [extern_c] { header "_DarwinFoundation/DarwinFoundation2.h" export * }
+module _DarwinFoundation3 [system] [extern_c] { header "_DarwinFoundation/DarwinFoundation3.h" export * }
+
 // <simd/simd.h> do zig (cabeçalhos do macOS): vetores, matrizes e quatérnios do overlay Swift "simd"
 module simd [system] [extern_c] {
     umbrella header "simd/simd.h"

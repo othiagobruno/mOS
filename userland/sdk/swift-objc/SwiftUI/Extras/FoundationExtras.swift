@@ -4,14 +4,6 @@ import Foundation
 @_exported import Dispatch                  // o Foundation da Apple reexporta o Dispatch
 @_exported import _MOSCoreGraphicsSwiftUI   // CGBlendMode... (sdk/CoreGraphics/CGSwiftUI.h)
 
-// MARK: - NSKeyedUnarchiver (as variantes genéricas do overlay da Apple)
-
-extension NSKeyedUnarchiver {
-    public static func unarchivedObject<DecodedObjectType: NSObject>(ofClass cls: DecodedObjectType.Type, from data: Data) throws -> DecodedObjectType? {
-        try __unarchivedObject(of: cls, from: data) as? DecodedObjectType
-    }
-}
-
 // MARK: - NSNumber / NSString
 
 extension NSNumber {
@@ -37,9 +29,6 @@ public func NSIntersectionRange(_ a: NSRange, _ b: NSRange) -> NSRange {
 public func NSUnionRange(_ a: NSRange, _ b: NSRange) -> NSRange { a.union(b) }
 public func NSEqualRanges(_ a: NSRange, _ b: NSRange) -> Bool { a == b }
 
-public func NSLocalizedString(_ key: String, tableName: String? = nil, bundle: Bundle = Bundle.main, value: String = "", comment: String) -> String {
-    bundle.localizedString(forKey: key, value: value, table: tableName)
-}
 
 
 // MARK: - CoreGraphics (nomes das API notes da Apple)

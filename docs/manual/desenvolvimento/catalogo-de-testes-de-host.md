@@ -568,7 +568,7 @@ O comentário do `h264_test.sh` pede para não rodá-lo em rotina.
 | [avwcore_test.c](../../../tools/avwcore_test.c) | Teste de host do avwcore.c + mp4mux.c (núcleo do AVAssetWriter). | [avwriter_test.sh](../../../tools/avwriter_test.sh) |
 | [avwriter_host_test.c](../../../tools/avwriter_host_test.c) | AVAssetWriter, AVAssetWriterInput e PixelBufferAdaptor (avwriter.c) com o runtime em volta substituído. | [avwriter_test.sh](../../../tools/avwriter_test.sh) |
 | [avwriter_test.sh](../../../tools/avwriter_test.sh) | Teste de host do núcleo do AVAssetWriter (avwcore.c + mp4mux.c) | o próprio script |
-| [cm_simplequeue_test.c](../../../tools/cm_simplequeue_test.c) | Host: CMSimpleQueue do openbot_cm.c (anel de ponteiros). → "cmsimplequeue ok" | ver o arquivo |
+| [cm_simplequeue_test.c](../../../tools/cm_simplequeue_test.c) | Host: CMSimpleQueue do CoreMedia (anel de ponteiros). → "cmsimplequeue ok" | ver o arquivo |
 | [cmio_host_test.c](../../../tools/cmio_host_test.c) | Host: userland/libsystem/cmio.c (parte DAL) com CoreMedia de mentira e uma câmera UVC falsa (DEV_CAMERA_*). → "cmio: N/N ok" | [cmio_test.sh](../../../tools/cmio_test.sh) |
 | [cmio_test.sh](../../../tools/cmio_test.sh) | Teste de host do CoreMediaIO (userland/libsystem/cmio.c), com câmera UVC falsa. | o próprio script |
 | [cmtime_host_test.c](../../../tools/cmtime_host_test.c) | CMTime e gatilhos do CoreMedia (userland/libsystem/cmtime.c). | comando no topo |

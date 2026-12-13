@@ -19,7 +19,7 @@ static input_slot_t slots[64];
 static int nslots;
 static cx_class_t *hooked_cls;
 /* IMPs originais do canvas (para canvases sem handler daqui) */
-static IMP orig_down, orig_up, orig_drag, orig_rdown, orig_scroll, orig_key;
+static IMP orig_down, orig_up, orig_drag, orig_rdown, orig_scroll, orig_key, orig_move;
 
 static input_slot_t *slot_of(id v) {
     for (int i = 0; i < nslots; i++) if (slots[i].view == v) return &slots[i];
@@ -64,6 +64,7 @@ static void in_drag(id self, SEL c, id e) { if (slot_of(self)) deliver(self, e, 
 static void in_rdown(id self, SEL c, id e) { if (slot_of(self)) deliver(self, e, MOS_INPUT_RIGHT_MOUSE_DOWN, 1); else FORWARD(orig_rdown); }
 static void in_scroll(id self, SEL c, id e) { if (slot_of(self)) deliver(self, e, MOS_INPUT_SCROLL, 0); else FORWARD(orig_scroll); }
 static void in_key(id self, SEL c, id e) { if (slot_of(self)) deliver(self, e, MOS_INPUT_KEY_DOWN, 0); else FORWARD(orig_key); }
+static void in_move(id self, SEL c, id e) { if (slot_of(self)) deliver(self, e, MOS_INPUT_MOUSE_MOVED, 0); else FORWARD(orig_move); }
 
 /* troca o método na própria classe (class_replaceMethod limpa os caches de métodos); devolve o IMP anterior,
  * ou o herdado da superclasse quando a classe ainda não definia o seletor */
@@ -83,6 +84,7 @@ static void hook_class(cx_class_t *k) {
     orig_rdown = replace(k, "rightMouseDown:", (void *)in_rdown);
     orig_scroll = replace(k, "scrollWheel:", (void *)in_scroll);
     orig_key = replace(k, "keyDown:", (void *)in_key);
+    orig_move = replace(k, "mouseMoved:", (void *)in_move);
 }
 
 void mos_canvas_events(void *view, mos_input_handler_t handler, void *ctx) {

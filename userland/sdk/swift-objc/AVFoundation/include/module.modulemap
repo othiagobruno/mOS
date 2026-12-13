@@ -1,0 +1,7 @@
+// mOS — módulo clang subjacente do overlay Swift do AVFoundation (../AVFoundation.swift): AVAsset, AVAssetTrack e o
+// protocolo AVAsynchronousKeyValueLoading do libSystem (userland/libsystem/avfaudio.c). tools/build-swift-overlays-sdk.sh
+// passa esta pasta e a do CoreMedia com -I.
+module AVFoundation [system] [extern_c] {
+    header "AVFoundation_mos.h"
+    export *
+}

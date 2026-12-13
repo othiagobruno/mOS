@@ -41,3 +41,4 @@ $sSd6Charts9PlottableAAWP
 $sSf6Charts9PlottableAAWP
 $sSi6Charts9PlottableAAWP
 $sSS6Charts9PlottableAAWP
+$s7SwiftUI25_AllowsHitTestingModifierVAA04ViewF0AAWP

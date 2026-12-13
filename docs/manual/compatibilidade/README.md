@@ -54,15 +54,15 @@ Legenda: **implementado e testado** (com o teste e onde roda), **parcial** (exis
 | i386 e binários de 32 bits | não existe (recusado) | `pick_slice` e `parse` em `macho.c` |
 | Executáveis anteriores ao macOS 10.8 (sem `LC_MAIN`) | parcial: só se exportarem `_main` | tratamento de `LC_UNIXTHREAD` |
 | Checagem de versão mínima (`minos`) | não existe (só exibida) | `LC_BUILD_VERSION` em `macho.c`; `LSMinimumSystemVersion` em [bundle.c](../../../kernel/compat/bundle.c) |
-| Portas Mach entre processos | implementado e testado | `machtest: PASS` no QEMU ([../../porte-vscode.md](../../porte-vscode.md)); `machsem` 41/41 na VM ([../../testes-linux.md](../../testes-linux.md)) |
+| Portas Mach entre processos | implementado e testado | `machtest: PASS` no QEMU ([../../porte-vscode.md](../../porte-vscode.md)); `machsem` 41/41 no `machotest` ([../../testes-linux.md](../../testes-linux.md)) |
 | XPC entre processos do mOS | implementado e testado | `xpctest` 24/24 no machotest ([../../compat-apps.md](../../compat-apps.md)) |
 | Instrução `syscall` crua do XNU | não existe | sem `LSTAR`; veja [interface-xnu-mach-bsd.md](interface-xnu-mach-bsd.md) |
 | Commpage | parcial: só arm64 | [kernel/mm/memory.c](../../../kernel/mm/memory.c) |
 | Runtime ObjC | implementado, com limites | `tests-objcrt` 25/25 ([../../swift-objc-runtime.md](../../swift-objc-runtime.md), 7/11/2026) |
 | `@synchronized` (`objc_sync_enter`) | stub: não trava | [objc.c](../../../userland/libsystem/objc.c) |
 | Swift com o runtime real | implementado, mas sai stub no build do Mac | `/usr/lib/swift` da imagem de 13/12/2026: 24 dylibs com a marca `STUB mOS libswift` |
-| Exceções C++ | implementado e testado | `cxx_unwind.c`; libc++abi do disco |
-| libdispatch | implementado e testado | `dispatch_hosttest`; `tests-dispatch` 19/19 no QEMU |
+| Exceções C++ | implementado; no fallback do x86_64, uma exceção ativa por processo | `cxx_unwind.c`, libc++abi do disco; `@throw/@catch/@finally` em `tests-a64libsys` 36/36 (arm64, [../../tradutor-arm64.md](../../tradutor-arm64.md)) |
+| libdispatch | implementado e testado | `dispatch_hosttest` 41/41 (host); `tests-dispatch` 19/19 no QEMU ([../../swift-objc-runtime.md](../../swift-objc-runtime.md)) |
 | FairPlay / apps criptografados da App Store | não existe, e não vai existir | `ls_install_app` recusa `SC_Info` ([launchsvc.c](../../../kernel/compat/launchsvc.c)) |
 
 ## A regra geral
@@ -71,7 +71,7 @@ Desde o commit 0dd748d2 (13/12/2026), vale a regra do [CLAUDE.md](../../../CLAUD
 
 ## Divergências encontradas
 
-Pontos em que um documento antigo, ou um comentário, não bate com o código de 13/12/2026. Nesses casos vale o código.
+Pontos em que um documento antigo, ou um comentário, não bate com o código de 13/12/2026 (HEAD 0dd748d2; o commit 33b5ec6e entrou durante a escrita e não foi medido). Nesses casos vale o código.
 
 **Contagens**
 - Os docs de 10/11/2026 dão 6975 e 6977 exports para o libSystem. O `build/libSystem.mos` de 13/12/2026 17:33 tem **23.345** (x86_64) e **23.506** (arm64), com a regra do carregador (GLOBAL, definido, tipo ≤ 2). O `machocheck` dá o mesmo total x86_64.
@@ -105,8 +105,11 @@ Pontos em que um documento antigo, ou um comentário, não bate com o código de
 **Comentários no código** (não alterados; ficam registrados aqui)
 - `userland/libsystem/mach.c` linha 4 diz que o mOS "não tem portas Mach". Tem.
 - `kernel/compat/libsystem_blob.S` diz que o libSystem é "compilado por tools/build-libsystem.ps1". Esse script (Windows) existe, mas no Mac e no Linux quem compila é o `tools/build.sh`, que também grava o hash na 1ª linha do `.S`.
-- Comentários desatualizados também em `extra.c` linha 2, `xpc.c` (dispatch síncrono), `unwind_ls.c` linhas 2–3 e `objc_exc.c` linhas 5 e 24.
+- `userland/libsystem/xpc.c` (cabeçalho) e `userland/sdk/swift-objc/Concurrency/mos_executor.cpp` (cabeçalho) dizem que a libdispatch do mOS roda o trabalho na hora, na thread de quem chama. Hoje `dispatch.c` tem pool de threads por QoS (veja [dispatch-e-blocos.md](dispatch-e-blocos.md)).
+- `userland/libsystem/objc_exc.c` diz que o `__cxa_throw` desenrola pelo "libunwind do LLVM"; no x86_64 os `_Unwind_*` são os de `cxx_unwind.c`, e o libunwind do LLVM não é ligado.
+- Comentários desatualizados também em `extra.c` linha 2 e `unwind_ls.c` linhas 2–3.
 
 **Inconsistência dentro do código**
 - `uname()` ([extra.c](../../../userland/libsystem/extra.c)) informa release **24.0.0**, mas `kern.osrelease` ([sysctl.c](../../../userland/libsystem/sysctl.c)) dá **23.0.0** e `kern.osproductversion` dá **14.0**. O Darwin 24 corresponde ao macOS 15. Veja [versoes-e-retrocompatibilidade.md](versoes-e-retrocompatibilidade.md).
+- Os shims do Homebrew (`tools/brew-shims/sw_vers` e `SystemVersion.plist`) dizem macOS **14.7.6** (23H626), enquanto o libSystem diz 14.0 (23A344). Só o `tools/stage-brew.ps1` os instala.
 - O `machocheck` conta símbolos WEAK do libSystem como presentes; o carregador só indexa GLOBAL. Hoje isso não muda o total, porque o `patch-ehframe.py` promove os `unw_*`/`_Unwind_*` WEAK a GLOBAL, mas os dois podem divergir se aparecer outro WEAK.

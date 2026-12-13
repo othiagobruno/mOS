@@ -372,7 +372,7 @@ if [ $fails -eq 0 ] && [ -f "$out/Synchronization.o" ]; then
     link_dylib libswiftSynchronization "$out/Synchronization.o"
     base_dylibs+=("$dest/libswiftSynchronization.dylib")
 fi
-if [ $fails -eq 0 ] && [ -f "$out/_RegexParser.o" ] && [ -f "$out/_StringProcessing.o" ]; then
+if [ -f "$out/_RegexParser.o" ] && [ -f "$out/_StringProcessing.o" ]; then
     link_dylib libswift_RegexParser "$out/_RegexParser.o"
     link_dylib libswift_StringProcessing "$out/_StringProcessing.o" "$out"/_CUnicode_*.o "$dest/libswift_RegexParser.dylib"
     [ -f "$out/RegexBuilder.o" ] && link_dylib libswiftRegexBuilder "$out/RegexBuilder.o" "$dest/libswift_StringProcessing.dylib" "$dest/libswift_RegexParser.dylib"

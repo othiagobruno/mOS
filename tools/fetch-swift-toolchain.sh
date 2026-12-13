@@ -3,7 +3,8 @@
 #   .tools/swift-6.4.2   toolchain oficial swift-6.4.2-RELEASE para Ubuntu 24.04 (o swift-frontend que emite Mach-O)
 #   .tools/swift-src     fonte swift-6.4.2-RELEASE (stdlib, runtime, SwiftShims)
 #   .tools/swift-overlays-525  stdlib/public/Darwin da tag swift-5.2.5-RELEASE (Apache 2.0): os overlays dos frameworks
-#                        da Apple (simd, XPC, IOKit, CoreAudio...) que saíram do repositório swift depois da 5.2
+#                        da Apple (simd, XPC, IOKit, CoreAudio...) e o Platform/MachError.swift, que saíram do
+#                        repositório swift depois da 5.2
 # Sem os dois, a imagem sai com as libswift* stub (marcador "STUB mOS libswift"), sem Combine.framework e sem o
 # overlay Swift do CoreData; o placar (tools/meta/placar.py) não conta stub, então o Setapp e o WhatsApp ficavam
 # com centenas de ausentes de Combine, libswiftCore e libswiftDispatch.
@@ -56,15 +57,16 @@ else
     mv "$src.partial" "$src"
     echo "fetch-swift-toolchain: fonte em $src"
 fi
-if [ -f "$ov/stdlib/public/Darwin/simd/simd.swift.gyb" ]; then
+if [ -f "$ov/stdlib/public/Darwin/simd/simd.swift.gyb" ] && [ -f "$ov/stdlib/public/Platform/MachError.swift" ]; then
     echo "fetch-swift-toolchain: overlays 5.2.5 já estão em $ov"
 else
     baixar "$OV_URL" "$dl/swift-5.2.5-RELEASE.tar.gz" "$OV_SHA"
     rm -rf "$ov.partial"
     mkdir -p "$ov.partial"
-    # só o stdlib/public/Darwin e a licença (3 MB dos 21 MB do tarball)
+    # só o stdlib/public/Darwin, o stdlib/public/Platform (MachError.swift) e a licença (3 MB dos 21 MB do tarball)
     tar xzf "$dl/swift-5.2.5-RELEASE.tar.gz" -C "$ov.partial" --strip-components=1 \
-        swift-swift-5.2.5-RELEASE/stdlib/public/Darwin swift-swift-5.2.5-RELEASE/LICENSE.txt
+        swift-swift-5.2.5-RELEASE/stdlib/public/Darwin swift-swift-5.2.5-RELEASE/stdlib/public/Platform \
+        swift-swift-5.2.5-RELEASE/LICENSE.txt
     [ -f "$ov.partial/stdlib/public/Darwin/simd/simd.swift.gyb" ] || { echo "fetch-swift-toolchain: tarball 5.2.5 sem stdlib/public/Darwin" >&2; exit 1; }
     rm -rf "$ov"
     mv "$ov.partial" "$ov"

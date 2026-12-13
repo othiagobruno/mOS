@@ -1,0 +1,207 @@
+#!/bin/bash
+# mOS — overlays Swift dos frameworks da Apple sem fonte aberto, escritos para o mOS em userland/sdk/swift-objc/<Fw>/
+# (Swift sobre a API C/ObjC que o libSystem já exporta), com o -module-name do framework e library evolution, para os
+# nomes mangled saírem iguais aos que os apps importam (docs/swift-objc-runtime.md). Cada pasta tem o fonte Swift e,
+# em include/, o module.modulemap e o cabeçalho do módulo clang subjacente (-import-underlying-module).
+#   tools/build-swift-overlays-sdk.sh [Módulo ...]        MOS_ARCH=x86_64 (padrão) ou arm64
+# Precisa ter rodado: tools/build-libswift-real.sh (runtime e overlays base) e tools/build-swift-foundation-objc.sh
+# (o Foundation; só os módulos que o importam esperam por ele).
+# Saída, como no SDK da Apple (o dono do símbolo no .tbd):
+#   /usr/lib/swift/libswift{CoreAudio,CoreLocation,AVFoundation}.dylib
+#   /System/Library/Frameworks/{CoreMedia,Network,VideoToolbox,ScreenCaptureKit}.framework/Versions/A/<Fw>
+# Um binário de framework no disco só entra na árvore se o carregador (kernel/compat/macho.c,
+# framework_has_libsystem_fallback) completa com o libSystem os símbolos C/ObjC que ele não tem; sem isso o app
+# perderia toda a API C do framework, então o script avisa e deixa o framework para o libSystem.
+set -uo pipefail
+root=$(cd "$(dirname "$0")/.." && pwd)
+only=" $* "
+want() { [ "$only" = "  " ] || [[ "$only" == *" $1 "* ]]; }
+
+zig=${MOS_ZIG:-}
+if [ -z "$zig" ]; then for z in "$root"/.tools/zig-*/zig; do [ -x "$z" ] && { zig=$z; break; }; done; fi
+[ -z "$zig" ] && zig=$(command -v zig || true)
+fe=${SWIFTC:-}
+if [ -z "$fe" ]; then
+    for c in "$root"/.tools/swift-6.4.2/usr/bin/swift-frontend "$root"/.tools/swift/*/usr/bin/swift-frontend; do
+        [ -x "$c" ] && { fe=$c; break; }
+    done
+fi
+src=${SWIFT_SRC:-$root/.tools/swift-src}
+if [ ! -x "${zig:-/}" ] || [ ! -x "${fe:-/}" ]; then
+    echo "build-swift-overlays-sdk: falta zig ou swift-frontend 6.4.2 (zig=${zig:-ausente} swift-frontend=${fe:-ausente})" >&2
+    exit 1
+fi
+case "${MOS_ARCH:-x86_64}" in
+    x86_64) zt=x86_64-macos; st=x86_64-apple-macos26; objc="$root/build/swift/objc" ;;
+    arm64) zt=aarch64-macos; st=arm64-apple-macos26; objc="$root/build/swift/objc-arm64" ;;   # docs/runtime-arm64-plano.md
+    *) echo "MOS_ARCH=$MOS_ARCH: use x86_64 ou arm64" >&2; exit 1 ;;
+esac
+out="$objc/overlays"
+inc="$objc/sdk/include"
+shims="$src/stdlib/public/SwiftShims/swift/shims"
+dest="$objc/dylib/usr/lib/swift"
+fwdest="$objc/dylib/System/Library/Frameworks"
+ovsrc="$root/userland/sdk/swift-objc"
+if [ ! -f "$dest/libswiftCore.dylib" ] || { [ ! -d "$out/Darwin.swiftmodule" ] && [ ! -f "$out/Darwin.swiftmodule" ]; }; then
+    echo "build-swift-overlays-sdk: faltam o runtime e os overlays base (tools/build-libswift-real.sh)" >&2
+    exit 1
+fi
+# o mesmo resource dir de tools/build-libswift-real.sh: o do toolchain sem shims/module.modulemap
+res=/tmp/mos-swift-resdir
+if [ ! -d "$res/shims" ]; then
+    tc=$(cd "$(dirname "$fe")/../lib/swift" && pwd)
+    mkdir -p "$res/shims"
+    [ -d "$tc/clang" ] && ln -sfn "$tc/clang" "$res/clang"
+    find "$tc/shims" -maxdepth 1 -type f ! -name 'module.modulemap' -exec cp {} "$res/shims/" \;
+fi
+# cache de módulos próprio e limpo: dois .pcm do mesmo módulo com flags diferentes dão "module X is defined in both"
+rm -rf "$objc/modcache-overlays-sdk"
+# as pastas include/ de todos os overlays daqui: o AVFoundation_mos.h inclui o CoreMedia_mos.h
+incs=()
+for d in "$ovsrc"/*/include; do [ -f "$d/module.modulemap" ] && incs+=(-I "$d"); done
+fails=0
+
+# build_mod NOME -- extras... -- fontes...   (o build_mod de tools/build-swift-foundation-objc.sh, com -swift-version 5
+# e library evolution; o .swiftmodule vai para overlays/, ao lado dos outros)
+build_mod() {
+    local name=$1
+    shift
+    local extra=() files=()
+    [ "$1" = -- ] && shift
+    while [ $# -gt 0 ] && [ "$1" != -- ]; do extra+=("$1"); shift; done
+    [ "${1:-}" = -- ] && shift
+    files=("$@")
+    local a=(-enable-library-evolution -c -target "$st" -resource-dir "$res" -module-name "$name" -parse-as-library
+             -swift-version 5 -O -I "$objc" -I "$out" -I "$shims" "${incs[@]}" -module-cache-path "$objc/modcache-overlays-sdk"
+             -Xcc "-isystem$inc" -Xcc -nostdlibinc -Xcc -DMOS_SWIFT_OBJC=1 -Xcc -Wno-nullability-completeness
+             -module-link-name "swift$name" -autolink-force-load
+             -emit-module-path "$out/$name.swiftmodule" -o "$out/$name.o")
+    a+=("${extra[@]}" "${files[@]}")
+    local x
+    for x in "${a[@]}"; do
+        if [[ "$x" == *[[:space:]\"]* ]]; then x=${x//\\/\\\\}; printf '"%s"\n' "${x//\"/\\\"}"; else printf '%s\n' "$x"; fi
+    done > "$out/$name.rsp"
+    "$fe" -frontend "@$out/$name.rsp" > "$out/$name.log" 2>&1
+    local rc=$?
+    local nerr
+    nerr=$(grep -cE ':[0-9]+:[0-9]+: error: |<unknown>:0: error: ' "$out/$name.log")
+    if [ $rc -ne 0 ] || [ "$nerr" -gt 0 ]; then
+        grep -E ':[0-9]+:[0-9]+: error: |<unknown>:0: error: ' "$out/$name.log" | head -20 | sed 's/^/  /'
+        echo "$name: FALHOU ($nerr erros, saída $rc)"
+        fails=$((fails + 1))
+        return 1
+    fi
+    echo "$name: ok ($(( $(wc -c < "$out/$name.o") / 1024 )) KB, ${#files[@]} fontes)"
+}
+
+# as mesmas dylibs base de tools/build-swift-foundation-objc.sh: os swift_* e os $s... delas viram ligação em dois
+# níveis; o -undefined dynamic_lookup fica para o libSystem (nw_*, CMTime*, as classes ObjC) e o libobjc
+base_dylibs=()
+for b in libswiftCore libswift_Concurrency libswiftDarwin libswiftObjectiveC libswiftCoreFoundation libswiftCoreGraphics \
+         libswiftDispatch libswiftos; do
+    [ -f "$dest/$b.dylib" ] && base_dylibs+=("$dest/$b.dylib")
+done
+. "$root/tools/zig-link.sh"   # zig_link: no macOS, refaz com o clang do Xcode quando o linker do zig cai
+
+# link_lib NOME objs...: /usr/lib/swift/NOME.dylib
+link_lib() {
+    local name=$1
+    shift
+    mkdir -p "$dest"
+    if zig_link "$zig" c++ -target "$zt" -shared -o "$dest/$name.dylib" \
+        -Wl,-install_name,/usr/lib/swift/$name.dylib -Wl,-undefined,dynamic_lookup "$@" "${base_dylibs[@]}"; then
+        echo "$name: $(wc -c < "$dest/$name.dylib") bytes"
+    else
+        echo "$name: FALHOU no link"
+        fails=$((fails + 1))
+    fi
+}
+
+# o framework está na lista do carregador que completa com o libSystem o que o binário do disco não exporta?
+fallback_ok() {
+    awk '/^static bool framework_has_libsystem_fallback/{f=1} f&&/return false;/{exit} f' "$root/kernel/compat/macho.c" |
+        grep -qF "\"/System/Library/Frameworks/$1.framework/\""
+}
+
+# link_fw NOME objs...: liga o binário do framework em overlays/sdkfw (os overlays seguintes ligam nele pelo
+# install name) e, se o carregador completa com o libSystem, instala em System/Library/Frameworks com os links
+# Versions/Current e <Fw> do macOS
+link_fw() {
+    local name=$1
+    shift
+    local install="/System/Library/Frameworks/$name.framework/Versions/A/$name"
+    mkdir -p "$out/sdkfw"
+    if ! zig_link "$zig" c++ -target "$zt" -shared -o "$out/sdkfw/$name" \
+        "-Wl,-install_name,$install" -Wl,-undefined,dynamic_lookup "$@" "${base_dylibs[@]}"; then
+        echo "$name.framework: FALHOU no link"
+        fails=$((fails + 1))
+        return 1
+    fi
+    # o zig reconhece a dylib pelo sufixo; o LC_LOAD_DYLIB sai com o install name do framework
+    ln -sfn "$out/sdkfw/$name" "$out/$name.dylib"
+    if fallback_ok "$name"; then
+        local fw="$fwdest/$name.framework"
+        mkdir -p "$fw/Versions/A"
+        cp -f "$out/sdkfw/$name" "$fw/Versions/A/$name"
+        ln -sfn A "$fw/Versions/Current"
+        ln -sfn "Versions/Current/$name" "$fw/$name"
+        echo "$name.framework: $(wc -c < "$fw/Versions/A/$name") bytes"
+    else
+        echo "aviso: $name.framework não entra na árvore: falta \"/System/Library/Frameworks/$name.framework/\" em" \
+             "framework_has_libsystem_fallback (kernel/compat/macho.c); os apps continuam no libSystem" >&2
+    fi
+}
+
+swift_of() { find "$ovsrc/$1" -maxdepth 1 -name '*.swift' | sort; }
+tem_foundation() { [ -f "$out/Foundation.swiftmodule" ] || [ -d "$out/Foundation.swiftmodule" ]; }
+vazio="$out/sdk-overlay-vazio.swift"
+: > "$vazio"
+
+# ---- CoreAudio: AudioBufferList/UnsafeMutableAudioBufferListPointer. Substitui o módulo vazio que o
+# build-libswift-real.sh faz (o .swiftmodule e a dylib com o mesmo nome)
+if want CoreAudio; then
+    mapfile -t f < <(swift_of CoreAudio)
+    build_mod CoreAudio -- -import-underlying-module -- "${f[@]}" && link_lib libswiftCoreAudio "$out/CoreAudio.o"
+fi
+
+# ---- CoreMedia: CMTime e CMTimeRange (o overlay mora no binário do framework)
+if want CoreMedia; then
+    mapfile -t f < <(swift_of CoreMedia)
+    build_mod CoreMedia -- -import-underlying-module -- "${f[@]}" && link_fw CoreMedia "$out/CoreMedia.o"
+fi
+
+# ---- Network: NWPathMonitor, NWPath, NWInterface sobre nw_path_monitor_* (no binário do framework)
+if want Network; then
+    mapfile -t f < <(swift_of Network)
+    build_mod Network -- -import-underlying-module -- "${f[@]}" && link_fw Network "$out/Network.o"
+fi
+
+# ---- VideoToolbox e CoreLocation: por enquanto só o módulo (o __swift_FORCE_LOAD_$_swiftX que os apps importam);
+# a API C/ObjC deles é do libSystem
+if want VideoToolbox; then
+    build_mod VideoToolbox -- -- "$vazio" && link_fw VideoToolbox "$out/VideoToolbox.o"
+fi
+if want CoreLocation; then
+    build_mod CoreLocation -- -- "$vazio" && link_lib libswiftCoreLocation "$out/CoreLocation.o"
+fi
+
+# ---- os que importam o Foundation Swift
+if tem_foundation && [ -f "$dest/libswiftFoundation.dylib" ]; then
+    # ScreenCaptureKit: SCContentSharingPickerConfiguration e a extensão de SCContentSharingPicker
+    if want ScreenCaptureKit; then
+        mapfile -t f < <(swift_of ScreenCaptureKit)
+        build_mod ScreenCaptureKit -- -import-underlying-module -- "${f[@]}" &&
+            link_fw ScreenCaptureKit "$out/ScreenCaptureKit.o" "$dest/libswiftFoundation.dylib"
+    fi
+    # AVFoundation: AVAsyncProperty e load/status(of:) sobre a KVL do libSystem; liga no CoreMedia de cima
+    if want AVFoundation; then
+        mapfile -t f < <(swift_of AVFoundation)
+        cm=()
+        [ -e "$out/CoreMedia.dylib" ] && cm=("$out/CoreMedia.dylib")
+        build_mod AVFoundation -- -import-underlying-module -- "${f[@]}" &&
+            link_lib libswiftAVFoundation "$out/AVFoundation.o" "${cm[@]}" "$dest/libswiftFoundation.dylib"
+    fi
+else
+    echo "aviso: sem o Foundation Swift (tools/build-swift-foundation-objc.sh): ScreenCaptureKit e AVFoundation ficam de fora" >&2
+fi
+exit $fails

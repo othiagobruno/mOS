@@ -195,6 +195,22 @@ extension UTType {
     public static var font: UTType { UTType(_unchecked: "public.font") }
     public static var message: UTType { UTType(_unchecked: "public.message") }
     public static var emailMessage: UTType { UTType(_unchecked: "public.email-message") }
+    public static var webArchive: UTType { UTType(_unchecked: "com.apple.webarchive") }
+    public static var flatRTFD: UTType { UTType(_unchecked: "com.apple.flat-rtfd") }
+}
+
+// Codable: o tipo vai como o identificador (uma string só); na leitura, um identificador que o sistema não conhece
+// continua valendo, como os tipos importados/exportados que o app declara
+extension UTType: Codable {
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.singleValueContainer()
+        self.init(_unchecked: try c.decode(String.self))
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var c = encoder.singleValueContainer()
+        try c.encode(identifier)
+    }
 }
 
 // URLResourceValues.contentType (a extensão mora neste módulo, como na Apple): o identificador do tipo que o

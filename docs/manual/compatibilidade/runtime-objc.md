@@ -88,7 +88,7 @@ Depois, `flush_caches`. Um `dlopen` posterior roda o mesmo caminho para a imagem
 |---|---|---|
 | `tests-objcrt` | `machotest` | 25/25 ([../../swift-objc-runtime.md](../../swift-objc-runtime.md), 7/11/2026) |
 | `tests-swiftobjc` (ponte Swift ↔ ObjC) | `machotest` | 23/23 (mesmo doc) |
-| `tests-a64libsys` (inclui `@try/@catch/@finally`) | VM, arm64 | 36/36 |
+| `tests-a64libsys` (inclui `@try/@catch/@finally`) | VM, arm64 | 36/36 ([../../tradutor-arm64.md](../../tradutor-arm64.md)) |
 | `tools/objc_eh_hosttest.c` (casamento de `@catch` e caminho sem libc++) | host | |
 | `objcrt_hosttest` | host | 12 checagens, sem placar registrado |
 | `darwinobjcteste` | QEMU, imagem mínima | **falha**: a imagem mínima não tem a libc++abi ([commit 8691006d](../../lacunas-rodada-2026-11-22.md)) |

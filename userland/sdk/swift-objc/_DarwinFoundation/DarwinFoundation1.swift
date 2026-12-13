@@ -2,7 +2,6 @@
 // POSIXErrorCode e, por fontes do projeto Swift, o tgmath (Platform/tgmath.swift.gyb) e as constantes M_* (Math.swift).
 // No SDK o módulo é também um módulo clang (_errno, _math...); aqui a parte C vem do módulo clang Darwin inteiro.
 
-import Darwin
 
 public var errno: Int32 {
   get { return __error().pointee }
@@ -123,3 +122,16 @@ public var errno: Int32 {
   public static var EOPNOTSUPP: POSIXErrorCode { return ._EOPNOTSUPP_UNIX2003 }
   public static var ELAST: POSIXErrorCode { return .ENOTCAPABLE }
 }
+
+// As funções com intrínseca do LLVM também em Double, que o _DarwinFoundation1 do SDK exporta (o tgmath.swift.gyb
+// do fonte só gera Float e Float80 delas). Aqui ficam só no ABI (@usableFromInline): para quem compila contra estes
+// módulos, cos(Double) continua sendo a função C, sem ambiguidade com a do overlay (o CGFloat.swift chama cos(x.native)).
+@usableFromInline internal func cos(_ x: Double) -> Double { return _cos(x) }
+@usableFromInline internal func sin(_ x: Double) -> Double { return _sin(x) }
+@usableFromInline internal func exp(_ x: Double) -> Double { return _exp(x) }
+@usableFromInline internal func exp2(_ x: Double) -> Double { return _exp2(x) }
+@usableFromInline internal func log(_ x: Double) -> Double { return _log(x) }
+@usableFromInline internal func log10(_ x: Double) -> Double { return _log10(x) }
+@usableFromInline internal func log2(_ x: Double) -> Double { return _log2(x) }
+@usableFromInline internal func nearbyint(_ x: Double) -> Double { return _nearbyint(x) }
+@usableFromInline internal func rint(_ x: Double) -> Double { return _rint(x) }

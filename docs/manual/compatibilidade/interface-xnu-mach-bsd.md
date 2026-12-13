@@ -120,7 +120,7 @@ O bootstrap e o launchd estão em [ipc-xpc-launchd.md](ipc-xpc-launchd.md).
 |---|---|---|
 | sysctl, procinfo, SysV IPC, oslock, kqueue, launchdata, sandbox, machports | testes de host | 89/89, 50/50, 35/35, 9/9, 33/33, 14/14, 11/11, 15/15 ([../../darwin-bsd-mach.md](../../darwin-bsd-mach.md)) |
 | Portas Mach entre processos | QEMU | `machtest: PASS` ([../../porte-vscode.md](../../porte-vscode.md)) |
-| Semáforos Mach | VM | `machsem` 41/41 ([../../testes-linux.md](../../testes-linux.md)) |
+| Semáforos Mach | `machotest` (host) | `machsem` 41/41 ([../../testes-linux.md](../../testes-linux.md)) |
 | Portas de exceção | VM | `excports` 18/18 |
 | Sinais | VM | `sinaisteste` TODOS OK |
 | Commpage arm64 | host | `tools/resto_host.c`, no `build.sh` |

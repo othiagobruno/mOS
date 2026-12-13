@@ -52,10 +52,10 @@ Os objetos de dispatch são instâncias das classes `OS_dispatch_queue_main`, `O
 
 | Teste | Onde | Resultado registrado |
 |---|---|---|
-| [tools/dispatch_hosttest.c](../../../tools/dispatch_hosttest.c) | host | 41/41 no doc; o fonte de 13/12/2026 tem 48 `CHECK` (placar a atualizar) |
-| [tools/blocks_hosttest.c](../../../tools/blocks_hosttest.c) | host | 3/3 |
+| [tools/dispatch_hosttest.c](../../../tools/dispatch_hosttest.c) | host | 41/41 ([../../swift-runtime-frente.md](../../swift-runtime-frente.md)); o fonte de 13/12/2026 tem 48 `CHECK`, então o placar registrado é anterior a testes novos |
+| [tools/blocks_hosttest.c](../../../tools/blocks_hosttest.c) | host | 3/3 ([../../swift-runtime-frente.md](../../swift-runtime-frente.md)) |
 | `oslock` | host | 9/9 ([../../darwin-bsd-mach.md](../../darwin-bsd-mach.md)) |
-| `tests-dispatch` | QEMU | 19/19 |
+| `tests-dispatch` | QEMU | 19/19 ([../../swift-objc-runtime.md](../../swift-objc-runtime.md)) |
 | `dispatchteste` | VM | 30/30 ([../../kernel-auditoria.md](../../kernel-auditoria.md)) |
 
 ## O que não existe ou é parcial

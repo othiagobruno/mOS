@@ -10,6 +10,7 @@ enum {
     MOS_INPUT_RIGHT_MOUSE_DOWN = 4,
     MOS_INPUT_SCROLL = 5,
     MOS_INPUT_KEY_DOWN = 6,
+    MOS_INPUT_MOUSE_MOVED = 7,
 };
 
 /* modificadores (mesmos bits do NSEventModifierFlags do AppKit do mOS) */

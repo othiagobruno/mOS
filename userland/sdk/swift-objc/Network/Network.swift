@@ -3,6 +3,8 @@
 // são as do overlay da Apple, para os nomes mangled ($s7Network13NWPathMonitorC...) que os apps importam saírem
 // iguais; por baixo, a API C nw_path_monitor_* / nw_path_* / nw_interface_* do libSystem (nwnet.c).
 // Por enquanto: NWPathMonitor, NWPath e NWInterface. NWConnection, NWListener, NWEndpoint e NWParameters ainda não.
+// Os == dos enums são explícitos: o sintetizado de enum sem payload sai como __derived_enum_equals, e os apps importam
+// o símbolo == ($s7Network6NWPathV6StatusO2eeoiySbAE_AEtFZ).
 @_exported import Network
 import Dispatch
 
@@ -15,6 +17,16 @@ public struct NWInterface: Hashable, CustomDebugStringConvertible, Sendable {
         case cellular
         case wiredEthernet
         case loopback
+
+        public static func == (a: InterfaceType, b: InterfaceType) -> Bool {
+            switch (a, b) {
+            case (.other, .other), (.wifi, .wifi), (.cellular, .cellular), (.wiredEthernet, .wiredEthernet),
+                 (.loopback, .loopback):
+                return true
+            default:
+                return false
+            }
+        }
     }
 
     internal let _type: InterfaceType
@@ -78,8 +90,6 @@ public struct NWPath: Equatable, CustomDebugStringConvertible, Sendable {
         case unsatisfied
         case requiresConnection
 
-        // explícito: o == sintetizado de enum sem payload sai como __derived_enum_equals, e os apps importam o
-        // símbolo $s7Network6NWPathV6StatusO2eeoiySbAE_AEtFZ
         public static func == (a: Status, b: Status) -> Bool {
             switch (a, b) {
             case (.satisfied, .satisfied), (.unsatisfied, .unsatisfied), (.requiresConnection, .requiresConnection):
@@ -96,6 +106,16 @@ public struct NWPath: Equatable, CustomDebugStringConvertible, Sendable {
         case wifiDenied
         case localNetworkDenied
         case vpnInactive
+
+        public static func == (a: UnsatisfiedReason, b: UnsatisfiedReason) -> Bool {
+            switch (a, b) {
+            case (.notAvailable, .notAvailable), (.cellularDenied, .cellularDenied), (.wifiDenied, .wifiDenied),
+                 (.localNetworkDenied, .localNetworkDenied), (.vpnInactive, .vpnInactive):
+                return true
+            default:
+                return false
+            }
+        }
     }
 
     public enum LinkQuality: Sendable {
@@ -103,6 +123,15 @@ public struct NWPath: Equatable, CustomDebugStringConvertible, Sendable {
         case minimal
         case moderate
         case good
+
+        public static func == (a: LinkQuality, b: LinkQuality) -> Bool {
+            switch (a, b) {
+            case (.unknown, .unknown), (.minimal, .minimal), (.moderate, .moderate), (.good, .good):
+                return true
+            default:
+                return false
+            }
+        }
     }
 
     public let status: Status

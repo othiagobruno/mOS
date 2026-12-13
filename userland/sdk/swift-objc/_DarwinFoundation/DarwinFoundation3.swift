@@ -1,7 +1,6 @@
 // mOS — _DarwinFoundation3 (abi Darwin): sinais e processos do overlay Darwin, como o SDK do macOS 15+ separa.
 // Assinaturas da interface pública do SDK; implementação do mOS.
 
-import Darwin
 
 public var SIG_DFL: sig_t? { return nil }
 public var SIG_IGN: sig_t { return unsafeBitCast(1, to: sig_t.self) }

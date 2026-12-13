@@ -103,7 +103,11 @@ Medição de 2026-12-13, num Mac Apple silicon com 18 núcleos, rodando `tools/b
 | 17:35:31 | `libSystem` arm64 |
 | 17:39:45 | baixando o fonte do Swift |
 | 17:41:20 | ICU arm64, na etapa `/usr/lib universal` |
-| depois de 17:43 | compilando a stdlib Swift e o OpenSwiftUI na etapa `frameworks universais`; o build ainda não tinha terminado quando esta página foi escrita |
+| depois de 17:43 | compilando a stdlib Swift e o OpenSwiftUI na etapa `frameworks universais` |
+| 17:51:36 | `==> imagem 208 MiB`: `mkimg: manifesto do payload: 416 arquivos, 164358223 bytes (... Ed25519)`, `overlay Live (...): 10 arquivos`, `OK: .../build/mOS.img` |
+| logo depois | `verificar-imagem-apps: ok`; `verificar-imagem-arm64: 51 biblioteca(s), 5 problema(s)` e `imagem sem o runtime arm64 completo (lista acima)`; o script saiu com código 1 |
+
+Ou seja, esse build **deixou um `build/mOS.img` de 208 MiB e mesmo assim falhou**: a última conferência roda depois do `mkimg`. Os cinco problemas eram dependências arm64 que não entraram na imagem, `libswift_RegexParser.dylib` e `libswiftSynchronization.dylib`, pedidas por `libswiftFoundation`, `libswiftUniformTypeIdentifiers` e `libswift_StringProcessing`. A causa provável, que não verifiquei, é o Swift real não ter baixado (aviso abaixo): as `libswift*` ficaram stub, e essas duas não estão na lista de stubs. O `build/apps.img` não faz parte desse build: só o `tools/build-apps-img.sh` o gera. O boot dessa imagem não foi testado. Quem precisa do runtime arm64 completo tem de refazer o build com o download do Swift funcionando.
 
 Avisos que esse build imprimiu e que não derrubam o build:
 

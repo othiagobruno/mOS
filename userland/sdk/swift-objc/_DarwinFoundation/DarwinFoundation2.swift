@@ -1,7 +1,6 @@
 // mOS — _DarwinFoundation2 (abi Darwin): stdio e tempo do overlay Darwin, como o SDK do macOS 15+ separa.
 // Assinaturas da interface pública do SDK; implementação do mOS.
 
-import Darwin
 
 public var stdin: UnsafeMutablePointer<FILE> {
   get { return __stdinp }
