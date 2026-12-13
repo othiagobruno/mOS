@@ -146,8 +146,16 @@ int cx_launchd_cmd(unsigned op, const char *arg, char *out, unsigned cap) {
 #define NOTIFY_STATUS_INVALID_TOKEN 2
 #define NOTIFY_STATUS_FAILED 1000000
 #define NOTIFY_REUSE 1
-enum { NK_CHECK = 1, NK_PORT, NK_DISPATCH, NK_FD, NK_SIGNAL };
-typedef struct { int used, kind, fd; char *name; unsigned seen, port; void *queue, *block; } ntok_t;
+enum { NK_CHECK = 1, NK_PORT, NK_DISPATCH, NK_FD, NK_SIGNAL, NK_PLAIN };
+typedef struct {
+    int used, kind, fd;
+    char *name;
+    unsigned seen, port;
+    void *queue, *block;
+    char *mon;                         /* notify_monitor_file: caminho vigiado */
+    int mon_have;                      /* o arquivo existia na última olhada */
+    mos_stat_t mon_st;
+} ntok_t;
 #define NTOK 256
 static ntok_t ntok[NTOK];
 static volatile int nlk;
@@ -301,9 +309,11 @@ u32 notify_register_signal(const char *name, int sig, int *token) {
 u32 notify_cancel(int token) {
     ntok_t *t = ntok_get(token);
     if (!t) return NOTIFY_STATUS_INVALID_TOKEN;
-    if (t->kind != NK_CHECK) nt_call(NT_CANCEL, t->name, (unsigned)token, 0, 0, 0, 0, 0, 0);
+    if (t->kind != NK_CHECK && t->kind != NK_PLAIN) nt_call(NT_CANCEL, t->name, (unsigned)token, 0, 0, 0, 0, 0, 0);
     nlock();
     if (t->block) _Block_release(t->block);
+    free(t->mon);
+    t->mon = 0;
     free(t->name);
     t->used = 0;
     nunlock();
@@ -325,3 +335,127 @@ u32 notify_set_state(int token, unsigned long long state) {
 int notify_is_valid_token(int token) { return ntok_get(token) != 0; }
 u32 notify_suspend(int token) { return ntok_get(token) ? NOTIFY_STATUS_OK : NOTIFY_STATUS_INVALID_TOKEN; }
 u32 notify_resume(int token) { return ntok_get(token) ? NOTIFY_STATUS_OK : NOTIFY_STATUS_INVALID_TOKEN; }
+
+/* notify_register_plain: token sem entrega; serve para notify_check/notify_peek e para o estado de 64 bits */
+u32 notify_register_plain(const char *name, int *token) {
+    if (!name || !token) return NOTIFY_STATUS_INVALID_NAME;
+    int t = ntok_new(name, NK_PLAIN);
+    if (!t) return NOTIFY_STATUS_FAILED;
+    *token = t;
+    return NOTIFY_STATUS_OK;
+}
+
+/* notify_peek: a geração do nome (quantos posts), sem mexer no "já visto" do notify_check */
+u32 notify_peek(int token, u32 *val) {
+    ntok_t *t = ntok_get(token);
+    if (!t) return NOTIFY_STATUS_INVALID_TOKEN;
+    unsigned gen = 0;
+    u32 r = nt_call(NT_GENERATION, t->name, 0, 0, 0, 0, 0, &gen, 0);
+    if (val) *val = r ? 0 : gen;
+    return r;
+}
+
+u32 notify_simple_post(const char *name) { return notify_post(name); }
+
+/* opções globais do cliente (NOTIFY_OPT_DISPATCH, _REGEN, _ENABLE, _DISABLE): o cliente do mOS não tem modo
+ * alternativo de entrega nem regeneração depois de reinício do notifyd (o launchd guarda a porta), então só ficam
+ * registradas */
+static u32 nopts;
+void notify_set_options(u32 opts) { nopts = opts; }
+
+/* o notifyd do mOS não suspende a entrega por pid; o pedido é aceito como no notifyd sem privilégio de root */
+u32 notify_suspend_pid(int pid) { return pid > 0 ? NOTIFY_STATUS_OK : NOTIFY_STATUS_FAILED; }
+u32 notify_resume_pid(int pid) { return pid > 0 ? NOTIFY_STATUS_OK : NOTIFY_STATUS_FAILED; }
+
+/* notify_get_event: obsoleta no macOS, sempre sem evento */
+u32 notify_get_event(int token, int *ev, char *buf, int *len) {
+    (void)buf;
+    if (ev) *ev = 0;
+    if (len) *len = 0;
+    return ntok_get(token) ? NOTIFY_STATUS_OK : NOTIFY_STATUS_INVALID_TOKEN;
+}
+
+/* notify_dump_status: os tokens deste processo, um por linha (token, tipo, nome, arquivo vigiado) */
+u32 notify_dump_status(const char *path) {
+    static const char *kinds[] = { "?", "check", "port", "dispatch", "fd", "signal", "plain" };
+    int fd = path ? open(path, 0x601 /* O_WRONLY|O_CREAT|O_TRUNC */, 0644) : -1;
+    if (fd < 0) return NOTIFY_STATUS_FAILED;
+    char line[640];
+    nlock();
+    for (int i = 0; i < NTOK; i++) {
+        if (!ntok[i].used) continue;
+        int k = ntok[i].kind >= 1 && ntok[i].kind <= NK_PLAIN ? ntok[i].kind : 0;
+        int n = snprintf(line, sizeof line, "%d\t%s\t%s%s%s\n", i + 1, kinds[k], ntok[i].name ? ntok[i].name : "",
+                         ntok[i].mon ? "\t" : "", ntok[i].mon ? ntok[i].mon : "");
+        if (n > 0) write(fd, line, (size_t)(n < (int)sizeof line ? n : (int)sizeof line - 1));
+    }
+    nunlock();
+    close(fd);
+    return NOTIFY_STATUS_OK;
+}
+
+/* notify_monitor_file: no macOS o notifyd vigia o caminho e faz o post do nome do token quando o arquivo muda
+ * (conteúdo, tamanho, criação ou remoção). Aqui uma thread do processo olha os caminhos a cada 250 ms (stat do
+ * kernel: tamanho, mtime, permissão e existência) e faz o notify_post, então todo cliente registrado no nome recebe. */
+static int nmon_started;
+static int nmon_stat(const char *p, mos_stat_t *st) {
+    char abs[1024];
+    return SYS2(SYS_STAT, cx_path(p, abs, sizeof abs), st) == 0;
+}
+static void *nmon_thread(void *arg) {
+    (void)arg;
+    for (;;) {
+        usleep(250000);
+        char *post[NTOK];
+        int np = 0;
+        nlock();
+        for (int i = 0; i < NTOK; i++) {
+            ntok_t *t = &ntok[i];
+            if (!t->used || !t->mon) continue;
+            mos_stat_t st;
+            memset(&st, 0, sizeof st);
+            int have = nmon_stat(t->mon, &st);
+            int changed = have != t->mon_have ||
+                          (have && (st.size != t->mon_st.size || st.mtime != t->mon_st.mtime || st.mode != t->mon_st.mode));
+            t->mon_have = have;
+            t->mon_st = st;
+            if (changed && t->name) post[np++] = strdup(t->name);
+        }
+        nunlock();
+        for (int i = 0; i < np; i++) { if (post[i]) { notify_post(post[i]); free(post[i]); } }
+    }
+    return 0;
+}
+u32 notify_monitor_file(int token, const char *path, int flags) {
+    (void)flags;
+    ntok_t *t = ntok_get(token);
+    if (!t) return NOTIFY_STATUS_INVALID_TOKEN;
+    if (!path || !path[0]) return NOTIFY_STATUS_INVALID_NAME;
+    char *c = strdup(path);
+    if (!c) return NOTIFY_STATUS_FAILED;
+    mos_stat_t st;
+    memset(&st, 0, sizeof st);
+    int have = nmon_stat(path, &st);
+    int start = 0;
+    nlock();
+    free(t->mon);
+    t->mon = c;
+    t->mon_have = have;
+    t->mon_st = st;
+    if (!nmon_started) { nmon_started = 1; start = 1; }
+    nunlock();
+    if (start) {
+        unsigned long tid;
+        if (pthread_create(&tid, 0, nmon_thread, 0) != 0) { nlock(); nmon_started = 0; nunlock(); return NOTIFY_STATUS_FAILED; }
+    }
+    return NOTIFY_STATUS_OK;
+}
+
+/* filho do fork (o libSystem do macOS chama no atfork; o fork do mOS não chama os ganchos internos, então vale para
+ * quem chama direto): a thread que recebia os avisos e a do monitor não existem no filho, e a trava pode ter ficado
+ * presa. Os tokens continuam; a próxima entrega ou monitor cria as threads de novo. */
+void _notify_fork_child(void) {
+    __sync_lock_release(&nlk);
+    nport = 0;
+    nmon_started = 0;
+}

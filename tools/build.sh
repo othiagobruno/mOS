@@ -155,6 +155,10 @@ gcc -O1 -Wall tools/machports_host.c /tmp/machports_ls.o -o /tmp/machports_host
 gcc -O1 -Wall -Wno-builtin-declaration-mismatch -DMOS_LIBSYS_SYSCALL -I userland/libsystem -c userland/libsystem/osactivity.c -o /tmp/osactivity_ls.o
 gcc -O1 -w -pthread tools/osactivity_host.c /tmp/osactivity_ls.o -o /tmp/osactivity_host
 /tmp/osactivity_host | tail -1
+# notify(3) do libSystem (lacunas da Renata): plain, peek, monitor_file, dump_status contra um notifyd falso
+gcc -O1 -w -DMOS_LIBSYS_SYSCALL -I userland/libsystem -c userland/libsystem/svcclient.c -o /tmp/svc_ls.o
+gcc -O1 -Wall -pthread tools/notify_host.c /tmp/svc_ls.o -o /tmp/notify_host
+timeout 60 /tmp/notify_host | tail -1
 # SPI/introspecção do dyld e mach-o/utils.h (lacunas da Renata): o teste usa blocos, então só no macOS (clang -fblocks)
 if [ "$(uname -s)" = Darwin ]; then
 gcc -O1 -Wall -DMOS_LIBSYS_SYSCALL -I userland/libsystem -c userland/libsystem/dyld_spi.c -o /tmp/dyld_spi_ls.o
