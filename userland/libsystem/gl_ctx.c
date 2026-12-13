@@ -320,6 +320,20 @@ void gl_ctx_read_bgra(gl_ctx_t *C, u8 *dst, u64 dbpr, int w, int h) {
         }
     }
 }
+/* pbuffer da CGL: copia entre o framebuffer padrão e uma imagem RGBA8 com a linha 0 embaixo (a ordem do GL).
+   to_fb = 1 grava a imagem no back buffer (todas as amostras); 0 lê o back buffer (resolvido) para a imagem. */
+void gl_ctx_fb_rgba(gl_ctx_t *C, u8 *pix, int w, int h, int to_fb) {
+    msl_tex_t *t = &C->fb_back;
+    if (!t->data) return;
+    int cw = w < t->w ? w : t->w, ch = h < t->h ? h : t->h;
+    if (to_fb) {
+        for (int s = 0; s < mx_nsamp(t); s++)
+            for (int y = 0; y < ch; y++) memcpy(mx_texel(t, 0, y, 0, s, 0), pix + (u64)y * w * 4, (u64)cw * 4);
+        return;
+    }
+    const msl_tex_t *r = gl_fb_resolved(C, t);
+    for (int y = 0; y < ch; y++) memcpy(pix + (u64)y * w * 4, mx_texel(r, 0, y, 0, 0, 0), (u64)cw * 4);
+}
 
 /* ================================================================ estado simples */
 void glViewport(GLint x, GLint y, GLsizei w, GLsizei h) {

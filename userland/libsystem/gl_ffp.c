@@ -1696,13 +1696,9 @@ void glPushAttrib(GLbitfield mask) {
     C->attr_stack[C->attr_top++] = s;
 }
 #define RESTORE(f) memcpy(&C->f, &o->f, sizeof C->f)
-void glPopAttrib(void) {
-    GLC();
-    RECU(DL_POPA, 0);
-    if (!C->attr_top) GLERR(GL_STACK_UNDERFLOW, );
-    attr_snap_t *s = C->attr_stack[--C->attr_top];
-    gl_ctx_t *o = &s->snap;
-    GLbitfield m = s->mask;
+/* copia para C os grupos de estado de m tirados de o (glPopAttrib e CGLCopyContext). Os vínculos de textura só
+   passam entre contextos do mesmo grupo de compartilhamento: em outro grupo os objetos não existem. */
+static void attr_apply(gl_ctx_t *C, const gl_ctx_t *o, GLbitfield m) {
     if (m & GL_CURRENT_BIT) { RESTORE(cur_col); RESTORE(cur_col2); RESTORE(cur_nrm); RESTORE(cur_tc); RESTORE(cur_fog); RESTORE(raster_pos); RESTORE(raster_valid); RESTORE(raster_col); RESTORE(raster_tc); RESTORE(cur_edge); }
     if (m & GL_ENABLE_BIT) { RESTORE(en); RESTORE(blend_on); for (int i = 0; i < GLX_LIGHTS; i++) C->light[i].on = o->light[i].on; }
     if (m & GL_COLOR_BUFFER_BIT) {
@@ -1721,7 +1717,7 @@ void glPopAttrib(void) {
     if (m & GL_POINT_BIT) { RESTORE(point_s); RESTORE(point_min); RESTORE(point_max); RESTORE(point_fade); RESTORE(point_att); RESTORE(point_origin); }
     if (m & GL_LIGHTING_BIT) { RESTORE(light); RESTORE(lm_amb); RESTORE(lm_local); RESTORE(lm_two); RESTORE(lm_sep_spec); RESTORE(mat); RESTORE(cm_face); RESTORE(cm_mode); RESTORE(shade); }
     if (m & GL_FOG_BIT) { RESTORE(fog_mode); RESTORE(fog_src); RESTORE(fog_d); RESTORE(fog_s); RESTORE(fog_e); RESTORE(fog_c); RESTORE(fog_index); }
-    if (m & GL_TEXTURE_BIT) { RESTORE(te); RESTORE(unit); RESTORE(tex); }
+    if (m & GL_TEXTURE_BIT) { RESTORE(te); RESTORE(unit); if (C->sh == o->sh) RESTORE(tex); }
     if (m & GL_TRANSFORM_BIT) { RESTORE(mmode); RESTORE(clip_plane); }
     if (m & GL_HINT_BIT) RESTORE(hint);
     if (m & GL_PIXEL_MODE_BIT) { RESTORE(pzoom); RESTORE(pmap_scale); RESTORE(pmap_bias); RESTORE(def_read_buf); }
@@ -1730,7 +1726,19 @@ void glPopAttrib(void) {
     /* os bits de enable que pertencem a cada grupo também voltam */
     if (m & (GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT | GL_POLYGON_BIT | GL_LIGHTING_BIT | GL_FOG_BIT | GL_TEXTURE_BIT | GL_SCISSOR_BIT | GL_TRANSFORM_BIT | GL_LINE_BIT | GL_POINT_BIT | GL_MULTISAMPLE_BIT | GL_POLYGON_STIPPLE_BIT))
         RESTORE(en);
+}
+void glPopAttrib(void) {
+    GLC();
+    RECU(DL_POPA, 0);
+    if (!C->attr_top) GLERR(GL_STACK_UNDERFLOW, );
+    attr_snap_t *s = C->attr_stack[--C->attr_top];
+    attr_apply(C, &s->snap, s->mask);
     free(s);
+}
+/* CGLCopyContext: os grupos de glPushAttrib de src vão para dst */
+void gl_ctx_copy_attrib(gl_ctx_t *dst, const gl_ctx_t *src, GLbitfield mask) {
+    if (!dst || !src || dst == src) return;
+    attr_apply(dst, src, mask);
 }
 void glPushClientAttrib(GLbitfield mask) {
     GLC();
