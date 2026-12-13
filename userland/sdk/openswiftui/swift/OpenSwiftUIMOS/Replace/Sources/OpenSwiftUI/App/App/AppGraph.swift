@@ -94,7 +94,7 @@ package final class AppGraph: GraphHost {
         let data = GraphHost.Data()
         let oldSubgraph = Subgraph.current
         Subgraph.current = data.globalSubgraph
-        _rootScenePhase = Attribute(value: .background)
+        _rootScenePhase = Attribute(value: .active)   // mOS: a janela do app fica na tela enquanto ele roda e ninguém muda a fase depois
         _primarySceneSummaries = Attribute(value: [])
         _focusedValues = Attribute(value: .init())
         _focusStore = Attribute(value: .init())

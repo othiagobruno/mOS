@@ -4,44 +4,8 @@
 public import Foundation
 public import OpenSwiftUICore
 
-// MARK: - DismissAction
-
-/// A ação que fecha a apresentação atual (folha) ou, fora dela, não faz nada.
-@available(macOS 12.0, *)
-public struct DismissAction {
-    var action: (() -> Void)?
-    public func callAsFunction() { action?() }
-}
-
-/// Fecha uma janela pelo id (o mOS só tem a janela do hosting; sem cena com esse id, não faz nada).
-@available(macOS 14.0, *)
-public struct DismissWindowAction {
-    public func callAsFunction() {}
-    public func callAsFunction(id: String) {}
-    public func callAsFunction<D>(id: String, value: D) where D: Decodable, D: Encodable, D: Hashable {}
-    public func callAsFunction<D>(value: D) where D: Decodable, D: Encodable, D: Hashable {}
-}
-
-private struct MOSDismissKey: EnvironmentKey {
-    static var defaultValue: DismissAction { DismissAction(action: nil) }
-}
-private struct MOSIsPresentedKey: EnvironmentKey {
-    static var defaultValue: Bool { false }
-}
-
-@available(macOS 12.0, *)
-extension EnvironmentValues {
-    public var dismiss: DismissAction {
-        get { self[MOSDismissKey.self] }
-        set { self[MOSDismissKey.self] = newValue }
-    }
-    public var isPresented: Bool {
-        get { self[MOSIsPresentedKey.self] }
-        set { self[MOSIsPresentedKey.self] = newValue }
-    }
-    @available(macOS 14.0, *)
-    public var dismissWindow: DismissWindowAction { DismissWindowAction() }
-}
+// DismissAction, DismissWindowAction e EnvironmentValues.dismiss/isPresented/dismissWindow moram no OpenSwiftUICore
+// (SwiftUI/Core/MOSCoreEnvironment.swift), para o nome mangled sair como o da Apple.
 
 // MARK: - camada modal
 
@@ -57,7 +21,7 @@ struct _MOSModalLayer<Panel: View>: ViewModifier {
                 ZStack {
                     Color.black.opacity(0.25)
                     panel()
-                        .environment(\.dismiss, DismissAction { close() })
+                        .environment(\.dismiss, DismissAction(action: { close() }))
                         .environment(\.isPresented, true)
                         .background(RoundedRectangle(cornerRadius: 10).fill(Color.white))
                         .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.gray.opacity(0.35), lineWidth: 1))
