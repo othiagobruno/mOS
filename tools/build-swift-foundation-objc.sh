@@ -96,9 +96,10 @@ build_mod() {
     while [ $# -gt 0 ] && [ "$1" != -- ]; do extra+=("$1"); shift; done
     [ "${1:-}" = -- ] && shift
     files=("$@")
+    # -D__CLANG_TGMATH_H: o <tgmath.h> do clang (resource-dir) redefiniria os __tg_* do tgmath do SDK (Darwin.C.tgmath)
     local a=(-c -target "$st" -resource-dir "$res" -module-name "$name" -parse-as-library
              -swift-version "$lang" -O -I "$objc" -I "$out" -I "$shims" -module-cache-path "$objc/modcache-foundation"
-             -Xcc "-isystem$inc" -Xcc -nostdlibinc -Xcc -DMOS_SWIFT_OBJC=1 -Xcc -Wno-nullability-completeness
+             -Xcc "-isystem$inc" -Xcc -nostdlibinc -Xcc -DMOS_SWIFT_OBJC=1 -Xcc -Wno-nullability-completeness -Xcc -D__CLANG_TGMATH_H
              -module-link-name "swift$name" -emit-module-path "$out/$name.swiftmodule" -o "$out/$name.o")
     [ "$evo" = 1 ] && a=(-enable-library-evolution "${a[@]}")
     a+=("${extra[@]}" "${files[@]}")
