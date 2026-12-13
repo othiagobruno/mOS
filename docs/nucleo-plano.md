@@ -36,8 +36,17 @@ antes do build final (REGRAS.md).
    `pmm_alloc`), relógio com bit Accessed, PTE tirada e shootdown antes de comprimir, volta do swap em toda
    cópia do kernel, `munmap`/`DONTNEED`/saída soltam o slot, `mprotect` e `mm_span_taken` enxergam a PTE
    trocada.
-4. Swap em disco para página incompressível (arquivo `/private/var/vm/swapfile*` no volume do sistema,
-   via `storage`), com a regra de slot só reutilizado depois de sair de todas as PTEs.
+4. **Swap em disco para página incompressível** — **feito (dez. 2026), sem VM**. Segundo nível em
+   `mm/swap.c` (slot marcado DISK, bloco do arquivo; o slot só é reutilizado quando sai de todas as PTEs,
+   como no compressor) e arquivo em `mm/swapfile.c`: `\EFI\mOS\vm\swapfile0` no volume FAT do sistema,
+   reservado uma vez por `fat_reserve_file` (RAM/4 entre 32 MiB e 1 GiB, até 1/8 do livre), extents do
+   `fat_extents`, E/S direta no driver (só SATA/NVMe, que completam por polling; USB fica fora), cada
+   bloco cifrado com ChaCha20-Poly1305 e chave por boot (a etiqueta fica na RAM; bloco adulterado vira
+   erro de leitura, não dado). Liga 10 s depois da subida, quando o volume já é gravável; desliga com
+   `/Sistema/Biblioteca/sem-arquivo-de-swap`. O `vm_pageout` grava fora da seção de IRQ desligada (fase 1
+   reserva o bloco e guarda o quadro, fase 2 grava e solta o quadro). Erro de gravação mantém o quadro e
+   para o nível de disco. O caminho no macOS é `/private/var/vm/swapfile*` no APFS; aqui não há
+   `/private/var` gravável no FAT da ESP.
 5. Escalonador: prioridade Mach 0–127 por thread dentro da faixa da QoS, decaimento por uso
    (como o `sched_clutch`/timeshare), `setpriority`/`thread_policy_set` (com a Renata), IPI de
    acordar núcleo ocioso, lista de dormentes ordenada por prazo e futex em tabela de hash
@@ -63,7 +72,8 @@ antes do build final (REGRAS.md).
 | 6 limites | pronto, sem VM | `tools/vmpolicy_host.c`: pressão 1/2/4, rlimit (padrões, EPERM, EINVAL, corte no teto), vítima do jetsam, limite de footprint; `clang -fsyntax-only` no kernel e no libSystem |
 | 7 SMP sem trava grande | pronto no escalonador, sem VM | trava própria do escalonador (`sched_lk`: filas, estados, lista de threads, prazos, futex), solta no `sched_post` depois da troca de pilha. Sem a trava grande: tempo/pid/uid/CPUs; nos APs, `FUTEX_WAIT`/`FUTEX_WAKE`/`YIELD` e o tique do LAPIC (escalona mesmo com a grande ocupada; reap e sinais esperam a grande). `in_nobkl` faz o kick de thread morta e o shootdown esperarem o núcleo sair da memória do processo. Mach IPC, pipes/PTY, VFS e rede continuam sob a grande; sem QEMU até o build final |
 | 8 zero panic | parcial | `pkgextract.c` (frame de 33 KiB) saiu do kernel: o .pkg agora abre pelo `/usr/sbin/installer` em userland (Vinicius, `docs/pkg-instalador.md`). `clang -fstack-usage -O2` em 189 arquivos do kernel (16 nov.): maior frame agora 9,4 KiB (`apps/arquivos.c:paint`, na thread do desktop, pilha de 1 MiB); no caminho de syscall o maior é `launchsvc.c` com 6,4 KiB (pilha de 32 KiB). Pilhas do kernel com página de guarda: 32 KiB do PMM com uma página ausente embaixo (`vmm_guard` divide a página de 2 MiB do mapa de identidade); estouro vira falta na hora e o `exc_panic` diz qual thread (`sched_kstack_guard_hit`), sem varrer a pilha estourada |
-| 4 | aberto | — |
+| 4 swap em disco | pronto, sem VM | `tools/vmcomp_host.c` (disco em memória de 64 blocos: página incompressível vai ao disco e volta igual, falha de gravação e de leitura injetada, slot solto durante a gravação, disco cheio, fork e munmap) e `tools/swapfile_fat_test.c` (55 verificações: arquivo contíguo e fragmentado, extents sem sobrepor outro arquivo, sem espaço não deixa nada, gravação direta não toca outro arquivo, mesmos extents depois de remontar), os dois no host macOS. `swap.c`, `swapfile.c`, `fat.c`, `process.c`, `darwin.c` compilados com as flags do `tools/build.sh` (`zig cc -target x86_64-uefi-msvc`, sem aviso). Não rodou em QEMU nem em disco real |
+| relógio em ns | pronto, sem VM | `kernel/arch/clock.c`: TSC invariante calibrado contra o HPET (10 ms) na subida; `SYS_VMCTL MOS_VM_CLOCK` dá ns desde o boot no caminho rápido (sem a trava grande) ou os parâmetros para o processo ler o `rdtsc` sozinho. `mach_absolute_time` e `clock_gettime` (menos `CLOCK_REALTIME`) do libSystem passam de 1 ms para ns. Conta de 128 bits conferida no host (erro < 1e-8 até 5 anos, 0,1 a 5,2 GHz); `clock.c`, `smp.c`, `process.c` e `libc.c` (x86_64 e aarch64) compilados. Não rodou em VM. `timer_ticks()` do kernel continua no tique do PIT |
 
 ### Limites (item 6), como ficou
 
