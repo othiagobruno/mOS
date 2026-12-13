@@ -23,5 +23,16 @@ u64   vmc_zone_bytes(void);
 typedef struct {
     u64 slots_used, zero_pages, zone_pages, zone_bytes, stored_pages;
     u64 nout, nin, rejected;
+    u64 disk_blocks, disk_used, disk_out, disk_in, disk_errors;   /* segundo nível (arquivo de swap, mm/swapfile.c) */
+    u64 frames_held;                                              /* páginas esperando a gravação no disco */
 } swap_stats_t;
 void swap_stats(swap_stats_t *s);
+
+/* Segundo nível em disco (mm/swap.c + mm/swapfile.c): a página que o compressor recusa vai para um bloco de 4 KiB.
+ * io lê ou grava o bloco blk (0..nblocks-1) de/para page; false = erro (ou tag de integridade inválida na leitura). */
+typedef bool (*swap_disk_io_t)(u64 blk, void *page, bool write);
+bool swap_disk_attach(swap_disk_io_t io, u64 nblocks);
+bool swap_disk_ready(void);                 /* há disco ligado, sem falha, com bloco livre */
+void swap_set_frame_free(void (*fn)(u64 phys));   /* solta o frame de um slot FRAME que morreu antes da gravação */
+u64  swap_store_disk(u64 phys, u64 pte);    /* fase 1, sem E/S: PTE de swap com o frame preso no slot; 0 = não */
+u64  swap_disk_finish(u64 spte);            /* fase 2, grava: frame para soltar, ou 0 (fica com o slot) */

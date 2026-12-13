@@ -50,6 +50,11 @@ gcc -O2 -Wall -Wextra -I kernel/include tools/vmpolicy_host.c -o /tmp/vmpolicy_h
 gcc -O2 -Wall -Wextra -fno-builtin -DMOS_HOST_TEST -I kernel/include -I kernel/ui tools/wmlevel_host.c -o /tmp/wmlevel_host
 /tmp/wmlevel_host
 /tmp/vmcomp_host
+# arquivo de swap no FAT: clusters reservados sem gravar, faixas sem cruzar com outros arquivos (mm/swapfile.c)
+gcc -O1 -DMOS_HOST_TEST -I kernel/include -I tools tools/swapfile_fat_test.c kernel/fs/fat.c kernel/fs/blkdev.c \
+    kernel/fs/dfs.c kernel/fs/inflate.c kernel/fs/lzfse.c kernel/fs/bzip2.c kernel/fs/xz.c kernel/fs/dmg.c kernel/fs/apfs.c \
+    kernel/fs/hfsplus.c kernel/fs/hfsplus_wr.c -o /tmp/swapfile_fat
+/tmp/swapfile_fat
 # o que o ChatGPT desktop pedia (Spotlight, chave P-256 em PEM, inversa de CATransform3D)
 gcc -std=c11 -Wall -Wextra -I userland/libsystem -DCK_PEM_HOST userland/libsystem/mdq_core.c userland/libsystem/ck_pem.c \
     userland/libsystem/catransform_inv.c tools/agentes_host.c -o /tmp/agentes_host

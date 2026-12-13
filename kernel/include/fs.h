@@ -245,6 +245,7 @@ int      fat_extents(fatfs_t *fs, const char *path, u64 *off, u64 *len, int max,
 u8      *fat_read_file(fatfs_t *fs, const char *path, u64 *len);  /* kfree no retorno */
 bool     fat_write_file(fatfs_t *fs, const char *path, const void *data, u64 len); /* cria ou substitui */
 bool     fat_mkdir(fatfs_t *fs, const char *path);   /* o pai precisa existir; true se já existir */
+bool     fat_reserve_file(fatfs_t *fs, const char *path, u64 size); /* arquivo novo com os clusters alocados, sem gravar o conteúdo (mm/swapfile.c) */
 bool     fat_remove(fatfs_t *fs, const char *path);  /* arquivo ou pasta (recursivo) */
 bool     fat_rename(fatfs_t *fs, const char *from, const char *to);
 bool     fat_sync(fatfs_t *fs);

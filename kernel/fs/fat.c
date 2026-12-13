@@ -889,6 +889,35 @@ bool fat_write_file(fatfs_t *fs, const char *path, const void *data, u64 len) {
     return fat_sync(fs) && ok;
 }
 
+/* Arquivo novo com `size` bytes alocados e o conteúdo não gravado (os clusters guardam o que havia no disco). Para o
+ * arquivo de swap do kernel (mm/swapfile.c), que só lê o que ele mesmo gravou e escreve direto nas faixas (fat_extents).
+ * Prefere uma faixa contígua; sem ela, a cadeia comum. false = já existe, sem espaço ou volume só leitura. */
+bool fat_reserve_file(fatfs_t *fs, const char *path, u64 size) {
+    if (!fs || !fs->rw || !size || size > 0xFFFFFFFFull) return false;
+    dirbuf_t d;
+    const char *leaf;
+    if (!open_parent(fs, path, &d, &leaf)) return false;
+    fent_t *f = kmalloc(sizeof *f);
+    bool ok = false;
+    if (f && !dir_find(&d, leaf, f)) {
+        u32 n = (u32)((size + fs->clus - 1) / fs->clus), first = 0, run = 0;
+        for (u32 c = 2; c < fs->nclus + 2 && run < n; c++) {
+            if (fat_get(fs, c) == 0) { if (!run) first = c; run++; }
+            else run = 0;
+        }
+        if (run == n) {
+            for (u32 i = 0; i < n; i++) fat_set(fs, first + i, i + 1 < n ? first + i + 1 : FAT_MASK);
+        } else first = alloc_chain(fs, n);
+        if (first) {
+            ok = dir_add(fs, &d, leaf, ATTR_ARCHIVE | ATTR_HIDDEN | ATTR_SYSTEM, first, (u32)size) >= 0 && dir_store(fs, &d);
+            if (!ok) free_chain(fs, first);
+        }
+    }
+    kfree(f);
+    kfree(d.buf);
+    return fat_sync(fs) && ok;
+}
+
 bool fat_mkdir(fatfs_t *fs, const char *path) {
     if (!fs->rw) return false;
     dirbuf_t d;

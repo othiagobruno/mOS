@@ -19,6 +19,7 @@ void swap_hold(u64 pte);
 void swap_release(u64 pte);
 u64 swap_store(u64 phys, u64 pte);
 bool swap_load(u64 pte, u64 page);
+void swap_stats(swap_stats_t *st);
 
 static int falhas;
 static void check(int c, const char *m) { if (!c) { printf("FALHA: %s\n", m); falhas++; } }
@@ -180,6 +181,114 @@ static void test_swap(void) {
            20000 * 4096.0 / 1048576 / td);
 }
 
+/* segundo nível em disco: um "disco" de 64 blocos na memória; falha e reentrada injetadas */
+enum { DB = 64 };
+static u8 disk[DB][4096];
+static int disk_fail_write, disk_fail_read, disk_writes, disk_reads, frames_freed;
+static u64 release_during_write;
+static bool host_io(u64 blk, void *page, bool write) {
+    if (blk >= DB) return false;
+    if (write) {
+        if (release_during_write) { u64 t = release_during_write; release_during_write = 0; swap_release(t); }
+        if (disk_fail_write) return false;
+        memcpy(disk[blk], page, 4096);
+        disk_writes++;
+    } else {
+        if (disk_fail_read) return false;
+        memcpy(page, disk[blk], 4096);
+        disk_reads++;
+    }
+    return true;
+}
+static void host_frame_free(u64 phys) { (void)phys; frames_freed++; }
+
+static void test_disk(void) {
+    static u32 pg[DB + 4][1024], frame[DB + 4][1024], back[1024];
+    static u64 pte[DB + 4];
+    swap_stats_t st;
+    check(!swap_disk_ready() && !swap_store_disk(1, 0), "sem disco ligado: o segundo nível recusa");
+    swap_set_frame_free(host_frame_free);
+    check(swap_disk_attach(host_io, DB), "liga o disco");
+    check(!swap_disk_attach(host_io, DB), "segundo attach recusado");
+    /* páginas aleatórias: o compressor recusa, o disco aceita */
+    int ok = 1, data = 1;
+    for (int i = 0; i < 40; i++) {
+        fill(pg[i], 3);
+        memcpy(frame[i], pg[i], 4096);
+        u64 bits = (i & 1 ? 2ULL : 0) | (i & 2 ? 1ULL << 63 : 0);
+        if (swap_store((u64)(uintptr_t)frame[i], bits | 1)) { ok = 0; break; }
+        pte[i] = swap_store_disk((u64)(uintptr_t)frame[i], bits | 0x7000 | 1);
+        if (!pte[i] || !swap_is(pte[i]) || (pte[i] & SWAP_KEEP) != bits) { ok = 0; break; }
+    }
+    check(ok, "fase 1: PTE de swap com os bits de origem, sem E/S");
+    check(disk_writes == 0, "fase 1 não grava");
+    /* falta antes da gravação: copia do frame, e o slot segue (segundo dono) */
+    swap_hold(pte[0]);
+    memset(back, 0, sizeof back);
+    check(swap_load(pte[0], (u64)(uintptr_t)back) && !memcmp(back, pg[0], 4096), "falta no meio: dado vem do frame");
+    swap_stats(&st);
+    check(st.frames_held == 40 && st.disk_used == 40, "40 frames presos, 40 blocos reservados");
+    for (int i = 0; i < 40; i++) {
+        u64 fr = swap_disk_finish(pte[i]);
+        if (fr != (u64)(uintptr_t)frame[i]) ok = 0;
+        memset(frame[i], 0xEE, 4096);               /* o frame volta ao PMM: o conteúdo some */
+    }
+    check(ok && disk_writes == 40, "fase 2: grava e devolve o frame");
+    check(!swap_disk_finish(pte[1]), "finish repetido não devolve frame de novo");
+    swap_stats(&st);
+    check(st.frames_held == 0 && st.disk_out == 40, "nenhum frame preso depois da gravação");
+    for (int i = 0; i < 40; i++) {
+        memset(back, 0, sizeof back);
+        if (!swap_load(pte[i], (u64)(uintptr_t)back) || memcmp(back, pg[i], 4096)) data = 0;
+    }
+    check(data && disk_reads == 40, "toda página volta do disco igual");
+    swap_stats(&st);
+    check(st.disk_used == 0 && st.slots_used == 0, "blocos e slots soltos depois da volta");
+    /* fork e munmap: dois donos, os dois soltam sem ler */
+    fill(pg[0], 3); memcpy(frame[0], pg[0], 4096);
+    u64 t = swap_store_disk((u64)(uintptr_t)frame[0], 0);
+    check(swap_disk_finish(t) != 0, "grava");
+    swap_hold(t); swap_release(t); swap_release(t);
+    swap_stats(&st);
+    check(st.disk_used == 0 && st.slots_used == 0, "munmap dos dois donos solta o bloco");
+    /* o último dono solta durante a gravação: o finish libera frame, bloco e slot */
+    fill(pg[0], 3); memcpy(frame[0], pg[0], 4096);
+    t = swap_store_disk((u64)(uintptr_t)frame[0], 0);
+    frames_freed = 0;
+    release_during_write = t;
+    check(swap_disk_finish(t) == 0 && frames_freed == 1, "soltou durante a gravação: o frame é solto uma vez, pelo finish");
+    swap_stats(&st);
+    check(st.disk_used == 0 && st.slots_used == 0 && st.frames_held == 0, "nada sobra");
+    /* disco cheio */
+    int n = 0;
+    for (int i = 0; i < DB + 4; i++) { fill(frame[i], 3); pte[i] = swap_store_disk((u64)(uintptr_t)frame[i], 0); if (pte[i]) n++; }
+    check(n == DB && !swap_disk_ready(), "disco cheio: só DB blocos");
+    for (int i = 0; i < DB + 4; i++) if (pte[i]) swap_disk_finish(pte[i]);
+    for (int i = 0; i < DB + 4; i++) if (pte[i]) swap_release(pte[i]);
+    swap_stats(&st);
+    check(st.disk_used == 0 && st.slots_used == 0, "release solta os blocos de um disco cheio");
+    /* leitura com erro (tag inválida): não mapeia, o slot fica */
+    fill(pg[0], 3); memcpy(frame[0], pg[0], 4096);
+    t = swap_store_disk((u64)(uintptr_t)frame[0], 0);
+    swap_disk_finish(t);
+    disk_fail_read = 1;
+    check(!swap_load(t, (u64)(uintptr_t)back), "leitura com erro recusada");
+    disk_fail_read = 0;
+    check(swap_load(t, (u64)(uintptr_t)back) && !memcmp(back, pg[0], 4096), "o slot continua válido depois do erro");
+    /* gravação com erro: o disco sai de uso e a página fica no frame */
+    fill(pg[0], 3); memcpy(frame[0], pg[0], 4096);
+    t = swap_store_disk((u64)(uintptr_t)frame[0], 0);
+    disk_fail_write = 1;
+    frames_freed = 0;
+    check(swap_disk_finish(t) == 0 && !swap_disk_ready(), "gravação falhou: o segundo nível desliga");
+    check(!swap_store_disk((u64)(uintptr_t)frame[1], 0), "depois da falha não reserva mais");
+    check(swap_load(t, (u64)(uintptr_t)back) && !memcmp(back, pg[0], 4096) && frames_freed == 1,
+          "a página volta do frame e o frame é solto no fim");
+    swap_stats(&st);
+    check(st.disk_used == 0 && st.slots_used == 0 && st.frames_held == 0 && st.disk_errors >= 2, "contas zeradas");
+    printf("  disco: %d gravações, %d leituras, %llu erros contados\n", disk_writes, disk_reads, (unsigned long long)st.disk_errors);
+}
+
 int main(void) {
     printf("vmcomp_host: codificador\n");
     test_codec();
@@ -187,6 +296,8 @@ int main(void) {
     test_zone();
     printf("vmcomp_host: swap\n");
     test_swap();
+    printf("vmcomp_host: swap em disco\n");
+    test_disk();
     if (falhas) { printf("vmcomp_host: %d falhas\n", falhas); return 1; }
     printf("vmcomp_host: ok\n");
     return 0;

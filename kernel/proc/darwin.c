@@ -67,9 +67,10 @@ static i64 dw_sysinfo(process_t *p, u64 uva) {
     memset(&ss, 0, sizeof ss);
     swap_stats(&ss);
     /* a troca do mOS é comprimida em RAM e cresce sob demanda: "usado" = bytes comprimidos guardados; o total é o
-     * usado arredondado para 64 MiB acima, como o vm.swapusage do macOS (arquivos de troca que crescem em blocos) */
-    si.swap_used = ss.zone_bytes;
-    si.swap_total = (ss.zone_bytes + (64ull << 20) - 1) & ~((64ull << 20) - 1);
+     * usado arredondado para 64 MiB acima, como o vm.swapusage do macOS (arquivos de troca que crescem em blocos).
+     * Com o arquivo de swap ligado (mm/swapfile.c), os blocos dele entram no usado e o tamanho dele no total. */
+    si.swap_used = ss.zone_bytes + ss.disk_used * 4096;
+    si.swap_total = ((ss.zone_bytes + (64ull << 20) - 1) & ~((64ull << 20) - 1)) + ss.disk_blocks * 4096;
     si.pageins = ss.nin;
     si.pageouts = ss.nout;
     si.ncpu = (u32)smp_cpu_count();

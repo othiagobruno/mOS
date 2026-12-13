@@ -42,7 +42,11 @@ No x86 a página presente é legível. Não há `PROT_NONE`, só-escrita nem só
 
 ## Paginação para disco
 
-Não implementada. O que falta, quando for a hora:
+Implementada em dois níveis (dez. 2026). Primeiro o compressor (`mm/vmcomp.c`, `mm/swap.c`); a página que
+não comprime vai para o arquivo de swap cifrado `\EFI\mOS\vm\swapfile0` (`mm/swapfile.c`). Detalhes e
+testes em [nucleo-plano.md](nucleo-plano.md), itens 2 a 4. Os testes rodaram no host
+(`tools/vmcomp_host.c` e `tools/swapfile_fat_test.c`). A paginação para disco não rodou em QEMU nem em disco
+real. A lista abaixo era o roteiro. Cada ponto diz como ficou:
 
 1. Um dispositivo ou arquivo de swap e um alocador de slots (página de 4 KiB).
 2. Escolha da vítima sob pressão (relógio ou LRU). Não entra memória do kernel, do boot, nem página com `mlock`.
@@ -51,6 +55,10 @@ Não implementada. O que falta, quando for a hora:
 5. COW: ou a página fica privada antes de ir para o swap, ou o slot conta donos como o `pref[]`. `PTE_SHARED` e `PTE_JWP` não podem ser esquecidos na volta.
 6. Reuso do slot só depois que a página saiu de todas as PTEs. Crash no meio de uma escrita não pode devolver o slot velho a outra página.
 
-O teste desta branch não exercita swap. Não há imagem de disco de swap.
+Como ficou: (1) slots dinâmicos no `swap.c`, blocos do arquivo num bitmap. (2) Relógio com o bit Accessed
+no `vm_pageout`. (3) PTE de swap: P=0 e bit 52 (`SWAP_MARK`), slot nos bits 12..35. (4) A página anônima
+vai ao compressor e, se não comprime, ao disco. (5) O slot conta donos (`ref`), e RW, JWP e NX voltam com a
+página. (6) O slot só sai quando `ref` chega a 0. O bloco gravado só vale depois que a gravação terminou.
+Como a chave é por boot, nada do arquivo vale depois de um crash.
 
 `MAP_FIXED` de arquivo (b = 8 privado, b = 9 compartilhado) usa o mesmo `lazy_add_file` / `lazy_add_shared_file` depois de `lazy_sync` e de furar a faixa antiga. Não é outro cache.

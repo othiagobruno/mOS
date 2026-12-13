@@ -95,7 +95,11 @@ O cache de blocos do JIT para arquivo somente leitura está em `userland/a64/jit
 ## Próximos passos
 
 - Travas por subsistema no lugar da trava grande: VFS, Mach IPC, pipes/PTY, rede (já tem `g_net_lock`),
-  páginas físicas. A ordem natural é tirar primeiro as syscalls que só leem (tempo, getpid, futex sem espera).
+  páginas físicas. As syscalls que só leem já saíram (`proc_syscall_fast`: tempo, getpid/gettid, uid/gid,
+  CPUs, `FUTEX_WAIT`/`FUTEX_WAKE`/`YIELD` nos APs e, desde dez. 2026, o relógio em ns `SYS_VMCTL
+  MOS_VM_CLOCK, 0` de `kernel/arch/clock.c`; com TSC invariante o `mach_absolute_time` nem entra no kernel).
+  O escalonador tem trava própria (`sched_lk`).
 - Tirar a UI e os drivers do BSP, ou pelo menos soltar a trava durante a composição (que já é paralela).
 - Rodar threads do kernel nos APs.
-- IPI de "acordar" quando uma thread fica pronta (hoje o AP ocioso a vê no próximo tique de 1 ms).
+- ~~IPI de "acordar" quando uma thread fica pronta~~ — feito: `rq_put` (`kernel/proc/sched.c`) manda o
+  `VEC_KICK` ao núcleo ocioso dono da fila, que pega a thread na hora em vez de no próximo tique de 1 ms.
