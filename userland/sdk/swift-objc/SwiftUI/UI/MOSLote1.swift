@@ -322,7 +322,15 @@ struct _MOSSearchable: ViewModifier {
             .background(RoundedRectangle(cornerRadius: 6).fill(Color.gray.opacity(0.12)))
             .padding(8)
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
+                .environment(\._mosIsSearching, !text.wrappedValue.isEmpty)   // EnvironmentValues.isSearching
         }
+    }
+}
+
+extension EnvironmentValues {
+    var _mosIsSearching: Bool {
+        get { self[_MOSIsSearchingKey.self] }
+        set { self[_MOSIsSearchingKey.self] = newValue }
     }
 }
 

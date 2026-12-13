@@ -151,4 +151,59 @@ extension EnvironmentValues {
         set { self[MOSTextContentTypeKey.self] = newValue }
     }
 }
+// MARK: - Animation.spring(_:blendDuration:)
+
+@available(macOS 14.0, *)
+extension Animation {
+    /// Uma animação de mola a partir de um Spring (resposta e amortecimento dele).
+    public static func spring(_ spring: Spring, blendDuration: TimeInterval = 0.0) -> Animation {
+        .spring(response: spring.response, dampingFraction: spring.dampingRatio, blendDuration: blendDuration)
+    }
+}
+
+// MARK: - MenuOrder e valores de ambiente de listas, menus e busca
+
+@available(macOS 13.0, *)
+public struct MenuOrder: Equatable, Hashable, Sendable {
+    enum Kind: Hashable { case automatic, priority, fixed }
+    var kind: Kind
+    public static let automatic = MenuOrder(kind: .automatic)
+    @available(macOS, unavailable)
+    public static let priority = MenuOrder(kind: .priority)
+    public static let fixed = MenuOrder(kind: .fixed)
+}
+
+private struct MOSMenuOrderKey: EnvironmentKey {
+    static var defaultValue: MenuOrder { .automatic }
+}
+
+private struct MOSDefaultMinListHeaderHeightKey: EnvironmentKey {
+    static var defaultValue: CGFloat? { nil }
+}
+
+package struct _MOSIsSearchingKey: EnvironmentKey {
+    package static var defaultValue: Bool { false }
+}
+
+extension EnvironmentValues {
+    /// A ordem dos itens dos menus (o mOS sempre desenha na ordem do código, que é a do .fixed no macOS).
+    @available(macOS 13.0, *)
+    public var menuOrder: MenuOrder {
+        get { self[MOSMenuOrderKey.self] }
+        set { self[MOSMenuOrderKey.self] = newValue }
+    }
+
+    /// A altura mínima dos cabeçalhos de seção das listas (nil: a do sistema).
+    @available(macOS 10.15, *)
+    public var defaultMinListHeaderHeight: CGFloat? {
+        get { self[MOSDefaultMinListHeaderHeightKey.self] }
+        set { self[MOSDefaultMinListHeaderHeightKey.self] = newValue }
+    }
+
+    /// Se uma busca (searchable) está ativa acima da view. No mOS vale true enquanto o campo de busca tem texto (não há
+    /// foco de campo de busca separado do texto).
+    @available(macOS 12.0, *)
+    public var isSearching: Bool { self[_MOSIsSearchingKey.self] }
+}
+
 #endif
