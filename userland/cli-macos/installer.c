@@ -11,6 +11,7 @@
  * falha cancela a instalação. Os recibos vão para <volume>/var/db/receipts (pkgutil os lê).
  */
 #include "../pkg/pkgengine.c"
+#include "../pkg/distcheck.c"   /* JavaScript e checagens da Distribution */
 
 static int dumplog;
 static void log_line(const char *m) { if (pk_verbose || dumplog) printf("installer: %s\n", m); }
@@ -39,14 +40,13 @@ static const char *resolve_target(const char *t, char *buf, size_t cap) {
     return buf;
 }
 
-/* -applyChoiceChangesXML: array de dicts {choiceIdentifier, choiceAttribute = selected, attributeSetting = 0/1} */
+/* -applyChoiceChangesXML: array de dicts {choiceIdentifier, choiceAttribute = selected, attributeSetting = 0/1}.
+ * Como no macOS, uma escolha desabilitada (enabled falso) não muda. */
 static int apply_choices(pkg_t *p, const char *file) {
     u64 n;
     u8 *d = read_file(file, &n);
     if (!d) { fprintf(stderr, "installer: não foi possível ler %s\n", file); return -1; }
     xnode *x = xparse((char *)d, n), *arr = xfind(x, "array");
-    xnode *gs = p->dist ? xfind(p->dist, "installer-gui-script") : 0;
-    if (!gs && p->dist) gs = xfind(p->dist, "installer-script");
     for (xnode *dict = arr ? arr->child : 0; dict; dict = dict->next) {
         if (strcmp(dict->name, "dict")) continue;
         const char *cid = 0, *attr = 0;
@@ -62,15 +62,16 @@ static int apply_choices(pkg_t *p, const char *file) {
             k = k->next;
         }
         if (!cid || !attr || strcmp(attr, "selected") || val < 0) continue;
-        for (xnode *ch = gs ? gs->child : 0; ch; ch = ch->next) {
-            if (strcmp(ch->name, "choice") || !xattr_of(ch, "id") || strcmp(xattr_of(ch, "id"), cid)) continue;
-            for (xnode *r = ch->child; r; r = r->next) {
-                if (strcmp(r->name, "pkg-ref") || !xattr_of(r, "id")) continue;
-                for (int i = 0; i < p->nc; i++) if (!strcmp(p->c[i].id, xattr_of(r, "id"))) p->c[i].selected = val;
-            }
+        int found = 0;
+        for (int i = 0; i < p->nch; i++) {
+            if (strcmp(p->ch[i].id, cid)) continue;
+            found = 1;
+            if (p->ch[i].en) p->ch[i].sel = val;
+            else if (pk_verbose) printf("installer: a escolha %s está desabilitada; a mudança foi ignorada\n", cid);
         }
-        for (int i = 0; i < p->nc; i++) if (!strcmp(p->c[i].id, cid)) p->c[i].selected = val;   /* pacote de componente */
+        if (!found) for (int i = 0; i < p->nc; i++) if (!strcmp(p->c[i].id, cid)) p->c[i].selected = val;   /* pacote de componente */
     }
+    if (p->nch) pkg_choices_to_comps(p);
     xfree(x);
     free(d);
     return 0;
@@ -78,22 +79,13 @@ static int apply_choices(pkg_t *p, const char *file) {
 
 static void show_choices(pkg_t *p) {
     printf("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n<plist version=\"1.0\">\n<array>\n");
-    xnode *gs = p->dist ? xfind(p->dist, "installer-gui-script") : 0;
-    if (!gs && p->dist) gs = xfind(p->dist, "installer-script");
-    int any = 0;
-    for (xnode *ch = gs ? gs->child : 0; ch; ch = ch->next) {
-        if (strcmp(ch->name, "choice") || !xattr_of(ch, "id")) continue;
-        int sel = 1;
-        for (xnode *r = ch->child; r; r = r->next)
-            if (!strcmp(r->name, "pkg-ref") && xattr_of(r, "id"))
-                for (int i = 0; i < p->nc; i++) if (!strcmp(p->c[i].id, xattr_of(r, "id")) && !p->c[i].selected) sel = 0;
+    for (int i = 0; i < p->nch; i++) {
+        choice_t *c = &p->ch[i];
         printf("\t<dict>\n\t\t<key>choiceIdentifier</key>\n\t\t<string>%s</string>\n\t\t<key>choiceIsSelected</key>\n\t\t<integer>%d</integer>\n"
-               "\t\t<key>choiceIsEnabled</key>\n\t\t<true/>\n\t\t<key>choiceIsVisible</key>\n\t\t<%s/>\n\t\t<key>title</key>\n\t\t<string>%s</string>\n\t</dict>\n",
-               xattr_of(ch, "id"), sel, xattr_of(ch, "visible") && !strcmp(xattr_of(ch, "visible"), "false") ? "false" : "true",
-               xattr_of(ch, "title") ? xattr_of(ch, "title") : xattr_of(ch, "id"));
-        any = 1;
+               "\t\t<key>choiceIsEnabled</key>\n\t\t<%s/>\n\t\t<key>choiceIsVisible</key>\n\t\t<%s/>\n\t\t<key>title</key>\n\t\t<string>%s</string>\n\t</dict>\n",
+               c->id, c->sel, c->en ? "true" : "false", c->vis ? "true" : "false", c->title);
     }
-    for (int i = 0; !any && i < p->nc; i++)
+    for (int i = 0; !p->nch && i < p->nc; i++)
         printf("\t<dict>\n\t\t<key>choiceIdentifier</key>\n\t\t<string>%s</string>\n\t\t<key>choiceIsSelected</key>\n\t\t<integer>%d</integer>\n\t</dict>\n", p->c[i].id, p->c[i].selected);
     printf("</array>\n</plist>\n");
 }
@@ -125,6 +117,20 @@ int main(int argc, char **argv) {
         return 1;
     }
     pkg_apply_dist_choices(&p);
+    char tb[1024], warn[400];
+    const char *vol = resolve_target(target, tb, sizeof tb);
+    int installing = !pkginfo && !volinfo && !showch && !query;
+    if (installing && !target) { fprintf(stderr, "installer: falta -target\n"); usage(); pkg_close(&p); return 1; }
+    struct stat st;
+    if (installing && (stat(vol, &st) < 0 || !S_ISDIR(st.st_mode))) { fprintf(stderr, "installer: Error - o volume %s não existe\n", vol); pkg_close(&p); return 1; }
+    /* Distribution: <script>, opções, installation-check, volume-check e as expressões das escolhas */
+    if (pkg_dist_eval(&p, vol, target && !strcmp(target, "CurrentUserHomeDirectory"), installing, warn, sizeof warn) < 0) {
+        printf("installer: Error - %s\n", pk_err);
+        if (from_gui) banner("O pacote não pode ser instalado", pk_err);
+        pkg_close(&p);
+        return 1;
+    }
+    if (warn[0]) printf("installer: aviso: %s\n", warn);
     if (choices && apply_choices(&p, choices) < 0) { pkg_close(&p); return 1; }
     if (pkginfo) { for (int i = 0; i < p.nc; i++) printf("%s\n", p.c[i].id); pkg_close(&p); return 0; }
     if (volinfo) { printf("/\n"); DIR *d = opendir("/Volumes"); struct dirent *e; while (d && (e = readdir(d))) if (e->d_name[0] != '.') printf("/Volumes/%s\n", e->d_name); if (d) closedir(d); pkg_close(&p); return 0; }
@@ -138,11 +144,6 @@ int main(int argc, char **argv) {
         pkg_close(&p);
         return 0;
     }
-    if (!target) { fprintf(stderr, "installer: falta -target\n"); usage(); pkg_close(&p); return 1; }
-    char tb[1024];
-    const char *vol = resolve_target(target, tb, sizeof tb);
-    struct stat st;
-    if (stat(vol, &st) < 0 || !S_ISDIR(st.st_mode)) { fprintf(stderr, "installer: Error - o volume %s não existe\n", vol); pkg_close(&p); return 1; }
     printf("installer: Package name is %s\n", p.title);
     printf("installer: Installing at base path %s\n", vol);
     fflush(stdout);

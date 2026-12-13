@@ -749,9 +749,15 @@ typedef struct {
     char pre[256], post[256];                                /* nomes dos scripts (relativos ao Scripts) */
     char auth[32];
     int selected;
+    int inactive;                                            /* pkg-ref active="false" (Distribution) */
+    struct { char id[160], path[512]; } reloc[8];            /* <relocate><bundle id>: o caminho é o do <bundle path> */
+    int nreloc;
     u64 kbytes, nfiles;
     xnode *bundles;
 } comp_t;
+/* estado de uma <choice> da Distribution: start_* dá o valor inicial, selected/enabled/visible podem ser JavaScript
+ * (userland/pkg/distcheck.c), -applyChoiceChangesXML muda o selected das que estão habilitadas */
+typedef struct { char id[128], title[256]; int sel, en, vis; xnode *x; } choice_t;
 typedef struct {
     xar_t x;
     char path[1024], name[512], title[256];
@@ -761,6 +767,8 @@ typedef struct {
     int bundle;                                              /* formato antigo: pasta .pkg/.mpkg (Contents/Archive.pax.gz) */
     xnode *dist;
     u8 *dist_raw;
+    choice_t ch[128];
+    int nch;
 } pkg_t;
 static void pkg_close(pkg_t *p) {
     for (int i = 0; i < p->nc; i++) xfree(p->c[i].bundles);
@@ -792,6 +800,21 @@ static int comp_info(pkg_t *p, comp_t *c) {
         if (a && xattr_of(a, "file")) snprintf(c->pre, sizeof c->pre, "%s", xattr_of(a, "file"));
         if (b && xattr_of(b, "file")) snprintf(c->post, sizeof c->post, "%s", xattr_of(b, "file"));
     }
+    /* <bundle id path> de cima e <relocate><bundle id>: o Installer põe o bundle onde já houver um com o mesmo id */
+    xnode *rl = xchild(pi, "relocate");
+    for (xnode *rb = rl ? rl->child : 0; rb && c->nreloc < 8; rb = rb->next) {
+        if (strcmp(rb->name, "bundle") || !xattr_of(rb, "id")) continue;
+        for (xnode *b = pi->child; b; b = b->next) {
+            if (strcmp(b->name, "bundle") || !xattr_of(b, "id") || !xattr_of(b, "path") || strcmp(xattr_of(b, "id"), xattr_of(rb, "id"))) continue;
+            const char *bp = xattr_of(b, "path");
+            while (bp[0] == '.' && bp[1] == '/') bp += 2;
+            if (!bp[0] || !rel_ok(bp)) break;
+            snprintf(c->reloc[c->nreloc].id, sizeof c->reloc[0].id, "%s", xattr_of(b, "id"));
+            snprintf(c->reloc[c->nreloc].path, sizeof c->reloc[0].path, "%s", bp);
+            c->nreloc++;
+            break;
+        }
+    }
     xnode *bv = xchild(pi, "bundle-version");
     if (bv) { c->bundles = bv; /* fica com o x */ }
     if (bv) {                                                  /* desliga bv do resto para liberar o x */
@@ -814,29 +837,129 @@ static int plist_get(xnode *x, const char *key, char *out, size_t cap) {
     }
     return 0;
 }
+/* plist binário (bplist00): só o dicionário de cima, com valores string, número e booleano. Usado para o
+ * Info.plist de apps instalados (o Xcode grava em binário) e no bundleAtPath da Distribution. */
+typedef struct { const u8 *b; u64 n, otab, nobj; unsigned osz, rsz; } bplist_t;
+static u64 bp_be(const u8 *p, unsigned k) { u64 v = 0; while (k--) v = v << 8 | *p++; return v; }
+static int bp_open(bplist_t *t, const u8 *b, u64 n) {
+    if (n < 40 || memcmp(b, "bplist00", 8)) return -1;
+    const u8 *tr = b + n - 32;
+    t->b = b; t->n = n; t->osz = tr[6]; t->rsz = tr[7];
+    t->nobj = bp_be(tr + 8, 8); t->otab = bp_be(tr + 24, 8);
+    if (!t->osz || t->osz > 8 || !t->rsz || t->rsz > 8 || t->otab >= n || t->nobj > (n - t->otab) / t->osz) return -1;
+    return 0;
+}
+static int bp_off(const bplist_t *t, u64 ref, u64 *off) {
+    if (ref >= t->nobj) return -1;
+    *off = bp_be(t->b + t->otab + ref * t->osz, t->osz);
+    return *off < t->otab ? 0 : -1;
+}
+/* tamanho de um objeto (o nibble baixo, ou o inteiro que vem depois quando é 0xF); *at aponta o conteúdo */
+static int bp_len(const bplist_t *t, u64 off, u64 *len, u64 *at) {
+    u8 m = t->b[off];
+    *at = off + 1;
+    if ((m & 15) != 15) { *len = m & 15; return 0; }
+    if (*at >= t->otab || (t->b[*at] & 0xF0) != 0x10) return -1;
+    unsigned k = 1u << (t->b[*at] & 15);
+    if (k > 8 || *at + 1 + k > t->otab) return -1;
+    *len = bp_be(t->b + *at + 1, k);
+    *at += 1 + k;
+    return 0;
+}
+/* string ASCII ou UTF-16 → UTF-8; -1 se não é string */
+static int bp_str(const bplist_t *t, u64 ref, char *out, size_t cap) {
+    u64 off, len, at;
+    if (!cap || bp_off(t, ref, &off) < 0 || bp_len(t, off, &len, &at) < 0) return -1;
+    u8 ty = t->b[off] >> 4;
+    size_t k = 0;
+    if (ty == 5) {
+        if (at + len > t->otab) return -1;
+        for (u64 i = 0; i < len && k + 1 < cap; i++) out[k++] = (char)t->b[at + i];
+    } else if (ty == 6) {
+        if (at + len * 2 > t->otab) return -1;
+        for (u64 i = 0; i < len && k + 4 < cap; i++) {
+            unsigned c = (unsigned)bp_be(t->b + at + i * 2, 2);
+            if (c >= 0xD800 && c < 0xDC00 && i + 1 < len) {
+                unsigned d = (unsigned)bp_be(t->b + at + i * 2 + 2, 2);
+                if (d >= 0xDC00 && d < 0xE000) { c = 0x10000 + ((c - 0xD800) << 10) + (d - 0xDC00); i++; }
+            }
+            if (c < 0x80) out[k++] = (char)c;
+            else if (c < 0x800) { out[k++] = (char)(0xC0 | c >> 6); out[k++] = (char)(0x80 | (c & 63)); }
+            else if (c < 0x10000) { out[k++] = (char)(0xE0 | c >> 12); out[k++] = (char)(0x80 | ((c >> 6) & 63)); out[k++] = (char)(0x80 | (c & 63)); }
+            else { out[k++] = (char)(0xF0 | c >> 18); out[k++] = (char)(0x80 | ((c >> 12) & 63)); out[k++] = (char)(0x80 | ((c >> 6) & 63)); out[k++] = (char)(0x80 | (c & 63)); }
+        }
+    } else return -1;
+    out[k] = 0;
+    return 0;
+}
+/* cada par do dicionário de cima: valor string (kind 's'), número ('n') ou booleano ('b') */
+typedef void (*bp_kv_fn)(void *ctx, const char *k, int kind, const char *s, double num);
+static int bplist_top_each(const u8 *b, u64 n, bp_kv_fn fn, void *ctx) {
+    bplist_t t;
+    if (bp_open(&t, b, n) < 0) return -1;
+    u64 top = bp_be(b + n - 32 + 16, 8), off, len, at;
+    if (bp_off(&t, top, &off) < 0 || (b[off] >> 4) != 0xD || bp_len(&t, off, &len, &at) < 0) return -1;
+    if (at + len * 2 * t.rsz > t.otab) return -1;
+    for (u64 i = 0; i < len; i++) {
+        char k[256], v[1024];
+        u64 kr = bp_be(b + at + i * t.rsz, t.rsz), vr = bp_be(b + at + (len + i) * t.rsz, t.rsz), vo;
+        if (bp_str(&t, kr, k, sizeof k) < 0 || bp_off(&t, vr, &vo) < 0) continue;
+        u8 m = b[vo], ty = m >> 4;
+        if (bp_str(&t, vr, v, sizeof v) == 0) fn(ctx, k, 's', v, 0);
+        else if (m == 0x08 || m == 0x09) fn(ctx, k, 'b', 0, m == 0x09);
+        else if (ty == 1) { unsigned w = 1u << (m & 15); if (w <= 8 && vo + 1 + w <= t.otab) fn(ctx, k, 'n', 0, (double)(long long)bp_be(b + vo + 1, w)); }
+        else if (ty == 2) {
+            unsigned w = 1u << (m & 15);
+            if (w == 8 && vo + 9 <= t.otab) { u64 u = bp_be(b + vo + 1, 8); double d; memcpy(&d, &u, 8); fn(ctx, k, 'n', 0, d); }
+            else if (w == 4 && vo + 5 <= t.otab) { unsigned u = (unsigned)bp_be(b + vo + 1, 4); float f; memcpy(&f, &u, 4); fn(ctx, k, 'n', 0, f); }
+        }
+    }
+    return 0;
+}
+typedef struct { const char *key; char *out; size_t cap; int found; } bp_find_t;
+static void bp_find_cb(void *ctx, const char *k, int kind, const char *s, double num) {
+    bp_find_t *f = ctx;
+    (void)num;
+    if (f->found || kind != 's' || strcmp(k, f->key)) return;
+    snprintf(f->out, f->cap, "%s", s);
+    f->found = 1;
+}
+/* string de uma chave do dicionário de cima de um plist em arquivo, XML ou binário */
+static int plist_file_get(const char *path, const char *key, char *out, size_t cap) {
+    u64 n;
+    u8 *d = read_file(path, &n);
+    if (!d) return 0;
+    int r = 0;
+    if (n >= 8 && !memcmp(d, "bplist00", 8)) {
+        bp_find_t f = {key, out, cap, 0};
+        if (bplist_top_each(d, n, bp_find_cb, &f) == 0) r = f.found;
+    } else {
+        xnode *x = xparse((char *)d, n);
+        r = plist_get(x, key, out, cap);
+        xfree(x);
+    }
+    free(d);
+    return r;
+}
 /* pacote antigo em pasta: Contents/Info.plist, Contents/Archive.pax.gz, Contents/Archive.bom, Contents/Resources/<script> */
 static int bundle_comp(pkg_t *p, const char *dir) {
     char ip[1300];
-    u64 n;
+    struct stat st;
     snprintf(ip, sizeof ip, "%s/Contents/Info.plist", dir);
-    u8 *d = read_file(ip, &n);
-    if (!d) return PKERR("%s sem Contents/Info.plist", dir);
-    xnode *x = xparse((char *)d, n);
-    free(d);
-    if (p->nc >= 64) { xfree(x); return 0; }
+    if (stat(ip, &st) < 0) return PKERR("%s sem Contents/Info.plist", dir);
+    if (p->nc >= 64) return 0;
     comp_t *c = &p->c[p->nc++];
     memset(c, 0, sizeof *c);
     snprintf(c->dir, sizeof c->dir, "%s", dir);
     c->selected = 1;
-    if (!plist_get(x, "CFBundleIdentifier", c->id, sizeof c->id)) {
+    if (!plist_file_get(ip, "CFBundleIdentifier", c->id, sizeof c->id)) {   /* XML ou binário */
         const char *b = strrchr(dir, '/');
         snprintf(c->id, sizeof c->id, "%s", b ? b + 1 : dir);
     }
-    if (!plist_get(x, "CFBundleShortVersionString", c->version, sizeof c->version)) plist_get(x, "CFBundleVersion", c->version, sizeof c->version);
-    if (!plist_get(x, "IFPkgFlagDefaultLocation", c->location, sizeof c->location)) snprintf(c->location, sizeof c->location, "/");
+    if (!plist_file_get(ip, "CFBundleShortVersionString", c->version, sizeof c->version)) plist_file_get(ip, "CFBundleVersion", c->version, sizeof c->version);
+    if (!plist_file_get(ip, "IFPkgFlagDefaultLocation", c->location, sizeof c->location)) snprintf(c->location, sizeof c->location, "/");
     snprintf(c->pre, sizeof c->pre, "preinstall");
     snprintf(c->post, sizeof c->post, "postinstall");
-    xfree(x);
     return 0;
 }
 static int pkg_open_bundle(pkg_t *p, const char *path) {
@@ -905,22 +1028,46 @@ static int pkg_open(pkg_t *p, const char *path) {
     if (!p->title[0]) snprintf(p->title, sizeof p->title, "%s", p->name);
     return 0;
 }
-/* escolhas: as <choice> da Distribution com seus pkg-ref; start_selected="false" desliga */
-static void pkg_apply_dist_choices(pkg_t *p) {
-    if (!p->dist) return;
+/* a raiz da Distribution (installer-gui-script ou o antigo installer-script) */
+static xnode *pkg_dist_root(pkg_t *p) {
+    if (!p->dist) return 0;
     xnode *gs = xfind(p->dist, "installer-gui-script");
-    if (!gs) gs = xfind(p->dist, "installer-script");
-    for (xnode *ch = gs ? gs->child : 0; ch; ch = ch->next) {
-        if (strcmp(ch->name, "choice")) continue;
-        const char *ss = xattr_of(ch, "start_selected"), *se = xattr_of(ch, "selected");
-        int off = (ss && !strcmp(ss, "false")) || (se && !strcmp(se, "false"));
-        if (!off) continue;
-        for (xnode *r = ch->child; r; r = r->next) {
-            if (strcmp(r->name, "pkg-ref")) continue;
-            const char *id = xattr_of(r, "id");
-            for (int i = 0; id && i < p->nc; i++) if (!strcmp(p->c[i].id, id)) p->c[i].selected = 0;
-        }
+    return gs ? gs : xfind(p->dist, "installer-script");
+}
+static int attr_false(const char *v) { return v && (!strcmp(v, "false") || !strcmp(v, "FALSE") || !strcmp(v, "no")); }
+/* componentes a partir das escolhas: um pacote citado por alguma <choice> vai se alguma delas está escolhida;
+ * um pacote que nenhuma escolha cita vai sempre; pkg-ref com active falso nunca vai */
+static void pkg_choices_to_comps(pkg_t *p) {
+    for (int i = 0; i < p->nc; i++) {
+        comp_t *c = &p->c[i];
+        int cited = 0, sel = 0;
+        for (int k = 0; k < p->nch; k++)
+            for (xnode *r = p->ch[k].x->child; r; r = r->next)
+                if (!strcmp(r->name, "pkg-ref") && xattr_of(r, "id") && !strcmp(xattr_of(r, "id"), c->id)) { cited = 1; if (p->ch[k].sel) sel = 1; }
+        c->selected = (cited ? sel : 1) && !c->inactive;
     }
+}
+/* escolhas: as <choice> da Distribution com seus pkg-ref; start_selected/selected (e enabled, visible) com valor
+ * literal. Expressões JavaScript nesses atributos ficam com o padrão aqui e são avaliadas por distcheck.c */
+static void pkg_apply_dist_choices(pkg_t *p) {
+    xnode *gs = pkg_dist_root(p);
+    p->nch = 0;
+    for (xnode *ch = gs ? gs->child : 0; ch && p->nch < 128; ch = ch->next) {
+        if (strcmp(ch->name, "choice") || !xattr_of(ch, "id")) continue;
+        choice_t *c = &p->ch[p->nch++];
+        memset(c, 0, sizeof *c);
+        c->x = ch;
+        snprintf(c->id, sizeof c->id, "%s", xattr_of(ch, "id"));
+        snprintf(c->title, sizeof c->title, "%s", xattr_of(ch, "title") ? xattr_of(ch, "title") : c->id);
+        c->sel = !attr_false(xattr_of(ch, "start_selected")) && !attr_false(xattr_of(ch, "selected"));
+        c->en = !attr_false(xattr_of(ch, "start_enabled")) && !attr_false(xattr_of(ch, "enabled"));
+        c->vis = !attr_false(xattr_of(ch, "start_visible")) && !attr_false(xattr_of(ch, "visible"));
+    }
+    for (xnode *r = gs ? gs->child : 0; r; r = r->next) {
+        if (strcmp(r->name, "pkg-ref") || !attr_false(xattr_of(r, "active")) || !xattr_of(r, "id")) continue;
+        for (int i = 0; i < p->nc; i++) if (!strcmp(p->c[i].id, xattr_of(r, "id"))) p->c[i].inactive = 1;
+    }
+    pkg_choices_to_comps(p);
 }
 
 /* ======================================================================== instalação */
@@ -929,7 +1076,50 @@ typedef struct {
     strv_t *paths;
     int files, dirs, links;
     int as_root;
+    int nrel;                   /* bundles relocalizados: entradas que começam por rel_from vão para rel_to */
+    const char *rel_from[8];
+    char rel_to[8][1300];
 } inst_t;
+/* procura no volume um bundle com o CFBundleIdentifier dado (pastas de apps, até 3 níveis, sem entrar em bundles) */
+static int find_bundle_in(const char *dir, const char *id, int depth, char *out, size_t cap) {
+    if (depth > 3) return 0;
+    DIR *d = opendir(dir);
+    if (!d) return 0;
+    struct dirent *e;
+    int found = 0;
+    while (!found && (e = readdir(d))) {
+        if (e->d_name[0] == '.') continue;
+        char p[1300], ip[1400], bid[256];
+        snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+        struct stat st;
+        if (stat(p, &st) < 0 || !S_ISDIR(st.st_mode)) continue;
+        if (strchr(e->d_name, '.')) {                          /* X.app, X.bundle, X.prefPane...: um bundle */
+            snprintf(ip, sizeof ip, "%s/Contents/Info.plist", p);
+            if (plist_file_get(ip, "CFBundleIdentifier", bid, sizeof bid) && !strcmp(bid, id)) { snprintf(out, cap, "%s", p); found = 1; }
+            continue;
+        }
+        found = find_bundle_in(p, id, depth + 1, out, cap);
+    }
+    closedir(d);
+    return found;
+}
+static int find_bundle(const char *vol, const char *id, char *out, size_t cap) {
+    static const char *const roots[] = {"Applications", "Aplicativos", 0};
+    char r[1300];
+    for (int i = 0; roots[i]; i++) { path_join(r, sizeof r, vol, roots[i]); if (find_bundle_in(r, id, 0, out, cap)) return 1; }
+    path_join(r, sizeof r, vol, "Users");
+    DIR *d = opendir(r);
+    struct dirent *e;
+    int found = 0;
+    while (d && !found && (e = readdir(d))) {
+        if (e->d_name[0] == '.') continue;
+        char h[1600];
+        snprintf(h, sizeof h, "%s/%s/Applications", r, e->d_name);
+        found = find_bundle_in(h, id, 0, out, cap);
+    }
+    if (d) closedir(d);
+    return found;
+}
 static int put_entry(void *ctx, const cpio_ent_t *e) {
     inst_t *in = ctx;
     const char *nm = e->name;
@@ -938,6 +1128,12 @@ static int put_entry(void *ctx, const cpio_ent_t *e) {
     if (!rel_ok(nm)) return PKERR("caminho proibido no Payload: %s", e->name);
     char dst[2048];
     path_join(dst, sizeof dst, in->root, nm);
+    for (int i = 0; i < in->nrel; i++) {
+        size_t l = strlen(in->rel_from[i]);
+        if (strncmp(nm, in->rel_from[i], l) || (nm[l] && nm[l] != '/')) continue;
+        snprintf(dst, sizeof dst, "%s%s", in->rel_to[i], nm + l);
+        break;
+    }
     unsigned type = e->mode & 0170000u, perm = e->mode & 07777u;
     char parent[2048];
     snprintf(parent, sizeof parent, "%s", dst);
@@ -1075,6 +1271,16 @@ static int pkg_install(pkg_t *p, const char *vol, inst_result_t *res, void (*log
         else snprintf(m, sizeof m, "%s%sPayload", c->dir, c->dir[0] ? "/" : "");
         inst_t in = {0};
         in.as_root = as_root;
+        for (int k = 0; k < c->nreloc && in.nrel < 8; k++) {   /* relocatable: segue o bundle que o usuário moveu */
+            char want[2600], found[1300];
+            path_join(want, sizeof want, dst, c->reloc[k].path);
+            if (!find_bundle(vol, c->reloc[k].id, found, sizeof found) || !strcmp(found, want)) continue;
+            in.rel_from[in.nrel] = c->reloc[k].path;
+            snprintf(in.rel_to[in.nrel], sizeof in.rel_to[0], "%s", found);
+            in.nrel++;
+            snprintf(msg, sizeof msg, "%s já está em %s: o bundle vai para lá", c->reloc[k].id, found);
+            if (log) log(msg);
+        }
         int r = extract_cpio_member(p, m, dst, &in);
         if (r < 0) return -1;
         res->nfiles += in.files; res->ndirs += in.dirs; res->nlinks += in.links;

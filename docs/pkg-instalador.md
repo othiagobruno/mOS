@@ -30,6 +30,55 @@ antigo dentro do kernel (`kernel/apps/pkgextract.c`) saiu.
 - **Bom**: leitor do `BOMStore` (índice de blocos, variável `Paths`, folhas da árvore com pai e nome); conferido
   contra um Bom real feito pelas ferramentas da Apple (o pacote público do Outset): mesma lista do Payload.
 
+## Distribution com JavaScript (13 dez. 2026)
+
+O Installer da Apple roda JavaScript na Distribution. O mOS agora também roda, com um interpretador próprio e pequeno
+(`userland/pkg/minijs.c`) e os objetos do Installer (`userland/pkg/distcheck.c`, incluído só pelo `installer`):
+
+- **Linguagem**: funções (declaração com hoisting, expressão, closure, `arguments`, `this` em chamada de método),
+  `var`/`let`/`const`, `if`/`else`, `for`, `for-in`, `while`, `do-while`, `switch` com queda, `try`/`catch`/`finally`,
+  `throw`, `return`/`break`/`continue`, operadores (aritméticos, comparação solta e estrita, lógicos com curto-circuito,
+  ternário, `typeof`, `in`, `delete`, `++`/`--`, atribuições compostas, bits), literais de objeto e de array, métodos de
+  String (`indexOf`, `split`, `substring`, `substr`, `slice`, `toLowerCase`... ) e de Array (`push`, `join`, `indexOf`,
+  `slice`, `concat`...), `Math`, `parseInt`/`parseFloat`, `Object.keys`, `Array.isArray`. Limite de 2 milhões de passos e
+  200 chamadas aninhadas. **Fora**: regex, `new`, protótipos, classes, arrow functions e template strings; um script
+  com isso dá `SyntaxError` e a instalação é recusada (como um script quebrado no macOS).
+- **Objetos do Installer**: `system.version` (do `kern.osproductversion`/`kern.osversion`, os mesmos do resto do
+  sistema), `system.compareVersions`, `system.sysctl` (string ou número, pelo `sysctlbyname`), `system.log` (com
+  `-verbose`), `system.env`, `system.files.fileExistsAtPath`/`bundleAtPath`/`plistAtPath`, `system.localizedString`,
+  `system.localizedStringWithFormat`/`localizedStandardStringWithFormat` (`%@`, `%d`, `%1$@`), `system.run`/`runOnce`
+  (só com `<options allow-external-scripts="yes">`; devolve o código de saída), `my.target` (`mountpoint`,
+  `systemVersion`, `availableKilobytes`, `receiptForIdentifier`), `my.result` (`type`, `title`, `message`),
+  `my.choice` e `choices.<id>` (`selected`, `enabled`, `visible`, `packageUpgradeAction`: `clean`, `installed`,
+  `upgrade`, `downgrade` ou `mixed`, pelos recibos do volume).
+- **Checagens**: os `<script>` rodam primeiro. `<options hostArchitectures>` (com `i386` valendo para Intel) e
+  `rootVolumeOnly`, `<domains>` para `CurrentUserHomeDirectory`, `<installation-check script>` com `<ram min-gb>`,
+  `<volume-check script>` com `<allowed-os-versions><os-version min before>`. Falso com `my.result.type` `Fatal`
+  (o padrão) recusa a instalação com a mensagem do script; `Warning` só avisa. O `systemVersion` de `/` é o sistema em
+  execução; o de outro volume vem do `System/Library/CoreServices/SystemVersion.plist` dele (sem o arquivo, é `null` e
+  `allowed-os-versions` recusa).
+- **Escolhas**: `start_selected`/`start_enabled`/`start_visible` dão o estado inicial e `selected`/`enabled`/`visible`
+  o final, cada um literal ou JavaScript; `pkg-ref active` desliga um pacote. Um pacote citado por escolhas vai se
+  alguma delas está marcada; um pacote que nenhuma escolha cita vai sempre. O `-applyChoiceChangesXML` não muda uma
+  escolha desabilitada, e o `-showChoicesXML` mostra o estado avaliado.
+- **Stubs honestos**: `system.applications.fromIdentifier`/`fromPID` devolvem `null` e `all()` devolve `[]` (o
+  installer não enumera processos); `system.ioregistry.*` devolve vazio; de um plist binário,
+  `plistAtPath`/`bundleAtPath` só leem o dicionário de cima com valores simples.
+- **Textos**: `system.localizedString` e os `...WithFormat` procuram a chave no
+  `Resources/<idioma>.lproj/Localizable.strings` do pacote (o idioma do `LANG`, depois `pt_BR`, `pt`, `en`,
+  `English`, `Base`), em UTF-8 ou UTF-16 com BOM; sem a chave, devolvem a própria chave.
+
+## Bundles relocáveis e plist binário (13 dez. 2026)
+
+- **`<relocate>`** do PackageInfo (o `pkgbuild` grava `BundleIsRelocatable` verdadeiro por padrão): para cada
+  `<relocate><bundle id>` com o `<bundle id path>` correspondente, o installer procura no volume de destino um bundle
+  com aquele `CFBundleIdentifier` (`Applications`, `Aplicativos`, `Users/*/Applications`, até três níveis, sem entrar
+  em bundles). Achando em outro lugar (o usuário moveu o app para uma subpasta), as entradas do Payload dentro do
+  bundle vão para lá; o resto do Payload continua no `install-location`.
+- **Info.plist binário** (`bplist00`, o que o Xcode grava): o motor lê o dicionário de cima (strings ASCII e UTF-16,
+  inteiros, reais, booleanos) para a relocação, para o pacote em pasta do formato antigo e para o
+  `bundleAtPath`/`plistAtPath`/`systemVersion` da Distribution.
+
 ## installer
 
 `-pkg`, `-target` (`/`, `LocalSystem`, `CurrentUserHomeDirectory`, `/Volumes/X` ou uma pasta), `-pkginfo`,
@@ -43,14 +92,29 @@ antigo dentro do kernel (`kernel/apps/pkgextract.c`) saiu.
 
 ## O que não faz
 
-- Os `installation-check`/`volume-check` em JavaScript da Distribution não são avaliados (tratados como aprovados).
+- O JavaScript da Distribution tem os limites listados acima (sem regex, `new`, classes; `system.applications` e
+  `system.ioregistry` vazios).
 - Sem root de verdade no mOS (a conta é 501), o dono dos arquivos do Payload fica com quem instala, e um script que
   exige root (chown, launchctl de sistema) pode falhar; quem resolve privilégios é a frente da Renata/Natalia.
-- Relocação de bundles (`relocatable`) não é feita: instala no `install-location`.
+- A relocação só procura o bundle em `Applications`, `Aplicativos` e `Users/*/Applications` do volume, até três
+  níveis (o macOS usa o Spotlight no volume inteiro).
 
 ## Testes
 
-`sh tools/installer_test.sh` (30 verificações, ASan/UBSan): pacote de componente com gzip, scripts com argumentos e
+`sh tools/installer_test.sh` (45 verificações, ASan/UBSan; 13 dez. 2026 no macOS do host, clang da Apple: 45/45).
+Os 11 casos novos cobrem a Distribution com JavaScript: `installation-check` falso recusa com a mensagem do script e
+verdadeiro instala; `start_selected` com `packageUpgradeAction` (a reinstalação pula a escolha); `hostArchitectures`
+que não é a da máquina recusa; `allowed-os-versions` recusa um volume com `SystemVersion.plist` 13.5 contra `min=14.0`
+e aceita contra `13.0`–`14`, junto com um `volume-check` em script; volume sem `SystemVersion.plist` recusado;
+`pkg-ref active` falso, escolha desabilitada que o `-applyChoiceChangesXML` não muda e `Warning` que só avisa;
+`SyntaxError` recusa. Mais três: o pacote relocável segue o bundle que está em `Applications/Utils` (Info.plist
+binário com UTF-16), sem bundle anterior instala no `install-location`, e o pacote em pasta com Info.plist binário.
+E o `localizedStringWithFormat` com um `Localizable.strings` em UTF-16. O interpretador tem o próprio teste: `cc -std=gnu11 -O1 -fsanitize=address,undefined
+tools/minijs_test.c -o /tmp/minijs_test -lm && /tmp/minijs_test` (90 casos, 90 ok no host). O `installer` e o
+`pkgutil` compilam com o `zig cc -target x86_64-macos` do `tools/build.sh`, e o `machocheck` dá 0 imports ausentes
+no `libSystem.mos` de referência; não rodaram na VM.
+
+Antes: `sh tools/installer_test.sh` (30 verificações, ASan/UBSan): pacote de componente com gzip, scripts com argumentos e
 ambiente e na ordem certa, modo/data/link do cpio, recibo, `pkgutil --pkgs/--pkg-info/regex`; product archive com
 Distribution, pbzx e escolha desligada; recusas (script com erro, caminho com `..`, checksum errado, pacote
 inexistente) sem deixar nada; `--forget`, `--expand`, `--payload-files`, `--check-signature`; formato antigo com

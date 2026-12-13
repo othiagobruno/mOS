@@ -157,17 +157,21 @@ Restos conhecidos: o `brew doctor` avisa que o sistema de arquivos diferencia ma
 macOS 14". Nenhum dos dois atrapalha a instalação de bottles. Casks, `brew update` (git do tap) e fórmulas compiladas
 do código-fonte (sem clang no mOS) ficam para depois.
 
-Faltam, na ordem em que o bash e o ruby tropeçam:
+Faltam, na ordem em que o bash e o ruby tropeçam. Situação revista em 13 dez. 2026 **só pela leitura do código**
+(nenhum item foi medido de novo na VM nesta revisão):
 
-1. **Grupos de processo e `SIGCHLD`** entregue ao pai (`setpgid`, `tcsetpgrp`), para o controle de jobs do bash.
+1. ~~**Grupos de processo e `SIGCHLD`**~~: `setpgid`/`getpgid`/`setsid`/`tcsetpgrp`/`tcgetpgrp`/`killpg` em
+   `userland/libsystem/pty.c`; o kernel manda `SIGCHLD` ao pai que tem tratador (`kernel/proc/process.c`).
 2. **Symlinks no VFS**: hoje são arquivos marcados no libSystem. Funciona para o brew, mas `rename`/`unlink` de pasta
    via link e `realpath` ainda não sabem deles.
-3. **Permissões gravadas**: `chmod`/`fchmod`/`umask`/`utimes` não persistem (o vnode não tem modo). O bit de execução é deduzido do conteúdo.
-4. **`access(X_OK)`** ainda só confere se o arquivo existe.
-5. **Descritores**: `fcntl` (`F_GETFL`, `FD_CLOEXEC`, `F_DUPFD`), `O_APPEND`/`O_EXCL`/`O_CLOEXEC`, `flock`, `select`/`poll` sobre pipes.
-6. **Terminal**: `isatty`, `tcgetattr`, `ioctl(TIOCGWINSZ)` no console (o brew mede a largura para as barras).
-7. **Ambiente de usuário**: `getpwuid`, `getuid`/`geteuid` estáveis, `$HOME`, `/etc/paths`.
-8. **`sysctl`/`uname`** coerentes com um macOS 14 Intel (o brew recusa macOS desconhecido).
+3. ~~**Permissões gravadas**~~: `chmod`/`fchmod` gravam o modo (`cx_perm_set` + `SYS_CHMOD`, `foundationsys.c`).
+4. ~~**`access(X_OK)`**~~: passa pelo kernel (`SYS_FSMETA`/`MOS_FSM_ACCESS`, `cx_access` em `libc.c`).
+5. **Descritores**: `fcntl` `F_GETFL` (modo de acesso por fd), `F_DUPFD`/`F_DUPFD_CLOEXEC` e `O_NONBLOCK` em socket
+   existem (`libc.c`). Continuam stub: `flock` e `lockf` (`cli.c`) devolvem 0 sem travar, e `F_SETLK`/`F_GETLK`
+   sempre conseguem / respondem "ninguém trava" (o kernel não tem trava de arquivo entre processos).
+6. ~~**Terminal**~~: `isatty`, `tcgetattr`, `ioctl(TIOCGWINSZ)` em `pty.c`.
+7. **Ambiente de usuário**: `getpwuid` existe (`extra.c`), mas `getpwnam` devolve sempre o usuário 501.
+8. ~~**`sysctl`/`uname`**~~: o `tools/brew-shims/sysctl` e o `sw_vers` respondem como um macOS 14.7.6 Intel.
 
 ## Ordem de ataque
 
