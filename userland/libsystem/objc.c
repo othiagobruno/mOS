@@ -29,6 +29,21 @@ SEL sel_registerName(const char *name) {
     return e->name;
 }
 SEL sel_getUid(const char *name) { return sel_registerName(name); }
+/* o seletor sem registrar: NULL se o nome nunca foi registrado */
+SEL sel_lookUpByName(const char *name) {
+    if (!name) return 0;
+    u32 h = strhash(name);
+    for (selent_t *e = sel_tab[h & 4095]; e; e = e->next)
+        if (e->hash == h && !strcmp(e->name, name)) return e->name;
+    return 0;
+}
+/* é um seletor registrado? (o ponteiro canônico, não só um nome igual) */
+BOOL sel_isMapped(SEL s) {
+    if (!s) return NO;
+    u32 h = strhash(s);
+    for (selent_t *e = sel_tab[h & 4095]; e; e = e->next) if (e->name == s) return YES;
+    return NO;
+}
 const char *sel_getName(SEL s) { return s ? s : "<null selector>"; }
 BOOL sel_isEqual(SEL a, SEL b) { return a == b; }
 
@@ -43,12 +58,15 @@ static cx_rw_t *rw_of(cx_class_t *c) {
     return rw && rw->magic == RW_MAGIC ? rw : 0;
 }
 
+/* objc_depura.c: gdb_objc_realized_classes e o contador de gerações (fraco: o teste de host liga só objc.c+objcrt.c) */
+void cx_objc_depura_classe(cx_class_t *c) __attribute__((weak));
 static void register_class(cx_class_t *c) {
     if (nclasses == capclasses) {
         capclasses = capclasses ? capclasses * 2 : 256;
         all_classes = realloc(all_classes, capclasses * sizeof *all_classes);
     }
     all_classes[nclasses++] = c;
+    if (cx_objc_depura_classe) cx_objc_depura_classe(c);
 }
 /* para objc_getClassList/objc_copyClassList (objcrt.c) */
 u32 cx_class_list(cx_class_t ***out) { if (out) *out = all_classes; return nclasses; }
@@ -428,28 +446,94 @@ static int class_forwards(cx_class_t *c) {
     return (a && a != (IMP)missing_imp) || (b && b != (IMP)missing_imp) || (d && d != (IMP)missing_imp);
 }
 
+/* objc_setForwardHandler: para onde vai a mensagem que ninguém entende (na Apple, o destino do _objc_msgForward;
+ * o CoreFoundation põe o dele). O padrão do mOS é o aviso + nil de sempre (missing_imp/missing_stret). */
+void *_objc_forward_handler = (void *)missing_imp;
+void *_objc_forward_stret_handler = (void *)missing_stret;
+void objc_setForwardHandler(void *fwd, void *fwd_stret) {
+    _objc_forward_handler = fwd ? fwd : (void *)missing_imp;
+    _objc_forward_stret_handler = fwd_stret ? fwd_stret : (void *)missing_stret;
+}
+
+/* instrumentObjcMessageSends(YES): cada envio vai para /tmp/msgSends-<pid> ("+|- Classe Classe-que-implementa
+ * seletor"), como na Apple. Liga e desliga em tempo de execução; desligado custa um teste por envio. */
+static volatile int msg_log_on;
+static int msg_log_fd = -1;
+int getpid(void);
+void instrumentObjcMessageSends(BOOL flag) {
+    if (flag && msg_log_fd < 0) {
+        char path[40] = "/tmp/msgSends-", dig[12];
+        u32 pid = (u32)getpid(), nd = 0, k = 14;
+        do { dig[nd++] = (char)('0' + pid % 10); pid /= 10; } while (pid && nd < 11);
+        while (nd) path[k++] = dig[--nd];
+        path[k] = 0;
+        msg_log_fd = open(path, MAC_O_WRONLY | MAC_O_CREAT | MAC_O_APPEND, 0644);
+    }
+    msg_log_on = flag && msg_log_fd >= 0;
+}
+static void msg_log(cx_class_t *c, SEL sel) {
+    static volatile int busy;
+    if (busy) return;                                    /* o próprio log não manda mensagens, mas evita reentrar */
+    busy = 1;
+    cx_rw_t *rw = rw_of(c);
+    cx_class_t *impl = c;
+    for (; impl; impl = impl->super) {
+        cx_rw_t *r = rw_of(impl);
+        u32 k = 0;
+        for (; r && k < r->nm; k++) if (r->m[k].sel == sel) break;
+        if (r && k < r->nm) break;
+    }
+    cx_fdprintf(msg_log_fd, "%c %s %s %s\n", rw && (rw->meta & 1) ? '+' : '-', rw ? rw->name : "?",
+                impl ? cx_class_name(impl) : "?", sel ? sel : "?");
+    busy = 0;
+}
+
 /* chamados por objc_msgSend (objc_msg.S) */
 IMP cx_msg_lookup(cx_class_t *c, SEL sel) {
+    if (msg_log_on) msg_log(c, sel);
     IMP i = cx_lookup(c, sel);
     if (!i) i = resolve_and_lookup(c, sel);
     if (i) return i;
     if (class_forwards(c)) return (IMP)_objc_msgForward;
-    return (IMP)missing_imp;
+    return (IMP)_objc_forward_handler;
 }
 IMP cx_msg_lookup_stret(cx_class_t *c, SEL sel) {
+    if (msg_log_on) msg_log(c, sel);
     IMP i = cx_lookup(c, sel);
     if (!i) i = resolve_and_lookup(c, sel);
-    return i ? i : (IMP)missing_stret;
+    return i ? i : (IMP)_objc_forward_stret_handler;
 }
 
 BOOL cx_responds(cx_class_t *c, SEL sel) { return cx_lookup(c, sel) != 0 || resolve_and_lookup(c, sel) != 0; }
 BOOL cx_is_subclass(cx_class_t *c, cx_class_t *of) { for (; c; c = c->super) if (c == of) return YES; return NO; }
+
+/* _objc_addWillInitializeClassFunc: avisados antes do +initialize de cada classe (e, no registro, das classes já
+ * inicializadas), como na Apple; até 32 funções */
+typedef void (*cx_willinit_t)(void *ctx, cx_class_t *cls);
+static struct { cx_willinit_t f; void *ctx; } willinit[32];
+static u32 nwillinit;
+static void will_initialize(cx_class_t *meta) {
+    for (u32 k = 0; k < nclasses; k++)
+        if (all_classes[k]->isa == meta) { for (u32 i = 0; i < nwillinit; i++) willinit[i].f(willinit[i].ctx, all_classes[k]); return; }
+}
+void _objc_addWillInitializeClassFunc(cx_willinit_t f, void *ctx) {
+    if (!f || nwillinit == 32) return;
+    u32 me = nwillinit;
+    willinit[me].f = f;
+    willinit[me].ctx = ctx;
+    nwillinit++;
+    for (u32 k = 0; k < nclasses; k++) {
+        cx_rw_t *mrw = rw_of(all_classes[k]->isa);
+        if (mrw && (mrw->meta & 2)) f(ctx, all_classes[k]);
+    }
+}
 
 /* +initialize: chamado uma vez, na primeira mensagem à classe */
 static void maybe_initialize(cx_class_t *meta) {
     cx_rw_t *mrw = rw_of(meta);
     if (!mrw || mrw->magic != RW_MAGIC || (mrw->meta & 2)) return;
     mrw->meta |= 2;
+    if (nwillinit) will_initialize(meta);
     SEL s = sel_registerName("initialize");
     for (u32 i = mrw->nm; i-- > 0;)
         if (mrw->m[i].sel == s) {
@@ -534,7 +618,15 @@ cx_mdesc_t *method_getDescription(cx_meth_t *m) {
     mdesc_tab[h].d.types = m->types;
     return &mdesc_tab[h].d;
 }
-IMP method_setImplementation(cx_meth_t *m, IMP imp) { IMP o = m->imp; m->imp = imp; flush_caches(); return o; }
+extern uintptr_t objc_debug_methodSetImplementationCallCount __attribute__((weak));   /* objc_depura.c */
+IMP method_setImplementation(cx_meth_t *m, IMP imp) {
+    if (!m) return 0;
+    IMP o = m->imp;
+    m->imp = imp;
+    if (&objc_debug_methodSetImplementationCallCount) __sync_fetch_and_add(&objc_debug_methodSetImplementationCallCount, 1);
+    flush_caches();
+    return o;
+}
 void method_exchangeImplementations(cx_meth_t *a, cx_meth_t *b) { IMP t = a->imp; a->imp = b->imp; b->imp = t; flush_caches(); }
 BOOL class_addMethod(cx_class_t *c, SEL s, IMP imp, const char *types) {
     cx_rw_t *rw = rw_of(c);
@@ -575,8 +667,47 @@ static const u8 *class_ro_of(cx_class_t *c) {
     u64 d = c->data & ~7ULL;
     return d >= 0x1000 ? (const u8 *)d : 0;
 }
-const u8 *class_getIvarLayout(cx_class_t *c) { const u8 *ro = class_ro_of(c); return ro ? *(const u8 *const *)(ro + 16) : 0; }
-const u8 *class_getWeakIvarLayout(cx_class_t *c) { const u8 *ro = class_ro_of(c); return ro ? *(const u8 *const *)(ro + 56) : 0; }
+/* class_setIvarLayout/class_setWeakIvarLayout: só em classe em construção (sem class_ro_t compilado), como na Apple;
+ * o layout fica numa tabela à parte (o rw do mOS não tem os campos) */
+static struct { cx_class_t *c; u8 *forte, *fraco; } *layouts;
+static u32 nlayouts, caplayouts;
+static u8 *layout_dup(const u8 *l) {
+    if (!l) return 0;
+    size_t n = 0;
+    while (l[n]) n++;
+    u8 *d = malloc(n + 1);
+    if (d) memcpy(d, l, n + 1);
+    return d;
+}
+static void layout_set(cx_class_t *c, const u8 *l, int fraco) {
+    if (!c) return;
+    if (class_ro_of(c)) { cx_fdprintf(2, "objc[mOS]: class_set%sIvarLayout em %s, que já está compilada: ignorado\n", fraco ? "Weak" : "", cx_class_name(c)); return; }
+    u32 i = 0;
+    while (i < nlayouts && layouts[i].c != c) i++;
+    if (i == nlayouts) {
+        if (nlayouts == caplayouts) {
+            u32 nc = caplayouts ? caplayouts * 2 : 16;
+            void *nl = realloc(layouts, nc * sizeof *layouts);
+            if (!nl) return;
+            layouts = nl;
+            caplayouts = nc;
+        }
+        layouts[i].c = c;
+        layouts[i].forte = layouts[i].fraco = 0;
+        nlayouts++;
+    }
+    u8 **slot = fraco ? &layouts[i].fraco : &layouts[i].forte;
+    free(*slot);
+    *slot = layout_dup(l);
+}
+static const u8 *layout_get(cx_class_t *c, int fraco) {
+    for (u32 i = 0; i < nlayouts; i++) if (layouts[i].c == c) return fraco ? layouts[i].fraco : layouts[i].forte;
+    return 0;
+}
+void class_setIvarLayout(cx_class_t *c, const u8 *layout) { layout_set(c, layout, 0); }
+void class_setWeakIvarLayout(cx_class_t *c, const u8 *layout) { layout_set(c, layout, 1); }
+const u8 *class_getIvarLayout(cx_class_t *c) { const u8 *ro = class_ro_of(c); return ro ? *(const u8 *const *)(ro + 16) : layout_get(c, 0); }
+const u8 *class_getWeakIvarLayout(cx_class_t *c) { const u8 *ro = class_ro_of(c); return ro ? *(const u8 *const *)(ro + 56) : layout_get(c, 1); }
 
 /* ================================================================ o que o runtime Swift (com interop ObjC) chama
  * Ver docs/swift-objc-runtime.md, fase 1. A metadata de uma classe Swift começa com os mesmos 5 words do
@@ -595,6 +726,26 @@ cx_class_t *_objc_realizeClassFromSwift(cx_class_t *c, const void *previously) {
 }
 cx_class_t *objc_readClassPair(cx_class_t *c, const void *image_info) { (void)image_info; return _objc_realizeClassFromSwift(c, 0); }
 int _objc_supportsLazyRealization(void) { return 1; }
+/* limpa os caches de métodos (o mOS não tem cache por classe separado do global: limpa todos, como cls == Nil) */
+void _objc_flush_caches(cx_class_t *cls) { (void)cls; flush_caches(); }
+/* inicialização do runtime (na Apple, o libSystem a chama; no mOS, cx_start já liga por cx_objc_boot) */
+void _objc_init(void) { if (!objc_ready) cx_objc_boot(0, 0); }
+void _objcInit(void) { _objc_init(); }
+/* objc_loadClassref: a classe de uma classref, realizada. Classref com o bit 0 ligado aponta para um stub de classe
+ * Swift {isa = 1, inicializador}: o inicializador devolve a classe, que fica gravada na classref. */
+typedef cx_class_t *(*cx_stub_init_t)(cx_class_t *cls, void *arg);
+cx_class_t *objc_loadClassref(cx_class_t **ref) {
+    if (!ref) return 0;
+    cx_class_t *c = *ref;
+    if ((u64)c & 1) {
+        const u64 *stub = (const u64 *)((u64)c & ~1ULL);
+        cx_stub_init_t init = (cx_stub_init_t)stub[1];
+        c = init ? init((cx_class_t *)stub, 0) : 0;
+        if (c) *ref = c;
+    }
+    if (c && !rw_of(c)) realize(c);
+    return c;
+}
 int cx_is_crr(id o) { return is_crr(o); }
 
 /* ganchos: o Swift procura classes pelo nome mangled (objc_getClass("_TtC...")) e dá nome a imagens */
@@ -763,9 +914,13 @@ id cx_cxx_construct(id o) {
     if (lrw) lrw->cxx_ctor = any ? 2 : 1;
     return o;
 }
+/* _objc_setBadAllocHandler: chamado quando a alocação de uma instância falha (o padrão é devolver nil) */
+typedef id (*cx_badalloc_t)(cx_class_t *cls);
+static cx_badalloc_t badalloc;
+void _objc_setBadAllocHandler(cx_badalloc_t h) { badalloc = h; }
 static id new_obj(cx_class_t *cls, u64 size) {
     u8 *b = calloc(1, 16 + size);
-    if (!b) return 0;
+    if (!b) return badalloc ? badalloc(cls) : 0;
     objhdr_t *h = (objhdr_t *)b;
     h->magic = OBJ_MAGIC;
     h->rc = 1;
@@ -868,16 +1023,58 @@ id objc_retain(id o) {
     else if (is_crr(o)) crr_send(o, "retain");
     return o;
 }
+/* _class_setCustomDeallocInitiation: a classe (e as subclasses) recebe -_objc_initiateDealloc em vez de -dealloc
+ * quando a contagem chega a zero, e decide quando desalocar (ex.: na thread certa) */
+static cx_class_t *cdi_tab[64];
+static u32 ncdi;
+void _class_setCustomDeallocInitiation(cx_class_t *c) {
+    if (!c || ncdi == 64) return;
+    for (u32 i = 0; i < ncdi; i++) if (cdi_tab[i] == c) return;
+    cdi_tab[ncdi++] = c;
+}
+static int has_cdi(cx_class_t *c) {
+    for (; c; c = c->super) for (u32 i = 0; i < ncdi; i++) if (cdi_tab[i] == c) return 1;
+    return 0;
+}
+#define DEALLOCATING 0x3FFFFFFF                    /* rc durante o dealloc: evita re-entrada */
+static void send_dealloc(id o) {
+    const char *s = ncdi && has_cdi(o->isa) ? "_objc_initiateDealloc" : "dealloc";
+    ((void (*)(id, SEL))objc_msgSend)(o, sel_registerName(s));
+}
 void objc_release(id o) {
     if (IS_HEAP_BLOCK(o)) { _Block_release(o); return; }
     if (cx_is_dispatch_object(o)) { cx_dispatch_release(o); return; }
     objhdr_t *h = hdr(o);
     if (!h) { if (is_crr(o)) crr_send(o, "release"); return; }
     if (__sync_sub_and_fetch(&h->rc, 1) == 0) {
-        h->rc = 0x3FFFFFFF;                        /* evita re-entrada durante o dealloc */
-        ((void (*)(id, SEL))objc_msgSend)(o, sel_registerName("dealloc"));
+        h->rc = DEALLOCATING;
+        send_dealloc(o);
     }
 }
+/* ---- as versões raiz (o -retain/-release do NSObject sem RR próprio): só o cabeçalho do objeto; objetos sem
+ * cabeçalho (constantes, classes) são imortais */
+id _objc_rootRetain(id o) { objhdr_t *h = hdr(o); if (h) __sync_fetch_and_add(&h->rc, 1); return o; }
+/* YES = chegou a zero e o objeto passou a "desalocando": quem chama faz o dealloc */
+BOOL _objc_rootReleaseWasZero(id o) {
+    objhdr_t *h = hdr(o);
+    if (!h || __sync_sub_and_fetch(&h->rc, 1) != 0) return NO;
+    h->rc = DEALLOCATING;
+    return YES;
+}
+void _objc_rootRelease(id o) { if (_objc_rootReleaseWasZero(o)) send_dealloc(o); }
+u64 _objc_rootRetainCount(id o) { objhdr_t *h = hdr(o); return h ? (u64)h->rc : 1; }
+BOOL _objc_rootIsDeallocating(id o) { objhdr_t *h = hdr(o); return h && h->rc >= 0x20000000 ? YES : NO; }
+BOOL _objc_rootTryRetain(id o) {
+    objhdr_t *h = hdr(o);
+    if (!h) return YES;
+    for (;;) {
+        i32 rc = h->rc;
+        if (rc <= 0 || rc >= 0x20000000) return NO;      /* já desalocando */
+        if (__sync_bool_compare_and_swap(&h->rc, rc, rc + 1)) return YES;
+    }
+}
+void cx_object_free(id o);
+void _objc_rootDealloc(id o) { cx_object_free(o); }
 i32 cx_retain_count(id o) {
     if (cx_is_dispatch_object(o)) { long n = cx_dispatch_retain_count(o); return n > 0x7FFFFFFF ? 0x7FFFFFFF : (i32)n; }
     objhdr_t *h = hdr(o);
@@ -963,6 +1160,15 @@ void objc_autoreleasePoolPop(void *m) {
 }
 void *_objc_autoreleasePoolPush(void) { return objc_autoreleasePoolPush(); }
 void _objc_autoreleasePoolPop(void *p) { objc_autoreleasePoolPop(p); }
+/* o conteúdo do pool desta thread, no stderr (o OBJC_PRINT_POOL_HIGHWATER/`_objc_autoreleasePoolPrint` da Apple) */
+void _objc_autoreleasePoolPrint(void) {
+    arpool_t *p = my_pool();
+    cx_fdprintf(2, "objc[mOS]: ##############\nobjc[mOS]: AUTORELEASE POOLS desta thread\nobjc[mOS]: %llu objetos no pool\n",
+                (unsigned long long)(p ? p->n : 0));
+    for (u64 i = 0; p && i < p->n; i++)
+        cx_fdprintf(2, "objc[mOS]: [%llu] %p %s\n", (unsigned long long)i, (void *)p->v[i], object_getClassName(p->v[i]));
+    cx_fdprintf(2, "objc[mOS]: ##############\n");
+}
 id objc_retainAutorelease(id o) { return objc_autorelease(objc_retain(o)); }
 id objc_retainAutoreleasedReturnValue(id o) { return objc_retain(o); }
 id objc_claimAutoreleasedReturnValue(id o) { return objc_retain(o); }
@@ -971,7 +1177,15 @@ id objc_autoreleaseReturnValue(id o) { return objc_autorelease(o); }
 id objc_retainAutoreleaseReturnValue(id o) { return objc_autorelease(objc_retain(o)); }
 void objc_storeStrong(id *loc, id v) { objc_retain(v); id old = *loc; *loc = v; objc_release(old); }int objc_sync_enter(id o) { (void)o; return 0; }
 int objc_sync_exit(id o) { (void)o; return 0; }
-void objc_enumerationMutation(id o) { cx_fdprintf(2, "coleção alterada durante a enumeração (%s)\n", object_getClassName(o)); abort(); }
+/* @synchronized não bloqueia no mOS (objc_sync_enter acima): a tentativa sempre consegue, OBJC_SYNC_SUCCESS */
+int objc_sync_try_enter(id o) { return objc_sync_enter(o); }
+static void (*mutation_handler)(id);
+void objc_setEnumerationMutationHandler(void (*h)(id)) { mutation_handler = h; }
+void objc_enumerationMutation(id o) {
+    if (mutation_handler) { mutation_handler(o); return; }
+    cx_fdprintf(2, "coleção alterada durante a enumeração (%s)\n", object_getClassName(o));
+    abort();
+}
 /* objc_exception_throw/rethrow, objc_begin/end_catch, objc_terminate e __objc_personality_v0: objc_exc.c */
 
 /* atalhos que o clang moderno emite no lugar de mensagens */
@@ -1239,3 +1453,11 @@ void cx_objc_boot(u64 sects, u64 n) {
     }
     if (n) cx_objc_init_image(sects, n);
 }
+
+/* _objc_atfork_*: o libSystem os chama em volta do fork (pthread_atfork), para o filho não herdar uma trava do
+ * runtime presa por outra thread: a das referências fracas (aqui) e a do objcrt.c (protocolos, associados) */
+void cx_objcrt_lock(void);
+void cx_objcrt_unlock(void);
+void _objc_atfork_prepare(void) { wl(); cx_objcrt_lock(); }
+void _objc_atfork_parent(void) { cx_objcrt_unlock(); wu(); }
+void _objc_atfork_child(void) { cx_objcrt_unlock(); wu(); }

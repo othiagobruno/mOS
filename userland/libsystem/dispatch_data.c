@@ -38,16 +38,26 @@ void *dispatch_get_main_queue(void);
 const void *_dispatch_data_destructor_free = (const void *)1;
 const void *_dispatch_data_destructor_munmap = (const void *)2;
 const void *_dispatch_data_destructor_none = (const void *)3;
+/* DISPATCH_DATA_DESTRUCTOR_VM_DEALLOCATE (data_private.h): o buffer veio do vm_allocate */
+const void *_dispatch_data_destructor_vm_deallocate = (const void *)4;
 /* dispatch_data_empty = &_dispatch_data_empty */
 dp_obj_t _dispatch_data_empty = {OS_dispatch_data_c, DP_MAGIC, DK_DATA, -1, 0, 0, 0, 0, 0, 0};
 #define EMPTY ((void *)&_dispatch_data_empty)
 
 int munmap(void *a, size_t n);
+#ifdef MOS_HOST_TEST
+static void vm_free(const void *buf, size_t n) { munmap((void *)buf, n); }
+#else
+extern unsigned mach_task_self_;
+int vm_deallocate(unsigned task, u64 addr, u64 size);
+static void vm_free(const void *buf, size_t n) { vm_deallocate(mach_task_self_, (u64)(unsigned long)buf, n); }
+#endif
 static void run_destructor(void *b) { DP_RUN_BLOCK(b); _Block_release(b); }
 static void destroy(const void *buf, size_t n, void *queue, void *destructor) {
     if (!destructor || destructor == (void *)&_dispatch_data_destructor_none || destructor == (void *)3) return;
     if (destructor == (void *)&_dispatch_data_destructor_free || destructor == (void *)1) { free((void *)buf); return; }
     if (destructor == (void *)&_dispatch_data_destructor_munmap || destructor == (void *)2) { munmap((void *)buf, n); return; }
+    if (destructor == (void *)&_dispatch_data_destructor_vm_deallocate || destructor == (void *)4) { vm_free(buf, n); return; }
     void *b = _Block_copy(destructor);
     if (queue) dispatch_async_f(queue, b, run_destructor);
     else run_destructor(b);

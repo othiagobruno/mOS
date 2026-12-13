@@ -43,6 +43,14 @@ static inline int dp_thread(void *(*f)(void *), void *arg) {
     if (!r) pthread_detach(t);
     return r;
 }
+/* thread com o pthread_attr_t de quem pediu (a raiz pthread do dispatch.c); attr NULL = padrão */
+#define DP_PTHREAD_ATTR_SIZE sizeof(pthread_attr_t)
+static inline int dp_thread_attr(void *(*f)(void *), void *arg, const void *attr) {
+    pthread_t t;
+    int r = pthread_create(&t, (const pthread_attr_t *)attr, f, arg);
+    if (!r) pthread_detach(t);
+    return r;
+}
 static inline int dp_ncpu(void) { long n = sysconf(_SC_NPROCESSORS_ONLN); return n > 0 ? (int)n : 1; }
 static inline int dp_is_main(void) { return host_is_main(); }
 static inline void dp_yield(void) { sched_yield(); }
@@ -82,6 +90,14 @@ static inline void dp_wake(volatile int *a, int n) { cx_futex_wake(a, n); }
 static inline int dp_thread(void *(*f)(void *), void *arg) {
     unsigned long t;
     int r = pthread_create(&t, 0, f, arg);
+    if (!r) pthread_detach(t);
+    return r;
+}
+/* pthread_attr_t do macOS: 64 bytes (__sig + __opaque[56]), o formato que o pthread_create do libSystem lê */
+#define DP_PTHREAD_ATTR_SIZE 64
+static inline int dp_thread_attr(void *(*f)(void *), void *arg, const void *attr) {
+    unsigned long t;
+    int r = pthread_create(&t, attr, f, arg);
     if (!r) pthread_detach(t);
     return r;
 }

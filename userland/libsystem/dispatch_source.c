@@ -16,7 +16,7 @@ extern char OS_dispatch_source_c[] __asm__("OBJC_CLASS_$_OS_dispatch_source");
 
 /* símbolos dos tipos (DISPATCH_SOURCE_TYPE_X = &_dispatch_source_type_x) */
 enum { ST_DATA_ADD = 1, ST_DATA_OR, ST_DATA_REPLACE, ST_MACH_SEND, ST_MACH_RECV, ST_MEMORYPRESSURE, ST_PROC, ST_READ,
-       ST_SIGNAL, ST_TIMER, ST_VNODE, ST_WRITE };
+       ST_SIGNAL, ST_TIMER, ST_VNODE, ST_WRITE, ST_INTERVAL, ST_VM };
 typedef struct { long kind; long reserved; } dp_stype_t;
 const dp_stype_t _dispatch_source_type_data_add = {ST_DATA_ADD, 0};
 const dp_stype_t _dispatch_source_type_data_or = {ST_DATA_OR, 0};
@@ -30,6 +30,24 @@ const dp_stype_t _dispatch_source_type_signal = {ST_SIGNAL, 0};
 const dp_stype_t _dispatch_source_type_timer = {ST_TIMER, 0};
 const dp_stype_t _dispatch_source_type_vnode = {ST_VNODE, 0};
 const dp_stype_t _dispatch_source_type_write = {ST_WRITE, 0};
+/* tipos SPI (source_private.h):
+ *  - MEMORYSTATUS: os níveis NORMAL/WARN/CRITICAL (1, 2, 4) são os mesmos da pressão de memória; os bits de limite
+ *    por processo (0x10, 0x20) e de status (0xf0000000) nunca chegam, o kernel do mOS não tem esse limite.
+ *  - VM (obsoleto, DISPATCH_VM_PRESSURE): vira pressão de memória com WARN|CRITICAL, como no libdispatch atual.
+ *  - INTERVAL: timer periódico alinhado em fase (múltiplos do intervalo no relógio de uptime); o handle é o intervalo
+ *    em ms, ou em quadros de 1/60 s com DISPATCH_INTERVAL_UI_ANIMATION (0x20000) na máscara; folga de meio intervalo
+ *    (um quadro na animação).
+ *  - SOCK, VFS, NW_CHANNEL, EXCLAVES_NOTIFICATION: eventos que o kernel do mOS não gera (estado de socket do kqueue
+ *    EVFILT_SOCK, montagens EVFILT_FS, canais do Skywalk, exclaves). Tipo 0: dispatch_source_create devolve NULL,
+ *    o retorno documentado para um tipo que o sistema não suporta. */
+const dp_stype_t _dispatch_source_type_memorystatus = {ST_MEMORYPRESSURE, 0};
+const dp_stype_t _dispatch_source_type_vm = {ST_VM, 0};
+const dp_stype_t _dispatch_source_type_interval = {ST_INTERVAL, 0};
+const dp_stype_t _dispatch_source_type_sock = {0, 0};
+const dp_stype_t _dispatch_source_type_vfs = {0, 0};
+const dp_stype_t _dispatch_source_type_nw_channel = {0, 0};
+const dp_stype_t _dispatch_source_type_exclaves_notification = {0, 0};
+#define INTERVAL_UI_ANIMATION 0x20000ul
 
 #define PROC_EXIT 0x80000000ul
 #define VN_DELETE 0x1ul
@@ -134,6 +152,7 @@ typedef struct dp_source {
     int armed;                         /* item do handler a caminho da fila */
     volatile int canceled;
     int cancel_sent, started, in_monitor;
+    volatile int cancel_done;          /* o cancel handler já rodou (dispatch_source_cancel_and_wait) */
     u64 t_next, t_interval, t_leeway;
     int t_gen;
     dp_timer_t *t_entry;
@@ -169,6 +188,8 @@ static void src_cancel_run(void *p) {
     if (rb) _Block_release(rb);
     call_handler(s, b, f);
     if (b) _Block_release(b);
+    s->cancel_done = 1;
+    dp_wake(&s->cancel_done, 0x7fffffff);
     cx_dispatch_release(s);
 }
 static void src_send_cancel_locked(dp_source_t *s) {
@@ -221,8 +242,15 @@ static void src_merge(dp_source_t *s, unsigned long v, int op) {
 void *dispatch_source_create(const void *type, unsigned long handle, unsigned long mask, void *queue) {
     if (!type) return 0;
     int t = (int)((const dp_stype_t *)type)->kind;
-    if (t < ST_DATA_ADD || t > ST_WRITE) return 0;
-    switch (t) {
+    if (t < ST_DATA_ADD || t > ST_VM) return 0;
+    u64 iv = 0;
+    if (t == ST_VM) { if (handle) return 0; t = ST_MEMORYPRESSURE; mask = 2 | 4; }
+    else if (t == ST_INTERVAL) {
+        if (!handle || (mask & ~(TIMER_STRICT | INTERVAL_UI_ANIMATION))) return 0;
+        iv = (u64)handle * ((mask & INTERVAL_UI_ANIMATION) ? 16666667ull : 1000000ull);
+        t = ST_TIMER;
+    }
+    else switch (t) {
     case ST_DATA_ADD: case ST_DATA_OR: case ST_DATA_REPLACE: case ST_MEMORYPRESSURE: if (handle) return 0; break;
     case ST_SIGNAL: if (handle == 0 || handle >= 65 || mask) return 0; break;
     case ST_READ: case ST_WRITE: if ((long)handle < 0 || mask) return 0; break;
@@ -238,6 +266,12 @@ void *dispatch_source_create(const void *type, unsigned long handle, unsigned lo
     cx_dispatch_retain(tq);
     s->h.tq = tq;
     s->t_next = ~0ull;
+    if (iv) {                                              /* INTERVAL: o próximo múltiplo do intervalo */
+        u64 now = dp_now_ns();
+        s->t_next = (now / iv + 1) * iv;
+        s->t_interval = iv;
+        s->t_leeway = (mask & INTERVAL_UI_ANIMATION) ? 16666667ull : iv / 2;
+    }
     return s;
 }
 
@@ -492,3 +526,19 @@ static void monitor_remove(dp_source_t *s) {
     dp_unlock(&mon_lock);
     if (found) cx_dispatch_release(s);
 }
+
+/* ------------------------------------------------------------------ SPI */
+int cx_dispatch_on_queue(void *q);   /* dispatch.c */
+/* cancela e espera o cancel handler terminar. Na própria fila de destino a espera travaria (o handler roda nela):
+ * ali só cancela, e o handler roda logo depois do item atual. Fonte nunca ativada não tem handler a esperar. */
+void dispatch_source_cancel_and_wait(void *p) {
+    if (!is_src(p)) return;
+    dp_source_t *s = p;
+    cx_dispatch_retain(s);
+    dispatch_source_cancel(s);
+    if (s->started && !cx_dispatch_on_queue(s->h.tq))
+        while (!s->cancel_done) dp_wait(&s->cancel_done, 0, -1);
+    cx_dispatch_release(s);
+}
+/* timer de um CFRunLoopTimer feito sobre uma fonte: o mesmo que dispatch_source_set_timer */
+void _dispatch_source_set_runloop_timer_4CF(void *p, u64 start, u64 interval, u64 leeway) { dispatch_source_set_timer(p, start, interval, leeway); }

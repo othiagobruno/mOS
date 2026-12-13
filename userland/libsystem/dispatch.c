@@ -1366,7 +1366,7 @@ typedef struct dp_ptroot {
     void *configure;
     dp_hooks_t hooks;
     int has_attr;
-    unsigned char attr[DP_PTHREAD_ATTR_SIZE];
+    unsigned char attr[DP_PTHREAD_ATTR_SIZE] __attribute__((aligned(16)));
 } dp_ptroot_t;
 static void pt_dispose(dp_obj_t *h) {
     dp_queue_t *q = (dp_queue_t *)h;
@@ -1589,3 +1589,5 @@ _Bool dispatch_time_to_nsecs(u64 t, unsigned *clock, u64 *nsecs) {
     if (nsecs) *nsecs = v;
     return 1;
 }
+/* para dispatch_source.c (cancel_and_wait): a thread atual está na fila q (ou num destino dela)? */
+int cx_dispatch_on_queue(void *q) { return q && is_obj(q) && on_queue(q); }

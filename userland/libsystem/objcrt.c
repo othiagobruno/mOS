@@ -612,3 +612,68 @@ BOOL imp_removeBlock(IMP imp) {
 void _objc_msgForward_stret(void *ret, id self, SEL sel, ...) { (void)self; (void)sel; if (ret) memset(ret, 0, 32); }
 
 /* typeinfo das exceções ObjC (objc_ehtype_vtable, OBJC_EHTYPE_id): objc_exc.c */
+
+/* ================================================================ o que faltava da API (onda 2 de cobertura) */
+/* trava do objcrt.c para os _objc_atfork_* (objc.c) */
+void cx_objcrt_lock(void) { lk(); }
+void cx_objcrt_unlock(void) { ul(); }
+
+/* tipos estendidos do método (com as classes dos objetos, "@\"NSString\"16@0:8"): vêm de extendedMethodTypes do
+ * protocol_t, um por método na ordem instância obrigatória, classe obrigatória, instância opcional, classe opcional.
+ * Protocolo sem a tabela (compilado antigo, criado em tempo de execução): os tipos comuns. Procura nos herdados. */
+static u32 ml_count(const u8 *ml) { return ml ? *(const u32 *)(ml + 4) : 0; }
+static long ml_index(const u8 *ml, const char *sel) {
+    if (!ml) return -1;
+    u32 es = *(const u32 *)ml & 0xFFFC, n = *(const u32 *)(ml + 4);
+    for (u32 i = 0; i < n; i++) {
+        const char *nm = *(const char *const *)(ml + 8 + (u64)i * es);
+        if (nm && !strcmp(nm, sel)) return (long)i;
+    }
+    return -1;
+}
+const char *_protocol_getMethodTypeEncoding(proto_t *p, SEL sel, BOOL required, BOOL instance) {
+    if (!p || !sel) return 0;
+    const u8 *lists[4] = { p->inst, p->cls, p->opt_inst, p->opt_cls };
+    u32 which = (required ? 0 : 2) + (instance ? 0 : 1), base = 0;
+    for (u32 i = 0; i < which; i++) base += ml_count(lists[i]);
+    long idx = ml_index(lists[which], sel);
+    if (idx >= 0) {
+        const char **ext = p->size >= sizeof(proto_t) + sizeof(const char **) ? ((proto_ext_t *)p)->ext : 0;
+        if (ext && ext[base + (u32)idx]) return ext[base + (u32)idx];
+        u32 es = *(const u32 *)lists[which] & 0xFFFC;
+        return *(const char *const *)(lists[which] + 8 + (u64)idx * es + 8);
+    }
+    for (u64 i = 0; p->protocols && i < p->protocols->count; i++) {
+        const char *t = _protocol_getMethodTypeEncoding(p->protocols->list[i], sel, required, instance);
+        if (t) return t;
+    }
+    return 0;
+}
+
+/* class_replaceProperty: troca os atributos da propriedade da classe; se ela não existe, acrescenta */
+BOOL class_addProperty(cx_class_t *c, const char *name, const void *attrs, u32 n);
+void class_replaceProperty(cx_class_t *c, const char *name, const void *attrs, u32 n) {
+    cx_rw_t *rw = rw_of(c);
+    if (!rw || !name) return;
+    for (u32 i = 0; i < rw->nprops; i++)
+        if (rw->props[i].name && !strcmp(rw->props[i].name, name)) {
+            char *copy = calloc(1, (n ? n : 0) + 1);
+            if (!copy) return;
+            if (attrs && n) memcpy(copy, attrs, n);
+            rw->props[i].attrs = copy;              /* o anterior pode ser do binário: não é liberado */
+            return;
+        }
+    class_addProperty(c, name, attrs, n);
+}
+
+/* classes realizadas: no mOS toda classe registrada já está realizada (as Swift pendentes ficam de fora até o uso) */
+cx_class_t **objc_copyRealizedClassList(u32 *count) {
+    cx_class_t **all;
+    u32 n = cx_class_list(&all), k = 0;
+    cx_class_t **out = calloc(n + 1, sizeof *out);
+    for (u32 i = 0; out && i < n; i++) if (rw_of(all[i])) out[k++] = all[i];
+    if (count) *count = out ? k : 0;
+    return out;
+}
+/* a versão "tenta a trava" do lldb: o runtime do mOS não trava a lista de classes, então sempre consegue */
+cx_class_t **_objc_getRealizedClassList_trylock(u32 *count) { return objc_copyRealizedClassList(count); }

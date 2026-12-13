@@ -625,9 +625,6 @@ char *yperr_string(int e) {
 }
 /* XDR: sem cliente RPC não há fluxo para codificar; os filtros devolvem FALSE (o nis do Python só os passa ao
  * clnt_call, que não chega a existir) */
-int xdr_string(void *x, char **s, u32 max) { (void)x; (void)s; (void)max; return 0; }
-int xdr_pointer(void *x, char **p, u32 size, void *proc) { (void)x; (void)p; (void)size; (void)proc; return 0; }
-int xdr_enum(void *x, int *e) { (void)x; (void)e; return 0; }
 int xdr_void(void) { return 1; }
 static char rpc_err[128];
 void *clnt_create(const char *host, u32 prog, u32 vers, const char *proto) {
