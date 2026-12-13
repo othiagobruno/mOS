@@ -332,8 +332,10 @@ static id w_init_with_ref(id self, SEL c, id ref) {
 }
 
 /* ================================================================ registro */
+void cx_ax_chart_init(void);
 void cx_appkit_privado_init(void) {
     cx_class_t *k;
+    cx_ax_chart_init();   /* ax_chart.c: descritores de gráfico do Accessibility */
     if ((k = kls("NSWindow"))) {
         if (!cx_responds(k, sel_registerName("windowRef"))) ADD(k, "windowRef", w_window_ref);
         if (!cx_responds(k, sel_registerName("initWithWindowRef:"))) ADD(k, "initWithWindowRef:", w_init_with_ref);
