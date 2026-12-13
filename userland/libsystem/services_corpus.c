@@ -3,7 +3,7 @@
  * (docs/lacunas/: leonardo, larissa, natalia, patricia, otavio):
  *   - OpenCL: nenhuma plataforma (CL_PLATFORM_NOT_FOUND_KHR); o app cai no caminho de CPU;
  *   - vmnet: sem a extensão de virtualização (VMNET_FAILURE; o Hypervisor fica em hypervisor.c);
- *   - PC/SC (cartões inteligentes): SCARD_E_NO_SERVICE; libpcap: sem dispositivo de captura;
+ *   - libpcap: sem dispositivo de captura (o PC/SC fica em pcsc.c);
  *   - libxar: arquivo sem assinatura; Network.framework (nw_framer): sem protocolo próprio;
  *   - DNS-SD: o mDNSResponder não roda (kDNSServiceErr_ServiceNotRunning, igual ao bunsys.c);
  *   - GLU (gluCheckExtension, gluUnProject) e VNImageRectForNormalizedRect: matemática de verdade;
@@ -177,30 +177,7 @@ u32 vmnet_write(void *iface, void *pkts, int *count) { (void)iface; (void)pkts; 
 u32 vmnet_interface_set_event_callback(void *iface, u32 mask, void *queue, void *cb) { (void)iface; (void)mask; (void)queue; (void)cb; return VMNET_FAILURE; }
 void *vmnet_copy_shared_interface_list(void) { return 0; }
 
-/* ================================================================ PC/SC, libpcap, libxar */
-#define SCARD_E_NO_SERVICE ((i32)0x8010001D)
-#define SCARD_E_INVALID_HANDLE ((i32)0x80100003)
-i32 SCardEstablishContext(u32 scope, const void *r1, const void *r2, i32 *ctx) { (void)scope; (void)r1; (void)r2; if (ctx) *ctx = 0; return SCARD_E_NO_SERVICE; }
-i32 SCardReleaseContext(i32 ctx) { (void)ctx; return SCARD_E_INVALID_HANDLE; }
-i32 SCardIsValidContext(i32 ctx) { (void)ctx; return SCARD_E_INVALID_HANDLE; }
-i32 SCardListReaders(i32 ctx, const char *groups, char *readers, u32 *len) { (void)ctx; (void)groups; (void)readers; if (len) *len = 0; return SCARD_E_NO_SERVICE; }
-i32 SCardConnect(i32 ctx, const char *reader, u32 share, u32 proto, i32 *card, u32 *active) {
-    (void)ctx; (void)reader; (void)share; (void)proto; if (card) *card = 0; if (active) *active = 0; return SCARD_E_NO_SERVICE;
-}
-i32 SCardReconnect(i32 card, u32 share, u32 proto, u32 init, u32 *active) { (void)card; (void)share; (void)proto; (void)init; if (active) *active = 0; return SCARD_E_INVALID_HANDLE; }
-i32 SCardDisconnect(i32 card, u32 disp) { (void)card; (void)disp; return SCARD_E_INVALID_HANDLE; }
-i32 SCardBeginTransaction(i32 card) { (void)card; return SCARD_E_INVALID_HANDLE; }
-i32 SCardEndTransaction(i32 card, u32 disp) { (void)card; (void)disp; return SCARD_E_INVALID_HANDLE; }
-i32 SCardStatus(i32 card, char *names, u32 *nlen, u32 *state, u32 *proto, u8 *atr, u32 *atrlen) {
-    (void)card; (void)names; if (nlen) *nlen = 0; if (state) *state = 0; if (proto) *proto = 0; (void)atr; if (atrlen) *atrlen = 0;
-    return SCARD_E_INVALID_HANDLE;
-}
-i32 SCardGetStatusChange(i32 ctx, u32 timeout, void *readers, u32 n) { (void)ctx; (void)timeout; (void)readers; (void)n; return SCARD_E_NO_SERVICE; }
-i32 SCardTransmit(i32 card, const void *spci, const u8 *in, u32 inlen, void *rpci, u8 *out, u32 *outlen) {
-    (void)card; (void)spci; (void)in; (void)inlen; (void)rpci; (void)out; if (outlen) *outlen = 0; return SCARD_E_INVALID_HANDLE;
-}
-i32 SCardGetAttrib(i32 card, u32 id, u8 *attr, u32 *len) { (void)card; (void)id; (void)attr; if (len) *len = 0; return SCARD_E_INVALID_HANDLE; }
-i32 SCardCancel(i32 ctx) { (void)ctx; return SCARD_E_INVALID_HANDLE; }
+/* ================================================================ libpcap, libxar (o PC/SC fica em pcsc.c) */
 /* libpcap: sem BPF no mOS. pcap_create devolve NULL com a mensagem no errbuf (PCAP_ERRBUF_SIZE = 256) */
 #define PCAP_ERRBUF_SIZE 256
 static const char pcap_msg[] = "captura de pacotes indisponível no mOS (sem /dev/bpf)";

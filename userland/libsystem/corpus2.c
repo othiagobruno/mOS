@@ -1058,11 +1058,6 @@ int SLPSPostEventRecordTo(const void *psn, const u8 *bytes) { (void)psn; (void)b
 int pm_sample_task(u32 task, void *out, u64 now, u32 flags) { (void)task; (void)now; (void)flags; if (out) memset(out, 0, 64); return 5; }   /* KERN_FAILURE */
 double pm_energy_impact(const void *sample) { (void)sample; return 0.0; }
 void exsltRegisterAll(void) {}
-i32 SCardControl132(i32 card, u32 code, const void *in, u32 inlen, void *out, u32 outlen, u32 *ret) {
-    (void)card; (void)code; (void)in; (void)inlen; (void)out; (void)outlen;
-    if (ret) *ret = 0;
-    return (i32)0x80100003;                                              /* SCARD_E_INVALID_HANDLE */
-}
 int MACaptionAppearanceGetDisplayType(int domain) { (void)domain; return 0; }   /* kMACaptionAppearanceDisplayTypeForcedOnly */
 /* "00-1a-7d-da-71-13" ou com ':' -> BluetoothDeviceAddress (6 bytes) */
 int IOBluetoothNSStringToDeviceAddress(id s, u8 *addr) {
