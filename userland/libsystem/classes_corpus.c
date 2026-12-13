@@ -132,10 +132,9 @@ extern cx_class_t NSConstantString_c __asm__("__CFConstantStringClassReference")
     /* hardware e serviços sem equivalente no mOS */ \
     X(IOUSBHostObject, "NSObject") X(IOUSBHostDevice, "IOUSBHostObject") X(IOUSBHostInterface, "IOUSBHostObject") \
     X(IOUSBHostControllerInterface, "NSObject") X(IOUSBHostCIEndpointStateMachine, "NSObject") \
-    X(IOUSBHostCIDeviceStateMachine, "NSObject") X(IOBluetoothDevicePair, "NSObject") \
-    X(PGDeviceDescriptor, "NSObject") X(PGDisplayDescriptor, "NSObject") X(PGDisplayMode, "NSObject") \
+    X(IOUSBHostCIDeviceStateMachine, "NSObject") \
     X(TKSmartCardSlotManager, "NSObject") X(TKSmartCard, "NSObject") \
-    X(CMMotionManager, "NSObject") X(CMAltimeter, "NSObject") X(CBBlueLightClient, "NSObject") X(CBTrueToneClient, "NSObject") \
+    X(CMMotionManager, "NSObject") X(CMAltimeter, "NSObject") \
     X(AUGenericView, "NSView") X(AUPannerView, "NSView") X(APSConnection, "NSObject") X(APSURLTokenInfo, "NSObject") \
     X(INStartCallIntent, "INIntent") X(INSearchForMessagesIntent, "INIntent") \
     X(SecKeyProxy, "NSObject") X(SFAuthorization, "NSObject") X(RPSystemBroadcastPickerView, "NSView") \
@@ -205,6 +204,10 @@ void cx_corpus_classes_init(void) {
     cx_class_t *ob = cx_class_named("NSObject");
     static int done;
     if (done++) return;
+    /* frameworks de hardware que saíram desta tabela e têm arquivo próprio (corewlan.c, paravirtgfx.c,
+     * corebrightness.c, iobluetooth.c); cada init é idempotente */
+    { extern void cx_corewlan_init(void), cx_paravirtgfx_init(void), cx_corebrightness_init(void), cx_iobluetooth_init(void);
+      cx_corewlan_init(); cx_paravirtgfx_init(); cx_corebrightness_init(); cx_iobluetooth_init(); }
     for (size_t i = 0; i < sizeof tab / sizeof *tab; i++) {
         cx_class_t *s = cx_class_named(tab[i].super);
         cx_define_class(tab[i].c, tab[i].m, tab[i].name, s ? s : ob, EXTRA);
