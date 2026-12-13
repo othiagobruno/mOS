@@ -483,7 +483,7 @@ echo "==> NaturalLanguage: NLTokenizer/NLTagger (teste de host; só no macOS, co
 ht "$ROOT/tools/naturallanguage_host_test.sh" ht_bash "$OUT/naturallanguage-host-test"
 echo "==> libresolv: ns_initparse/ns_parserr (teste de host)"
 ht "$ROOT/tools/resolv_ns_test.sh" ht_bash "$OUT/resolv-ns-test"
-echo "==> libarchive do mOS: tar gzip/bzip2 contra o tar do host (teste de host)"
+echo "==> libarchive do mOS: tar/zip/cpio/ar com filtros, disco e match, contra o libarchive e as ferramentas do host (teste de host)"
 ht "$ROOT/tools/libarchive_mos_test.sh" ht_bash "$OUT/libarchive-mos-test"
 echo "==> libbz2 do mOS: compressor (bzip2_enc.c) contra o libbz2 do host (teste de host)"
 ht "$ROOT/tools/bzip2_enc_hosttest.sh" ht_bash "$OUT/bzip2-enc-hosttest"
