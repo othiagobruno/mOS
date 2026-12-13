@@ -1,10 +1,10 @@
 # Stubs restantes da frente Foundation/CoreFoundation
 
-Gerado por `tools/fdn-inventario.py` a partir de `sys_zerados.c`. Total: **107**.
+Gerado por `tools/fdn-inventario.py` a partir de `sys_zerados.c`. Total: **96**.
 
 | Grupo | Quantidade |
 |---|---:|
-| extensões | 22 |
+| extensões | 15 |
 | PredicateExpressions | 9 |
 | FloatingPointFormatStyle | 9 |
 | NSNotificationCenter | 9 |
@@ -13,7 +13,6 @@ Gerado por `tools/fdn-inventario.py` a partir de `sys_zerados.c`. Total: **107**
 | KeyPathComparator | 5 |
 | NumberFormatStyleConfiguration | 5 |
 | NSProgress | 5 |
-| AttributedString | 4 |
 | NSFileHandle | 4 |
 | NSKeyedUnarchiver | 3 |
 | ListFormatStyle | 2 |
@@ -30,7 +29,7 @@ Gerado por `tools/fdn-inventario.py` a partir de `sys_zerados.c`. Total: **107**
 | NSKeyedArchiver | 1 |
 | NSObject | 1 |
 
-## extensões (22)
+## extensões (15)
 
 - `$s11Compression12OutputFilterC5writeyyxSgK10Foundation12DataProtocolRzlFTj`  
   dispatch thunk of Compression.OutputFilter.write<A where A: Foundation.DataProtocol>(A?) throws -> ()
@@ -44,26 +43,12 @@ Gerado por `tools/fdn-inventario.py` a partir de `sys_zerados.c`. Total: **107**
   Network.NWConnection.receive(minimumIncompleteLength: Swift.Int, maximumLength: Swift.Int, completion: (Foundation.Data?, Network.NWConnection.ContentContext?, Swift.Bool, Network.NWError?) -> ()) -> ()
 - `$s8Dispatch0A4DataV10Foundation0B8ProtocolADMc`  
   protocol conformance descriptor for Dispatch.DispatchData : Foundation.DataProtocol in Foundation
-- `$sSS10FoundationE17LocalizationValueV19StringInterpolationV06appendE0_9specifieryx_SStAA18_FormatSpecifiableRzlF`  
-  (extension in Foundation):Swift.String.LocalizationValue.StringInterpolation.appendInterpolation<A where A: Foundation._FormatSpecifiable>(_: A, specifier: Swift.String) -> ()
-- `$sSS10FoundationE17LocalizationValueV19StringInterpolationV06appendE0yySSF`  
-  (extension in Foundation):Swift.String.LocalizationValue.StringInterpolation.appendInterpolation(Swift.String) -> ()
-- `$sSS10FoundationE17LocalizationValueV19StringInterpolationV13appendLiteralyySSF`  
-  (extension in Foundation):Swift.String.LocalizationValue.StringInterpolation.appendLiteral(Swift.String) -> ()
-- `$sSS10FoundationE17LocalizationValueV19StringInterpolationV15literalCapacity18interpolationCountAESi_SitcfC`  
-  (extension in Foundation):Swift.String.LocalizationValue.StringInterpolation.init(literalCapacity: Swift.Int, interpolationCount: Swift.Int) -> (extension in Foundation):Swift.String.LocalizationValue.StringInterpolation
-- `$sSS10FoundationE17LocalizationValueV19StringInterpolationVMa`  
-  type metadata accessor for (extension in Foundation):Swift.String.LocalizationValue.StringInterpolation
-- `$sSS10FoundationE17LocalizationValueV19stringInterpolationA2C06StringE0V_tcfC`  
-  (extension in Foundation):Swift.String.LocalizationValue.init(stringInterpolation: (extension in Foundation):Swift.String.LocalizationValue.StringInterpolation) -> (extension in Foundation):Swift.String.LocalizationValue
 - `$sSayxGs7CVarArg10FoundationMc`  
   protocol conformance descriptor for [A] : Swift.CVarArg in Foundation
 - `$sSci10Foundations5UInt8V7ElementRtzrlE5linesAA17AsyncLineSequenceVyxGvg`  
   (extension in Foundation):Swift.AsyncSequence< where A.Element == Swift.UInt8>.lines.getter : Foundation.AsyncLineSequence<A>
 - `$sShyxGs7CVarArg10FoundationMc`  
   protocol conformance descriptor for Swift.Set<A> : Swift.CVarArg in Foundation
-- `$sSi10Foundation18_FormatSpecifiableAAWP`  
-  protocol witness table for Swift.Int : Foundation._FormatSpecifiable in Foundation
 - `$sSy10FoundationE17applyingTransform_7reverseSSSgSo08NSStringC0a_SbtF`  
   (extension in Foundation):Swift.StringProtocol.applyingTransform(_: __C.NSStringTransform, reverse: Swift.Bool) -> Swift.String?
 - `$ss8DurationV10FoundationE15TimeFormatStyleV7PatternV12minuteSecond17padMinuteToLength017fractionalSecondsL0015roundFractionalN0AGSi_Sis25FloatingPointRoundingRuleOtFZ`  
@@ -210,17 +195,6 @@ Gerado por `tools/fdn-inventario.py` a partir de `sys_zerados.c`. Total: **107**
   (extension in Foundation):__C.NSProgress.estimatedTimeRemaining.getter : Swift.Double?
 - `$sSo10NSProgressC10FoundationE22estimatedTimeRemainingSdSgvs`  
   (extension in Foundation):__C.NSProgress.estimatedTimeRemaining.setter : Swift.Double?
-
-## AttributedString (4)
-
-- `$s10Foundation16AttributedStringV17FormattingOptionsVMa`  
-  type metadata accessor for Foundation.AttributedString.FormattingOptions
-- `$s10Foundation16AttributedStringV17FormattingOptionsVMn`  
-  nominal type descriptor for Foundation.AttributedString.FormattingOptions
-- `$s10Foundation16AttributedStringV17FormattingOptionsVs10SetAlgebraAAMc`  
-  protocol conformance descriptor for Foundation.AttributedString.FormattingOptions : Swift.SetAlgebra in Foundation
-- `$s10Foundation16AttributedStringV9localized7options5table6bundle6locale7commentACSSAAE17LocalizationValueV_AC17FormattingOptionsVSSSgSo8NSBundleCSgAA6LocaleVSgs06StaticC0VSgtcfC`  
-  Foundation.AttributedString.init(localized: (extension in Foundation):Swift.String.LocalizationValue, options: Foundation.AttributedString.FormattingOptions, table: Swift.String?, bundle: __C.NSBundle?, locale: Foundation.Locale?, comment: Swift.StaticString?) -> Foundation.AttributedString
 
 ## NSFileHandle (4)
 

@@ -90,8 +90,11 @@ extension Locale {
         return out
     }
 
-    /// códigos ISO 4217 em uso
-    public static var isoCurrencyCodes: [String] { _mosISOCurrencyCodes }
+    /// códigos ISO 4217 em uso (os da ICU; sem a ICU carregada, a tabela abaixo)
+    public static var isoCurrencyCodes: [String] {
+        let a = _mosStrings(NSLocale.isoCurrencyCodes)
+        return a.isEmpty ? _mosISOCurrencyCodes : a
+    }
     public static var commonISOCurrencyCodes: [String] {
         ["AUD", "BRL", "CAD", "CHF", "CNY", "EUR", "GBP", "HKD", "INR", "JPY", "KRW", "MXN", "NOK", "NZD", "SEK", "USD"]
     }

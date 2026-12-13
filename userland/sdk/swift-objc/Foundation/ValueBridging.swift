@@ -120,9 +120,9 @@ extension UUID: _ObjectiveCBridgeable {
 // MARK: - Locale <-> NSLocale
 
 extension Locale: _ObjectiveCBridgeable {
-    // o NSLocale do mOS só tem o atual (currentLocale/systemLocale); o identificador viaja na volta
+    // o NSLocale do libSystem (fdn_i18n.c) guarda o identificador: a ponte vai e volta com ele
     @_semantics("convertToObjectiveC")
-    public func _bridgeToObjectiveC() -> NSLocale { NSLocale.current }
+    public func _bridgeToObjectiveC() -> NSLocale { NSLocale(localeIdentifier: _mosNSString(identifier)) }
 
     public static func _forceBridgeFromObjectiveC(_ x: NSLocale, result: inout Locale?) {
         result = Locale(identifier: _mosString(x.localeIdentifier))

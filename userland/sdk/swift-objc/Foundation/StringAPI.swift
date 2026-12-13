@@ -322,12 +322,7 @@ extension String {
         self = String(data: d, encoding: .utf8) ?? String(data: d, encoding: .isoLatin1) ?? ""
     }
 
-    /// texto localizável (SwiftUI/Text); o mOS não traduz, guarda o literal
-    public struct LocalizationValue: Equatable, ExpressibleByStringInterpolation, Sendable {
-        internal var _key: String
-        public init(stringLiteral value: String) { _key = value }
-        public init(_ value: String) { _key = value }
-    }
+    // String.LocalizationValue e String(localized:): Localization.swift
 }
 
 extension String {

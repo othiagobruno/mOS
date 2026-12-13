@@ -255,13 +255,55 @@ FOUNDATION_EXPORT NSErrorUserInfoKey const NSURLErrorFailingURLStringErrorKey;
 @interface NSLocale : NSObject <NSCopying, NSSecureCoding>
 @property (class, readonly, copy) NSLocale *currentLocale;
 @property (readonly, copy) NSString *localeIdentifier;
+/* fdn_i18n.c (ICU): os do Locale/Locale.Language do overlay (CalendarLocale.swift) */
++ (instancetype)localeWithLocaleIdentifier:(NSString *)ident;
+@property (class, readonly, copy) NSArray<NSString *> *availableLocaleIdentifiers;
+@property (class, readonly, copy) NSArray<NSString *> *ISOLanguageCodes;
+@property (class, readonly, copy) NSArray<NSString *> *ISOCountryCodes;
+@property (class, readonly, copy) NSArray<NSString *> *ISOCurrencyCodes;
++ (NSDictionary<NSString *, NSString *> *)componentsFromLocaleIdentifier:(NSString *)string;
++ (NSString *)canonicalLanguageIdentifierFromString:(NSString *)string;
++ (uint32_t)windowsLocaleCodeFromLocaleIdentifier:(NSString *)localeIdentifier;
++ (nullable NSString *)localeIdentifierFromWindowsLocaleCode:(uint32_t)lcid;
 @end
+
+/* NSLocale.LanguageDirection: o tipo de Locale.Language.characterDirection (o mangling é So27NSLocaleLanguageDirectionV) */
+typedef enum __attribute__((enum_extensibility(open))) NS_SWIFT_NAME(NSLocale.LanguageDirection) NSLocaleLanguageDirection : NSUInteger {
+    NSLocaleLanguageDirectionUnknown = 0,
+    NSLocaleLanguageDirectionLeftToRight = 1,
+    NSLocaleLanguageDirectionRightToLeft = 2,
+    NSLocaleLanguageDirectionTopToBottom = 3,
+    NSLocaleLanguageDirectionBottomToTop = 4
+} NSLocaleLanguageDirection;
+
+@interface NSLocale (NSLocaleLanguageDirection)
++ (NSLocaleLanguageDirection)characterDirectionForLanguage:(NSString *)isoLangCode;
++ (NSLocaleLanguageDirection)lineDirectionForLanguage:(NSString *)isoLangCode;
+@end
+
+/* as provas de idioma de Locale.Language.maximalIdentifier/minimalIdentifier (ICU uloc_addLikelySubtags e
+ * uloc_minimizeSubtags), no formato BCP 47 ("zh-Hant-TW"); fdn_i18n.c */
+FOUNDATION_EXPORT NSString *_MOSLocaleLikelySubtags(NSString *identifier, BOOL maximize);
 
 @interface NSTimeZone : NSObject <NSCopying, NSSecureCoding>
 + (nullable instancetype)timeZoneWithName:(NSString *)tzName;
 + (instancetype)timeZoneForSecondsFromGMT:(NSInteger)seconds;
 @property (readonly, copy) NSString *name;
 @property (readonly) NSInteger secondsFromGMT;
+@property (class, readonly, copy) NSArray<NSString *> *knownTimeZoneNames;
+@end
+
+typedef enum __attribute__((enum_extensibility(open))) NS_SWIFT_NAME(NSTimeZone.NameStyle) NSTimeZoneNameStyle : NSInteger {
+    NSTimeZoneNameStyleStandard = 0,
+    NSTimeZoneNameStyleShortStandard = 1,
+    NSTimeZoneNameStyleDaylightSaving = 2,
+    NSTimeZoneNameStyleShortDaylightSaving = 3,
+    NSTimeZoneNameStyleGeneric = 4,
+    NSTimeZoneNameStyleShortGeneric = 5
+} NSTimeZoneNameStyle;
+
+@interface NSTimeZone (NSTimeZoneNameStyle)
+- (nullable NSString *)localizedName:(NSTimeZoneNameStyle)style locale:(nullable NSLocale *)locale;
 @end
 
 /* NSDateComponents (bridging de DateComponents) e NSFileHandle (FileHandle.write(contentsOf:)): o helper "Computer Use"

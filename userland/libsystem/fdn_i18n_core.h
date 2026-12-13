@@ -14,6 +14,9 @@ enum { FDN_LP_LANGUAGE, FDN_LP_SCRIPT, FDN_LP_REGION, FDN_LP_VARIANT, FDN_LP_CAL
        FDN_LP_CURRENCY, FDN_LP_NUMBERS, FDN_LP_BASE };
 int fdn_loc_canonical(const char *in, char *out, int cap);          /* "pt-BR" -> "pt_BR"; keywords em @ */
 int fdn_loc_language_tag(const char *in, char *out, int cap);       /* "pt_BR" -> "pt-BR" */
+int fdn_loc_likely(const char *in, int maximize, char *out, int cap); /* "zh_TW" -> "zh-Hant-TW" */
+unsigned fdn_loc_lcid(const char *in);                             /* LCID do Windows; 0 = sem */
+int fdn_loc_from_lcid(unsigned lcid, char *out, int cap);          /* 0 = LCID desconhecido */
 int fdn_locale_part(const char *loc, int part, char *out, int cap);    /* "" quando não há */
 int fdn_loc_with_keyword(const char *loc, const char *key, const char *val, char *out, int cap);
 enum { FDN_LD_IDENT, FDN_LD_LANGUAGE, FDN_LD_REGION, FDN_LD_SCRIPT, FDN_LD_VARIANT, FDN_LD_CALENDAR,
