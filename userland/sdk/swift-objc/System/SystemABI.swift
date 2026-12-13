@@ -14,3 +14,15 @@ extension FileDescriptor {
         _read(into: buffer, retryOnInterrupt: retryOnInterrupt)
     }
 }
+
+extension FileDescriptor {
+    // FileDescriptor.duplicate(as:retryOnInterrupt:) é @_alwaysEmitIntoClient e chama este nome; no System do
+    // macOS 11-14 ele tinha `throws` (o erro vinha no Result do mesmo jeito)
+    @_silgen_name("$s6System14FileDescriptorV10_duplicate2as16retryOnInterrupts6ResultOyAcA5ErrnoVGACSg_SbtKF")
+    @usableFromInline
+    internal func _mosDuplicateThrowingABI(
+        as target: FileDescriptor?, retryOnInterrupt: Bool
+    ) throws -> Result<FileDescriptor, Errno> {
+        _duplicate(as: target, retryOnInterrupt: retryOnInterrupt)
+    }
+}

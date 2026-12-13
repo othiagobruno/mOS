@@ -336,7 +336,8 @@ if [ -d "$syroot/Sources/System" ]; then
         [ -n "$v" ] && syav+=(-enable-experimental-feature "AvailabilityMacro=System ${v%%|*}:${v#*|}")
     done < "$syroot/Package.swift"
     mapfile -t f < <(find "$syroot/Sources/System" -name '*.swift' | sort)
-    f+=("$root/userland/sdk/swift-objc/System/SystemABI.swift")   # nomes da ABI antiga do System do macOS
+    f+=("$root/userland/sdk/swift-objc/System/SystemABI.swift"           # nomes da ABI antiga do System do macOS
+        "$root/userland/sdk/swift-objc/System/SensitiveRawBuffer.swift")  # API do macOS 27 que o swift-system não tem
     # CSystem: o módulo C do swift-system (só cabeçalhos no Darwin; o shims.c é para Linux/BSD)
     build_mod System 5 1 -- -autolink-force-load -I "$syroot/Sources/CSystem/include" -D SYSTEM_PACKAGE_DARWIN "${syav[@]}" -- "${f[@]}"
 fi
@@ -378,16 +379,22 @@ if [ -f "$out/_RegexParser.o" ] && [ -f "$out/_StringProcessing.o" ]; then
     link_dylib libswift_StringProcessing "$out/_StringProcessing.o" "$out"/_CUnicode_*.o "$dest/libswift_RegexParser.dylib"
     [ -f "$out/RegexBuilder.o" ] && link_dylib libswiftRegexBuilder "$out/RegexBuilder.o" "$dest/libswift_StringProcessing.dylib" "$dest/libswift_RegexParser.dylib"
 fi
-# System.framework: o caminho do macOS 11+ (o app pede /System/Library/Frameworks/System.framework/Versions/A/System)
+# System: /usr/lib/swift/libswiftSystem.dylib, o install name do libswiftSystem.tbd do SDK (os apps do corpus pedem
+# esse). O System.framework (o app do SDK do macOS 11 pede /System/Library/Frameworks/System.framework/Versions/A/System)
+# é uma casca que reexporta a libswiftSystem: uma cópia separada duplicaria os metadados dos tipos no processo que
+# carregasse as duas. O zig não aceita -reexport_library; tools/macho-reexport.py troca o LC_LOAD_DYLIB.
 if [ $fails -eq 0 ] && [ -f "$out/System.o" ]; then
+    link_dylib libswiftSystem "$out/System.o"
     sysfw="$objc/dylib/System/Library/Frameworks/System.framework/Versions/A"
     mkdir -p "$sysfw"
-    if zig_link "$zig" c++ -target "$zt" -shared -o "$sysfw/System" \
-        -Wl,-install_name,/System/Library/Frameworks/System.framework/Versions/A/System -Wl,-undefined,dynamic_lookup \
-        "$out/System.o" "${base_dylibs[@]}"; then
+    printf 'void _mos_system_framework_casca(void) {}\n' > "$out/System-casca.c"
+    if [ -f "$dest/libswiftSystem.dylib" ] && zig_link "$zig" cc -target "$zt" -shared -o "$sysfw/System" \
+        -Wl,-install_name,/System/Library/Frameworks/System.framework/Versions/A/System \
+        "$out/System-casca.c" "$dest/libswiftSystem.dylib" &&
+        python3 "$root/tools/macho-reexport.py" "$sysfw/System" /usr/lib/swift/libswiftSystem.dylib; then
         ln -sfn A "$objc/dylib/System/Library/Frameworks/System.framework/Versions/Current"
         ln -sfn Versions/Current/System "$objc/dylib/System/Library/Frameworks/System.framework/System"
-        echo "System.framework: $(wc -c < "$sysfw/System") bytes"
+        echo "System.framework: $(wc -c < "$sysfw/System") bytes (reexporta libswiftSystem)"
     else
         echo "System.framework: FALHOU no link"; fails=$((fails + 1))
     fi
@@ -423,14 +430,13 @@ if [ $fails -eq 0 ] && { [ -f "$out/Foundation.swiftmodule" ] || [ -d "$out/Foun
     fi
 fi
 
-# ---- _System_Foundation: a ponte FilePath <-> URL (FilePath(URL)), que precisa do System e do Foundation
-if [ $fails -eq 0 ] && [ -f "$out/System.o" ] && [ -f "$dest/libswiftFoundation.dylib" ]; then
-    if build_mod _System_Foundation 5 1 -- -autolink-force-load -- "$root/userland/sdk/swift-objc/System/SystemFoundation.swift" &&
-        want _System_Foundation; then
-        # o zig só liga entradas com extensão conhecida: uma cópia .dylib do System.framework (o LC_ID_DYLIB dela é o
-        # caminho do framework, então o LC_LOAD_DYLIB da ponte sai certo)
-        cp -f "$objc/dylib/System/Library/Frameworks/System.framework/Versions/A/System" "$out/System-link.dylib"
-        link_dylib libswift_System_Foundation "$out/_System_Foundation.o" "$dest/libswiftFoundation.dylib" "$out/System-link.dylib"
+# ---- _System_Foundation: a ponte FilePath <-> URL (FilePath(URL)), que precisa do System e do Foundation. O nome da
+# dylib e o -module-link-name são os do SDK (libswiftSystem_Foundation.tbd, swiftinterface do _System_Foundation)
+if [ $fails -eq 0 ] && [ -f "$dest/libswiftSystem.dylib" ] && [ -f "$dest/libswiftFoundation.dylib" ]; then
+    if build_mod _System_Foundation 5 1 -- -autolink-force-load -module-link-name swiftSystem_Foundation -- \
+        "$root/userland/sdk/swift-objc/System/SystemFoundation.swift" && want _System_Foundation; then
+        rm -f "$dest/libswift_System_Foundation.dylib"   # nome antigo desta cadeia
+        link_dylib libswiftSystem_Foundation "$out/_System_Foundation.o" "$dest/libswiftFoundation.dylib" "$dest/libswiftSystem.dylib"
     fi
 fi
 
