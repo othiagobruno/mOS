@@ -282,3 +282,40 @@ Ordenados pelo número de apps que pedem o símbolo. Gerado por `tools/corpus/ha
 | libswiftIOKit.dylib | `_$s5IOKit20kIOReturnNoResourcess5Int32Vvg` | 1 | coconutbattery |
 | libswiftIOKit.dylib | `_$s5IOKit21kIOReturnNotPermitteds5Int32Vvg` | 1 | raycast |
 | libswiftIOKit.dylib | `_$s5IOKit22kIOReturnNotPrivilegeds5Int32Vvg` | 1 | aldente |
+
+## Estado na árvore (2026-12-13, branch `claude/pend-larissa`)
+
+Esta seção não vem do `harness.py`: a tabela acima é a medição do corpus (libSystem `3f6c15e1`, 2026-11-21) e sai
+de novo na próxima medição. Conferência feita contra o fonte, símbolo a símbolo:
+
+- **161** dos 275 já existiam no `build/libSystem.mos` de referência (build anterior a este branch).
+- **113** dos 114 restantes passaram a ter definição no fonte. 26 deles já estavam no fonte antes deste branch; os
+  outros 87 entraram aqui. Cada arquivo novo ou mudado compila para x86_64 e para arm64 (`zig cc`, mesmos flags do
+  `tools/build.sh`), e o `nm` dos objetos lista os nomes. **O libSystem inteiro não foi refeito, o machocheck não foi
+  rodado de novo e nada foi executado no QEMU nem no PC.**
+- **1** fica de fora: `VZVirtioSocketDevice.connect(toPort:completionHandler:)` do overlay Swift. O `Result` dele tem
+  duas cargas (a conexão e o erro), e o leiaute depende dos bits livres dos ponteiros. Sem o compilador Swift para
+  conferir, não dá para escrever esse leiaute em C com segurança.
+
+| framework | arquivo | o que faz | real ou stub |
+|---|---|---|---|
+| libswiftIOKit | `iokit_swift.c` | getters Swift dos 52 `kIOReturn*` do `IOReturn.h` (os 9 do corpus entre eles) | real: os valores do SDK |
+| Hypervisor | `hypervisor.c` | API x86 inteira do `hv.h`/`hv_vmx.h` (VM, vCPU, memória, APIC/IOAPIC/ATPIC, VMX, shadow VMCS) | stub honesto: `HV_UNSUPPORTED` e saídas zeradas, como num Mac sem VMX (`kern.hv_support = 0`); `hv_tsc_clock` lê `rdtsc`/`cntvct_el0` de verdade |
+| PCSC | `pcsc.c` | winscard inteiro, `g_rgSCardT0/T1/RawPci`, `pcsc_stringify_error`, `SCardControl`, `SCardListReaderGroups`, `SCardSetAttrib` | real: PCI e mensagens de erro; stub: sem `pcscd`, `SCardEstablishContext` dá `SCARD_E_NO_SERVICE`, o resto `SCARD_E_INVALID_HANDLE` |
+| MultitouchSupport | `multitouch.c` | `MTDevice*`, `MTActuator*`, `MTActuation*`, `mt_CreateSavedNameForDevice` | stub: lista de dispositivos vazia (CFArray de verdade), criação devolve NULL, status `kIOReturnNoDevice` |
+| IOUSBHost | `iousbhost.c` | as 21 chaves NSString do `IOUSBHostDefinitions.h`, `IOUSBHostErrorDomain`, `IOUSBHostDefaultControlCompletionTimeout` | real: as strings do IOKit (`idVendor`, `bcdDevice`, `locationID`...) |
+| MachineSettings | `iokit_hid.c` | `getEVSHandle` | stub: `MACH_PORT_NULL` |
+| IOKit (IOPM) | `iokit_energia.c` | `IOPMConnection*` (criar, notificação, fila, run loop, ack, soltar, capacidades), `IOPMCopyActivePMPreferences`, `IOPMCopySystemPowerSettings`, `IOPMSetSystemPowerSetting` | real nos dados: só "AC Power", temporizadores 0, sono desligado. Stub nos eventos: o processo não recebe sono/despertar, então o handler nunca é chamado. Gravar dá `kIOReturnNotPrivileged` ou `kIOReturnUnsupported` |
+| IOKit (IOHIDEventSystemClient) | `iohid_eventsystem.c` | `RegisterEventBlock`, `RegisterPropertyChangedCallback`, matching block, `IOHIDEventGetType/TimeStamp/SenderID/ScrollMomentum`, `IOHIDEventSetFloatValue`, `CopyServiceForRegistryID` | real: tipo, tempo e remetente do evento, `SetFloatValue` grava o campo, `SetMatchingMultiple` casa com qualquer dicionário do array, `CopyServiceForRegistryID` acha o teclado e o apontador. Stub: os blocos ficam guardados e não são chamados, porque o window server não entrega eventos crus |
+| Virtualization | `virtualization_fw.c`, `Virtualization.m`, `vz_policy.h` | as 18 classes novas (porta serial, som virtio, socket, compartilhamento, rede em ponte, stub GDB) também no fallback do libSystem; overlay Swift `start/pause/resume(completionHandler:)` | stub honesto: o closure recebe `.failure` com o mesmo NSError "não suportado" do método ObjC |
+
+Os stubs que estavam espalhados em `services_corpus.c` (hv_, SCard), `corpus2.c` (hv fpstate, SCardControl132,
+MultitouchSupport, IOHIDEventSystemClient) e `cg_corpus.c` (IOHIDEventSystemClient) foram para os arquivos acima. O
+conjunto de exports desses arquivos foi comparado antes e depois: nenhum símbolo sumiu e nenhum ficou definido em
+dois arquivos.
+
+Testes rodados no macOS (host): `tools/services_corpus_hosttest.sh` (18/18 ok), `tools/test-vz.sh` (56 checks,
+41 classes nos dois slices). Também uma conferência avulsa de `pcsc.c` e `hypervisor.c` linkados no host: as PCI,
+`pcsc_stringify_error` (código conhecido e desconhecido), `SCARD_E_NO_SERVICE` com o contexto zerado e
+`HV_UNSUPPORTED`. Essa conferência não está no repositório. O overlay Swift só foi conferido no disassembly (closure
+chamado com o NSError em `rdi` e o contexto em `r13`); nenhum binário Swift o chamou.
