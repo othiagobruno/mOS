@@ -120,7 +120,14 @@ enum {
     MOS_VM_SETLIMIT,       /* (pid, MiB) -> 0 | -ESRCH | -EPERM          limite de footprint (memorystatus); 0 = nenhum */
     MOS_VM_SETJPRIO,       /* (pid, 0..210) -> 0 | -ESRCH | -EPERM       prioridade de jetsam (JETSAM_PRIORITY_*) */
     MOS_VM_FOOTPRINT,      /* (pid) -> bytes | -ESRCH                    residente + comprimido (phys_footprint) */
+    MOS_VM_CLOCK,          /* (0) -> ns desde o boot (sem a trava grande); (1, mos_clock_t*) -> 0   mach_absolute_time */
 };
+/* MOS_VM_CLOCK, 1 (kernel/arch/clock.c). source 2 = TSC invariante: ns = base_ns + ((rdtsc - tsc0) * mult) >> 32 (produto
+ * de 128 bits), lido no próprio processo sem syscall. source 1 = HPET, 0 = tique de 1 ms: peça (0) a cada leitura. */
+typedef struct {
+    unsigned int source, pad;
+    unsigned long long tsc0, mult, base_ns, now_ns;
+} mos_clock_t;
 typedef struct { unsigned long long cur, max; } mos_rlim_t;
 typedef struct {
     unsigned long long page_size, total_pages, free_pages;

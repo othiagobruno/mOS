@@ -1827,10 +1827,39 @@ int gettimeofday(mac_timeval_t *tv, void *tz) {
     if (tv) { tv->tv_sec = (long)(rt / 1000); tv->tv_usec = (int)(rt % 1000) * 1000; }
     return 0;
 }
+/* Relógio monotônico em ns (kernel/arch/clock.c). Com TSC invariante o kernel passa tsc0/mult uma vez e a leitura é um
+ * rdtsc aqui mesmo, como o commpage do macOS x86; senão SYS_VMCTL MOS_VM_CLOCK (caminho rápido, sem a trava grande).
+ * Antes era o SYS_TIME em ms: mach_absolute_time só andava de ms em ms. */
+static u64 cx_mono_ns(void) {
+#if defined(__x86_64__)
+    static volatile int st;                  /* 0 = não perguntou, 1 = TSC, 2 = syscall */
+    static mos_clock_t ck;
+    if (!st) {
+        mos_clock_t c;
+        int v = 2;
+        if (SYS3(SYS_VMCTL, MOS_VM_CLOCK, 1, &c) == 0 && c.source == 2 && c.mult) { ck = c; v = 1; }
+        __atomic_store_n(&st, v, __ATOMIC_RELEASE);
+    }
+    if (__atomic_load_n(&st, __ATOMIC_ACQUIRE) == 1) {
+        u32 lo, hi;
+        __asm__ volatile("rdtsc" : "=a"(lo), "=d"(hi));
+        u64 d = ((u64)hi << 32 | lo) - ck.tsc0;
+        return ck.base_ns + (u64)(((unsigned __int128)d * ck.mult) >> 32);
+    }
+#endif
+    long r = SYS2(SYS_VMCTL, MOS_VM_CLOCK, 0);
+    return r > 0 ? (u64)r : (u64)SYS0(SYS_TIME) * 1000000ull;
+}
 int clock_gettime(int clk, mac_timespec_t *ts) {
-    u64 ms = clk == 0 ? realtime_ms() : (u64)SYS0(SYS_TIME);
-    ts->tv_sec = (long)(ms / 1000);
-    ts->tv_nsec = (long)(ms % 1000) * 1000000;
+    if (clk == 0) {
+        u64 ms = realtime_ms();
+        ts->tv_sec = (long)(ms / 1000);
+        ts->tv_nsec = (long)(ms % 1000) * 1000000;
+        return 0;
+    }
+    u64 ns = cx_mono_ns();
+    ts->tv_sec = (long)(ns / 1000000000ull);
+    ts->tv_nsec = (long)(ns % 1000000000ull);
     return 0;
 }
 u64 clock_gettime_nsec_np(int clk) { mac_timespec_t t; clock_gettime(clk, &t); return (u64)t.tv_sec * 1000000000ull + (u64)t.tv_nsec; }
@@ -1841,7 +1870,7 @@ int timespec_get(mac_timespec_t *ts, int base) {
     return base;
 }
 unsigned long clock(void) { return (unsigned long)SYS0(SYS_TIME) * 1000; }   /* CLOCKS_PER_SEC = 10^6 */
-u64 mach_absolute_time(void) { return (u64)SYS0(SYS_TIME) * 1000000ull; }
+u64 mach_absolute_time(void) { return cx_mono_ns(); }   /* timebase 1/1: ns, como no macOS x86 */
 u64 mach_continuous_time(void) { return mach_absolute_time(); }
 int mach_timebase_info(u32 *info) { info[0] = 1; info[1] = 1; return 0; }
 unsigned sleep(unsigned s) { SYS1(SYS_SLEEP, (long)s * 1000); return 0; }

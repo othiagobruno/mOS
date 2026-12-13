@@ -374,6 +374,8 @@ void smp_init(void) {
     extern void cpu_pcid_init(void);
     cpu_pcid_init();          /* antes de copiar o CR4 para os APs */
     hpet_init();
+    extern void clock_init(void);
+    clock_init();             /* relógio em ns: TSC calibrado contra o HPET (arch/clock.c) */
     sdt_t *madt = find_table("APIC");
     if (!madt) { kprintf("smp: sem tabela MADT, um núcleo\n"); return; }
     u64 lbase = le32_((const u8 *)madt + 36);

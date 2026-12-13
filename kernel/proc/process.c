@@ -744,6 +744,14 @@ static i64 vmctl(process_t *p, u64 op, u64 a, u64 b) {
         p->rlim_cur[a] = nc; p->rlim_max[a] = nm;
         return 0;
     }
+    case MOS_VM_CLOCK: {
+        if (!a) return (i64)clock_ns();
+        if (a != 1) return -MOS_EINVAL;
+        extern void clock_params(mos_clock_t *c);
+        mos_clock_t ck;
+        clock_params(&ck);
+        return uvm_copy_out(p, b, &ck, sizeof ck) ? 0 : -MOS_EFAULT;
+    }
     case MOS_VM_SETLIMIT: case MOS_VM_SETJPRIO: case MOS_VM_FOOTPRINT: {
         process_t *q = a ? find((int)a) : p;
         if (!q || q->exited) return -MOS_ESRCH;
@@ -3459,6 +3467,10 @@ u64 proc_syscall_fast(int_frame_t *f) {
     case SYS_GETGID: f->rax = (u64)(i64)p->gid; break;
     case SYS_GETEGID: f->rax = (u64)(i64)p->egid; break;
     case SYS_CPUS: f->rax = (u64)(i64)smp_cpu_count(); break;
+    case SYS_VMCTL:                                          /* relógio em ns (mach_absolute_time sem TSC no processo) */
+        if (f->rdi != MOS_VM_CLOCK || f->rsi != 0) return 0;
+        f->rax = clock_ns();
+        break;
     case SYS_FUTEX_WAIT: case SYS_FUTEX_WAKE: case SYS_YIELD: return futex_fast(f, t, p);
     default: return 0;
     }

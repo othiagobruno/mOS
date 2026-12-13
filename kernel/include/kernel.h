@@ -236,6 +236,7 @@ int    par_cpus(void);
 bool   par_busy(void);
 void   par_set_enabled(bool on);       /* false: tudo serial no BSP (para medir o ganho) */
 u64    hpet_ns(void);                  /* relógio de alta resolução (0 sem HPET) */
+u64    clock_ns(void);                 /* monotônico, ns desde o boot: TSC invariante, HPET ou tique (arch/clock.c) */
 
 /* ---------- dispositivos ---------- */
 void   serial_init(void);
