@@ -77,10 +77,63 @@ int CGDisplayStreamStop(void *s) {
     cx_cap_stop(&g->run);
     return 0;
 }
+/* atualização combinada (regra Create, +1): objeto CF de verdade (CFRelease funciona). Cada atualização deste stream já
+ * cobre o quadro inteiro, então a soma tem o retângulo da maior das duas e nenhum retângulo movido. O GetRects
+ * reconhece o objeto pela lista de vivos (a atualização comum é o próprio stream, sem isa). */
+typedef struct { cx_class_t *isa; cgrect_t rect, moved_none; } cgmerged_t;
+cx_class_t CGDisplayStreamUpdateMOS_c __asm__("OBJC_CLASS_$_CGDisplayStreamUpdateMOS"),
+    CGDisplayStreamUpdateMOS_m __asm__("OBJC_METACLASS_$_CGDisplayStreamUpdateMOS");
+void cx_object_free(id o);
+#define MERGED_MAX 32
+static cgmerged_t *g_merged[MERGED_MAX];
+static cgmerged_t *merged_of(const void *u) {
+    for (int i = 0; u && i < MERGED_MAX; i++) if (g_merged[i] == u) return g_merged[i];
+    return 0;
+}
+static void merged_dealloc(id self, SEL s) {
+    (void)s;
+    for (int i = 0; i < MERGED_MAX; i++) if (g_merged[i] == (cgmerged_t *)self) g_merged[i] = 0;
+    cx_object_free(self);
+}
+static cgrect_t upd_rect(const void *u) {
+    cgmerged_t *m = merged_of(u);
+    if (m) return m->rect;
+    const cgd_t *g = u;
+    cgrect_t r = {0, 0, g->rect.w > 0 ? g->rect.w : g->run.cap.w, g->rect.h > 0 ? g->rect.h : g->run.cap.h};
+    return r;
+}
+void *CGDisplayStreamUpdateCreateMergedUpdate(void *first, void *second) {
+    if (!first && !second) return 0;
+    static int ready;
+    if (!ready) {
+        cx_class_t *ns = cx_class_named("NSObject");
+        if (!ns) return 0;
+        cx_define_class(&CGDisplayStreamUpdateMOS_c, &CGDisplayStreamUpdateMOS_m, "CGDisplayStreamUpdateMOS", ns,
+                        (unsigned)(sizeof(cgmerged_t) - sizeof(void *)));
+        cx_add_method(&CGDisplayStreamUpdateMOS_c, "dealloc", (void *)merged_dealloc);
+        ready = 1;
+    }
+    int slot = -1;
+    for (int i = 0; i < MERGED_MAX && slot < 0; i++) if (!g_merged[i]) slot = i;
+    if (slot < 0) return 0;
+    cgmerged_t *m = (cgmerged_t *)cx_alloc_instance(&CGDisplayStreamUpdateMOS_c);
+    if (!m) return 0;
+    cgrect_t a = first ? upd_rect(first) : upd_rect(second), b = second ? upd_rect(second) : a;
+    m->rect = a.w * a.h >= b.w * b.h ? a : b;
+    g_merged[slot] = m;
+    return m;
+}
+
 const cgrect_t *CGDisplayStreamUpdateGetRects(void *u, int type, size_t *count) {
     cgd_t *g = u;
     if (count) *count = 0;
     if (!g) return 0;
+    cgmerged_t *m = merged_of(u);
+    if (m) {
+        if (type == 2) return &m->moved_none;
+        if (count) *count = 1;
+        return &m->rect;
+    }
     if (type == 2) return &g->moved_none;
     if (count) *count = 1;
     if (g->rect.w <= 0) g->rect.w = g->run.cap.w;

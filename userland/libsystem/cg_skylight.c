@@ -571,3 +571,7 @@ CGError CGSActuateDeviceWithPattern(u32 cid, u64 device, i32 pattern, i32 streng
 /* ================================================================ BezelServices: sensor de luz ambiente */
 /* sem sensor de luz: o cliente não existe (NULL), como num Mac sem ALS */
 void *ALCALSCopyALSServiceClient(void) { return 0; }
+
+/* ================================================================ fila de eventos do servidor */
+/* o próximo evento da conexão: o mOS entrega os eventos na fila do processo (NSEvent/CGEventTap); aqui não há nenhum */
+void *CGEventCreateNextEvent(u32 cid) { (void)cid; return 0; }

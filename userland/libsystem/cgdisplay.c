@@ -42,6 +42,10 @@ int CGDisplayIsInMirrorSet(u32 d) { (void)d; return 0; }
 u32 CGDisplayMirrorsDisplay(u32 d) { (void)d; return 0; }
 int CGDisplayUsesForceToGray(void) { return 0; }
 int CGDisplayUsesInvertedPolarity(void) { return 0; }
+/* filtro de cinza e inversão de cores (acessibilidade): o compositor não tem esses filtros; o pedido não muda a tela e
+ * os Uses* acima continuam dizendo a verdade (desligado) */
+void CGDisplayForceToGray(int on) { (void)on; }
+void CGDisplaySetInvertedPolarity(int on) { (void)on; }
 int CGDisplayUsesOpenGLAcceleration(u32 d) { (void)d; return 0; }
 double CGDisplayRotation(u32 d) { (void)d; return 0.0; }
 /* do EDID do monitor (displayservices.c); 0 sem GPU AMD ou sem EDID, como o macOS num monitor sem EDID */
