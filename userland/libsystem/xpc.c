@@ -1343,35 +1343,81 @@ static int xp_handshake(unsigned svc, unsigned recv, unsigned *peer) {
  * sob demanda com o executável do .xpc; o look_up seguinte acha o nome. 0 = registrado */
 int cx_launchd_submit(const char *label, const char *program);
 id cx_plist_file(const char *path);
+/* registra no launchd (sob demanda) o XPC service do .xpc em `xpc_dir` (ex.: .../Foo.xpc) se o nome casar: CFBundleIdentifier
+ * ou o nome da pasta. name = NULL registra qualquer um. 0 = registrou. */
+static int xp_register_xpc(const char *xpc_dir, const char *name) {
+    char path[1024], exe[1024];
+    const char *leaf = strrchr(xpc_dir, '/');
+    leaf = leaf ? leaf + 1 : xpc_dir;
+    size_t n = strlen(leaf);
+    if (n < 5 || strcmp(leaf + n - 4, ".xpc")) return -1;
+    snprintf(path, sizeof path, "%s/Contents/Info.plist", xpc_dir);
+    id info = cx_plist_file(path);
+    id ident = info ? MSG(id, info, "objectForKey:", cx_str("CFBundleIdentifier")) : 0;
+    id execn = info ? MSG(id, info, "objectForKey:", cx_str("CFBundleExecutable")) : 0;
+    const char *is = ident ? cx_cstr(ident) : 0;
+    if (name) {
+        int same_dir = n - 4 == strlen(name) && !strncmp(leaf, name, n - 4);
+        if (!(is && !strcmp(is, name)) && !same_dir) return -1;
+    }
+    if (execn) snprintf(exe, sizeof exe, "%s/Contents/MacOS/%s", xpc_dir, cx_cstr(execn));
+    else snprintf(exe, sizeof exe, "%s/Contents/MacOS/%.*s", xpc_dir, (int)(n - 4), leaf);
+    if (access(exe, 0) != 0) return -1;
+    char label[512];
+    if (is) snprintf(label, sizeof label, "%s", is);
+    else snprintf(label, sizeof label, "%.*s", (int)(n - 4), leaf);
+    return cx_launchd_submit(name ? name : label, exe) == 0 ? 0 : -1;
+}
+/* os XPC services de um bundle (as pastas .xpc de `root`/Contents/XPCServices); name = NULL registra todos. Quantos registrou. */
+static int xp_scan_services(const char *root, const char *name) {
+    char dir[768], one[1024];
+    if (!root) return 0;
+    snprintf(dir, sizeof dir, "%s/Contents/XPCServices", root);
+    void *d = opendir(dir);
+    if (!d) return 0;
+    int found = 0;
+    for (void *e; (e = readdir(d));) {
+        const char *ent = (const char *)e + 21;             /* struct dirent do macOS ($INODE64): d_name no byte 21 */
+        if (ent[0] == '.') continue;
+        snprintf(one, sizeof one, "%s/%s", dir, ent);
+        if (xp_register_xpc(one, name) == 0) { found++; if (name) break; }
+    }
+    closedir(d);
+    return found;
+}
 static int xp_bundle_service(const char *name) {
     id b = MSG0(id, (id)cx_class_named("NSBundle"), "mainBundle");
     id bp = b ? MSG0(id, b, "bundlePath") : 0;
     const char *root = bp ? cx_cstr(bp) : 0;
     if (!root || !name) return -1;
-    char dir[768], path[1024], exe[1024];
-    snprintf(dir, sizeof dir, "%s/Contents/XPCServices", root);
-    void *d = opendir(dir);
-    if (!d) return -1;
-    int found = -1;
-    for (void *e; found && (e = readdir(d));) {
-        const char *ent = (const char *)e + 21;             /* struct dirent do macOS ($INODE64): d_name no byte 21 */
-        size_t n = strlen(ent);
-        if (n < 5 || strcmp(ent + n - 4, ".xpc")) continue;
-        snprintf(path, sizeof path, "%s/%s/Contents/Info.plist", dir, ent);
-        id info = cx_plist_file(path);
-        id ident = info ? MSG(id, info, "objectForKey:", cx_str("CFBundleIdentifier")) : 0;
-        id execn = info ? MSG(id, info, "objectForKey:", cx_str("CFBundleExecutable")) : 0;
-        const char *is = ident ? cx_cstr(ident) : 0;
-        int same_dir = n - 4 == strlen(name) && !strncmp(ent, name, n - 4);
-        if (!(is && !strcmp(is, name)) && !same_dir) continue;
-        if (execn) snprintf(exe, sizeof exe, "%s/%s/Contents/MacOS/%s", dir, ent, cx_cstr(execn));
-        else snprintf(exe, sizeof exe, "%s/%s/Contents/MacOS/%.*s", dir, ent, (int)(n - 4), ent);
-        if (access(exe, 0) != 0) continue;
-        found = cx_launchd_submit(name, exe) == 0 ? 0 : -1;
-    }
-    closedir(d);
-    return found;
+    return xp_scan_services(root, name) ? 0 : -1;
 }
+/* xpc_add_bundle (SPI do libxpc): torna os XPC services de outro bundle alcançáveis por xpc_connection_create.
+ * `path` é um .app/.framework (registra o Contents/XPCServices dele) ou o próprio .xpc. Sob demanda no launchd do mOS,
+ * como os do bundle principal. */
+void xpc_add_bundle(const char *path, int flags) {
+    (void)flags;
+    if (!path) return;
+    size_t n = strlen(path);
+    while (n > 1 && path[n - 1] == '/') n--;
+    char p[1024];
+    snprintf(p, sizeof p, "%.*s", (int)n, path);
+    if (n > 4 && !strcmp(p + n - 4, ".xpc")) xp_register_xpc(p, 0);
+    else xp_scan_services(p, 0);
+}
+void xpc_add_bundles_for_domain(xpc_object_t domain, xpc_object_t bundles) {
+    (void)domain;
+    if (!IS_ARR(bundles)) return;
+    size_t n = xpc_array_get_count(bundles);
+    for (size_t i = 0; i < n; i++) {
+        const char *s = xpc_array_get_string(bundles, i);
+        if (s) xpc_add_bundle(s, 0);
+    }
+}
+/* xpc_copy_bootstrap: no macOS, o dicionário que o cliente deu ao xpc_connection_set_bootstrap ao lançar o serviço. O
+ * launchd do mOS lança o serviço sem esse dicionário, então não há o que devolver (NULL, como num processo que não foi
+ * lançado com bootstrap). */
+xpc_object_t xpc_copy_bootstrap(void) { return 0; }
 /* aviso de nome morto no envio `send`, entregue na nossa porta `recv` (msgh_id 72) */
 int mach_port_request_notification(unsigned task, unsigned name, int variant, unsigned sync, unsigned notify, int poly, unsigned *prev);
 static void xp_watch_dead(unsigned send, unsigned recv) {

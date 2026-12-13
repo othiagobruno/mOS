@@ -121,9 +121,9 @@ O `posix_spawn` do tradutor (`userland/a64rt/rt.c`) repassa esse bit no `SYS_SPA
   o bit volta 0.
 - **Sinais padrão iguais.** Ficam coalescidos: um bit por sinal, e o `siginfo` mais recente substitui o
   anterior. É o que o POSIX permite para sinais não tempo-real, e é o que o `SIGCHLD` precisa (o último
-  estado do filho). A fila do `sigqueue` (sinais de tempo real) continua ausente.
+  estado do filho). O macOS não tem `sigqueue` nem sinais de tempo real (não há esse símbolo em nenhum `.tbd`
+  do MacOSX.sdk), então isso não é lacuna de compatibilidade.
 
 ## Falta
 
-Fila de sinais de tempo real (`sigqueue`),
-temporizadores no kernel (`ITIMER_VIRTUAL`/`PROF`) e `SA_NOCLDWAIT`/`SIG_IGN` no SIGCHLD colhendo filhos sozinho.
+Temporizadores no kernel (`ITIMER_VIRTUAL`/`PROF`) e `SA_NOCLDWAIT`/`SIG_IGN` no SIGCHLD colhendo filhos sozinho.

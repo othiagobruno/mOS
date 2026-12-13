@@ -250,7 +250,23 @@ int gethostuuid(u8 *uuid, const void *timeout) {
     memcpy(uuid, id, 16);
     return 0;
 }
-int getpeereid(int fd, unsigned *uid, unsigned *gid) { (void)fd; if (uid) *uid = 501; if (gid) *gid = 20; return 0; }
+/* getpeereid: como no libc do macOS, é getsockopt(SOL_LOCAL, LOCAL_PEERCRED) e lê cr_uid e cr_groups[0] da xucred
+ * (cr_version u32, cr_uid u32, cr_ngroups i16, cr_groups[16] a partir do byte 12). Fora de AF_UNIX conectado, o erro
+ * do getsockopt (ENOTCONN, ENOTSOCK, ENOPROTOOPT) passa adiante. */
+int getsockopt(int fd, int level, int name, void *v, u32 *len);
+int getpeereid(int fd, unsigned *uid, unsigned *gid) {
+    u8 xu[76];
+    u32 len = sizeof xu;
+    memset(xu, 0, sizeof xu);
+    if (getsockopt(fd, 0 /* SOL_LOCAL */, 1 /* LOCAL_PEERCRED */, xu, &len) != 0) return -1;
+    if (len != sizeof xu) { cx_errno = 38 /* ENOTSOCK: fd que não é AF_UNIX (o getsockopt do mOS dá 0 sem xucred) */; return -1; }
+    unsigned u, g;
+    memcpy(&u, xu + 4, 4);
+    memcpy(&g, xu + 12, 4);
+    if (uid) *uid = u;
+    if (gid) *gid = g;
+    return 0;
+}
 /* gerência de energia: aceita (o mOS não dorme sozinho com apps abertos) */
 
 /* ================================================================ CoreFoundation, CFNetwork, SystemConfiguration */

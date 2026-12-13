@@ -95,6 +95,9 @@ Nos 28 bundles do corpus local (Firefox, GIMP, Inkscape, iTerm2, Rectangle, VLC 
 | F10 | **pronto** (15 nov.): sandbox em `userland/libsystem/darwin.c` | `tools/sandbox_host.c` 11/11 |
 | F3 (parte 1) | **pronto** (16 nov.): `MACH_OP_NAMES` no kernel, `userland/libsystem/machports.c` | `tools/machports_host.c` 15/15 |
 | F4/F5 (exceções, outra task/thread) | **pronto pelo Henrique** (PR #390, `userland/tests-excports` 18/18 na VM) | — |
+| dyld SPI/introspecção | **pronto** (13 dez.): `userland/libsystem/dyld_spi.c` (`_dyld_get_image_uuid` com o LC_UUID, `_dyld_images_for_addresses`, `_dyld_register_for_image_loads`, `dyld_process_*`/`dyld_image_*` só da própria task, `mach-o/utils.h`, SPI antigo `NSAddLibrary`/`_dyld_lookup_and_bind*`), `dyld_get_sdk_version`/`min_os_version`/`image_versions` em `dyld_version.c`, `_dyld_get_dlopen_image_header` em `dlfcn.c`. Sem cache compartilhado: as funções do cache dão vazio/NULL/-1 | `tools/dyld_spi_host.c` 44/44 no macOS arm64 (imagens Mach-O falsas na memória e um fat em /tmp). Não rodou no QEMU |
+| notify (resto) | **pronto** (13 dez.): `svcclient.c` — `notify_register_plain`, `notify_peek`, `notify_simple_post`, `notify_monitor_file` (thread do processo, stat a cada 250 ms), `notify_dump_status`, `notify_get_event`, `notify_set_options`/`suspend_pid`/`resume_pid` (aceitos, sem efeito), `_notify_fork_child` | `tools/notify_host.c` 25/25 no macOS contra um notifyd falso. Não rodou no QEMU |
+| XPC/sandbox (resto) | **compilado** (13 dez.): `xpc_add_bundle`/`xpc_add_bundles_for_domain` (registram no launchd os `.xpc` de outro bundle), `xpc_copy_bootstrap` (NULL: o launchd não leva o dicionário); `sandbox_check_bulk`, `sandbox_extension_reap`, `sandbox_get_container_expected` são stubs que devolvem 0 | só compilado (zig x86_64 e arm64); sem teste |
 | F3 (resto), F5 (ptrace, syscall crua, exceção do host, EXC_RESOURCE/GUARD), F7 (resto), F8, F9 (resto) | a fazer | — |
 
 ### F3 (parte 1) em detalhe

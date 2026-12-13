@@ -105,6 +105,9 @@ void cx_dyld_notify_add(u32 first, u32 n) {
         cx_swift_note(h, slide_of(h));
         for (int k = 0; k < nadd_cbs; k++) add_cbs[k](h, slide_of(h));
     }
+    /* dyld_spi.c: _dyld_register_for_image_loads e o bulk (fraco: os testes de host ligam este arquivo sem ele) */
+    extern void cx_dyld_spi_added(u32 first, u32 n) __attribute__((weak));
+    if (cx_dyld_spi_added) cx_dyld_spi_added(first, n);
 }
 /* Último dlclose (MOS_DYLD_CLOSE devolve 1): dlfcn.c chama cx_dyld_notify_remove com o cabeçalho e o slide.
  * O kernel não desmapeia. Dylib com seção __objc_ ou __swift não recebe o aviso. */

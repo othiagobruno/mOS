@@ -5,6 +5,15 @@ Ordenados pelo número de apps que pedem o símbolo. Gerado por `tools/corpus/ha
 
 **51** símbolos distintos.
 
+> **Estado em 13 dez. 2026 (branch `claude/pend-renata`).** A tabela é a foto de 17 nov. Conferido contra o fonte
+> (exports de todos os `.c` de `userland/libsystem` compilados): todos os 51 já têm definição. Os que faltavam e
+> entraram nesta rodada: `__dyld_get_image_uuid` (agora com o LC_UUID de verdade), `__dyld_get_dlopen_image_header`,
+> a família `dyld_image_*`/`dyld_shared_cache_*` (`dyld_spi.c`; sem cache compartilhado, as do cache dão vazio),
+> `notify_monitor_file`, `notify_register_plain`, `notify_set_options` (`svcclient.c`), `xpc_add_bundle` e
+> `xpc_copy_bootstrap` (`xpc.c`). Verificado: compilação zig x86_64/arm64 e os testes de host
+> `tools/dyld_spi_host.c` (44/44) e `tools/notify_host.c` (25/25) no macOS. O `machocheck` contra um
+> `libSystem.mos` novo e o QEMU não rodaram (build completo fora do escopo).
+
 | biblioteca | símbolo | apps | exemplos |
 |---|---|---:|---|
 | libSystem.B.dylib | `_posix_spawnattr_getflags` | 8 | capcut, feishu, homebrew-app, kitty |
