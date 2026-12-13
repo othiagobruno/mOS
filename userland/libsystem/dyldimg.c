@@ -119,3 +119,74 @@ void cx_dyld_notify_remove(const void *mh, i64 slide) {
     cx_swift_forget(mh);
     for (int k = 0; k < nrem_cbs; k++) rem_cbs[k](mh, slide);
 }
+
+/* ---- dyld_process_info (SPI de <mach-o/dyld_process_info.h>): o retrato das imagens de uma task. O runtime Swift
+ * (RuntimeModule, ImageMap.capture) o usa para montar o mapa de imagens do backtrace. Aqui só a própria task
+ * (mach_task_self ou 0, como no vm_read_overwrite): o retrato copia endereço, UUID e caminho de cada imagem que o
+ * carregador mapeou; os segmentos se leem do cabeçalho na hora. Outra task: KERN_FAILURE e NULL, como no macOS sem
+ * o direito de ler a task. Os blocos são chamados pelo invoke da ABI de blocos. */
+typedef struct { void *isa; int flags, reserved; void (*invoke)(void *, ...); } dpi_block_t;
+typedef struct { u64 mh; u8 uuid[16]; char path[256]; } dpi_img_t;
+typedef struct { u32 n; dpi_img_t img[]; } dpi_t;
+extern u32 mach_task_self_;
+const char *_dyld_get_image_name(u32 i);
+void *malloc(size_t n);
+void free(void *p);
+
+static void uuid_of(const mh64_t *mh, u8 out[16]) {
+    memset(out, 0, 16);
+    if (!mh || mh->magic != 0xFEEDFACFu) return;
+    const u8 *p = (const u8 *)(mh + 1);
+    for (u32 i = 0; i < mh->ncmds; i++) {
+        const seg64_t *s = (const seg64_t *)p;
+        if (s->cmd == 0x1b) { memcpy(out, p + 8, 16); return; }   /* LC_UUID */
+        p += s->cmdsize;
+    }
+}
+
+void *_dyld_process_info_create(u32 task, u64 timestamp, int *kerr) {
+    (void)timestamp;
+    if (task != 0 && task != mach_task_self_) { if (kerr) *kerr = 5; return 0; }   /* KERN_FAILURE */
+    u32 n = _dyld_image_count();
+    dpi_t *d = malloc(sizeof *d + (size_t)n * sizeof(dpi_img_t));
+    if (!d) { if (kerr) *kerr = 6; return 0; }   /* KERN_RESOURCE_SHORTAGE */
+    d->n = 0;
+    for (u32 i = 0; i < n; i++) {
+        const mh64_t *mh = _dyld_get_image_header(i);
+        if (!mh) continue;
+        dpi_img_t *e = &d->img[d->n++];
+        e->mh = (u64)mh;
+        uuid_of(mh, e->uuid);
+        const char *nm = _dyld_get_image_name(i);
+        size_t k = 0;
+        if (nm) for (; nm[k] && k < sizeof e->path - 1; k++) e->path[k] = nm[k];
+        e->path[k] = 0;
+    }
+    if (kerr) *kerr = 0;
+    return d;
+}
+
+void _dyld_process_info_release(void *info) { free(info); }
+
+void _dyld_process_info_for_each_image(void *info, void *blk) {
+    dpi_t *d = info;
+    if (!d || !blk) return;
+    for (u32 i = 0; i < d->n; i++)
+        ((void (*)(void *, u64, const u8 *, const char *))((dpi_block_t *)blk)->invoke)(blk, d->img[i].mh, d->img[i].uuid,
+                                                                                         d->img[i].path);
+}
+
+void _dyld_process_info_for_each_segment(void *info, u64 mh_addr, void *blk) {
+    (void)info;
+    const mh64_t *mh = (const mh64_t *)mh_addr;
+    if (!mh || !blk || mh->magic != 0xFEEDFACFu) return;
+    i64 sl = slide_of(mh);
+    const u8 *p = (const u8 *)(mh + 1);
+    for (u32 i = 0; i < mh->ncmds; i++) {
+        const seg64_t *s = (const seg64_t *)p;
+        if (s->cmd == LC_SEGMENT_64)
+            ((void (*)(void *, u64, u64, const char *))((dpi_block_t *)blk)->invoke)(blk, s->vmaddr + (u64)sl, s->vmsize,
+                                                                                      s->segname);
+        p += s->cmdsize;
+    }
+}

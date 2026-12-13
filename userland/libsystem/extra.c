@@ -550,6 +550,10 @@ char *realpath(const char *path, char *out) {
     if (!out) return strdup(res);
     return strcpy(out, res);
 }
+/* realpath$DARWIN_EXTSN: o nome que o SDK usa para realpath (a semântica UNIX03 que esta já segue; o RuntimeModule
+ * do Swift importa este) */
+char *realpath_darwin_extsn(const char *path, char *out) __asm__("realpath$DARWIN_EXTSN");
+char *realpath_darwin_extsn(const char *path, char *out) { return realpath(path, out); }
 
 long pathconf(const char *p, int name) { (void)p; return name == 5 ? 1024 : name == 4 ? 255 : -1; }  /* PATH_MAX, NAME_MAX */
 long fpathconf(int fd, int name) { (void)fd; return pathconf(0, name); }

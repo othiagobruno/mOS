@@ -461,3 +461,21 @@ uintptr_t sel_hash(SEL s) {
     for (const u8 *p = (const u8 *)s; p && *p; p++) { h ^= *p; h *= 16777619u; }
     return h;
 }
+
+/* ================================================================ message_ref_t (objc_msg.S: objc_msgSend*_fixup)
+ * ref = {IMP, SEL}: o SEL vem como o nome do seletor; kind = 0 msgSend, 1 _fpret, 2 _fp2ret, 3 _stret, 4 Super2,
+ * 5 Super2_stret. Só existe no x86_64 (o arm64 da Apple não tem as variantes _fixup). */
+#if defined(__x86_64__)
+extern void objc_msgSend_fpret(void), objc_msgSend_fp2ret(void), objc_msgSend_stret(void);
+extern void objc_msgSendSuper2(void), objc_msgSendSuper2_stret(void);
+SEL cx_objc_fixup_msgref(void **ref, int kind) {
+    if (!ref) return 0;
+    SEL s = sel_registerName((const char *)ref[1]);
+    void *alvo = kind == 1 ? (void *)objc_msgSend_fpret : kind == 2 ? (void *)objc_msgSend_fp2ret :
+                 kind == 3 ? (void *)objc_msgSend_stret : kind == 4 ? (void *)objc_msgSendSuper2 :
+                 kind == 5 ? (void *)objc_msgSendSuper2_stret : (void *)objc_msgSend;
+    ref[1] = (void *)s;
+    ref[0] = alvo;
+    return s;
+}
+#endif

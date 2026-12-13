@@ -52,12 +52,66 @@ void *objc_ehtype_vtable[] = { 0, 0, (void *)exc_noop, (void *)exc_noop, (void *
                                (void *)exc_can_catch, (void *)exc_false, (void *)exc_false, (void *)exc_false };
 objc_typeinfo_t OBJC_EHTYPE_id = { objc_ehtype_vtable + 2, "id", 0 };
 
+/* objc_setExceptionMatcher: decide se um @catch (Classe *) pega a exceção; o padrão é a hierarquia de classes */
+typedef int (*objc_exception_matcher)(cx_class_t *catch_type, id exception);
+static int exc_default_matcher(cx_class_t *catch_type, id e) {
+    for (cx_class_t *c = e ? e->isa : 0; c; c = c->super) if (c == catch_type) return 1;
+    return 0;
+}
+static objc_exception_matcher exc_matcher = exc_default_matcher;
+objc_exception_matcher objc_setExceptionMatcher(objc_exception_matcher fn) {
+    objc_exception_matcher old = exc_matcher;
+    exc_matcher = fn ? fn : exc_default_matcher;
+    return old;
+}
 static long exc_can_catch(const objc_typeinfo_t *catch_ti, const objc_typeinfo_t *throw_ti, void **adjusted) {
     if (!throw_ti || throw_ti->vtable != objc_ehtype_vtable + 2) return 0;   /* exceção C++: @catch ObjC não pega */
     id e = ((objc_exception_t *)*adjusted)->obj;
     if (catch_ti == &OBJC_EHTYPE_id) return 1;
-    for (cx_class_t *c = e ? e->isa : 0; c; c = c->super) if (c == catch_ti->cls) return 1;
-    return 0;
+    return exc_matcher(catch_ti->cls, e) ? 1 : 0;
+}
+
+/* objc_setUncaughtExceptionHandler: chamado com a exceção que ninguém pegou, logo antes do aviso e do abort (depois do
+ * NSSetUncaughtExceptionHandler, que no mOS é separado). O padrão não faz nada, como o da Apple. */
+typedef void (*objc_uncaught_exception_handler)(id exception);
+static void exc_default_uncaught(id e) { (void)e; }
+static objc_uncaught_exception_handler exc_uncaught = exc_default_uncaught;
+objc_uncaught_exception_handler objc_setUncaughtExceptionHandler(objc_uncaught_exception_handler fn) {
+    objc_uncaught_exception_handler old = exc_uncaught;
+    exc_uncaught = fn ? fn : exc_default_uncaught;
+    return old;
+}
+
+/* objc_addExceptionHandler/objc_removeExceptionHandler (só macOS): tratadores "alternativos" que rodam quando uma
+ * exceção desenrola pelo quadro de quem os registrou. O mOS não percorre os quadros na personalidade (é a da
+ * libc++abi), então a aproximação é: no throw, chama os tratadores registrados por quadros ainda ativos desta pilha
+ * (endereço do quadro acima do throw e a menos de 8 MiB dele), do mais novo para o mais velho. Um @catch no meio,
+ * que na Apple impediria a chamada, não é visto. O token é o índice + 1. */
+typedef void (*objc_exception_handler)(id unused, void *context);
+static struct { objc_exception_handler fn; void *ctx; u64 frame; } exc_alt[32];
+static volatile int exc_alt_lock;
+uintptr_t objc_addExceptionHandler(objc_exception_handler fn, void *context) {
+    if (!fn) return 0;
+    u64 frame = (u64)__builtin_frame_address(0);
+    while (__sync_lock_test_and_set(&exc_alt_lock, 1)) {}
+    uintptr_t tok = 0;
+    for (u32 i = 0; i < 32 && !tok; i++)
+        if (!exc_alt[i].fn) { exc_alt[i].fn = fn; exc_alt[i].ctx = context; exc_alt[i].frame = frame; tok = i + 1; }
+    __sync_lock_release(&exc_alt_lock);
+    return tok;
+}
+void objc_removeExceptionHandler(uintptr_t token) {
+    if (!token || token > 32) return;
+    while (__sync_lock_test_and_set(&exc_alt_lock, 1)) {}
+    exc_alt[token - 1].fn = 0;
+    __sync_lock_release(&exc_alt_lock);
+}
+static void exc_call_alt(void) {
+    u64 here = (u64)__builtin_frame_address(0);
+    for (u32 n = 32; n-- > 0;) {
+        objc_exception_handler fn = exc_alt[n].fn;
+        if (fn && exc_alt[n].frame > here && exc_alt[n].frame - here < (8u << 20)) fn(0, exc_alt[n].ctx);
+    }
 }
 
 static void exc_terminate(void);
@@ -106,6 +160,7 @@ static void exc_terminate(void) {
         id e = x ? x->obj : 0;
         void (*h)(id) = (void (*)(id))NSGetUncaughtExceptionHandler();
         if (h) h(e);
+        exc_uncaught(e);
         report(e);
         abort();
     }
@@ -119,7 +174,9 @@ objc_exc_pre_t cx_objc_exception_preprocessor(void);                 /* chrome.c
 __attribute__((noreturn)) void objc_exception_throw(id e) {
     objc_exc_pre_t pre = cx_objc_exception_preprocessor();
     if (pre) e = pre(e);
+    exc_call_alt();
     if (!cxa_ready()) {                                                  /* sem libc++abi: como antes */
+        exc_uncaught(e);
         report(e);
         abort();
     }

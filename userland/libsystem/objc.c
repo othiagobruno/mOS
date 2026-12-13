@@ -1121,6 +1121,13 @@ void cx_object_free(id o) {
     free(h);
 }
 id object_dispose(id o) { cx_object_free(o); return 0; }
+/* objc_clear_deallocating: o objeto vai ser desalocado por fora do -dealloc do NSObject; zera as referências fracas
+ * a ele e solta os objetos associados (as "side tables" do mOS) */
+void objc_clear_deallocating(id o) {
+    if (!o) return;
+    weak_clear(o);
+    { extern void cx_assoc_remove_all(id o); cx_assoc_remove_all(o); }
+}
 
 /* autorelease pools: uma pilha de objetos POR THREAD (slot TSD_POOL da TSD, como no runtime da Apple); o marcador é
  * a altura da pilha. Com uma pilha global, o pop de uma thread soltava os objetos que outra acabara de pôr no pool e

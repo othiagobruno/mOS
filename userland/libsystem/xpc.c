@@ -229,10 +229,15 @@ static void xlis_free(xo_t *o);
 static void xact_free(xo_t *o);
 static void xtrans_free(xo_t *o);
 static void xpub_free(xo_t *o);
+static void xbundle_free(xo_t *o);
+static void xft_free(xo_t *o);
 static void xo_free_contents(xo_t *o) {
     if (!o || is_static(o)) return;
     if (o->type == &_xpc_type_data) free(o->u.data.p);
     else if (o->type == &_xpc_type_string) { if (!(o->u.x.aux & XSTR_NOFREE)) free(o->u.str.s); }
+    else if (o->type == &_xpc_type_fd) close(o->u.fd);            /* o objeto é dono da cópia (dup) do descritor */
+    else if (o->type == &_xpc_type_bundle) xbundle_free(o);
+    else if (o->type == &_xpc_type_file_transfer) xft_free(o);
     else if (o->type == &_xpc_type_rich_error || o->type == &x_type_peer_req) {
         free(o->u.x.s);
         if (o->u.x.sub) objc_release((id)o->u.x.sub);
@@ -516,8 +521,12 @@ static struct { xo_t *dict; xo_t *conn; u32 rid; int pid; } xmeta[XMETA_N];
 static volatile int xmeta_lk;
 static void xmeta_lock(void) { while (__sync_lock_test_and_set(&xmeta_lk, 1)) sched_yield(); }
 static void xmeta_unlock(void) { __sync_lock_release(&xmeta_lk); }
+/* a entrada retém a conexão (a resposta pode sair depois que o handler voltou); o release fica fora da trava,
+ * porque liberar a conexão pode liberar dicionários e voltar a xmeta_forget */
 static void xmeta_note(xo_t *d, xo_t *conn, u32 rid, int pid) {
     if (!d || d->type != &_xpc_type_dictionary || is_static(d)) return;
+    xo_t *drop = 0;
+    if (conn) objc_retain((id)conn);
     xmeta_lock();
     int free_i = -1;
     for (int i = 0; i < XMETA_N; i++) {
@@ -525,11 +534,20 @@ static void xmeta_note(xo_t *d, xo_t *conn, u32 rid, int pid) {
         if (!xmeta[i].dict && free_i < 0) free_i = i;
     }
     if (free_i < 0) free_i = (int)(((u64)d >> 4) % XMETA_N);   /* tabela cheia: troca uma entrada */
+    if (xmeta[free_i].dict != d) {
+        drop = xmeta[free_i].conn;
+        memset(&xmeta[free_i], 0, sizeof xmeta[free_i]);
+    }
     xmeta[free_i].dict = d;
-    if (conn) xmeta[free_i].conn = conn;
+    if (conn) {
+        if (xmeta[free_i].conn && xmeta[free_i].conn != conn && !drop) drop = xmeta[free_i].conn;
+        else if (xmeta[free_i].conn == conn) objc_release((id)conn);   /* já retida por esta entrada */
+        xmeta[free_i].conn = conn;
+    }
     xmeta[free_i].rid = rid;
     if (pid) xmeta[free_i].pid = pid;
     xmeta_unlock();
+    if (drop) objc_release((id)drop);
 }
 static int xmeta_get(xo_t *d, xo_t **conn, u32 *rid, int *pid) {
     if (!d) return 0;
@@ -547,10 +565,12 @@ static int xmeta_get(xo_t *d, xo_t **conn, u32 *rid, int *pid) {
 }
 static void xmeta_forget(xo_t *d) {
     if (!d) return;
+    xo_t *drop = 0;
     xmeta_lock();
     for (int i = 0; i < XMETA_N; i++)
-        if (xmeta[i].dict == d) memset(&xmeta[i], 0, sizeof xmeta[i]);
+        if (xmeta[i].dict == d) { drop = xmeta[i].conn; memset(&xmeta[i], 0, sizeof xmeta[i]); break; }
     xmeta_unlock();
+    if (drop) objc_release((id)drop);
 }
 /* resposta de xpc_pipe_receive: o send-once que o kernel pôs no header fica associado ao dicionário
  * (ou ao que create_reply devolve) até xpc_pipe_routine_reply. */
@@ -609,6 +629,13 @@ xpc_object_t xpc_copy(xpc_object_t o) {
     fix_statics();
     if (!o) return 0;
     if (is_static(o) || o->type == &_xpc_type_connection || o->type == &_xpc_type_endpoint) return xpc_retain(o);
+    /* objetos com estado próprio (sessão, ouvinte, atividade, transação, erro rico, requisito, bundle, cache de
+     * strings, transferência, publicador): imutáveis para quem copia, a cópia é o mesmo objeto */
+    if (o->type == &_xpc_type_session || o->type == &x_type_listener || o->type == &_xpc_type_activity ||
+        o->type == &x_type_transaction || o->type == &_xpc_type_rich_error || o->type == &x_type_peer_req ||
+        o->type == &_xpc_type_bundle || o->type == &_xpc_type_string_cache || o->type == &_xpc_type_file_transfer ||
+        o->type == &x_type_event_publisher)
+        return xpc_retain(o);
     if (o->type == &_xpc_type_data) return xpc_data_create(o->u.data.p, o->u.data.n);
     if (o->type == &_xpc_type_string) return str_new(o->u.str.s, o->u.str.n);
     if (o->type == &_xpc_type_fd) return xpc_fd_create(o->u.fd);
@@ -1484,8 +1511,6 @@ void xpc_main(void (*handler)(xpc_connection_t)) {
     if (!c->u.conn->live) exit(1);
     for (;;) usleep(1000000);
 }
-void xpc_transaction_begin(void) {}
-void xpc_transaction_end(void) {}
 const char *xpc_strerror(int e) { (void)e; return "XPC error"; }
 
 /* ---------------------------------------------------------------- xpc_pipe (fio desta lib, sobre mach_msg) */
@@ -3641,14 +3666,14 @@ void xpc_atfork_child(void) {
 }
 /* transações: a contagem é a do vproc (launchdata.c). Com exit_clean pedido, a última transação a fechar
  * encerra o processo (o launchd sabe que ele saiu limpo). */
-static volatile int x_exit_clean, x_transactions_on;
+static volatile int x_exit_clean;
 static void *x_tr_tag = &x_tr_tag;
 void xpc_transaction_begin(void) { vproc_transaction_begin(0); }
 void xpc_transaction_end(void) {
     vproc_transaction_end(0, x_tr_tag);
     if (x_exit_clean && vproc_transaction_count() == 0) exit(0);
 }
-void xpc_transactions_enable(void) { x_transactions_on = 1; }
+void xpc_transactions_enable(void) {}       /* o mOS sempre conta as transações (vproc) */
 void xpc_transaction_exit_clean(void) {
     x_exit_clean = 1;
     if (vproc_transaction_count() == 0) exit(0);
@@ -3681,12 +3706,16 @@ static int xev_find(const char *stream, const char *name) {
         if (xevr[i].stream && !strcmp(xevr[i].stream, stream) && !strcmp(xevr[i].name, name)) return i;
     return -1;
 }
+/* ações entregues ao handler de xpc_event_publisher (mais abaixo) */
+enum { XPUB_ADD, XPUB_REMOVE, XPUB_INITIAL_BARRIER };
+static void xpub_notify(const char *stream, int action, u64 token, xo_t *desc);
 int xpc_set_event_with_flags(const char *stream, const char *name, xpc_object_t desc, u64 flags) {
     (void)flags;
     if (!stream || !name) return CX_EINVAL;
     int i = xev_find(stream, name);
     if (!desc) {                                   /* descritor nulo: remove o evento */
         if (i < 0) return CX_ENOENT;
+        xpub_notify(stream, XPUB_REMOVE, xevr[i].token, 0);
         free(xevr[i].stream); free(xevr[i].name);
         if (xevr[i].desc) xpc_release(xevr[i].desc);
         memset(&xevr[i], 0, sizeof xevr[i]);
@@ -3697,6 +3726,7 @@ int xpc_set_event_with_flags(const char *stream, const char *name, xpc_object_t 
     if (!xevr[i].stream) { xevr[i].stream = strdup(stream); xevr[i].name = strdup(name); xevr[i].token = ++xevr_tok; }
     if (xevr[i].desc) xpc_release(xevr[i].desc);
     xevr[i].desc = xpc_copy(desc);
+    xpub_notify(stream, XPUB_ADD, xevr[i].token, xevr[i].desc);
     return 0;
 }
 int xpc_set_event(const char *stream, const char *name, xpc_object_t desc) { return xpc_set_event_with_flags(stream, name, desc, 0); }
@@ -3715,3 +3745,537 @@ int xpc_set_event_state(const char *stream, u64 token, int state) {
         if (xevr[i].stream && xevr[i].token == token && (!stream || !strcmp(xevr[i].stream, stream))) { xevr[i].state = state; return 0; }
     return CX_ENOENT;
 }
+
+/* ---------------------------------------------------------------- os_transaction (os/transaction_private.h)
+ * Objeto com uma descrição e a hora em que foi criado; enquanto vive, conta como uma transação do vproc
+ * (launchdata.c), o que segura xpc_transaction_exit_clean. O mOS não tem watchdog de saída: needs_more_time não
+ * precisa pedir nada a ninguém. */
+#define XTR_MAX 64
+static xo_t *xtr_live[XTR_MAX];
+static volatile int xtr_lk;
+static void xtr_lock(void) { while (__sync_lock_test_and_set(&xtr_lk, 1)) sched_yield(); }
+static void xtr_unlock(void) { __sync_lock_release(&xtr_lk); }
+static void xtrans_free(xo_t *o) {
+    xtr_lock();
+    for (int i = 0; i < XTR_MAX; i++) if (xtr_live[i] == o) { xtr_live[i] = 0; break; }
+    xtr_unlock();
+    free(o->u.x.s);
+    vproc_transaction_end(0, x_tr_tag);
+    if (x_exit_clean && vproc_transaction_count() == 0) exit(0);
+}
+__attribute__((noinline)) xpc_object_t os_transaction_create(const char *desc) {
+    fix_statics();
+    xo_t *o = xnew(&x_type_transaction);
+    if (!o) return 0;
+    o->u.x.s = strdup(desc ? desc : "");
+    o->u.x.n = (size_t)__builtin_return_address(0);   /* quem criou (os_transaction_get_ra) */
+    o->u.x.aux = mach_absolute_time();
+    vproc_transaction_begin(0);
+    xtr_lock();
+    for (int i = 0; i < XTR_MAX; i++) if (!xtr_live[i]) { xtr_live[i] = o; break; }
+    xtr_unlock();
+    return o;
+}
+#define IS_TR(t) ((t) && (t)->type == &x_type_transaction)
+const char *os_transaction_get_description(xpc_object_t t) { return IS_TR(t) ? t->u.x.s : 0; }
+char *os_transaction_copy_description(xpc_object_t t) { return IS_TR(t) && t->u.x.s ? strdup(t->u.x.s) : 0; }
+u64 os_transaction_get_timestamp(xpc_object_t t) { return IS_TR(t) ? t->u.x.aux : 0; }
+void *os_transaction_get_ra(xpc_object_t t) { return IS_TR(t) ? (void *)t->u.x.n : 0; }
+void os_transaction_needs_more_time(xpc_object_t t) { (void)t; }
+/* as transações vivas, uma por linha, no stderr */
+void os_transaction_log_active(void) {
+    char line[256];
+    xtr_lock();
+    for (int i = 0; i < XTR_MAX; i++) {
+        xo_t *o = xtr_live[i];
+        if (!o) continue;
+        int n = snprintf(line, sizeof line, "os_transaction: %s (desde %llu)\n", o->u.x.s ? o->u.x.s : "",
+                         (unsigned long long)o->u.x.aux);
+        if (n > 0) write(2, line, (size_t)n < sizeof line ? (size_t)n : sizeof line - 1);
+    }
+    xtr_unlock();
+}
+
+/* ---------------------------------------------------------------- xpc_event_publisher (SPI dos publicadores de
+ * LaunchEvents). O publicador de um stream recebe as assinaturas que este processo registra com xpc_set_event
+ * (ADD/REMOVE com o token e o descritor) e dispara eventos com xpc_event_stream_post, que entrega ao handler do
+ * stream. Não há o launchd de eventos entre processos: fire_with_reply não tem quem responda (erro de conexão). */
+typedef struct {
+    char *stream;
+    void *queue;
+    void *handler, *err_handler, *initial_handler;
+    int active;
+    xo_t *self;
+} xpub_t;
+#define XPUB_MAX 8
+static xpub_t *xpubs[XPUB_MAX];
+static void xpub_free(xo_t *o) {
+    xpub_t *p = o->u.ptr;
+    if (!p) return;
+    for (int i = 0; i < XPUB_MAX; i++) if (xpubs[i] == p) xpubs[i] = 0;
+    free(p->stream);
+    if (p->handler) _Block_release(p->handler);
+    if (p->err_handler) _Block_release(p->err_handler);
+    if (p->initial_handler) _Block_release(p->initial_handler);
+    free(p);
+}
+#define IS_PUB(o) ((o) && (o)->type == &x_type_event_publisher && (o)->u.ptr)
+static void xpub_call(xpub_t *p, int action, u64 token, xo_t *desc) {
+    if (p->handler) ((void (*)(void *, long, u64, xo_t *))((blk_t *)p->handler)->invoke)(p->handler, action, token, desc);
+}
+static void xpub_notify(const char *stream, int action, u64 token, xo_t *desc) {
+    for (int i = 0; i < XPUB_MAX; i++) {
+        xpub_t *p = xpubs[i];
+        if (p && p->active && !strcmp(p->stream, stream)) xpub_call(p, action, token, desc);
+    }
+}
+xpc_object_t xpc_event_publisher_create(const char *stream, void *queue) {
+    if (!stream) return 0;
+    fix_statics();
+    xo_t *o = xnew(&x_type_event_publisher);
+    xpub_t *p = o ? calloc(1, sizeof *p) : 0;
+    if (!p) { if (o) xpc_release(o); return 0; }
+    p->stream = strdup(stream);
+    p->queue = queue;
+    p->self = o;
+    o->u.ptr = p;
+    int slot = -1;
+    for (int i = 0; i < XPUB_MAX && slot < 0; i++) if (!xpubs[i]) slot = i;
+    if (slot < 0) { xpc_release(o); return 0; }
+    xpubs[slot] = p;
+    return o;
+}
+void xpc_event_publisher_set_handler(xpc_object_t o, void *handler) {
+    if (!IS_PUB(o)) return;
+    xpub_t *p = o->u.ptr;
+    if (p->handler) _Block_release(p->handler);
+    p->handler = handler ? _Block_copy(handler) : 0;
+}
+void xpc_event_publisher_set_error_handler(xpc_object_t o, void *handler) {
+    if (!IS_PUB(o)) return;
+    xpub_t *p = o->u.ptr;
+    if (p->err_handler) _Block_release(p->err_handler);
+    p->err_handler = handler ? _Block_copy(handler) : 0;
+}
+void xpc_event_publisher_set_initial_load_completed_handler_4remoted(xpc_object_t o, void *handler) {
+    if (!IS_PUB(o)) return;
+    xpub_t *p = o->u.ptr;
+    if (p->initial_handler) _Block_release(p->initial_handler);
+    p->initial_handler = handler ? _Block_copy(handler) : 0;
+}
+/* ativar: entrega as assinaturas que já existem (ADD), depois a barreira inicial */
+void xpc_event_publisher_activate(xpc_object_t o) {
+    if (!IS_PUB(o)) return;
+    xpub_t *p = o->u.ptr;
+    if (p->active) return;
+    p->active = 1;
+    for (int i = 0; i < XEV_MAX; i++)
+        if (xevr[i].stream && !strcmp(xevr[i].stream, p->stream)) xpub_call(p, XPUB_ADD, xevr[i].token, xevr[i].desc);
+    xpub_call(p, XPUB_INITIAL_BARRIER, 0, 0);
+    if (p->initial_handler) CALL_BLOCK0(p->initial_handler);
+}
+/* o descritor de uma assinatura pelo token */
+xpc_object_t xpc_event_publisher_copy_event(xpc_object_t o, u64 token) {
+    if (!IS_PUB(o)) return 0;
+    xpub_t *p = o->u.ptr;
+    for (int i = 0; i < XEV_MAX; i++)
+        if (xevr[i].stream && xevr[i].token == token && !strcmp(xevr[i].stream, p->stream))
+            return xevr[i].desc ? xpc_copy(xevr[i].desc) : 0;
+    return 0;
+}
+/* dispara para a assinatura `token`: o evento chega ao handler do stream com XPCEventName = nome registrado */
+int xpc_event_publisher_fire(xpc_object_t o, u64 token, xpc_object_t event) {
+    if (!IS_PUB(o) || !event) return CX_EINVAL;
+    xpub_t *p = o->u.ptr;
+    const char *name = xpc_get_event_name(p->stream, token);
+    if (!name) return CX_ENOENT;
+    xo_t *ev = xpc_copy(event);
+    if (!ev) return CX_ENOMEM;
+    if (IS_DICT(ev)) xpc_dictionary_set_string(ev, "XPCEventName", name);
+    xpc_event_stream_post(p->stream, ev);
+    xpc_release(ev);
+    return 0;
+}
+int xpc_event_publisher_fire_noboost(xpc_object_t o, u64 token, xpc_object_t event) { return xpc_event_publisher_fire(o, token, event); }
+/* sem processo assinante do outro lado: o bloco de resposta recebe XPC_ERROR_CONNECTION_INVALID */
+int xpc_event_publisher_fire_with_reply(xpc_object_t o, u64 token, xpc_object_t event, void *queue, void *reply) {
+    int r = xpc_event_publisher_fire(o, token, event);
+    (void)queue;
+    if (reply) CALL_BLOCK1(reply, XPC_ERROR_CONNECTION_INVALID);
+    return r;
+}
+xpc_object_t xpc_event_publisher_fire_with_reply_sync(xpc_object_t o, u64 token, xpc_object_t event) {
+    xpc_event_publisher_fire(o, token, event);
+    return XPC_ERROR_CONNECTION_INVALID;
+}
+/* a entrega é síncrona (xpc_event_stream_post): quando o bloco roda, os disparos anteriores já saíram */
+void xpc_event_publisher_fire_barrier(xpc_object_t o, void *block) { if (IS_PUB(o) && block) CALL_BLOCK0(block); }
+/* manter o assinante vivo e limitar a taxa são pedidos ao launchd de eventos; o assinante aqui é o próprio
+ * processo (sempre vivo enquanto publica) e a entrega é direta, sem fila para limitar */
+void xpc_event_publisher_set_subscriber_keepalive(xpc_object_t o, u64 token, Boolean on) { (void)o; (void)token; (void)on; }
+void xpc_event_publisher_set_throttling(xpc_object_t o, Boolean on) { (void)o; (void)on; }
+
+/* ---------------------------------------------------------------- xpc_bundle (SPI): um .app/.xpc/.appex no disco
+ * Lê Contents/Info.plist (ou Info.plist na raiz, bundle raso) pela Foundation e guarda a versão XPC dele. */
+typedef struct { char *path, *exec; xo_t *info; int err, resolved; } xbundle_t;
+struct mac_dirent { u64 d_ino; u64 d_seekoff; u16 d_reclen; u16 d_namlen; u8 d_type; char d_name[1024]; };
+static void xbundle_free(xo_t *o) {
+    xbundle_t *b = o->u.ptr;
+    if (!b) return;
+    free(b->path);
+    free(b->exec);
+    if (b->info) xpc_release(b->info);
+    free(b);
+}
+#define IS_BUNDLE(o) ((o) && (o)->type == &_xpc_type_bundle && (o)->u.ptr)
+static void xbundle_resolve(xbundle_t *b) {
+    if (b->resolved) return;
+    b->resolved = 1;
+    char p[1100];
+    snprintf(p, sizeof p, "%s/Contents/Info.plist", b->path);
+    int deep = access(p, 0) == 0;
+    if (!deep) snprintf(p, sizeof p, "%s/Info.plist", b->path);
+    id info = cx_plist_file(p);
+    b->info = info ? x_from_ns(info, 0) : 0;
+    if (!b->info || b->info->type != &_xpc_type_dictionary) {
+        if (b->info) { xpc_release(b->info); b->info = 0; }
+        b->err = CX_ENOENT;
+        return;
+    }
+    const char *exe = xpc_dictionary_get_string(b->info, "CFBundleExecutable");
+    if (exe && exe[0]) {
+        char e[1300];
+        snprintf(e, sizeof e, deep ? "%s/Contents/MacOS/%s" : "%s/%s", b->path, exe);
+        b->exec = strdup(e);
+    }
+}
+xpc_object_t xpc_bundle_create(const char *path, u64 flags) {
+    (void)flags;
+    if (!path || !path[0]) return 0;
+    fix_statics();
+    xo_t *o = xnew(&_xpc_type_bundle);
+    xbundle_t *b = o ? calloc(1, sizeof *b) : 0;
+    if (!b) { if (o) xpc_release(o); return 0; }
+    b->path = strdup(path);
+    size_t n = b->path ? strlen(b->path) : 0;
+    while (n > 1 && b->path[n - 1] == '/') b->path[--n] = 0;
+    o->u.ptr = b;
+    return o;
+}
+xpc_object_t xpc_bundle_create_with_string_cache(const char *path, xpc_object_t cache, u64 flags) { (void)cache; return xpc_bundle_create(path, flags); }
+/* o bundle do executável deste processo (o .app/.xpc/.appex que o contém) */
+xpc_object_t xpc_bundle_create_main(void) {
+    char exe[1024];
+    memset(exe, 0, sizeof exe);
+    if (proc_pidpath(getpid(), exe, sizeof exe) <= 0) return 0;
+    char *cut = 0;
+    const char *ends[] = { ".app/", ".xpc/", ".appex/" };
+    for (int i = 0; i < 3; i++) {
+        char *p = strstr(exe, ends[i]);
+        if (p && (!cut || p > cut)) cut = p + strlen(ends[i]) - 1;
+    }
+    if (!cut) return 0;
+    *cut = 0;
+    return xpc_bundle_create(exe, 0);
+}
+void xpc_bundle_resolve_sync(xpc_object_t o) { if (IS_BUNDLE(o)) xbundle_resolve(o->u.ptr); }
+void xpc_bundle_resolve(xpc_object_t o) { xpc_bundle_resolve_sync(o); }
+void xpc_bundle_resolve_on_queue(xpc_object_t o, void *queue, void *ctx, void (*fn)(xpc_object_t, void *)) {
+    (void)queue;
+    xpc_bundle_resolve_sync(o);
+    if (fn) fn(o, ctx);
+}
+int xpc_bundle_get_error(xpc_object_t o) { return IS_BUNDLE(o) ? ((xbundle_t *)o->u.ptr)->err : CX_EINVAL; }
+const char *xpc_bundle_get_path(xpc_object_t o) { return IS_BUNDLE(o) ? ((xbundle_t *)o->u.ptr)->path : 0; }
+const char *xpc_bundle_get_executable_path(xpc_object_t o) {
+    if (!IS_BUNDLE(o)) return 0;
+    xbundle_resolve(o->u.ptr);
+    return ((xbundle_t *)o->u.ptr)->exec;
+}
+xpc_object_t xpc_bundle_get_info_dictionary(xpc_object_t o) {
+    if (!IS_BUNDLE(o)) return 0;
+    xbundle_resolve(o->u.ptr);
+    return ((xbundle_t *)o->u.ptr)->info;
+}
+xpc_object_t xpc_bundle_copy_info_dictionary(xpc_object_t o) { xo_t *d = xpc_bundle_get_info_dictionary(o); return d ? xpc_copy(d) : 0; }
+/* a chave XPCService do Info.plist (ServiceType, RunLoopType, JoinExistingSession...) */
+xpc_object_t xpc_bundle_get_xpcservice_dictionary(xpc_object_t o) {
+    xo_t *v = xpc_dictionary_get_value(xpc_bundle_get_info_dictionary(o), "XPCService");
+    return v && v->type == &_xpc_type_dictionary ? v : 0;
+}
+/* os serviços XPC embutidos: um bundle por Contents/XPCServices/<nome>.xpc */
+xpc_object_t xpc_bundle_copy_services(xpc_object_t o) {
+    if (!IS_BUNDLE(o)) return 0;
+    xo_t *a = xpc_array_create(0, 0);
+    char dir[1100];
+    snprintf(dir, sizeof dir, "%s/Contents/XPCServices", ((xbundle_t *)o->u.ptr)->path);
+    void *d = opendir(dir);
+    if (!d) return a;
+    struct mac_dirent *e;
+    while (a && (e = (struct mac_dirent *)readdir(d))) {
+        size_t n = strlen(e->d_name);
+        if (n < 5 || strcmp(e->d_name + n - 4, ".xpc")) continue;
+        char p[2200];
+        snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+        xo_t *b = xpc_bundle_create(p, 0);
+        if (b) { xpc_array_append_value(a, b); xpc_release(b); }
+    }
+    closedir(d);
+    return a;
+}
+
+/* ---------------------------------------------------------------- xpc_file_transfer (SPI)
+ * Um arquivo (descritor ou caminho) que o outro lado copia para um descritor ou um caminho. No mOS a cópia é
+ * local, no mesmo processo: o objeto não atravessa o fio (no fio ele vira null). O bloco de término recebe o errno
+ * (0 = sucesso). */
+typedef struct { int fd; u64 size, id; volatile int canceled; } xft_t;
+static u64 xft_seq;
+#define IS_FT(o) ((o) && (o)->type == &_xpc_type_file_transfer && (o)->u.ptr)
+static void xft_free(xo_t *o) {
+    xft_t *t = o->u.ptr;
+    if (!t) return;
+    if (t->fd >= 0) close(t->fd);
+    free(t);
+}
+static xo_t *xft_new(int fd) {
+    fix_statics();
+    xo_t *o = xnew(&_xpc_type_file_transfer);
+    xft_t *t = o ? calloc(1, sizeof *t) : 0;
+    if (!t) { if (o) xpc_release(o); if (fd >= 0) close(fd); return 0; }
+    t->fd = fd;
+    off_t end = lseek(fd, 0, 2);
+    t->size = end > 0 ? (u64)end : 0;
+    lseek(fd, 0, 0);
+    t->id = __sync_add_and_fetch(&xft_seq, 1);
+    o->u.ptr = t;
+    return o;
+}
+xpc_object_t xpc_file_transfer_create_with_fd(int fd, void *queue, void *done) {
+    (void)queue; (void)done;
+    int d = fd >= 0 ? dup(fd) : -1;
+    return d >= 0 ? xft_new(d) : 0;
+}
+xpc_object_t xpc_file_transfer_create_with_path(const char *path, void *queue, void *done) {
+    (void)queue; (void)done;
+    int fd = path ? open(path, 0) : -1;
+    return fd >= 0 ? xft_new(fd) : 0;
+}
+u64 xpc_file_transfer_get_size(xpc_object_t o) { return IS_FT(o) ? ((xft_t *)o->u.ptr)->size : 0; }
+u64 xpc_file_transfer_get_transfer_id(xpc_object_t o) { return IS_FT(o) ? ((xft_t *)o->u.ptr)->id : 0; }
+void xpc_file_transfer_cancel(xpc_object_t o) { if (IS_FT(o)) ((xft_t *)o->u.ptr)->canceled = 1; }
+static int xft_copy(xft_t *t, int out) {
+    u8 buf[16384];
+    if (lseek(t->fd, 0, 0) < 0) return CX_EIO;
+    for (;;) {
+        if (t->canceled) return 89;                      /* ECANCELED */
+        ssize_t r = read(t->fd, buf, sizeof buf);
+        if (r < 0) return CX_EIO;
+        if (r == 0) return 0;
+        for (ssize_t w = 0; w < r;) {
+            ssize_t k = write(out, buf + w, (size_t)(r - w));
+            if (k <= 0) return CX_EIO;
+            w += k;
+        }
+    }
+}
+static void xft_done(void *block, int err) {
+    if (block) ((void (*)(void *, int))((blk_t *)block)->invoke)(block, err);
+}
+void xpc_file_transfer_write_to_fd(xpc_object_t o, int fd, void *queue, void *done) {
+    (void)queue;
+    xft_done(done, IS_FT(o) && fd >= 0 ? xft_copy(o->u.ptr, fd) : CX_EINVAL);
+}
+void xpc_file_transfer_write_to_path(xpc_object_t o, const char *path, void *queue, void *done) {
+    (void)queue;
+    if (!IS_FT(o) || !path) { xft_done(done, CX_EINVAL); return; }
+    int fd = open(path, 0x0001 | 0x0200 | 0x0400, 0644);   /* O_WRONLY | O_CREAT | O_TRUNC do macOS */
+    if (fd < 0) { xft_done(done, CX_ENOENT); return; }
+    int err = xft_copy(o->u.ptr, fd);
+    close(fd);
+    xft_done(done, err);
+}
+
+/* ---------------------------------------------------------------- xpc_create_with_format (SPI)
+ * Gramática: { chave: valor, ... } | [ valor, ... ] | literal ("texto", 12, -3, 1.5, true, false, null) |
+ * %string %int64 %uint64 %bool %double %date %data (ponteiro, tamanho) %uuid (ponteiro p/ 16 bytes) %fd
+ * %value (um objeto XPC) %mach_send. A chave pode ser um identificador, um "texto" ou %string. */
+typedef struct { const char *p; va_list *ap; int err; } xfmt_t;
+static void xf_ws(xfmt_t *f) { while (*f->p == ' ' || *f->p == '\t' || *f->p == '\n' || *f->p == '\r') f->p++; }
+static int xf_is_id(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '.'; }
+static char *xf_quoted(xfmt_t *f) {
+    f->p++;
+    sb_t s = { 0, 0, 0 };
+    while (*f->p && *f->p != '"') {
+        char c = *f->p++;
+        if (c == '\\' && *f->p) {
+            c = *f->p++;
+            if (c == 'n') c = '\n';
+            else if (c == 't') c = '\t';
+        }
+        sb_put(&s, &c, 1);
+    }
+    if (*f->p != '"') { f->err = 1; free(s.p); return 0; }
+    f->p++;
+    return s.p ? s.p : strdup("");
+}
+static xo_t *xf_value(xfmt_t *f, int depth);
+static xo_t *xf_spec(xfmt_t *f) {
+    char name[16];
+    size_t n = 0;
+    f->p++;
+    while (xf_is_id(*f->p) && n < sizeof name - 1) name[n++] = *f->p++;
+    name[n] = 0;
+    va_list *ap = f->ap;
+    if (!strcmp(name, "string")) { const char *s = va_arg(*ap, const char *); return s ? xpc_string_create(s) : xpc_null_create(); }
+    if (!strcmp(name, "int64")) return xpc_int64_create(va_arg(*ap, i64));
+    if (!strcmp(name, "uint64")) return xpc_uint64_create(va_arg(*ap, u64));
+    if (!strcmp(name, "bool")) return xpc_bool_create(va_arg(*ap, int) != 0);
+    if (!strcmp(name, "double")) return xpc_double_create(va_arg(*ap, double));
+    if (!strcmp(name, "date")) return xpc_date_create(va_arg(*ap, i64));
+    if (!strcmp(name, "data")) { const void *p = va_arg(*ap, const void *); size_t len = va_arg(*ap, size_t); return xpc_data_create(p, len); }
+    if (!strcmp(name, "uuid")) { const u8 *u = va_arg(*ap, const u8 *); return u ? xpc_uuid_create(u) : xpc_null_create(); }
+    if (!strcmp(name, "fd")) return xpc_fd_create(va_arg(*ap, int));
+    if (!strcmp(name, "mach_send")) return xpc_mach_send_create(va_arg(*ap, unsigned));
+    if (!strcmp(name, "value")) { xo_t *v = va_arg(*ap, xo_t *); return v ? xpc_retain(v) : xpc_null_create(); }
+    f->err = 1;
+    return 0;
+}
+static xo_t *xf_number(xfmt_t *f) {
+    char *end = 0;
+    const char *st = f->p;
+    long long v = strtoll(st, &end, 0);
+    if (end && (*end == '.' || *end == 'e' || *end == 'E')) {
+        double d = strtod(st, &end);
+        f->p = end;
+        return xpc_double_create(d);
+    }
+    if (!end || end == st) { f->err = 1; return 0; }
+    f->p = end;
+    return xpc_int64_create((i64)v);
+}
+static xo_t *xf_value(xfmt_t *f, int depth) {
+    xf_ws(f);
+    if (depth > 32) { f->err = 1; return 0; }
+    char c = *f->p;
+    if (c == '{') {
+        f->p++;
+        xo_t *d = xpc_dictionary_create(0, 0, 0);
+        for (;;) {
+            xf_ws(f);
+            if (*f->p == '}') { f->p++; return d; }
+            char *key = 0;
+            if (*f->p == '"') key = xf_quoted(f);
+            else if (*f->p == '%') { f->p++; while (xf_is_id(*f->p)) f->p++; const char *k = va_arg(*f->ap, const char *); key = k ? strdup(k) : 0; }
+            else { const char *st = f->p; while (xf_is_id(*f->p)) f->p++; if (f->p > st) { key = malloc((size_t)(f->p - st) + 1); if (key) { memcpy(key, st, (size_t)(f->p - st)); key[f->p - st] = 0; } } }
+            xf_ws(f);
+            if (!key || *f->p != ':') { free(key); f->err = 1; break; }
+            f->p++;
+            xo_t *v = xf_value(f, depth + 1);
+            if (!v) { free(key); break; }
+            xpc_dictionary_set_value(d, key, v);
+            xpc_release(v);
+            free(key);
+            xf_ws(f);
+            if (*f->p == ',') f->p++;
+        }
+        xpc_release(d);
+        return 0;
+    }
+    if (c == '[') {
+        f->p++;
+        xo_t *a = xpc_array_create(0, 0);
+        for (;;) {
+            xf_ws(f);
+            if (*f->p == ']') { f->p++; return a; }
+            xo_t *v = xf_value(f, depth + 1);
+            if (!v) break;
+            xpc_array_append_value(a, v);
+            xpc_release(v);
+            xf_ws(f);
+            if (*f->p == ',') f->p++;
+        }
+        xpc_release(a);
+        return 0;
+    }
+    if (c == '%') return xf_spec(f);
+    if (c == '"') { char *s = xf_quoted(f); xo_t *o = s ? xpc_string_create(s) : 0; free(s); return o; }
+    if (!strncmp(f->p, "true", 4) && !xf_is_id(f->p[4])) { f->p += 4; return xpc_bool_create(1); }
+    if (!strncmp(f->p, "false", 5) && !xf_is_id(f->p[5])) { f->p += 5; return xpc_bool_create(0); }
+    if (!strncmp(f->p, "null", 4) && !xf_is_id(f->p[4])) { f->p += 4; return xpc_null_create(); }
+    if ((c >= '0' && c <= '9') || c == '-' || c == '+') return xf_number(f);
+    f->err = 1;
+    return 0;
+}
+xpc_object_t xpc_create_with_format_and_arguments(const char *fmt, va_list ap) {
+    if (!fmt) return 0;
+    va_list cp;
+    va_copy(cp, ap);
+    xfmt_t f = { fmt, &cp, 0 };
+    xo_t *o = xf_value(&f, 0);
+    xf_ws(&f);
+    va_end(cp);
+    if (f.err || *f.p) { if (o) xpc_release(o); return 0; }
+    return o;
+}
+xpc_object_t xpc_create_with_format(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    xo_t *o = xpc_create_with_format_and_arguments(fmt, ap);
+    va_end(ap);
+    return o;
+}
+/* a resposta de `original` com as chaves do dicionário do formato */
+xpc_object_t xpc_create_reply_with_format_and_arguments(xpc_object_t original, const char *fmt, va_list ap) {
+    xo_t *r = xpc_dictionary_create_reply(original);
+    if (!r) return 0;
+    xo_t *d = xpc_create_with_format_and_arguments(fmt, ap);
+    if (d && IS_DICT(d))
+        for (size_t i = 0; i < d->u.dict.n; i++) xpc_dictionary_set_value(r, d->u.dict.k[i], d->u.dict.v[i]);
+    if (d) xpc_release(d);
+    return r;
+}
+xpc_object_t xpc_create_reply_with_format(xpc_object_t original, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    xo_t *r = xpc_create_reply_with_format_and_arguments(original, fmt, ap);
+    va_end(ap);
+    return r;
+}
+
+/* ---------------------------------------------------------------- miudezas */
+xpc_object_t _xpc_bool_create_distinct(Boolean v) { return xpc_bool_create_distinct(v); }
+/* o handler de sessões entrantes pode ser trocado antes de activate */
+void xpc_listener_set_incoming_session_handler(xpc_object_t lo, void *handler) {
+    if (!IS_LIS(lo) || !handler) return;
+    if (lo->u.lis->on_session) _Block_release(lo->u.lis->on_session);
+    lo->u.lis->on_session = _Block_copy(handler);
+}
+/* a instância pedida pelo par (xpc_connection_set_instance do outro lado não atravessa o fio: zero) */
+void xpc_connection_get_peer_instance(xpc_connection_t c, u8 *uuid) { xpc_connection_get_instance(c, uuid); }
+/* uma sessão de usuário só (sem sessões múltiplas do launchd) */
+Boolean xpc_user_sessions_enabled(void) { return 0; }
+/* token de auditoria de um pid (mesmo formato de xpc_connection_get_audit_token: pid em val[5]) */
+int xpc_generate_audit_token(int pid, void *tok) {
+    if (!tok || pid <= 0) return CX_EINVAL;
+    u32 *v = tok;
+    memset(v, 0, 32);
+    v[0] = v[1] = 501;
+    v[2] = v[3] = 20;
+    v[5] = (u32)pid;
+    v[7] = 1;
+    return 0;
+}
+/* identidade de assinatura: os binários do mOS são ADHOC, sem identificador assinado (csops) */
+char *xpc_copy_code_signing_identity_for_token(const void *token) { (void)token; return 0; }
+/* versão "iOS" do Mac Catalyst que acompanha a versão do sistema relatada (os_system_version_get_current_version) */
+int os_system_version_get_current_version(u32 v[3]);
+int os_system_version_get_ios_support_version(u32 v[3]) {
+    u32 mac[3];
+    if (!v || os_system_version_get_current_version(mac) != 0) return -1;
+    v[0] = mac[0] >= 11 ? mac[0] + 3 : 14;       /* macOS 11 -> iOS 14, 12 -> 15, 13 -> 16, 14 -> 17 */
+    v[1] = mac[1];
+    v[2] = 0;
+    return 0;
+}
+/* fora do simulador: o host é o próprio sistema */
+int os_system_version_sim_get_current_host_version(u32 v[3]) { return os_system_version_get_current_version(v); }

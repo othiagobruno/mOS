@@ -13,6 +13,7 @@
 OSCLASS(OS_object)
 OSCLASS(OS_dispatch_object)
 OSCLASS(OS_dispatch_queue)
+OSCLASS(OS_dispatch_queue_serial_executor)
 OSCLASS(OS_dispatch_queue_serial)
 OSCLASS(OS_dispatch_queue_concurrent)
 OSCLASS(OS_dispatch_queue_main)
@@ -61,7 +62,10 @@ void cx_swiftobjc_init(void) {
     DEF(OS_object, NSObject);
     DEF(OS_dispatch_object, OS_object);
     DEF(OS_dispatch_queue, OS_dispatch_object);
-    DEF(OS_dispatch_queue_serial, OS_dispatch_queue);
+    /* macOS 14: as filas seriais, a principal e o workloop descendem de OS_dispatch_queue_serial_executor
+     * (_DispatchSerialExecutorQueue no Swift, o SerialExecutor do overlay Dispatch) */
+    DEF(OS_dispatch_queue_serial_executor, OS_dispatch_queue);
+    DEF(OS_dispatch_queue_serial, OS_dispatch_queue_serial_executor);
     DEF(OS_dispatch_queue_concurrent, OS_dispatch_queue);
     DEF(OS_dispatch_queue_main, OS_dispatch_queue_serial);
     DEF(OS_dispatch_queue_global, OS_dispatch_queue);
@@ -71,7 +75,7 @@ void cx_swiftobjc_init(void) {
     DEF(OS_dispatch_source, OS_dispatch_object);
     DEF(OS_dispatch_data, OS_dispatch_object);
     DEF(OS_dispatch_io, OS_dispatch_object);
-    DEF(OS_dispatch_workloop, OS_dispatch_queue);
+    DEF(OS_dispatch_workloop, OS_dispatch_queue_serial_executor);
     DEF(OS_os_log, OS_object);
 #undef DEF
     /* as subclasses herdam. Dos dados, só o dispatch_data_empty tem o isa OS_dispatch_data (os outros são CFData):
