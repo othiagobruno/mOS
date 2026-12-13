@@ -3,7 +3,8 @@
 #   tools/qemu-mac.sh [--compat] [--img build/mOS.img] [--apps build/apps.img] [--smp N] [--mem MiB] [--sem-janela]
 # Perfil padrão (rápido): -accel tcg,thread=multi (um thread do host por núcleo; o QEMU desliga por padrão porque o
 # arm64 tem ordem de memória mais fraca que o x86, mas o autoteste inteiro passa) e -cpu Nehalem-v2,+fsgsbase: sem AVX o
-# kernel salva a FPU com FXSAVE em vez de XSAVE a cada interrupção e nada roda AVX emulado. Medido no autoteste (M-series,
+# kernel salva a FPU com FXSAVE em vez de XSAVE a cada interrupção e nada roda AVX emulado. +rdrand: o Nehalem não tem
+# RDRAND e, sem ele, o assistente não deixa criar senha nem ligar a persistência (o TCG emula a instrução). Medido no autoteste (M-series,
 # 4 núcleos): desktop pronto em 1,35 s contra 4,5 s do -cpu max, autoteste em 58 s contra 79 s, os mesmos 443 ok.
 # --compat: -cpu max (AVX/AVX2/AVX-512), para apps que usam AVX sem checar o CPUID. Mais lento.
 # Segundo disco de apps (tools/build-apps-img.sh): /Volumes/MOS-APPS/Aplicativos no mOS. Log serial: <img>.serial.log
@@ -11,7 +12,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 IMG=$ROOT/build/mOS.img
 APPS=$ROOT/build/apps.img
-CPU="Nehalem-v2,+fsgsbase,-spec-ctrl"
+CPU="Nehalem-v2,+fsgsbase,+rdrand,-spec-ctrl"
 SMP=$(( $(sysctl -n hw.perflevel0.physicalcpu 2>/dev/null || sysctl -n hw.ncpu) ))
 [ "$SMP" -gt 8 ] && SMP=8
 [ "$SMP" -lt 2 ] && SMP=2
@@ -43,6 +44,6 @@ fi
 echo "qemu-mac: $IMG, cpu $CPU, $SMP núcleos, $MEM MiB; log em ${IMG%.img}.serial.log"
 exec qemu-system-x86_64 -name mOS -machine q35 -accel tcg,thread=multi,tb-size=2048 -cpu "$CPU" -smp "$SMP" -m "$MEM" \
     -drive "if=pflash,format=raw,readonly=on,file=$CODE" -drive "if=pflash,format=raw,file=$VARS" \
-    -drive "file=$IMG,format=raw,if=ide,index=0" "${EXTRA[@]}" \
+    -drive "file=$IMG,format=raw,if=ide,index=0" ${EXTRA[@]+"${EXTRA[@]}"} \
     -vga std "${DISPLAY_ARGS[@]}" -device qemu-xhci -device usb-tablet -device usb-kbd -nic user,model=e1000 \
     -serial "file:${IMG%.img}.serial.log" -no-reboot

@@ -79,7 +79,7 @@ flowchart TD
 | Etapa | Estado | Teste |
 |---|---|---|
 | 1. Núcleo HTTP portátil | pronto (PR desta etapa): `mnet_util.c`, `mnet_h1.c`, `mnet_cookie.c`, `mnet_hpack.c` | `tools/mnet_host_test.c`: 638/638 no gcc com ASan/UBSan; os 12 blocos do Apêndice C da RFC 7541 decodificam e o codificador gera os mesmos bytes; `zig cc` freestanding x86_64 e arm64 compila sem aviso |
-| 2. TLS (ALPN) | ALPN configurável e lido de volta; versão e cifra reais no SecureTransport. Falta: retomada por ticket, certificado de cliente, lado servidor | `tools/tls_local_test.c`: 14/14 contra `openssl s_server` (h2 em 1.3 e 1.2, queda para http/1.1, servidor sem ALPN) |
+| 2. TLS (ALPN) | ALPN configurável e lido de volta; versão e cifra reais no SecureTransport. Retomada por ticket no 1.3 (`psk_key_exchange_modes` + `pre_shared_key` em psk_dhe_ke, cache de 32 tickets no kernel por SNI, uso único, cadeia original guardada junto para o SecTrust; ticket de sessão que o kernel não validou só serve a quem também deixa a validação para o app). Falta: lado servidor, 0-RTT, retomada no 1.2 | `tools/tls_local_test.c`: 44/44 contra `openssl s_server` (h2 em 1.3 e 1.2, queda para http/1.1, servidor sem ALPN; retomada em 3 conexões seguidas, ticket recusado por outro servidor, depois de HelloRetryRequest, com SHA-384, e o ticket não validado que não pula a validação). Contra servidores reais (13 dez.): google, cloudflare, example.com, wikipedia e api.anthropic.com retomam e o handshake gasta de 2 a 4 vezes menos CPU no host; o github.com recusa o ticket e o handshake completo segue |
 | 3. HTTP/2 | codec pronto (`mnet_h2.c`); ainda não ligado a API pública | `tools/mnet_host_test.c`: 9 MiB por janelas, 103 + 200 + trailers, CONTINUATION, PING, RST, GOAWAY, erros; servidor h2c do mnet contra o `curl --http2-prior-knowledge` do host (nghttp2): 201 e 64 KB de corpo |
 | 4a. Motor do cliente | pronto (`mnet_client.c`, `mnet_decode.c`, `mnet_url.c`); ainda não ligado ao NSURLSession | `tools/mnet_client_test.c`: 22/22 contra `tools/mnet_http_servidor.py` (keep-alive, 5 redirects, laço, 303, 307 com corpo, delegate recusando redirect, gzip, chunked, cookies no redirect, tempo esgotado, erros); com `rede`: 35/35, HTTP/2 real por ALPN sobre o TLS do mOS em google, cloudflare, github e example.com, reuso de conexão, certificado vencido recusado |
 | 4b. NSURLSession novo | escrito e compilado (`nsurlsession.c`, `urlsession_io.c`, `mnet_cache.c`); o antigo saiu de `foundation_more.c` (combinado com o Eduardo, que acrescentou a API de `NSURLRequest`/`NSHTTPURLResponse` no PR #316) | regras de cache: `mnet_host_test` 736/736; motor por baixo: `mnet_client_test` 35/35. As classes ObjC **não** rodaram: não há harness de host com o runtime ObjC; o primeiro teste delas é o build final |
@@ -222,3 +222,29 @@ Ainda não ligado a nenhuma API pública: isso entra nas etapas 2–4.
   decodificados. Erros: `kCFStreamErrorDomainHTTP` (-1 resposta inválida, -2 laço de redirect, -3 URL inválida), POSIX,
   NetDB e SSL. Corpo em fluxo não volta: redirect 307/308 com corpo em fluxo falha.
 - `CFHost`: sem cliente, resolve na hora; com cliente, num fio, e o callback chega no run loop agendado.
+
+### Resolvedor DNS do kernel (13 dez.)
+
+`kernel/net/dns.c` guarda até 3 servidores da opção 6 do DHCP (antes só o primeiro). Cada nova tentativa de uma consulta
+vai ao servidor seguinte: um primário fora do ar resolve pelo secundário na 2ª tentativa (1,5 s), e SERVFAIL/REFUSED
+mandam a consulta ao próximo na hora, em vez de deixar o nome em falha por 10 s. Só o NXDOMAIN encerra na primeira
+resposta. A resposta só vale se vier do servidor consultado e ecoar o nome e o tipo da pergunta (antes bastava o id de
+16 bits). Teste: `tools/dns_host_test.c` (24/24, no `tools/build.sh`), o `dns.c` real contra servidores falsos.
+
+
+### TCP do kernel: janela grande, fora de ordem e SACK (13 dez.)
+
+`kernel/net/tcp.c` anunciava no máximo 64 KiB sem escala (RFC 7323) e descartava tudo o que chegava depois de um
+segmento perdido, forçando o servidor a reenviar a janela inteira. Agora:
+
+- O SYN leva MSS, escala de janela 4 e SACK-permitted; no SYN+ACK (abertura passiva) só o que o cliente ofereceu. A
+  janela de recepção vai a 512 KiB (buffer de 512 KiB, envio 256 KiB), que é o que um download longo precisa com RTT
+  de 50–100 ms.
+- Os dados fora de ordem ficam no próprio anel de recepção (até 16 trechos, juntando os vizinhos; se encher, sai o
+  mais distante do `rcv_nxt`), e o FIN que chega antes de um buraco é guardado. Quando o buraco fecha, o ACK salta
+  tudo o que já estava lá.
+- Os ACKs puros levam até 4 blocos SACK (RFC 2018), o mais recente primeiro, e o servidor só reenvia o que faltou.
+
+Teste: `tools/tcp_host_test.c` (23/23, no `tools/build.sh`), o `tcp.c` real com IP falso. Ele inclui uma transferência
+de 4 MiB com 2,7% de perda e troca de ordem contra um emissor com placar SACK: chega íntegra e só os 113 880 bytes
+perdidos são reenviados. O `tcp.c` anterior passa em 8/23 e, no mesmo cenário, não termina em 20 000 rodadas.

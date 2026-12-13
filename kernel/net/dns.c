@@ -1,5 +1,8 @@
-/* mOS — cliente DNS assíncrono (registros A e AAAA, cache com TTL, seguimento de CNAME). O servidor é o do DHCP
- * (IPv4); numa rede só IPv6, o do RA (RDNSS, ipv6.c) por UDP sobre IPv6. */
+/* mOS — cliente DNS assíncrono (registros A e AAAA, cache com TTL, seguimento de CNAME). Os servidores são os do
+ * DHCP (opção 6, até DNS_SERVERS, IPv4); numa rede só IPv6, o do RA (RDNSS, ipv6.c) por UDP sobre IPv6.
+ * Cada nova tentativa de uma consulta vai ao servidor seguinte da lista: um servidor fora do ar, ou que responde
+ * SERVFAIL/REFUSED, não derruba a resolução enquanto houver outro. Só o NXDOMAIN encerra na primeira resposta.
+ * A resposta só vale se vier do servidor consultado, com o id, o nome e o tipo da pergunta. */
 #include "netpriv.h"
 
 #define DNS_CACHE     32
@@ -8,6 +11,7 @@
 #define DNS_TRIES     4
 #define DNS_NEG_MS    10000      /* cache negativo */
 #define DNS_MAX_CNAME 6
+#define DNS_SERVERS   3
 
 enum { DE_FREE, DE_PENDING, DE_OK, DE_FAIL };
 
@@ -19,6 +23,7 @@ typedef struct {
     u8   ip6[16];
     u16  qtype;                     /* 1 = A, 28 = AAAA */
     u16  id;
+    u32  srv;                       /* servidor IPv4 da última consulta (0 = IPv6 do RA) */
     u8   tries, cnames;
     u64  sent, expires, used;
 } dns_entry_t;
@@ -26,7 +31,22 @@ typedef struct {
 static dns_entry_t cache[DNS_CACHE];
 static u16 dns_port;
 
-static u32 dns_server(void) {
+static u32 servers[DNS_SERVERS];
+static int nservers;
+
+/* lista do DHCP (ordem de preferência); g_net.dns continua sendo o primeiro */
+void dns_set_servers(const u32 *list, int n) {
+    nservers = 0;
+    for (int i = 0; i < n && nservers < DNS_SERVERS; i++) {
+        bool dup = !list[i];
+        for (int j = 0; j < nservers; j++) if (servers[j] == list[i]) dup = true;
+        if (!dup) servers[nservers++] = list[i];
+    }
+}
+
+/* servidor da tentativa número try (0, 1, ...): roda pela lista */
+static u32 dns_server(int try_no) {
+    if (nservers) return servers[try_no % nservers];
     if (g_net.dns) return g_net.dns;
     return g_net.gw;
 }
@@ -53,11 +73,12 @@ static int encode_name(u8 *o, const char *name) {
 }
 
 static void send_query(dns_entry_t *e) {
-    u32 srv = dns_server();
+    u32 srv = dns_server(e->tries);
     e->sent = timer_ticks();
     bool v6 = !(srv && g_net.configured) && g6.dns_ok;      /* rede só IPv6: o servidor do RA */
     if (!v6 && (!srv || !g_net.configured)) { e->tries = 0; return; }   /* reenviado por dns_tick */
     e->tries++;
+    e->srv = v6 ? 0 : srv;
     u8 q[300];
     e->id = (u16)rand32();
     wr16(q, e->id);
@@ -104,21 +125,29 @@ static void dns_rx(u32 src, u16 sport, const u8 *m, u16 len) {
     dns_entry_t *e = NULL;
     for (int i = 0; i < DNS_CACHE; i++) if (cache[i].state == DE_PENDING && cache[i].id == id) { e = &cache[i]; break; }
     if (!e) return;
+    if (e->srv && src != e->srv) return;            /* não veio do servidor consultado: ignorada */
     u16 qd = rd16(m + 4), an = rd16(m + 6);
     u64 now = timer_ticks();
     int rcode = flags & 15;
-    if (rcode != 0) {
-        /* NXDOMAIN (3) ou erro do servidor: falha definitiva para este nome */
+    char nm[DNS_NAME_MAX + 1], target[DNS_NAME_MAX + 1];
+    int off = 12;
+    /* a pergunta ecoada precisa ser a nossa (nome e tipo) */
+    if (qd != 1) return;
+    off = read_name(m, len, (u16)off, nm, sizeof nm);
+    if (off < 0 || off + 4 > len || !name_eq(nm, e->qname) || rd16(m + off) != (e->qtype ? e->qtype : 1)) return;
+    off += 4;
+    if (rcode == 2 || rcode == 5) {
+        /* SERVFAIL/REFUSED: o problema é do servidor, não do nome. Tenta o próximo, se houver tentativas */
+        if (e->tries < DNS_TRIES && (nservers > 1 || e->tries < 2)) { send_query(e); return; }
         e->state = DE_FAIL;
         e->expires = now + DNS_NEG_MS;
         return;
     }
-    char nm[DNS_NAME_MAX + 1], target[DNS_NAME_MAX + 1];
-    int off = 12;
-    for (int i = 0; i < qd; i++) {
-        off = read_name(m, len, (u16)off, nm, sizeof nm);
-        if (off < 0 || off + 4 > len) return;
-        off += 4;
+    if (rcode != 0) {
+        /* NXDOMAIN (3) e o resto: falha definitiva para este nome */
+        e->state = DE_FAIL;
+        e->expires = now + DNS_NEG_MS;
+        return;
     }
     /* percorre as respostas seguindo a cadeia de CNAMEs a partir do nome consultado */
     char cur[DNS_NAME_MAX + 1];

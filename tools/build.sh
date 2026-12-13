@@ -164,6 +164,13 @@ tail -1 /tmp/amdgpu_hw_host.log
 gcc -std=gnu11 -DMOS_HOST_TEST -I kernel/include -I tools tools/http_url_longa_host.c kernel/net/http.c -o /tmp/http_url_longa
 /tmp/http_url_longa > /tmp/http_url_longa.log || { cat /tmp/http_url_longa.log; exit 1; }
 tail -1 /tmp/http_url_longa.log
+# resolvedor DNS do kernel: vários servidores do DHCP, SERVFAIL/REFUSED no próximo, resposta falsificada ignorada
+gcc -std=gnu11 -w -DMOS_HOST_TEST -I kernel/include -I tools tools/dns_host_test.c kernel/net/dns.c -o /tmp/dns_host_test
+/tmp/dns_host_test > /tmp/dns_host_test.log || { cat /tmp/dns_host_test.log; exit 1; }
+tail -1 /tmp/dns_host_test.log
+gcc -std=gnu11 -w -DMOS_HOST_TEST -I kernel/include -I kernel/net -I tools tools/tcp_host_test.c kernel/net/tcp.c -o /tmp/tcp_host_test
+/tmp/tcp_host_test > /tmp/tcp_host_test.log || { cat /tmp/tcp_host_test.log; exit 1; }
+tail -1 /tmp/tcp_host_test.log
 # computer use: AX entre processos (reserva AF_UNIX, páginas, elemento único) e CGEventPostToPid só no pid alvo
 gcc -std=gnu11 -Wall -Wextra -pthread -I userland/libsystem userland/libsystem/axproto.c userland/libsystem/axtransport.c \
     userland/libsystem/axunix.c userland/libsystem/axremote.c tools/axremote_host.c -o /tmp/axremote_host

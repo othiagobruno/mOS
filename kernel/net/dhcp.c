@@ -73,7 +73,8 @@ static void dhcp_rx(u32 src, u16 sport, const u8 *m, u16 len) {
     if (len < 240 || m[0] != 2 || rd32(m + 4) != D.xid || memcmp(m + 236, MAGIC, 4)) return;
     if (memcmp(m + 28, g_net.mac, 6)) return;
     u8 type = 0;
-    u32 mask = 0, router = 0, dns = 0, sid = 0, lease = 0, t1 = 0, t2 = 0;
+    u32 mask = 0, router = 0, dns = 0, sid = 0, lease = 0, t1 = 0, t2 = 0, dnsl[3] = {0};
+    int ndns = 0;
     for (u16 i = 240; i < len;) {
         u8 c = m[i++];
         if (c == 0) continue;
@@ -85,7 +86,10 @@ static void dhcp_rx(u32 src, u16 sport, const u8 *m, u16 len) {
         case 53: if (l >= 1) type = v[0]; break;
         case 1:  if (l >= 4) mask = rd32(v); break;
         case 3:  if (l >= 4) router = rd32(v); break;
-        case 6:  if (l >= 4) dns = rd32(v); break;
+        case 6:
+            if (l >= 4) dns = rd32(v);
+            for (int k = 0; k + 4 <= l && ndns < 3; k += 4) dnsl[ndns++] = rd32(v + k);
+            break;
         case 51: if (l >= 4) lease = rd32(v); break;
         case 54: if (l >= 4) sid = rd32(v); break;
         case 58: if (l >= 4) t1 = rd32(v); break;
@@ -113,6 +117,8 @@ static void dhcp_rx(u32 src, u16 sport, const u8 *m, u16 len) {
         g_net.mask = mask ? mask : 0xFFFFFF00;
         g_net.gw = router;
         g_net.dns = dns ? dns : router;
+        if (ndns) dns_set_servers(dnsl, ndns);
+        else { u32 r1 = g_net.dns; dns_set_servers(&r1, 1); }
         if (sid) D.server_id = sid;
         D.lease_s = lease ? lease : 3600;
         if (D.lease_s == 0xFFFFFFFF) D.lease_s = 0x7FFFFFFF / 1000;   /* infinito */
