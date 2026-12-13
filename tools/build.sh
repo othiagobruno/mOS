@@ -451,6 +451,7 @@ echo "==> compiler-rt __int128 <-> ponto flutuante, libmacho swap_*, SPI de bloc
 ht "$ROOT/tools/int128_fp_hosttest.sh" ht_bash "$OUT/int128-fp-hosttest"
 ht "$ROOT/tools/macho_swap_hosttest.sh" ht_bash "$OUT/macho-swap-hosttest"
 ht "$ROOT/tools/blocks_spi_hosttest.sh" ht_bash "$OUT/blocks-spi-hosttest"
+ht "$ROOT/tools/getopt_hosttest.sh" ht_bash "$OUT/getopt-hosttest"
 echo "==> multibyte (UTF-8 estrito, estado parcial; teste de host)"
 ht "$ROOT/tools/multibyte_hosttest.sh" ht_bash "$OUT/multibyte-hosttest"
 echo "==> wctype largo (tabelas Unicode do musl; teste de host)"
