@@ -483,6 +483,25 @@ static long scale_ch(const vimg_t *src, const vimg_t *dst, unsigned ch, unsigned
 long vImageScale_ARGB8888(const vimg_t *src, const vimg_t *dst, void *tmp, unsigned flags) { (void)tmp; return scale_ch(src, dst, 4, 1, 0, flags); }
 long vImageScale_CbCr8(const vimg_t *src, const vimg_t *dst, void *tmp, unsigned flags) { (void)tmp; return scale_ch(src, dst, 2, 1, 0, flags); }
 long vImageScale_CbCr16U(const vimg_t *src, const vimg_t *dst, void *tmp, unsigned flags) { (void)tmp; return scale_ch(src, dst, 2, 2, 1, flags); }
+long vImageScale_ARGB16U(const vimg_t *src, const vimg_t *dst, void *tmp, unsigned flags) { (void)tmp; return scale_ch(src, dst, 4, 2, 1, flags); }
+/* bilinear em float, quatro canais (mesma amostragem do vImageScale_PlanarF) */
+long vImageScale_ARGBFFFF(const vimg_t *src, const vimg_t *dst, void *tmp, unsigned flags) {
+    (void)tmp; if (flags & KV_TEMP) return 0;
+    if (!src || !dst || !src->width || !dst->width) return KV_NULL;
+    for (unsigned long y = 0; y < dst->height; y++) {
+        float *out = (float *)((uint8_t *)dst->data + y * dst->rowBytes);
+        for (unsigned long x = 0; x < dst->width; x++) {
+            float fx, fy; long x0, y0, x1, y1;
+            bilinear_at(src->width, src->height, dst->width, dst->height, x, y, &fx, &fy, &x0, &y0, &x1, &y1);
+            const float *r0 = (const float *)((const uint8_t *)src->data + (unsigned long)y0 * src->rowBytes);
+            const float *r1 = (const float *)((const uint8_t *)src->data + (unsigned long)y1 * src->rowBytes);
+            for (int c = 0; c < 4; c++)
+                out[x * 4 + c] = r0[x0 * 4 + c] * (1 - fx) * (1 - fy) + r0[x1 * 4 + c] * fx * (1 - fy) +
+                                 r1[x0 * 4 + c] * (1 - fx) * fy + r1[x1 * 4 + c] * fx * fy;
+        }
+    }
+    return 0;
+}
 
 long vImageConvert_ARGB8888toPlanar8(const vimg_t *src, const vimg_t *dst4, unsigned flags) {
     (void)flags;
