@@ -31,6 +31,26 @@ Nada disto rodou ainda na VM (o build do projeto fica para o fim, pela fila `bui
 | Acessibilidade (papéis, valores) | `appkit_ax.c`, `appkit_public.c` | #575 |
 | Overlay Swift (libswiftAppKit) | `userland/frameworks/AppKit/` | este PR |
 
+## Pendências de 13 dez. 2026 (branch `claude/pend-beatriz`)
+
+As 187 lacunas de `docs/lacunas/beatriz.md` (medição de 17 nov.) foram conferidas uma a uma; o que entrou e o que é
+stub está lá, na seção "Situação em 13 dez. 2026". Resumo por parte:
+
+| Parte | Onde | Teste |
+|---|---|---|
+| SPI de rolagem do WebKit: inércia, trava de eixo, borracha, `NSScrollerImp`/`NSScrollerImpPair` | `appkit_scroll_core.c` (núcleo C), `appkit_privado.c` (cola) | `scroll_host.c` 27/27 (host) |
+| CoreUI: 34 `kCUI*`, switch, stepper e canto da rolagem no `CUIDraw` | `cui.c` | só compilação |
+| AX: funções C do NSAccessibility, SPI `_AX*`, chaves `kAXInterface*` | `appkit_ax.c` | só compilação |
+| Accessibility: descritores de gráfico (ObjC) e escopo `AccessibilityAttributes` (Swift) | `ax_chart.c`, `userland/frameworks/Accessibility/` | só compilação |
+| Core Printing: orientação, páginas, duplex, cópia, validação, valores por chave, dados estendidos, PPD | `appkit_print.c` | só compilação |
+| ATS (fontes pelo nome, tabelas sfnt) | `ats.c` | só compilação |
+| Carbon: `IsWindowVisible`, `CoreDrag*`, `_RegisterApplication` | `appkit_carbon*.c` | só compilação |
+| Overlay Swift: `AppKitAttributes` (fonte, cursor, sublinhado), `VisibilityPriority`, `instantiateController(identifier:creator:)` | `userland/frameworks/AppKit/` | swift-frontend 6.4.2, x86_64 e arm64 |
+
+Falta, nesta área: o servidor AX publicar `accessibilityChartDescriptor` e ler os atributos de acessibilidade do
+texto; animações das barras de rolagem sobrepostas; um teste de host para o `ats.c` (depende do `GUI_FONT`). Nada
+disto rodou na VM.
+
 ## Como o AppKit do mOS é feito
 
 - Código em `userland/libsystem/appkit*.c`, em C, sobre o runtime ObjC próprio (`objc.h`: `cx_define_class`,
