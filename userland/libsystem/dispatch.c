@@ -56,7 +56,10 @@ typedef struct dp_item {
 static dp_item_t *it_new(void) { dp_item_t *i = calloc(1, sizeof *i); if (!i) abort(); return i; }
 
 /* ------------------------------------------------------------------ filas */
-enum { QF_ROOT = 1, QF_MAIN = 2, QF_OVERCOMMIT = 4, QF_WORKLOOP = 8 };
+enum { QF_ROOT = 1, QF_MAIN = 2, QF_OVERCOMMIT = 4, QF_WORKLOOP = 8, QF_RUNLOOP = 16, QF_PTROOT = 32 };
+/* dispatch_pthread_root_queue_observer_hooks_s: chamados em volta de cada item que a fila (raiz própria ou workloop) roda */
+typedef struct { void (*will)(void *q); void (*did)(void *q); } dp_hooks_t;
+struct dp_ptroot;
 typedef struct dp_spec { struct dp_spec *next; const void *key; void *ctx; void (*dtor)(void *); } dp_spec_t;
 typedef struct dp_queue {
     dp_obj_t h;
@@ -72,9 +75,17 @@ typedef struct dp_queue {
     int barrier;
     dp_spec_t *spec;
     volatile int nqueued;            /* raízes: itens esperando (monitor do pool) */
+    dp_hooks_t *hooks;               /* ganchos de observação (SPI do IOHID): workloop e raiz pthread */
+    struct dp_ptroot *pt;            /* QF_PTROOT: o pool de threads próprio da fila */
+    unsigned rl_port;                /* QF_RUNLOOP: porta Mach que acorda o run loop dono da fila */
+    volatile int rl_sent;            /* QF_RUNLOOP: já há uma mensagem de acordar pendente na porta */
+    unsigned wl_flags;               /* workloop: WL_BOUND_THREAD */
+    unsigned wl_cpupct, wl_refill_ms;/* workloop: limite de CPU pedido (dispatch_workloop_set_cpupercent) */
 } dp_queue_t;
+#define WL_BOUND_THREAD 1u
 
-typedef struct { dp_obj_t h; int concurrent; unsigned qos; int rel; int inactive; unsigned long arf; } dp_attr_t;
+/* oc: 0 = overcommit pelo padrão (serial sim, concorrente não), 1 = sim, 2 = não (dispatch_queue_attr_make_with_overcommit) */
+typedef struct { dp_obj_t h; int concurrent; unsigned qos; int rel; int inactive; unsigned long arf; int oc; } dp_attr_t;
 
 /* raízes: índice = 2 * classe + overcommit; classe 0 = mais alta */
 static const unsigned root_qos[6] = {QOS_UI, QOS_UIN, QOS_DEF, QOS_UT, QOS_BG, QOS_MT};
@@ -281,9 +292,12 @@ static void run_item(dp_queue_t *q, dp_item_t *it) {
         dp_queue_t *cq = it->owner;
         dp_item_t *x = it->inner;
         dp_frame_t f;
+        dp_hooks_t *hk = cq->hooks;
         frame_push(&f, cq);
+        if (hk && hk->will) hk->will(cq);
         if (x->flags & IT_SYNC) sync_handoff(x->sync);
         else run_item(cq, x);
+        if (hk && hk->did) hk->did(cq);
         frame_pop(&f);
         unsigned fl = x->flags;
         free(x);
@@ -347,7 +361,12 @@ static void *worker_main(void *arg) {
         }
     }
 }
+static volatile int dp_mt_prohibited, dp_mt_forked;
 static void pool_spawn_locked(void) {
+    if (dp_mt_prohibited) {                       /* _dispatch_prohibit_transition_to_multithreaded(true) */
+        dp_write_err("BUG IN CLIENT OF LIBDISPATCH: Transition to multithreaded is currently prohibited\n");
+        abort();
+    }
     int slot = -1;
     for (int i = 0; i <= DP_MAX_THREADS; i++) if (!worker_tids[i]) { slot = i; break; }
     if (slot < 0) return;
@@ -468,7 +487,11 @@ __attribute__((noreturn)) void dispatch_main(void) {
 }
 
 /* ------------------------------------------------------------------ fila comum */
+static void rl_push(dp_queue_t *q, dp_item_t *it);
+static void pt_push(dp_queue_t *q, dp_item_t *it);
 static void q_push(dp_queue_t *q, dp_item_t *it) {
+    if (q->flags & QF_RUNLOOP) { rl_push(q, it); return; }
+    if (q->flags & QF_PTROOT) { pt_push(q, it); return; }
     if (q->flags & QF_ROOT) { pool_push(q, it); return; }
     if (q->flags & QF_MAIN) { main_push(it); return; }
     it->next = 0;
@@ -490,6 +513,7 @@ static void q_push(dp_queue_t *q, dp_item_t *it) {
 }
 static void q_wakeup(dp_queue_t *q) {
     dp_item_t *go = 0, **gt = &go;
+    if (q->flags & QF_RUNLOOP) return;                     /* quem escoa é o run loop (_dispatch_runloop_root_queue_perform_4CF) */
     dp_lock(&q->lock);
     while (q->head && !q->h.susp && !q->h.inactive) {
         dp_item_t *it = q->head;
@@ -570,7 +594,7 @@ static void q_sync(void *qq, void *ctx, dispatch_function_t fn, void *block, uns
     if (on_queue(q)) { sync_run(q, ctx, fn); return; }
     /* caminho rápido: fila livre cujo destino é uma raiz */
     dp_queue_t *t = q->h.tq ? q->h.tq : dp_default_target();
-    if (!(q->flags & QF_MAIN) && (t->flags & QF_ROOT)) {
+    if (!(q->flags & (QF_MAIN | QF_RUNLOOP)) && (t->flags & QF_ROOT)) {
         int ok = 0;
         dp_lock(&q->lock);
         if (!q->head && !q->h.susp && !q->h.inactive && !q->barrier &&
@@ -658,49 +682,60 @@ void *dispatch_get_global_queue(long id, unsigned long flags) {
     return root_for(qos, (flags & 2) != 0);       /* DISPATCH_QUEUE_OVERCOMMIT */
 }
 static int is_attr(void *a) { return is_obj(a) && ((dp_obj_t *)a)->kind == DK_ATTR; }
-static void *attr_get(int conc, unsigned qos, int rel, int inactive, unsigned long arf) {
-    if (conc && !qos && !inactive && !arf) return &_dispatch_queue_attr_concurrent;
-    if (!conc && !qos && !inactive && !arf) return 0;
+static void *attr_get(int conc, unsigned qos, int rel, int inactive, unsigned long arf, int oc) {
+    if (conc && !qos && !inactive && !arf && !oc) return &_dispatch_queue_attr_concurrent;
+    if (!conc && !qos && !inactive && !arf && !oc) return 0;
     static dp_attr_t *tab[128];
     static dp_lock_t lk;
     dp_attr_t *r = 0;
     dp_lock(&lk);
     for (int i = 0; i < 128 && tab[i] && !r; i++)
-        if (tab[i]->concurrent == conc && tab[i]->qos == qos && tab[i]->rel == rel && tab[i]->inactive == inactive && tab[i]->arf == arf) r = tab[i];
+        if (tab[i]->concurrent == conc && tab[i]->qos == qos && tab[i]->rel == rel && tab[i]->inactive == inactive && tab[i]->arf == arf && tab[i]->oc == oc) r = tab[i];
     for (int i = 0; i < 128 && !r; i++)
         if (!tab[i]) {
             r = tab[i] = calloc(1, sizeof *r);
             if (!r) break;
             dp_obj_init(r, OS_dispatch_queue_attr_c, DK_ATTR, 0);
             r->h.ref = -1;
-            r->concurrent = conc; r->qos = qos; r->rel = rel; r->inactive = inactive; r->arf = arf;
+            r->concurrent = conc; r->qos = qos; r->rel = rel; r->inactive = inactive; r->arf = arf; r->oc = oc;
         }
     dp_unlock(&lk);
     return r;
 }
-static void attr_read(void *a, int *conc, unsigned *qos, int *rel, int *inactive, unsigned long *arf) {
-    *conc = 0; *qos = 0; *rel = 0; *inactive = 0; *arf = 0;
+static void attr_read2(void *a, int *conc, unsigned *qos, int *rel, int *inactive, unsigned long *arf, int *oc) {
+    *conc = 0; *qos = 0; *rel = 0; *inactive = 0; *arf = 0; *oc = 0;
     if (!is_attr(a)) return;
     dp_attr_t *x = a;
-    *conc = x->concurrent; *qos = x->qos; *rel = x->rel; *inactive = x->inactive; *arf = x->arf;
+    *conc = x->concurrent; *qos = x->qos; *rel = x->rel; *inactive = x->inactive; *arf = x->arf; *oc = x->oc;
+}
+static int attr_oc_of(void *a) { return is_attr(a) ? ((dp_attr_t *)a)->oc : 0; }
+static void attr_read(void *a, int *conc, unsigned *qos, int *rel, int *inactive, unsigned long *arf) {
+    int oc;
+    attr_read2(a, conc, qos, rel, inactive, arf, &oc);
 }
 void *dispatch_queue_attr_make_with_qos_class(void *attr, unsigned qos, int rel) {
     int c, in; unsigned q; int r; unsigned long arf;
     attr_read(attr, &c, &q, &r, &in, &arf);
     if (qos != 0 && qos != QOS_UI && qos != QOS_UIN && qos != QOS_DEF && qos != QOS_UT && qos != QOS_BG && qos != QOS_MT) return attr;
     if (rel > 0 || rel < -15) return attr;
-    return attr_get(c, qos, rel, in, arf);
+    return attr_get(c, qos, rel, in, arf, attr_oc_of(attr));
 }
 void *dispatch_queue_attr_make_initially_inactive(void *attr) {
     int c, in; unsigned q; int r; unsigned long arf;
     attr_read(attr, &c, &q, &r, &in, &arf);
-    return attr_get(c, q, r, 1, arf);
+    return attr_get(c, q, r, 1, arf, attr_oc_of(attr));
 }
 void *dispatch_queue_attr_make_with_autorelease_frequency(void *attr, unsigned long f) {
     int c, in; unsigned q; int r; unsigned long arf;
     attr_read(attr, &c, &q, &r, &in, &arf);
     if (f > 2) return attr;
-    return attr_get(c, q, r, in, f);
+    return attr_get(c, q, r, in, f, attr_oc_of(attr));
+}
+/* SPI: DISPATCH_QUEUE_OVERCOMMIT explícito no atributo (a fila vai para a raiz overcommit ou não, seja serial ou não) */
+void *dispatch_queue_attr_make_with_overcommit(void *attr, _Bool overcommit) {
+    int c, in; unsigned q; int r; unsigned long arf;
+    attr_read(attr, &c, &q, &r, &in, &arf);
+    return attr_get(c, q, r, in, arf, overcommit ? 1 : 2);
 }
 static void queue_dispose(dp_obj_t *h) {
     dp_queue_t *q = (dp_queue_t *)h;
@@ -710,8 +745,8 @@ static void queue_dispose(dp_obj_t *h) {
     free(q->label_owned);
 }
 static dp_queue_t *queue_new(const char *label, void *attr, void *target, int workloop) {
-    int conc, inactive; unsigned qos; int rel; unsigned long arf;
-    attr_read(attr, &conc, &qos, &rel, &inactive, &arf);
+    int conc, inactive; unsigned qos; int rel; unsigned long arf; int oc;
+    attr_read2(attr, &conc, &qos, &rel, &inactive, &arf, &oc);
     dp_queue_t *q = calloc(1, sizeof *q);
     if (!q) return 0;
     dp_obj_init(q, workloop ? (void *)OS_dispatch_workloop_c : conc ? (void *)OS_dispatch_queue_concurrent_c : (void *)OS_dispatch_queue_serial_c,
@@ -723,7 +758,7 @@ static dp_queue_t *queue_new(const char *label, void *attr, void *target, int wo
     q->flags = workloop ? QF_WORKLOOP : 0;
     q->h.inactive = inactive;
     if (target) { cx_dispatch_retain(target); q->h.tq = target; }
-    else q->h.tq = root_for(qos ? qos : QOS_DEF, !conc);   /* filas seriais vão para a raiz overcommit, como no macOS */
+    else q->h.tq = root_for(qos ? qos : QOS_DEF, oc ? oc == 1 : !conc);   /* filas seriais vão para a raiz overcommit, como no macOS */
     return q;
 }
 void *dispatch_queue_create(const char *label, void *attr) { return queue_new(label, attr, 0, 0); }
@@ -974,6 +1009,10 @@ dp_timer_t *dp_timer_add(u64 when, void (*cb)(void *), void *arg) {
     int first = !tm_started;
     tm_started = 1;
     dp_unlock(&tm_lock);
+    if (first && dp_mt_prohibited) {
+        dp_write_err("BUG IN CLIENT OF LIBDISPATCH: Transition to multithreaded is currently prohibited\n");
+        abort();
+    }
     if (first && dp_thread(timer_main, 0) != 0) abort();
     __sync_fetch_and_add(&tm_seq, 1);
     dp_wake(&tm_seq, 1);
@@ -1234,4 +1273,319 @@ void dispatch_debug(void *o, const char *msg, ...) {
     dp_write_err("libdispatch: ");
     dp_write_err(msg ? msg : "");
     dp_write_err("\n");
+}
+
+/* ================================================================== SPI de filas (onda 2 de cobertura do SDK)
+ * Nomes e assinaturas do libdispatch de código aberto (Apache 2.0; queue_private.h, private.h, workloop_private.h,
+ * introspection_private.h, time_private.h). Implementação própria, sobre o modelo deste arquivo.
+ * Não compilado nem rodado nesta onda; só conferido por leitura. */
+
+/* ------------------------------------------------------------------ fila de run loop (CoreFoundation) */
+/* _dispatch_runloop_root_queue_create_4CF: uma fila serial que ninguém do pool escoa. Quem a escoa é o run loop dono
+ * dela: cada _dispatch_runloop_root_queue_perform_4CF roda um item na thread que chamou. A porta (como a da fila
+ * principal) recebe uma mensagem vazia quando chega trabalho, para o run loop acordar. */
+static int is_rlq(void *q) { return is_obj(q) && ((dp_obj_t *)q)->kind == DK_QUEUE && (((dp_queue_t *)q)->flags & QF_RUNLOOP); }
+#ifdef MOS_HOST_TEST
+static void rl_poke(dp_queue_t *q) { (void)q; }
+unsigned _dispatch_runloop_root_queue_get_port_4CF(void *q) { (void)q; return 0; }
+#else
+static void rl_poke(dp_queue_t *q) {
+    unsigned port = q->rl_port;
+    if (!port || !__sync_bool_compare_and_swap(&q->rl_sent, 0, 1)) return;
+    dp_mach_hdr_t h = {19, sizeof h, port, 0, 0, 0x4452};   /* COPY_SEND; id "RD" */
+    if (mach_msg(&h, 0x1 | 0x10, sizeof h, 0, 0, 0, 0) != 0) q->rl_sent = 0;
+}
+unsigned _dispatch_runloop_root_queue_get_port_4CF(void *qq) {
+    dp_queue_t *q = qq;
+    if (!is_rlq(q)) return 0;
+    if (!q->rl_port) {
+        unsigned name = 0;
+        if (mach_port_allocate(mach_task_self_, 1 /* RECEIVE */, &name) != 0) return 0;
+        mach_port_insert_right(mach_task_self_, name, name, 20 /* MAKE_SEND */);
+        if (!__sync_bool_compare_and_swap(&q->rl_port, 0, name)) return q->rl_port;
+        if (q->head) rl_poke(q);
+    }
+    return q->rl_port;
+}
+#endif
+static void rl_push(dp_queue_t *q, dp_item_t *it) {
+    it->next = 0;
+    dp_lock(&q->lock);
+    if (q->tail) q->tail->next = it; else q->head = it;
+    q->tail = it;
+    dp_unlock(&q->lock);
+    rl_poke(q);
+}
+void *_dispatch_runloop_root_queue_create_4CF(const char *label, unsigned long flags) {
+    if (flags & ~2ul) return 0;                            /* só DISPATCH_QUEUE_OVERCOMMIT é aceito */
+    dp_queue_t *q = queue_new(label, 0, 0, 0);
+    if (q) q->flags |= QF_RUNLOOP;
+    return q;
+}
+void _dispatch_runloop_root_queue_wakeup_4CF(void *q) { if (is_rlq(q)) rl_poke(q); }
+/* roda um item (se a fila não está suspensa nem ocupada); devolve se ainda sobrou trabalho */
+_Bool _dispatch_runloop_root_queue_perform_4CF(void *qq) {
+    dp_queue_t *q = qq;
+    if (!is_rlq(q)) return 0;
+    q->rl_sent = 0;
+    dp_item_t *it = 0;
+    dp_lock(&q->lock);
+    if (q->head && !q->h.susp && !q->h.inactive && !q->inflight) {
+        it = q->head;
+        q->head = it->next;
+        if (!q->head) q->tail = 0;
+        q->inflight = 1;
+    }
+    dp_unlock(&q->lock);
+    if (!it) return 0;
+    dp_frame_t f;
+    frame_push(&f, q);
+    run_item(q, it);
+    frame_pop(&f);
+    free(it);
+    dp_lock(&q->lock);
+    q->inflight = 0;
+    int more = q->head != 0 && !q->h.susp;
+    dp_unlock(&q->lock);
+    if (more) rl_poke(q);
+    return more;
+}
+/* dispatch_runloop_handle_t da fila principal: no macOS é a porta Mach */
+unsigned _dispatch_get_main_queue_handle_4CF(void) { return _dispatch_get_main_queue_port_4CF(); }
+
+/* ------------------------------------------------------------------ raiz com pool de threads próprio */
+/* dispatch_pthread_root_queue_create: uma fila raiz cujas threads são criadas com o pthread_attr_t de quem pediu e
+ * passam pelo bloco `configure` ao nascer. O pool cresce sob demanda até o tamanho pedido
+ * (DISPATCH_PTHREAD_ROOT_QUEUE_FLAG_POOL_SIZE nos bits altos, o tamanho nos baixos) ou até o número de núcleos;
+ * thread ociosa por 5 s sai. Como as raízes globais, não aceita destino nem suspensão. */
+#define PT_FLAG_POOL_SIZE 0x80000000ul
+typedef struct dp_ptroot {
+    dp_lock_t plock;
+    int max, threads;
+    volatile int idle, seq;
+    void *configure;
+    dp_hooks_t hooks;
+    int has_attr;
+    unsigned char attr[DP_PTHREAD_ATTR_SIZE];
+} dp_ptroot_t;
+static void pt_dispose(dp_obj_t *h) {
+    dp_queue_t *q = (dp_queue_t *)h;
+    dp_ptroot_t *p = q->pt;
+    queue_dispose(h);
+    if (p) { if (p->configure) _Block_release(p->configure); free(p); }
+}
+static void *pt_worker(void *a) {
+    dp_queue_t *q = a;
+    dp_ptroot_t *p = q->pt;
+    if (p->configure) DP_RUN_BLOCK(p->configure);
+    for (;;) {
+        dp_lock(&q->lock);
+        dp_item_t *it = q->head;
+        if (it) { q->head = it->next; if (!q->head) q->tail = 0; q->nqueued--; }
+        dp_unlock(&q->lock);
+        if (it) {
+            dp_frame_t f;
+            frame_push(&f, q);
+            if (p->hooks.will) p->hooks.will(q);
+            run_item(q, it);
+            if (p->hooks.did) p->hooks.did(q);
+            frame_pop(&f);
+            free(it);
+            continue;
+        }
+        int seq = p->seq;
+        __sync_fetch_and_add(&p->idle, 1);
+        u64 t0 = dp_now_ns();
+        if (!q->head) dp_wait(&p->seq, seq, 5000);
+        __sync_fetch_and_sub(&p->idle, 1);
+        if (!q->head && p->seq == seq && dp_now_ns() - t0 >= 4900000000ull) {
+            dp_lock(&p->plock);
+            int bye = !q->head;
+            if (bye) p->threads--;
+            dp_unlock(&p->plock);
+            if (bye) { cx_dispatch_release(q); return 0; }
+        }
+    }
+}
+static void pt_push(dp_queue_t *q, dp_item_t *it) {
+    dp_ptroot_t *p = q->pt;
+    it->next = 0;
+    dp_lock(&q->lock);
+    if (q->tail) q->tail->next = it; else q->head = it;
+    q->tail = it;
+    q->nqueued++;
+    dp_unlock(&q->lock);
+    __sync_fetch_and_add(&p->seq, 1);
+    if (p->idle > 0) { dp_wake(&p->seq, 1); return; }
+    dp_lock(&p->plock);
+    if (p->threads < p->max) {
+        if (dp_mt_prohibited) {
+            dp_write_err("BUG IN CLIENT OF LIBDISPATCH: Transition to multithreaded is currently prohibited\n");
+            abort();
+        }
+        p->threads++;
+        cx_dispatch_retain(q);                             /* cada thread segura a fila */
+        if (dp_thread_attr(pt_worker, q, p->has_attr ? p->attr : 0) != 0) { p->threads--; cx_dispatch_release(q); }
+    }
+    dp_unlock(&p->plock);
+}
+static void *pt_create(const char *label, unsigned long flags, const void *attr, const dp_hooks_t *hooks, void *configure) {
+    if (flags & ~(PT_FLAG_POOL_SIZE | 0xfffful)) return 0;
+    dp_queue_t *q = calloc(1, sizeof *q);
+    dp_ptroot_t *p = calloc(1, sizeof *p);
+    if (!q || !p) { free(q); free(p); return 0; }
+    dp_obj_init(q, OS_dispatch_queue_global_c, DK_QUEUE, pt_dispose);
+    if (label) { q->label_owned = strdup(label); q->label = q->label_owned; } else q->label = "";
+    q->width = 0x7fffffff;
+    q->qos = QOS_DEF;
+    q->flags = QF_ROOT | QF_PTROOT | QF_OVERCOMMIT;
+    q->pt = p;
+    int n = (flags & PT_FLAG_POOL_SIZE) ? (int)(flags & 0xffff) : dp_ncpu();
+    p->max = n > 0 ? (n > DP_MAX_THREADS ? DP_MAX_THREADS : n) : 1;
+    if (attr) { memcpy(p->attr, attr, DP_PTHREAD_ATTR_SIZE); p->has_attr = 1; }
+    if (hooks) p->hooks = *hooks;
+    if (configure) p->configure = _Block_copy(configure);
+    return q;
+}
+void *dispatch_pthread_root_queue_create(const char *label, unsigned long flags, const void *attr, void *configure) {
+    return pt_create(label, flags, attr, 0, configure);
+}
+void *_dispatch_pthread_root_queue_create_with_observer_hooks_4IOHID(const char *label, unsigned long flags, const void *attr,
+                                                                      const void *hooks, void *configure) {
+    return pt_create(label, flags, attr, hooks, configure);
+}
+/* a raiz pthread em que a thread atual roda (com referência), ou NULL */
+void *dispatch_pthread_root_queue_copy_current(void) {
+    for (dp_frame_t *f = frame_top(); f; f = f->up)
+        if (f->q && (f->q->flags & QF_PTROOT)) { cx_dispatch_retain(f->q); return f->q; }
+    return 0;
+}
+
+/* ------------------------------------------------------------------ rótulo, dono, workloop */
+/* o rótulo não é copiado: quem chama garante que a cadeia vive tanto quanto a fila */
+void dispatch_queue_set_label_nocopy(void *qq, const char *label) {
+    dp_queue_t *q = qq;
+    if (!is_obj(q) || q->h.kind != DK_QUEUE || q->h.ref < 0 || (q->flags & QF_ROOT)) return;
+    q->label = label ? label : "";
+}
+_Bool _dispatch_queue_is_exclusively_owned_by_current_thread_4IOHID(void *qq) {
+    dp_queue_t *q = qq;
+    if (!is_obj(q) || q->h.kind != DK_QUEUE || !on_queue(q)) return 0;
+    return q->width == 1 || q->barrier || (q->flags & QF_MAIN);
+}
+static dp_queue_t *wl_of(void *w) {
+    dp_queue_t *q = w;
+    return is_obj(q) && q->h.kind == DK_QUEUE && (q->flags & QF_WORKLOOP) && q->h.ref >= 0 ? q : 0;
+}
+void dispatch_workloop_set_qos_class_floor(void *w, unsigned qos, int rel, unsigned long flags) {
+    dp_queue_t *q = wl_of(w);
+    (void)flags;
+    if (q && rel <= 0 && rel >= -15) { q->qos = qos; q->rel = rel; }
+}
+void dispatch_workloop_set_qos_class(void *w, unsigned qos, unsigned long flags) { dispatch_workloop_set_qos_class_floor(w, qos, 0, flags); }
+/* o escalonador do mOS não tem cota de CPU por thread: o pedido fica registrado no workloop, sem efeito no tempo de CPU */
+void dispatch_workloop_set_cpupercent(void *w, unsigned char percent, unsigned refillms) {
+    dp_queue_t *q = wl_of(w);
+    if (q && percent <= 100) { q->wl_cpupct = percent; q->wl_refill_ms = refillms; }
+}
+/* no macOS o workloop passa a ter uma thread própria e fixa; aqui os itens continuam no pool (a ordem e a exclusão do
+ * workloop são as mesmas), e a marca fica registrada */
+void dispatch_workloop_set_uses_bound_thread(void *w) { dp_queue_t *q = wl_of(w); if (q) q->wl_flags |= WL_BOUND_THREAD; }
+void _dispatch_workloop_set_observer_hooks_4IOHID(void *w, const void *hooks) {
+    dp_queue_t *q = wl_of(w);
+    if (!q) return;
+    dp_hooks_t *n = 0;
+    if (hooks) { n = malloc(sizeof *n); if (!n) return; *n = *(const dp_hooks_t *)hooks; }
+    dp_hooks_t *old = __sync_lock_test_and_set(&q->hooks, n);
+    (void)old;                                             /* o antigo pode estar em uso por um item em curso: fica */
+}
+/* o workloop que a thread atual está escoando (a fila atual ou um destino dela), com referência */
+void *dispatch_workloop_copy_current(void) {
+    for (dp_frame_t *f = frame_top(); f; f = f->up)
+        for (dp_queue_t *q = f->q; q; q = q->h.tq)
+            if (q->flags & QF_WORKLOOP) { cx_dispatch_retain(q); return q; }
+    return 0;
+}
+_Bool dispatch_workloop_is_current(void *w) { dp_queue_t *q = wl_of(w); return q && on_queue(q); }
+/* há trabalho de QoS mais alta esperando nas raízes e nenhuma thread livre para ele: quem roda deve ceder */
+static int dp_should_yield(void) {
+    dp_queue_t *c = current_queue();
+    int ci = qos_class_index(c ? q_effective_qos(c) : QOS_DEF);
+    if (pool_idle > 0) return 0;
+    for (int i = 0; i < 2 * ci; i++) if (roots[i].nqueued > 0) return 1;
+    return 0;
+}
+_Bool dispatch_swift_job_should_yield(void) { return dp_should_yield(); }
+_Bool _dispatch_workloop_should_yield_4NW(void) { return dp_should_yield(); }
+
+/* ------------------------------------------------------------------ multithread e fork */
+_Bool _dispatch_is_multithreaded(void) { return pool_threads > 0 || tm_started; }
+_Bool _dispatch_is_fork_of_multithreaded_parent(void) { return dp_mt_forked; }
+void _dispatch_prohibit_transition_to_multithreaded(_Bool prohibit) {
+    if (prohibit && _dispatch_is_multithreaded()) {
+        dp_write_err("BUG IN CLIENT OF LIBDISPATCH: The executable is already multithreaded\n");
+        abort();
+    }
+    dp_mt_prohibited = prohibit;
+}
+/* ganchos de fork do libSystem: antes do fork as travas do pool e do timer ficam com quem chama; no filho só existe a
+ * thread que chamou fork, então as travas e o pool voltam ao início (as threads de trabalho e o timer renascem sob
+ * demanda) e o filho lembra que veio de um pai com threads */
+static volatile int dp_fork_was_mt;
+void dispatch_atfork_prepare(void) {
+    dp_fork_was_mt = _dispatch_is_multithreaded();
+    dp_lock(&pool_lock);
+    dp_lock(&tm_lock);
+}
+void dispatch_atfork_parent(void) {
+    dp_unlock(&tm_lock);
+    dp_unlock(&pool_lock);
+}
+void dispatch_atfork_child(void) {
+    pool_lock = 0;
+    tm_lock = 0;
+    th_lock = 0;
+    for (int i = 0; i < 12; i++) roots[i].lock = 0;
+    _dispatch_main_q.lock = 0;
+    pool_threads = 0;
+    pool_idle = 0;
+    for (int i = 0; i <= DP_MAX_THREADS; i++) worker_tids[i] = 0;
+    tm_started = 0;
+    mon_armed = 0;
+    if (dp_fork_was_mt) dp_mt_forked = 1;
+}
+
+/* ------------------------------------------------------------------ introspecção (depuradores) */
+/* dispatch_queue_offsets (versão 6): onde ficam os campos de uma fila. O mOS não numera as filas (serialnum 0/0) */
+typedef unsigned short dp_u16;
+const struct {
+    dp_u16 version, label, label_size, flags, flags_size, serialnum, serialnum_size, width, width_size, running,
+        running_size, suspend_cnt, suspend_cnt_size, target_queue, target_queue_size, priority, priority_size;
+} dispatch_queue_offsets = {
+    6,
+    __builtin_offsetof(dp_queue_t, label), sizeof(((dp_queue_t *)0)->label),
+    __builtin_offsetof(dp_queue_t, flags), sizeof(((dp_queue_t *)0)->flags),
+    0, 0,
+    __builtin_offsetof(dp_queue_t, width), sizeof(((dp_queue_t *)0)->width),
+    __builtin_offsetof(dp_queue_t, inflight), sizeof(((dp_queue_t *)0)->inflight),
+    __builtin_offsetof(dp_queue_t, h.susp), sizeof(((dp_queue_t *)0)->h.susp),
+    __builtin_offsetof(dp_queue_t, h.tq), sizeof(((dp_queue_t *)0)->h.tq),
+    __builtin_offsetof(dp_queue_t, qos), sizeof(((dp_queue_t *)0)->qos),
+};
+/* dispatch_tsd_indexes: o mOS guarda a fila atual na própria tabela (th_tab), não na TSD; versão 0 diz ao leitor
+ * que não há índices de TSD válidos */
+const struct { dp_u16 version, queue_index, voucher_index, qos_class_index, continuation_cache_index; } dispatch_tsd_indexes = {0, 0, 0, 0, 0};
+
+/* ------------------------------------------------------------------ tempo em ns (time_private.h) */
+/* dispatch_clockid_t: DISPATCH_CLOCKID_UPTIME 1, _MONOTONIC 2, _WALLTIME 3 */
+enum { DCK_UPTIME = 1, DCK_MONOTONIC = 2, DCK_WALLTIME = 3 };
+_Bool dispatch_time_to_nsecs(u64 t, unsigned *clock, u64 *nsecs) {
+    u64 v = 0;
+    int c;
+    if (t == DT_FOREVER) { if (clock) *clock = 0; if (nsecs) *nsecs = 0; return 0; }
+    if (t == 0) { v = dp_now_ns(); c = DC_UP; }
+    else c = dt_decode(t, &v);
+    if (clock) *clock = c == DC_WALL ? DCK_WALLTIME : c == DC_MONO ? DCK_MONOTONIC : DCK_UPTIME;
+    if (nsecs) *nsecs = v;
+    return 1;
 }

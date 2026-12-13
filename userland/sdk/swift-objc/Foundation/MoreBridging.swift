@@ -86,6 +86,9 @@ extension Calendar: _ObjectiveCBridgeable {
 internal final class _MOSSwiftCharacterSet: NSCharacterSet {
     let _set: CharacterSet
     init(_ set: CharacterSet) { _set = set; super.init() }
+    /// o NSSecureCoding herda o NSCoding (como no SDK): a subclasse Swift precisa do init(coder:); esta classe só nasce
+    /// da ponte do CharacterSet, nunca de um arquivo
+    required init?(coder: NSCoder) { return nil }
     override func characterIsMember(_ c: unichar) -> Bool {
         guard let u = Unicode.Scalar(UInt32(c)) else { return false }
         return _set.contains(u)

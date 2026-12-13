@@ -47,7 +47,14 @@ typedef struct _NSZone NSZone;
 @protocol NSMutableCopying
 - (id)mutableCopyWithZone:(nullable NSZone *)zone;
 @end
-@protocol NSSecureCoding
+/* NSCoding antes do NSSecureCoding: no SDK o NSSecureCoding herda o NSCoding, e o Swift só vê NSNumber/NSValue
+ * como NSCoding (unarchivedObject(ofClass:from:)) por essa herança */
+@class NSCoder;
+@protocol NSCoding
+- (void)encodeWithCoder:(NSCoder *)coder;
+- (nullable instancetype)initWithCoder:(NSCoder *)coder;
+@end
+@protocol NSSecureCoding <NSCoding>
 @end
 
 typedef struct {
@@ -525,10 +532,6 @@ FOUNDATION_EXPORT void NSLogv(NSString *format, va_list args) NS_FORMAT_FUNCTION
 
 /* ---- marco C: NSCoder, NSFileManager, NSUndoManager (o que as extensões Swift da Apple usam) */
 @class NSCoder;
-@protocol NSCoding
-- (void)encodeWithCoder:(NSCoder *)coder;
-- (nullable instancetype)initWithCoder:(NSCoder *)coder;
-@end
 
 @interface NSCoder : NSObject
 - (nullable id)decodeObjectForKey:(NSString *)key;

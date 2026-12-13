@@ -476,6 +476,7 @@ bool libsystem_dylib_ok(const char *n) {
                                "/System/Library/Frameworks/SafariServices.framework/",
                                "/System/Library/Frameworks/ScreenCaptureKit.framework/",
                                "/System/Library/Frameworks/SecurityInterface.framework/",
+                               "/System/Library/Frameworks/SecurityFoundation.framework/",
                                "/System/Library/Frameworks/ServiceManagement.framework/",
                                "/System/Library/Frameworks/UserNotifications.framework/",
                                "/System/Library/Frameworks/VideoToolbox.framework/",

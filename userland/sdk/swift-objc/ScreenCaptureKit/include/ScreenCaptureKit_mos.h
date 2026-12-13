@@ -24,6 +24,7 @@ typedef NS_OPTIONS(NSUInteger, SCContentSharingPickerMode) {
 
 NS_REFINED_FOR_SWIFT
 @interface SCContentSharingPickerConfiguration : NSObject
+- (instancetype)init;   /* não nulo, como no SDK: o overlay cria a cópia ObjC com __SCContentSharingPickerConfiguration() */
 @property (nonatomic, assign) SCContentSharingPickerMode allowedPickerModes;
 @property (nonatomic, strong) NSArray<NSNumber *> *excludedWindowIDs;
 @property (nonatomic, strong) NSArray<NSString *> *excludedBundleIDs;

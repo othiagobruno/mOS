@@ -56,6 +56,7 @@ void *dispatch_get_global_queue(long priority, unsigned long flags);
 void dispatch_async_f(void *q, void *ctx, void (*fn)(void *));
 int vsnprintf(char *b, size_t n, const char *fmt, va_list ap);
 int gettimeofday(mac_tv_t *tv, void *tz);
+int sched_yield(void);
 
 typedef struct { void *isa; int flags, reserved; void *invoke; } blk_t;
 #define CALL_BLOCK1(b, a) ((void (*)(void *, void *))((blk_t *)(b))->invoke)((b), (a))
@@ -66,7 +67,23 @@ typedef const struct _xpc_type_s *xpc_type_t;
 #define T(n) const struct _xpc_type_s _xpc_type_##n = { #n };
 T(connection) T(endpoint) T(null) T(bool) T(int64) T(uint64) T(double) T(date) T(data) T(string) T(uuid) T(fd)
 T(shmem) T(array) T(dictionary) T(error) T(activity) T(mach_send) T(mach_recv) T(rich_error) T(session)
+T(base) T(bundle) T(file_transfer) T(mach_send_once) T(pipe) T(pointer) T(serializer) T(service) T(service_instance)
+T(string_cache)
 #undef T
+/* tipos internos desta lib (o macOS também não exporta o descritor de listener, peer_requirement e transação) */
+static const struct _xpc_type_s x_type_listener = { "listener" };
+static const struct _xpc_type_s x_type_peer_req = { "peer_requirement" };
+static const struct _xpc_type_s x_type_transaction = { "transaction" };
+static const struct _xpc_type_s x_type_event_publisher = { "event_publisher" };
+/* tabela dos descritores de tipo (a libxpc da Apple exporta a sua tabela de vtables com esse nome) */
+const struct _xpc_type_s *const _xpc_vtables[] = {
+    &_xpc_type_base, &_xpc_type_connection, &_xpc_type_endpoint, &_xpc_type_null, &_xpc_type_bool, &_xpc_type_int64,
+    &_xpc_type_uint64, &_xpc_type_double, &_xpc_type_date, &_xpc_type_data, &_xpc_type_string, &_xpc_type_uuid,
+    &_xpc_type_fd, &_xpc_type_shmem, &_xpc_type_array, &_xpc_type_dictionary, &_xpc_type_error, &_xpc_type_activity,
+    &_xpc_type_mach_send, &_xpc_type_mach_recv, &_xpc_type_mach_send_once, &_xpc_type_pointer, &_xpc_type_pipe,
+    &_xpc_type_bundle, &_xpc_type_service, &_xpc_type_service_instance, &_xpc_type_serializer,
+    &_xpc_type_file_transfer, &_xpc_type_string_cache, &_xpc_type_rich_error, &_xpc_type_session, 0
+};
 
 typedef struct xo xo_t;
 typedef struct {
@@ -92,7 +109,19 @@ typedef struct {
     struct { u32 id; void *block; void *queue; } pend[4];
     xo_t *early[4];                      /* mensagem que chegou antes do handler ser instalado */
     u32 early_id[4];
+    /* propriedades da SPI (xpc_connection_set_*): guardadas e devolvidas pelos getters correspondentes */
+    u8 instance[16];                     /* xpc_connection_set_instance / oneshot_instance */
+    int has_instance, legacy, non_launching, privileged, logging, bs_type, term_imminent;
+    unsigned target_uid, target_session_uid;
+    int qos_floor, qos_fallback;
+    char *invalid_reason;                /* xpc_connection_copy_invalidation_reason */
+    xo_t *bootstrap;                     /* xpc_connection_set_bootstrap (dicionário entregue ao serviço) */
+    xo_t *peer_req;                      /* requisito do par (guardado: o mOS não assina código, ver abaixo) */
+    void (*handler_f)(xo_t *, void *);   /* _xpc_connection_set_event_handler_f */
 } xconn_t;
+typedef struct xsess xsess_t;
+typedef struct xlis xlis_t;
+typedef struct xact xact_t;
 struct xo {
     cx_class_t *isa;
     xpc_type_t type;
@@ -108,8 +137,15 @@ struct xo {
         struct { char **k; xo_t **v; size_t n, cap; } dict;
         xconn_t *conn;
         int fd;
+        /* rich_error, transação, peer_requirement, string sem cópia: s/n sobrepõem str (aux = flags) */
+        struct { char *s; size_t n; xo_t *sub; u64 aux; } x;
+        xsess_t *sess;
+        xlis_t *lis;
+        xact_t *act;
+        void *ptr;
     } u;
 };
+#define XSTR_NOFREE 1                    /* u.x.aux de uma string: xpc_string_create_no_copy (o buffer é de quem chamou) */
 typedef xo_t *xpc_object_t;
 typedef xo_t *xpc_connection_t;
 
@@ -156,37 +192,60 @@ const char *const _xpc_event_key_name = "XPCEventName";
 ERRSTR(es_invalid, "Connection invalid");
 ERRSTR(es_interrupted, "Connection interrupted");
 ERRSTR(es_imminent, "Process will terminate imminently");
+ERRSTR(es_peer_cs, "Peer Forbidden");
 static char *ek[] = { (char *)"XPCErrorDescription" };
 static xo_t *ev_invalid[] = { &es_invalid }, *ev_interrupted[] = { &es_interrupted }, *ev_imminent[] = { &es_imminent };
+static xo_t *ev_peer_cs[] = { &es_peer_cs };
 #define ERRDICT(var, vals) xo_t var = { 0, &_xpc_type_error, { .dict = { ek, vals, 1, 1 } } }
 ERRDICT(_xpc_error_connection_invalid, ev_invalid);
 ERRDICT(_xpc_error_connection_interrupted, ev_interrupted);
 ERRDICT(_xpc_error_termination_imminent, ev_imminent);
+ERRDICT(_xpc_error_peer_code_signing_requirement, ev_peer_cs);
 #define XPC_ERROR_CONNECTION_INVALID (&_xpc_error_connection_invalid)
+/* XPC_ACTIVITY_CHECK_IN: o dicionário especial (vazio, imortal) que pede ao sistema os critérios já registrados */
+static xo_t x_activity_check_in = { 0, &_xpc_type_dictionary, { 0 } };
+xo_t *const XPC_ACTIVITY_CHECK_IN = &x_activity_check_in;
 
 static int statics_ok;
 static void fix_statics(void) {
     if (statics_ok) return;
     cx_class_t *k = xclass();
-    xo_t *all[] = { &_xpc_bool_true, &_xpc_bool_false, &x_null, &es_invalid, &es_interrupted, &es_imminent,
-                    &_xpc_error_connection_invalid, &_xpc_error_connection_interrupted, &_xpc_error_termination_imminent };
+    xo_t *all[] = { &_xpc_bool_true, &_xpc_bool_false, &x_null, &es_invalid, &es_interrupted, &es_imminent, &es_peer_cs,
+                    &_xpc_error_connection_invalid, &_xpc_error_connection_interrupted, &_xpc_error_termination_imminent,
+                    &_xpc_error_peer_code_signing_requirement, &x_activity_check_in };
     for (size_t i = 0; i < sizeof all / sizeof all[0]; i++) all[i]->isa = k;
     statics_ok = 1;
 }
 static int is_static(const xo_t *o) {
     return o == &_xpc_bool_true || o == &_xpc_bool_false || o == &x_null || o == &es_invalid || o == &es_interrupted ||
-           o == &es_imminent || o == &_xpc_error_connection_invalid || o == &_xpc_error_connection_interrupted ||
-           o == &_xpc_error_termination_imminent;
+           o == &es_imminent || o == &es_peer_cs || o == &_xpc_error_connection_invalid ||
+           o == &_xpc_error_connection_interrupted || o == &_xpc_error_termination_imminent ||
+           o == &_xpc_error_peer_code_signing_requirement || o == &x_activity_check_in;
 }
 
+static void xmeta_forget(xo_t *d);
+static void xsess_free(xo_t *o);
+static void xlis_free(xo_t *o);
+static void xact_free(xo_t *o);
+static void xtrans_free(xo_t *o);
+static void xpub_free(xo_t *o);
 static void xo_free_contents(xo_t *o) {
     if (!o || is_static(o)) return;
     if (o->type == &_xpc_type_data) free(o->u.data.p);
-    else if (o->type == &_xpc_type_string) free(o->u.str.s);
-    else if (o->type == &_xpc_type_array) {
+    else if (o->type == &_xpc_type_string) { if (!(o->u.x.aux & XSTR_NOFREE)) free(o->u.str.s); }
+    else if (o->type == &_xpc_type_rich_error || o->type == &x_type_peer_req) {
+        free(o->u.x.s);
+        if (o->u.x.sub) objc_release((id)o->u.x.sub);
+    } else if (o->type == &x_type_transaction) xtrans_free(o);
+    else if (o->type == &_xpc_type_session) xsess_free(o);
+    else if (o->type == &x_type_listener) xlis_free(o);
+    else if (o->type == &_xpc_type_activity) xact_free(o);
+    else if (o->type == &x_type_event_publisher) xpub_free(o);
+    else if (o->type == &_xpc_type_array || o->type == &_xpc_type_string_cache) {
         for (size_t i = 0; i < o->u.arr.n; i++) objc_release((id)o->u.arr.v[i]);
         free(o->u.arr.v);
     } else if (o->type == &_xpc_type_dictionary || o->type == &_xpc_type_error) {
+        xmeta_forget(o);
         for (size_t i = 0; i < o->u.dict.n; i++) { free(o->u.dict.k[i]); objc_release((id)o->u.dict.v[i]); }
         free(o->u.dict.k); free(o->u.dict.v);
     } else if (o->type == &_xpc_type_endpoint) free(o->u.str.s);
@@ -194,6 +253,9 @@ static void xo_free_contents(xo_t *o) {
         xconn_t *c = o->u.conn;
         if (c->finalizer && c->context) c->finalizer(c->context);
         if (c->handler) _Block_release(c->handler);
+        if (c->bootstrap) objc_release((id)c->bootstrap);
+        if (c->peer_req) objc_release((id)c->peer_req);
+        free(c->invalid_reason);
         free(c->name);
         free(c);
     }
@@ -408,7 +470,8 @@ xpc_object_t xpc_dictionary_get_dictionary(xpc_object_t d, const char *k) { xo_t
 xpc_object_t xpc_dictionary_get_array(xpc_object_t d, const char *k) { xo_t *o = xpc_dictionary_get_value(d, k); return IS_ARR(o) ? o : 0; }
 /* Direito de envio Mach dentro do dicionário. O nome é copiado, não movido: set não dá
  * deallocate no remetente e copy não cria um direito novo. No fio, o tipo 13 leva o u32. */
-static xo_t *xpc_mach_send_create(unsigned port) {
+xpc_object_t xpc_mach_send_create(unsigned port) {
+    fix_statics();
     xo_t *o = xnew(&_xpc_type_mach_send);
     if (o) o->u.u = port;
     return o;
@@ -444,6 +507,50 @@ static xo_t *xpc_remote_conn(xo_t *dict) {
     for (int i = 0; i < 16; i++)
         if (xpc_remote[i].dict == dict) return xpc_remote[i].conn;
     return 0;
+}
+/* metadados de uma mensagem recebida (ou de uma resposta criada a partir dela): o id de resposta que o envio deve
+ * levar, o pid de quem mandou e a conexão. Vive enquanto o dicionário vive (xo_free_contents chama xmeta_forget),
+ * então a resposta pode sair depois do handler (xpc_dictionary_handoff_reply, send_reply). */
+#define XMETA_N 32
+static struct { xo_t *dict; xo_t *conn; u32 rid; int pid; } xmeta[XMETA_N];
+static volatile int xmeta_lk;
+static void xmeta_lock(void) { while (__sync_lock_test_and_set(&xmeta_lk, 1)) sched_yield(); }
+static void xmeta_unlock(void) { __sync_lock_release(&xmeta_lk); }
+static void xmeta_note(xo_t *d, xo_t *conn, u32 rid, int pid) {
+    if (!d || d->type != &_xpc_type_dictionary || is_static(d)) return;
+    xmeta_lock();
+    int free_i = -1;
+    for (int i = 0; i < XMETA_N; i++) {
+        if (xmeta[i].dict == d) { free_i = i; break; }
+        if (!xmeta[i].dict && free_i < 0) free_i = i;
+    }
+    if (free_i < 0) free_i = (int)(((u64)d >> 4) % XMETA_N);   /* tabela cheia: troca uma entrada */
+    xmeta[free_i].dict = d;
+    if (conn) xmeta[free_i].conn = conn;
+    xmeta[free_i].rid = rid;
+    if (pid) xmeta[free_i].pid = pid;
+    xmeta_unlock();
+}
+static int xmeta_get(xo_t *d, xo_t **conn, u32 *rid, int *pid) {
+    if (!d) return 0;
+    xmeta_lock();
+    for (int i = 0; i < XMETA_N; i++)
+        if (xmeta[i].dict == d) {
+            if (conn) *conn = xmeta[i].conn;
+            if (rid) *rid = xmeta[i].rid;
+            if (pid) *pid = xmeta[i].pid;
+            xmeta_unlock();
+            return 1;
+        }
+    xmeta_unlock();
+    return 0;
+}
+static void xmeta_forget(xo_t *d) {
+    if (!d) return;
+    xmeta_lock();
+    for (int i = 0; i < XMETA_N; i++)
+        if (xmeta[i].dict == d) memset(&xmeta[i], 0, sizeof xmeta[i]);
+    xmeta_unlock();
 }
 /* resposta de xpc_pipe_receive: o send-once que o kernel pôs no header fica associado ao dicionário
  * (ou ao que create_reply devolve) até xpc_pipe_routine_reply. */
@@ -483,8 +590,17 @@ xpc_object_t xpc_dictionary_create_reply(xpc_object_t original) {
         pipe_note(r, p);
         return r;
     }
-    if (!xpc_remote_conn(original)) return 0;
-    return xpc_dictionary_create(0, 0, 0);
+    xo_t *conn = xpc_remote_conn(original);
+    u32 rid = 0;
+    int pid = 0;
+    xo_t *mconn = 0;
+    if (xmeta_get(original, &mconn, &rid, &pid) && !conn) conn = mconn;
+    if (!conn) return 0;
+    xo_t *r = xpc_dictionary_create(0, 0, 0);
+    /* a resposta leva o id de quem perguntou: xpc_connection_send_message (ou send_reply) acha aqui mesmo depois
+     * que o handler voltou */
+    if (r && rid) xmeta_note(r, conn, rid, pid);
+    return r;
 }
 xpc_connection_t xpc_dictionary_get_remote_connection(xpc_object_t d) { return xpc_remote_conn(d); }
 
@@ -601,6 +717,15 @@ static void describe(sb_t *s, xo_t *o, int depth) {
         sb_str(s, "}>");
     } else if (t == &_xpc_type_connection)
         sb_fmt(s, "<connection: { name = %s }>", o->u.conn && o->u.conn->name ? o->u.conn->name : "(anonymous)");
+    else if (t == &_xpc_type_endpoint) { sb_str(s, "<endpoint: { name = "); sb_str(s, o->u.str.s ? o->u.str.s : "(anonymous)"); sb_str(s, " }>"); }
+    else if (t == &_xpc_type_rich_error || t == &x_type_transaction) {
+        sb_str(s, t == &x_type_transaction ? "<transaction: " : "<rich error: ");
+        sb_str(s, o->u.x.s ? o->u.x.s : "");
+        sb_str(s, ">");
+    } else if (t == &_xpc_type_mach_send || t == &_xpc_type_mach_recv || t == &_xpc_type_mach_send_once)
+        sb_fmt(s, "<%s: { name = 0x%x }>", t->name, (unsigned)o->u.u);
+    else if (t == &_xpc_type_fd) sb_fmt(s, "<fd: %d>", o->u.fd);
+    else if (t == &_xpc_type_pointer) sb_fmt(s, "<pointer: %p>", o->u.ptr);
     else sb_fmt(s, "<%s>", t ? t->name : "?");
 }
 char *xpc_copy_description(xpc_object_t o) {
@@ -736,6 +861,10 @@ static void conn_invalidate(xo_t *c) {
     k->live = 0;
     if (k->invalid_sent) return;
     k->invalid_sent = 1;
+    if (!k->invalid_reason)                    /* xpc_connection_copy_invalidation_reason */
+        k->invalid_reason = strdup(k->canceled ? "Connection was cancelled by the client"
+                                   : !k->name ? "Anonymous connection without a listener"
+                                   : "Service not found in the bootstrap namespace, or the peer went away");
     k->sync_done = 1;
     if (k->handler) deliver(c, k->handler, XPC_ERROR_CONNECTION_INVALID, 1, 0, 0);
 }
@@ -787,6 +916,15 @@ static void xp_enc(xpbuf_t *b, xo_t *o, int depth) {
             xp_enc(b, o->u.dict.v[i], depth + 1);
         }
     } else if (t == &_xpc_type_mach_send) { xp_u8(b, 13); xp_u32(b, (u32)o->u.u); }
+    else if ((t == &_xpc_type_endpoint && o->u.str.s) || (t == &_xpc_type_connection && o->u.conn && o->u.conn->name)) {
+        /* endpoint (ou conexão com nome) vai como o nome do serviço: do outro lado vira um endpoint, e
+         * xpc_connection_create_from_endpoint / xpc_dictionary_create_connection abrem a conexão por ele */
+        const char *nm = t == &_xpc_type_endpoint ? o->u.str.s : o->u.conn->name;
+        u32 kn = (u32)strlen(nm);
+        xp_u8(b, 14);
+        xp_u32(b, kn);
+        xp_put(b, nm, kn);
+    }
     else if (t == &_xpc_type_error) {
         const char *s = xpc_dictionary_get_string(o, "XPCErrorDescription");
         u32 kn = s ? (u32)strlen(s) : 0;
@@ -861,6 +999,16 @@ static xo_t *xp_dec(xprd_t *r, int depth) {
     }
     case 12: { u32 n = xp_r32(r); char *s = xp_rstr(r, n); xo_t *e = xp_err_singleton(s); free(s); return e ? e : xpc_null_create(); }
     case 13: return xpc_mach_send_create(xp_r32(r));
+    case 14: {
+        u32 n = xp_r32(r);
+        char *nm = xp_rstr(r, n);
+        if (!nm) return 0;
+        xo_t *ep = xnew(&_xpc_type_endpoint);
+        if (!ep) { free(nm); return 0; }
+        ep->u.str.s = nm;
+        ep->u.str.n = n;
+        return ep;
+    }
     default: r->err = 1; return 0;
     }
 }
@@ -1028,6 +1176,7 @@ static void xp_give(xo_t *c, xo_t *obj, u32 rid) {
     if (k->handler) {
         if (rid) k->inbound_reply = rid;
         xpc_note_remote(obj, c);
+        xmeta_note(obj, c, rid, k->peer_pid);
         deliver(c, k->handler, obj, 1, 1, 0);
         k->inbound_reply = 0;
     } else if (!is_static(obj)) objc_release((id)obj);
@@ -1271,6 +1420,11 @@ void xpc_connection_send_message(xpc_connection_t c, xpc_object_t msg) {
     xconn_t *k = c->u.conn;
     u32 rid = k->inbound_reply;
     k->inbound_reply = 0;
+    if (!rid) {                                /* resposta criada por xpc_dictionary_create_reply fora do handler */
+        xo_t *mc = 0;
+        u32 mr = 0;
+        if (xmeta_get(msg, &mc, &mr, 0) && mc == c) rid = mr;
+    }
     if (xp_send(k, msg, rid) != 0) conn_invalidate(c);
 }
 void xpc_connection_send_barrier(xpc_connection_t c, void *block) {
@@ -1379,6 +1533,7 @@ int xpc_pipe_receive(unsigned port, xpc_object_t *msg) {
     if (xp_unpack(buf, 48u * 1024u, 0, &obj) != 0) { free(buf); return CX_EINVAL; }
     /* depois da entrega o kernel pôs o send-once da resposta em remote (byte 8) */
     if (id == XP_PIPE) pipe_note(obj, r32p(buf, 8));
+    xmeta_note(obj, 0, 0, trailer_pid(buf));   /* pid de quem mandou (xpc_dictionary_get_audit_token) */
     *msg = obj;
     free(buf);
     return 0;
@@ -2066,4 +2221,802 @@ int cx_xpc_peer_call(int pid, const void *req, int n, void *reply, int cap, int 
     mach_port_deallocate(0x103u, port);
     free(pipe);
     return rc;
+}
+
+/* ================================================================ o resto da API (macOS 14/15) e a SPI da libxpc
+ * Tudo em cima dos mesmos objetos e das mesmas conexões Mach de cima. O que o mOS não tem (assinatura de código,
+ * entitlements por processo, coalizões, sessões de usuário múltiplas) está dito em cada bloco, com o erro que a
+ * API documenta. */
+void dispatch_async(void *q, void *block);
+int asprintf(char **out, const char *fmt, ...);
+int mach_port_mod_refs(unsigned task, unsigned name, int right, int delta);
+int mach_port_insert_right(unsigned task, unsigned name, unsigned poly, int type);
+u64 mach_absolute_time(void);
+int kill(int pid, int sig);
+unsigned getuid(void);
+int proc_pidpath(int pid, void *buf, u32 size);
+void *SecTaskCreateFromSelf(void *allocator);
+void *SecTaskCopyValueForEntitlement(void *task, void *entitlement, void **error);
+xpc_object_t xpc_shmem_create(void *region, size_t len);
+id cx_plist_parse(const u8 *b, u64 n);
+void *vproc_transaction_begin(void *vp);
+void vproc_transaction_end(void *vp, void *t);
+size_t vproc_transaction_count(void);
+
+#define CX_ENOENT 2
+#define CX_ESRCH 3
+#define CX_EPERM 1
+#define CX_EAGAIN 35
+#define CX_ENOTSUP 45
+#define CALL_BLOCK0(b) ((void (*)(void *))((blk_t *)(b))->invoke)((b))
+#define CALL_BLOCK2(b, x, y) ((void (*)(void *, void *, void *))((blk_t *)(b))->invoke)((b), (x), (y))
+#define CALL_BLOCK3(b, x, y, z) ((void (*)(void *, void *, void *, void *))((blk_t *)(b))->invoke)((b), (x), (y), (z))
+
+/* bloco no heap sem capturas retidas: invoke(bloco, arg) com um ponteiro de contexto */
+typedef struct { void *isa; int flags, reserved; void *invoke; nx_bdesc_t *desc; void *ctx; } xblk_t;
+static nx_bdesc_t xb_desc = { 0, sizeof(xblk_t), 0, 0 };
+static void *xb_new(void *invoke, void *ctx) {
+    xblk_t *b = calloc(1, sizeof *b);
+    if (!b) return 0;
+    b->isa = cx_class_named("__NSMallocBlock__");
+    b->flags = (1 << 24) | 2;
+    b->invoke = invoke;
+    b->desc = &xb_desc;
+    b->ctx = ctx;
+    return b;
+}
+static void x_sleep_ms(u64 ms) { while (ms) { u64 s = ms > 1000 ? 1000 : ms; usleep((unsigned)(s * 1000)); ms -= s; } }
+
+/* ---------------------------------------------------------------- rich error (xpc/rich_error.h) */
+static xo_t *xrich_new(const char *desc, int can_retry) {
+    fix_statics();
+    xo_t *e = xnew(&_xpc_type_rich_error);
+    if (!e) return 0;
+    e->u.x.s = strdup(desc ? desc : "");
+    e->u.x.n = e->u.x.s ? strlen(e->u.x.s) : 0;
+    e->u.x.aux = can_retry ? 1 : 0;
+    return e;
+}
+static void xrich_out(xo_t **out, const char *desc, int can_retry) { if (out) *out = xrich_new(desc, can_retry); }
+/* erro de conexão -> rich error: INTERRUPTED pode tentar de novo (o serviço volta pelo launchd), INVALID não */
+static xo_t *xrich_from_event(xo_t *ev) {
+    const char *d = ev && ev->type == &_xpc_type_error ? xpc_dictionary_get_string(ev, "XPCErrorDescription") : 0;
+    return xrich_new(d ? d : "Connection invalid", ev == &_xpc_error_connection_interrupted);
+}
+char *xpc_rich_error_copy_description(xpc_object_t e) {
+    return e && e->type == &_xpc_type_rich_error && e->u.x.s ? strdup(e->u.x.s) : 0;
+}
+Boolean xpc_rich_error_can_retry(xpc_object_t e) { return e && e->type == &_xpc_type_rich_error ? (Boolean)(e->u.x.aux & 1) : 0; }
+
+/* ---------------------------------------------------------------- entitlements e requisitos do par
+ * O mOS não tem AMFI nem entitlements por binário: a política é a de SecTaskCopyValueForEntitlement (mach.c), igual
+ * para todo processo (JIT, biblioteca do bundle, rede: concedidos; o resto ausente). Os binários não têm Team ID nem
+ * identidade de plataforma (csops: ADHOC), então esses requisitos nunca casam. */
+static xo_t *x_entitlement_value(const char *key) {
+    if (!key) return 0;
+    void *task = SecTaskCreateFromSelf(0);
+    void *v = task ? SecTaskCopyValueForEntitlement(task, cx_str(key), 0) : 0;
+    if (!v) return 0;
+    objc_release((id)v);
+    return xpc_bool_create(1);
+}
+static const char *const x_granted_ents[] = {
+    "com.apple.security.get-task-allow", "com.apple.security.network.client", "com.apple.security.network.server",
+    "com.apple.security.cs.allow-jit", "com.apple.security.cs.allow-unsigned-executable-memory",
+    "com.apple.security.cs.disable-library-validation", "com.apple.security.cs.allow-dyld-environment-variables",
+};
+static xo_t *x_entitlements_dict(void) {
+    xo_t *d = xpc_dictionary_create(0, 0, 0);
+    for (size_t i = 0; d && i < sizeof x_granted_ents / sizeof x_granted_ents[0]; i++)
+        if (x_entitlement_value(x_granted_ents[i])) xpc_dictionary_set_bool(d, x_granted_ents[i], 1);
+    return d;
+}
+xpc_object_t xpc_copy_entitlement_for_self(const char *key) { return x_entitlement_value(key); }
+xpc_object_t xpc_copy_entitlements_for_self(void) { return x_entitlements_dict(); }
+xpc_object_t xpc_copy_entitlements_for_pid(int pid) { return pid > 0 ? x_entitlements_dict() : 0; }
+xpc_object_t xpc_copy_entitlement_for_token(const char *key, const void *token) { return token ? x_entitlement_value(key) : 0; }
+xpc_object_t _xpc_runtime_get_self_entitlements(void) { return x_entitlements_dict(); }
+xpc_object_t xpc_connection_copy_entitlement_value(xpc_connection_t c, const char *key) {
+    return IS_CONN(c) ? x_entitlement_value(key) : 0;
+}
+
+enum { PR_ENT_EXISTS = 1, PR_ENT_VALUE, PR_TEAM, PR_PLATFORM, PR_LWCR };
+static xo_t *xpr_new(int kind, const char *s, xo_t *val) {
+    fix_statics();
+    xo_t *o = xnew(&x_type_peer_req);
+    if (!o) return 0;
+    o->u.x.aux = (u64)kind;
+    o->u.x.s = s ? strdup(s) : 0;
+    o->u.x.n = o->u.x.s ? strlen(o->u.x.s) : 0;
+    o->u.x.sub = val ? xpc_copy(val) : 0;
+    return o;
+}
+xpc_object_t xpc_peer_requirement_create_entitlement_exists(const char *ent, xo_t **err) {
+    if (!ent) { xrich_out(err, "Invalid entitlement", 0); return 0; }
+    return xpr_new(PR_ENT_EXISTS, ent, 0);
+}
+xpc_object_t xpc_peer_requirement_create_entitlement_matches_value(const char *ent, xpc_object_t value, xo_t **err) {
+    if (!ent || !value) { xrich_out(err, "Invalid entitlement or value", 0); return 0; }
+    return xpr_new(PR_ENT_VALUE, ent, value);
+}
+xpc_object_t xpc_peer_requirement_create_team_identity(const char *ident, xo_t **err) { (void)err; return xpr_new(PR_TEAM, ident, 0); }
+xpc_object_t xpc_peer_requirement_create_platform_identity(const char *ident, xo_t **err) { (void)err; return xpr_new(PR_PLATFORM, ident, 0); }
+xpc_object_t xpc_peer_requirement_create_lwcr(xpc_object_t lwcr, xo_t **err) {
+    if (!lwcr || lwcr->type != &_xpc_type_dictionary) { xrich_out(err, "Lightweight code requirement must be a dictionary", 0); return 0; }
+    return xpr_new(PR_LWCR, 0, lwcr);
+}
+static int xpr_match(xo_t *req, const char **why) {
+    switch ((int)req->u.x.aux) {
+    case PR_ENT_EXISTS:
+        if (x_entitlement_value(req->u.x.s)) return 1;
+        *why = "Peer does not have the required entitlement";
+        return 0;
+    case PR_ENT_VALUE: {
+        xo_t *v = x_entitlement_value(req->u.x.s);
+        if (v && xpc_equal(v, req->u.x.sub)) return 1;
+        *why = "Peer entitlement value does not match";
+        return 0;
+    }
+    default:
+        *why = "Peer has no code signature (no Team ID or platform identity on mOS)";
+        return 0;
+    }
+}
+Boolean xpc_peer_requirement_match_received_message(xpc_object_t req, xpc_object_t msg, xo_t **err) {
+    if (!req || req->type != &x_type_peer_req) { xrich_out(err, "Invalid peer requirement", 0); return 0; }
+    if (!msg || !xmeta_get(msg, 0, 0, 0)) { xrich_out(err, "Message was not received from a peer", 0); return 0; }
+    const char *why = 0;
+    if (xpr_match(req, &why)) return 1;
+    xrich_out(err, why, 0);
+    return 0;
+}
+Boolean _xpc_peer_requirement_match_token(xpc_object_t req, const void *token, xo_t **err) {
+    if (!req || req->type != &x_type_peer_req || !token) { xrich_out(err, "Invalid peer requirement or token", 0); return 0; }
+    const char *why = 0;
+    if (xpr_match(req, &why)) return 1;
+    xrich_out(err, why, 0);
+    return 0;
+}
+/* o requisito fica na conexão (o par aparece em xpc_connection_copy_invalidation_reason se a conexão cair). O mOS
+ * não recusa o par por ele, como set_peer_code_signing_requirement acima: sem assinatura, todo par seria recusado. */
+static int conn_set_req(xpc_connection_t c, xo_t *req) {
+    if (!IS_CONN(c) || !req) { if (req) xpc_release(req); return CX_EINVAL; }
+    if (c->u.conn->peer_req) xpc_release(c->u.conn->peer_req);
+    c->u.conn->peer_req = req;
+    return 0;
+}
+int xpc_connection_set_peer_entitlement_exists_requirement(xpc_connection_t c, const char *ent) {
+    return ent ? conn_set_req(c, xpr_new(PR_ENT_EXISTS, ent, 0)) : CX_EINVAL;
+}
+int xpc_connection_set_peer_entitlement_matches_value_requirement(xpc_connection_t c, const char *ent, xpc_object_t v) {
+    return ent && v ? conn_set_req(c, xpr_new(PR_ENT_VALUE, ent, v)) : CX_EINVAL;
+}
+int xpc_connection_set_peer_team_identity_requirement(xpc_connection_t c, const char *ident) { return conn_set_req(c, xpr_new(PR_TEAM, ident, 0)); }
+int xpc_connection_set_peer_platform_identity_requirement(xpc_connection_t c, const char *ident) { return conn_set_req(c, xpr_new(PR_PLATFORM, ident, 0)); }
+int xpc_connection_set_peer_lightweight_code_requirement(xpc_connection_t c, xpc_object_t lwcr) {
+    return lwcr ? conn_set_req(c, xpr_new(PR_LWCR, 0, lwcr)) : CX_EINVAL;
+}
+void xpc_connection_set_peer_requirement(xpc_connection_t c, xpc_object_t req) {
+    if (req && req->type == &x_type_peer_req) conn_set_req(c, xpc_retain(req));
+}
+char *xpc_connection_copy_invalidation_reason(xpc_connection_t c) {
+    return IS_CONN(c) && c->u.conn->invalid_reason ? strdup(c->u.conn->invalid_reason) : 0;
+}
+
+/* ---------------------------------------------------------------- xpc_session (xpc/session.h) sobre a conexão */
+#define XPC_SESSION_CREATE_INACTIVE 1u
+struct xsess {
+    xo_t *conn;
+    void *on_msg, *on_cancel;
+    void *queue;
+    int active, canceled, is_peer, rejected, cancel_sent;
+    u8 instance[16];
+    unsigned target_uid;
+    xo_t *peer_req;
+};
+static void xsess_free(xo_t *o) {
+    xsess_t *s = o->u.sess;
+    if (!s) return;
+    if (s->conn) objc_release((id)s->conn);
+    if (s->on_msg) _Block_release(s->on_msg);
+    if (s->on_cancel) _Block_release(s->on_cancel);
+    if (s->peer_req) objc_release((id)s->peer_req);
+    free(s);
+}
+static void sess_cancelled(xo_t *so, xo_t *ev) {
+    xsess_t *s = so->u.sess;
+    if (s->cancel_sent) return;
+    s->cancel_sent = 1;
+    s->canceled = 1;
+    xo_t *re = xrich_from_event(ev);
+    if (s->on_cancel && re) CALL_BLOCK1(s->on_cancel, re);
+    if (re) xpc_release(re);
+    xpc_connection_set_event_handler(s->conn, 0);   /* solta o bloco (e a referência que ele tem da sessão) */
+}
+/* eventos da conexão por baixo: mensagem -> incoming handler; INVALID -> cancel handler (uma vez). INTERRUPTED não
+ * cancela: o próximo envio reabre a conexão com o serviço (xp_revive), como a sessão da libxpc */
+static void sess_event(void *blk, xo_t *ev) {
+    xo_t *so = (xo_t *)((nxblk_t *)blk)->obj;
+    if (!so || !so->u.sess || !ev) return;
+    xsess_t *s = so->u.sess;
+    if (ev->type == &_xpc_type_error) {
+        if (ev != &_xpc_error_connection_interrupted) sess_cancelled(so, ev);
+        return;
+    }
+    if (s->on_msg) CALL_BLOCK1(s->on_msg, ev);
+}
+static xo_t *sess_wrap(xo_t *conn, int is_peer) {
+    fix_statics();
+    xo_t *so = xnew(&_xpc_type_session);
+    if (!so) return 0;
+    so->u.sess = calloc(1, sizeof(xsess_t));
+    if (!so->u.sess) { objc_release((id)so); return 0; }
+    so->u.sess->conn = (xo_t *)objc_retain((id)conn);
+    so->u.sess->is_peer = is_peer;
+    so->u.sess->queue = IS_CONN(conn) ? conn->u.conn->queue : 0;
+    return so;
+}
+static void sess_attach(xo_t *so) {
+    void *h = nx_make_block(sess_event, (id)so, 0, 0);
+    if (h) { xpc_connection_set_event_handler(so->u.sess->conn, h); _Block_release(h); }
+}
+#define IS_SESS(s) ((s) && (s)->type == &_xpc_type_session && (s)->u.sess)
+Boolean xpc_session_activate(xpc_object_t so, xo_t **err) {
+    if (!IS_SESS(so)) { xrich_out(err, "Invalid session", 0); return 0; }
+    xsess_t *s = so->u.sess;
+    if (s->canceled) { xrich_out(err, "Session was cancelled", 0); return 0; }
+    if (s->active) return 1;
+    s->active = 1;
+    xpc_connection_resume(s->conn);
+    if (!s->conn->u.conn->live) {
+        xrich_out(err, s->conn->u.conn->invalid_reason ? s->conn->u.conn->invalid_reason : "Connection invalid", 0);
+        return 0;
+    }
+    return 1;
+}
+static xo_t *sess_create(const char *name, void *queue, u64 flags, xo_t **err) {
+    if (err) *err = 0;
+    if (!name || !name[0]) { xrich_out(err, "Invalid service name", 0); return 0; }
+    xo_t *c = xpc_connection_create_mach_service(name, queue, 0);
+    if (!c) { xrich_out(err, "Out of memory", 0); return 0; }
+    xo_t *so = sess_wrap(c, 0);
+    xpc_release(c);
+    if (!so) { xrich_out(err, "Out of memory", 0); return 0; }
+    sess_attach(so);
+    if (!(flags & XPC_SESSION_CREATE_INACTIVE) && !xpc_session_activate(so, err)) {
+        so->u.sess->canceled = 1;
+        xpc_connection_cancel(so->u.sess->conn);
+        xpc_connection_set_event_handler(so->u.sess->conn, 0);
+        xpc_release(so);
+        return 0;
+    }
+    return so;
+}
+/* serviço do bundle (Contents/XPCServices) ou serviço Mach do launchd: xp_connect procura nos dois */
+xpc_object_t xpc_session_create_xpc_service(const char *name, void *queue, u64 flags, xo_t **err) { return sess_create(name, queue, flags, err); }
+xpc_object_t xpc_session_create_mach_service(const char *name, void *queue, u64 flags, xo_t **err) { return sess_create(name, queue, flags, err); }
+/* endpoint: o nome do serviço que ele leva (xpc_endpoint_create / um endpoint recebido numa mensagem) */
+xpc_object_t xpc_session_create_xpc_endpoint(xpc_object_t ep, xo_t **err) {
+    if (!ep || ep->type != &_xpc_type_endpoint || !ep->u.str.s) { xrich_out(err, "Invalid endpoint", 0); return 0; }
+    return sess_create(ep->u.str.s, 0, 0, err);
+}
+void xpc_session_set_incoming_message_handler(xpc_object_t so, void *handler) {
+    if (!IS_SESS(so)) return;
+    if (so->u.sess->on_msg) _Block_release(so->u.sess->on_msg);
+    so->u.sess->on_msg = handler ? _Block_copy(handler) : 0;
+}
+void xpc_session_set_cancel_handler(xpc_object_t so, void *handler) {
+    if (!IS_SESS(so)) return;
+    if (so->u.sess->on_cancel) _Block_release(so->u.sess->on_cancel);
+    so->u.sess->on_cancel = handler ? _Block_copy(handler) : 0;
+}
+void xpc_session_set_target_queue(xpc_object_t so, void *q) {
+    if (!IS_SESS(so)) return;
+    so->u.sess->queue = q;
+    xpc_connection_set_target_queue(so->u.sess->conn, q);
+}
+void xpc_session_cancel(xpc_object_t so) {
+    if (!IS_SESS(so) || so->u.sess->canceled) return;
+    so->u.sess->canceled = 1;
+    xpc_connection_cancel(so->u.sess->conn);         /* conn_invalidate -> sess_event -> cancel handler */
+    if (!so->u.sess->cancel_sent) sess_cancelled(so, XPC_ERROR_CONNECTION_INVALID);
+}
+xpc_object_t xpc_session_send_message(xpc_object_t so, xpc_object_t msg) {
+    if (!IS_SESS(so) || !msg) return xrich_new("Invalid session or message", 0);
+    xsess_t *s = so->u.sess;
+    if (s->canceled) return xrich_new("Session was cancelled", 0);
+    if (!s->active) return xrich_new("Session is not activated", 0);
+    xpc_connection_send_message(s->conn, msg);
+    if (!s->conn->u.conn->live) return xrich_new("Connection invalid", 0);
+    return 0;
+}
+xpc_object_t xpc_session_send_message_with_reply_sync(xpc_object_t so, xpc_object_t msg, xo_t **err) {
+    if (err) *err = 0;
+    if (!IS_SESS(so) || !msg) { xrich_out(err, "Invalid session or message", 0); return 0; }
+    xsess_t *s = so->u.sess;
+    if (s->canceled || !s->active) { xrich_out(err, s->canceled ? "Session was cancelled" : "Session is not activated", 0); return 0; }
+    xo_t *r = xpc_connection_send_message_with_reply_sync(s->conn, msg);
+    if (!r || r->type == &_xpc_type_error) {
+        if (err) *err = xrich_from_event(r);
+        return 0;
+    }
+    return r;
+}
+/* o bloco do usuário recebe (reply, NULL) ou (NULL, rich error) */
+static void sess_reply_invoke(void *blk, xo_t *reply) {
+    void *user = ((nxblk_t *)blk)->obj;
+    if (!user) return;
+    if (!reply || reply->type == &_xpc_type_error) {
+        xo_t *re = xrich_from_event(reply);
+        CALL_BLOCK2(user, 0, re);
+        if (re) xpc_release(re);
+    } else CALL_BLOCK2(user, reply, 0);
+}
+void xpc_session_send_message_with_reply_async(xpc_object_t so, xpc_object_t msg, void *handler) {
+    if (!handler) return;
+    if (!IS_SESS(so) || !msg || so->u.sess->canceled || !so->u.sess->active) {
+        xo_t *re = xrich_new(!IS_SESS(so) || !msg ? "Invalid session or message" : so->u.sess->canceled ? "Session was cancelled" : "Session is not activated", 0);
+        CALL_BLOCK2(handler, 0, re);
+        if (re) xpc_release(re);
+        return;
+    }
+    void *h = nx_make_block(sess_reply_invoke, (id)handler, 1, 0);
+    if (!h) return;
+    xpc_connection_send_message_with_reply(so->u.sess->conn, msg, so->u.sess->queue, h);
+    _Block_release(h);
+}
+char *xpc_session_copy_description(xpc_object_t so) {
+    if (!IS_SESS(so)) return 0;
+    xsess_t *s = so->u.sess;
+    const char *n = IS_CONN(s->conn) && s->conn->u.conn->name ? s->conn->u.conn->name : "(peer)";
+    char *out = 0;
+    asprintf(&out, "<xpc_session: { name = %s, peer = %d, active = %d, cancelled = %d, pid = %d }>", n, s->is_peer,
+             s->active, s->canceled, IS_CONN(s->conn) ? s->conn->u.conn->peer_pid : 0);
+    return out;
+}
+int xpc_session_set_peer_code_signing_requirement(xpc_object_t so, const char *req) {
+    if (!IS_SESS(so) || !req) return CX_EINVAL;
+    return xpc_connection_set_peer_code_signing_requirement(so->u.sess->conn, req);
+}
+void xpc_session_set_peer_requirement(xpc_object_t so, xpc_object_t req) {
+    if (!IS_SESS(so) || !req || req->type != &x_type_peer_req) return;
+    if (so->u.sess->peer_req) xpc_release(so->u.sess->peer_req);
+    so->u.sess->peer_req = xpc_retain(req);
+    xpc_connection_set_peer_requirement(so->u.sess->conn, req);
+}
+void xpc_session_set_instance(xpc_object_t so, const u8 *uuid) { if (IS_SESS(so) && uuid) memcpy(so->u.sess->instance, uuid, 16); }
+void xpc_session_set_target_user_session_uid(xpc_object_t so, unsigned uid) { if (IS_SESS(so)) so->u.sess->target_uid = uid; }
+/* ponte do overlay Swift (XPCSession <-> xpc_connection_t) */
+xpc_object_t _xpc_session_create_from_connection_4SWIFT(xpc_connection_t c) {
+    if (!IS_CONN(c)) return 0;
+    xo_t *so = sess_wrap(c, c->u.conn->is_peer);
+    if (!so) return 0;
+    so->u.sess->active = c->u.conn->resumed;
+    sess_attach(so);
+    return so;
+}
+xpc_connection_t _xpc_session_extract_connection_4SWIFT(xpc_object_t so) { return IS_SESS(so) ? xpc_retain(so->u.sess->conn) : 0; }
+void _xpc_session_get_peer_audit_token_4SWIFT(xpc_object_t so, void *tok) {
+    if (IS_SESS(so)) xpc_connection_get_audit_token(so->u.sess->conn, tok);
+    else if (tok) memset(tok, 0, 32);
+}
+
+/* ---------------------------------------------------------------- xpc_listener (xpc/listener.h)
+ * Ouvinte de nome Mach (bootstrap_check_in). Cada cliente novo vira uma sessão par: o handler do usuário recebe a
+ * sessão antes de qualquer mensagem (as que chegarem antes ficam em early[] da conexão e saem quando o bloco da
+ * sessão é instalado, com o id de resposta). xpc_listener_reject_peer dentro do handler recusa o par. */
+#define XPC_LISTENER_CREATE_INACTIVE 1u
+struct xlis {
+    xo_t *conn;
+    void *on_session;
+    void *queue;
+    int active, canceled;
+    xo_t *peer_req;
+};
+static void xlis_free(xo_t *o) {
+    xlis_t *l = o->u.lis;
+    if (!l) return;
+    if (l->conn) objc_release((id)l->conn);
+    if (l->on_session) _Block_release(l->on_session);
+    if (l->peer_req) objc_release((id)l->peer_req);
+    free(l);
+}
+#define IS_LIS(l) ((l) && (l)->type == &x_type_listener && (l)->u.lis)
+static void lis_event(void *blk, xo_t *ev) {
+    xo_t *lo = (xo_t *)((nxblk_t *)blk)->obj;
+    if (!IS_LIS(lo) || !ev) return;
+    xlis_t *l = lo->u.lis;
+    if (ev->type != &_xpc_type_connection) {
+        if (ev->type == &_xpc_type_error && ev != &_xpc_error_connection_interrupted) l->canceled = 1;
+        return;
+    }
+    xo_t *peer = sess_wrap(ev, 1);
+    if (!peer) { xpc_connection_cancel(ev); return; }
+    peer->u.sess->active = 1;
+    if (l->on_session) CALL_BLOCK1(l->on_session, peer);
+    if (peer->u.sess->rejected) {
+        peer->u.sess->canceled = 1;
+        xpc_connection_cancel(ev);
+    } else sess_attach(peer);                     /* entrega o que chegou antes (early[]) */
+    xpc_release(peer);
+}
+Boolean xpc_listener_activate(xpc_object_t lo, xo_t **err) {
+    if (!IS_LIS(lo)) { xrich_out(err, "Invalid listener", 0); return 0; }
+    xlis_t *l = lo->u.lis;
+    if (l->canceled) { xrich_out(err, "Listener was cancelled", 0); return 0; }
+    if (l->active) return 1;
+    l->active = 1;
+    xpc_connection_resume(l->conn);
+    if (!l->conn->u.conn->live) {
+        xrich_out(err, "Could not check in the service name with the bootstrap server", 0);
+        return 0;
+    }
+    return 1;
+}
+static unsigned x_anon_seq;
+static xo_t *lis_create(const char *service, void *queue, u64 flags, void *handler, xo_t **err) {
+    if (err) *err = 0;
+    char anon[96];
+    if (!service) {                               /* ouvinte anônimo: um nome único deste processo no bootstrap */
+        snprintf(anon, sizeof anon, "com.mos.xpc.anonymous.%d.%u", getpid(), __sync_add_and_fetch(&x_anon_seq, 1));
+        service = anon;
+    }
+    if (!handler) { xrich_out(err, "An incoming session handler is required", 0); return 0; }
+    fix_statics();
+    xo_t *lo = xnew(&x_type_listener);
+    if (!lo) { xrich_out(err, "Out of memory", 0); return 0; }
+    lo->u.lis = calloc(1, sizeof(xlis_t));
+    xo_t *c = lo->u.lis ? xpc_connection_create_mach_service(service, queue, XPC_LISTENER) : 0;
+    if (!c) { xpc_release(lo); xrich_out(err, "Out of memory", 0); return 0; }
+    lo->u.lis->conn = c;
+    lo->u.lis->queue = queue;
+    lo->u.lis->on_session = _Block_copy(handler);
+    void *h = nx_make_block(lis_event, (id)lo, 0, 0);
+    if (h) { xpc_connection_set_event_handler(c, h); _Block_release(h); }
+    if (!(flags & XPC_LISTENER_CREATE_INACTIVE) && !xpc_listener_activate(lo, err)) {
+        xpc_connection_cancel(c);
+        xpc_connection_set_event_handler(c, 0);
+        xpc_release(lo);
+        return 0;
+    }
+    return lo;
+}
+xpc_object_t xpc_listener_create(const char *service, void *queue, u64 flags, void *handler, xo_t **err) {
+    if (!service || !service[0]) { xrich_out(err, "Invalid service name", 0); return 0; }
+    return lis_create(service, queue, flags, handler, err);
+}
+xpc_object_t xpc_listener_create_anonymous(void *queue, u64 flags, void *handler, xo_t **err) { return lis_create(0, queue, flags, handler, err); }
+xpc_object_t xpc_listener_create_endpoint(xpc_object_t lo) { return IS_LIS(lo) ? xpc_endpoint_create(lo->u.lis->conn) : 0; }
+void xpc_listener_cancel(xpc_object_t lo) {
+    if (!IS_LIS(lo) || lo->u.lis->canceled) return;
+    lo->u.lis->canceled = 1;
+    xpc_connection_cancel(lo->u.lis->conn);
+    xpc_connection_set_event_handler(lo->u.lis->conn, 0);
+}
+void xpc_listener_reject_peer(xpc_object_t peer, const char *reason) {
+    if (!IS_SESS(peer) || !peer->u.sess->is_peer) return;
+    peer->u.sess->rejected = 1;
+    xconn_t *k = IS_CONN(peer->u.sess->conn) ? peer->u.sess->conn->u.conn : 0;
+    if (k && !k->invalid_reason) k->invalid_reason = strdup(reason ? reason : "Peer rejected by the listener");
+}
+char *xpc_listener_copy_description(xpc_object_t lo) {
+    if (!IS_LIS(lo)) return 0;
+    char *out = 0;
+    asprintf(&out, "<xpc_listener: { name = %s, active = %d, cancelled = %d }>",
+             lo->u.lis->conn->u.conn->name ? lo->u.lis->conn->u.conn->name : "(anonymous)", lo->u.lis->active, lo->u.lis->canceled);
+    return out;
+}
+int xpc_listener_set_peer_code_signing_requirement(xpc_object_t lo, const char *req) {
+    return IS_LIS(lo) && req ? xpc_connection_set_peer_code_signing_requirement(lo->u.lis->conn, req) : CX_EINVAL;
+}
+void xpc_listener_set_peer_requirement(xpc_object_t lo, xpc_object_t req) {
+    if (!IS_LIS(lo) || !req || req->type != &x_type_peer_req) return;
+    if (lo->u.lis->peer_req) xpc_release(lo->u.lis->peer_req);
+    lo->u.lis->peer_req = xpc_retain(req);
+}
+/* SPI: ouvinte por nome (anônimo com nome NULL, como xpc_listener_create_anonymous) */
+xpc_connection_t xpc_connection_create_listener(const char *name, void *queue) {
+    char anon[96];
+    if (!name) {
+        snprintf(anon, sizeof anon, "com.mos.xpc.anonymous.%d.%u", getpid(), __sync_add_and_fetch(&x_anon_seq, 1));
+        name = anon;
+    }
+    return conn_new(name, queue, XPC_LISTENER);
+}
+xpc_connection_t _xpc_connection_create_internal_listener(const char *name, void *queue) { return xpc_connection_create_listener(name, queue); }
+
+/* ---------------------------------------------------------------- xpc_activity (xpc/activity.h)
+ * As chaves dos critérios: o mesmo texto que o plist do launchd usa em LaunchEvents/com.apple.xpc.activity. Os
+ * intervalos são segundos. As chaves de coalizão são as do dicionário de xpc_coalition_copy_info, mais abaixo. */
+const char *const XPC_ACTIVITY_ALLOW_BATTERY = "AllowBattery";
+const char *const XPC_ACTIVITY_APP_REFRESH = "AppRefresh";
+const char *const XPC_ACTIVITY_COMMUNICATES_WITH_PAIRED_DEVICE = "CommunicatesWithPairedDevice";
+const char *const XPC_ACTIVITY_CPU_INTENSIVE = "CPUIntensive";
+const char *const XPC_ACTIVITY_DELAY = "Delay";
+const char *const XPC_ACTIVITY_DESIRED_MOTION_STATE = "DesiredMotionState";
+const char *const XPC_ACTIVITY_DISK_INTENSIVE = "DiskIntensive";
+const char *const XPC_ACTIVITY_DO_IT_LATER = "DoItLater";
+const char *const XPC_ACTIVITY_DUET_ACTIVITY_SCHEDULER_DATA = "DuetActivitySchedulerData";
+const char *const XPC_ACTIVITY_DUET_ATTRIBUTE_COST = "DuetAttributeCost";
+const char *const XPC_ACTIVITY_DUET_ATTRIBUTE_NAME = "DuetAttributeName";
+const char *const XPC_ACTIVITY_DUET_ATTRIBUTE_VALUE = "DuetAttributeValue";
+const char *const XPC_ACTIVITY_DUET_RELATED_APPLICATIONS = "DuetRelatedApplications";
+const char *const XPC_ACTIVITY_EXCLUSIVE = "Exclusive";
+const char *const XPC_ACTIVITY_EXPECTED_DURATION = "ExpectedDuration";
+const char *const XPC_ACTIVITY_GRACE_PERIOD = "GracePeriod";
+const char *const XPC_ACTIVITY_GROUP_CONCURRENCY_LIMIT = "GroupConcurrencyLimit";
+const char *const XPC_ACTIVITY_GROUP_NAME = "GroupName";
+const char *const XPC_ACTIVITY_INTERVAL = "Interval";
+const i64 XPC_ACTIVITY_INTERVAL_15_MIN = 900;
+const i64 XPC_ACTIVITY_INTERVAL_1_DAY = 86400;
+const i64 XPC_ACTIVITY_INTERVAL_1_HOUR = 3600;
+const i64 XPC_ACTIVITY_INTERVAL_1_MIN = 60;
+const i64 XPC_ACTIVITY_INTERVAL_30_MIN = 1800;
+const i64 XPC_ACTIVITY_INTERVAL_4_HOURS = 14400;
+const i64 XPC_ACTIVITY_INTERVAL_5_MIN = 300;
+const i64 XPC_ACTIVITY_INTERVAL_7_DAYS = 604800;
+const i64 XPC_ACTIVITY_INTERVAL_8_HOURS = 28800;
+const char *const XPC_ACTIVITY_INVOLVED_PROCESSES = "InvolvedProcesses";
+const char *const XPC_ACTIVITY_MAY_REBOOT_DEVICE = "MayRebootDevice";
+const char *const XPC_ACTIVITY_MEMORY_INTENSIVE = "MemoryIntensive";
+const char *const XPC_ACTIVITY_MOTION_STATE_AUTOMOTIVE = "Automotive";
+const char *const XPC_ACTIVITY_MOTION_STATE_AUTOMOTIVE_MOVING = "AutomotiveMoving";
+const char *const XPC_ACTIVITY_MOTION_STATE_AUTOMOTIVE_STATIONARY = "AutomotiveStationary";
+const char *const XPC_ACTIVITY_MOTION_STATE_CYCLING = "Cycling";
+const char *const XPC_ACTIVITY_MOTION_STATE_RUNNING = "Running";
+const char *const XPC_ACTIVITY_MOTION_STATE_STATIONARY = "Stationary";
+const char *const XPC_ACTIVITY_MOTION_STATE_WALKING = "Walking";
+const char *const XPC_ACTIVITY_NETWORK_DOWNLOAD_SIZE = "NetworkDownloadSize";
+const char *const XPC_ACTIVITY_NETWORK_TRANSFER_BIDIRECTIONAL = "NetworkTransferBidirectional";
+const char *const XPC_ACTIVITY_NETWORK_TRANSFER_DIRECTION = "NetworkTransferDirection";
+const char *const XPC_ACTIVITY_NETWORK_TRANSFER_DIRECTION_DOWNLOAD = "Download";
+const char *const XPC_ACTIVITY_NETWORK_TRANSFER_DIRECTION_UPLOAD = "Upload";
+const char *const XPC_ACTIVITY_NETWORK_TRANSFER_ENDPOINT = "NetworkTransferEndpoint";
+const char *const XPC_ACTIVITY_NETWORK_TRANSFER_PARAMETERS = "NetworkTransferParameters";
+const char *const XPC_ACTIVITY_NETWORK_TRANSFER_SIZE = "NetworkTransferSize";
+const char *const XPC_ACTIVITY_NETWORK_UPLOAD_SIZE = "NetworkUploadSize";
+const char *const XPC_ACTIVITY_POST_INSTALL = "PostInstall";
+const char *const XPC_ACTIVITY_POWER_NAP = "PowerNap";
+const char *const XPC_ACTIVITY_PREVENT_DEVICE_SLEEP = "PreventDeviceSleep";
+const char *const XPC_ACTIVITY_PRIORITY = "Priority";
+const char *const XPC_ACTIVITY_PRIORITY_MAINTENANCE = "Maintenance";
+const char *const XPC_ACTIVITY_PRIORITY_UTILITY = "Utility";
+const char *const XPC_ACTIVITY_RANDOM_INITIAL_DELAY = "RandomInitialDelay";
+const char *const XPC_ACTIVITY_REPEATING = "Repeating";
+const char *const XPC_ACTIVITY_REPLY_ENDPOINT = "ReplyEndpoint";
+const char *const XPC_ACTIVITY_REQUIRES_BUDDY_COMPLETE = "RequiresBuddyComplete";
+const char *const XPC_ACTIVITY_REQUIRES_CLASS_A = "RequiresClassA";
+const char *const XPC_ACTIVITY_REQUIRES_CLASS_B = "RequiresClassB";
+const char *const XPC_ACTIVITY_REQUIRES_CLASS_C = "RequiresClassC";
+const char *const XPC_ACTIVITY_REQUIRE_BATTERY_LEVEL = "RequireBatteryLevel";
+const char *const XPC_ACTIVITY_REQUIRE_HDD_SPINNING = "RequireHDDSpinning";
+const char *const XPC_ACTIVITY_REQUIRE_INEXPENSIVE_NETWORK_CONNECTIVITY = "RequireInexpensiveNetworkConnectivity";
+const char *const XPC_ACTIVITY_REQUIRE_NETWORK_CONNECTIVITY = "RequireNetworkConnectivity";
+const char *const XPC_ACTIVITY_REQUIRE_SCREEN_SLEEP = "RequireScreenSleep";
+const char *const XPC_ACTIVITY_REQUIRE_SIGNIFICANT_USER_INACTIVITY = "RequireSignificantUserInactivity";
+const char *const XPC_ACTIVITY_RUN_WHEN_APP_FOREGROUNDED = "RunWhenAppForegrounded";
+const char *const XPC_ACTIVITY_SEQUENCE_NUMBER = "SequenceNumber";
+const char *const XPC_ACTIVITY_SHOULD_WAKE_DEVICE = "ShouldWakeDevice";
+const char *const XPC_ACTIVITY_USER_REQUESTED_BACKUP_TASK = "UserRequestedBackupTask";
+const char *const XPC_ACTIVITY_USES_DATA_BUDGETING = "UsesDataBudgeting";
+const char *const XPC_ACTIVITY_USES_DUET_POWER_BUDGETING = "UsesDuetPowerBudgeting";
+const char *const XPC_COALITION_INFO_KEY_BUNDLE_IDENTIFIER = "bundle_identifier";
+const char *const XPC_COALITION_INFO_KEY_CID = "cid";
+const char *const XPC_COALITION_INFO_KEY_LEADER_PID = "leader_pid";
+const char *const XPC_COALITION_INFO_KEY_NAME = "name";
+const char *const XPC_COALITION_INFO_KEY_RESOURCE_USAGE_BLOB = "resource_usage_blob";
+
+/* Agendador do próprio processo: o mOS não tem o duetactivityschedulerd nem guarda registros entre execuções.
+ *  - critérios normais: o handler roda em RUN depois de Delay segundos; com Repeating, de novo a cada Interval;
+ *  - XPC_ACTIVITY_CHECK_IN: como não há registro anterior guardado, o handler roda já em CHECK_IN com os critérios
+ *    nulos (é o que o macOS faz na primeira vez); se ele chamar xpc_activity_set_criteria, o agendamento começa;
+ *  - o handler que volta em RUN termina a execução (DONE); em CONTINUE, a thread espera DONE ou DEFER; DEFER tenta
+ *    de novo depois de GracePeriod (ou 60 s);
+ *  - não há sinais de bateria, rede cara ou térmica no mOS: should_defer só fica verdadeiro depois de uma
+ *    xpc_activity_defer_until_* (o pedido de adiar do próprio app).
+ * O handler roda na thread da atividade (no macOS, numa fila do sistema). */
+enum { XA_CHECK_IN, XA_WAIT, XA_RUN, XA_DEFER, XA_CONTINUE, XA_DONE };
+struct xact {
+    char *ident;
+    xo_t *criteria;
+    void *handler;
+    void *elig;
+    volatile long state;
+    volatile int canceled, run_now, thread_up, defer_req;
+    i64 percentage, completion;
+    u64 network_threshold;
+};
+#define XACT_MAX 32
+static xo_t *xacts[XACT_MAX];
+static volatile int xact_lk;
+static void xact_lock(void) { while (__sync_lock_test_and_set(&xact_lk, 1)) sched_yield(); }
+static void xact_unlock(void) { __sync_lock_release(&xact_lk); }
+#define IS_ACT(a) ((a) && (a)->type == &_xpc_type_activity && (a)->u.act)
+static void xact_free(xo_t *o) {
+    xact_t *a = o->u.act;
+    if (!a) return;
+    free(a->ident);
+    if (a->criteria) objc_release((id)a->criteria);
+    if (a->handler) _Block_release(a->handler);
+    if (a->elig) _Block_release(a->elig);
+    free(a);
+}
+static i64 xact_num(xact_t *a, const char *key, i64 dflt) {
+    xo_t *v = a->criteria ? xpc_dictionary_get_value(a->criteria, key) : 0;
+    if (!v) return dflt;
+    if (v->type == &_xpc_type_int64) return v->u.i;
+    if (v->type == &_xpc_type_uint64) return (i64)v->u.u;
+    if (v->type == &_xpc_type_bool) return v->u.b;
+    return dflt;
+}
+/* espera `sec` segundos, saindo antes se a atividade for removida ou se xpc_activity_run pedir a execução já */
+static void xact_wait(xact_t *a, i64 sec) {
+    u64 ms = sec > 0 ? (u64)sec * 1000u : 0;
+    while (ms && !a->canceled && !a->run_now) { u64 s = ms > 100 ? 100 : ms; x_sleep_ms(s); ms -= s; }
+}
+static void xact_remove(xo_t *o) {
+    xact_lock();
+    for (int i = 0; i < XACT_MAX; i++)
+        if (xacts[i] == o) { xacts[i] = 0; xact_unlock(); xpc_release(o); return; }
+    xact_unlock();
+}
+static void *xact_thread(void *arg) {
+    xo_t *o = arg;
+    xact_t *a = o->u.act;
+    i64 wait = xact_num(a, "Delay", 0);
+    for (;;) {
+        xact_wait(a, wait);
+        if (a->canceled) break;
+        a->run_now = 0;
+        a->defer_req = 0;
+        a->state = XA_RUN;
+        if (a->handler) CALL_BLOCK1(a->handler, o);
+        while (a->state == XA_CONTINUE && !a->canceled) x_sleep_ms(100);
+        if (a->canceled) break;
+        if (a->state == XA_RUN) a->state = XA_DONE;
+        if (a->state == XA_DEFER) {
+            wait = xact_num(a, "GracePeriod", 60);
+            if (wait < 1) wait = 1;
+            a->state = XA_WAIT;
+            continue;
+        }
+        if (!xact_num(a, "Repeating", 0)) break;
+        a->state = XA_WAIT;
+        wait = xact_num(a, "Interval", 0);
+        if (wait < 1) wait = 1;
+    }
+    a->thread_up = 0;
+    if (!a->canceled && !xact_num(a, "Repeating", 0)) xact_remove(o);   /* uma vez só: sai do registro */
+    xpc_release(o);
+    return 0;
+}
+static void xact_start(xo_t *o) {
+    xact_t *a = o->u.act;
+    if (a->thread_up || a->canceled || !a->criteria) return;
+    a->thread_up = 1;
+    a->state = XA_WAIT;
+    xpc_retain(o);
+    unsigned long tid = 0;
+    if (pthread_create(&tid, 0, xact_thread, o) != 0) { a->thread_up = 0; xpc_release(o); }
+}
+void xpc_activity_unregister(const char *ident) {
+    if (!ident) return;
+    xact_lock();
+    xo_t *o = 0;
+    for (int i = 0; i < XACT_MAX; i++)
+        if (xacts[i] && !strcmp(xacts[i]->u.act->ident, ident)) { o = xacts[i]; xacts[i] = 0; break; }
+    xact_unlock();
+    if (!o) return;
+    o->u.act->canceled = 1;
+    xpc_release(o);
+}
+void xpc_activity_register(const char *ident, xpc_object_t criteria, void *handler) {
+    if (!ident || !criteria || !handler) return;
+    xpc_activity_unregister(ident);              /* registrar de novo troca os critérios e o handler */
+    fix_statics();
+    xo_t *o = xnew(&_xpc_type_activity);
+    if (!o) return;
+    o->u.act = calloc(1, sizeof(xact_t));
+    if (!o->u.act) { xpc_release(o); return; }
+    xact_t *a = o->u.act;
+    a->ident = strdup(ident);
+    a->handler = _Block_copy(handler);
+    int slot = -1;
+    xact_lock();
+    for (int i = 0; i < XACT_MAX; i++) if (!xacts[i]) { xacts[i] = o; slot = i; break; }
+    xact_unlock();
+    if (slot < 0) { xpc_release(o); return; }    /* registro cheio: como uma falha de registro no launchd */
+    if (criteria == XPC_ACTIVITY_CHECK_IN) {
+        a->state = XA_CHECK_IN;
+        CALL_BLOCK1(a->handler, o);
+        if (a->state == XA_CHECK_IN) a->state = XA_WAIT;
+        xact_start(o);
+        return;
+    }
+    a->criteria = xpc_copy(criteria);
+    xact_start(o);
+}
+xpc_object_t xpc_activity_copy_criteria(xpc_object_t o) { return IS_ACT(o) && o->u.act->criteria ? xpc_copy(o->u.act->criteria) : 0; }
+void xpc_activity_set_criteria(xpc_object_t o, xpc_object_t criteria) {
+    if (!IS_ACT(o) || !criteria || criteria->type != &_xpc_type_dictionary) return;
+    xo_t *old = o->u.act->criteria;
+    o->u.act->criteria = xpc_copy(criteria);
+    if (old) xpc_release(old);
+    xact_start(o);
+}
+long xpc_activity_get_state(xpc_object_t o) { return IS_ACT(o) ? o->u.act->state : XA_DONE; }
+Boolean xpc_activity_set_state(xpc_object_t o, long st) {
+    if (!IS_ACT(o)) return 0;
+    xact_t *a = o->u.act;
+    long cur = a->state;
+    int ok = 0;
+    switch (st) {
+    case XA_CONTINUE: ok = cur == XA_RUN || cur == XA_CONTINUE; break;
+    case XA_DEFER:
+    case XA_DONE: ok = cur == XA_RUN || cur == XA_CONTINUE; break;
+    case XA_WAIT: ok = cur == XA_CHECK_IN; break;
+    default: ok = 0;                             /* CHECK_IN e RUN só o sistema põe */
+    }
+    if (ok) a->state = st;
+    return (Boolean)ok;
+}
+Boolean xpc_activity_should_defer(xpc_object_t o) { return IS_ACT(o) ? (Boolean)o->u.act->defer_req : 0; }
+/* SPI do agendador */
+char *xpc_activity_copy_identifier(xpc_object_t o) { return IS_ACT(o) && o->u.act->ident ? strdup(o->u.act->ident) : 0; }
+void *xpc_activity_copy_dispatch_queue(xpc_object_t o) { return IS_ACT(o) ? dispatch_get_global_queue(0, 0) : 0; }
+void xpc_activity_set_completion_status(xpc_object_t o, i64 status) { if (IS_ACT(o)) o->u.act->completion = status; }
+Boolean xpc_activity_defer_until_network_change(xpc_object_t o) {
+    if (!IS_ACT(o)) return 0;
+    o->u.act->defer_req = 1;
+    return xpc_activity_set_state(o, XA_DEFER);
+}
+Boolean xpc_activity_defer_until_percentage(xpc_object_t o, i64 pct) {
+    if (!IS_ACT(o)) return 0;
+    o->u.act->percentage = pct;
+    o->u.act->defer_req = 1;
+    return xpc_activity_set_state(o, XA_DEFER);
+}
+i64 xpc_activity_get_percentage(xpc_object_t o) { return IS_ACT(o) ? o->u.act->percentage : 0; }
+void xpc_activity_set_network_threshold(xpc_object_t o, u64 bytes) { if (IS_ACT(o)) o->u.act->network_threshold = bytes; }
+Boolean xpc_activity_should_be_data_budgeted(xpc_object_t o) {
+    return IS_ACT(o) ? (Boolean)(xact_num(o->u.act, "UsesDataBudgeting", 0) != 0) : 0;
+}
+/* a elegibilidade nunca muda no mOS (sem política de energia): o bloco fica guardado e não é chamado */
+void xpc_activity_add_eligibility_changed_handler(xpc_object_t o, void *handler) {
+    if (!IS_ACT(o)) return;
+    if (o->u.act->elig) _Block_release(o->u.act->elig);
+    o->u.act->elig = handler ? _Block_copy(handler) : 0;
+}
+void xpc_activity_remove_eligibility_changed_handler(xpc_object_t o) {
+    if (!IS_ACT(o) || !o->u.act->elig) return;
+    _Block_release(o->u.act->elig);
+    o->u.act->elig = 0;
+}
+/* `xpc_activity_run <id>`: roda já a atividade registrada (o handler sai da espera de Delay/Interval) */
+int xpc_activity_run(const char *ident) {
+    if (!ident) return CX_EINVAL;
+    int found = 0;
+    xact_lock();
+    for (int i = 0; i < XACT_MAX; i++)
+        if (xacts[i] && !strcmp(xacts[i]->u.act->ident, ident)) { xacts[i]->u.act->run_now = 1; found = 1; }
+    xact_unlock();
+    return found ? 0 : CX_ESRCH;
+}
+/* lista das atividades deste processo: { identificador => { "State" => int, "Criteria" => dict } } */
+xpc_object_t xpc_activity_list(void) {
+    xo_t *d = xpc_dictionary_create(0, 0, 0);
+    if (!d) return 0;
+    xact_lock();
+    for (int i = 0; i < XACT_MAX; i++) {
+        xo_t *o = xacts[i];
+        if (!o) continue;
+        xo_t *e = xpc_dictionary_create(0, 0, 0);
+        if (!e) continue;
+        xpc_dictionary_set_int64(e, "State", o->u.act->state);
+        if (o->u.act->criteria) xpc_dictionary_set_value(e, "Criteria", o->u.act->criteria);
+        xpc_dictionary_set_value(d, o->u.act->ident, e);
+        xpc_release(e);
+    }
+    xact_unlock();
+    return d;
 }
