@@ -48,7 +48,7 @@ kernel/wifi/rtw88/        driver RTL8821CE que implementa wifi_radio_t
 11. [~] WPA3-SAE (criptografia pronta: `kernel/wifi/sae.c`, teste `tools/sae_host.c` 16/16 com os vetores J.10; falta ligar na pilha de estação) (hunting-and-pecking e H2E sobre P-256), PMF/802.11w (BIP-CMAC, SA query) — obrigatório no WPA3.
 12. [ ] Roaming: varredura em segundo plano por RSSI, reassociação no mesmo ESS, PMKSA cache.
 13. [ ] Economia de energia: bit PM, null data, LPS do firmware, DTIM.
-14. [ ] Varredura de 5 GHz (canais 36–165, passivo nos DFS) e regulatório.
+14. [~] Varredura de 5 GHz (canais 36–165, passivo nos DFS) e regulatório. Feito: plano de canais do domínio "mundo" (00) em `kernel/wifi/ieee80211.c` (`wifi_scan_channels`): 1–13, 36–64, 100–144 e 149–165, 38 canais; nos DFS (52–64, 100–144) e no 12/13 não sai probe request, o rádio só escuta beacons por 130 ms (~4,5 s a varredura inteira). Só compilado com as flags do kernel: não rodou no RTL8821CE nem no QEMU. Falta: domínio regulatório pelo país (IE Country do AP / eFuse), 40/80 MHz na associação (item 10), detecção de radar não se aplica (o mOS é só estação).
 
 ### Bluetooth (`kernel/bt/`, `kernel/dev/bluetooth.c`)
 15. [x] Firmware rtl8821c: os arquivos do repositório são idênticos aos que o Linux carrega neste PC (SHA-256); `tools/btrtl_host.c` 29/29.
@@ -133,3 +133,27 @@ Teste: `rtw88_chip_host` 39/39.
 que o firmware reporta (relatório de RA: taxa, SGI e largura; tabela 1 fluxo CCK/OFDM/HT/VHT conferida no
 host). Ruído e potência de TX vêm 0: o RTL8821CE não os informa ao driver. Fecha a lacuna do Stats no
 `docs/lacunas/felipe.md` (`_OBJC_CLASS_$_CWInterface`, `_OBJC_CLASS_$_CWChannel`).
+
+Em 2026-12-13 (`corewlan.c`, mais `DEV_WIFI_NET`/`DEV_WIFI_CTL` em `kernel/include/compat_gui.h`, despachados por
+`kernel/bt/ble.c` para `wifi_user_net`/`wifi_user_ctl` de `kernel/wifi/wifi.c`):
+
+- Varredura: `scanForNetworksWithName:error:` / `scanForNetworksWithSSID:error:` (e as variantes `includeHidden:`)
+  pedem a varredura ao kernel e esperam o contador de varreduras (`WIFI_CTL_SCANSEQ`) mudar, até 10 s; depois lêem o
+  cache (`DEV_WIFI_NET`, um `gui_wifi_net_t` por rede). `cachedScanResults`, `supportedWLANChannels` (o plano do item 14).
+- `CWNetwork` com SSID/BSSID/RSSI/canal/segurança (`supportsSecurity:`, `isEqualToNetwork:`, `hash`, cópia);
+  `CWNetworkProfile`/`CWMutableNetworkProfile`; `CWConfiguration`/`CWMutableConfiguration` (só a rede atual, sem
+  lista de redes preferidas: o mOS não guarda uma); `CWMergeNetworks`.
+- `setPower:error:` (`WIFI_CTL_POWER`), `associateToNetwork:password:error:` (`WIFI_CTL_JOIN`, espera até 20 s pelo
+  estado conectado ou de falha; a senha passa por `uvm_copy_in` e é zerada no kernel depois do uso), `disassociate`.
+  Enterprise, IBSS, WEP, PMK, `setWLANChannel:` e `commitConfiguration:` devolvem `kCWNotSupportedErr`.
+- `CWWiFiClient`: `delegate`, `start/stopMonitoringEventWithType:error:` e `stopMonitoringAllEventsAndReturnError:`.
+  Um `NSTimer` de 1 s compara o estado (energia, SSID, BSSID, enlace, modo, RSSI/taxa, varredura) e chama os métodos do
+  delegate e posta as `CW*DidChangeNotification` (objeto = nome da interface; a de qualidade de enlace leva
+  `CWLinkQualityNotificationRSSIKey`/`TransmitRateKey`). Precisa do run loop do app: sem ele não há eventos.
+- Senhas no Keychain (`security.c`): `CWKeychainFind/Set/DeleteWiFiPassword` no serviço `AirPort` com a conta = SSID,
+  `CWKeychainFind/Set/DeleteWiFiEAPUsernameAndPassword` no serviço `com.apple.network.eap.user.item.wlan.ssid.<ssid>`,
+  e as variantes de 10.7. Identidade EAP: `errSecItemNotFound`/`errSecUnimplemented`; `CWKeychainCopyEAPIdentityList`
+  devolve lista vazia. As senhas que o Ajustes do mOS usa para conectar não ficam nesse Keychain.
+- Verificação: `corewlan.c` compila com as flags x86_64 e arm64 do libSystem; o kernel (`wifi.c`, `ieee80211.c`,
+  `ble.c`, `guisys.c`) com as flags do kernel; `tools/ble_host.c` 32/32. Nada disso rodou num app nem na VM.
+
