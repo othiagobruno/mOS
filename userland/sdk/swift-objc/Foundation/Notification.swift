@@ -139,5 +139,49 @@ extension URLSession {
             task.resume()
         }
     }
+
+    public func data(from url: URL, delegate: (any NSURLSessionTaskDelegate)? = nil) async throws -> (Data, NSURLResponse) {
+        try await withCheckedThrowingContinuation { (c: CheckedContinuation<(Data, NSURLResponse), Error>) in
+            let task = self.dataTask(with: url._bridgeToObjectiveC()) { data, response, error in
+                if let error { c.resume(throwing: error); return }
+                c.resume(returning: (data.map { Data._unconditionallyBridgeFromObjectiveC($0) } ?? Data(), response ?? NSURLResponse()))
+            }
+            task.resume()
+        }
+    }
+}
+
+// MARK: - URLSessionWebSocketTask.Message e send/receive (sobre o NSURLSessionWebSocketMessage de nsurlsession.c)
+
+extension URLSessionWebSocketTask {
+    public enum Message: Sendable {
+        case data(Data)
+        case string(String)
+    }
+
+    // sem @Sendable nos tipos: na Apple a declaração é @preconcurrency, e o nome mangled sai sem ele
+    public func send(_ message: Message, completionHandler: @escaping (Error?) -> Void) {
+        let m: NSURLSessionWebSocketMessage
+        switch message {
+        case .data(let d): m = NSURLSessionWebSocketMessage(data: d._bridgeToObjectiveC())
+        case .string(let s): m = NSURLSessionWebSocketMessage(string: _mosNSString(s))
+        }
+        __mosSend(m) { error in completionHandler(error) }
+    }
+
+    public func receive(completionHandler: @escaping (Result<Message, Error>) -> Void) {
+        __mosReceive { message, error in
+            if let error { completionHandler(.failure(error)); return }
+            guard let message else {
+                completionHandler(.failure(NSError(domain: NSURLErrorDomain, code: -1011, userInfo: nil)))   // badServerResponse
+                return
+            }
+            if message.type == .string {
+                completionHandler(.success(.string(message.string.map(_mosString) ?? "")))
+            } else {
+                completionHandler(.success(.data(message.data.map { Data._unconditionallyBridgeFromObjectiveC($0) } ?? Data())))
+            }
+        }
+    }
 }
 

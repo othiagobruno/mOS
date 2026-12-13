@@ -1,0 +1,7 @@
+// mOS — módulo clang subjacente do overlay Swift do ScreenCaptureKit (../ScreenCaptureKit.swift): as classes ObjC do
+// seletor de conteúdo do libSystem (userland/libsystem/sck_picker_recording.c). tools/build-swift-overlays-sdk.sh
+// passa esta pasta com -I.
+module ScreenCaptureKit [system] [extern_c] {
+    header "ScreenCaptureKit_mos.h"
+    export *
+}

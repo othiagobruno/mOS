@@ -51,13 +51,13 @@ Parte 1.
 
 ## Estado em uma tabela
 
-| Recurso | Estado | Onde foi verificado |
+| Recurso | Estado | Teste ou registro que cobre (resultados em "Testes da área") |
 |---|---|---|
 | VFS, xattrs, ACL, flags, `renamex`, `clonefile`, FSEvents | implementado | host (`vfsmeta_test`, 147/0 nesta revisão) |
-| FAT leitura e escrita, `fat_replace` | implementado | host (`updimg`, `voltest`) e todo boot em QEMU |
-| HFS+ leitura e escrita com journal | implementado | host (`voltest`, `hfsxattr_test.sh`) |
-| APFS | **só leitura**; volumes cifrados ignorados | host (`voltest`) |
-| `.dmg` UDIF; UDRW/cru gravável | implementado; comprimidos só leitura | host (`dmgrw_test.sh`) |
+| FAT leitura e escrita, `fat_replace` | implementado | `updimg trocar`, `voltest` (host); o volume do sistema em todo boot no QEMU |
+| HFS+ leitura e escrita com journal | implementado | `voltest`, `hfsxattr_test.sh` (host; não rodados nesta revisão) |
+| APFS | **só leitura**; volumes cifrados ignorados | `voltest` (host; não rodado nesta revisão) |
+| `.dmg` UDIF; UDRW/cru gravável | implementado; comprimidos só leitura | `dmgrw_test.sh` (host; não rodado nesta revisão) |
 | Page cache, readahead, writeback, AIO | implementado | host (`pcache_hosttest`, `pcache_pread_host`, ok nesta revisão) |
 | Volumes externos com consentimento por volume | implementado | política em `unit_tests.c`; consentimento sem teste automatizado |
 | Live | implementado | QEMU (a imagem do build sobe em Live) |
@@ -66,8 +66,8 @@ Parte 1.
 | Primeiro boot do disco instalado pelo assistente | **não conclui sozinho**: estado preso em `PRIMEIRO_BOOT`, nada grava | leitura do código ([live-persistencia-e-instalacao.md](live-persistencia-e-instalacao.md#primeiro-boot-do-sistema-instalado)) |
 | Dual boot com Ubuntu na ESP existente | implementado (`instalar-dual-boot.py`) | host Linux (23/23 no doc antigo) |
 | Atualização assinada | implementado | QEMU/WHPX, 8 nov. 2026; hardware não |
-| Contas PBKDF2 | implementado | dentro do kernel (`test_accounts`) |
-| Keychain | arquivo cifrado com chave **no mesmo disco** | host Linux (`keychain-hosttest.sh`) |
+| Contas PBKDF2 | implementado | `test_accounts` dentro do kernel (não rodado nesta revisão) |
+| Keychain | arquivo cifrado com chave **no mesmo disco** | `keychain-hosttest.sh` (host Linux; não linka no Mac) |
 | Criptografia de disco, assinatura de código, notarização, sandbox, elevação de privilégio | **não existem** | — |
 | launchd, notifyd, logd, configd, itens de início | implementado | host (`launchjobtest` 51/0, `loginitemtest` 25/25 nesta revisão); QEMU (`LaunchdTeste.app`) |
 

@@ -1,6 +1,6 @@
 // mOS — TextFieldStyle, os estilos de campo de texto do macOS e onSubmit(of:) do SwiftUI.framework, com as
 // assinaturas da Apple (o upstream não os tem). O estilo vai pelo ambiente; o TextField do mOS
-// (OpenSwiftUIMOS/Replace/.../TextField.swift) o lê no body e chama `_body(configuration:)` com um TextField de
+// (Replace/.../TextField.swift) o lê no body e chama `_body(configuration:)` com um TextField de
 // rótulo `_TextFieldStyleLabel` já marcado como estilizado (o estilo pode devolver a própria configuração sem laço).
 // As ações de onSubmit também vão pelo ambiente: o campo focado as roda ao Return, com o gatilho dele (.text no
 // TextField, .search no campo do searchable).

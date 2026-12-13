@@ -84,16 +84,26 @@ Em 2026-12-13, num Mac (macOS 27.2, Apple M5 Max, `Apple clang 21.0.0`), em
 
 - `tools/a64xmon_host.c` compilado com `clang -arch x86_64 -O2 -pthread -mcx16 -DA64_HAVE_JIT` junto com todos os
   `userland/a64/*.c`, rodando no Rosetta 2. Resultado: `a64xmon: ok` (código 0), com a linha informativa
-  `dmb st: 139 resultados relaxados em 8000`. É a primeira vez registrada desse teste num host macOS. Os registros
-  anteriores são de hosts Linux x86_64.
+  `dmb st: 139 resultados relaxados em 8000`. Não achei registro anterior desse teste num host macOS; os outros são de
+  hosts Linux x86_64.
+- `tools/a64litmus_host.c` (mesmas condições), 200000 iterações × 5 rodadas: 0 resultados proibidos no JIT e no
+  interpretador; o controle sem barreira mostrou 41253 (JIT) e 20587 (interpretador) reordenações em 1000000. Código 0.
+  Detalhes e ressalva sobre o Rosetta em [atomicos-e-monitor-exclusivo.md](atomicos-e-monitor-exclusivo.md#o-que-rodei).
 - `tools/a64page_test.c` com `clang -std=c11 -Wall -Wextra -Werror -O2`. Resultado: 32 verificações `ok` e 1 `FALHA`
   (código 1). A falha é do próprio teste: ele procura o texto `{"hw.pagesize", 8, 4096, 0}` em
   `userland/libsystem/darwin.c`, mas a tabela de sysctl do x86 foi para
   [userland/libsystem/sysctl.c](../../../userland/libsystem/sysctl.c) (linha 291, valor 4096). O comportamento que o
   teste quer proteger está certo; a verificação textual ficou velha.
+- `tools/arm64-imagem-teste.sh`, numa cópia com `ROOT` e o diretório temporário trocados (zig 0.17.1, GNU bash 5.3):
+  14 verificações `ok`, código 0.
+- Uma sondagem do interpretador com 31 palavras (`udf_probe.c`, conferidas com `llvm-mc` do LLVM 23.1.6): todas as dos
+  recursos não anunciados (CMPBR, CSSC, HBC, LSE128, MOPS, MTE, LRCPC3, LS64, WFxT, RNDR, XS, SM4, FAMINMAX, LUT,
+  SVE, MRS de registrador de ID) dão UDF; os controles anunciados executam. Tabela em
+  [cobertura-da-isa.md](cobertura-da-isa.md#sondagem-que-rodei).
 
-Não rodei o build, o QEMU nem os harnesses que só compilam no Linux (`a64host.c`, `a64hostcheck.c`, que usam
-`uc_mcontext.gregs`).
+Não rodei o build, o QEMU, os scripts PowerShell (`a64placar.ps1`, `check-abi-arm64.ps1`...) nem os harnesses que só
+compilam no Linux (`a64host.c`, `a64hostcheck.c`, que usam `uc_mcontext.gregs`). Nada fora de `docs/manual/tradutor/`
+foi alterado.
 
 ## Divergências encontradas
 
@@ -115,3 +125,7 @@ Entre os docs antigos (e comentários) e o código, em 2026-12-13. O código ven
 | 12 | [tradutor-arm64.md](../../tradutor-arm64.md), JIT, "Bloco" | O bloco nunca cruza página de 4 KiB | O traço nunca cruza (`on_page` em `trace_gather`), mas `get_block` registra o bloco em duas páginas quando `end - 1` cai na seguinte. Isso só acontece com `pc` desalinhado, que vira um bloco de uma instrução |
 | 13 | [tradutor-arm64-runtime-falta.md](../../tradutor-arm64-runtime-falta.md) §2 | "o JIT já passou a marcar páginas voláteis depois de 2 invalidações" | Confere (`VOLATILE_AFTER 2`). Listado só para fechar o item 3 |
 | 14 | [a64rt_abi.h](../../../userland/a64rt/a64rt_abi.h), sysctl | — | `hw.optional.arm.caps` vale 0. No macOS real é um bitmap de recursos; um app que leia só essa chave vê "nenhum recurso". Não é divergência de doc, mas nenhum doc menciona |
+| 15 | [tradutor-arm64.md](../../tradutor-arm64.md) (99/99, 8040 funções); [libsys-pendencias.md](../../libsys-pendencias.md) (101/101) | Placar do `check-abi-arm64.ps1` | Os dois registros discordam entre si, e o `userland/libsystem` tem hoje 475 arquivos `.c` (o script compara todos). Nenhum dos dois números descreve a árvore atual; não rodei o script (PowerShell). O mesmo par de docs dá `tests-a64libsys` 36/36 e 37/37 |
+| 16 | [runtime-arm64-plano.md](../../runtime-arm64-plano.md), tabela | `arm64-imagem-teste.sh`: 11 verificações ok | O script faz 14 hoje, e passou nas 14 quando o rodei |
+| 17 | [tradutor-arm64.md](../../tradutor-arm64.md) LIBSYS ("o script confere no fim") | O build do libSystem arm64 confere que só há `R_AARCH64_RELATIVE` e nenhum indefinido | A conferência em [build-libsystem-arm64.sh](../../../tools/build-libsystem-arm64.sh) só roda se `llvm-readobj` e `llvm-nm` estão no PATH; sem eles é pulada sem aviso |
+| 18 | Nenhum doc | — | No [build.sh](../../../tools/build.sh) o `verificar-imagem-arm64.py` roda depois do `mkimg` (linha 924): se falhar, o build sai 1, mas o `mOS.img` já foi escrito. A syscall `0x4D01` (`ICACHE_INVAL`) não tem chamador no repositório: o `sys_icache_invalidate` do libSystem arm64 usa DC CVAU + IC IVAU. O JIT acompanha páginas de 4 KiB (`JIT_PAGE`), não a página guest de 16 KiB |

@@ -710,6 +710,51 @@ def stage_link():
     cat = dy + '/System/iOSSupport' + install
     os.makedirs(os.path.dirname(cat), exist_ok=True)
     shutil.copyfile(out, cat)
+    link_swiftuicore(dy, out, install)
+
+
+def link_swiftuicore(dy, swiftui, swiftui_install):
+    """SwiftUICore.framework: na Apple o SwiftUI re-exporta o SwiftUICore (SwiftUI.tbd), e o SwiftUICore.tbd só aceita
+    clientes da própria Apple (allowable-clients); por isso um app de terceiros liga só no SwiftUI e importa dele até os
+    símbolos que moram no SwiftUICore. No mOS os dois módulos (OpenSwiftUICore e OpenSwiftUI, ambos com
+    -module-abi-name SwiftUI) vão juntos no dylib do SwiftUI. Este dylib pequeno, sem código, com o install name do
+    SwiftUICore e um LC_REEXPORT_DYLIB do SwiftUI, cobre o binário que carrega o SwiftUICore direto (o loader segue o
+    re-export; a busca plana por todas as imagens também acha os símbolos). Não é fatal: sem ele o SwiftUI continua."""
+    install = '/System/Library/Frameworks/SwiftUICore.framework/Versions/A/SwiftUICore'
+    out = dy + install
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    os.makedirs(os.path.join(SUI, 'c'), exist_ok=True)
+    stub = os.path.join(SUI, 'c', 'swiftuicore_reexport.c')
+    with open(stub, 'w') as f:
+        f.write('/* SwiftUICore.framework do mOS: só re-exporta o SwiftUI (tools/build-swiftui-objc.py) */\n'
+                'int mos_swiftuicore_reexport_marker = 1;\n')
+    # o linker acha a dependência pelo caminho no disco e grava o install name dela (o do SwiftUI)
+    reexp = ['-Wl,-reexport_library,' + swiftui]
+    tries = [[ZIG, 'cc', '-target', ZIGT, '-shared', '-o', out, '-Wl,-install_name,' + install] + reexp + [stub]]
+    if sys.platform == 'darwin' and shutil.which('xcrun'):
+        arch = 'arm64' if ZIGT.startswith(('aarch64', 'arm64')) else 'x86_64'
+        tries.append(['xcrun', 'clang', '-arch', arch, '-mmacosx-version-min=11', '-w', '-shared', '-o', out,
+                      '-Wl,-install_name,' + install] + reexp + [stub])
+    # último recurso: dependência comum (LC_LOAD_DYLIB) no SwiftUI; o loader do mOS carrega o SwiftUI e a busca plana
+    # resolve os símbolos
+    tries.append([ZIG, 'cc', '-target', ZIGT, '-shared', '-o', out, '-Wl,-install_name,' + install, stub, swiftui])
+    code, txt = 1, ''
+    for i, cmd in enumerate(tries):
+        code, txt = run(cmd)
+        if not code:
+            if i == len(tries) - 1:
+                log('SwiftUICore.framework: sem re-export (o linker recusou -reexport_library); ligado como dependência do SwiftUI')
+            break
+        if os.path.exists(out):
+            os.remove(out)
+    if code:
+        log('\n'.join(txt.splitlines()[:8]))
+        log('SwiftUICore.framework: link falhou (aviso; o SwiftUI segue sem ele)')
+        return
+    log('SwiftUICore.framework: ok (re-exporta %s)' % swiftui_install)
+    cat = dy + '/System/iOSSupport' + install
+    os.makedirs(os.path.dirname(cat), exist_ok=True)
+    shutil.copyfile(out, cat)
 
 
 def main():

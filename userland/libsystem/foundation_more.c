@@ -965,6 +965,17 @@ static BOOL peval(pnode_t *n, id obj) {
     }
 }
 static id pred_make(id cls, pnode_t *n) { box_t *o = (box_t *)cx_alloc_instance((cx_class_t *)cls); o->p = n; return ar((id)o); }
+/* +predicateWithFormat:argumentArray: (o NSPredicate(format:_:) do Swift chega por aqui) */
+static id pred_fmt_arr(id cls, SEL c, id fmt, id arr) {
+    (void)c;
+    id args[16];
+    int n = 0;
+    u64 cnt = arr ? MSG0(u64, arr, "count") : 0;
+    for (u64 i = 0; i < cnt && n < 16; i++) args[n++] = MSG(id, arr, "objectAtIndex:", i);
+    const char *p = cs(fmt);
+    int ai = 0;
+    return pred_make(cls, pparse(&p, args, &ai, n));
+}
 static id pred_fmt(id cls, SEL c, id fmt, ...) {
     (void)c;
     id args[16];
@@ -2120,7 +2131,7 @@ void cx_foundation_more_init(void) {
     M(NSExpression, "keyPath", expr_keypath); M(NSExpression, "constantValue", expr_cval);
     M(NSExpression, "expressionValueWithObject:context:", expr_eval);
     DEF(&NSPredicate_c, &NSPredicate_m, "NSPredicate", ob, BEX);
-    CM(NSPredicate, "predicateWithFormat:", pred_fmt); CM(NSPredicate, "predicateWithValue:", pred_value);
+    CM(NSPredicate, "predicateWithFormat:", pred_fmt); CM(NSPredicate, "predicateWithFormat:argumentArray:", pred_fmt_arr); CM(NSPredicate, "predicateWithValue:", pred_value);
     M(NSPredicate, "evaluateWithObject:", pred_eval); M(NSPredicate, "evaluateWithObject:substitutionVariables:", pred_eval);
     DEF(&NSComparisonPredicate_c, &NSComparisonPredicate_m, "NSComparisonPredicate", &NSPredicate_c, 0);
     CM(NSComparisonPredicate, "predicateWithLeftExpression:rightExpression:modifier:type:options:", cmp_pred);

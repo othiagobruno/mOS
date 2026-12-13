@@ -11,7 +11,7 @@
 //  `.effect(.mask(máscara), conteúdo)`, no quadro do conteúdo. As outras preferências e o layout vêm só do conteúdo:
 //  a máscara não ocupa espaço, não recebe toques e não publica preferências, como na Apple.
 
-package import Foundation
+package import OpenCoreGraphicsShims
 package import OpenAttributeGraphShims
 
 // MARK: - _MaskEffect

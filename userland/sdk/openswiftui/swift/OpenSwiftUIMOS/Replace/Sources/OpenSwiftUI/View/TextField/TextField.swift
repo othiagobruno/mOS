@@ -10,7 +10,7 @@
 //  digitação ao fim do texto, Delete apaga, Return confirma (onCommit/onSubmit do formato), Esc e clique fora
 //  soltam o foco, Tab passa ao próximo campo. O foco é do gerenciador do mOS (Core/MOSFocus.swift); as teclas
 //  chegam pelo roteador de eventos (App/MOSEvents.swift). Ainda sem seleção, cursor no meio, copiar/colar.
-//  O estilo (.textFieldStyle) e as ações de onSubmit(of:) vêm do ambiente (SwiftUI/UI/UI_TextFieldStyle.swift).
+//  O estilo (.textFieldStyle) e as ações de onSubmit(of:) vêm do ambiente (OpenSwiftUIMOS/App/UI_TextFieldStyle.swift).
 
 public import Foundation
 public import OpenSwiftUICore

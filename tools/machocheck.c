@@ -581,6 +581,7 @@ static int sys_ok(const char *n) {
         "/usr/lib/libinfo.dylib", "/usr/lib/libgcc_s.1.dylib", "/usr/lib/libiconv.2.dylib", "/usr/lib/libiconv.dylib",
         "/usr/lib/libresolv.9.dylib", "/usr/lib/libicucore.A.dylib",
         "/usr/lib/libbz2.1.0.dylib", "/usr/lib/libxar.1.dylib",
+        "/usr/lib/libboringssl.dylib",
         "/usr/lib/libc++.1.dylib", "/usr/lib/libc++abi.dylib",
         "/usr/lib/libz.1.dylib", "/usr/lib/libcurl.4.dylib", "/usr/lib/libcompression.dylib",
     };

@@ -49,7 +49,7 @@ public struct _HoverRegionModifier: ViewModifier {
 
     public typealias Body = Never
 
-    var _mosTracker: _MOSHoverTracker { _MOSHoverTracker(callback: callback) }
+    nonisolated var _mosTracker: _MOSHoverTracker { _MOSHoverTracker(callback: callback) }
 }
 
 /// Uma região de hover registrada: quadro global atual, se o ponteiro está dentro e o callback.

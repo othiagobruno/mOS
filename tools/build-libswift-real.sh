@@ -327,8 +327,19 @@ from pathlib import Path
 import sys
 root, objc = Path(sys.argv[1]), Path(sys.argv[2])
 md = (root / "userland/sdk/openswiftui/swift/MOSDarwin/MOSDarwin.swift").read_text()
+# Como no SDK do macOS 15+, o que é do _DarwinFoundation1/2/3 (userland/sdk/swift-objc/_DarwinFoundation) sai do
+# Darwin: errno, POSIXErrorCode, o tgmath (modf/frexp/remquo e as sobrecargas Float) e os SIG_*. Os TIOC* vêm do
+# TiocConstants.swift do fonte. Cada "// MARK: -" do MOSDarwin.swift é uma seção.
+import re
+fora = ("errno", "POSIXErrorCode", "math com mais", "sobrecargas Float")
+partes = re.split(r"(?m)^(?=// MARK: - )", md)
+md = "".join(p for p in partes if not any(p.startswith("// MARK: - " + f) for f in fora))
+md = "\n".join(l for l in md.splitlines()
+               if not re.match(r"\s*public var (SIG_(DFL|IGN|ERR)|TIOC[GS]WINSZ)\b", l)) + "\n"
 (objc / "overlays-src/Darwin.swift").write_text(
-    md.replace("@_exported import MOSDarwin", "@_exported import Darwin").replace("MOSDarwin.", "Darwin."))
+    md.replace("@_exported import MOSDarwin",
+               "@_exported import Darwin\n@_exported import _DarwinFoundation1\n@_exported import _DarwinFoundation2\n"
+               "@_exported import _DarwinFoundation3").replace("MOSDarwin.", "Darwin."))
 cg = (root / "userland/sdk/openswiftui/swift/CoreGraphics/CGFloat.swift").read_text()
 (objc / "overlays-src/CGFloat.swift").write_text(
     cg.replace("@_exported import MOSLibm", "@_exported import CoreGraphics\nimport Darwin"))
@@ -348,7 +359,38 @@ ov() {
         -module-link-name "swift$name" -autolink-force-load "$@"
 }
 
-ov Darwin -import-underlying-module "$objc/overlays-src/Darwin.swift" "$sdk"/Darwin/*.swift
+# --- _DarwinFoundation1/2/3: o overlay Darwin do SDK do macOS 15+ é quatro módulos Swift, todos com -module-abi-name
+# Darwin (os nomes saem $s6Darwin..., os do .tbd do SDK); o Darwin reexporta os três. No SDK eles também são módulos
+# clang (_errno, _math, _stdio...); aqui a parte C de cada um é o módulo clang Darwin inteiro. Vêm antes do Darwin
+# Swift e sem o $out/Darwin.swiftmodule de uma build anterior: o "import Darwin" deles tem de achar o módulo clang.
+# 1: errno e POSIXErrorCode (mOS), o tgmath e as M_* do fonte (Platform/tgmath.swift.gyb e Math.swift).
+# 2: stdin/stdout/stderr, dprintf, snprintf, timeval/timespec <-> Duration. 3: SIG_*, fork, vfork.
+etapa="_DarwinFoundation1/2/3"
+rm -f "$out/Darwin.swiftmodule" "$out/Darwin.o"
+pf="$src/stdlib/public/Platform"
+python3 "$src/utils/gyb.py" -o "$objc/overlays-src/tgmath.swift" "$pf/tgmath.swift.gyb"
+sed 's/^@_exported import _math$/import Darwin/' "$pf/Math.swift" > "$objc/overlays-src/Math.swift"
+dfo() {
+    name=$1
+    shift
+    echo "==> overlay $name"
+    "$fe" -frontend -c -target "$st" -resource-dir "$res" \
+        -module-name "$name" -module-abi-name Darwin -parse-as-library -swift-version 5 -O \
+        -enable-library-evolution -I "$objc" -I "$out" -module-cache-path "$objc/modcache" -I "$shims" \
+        -disable-implicit-concurrency-module-import -disable-implicit-string-processing-module-import \
+        -Xcc "-isystem$inc" -Xcc -Wno-nullability-completeness -Xcc -DMOS_SWIFT_OBJC=1 "${plug[@]}" \
+        -emit-module-path "$out/$name.swiftmodule" -o "$out/$name.o" \
+        -module-link-name "swift$name" -autolink-force-load "$@"
+}
+dfo _DarwinFoundation1 "$sdk/_DarwinFoundation/DarwinFoundation1.swift" "$objc/overlays-src/tgmath.swift" \
+    "$objc/overlays-src/Math.swift"
+dfo _DarwinFoundation2 "$sdk/_DarwinFoundation/DarwinFoundation2.swift"
+dfo _DarwinFoundation3 "$sdk/_DarwinFoundation/DarwinFoundation3.swift"
+
+# Darwin: o MOSDarwin.swift (recortado acima), os TIOC* do fonte 6.4.2 e o MachErrorCode do fonte 5.2.5
+# (Platform/MachError.swift, que saiu do repositório depois; tools/fetch-swift-toolchain.sh)
+ov Darwin -import-underlying-module "$objc/overlays-src/Darwin.swift" "$sdk"/Darwin/*.swift \
+    "$pf/TiocConstants.swift" "$root/.tools/swift-overlays-525/stdlib/public/Platform/MachError.swift"
 ov ObjectiveC -import-underlying-module "$sdk"/ObjectiveC/*.swift
 ov CoreFoundation -import-underlying-module "$sdk"/CoreFoundation/*.swift
 ov CoreGraphics -import-underlying-module "$objc/overlays-src/CGFloat.swift" "$sdk"/CoreGraphics/*.swift
@@ -403,7 +445,7 @@ mkdir -p "$peq"
 if python3 "$src/utils/gyb.py" -o "$peq/float.swift" "$src/stdlib/public/ClangOverlays/float.swift.gyb" &&
    "$fe" -frontend -c -target "$st" -resource-dir "$res" \
        -module-name _Builtin_float -module-abi-name Darwin -parse-as-library -swift-version 5 -O \
-       -enable-library-evolution -I "$objc" -module-cache-path "$objc/modcache" \
+       -enable-library-evolution -I "$objc" -I "$shims" -module-cache-path "$objc/modcache" \
        -disable-implicit-concurrency-module-import -disable-implicit-string-processing-module-import \
        -Xcc "-isystem$inc" -Xcc -Wno-nullability-completeness \
        -emit-module-path "$peq/_Builtin_float.swiftmodule" -o "$peq/_Builtin_float.o" \
@@ -419,7 +461,7 @@ for m in $pequenos; do
     printf '%s\n' "// overlay sem API: só o __swift_FORCE_LOAD_\$_swift$m, como no libswift$m.tbd do SDK" > "$peq/$m.swift"
     if ! "$fe" -frontend -c -target "$st" -resource-dir "$res" \
         -module-name "$m" -parse-as-library -swift-version 5 -O \
-        -enable-library-evolution -I "$objc" -module-cache-path "$objc/modcache" \
+        -enable-library-evolution -I "$objc" -I "$shims" -module-cache-path "$objc/modcache" \
         -disable-implicit-concurrency-module-import -disable-implicit-string-processing-module-import \
         -module-link-name "swift$m" -autolink-force-load -o "$peq/$m.o" "$peq/$m.swift"; then
         echo "aviso: módulo $m não compilou; libswift$m.dylib fica de fora" >&2
@@ -492,6 +534,31 @@ done
 # o Dispatch importa o _Concurrency (DispatchSerialQueue como SerialExecutor): vem depois dele
 ov Dispatch -import-underlying-module "$sdk"/Dispatch/*.swift
 
+# --- módulos da stdlib fora do libswiftCore, do mesmo fonte 6.4.2: _Volatile, SwiftOnoneSupport (as especializações
+# que o código -Onone chama) e Distributed (Swift + DistributedActor.cpp). Flags dos CMakeLists.txt de cada um.
+etapa="módulos extras da stdlib"
+echo "==> _Volatile, SwiftOnoneSupport, Distributed"
+sp="$src/stdlib/public"
+ext() {
+    name=$1
+    shift
+    "$fe" -frontend -c -target "$st" -resource-dir "$res" -module-name "$name" -parse-as-library -swift-version 5 -O \
+        -enable-library-evolution -strict-memory-safety -enable-experimental-feature AllowUnsafeAttribute \
+        -I "$objc" -I "$out" -I "$shims" -module-cache-path "$objc/modcache" \
+        -disable-implicit-string-processing-module-import -Xcc "-isystem$inc" -Xcc -Wno-nullability-completeness \
+        -Xcc -DMOS_SWIFT_OBJC=1 "${plug[@]}" "${CAVAIL[@]}" -module-link-name "swift$name" -autolink-force-load \
+        -emit-module-path "$out/$name.swiftmodule" -o "$out/$name.o" "$@"
+}
+ext _Volatile -parse-stdlib -disable-implicit-concurrency-module-import "$sp/Volatile/Volatile.swift"
+ext SwiftOnoneSupport -parse-stdlib -disable-implicit-concurrency-module-import -Xllvm -sil-inline-generics=false \
+    -disable-access-control "$sp/SwiftOnoneSupport/SwiftOnoneSupport.swift"
+ext Distributed -parse-stdlib -enable-experimental-feature Macros "$sp"/Distributed/*.swift
+"$zig" c++ -target "$zt" -std=c++20 -O2 -fno-exceptions -fno-rtti -ffunction-sections -fno-sanitize=all -w -c \
+    -DswiftDistributed_EXPORTS -DSWIFT_RUNTIME -DSWIFT_OBJC_INTEROP=1 -DSWIFT_THREADING_PTHREADS \
+    -DSWIFT_LIBRARY_EVOLUTION=1 -DSWIFT_INLINE_NAMESPACE=__runtime -DNDEBUG \
+    -I"$src/include" -I"$src/stdlib/include" -I"$sp/SwiftShims" -I"$sp" -I"$root/userland/sdk/objc/include" \
+    "$sp/Distributed/DistributedActor.cpp" -o "$out/Distributed_DistributedActor.o"
+
 etapa="link das dylibs"
 echo "==> dylibs"
 link_one libswiftDarwin "$out/Darwin.o" "$out/_Builtin_float.o"
@@ -514,6 +581,9 @@ link_one libswiftDispatch "$out/Dispatch.o" "$dest/libswift_Concurrency.dylib"
 for m in XPC QuartzCore IOKit OSLog Spatial CoreAudio CoreImage CoreMIDI QuickLookUI simd; do
     link_one "libswift$m" "$out/$m.o"
 done
+link_one libswift_Volatile "$out/_Volatile.o"
+link_one libswiftSwiftOnoneSupport "$out/SwiftOnoneSupport.o"
+link_one libswiftDistributed "$out/Distributed.o" "$out/Distributed_DistributedActor.o" "$dest/libswift_Concurrency.dylib"
 # os pequenos: o _Builtin_float ligado sozinho também (no SDK é dylib própria; o libswiftDarwin acima continua com
 # ele, como o $ld$previous do .tbd manda para quem foi ligado contra o SDK antigo)
 etapa="link dos módulos pequenos"

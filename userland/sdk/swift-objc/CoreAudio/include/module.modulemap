@@ -1,0 +1,6 @@
+// mOS — módulo clang subjacente do overlay Swift do CoreAudio (../CoreAudio.swift): AudioBuffer e AudioBufferList com
+// o layout do CoreAudioTypes da Apple. tools/build-swift-overlays-sdk.sh passa esta pasta com -I.
+module CoreAudio [system] [extern_c] {
+    header "CoreAudio_mos.h"
+    export *
+}

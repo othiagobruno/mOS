@@ -344,6 +344,7 @@ bool libsystem_dylib_ok(const char *n) {
         "/usr/lib/libresolv.9.dylib", "/usr/lib/libicucore.A.dylib",
         "/usr/lib/libcurl.4.dylib",    /* libcurl.c: easy, multi, share, URL e MIME sobre o mnet (HTTP/1.1, HTTP/2, TLS do sistema) */
         "/usr/lib/libbz2.1.0.dylib",   /* bzip2.c (o unzip do Homebrew a lista; descompressão BZ2_*) */
+        "/usr/lib/libboringssl.dylib", /* boringssl_crypto.c e boringssl_ssl.c: libcrypto/libssl sobre CommonCrypto, SecKey e SecureTransport */
         "/usr/lib/libxar.1.dylib",     /* compat_agentes.c: o Sparkle a liga para patches delta; xar_open sempre falha */
         /* libc++/libc++abi: operator new/delete, guardas de estáticos e o resto em cxxabi.c e libcxx.c */
         "/usr/lib/libc++.1.dylib", "/usr/lib/libc++abi.dylib",

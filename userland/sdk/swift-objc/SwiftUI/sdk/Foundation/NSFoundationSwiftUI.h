@@ -103,14 +103,6 @@ NS_SWIFT_NAME(UserDefaults) @interface NSUserDefaults : NSObject
 - (void)finishEncoding;
 + (nullable NSData *)archivedDataWithRootObject:(id)object requiringSecureCoding:(BOOL)requiresSecureCoding error:(NSError **)error;
 @end
-@interface NSKeyedUnarchiver : NSCoder
-- (nullable instancetype)initForReadingFromData:(NSData *)data error:(NSError **)error;
-@property BOOL requiresSecureCoding;
-- (void)finishDecoding;
-+ (nullable id)unarchivedObjectOfClass:(Class)cls fromData:(NSData *)data error:(NSError **)error NS_REFINED_FOR_SWIFT;
-+ (nullable id)unarchivedObjectOfClasses:(NSSet<Class> *)classes fromData:(NSData *)data error:(NSError **)error NS_REFINED_FOR_SWIFT;
-+ (nullable id)unarchiveTopLevelObjectWithData:(NSData *)data error:(NSError **)error NS_SWIFT_NAME(unarchiveTopLevelObjectWithData(_:));
-@end
 
 typedef NS_OPTIONS(NSUInteger, NSJSONReadingOptions) {
     NSJSONReadingMutableContainers = (1UL << 0),

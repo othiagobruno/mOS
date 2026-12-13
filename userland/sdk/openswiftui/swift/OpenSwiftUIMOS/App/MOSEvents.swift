@@ -98,7 +98,7 @@ final class MOSEventRouter {
             MOSHoverInput.pointerMoved(location)
             sendMouse(button: .primary, key: 0, phase: .ended, at: location, modifiers: modifiers)
             MOSFocusManager.shared.mouseUp()
-        case 7:   // MOS_INPUT_MOUSE_MOVED (ponteiro sem botão): só o hover (onHover, UI/UI_HoverCommands.swift)
+        case 7:   // MOS_INPUT_MOUSE_MOVED (ponteiro sem botão): só o hover (onHover, App/UI_HoverCommands.swift)
             MOSHoverInput.pointerMoved(location)
         case MOS_INPUT_RIGHT_MOUSE_DOWN:
             // o AppKit do mOS não entrega rightMouseUp: o clique secundário é um toque completo
@@ -160,7 +160,7 @@ final class MOSEventRouter {
             )
             if send(event, serial: keyTracker.serial(for: event)), phase == .began { handled = true }
         }
-        // 3) Esc que ninguém tratou: comando de saída (onExitCommand, UI/UI_HoverCommands.swift)
+        // 3) Esc que ninguém tratou: comando de saída (onExitCommand, App/UI_HoverCommands.swift)
         if !handled, key.keyCode == MOSKeyInput.escapeKey {
             _ = MOSCommandInput.exitCommand()
         }

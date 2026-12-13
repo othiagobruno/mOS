@@ -47,7 +47,7 @@ antiga recusarem os pacotes novos. Um pacote assinado pode trazer outra chave p�
 ```mermaid
 flowchart TD
     P["Procurar<br/>baixa o manifesto, confere SHA-256 + Ed25519<br/>install_path_allowed em cada caminho<br/>exige o carregador EFI e a chave"] --> C["Comparar<br/>com Atualizacao/instalado.txt e com o conteúdo atual<br/>(SHA-256 em fatias de 25 ms)"]
-    C --> B["Baixar<br/>cada arquivo novo: tamanho + SHA-256<br/>gravado em Atualizacao/novos/&lt;i&gt; e relido<br/>plano.txt, manifesto-novo.txt, estado PRONTA"]
+    C --> B["Baixar<br/>cada arquivo novo: tamanho + SHA-256<br/>gravado em Atualizacao/novos/N e relido<br/>plano.txt, manifesto-novo.txt, estado PRONTA"]
     B --> R{"Reiniciar ou desligar<br/>(desktop.c → update_on_shutdown)"}
     R --> A["Aplicar<br/>estado APLICANDO<br/>fat_replace de cada arquivo<br/>carregador EFI por último (origin_loader_path)<br/>remoções, instalado.txt, ultima.txt<br/>apaga a área de trabalho"]
     B -.->|"queda de energia"| BOOT["Próximo boot<br/>persist_load vê PRONTA/APLICANDO<br/>termina antes de carregar a árvore<br/>reinicia se o carregador mudou"]

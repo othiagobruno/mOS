@@ -77,6 +77,17 @@ public struct NWPath: Equatable, CustomDebugStringConvertible, Sendable {
         case satisfied
         case unsatisfied
         case requiresConnection
+
+        // explícito: o == sintetizado de enum sem payload sai como __derived_enum_equals, e os apps importam o
+        // símbolo $s7Network6NWPathV6StatusO2eeoiySbAE_AEtFZ
+        public static func == (a: Status, b: Status) -> Bool {
+            switch (a, b) {
+            case (.satisfied, .satisfied), (.unsatisfied, .unsatisfied), (.requiresConnection, .requiresConnection):
+                return true
+            default:
+                return false
+            }
+        }
     }
 
     public enum UnsatisfiedReason: Sendable {
@@ -175,7 +186,6 @@ public struct NWPath: Equatable, CustomDebugStringConvertible, Sendable {
 
 // ---------------------------------------------------------------- NWPathMonitor
 
-@_objcRuntimeName(_TtC7Network14_NWPathMonitor)
 final public class NWPathMonitor {
     internal let _monitor: UnsafeMutableRawPointer   // nw_path_monitor_t, +1
     internal let _state = DispatchQueue(label: "mos.network.path-monitor")

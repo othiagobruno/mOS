@@ -18,7 +18,7 @@ flowchart TD
     P["Processo (ELF do mOS ou Mach-O)"] -->|"open/read/write/stat<br/>SYS_FSMETA (106), SYS_AIO"| SC["syscalls<br/>kernel/proc/process.c, darwin.c"]
     APPS["Apps do kernel<br/>(Arquivos, Ajustes, Terminal)"] --> V
     SC --> V["VFS em RAM<br/>kernel/lib/vfs.c<br/>vfsmeta.c · vfsperm.c · vfsops.c · vfsevents.c"]
-    V -->|"nós do sistema (dclus, dirty)"| PS["persist.c<br/>volume de origem \\mOS\\"]
+    V -->|"nós do sistema (dclus, dirty)"| PS["persist.c<br/>pasta mOS do volume de origem"]
     V -->|"nós com ext (/Volumes)"| BR["vfs_bridge.c<br/>espelho sob demanda, consentimento"]
     PS --> FAT["fat.c"]
     BR --> DFS["dfs.c → dfs_ops<br/>fat · hfsplus(+_wr) · apfs · dmg"]

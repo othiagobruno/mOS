@@ -1,0 +1,6 @@
+// mOS — módulo clang subjacente do overlay Swift do CoreMedia (../CoreMedia.swift): CMTime, CMTimeRange e as funções
+// CMTime* do libSystem (userland/libsystem/cmtime.c). tools/build-swift-overlays-sdk.sh passa esta pasta com -I.
+module CoreMedia [system] [extern_c] {
+    header "CoreMedia_mos.h"
+    export *
+}
