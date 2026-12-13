@@ -224,4 +224,87 @@ private final class _MOSBindingClosures<Value>: @unchecked Sendable {
         self.set = set
     }
 }
+// MARK: - menuIndicatorVisibility
+
+private struct MOSMenuIndicatorKey: EnvironmentKey { static var defaultValue: Visibility { .automatic } }
+
+@available(macOS 12.0, *)
+extension EnvironmentValues {
+    /// Se os menus (Menu) mostram o indicador de menu (a setinha). O Menu do mOS lê esta chave.
+    public var menuIndicatorVisibility: Visibility {
+        get { self[MOSMenuIndicatorKey.self] }
+        set { self[MOSMenuIndicatorKey.self] = newValue }
+    }
+}
+
+// MARK: - correção automática
+
+private struct MOSDisableAutocorrectionKey: EnvironmentKey { static var defaultValue: Bool? { nil } }
+
+extension EnvironmentValues {
+    /// Se os campos de texto desta hierarquia desligam a correção automática. O mOS não tem corretor: só guarda.
+    public var disableAutocorrection: Bool? {
+        get { self[MOSDisableAutocorrectionKey.self] }
+        set { self[MOSDisableAutocorrectionKey.self] = newValue }
+    }
+    @available(macOS 13.0, *)
+    public var autocorrectionDisabled: Bool {
+        get { self[MOSDisableAutocorrectionKey.self] ?? false }
+        set { self[MOSDisableAutocorrectionKey.self] = newValue }
+    }
+}
+
+// MARK: - OpenWindowAction
+
+/// Abre uma janela de uma cena pelo id ou pelo valor apresentado. O mOS só tem a janela do hosting: com um
+/// tratador instalado (o `_mosOpenWindowHandler`, do App do mOS) a ação vai para ele; sem, não faz nada.
+@available(macOS 13.0, *)
+public struct OpenWindowAction {
+    package var handler: ((String?, AnyHashable?) -> Void)?
+    package init(handler: ((String?, AnyHashable?) -> Void)?) { self.handler = handler }
+
+    public func callAsFunction(id: String) { handler?(id, nil) }
+    public func callAsFunction<D>(value: D) where D: Decodable, D: Encodable, D: Hashable { handler?(nil, AnyHashable(value)) }
+    public func callAsFunction<D>(id: String, value: D) where D: Decodable, D: Encodable, D: Hashable {
+        handler?(id, AnyHashable(value))
+    }
+}
+
+/// O tratador de abertura de janelas do App do mOS (nil: openWindow não faz nada).
+nonisolated(unsafe) package var _mosOpenWindowHandler: ((String?, AnyHashable?) -> Void)?
+
+@available(macOS 13.0, *)
+extension EnvironmentValues {
+    public var openWindow: OpenWindowAction { OpenWindowAction(handler: _mosOpenWindowHandler) }
+}
+
+// MARK: - Color.gradient
+
+@available(macOS 13.0, *)
+extension Color {
+    /// O degradê padrão de uma cor: um pouco mais claro em cima, a cor embaixo.
+    public var gradient: AnyGradient {
+        AnyGradient(Gradient(colors: [self.opacity(0.78), self]))
+    }
+}
+// MARK: - List e acessibilidade de Text
+
+private struct MOSListRowMinHeightKey: EnvironmentKey { static var defaultValue: CGFloat { 0 } }
+
+extension EnvironmentValues {
+    /// A altura mínima das linhas de List (o padrão do macOS é 0: a linha tem a altura do conteúdo).
+    public var defaultMinListRowHeight: CGFloat {
+        get { self[MOSListRowMinHeightKey.self] }
+        set { self[MOSListRowMinHeightKey.self] = newValue }
+    }
+}
+
+@available(macOS 11.0, *)
+extension Text {
+    /// O rótulo de acessibilidade do texto. O mOS não tem leitor de tela: o texto fica como é.
+    public func accessibilityLabel(_ label: Text) -> Text { self }
+    public func accessibilityLabel(_ labelKey: LocalizedStringKey) -> Text { self }
+    @_disfavoredOverload
+    public func accessibilityLabel<S>(_ label: S) -> Text where S: StringProtocol { self }
+}
 #endif

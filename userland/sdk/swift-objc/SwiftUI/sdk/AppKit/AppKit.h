@@ -25,6 +25,16 @@ typedef CGPoint NSPoint;
 - (void)scrollWheel:(NSEvent *)event;
 @end
 
+/* NSItemProvider é do Foundation da Apple; o mOS tem a classe no libSystem (foundation_more.c), e o SwiftUI só
+ * precisa do tipo (onDrop/onDrag/DropInfo) */
+@interface NSItemProvider : NSObject
+@end
+
+@interface NSWindow : NSResponder
+@property (copy) NSString *title;
+@property (copy) NSString *subtitle;
+@end
+
 @interface NSView : NSResponder
 - (instancetype)initWithFrame:(NSRect)frameRect NS_DESIGNATED_INITIALIZER;
 - (nullable instancetype)initWithCoder:(NSCoder *)coder NS_DESIGNATED_INITIALIZER;
