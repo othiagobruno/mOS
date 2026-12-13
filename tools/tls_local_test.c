@@ -22,6 +22,8 @@
 extern bool g_tls_insecure;
 extern u16 tls_cipher_prefs[4];
 extern u8 tls_versions;
+extern u32 tls_sess_stats[3];
+void tls_sess_flush(void);
 
 static int fails, passes;
 static void check(const char *name, int cond) {
@@ -318,6 +320,88 @@ int main(void) {
         stop(p);
     }
     for (int i = 0; i < 6; i++) srv_extra[i] = 0;
+
+    /* retomada por ticket (TLS 1.3): o mesmo s_server aceita o PSK do NewSessionTicket que mandou */
+    {
+        u32 o0, a0;
+        u64 t0, t_full, t_res;
+        tls_sess_flush();
+        srv_extra[0] = "-tls1_3"; srv_extra[1] = 0;
+        p = serve("/tmp/mos-tls-test/srv.pem", "/tmp/mos-tls-test/srv.key", 18460);
+        t0 = timer_ticks();
+        hr = p > 0 ? handshake(18460, "localhost", err, sizeof err, &http) : -1;
+        t_full = timer_ticks() - t0;
+        check("retomada: 1ª conexão completa guarda tickets", hr == 0 && http == 1 && tls_sess_stats[2] > 0);
+        o0 = tls_sess_stats[0]; a0 = tls_sess_stats[1];
+        t0 = timer_ticks();
+        hr = handshake(18460, "localhost", err, sizeof err, &http);
+        t_res = timer_ticks() - t0;
+        check("retomada: 2ª conexão oferece o ticket e o servidor aceita",
+              hr == 0 && http == 1 && tls_sess_stats[0] == o0 + 1 && tls_sess_stats[1] == a0 + 1);
+        if (hr) printf("    motivo: %s\n", err);
+        check("retomada: a cadeia da sessão original continua disponível (SecTrust)", got_chain > 0);
+        a0 = tls_sess_stats[1];
+        hr = handshake(18460, "localhost", err, sizeof err, &http);
+        check("retomada: a sessão retomada também deixa ticket (3ª retoma)", hr == 0 && http == 1 && tls_sess_stats[1] == a0 + 1);
+        printf("    tempo: completo %llu ms, retomado %llu ms\n", (unsigned long long)t_full, (unsigned long long)t_res);
+        stop(p);
+
+        /* servidor novo (chave de ticket diferente): o ticket é recusado e o handshake completo segue */
+        p = serve("/tmp/mos-tls-test/srv.pem", "/tmp/mos-tls-test/srv.key", 18460);
+        o0 = tls_sess_stats[0]; a0 = tls_sess_stats[1];
+        hr = p > 0 ? handshake(18460, "localhost", err, sizeof err, &http) : -1;
+        check("retomada: ticket recusado cai no handshake completo",
+              hr == 0 && http == 1 && tls_sess_stats[0] == o0 + 1 && tls_sess_stats[1] == a0);
+        if (hr) printf("    motivo: %s\n", err);
+        stop(p);
+
+        /* HelloRetryRequest (o servidor só aceita P-256): o binder do ClientHello 2 cobre o HRR */
+        tls_sess_flush();
+        srv_extra[0] = "-tls1_3"; srv_extra[1] = "-groups"; srv_extra[2] = "P-256"; srv_extra[3] = 0;
+        p = serve("/tmp/mos-tls-test/srv.pem", "/tmp/mos-tls-test/srv.key", 18461);
+        hr = p > 0 ? handshake(18461, "localhost", err, sizeof err, &http) : -1;
+        a0 = tls_sess_stats[1];
+        if (hr == 0) hr = handshake(18461, "localhost", err, sizeof err, &http);
+        check("retomada depois de HelloRetryRequest", hr == 0 && http == 1 && tls_sess_stats[1] == a0 + 1);
+        if (hr) printf("    motivo: %s\n", err);
+        stop(p);
+
+        /* SHA-384 (TLS_AES_256_GCM_SHA384) */
+        tls_sess_flush();
+        u16 saved[4];
+        memcpy(saved, tls_cipher_prefs, sizeof saved);
+        tls_cipher_prefs[0] = 0x1302; tls_cipher_prefs[1] = 0;
+        srv_extra[0] = "-tls1_3"; srv_extra[1] = 0;
+        p = serve("/tmp/mos-tls-test/srv.pem", "/tmp/mos-tls-test/srv.key", 18462);
+        hr = p > 0 ? handshake(18462, "localhost", err, sizeof err, &http) : -1;
+        a0 = tls_sess_stats[1];
+        if (hr == 0) hr = handshake(18462, "localhost", err, sizeof err, &http);
+        check("retomada com AES-256-GCM/SHA-384", hr == 0 && http == 1 && tls_sess_stats[1] == a0 + 1);
+        if (hr) printf("    motivo: %s\n", err);
+        memcpy(tls_cipher_prefs, saved, sizeof saved);
+        stop(p);
+
+        /* ticket de sessão que o kernel não validou não serve a uma conexão que valida no kernel */
+        tls_sess_flush();
+        p = serve("/tmp/mos-tls-test/unknown.pem", "/tmp/mos-tls-test/srv.key", 18463);
+        cli_skip = true;
+        hr = p > 0 ? handshake(18463, "localhost", err, sizeof err, &http) : -1;
+        check("sem validar no kernel: sessão com AC desconhecida guarda ticket", hr == 0 && tls_sess_stats[2] > 0);
+        cli_skip = false;
+        o0 = tls_sess_stats[0];
+        hr = handshake(18463, "localhost", err, sizeof err, &http);
+        check("ticket não validado não pula a validação da conexão seguinte",
+              hr != 0 && strstr(err, "não confiável") != NULL && tls_sess_stats[0] == o0);
+        cli_skip = true;
+        a0 = tls_sess_stats[1];
+        hr = handshake(18463, "localhost", err, sizeof err, &http);
+        check("sem validar no kernel: ticket do mesmo tipo é retomado e a cadeia volta para o app",
+              hr == 0 && tls_sess_stats[1] == a0 + 1 && got_chain > 0);
+        cli_skip = false;
+        stop(p);
+        tls_sess_flush();
+        for (int i = 0; i < 6; i++) srv_extra[i] = 0;
+    }
 
     printf("tls_local: %d/%d\n", passes, passes + fails);
     return fails ? 1 : 0;

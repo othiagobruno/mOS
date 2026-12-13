@@ -16,7 +16,8 @@
  *   - CertificateRequest (respondemos com Certificate vazio)
  *   - mensagens de handshake fragmentadas em vários registros e registros
  *     fragmentados em várias leituras TCP
- *   - NewSessionTicket (ignorado), KeyUpdate (tratado), alertas
+ *   - retomada por ticket (NewSessionTicket + pre_shared_key em modo psk_dhe_ke; ver "retomada de sessão"),
+ *     KeyUpdate (tratado), alertas
  *
  * Autenticação do servidor (tls_check_certificate / tls_check_signature):
  *   - a cadeia da mensagem Certificate é validada por x509.c até uma raiz da lista
@@ -154,17 +155,24 @@ struct tls_conn {
     u8 id_ec[66]; u32 id_ec_len;
     u8 *id_rsa; u32 id_n_len, id_d_len;      /* n || d */
     u16 cr_algs[32]; int cr_nalgs;           /* signature_algorithms do CertificateRequest */
+    /* retomada do TLS 1.3 (tickets do NewSessionTicket; ver "retomada de sessão" mais abaixo) */
+    struct tls_sess *offer;                  /* ticket oferecido no pre_shared_key do ClientHello */
+    bool resumed;                            /* o servidor aceitou o PSK: sem Certificate/CertificateVerify */
+    bool chain_verified;                     /* a cadeia desta sessão foi validada pelo kernel (não pelo app) */
+    bool have_res;                           /* res_master válido (handshake 1.3 completo, sem certificado de cliente) */
+    u8 res_master[48];                       /* resumption_master_secret */
 };
 
 /* ======================================================================
  * escalonamento de chaves do TLS 1.3 (exportado para os testes RFC 8448)
  * ====================================================================== */
-void tls13_derive_handshake(int alg, const u8 *shared, u32 slen, const u8 *th_ch_sh,
-                            u8 *hs_secret, u8 *c_hs, u8 *s_hs, u8 *master) {
+/* psk == NULL: handshake completo (early secret de zeros); senão, retomada (RFC 8446 §7.1) */
+void tls13_derive_handshake_psk(int alg, const u8 *psk, const u8 *shared, u32 slen, const u8 *th_ch_sh,
+                                u8 *hs_secret, u8 *c_hs, u8 *s_hs, u8 *master) {
     u32 hl = hash_len(alg);
     u8 zeros[HASH_MAX_LEN] = {0}, early[HASH_MAX_LEN], empty[HASH_MAX_LEN], derived[HASH_MAX_LEN];
     u8 hs[HASH_MAX_LEN];
-    hkdf_extract(alg, NULL, 0, zeros, hl, early);
+    hkdf_extract(alg, NULL, 0, psk ? psk : zeros, hl, early);
     hash_buf(alg, "", 0, empty);
     hkdf_expand_label(alg, early, "derived", empty, hl, derived, hl);
     hkdf_extract(alg, derived, hl, shared, slen, hs);
@@ -176,6 +184,23 @@ void tls13_derive_handshake(int alg, const u8 *shared, u32 slen, const u8 *th_ch
     secure_zero(hs, sizeof(hs));
     secure_zero(early, sizeof(early));
     secure_zero(derived, sizeof(derived));
+}
+
+void tls13_derive_handshake(int alg, const u8 *shared, u32 slen, const u8 *th_ch_sh,
+                            u8 *hs_secret, u8 *c_hs, u8 *s_hs, u8 *master) {
+    tls13_derive_handshake_psk(alg, NULL, shared, slen, th_ch_sh, hs_secret, c_hs, s_hs, master);
+}
+
+/* binder do pre_shared_key de um ticket (RFC 8446 §4.2.11.2): th = hash do ClientHello truncado */
+void tls13_psk_binder(int alg, const u8 *psk, const u8 *th, u8 *out) {
+    u32 hl = hash_len(alg);
+    u8 early[HASH_MAX_LEN], empty[HASH_MAX_LEN], bk[HASH_MAX_LEN];
+    hkdf_extract(alg, NULL, 0, psk, hl, early);
+    hash_buf(alg, "", 0, empty);
+    hkdf_expand_label(alg, early, "res binder", empty, hl, bk, hl);
+    tls13_finished(alg, bk, th, out);
+    secure_zero(early, sizeof(early));
+    secure_zero(bk, sizeof(bk));
 }
 
 void tls13_derive_app(int alg, const u8 *master, const u8 *th_through_sfin, u8 *c_ap, u8 *s_ap) {
@@ -500,10 +525,179 @@ static bool is_ip_literal(const char *s) {
     return true;
 }
 
+/* ======================================================================
+ * retomada de sessão do TLS 1.3 (RFC 8446 §2.2, §4.2.11, §4.6.1)
+ *
+ * Os tickets do NewSessionTicket ficam num cache do kernel, por nome do servidor (SNI). A conexão seguinte para o
+ * mesmo nome oferece um ticket no pre_shared_key (modo psk_dhe_ke: o ECDHE continua, então o sigilo futuro fica).
+ * Se o servidor aceita, não há Certificate nem CertificateVerify: some a transferência da cadeia e as verificações
+ * de assinatura (RSA/ECDSA), que são a parte cara do handshake. Cada ticket vale para uma conexão só (o servidor
+ * manda tickets novos na sessão retomada). A cadeia da sessão original vai junto: tls_copy_peer_chain e o SecTrust
+ * do app continuam vendo os certificados. Um ticket de sessão que o kernel não validou (tls_set_skip_chain, modo
+ * inseguro) só é oferecido a uma conexão que também deixa a validação para o app. Sem retomada com certificado de
+ * cliente, nem no 1.2, nem 0-RTT.
+ * ====================================================================== */
+#define TLS_SESS_MAX      32
+#define TLS_SESS_PER_HOST 4
+#define TLS_SESS_MAX_LIFE (24u * 3600u)     /* segundos; o RFC permite até 7 dias */
+
+typedef struct tls_sess {
+    char sni[256];
+    u16 suite;
+    int halg; u32 hl;
+    u8 psk[48];
+    u8 *ticket; u32 ticket_len;
+    u32 age_add;
+    u64 recv_ms, expire_ms;
+    bool verified;
+    u8 *chain; u32 chain_n, chain_off[10], chain_len[10];
+} tls_sess_t;
+
+static tls_sess_t *sess_cache[TLS_SESS_MAX];
+#ifdef MOS_HOST_TEST
+static u64 sess_lock(void) { return 0; }
+static void sess_unlock(u64 f) { (void)f; }
+#else
+static spinlock_t sess_spin;
+static u64 sess_lock(void) { return spin_lock_irqsave(&sess_spin); }
+static void sess_unlock(u64 f) { spin_unlock_irqrestore(&sess_spin, f); }
+#endif
+u32 tls_sess_stats[3];                      /* oferecidos, aceitos, guardados (testes e diagnóstico) */
+
+static void sess_free(tls_sess_t *s) {
+    if (!s) return;
+    kfree(s->ticket);
+    kfree(s->chain);
+    secure_zero(s, sizeof(*s));
+    kfree(s);
+}
+
+/* tira do cache o ticket mais novo e ainda válido para este nome (uso único). need_verified: só de sessão cuja
+ * cadeia o kernel validou (a conexão nova não vai passar a cadeia ao app) */
+static tls_sess_t *sess_take(const char *sni, bool need_verified) {
+    u64 now = timer_ticks();
+    tls_sess_t *best = NULL, *dead[TLS_SESS_MAX];
+    int bi = -1, nd = 0;
+    u64 f = sess_lock();
+    for (int i = 0; i < TLS_SESS_MAX; i++) {
+        tls_sess_t *s = sess_cache[i];
+        if (!s) continue;
+        if (now >= s->expire_ms) { dead[nd++] = s; sess_cache[i] = NULL; continue; }
+        if (strcmp(s->sni, sni) || (need_verified && !s->verified)) continue;
+        if (!best || s->recv_ms > best->recv_ms) { best = s; bi = i; }
+    }
+    if (bi >= 0) sess_cache[bi] = NULL;
+    sess_unlock(f);
+    for (int i = 0; i < nd; i++) sess_free(dead[i]);
+    return best;
+}
+
+/* guarda (o cache fica com s); expulsa o mais velho do mesmo nome acima de TLS_SESS_PER_HOST, ou o mais velho geral */
+static void sess_put(tls_sess_t *s) {
+    tls_sess_t *out = NULL;
+    u64 f = sess_lock();
+    int free_i = -1, old_i = -1, host_old = -1, host_n = 0;
+    for (int i = 0; i < TLS_SESS_MAX; i++) {
+        tls_sess_t *e = sess_cache[i];
+        if (!e) { if (free_i < 0) free_i = i; continue; }
+        if (old_i < 0 || e->recv_ms < sess_cache[old_i]->recv_ms) old_i = i;
+        if (!strcmp(e->sni, s->sni)) {
+            host_n++;
+            if (host_old < 0 || e->recv_ms < sess_cache[host_old]->recv_ms) host_old = i;
+        }
+    }
+    int slot = host_n >= TLS_SESS_PER_HOST ? host_old : free_i >= 0 ? free_i : old_i;
+    out = sess_cache[slot];
+    sess_cache[slot] = s;
+    tls_sess_stats[2]++;
+    sess_unlock(f);
+    sess_free(out);
+}
+
+/* esvazia o cache (testes; também serve para "esquecer" servidores) */
+void tls_sess_flush(void) {
+    tls_sess_t *all[TLS_SESS_MAX];
+    u64 f = sess_lock();
+    for (int i = 0; i < TLS_SESS_MAX; i++) { all[i] = sess_cache[i]; sess_cache[i] = NULL; }
+    sess_unlock(f);
+    for (int i = 0; i < TLS_SESS_MAX; i++) sess_free(all[i]);
+}
+
+/* NewSessionTicket (RFC 8446 §4.6.1) depois do handshake */
+static int handle_new_ticket(tls_conn_t *c, const u8 *body, u32 len) {
+    rd_t r = {body, len, false};
+    u32 life = (u32)rd_u16(&r) << 16; life |= rd_u16(&r);
+    u32 add = (u32)rd_u16(&r) << 16; add |= rd_u16(&r);
+    u32 nl = rd_u8(&r);
+    const u8 *nonce = rd_bytes(&r, nl);
+    u32 tl = rd_u16(&r);
+    const u8 *tk = rd_bytes(&r, tl);
+    u32 el = rd_u16(&r);
+    rd_bytes(&r, el);
+    if (r.bad || r.n || tl == 0) return fail(c, AL_DECODE, "NewSessionTicket malformado");
+    if (life > 7u * 24u * 3600u) return fail(c, AL_ILLEGAL, "NewSessionTicket com validade acima de 7 dias");
+    if (!c->have_res || life == 0 || !c->sni[0] || is_ip_literal(c->sni)) return 0;
+    tls_sess_t *s = kmalloc(sizeof(*s));
+    if (!s) return 0;
+    memset(s, 0, sizeof(*s));
+    s->ticket = kmalloc(tl);
+    if (c->chain && c->chain_n) {
+        u32 tot = c->chain_off[c->chain_n - 1] + c->chain_len[c->chain_n - 1];
+        s->chain = kmalloc(tot ? tot : 1);
+        if (s->chain) {
+            memcpy(s->chain, c->chain, tot);
+            s->chain_n = c->chain_n;
+            memcpy(s->chain_off, c->chain_off, sizeof(s->chain_off));
+            memcpy(s->chain_len, c->chain_len, sizeof(s->chain_len));
+        }
+    }
+    if (!s->ticket || (c->chain && c->chain_n && !s->chain)) { sess_free(s); return 0; }
+    memcpy(s->ticket, tk, tl);
+    s->ticket_len = tl;
+    memcpy(s->sni, c->sni, sizeof(s->sni));
+    s->suite = c->suite;
+    s->halg = c->halg;
+    s->hl = c->hl;
+    hkdf_expand_label(c->halg, c->res_master, "resumption", nonce, nl, s->psk, c->hl);
+    s->age_add = add;
+    s->recv_ms = timer_ticks();
+    s->expire_ms = s->recv_ms + (u64)(life < TLS_SESS_MAX_LIFE ? life : TLS_SESS_MAX_LIFE) * 1000u;
+    s->verified = c->chain_verified;
+    sess_put(s);
+    return 0;
+}
+
+/* pre_shared_key com um ticket: identidade + binder em branco (preenchido em psk_fill_binder); o
+ * psk_key_exchange_modes vai antes, sempre que o 1.3 é oferecido */
+static u8 *put_psk_ext(tls_conn_t *c, u8 *p) {
+    tls_sess_t *s = c->offer;
+    u32 age = (u32)(timer_ticks() - s->recv_ms) + s->age_add;   /* obfuscated_ticket_age (mod 2^32) */
+    u32 idl = 2 + s->ticket_len + 4, bl = 1 + s->hl;
+    put16(p, 41); put16(p + 2, 2 + idl + 2 + bl); p += 4;
+    put16(p, idl); put16(p + 2, s->ticket_len); p += 4;
+    memcpy(p, s->ticket, s->ticket_len); p += s->ticket_len;
+    p[0] = (u8)(age >> 24); p[1] = (u8)(age >> 16); p[2] = (u8)(age >> 8); p[3] = (u8)age; p += 4;
+    put16(p, bl); p[2] = (u8)s->hl; p += 3;
+    memset(p, 0, s->hl);
+    return p + s->hl;
+}
+
+/* binder sobre o transcript até o ClientHello truncado (sem a lista de binders); prefix = transcript anterior (HRR) */
+static void psk_fill_binder(tls_conn_t *c, u8 *m, u32 len, const hash_ctx *prefix) {
+    tls_sess_t *s = c->offer;
+    u32 trunc = len - (2 + 1 + s->hl);
+    hash_ctx t;
+    if (prefix) t = *prefix; else hash_init(&t, s->halg);
+    hash_update(&t, m, trunc);
+    u8 th[HASH_MAX_LEN];
+    hash_final(&t, th);
+    tls13_psk_binder(s->halg, s->psk, th, m + len - s->hl);
+}
+
 static u8 *build_client_hello(tls_conn_t *c, u32 *outlen) {
     u32 snilen = (u32)strlen(c->sni);
     bool v13 = tls_versions & TLS_V13, v12 = tls_versions & TLS_V12;
-    u8 *m = kmalloc(800 + snilen + c->cookielen + c->alpn_offer_len);
+    u8 *m = kmalloc(800 + snilen + c->cookielen + c->alpn_offer_len + (c->offer ? c->offer->ticket_len + 80 : 0));
     if (!m) return NULL;
     u8 *p = m;
     *p++ = HT_CLIENT_HELLO;
@@ -584,17 +778,33 @@ static u8 *build_client_hello(tls_conn_t *c, u32 *outlen) {
         memcpy(p + 6, c->cookie, c->cookielen);
         p += 6 + c->cookielen;
     }
+    /* psk_key_exchange_modes: psk_dhe_ke. Sem ela o servidor não manda NewSessionTicket (RFC 8446 §4.2.9) */
+    if (v13) {
+        static const u8 modes[] = {0x00, 0x2d, 0x00, 0x02, 0x01, 0x01};
+        memcpy(p, modes, sizeof(modes)); p += sizeof(modes);
+    }
+    /* pre_shared_key: precisa ser a última extensão */
+    if (v13 && c->offer) p = put_psk_ext(c, p);
     put16(exts, (u32)(p - exts - 2));
     u32 len = (u32)(p - m);
     put24(m + 1, len - 4);
+    if (v13 && c->offer) psk_fill_binder(c, m, len, c->hrr ? &c->tr : NULL);
     *outlen = len;
     return m;
 }
+
+static bool suite_offered(u32 s);
 
 static int send_client_hello(tls_conn_t *c, bool first) {
     u32 len;
     if ((tls_versions & TLS_V13) && ensure_ec(c, c->ks_group) < 0)
         return fail(c, -1, "falha ao gerar a chave efêmera %s", group_text(c->ks_group));
+    /* ticket guardado para este nome? (não com certificado de cliente: a sessão retomada não o reapresenta) */
+    if (first && (tls_versions & TLS_V13) && !c->offer && !c->id_chain && c->sni[0] && !is_ip_literal(c->sni)) {
+        c->offer = sess_take(c->sni, !(g_tls_insecure || c->skip_chain));
+        if (c->offer && !suite_offered(c->offer->suite)) { sess_free(c->offer); c->offer = NULL; }
+        if (c->offer) tls_sess_stats[0]++;
+    }
     u8 *m = build_client_hello(c, &len);
     if (!m) return fail(c, -1, "sem memória para o ClientHello");
     if (first) {
@@ -696,6 +906,7 @@ static int handle_server_hello(tls_conn_t *c, const u8 *msg, u32 mlen) {
     const u8 *key = NULL, *ck = NULL;
     bool have_ks = false, ems = false, alpn_in_sh = false;
     int reneg = 0;                         /* 0 ausente, 1 ok (vazio), -1 inválido */
+    int psk_sel = -1;                      /* pre_shared_key do servidor: identidade escolhida */
     if (r.n) {
         u32 el = rd_u16(&r);
         rd_t e = {rd_bytes(&r, el), el, r.bad};
@@ -709,6 +920,9 @@ static int handle_server_hello(tls_conn_t *c, const u8 *msg, u32 mlen) {
                 have_ks = true;
                 group = rd_u16(&x);
                 if (!is_hrr) { klen = rd_u16(&x); key = rd_bytes(&x, klen); }
+            } else if (t == 41 && !is_hrr) {
+                if (l != 2) x.bad = true;
+                psk_sel = (int)rd_u16(&x);
             } else if (t == 44 && is_hrr) {
                 cklen = rd_u16(&x); ck = rd_bytes(&x, cklen);
             } else if (t == 23) {
@@ -756,6 +970,8 @@ static int handle_server_hello(tls_conn_t *c, const u8 *msg, u32 mlen) {
         c->suite = (u16)suite;
         c->halg = suite == CS_AES256 ? HASH_SHA384 : HASH_SHA256;
         c->hl = hash_len(c->halg);
+        /* RFC 8446 §4.1.2: o ClientHello 2 pode tirar o PSK cujo hash não é o da cifra escolhida */
+        if (c->offer && c->offer->halg != c->halg) { sess_free(c->offer); c->offer = NULL; }
         /* transcript = message_hash(Hash(CH1)) || HRR || CH2 ... */
         u8 h[4 + HASH_MAX_LEN];
         h[0] = HT_MESSAGE_HASH; h[1] = 0; h[2] = 0; h[3] = (u8)c->hl;
@@ -788,14 +1004,35 @@ static int handle_server_hello(tls_conn_t *c, const u8 *msg, u32 mlen) {
     }
     hash_update(&c->tr, msg, mlen);
 
+    if (psk_sel >= 0) {
+        if (!c->offer || psk_sel != 0)
+            return fail(c, AL_ILLEGAL, "o servidor escolheu um PSK que não oferecemos");
+        if (c->offer->halg != c->halg)
+            return fail(c, AL_ILLEGAL, "o servidor retomou a sessão com uma cifra de outro hash");
+        c->resumed = true;
+        tls_sess_stats[1]++;
+    }
     u8 shared[48];
     if (ecdhe_shared(c, group, key, klen, shared) != 0)
         return fail(c, AL_ILLEGAL, "chave pública %s do servidor inválida", group_text(group));
     kprintf("[tls] %s: TLS 1.3 negociado (%s, %s)\n", c->sni, suite_text(suite), group_text(group));
     u8 th[HASH_MAX_LEN];
     hash_peek(&c->tr, th);
-    tls13_derive_handshake(c->halg, shared, group_seclen(group), th, NULL, c->c_hs, c->s_hs, c->master);
+    tls13_derive_handshake_psk(c->halg, c->resumed ? c->offer->psk : NULL, shared, group_seclen(group), th, NULL,
+                               c->c_hs, c->s_hs, c->master);
     secure_zero(shared, sizeof(shared));
+    if (c->resumed) {
+        /* a cadeia (e se o kernel a validou) vem da sessão original */
+        tls_sess_t *o = c->offer;
+        c->chain = o->chain; c->chain_n = o->chain_n;
+        memcpy(c->chain_off, o->chain_off, sizeof(c->chain_off));
+        memcpy(c->chain_len, o->chain_len, sizeof(c->chain_len));
+        c->chain_verified = o->verified;
+        o->chain = NULL;
+        kprintf("[tls] %s: sessão retomada por ticket (sem cadeia nem assinatura)\n", c->sni);
+    }
+    sess_free(c->offer);
+    c->offer = NULL;
     secure_zero(c->priv, sizeof(c->priv));
     secure_zero(c->epriv, sizeof(c->epriv));
     aead_set(&c->rd, c->halg, c->suite, c->s_hs);
@@ -872,6 +1109,7 @@ static int tls_check_certificate(tls_conn_t *c, const u8 *const *ders, const u32
         return fail(c, al, "%s", err);
     }
     kprintf("[tls] %s: cadeia de %u certificado(s) válida até a raiz \"%s\" (%u ms)\n", c->sni, count, anchor, ms);
+    c->chain_verified = true;
     return tls_keep_chain(c, ders, lens, count);
 }
 
@@ -1235,6 +1473,12 @@ static int handle_finished(tls_conn_t *c, const u8 *msg, u32 mlen) {
     hash_peek(&c->tr, th);
     tls13_derive_app(c->halg, c->master, th, c->c_ap, c->s_ap);
     if (send_client_flight(c) < 0) return -1;
+    if (!c->cert_req) {
+        /* resumption_master_secret = Derive-Secret(master, "res master", CH..Finished do cliente) */
+        hash_peek(&c->tr, th);
+        hkdf_expand_label(c->halg, c->master, "res master", th, c->hl, c->res_master, c->hl);
+        c->have_res = true;
+    }
     aead_set(&c->wr, c->halg, c->suite, c->c_ap);
     aead_set(&c->rd, c->halg, c->suite, c->s_ap);
     secure_zero(c->c_hs, sizeof(c->c_hs));
@@ -1488,7 +1732,7 @@ static int handle_hs_message(tls_conn_t *c, const u8 *msg, u32 mlen) {
             if (i != blen) return fail(c, AL_DECODE, "EncryptedExtensions malformado");
         }
         hash_update(&c->tr, msg, mlen);
-        c->hs = HS_WAIT_CERT_CR;
+        c->hs = c->resumed ? HS_WAIT_FIN : HS_WAIT_CERT_CR;
         return 0;
     case HS_WAIT_CERT_CR:
         if (t == HT_CERT_REQUEST) {
@@ -1534,7 +1778,7 @@ static int handle_hs_message(tls_conn_t *c, const u8 *msg, u32 mlen) {
         if (t != HT_FINISHED) return fail(c, AL_UNEXPECTED, "esperava Finished (veio tipo %u)", t);
         return handle_finished(c, msg, mlen);
     case HS_DONE:
-        if (t == HT_NEW_SESSION_TICKET) return 0;          /* sem retomada: ignorado */
+        if (t == HT_NEW_SESSION_TICKET) return handle_new_ticket(c, body, blen);
         if (t == HT_KEY_UPDATE) return handle_key_update(c, body, blen);
         return fail(c, AL_UNEXPECTED, "mensagem de handshake inesperada após o handshake (tipo %u)", t);
     }
@@ -1850,6 +2094,7 @@ void tls_free(tls_conn_t *c) {
     kfree(c->leaf);
     kfree(c->chain);
     kfree(c->id_chain);
+    sess_free(c->offer);
     if (c->id_rsa) { secure_zero(c->id_rsa, c->id_n_len + c->id_d_len); kfree(c->id_rsa); }
     secure_zero(c, sizeof(*c));
     kfree(c);
