@@ -391,6 +391,20 @@ extension TabView where SelectionValue == Int {
 }
 
 @available(macOS 10.15, *)
+extension TabView {
+    /// Seleção de qualquer tipo. O mOS só liga o binding quando o valor é Int (o índice da aba); com outro tipo a
+    /// troca de aba fica local, porque a TabView do mOS não lê o `.tag` de cada aba.
+    public init(selection: Binding<SelectionValue>?, @ViewBuilder content: () -> Content) {
+        let build = MOSTabBuild()
+        MOSTabBuild.stack.append(build)
+        self.content = content()
+        MOSTabBuild.stack.removeLast()
+        self.labels = build.labels
+        self.selection = selection
+    }
+}
+
+@available(macOS 10.15, *)
 extension View {
     public func tabItem<V>(@ViewBuilder _ label: () -> V) -> some View where V: View {
         let index: Int

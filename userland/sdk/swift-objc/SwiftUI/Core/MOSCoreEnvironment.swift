@@ -307,4 +307,19 @@ extension Text {
     @_disfavoredOverload
     public func accessibilityLabel<S>(_ label: S) -> Text where S: StringProtocol { self }
 }
+// MARK: - openSettings
+
+/// A ação que abre a janela de Ajustes. Sem efeito no mOS: a cena Settings não vira janela (UI/MOSScenes.swift).
+@available(macOS 14.0, *)
+public struct OpenSettingsAction {
+    package init() {}
+    public func callAsFunction() {}
+}
+
+private struct MOSOpenSettingsKey: EnvironmentKey { static var defaultValue: OpenSettingsAction { OpenSettingsAction() } }
+
+@available(macOS 14.0, *)
+extension EnvironmentValues {
+    public var openSettings: OpenSettingsAction { self[MOSOpenSettingsKey.self] }
+}
 #endif
