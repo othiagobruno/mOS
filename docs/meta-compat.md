@@ -1,5 +1,8 @@
 # Meta: 100% dos 12 apps do macOS no mOS
 
+> **13 dez. 2026:** o alvo agora é a API do macOS inteira, não esta lista ([compat-geral.md](compat-geral.md)).
+> Os 12 apps e os níveis N0–N4 abaixo continuam como testes de regressão, mas não decidem o que se implementa.
+
 Marco M1 da meta. Este documento define o que "100%" quer dizer, os níveis de cada app, o roteiro N3 de cada um e o
 nível atual. Os números de N0 e N1 não são escritos à mão: saem de `tools/meta/placar.py`, que grava
 [meta-placar.md](meta-placar.md). Para atualizar, rode o placar de novo (ver [Como medir](#como-medir)).

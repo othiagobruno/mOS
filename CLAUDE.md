@@ -36,6 +36,8 @@ Há três níveis. Nenhum deles é o outro:
 2. **Na VM**: o kernel roda `/Sistema/Programas/teste` (`userland/teste.c`) no boot quando existe o `/Sistema/Programas/.autoteste` na ESP. O `build.ps1 -Tests` cria esse arquivo e compila os testes Mach-O que o `teste` chama. O `tools/build.sh` não cria. As linhas `ok`/`bench:` saem no serial.
 3. **Testes de unidade do kernel**: `-DMOS_UNIT_TESTS` (`build.ps1 -UnitTests`). Os casos ficam em `kernel/fs/unit_tests.c`, `kernel/fs/ls_open_tests.c` e `kernel/ui/appguard.c`. O serial imprime `unit: RESUMO: N verificações ok, 0 FALHA(S) — APROVADO`.
 
+A métrica de compatibilidade **geral** é o `tools/sdk-cobertura.py`: compara os exports do mOS com os `.tbd` do MacOSX.sdk, framework por framework, e pesa os ausentes por um corpus de apps. O placar fica em [docs/compat-cobertura.md](docs/compat-cobertura.md) e o plano em [docs/compat-geral.md](docs/compat-geral.md).
+
 O `machocheck` (`gcc -O2 -o machocheck tools/machocheck.c && ./machocheck build/libSystem.mos <app> relatorio.txt`) mede quantos imports de um app não existem no `libSystem.mos` nem no bundle. É a métrica de compatibilidade usada nos docs. O `tools/machotest.c` carrega Mach-O no host (Windows, ou Linux com seccomp), sem o kernel ([docs/testes-linux.md](docs/testes-linux.md)).
 
 ## Arquitetura
@@ -67,6 +69,7 @@ O inventário dos apps do sistema está em [docs/apps-sistema.md](docs/apps-sist
 ## Convenções
 
 - **Afirme só o que foi medido.** README e docs separam sempre o que um teste registrou (onde, como, com que placar), o que é stub e o que não foi executado. Em doc, PR ou commit, não diga que um app "abre" ou que um teste "passa" sem ter rodado. Diga onde rodou (host, QEMU/TCG, WHPX) e o que ficou de fora.
+- **Compatibilidade é geral, nunca por app.** Não crie arquivo, função ou `if` com nome ou bundle id de app em `userland/libsystem`, `userland/frameworks` ou `kernel/compat`. O código vai para o arquivo do framework que implementa a API, com o comportamento do macOS para todo mundo ([docs/compat-geral.md](docs/compat-geral.md)). Os apps servem de teste, não de alvo.
 - **Sem código, ícones, fontes ou imagens da Apple.** A arte é original e a fonte da UI é a Inter (SIL OFL). Não há descriptografia de FairPlay/DRM: o instalador recusa bundles com `Contents/SC_Info`.
 - **Licenças de terceiros**: o código fica em `userland/third_party`. GPL foi recusado antes (FAAD2). Confira a licença antes de trazer uma dependência.
 - **Mensagens de commit** no formato `área: o que mudou`, em minúsculas e em português (ex.: `corpus: lacunas de 3+ ...`, `ícones: tira do git ...`).
