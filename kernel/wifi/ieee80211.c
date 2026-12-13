@@ -8,6 +8,7 @@
 
 #define MAX_NETS     32
 #define DWELL_MS     110
+#define PASSIVE_DWELL_MS 130   /* um intervalo de beacon padrão (102,4 ms) com folga */
 #define STEP_TIMEOUT 600
 #define RXQ          32
 
@@ -23,7 +24,7 @@ static char err[96];
 /* ---- varredura */
 static wifi_network_t nets[MAX_NETS];
 static int nnets;
-static int scan_ch, scan_list[32], scan_nch;
+static int scan_ch, scan_list[48], scan_nch;
 static u64 scan_until;
 static u32 scan_seq;          /* varreduras concluídas (CoreWLAN: scanForNetworks espera este número mudar) */
 
@@ -422,10 +423,27 @@ u32 wifi_scan_seq(void) { return scan_seq; }
 bool wifi_enabled(void) { return enabled; }
 wifi_radio_t *wifi_radio(void) { return radio; }
 
+/* Plano de canais da varredura, no domínio regulatório "mundo" (00) do Linux/CRDA, o mais restrito: 2,4 GHz 1–13
+ * (12 e 13 só passivos), 5 GHz U-NII-1 36–48, U-NII-2A 52–64 e U-NII-2C 100–144 (DFS: passivos, nada de probe
+ * request antes de ouvir um beacon) e U-NII-3 149–165 (ativos). Os canais de 20 MHz; a associação usa o canal
+ * primário do beacon. */
+bool wifi_chan_passive(int ch) {
+    return ch == 12 || ch == 13 || (ch >= 52 && ch <= 64) || (ch >= 100 && ch <= 144);
+}
+int wifi_scan_channels(int *out, int max) {
+    int n = 0;
+    for (int c = 1; c <= 13 && n < max; c++) out[n++] = c;
+    for (int c = 36; c <= 64 && n < max; c += 4) out[n++] = c;
+    for (int c = 100; c <= 144 && n < max; c += 4) out[n++] = c;
+    for (int c = 149; c <= 165 && n < max; c += 4) out[n++] = c;
+    return n;
+}
+
 static void scan_next(void) {
     if (scan_ch >= scan_nch) { state = WIFI_IDLE; scan_ch = 0; scan_seq++; return; }
     int ch = scan_list[scan_ch++];
     radio->set_channel(radio, ch);
+    if (wifi_chan_passive(ch)) { scan_until = timer_ticks() + PASSIVE_DWELL_MS; return; }   /* só escuta beacons */
     u8 p[64];
     int n = hdr(p, 0x40, 0x00, BCAST, radio->mac, BCAST);                    /* probe request */
     p[n++] = 0; p[n++] = 0;                                                  /* SSID curinga */
@@ -440,9 +458,7 @@ bool wifi_scan(void) {
     if (state >= WIFI_AUTHENTICATING && state <= WIFI_CONNECTED) return false; /* não interrompe a conexão */
     nnets = 0;
     scan_nch = 0;
-    for (int c = 1; c <= 13; c++) scan_list[scan_nch++] = c;
-    static const int five[] = {36, 40, 44, 48, 149, 153, 157, 161};
-    for (u32 i = 0; i < ARRAY_LEN(five); i++) scan_list[scan_nch++] = five[i];
+    scan_nch = wifi_scan_channels(scan_list, (int)ARRAY_LEN(scan_list));
     scan_ch = 0;
     state = WIFI_SCANNING;
     scan_next();

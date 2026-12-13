@@ -425,7 +425,7 @@ static id if_configuration(id s, SEL c) {
     return conf;
 }
 
-/* varredura síncrona: pede, espera o número de varreduras mudar (até 6 s), lê o cache */
+/* varredura síncrona: pede, espera o número de varreduras mudar (até 10 s: 38 canais, 18 deles passivos, ~4,5 s), lê o cache */
 static id scan_named(const char *name, BOOL hidden, id *err) {
     gui_wifi_info_t o;
     if (!info(&o)) { set_err(err, CWErrorDomain, kCWNotSupportedErr); return 0; }
@@ -433,7 +433,7 @@ static id scan_named(const char *name, BOOL hidden, id *err) {
     long seq0 = ctl(WIFI_CTL_SCANSEQ, 0);
     long rc = ctl(WIFI_CTL_SCAN, 0);
     if (rc == 0 || o.state == 2 /* WIFI_SCANNING */) {
-        for (int i = 0; i < 60 && ctl(WIFI_CTL_SCANSEQ, 0) == seq0; i++) usleep(100000);
+        for (int i = 0; i < 100 && ctl(WIFI_CTL_SCANSEQ, 0) == seq0; i++) usleep(100000);
     }
     return scan_results(name, hidden);
 }

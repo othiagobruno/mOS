@@ -50,6 +50,8 @@ void wifi_disconnect(void);
 void wifi_status(wifi_status_t *st);
 void wifi_set_enabled(bool on);
 u32  wifi_scan_seq(void);                   /* muda a cada varredura concluída */
+bool wifi_chan_passive(int ch);              /* DFS (52–64, 100–144) e 12/13 do 2,4 GHz: sem probe request */
+int  wifi_scan_channels(int *out, int max);  /* plano da varredura: 1–13, 36–64, 100–144, 149–165 */
 bool wifi_enabled(void);
 
 /* ---------------- interface dos drivers de rádio (softMAC: a pilha monta os quadros 802.11) */
