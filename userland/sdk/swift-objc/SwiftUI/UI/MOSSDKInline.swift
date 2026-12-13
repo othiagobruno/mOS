@@ -11,3 +11,12 @@ extension WindowGroup {
         self.title = title
     }
 }
+
+/// Numa extensão fora do módulo do `ForEach` (OpenSwiftUICore), como a do SDK: o nome mangled leva
+/// "(extension in SwiftUI)" (…7ForEachVAAE6create…), que é o que o app importa.
+extension ForEach {
+    @usableFromInline
+    internal static func create(_ data: Data, id: KeyPath<Data.Element, ID>, content: @escaping (Data.Element) -> Content) -> ForEach<Data, ID, Content> {
+        ForEach(data, idGenerator: .keyPath(id), content: content)
+    }
+}
