@@ -50,6 +50,21 @@ CFCONST(CAToneMapModeAutomatic, "automatic") CFCONST(CAToneMapModeNever, "never"
 CFCONST(kCAContentsFormatAutomatic, "automatic")
 CFCONST(kCAScrollNone, "none") CFCONST(kCAScrollVertically, "vertically")
 CFCONST(kCAScrollHorizontally, "horizontally") CFCONST(kCAScrollBoth, "both")
+/* nomes de filtros do CAFilter (QuartzCore privado; os outros modos estão no corpus2.c) */
+CFCONST(kCAFilterColorBlendMode, "colorBlendMode") CFCONST(kCAFilterColorBrightness, "colorBrightness")
+CFCONST(kCAFilterColorHueRotate, "colorHueRotate") CFCONST(kCAFilterColorInvert, "colorInvert")
+CFCONST(kCAFilterColorMatrix, "colorMatrix") CFCONST(kCAFilterColorMonochrome, "colorMonochrome")
+CFCONST(kCAFilterDivideBlendMode, "divideBlendMode") CFCONST(kCAFilterHueBlendMode, "hueBlendMode")
+CFCONST(kCAFilterInputColorMatrix, "inputColorMatrix") CFCONST(kCAFilterLinearBurnBlendMode, "linearBurnBlendMode")
+CFCONST(kCAFilterLinearDodgeBlendMode, "linearDodgeBlendMode") CFCONST(kCAFilterLinearLightBlendMode, "linearLightBlendMode")
+CFCONST(kCAFilterLuminosityBlendMode, "luminosityBlendMode") CFCONST(kCAFilterPinLightBlendMode, "pinLightBlendMode")
+CFCONST(kCAFilterPlusD, "plusD") CFCONST(kCAFilterPlusL, "plusL")
+CFCONST(kCAFilterSaturationBlendMode, "saturationBlendMode") CFCONST(kCAFilterSubtractBlendMode, "subtractBlendMode")
+CFCONST(kCAFilterVibrantColorMatrix, "vibrantColorMatrix")
+/* servidor de render e coleta de backing stores (QuartzCore privado): no mOS o compositor está no kernel, sem porta
+   Mach de render server, e os backing stores das camadas são soltos quando a camada solta o conteúdo */
+u32 CARenderServerGetServerPort(const char *name) { (void)name; return 0; /* MACH_PORT_NULL */ }
+void CABackingStoreCollectBlocking(void) {}
 extern const void *kCAContentsFormatRGBA8Uint;   /* quartzcore.c */
 
 static BOOL str_eq(id a, const void *b) { return a == (id)b || (a && MSG(BOOL, a, "isEqualToString:", (id)b)); }

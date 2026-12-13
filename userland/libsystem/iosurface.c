@@ -91,6 +91,7 @@ CFCONST(kIOSurfacePlaneElementHeight, "IOSurfacePlaneElementHeight")
 CFCONST(kIOSurfacePlaneOffset, "IOSurfacePlaneOffset")
 CFCONST(kIOSurfacePlaneSize, "IOSurfacePlaneSize")
 CFCONST(kIOSurfacePlaneBase, "IOSurfacePlaneBase")
+CFCONST(kIOSurfaceContentHeadroom, "IOSurfaceContentHeadroom")
 /* Os nomes IOSurfacePropertyKey* são os mesmos ponteiros que kIOSurface*: o dicionário compara a chave por identidade. */
 __asm__(
 ".globl IOSurfacePropertyKeyAllocSize\n.set IOSurfacePropertyKeyAllocSize, kIOSurfaceAllocSize\n"
@@ -424,6 +425,14 @@ int IOSurfaceSetPurgeable(IOSurfaceRef s, u32 state, u32 *old) {
     if (!s) return KERN_INVALID_ARGUMENT;
     if (old) *old = (u32)s->purgeable;
     if (state != 3 /* kIOSurfacePurgeableKeepCurrent */) s->purgeable = (int)state;
+    return KERN_SUCCESS;
+}
+
+/* o mOS não tem ledgers de memória por tarefa (macOS 14.4+): a posse da surface não muda nada na contabilidade,
+   então a chamada só valida os argumentos */
+int IOSurfaceSetOwnershipIdentity(IOSurfaceRef s, u32 task_id_token, int tag, u32 options) {
+    (void)task_id_token; (void)options;
+    if (!s || tag < 1 || tag > 5) return KERN_INVALID_ARGUMENT;
     return KERN_SUCCESS;
 }
 
