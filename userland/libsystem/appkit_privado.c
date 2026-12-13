@@ -11,6 +11,7 @@
  *     o estado; as animações de aparecer/sumir das barras sobrepostas não existem (o mOS usa o estilo clássico);
  *   - _NSRecommendedScrollerStyle, _NSPathForSystemFramework, _NSResetKillRingOperationFlag, NSDrawMenuBackground,
  *     NSInitializeCGFocusRingStyleForTime;
+ *   - -[NSWindow windowRef] / -initWithWindowRef: (o WindowRef do mOS é o próprio NSWindow);
  *   - classes internas sem comportamento próprio além da superclasse: NSColorPopoverController, NSPopoverColorWell,
  *     NSServicesRolloverButtonCell, NSTextTouchBarItemController, NSToolbarItemViewer, NSToolbarView.
  * As assinaturas são as que o WebKit declara para essas SPI; os números da física são do mOS.
@@ -319,9 +320,24 @@ void NSInitializeCGFocusRingStyleForTime(u64 placement, void *style, double t) {
     f[1] = (u32)(placement <= 2 ? placement : 0);
 }
 
+/* WindowRef do Carbon: o mOS não tem janelas Carbon; o NSWindow é o próprio WindowRef (IsWindowVisible e afins, em
+ * appkit_carbon2.c, aceitam o NSWindow) */
+static id w_window_ref(id self, SEL c) { (void)c; return self; }
+static id w_init_with_ref(id self, SEL c, id ref) {
+    (void)c;
+    cx_class_t *k = kls("NSWindow");
+    if (ref && k && cx_is_subclass(object_getClass(ref), k)) { objc_release(self); return objc_retain(ref); }
+    objc_release(self);
+    return 0;
+}
+
 /* ================================================================ registro */
 void cx_appkit_privado_init(void) {
     cx_class_t *k;
+    if ((k = kls("NSWindow"))) {
+        if (!cx_responds(k, sel_registerName("windowRef"))) ADD(k, "windowRef", w_window_ref);
+        if (!cx_responds(k, sel_registerName("initWithWindowRef:"))) ADD(k, "initWithWindowRef:", w_init_with_ref);
+    }
     if ((k = def(&_NSScrollingMomentumCalculator_c, &_NSScrollingMomentumCalculator_m, "_NSScrollingMomentumCalculator",
                  "NSObject", (u32)sizeof(sk_momentum), &off_mom))) {
         ADD(k, "initWithInitialOrigin:velocity:documentFrame:constrainedClippingOrigin:clippingSize:tolerance:", mom_init);

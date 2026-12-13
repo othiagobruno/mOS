@@ -569,6 +569,12 @@ void cx_drag_event(id win, const gui_event_t *g) {
     }
     drag_dest_event(win, g);
 }
+/* o arrasto em curso visto deste processo (CoreDragGetCurrentDrag em appkit_carbon2.c): a sessão que este processo
+ * começou, senão o NSDraggingInfo do arrasto que está sobre uma janela dele; 0 fora de um arrasto */
+id cx_drag_current(void) {
+    if (dsrc.session) return dsrc.session;
+    return ddst.view ? ddst.info : 0;
+}
 
 
 static void add_if_missing(cx_class_t *k, const char *sel, void *imp) {

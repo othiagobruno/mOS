@@ -664,3 +664,27 @@ OSStatus LaunchApplication(launch_pb_t *pb) {
     pb->psn.hi = 1; pb->psn.lo = (u32)MSG0(int, app, "processIdentifier");
     return noErr;
 }
+
+/* ================================================================ WindowRef e CoreDrag
+ * O WindowRef do Carbon que o mOS entrega é o próprio NSWindow (-[NSWindow windowRef], -initWithWindowRef:); quem
+ * passa esse valor de volta para o HIToolbox pergunta ao NSWindow */
+static BOOL is_window(void *w) {
+    cx_class_t *k = kls("NSWindow");
+    return w && k && cx_is_subclass(object_getClass((id)w), k);
+}
+u8 IsWindowVisible(void *window) { return is_window(window) && MSG0(BOOL, (id)window, "isVisible"); }
+/* DragRef do CoreDrag (SPI do HIServices que o WebKit e o Chromium usam para trocar a imagem do arrasto): o mOS
+ * devolve a sessão/informação de arrasto do AppKit (appkit_input.c); sem arrasto em curso, NULL e erro */
+id cx_drag_current(void);
+OSStatus CoreDragGetCurrentDrag(id *drag) {
+    if (!drag) return paramErr;
+    *drag = cx_drag_current();
+    return *drag ? noErr : -1850;   /* badDragRefErr */
+}
+/* a imagem do arrasto é desenhada pelo window server a partir do que o NSDraggingItem deu ao começar; trocar a
+ * imagem no meio do arrasto não tem efeito no mOS (aceita e ignora). A ordem dos argumentos depois do DragRef não
+ * foi conferida com o macOS: como nenhum é lido, só o primeiro importa */
+OSStatus CoreDragSetImage(id drag, void *image, P offset, void *shape, u32 flags) {
+    (void)image; (void)offset; (void)shape; (void)flags;
+    return drag ? noErr : -1850;
+}
