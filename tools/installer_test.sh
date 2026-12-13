@@ -215,6 +215,16 @@ open(b + '/Archive.pax.gz', 'wb').write(gzip.compress(mkpkg.cpio_odc([('.', 0o40
 rc, out = run(inst, '-pkg', D + '/Bin.pkg', '-target', vol)
 r = plistlib.load(open(vol + '/var/db/receipts/com.mos.teste.bin.plist', 'rb')) if os.path.exists(vol + '/var/db/receipts/com.mos.teste.bin.plist') else {}
 check(rc == 0 and open(vol + '/opt/bin/b.txt').read() == 'bin' and r.get('PackageVersion') == '4.2', 'pacote em pasta com Info.plist binário: ' + out)
+# 8) system.localizedString com o Localizable.strings do pacote (UTF-16 com BOM, comentários, escapes)
+strings = '/* mensagens */\n"MSG_VELHO" = "Este Mac não serve: %@ \\"agora\\"";\n// outra\n"TITULO" = "Título";\n'.encode('utf-16')
+dloc = dist_js('<script>function f() { my.result.message = system.localizedStringWithFormat("MSG_VELHO", system.localizedString("TITULO")); return false; }</script><installation-check script="f()"/>', CH, '')
+mkpkg.build_xar([('Distribution', dloc), ('Resources/pt.lproj/Localizable.strings', strings),
+                 ('js.pkg/PackageInfo', mkpkg.pkginfo('com.mos.teste.js', '1.0', '/js', scripts=False)),
+                 ('js.pkg/Payload', gzip.compress(mkpkg.cpio_odc([('.', 0o40755, b''), ('./base.txt', 0o100644, b'base')]))),
+                 ('extra.pkg/PackageInfo', mkpkg.pkginfo('com.mos.teste.extra', '1.0', '/js', scripts=False)),
+                 ('extra.pkg/Payload', gzip.compress(mkpkg.cpio_odc([('.', 0o40755, b''), ('./extra.txt', 0o100644, b'extra')])))], D + '/loc.pkg')
+rc, out = run(inst, '-pkg', D + '/loc.pkg', '-target', vact)
+check(rc == 1 and 'Este Mac não serve: Título "agora"' in out, 'localizedString lê o Localizable.strings: ' + out)
 print('installer: %d verificações, %d falha(s)' % (ok + fails, fails))
 sys.exit(1 if fails else 0)
 PY

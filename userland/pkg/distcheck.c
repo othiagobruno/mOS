@@ -14,8 +14,7 @@
  *   my.target (mountpoint, systemVersion, availableKilobytes, receiptForIdentifier(id)), my.result (type, title,
  *   message), my.choice (a escolha avaliada), choices.<id>.
  * Limites (stub honesto, ver docs/pkg-instalador.md): system.applications não enumera processos (fromIdentifier
- * devolve null, all() []), system.ioregistry devolve vazio, localizedString devolve a própria chave (o
- * Localizable.strings do pacote não é lido) e de um plist binário plistAtPath/bundleAtPath só leem o dicionário de
+ * devolve null, all() []), system.ioregistry devolve vazio, e de um plist binário plistAtPath/bundleAtPath só leem o dicionário de
  * cima com valores simples (string, número, booleano).
  * Incluído só por userland/cli-macos/installer.c, depois de pkgengine.c.
  */
@@ -33,6 +32,7 @@ typedef struct {
     const char *vol;
     int allow_ext;
     jo *my, *result, *choices, *target;
+    jo *strings;                                /* Resources/<idioma>.lproj/Localizable.strings do pacote */
 } dhost;
 
 /* ------------------------------------------------------------------------ versões */
@@ -197,11 +197,103 @@ static jv s_bundle_at(js *J, jv self, jv *a, int n) {
     return v;
 }
 static jv s_plist_at(js *J, jv self, jv *a, int n) { (void)self; return n > 0 ? dc_read_plist(J, jtostr(J, a[0])) : jnull(); }
-static jv s_localized(js *J, jv self, jv *a, int n) { (void)self; return jsv(args(J, a, n, 0, "")); }
+/* .strings antigo ("chave" = "valor"; com comentários), em UTF-8 ou UTF-16 com BOM */
+static char *dc_strings_utf8(const u8 *d, u64 n, u64 *outn) {
+    int le = n >= 2 && d[0] == 0xFF && d[1] == 0xFE, be = n >= 2 && d[0] == 0xFE && d[1] == 0xFF;
+    char *o = malloc(n * 2 + 4);
+    if (!o) return 0;
+    u64 k = 0;
+    if (le || be) {
+        for (u64 i = 2; i + 1 < n; i += 2) {
+            unsigned c = le ? (unsigned)(d[i] | d[i + 1] << 8) : (unsigned)(d[i] << 8 | d[i + 1]);
+            if (c < 0x80) o[k++] = (char)c;
+            else if (c < 0x800) { o[k++] = (char)(0xC0 | c >> 6); o[k++] = (char)(0x80 | (c & 63)); }
+            else { o[k++] = (char)(0xE0 | c >> 12); o[k++] = (char)(0x80 | ((c >> 6) & 63)); o[k++] = (char)(0x80 | (c & 63)); }
+        }
+    } else {
+        u64 i = n >= 3 && d[0] == 0xEF && d[1] == 0xBB && d[2] == 0xBF ? 3 : 0;
+        memcpy(o, d + i, (size_t)(n - i)); k = n - i;
+    }
+    o[k] = 0;
+    *outn = k;
+    return o;
+}
+static const char *dc_strings_tok(js *J, const char **pp, const char *end) {
+    const char *p = *pp;
+    for (;;) {
+        while (p < end && (*p == ' ' || *p == '\t' || *p == '\n' || *p == '\r')) p++;
+        if (p + 1 < end && p[0] == '/' && p[1] == '*') { const char *e = strstr(p + 2, "*/"); p = e ? e + 2 : end; continue; }
+        if (p + 1 < end && p[0] == '/' && p[1] == '/') { while (p < end && *p != '\n') p++; continue; }
+        break;
+    }
+    if (p >= end) { *pp = p; return 0; }
+    char *o = ja(J, (size_t)(end - p) + 1);
+    size_t k = 0;
+    if (*p == '"') {
+        p++;
+        while (p < end && *p != '"') {
+            if (*p == '\\' && p + 1 < end) {
+                p++;
+                if (*p == 'n') o[k++] = '\n'; else if (*p == 't') o[k++] = '\t'; else if (*p == 'r') o[k++] = '\r';
+                else if (*p == 'U' || *p == 'u') {
+                    char h[5] = {0}; int m = 0;
+                    while (m < 4 && p + 1 < end) h[m++] = *++p;
+                    put_utf8(o, &k, (unsigned)strtoul(h, 0, 16));
+                } else o[k++] = *p;
+                p++;
+                continue;
+            }
+            o[k++] = *p++;
+        }
+        if (p < end) p++;
+    } else if (*p == '=' || *p == ';') o[k++] = *p++;
+    else while (p < end && *p != ' ' && *p != '=' && *p != ';' && *p != '\n' && *p != '\t' && *p != '\r') o[k++] = *p++;
+    o[k] = 0;
+    *pp = p;
+    return o;
+}
+static void dc_load_strings(js *J, dhost *h) {
+    h->strings = jnewo(J);
+    if (h->p->bundle) return;
+    const char *lang = getenv("LANG");
+    char pref[16] = "";
+    if (lang && lang[0] && lang[1]) snprintf(pref, sizeof pref, "%.2s", lang);
+    const char *cands[] = {pref[0] ? pref : "pt", "pt_BR", "pt-BR", "pt", "en", "English", "Base", 0};
+    for (int i = 0; cands[i]; i++) {
+        char m[128];
+        snprintf(m, sizeof m, "Resources/%s.lproj/Localizable.strings", cands[i]);
+        xent_t *e = xar_find(&h->p->x, m);
+        if (!e) continue;
+        u64 n, un;
+        u8 *d = xar_read(&h->p->x, e, &n);
+        if (!d) continue;
+        char *u = dc_strings_utf8(d, n, &un);
+        free(d);
+        if (!u) continue;
+        const char *p = u, *end = u + un;
+        for (;;) {
+            const char *k = dc_strings_tok(J, &p, end);
+            if (!k) break;
+            const char *eqs = dc_strings_tok(J, &p, end);
+            if (!eqs) break;
+            if (!strcmp(eqs, ";")) { jset(J, h->strings, k, jsv(k)); continue; }
+            if (strcmp(eqs, "=")) continue;
+            const char *v = dc_strings_tok(J, &p, end);
+            if (!v) break;
+            jset(J, h->strings, k, jsv(v));
+            const char *sc = dc_strings_tok(J, &p, end);
+            if (sc && strcmp(sc, ";")) { /* sem ';': segue do próximo token */ }
+        }
+        free(u);
+        return;
+    }
+}
+static const char *dc_loc(js *J, const char *k) { jprop *p = jown(H(J)->strings, k); return p && p->v.t == JS ? p->v.s : k; }
+static jv s_localized(js *J, jv self, jv *a, int n) { (void)self; return jsv(dc_loc(J, args(J, a, n, 0, ""))); }
 /* %@, %d, %i, %s, %f e %% com os argumentos em ordem; %1$@ posicional */
 static jv s_localized_fmt(js *J, jv self, jv *a, int n) {
     (void)self;
-    const char *f = args(J, a, n, 0, "");
+    const char *f = dc_loc(J, args(J, a, n, 0, ""));
     size_t cap = strlen(f) + 1;
     for (int i = 1; i < n; i++) cap += strlen(jtostr(J, a[i]));
     char *o = ja(J, cap + 16), *q = o;
@@ -321,6 +413,7 @@ static js *dc_new(dhost *h) {
     h->result = jnewo(J);
     jset(J, h->my, "result", jobjv(h->result));
     jset(J, J->global, "my", jobjv(h->my));
+    dc_load_strings(J, h);
     h->choices = jnewo(J);
     jset(J, J->global, "choices", jobjv(h->choices));
     return J;

@@ -62,8 +62,11 @@ O Installer da Apple roda JavaScript na Distribution. O mOS agora também roda, 
   alguma delas está marcada; um pacote que nenhuma escolha cita vai sempre. O `-applyChoiceChangesXML` não muda uma
   escolha desabilitada, e o `-showChoicesXML` mostra o estado avaliado.
 - **Stubs honestos**: `system.applications.fromIdentifier`/`fromPID` devolvem `null` e `all()` devolve `[]` (o
-  installer não enumera processos); `system.ioregistry.*` devolve vazio; `localizedString` devolve a própria chave (o
-  `Localizable.strings` do pacote não é lido); `plistAtPath`/`bundleAtPath` só leem plist XML.
+  installer não enumera processos); `system.ioregistry.*` devolve vazio; de um plist binário,
+  `plistAtPath`/`bundleAtPath` só leem o dicionário de cima com valores simples.
+- **Textos**: `system.localizedString` e os `...WithFormat` procuram a chave no
+  `Resources/<idioma>.lproj/Localizable.strings` do pacote (o idioma do `LANG`, depois `pt_BR`, `pt`, `en`,
+  `English`, `Base`), em UTF-8 ou UTF-16 com BOM; sem a chave, devolvem a própria chave.
 
 ## Bundles relocáveis e plist binário (13 dez. 2026)
 
@@ -98,7 +101,7 @@ O Installer da Apple roda JavaScript na Distribution. O mOS agora também roda, 
 
 ## Testes
 
-`sh tools/installer_test.sh` (44 verificações, ASan/UBSan; 13 dez. 2026 no macOS do host, clang da Apple: 44/44).
+`sh tools/installer_test.sh` (45 verificações, ASan/UBSan; 13 dez. 2026 no macOS do host, clang da Apple: 45/45).
 Os 11 casos novos cobrem a Distribution com JavaScript: `installation-check` falso recusa com a mensagem do script e
 verdadeiro instala; `start_selected` com `packageUpgradeAction` (a reinstalação pula a escolha); `hostArchitectures`
 que não é a da máquina recusa; `allowed-os-versions` recusa um volume com `SystemVersion.plist` 13.5 contra `min=14.0`
@@ -106,7 +109,7 @@ e aceita contra `13.0`–`14`, junto com um `volume-check` em script; volume sem
 `pkg-ref active` falso, escolha desabilitada que o `-applyChoiceChangesXML` não muda e `Warning` que só avisa;
 `SyntaxError` recusa. Mais três: o pacote relocável segue o bundle que está em `Applications/Utils` (Info.plist
 binário com UTF-16), sem bundle anterior instala no `install-location`, e o pacote em pasta com Info.plist binário.
-O interpretador tem o próprio teste: `cc -std=gnu11 -O1 -fsanitize=address,undefined
+E o `localizedStringWithFormat` com um `Localizable.strings` em UTF-16. O interpretador tem o próprio teste: `cc -std=gnu11 -O1 -fsanitize=address,undefined
 tools/minijs_test.c -o /tmp/minijs_test -lm && /tmp/minijs_test` (90 casos, 90 ok no host). O `installer` e o
 `pkgutil` compilam com o `zig cc -target x86_64-macos` do `tools/build.sh`, e o `machocheck` dá 0 imports ausentes
 no `libSystem.mos` de referência; não rodaram na VM.
