@@ -1,0 +1,245 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Como o mOS funciona</title>
+<meta name="claude:search" content="Página de visão geral do mOS, um sistema operacional x86_64 com boot UEFI, desktop próprio no estilo do Mac e uma camada que carrega apps de macOS. Mostra capturas de tela do sistema rodando no QEMU, as camadas do kernel aos frameworks, o estado de cada área e de apps de terceiros, e os comandos para compilar e rodar. Parece um site de apresentação de projeto de sistema operacional, com galeria de telas.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#f4f0ea,#17161c);--ink:light-dark(#1d1b22,#ece8f2);--mute:light-dark(#5c5866,#a7a2b3);
+--sand:light-dark(#d9cdbd,#3a3631);--slate:light-dark(#5e5b70,#2a2834);--card:light-dark(#fffdfa,#211f28);
+--line:light-dark(#e2dbd0,#34313d);--blue:#0a7aff;--ok:light-dark(#1f8a4c,#4fd18a);--warn:light-dark(#b06a00,#f2b048);--no:light-dark(#c0362c,#ff7a6e)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html{scroll-padding-top:72px}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Inter,system-ui,-apple-system,"Segoe UI",sans-serif;overflow-x:clip}
+a{color:var(--blue)}
+img{max-width:100%;height:auto;display:block}
+code{font:14px/1.4 ui-monospace,SFMono-Regular,Menlo,monospace;overflow-wrap:anywhere}
+pre{overflow-x:auto;margin:0}
+.band{padding-block:clamp(36px,5vw,72px);padding-inline:max(5vw,16px)}
+.wrap{max-width:1240px;margin:0 auto}
+h1{font-size:clamp(36px,5vw,52px);line-height:1.05;margin:0 0 14px;font-weight:700;letter-spacing:-.02em}
+h2{font-size:clamp(28px,3.4vw,40px);line-height:1.1;margin:0 0 14px;font-weight:700;letter-spacing:-.015em}
+h3{font-size:19px;margin:0 0 8px;font-weight:600}
+p{margin:0 0 14px;max-width:70ch}
+.lead{font-size:18px;color:var(--mute)}
+nav{position:sticky;top:0;z-index:5;background:color-mix(in srgb,var(--bg) 86%,transparent);backdrop-filter:blur(14px);border-bottom:1px solid var(--line)}
+nav .scroll{display:flex;gap:4px;overflow-x:auto;padding:10px max(5vw,16px);max-width:1240px;margin:0 auto}
+nav a{flex:none;color:var(--ink);text-decoration:none;font-size:14px;font-weight:500;padding:8px 12px;border-radius:8px}
+nav a:hover,nav a:focus-visible{background:var(--sand)}
+nav b{flex:none;padding:8px 12px 8px 0;font-size:15px}
+.hero{background:linear-gradient(160deg,var(--sand) 0%,var(--sand) 45%,var(--slate) 100%)}
+.hero .wrap{display:grid;grid-template-columns:minmax(0,5fr) minmax(0,7fr);gap:clamp(24px,4vw,56px);align-items:center}
+.hero p{color:var(--ink)}
+.shot{border-radius:12px;box-shadow:0 18px 50px rgb(0 0 0/.28);cursor:zoom-in}
+.figs{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 24px;margin-top:22px}
+.figs div{border-top:2px solid var(--ink);padding-top:8px}
+.figs strong{display:block;font-size:30px;line-height:1.1;font-weight:700}
+.figs span{font-size:14px;color:var(--ink);opacity:.8}
+.steps{display:flex;gap:18px;overflow-x:auto;scroll-snap-type:x mandatory;padding-bottom:12px}
+.steps figure{flex:0 0 min(78vw,560px);scroll-snap-align:start;margin:0}
+figure figcaption{font-size:14px;color:var(--mute);margin-top:8px}
+figure figcaption b{color:var(--ink)}
+.ctl{display:flex;gap:8px;margin:0 0 14px}
+button{font:inherit;font-size:15px;min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);cursor:pointer}
+button:focus-visible,a:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.layers{display:grid;gap:6px;margin:22px 0}
+.layer{display:grid;grid-template-columns:minmax(0,190px) minmax(0,1fr);gap:16px;align-items:center;padding:14px 18px;border-radius:10px;background:var(--card);border:1px solid var(--line)}
+.layer.k{background:var(--slate);color:#f3f0f7;border-color:transparent}
+.layer.k code{color:#d9d3e6}
+.layer b{font-size:15px}
+.layer small{font-size:14px;opacity:.85}
+.ring{font-size:13px;font-weight:600;color:var(--mute);margin:14px 0 2px}
+.three{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:20px;margin-top:10px}
+.three div{border-top:2px solid var(--blue);padding-top:10px}
+.areas{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:20px}
+.area{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:22px}
+.area ul{margin:10px 0 12px;padding-left:18px}
+.area li{margin-bottom:6px;font-size:15px}
+.area .path{font-size:13px;color:var(--mute)}
+.gal{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,300px),1fr));gap:22px}
+.gal figure{margin:0}
+.gal img{border-radius:8px;box-shadow:0 6px 20px rgb(0 0 0/.16);cursor:zoom-in}
+.dark{background:#1d1c24;color:#ece8f2}
+.dark .lead,.dark figcaption{color:#b3aec0}
+.dark figcaption b{color:#ece8f2}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:14px;color:var(--mute);font-weight:600}
+.tag{display:inline-block;font-size:13px;font-weight:600;padding:1px 8px;border-radius:99px;border:1px solid currentColor;white-space:nowrap}
+.t-ok{color:var(--ok)}.t-meio{color:var(--warn)}.t-no{color:var(--no)}
+.cmd{background:var(--card);border:1px solid var(--line);border-radius:12px;margin:12px 0}
+.cmd header{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:6px 6px 6px 16px;border-bottom:1px solid var(--line);font-size:14px;font-weight:600}
+.cmd pre{padding:14px 16px}
+.limits{columns:2 340px;column-gap:40px;padding-left:18px;margin:0}
+.limits li{break-inside:avoid;margin-bottom:12px}
+footer{font-size:14px;color:var(--mute);border-top:1px solid var(--line)}
+dialog{border:0;padding:0;background:transparent;max-width:96vw;max-height:94vh}
+dialog::backdrop{background:rgb(10 10 14/.82)}
+dialog img{max-height:86vh;width:auto;border-radius:8px}
+dialog p{color:#f1eef6;text-align:center;margin:10px auto 0}
+@media(max-width:860px){.hero .wrap,.three{grid-template-columns:minmax(0,1fr)}.layer{grid-template-columns:minmax(0,1fr);gap:4px}}
+@media(max-width:600px){table{font-size:13px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flow-root;border:0;padding:3px 0;padding-inline-start:8em;text-align:start}.stack td::before{content:attr(data-l);float:inline-start;width:7.5em;margin-inline-start:-8em;white-space:normal;color:var(--mute)}.stack td:empty{display:none}}
+@media(prefers-reduced-motion:no-preference){.steps{scroll-behavior:smooth}}
+</style>
+<script>new MutationObserver(()=>{for(const c of document.querySelectorAll('.stack td:not([data-l])')){let i=0,p=c;while(p=p.previousElementSibling)i+=p.colSpan;c.dataset.l=c.closest('table').rows[0].cells[i]?.textContent||''}}).observe(document,{childList:true,subtree:true})</script>
+</head>
+<body>
+<nav><div class="scroll">
+<b>mOS</b>
+<a href="#boot">Do boot ao desktop</a>
+<a href="#camadas">Camadas</a>
+<a href="#areas">Por dentro</a>
+<a href="#galeria">Galeria</a>
+<a href="#apps">Apps de macOS</a>
+<a href="#rodar">Compilar e rodar</a>
+<a href="#limites">Limites</a>
+</div></nav>
+
+<header class="band hero"><div class="wrap">
+<div>
+<h1>Um kernel próprio que dá boot UEFI e tenta abrir apps de macOS</h1>
+<p>O mOS é um sistema operacional x86_64 escrito do zero: kernel, drivers, desktop no estilo do Mac e uma camada que carrega Mach-O x86_64 nativo e Mach-O ARM64 por um tradutor com JIT. A arte é original.</p>
+<div class="figs">
+<div><strong>1,4 s</strong><span>do kernel ao desktop no QEMU do Mac (serial: 1418 ms)</span></div>
+<div><strong>48</strong><span>apps do próprio sistema, todos dentro do kernel</span></div>
+<div><strong>23.345</strong><span>símbolos exportados pelo libSystem.mos x86_64</span></div>
+<div><strong>0</strong><span>divergências do tradutor ARM64 em 153.668 execuções contra o QEMU</span></div>
+</div>
+</div>
+<img class="shot" src="img/desktop-limpo.webp" alt="Desktop do mOS: barra de menus, widgets de relógio e calendário, papel de parede de dunas e o Dock" width="1440" height="900">
+</div></header>
+
+<section class="band" id="boot"><div class="wrap">
+<h2>Do firmware ao desktop em seis telas</h2>
+<p class="lead">O firmware carrega <code>\EFI\BOOT\BOOTX64.EFI</code>, que é o kernel inteiro. Ele copia <code>\mOS\</code> para a RAM, sai dos serviços de boot, sobe os núcleos e os drivers, e abre o assistente do primeiro boot.</p>
+<div class="ctl"><button id="prev" aria-label="Tela anterior">← Anterior</button><button id="next" aria-label="Próxima tela">Próxima →</button></div>
+<div class="steps" id="steps"></div>
+</div></section>
+
+<section class="band" id="camadas" style="background:var(--card)"><div class="wrap">
+<h2>O desktop vive no kernel; os apps de macOS, no ring 3</h2>
+<p class="lead">A fronteira entre um app e o kernel é a syscall <code>int 0x80</code>. O mOS não emula as instruções de syscall do XNU: o libSystem implementa a API da Apple e fala com o kernel pela ABI própria.</p>
+<div class="ring">Ring 3: processos</div>
+<div class="layers">
+<div class="layer"><b>App de macOS</b><small>Mach-O x86_64 roda direto. Mach-O ARM64 sobe com o <code>a64rt</code>: interpretador de referência e JIT para x86_64, página de convidado de 16 KiB.</small></div>
+<div class="layer"><b>libSystem.mos</b><small>Um único ELF freestanding com libc, Mach, ObjC, Swift, Foundation, AppKit, CoreGraphics, Metal na CPU, WebKit e cerca de 80 frameworks, escritos em C. Vai embutido no kernel.</small></div>
+<div class="layer"><b>Programas do sistema</b><small><code>init</code>, <code>launchd</code>, o shell <code>msh</code>, <code>logd</code>, <code>notifyd</code>, <code>configd</code>.</small></div>
+</div>
+<div class="ring">Ring 0: BOOTX64.EFI</div>
+<div class="layers">
+<div class="layer k"><b>Desktop</b><small>Compositor na CPU com SSE2 dividido entre os núcleos, window server, Dock, barra de menus e os 48 apps nativos, com uma guarda que encerra só o app que falha.</small></div>
+<div class="layer k"><b>Compatibilidade</b><small>Carregador Mach-O com chained fixups, Launch Services, Gatekeeper sem assinatura, bundles e plists.</small></div>
+<div class="layer k"><b>Núcleo</b><small>Até 64 núcleos, escalonador com prioridades Mach 0–127, swap comprimido na RAM, portas Mach, sinais, futex.</small></div>
+<div class="layer k"><b>Drivers e arquivos</b><small>AHCI, NVMe, xHCI, HDA, e1000, r8169, Wi-Fi rtw88/iwl, Bluetooth, TLS 1.3 no kernel; FAT, GPT, HFS+, APFS (leitura), <code>.dmg</code>.</small></div>
+</div>
+<div class="three">
+<div><h3>Um app nativo que trava não derruba o sistema</h3><p>Exceção de CPU, laço de 10 s ou laço com interrupções desligadas (pego por um NMI de outro núcleo): a guarda encerra só aquele app.</p></div>
+<div><h3>Um símbolo ausente não impede a carga</h3><p>O carregador liga um stub que encerra o processo na primeira chamada. A métrica de compatibilidade é o <code>machocheck</code>: imports que nem o libSystem nem o bundle exportam.</p></div>
+<div><h3>Compatibilidade é geral, nunca por app</h3><p>O corpus mede 300 apps e implementa primeiro os símbolos que mais apps pedem. Na rodada de 22 nov., os pedidos por 5 ou mais apps caíram de 460 para 0.</p></div>
+</div>
+</div></section>
+
+<section class="band" id="areas"><div class="wrap">
+<h2>Por dentro, área por área</h2>
+<p class="lead">Cada fato vem do código ou de um registro de teste, com o lugar onde rodou. O manual completo está em <code>docs/manual/</code>.</p>
+<div class="areas" id="areaList"></div>
+</div></section>
+
+<section class="band dark" id="galeria"><div class="wrap">
+<h2>Capturas do sistema rodando</h2>
+<p class="lead">Imagem de 13 dez. 2026, QEMU 11.1.3 com TCG num Mac (Apple silicon), 8 núcleos, 4 GiB, 1440×900. Clique para ampliar.</p>
+<div class="gal" id="gal"></div>
+<h3 style="margin-top:40px">Tema escuro</h3>
+<div class="gal" id="galDark"></div>
+</div></section>
+
+<section class="band" id="apps"><div class="wrap">
+<h2>Apps de terceiros: o Postico abre; os Electron chegam ao login no Windows e caem no Mac</h2>
+<p class="lead">"Medido" é o <code>machocheck</code> no host. "Executado" diz onde e quando. Nenhuma linha quer dizer que o app funciona para uso diário.</p>
+<div class="scroll"><table class="stack">
+<thead><tr><th>App</th><th>Medido</th><th>Executado</th><th>Estado</th></tr></thead>
+<tbody id="appRows"></tbody>
+</table></div>
+<p style="margin-top:14px;font-size:14px;color:var(--mute)">Fonte: <code>docs/manual/frameworks/estado-dos-apps.md</code>. WHPX é o QEMU com o hipervisor do Windows; TCG é a emulação do QEMU no Mac. FairPlay não é contornado: apps da Mac App Store ficam de fora.</p>
+</div></section>
+
+<section class="band" id="rodar" style="background:var(--card)"><div class="wrap">
+<h2>Compilar e rodar</h2>
+<p class="lead">Zig 0.17.1 como <code>zig cc</code>, QEMU com OVMF. No Mac, o script prepara as ferramentas GNU do Homebrew e o zig, e chama o mesmo <code>tools/build.sh</code> do Linux.</p>
+<div id="cmds"></div>
+</div></section>
+
+<section class="band" id="limites"><div class="wrap">
+<h2>O que ainda não existe</h2>
+<ul class="limits">
+<li><b>Hardware real.</b> Nenhum driver tem registro de execução do mOS numa máquina física. Tudo foi ensaiado no QEMU/OVMF ou em teste de host.</li>
+<li><b>GPU.</b> Todo desenho é na CPU. O driver da AMD (Raven/Picasso) passa 429/429 no host e nunca rodou numa placa.</li>
+<li><b>Wi-Fi.</b> Conecta em rede aberta e WPA2-PSK. O WPA3-SAE passa os vetores do IEEE no host, mas a conexão ainda não o chama.</li>
+<li><b>Segurança.</b> Sem assinatura de código nem sandbox. O Keychain é cifrado, mas a chave fica no mesmo disco. A senha não cifra o disco. A semente de assinatura de atualizações está no repositório.</li>
+<li><b>Versões.</b> O mOS se declara macOS 14.0 e não confere o <code>minos</code>: um app para macOS 15 carrega, mas <code>#available(macOS 15, *)</code> dá falso. Só 64 bits.</li>
+<li><b>Swift no build do Mac.</b> Sem a toolchain Swift 6.4.2, as <code>libswift*</code> saem stub, e o processo ARM64 completo fica incompleto.</li>
+<li><b>Núcleo.</b> Uma trava grande serializa quase todo o kernel. Swap só comprimido na RAM, sem disco.</li>
+<li><b>Serviços da Apple.</b> iCloud, APNs, Sign in with Apple e recibos da App Store dependem de servidores da Apple; não há cliente.</li>
+</ul>
+</div></section>
+
+<footer class="band"><div class="wrap">
+<p>"Mac" e "macOS" são marcas da Apple Inc. O mOS não é afiliado nem endossado pela Apple; ícones, fontes e imagens do sistema são originais, e a fonte da interface é a Inter (SIL OFL 1.1). Licença do mOS: MIT.</p>
+<p>Capturas feitas com <code>tools/qmp-passos.py</code> sobre uma cópia de <code>build/mOS.img</code>. O mapa do app Mapas usa dados do OpenStreetMap; a página aberta no Horizonte é da Wikipédia.</p>
+</div></footer>
+
+<dialog id="zoom"><img id="zimg" alt=""><p id="zcap"></p></dialog>
+
+<script>
+{
+const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const steps=[
+['setup-idioma','Idioma','Português (Brasil) ou English. Só o assistente e o login são traduzidos por enquanto.'],
+['setup-teclado','Teclado','ABNT2 ou US, com um campo para testar antes de qualquer senha.'],
+['setup-modo','Modo','Live só na RAM, Live com persistência no pendrive ou instalar. A persistência exige boot por USB.'],
+['setup-usuario','Conta','Sem RDRAND/RDSEED (a CPU Nehalem do perfil rápido) o mOS não cria senha e avisa.'],
+['setup-boasvindas','Boas-vindas','No modo Live a sessão desaparece ao desligar.'],
+['desktop-limpo','Desktop','Barra de menus, widgets, o volume mOS HD e o Dock.']];
+document.getElementById('steps').innerHTML=steps.map(([f,t,d],i)=>`<figure><img class="shot" src="img/${f}.webp" alt="${esc(t)}" loading="lazy" width="1440" height="900"><figcaption><b>${i+1}. ${esc(t)}.</b> ${esc(d)}</figcaption></figure>`).join('');
+const go=d=>{const s=document.getElementById('steps'),w=s.firstElementChild.getBoundingClientRect().width+18;s.scrollBy({left:d*w})};
+document.getElementById('prev').onclick=()=>go(-1);document.getElementById('next').onclick=()=>go(1);
+document.getElementById('steps').addEventListener('keydown',e=>{if(e.key==='ArrowRight')go(1);if(e.key==='ArrowLeft')go(-1)});
+document.getElementById('steps').tabIndex=0;
+
+const areas=[
+['Núcleo','docs/manual/nucleo/',['Um único PE/UEFI, sem bootloader; identidade física = virtual em páginas de 2 MiB, usuário em 4 TiB a partir de 0x0000400000000000.','Até 64 núcleos; PIT a 1000 Hz no núcleo de boot, LAPIC a 1 ms nos outros. O desktop é a thread 0 do núcleo de boot.','Escalonador com prioridade Mach 0–127, 32 baldes por núcleo, fatias de 8 a 1 ms pela QoS.','Swap comprimido na RAM (até 1/4 da memória); jetsam depois de 3 s em pressão crítica.','Mensagens Mach até 16 MiB; futex em hash de 512 baldes; syscalls até o número 120.']],
+['Drivers e hardware','docs/manual/drivers/',['e1000 no QEMU: TCP 16/16, IPv6 11/11, UDP 34/34, TLS 16/16.','TLS 1.3 e 1.2 no kernel, x25519/P-256/P-384, ALPN e certificado de cliente, 118 raízes da Mozilla.','NVMe com até 8 filas e MSI-X; AHCI com NCQ de 32 tags. Nenhum disco físico aceita escrita sem liberação.','Rede, xHCI e áudio por consulta, sem IRQ; MSI cai num vetor só.','BLE com até 4 enlaces (teclado e mouse juntos) no teste de host.']],
+['Interface','docs/manual/interface/',['Interface imediata: cada paint redesenha tudo; até 32 retângulos de dano por quadro.','Cache de sombras: 4 sombras a 1440×900 em 1 núcleo de ~11 ms para ~1,5 ms (teste de host).','Inter em 4 pesos com kerning GPOS; cache de 4096 glifos.','Quadros no ritmo do monitor contado pelo HPET (30–240 Hz, senão 60).','Horizonte: motor próprio de ~43 mil linhas com o interpretador JS Brisa, ou Chromium quando instalado.']],
+['Arquivos e instalação','docs/manual/arquivos/',['Origem confiável: o kernel só grava no disco do boot se o caminho UEFI casar com exatamente uma partição.','Page cache de 256 páginas por disco, readahead até 128 KiB.','Instalador em 10 fases: SHA-256 de toda a origem antes da primeira escrita, o carregador por último.','Senhas em PBKDF2-HMAC-SHA256 calibrado para ~250 ms; 5 erros bloqueiam por 30 s.','Atualização assinada com Ed25519; launchd com até 64 jobs.']],
+['Compatibilidade','docs/manual/compatibilidade/',['Só Mach-O de 64 bits; um fat escolhe x86_64 quando houver.','Chained fixups nos formatos 1, 2, 6, 9 e 12 (teste de host 41/41); até 256 imagens por processo.','Lazy binds resolvidos na carga; dlclose não descarrega.','Classe ObjC ausente vira NSObject; símbolo ausente vira stub com _exit(127).','O sistema se declara macOS 14.0 (23A344).']],
+['Frameworks','docs/manual/frameworks/',['Uma janela de app manda lotes GUI_DRAW de até 512 KiB; o kernel rasteriza.','CoreFoundation toll-free por construção; texto e locale pela ICU 74.2.','Cobertura do SDK do macOS 27.2: 2,9% dos nomes, 65,2% do que o corpus de 94 binários importa (13 dez.).','WKWebView sobre o motor do Horizonte: 55/55 no QEMU (8 nov.). Metal na CPU; OpenGL 203/203 no host.','AAC (FDK AAC) e Opus decodificam desde 15 nov.']],
+['Tradutor ARM64','docs/manual/tradutor/',['O kernel mapeia o executável arm64, as dylibs e o libSystem arm64 (23.506 exports); a64rt sobe por último.','Interpretador de referência: 0 divergências em 153.668 execuções contra o QEMU 11.1 (8 nov., semente 20261115).','JIT: blocos de até 64 instruções, 11 registradores do convidado fixos em registradores x86, cache de 8 MiB.','LDXR/STXR com uma época por reserva; 1.000.000 de execuções de litmus sem resultado proibido (13 dez., host).','34 extensões anunciadas por sysctl; CMPBR, SVE, SME, MTE e outras dão UDF.']]];
+document.getElementById('areaList').innerHTML=areas.map(([t,p,l])=>`<article class="area"><h3>${esc(t)}</h3><ul>${l.map(x=>`<li>${esc(x)}</li>`).join('')}</ul><div class="path"><code>${esc(p)}</code></div></article>`).join('');
+
+const gal=[['app-launchpad','Launchpad','Todos os apps do sistema.'],['app-arquivos','Arquivos','A raiz do disco do sistema.'],['app-terminal','Terminal','msh com uname e ps: o desktop aparece dentro de kernel_task.'],['app-horizonte-wiki','Horizonte','Wikipédia por HTTPS, com o TLS e o motor de página do próprio sistema. O leiaute ainda tem falhas.'],['app-horizonte','Horizonte','A página inicial com favoritos.'],['app-mapas','Mapas','OpenStreetMap pela rede do QEMU.'],['app-calendario','Calendário','Mês com feriados do Brasil.'],['app-notas','Notas','Pastas, fixar e checklists.'],['app-calculadora','Calculadora',''],['app-sobre','Sobre este mOS','Versão, CPU, memória e placa de rede vistas pelo kernel.'],['app-monitor','Monitor de Atividade','Processos, CPU e memória.'],['busca','Busca','Apps e arquivos pelo nome.'],['app-freeform','Freeform','Quadros com notas e formas.'],['app-contatos','Contatos','Grupos e vCard.'],['app-lembretes','Lembretes','Listas inteligentes.'],['app-mail','Mail','IMAP e SMTP com TLS.'],['app-musica','Música','Biblioteca local.'],['app-campo-minado','Campo Minado',''],['app-fotos','Fotos','Biblioteca vazia nesta sessão Live.']];
+const dark=[['escuro-ajustes','Ajustes do Sistema','Aparência clara ou escura e cor de destaque.'],['escuro-calendario','Calendário',''],['escuro-musica','Música',''],['escuro-arquivos','Arquivos','']];
+const fig=([f,t,d])=>`<figure><img src="img/${f}.webp" alt="${esc(t)}" loading="lazy" width="1440" height="900" data-cap="${esc(t+(d?': '+d:''))}"><figcaption><b>${esc(t)}.</b> ${esc(d)}</figcaption></figure>`;
+document.getElementById('gal').innerHTML=gal.map(fig).join('');
+document.getElementById('galDark').innerHTML=dark.map(fig).join('');
+
+const apps=[['Postico 2','0 ausentes (10 nov.)','QEMU TCG no Mac, 22 nov.','ok','Abre'],['Codex CLI','0 distintos (10 nov.)','QEMU: --version e device-auth com TLS 1.3','ok','Até o login'],['VS Code','3 distintos (21 nov.)','WHPX: workbench e terminal (6–8 nov.); TCG Mac: SIGTRAP (22 nov.)','meio','Cai no Mac'],['Cursor','2 distintos (21 nov.)','WHPX 3.29.9: login e Extension Host (7–8 nov.)','meio','Login no Windows'],['Slack','2 sem implementação (10 nov.)','WHPX 4.53.280: tela de Sign In (7 nov.)','meio','Login no Windows'],['Grok Bot','13 sem implementação (10 nov.)','WHPX 0.79.2: login em pt-BR (7–8 nov.)','meio','Login no Windows'],['Claude Code CLI','356 (7 nov.)','WHPX/TCG: até "Select login method"','meio','Até o login'],['Claude Desktop','551 distintos (21 nov.)','WHPX: Sign In (7 nov.); TCG Mac: proteção geral (22 nov.)','no','Cai no Mac'],['ChatGPT desktop','476 distintos (21 nov.)','TCG Mac, pacote arm64: SIGTRAP (22 nov.)','no','Cai'],['WhatsApp','556 (10 nov.); 1671 com artefato (21 nov.)','TCG Mac: sem janela (22 nov.)','no','Sem janela'],['Setapp','802 distintos (10 nov.)','TCG Mac: falha de segmentação (22 nov.)','no','Cai'],['OpenBot','844 distintos (10 nov.)','Nenhuma execução','no','Não rodou']];
+const cls={ok:'t-ok',meio:'t-meio',no:'t-no'};
+document.getElementById('appRows').innerHTML=apps.map(([a,m,e,c,s])=>`<tr><td><b>${esc(a)}</b></td><td>${esc(m)}</td><td>${esc(e)}</td><td><span class="tag ${cls[c]}">${esc(s)}</span></td></tr>`).join('');
+
+const cmds=[['macOS (Apple silicon ou Intel)','brew install zig coreutils findutils gnu-sed gnu-tar qemu python\ntools/build-mac.sh\ntools/qemu-mac.sh'],['Linux','tools/build.sh [--out DIR] [--jobs N]'],['Windows (PowerShell)','.\\build.ps1 -Run\n.\\build.ps1 -Tests       # autoteste de userland no boot\n.\\build.ps1 -UnitTests   # testes de unidade do kernel'],['Medir um app de macOS','gcc -O2 -o machocheck tools/machocheck.c\n./machocheck build/libSystem.mos <app> relatorio.txt']];
+document.getElementById('cmds').innerHTML=cmds.map(([t,c],i)=>`<div class="cmd"><header>${esc(t)}<button data-c="${i}">Copiar</button></header><pre><code>${esc(c)}</code></pre></div>`).join('');
+document.getElementById('cmds').addEventListener('click',async e=>{const b=e.target.closest('button');if(!b)return;try{await navigator.clipboard.writeText(cmds[b.dataset.c][1]);b.textContent='Copiado'}catch{b.textContent='Selecione e copie'}setTimeout(()=>b.textContent='Copiar',1600)});
+
+const dlg=document.getElementById('zoom');
+document.addEventListener('click',e=>{const im=e.target.closest('img.shot,.gal img');if(!im)return;document.getElementById('zimg').src=im.src;document.getElementById('zimg').alt=im.alt;document.getElementById('zcap').textContent=im.dataset.cap||im.alt;dlg.showModal()});
+dlg.addEventListener('click',()=>dlg.close());
+}
+</script>
+</body>
+</html>

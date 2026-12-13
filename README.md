@@ -23,6 +23,8 @@ Nada abaixo é uma promessa de que um app abre. Cada área separa o que um teste
 
 O inventário dos apps do próprio desktop está em [docs/apps-sistema.md](docs/apps-sistema.md). O contrato do tradutor está em [docs/tradutor-arm64.md](docs/tradutor-arm64.md).
 
+A documentação técnica completa, área por área, está no [manual](docs/manual/README.md), com uma [visão geral](docs/manual/visao-geral.md) e uma [página com capturas de tela](docs/manual/site/index.html) do sistema rodando.
+
 ## Compilar
 
 O fluxo que gera a imagem completa é o do Windows. Ele precisa do [Zig](https://ziglang.org/download/) 0.17.1 como `zig cc` (executável PE/MZ em `.tools\zig-*\zig.exe`, ou `MOS_ZIG`). Um binário de macOS dentro de `.tools\zig-*` é ignorado de propósito. Para abrir no QEMU, o script procura `qemu-system-x86_64` em `C:\Program Files\qemu`.

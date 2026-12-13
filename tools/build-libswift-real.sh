@@ -616,6 +616,74 @@ for m in $pequenos; do
         echo "aviso: libswift$m.dylib sem __swift_FORCE_LOAD_\$_swift$m" >&2
     fi
 done
+# --- libswiftRemoteMirror (a API swift_reflection_* dos depuradores e do Instruments) e libswiftDemangle (a do
+# swift-demangle e das ferramentas), do fonte 6.4.2, em C++ e sem dependência do runtime, como no SDK.
+# RemoteMirror: SwiftRemoteMirror.cpp + RemoteInspection + Demangling + LLVMSupport, no namespace __runtime do
+# libswiftCore (os nomes do .tbd são swift::Demangle::__runtime:: e __swift::__runtime::llvm::).
+# Demangle: SwiftDemangle.cpp + MangleHack.cpp + Demangling + LLVMSupport sem namespace interno: o SDK exporta com o
+# llvm:: plano da biblioteca do compilador. Por isso uma cópia dos cabeçalhos llvm da stdlib sem os dois namespaces
+# inline. O swift/Basic/Assertions.h do compilador (puxa o LLVM inteiro) é trocado por um vazio
+# (userland/sdk/swift-objc/Swift/demangle-shim): os dois .cpp só o incluem.
+etapa="libswiftRemoteMirror e libswiftDemangle"
+echo "==> libswiftRemoteMirror, libswiftDemangle"
+python3 - "$root" "$zig" "$src" "$objc" "$zt" << 'PY'
+import concurrent.futures as cf, os, pathlib, re, subprocess, sys
+root, zig, src, objc = map(pathlib.Path, sys.argv[1:5])
+zt = sys.argv[5]
+out = objc / "remote"
+base = ["-DSWIFT_RUNTIME", "-DSWIFT_OBJC_INTEROP=1", "-DSWIFT_THREADING_PTHREADS", "-DSWIFT_LIBRARY_EVOLUTION=1",
+        "-DSWIFT_STDLIB_HAS_TYPE_PRINTING=1", "-DSWIFT_ENABLE_REFLECTION=1",
+        "-DLLVM_DISABLE_ABI_BREAKING_CHECKS_ENFORCING=1", "-DSWIFT_STDLIB_HAS_DLADDR", "-DNDEBUG",
+        "-DSWIFT_SUPPORT_OLD_MANGLING=1", "-DSWIFT_STDLIB_HAS_TYPE_PRINTING"]
+inc = ["-I" + str(src / d) for d in ("include", "stdlib/include", "stdlib/public/SwiftShims", "stdlib/public")]
+fl = ["-target", zt, "-std=c++20", "-O2", "-fno-exceptions", "-fno-rtti", "-ffunction-sections", "-fno-sanitize=all",
+      "-w", "-c"]
+dem = sorted((src / "lib/Demangling").glob("*.cpp"))
+llvm = sorted((src / "stdlib/public/LLVMSupport").glob("*.cpp"))
+pl = out / "llvm-plano"
+def plano(t):
+    t = t.replace("inline namespace __swift { inline namespace __runtime {", "")
+    t = re.sub(r"(?m)^\}\} //.*swift::runtime.*$", "", t)
+    return t.replace("__swift::__runtime::llvm", "llvm")
+for f in (src / "stdlib/include/llvm").rglob("*.h"):
+    d = pl / "include" / f.relative_to(src / "stdlib/include")
+    d.parent.mkdir(parents=True, exist_ok=True)
+    d.write_text(plano(f.read_text()))
+for f in llvm:
+    d = pl / "LLVMSupport" / f.name
+    d.parent.mkdir(parents=True, exist_ok=True)
+    d.write_text(plano(f.read_text()))
+jobs = []
+rmd = base + ["-DswiftRemoteMirror_EXPORTS", "-DSWIFT_INLINE_NAMESPACE=__runtime"]
+rmi = ["-I" + str(src / "include/swift/RemoteInspection/RuntimeHeaders")] + inc
+for f in [src / "stdlib/public/SwiftRemoteMirror/SwiftRemoteMirror.cpp"] + \
+        sorted((src / "stdlib/public/RemoteInspection").glob("*.cpp")) + dem + llvm:
+    jobs.append(("RemoteMirror", f, rmd, rmi))
+dmi = ["-I" + str(root / "userland/sdk/swift-objc/Swift/demangle-shim"), "-I" + str(pl / "include")] + inc
+for f in sorted((src / "lib/SwiftDemangle").glob("*.cpp")) + dem + sorted((pl / "LLVMSupport").glob("*.cpp")):
+    jobs.append(("Demangle", f, base, dmi))
+def run(j):
+    k, f, d, i = j
+    o = out / k / (f.parent.name + "_" + f.stem + ".o")
+    o.parent.mkdir(parents=True, exist_ok=True)
+    r = subprocess.run([str(zig), "c++", *fl, *d, *i, str(f), "-o", str(o)], capture_output=True, text=True)
+    err = [l for l in (r.stderr + r.stdout).splitlines() if "error:" in l][:1]
+    return k, f.name, r.returncode, err
+bad = 0
+with cf.ThreadPoolExecutor(os.cpu_count() or 4) as ex:
+    for k, n, rc, err in ex.map(run, jobs):
+        if rc:
+            bad += 1
+            print("%s/%s: %s" % (k, n, err[0][:200] if err else "falhou"))
+print("remote: %d arquivos, %d erros" % (len(jobs), bad))
+sys.exit(1 if bad else 0)
+PY
+for m in RemoteMirror Demangle; do
+    zig_link "$zig" c++ -target "$zt" -shared -o "$dest/libswift$m.dylib" \
+        -Wl,-install_name,/usr/lib/swift/libswift$m.dylib "$objc/remote/$m"/*.o
+    echo "libswift$m: $(wc -c < "$dest/libswift$m.dylib") bytes"
+done
+
 echo "libswift real em $dest"
 if ! grep -a -q '_objc_addLoadImageFunc' "$dest/libswiftCore.dylib"; then
     echo "libswiftCore não importa _objc_addLoadImageFunc" >&2
