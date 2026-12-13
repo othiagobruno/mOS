@@ -391,6 +391,17 @@ void CFBinaryHeapApplyFunction(id hp, void (*fn)(const void *, void *), void *ct
     if (!h || !fn) return;
     for (i = 0; i < h->n; i++) fn(h->v[i], ctx);
 }
+/* o CFGetTypeID do heap responde pelo -_cfTypeID (cfcollections.c) */
+#define CF_BINARY_HEAP_TYPEID 0x2D1
+static u64 bh_tid(id self, SEL s) { (void)self; (void)s; return CF_BINARY_HEAP_TYPEID; }
+u64 CFBinaryHeapGetTypeID(void) { return CF_BINARY_HEAP_TYPEID; }
+/* kCFStringBinaryHeapCallBacks: retém os CFString e compara com CFStringCompare(a, b, 0) */
+long CFStringCompare(id a, id b, u64 opts);
+static const void *bh_str_retain(void *alloc, const void *p) { (void)alloc; return p ? (const void *)objc_retain((id)p) : p; }
+static void bh_str_release(void *alloc, const void *p) { (void)alloc; if (p) objc_release((id)p); }
+static id bh_str_desc(const void *p) { return p ? objc_retain((id)p) : 0; }
+static long bh_str_compare(const void *a, const void *b, void *ctx) { (void)ctx; return CFStringCompare((id)a, (id)b, 0); }
+const cfbh_cb_t kCFStringBinaryHeapCallBacks = { 0, bh_str_retain, bh_str_release, bh_str_desc, bh_str_compare };
 id CFBinaryHeapCreateCopy(void *alloc, long cap, id hp) {
     cfbh_t *h = (cfbh_t *)hp;
     id n = CFBinaryHeapCreate(alloc, cap > 0 ? cap : (h ? h->n : 0), h ? &h->cb : 0, 0);
@@ -608,6 +619,7 @@ void cx_vscode_cf_classes(void) {
     cx_add_method(&uuid_c, "description", (void *)uuid_string);
     cx_add_method(&uuid_c, "getUUIDBytes:", (void *)uuid_get_bytes);
     cx_define_class(&bh_c, &bh_m, "__mOSCFBinaryHeap", ob, (u32)(sizeof(cfbh_t) - 8));
+    cx_add_method(&bh_c, "_cfTypeID", (void *)bh_tid);
     cx_define_class(&cfalloc_c, &cfalloc_m, "__NSCFAllocator", ob, (u32)(sizeof(cf_alloc_t) - 8));
     cx_add_method(&cfalloc_c, "dealloc", (void *)cfa_dealloc);
     cx_vscode_cf_init();

@@ -449,3 +449,174 @@ void CTRunGetBaseAdvancesAndOrigins(id run, ct_range_t range, ct_sz_t *advances,
     free(adv);
     free(pos);
 }
+
+/* ================================================================ API pública que faltava (CTFontCollection.h,
+ * CTFont.h, CTFontManager.h do SDK do macOS 15) */
+
+/* consultas e exclusões das coleções: a coleção é o array dos descritores de consulta (como em
+ * CTFontCollectionCreateWithFontDescriptors); as exclusões ficam numa tabela ao lado, que retém a coleção
+ * (o endereço não é reaproveitado enquanto a entrada vive). Passou de 32, a mais antiga sai. */
+#define FCX_MAX 32
+static struct { id coll, excl; } fcx[FCX_MAX];
+static int fcx_next;
+static int fcx_find(id coll) {
+    for (int i = 0; coll && i < FCX_MAX; i++) if (fcx[i].coll == coll) return i;
+    return -1;
+}
+id CTFontCollectionCopyQueryDescriptors(id coll) {
+    long n = coll ? MSG0(long, coll, "count") : 0;
+    return n > 0 ? objc_retain(MSG(id, cls("NSArray"), "arrayWithArray:", coll)) : 0;
+}
+id CTFontCollectionCopyExclusionDescriptors(id coll) {
+    int i = fcx_find(coll);
+    long n = i >= 0 && fcx[i].excl ? MSG0(long, fcx[i].excl, "count") : 0;
+    return n > 0 ? objc_retain(MSG(id, cls("NSArray"), "arrayWithArray:", fcx[i].excl)) : 0;
+}
+void CTFontCollectionSetQueryDescriptors(id coll, id descs) {
+    if (!coll || !cx_responds(object_getClass(coll), sel_registerName("removeAllObjects"))) return;  /* não é mutável */
+    MSG0(void, coll, "removeAllObjects");
+    if (descs) MSG(void, coll, "addObjectsFromArray:", descs);
+}
+void CTFontCollectionSetExclusionDescriptors(id coll, id descs) {
+    if (!coll) return;
+    int i = fcx_find(coll);
+    if (i < 0) {
+        i = fcx_next; fcx_next = (fcx_next + 1) % FCX_MAX;
+        objc_release(fcx[i].coll); objc_release(fcx[i].excl);
+        fcx[i].coll = objc_retain(coll); fcx[i].excl = 0;
+    }
+    objc_release(fcx[i].excl);
+    fcx[i].excl = descs ? objc_retain(MSG(id, cls("NSArray"), "arrayWithArray:", descs)) : 0;
+}
+/* um descritor exclui outro quando o nome PostScript ou a família de um batem com os do outro */
+static int fcx_same(id d, id x, id key) {
+    id a = MSG(id, d, "objectForKey:", key), b = MSG(id, x, "objectForKey:", key);
+    return a && b && MSG(BOOL, a, "isEqual:", b);
+}
+id CTFontCollectionCreateMatchingFontDescriptorsWithOptions(id coll, id options) {
+    (void)options;                          /* kCTFontCollectionRemoveDuplicatesOption: a lista do mOS já não repete */
+    id m = coll ? CTFontCollectionCreateMatchingFontDescriptors(coll) : 0;
+    int i = fcx_find(coll);
+    id ex = i >= 0 ? fcx[i].excl : 0;
+    if (!m || !ex) return m;
+    id out = MSG0(id, cls("NSMutableArray"), "array");
+    long n = MSG0(long, m, "count"), ne = MSG0(long, ex, "count");
+    for (long k = 0; k < n; k++) {
+        id d = MSG(id, m, "objectAtIndex:", (u64)k);
+        int drop = 0;
+        for (long e = 0; e < ne && !drop; e++) {
+            id x = MSG(id, ex, "objectAtIndex:", (u64)e);
+            drop = fcx_same(d, x, (id)kCTFontNameAttribute) || fcx_same(d, x, (id)kCTFontFamilyNameAttribute);
+        }
+        if (!drop) MSG(void, out, "addObject:", d);
+    }
+    objc_release(m);
+    return MSG0(long, out, "count") ? objc_retain(out) : 0;
+}
+
+/* fonte QuickDraw: nome Pascal (Str255) ou, sem nome, o id da família (0 = sistema, 1 = aplicativo); estilo
+ * QuickDraw bit 0 = negrito, bit 1 = itálico */
+id CTFontCreateWithQuickdrawInstance(const u8 *name, short identifier, u8 style, double size) {
+    (void)identifier;
+    double sz = size > 0 ? size : 12;
+    id f = 0;
+    if (name && name[0]) {
+        id n = cx_str_n((const char *)name + 1, name[0]);
+        f = CTFontCreateWithName(n, sz, 0);
+    }
+    if (!f) f = objc_retain(font_of_size(sz, 0));
+    u32 tr = (style & 1 ? TRAIT_BOLD : 0) | (style & 2 ? TRAIT_ITALIC : 0);
+    if (tr) {
+        id g = CTFontCreateCopyWithSymbolicTraits(f, 0, 0, tr, TRAIT_BOLD | TRAIT_ITALIC);
+        if (g) { objc_release(f); f = g; }
+    }
+    return f;
+}
+
+/* tipo de fonte de UI: as do sistema respondem pelo traço de UI; o resto é kCTFontUIFontNone */
+u32 CTFontGetUIFontType(id f) {
+    u32 t = ftraits(f);
+    if (!(t & TRAIT_UI)) return (u32)-1;                               /* kCTFontUIFontNone */
+    if (t & TRAIT_MONO) return 1;                                      /* kCTFontUIFontUserFixedPitch */
+    double s = fsize(f);
+    if (s <= 9.5) return (t & TRAIT_BOLD) ? 7 : 6;                     /* MiniSystem / MiniEmphasizedSystem */
+    if (s <= 11.5) return (t & TRAIT_BOLD) ? 5 : 4;                    /* SmallSystem / SmallEmphasizedSystem */
+    return (t & TRAIT_BOLD) ? 3 : 2;                                   /* System / EmphasizedSystem */
+}
+
+/* glifo de imagem adaptável (CTAdaptiveImageProviding): o provedor devolve a imagem para um tamanho proposto,
+ * com deslocamento e tamanho em pontos. O tamanho proposto é o quadrado da altura da linha da fonte. */
+static ct_sz_t ct_ai_proposed(id f) { double h = CTFontGetAscent(f) + CTFontGetDescent(f); ct_sz_t s = {h, h}; return s; }
+static void *ct_ai_image(id provider, ct_sz_t prop, ct_pt_t *off, ct_sz_t *size) {
+    off->x = off->y = 0; *size = prop;
+    if (!provider || !cx_responds(object_getClass(provider), sel_registerName("imageForProposedSize:scaleFactor:imageOffset:imageSize:")))
+        return 0;
+    double scale = 1.0;
+    return MSG(void *, provider, "imageForProposedSize:scaleFactor:imageOffset:imageSize:", prop, scale, off, size);
+}
+ct_rect_t CTFontGetTypographicBoundsForAdaptiveImageProvider(id f, id provider) {
+    ct_sz_t prop = ct_ai_proposed(f), size;
+    ct_pt_t off;
+    double desc = CTFontGetDescent(f), asc = CTFontGetAscent(f);
+    ct_rect_t r = {0, -desc, prop.w, asc + desc};
+    if (ct_ai_image(provider, prop, &off, &size)) {
+        double w = off.x + size.w;
+        if (w > r.w) r.w = w;
+        double top = -desc + off.y + size.h;
+        if (top > asc) r.h = top + desc;
+    }
+    return r;
+}
+void CGContextDrawImage(void *c, ct_rect_t r, void *img);
+void CTFontDrawImageFromAdaptiveImageProviderAtPoint(id f, id provider, ct_pt_t p, void *ctx) {
+    ct_sz_t prop = ct_ai_proposed(f), size;
+    ct_pt_t off;
+    void *img = ct_ai_image(provider, prop, &off, &size);
+    if (!img || !ctx) return;                                          /* sem imagem ainda: nada a pintar */
+    ct_rect_t r = {p.x + off.x, p.y - CTFontGetDescent(f) + off.y, size.w, size.h};
+    CGContextDrawImage(ctx, r, img);
+}
+
+/* gerenciador: comparação de nomes de família (a ordem do Font Book, sem diferenciar caixa e no locale atual) */
+long CTFontManagerCompareFontFamilyNames(const void *a, const void *b, void *ctx) {
+    (void)ctx;
+    if (!a || !b) return a ? 1 : b ? -1 : 0;
+    return MSG(long, (id)a, "localizedCaseInsensitiveCompare:", (id)b);
+}
+/* descritores das fontes registradas pelo processo (CTFontManagerRegister*): as faces de usuário do kernel.
+ * O mOS não desativa fonte registrada, então com enabled = false a lista é vazia. */
+id CTFontManagerCopyRegisteredFontDescriptors(u32 scope, u8 enabled) {
+    (void)scope;
+    id a = MSG0(id, cls("NSMutableArray"), "array");
+    for (int i = 0; enabled && i < USER_MAX; i++) {
+        if (!unames[i].ps[0]) continue;
+        id d = ct_desc_for_fid(USER_BASE + i);
+        if (d) { MSG(void, a, "addObject:", d); objc_release(d); }
+    }
+    return objc_retain(a);
+}
+/* fontes por nome de recurso: o mOS não lê catálogo de assets, então procura o arquivo da fonte nos recursos
+ * do bundle (nome.ttf/.otf/.ttc) e o registra; o que não achar vai para o bloco como erro
+ * kCTFontManagerErrorFontAssetNameKey. O bloco (bool (^)(CFArrayRef errors, bool done)) é chamado uma vez, no fim. */
+id CFBundleGetMainBundle(void);
+id CFBundleCopyResourceURL(id bundle, id name, id ext, id sub);
+id CFErrorCreate(void *alloc, id domain, long code, id info);
+void CTFontManagerRegisterFontsWithAssetNames(id names, id bundle, u32 scope, u8 enabled, void *block) {
+    (void)enabled;
+    id errs = MSG0(id, cls("NSMutableArray"), "array");
+    id b = bundle ? bundle : CFBundleGetMainBundle();
+    long n = names ? MSG0(long, names, "count") : 0;
+    static const char *ext[] = {"ttf", "otf", "ttc"};
+    for (long i = 0; i < n; i++) {
+        id nm = MSG(id, names, "objectAtIndex:", (u64)i), url = 0;
+        for (int e = 0; b && !url && e < 3; e++) url = CFBundleCopyResourceURL(b, nm, cx_str(ext[e]), 0);
+        int ok = url && CTFontManagerRegisterFontsForURL(url, scope, 0);
+        objc_release(url);
+        if (ok) continue;
+        id info = MSG0(id, cls("NSMutableDictionary"), "dictionary");
+        MSG(void, info, "setObject:forKey:", MSG(id, cls("NSArray"), "arrayWithObject:", nm), (id)kCTFontManagerErrorFontAssetNameKey);
+        id err = CFErrorCreate(0, (id)kCTFontManagerErrorDomain, url ? 105 : 101, info);  /* 101 FileNotFound, 105 AlreadyRegistered */
+        if (err) { MSG(void, errs, "addObject:", err); objc_release(err); }
+    }
+    if (block) ((u8 (*)(void *, id, u8))((void **)block)[2])(block, errs, 1);
+}

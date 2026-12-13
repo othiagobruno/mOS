@@ -321,6 +321,8 @@ K(kSecIVKey, "SecIVKey")
 K(kSecInputIsRaw, "Raw")
 K(kSecDigestHMACKeyAttribute, "HMAC Key")
 #include "secoids.inc"
+#include "security_cdsa_oids.inc"   /* CSSMOID_* e oid* (DERItem) que faltavam */
+#include "security_kconsts.inc"     /* kSec*, kSSLSessionConfig_*, kCMSEncoder* que faltavam */
 /* SecTransform (libsecurity_transform) e chaves simétricas: sectransform.c */
 K(kSecDigestMD2, "MD2 Digest")
 K(kSecDigestMD4, "MD4 Digest")

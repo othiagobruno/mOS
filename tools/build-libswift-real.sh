@@ -302,6 +302,7 @@ PY
 cp -a "$root/userland/sdk/openswiftui/darwin/." "$inc/" || true
 cp "$sdk/sdk/module.modulemap" "$inc/module.modulemap"
 cp -a "$sdk/sdk/_DarwinFoundation" "$inc/"
+cp "$sdk/sdk/mach/mach_vm.h" "$inc/mach/mach_vm.h"
 mkdir -p "$inc/os" "$inc/Metal"
 cp "$sdk/sdk/os/log.h" "$inc/os/log.h"
 cp -a "$sdk/sdk/Foundation" "$inc/"
@@ -535,10 +536,12 @@ done
     -module-link-name swift_Concurrency -autolink-force-load "${cfargs[@]}" "${CAVAIL[@]}" "${plug[@]}" \
     -emit-module-path "$out/_Concurrency.swiftmodule" -o "$out/_Concurrency.o" "${CFILES[@]}"
 # o Dispatch importa o _Concurrency (DispatchSerialQueue como SerialExecutor): vem depois dele
-ov Dispatch -import-underlying-module "$sdk"/Dispatch/*.swift
+# + o Private.swift do overlay da Apple (fonte 5.2.5): as funções C antigas (dispatch_async, dispatch_after...)
+# redeclaradas como indisponíveis, que o libswiftDispatch do SDK exporta
+ov Dispatch -import-underlying-module "$sdk"/Dispatch/*.swift "$ov525/Dispatch/Private.swift"
 
 # --- módulos da stdlib fora do libswiftCore, do mesmo fonte 6.4.2: _Volatile, SwiftOnoneSupport (as especializações
-# que o código -Onone chama), Distributed (Swift + DistributedActor.cpp) e _Differentiation. Flags dos CMakeLists.txt
+# que o código -Onone chama), Distributed (Swift + DistributedActor.cpp), _Differentiation e Runtime. Flags dos CMakeLists.txt
 # de cada um.
 etapa="módulos extras da stdlib"
 echo "==> _Volatile, SwiftOnoneSupport, Distributed, _Differentiation"
@@ -564,6 +567,15 @@ for g in FloatingPointDifferentiation TgmathDerivatives SIMDDifferentiation; do
 done
 ext _Differentiation -parse-stdlib "$sp"/Differentiation/*.swift "$objc/overlays-src/FloatingPointDifferentiation.swift" \
     "$objc/overlays-src/TgmathDerivatives.swift" "$objc/overlays-src/SIMDDifferentiation.swift"
+# Runtime (o módulo Swift de backtrace e simbolização): os fontes de backtracing_sources do CMakeLists.txt, com o
+# interop C++ e o módulo clang BacktracingImpl de RuntimeModule/modules; o get-cpu-context.S em assembly. O
+# <mach/mach_vm.h> que ele inclui é o do mOS (userland/sdk/swift-objc/sdk/mach).
+rtm="$sp/RuntimeModule"
+mapfile -t RTMSRC < <(sed -n '/set(backtracing_sources/,/^)/p' "$rtm/CMakeLists.txt" | grep '\.swift' | sed "s#^ *#$rtm/#")
+ext Runtime -cxx-interoperability-mode=default -experimental-spi-only-imports -Xcc "-I$src/include" \
+    -Xcc "-I$rtm/modules" -disable-upcoming-feature MemberImportVisibility -enable-experimental-feature Reparenting \
+    -DSWIFT_ASM_AVAILABLE -define-availability "BacktracingDT 6.2:macOS 26.0" "$rtm/Mangling.swift" "${RTMSRC[@]}"
+"$zig" cc -target "$zt" -c "$rtm/get-cpu-context.S" -o "$out/Runtime_get-cpu-context.o"
 "$zig" c++ -target "$zt" -std=c++20 -O2 -fno-exceptions -fno-rtti -ffunction-sections -fno-sanitize=all -w -c \
     -DswiftDistributed_EXPORTS -DSWIFT_RUNTIME -DSWIFT_OBJC_INTEROP=1 -DSWIFT_THREADING_PTHREADS \
     -DSWIFT_LIBRARY_EVOLUTION=1 -DSWIFT_INLINE_NAMESPACE=__runtime -DNDEBUG \
@@ -602,6 +614,7 @@ for m in XPC QuartzCore IOKit OSLog Spatial CoreAudio CoreImage CoreMIDI QuickLo
 done
 link_one libswift_Volatile "$out/_Volatile.o"
 link_one libswift_Differentiation "$out/_Differentiation.o"
+link_one libswiftRuntime "$out/Runtime.o" "$out/Runtime_get-cpu-context.o" "$dest/libswift_Concurrency.dylib"
 link_one libswiftSwiftOnoneSupport "$out/SwiftOnoneSupport.o"
 link_one libswiftDistributed "$out/Distributed.o" "$out/Distributed_DistributedActor.o" "$dest/libswift_Concurrency.dylib"
 # os pequenos: o _Builtin_float ligado sozinho também (no SDK é dylib própria; o libswiftDarwin acima continua com

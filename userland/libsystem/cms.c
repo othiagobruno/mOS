@@ -73,7 +73,7 @@ enum { kCMSCertificateNone, kCMSCertificateSignerOnly, kCMSCertificateChain, kCM
 #define ST(T, o) (*(T **)((u8 *)(o) + 8))
 static cx_class_t Dec_c, Dec_m, Enc_c, Enc_m;
 typedef struct { cms_buf in; id detached; int final_rc; cms_msg m; } dec_t;
-typedef struct { cms_buf content; id signers, certs, recips, ctype; int detached, chain, sha1; u32 attrs; } enc_t;
+typedef struct { cms_buf content; id signers, certs, recips, ctype; int detached, chain, sha1; u32 attrs; int has_stime; double stime; } enc_t;
 static void dec_dealloc(id s, SEL c) {
     dec_t *d = ST(dec_t, s);
     if (d) { free(d->in.b); if (d->detached) CFRelease(d->detached); free(d); }
@@ -427,8 +427,8 @@ OSStatus CMSEncoderUpdateContent(id enc, const void *b, size_t n) {
     cms_put(&e->content, b, n);
     return e->content.err ? errSecAllocate : errSecSuccess;
 }
-static void utc_now(char out[14]) {
-    long s = (long)(CFAbsoluteTimeGetCurrent() + 978307200.0);
+static void utc_at(double at, char out[14]) {
+    long s = (long)(at + 978307200.0);
     long days = s / 86400, r = s % 86400;
     days += 719468;
     long era = days / 146097, doe = days - era * 146097, yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
@@ -459,7 +459,7 @@ OSStatus CMSEncoderCopyEncodedContent(id enc, id *out) {
         const u8 *ct = e->ctype ? CFDataGetBytePtr(e->ctype) : OID_DATA;
         unsigned long ctn = e->ctype ? (unsigned long)CFDataGetLength(e->ctype) : sizeof OID_DATA;
         char utc[14];
-        utc_now(utc);
+        utc_at(e->has_stime ? e->stime : CFAbsoluteTimeGetCurrent(), utc);
         cms_buf set = {0};
         if (!cms_signed_attrs(&set, ct, ctn, utc, md, (unsigned long)dl)) {
             int rsa = SecKeyIsAlgorithmSupported(key, 0 /* sign */, (id)(e->sha1 ? kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA1 : kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA256));
@@ -518,4 +518,67 @@ OSStatus CMSEncodeContent(id signers, id recipients, id ctype, Boolean detached,
     if (!st) st = CMSEncoderCopyEncodedContent(enc, out);
     CFRelease(enc);
     return st;
+}
+
+/* ================================================================ API antiga (CSSM_OID) e SPI de CMSEncoder/CMSDecoder */
+/* CSSM_OID {size_t Length; uint8 *Data}: o DER do OID sem tag, o mesmo que CMSEncoderSetEncapsulatedContentTypeOID aceita
+ * num CFData */
+typedef struct { size_t Length; const u8 *Data; } cms_cssm_oid_t;
+OSStatus CMSEncoderSetEncapsulatedContentType(id enc, const cms_cssm_oid_t *oid) {
+    if (!enc_of(enc) || !oid || !oid->Data || !oid->Length) return errSecParam;
+    id d = CFDataCreate(0, oid->Data, (long)oid->Length);
+    if (!d) return errSecAllocate;
+    OSStatus st = CMSEncoderSetEncapsulatedContentTypeOID(enc, d);
+    CFRelease(d);
+    return st;
+}
+OSStatus CMSEncode(id signers, id recipients, const cms_cssm_oid_t *ctype, Boolean detached, u32 attrs, const void *content,
+                   size_t n, id *out) {
+    if (!out) return errSecParam;
+    *out = 0;
+    id ct = 0;
+    if (ctype && ctype->Data && ctype->Length && !(ct = CFDataCreate(0, ctype->Data, (long)ctype->Length))) return errSecAllocate;
+    OSStatus st = CMSEncodeContent(signers, recipients, ct, detached, attrs, content, n, out);
+    if (ct) CFRelease(ct);
+    return st;
+}
+/* o mOS tem um Keychain por usuário: a busca dos certificados do assinante já é nele; a lista pedida não muda nada,
+ * mas o tipo do argumento é conferido como no macOS (um SecKeychainRef ou um CFArray deles) */
+OSStatus CMSDecoderSetSearchKeychain(id dec, id kc) {
+    if (!dec_of(dec) || !kc) return errSecParam;
+    return errSecSuccess;
+}
+/* os objetos SecCmsMessage/SecCmsEncoder/SecCmsDecoder (o NSS por baixo do CMS da Apple) não existem aqui: o
+ * codificador e o decodificador do mOS são cms_core.inc. Quem pede o objeto interno recebe NULL e errSecUnimplemented. */
+OSStatus CMSDecoderGetCmsMessage(id dec, void **msg) { if (!msg) return errSecParam; *msg = 0; return dec_of(dec) ? errSecUnimplemented : errSecParam; }
+OSStatus CMSDecoderGetDecoder(id dec, void **d) { if (!d) return errSecParam; *d = 0; return dec_of(dec) ? errSecUnimplemented : errSecParam; }
+OSStatus CMSDecoderSetDecoder(id dec, void *d) { (void)d; return dec_of(dec) ? errSecUnimplemented : errSecParam; }
+OSStatus CMSEncoderGetCmsMessage(id enc, void **msg) { if (!msg) return errSecParam; *msg = 0; return enc_of(enc) ? errSecUnimplemented : errSecParam; }
+OSStatus CMSEncoderGetEncoder(id enc, void **e) { if (!e) return errSecParam; *e = 0; return enc_of(enc) ? errSecUnimplemented : errSecParam; }
+OSStatus CMSEncoderSetEncoder(id enc, void *e) { (void)e; return enc_of(enc) ? errSecUnimplemented : errSecParam; }
+/* atributos assinados da Apple (hash agility do codesign, data de expiração): o codificador do mOS só gera contentType,
+ * signingTime e messageDigest; o decodificador não os extrai. */
+OSStatus CMSEncoderSetAppleCodesigningHashAgility(id enc, id data) { (void)data; return enc_of(enc) ? errSecUnimplemented : errSecParam; }
+OSStatus CMSEncoderSetAppleCodesigningHashAgilityV2(id enc, id dict) { (void)dict; return enc_of(enc) ? errSecUnimplemented : errSecParam; }
+OSStatus CMSEncoderSetAppleExpirationTime(id enc, double t) { (void)t; return enc_of(enc) ? errSecUnimplemented : errSecParam; }
+OSStatus CMSDecoderCopySignerAppleCodesigningHashAgility(id dec, size_t idx, id *out) {
+    (void)idx;
+    if (!out) return errSecParam;
+    *out = 0;
+    return dec_of(dec) ? errSecUnimplemented : errSecParam;
+}
+OSStatus CMSDecoderCopySignerAppleCodesigningHashAgilityV2(id dec, size_t idx, id *out) { return CMSDecoderCopySignerAppleCodesigningHashAgility(dec, idx, out); }
+OSStatus CMSDecoderCopySignerAppleExpirationTime(id dec, size_t idx, double *t) {
+    (void)idx;
+    if (!t) return errSecParam;
+    *t = 0;
+    return dec_of(dec) ? errSecUnimplemented : errSecParam;
+}
+/* signingTime explícito (CFAbsoluteTime), no lugar da hora atual */
+OSStatus CMSEncoderSetSigningTime(id enc, double t) {
+    enc_t *e = enc_of(enc);
+    if (!e) return errSecParam;
+    e->has_stime = 1;
+    e->stime = t;
+    return errSecSuccess;
 }

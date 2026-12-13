@@ -136,7 +136,8 @@ if [ -f "$dest/libswiftDispatch.dylib" ]; then
         -Xcc "-isystem$inc" -Xcc -Wno-nullability-completeness -Xcc -DMOS_SWIFT_OBJC=1 \
         -emit-module-path "$tmp/dispatch/Dispatch.swiftmodule" -o "$tmp/dispatch/Dispatch.o" \
         -module-link-name swiftDispatch -autolink-force-load -import-underlying-module \
-        "$sdk"/Dispatch/*.swift "$sdk"/Dispatch/Combine/*.swift > "$tmp/Dispatch.log" 2>&1 || {
+        "$sdk"/Dispatch/*.swift "$sdk"/Dispatch/Combine/*.swift \
+        "$root/.tools/swift-overlays-525/stdlib/public/Darwin/Dispatch/Private.swift" > "$tmp/Dispatch.log" 2>&1 || {
         grep -E ':[0-9]+:[0-9]+: error: |<unknown>:0: error: ' "$tmp/Dispatch.log" | head -25
         echo "Dispatch+Combine: FALHOU" >&2
         exit 1

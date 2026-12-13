@@ -3,6 +3,7 @@
 // Aqui os nomes reais (Darwin, ObjectiveC) são o certo: esta variante imita o SDK do macOS para binários da Apple.
 module Darwin [system] [extern_c] {
     umbrella header "mos_darwin.h"
+    header "mach/mach_vm.h"   // as mach_vm_* de 64 bits (cabeçalho do mOS: o zig não o traz)
     export *
     // submódulos que o swift-foundation importa (import Darwin.uuid...): recortes do guarda-chuva, sem cabeçalho próprio
     module C { module tgmath { header "tgmath.h" export * } }   // Darwin.C.tgmath, como no SDK: o <simd/math.h> e o _Differentiation

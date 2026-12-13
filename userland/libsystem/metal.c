@@ -90,6 +90,8 @@ CLASS(MTLCounterSampleBufferDescriptor) CLASS(MTLLinkedFunctions) CLASS(MTLBinar
 CLASS(MTLRasterizationRateMapDescriptor) CLASS(MTLResidencySetDescriptor) CLASS(MTLTileRenderPipelineDescriptor)
 CLASS(MTLTileRenderPipelineColorAttachmentDescriptor) CLASS(MTLTileRenderPipelineColorAttachmentDescriptorArray)
 CLASS(MTLRenderPassDescriptorArrayDummy)
+CLASS(MTLAccelerationStructurePassSampleBufferAttachmentDescriptor) CLASS(MTLAccelerationStructurePassSampleBufferAttachmentDescriptorArray)
+CLASS(MTLAccelerationStructureMotionCurveGeometryDescriptor)
 /* objetos exportados */
 CLASS(MTLCaptureManager) CLASS(MTLSharedEventListener) CLASS(MTLSharedEventHandle) CLASS(MTKView)
 CLASS(MTLVertexAttribute) CLASS(MTLAttribute) CLASS(MTLArgument) CLASS(MTLRenderPipelineReflection)
@@ -100,7 +102,10 @@ extern cx_class_t CALayer_c __asm__("OBJC_CLASS_$_CALayer");
 /* ---- objetos internos */
 SCLASS(MObj) SCLASS(MDev) SCLASS(MBuf) SCLASS(MTex) SCLASS(MSamp) SCLASS(MDss) SCLASS(MLib) SCLASS(MFunc)
 SCLASS(MRPipe) SCLASS(MCPipe) SCLASS(MQueue) SCLASS(MCB) SCLASS(MREnc) SCLASS(MCEnc) SCLASS(MBEnc) SCLASS(MFence)
-SCLASS(MEvent) SCLASS(MSEvent) SCLASS(MHeap) SCLASS(MDrawable) SCLASS(MScope) SCLASS(MArch) SCLASS(MErr)
+SCLASS(MEvent) SCLASS(MSEvent) SCLASS(MHeap) SCLASS(MDrawable) SCLASS(MErr)
+/* MTLCaptureScope e MTLArchitecture são classes públicas no macOS (o device e o MTLCaptureManager as devolvem) */
+cx_class_t MScope_c __asm__("OBJC_CLASS_$_MTLCaptureScope"); cx_class_t MScope_m __asm__("OBJC_METACLASS_$_MTLCaptureScope");
+cx_class_t MArch_c __asm__("OBJC_CLASS_$_MTLArchitecture"); cx_class_t MArch_m __asm__("OBJC_METACLASS_$_MTLArchitecture");
 
 /* ================================================================ utilidades */
 static id g_dev;
@@ -182,7 +187,7 @@ static void set_err(id *err, id e) { if (err) *err = e; }
 /* ================================================================ descritores genéricos */
 /* tipos: u (NSUInteger/enum), b (BOOL), f (float), d (double), o (objeto retido), w (objeto fraco),
  * O (objeto criado sob demanda), A (array indexado sob demanda), c (MTLClearColor), p (CGPoint/CGSize),
- * t (CATransform3D). Também usado pelo coreanimation.c (animações e camadas): cada classe tem a lista
+ * t (CATransform3D), r (struct de dois NSUInteger: NSRange, MTL4BufferRange), z (MTLSize). Também usado pelo coreanimation.c (animações e camadas): cada classe tem a lista
  * completa das suas propriedades, guardadas depois das ivars da superclasse, com um u64 de "já
  * inicializado" na frente (instâncias criadas sem -init, como as do +[CALayer layer], recebem os
  * valores padrão no primeiro acesso). */
@@ -196,7 +201,7 @@ typedef struct {
     cx_class_t *elem;        /* classes de array: elemento */
     void (*changed)(id self, const char *prop);
 } dclass_t;
-static dclass_t g_dc[160];
+static dclass_t g_dc[320];      /* metal.c, coreanimation.c e os mtl_*.c/ca_*.c (mtl_api_extra.c registra ~90) */
 static int g_ndc;
 typedef struct { cx_class_t *isa; cx_class_t *elem; id it[32]; } darr_t;
 
@@ -244,7 +249,10 @@ static double dg_d(id self, SEL c) { dclass_t *d = dc_of(self); int i = d ? dpro
 static mtl_cc_t dg_c(id self, SEL c) { dclass_t *d = dc_of(self); int i = d ? dprop(d, c) : -1; mtl_cc_t v = {0, 0, 0, 1}; if (i >= 0) memcpy(&v, dslot(self, d, i), sizeof v); return v; }
 typedef struct { double x, y; } dpt_t;
 typedef struct { double m[16]; } dt3_t;
+typedef struct { u64 a, b; } dr_t;
 static dpt_t dg_p(id self, SEL c) { dclass_t *d = dc_of(self); int i = d ? dprop(d, c) : -1; dpt_t v = {0, 0}; if (i >= 0) memcpy(&v, dslot(self, d, i), sizeof v); return v; }
+static dr_t dg_r(id self, SEL c) { dclass_t *d = dc_of(self); int i = d ? dprop(d, c) : -1; dr_t v = {0, 0}; if (i >= 0) memcpy(&v, dslot(self, d, i), sizeof v); return v; }
+static mtl_size_t dg_z(id self, SEL c) { dclass_t *d = dc_of(self); int i = d ? dprop(d, c) : -1; mtl_size_t v = {0, 0, 0}; if (i >= 0) memcpy(&v, dslot(self, d, i), sizeof v); return v; }
 static dt3_t dg_t(id self, SEL c) { dclass_t *d = dc_of(self); int i = d ? dprop(d, c) : -1; dt3_t v = {{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}}; if (i >= 0) memcpy(&v, dslot(self, d, i), sizeof v); return v; }
 static void ds_u(id self, SEL c, u64 v) {
     dclass_t *d = dc_of(self);
@@ -263,7 +271,7 @@ static void ds_u(id self, SEL c, u64 v) {
     dchanged(self, d, i);
 }
 #define DSET(fn, T) static void fn(id self, SEL c, T v) { dclass_t *d = dc_of(self); int i = d ? dprop(d, c) : -1; if (i < 0) return; memcpy(dslot(self, d, i), &v, sizeof v); dchanged(self, d, i); }
-DSET(ds_f, float) DSET(ds_d, double) DSET(ds_c, mtl_cc_t) DSET(ds_p, dpt_t) DSET(ds_t, dt3_t)
+DSET(ds_f, float) DSET(ds_d, double) DSET(ds_c, mtl_cc_t) DSET(ds_p, dpt_t) DSET(ds_t, dt3_t) DSET(ds_r, dr_t) DSET(ds_z, mtl_size_t)
 
 static void d_defaults(id self, dclass_t *d) {
     u64 *b = dbase(self, d);
@@ -388,7 +396,7 @@ void mtl_def_desc(cx_class_t *cls, cx_class_t *meta, const char *name, const psp
     for (; ps && ps[np].name; np++) {
         d->off[np] = slots;
         char t = ps[np].ty;
-        slots += t == 'c' ? 4 : t == 'p' ? 2 : t == 't' ? 16 : 1;
+        slots += t == 'c' ? 4 : t == 'p' || t == 'r' ? 2 : t == 't' ? 16 : t == 'z' ? 3 : 1;
     }
     d->np = np;
     d->nslots = slots;
@@ -396,8 +404,10 @@ void mtl_def_desc(cx_class_t *cls, cx_class_t *meta, const char *name, const psp
     for (int i = 0; i < np; i++) {
         const pspec_t *p = &ps[i];
         char t = p->ty;
-        void *g = t == 'f' ? (void *)dg_f : t == 'd' ? (void *)dg_d : t == 'c' ? (void *)dg_c : t == 'p' ? (void *)dg_p : t == 't' ? (void *)dg_t : (void *)dg_u;
-        void *s = t == 'f' ? (void *)ds_f : t == 'd' ? (void *)ds_d : t == 'c' ? (void *)ds_c : t == 'p' ? (void *)ds_p : t == 't' ? (void *)ds_t : (void *)ds_u;
+        void *g = t == 'f' ? (void *)dg_f : t == 'd' ? (void *)dg_d : t == 'c' ? (void *)dg_c : t == 'p' ? (void *)dg_p : t == 't' ? (void *)dg_t
+                : t == 'r' ? (void *)dg_r : t == 'z' ? (void *)dg_z : (void *)dg_u;
+        void *s = t == 'f' ? (void *)ds_f : t == 'd' ? (void *)ds_d : t == 'c' ? (void *)ds_c : t == 'p' ? (void *)ds_p : t == 't' ? (void *)ds_t
+                : t == 'r' ? (void *)ds_r : t == 'z' ? (void *)ds_z : (void *)ds_u;
         cx_add_method(cls, p->name, g);
         d->get[i] = sel_registerName(p->name);
         if (t == 'b') {
@@ -418,7 +428,9 @@ void mtl_def_desc(cx_class_t *cls, cx_class_t *meta, const char *name, const psp
     cx_add_method(cls, "reset", (void *)d_reset);
 }
 static void def_desc(cx_class_t *cls, cx_class_t *meta, const char *name, const pspec_t *ps) { mtl_def_desc(cls, meta, name, ps, 0, 0); }
-static void def_darr(cx_class_t *cls, cx_class_t *meta, const char *name, cx_class_t *elem) {
+void mtl_def_darr(cx_class_t *cls, cx_class_t *meta, const char *name, cx_class_t *elem);
+static void def_darr(cx_class_t *cls, cx_class_t *meta, const char *name, cx_class_t *elem) { mtl_def_darr(cls, meta, name, elem); }
+void mtl_def_darr(cx_class_t *cls, cx_class_t *meta, const char *name, cx_class_t *elem) {
     dclass_t *d = &g_dc[g_ndc++];
     d->cls = cls;
     d->elem = elem;
@@ -530,7 +542,9 @@ static const pspec_t ps_sbatt[] = {{"sampleBuffer", 'o'}, {"startOfVertexSampleI
 static const pspec_t ps_csbdesc[] = {{"counterSet", 'o'}, {"label", 'o'}, {"storageMode", 'u'}, {"sampleCount", 'u'}, P_END};
 static const pspec_t ps_linked[] = {{"functions", 'o'}, {"binaryFunctions", 'o'}, {"groups", 'o'}, {"privateFunctions", 'o'}, P_END};
 static const pspec_t ps_badesc[] = {{"url", 'o'}, P_END};
-static const pspec_t ps_rrmdesc[] = {{"label", 'o'}, {"layerCount", 'u'}, P_END};
+/* layers: MTLRasterizationRateLayerArray (mtl_api_extra.c), criado no primeiro acesso */
+extern cx_class_t MTLRasterizationRateLayerArray_c __asm__("OBJC_CLASS_$_MTLRasterizationRateLayerArray");
+static const pspec_t ps_rrmdesc[] = {{"label", 'o'}, {"layerCount", 'u'}, {"screenSize", 'z'}, {"layers", 'O', 0, 0, &MTLRasterizationRateLayerArray_c}, P_END};
 static const pspec_t ps_rsdesc[] = {{"label", 'o'}, {"initialCapacity", 'u'}, P_END};
 static pspec_t ps_tiledesc[] = {{"label", 'o'}, {"tileFunction", 'o'}, {"rasterSampleCount", 'u', 1}, {"colorAttachments", 'A'},
                                 {"threadgroupSizeMatchesTileSize", 'b'}, {"maxTotalThreadsPerThreadgroup", 'u'}, P_END};
@@ -552,6 +566,13 @@ static const pspec_t ps_ascurve[] = {{"controlPointBuffer", 'o'}, {"controlPoint
     {"controlPointFormat", 'u', 30}, {"radiusBuffer", 'o'}, {"radiusBufferOffset", 'u'}, {"radiusFormat", 'u', 28}, {"radiusStride", 'u', 4},
     {"indexBuffer", 'o'}, {"indexBufferOffset", 'u'}, {"indexType", 'u', 1}, {"segmentCount", 'u'}, {"segmentControlPointCount", 'u', 4},
     {"curveType", 'u'}, {"curveBasis", 'u'}, {"curveEndCaps", 'u'}, P_END};
+static const pspec_t ps_asmcurve[] = {{"controlPointBuffers", 'o'}, {"controlPointCount", 'u'}, {"controlPointStride", 'u'},
+    {"controlPointFormat", 'u', 30}, {"radiusBuffers", 'o'}, {"radiusFormat", 'u', 28}, {"radiusStride", 'u', 4},
+    {"indexBuffer", 'o'}, {"indexBufferOffset", 'u'}, {"indexType", 'u', 1}, {"segmentCount", 'u'}, {"segmentControlPointCount", 'u', 4},
+    {"curveType", 'u'}, {"curveBasis", 'u'}, {"curveEndCaps", 'u'}, P_END};
+/* padrão MTLCounterDontSample ((NSUInteger)-1), como no macOS */
+static const pspec_t ps_assbatt[] = {{"sampleBuffer", 'o'}, {"startOfEncoderSampleIndex", 'u', ~0ull}, {"endOfEncoderSampleIndex", 'u', ~0ull}, P_END};
+static pspec_t ps_aspass[] = {{"sampleBufferAttachments", 'A'}, P_END};
 static const pspec_t ps_asprim[] = {{"geometryDescriptors", 'o'}, {"motionStartBorderMode", 'u'}, {"motionEndBorderMode", 'u'},
     {"motionStartTime", 'f'}, {"motionEndTime", 'f', 0, 1.0}, {"motionKeyframeCount", 'u', 1}, P_END};
 static const pspec_t ps_asinst[] = {{"instanceDescriptorBuffer", 'o'}, {"instanceDescriptorBufferOffset", 'u'}, {"instanceDescriptorStride", 'u', 64},
@@ -2722,7 +2743,11 @@ void cx_metal_init(void) {
     CM(MTLVisibleFunctionTableDescriptor, "visibleFunctionTableDescriptor", dnew_ar);
     DESC(MTLMotionKeyframeData, ps_mkf);
     CM(MTLMotionKeyframeData, "data", dnew_ar);
-    DESC(MTLAccelerationStructurePassDescriptor, ps_none);
+    DESC(MTLAccelerationStructurePassSampleBufferAttachmentDescriptor, ps_assbatt);
+    DARR(MTLAccelerationStructurePassSampleBufferAttachmentDescriptorArray, MTLAccelerationStructurePassSampleBufferAttachmentDescriptor);
+    desc_arr_class(ps_aspass, "sampleBufferAttachments", &MTLAccelerationStructurePassSampleBufferAttachmentDescriptorArray_c);
+    DSUB(MTLAccelerationStructureMotionCurveGeometryDescriptor, ps_asmcurve, MTLAccelerationStructureGeometryDescriptor);
+    DESC(MTLAccelerationStructurePassDescriptor, ps_aspass);
     CM(MTLAccelerationStructurePassDescriptor, "accelerationStructurePassDescriptor", dnew_ar);
 #undef DSUB
     /* reflexão (vazios) */
@@ -2816,7 +2841,7 @@ void cx_metal_init(void) {
     M(MDev, "newBinaryArchiveWithDescriptor:error:", ret_nil); M(MDev, "newRasterizationRateMapWithDescriptor:", ret_nil);
     M(MDev, "newDynamicLibrary:error:", ret_nil); M(MDev, "newDynamicLibraryWithURL:error:", ret_nil);
     M(MDev, "newResidencySetWithDescriptor:error:", ret_nil); M(MDev, "newLogStateWithDescriptor:error:", ret_nil);
-    def_obj(&MArch_c, &MArch_m, "MTLSoftArchitecture", sizeof(mobj_t));
+    def_obj(&MArch_c, &MArch_m, "MTLArchitecture", sizeof(mobj_t));
     M(MArch, "name", ar_name);
 
     def_obj(&MBuf_c, &MBuf_m, "MTLSoftBuffer", sizeof(mbuf_t));
@@ -2881,7 +2906,7 @@ void cx_metal_init(void) {
     cx_define_class(&MSEvent_c, &MSEvent_m, "MTLSoftSharedEvent", &MEvent_c, 0);
     M(MSEvent, "notifyListener:atValue:block:", ev_notify); M(MSEvent, "newSharedEventHandle", ev_handle);
     M(MSEvent, "waitUntilSignaledValue:timeoutMS:", ev_wait);
-    def_obj(&MScope_c, &MScope_m, "MTLSoftCaptureScope", sizeof(mobj_t));
+    def_obj(&MScope_c, &MScope_m, "MTLCaptureScope", sizeof(mobj_t));
 
     def_obj(&MQueue_c, &MQueue_m, "MTLSoftCommandQueue", sizeof(mqueue_t));
     M(MQueue, "commandBuffer", q_cb); M(MQueue, "commandBufferWithUnretainedReferences", q_cb);
@@ -3038,6 +3063,10 @@ void cx_metal_init(void) {
     { void mtl_queue_log_register(cx_class_t *); mtl_queue_log_register(&MDev_c); }
     /* CAMetalDisplayLink (ca_metal_display_link.c): depois do CAMetalLayer e do CADisplayLink */
     { void ca_metal_display_link_register(void); ca_metal_display_link_register(); }
+    /* MTL4*, tensores, reflexão de tipos, stitching, rasterization rate, MTLIO e constantes (mtl_api_extra.c) */
+    { void mtl_api_extra_register(cx_class_t *); mtl_api_extra_register(&MDev_c); }
+    /* CARemoteLayerClient/Server, CAEAGLLayer, CAScrollLayer.scrollMode e as propriedades de EDR (ca_api_extra.c) */
+    { void ca_api_extra_register(void); ca_api_extra_register(); }
     mdev_t *d = (mdev_t *)cx_alloc_instance(&MDev_c);
     d->name = cx_str("mOS Software GPU");
     d->dev = (id)d;

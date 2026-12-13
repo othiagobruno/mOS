@@ -179,7 +179,7 @@ extension DispatchData {
 public struct DispatchDataIterator: IteratorProtocol, Sequence {
     internal let _data: DispatchData
     internal var _position: Int = 0
-    internal init(_data: DispatchData) { self._data = _data }
+    public init(_data: DispatchData) { self._data = _data }
     public mutating func next() -> UInt8? {
         guard _position < _data.count else { return nil }
         defer { _position += 1 }

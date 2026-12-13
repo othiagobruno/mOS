@@ -208,9 +208,12 @@ static void cmap_remove(void *table, const void *key) {
     if (!m || m->magic != MAP_MAGIC) return;
     for (u32 i = 0; i < m->n; i++) if (m->k[i] == key) { m->k[i] = m->k[m->n - 1]; m->v[i] = m->v[--m->n]; return; }
 }
+void *cx_nshash_insert_known_absent(void *table, const void *pointer);   /* fdn_hashtable_c.c: a API C pública */
+void cx_nshash_remove(void *table, const void *pointer);
 void *NSHashInsertKnownAbsent(void *table, const void *pointer) {
     cxmap_t *m = table;
-    if (!m || m->magic != HASH_MAGIC) return 0;
+    if (!m) return 0;
+    if (m->magic != HASH_MAGIC) return cx_nshash_insert_known_absent(table, pointer);   /* NSCreateHashTable ou NSHashTable */
     for (u32 i = 0; i < m->n; i++) if (m->k[i] == pointer) return (void *)m->k[i];
     map_put(m, pointer, pointer, 0);
     m->magic = HASH_MAGIC;
@@ -218,7 +221,8 @@ void *NSHashInsertKnownAbsent(void *table, const void *pointer) {
 }
 void NSHashRemove(void *table, const void *pointer) {
     cxmap_t *m = table;
-    if (!m || m->magic != HASH_MAGIC) return;
+    if (!m) return;
+    if (m->magic != HASH_MAGIC) { cx_nshash_remove(table, pointer); return; }
     u32 mag = m->magic;
     cmap_remove(m, pointer);
     m->magic = mag;

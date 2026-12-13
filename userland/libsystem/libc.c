@@ -806,7 +806,7 @@ static int a4_fill(void) {
 }
 void arc4random_buf(void *buf, size_t n) {
     u8 *o = buf;
-    while (__atomic_exchange_n(&a4_lk, 1, __ATOMIC_ACQUIRE)) __asm__ volatile("pause");
+    while (__atomic_exchange_n(&a4_lk, 1, __ATOMIC_ACQUIRE)) __builtin_ia32_pause();
     int pid = getpid();
     if (pid != a4_pid) { memset(a4_pool, 0, sizeof a4_pool); a4_avail = 0; a4_pid = pid; }
     while (n) {

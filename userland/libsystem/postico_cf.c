@@ -93,6 +93,38 @@ void CFBitVectorSetBitAtIndex(id bv, long i, u32 bit) {
     u8 *b = (u8 *)bv_count(bv) + 8;
     if (bit) b[i / 8] |= (u8)(0x80 >> (i % 8)); else b[i / 8] &= (u8)~(0x80 >> (i % 8));
 }
+/* o resto da API do CFBitVector, sobre as mesmas funções */
+#define CF_BIT_VECTOR_TYPEID 0x2D0   /* o objeto é um NSMutableData: o CFGetTypeID dele responde CFData */
+u64 CFBitVectorGetTypeID(void) { return CF_BIT_VECTOR_TYPEID; }
+u8 CFBitVectorContainsBit(id bv, bv_range_t r, u32 bit) { return CFBitVectorGetFirstIndexOfBit(bv, r, bit) >= 0; }
+id CFBitVectorCreateMutableCopy(void *alloc, long capacity, id bv) {
+    (void)alloc;
+    if (!bv) return 0;
+    id c = MSG0(id, bv, "mutableCopy");
+    if (c && capacity > CFBitVectorGetCount(c)) {
+        unsigned long need = 8 + (unsigned long)(capacity + 7) / 8;
+        if (MSG0(unsigned long, c, "length") < need) MSG(void, c, "setLength:", need);
+    }
+    return c;
+}
+void CFBitVectorFlipBitAtIndex(id bv, long i) {
+    if (!bv || i < 0 || i >= CFBitVectorGetCount(bv)) return;
+    CFBitVectorSetBitAtIndex(bv, i, CFBitVectorGetBitAtIndex(bv, i) ^ 1);
+}
+void CFBitVectorFlipBits(id bv, bv_range_t r) {
+    for (long i = r.loc; i < r.loc + r.len; i++) CFBitVectorFlipBitAtIndex(bv, i);
+}
+void CFBitVectorSetBits(id bv, bv_range_t r, u32 bit) {
+    if (!bv || r.loc < 0 || r.len <= 0) return;
+    for (long i = r.loc; i < r.loc + r.len; i++) CFBitVectorSetBitAtIndex(bv, i, bit & 1);
+}
+void CFBitVectorSetAllBits(id bv, u32 bit) {
+    if (!bv) return;
+    long n = CFBitVectorGetCount(bv);
+    u8 *b = (u8 *)bv_count(bv) + 8;
+    memset(b, (bit & 1) ? 0xFF : 0, (size_t)(n + 7) / 8);
+    if ((bit & 1) && (n & 7)) b[n / 8] &= (u8)(0xFF << (8 - (n & 7)));   /* bits além da contagem ficam 0 */
+}
 
 /* ---- outros */
 u8 CFPropertyListIsValid(id plist, long format) { (void)format; return plist != 0; }

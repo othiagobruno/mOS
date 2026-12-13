@@ -141,9 +141,12 @@ void mx_to_bgra8(mtex_t *src, u8 *dst, u64 dbpr);
 void mx_exec_cmd(cmd_t *c);
 void mx_signal_event(id ev, u64 v);
 
-/* propriedades genéricas (metal.c), também usadas pelo coreanimation.c */
+/* propriedades genéricas (metal.c), também usadas pelo coreanimation.c.
+ * tipos: u b f d o w O A c p t r z (ver o comentário dos descritores genéricos no metal.c) */
 typedef struct { const char *name; char ty; u64 def; double dd; cx_class_t *cls; } pspec_t;
 void mtl_def_desc(cx_class_t *cls, cx_class_t *meta, const char *name, const pspec_t *ps, cx_class_t *super, void (*changed)(id, const char *));
+/* array de descritores (objectAtIndexedSubscript:/setObject:atIndexedSubscript:, até 32 elementos criados sob demanda) */
+void mtl_def_darr(cx_class_t *cls, cx_class_t *meta, const char *name, cx_class_t *elem);
 u64 mtl_dget(id o, const char *name);
 double mtl_dgetd(id o, const char *name);
 float mtl_dgetf(id o, const char *name);

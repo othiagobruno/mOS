@@ -93,6 +93,48 @@ void CFBagGetValues(id o, const void **out) {
     for (int i = 0; i < b->bag.n; i++) for (int j = 0; j < b->bag.s[i].n; j++) out[k++] = b->bag.s[i].p;
 }
 const void *CFBagGetValue(id o, const void *v) { return CFBagGetCountOfValue(o, v) ? v : 0; }
+u8 CFBagGetValueIfPresent(id o, const void *cand, const void **out) {
+    if (!CFBagGetCountOfValue(o, cand)) return 0;
+    if (out) *out = cand;
+    return 1;
+}
+/* cada valor distinto uma vez por ocorrência, como o CFBagApplyFunction da Apple */
+void CFBagApplyFunction(id o, void (*fn)(const void *v, void *ctx), void *ctx) {
+    bag_o *b = as_bag(o);
+    if (!b || !fn) return;
+    for (int i = 0; i < b->bag.n; i++) for (int j = 0; j < b->bag.s[i].n; j++) fn(b->bag.s[i].p, ctx);
+}
+static id bag_copy(id o) {
+    bag_o *b = as_bag(o);
+    id c = CFBagCreate(0, 0, 0, 0);
+    bag_o *d = as_bag(c);
+    if (b && d) for (int i = 0; i < b->bag.n; i++) for (int j = 0; j < b->bag.s[i].n; j++) cf_bag_add(&d->bag, b->bag.s[i].p);
+    return c;
+}
+id CFBagCreateCopy(void *alloc, id o) { (void)alloc; return bag_copy(o); }
+id CFBagCreateMutableCopy(void *alloc, long cap, id o) { (void)alloc; (void)cap; return bag_copy(o); }
+/* Replace: só troca se o valor existe (a contagem fica); Set: troca ou acrescenta uma ocorrência */
+void CFBagReplaceValue(id o, const void *v) {
+    bag_o *b = as_bag(o);
+    int i = b ? cf_bag_find(&b->bag, v) : -1;
+    if (i >= 0) b->bag.s[i].p = v;
+}
+void CFBagSetValue(id o, const void *v) {
+    bag_o *b = as_bag(o);
+    if (!b) return;
+    int i = cf_bag_find(&b->bag, v);
+    if (i >= 0) b->bag.s[i].p = v;
+    else cf_bag_add(&b->bag, v);
+}
+long _CFBagGetUniqueCount(id o) { bag_o *b = as_bag(o); return b ? b->bag.n : 0; }
+u8 _CFBagIsMutable(id o) { return as_bag(o) != 0; }   /* o mOS guarda todo saco no mesmo objeto, mutável */
+/* a tabela cresce sozinha em cf_bag_add; reservar antes só evita realocações */
+void _CFBagSetCapacity(id o, long cap) {
+    bag_o *b = as_bag(o);
+    if (!b || cap <= b->bag.cap || cap > 0x7FFFFFF) return;
+    cf_bag_slot *ns = (cf_bag_slot *)realloc(b->bag.s, (size_t)cap * sizeof *ns);
+    if (ns) { b->bag.s = ns; b->bag.cap = (int)cap; }
+}
 
 static void box_free_payload(void *p) {
     any_t *a = p;

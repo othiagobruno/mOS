@@ -2,7 +2,7 @@
  * mOS libSystem — /usr/lib/libboringssl.dylib, parte libcrypto: fila de erros (ERR_*), memória e aleatoriedade
  * (OPENSSL_*, CRYPTO_memcmp, RAND_bytes), ex_data (CRYPTO_*_ex_data), BIO (arquivo, socket, memória só leitura e
  * métodos do app), BIGNUM (BN_*), resumos (EVP_Digest*, EVP_sha*), HMAC, EVP_CIPHER_CTX (ctrl/padding),
- * EVP_PKEY/RSA/EC_KEY e assinatura/verificação (EVP_DigestSign*/EVP_DigestVerify*).
+ * EVP_PKEY/RSA/EC_KEY e assinatura/verificação (EVP_DigestSign* e EVP_DigestVerify*).
  *
  * A semântica é a da API pública do BoringSSL (o macOS empacota um BoringSSL antigo com só ~460 nomes). Sem código
  * do BoringSSL: os resumos são os do CommonCrypto do mOS (commoncrypto.c, commoncrypto2.c) e RSA/ECDSA passam pelo

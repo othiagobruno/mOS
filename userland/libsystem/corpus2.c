@@ -420,9 +420,26 @@ void CFTreeApplyFunctionToChildren(c2tree_t *t, void (*f)(const void *, void *),
     for (c2tree_t *c = t->first; c; ) { c2tree_t *n = c->next; f(c, ctx); c = n; }
 }
 void *CFTreeFindRoot(c2tree_t *t) { return CFTreeGetRoot(t); }
+/* ordena os filhos diretos; o comparador recebe os nós filhos (CFTreeRef), como no CF. Inserção estável. */
+void CFTreeSortChildren(c2tree_t *t, long (*cmp)(const void *, const void *, void *), void *ctx) {
+    t = tree_of(t);
+    if (!t || !cmp || t->nchild < 2) return;
+    c2tree_t *sorted = 0, *c = t->first;
+    while (c) {
+        c2tree_t *n = c->next, **pp = &sorted;
+        while (*pp && cmp(*pp, c, ctx) <= 0) pp = &(*pp)->next;
+        c->next = *pp;
+        *pp = c;
+        c = n;
+    }
+    t->first = sorted;
+    for (c = sorted; c && c->next; c = c->next) { }
+    t->last = c;
+}
 
 /* ================================================================ Foundation */
-id NSZoneName(void *zone) { (void)zone; return cx_str("default"); }
+id cx_nszone_name(void *zone);   /* fdn_capi.c: o nome dado por NSSetZoneName a uma zona de NSCreateZone */
+id NSZoneName(void *zone) { id n = cx_nszone_name(zone); return n ? n : cx_str("default"); }
 BOOL NSShouldRetainWithZone(id obj, void *zone) { (void)obj; (void)zone; return YES; }
 KS(NSMetadataUbiquitousItemURLInLocalContainerKey, "NSMetadataUbiquitousItemURLInLocalContainerKey")
 KS(NSMetadataQueryUbiquitousDocumentsScope, "NSMetadataQueryUbiquitousDocumentsScope")
@@ -777,8 +794,7 @@ u8 SCNetworkConnectionStop(void *c, u8 force) { (void)c; (void)force; return 0; 
 int SCNetworkConnectionGetStatus(void *c) { (void)c; return -1; }       /* kSCNetworkConnectionInvalid */
 
 /* CFNetwork: o mDNS não roda no mOS, então os browsers não acham nada (e não há onde registrar cliente) */
-u8 CFNetServiceSetClient(void *svc, void *cb, void *ctx) { (void)svc; (void)ctx; return cb == 0; }
-void *CFNetServiceBrowserCreate(void *alloc, void *cb, void *ctx) { (void)alloc; (void)cb; (void)ctx; return 0; }
+/* CFNetServiceSetClient e CFNetServiceBrowserCreate: cfnet_netservice.c */
 
 /* ================================================================ libobjc */
 static struct { cx_class_t *c; int v; } cls_ver[64];

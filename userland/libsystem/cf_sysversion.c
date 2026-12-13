@@ -28,6 +28,8 @@ CFCONST(_kCFSystemVersionBuildVersionKey, "ProductBuildVersion")
 /* rótulos ("Version 14.0 (Build 23A344)"): o CF devolve as palavras, não os valores */
 CFCONST(_kCFSystemVersionProductVersionStringKey, "Version")
 CFCONST(_kCFSystemVersionBuildStringKey, "Build")
+/* chave da versão curta ("14.0") nos dicionários de versão que o CF monta para quem pergunta a versão do sistema */
+CFCONST(_kCFSystemVersionShortVersionStringKey, "ShortVersionString")
 
 extern const char kCFTypeDictionaryKeyCallBacks[];
 extern const char kCFTypeDictionaryValueCallBacks[];

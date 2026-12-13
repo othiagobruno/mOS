@@ -3,7 +3,7 @@
  * DriverKit.framework exporta para os drivers em espaço de usuário.
  *
  * Assinaturas do libkern: Init(ctx), Update(ctx, dados, tamanho em size_t) e Final(digest, ctx), todas void.
- * O cálculo é o do CommonCrypto do libSystem (CC_SHA256_* em commoncrypto.c, CC_SHA384_*/CC_SHA512_* em
+ * O cálculo é o do CommonCrypto do libSystem (CC_SHA256_* em commoncrypto.c, CC_SHA384_* e CC_SHA512_* em
  * commoncrypto2.c). O contexto do app (SHA256_CTX/SHA512_CTX, um ccdigest_ctx do corecrypto) tem 112 e 208 bytes;
  * o CC_SHA256_CTX (104) e o CC_SHA512_CTX (208) cabem nele, então o estado mora direto na memória do chamador.
  * O Update do CC recebe CC_LONG (32 bits): blocos maiores entram em pedaços.

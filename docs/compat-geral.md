@@ -106,6 +106,51 @@ mas ela só roda no Linux e o `tools/build-libswift-real.sh` não a refaz. No bu
    libSystem.
 5. **S5. Swift no arm64.** A mesma cadeia para os processos traduzidos pelo `a64rt` ([tradutor-arm64.md](tradutor-arm64.md)).
 
+#### Medido em 13 dez. 2026 (S1/S2, host Mac)
+
+Fonte da medição: o `tools/build-libswift-real.sh` inteiro, rodado do zero (`MOS_SWIFT_REBUILD=1`) numa cópia com
+saída fora do `build/`. Depois, `tools/sdk-cobertura.py --disco <saída>/dylib` contra os `.tbd` do MacOSX.sdk do
+Xcode instalado. Os números contam nomes exportados (presença). Nada disto rodou na VM: não se sabe ainda se um app
+Swift carrega e anda com estes dylibs.
+
+| dylib | nomes do SDK presentes |
+|---|---|
+| libswiftCore | 15.017 / 15.017 |
+| libswift_Concurrency | 1.343 / 1.343 |
+| libswiftSwiftOnoneSupport | 1.365 / 1.365 |
+| libswiftsimd | 1.550 / 1.550 (conferido nome a nome; o placar agregado mostrou 1.548) |
+| libswiftRemoteMirror | 444 / 444 |
+| libswiftDistributed | 274 / 274 |
+| libswiftDemangle | 238 / 238 |
+| libswiftDarwin | 154 / 154 |
+| libswift_DarwinFoundation1 / 2 / 3 | 132 / 132, 16 / 16, 7 / 7 |
+| libswiftObjectiveC | 81 / 81 |
+| libswift_Builtin_float | 23 / 23 |
+| libswift_Volatile | 13 / 13 |
+| libswiftDispatch | 619 / 749 |
+
+O que entrou para isso:
+- **libswiftCore**: as pré-especializações `Ts5` (`userland/sdk/swift-objc/Swift/Prespecializations.swift`), os tipos
+  de vetor do runtime, o `CommandLine.cpp` e os stubs `.m`. O `_swift_stdlib_CFStringCreateTaggedPointerString` vem do
+  `mos_runtime_stubs.c`.
+- **Darwin**: no formato do SDK do macOS 15+, quatro módulos com ABI `Darwin`. Os `_DarwinFoundation1/2/3` ficam em
+  `userland/sdk/swift-objc/_DarwinFoundation`, cada um sobre um módulo clang de base próprio. O `tgmath`, as `M_*`, o
+  `MachError` e os `TIOC*` vêm dos fontes 6.4.2 e 5.2.5.
+- **simd**: o overlay da Apple do fonte 5.2.5 mais o `SIMDMath.swift.gyb`, que é do mOS.
+- **Do fonte 6.4.2**: `_Volatile`, `SwiftOnoneSupport`, `Distributed` com o `DistributedActor.cpp`, e
+  `_Differentiation`. Este último não tem `.tbd` no SDK, então não entra no placar.
+- **libswiftRemoteMirror e libswiftDemangle**: C++ do fonte 6.4.2.
+- **Dispatch**: entrou o `Private.swift` do 5.2.5. O `DispatchData` e as fontes de dados do usuário são do mOS.
+- **ObjectiveC**: `objc_enumerateClasses`.
+
+O que falta no Swift:
+- **Dispatch, 130 nomes.** 87 são a conformidade `DispatchQueue: Combine.Scheduler`, que no SDK fica no Dispatch e
+  importa o Combine. O resto é `DispatchQueue.Attributes` das subclasses, `DispatchWorkloop`, os executores e
+  `DispatchIO.init`.
+- **libswiftRuntime**: 1.940 nomes, o `RuntimeModule` de backtrace.
+- **Overlays com 0% ou perto disso**: os e CoreFoundation estão em parte. Os overlays dos frameworks de mídia e de
+  sistema ficam com `tools/build-swift-overlays-sdk.sh`.
+
 ### E. Electron/Chromium: a superfície Darwin inteira
 
 O Electron Framework vem dentro de cada app, então ele não precisa ser reconstruído. Precisa estar completo o que ele

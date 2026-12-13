@@ -523,10 +523,4 @@ void SecTaskCopyTeamIdentifier(void) {}
 void SecTaskCreateWithAuditToken(void) {}
 void endfsent(void) {}
 void getfsent(void) {}
-void mach_port_guard(void) {}
-void mach_port_set_mscount(void) {}
-void mach_port_unguard(void) {}
 void setfsent(void) {}
-void vm_read(void) {}
-void xpc_dictionary_get_audit_token(void) {}
-void xpc_pipe_simpleroutine(void) {}
