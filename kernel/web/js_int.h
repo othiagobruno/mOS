@@ -366,6 +366,7 @@ u32    js_lengthof(jsv o);                  /* ToLength(o.length) (0 em exceçã
 
 /* conversões (JS_EXC / NULL em erro) */
 jsv    js_toprim(jsv v, int hint);           /* 0 padrão, 1 número, 2 string */
+jsv    js_ordinary_toprim(jsv v, int hint);  /* sem o Symbol.toPrimitive */
 double js_tonum(jsv v);                      /* NaN + exceção pendente: verifique js_pending() */
 jsv    js_tonumv(jsv v);
 jsstr *js_tostr(jsv v);
@@ -398,6 +399,8 @@ jsv    js_call(jsv f, jsv thisv, int argc, jsv *argv);
 jsv    js_construct(jsv f, int argc, jsv *argv, jsv newtarget);
 jsv    js_invoke(jsv obj, jsstr *name, int argc, jsv *argv);
 int    js_instanceof(jsv v, jsv ctor);      /* 1/0, -1 exceção */
+int    js_ordinary_hasinstance(jsv v, jsv ctor);   /* sem o Symbol.hasInstance */
+bool   js_is_default_hasinstance(jsv f);    /* é o Function.prototype[Symbol.hasInstance]? */
 
 /* entrada/saída do motor (pilha, orçamento) */
 /* execuções suspensas por diálogo bloqueante (js_core.c) */
@@ -412,6 +415,7 @@ void   js_leave(void);
 bool   js_check_stack(void);                /* false = estourou (exceção lançada) */
 void   js_set_budget(u32 ms);
 bool   js_tick_budget(void);                /* false = tempo esgotado (exceção ininterrompível lançada) */
+extern bool (*js_deadline_hook)(void);      /* prazo vencido: true = seguir (o gancho rearma J.deadline) */
 
 /* reinos */
 jsrealm *js_realm_new(void);
@@ -635,6 +639,10 @@ void   js_mark_page(struct js_page *p);
 extern void (*js_host_finalize_hook)(jsobj *o);
 extern int  (*js_host_delete_hook)(jsobj *o, jsstr *k);
 extern void (*js_host_keys_hook)(jsobj *o, jsobj *out);
+/* objetos de classe do JavaScriptCore: convertToType (ToPrimitive) e hasInstance (instanceof). *handled = false
+ * deixa o motor seguir o caminho normal */
+extern jsv (*js_host_toprim_hook)(jsobj *o, int hint, bool *handled);
+extern int (*js_host_hasinstance_hook)(jsobj *ctor, jsv v, bool *handled);
 extern u64 js_ref_xor;
 jsv    js_dom_get(jsobj *o, jsstr *k, bool *found);
 int    js_dom_set(jsobj *o, jsstr *k, jsv v);      /* 1 tratado, 0 não, -1 exceção */

@@ -64,6 +64,10 @@ D(JSObjectRef, JSObjectMakeTypedArrayWithBytesNoCopy, (JSContextRef, JSTypedArra
 D(JSTypedArrayType, JSValueGetTypedArrayType, (JSContextRef, JSValueRef, JSValueRef *))
 D(void *, JSObjectGetTypedArrayBytesPtr, (JSContextRef, JSObjectRef, JSValueRef *))
 D(unsigned long, JSObjectGetTypedArrayLength, (JSContextRef, JSObjectRef, JSValueRef *))
+D(void, JSContextGroupSetExecutionTimeLimit, (JSContextGroupRef, double, bool (*)(JSContextRef, void *), void *))
+D(void, JSContextGroupClearExecutionTimeLimit, (JSContextGroupRef))
+D(JSContextGroupRef, JSContextGetGroup, (JSContextRef))
+D(bool, JSValueIsInstanceOfConstructor, (JSContextRef, JSValueRef, JSObjectRef, JSValueRef *))
 extern const JSClassDefinition kJSClassDefinitionEmpty;
 
 static int ok, fail;
@@ -141,6 +145,25 @@ static JSObjectRef pt_ctor(JSContextRef c, JSObjectRef ctor, unsigned long n, co
     p->x = n ? (int)JSValueToNumber(c, a[0], exc) : 0;
     return JSObjectMake(c, g_pt, p);
 }
+/* convertToType e hasInstance: um "metro" que vira número/texto e reconhece instâncias com .metros */
+static JSValueRef m_conv(JSContextRef c, JSObjectRef o, JSType t, JSValueRef *exc) {
+    (void)o; (void)exc;
+    if (t == kJSTypeNumber) return JSValueMakeNumber(c, 100);
+    JSStringRef s = JSStringCreateWithUTF8CString("1 m");
+    JSValueRef r = JSValueMakeString(c, s);
+    JSStringRelease(s);
+    return r;
+}
+static bool m_hasinst(JSContextRef c, JSObjectRef ctor, JSValueRef v, JSValueRef *exc) {
+    (void)ctor;
+    if (JSValueGetType(c, v) != kJSTypeObject) return false;
+    JSStringRef k = JSStringCreateWithUTF8CString("metros");
+    JSValueRef r = JSObjectGetProperty(c, (JSObjectRef)v, k, exc);
+    JSStringRelease(k);
+    return JSValueGetType(c, r) == kJSTypeNumber;
+}
+static int g_term_calls;
+static bool term_cb(JSContextRef c, void *p) { (void)c; g_term_calls++; return g_term_calls >= *(int *)p; }
 static int g_dealloc;
 static void dealloc(void *bytes, void *ctxp) { (void)bytes; g_dealloc += *(int *)ctxp; }
 
@@ -291,6 +314,52 @@ int main(void) {
     JSStringRelease(tvs);
     ev("var feito = 0; Promise.resolve(3).then(function(v){ feito = v; });", NULL);
     EQ("feito", "3");
+    /* ---- convertToType e hasInstance */
+    JSClassDefinition md = kJSClassDefinitionEmpty;
+    md.className = "Metro";
+    md.convertToType = m_conv;
+    md.hasInstance = m_hasinst;
+    JSClassRef mc = JSClassCreate(&md);
+    JSObjectRef mo = JSObjectMake(ctx, mc, NULL);
+    JSStringRef mk = JSStringCreateWithUTF8CString("Metro");
+    JSObjectSetProperty(ctx, JSContextGetGlobalObject(ctx), mk, mo, 0, NULL);
+    JSStringRelease(mk);
+    EQ("Metro * 2", "200");
+    EQ("'' + `${Metro}`", "1 m");
+    EQ("String(Metro)", "1 m");
+    EQ("Metro + 1", "101");
+    EQ("({metros: 3}) instanceof Metro", "true");
+    EQ("({}) instanceof Metro", "false");
+    JSValueRef inst = ev("({metros: 1})", NULL);
+    CHECK(JSValueIsInstanceOfConstructor(ctx, inst, mo, NULL), "JSValueIsInstanceOfConstructor com hasInstance");
+    CHECK(JSValueToNumber(ctx, mo, NULL) == 100, "JSValueToNumber pelo convertToType");
+    JSClassRelease(mc);
+    /* ---- Symbol.toPrimitive e Symbol.hasInstance do próprio script (o motor passou a respeitar os dois) */
+    EQ("({[Symbol.toPrimitive](h){ return h; }}) + ''", "default");
+    EQ("`${{[Symbol.toPrimitive](h){ return h; }}}`", "string");
+    EQ("+{[Symbol.toPrimitive](h){ return h == 'number' ? 7 : 0; }}", "7");
+    EQ("(function(){ class Par { static [Symbol.hasInstance](n){ return n % 2 === 0; } } return (4 instanceof Par) + ',' + (3 instanceof Par); })()", "true,false");
+    EQ("(function(){ try { return ({}) instanceof {}; } catch (e) { return e instanceof TypeError; } })()", "true");
+    EQ("[] instanceof Array && !(({}) instanceof Array)", "true");
+    EQ("String(new Date(0).getTime() + 1)", "1");
+    /* ---- limite de tempo do grupo: sem callback termina; callback que pede 3 vezes deixa seguir 2 vezes */
+    JSContextGroupRef tg = JSContextGetGroup(ctx);
+    JSContextGroupSetExecutionTimeLimit(tg, 0.05, NULL, NULL);
+    JSValueRef texc = NULL;
+    JSValueRef tr = ev("for (;;) {} 1", &texc);
+    CHECK(!tr && texc, "laço infinito terminado pelo limite de tempo");
+    texc = NULL;
+    tr = ev("var pegou = 0; try { for (;;) {} } catch (e) { pegou = 1; }", &texc);
+    CHECK(!tr && texc, "o término não é pego pelo catch do script");
+    EQ("pegou", "0");
+    int quando = 3;
+    JSContextGroupSetExecutionTimeLimit(tg, 0.02, term_cb, &quando);
+    g_term_calls = 0;
+    texc = NULL;
+    tr = ev("for (;;) {} 1", &texc);
+    CHECK(!tr && texc && g_term_calls == 3, "callback consultado até pedir o fim: %d", g_term_calls);
+    JSContextGroupClearExecutionTimeLimit(tg);
+    EQ("(function(){ var n = 0; for (var i = 0; i < 2000000; i++) n += i & 1; return n; })()", "1000000");
     JSClassRelease(g_pt);
     JSGlobalContextRelease(ctx);
     printf("jsc_host: %d/%d ok\n", ok, ok + fail);
