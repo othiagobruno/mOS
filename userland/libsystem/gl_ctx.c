@@ -84,6 +84,9 @@ static const GLenum caps[] = {
     GL_MAP2_TEXTURE_COORD_3, GL_MAP2_TEXTURE_COORD_4, GL_MAP1_INDEX, GL_MAP2_INDEX, GL_VERTEX_PROGRAM_POINT_SIZE,
     GL_CLIP_PLANE0, GL_CLIP_PLANE1, GL_CLIP_PLANE2, GL_CLIP_PLANE3, GL_CLIP_PLANE4, GL_CLIP_PLANE5,
     GL_STENCIL_TEST_TWO_SIDE_EXT, GL_DEBUG_OUTPUT, GL_DEBUG_OUTPUT_SYNCHRONOUS, GL_VERTEX_PROGRAM_ARB, GL_FRAGMENT_PROGRAM_ARB,
+    /* ARB_imaging (gl_imaging.c) */
+    GL_COLOR_TABLE, GL_POST_CONVOLUTION_COLOR_TABLE, GL_POST_COLOR_MATRIX_COLOR_TABLE, GL_CONVOLUTION_1D, GL_CONVOLUTION_2D,
+    GL_SEPARABLE_2D, GL_HISTOGRAM, GL_MINMAX,
     0};
 /* capacidades por unidade de textura (compat): bit = base + unidade */
 static int tex_cap(GLenum cap) {
@@ -292,6 +295,7 @@ void gl_ctx_destroy(gl_ctx_t *C) {
     free(C->ext_list);
     { void gl_eval_free(gl_ctx_t *C); gl_eval_free(C); }
     { void gl_arb_free(gl_ctx_t *C); gl_arb_free(C); }
+    { void gl_imaging_free(gl_ctx_t *C); gl_imaging_free(C); }
     share_free(C);
     free(C);
 }
@@ -916,6 +920,7 @@ static int get_any(gl_ctx_t *C, GLenum p, gv_t *g) {
     case GL_BLEND: gb(g, 1, (u8[]){(u8)C->blend_on[0]}); return 1;
     }
     { long long dv; if (gl_debug_get(C, p, &dv)) { I1(dv); return 1; } }
+    { int gl_imaging_get(gl_ctx_t *, GLenum, float *); float iv; if (gl_imaging_get(C, p, &iv)) { gfv(g, 1, &iv); return 1; } }
     int b = cap_bit(C, p);
     if (b >= 0) { gb(g, 1, (u8[]){(u8)get_bit(C, b)}); return 1; }
     return 0;

@@ -1512,6 +1512,7 @@ void glPixelTransferf(GLenum p, GLfloat v) {
     case GL_ALPHA_BIAS: C->pmap_bias[3] = v; return;
     case GL_MAP_COLOR: case GL_MAP_STENCIL: case GL_INDEX_SHIFT: case GL_INDEX_OFFSET: case GL_DEPTH_SCALE: case GL_DEPTH_BIAS: return;
     }
+    { int gl_imaging_transfer(gl_ctx_t *, GLenum, float); if (gl_imaging_transfer(C, p, v)) return; }
     GLERR(GL_INVALID_ENUM, );
 }
 void glPixelTransferi(GLenum p, GLint v) { glPixelTransferf(p, (float)v); }
@@ -1553,6 +1554,14 @@ void glDrawPixels(GLsizei w, GLsizei h, GLenum f, GLenum ty, const void *px) {
     float *img = malloc((size_t)w * h * 16 + 1);
     if (!img) GLERR(GL_OUT_OF_MEMORY, );
     gl_unpack_pixels(C, w, h, 1, f, ty, src, dfmt, (u8 *)img, depth ? GL_DEPTH_COMPONENT : stencil ? GL_STENCIL_INDEX : GL_RGBA);
+    if (!depth && !stencil) {
+        /* escala/viés de glPixelTransfer e depois o estágio de imaging (ARB_imaging, gl_imaging.c),
+           que pode mudar o tamanho (convolução REDUCE) ou consumir os pixels (sink) */
+        int gl_imaging_apply(gl_ctx_t *C, float **pimg, int *pw, int *ph, int dims);
+        for (i64 i = 0; i < (i64)w * h; i++)
+            for (int k = 0; k < 4; k++) img[i * 4 + k] = img[i * 4 + k] * C->pmap_scale[k] + C->pmap_bias[k];
+        if (!gl_imaging_apply(C, &img, &w, &h, 2)) { free(img); return; }
+    }
     float zx = C->pzoom[0], zy = C->pzoom[1];
     for (int r = 0; r < h; r++)
         for (int c = 0; c < w; c++) {
@@ -1560,7 +1569,7 @@ void glDrawPixels(GLsizei w, GLsizei h, GLenum f, GLenum ty, const void *px) {
             float z = C->raster_pos[2];
             if (depth) { z = ((float *)img)[r * w + c]; memcpy(col, C->raster_col, 16); }
             else if (stencil) memcpy(col, C->raster_col, 16);
-            else for (int k = 0; k < 4; k++) col[k] = img[(r * w + c) * 4 + k] * C->pmap_scale[k] + C->pmap_bias[k];
+            else memcpy(col, img + (r * w + c) * 4, 16);
             int xa = (int)floor(C->raster_pos[0] + c * zx), xb = (int)floor(C->raster_pos[0] + (c + 1) * zx);
             int ya = (int)floor(C->raster_pos[1] + r * zy), yb = (int)floor(C->raster_pos[1] + (r + 1) * zy);
             if (xa > xb) { int t = xa; xa = xb; xb = t; }

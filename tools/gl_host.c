@@ -835,6 +835,7 @@ static void t_msaa(void) {
 }
 
 void gl_glsl_host_tests(int *fails, int *checks);
+void gl_glu_host_tests(int *fails, int *checks);   /* tools/gl_host_glu.c: imaging e GLU */
 int main(void) {
     t_clear_and_state();
     t_triangle_ffp();
@@ -850,6 +851,7 @@ int main(void) {
     t_aniso_ffp();
     t_msaa();
     gl_glsl_host_tests(&fails, &checks);
+    gl_glu_host_tests(&fails, &checks);
     printf("gl_host: %d/%d ok\n", checks - fails, checks);
     return fails != 0;
 }
