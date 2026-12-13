@@ -10,7 +10,7 @@
 #   tools/build-swiftui-objc.py --from Core        a partir de uma etapa
 #   tools/build-swiftui-objc.py --only UI --typecheck
 #   MOS_ARCH=arm64 tools/build-swiftui-objc.py     fatia arm64 (build/swift/objc-arm64, como build-swift-combine.sh)
-import argparse, hashlib, os, re, shutil, subprocess, sys, tarfile, time, urllib.request
+import argparse, hashlib, json, os, re, shutil, subprocess, sys, tarfile, time, urllib.request
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ARCH = os.environ.get('MOS_ARCH', 'x86_64')
@@ -657,6 +657,44 @@ __attribute__((constructor)) static void mos_witness_bridge(void) {
     return o
 
 
+def xcode_link_stubs(libs):
+    """As dylibs ligadas pelo zig exportam ___dso_handle e __mh_dylib_header. O ld do Xcode resolve então o ___dso_handle
+    do SwiftUI (referência do __cxa_atexit nos objetos C++, como o Graph.o) para o símbolo importado do libswiftCore, e o
+    link arm64 cai com "fixup error (kind=arm64_adrp_lo12) ... target '___dso_handle' does not have address". Liga contra
+    stubs .tbd (tapi stubify) sem esses dois símbolos: o ld sintetiza o ___dso_handle do próprio SwiftUI, como deve ser."""
+    if not shutil.which('xcrun'):
+        return libs
+    drop = {'___dso_handle', '__mh_dylib_header'}
+
+    def walk(o):
+        if isinstance(o, dict):
+            for k, v in o.items():
+                if isinstance(v, list) and all(isinstance(x, str) for x in v):
+                    o[k] = [x for x in v if x not in drop]
+                else:
+                    walk(v)
+        elif isinstance(o, list):
+            for x in o:
+                walk(x)
+
+    tdir = os.path.join(SUI, 'c', 'tbd')
+    os.makedirs(tdir, exist_ok=True)
+    out = []
+    for lib in libs:
+        tbd = os.path.join(tdir, os.path.basename(lib).rsplit('.', 1)[0] + '.tbd')
+        code, _ = run(['xcrun', 'tapi', 'stubify', os.path.realpath(lib), '-o', tbd])
+        try:
+            with open(tbd) as f:
+                d = json.load(f)
+            walk(d)
+            with open(tbd, 'w') as f:
+                json.dump(d, f)
+            out.append(tbd)
+        except (OSError, ValueError):
+            out.append(lib)      # sem stub: liga na dylib mesmo (o x86_64 passa; o arm64 pode cair como antes)
+    return out
+
+
 def stage_link():
     objs = []
     for r, ds, fs in os.walk(SUI):
@@ -697,7 +735,8 @@ def stage_link():
         log('SwiftUI.framework: o zig falhou (%d); repetindo com o clang++ do Xcode' % code)
         arch = 'arm64' if ZIGT.startswith(('aarch64', 'arm64')) else 'x86_64'
         code, txt = run(['xcrun', 'clang++', '-arch', arch, '-mmacosx-version-min=11', '-w', '-Wl,-not_for_dyld_shared_cache',
-                         '-shared', '-o', out, '-Wl,-install_name,' + install, '-Wl,-undefined,dynamic_lookup'] + objs + libs)
+                         '-shared', '-o', out, '-Wl,-install_name,' + install, '-Wl,-undefined,dynamic_lookup'] + objs
+                        + xcode_link_stubs(libs))
         if code and os.path.exists(out):
             os.remove(out)
     if code:
