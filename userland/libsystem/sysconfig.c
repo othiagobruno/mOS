@@ -46,6 +46,7 @@ void _SCErrorSet(int error) { sc_err = error; }
 /* SCCopyLastError: o SCError() embrulhado num CFError do domínio kCFErrorDomainSystemConfiguration */
 id CFErrorCreate(void *alloc, id domain, long code, id info);
 extern const void *kCFErrorDomainSystemConfiguration;            /* sc_schema.c */
+const char *SCErrorString(int status);
 id_ SCCopyLastError(void) {
     id info = MSG0(id, (id)cx_class_named("NSMutableDictionary"), "dictionary");
     MSG(void, info, "setObject:forKey:", cx_str(SCErrorString(sc_err)), cx_str("NSLocalizedDescription"));

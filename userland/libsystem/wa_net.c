@@ -34,6 +34,11 @@ static reach_t *reach_new(void) {
     }
     return (reach_t *)cx_alloc_instance(&reach_c);
 }
+/* o tipo CF é a classe dos alvos (a mesma que reach_new registra) */
+unsigned long SCNetworkReachabilityGetTypeID(void) {
+    if (!reach_ready) objc_release((id)reach_new());
+    return (unsigned long)(void *)&reach_c;
+}
 static reach_t *as_reach(id o) { return o && reach_ready && o->isa == &reach_c ? (reach_t *)o : 0; }
 static u32 reach_flags(const reach_t *r) {
     if (r->has_ip && (r->ip & 0xFF) == 127) return RF_REACHABLE | RF_LOCAL | RF_DIRECT;

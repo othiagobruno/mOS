@@ -356,7 +356,20 @@ id cx_tis_current_ime_source(void) {
     id path = MSG(id, paths, "objectForKey:", cx_str(sel));
     return path ? ime_source(cx_str(sel), path, YES, YES) : 0;
 }
-id TISCopyInputMethodKeyboardLayoutOverride(void) { return 0; }   /* os métodos de entrada usam o layout do teclado */
+/* layout que o método de entrada atual usa no lugar do teclado: só existe enquanto alguém o define (o mOS tem um
+ * layout de teclado; a troca vale para este processo, como o override do macOS vale para o método de entrada ativo) */
+static id tis_override;
+id TISCopyInputMethodKeyboardLayoutOverride(void) { return tis_override ? objc_retain(tis_override) : 0; }
+static BOOL is_keyboard(id src);
+OSStatus TISSetInputMethodKeyboardLayoutOverride(id layout) {
+    if (!layout || !is_keyboard(layout)) return paramErr;          /* só um layout de teclado serve de override */
+    if (!cx_tis_selected_ime()) return paramErr;                   /* sem método de entrada ativo não há o que sobrepor */
+    if (tis_override != layout) { if (tis_override) objc_release(tis_override); tis_override = objc_retain(layout); }
+    return 0;
+}
+/* as fontes de entrada do mOS são dicionários CF: o tipo é o deles, o mesmo que CFGetTypeID dá para uma fonte */
+u64 CFGetTypeID(id o);
+u64 TISInputSourceGetTypeID(void) { id s = tis_src(); return s ? CFGetTypeID(s) : 0; }
 id TISCopyCurrentASCIICapableKeyboardInputSource(void) { id s = tis_src(); return s ? objc_retain(s) : 0; }
 id TISCopyInputSourceForLanguage(id lang) { (void)lang; id s = tis_src(); return s ? objc_retain(s) : 0; }
 /* lista filtrada pelas propriedades pedidas (cada chave tem que bater com a da fonte) */

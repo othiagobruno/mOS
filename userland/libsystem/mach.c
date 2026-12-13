@@ -903,29 +903,6 @@ kern_return_t vm_deallocate(mach_port_t task, u64 addr, u64 size) { return mach_
 
 /* ---- IOKit mínimo: o mOS não tem registro de dispositivos nem notificações de energia.
  * MACH_PORT_NULL (0) é a resposta documentada de "não foi possível". */
-mach_port_t IORegisterForSystemPower(void *refcon, void **port_ref, void *callback, mach_port_t *notifier) {
-    (void)refcon; (void)callback;
-    if (port_ref) *port_ref = 0;
-    if (notifier) *notifier = 0;
-    return 0;
-}
-kern_return_t IODeregisterForSystemPower(mach_port_t *notifier) { (void)notifier; return KERN_SUCCESS; }
-kern_return_t IOAllowPowerChange(mach_port_t root, long id) { (void)root; (void)id; return KERN_SUCCESS; }
-void *IONotificationPortCreate(mach_port_t master) { (void)master; return 0; }
-void IONotificationPortDestroy(void *p) { (void)p; }
-void *IONotificationPortGetRunLoopSource(void *p) { (void)p; return 0; }
-mach_port_t IOServiceGetMatchingService(mach_port_t master, void *matching) { (void)master; (void)matching; return 0; }
-kern_return_t IOServiceGetMatchingServices(mach_port_t master, void *matching, mach_port_t *it) {
-    (void)master; (void)matching;
-    if (it) *it = 0;
-    return KERN_FAILURE;
-}
-void *IOServiceMatching(const char *name) { (void)name; return 0; }
-kern_return_t IOObjectRelease(mach_port_t o) { (void)o; return KERN_SUCCESS; }
-kern_return_t IOObjectRetain(mach_port_t o) { (void)o; return KERN_SUCCESS; }
-mach_port_t IOIteratorNext(mach_port_t it) { (void)it; return 0; }
-void *IORegistryEntryCreateCFProperty(mach_port_t e, void *key, void *alloc, u32 opts) { (void)e; (void)key; (void)alloc; (void)opts; return 0; }
-mach_port_t IORegistryGetRootEntry(mach_port_t master) { (void)master; return 0; }      /* sem registro: MACH_PORT_NULL */
 mach_port_t kIOMasterPortDefault = 0, kIOMainPortDefault = 0;
 /* A porta principal do IOKit é a padrão (0): as chamadas acima a aceitam como MACH_PORT_NULL. */
 kern_return_t IOMainPort(mach_port_t bootstrap, mach_port_t *main_port) {

@@ -312,7 +312,6 @@ Boolean SMJobBless(id_ domain, id_ label, void *auth, id_ *err) { (void)domain; 
 
 /* ---- IOKit: conexões com drivers (IOUserClient) não existem */
 #define kIOReturnUnsupported ((kern_return_t)0xE00002C7)
-kern_return_t IOServiceOpen(unsigned svc, unsigned task, unsigned type, unsigned *conn) { (void)svc; (void)task; (void)type; if (conn) *conn = 0; return kIOReturnUnsupported; }
 kern_return_t IOConnectCallMethod(unsigned c, unsigned sel, const u64 *in, unsigned nin, const void *sin, size_t sinl, u64 *out, unsigned *nout, void *sout, size_t *soutl) {
     (void)c; (void)sel; (void)in; (void)nin; (void)sin; (void)sinl; (void)out; (void)sout;
     if (nout) *nout = 0;

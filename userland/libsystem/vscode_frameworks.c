@@ -408,72 +408,10 @@ void *CGDataProviderCreateWithCFData(id data) {
 #define kIOReturnUnsupported ((int)0xE00002C7)
 #define kIOReturnNotFound ((int)0xE00002F0)
 typedef u32 io_object_t;
-id IORegistryEntrySearchCFProperty(io_object_t e, const char *plane, id key, void *alloc, u32 opts) { (void)e; (void)plane; (void)key; (void)alloc; (void)opts; return 0; }
-kern_return_t IORegistryEntryGetParentEntry(io_object_t e, const char *plane, io_object_t *p) { (void)e; (void)plane; if (p) *p = 0; return kIOReturnNotFound; }
-id IORegistryEntryIDMatching(u64 id_) { (void)id_; return CFDictionaryCreateMutable(0, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks); }
-id IOBSDNameMatching(u32 port, u32 opts, const char *name) { (void)port; (void)opts; (void)name; return CFDictionaryCreateMutable(0, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks); }
 kern_return_t IOCreatePlugInInterfaceForService(io_object_t s, id type, id iface, void ***plugin, i32 *score) { (void)s; (void)type; (void)iface; if (plugin) *plugin = 0; if (score) *score = 0; return kIOReturnUnsupported; }
-kern_return_t IOServiceAddMatchingNotification(void *port, const char *type, id match, void *cb, void *ref, io_object_t *it) {
-    (void)port; (void)type; (void)cb; (void)ref;
-    if (match) objc_release(match);         /* a função consome a referência do dicionário */
-    if (it) *it = 0;
-    return kIOReturnSuccess;
-}
-kern_return_t IOServiceAddInterestNotification(void *port, io_object_t s, const char *type, void *cb, void *ref, io_object_t *n) { (void)port; (void)s; (void)type; (void)cb; (void)ref; if (n) *n = 0; return kIOReturnSuccess; }
-void IONotificationPortSetDispatchQueue(void *port, void *q) { (void)port; (void)q; }
-kern_return_t IORegistryEntryGetRegistryEntryID(io_object_t e, u64 *id_) { if (id_) *id_ = e; return e ? kIOReturnSuccess : kIOReturnNotFound; }
-kern_return_t IORegistryEntryCreateIterator(io_object_t e, const char *plane, u32 opts, io_object_t *it) { (void)e; (void)plane; (void)opts; if (it) *it = 0; return kIOReturnSuccess; }
-u8 IOObjectConformsTo(io_object_t o, const char *name) { (void)o; (void)name; return 0; }
-kern_return_t IORegistryEntryCreateCFProperties(io_object_t e, id *props, void *alloc, u32 opts) { (void)e; (void)alloc; (void)opts; if (props) *props = CFDictionaryCreateMutable(0, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks); return kIOReturnSuccess; }
-kern_return_t IORegistryEntryGetName(io_object_t e, char *name) { (void)e; if (name) name[0] = 0; return kIOReturnSuccess; }
-kern_return_t IOServiceClose(u32 conn) { (void)conn; return kIOReturnSuccess; }
 /* HID: nenhum dispositivo além de teclado/mouse do sistema; o WebHID/gamepads ficam vazios */
 int IOHIDCheckAccess(u32 type) { (void)type; return 1; /* kIOHIDAccessTypeDenied */ }
-void *IOHIDManagerCreate(void *alloc, u32 opts) { (void)alloc; (void)opts; return token(); }
-u64 IOHIDManagerGetTypeID(void) { return 0x48494D; }
-void IOHIDManagerSetDeviceMatchingMultiple(void *m, id arr) { (void)m; (void)arr; }
-int IOHIDManagerOpen(void *m, u32 opts) { (void)m; (void)opts; return kIOReturnSuccess; }
-int IOHIDManagerClose(void *m, u32 opts) { (void)m; (void)opts; return kIOReturnSuccess; }
-void IOHIDManagerScheduleWithRunLoop(void *m, void *rl, id mode) { (void)m; (void)rl; (void)mode; }
-void IOHIDManagerUnscheduleFromRunLoop(void *m, void *rl, id mode) { (void)m; (void)rl; (void)mode; }
-void IOHIDManagerRegisterInputValueCallback(void *m, void *cb, void *ctx) { (void)m; (void)cb; (void)ctx; }
-void IOHIDManagerRegisterDeviceRemovalCallback(void *m, void *cb, void *ctx) { (void)m; (void)cb; (void)ctx; }
-void IOHIDManagerRegisterDeviceMatchingCallback(void *m, void *cb, void *ctx) { (void)m; (void)cb; (void)ctx; }
-void *IOHIDDeviceCreate(void *alloc, io_object_t s) { (void)alloc; (void)s; return 0; }
-int IOHIDDeviceOpen(void *d, u32 o) { (void)d; (void)o; return kIOReturnUnsupported; }
-int IOHIDDeviceClose(void *d, u32 o) { (void)d; (void)o; return kIOReturnSuccess; }
-void IOHIDDeviceScheduleWithRunLoop(void *d, void *rl, id mode) { (void)d; (void)rl; (void)mode; }
-void IOHIDDeviceUnscheduleFromRunLoop(void *d, void *rl, id mode) { (void)d; (void)rl; (void)mode; }
-void IOHIDDeviceRegisterInputReportCallback(void *d, u8 *rep, long len, void *cb, void *ctx) { (void)d; (void)rep; (void)len; (void)cb; (void)ctx; }
-int IOHIDDeviceSetReport(void *d, int type, long id_, const u8 *r, long len) { (void)d; (void)type; (void)id_; (void)r; (void)len; return kIOReturnUnsupported; }
-int IOHIDDeviceGetReport(void *d, int type, long id_, u8 *r, long *len) { (void)d; (void)type; (void)id_; (void)r; if (len) *len = 0; return kIOReturnUnsupported; }
-id IOHIDDeviceGetProperty(void *d, id key) { (void)d; (void)key; return 0; }
-io_object_t IOHIDDeviceGetService(void *d) { (void)d; return 0; }
-id IOHIDDeviceCopyMatchingElements(void *d, id match, u32 opts) { (void)d; (void)match; (void)opts; return empty_array(); }
-u32 IOHIDElementGetUsage(void *e) { (void)e; return 0; }
-u32 IOHIDElementGetUsagePage(void *e) { (void)e; return 0; }
-void *IOHIDElementGetParent(void *e) { (void)e; return 0; }
-int IOHIDElementGetType(void *e) { (void)e; return 0; }
-u32 IOHIDElementGetReportSize(void *e) { (void)e; return 0; }
-u32 IOHIDElementGetReportID(void *e) { (void)e; return 0; }
-long IOHIDElementGetLogicalMax(void *e) { (void)e; return 0; }
-long IOHIDElementGetLogicalMin(void *e) { (void)e; return 0; }
-void *IOHIDElementGetDevice(void *e) { (void)e; return 0; }
-long IOHIDValueGetIntegerValue(void *v) { (void)v; return 0; }
-const u8 *IOHIDValueGetBytePtr(void *v) { (void)v; return 0; }
-long IOHIDValueGetLength(void *v) { (void)v; return 0; }
-void *IOHIDValueGetElement(void *v) { (void)v; return 0; }
 /* energia: sem bateria (máquina na tomada) */
-id IOPSCopyPowerSourcesInfo(void) { return 0; }
-id IOPSCopyPowerSourcesList(id blob) { (void)blob; return empty_array(); }
-id IOPSGetPowerSourceDescription(id blob, id ps) { (void)blob; (void)ps; return 0; }
-void *IOPSNotificationCreateRunLoopSource(void *cb, void *ctx) { (void)cb; (void)ctx; return 0; }
-int IOPMAssertionCreateWithDescription(id type, id name, id details, id human, id loc, double timeout, id action, u32 *out) {
-    (void)type; (void)name; (void)details; (void)human; (void)loc; (void)timeout; (void)action;
-    static u32 next = 1;
-    if (out) *out = next++;
-    return kIOReturnSuccess;
-}
 
 /* ================================================================ Carbon / HIToolbox */
 /* GetCurrentKeyModifiers: appkit_carbon.c. Eventos, alvos, tratadores, fila e atalhos: carbon_events.c */

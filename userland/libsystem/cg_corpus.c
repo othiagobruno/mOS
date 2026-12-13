@@ -487,40 +487,6 @@ kern_return_t IODisplayGetIntegerRangeParameter(io_object_t s, u32 opts, id key,
 kern_return_t IODisplaySetIntegerParameter(io_object_t s, u32 opts, id key, i32 v) { (void)s; (void)opts; (void)key; (void)v; return kIOReturnUnsupported; }
 
 /* ---- IOKit: registro vazio (mach.c) */
-kern_return_t IORegistryEntryGetChildIterator(io_object_t e, const char *plane, io_object_t *it) { (void)e; (void)plane; if (it) *it = 0; return kIOReturnSuccess; }
-kern_return_t IORegistryEntryGetParentIterator(io_object_t e, const char *plane, io_object_t *it) { (void)e; (void)plane; if (it) *it = 0; return kIOReturnSuccess; }
-kern_return_t IORegistryEntryGetChildEntry(io_object_t e, const char *plane, io_object_t *child) { (void)e; (void)plane; if (child) *child = 0; return kIOReturnNoDevice; }
-kern_return_t IORegistryEntryGetPath(io_object_t e, const char *plane, char *path) {
-    if (!path) return kIOReturnBadArgument;
-    if (e != MOS_FB_SERVICE) { path[0] = 0; return kIOReturnBadArgument; }
-    const char *p = plane && plane[0] ? plane : "IOService";
-    size_t n = strlen(p);
-    if (n > 400) n = 400;
-    memcpy(path, p, n);
-    memcpy(path + n, ":/mOSFramebuffer", 17);
-    return kIOReturnSuccess;
-}
-kern_return_t IORegistryEntryInPlane(io_object_t e, const char *plane) { (void)plane; return e == MOS_FB_SERVICE; }
-u32 IOIteratorIsValid(io_object_t it) { (void)it; return 1; }
-void IOIteratorReset(io_object_t it) { (void)it; }
-u32 IOObjectIsEqualTo(io_object_t a, io_object_t b) { return a == b; }
-kern_return_t IOObjectGetClass(io_object_t o, char *name) {
-    if (!name) return kIOReturnBadArgument;
-    const char *c = o == MOS_FB_SERVICE ? "IOFramebuffer" : o ? "IOService" : "";
-    strncpy(name, c, 128);
-    return o ? kIOReturnSuccess : kIOReturnBadArgument;
-}
-id IOObjectCopyClass(io_object_t o) { return o ? objc_retain(o == MOS_FB_SERVICE ? cx_str("IOFramebuffer") : (id)cg_ioservice) : 0; }
-id IOObjectCopySuperclassForClass(id cls) { (void)cls; return 0; }
-u32 IOObjectGetRetainCount(io_object_t o) { return o ? 1 : 0; }
-u32 IOObjectGetKernelRetainCount(io_object_t o) { return o ? 1 : 0; }
-u32 IOObjectGetUserRetainCount(io_object_t o) { return o ? 1 : 0; }
-u32 IONotificationPortGetMachPort(void *p) { (void)p; return 0; }
-void IODispatchCalloutFromMessage(void *unused, void *msg, void *ref) { (void)unused; (void)msg; (void)ref; }
-kern_return_t IOKitWaitQuiet(u32 main, void *timeout) { (void)main; (void)timeout; return kIOReturnSuccess; }
-kern_return_t IOServiceAuthorize(io_object_t s, u32 opts) { (void)s; (void)opts; return kIOReturnSuccess; }
-kern_return_t IOServiceWaitQuiet(io_object_t s, void *timeout) { (void)s; (void)timeout; return kIOReturnSuccess; }
-kern_return_t IOServiceGetBusyState(io_object_t s, u32 *busy) { (void)s; if (busy) *busy = 0; return kIOReturnSuccess; }
 id IOServiceNameMatching(const char *name) {
     id d = CFDictionaryCreateMutable(0, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     if (d && name) MSG(void, d, "setObject:forKey:", cx_str(name), cx_str("IONameMatch"));
@@ -552,8 +518,6 @@ kern_return_t IOConnectMapMemory(u32 conn, u32 type, u32 task, u64 *addr, u64 *s
 kern_return_t IOConnectMapMemory64(u32 conn, u32 type, u32 task, u64 *addr, u64 *size, u32 opts) { return IOConnectMapMemory(conn, type, task, addr, size, opts); }
 kern_return_t IOConnectUnmapMemory(u32 conn, u32 type, u32 task, u64 addr) { (void)conn; (void)type; (void)task; (void)addr; return kIOReturnSuccess; }
 kern_return_t IOConnectUnmapMemory64(u32 conn, u32 type, u32 task, u64 addr) { (void)conn; (void)type; (void)task; (void)addr; return kIOReturnSuccess; }
-kern_return_t IOConnectAddRef(u32 conn) { (void)conn; return kIOReturnSuccess; }
-kern_return_t IOConnectRelease(u32 conn) { (void)conn; return kIOReturnSuccess; }
 
 /* ---- IOPowerSources: o mOS não lê bateria (sem ACPI _BST no userland); ligado na tomada */
 id IOPSGetProvidingPowerSourceType(id snapshot) { (void)snapshot; return (id)cg_ac_power; }
@@ -571,59 +535,7 @@ u32 IOPSCreateLimitedPowerNotification(void *cb, void *ctx) { (void)cb; (void)ct
 
 /* ---- IOHID: sem dispositivos HID para o app (o teclado e o mouse chegam como eventos do window server) */
 typedef struct { cx_class_t *isa; } hidobj_t;
-u64 IOHIDElementGetTypeID(void) { return 0x2C0; }
-u64 IOHIDDeviceGetTypeID(void) { return 0x2C1; }
-u64 IOHIDValueGetTypeID(void) { return 0x2C2; }
-u32 IOHIDElementGetCookie(void *e) { (void)e; return 0; }
-id IOHIDElementGetChildren(void *e) {
-    (void)e;
-    static id empty;
-    if (!empty) empty = objc_retain(MSG0(id, (id)cx_class_named("NSArray"), "array"));
-    return empty;
-}
-id IOHIDElementGetName(void *e) { (void)e; return 0; }
-u32 IOHIDElementGetCollectionType(void *e) { (void)e; return 0; }
-u32 IOHIDElementIsArray(void *e) { (void)e; return 0; }
-u32 IOHIDElementIsRelative(void *e) { (void)e; return 0; }
-u32 IOHIDElementIsVirtual(void *e) { (void)e; return 0; }
-u32 IOHIDElementHasNullState(void *e) { (void)e; return 0; }
-long IOHIDElementGetPhysicalMin(void *e) { (void)e; return 0; }
-long IOHIDElementGetPhysicalMax(void *e) { (void)e; return 0; }
-u32 IOHIDElementGetUnit(void *e) { (void)e; return 0; }
-u32 IOHIDElementGetUnitExponent(void *e) { (void)e; return 0; }
-u32 IOHIDElementGetReportCount(void *e) { (void)e; return 0; }
-id IOHIDElementGetProperty(void *e, id key) { (void)e; (void)key; return 0; }
-u8 IOHIDElementSetProperty(void *e, id key, id v) { (void)e; (void)key; (void)v; return 0; }
-kern_return_t IOHIDDeviceGetValue(void *dev, void *elem, void **value) {
-    (void)dev; (void)elem;
-    if (value) *value = 0;
-    return kIOReturnNoDevice;
-}
-kern_return_t IOHIDDeviceGetValueWithCallback(void *dev, void *elem, void **value, double t, void *cb, void *ctx) {
-    (void)t; (void)cb; (void)ctx;
-    return IOHIDDeviceGetValue(dev, elem, value);
-}
-kern_return_t IOHIDDeviceSetValue(void *dev, void *elem, void *value) { (void)dev; (void)elem; (void)value; return kIOReturnNoDevice; }
-void IOHIDDeviceRegisterInputValueCallback(void *dev, void *cb, void *ctx) { (void)dev; (void)cb; (void)ctx; }
-void IOHIDDeviceSetInputValueMatching(void *dev, id matching) { (void)dev; (void)matching; }
-void IOHIDDeviceSetInputValueMatchingMultiple(void *dev, id multiple) { (void)dev; (void)multiple; }
-u8 IOHIDDeviceConformsTo(void *dev, u32 page, u32 usage) { (void)dev; (void)page; (void)usage; return 0; }
-u8 IOHIDDeviceSetProperty(void *dev, id key, id v) { (void)dev; (void)key; (void)v; return 0; }
-void IOHIDDeviceSetDispatchQueue(void *dev, void *q) { (void)dev; (void)q; }
-void IOHIDDeviceActivate(void *dev) { (void)dev; }
-void IOHIDDeviceCancel(void *dev) { (void)dev; }
-void IOHIDDeviceSetCancelHandler(void *dev, void *h) { (void)dev; (void)h; }
-u64 IOHIDValueGetTimeStamp(void *v) { (void)v; return 0; }
-double IOHIDValueGetScaledValue(void *v, u32 type) { (void)v; (void)type; return 0; }
-void *IOHIDValueCreateWithIntegerValue(void *a, void *elem, u64 ts, long v) { (void)a; (void)elem; (void)ts; (void)v; return 0; }
-void IOHIDManagerSetInputValueMatching(void *m, id matching) { (void)m; (void)matching; }
-void IOHIDManagerSetInputValueMatchingMultiple(void *m, id multiple) { (void)m; (void)multiple; }
-void IOHIDManagerSetDispatchQueue(void *m, void *q) { (void)m; (void)q; }
-void IOHIDManagerActivate(void *m) { (void)m; }
-void IOHIDManagerCancel(void *m) { (void)m; }
-void IOHIDManagerSetCancelHandler(void *m, void *h) { (void)m; (void)h; }
-id IOHIDManagerGetProperty(void *m, id key) { (void)m; (void)key; return 0; }
-u8 IOHIDManagerSetProperty(void *m, id key, id v) { (void)m; (void)key; (void)v; return 0; }
+kern_return_t IOHIDDeviceGetValue(void *dev, void *elem, void **value);
 /* Caps Lock: o estado real vem do modificador que o AppKit acompanha (NSEventModifierFlagCapsLock) */
 kern_return_t IOHIDGetModifierLockState(u32 handle, i32 sel, u8 *state) {
     (void)handle;
@@ -750,17 +662,9 @@ CGError CGPostMouseEvent(cgpt_t p, u32 move, u32 count, u32 down, ...) {
 }
 
 /* ---- IOKit: o que sobrou do corpus */
-kern_return_t IORegistryEntrySetCFProperty(io_object_t e, id key, id v) { (void)e; (void)key; (void)v; return kIOReturnUnsupported; }
-kern_return_t IORegistryEntrySetCFProperties(io_object_t e, id props) { (void)e; (void)props; return kIOReturnUnsupported; }
 u64 IOHIDEventGetSenderID(void *ev) { (void)ev; return 0; }
 kern_return_t IOPMSleepSystem(u32 port) { (void)port; return kIOReturnUnsupported; }
 u32 IOPMFindPowerManagement(u32 main) { (void)main; return 0; }
-kern_return_t IOPMCopyAssertionsStatus(id *out) {
-    if (!out) return kIOReturnBadArgument;
-    *out = CFDictionaryCreateMutable(0, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
-    return kIOReturnSuccess;
-}
-void *IOHIDValueCreateWithBytes(void *alloc, void *elem, u64 ts, const u8 *bytes, long len) { (void)alloc; (void)elem; (void)ts; (void)bytes; (void)len; return 0; }
 kern_return_t IOHIDSetAccelerationWithKey(u32 h, id key, double v) { (void)h; (void)key; (void)v; return kIOReturnSuccess; }
 kern_return_t IOHIDGetAccelerationWithKey(u32 h, id key, double *v) { (void)h; (void)key; if (v) *v = 0.6875; return kIOReturnSuccess; }   /* padrão do macOS */
 /* acesso a monitorar a entrada (TCC kTCCServiceListenEvent) */

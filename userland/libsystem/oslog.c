@@ -258,20 +258,33 @@ void closelog(void) { sl_ident[0] = 0; sl_opt = 0; }
 int setlogmask(int mask) { int old = sl_mask; if (mask) sl_mask = mask; return old; }
 
 /* ---------------------------------------------------------------- asl(3) (obsoleto, mas ainda importado) */
-typedef struct { char magic[4]; int n; char *k[32], *v[32]; unsigned op[32]; } aslmsg_t;
-typedef struct { char magic[4]; char ident[64]; int opts, filter; } aslclient_t;
+#include "asl_tipos.h"   /* aslmsg_t, aslclient_t, aslresp_t: o mesmo layout em asl_obj.c */
 void *asl_open(const char *ident, const char *facility, unsigned opts) {
-    (void)facility;
     aslclient_t *c = calloc(1, sizeof *c);
     if (!c) return 0;
     memcpy(c->magic, "aslc", 4);
     if (ident) strlcpy(c->ident, ident, sizeof c->ident);
+    if (facility) strlcpy(c->facility, facility, sizeof c->facility);
     c->opts = (int)opts;
     c->filter = 0xff;
     return c;
 }
-void asl_close(void *c) { free(c); }
-void *asl_new(unsigned type) { (void)type; aslmsg_t *m = calloc(1, sizeof *m); if (m) memcpy(m->magic, "aslm", 4); return m; }
+void asl_close(void *c_) {
+    aslclient_t *c = c_;
+    if (!c) return;
+    for (int i = 0; i < c->nsaidas; i++) { free(c->saidas[i].fmt_msg); free(c->saidas[i].fmt_tempo); }
+    free(c);
+}
+void *cx_asl_nova_lista(void);
+/* ASL_TYPE_LIST (2) cria uma lista vazia e ASL_TYPE_CLIENT (5) um cliente, como no macOS 10.10+ */
+void *asl_new(unsigned type) {
+    if (type == 2) return cx_asl_nova_lista();
+    if (type == 5) return asl_open(0, 0, 0);
+    if (type > 1) return 0;
+    aslmsg_t *m = calloc(1, sizeof *m);
+    if (m) { memcpy(m->magic, "aslm", 4); m->tipo = type; }
+    return m;
+}
 /* asl_set_query: o mesmo par chave/valor, com o operador de comparação (ASL_QUERY_OP_*) que o asl_search usa */
 int asl_set_query(void *msg, const char *key, const char *val, unsigned op) {
     aslmsg_t *m = msg;
@@ -298,7 +311,9 @@ void asl_free(void *msg) {
     free(m);
 }
 void aslresponse_free(void *r);
+int cx_asl_solta_ref(void *o);
 void asl_release(void *o) {
+    if (cx_asl_solta_ref(o)) return;   /* ainda há referências de asl_retain */
     if (o && !memcmp(o, "aslm", 4)) asl_free(o);
     else if (o && !memcmp(o, "aslc", 4)) asl_close(o);
     else if (o && !memcmp(o, "aslr", 4)) aslresponse_free(o);
@@ -315,6 +330,10 @@ int asl_vlog(void *client, void *msg, int level, const char *fmt, va_list ap) {
     send_log(prio_type(level), 1u | (unsigned)(level & 7) << 8, fac ? fac : "", sender ? sender : "", b, (size_t)(n < (int)sizeof b ? n : (int)sizeof b - 1));
     asl_guarda(c, msg, level, b);
     if (c && (c->opts & 1 /* ASL_OPT_STDERR */)) { write(2, b, strlen(b)); write(2, "\n", 1); }
+    if (c && c->nsaidas) {
+        void cx_asl_escreve_saidas(void *client, void *msg, int level, const char *texto);
+        cx_asl_escreve_saidas(c, msg, level, b);
+    }
     return 0;
 }
 int asl_log(void *client, void *msg, int level, const char *fmt, ...) { va_list ap; va_start(ap, fmt); int r = asl_vlog(client, msg, level, fmt, ap); va_end(ap); return r; }
@@ -325,9 +344,33 @@ int asl_send(void *client, void *msg) {
     return asl_log(client, msg, level, "%s", t ? t : "");
 }
 int asl_set_filter(void *client, int f) { aslclient_t *c = client; int old = c ? c->filter : 0xff; if (c) c->filter = f; return old; }
-int asl_add_log_file(void *client, int fd) { (void)client; (void)fd; return 0; }
-int asl_add_output_file(void *client, int fd, const char *mf, const char *tf, int filter, int encoding) { (void)client; (void)fd; (void)mf; (void)tf; (void)filter; (void)encoding; return 0; }
-int asl_remove_log_file(void *client, int fd) { (void)client; (void)fd; return 0; }
+/* saídas do cliente: cada mensagem de asl_log que passa no filtro do descritor é formatada (asl_format) e escrita nele */
+int asl_add_output_file(void *client, int fd, const char *mf, const char *tf, int filter, int encoding) {
+    aslclient_t *c = client;
+    if (!c || memcmp(c->magic, "aslc", 4) || fd < 0) return -1;
+    asl_saida_t *s = 0;
+    for (int i = 0; i < c->nsaidas; i++) if (c->saidas[i].fd == fd) s = &c->saidas[i];
+    if (!s) { if (c->nsaidas == 8) return -1; s = &c->saidas[c->nsaidas++]; memset(s, 0, sizeof *s); }
+    else { free(s->fmt_msg); free(s->fmt_tempo); }
+    s->fd = fd;
+    s->filtro = filter ? filter : 0xff;
+    s->fmt_msg = strdup(mf ? mf : "std");
+    s->fmt_tempo = strdup(tf ? tf : "lcl");
+    s->cod = (unsigned)encoding;
+    return 0;
+}
+/* asl_add_log_file: formato "std", tempo local, filtro até DEBUG e codificação segura (o que asl.h documenta) */
+int asl_add_log_file(void *client, int fd) { return asl_add_output_file(client, fd, "std", "lcl", 0xff, 1); }
+int asl_remove_log_file(void *client, int fd) {
+    aslclient_t *c = client;
+    if (!c || memcmp(c->magic, "aslc", 4)) return -1;
+    for (int i = 0; i < c->nsaidas; i++) if (c->saidas[i].fd == fd) {
+        free(c->saidas[i].fmt_msg); free(c->saidas[i].fmt_tempo);
+        c->saidas[i] = c->saidas[--c->nsaidas];
+        return 0;
+    }
+    return -1;
+}
 
 /* asl_search: o banco do ASL no mOS é o do processo. As últimas ASL_GUARDA mensagens que ele mandou por asl_log/asl_send
  * ficam aqui (chaves Time, PID, Sender, Facility, Level, Message, ASLMessageID) e a consulta compara cada chave com o
@@ -336,7 +379,6 @@ int asl_remove_log_file(void *client, int fd) { (void)client; (void)fd; return 0
 static aslmsg_t *asl_store[ASL_GUARDA];
 static unsigned long asl_next_id = 1;
 static volatile int asl_lk;
-typedef struct { char magic[4]; int n, i; aslmsg_t **m; } aslresp_t;
 static aslmsg_t *asl_copia(const aslmsg_t *s) {
     aslmsg_t *d = calloc(1, sizeof *d);
     if (!d) return 0;
@@ -411,6 +453,14 @@ static int asl_casa(const char *v, const char *q, unsigned op) {
     default: return r == 0;
     }
 }
+/* para asl_obj.c (asl_match, asl_append): a mesma comparação e a mesma cópia */
+int cx_asl_casa(const char *v, const char *q, unsigned op) { return asl_casa(v, q, op); }
+void *cx_asl_copia(const void *m) {
+    if (!m || memcmp(m, "aslm", 4)) return 0;
+    aslmsg_t *d = asl_copia(m);
+    if (d) d->tipo = ((const aslmsg_t *)m)->tipo;
+    return d;
+}
 void *asl_search(void *client, void *query) {
     (void)client;
     aslmsg_t *q = query && !memcmp(query, "aslm", 4) ? query : 0;
@@ -419,6 +469,7 @@ void *asl_search(void *client, void *query) {
     memcpy(r->magic, "aslr", 4);
     r->m = calloc(ASL_GUARDA, sizeof *r->m);
     if (!r->m) { free(r); return 0; }
+    r->cap = ASL_GUARDA;
     while (__sync_lock_test_and_set(&asl_lk, 1)) sched_yield();
     unsigned long ini = asl_next_id > ASL_GUARDA ? asl_next_id - ASL_GUARDA : 1;
     for (unsigned long id = ini; id < asl_next_id; id++) {

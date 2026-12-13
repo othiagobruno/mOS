@@ -364,7 +364,6 @@ static int pf_put(void *p, const char *path, id value) {
     int r = pf_comp(&q, comp, sizeof comp);
     if (r <= 0) return sc_fail(kSCStatusInvalidArgument);          /* a raiz não se grava por caminho */
     for (;;) {
-        const char *save = q;
         int more = pf_comp(&q, next, sizeof next);
         if (more < 0) return sc_fail(kSCStatusInvalidArgument);
         if (!more) break;
@@ -375,7 +374,6 @@ static int pf_put(void *p, const char *path, id value) {
         objc_release(m);
         parent = m;
         memcpy(comp, next, sizeof comp);
-        (void)save;
     }
     if (value) MSG(void, parent, "setObject:forKey:", value, cx_str(comp));
     else {
@@ -411,20 +409,27 @@ u8 SCPreferencesPathSetLink(void *p, id path, id link) {
 }
 u8 SCPreferencesPathRemoveValue(void *p, id path) { return path ? (u8)pf_put(p, cx_cstr(path), 0) : sc_fail(kSCStatusInvalidArgument); }
 /* filho novo com nome de UUID sob o prefixo (como o configd faz com os serviços e conjuntos) */
-id CFUUIDCreate(void *alloc);
-id CFUUIDCreateString(void *alloc, id uuid);
+void uuid_generate_random(unsigned char *u);
+static void uuid_text(char out[37]) {
+    unsigned char u[16];
+    static const char h[] = "0123456789ABCDEF";
+    uuid_generate_random(u);
+    int k = 0;
+    for (int b = 0; b < 16; b++) {
+        if (b == 4 || b == 6 || b == 8 || b == 10) out[k++] = '-';
+        out[k++] = h[u[b] >> 4]; out[k++] = h[u[b] & 15];
+    }
+    out[k] = 0;
+}
 id SCPreferencesPathCreateUniqueChild(void *p, id prefix) {
     if (!is_pref(p) || !prefix) { _SCErrorSet(kSCStatusInvalidArgument); return 0; }
     const char *pre = cx_cstr(prefix);
     id parent = pf_get(PF(p)->dict, pre, 1, 0);
     if (parent && !is_dict(parent)) { _SCErrorSet(kSCStatusFailed); return 0; }
     for (int tries = 0; tries < 8; tries++) {
-        id u = CFUUIDCreate(0), us = u ? CFUUIDCreateString(0, u) : 0;
-        objc_release(u);
-        if (!us) break;
-        char b[512];
-        snprintf(b, sizeof b, "%s%s%s", pre, pre[0] && pre[strlen(pre) - 1] == '/' ? "" : "/", cx_cstr(us));
-        objc_release(us);
+        char us[37], b[512];
+        uuid_text(us);
+        snprintf(b, sizeof b, "%s%s%s", pre, pre[0] && pre[strlen(pre) - 1] == '/' ? "" : "/", us);
         if (pf_get(PF(p)->dict, b, 0, 0)) continue;
         id d = mdict();
         int ok = pf_put(p, b, d);
@@ -640,14 +645,12 @@ id SCNetworkServiceCopyProtocols(void *s) {
     }
     return a;
 }
-/* SCNetworkServiceCopyProtocol e SCNetworkProtocolGetConfiguration: o corpus2.c ainda tem as versões que devolvem
- * NULL; estas são fracas e passam a valer quando aquelas saírem */
-__attribute__((weak)) void *SCNetworkServiceCopyProtocol(void *s, id type) {
+void *SCNetworkServiceCopyProtocol(void *s, id type) {
     if (!is_svc(s) || !type || !proto_known(cx_cstr(type))) { _SCErrorSet(kSCStatusInvalidArgument); return 0; }
     if (!svc_has_proto((id)s, cx_cstr(type))) { _SCErrorSet(kSCStatusNoKey); return 0; }
     return proto_new((id)s, cx_cstr(type));
 }
-__attribute__((weak)) id SCNetworkProtocolGetConfiguration(void *pr) {
+id SCNetworkProtocolGetConfiguration(void *pr) {
     if (!is_proto(pr)) { _SCErrorSet(kSCStatusInvalidArgument); return 0; }
     id s = PR(pr)->service;
     if (SV(s)->prefs) {
@@ -841,8 +844,9 @@ u8 SCNetworkInterfaceForceConfigurationRefresh(void *i) {
 }
 /* kSCNetworkInterfaceIPv4 e kSCNetworkInterfaceLoopback: objetos estáticos da classe das interfaces (como o
  * __kCFBooleanTrue do foundation.c); só valem depois do sc_init, que toda função daqui chama */
-static MOSSCNetworkInterface_t sc_if_ipv4 = {&MOSSCNetworkInterface_c, {"", "", 0, 0, 0, 0, 0, 0, {0}, 0, 0, {0}, {0}, 0, 0, 0, 0, 0, 0, 0}};
-static MOSSCNetworkInterface_t sc_if_lo = {&MOSSCNetworkInterface_c, {"lo0", "", 1, 0, 1, 0, 1, 1, {0}, 0x0100007Fu, 0xFFu, {0}, {0}, 0, 0, 0, 0, 0, 0, 0}};
+static MOSSCNetworkInterface_t sc_if_ipv4 = {.isa = &MOSSCNetworkInterface_c, .f = {.bsd = ""}};
+/* lo0 = 127.0.0.1/8; ip e máscara na ordem de rede, como o cx_netif_list entrega */
+static MOSSCNetworkInterface_t sc_if_lo = {.isa = &MOSSCNetworkInterface_c, .f = {.bsd = "lo0", .loopback = 1, .link = 1, .active = 1, .ip = 0x0100007Fu, .mask = 0xFFu}};
 const void *kSCNetworkInterfaceIPv4 = &sc_if_ipv4;
 const void *kSCNetworkInterfaceLoopback = &sc_if_lo;
 

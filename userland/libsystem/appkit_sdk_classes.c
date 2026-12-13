@@ -29,6 +29,8 @@ void objc_setAssociatedObject(id obj, const void *key, id value, u64 policy);
 id objc_getAssociatedObject(id obj, const void *key);
 IMP class_getMethodImplementation(cx_class_t *c, SEL s);
 const char *sel_getName(SEL s);
+const char *class_getName(cx_class_t *c);
+cx_class_t *class_getSuperclass(cx_class_t *c);
 id cx_color(double r, double g, double b, double a);
 void *_Block_copy(const void *b);
 void _Block_release(const void *b);

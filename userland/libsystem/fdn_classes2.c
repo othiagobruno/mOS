@@ -437,4 +437,5 @@ void cx_fdn_classes2_init(void) {
     M("MIMETypeForExtension:", ftm_mime_for_ext); M("preferredExtensionForMIMEType:", ftm_ext_for_mime);
     M("extensionsForMIMEType:", ftm_exts_for_mime);
 #undef M
+    { extern void cx_fdn_classes_sdk_init(void); cx_fdn_classes_sdk_init(); }   /* fdn_classes_sdk.c */
 }

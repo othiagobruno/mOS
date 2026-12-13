@@ -1203,6 +1203,55 @@ OSStatus SecKeychainItemCopyAccess(id_ item, id_ *access) {
     *access = str_n("mOS-access", 10);
     return errSecSuccess;
 }
+/* trocar a ACL: aceita se o item existe; como não há ACL por aplicativo, o acesso de todos os apps do usuário continua */
+OSStatus SecKeychainItemSetAccess(id_ item, id_ access) {
+    if (!access) return errSecParam;
+    lock(); load();
+    kitem_t *it = item_from_ref(item);
+    unlock();
+    return it ? errSecSuccess : errSecItemNotFound;
+}
+/* referência persistente: o CFData com os bytes da referência do item ("mOS-keychain-item:<id>"), a mesma que
+ * SecItemCopyMatching devolve com kSecReturnPersistentRef; o id do item não muda quando ele é regravado */
+OSStatus SecKeychainItemCreatePersistentReference(id_ item, id_ *pref) {
+    if (!pref) return errSecParam;
+    *pref = 0;
+    lock(); load();
+    kitem_t *it = item_from_ref(item);
+    id_ r = it ? item_ref(it) : 0;
+    unlock();
+    if (!r) return errSecItemNotFound;
+    const char *s = utf8(r);
+    *pref = s ? cx_data_new((const u8 *)s, strlen(s)) : 0;
+    CFRelease(r);
+    return *pref ? errSecSuccess : errSecAllocate;
+}
+OSStatus SecKeychainItemCopyFromPersistentReference(id_ pref, id_ *item) {
+    if (!pref || !item) return errSecParam;
+    *item = 0;
+    u32 n = 0;
+    const u8 *b = val_bytes(pref, &n);                      /* CFData (ou o CFString de kSecReturnPersistentRef) */
+    if (!b || !n || n > 64) return errSecParam;
+    id_ ref = str_n((const char *)b, n);
+    lock(); load();
+    kitem_t *it = item_from_ref(ref);
+    unlock();
+    if (!it) { CFRelease(ref); return errSecItemNotFound; }
+    *item = ref;
+    return errSecSuccess;
+}
+/* o Keychain do mOS não é um banco CSSM_DL: não há CSSM_DL_DB_HANDLE nem CSSM_DB_UNIQUE_RECORD para entregar */
+typedef struct { long DLHandle, DBHandle; } dldb_handle_t;    /* CSSM_DL_DB_HANDLE */
+OSStatus SecKeychainGetDLDBHandle(void *kc, dldb_handle_t *h) { (void)kc; if (!h) return errSecParam; h->DLHandle = h->DBHandle = 0; return errSecUnimplemented; }
+OSStatus SecKeychainItemGetDLDBHandle(id_ item, dldb_handle_t *h) { (void)item; if (!h) return errSecParam; h->DLHandle = h->DBHandle = 0; return errSecUnimplemented; }
+OSStatus SecKeychainItemGetUniqueRecordID(id_ item, const void **rec) {
+    if (!rec) return errSecParam;
+    *rec = 0;
+    lock(); load();
+    kitem_t *it = item_from_ref(item);
+    unlock();
+    return it ? errSecUnimplemented : errSecItemNotFound;
+}
 u64 SecACLGetTypeID(void) { return 0x5EC0B; }
 u64 SecTrustedApplicationGetTypeID(void) { return 0x5EC0C; }
 
@@ -2100,6 +2149,69 @@ OSStatus SecCertificateGetSubject(id_ cert, const void **name) {
     *name = nm;
     return errSecSuccess;
 }
+/* o mesmo CSSM_X509_NAME para o emissor (cache próprio: o do sujeito é indexado só pelo certificado) */
+static struct { id_ cert; x509_name_t *name; } g_issuers[32];
+OSStatus SecCertificateGetIssuer(id_ cert, const void **issuer) {
+    if (!cert || !issuer) return errSecParam;
+    *issuer = 0;
+    for (int i = 0; i < 32; i++) if (g_issuers[i].cert == cert && g_issuers[i].name) { *issuer = g_issuers[i].name; return errSecSuccess; }
+    id_ seq = SecCertificateCopyNormalizedIssuerSequence(cert);
+    if (!seq) return errSecParam;
+    x509_name_t *nm = parse_name(CFDataGetBytePtr(seq), CFDataGetLength(seq));
+    CFRelease(seq);
+    if (!nm) return errSecDecode;
+    static int rr;
+    int k = rr++ % 32;
+    free(g_issuers[k].name);
+    g_issuers[k].cert = cert; g_issuers[k].name = nm;
+    *issuer = nm;
+    return errSecSuccess;
+}
+/* CSSM_X509_ALGORITHM_IDENTIFIER { CSSM_OID algorithm; CSSM_DATA parameters } do signatureAlgorithm do certificado,
+ * apontando para uma cópia dos bytes que vive enquanto o certificado viver (até 32 em uso) */
+typedef struct { cssm_data_t algorithm, parameters; } x509_algid_t;
+static struct { id_ cert; x509_algid_t *a; } g_algids[32];
+OSStatus SecCertificateGetAlgorithmID(id_ cert, const void **algid) {
+    if (!cert || !algid || CFGetTypeID(cert) != CFDataGetTypeID()) return errSecParam;
+    *algid = 0;
+    for (int i = 0; i < 32; i++) if (g_algids[i].cert == cert && g_algids[i].a) { *algid = g_algids[i].a; return errSecSuccess; }
+    const u8 *b = CFDataGetBytePtr(cert);
+    long n = CFDataGetLength(cert), hl, len, h2, l2, h3, l3, h4, l4;
+    if (der_hdr(b, n, &hl, &len) || b[0] != 0x30) return errSecDecode;
+    const u8 *p = b + hl, *e = p + len;
+    if (der_hdr(p, e - p, &h2, &l2)) return errSecDecode;            /* tbsCertificate */
+    p += h2 + l2;
+    if (p >= e || der_hdr(p, e - p, &h3, &l3) || p[0] != 0x30) return errSecDecode;   /* signatureAlgorithm */
+    const u8 *q = p + h3, *qe = q + l3;
+    if (der_hdr(q, qe - q, &h4, &l4) || q[0] != 0x06) return errSecDecode;
+    u8 *m = calloc(1, sizeof(x509_algid_t) + (size_t)l3);
+    if (!m) return errSecAllocate;
+    x509_algid_t *a = (x509_algid_t *)m;
+    u8 *copy = m + sizeof *a;
+    memcpy(copy, q, (size_t)l3);
+    a->algorithm.Data = copy + h4; a->algorithm.Length = (size_t)l4;
+    if (h4 + l4 < l3) { a->parameters.Data = copy + h4 + l4; a->parameters.Length = (size_t)(l3 - h4 - l4); }
+    static int rr;
+    int k = rr++ % 32;
+    free(g_algids[k].a);
+    g_algids[k].cert = cert; g_algids[k].a = a;
+    *algid = a;
+    return errSecSuccess;
+}
+/* CSSM_CERT_X_509v1..v3 = 1..3, pelo campo version do TBS (ausente = v1) */
+OSStatus SecCertificateGetType(id_ cert, u32 *type) {
+    if (!cert || !type || CFGetTypeID(cert) != CFDataGetTypeID()) return errSecParam;
+    const u8 *b = CFDataGetBytePtr(cert);
+    long n = CFDataGetLength(cert), hl, len, h2, l2, h3, l3, h4, l4;
+    if (der_hdr(b, n, &hl, &len) || b[0] != 0x30) return errSecDecode;
+    const u8 *p = b + hl;
+    if (der_hdr(p, len, &h2, &l2) || p[0] != 0x30) return errSecDecode;
+    const u8 *t = p + h2;
+    *type = 1;
+    if (l2 > 0 && t[0] == 0xa0 && !der_hdr(t, l2, &h3, &l3) && !der_hdr(t + h3, l3, &h4, &l4) && t[h3] == 0x02 && l4 == 1)
+        *type = (u32)t[h3 + h4] + 1;
+    return *type >= 1 && *type <= 3 ? errSecSuccess : errSecDecode;
+}
 
 /* ---- identidades: em memória (SecIdentityCreate) e preferidas por nome (itens genp "mOS-pref:<nome>") */
 id_ SecIdentityCreate(void *alloc, id_ cert, id_ key) {
@@ -2228,6 +2340,84 @@ OSStatus SecPolicySetValue(id_ policy, const cssm_data_t *value) {
     g_pol_host[slot].host[nl] = 0;
     g_pol_host[slot].p = policy;
     return errSecSuccess;
+}
+/* troca o nome do servidor de uma política SSL pelo dicionário (kSecPolicyName); os outros tipos não têm propriedades
+ * que mudem */
+OSStatus SecPolicySetProperties(id_ policy, id_ props) {
+    char host[256];
+    int k = policy_kind(policy, host, sizeof host);
+    if (k < 0 || !props) return errSecParam;
+    id_ name = CFDictionaryGetValue(props, K_(kSecPolicyName));
+    if (!name || (k != 1 && k != 2)) return errSecSuccess;
+    const char *nm = utf8(name);
+    size_t nl = nm ? strlen(nm) : 0;
+    if (nl >= sizeof g_pol_host[0].host) return errSecParam;
+    int slot = -1;
+    for (int i = 0; i < 32 && slot < 0; i++) if (g_pol_host[i].p == policy) slot = i;
+    for (int i = 0; i < 32 && slot < 0; i++) if (!g_pol_host[i].p) slot = i;
+    if (slot < 0) return errSecAllocate;
+    if (nl) memcpy(g_pol_host[slot].host, nm, nl);
+    g_pol_host[slot].host[nl] = 0;
+    g_pol_host[slot].p = policy;
+    return errSecSuccess;
+}
+/* pelo identificador kSecPolicyApple*; os tipos que o mOS não avalia (S/MIME, code signing...) dão NULL, como um OID
+ * desconhecido no macOS */
+id_ SecPolicyCreateWithOID(id_ oid) {
+    if (!oid || CFGetTypeID(oid) != CFStringGetTypeID()) return 0;
+    if (CFEqual(oid, K_(kSecPolicyAppleSSL)) || CFEqual(oid, K_(kSecPolicyAppleRevocation)) || CFEqual(oid, K_(kSecPolicyAppleX509Basic)))
+        return SecPolicyCreateWithProperties(oid, 0);
+    return 0;
+}
+/* o OID CDSA da política (aponta para as constantes CSSMOID_*, que vivem o programa todo) */
+OSStatus SecPolicyGetOID(id_ policy, cssm_data_t *oid) {
+    int k = policy_kind(policy, 0, 0);
+    if (k < 0 || !oid) return errSecParam;
+    const cssm_oid_t *o = k == 1 || k == 2 ? &CSSMOID_APPLE_TP_SSL : k == 3 ? &CSSMOID_APPLE_TP_REVOCATION_CRL : &CSSMOID_APPLE_X509_BASIC;
+    oid->Length = o->Length;
+    oid->Data = (u8 *)o->Data;
+    return errSecSuccess;
+}
+/* o valor CDSA: CSSM_APPLE_TP_SSL_OPTIONS {Version, ServerNameLen, ServerName, Flags} para SSL; vazio para as outras.
+ * A estrutura fica numa tabela (até 32 políticas) e vale até a próxima consulta da mesma política. */
+typedef struct { u32 Version, ServerNameLen; const char *ServerName; u32 Flags; } tp_ssl_opts_t;
+static struct { id_ p; tp_ssl_opts_t o; char host[256]; } g_pol_val[32];
+OSStatus SecPolicyGetValue(id_ policy, cssm_data_t *value) {
+    char host[256];
+    int k = policy_kind(policy, host, sizeof host);
+    if (k < 0 || !value) return errSecParam;
+    value->Length = 0; value->Data = 0;
+    if (k != 1 && k != 2) return errSecSuccess;
+    int slot = -1;
+    for (int i = 0; i < 32 && slot < 0; i++) if (g_pol_val[i].p == policy) slot = i;
+    static int rr;
+    if (slot < 0) slot = rr++ % 32;
+    size_t nl = strlen(host);
+    memcpy(g_pol_val[slot].host, host, nl + 1);
+    g_pol_val[slot].p = policy;
+    g_pol_val[slot].o.Version = 0;                                       /* CSSM_APPLE_TP_SSL_OPTS_VERSION */
+    g_pol_val[slot].o.ServerNameLen = nl ? (u32)nl + 1 : 0;
+    g_pol_val[slot].o.ServerName = nl ? g_pol_val[slot].host : 0;
+    g_pol_val[slot].o.Flags = k == 2 ? 1 : 0;                           /* CSSM_APPLE_TP_SSL_CLIENT */
+    value->Data = (u8 *)&g_pol_val[slot].o;
+    value->Length = sizeof g_pol_val[slot].o;
+    return errSecSuccess;
+}
+/* a busca de políticas é um CFMutableArray (SecPolicySearchCreate) */
+u64 SecPolicySearchGetTypeID(void) { return CFArrayGetTypeID(); }
+/* não há módulo TP do CDSA no mOS (a avaliação é a de SecTrustEvaluateWithError): sem handle a entregar */
+OSStatus SecPolicyGetTPHandle(id_ policy, long *tp) {
+    if (tp) *tp = 0;
+    return policy_kind(policy, 0, 0) < 0 || !tp ? errSecParam : errSecUnimplemented;
+}
+OSStatus SecTrustGetTPHandle(id_ trust, long *tp) {
+    if (tp) *tp = 0;
+    return !trust || !tp ? errSecParam : errSecUnimplemented;
+}
+/* CSSM_TP_VERIFY_CONTEXT_RESULT só existe com o TP do CDSA; o resultado está em SecTrustGetTrustResult/CopyResult */
+OSStatus SecTrustGetCssmResult(id_ trust, void **result) {
+    if (result) *result = 0;
+    return !trust || !result ? errSecParam : errSecUnimplemented;
 }
 
 /* ---- assinatura de código: os objetos SecCode/SecStaticCode são CFString (ver acima) */

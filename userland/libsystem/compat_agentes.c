@@ -134,8 +134,6 @@ id_ FSEventsCopyUUIDForDevice(long dev) { (void)dev; return 0; } /* STUB: o VFS 
 u64 FSEventsGetLastEventIdForDeviceBeforeTime(long dev, double t) { (void)dev; (void)t; return 0; } /* STUB: sem journal */
 
 /* ---- IOKit HID: o mOS não expõe dispositivos HID (o sand-webauthn-signer do Grok procura chaves de segurança) */
-void IOHIDManagerSetDeviceMatching(void *m, id_ dict) { (void)m; (void)dict; }
-void IOHIDManagerRegisterInputReportCallback(void *m, void *cb, void *ctx) { (void)m; (void)cb; (void)ctx; }
 
 /* Security: confiança gravada pelo usuário (SecTrustSettingsSet/RemoveTrustSettings) está em seccert.c */
 
@@ -144,9 +142,6 @@ const double kCFCoreFoundationVersionNumber = 2048.0;   /* da ordem do macOS 14,
 u64 CGEventSourceFlagsState(int state) { (void)state; return 0; }      /* nenhuma tecla modificadora pressionada */
 unsigned char CGPreflightListenEventAccess(void) { return 0; }        /* sem monitoração de entrada global */
 unsigned char CGRequestListenEventAccess(void) { return 0; }
-void IOHIDDeviceRegisterRemovalCallback(void *d, void *cb, void *ctx) { (void)d; (void)cb; (void)ctx; }
-id_ IOHIDManagerCopyDevices(void *m) { (void)m; return 0; }            /* NULL: nenhum dispositivo, como a Apple */
-u32 IORegistryEntryFromPath(u32 master, const char *path) { (void)master; (void)path; return 0; }   /* MACH_PORT_NULL */
 typedef int wchar32;
 wchar32 *wcsncpy(wchar32 *d, const wchar32 *s, size_t n) {
     size_t i = 0;
@@ -285,11 +280,6 @@ u32 CFStringConvertIANACharSetNameToEncoding(id_ name) {
     return 0xffffffffu;
 }
 /* asserções de energia por processo: nenhuma (o mOS não as guarda), num dicionário vazio */
-int IOPMCopyAssertionsByProcess(id_ *out) {
-    if (!out) return (int)0xe00002c2;   /* kIOReturnBadArgument */
-    *out = ((id_(*)(id_, id_))objc_msgSend)(objc_getClass("NSMutableDictionary"), sel_registerName("new"));
-    return 0;
-}
 /* usuário do console: o único do mOS */
 id_ SCDynamicStoreCopyConsoleUser(void *store, u32 *uid, u32 *gid) {
     (void)store;

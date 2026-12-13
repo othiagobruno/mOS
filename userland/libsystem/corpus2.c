@@ -603,9 +603,6 @@ int CGContextGetType(void *ctx) { return ctx ? 4 : 0; }                  /* kCGC
 #define kIOReturnUnsupported ((int)0xe00002c7)
 #define kIOReturnBadArgument ((int)0xe00002c2)
 id KextManagerCopyLoadedKextInfo(id ids, id keys) { (void)ids; (void)keys; return objc_retain(MSG0(id, (id)cx_class_named("NSMutableDictionary"), "dictionary")); }
-int IOServiceRequestProbe(u32 svc, u32 opts) { (void)svc; (void)opts; return 0; }
-int IORegistryCreateIterator(u32 port, const char *plane, u32 opts, u32 *it) { (void)port; (void)plane; (void)opts; if (it) *it = 0; return 0; }
-int IOPMAssertionSetProperty(u32 a, id key, id val) { (void)a; (void)key; (void)val; return 0; }
 int IOI2CInterfaceOpen(u32 iface, u32 opts, void **conn) { (void)iface; (void)opts; if (conn) *conn = 0; return kIOReturnUnsupported; }
 int IOI2CInterfaceClose(void *conn, u32 opts) { (void)conn; (void)opts; return 0; }
 int IOI2CSendRequest(void *conn, u32 opts, void *req) { (void)conn; (void)opts; (void)req; return kIOReturnUnsupported; }
@@ -621,13 +618,7 @@ void IOHIDEventSystemClientSetMatchingMultiple(void *c, id arr) {
     id first = arr && MSG0(u64, arr, "count") ? MSG(id, arr, "objectAtIndex:", (u64)0) : 0;
     IOHIDEventSystemClientSetMatching(c, first);
 }
-id IOHIDEventSystemClientCopyProperty(void *c, id key) { (void)c; (void)key; return 0; }
 void IOHIDEventSetFloatValue(void *ev, u32 field, double v) { (void)ev; (void)field; (void)v; }
-u8 IOHIDElementHasPreferredState(void *el) { (void)el; return 1; }
-int IOHIDDeviceSetReportWithCallback(void *dev, int type, long id_, const u8 *rep, long len, double timeout, void *cb, void *ctx) {
-    (void)dev; (void)type; (void)id_; (void)rep; (void)len; (void)timeout; (void)cb; (void)ctx;
-    return kIOReturnUnsupported;
-}
 
 /* ================================================================ libpcap: pcap_open_dead e arquivos de captura */
 typedef struct { int dead; int linktype; int snaplen; char err[256]; } c2pcap_t;
@@ -786,9 +777,8 @@ KS(kCTFontFixedAdvanceAttribute, "NSCTFontFixedAdvanceAttribute")
 KS(kCGImagePropertyTIFFTileWidth, "TileWidth") KS(kCGImagePropertyTIFFTileLength, "TileLength")
 const long kCFStreamErrorDomainWinSock = 10;
 
-/* SystemConfiguration: serviço sem protocolo configurável; conexões (PPP/VPN) não existem no mOS */
-void *SCNetworkServiceCopyProtocol(void *svc, id type) { (void)svc; (void)type; return 0; }
-id SCNetworkProtocolGetConfiguration(void *proto) { (void)proto; return 0; }
+/* SystemConfiguration: conexões (PPP/VPN) não existem no mOS (SCNetworkServiceCopyProtocol e
+ * SCNetworkProtocolGetConfiguration agora ficam no scnetwork.c, com os protocolos do serviço) */
 u8 SCNetworkConnectionStart(void *c, id opts, u8 linger) { (void)c; (void)opts; (void)linger; return 0; }
 u8 SCNetworkConnectionStop(void *c, u8 force) { (void)c; (void)force; return 0; }
 int SCNetworkConnectionGetStatus(void *c) { (void)c; return -1; }       /* kSCNetworkConnectionInvalid */

@@ -93,9 +93,9 @@ _Static_assert(sizeof(cattr_t) == 16, "CSSM_CONTEXT_ATTRIBUTE");
 
 enum { ALG_NONE = 0, ALG_MD2 = 5, ALG_MD4 = 6, ALG_MD5 = 7, ALG_SHA1 = 8, ALG_DES = 14, ALG_3DES = 17, ALG_RC2 = 23, ALG_RC4 = 25,
        ALG_CAST = 27, ALG_BLOWFISH = 28, ALG_RSA = 42, ALG_DSA = 43, ALG_MD5RSA = 44, ALG_MD2RSA = 45, ALG_SHA1RSA = 51, ALG_ECDSA = 73,
-       ALG_SHA1ECDSA = 82, ALG_ECDH = 84, ALG_PBKDF2 = 103 };
+       ALG_SHA1ECDSA = 82, ALG_ECDH = 84, ALG_SHA1HMAC = 91, ALG_FIPS186RANDOM = 92, ALG_MD5HMAC = 102, ALG_PBKDF2 = 103 };
 #define AV 0x80000000u
-enum { ALG_AES = AV + 1, ALG_SHA256 = AV + 14, ALG_SHA384 = AV + 15, ALG_SHA512 = AV + 16, ALG_SHA224 = AV + 18,
+enum { ALG_YARROW = AV + 0, ALG_SHA1HMAC_LEGACY = AV + 8, ALG_AES = AV + 1, ALG_SHA256 = AV + 14, ALG_SHA384 = AV + 15, ALG_SHA512 = AV + 16, ALG_SHA224 = AV + 18,
        ALG_SHA224RSA = AV + 19, ALG_SHA256RSA = AV + 20, ALG_SHA384RSA = AV + 21, ALG_SHA512RSA = AV + 22,
        ALG_SHA224ECDSA = AV + 24, ALG_SHA256ECDSA = AV + 25, ALG_SHA384ECDSA = AV + 26, ALG_SHA512ECDSA = AV + 27,
        ALG_ECDSA_SPECIFIED = AV + 28 };
@@ -251,6 +251,8 @@ typedef struct ctx {
     u8 *pass; size_t passn;
     void *cryptor; int crypt_dir;                                                /* Encrypt/DecryptDataInit */
     u8 *acc; size_t accn, acccap;                                                /* Sign/VerifyDataInit e RSA em etapas */
+    u8 *mkey; size_t mkeyn;                                                      /* chave crua do HMAC (contexto de MAC) */
+    size_t rnd_len;                                                              /* contexto de número aleatório */
 } ctx_t;
 static ctx_t *g_ctx;
 static ctx_t *ctx_of(u64 h) { for (ctx_t *c = g_ctx; c; c = c->next) if ((u64)(uintptr_t)c == h) return c; return 0; }
@@ -287,6 +289,7 @@ CSSM_RETURN CSSM_DeleteContext(u64 h) {
     acc_reset(c);
     if (c->salt) free(c->salt);
     if (c->pass) { memset(c->pass, 0, c->passn); free(c->pass); }
+    if (c->mkey) { memset(c->mkey, 0, c->mkeyn); free(c->mkey); }
     memset(c, 0, sizeof *c);
     free(c);
     return CSSM_OK;
@@ -1076,14 +1079,19 @@ CSSM_RETURN CSSM_CL_FreeFieldValue(intptr_t cl, const cdata_t *oid, cdata_t *val
 }
 
 /* ================================================================ digest, geração de chave e módulos (corpus) */
-/* GUIDs dos módulos da Apple (cssmapple.h): os apps passam estes ao CSSM_ModuleLoad/Attach */
-const guid_t gGuidAppleFileDL = {0x87191ca0, 0x0fc9, 0x11d4, {0x84, 0x9a, 0x00, 0x05, 0x02, 0xb5, 0x21, 0x22}};
-const guid_t gGuidAppleCSPDL = {0x87191ca1, 0x0fc9, 0x11d4, {0x84, 0x9a, 0x00, 0x05, 0x02, 0xb5, 0x21, 0x22}};
+/* GUIDs dos módulos da Apple (cssmapple.h): os apps passam estes ao CSSM_ModuleLoad/Attach. O último dígito de Data1
+ * de cada um foi conferido com os símbolos do Security do macOS (Cssm 0, FileDL 1, CSP 2, CSPDL 3, X509CL 4, X509TP 5,
+ * LDAPDL 6, DotMacTP 7, SdCSPDL 8, DotMacDL 9). */
+const guid_t gGuidAppleFileDL = {0x87191ca1, 0x0fc9, 0x11d4, {0x84, 0x9a, 0x00, 0x05, 0x02, 0xb5, 0x21, 0x22}};
+const guid_t gGuidAppleCSPDL = {0x87191ca3, 0x0fc9, 0x11d4, {0x84, 0x9a, 0x00, 0x05, 0x02, 0xb5, 0x21, 0x22}};
 const guid_t gGuidAppleCSP = {0x87191ca2, 0x0fc9, 0x11d4, {0x84, 0x9a, 0x00, 0x05, 0x02, 0xb5, 0x21, 0x22}};
-const guid_t gGuidAppleX509CL = {0x87191ca3, 0x0fc9, 0x11d4, {0x84, 0x9a, 0x00, 0x05, 0x02, 0xb5, 0x21, 0x22}};
-const guid_t gGuidAppleX509TP = {0x87191ca4, 0x0fc9, 0x11d4, {0x84, 0x9a, 0x00, 0x05, 0x02, 0xb5, 0x21, 0x22}};
-const guid_t gGuidAppleDotMacTP = {0x87191ca5, 0x0fc9, 0x11d4, {0x84, 0x9a, 0x00, 0x05, 0x02, 0xb5, 0x21, 0x22}};
-const guid_t gGuidCssm = {0x87191ca6, 0x0fc9, 0x11d4, {0x84, 0x9a, 0x00, 0x05, 0x02, 0xb5, 0x21, 0x22}};
+const guid_t gGuidAppleX509CL = {0x87191ca4, 0x0fc9, 0x11d4, {0x84, 0x9a, 0x00, 0x05, 0x02, 0xb5, 0x21, 0x22}};
+const guid_t gGuidAppleX509TP = {0x87191ca5, 0x0fc9, 0x11d4, {0x84, 0x9a, 0x00, 0x05, 0x02, 0xb5, 0x21, 0x22}};
+const guid_t gGuidAppleDotMacTP = {0x87191ca7, 0x0fc9, 0x11d4, {0x84, 0x9a, 0x00, 0x05, 0x02, 0xb5, 0x21, 0x22}};
+const guid_t gGuidCssm = {0x87191ca0, 0x0fc9, 0x11d4, {0x84, 0x9a, 0x00, 0x05, 0x02, 0xb5, 0x21, 0x22}};
+const guid_t gGuidAppleLDAPDL = {0x87191ca6, 0x0fc9, 0x11d4, {0x84, 0x9a, 0x00, 0x05, 0x02, 0xb5, 0x21, 0x22}};
+const guid_t gGuidAppleSdCSPDL = {0x87191ca8, 0x0fc9, 0x11d4, {0x84, 0x9a, 0x00, 0x05, 0x02, 0xb5, 0x21, 0x22}};
+const guid_t gGuidAppleDotMacDL = {0x87191ca9, 0x0fc9, 0x11d4, {0x84, 0x9a, 0x00, 0x05, 0x02, 0xb5, 0x21, 0x22}};
 CSSM_RETURN CSSM_ModuleLoad(const guid_t *guid, u32 level, void *cb, void *ctx) { (void)level; (void)cb; (void)ctx; return guid ? CSSM_OK : ERR_POINTER; }
 CSSM_RETURN CSSM_ModuleUnload(const guid_t *guid, void *cb, void *ctx) { (void)cb; (void)ctx; return guid ? CSSM_OK : ERR_POINTER; }
 /* o CSP e o CSPDL respondem com o CSP do mOS; o X509CL com o CL; o resto não tem módulo */
@@ -1094,7 +1102,7 @@ CSSM_RETURN CSSM_ModuleAttach(const guid_t *guid, const void *ver, const void *m
     if (!memcmp(guid, &gGuidAppleCSP, sizeof *guid) || !memcmp(guid, &gGuidAppleCSPDL, sizeof *guid)) { *out = CSP_HANDLE; return CSSM_OK; }
     if (!memcmp(guid, &gGuidAppleX509CL, sizeof *guid)) { *out = CL_HANDLE; return CSSM_OK; }
     *out = 0;
-    return E_CSSM(0x10a);                                 /* CSSMERR_CSSM_INVALID_GUID */
+    return E_CSSM(0x00c);                                 /* CSSMERR_CSSM_INVALID_GUID */
 }
 CSSM_RETURN CSSM_ModuleDetach(intptr_t h) { return h == CSP_HANDLE || h == CL_HANDLE ? CSSM_OK : ERR_ADDIN_HANDLE; }
 /* CSSM_API_MEMORY_FUNCS: malloc/free/realloc/calloc + AllocRef; os do mOS são os da libc */
@@ -1180,8 +1188,9 @@ CSSM_RETURN CSSM_CSP_CreateKeyGenContext(intptr_t csp, u32 alg, u32 bits, const 
     (void)seed; (void)salt; (void)start; (void)end; (void)params;
     if (csp != CSP_HANDLE) return ERR_ADDIN_HANDLE;
     if (!out) return ERR_POINTER;
-    if (alg != ALG_AES && alg != ALG_DES && alg != ALG_3DES && alg != ALG_RC2 && alg != ALG_RC4 && alg != ALG_BLOWFISH && alg != ALG_CAST)
-        return ERR_ALG;                                  /* pares RSA/EC: SecKeyCreateRandomKey */
+    if (alg != ALG_AES && alg != ALG_DES && alg != ALG_3DES && alg != ALG_RC2 && alg != ALG_RC4 && alg != ALG_BLOWFISH && alg != ALG_CAST &&
+        alg != ALG_SHA1HMAC && alg != ALG_MD5HMAC && alg != ALG_SHA1HMAC_LEGACY && alg != ALG_RSA && alg != ALG_ECDSA)
+        return ERR_ALG;                                  /* RSA/ECDSA: só CSSM_GenerateKeyPair (SecKeyCreateRandomKey) */
     ctx_t *c = ctx_new(CC_KEYGEN, alg);
     if (!c) return ERR_MEMORY;
     c->derive_bits = bits;
@@ -1193,6 +1202,7 @@ CSSM_RETURN CSSM_GenerateKey(u64 h, u32 usage, u32 attr, const cdata_t *label, c
     ctx_t *c = ctx_of(h);
     if (!c || c->type != CC_KEYGEN) return ERR_CONTEXT;
     if (!out) return ERR_POINTER;
+    if (c->alg == ALG_RSA || c->alg == ALG_ECDSA) return ERR_ALG;               /* par de chaves: CSSM_GenerateKeyPair */
     size_t n = (c->derive_bits + 7) / 8;
     if (c->alg == ALG_AES && n != 16 && n != 24 && n != 32) return ERR_KEY_SIZE;
     if (c->alg == ALG_DES) n = 8;
@@ -1207,3 +1217,766 @@ CSSM_RETURN CSSM_GenerateKey(u64 h, u32 usage, u32 attr, const cdata_t *label, c
 /* SecKeychain e SSL que vinham junto */
 u64 SecKeychainGetTypeID(void) { return 0x2F0; }
 int SSLGetClientCertificateState(void *ctx, int *state) { (void)ctx; if (!state) return -50; *state = 0; return 0; }   /* kSSLClientCertNone */
+
+/* ================================================================ resto da API do CSSM (cssmapi.h)
+ * O que tem equivalente no mOS é feito de verdade: MAC (HMAC pelo CommonCrypto), números aleatórios (SecRandomCopyBytes),
+ * par de chaves RSA/EC (SecKeyCreateRandomKey), as variantes *P (o mOS não tem política de exportação: o privilégio é
+ * guardado e não restringe nada), leitura e troca de atributos de contexto, QuerySize, clone de digest, todos os campos
+ * do certificado, a chave pública dele e a conferência da assinatura de certificado e de CRL, e a busca de um
+ * certificado numa CRL.
+ * Não há módulo DL, TP nem AC (CSSM_ModuleAttach recusa os GUIDs deles): as funções desses módulos devolvem o erro de
+ * handle inválido do módulo. O CSP não é um token (sem login, relógio, contador nem ACL por chave) e o CL não monta
+ * certificados nem CRLs: essas devolvem o FUNCTION_NOT_IMPLEMENTED do módulo, como o CSP/CL da Apple faz para o que
+ * não suporta. */
+#define E_DL(x) ((CSSM_RETURN)(0x80011000u + (x)))
+#define E_TP(x) ((CSSM_RETURN)(0x80012000u + (x)))
+#define E_AC(x) ((CSSM_RETURN)(0x80013000u + (x)))
+#define ERR_CSSM_NOT_IMPL E_CSSM(0x007)
+#define ERR_CSSM_ATTR_NOT_IN_CTX E_CSSM(0x122)
+#define ERR_CL_NOT_IMPL E_CL(0x007)
+#define ERR_CL_CRL E_CL(0x044)
+#define ERR_CL_VERIFY E_CL(0x049)
+#define ERR_CL_CONTEXT E_CL(0x040)
+#define ERR_DL_HANDLE E_DL(0x051)
+#define ERR_TP_HANDLE E_TP(0x053)
+#define ERR_AC_HANDLE E_AC(0x055)
+#define ERR_QUERY_SIZE E_CSP(0x14c)
+enum { CC_RANDOM = 5, CC_MAC = 7, CC_CUSTOM = 1 };
+enum { AT_OUTPUT_SIZE = 0x1000001c };
+void CCHmac(u32 alg, const void *key, size_t klen, const void *d, size_t n, void *mac);
+id SecKeyCreateRandomKey(id params, id *err);
+id SecKeyCopyPublicKey(id key);
+id SecCertificateCreateWithData(void *alloc, id der);
+id SecCertificateCopyKey(id cert);
+id cx_num_i(long v);
+
+/* ---- MAC: HMAC-SHA1 / HMAC-MD5 com a chave crua do contexto */
+static int hmac_of(u32 alg, u32 *cc, size_t *len) {
+    switch (alg) {
+    case ALG_SHA1HMAC: case ALG_SHA1HMAC_LEGACY: *cc = 0; *len = 20; return 0;     /* kCCHmacAlgSHA1 */
+    case ALG_MD5HMAC: *cc = 1; *len = 16; return 0;                                 /* kCCHmacAlgMD5 */
+    }
+    return -1;
+}
+CSSM_RETURN CSSM_CSP_CreateMacContext(intptr_t csp, u32 alg, const ckey_t *key, u64 *out) {
+    if (csp != CSP_HANDLE) return ERR_ADDIN_HANDLE;
+    if (!out || !key) return ERR_POINTER;
+    u32 cc; size_t ml;
+    if (hmac_of(alg, &cc, &ml)) return ERR_ALG;
+    const u8 *kb = 0; size_t kn = 0;
+    id k = 0;
+    if (key->h.BlobType == BLOB_RAW && key->KeyData.Data) { kb = key->KeyData.Data; kn = key->KeyData.Length; }
+    else {
+        int ccalg;
+        k = key_of(key);
+        if (!k || cx_symkey_raw(k, &kb, &kn, &ccalg)) { if (k) objc_release(k); return ERR_KEY; }
+    }
+    ctx_t *c = ctx_new(CC_MAC, alg);
+    if (!c) { if (k) objc_release(k); return ERR_MEMORY; }
+    c->mkey = malloc(kn ? kn : 1);
+    if (c->mkey) { if (kn) memcpy(c->mkey, kb, kn); c->mkeyn = kn; }
+    if (k) objc_release(k);
+    if (!c->mkey) { CSSM_DeleteContext((u64)(uintptr_t)c); return ERR_MEMORY; }
+    *out = (u64)(uintptr_t)c;
+    return CSSM_OK;
+}
+static CSSM_RETURN mac_now(ctx_t *c, const u8 *b, size_t n, u8 mac[20], size_t *ml) {
+    u32 cc;
+    if (hmac_of(c->alg, &cc, ml)) return ERR_ALG;
+    CCHmac(cc, c->mkey, c->mkeyn, b ? b : (const u8 *)"", n, mac);
+    return CSSM_OK;
+}
+CSSM_RETURN CSSM_GenerateMacInit(u64 h) { ctx_t *c = ctx_of(h); if (!c || c->type != CC_MAC) return ERR_CONTEXT; acc_reset(c); return CSSM_OK; }
+CSSM_RETURN CSSM_GenerateMacUpdate(u64 h, const cdata_t *bufs, u32 count) {
+    ctx_t *c = ctx_of(h);
+    if (!c || c->type != CC_MAC) return ERR_CONTEXT;
+    if (!bufs && count) return ERR_POINTER;
+    for (u32 i = 0; i < count; i++) if (bufs[i].Data) acc_add(c, bufs[i].Data, bufs[i].Length);
+    return CSSM_OK;
+}
+CSSM_RETURN CSSM_GenerateMacFinal(u64 h, cdata_t *mac) {
+    ctx_t *c = ctx_of(h);
+    if (!c || c->type != CC_MAC) return ERR_CONTEXT;
+    u8 m[20]; size_t ml;
+    CSSM_RETURN r = mac_now(c, c->acc, c->accn, m, &ml);
+    acc_reset(c);
+    return r ? r : put_out(mac, m, ml);
+}
+CSSM_RETURN CSSM_GenerateMac(u64 h, const cdata_t *bufs, u32 count, cdata_t *mac) {
+    CSSM_RETURN r = CSSM_GenerateMacInit(h);
+    if (!r) r = CSSM_GenerateMacUpdate(h, bufs, count);
+    return r ? r : CSSM_GenerateMacFinal(h, mac);
+}
+CSSM_RETURN CSSM_VerifyMacInit(u64 h) { return CSSM_GenerateMacInit(h); }
+CSSM_RETURN CSSM_VerifyMacUpdate(u64 h, const cdata_t *bufs, u32 count) { return CSSM_GenerateMacUpdate(h, bufs, count); }
+CSSM_RETURN CSSM_VerifyMacFinal(u64 h, const cdata_t *mac) {
+    ctx_t *c = ctx_of(h);
+    if (!c || c->type != CC_MAC) return ERR_CONTEXT;
+    if (!mac || !mac->Data) return ERR_POINTER;
+    u8 m[20]; size_t ml;
+    CSSM_RETURN r = mac_now(c, c->acc, c->accn, m, &ml);
+    acc_reset(c);
+    if (r) return r;
+    u8 diff = mac->Length != ml;
+    for (size_t i = 0; i < ml && i < mac->Length; i++) diff |= m[i] ^ mac->Data[i];
+    return diff ? ERR_VERIFY : CSSM_OK;
+}
+CSSM_RETURN CSSM_VerifyMac(u64 h, const cdata_t *bufs, u32 count, const cdata_t *mac) {
+    CSSM_RETURN r = CSSM_VerifyMacInit(h);
+    if (!r) r = CSSM_VerifyMacUpdate(h, bufs, count);
+    return r ? r : CSSM_VerifyMacFinal(h, mac);
+}
+
+/* ---- números aleatórios: o gerador do sistema (o seed do app não muda a saída, como no Yarrow da Apple, que o
+ * mistura ao estado) */
+CSSM_RETURN CSSM_CSP_CreateRandomGenContext(intptr_t csp, u32 alg, const crypto_data_t *seed, size_t len, u64 *out) {
+    (void)seed;
+    if (csp != CSP_HANDLE) return ERR_ADDIN_HANDLE;
+    if (!out) return ERR_POINTER;
+    if (alg != ALG_YARROW && alg != ALG_FIPS186RANDOM) return ERR_ALG;
+    ctx_t *c = ctx_new(CC_RANDOM, alg);
+    if (!c) return ERR_MEMORY;
+    c->rnd_len = len;
+    *out = (u64)(uintptr_t)c;
+    return CSSM_OK;
+}
+CSSM_RETURN CSSM_GenerateRandom(u64 h, cdata_t *rnd) {
+    ctx_t *c = ctx_of(h);
+    if (!c || c->type != CC_RANDOM) return ERR_CONTEXT;
+    if (!rnd) return ERR_POINTER;
+    size_t n = c->rnd_len ? c->rnd_len : rnd->Length;
+    if (!n) return E_CSP(0x165);                                                 /* CSSMERR_CSP_MISSING_ATTR_OUTPUT_SIZE */
+    if (rnd->Data && rnd->Length < n) return ERR_OUTPUT_LEN;
+    if (!rnd->Data) { rnd->Data = malloc(n); if (!rnd->Data) return ERR_MEMORY; }
+    SecRandomCopyBytes(0, n, rnd->Data);
+    rnd->Length = n;
+    return CSSM_OK;
+}
+
+/* ---- par de chaves: RSA ou EC (P-256/384/521) pelo SecKey; chave de referência por padrão, crua com RETURN_DATA */
+enum { KA_RETURN_DATA = 0x10000000, KA_RETURN_REF = 0x20000000 };
+static CSSM_RETURN key_out(id k, u32 usage, u32 attr, ckey_t *out) {
+    if (attr & KA_RETURN_DATA) {
+        u8 *b; size_t n; u32 fmt;
+        if (key_raw(k, &b, &n, &fmt)) return ERR_KEY;
+        keyhdr_t h0;
+        fill_hdr(&h0, k);
+        raw_key_out(out, h0.AlgorithmId, h0.KeyClass, b, n, usage ? usage : h0.KeyUsage, attr & ~(u32)KA_RETURN_DATA, fmt);
+        out->h.LogicalKeySizeInBits = h0.LogicalKeySizeInBits;
+        memset(b, 0, n); free(b);
+        return out->KeyData.Data ? CSSM_OK : ERR_MEMORY;
+    }
+    const ckey_t *rk;
+    if (SecKeyGetCSSMKey(k, &rk)) return ERR_KEY;
+    *out = *rk;
+    out->h.KeyUsage = usage ? usage : rk->h.KeyUsage;
+    out->h.KeyAttr = (attr & 0xffff) | 0x20;
+    return CSSM_OK;
+}
+CSSM_RETURN CSSM_GenerateKeyPair(u64 h, u32 pub_usage, u32 pub_attr, const cdata_t *pub_label, ckey_t *pub, u32 priv_usage,
+                                 u32 priv_attr, const cdata_t *priv_label, const void *rcc, ckey_t *priv) {
+    (void)pub_label; (void)priv_label; (void)rcc;
+    ctx_t *c = ctx_of(h);
+    if (!c || c->type != CC_KEYGEN) return ERR_CONTEXT;
+    if (!pub || !priv) return ERR_POINTER;
+    if (c->alg != ALG_RSA && c->alg != ALG_ECDSA) return ERR_ALG;
+    u32 bits = c->derive_bits;
+    if (c->alg == ALG_RSA ? bits < 1024 || bits > 8192 : bits != 256 && bits != 384 && bits != 521) return E_CSP(0x144);   /* CSSMERR_CSP_INVALID_ATTR_KEY_LENGTH */
+    id dict = ((id (*)(id, void *))objc_msgSend)((id)cx_class_named("NSMutableDictionary"), sel_registerName("dictionary"));
+    id num = cx_num_i(bits);
+    ((void (*)(id, void *, id, id))objc_msgSend)(dict, sel_registerName("setObject:forKey:"),
+                                                 K_(c->alg == ALG_RSA ? kSecAttrKeyTypeRSA : kSecAttrKeyTypeECSECPrimeRandom), K_(kSecAttrKeyType));
+    ((void (*)(id, void *, id, id))objc_msgSend)(dict, sel_registerName("setObject:forKey:"), num, K_(kSecAttrKeySizeInBits));
+    objc_release(num);
+    id e = 0, sk = SecKeyCreateRandomKey(dict, &e);
+    if (e) CFRelease(e);
+    if (!sk) return ERR_INTERNAL;
+    id pk = SecKeyCopyPublicKey(sk);
+    CSSM_RETURN r = pk ? key_out(pk, pub_usage, pub_attr, pub) : ERR_INTERNAL;
+    if (!r) r = key_out(sk, priv_usage, priv_attr, priv);
+    if (pk) objc_release(pk);
+    objc_release(sk);
+    return r;
+}
+
+/* ---- as variantes com privilégio */
+static u64 g_privilege;
+CSSM_RETURN CSSM_SetPrivilege(u64 p) { g_privilege = p; return CSSM_OK; }
+CSSM_RETURN CSSM_GetPrivilege(u64 *p) { if (!p) return ERR_POINTER; *p = g_privilege; return CSSM_OK; }
+CSSM_RETURN CSSM_EncryptDataP(u64 h, const cdata_t *in, u32 inc, cdata_t *out, u32 outc, size_t *done, cdata_t *rem, u64 priv) {
+    (void)priv; return CSSM_EncryptData(h, in, inc, out, outc, done, rem);
+}
+CSSM_RETURN CSSM_DecryptDataP(u64 h, const cdata_t *in, u32 inc, cdata_t *out, u32 outc, size_t *done, cdata_t *rem, u64 priv) {
+    (void)priv; return CSSM_DecryptData(h, in, inc, out, outc, done, rem);
+}
+CSSM_RETURN CSSM_EncryptDataInitP(u64 h, u64 priv) { (void)priv; return CSSM_EncryptDataInit(h); }
+CSSM_RETURN CSSM_DecryptDataInitP(u64 h, u64 priv) { (void)priv; return CSSM_DecryptDataInit(h); }
+CSSM_RETURN CSSM_GenerateKeyP(u64 h, u32 usage, u32 attr, const cdata_t *label, const void *acl, ckey_t *out, u64 priv) {
+    (void)priv; return CSSM_GenerateKey(h, usage, attr, label, acl, out);
+}
+CSSM_RETURN CSSM_GenerateKeyPairP(u64 h, u32 pu, u32 pa, const cdata_t *pl, ckey_t *pub, u32 su, u32 sa, const cdata_t *sl,
+                                  const void *rcc, ckey_t *priv, u64 p) {
+    (void)p; return CSSM_GenerateKeyPair(h, pu, pa, pl, pub, su, sa, sl, rcc, priv);
+}
+CSSM_RETURN CSSM_WrapKeyP(u64 h, const void *creds, const ckey_t *key, const cdata_t *desc, ckey_t *out, u64 priv) {
+    (void)priv; return CSSM_WrapKey(h, creds, key, desc, out);
+}
+CSSM_RETURN CSSM_UnwrapKeyP(u64 h, const ckey_t *pub, const ckey_t *wrapped, u32 usage, u32 attr, const cdata_t *label, const void *rcc,
+                            ckey_t *out, cdata_t *desc, u64 priv) {
+    (void)priv; return CSSM_UnwrapKey(h, pub, wrapped, usage, attr, label, rcc, out, desc);
+}
+
+/* ---- contexto como estrutura (CSSM_CONTEXT): um bloco só, solto por CSSM_FreeContext */
+typedef struct { u32 ContextType, AlgorithmType, NumberOfAttributes; cattr_t *ContextAttributes; intptr_t CSPHandle;
+                 int Privileged; u32 EncryptionProhibited, WorkFactor, Reserved; } cctx_t;
+_Static_assert(sizeof(cctx_t) == 48, "CSSM_CONTEXT");
+CSSM_RETURN CSSM_GetContext(u64 h, cctx_t **out) {
+    ctx_t *c = ctx_of(h);
+    if (!c) return ERR_CONTEXT;
+    if (!out) return ERR_POINTER;
+    size_t sz = sizeof(cctx_t) + 12 * sizeof(cattr_t) + 3 * sizeof(cdata_t) + 16 + c->saltn;
+    u8 *blk = calloc(1, sz);
+    if (!blk) return E_CSSM(0x002);
+    cctx_t *x = (cctx_t *)blk;
+    cattr_t *a = (cattr_t *)(blk + sizeof *x);
+    cdata_t *d = (cdata_t *)(a + 12);
+    u8 *bytes = (u8 *)(d + 3);
+    u32 n = 0;
+    x->ContextType = c->type == CC_KEYGEN ? 9 : c->type;                         /* CSSM_ALGCLASS_* (KEYGEN = 9) */
+    x->AlgorithmType = c->alg;
+    x->CSPHandle = CSP_HANDLE;
+    if (c->key) { const ckey_t *rk; if (!SecKeyGetCSSMKey(c->key, &rk)) { a[n].type = AT_KEY; a[n].len = sizeof(ckey_t); a[n].v.key = (ckey_t *)rk; n++; } }
+    if (c->type == CC_SYM || c->type == CC_ASYM || c->type == CC_SIG) { a[n].type = AT_PADDING; a[n].len = 4; a[n].v.u = c->padding; n++; }
+    if (c->type == CC_SYM || c->type == CC_ASYM) { a[n].type = AT_MODE; a[n].len = 4; a[n].v.u = c->mode; n++; }
+    if (c->has_iv) {
+        memcpy(bytes, c->iv, 16);
+        d[0].Data = bytes; d[0].Length = c->alg == ALG_AES ? 16 : 8;
+        a[n].type = AT_IV; a[n].len = sizeof(cdata_t); a[n].v.data = &d[0]; n++;
+    }
+    if (c->salt) {
+        memcpy(bytes + 16, c->salt, c->saltn);
+        d[1].Data = bytes + 16; d[1].Length = c->saltn;
+        a[n].type = AT_SALT; a[n].len = sizeof(cdata_t); a[n].v.data = &d[1]; n++;
+    }
+    if (c->type == CC_DERIVE || c->type == CC_KEYGEN) {
+        a[n].type = AT_KEY_LENGTH; a[n].len = 4; a[n].v.u = c->derive_bits; n++;
+        if (c->type == CC_DERIVE) { a[n].type = AT_ITER; a[n].len = 4; a[n].v.u = c->iter; n++; a[n].type = AT_KEY_TYPE; a[n].len = 4; a[n].v.u = c->derive_type; n++; }
+    }
+    if (c->type == CC_RANDOM) { a[n].type = AT_OUTPUT_SIZE; a[n].len = 4; a[n].v.u = (u32)c->rnd_len; n++; }
+    x->NumberOfAttributes = n;
+    x->ContextAttributes = n ? a : 0;
+    x->Privileged = g_privilege != 0;
+    *out = x;
+    return CSSM_OK;
+}
+CSSM_RETURN CSSM_FreeContext(cctx_t *x) { if (!x) return ERR_POINTER; free(x); return CSSM_OK; }
+CSSM_RETURN CSSM_SetContext(u64 h, const cctx_t *x) {
+    ctx_t *c = ctx_of(h);
+    if (!c) return ERR_CONTEXT;
+    if (!x || (x->NumberOfAttributes && !x->ContextAttributes)) return ERR_POINTER;
+    c->alg = x->AlgorithmType;
+    return CSSM_UpdateContextAttributes(h, x->NumberOfAttributes, x->ContextAttributes);
+}
+CSSM_RETURN CSSM_GetContextAttribute(const cctx_t *x, u32 type, cattr_t **out) {
+    if (!x || !out) return ERR_POINTER;
+    *out = 0;
+    for (u32 i = 0; i < x->NumberOfAttributes; i++) if (x->ContextAttributes[i].type == type) { *out = &x->ContextAttributes[i]; return CSSM_OK; }
+    return ERR_CSSM_ATTR_NOT_IN_CTX;
+}
+CSSM_RETURN CSSM_DeleteContextAttributes(u64 h, u32 n, const cattr_t *a) {
+    ctx_t *c = ctx_of(h);
+    if (!c) return ERR_CONTEXT;
+    if (n && !a) return ERR_POINTER;
+    for (u32 i = 0; i < n; i++) {
+        switch (a[i].type) {
+        case AT_PADDING: c->padding = PAD_NONE; break;
+        case AT_MODE: c->mode = MODE_NONE; break;
+        case AT_ITER: case AT_ROUNDS: c->iter = 0; break;
+        case AT_KEY_LENGTH: c->derive_bits = 0; break;
+        case AT_KEY_TYPE: c->derive_type = 0; break;
+        case AT_OUTPUT_SIZE: c->rnd_len = 0; break;
+        case AT_IV: memset(c->iv, 0, 16); c->has_iv = 0; break;
+        case AT_KEY: if (c->key) { objc_release(c->key); c->key = 0; } break;
+        case AT_SALT: free(c->salt); c->salt = 0; c->saltn = 0; break;
+        case AT_PASSPHRASE: case AT_SEED: if (c->pass) { memset(c->pass, 0, c->passn); free(c->pass); c->pass = 0; c->passn = 0; } break;
+        default: return ERR_CSSM_ATTR_NOT_IN_CTX;
+        }
+    }
+    return CSSM_OK;
+}
+/* contexto de pass-through: só guarda a chave; os PassThroughId do CSP da Apple não são atendidos (abaixo) */
+CSSM_RETURN CSSM_CSP_CreatePassThroughContext(intptr_t csp, const ckey_t *key, u64 *out) {
+    if (csp != CSP_HANDLE) return ERR_ADDIN_HANDLE;
+    if (!out || !key) return ERR_POINTER;
+    ctx_t *c = ctx_new(CC_CUSTOM, ALG_NONE);
+    if (!c) return ERR_MEMORY;
+    CSSM_RETURN r = ctx_key(c, key);
+    if (r) { CSSM_DeleteContext((u64)(uintptr_t)c); return r; }
+    *out = (u64)(uintptr_t)c;
+    return CSSM_OK;
+}
+CSSM_RETURN CSSM_CSP_PassThrough(u64 h, u32 pid, const void *in, void **out) {
+    (void)pid; (void)in;
+    if (out) *out = 0;
+    return ctx_of(h) ? ERR_NOT_IMPL : ERR_CONTEXT;
+}
+
+/* ---- tamanhos */
+static size_t blk_of(u32 alg) { return alg == ALG_AES ? 16 : alg == ALG_RC4 ? 1 : 8; }
+typedef struct { u32 SizeInputBlock, SizeOutputBlock; } qsize_t;
+CSSM_RETURN CSSM_QuerySize(u64 h, int encrypt, u32 count, qsize_t *sz) {
+    ctx_t *c = ctx_of(h);
+    if (!c) return ERR_CONTEXT;
+    if (count && !sz) return ERR_POINTER;
+    for (u32 i = 0; i < count; i++) {
+        size_t in = sz[i].SizeInputBlock, o;
+        switch (c->type) {
+        case CC_SYM: {
+            size_t b = blk_of(c->alg);
+            int pad = c->padding == PAD_PKCS5 || c->padding == PAD_PKCS7 || c->mode == MODE_ECBPad || c->mode == MODE_CBCPadIV8;
+            o = encrypt && pad && b > 1 ? (in / b + 1) * b : in;
+            break;
+        }
+        case CC_ASYM: {
+            size_t k = c->key ? SecKeyGetBlockSize(c->key) : 0, room = c->mode == MODE_OAEP ? (k > 42 ? k - 42 : 0) : c->padding == PAD_NONE ? k : (k > 11 ? k - 11 : 0);
+            if (!k || !room) return ERR_QUERY_SIZE;
+            o = encrypt ? (in + room - 1) / room * k : in / k * room;
+            break;
+        }
+        case CC_SIG: {
+            size_t k = c->key ? SecKeyGetBlockSize(c->key) : 0;
+            if (!k) return ERR_QUERY_SIZE;
+            o = c->alg == ALG_RSA || (c->alg >= ALG_SHA224RSA && c->alg <= ALG_SHA512RSA) || c->alg == ALG_SHA1RSA || c->alg == ALG_MD5RSA ? k : 2 * k + 9;
+            break;
+        }
+        case CC_DIGEST: o = (size_t)digest_len(c->alg); break;
+        case CC_MAC: { u32 cc; if (hmac_of(c->alg, &cc, &o)) return ERR_ALG; break; }
+        default: return ERR_QUERY_SIZE;
+        }
+        sz[i].SizeOutputBlock = (u32)o;
+    }
+    return CSSM_OK;
+}
+typedef struct { u32 LogicalKeySizeInBits, EffectiveKeySizeInBits; } ksize_t;
+CSSM_RETURN CSSM_QueryKeySizeInBits(intptr_t csp, u64 cch, const ckey_t *key, ksize_t *ks) {
+    if (csp != CSP_HANDLE && !cch) return ERR_ADDIN_HANDLE;
+    if (!ks) return ERR_POINTER;
+    id k = 0;
+    if (key) k = key_of(key);
+    else { ctx_t *c = ctx_of(cch); if (!c) return ERR_CONTEXT; if (c->key) k = objc_retain(c->key); }
+    if (!k) return ERR_KEY;
+    keyhdr_t h0;
+    fill_hdr(&h0, k);
+    objc_release(k);
+    ks->LogicalKeySizeInBits = h0.LogicalKeySizeInBits;
+    ks->EffectiveKeySizeInBits = h0.AlgorithmId == ALG_DES ? 56 : h0.AlgorithmId == ALG_3DES ? 168 : h0.LogicalKeySizeInBits;
+    return CSSM_OK;
+}
+CSSM_RETURN CSSM_DigestDataClone(u64 h, u64 *out) {
+    ctx_t *c = ctx_of(h);
+    if (!c || c->type != CC_DIGEST) return ERR_CONTEXT;
+    if (!out) return ERR_POINTER;
+    ctx_t *n = ctx_new(CC_DIGEST, c->alg);
+    if (!n) return ERR_MEMORY;
+    if (c->accn) acc_add(n, c->acc, c->accn);
+    *out = (u64)(uintptr_t)n;
+    return CSSM_OK;
+}
+/* parâmetros de algoritmo (DH/DSA): o CSP do mOS não gera */
+CSSM_RETURN CSSM_GenerateAlgorithmParams(u64 h, u32 bits, cdata_t *param) {
+    (void)bits;
+    if (param) param->Length = 0;
+    return ctx_of(h) ? ERR_ALG : ERR_CONTEXT;
+}
+
+/* ---- o CSP não é token: sem login, ACL por chave, relógio, contador nem certificado de dispositivo */
+#define CSP_ONLY(csp) do { if ((csp) != CSP_HANDLE) return ERR_ADDIN_HANDLE; } while (0)
+CSSM_RETURN CSSM_CSP_Login(intptr_t csp, const void *creds, const cdata_t *name, const void *r) { (void)creds; (void)name; (void)r; CSP_ONLY(csp); return ERR_NOT_IMPL; }
+CSSM_RETURN CSSM_CSP_Logout(intptr_t csp) { CSP_ONLY(csp); return ERR_NOT_IMPL; }
+CSSM_RETURN CSSM_CSP_GetLoginAcl(intptr_t csp, const char *tag, u32 *n, void **acls) {
+    (void)tag; if (n) *n = 0; if (acls) *acls = 0; CSP_ONLY(csp); return ERR_NOT_IMPL;
+}
+CSSM_RETURN CSSM_CSP_ChangeLoginAcl(intptr_t csp, const void *creds, const void *edit) { (void)creds; (void)edit; CSP_ONLY(csp); return ERR_NOT_IMPL; }
+CSSM_RETURN CSSM_CSP_GetLoginOwner(intptr_t csp, void *owner) { (void)owner; CSP_ONLY(csp); return ERR_NOT_IMPL; }
+CSSM_RETURN CSSM_CSP_ChangeLoginOwner(intptr_t csp, const void *creds, const void *owner) { (void)creds; (void)owner; CSP_ONLY(csp); return ERR_NOT_IMPL; }
+CSSM_RETURN CSSM_GetKeyAcl(intptr_t csp, const ckey_t *key, const char *tag, u32 *n, void **acls) {
+    (void)key; (void)tag; if (n) *n = 0; if (acls) *acls = 0; CSP_ONLY(csp); return ERR_NOT_IMPL;
+}
+CSSM_RETURN CSSM_ChangeKeyAcl(intptr_t csp, const void *creds, const void *edit, const ckey_t *key) { (void)creds; (void)edit; (void)key; CSP_ONLY(csp); return ERR_NOT_IMPL; }
+CSSM_RETURN CSSM_GetKeyOwner(intptr_t csp, const ckey_t *key, void *owner) { (void)key; (void)owner; CSP_ONLY(csp); return ERR_NOT_IMPL; }
+CSSM_RETURN CSSM_ChangeKeyOwner(intptr_t csp, const void *creds, const ckey_t *key, const void *owner) { (void)creds; (void)key; (void)owner; CSP_ONLY(csp); return ERR_NOT_IMPL; }
+CSSM_RETURN CSSM_CSP_ObtainPrivateKeyFromPublicKey(intptr_t csp, const ckey_t *pub, ckey_t *priv) { (void)pub; (void)priv; CSP_ONLY(csp); return ERR_NOT_IMPL; }
+CSSM_RETURN CSSM_CSP_GetOperationalStatistics(intptr_t csp, void *st) { (void)st; CSP_ONLY(csp); return ERR_NOT_IMPL; }
+CSSM_RETURN CSSM_GetTimeValue(intptr_t csp, u32 alg, cdata_t *t) { (void)alg; if (t) t->Length = 0; CSP_ONLY(csp); return ERR_NOT_IMPL; }
+CSSM_RETURN CSSM_RetrieveUniqueId(intptr_t csp, cdata_t *uid) { if (uid) uid->Length = 0; CSP_ONLY(csp); return ERR_NOT_IMPL; }
+CSSM_RETURN CSSM_RetrieveCounter(intptr_t csp, cdata_t *ctr) { if (ctr) ctr->Length = 0; CSP_ONLY(csp); return ERR_NOT_IMPL; }
+CSSM_RETURN CSSM_VerifyDevice(intptr_t csp, const cdata_t *cert) { (void)cert; CSP_ONLY(csp); return ERR_NOT_IMPL; }
+
+/* ---- módulos */
+typedef struct { u32 Major, Minor; } cver_t;
+typedef struct { guid_t Guid; cver_t Version; u32 SubserviceId, SubserviceType; } subuid_t;
+CSSM_RETURN CSSM_GetModuleGUIDFromHandle(intptr_t h, guid_t *g) {
+    if (!g) return ERR_POINTER;
+    if (h == CSP_HANDLE) { *g = gGuidAppleCSP; return CSSM_OK; }
+    if (h == CL_HANDLE) { *g = gGuidAppleX509CL; return CSSM_OK; }
+    return ERR_ADDIN_HANDLE;
+}
+CSSM_RETURN CSSM_GetSubserviceUIDFromHandle(intptr_t h, subuid_t *u) {
+    if (!u) return ERR_POINTER;
+    if (h != CSP_HANDLE && h != CL_HANDLE) return ERR_ADDIN_HANDLE;
+    memset(u, 0, sizeof *u);
+    u->Guid = h == CSP_HANDLE ? gGuidAppleCSP : gGuidAppleX509CL;
+    u->Version.Major = 2;
+    u->SubserviceType = h == CSP_HANDLE ? 0x2 : 0x8;                             /* CSSM_SERVICE_CSP / CSSM_SERVICE_CL */
+    return CSSM_OK;
+}
+/* sem gerenciadores de módulo (EMM) */
+CSSM_RETURN CSSM_ListAttachedModuleManagers(u32 *n, guid_t *guids) { (void)guids; if (!n) return ERR_POINTER; *n = 0; return CSSM_OK; }
+/* módulos do mOS são embutidos: não há o que apresentar ao CSSM */
+CSSM_RETURN CSSM_Introduce(const guid_t *g, u32 hier) { (void)hier; return g ? ERR_CSSM_NOT_IMPL : ERR_POINTER; }
+CSSM_RETURN CSSM_Unintroduce(const guid_t *g) { return g ? ERR_CSSM_NOT_IMPL : ERR_POINTER; }
+/* MDS (diretório de módulos): sem banco; quem abre recebe o erro do MDS e um handle nulo */
+CSSM_RETURN MDS_Initialize(const guid_t *caller, const void *mem, void *dl_funcs, intptr_t *hmds) {
+    (void)caller; (void)mem; (void)dl_funcs;
+    if (!hmds) return ERR_POINTER;
+    *hmds = 0;
+    return E_CSSM(0x003);                                                        /* CSSMERR_CSSM_MDS_ERROR */
+}
+CSSM_RETURN MDS_Terminate(intptr_t h) { return h ? E_CSSM(0x003) : CSSM_OK; }
+CSSM_RETURN MDS_Install(intptr_t h) { (void)h; return E_CSSM(0x003); }
+CSSM_RETURN MDS_Uninstall(intptr_t h) { (void)h; return E_CSSM(0x003); }
+
+/* ---- CL: todos os campos, a chave pública e a assinatura */
+static const u8 SUPPORTED_R08C[] = {2, 3, 5, 23, 6, 7, 8, 22, 9};
+static const u8 SUPPORTED_R08S[] = {1, 10, 2};
+typedef struct { cdata_t FieldOid, FieldValue; } cfield_t;
+#define FIELDS_MAGIC 0x464c4453u                                                 /* 'FLDS' */
+CSSM_RETURN CSSM_CL_CertGetAllFields(intptr_t cl, const cdata_t *cert, u32 *nf, cfield_t **fields) {
+    if (cl != CL_HANDLE) return ERR_ADDIN_HANDLE;
+    if (!cert || !cert->Data || !nf || !fields) return ERR_POINTER;
+    *nf = 0; *fields = 0;
+    cert_t pc;
+    memset(&pc, 0, sizeof pc);
+    pc.der = cert->Data; pc.n = cert->Length;
+    if (parse_cert(&pc)) return ERR_CL_CERT;
+    u32 next = 0;                                                                /* extensões */
+    if (pc.has_exts) { tlv_t t; for (const u8 *p = pc.exts.cont; p < pc.exts.next && !rd(p, pc.exts.next, &t); p = t.next) next++; }
+    u32 max = (u32)(sizeof SUPPORTED_R08C + sizeof SUPPORTED_R08S) + next;
+    /* bloco: [cabeçalho 16: marca, max][max campos][max ponteiros de bloco de valor][bytes dos OIDs] */
+    u8 *blk = calloc(1, 16 + max * (sizeof(cfield_t) + sizeof(void *)) + max * 32);
+    if (!blk) return ERR_MEMORY;
+    ((u32 *)blk)[0] = FIELDS_MAGIC;
+    ((u32 *)blk)[1] = max;
+    cfield_t *f = (cfield_t *)(blk + 16);
+    void **own = (void **)(f + max);
+    u8 *ob = (u8 *)(own + max);
+    id d = CFDataCreate(0, cert->Data, (long)cert->Length);
+    u32 n = 0;
+    for (int pass = 0; pass < 3; pass++) {
+        const u8 *list = pass == 0 ? SUPPORTED_R08C : SUPPORTED_R08S;
+        u32 ln = pass == 0 ? (u32)sizeof SUPPORTED_R08C : pass == 1 ? (u32)sizeof SUPPORTED_R08S : next;
+        const u8 *ep = pc.has_exts ? pc.exts.cont : 0;
+        for (u32 i = 0; i < ln; i++) {
+            u8 oid[32]; size_t on;
+            if (pass < 2) {
+                const u8 *base = pass == 0 ? R08_CERT : R08_SIGN;
+                on = sizeof R08_CERT + 1;
+                memcpy(oid, base, on - 1);
+                oid[on - 1] = list[i];
+            } else {
+                tlv_t ext, o;
+                if (!ep || rd(ep, pc.exts.next, &ext)) break;
+                ep = ext.next;
+                if (rd(ext.cont, ext.next, &o) || o.tag != 0x06 || o.clen > sizeof oid) continue;
+                on = o.clen;
+                memcpy(oid, o.cont, on);
+            }
+            cdata_t q = {on, oid}, *v = 0;
+            if (field_value(d, &q, &v) || !v) continue;
+            memcpy(ob, oid, on);
+            f[n].FieldOid.Data = ob; f[n].FieldOid.Length = on;
+            ob += 32;
+            f[n].FieldValue = *v;
+            own[n] = v;
+            n++;
+        }
+    }
+    CFRelease(d);
+    *nf = n;
+    *fields = f;
+    return CSSM_OK;
+}
+CSSM_RETURN CSSM_CL_FreeFields(intptr_t cl, u32 n, cfield_t **fields) {
+    if (cl != CL_HANDLE) return ERR_ADDIN_HANDLE;
+    if (!fields) return ERR_POINTER;
+    cfield_t *f = *fields;
+    if (!f) return CSSM_OK;
+    u8 *blk = (u8 *)f - 16;
+    if (((u32 *)blk)[0] != FIELDS_MAGIC || n > ((u32 *)blk)[1]) return ERR_POINTER;   /* não veio de CSSM_CL_CertGetAllFields */
+    void **own = (void **)(f + ((u32 *)blk)[1]);
+    for (u32 i = 0; i < n; i++) free(own[i]);
+    ((u32 *)blk)[0] = 0;
+    free(blk);
+    *fields = 0;
+    return CSSM_OK;
+}
+CSSM_RETURN CSSM_CL_CertDescribeFormat(intptr_t cl, u32 *n, cdata_t **oids) {
+    if (cl != CL_HANDLE) return ERR_ADDIN_HANDLE;
+    if (!n || !oids) return ERR_POINTER;
+    u32 k = (u32)(sizeof SUPPORTED_R08C + sizeof SUPPORTED_R08S);
+    static const u8 *const exts[] = {(const u8 *)"\x55\x1d\x0f", (const u8 *)"\x55\x1d\x25", (const u8 *)"\x55\x1d\x13", (const u8 *)"\x55\x1d\x0e"};
+    u32 tot = k + 4;
+    cdata_t *a = calloc(1, tot * (sizeof(cdata_t) + 16));
+    if (!a) return ERR_MEMORY;
+    u8 *b = (u8 *)(a + tot);
+    for (u32 i = 0; i < k; i++) {
+        int c = i < sizeof SUPPORTED_R08C;
+        memcpy(b, c ? R08_CERT : R08_SIGN, sizeof R08_CERT);
+        b[sizeof R08_CERT] = c ? SUPPORTED_R08C[i] : SUPPORTED_R08S[i - sizeof SUPPORTED_R08C];
+        a[i].Data = b; a[i].Length = sizeof R08_CERT + 1;
+        b += 16;
+    }
+    for (u32 i = 0; i < 4; i++) { memcpy(b, exts[i], 3); a[k + i].Data = b; a[k + i].Length = 3; b += 16; }
+    *n = tot;
+    *oids = a;
+    return CSSM_OK;
+}
+CSSM_RETURN CSSM_CL_CertGetKeyInfo(intptr_t cl, const cdata_t *cert, ckey_t **key) {
+    if (cl != CL_HANDLE) return ERR_ADDIN_HANDLE;
+    if (!cert || !cert->Data || !key) return ERR_POINTER;
+    *key = 0;
+    id d = CFDataCreate(0, cert->Data, (long)cert->Length);
+    id c = d ? SecCertificateCreateWithData(0, d) : 0;
+    id k = c ? SecCertificateCopyKey(c) : 0;
+    if (d) CFRelease(d);
+    if (c) CFRelease(c);
+    if (!k) return ERR_CL_CERT;
+    ckey_t *out = calloc(1, sizeof *out);
+    CSSM_RETURN r = out ? key_out(k, 0, KA_RETURN_DATA, out) : ERR_MEMORY;
+    objc_release(k);
+    if (r) { free(out); return r; }
+    *key = out;
+    return CSSM_OK;
+}
+/* estrutura assinada (certificado ou CRL): SEQUENCE { tbs, AlgorithmIdentifier, BIT STRING } */
+static id sigalg_for(const u8 *oid, size_t n) {
+    static const u8 RSA_P[] = {0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x01}, EC_P[] = {0x2a, 0x86, 0x48, 0xce, 0x3d, 0x04};
+    if (n == sizeof RSA_P + 1 && !memcmp(oid, RSA_P, sizeof RSA_P)) {
+        switch (oid[n - 1]) {
+        case 5: return K_(kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA1);
+        case 14: return K_(kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA224);
+        case 11: return K_(kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA256);
+        case 12: return K_(kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA384);
+        case 13: return K_(kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA512);
+        }
+    }
+    if (n == sizeof EC_P + 1 && !memcmp(oid, EC_P, sizeof EC_P) && oid[n - 1] == 1) return K_(kSecKeyAlgorithmECDSASignatureMessageX962SHA1);
+    if (n == sizeof EC_P + 2 && !memcmp(oid, EC_P, sizeof EC_P) && oid[sizeof EC_P] == 3) {
+        switch (oid[n - 1]) {
+        case 1: return K_(kSecKeyAlgorithmECDSASignatureMessageX962SHA224);
+        case 2: return K_(kSecKeyAlgorithmECDSASignatureMessageX962SHA256);
+        case 3: return K_(kSecKeyAlgorithmECDSASignatureMessageX962SHA384);
+        case 4: return K_(kSecKeyAlgorithmECDSASignatureMessageX962SHA512);
+        }
+    }
+    return 0;
+}
+static CSSM_RETURN verify_signed(const u8 *der, size_t dn, id key, CSSM_RETURN bad_input) {
+    tlv_t all, tbs, alg, oid, sig;
+    if (rd(der, der + dn, &all) || all.tag != 0x30 || rd(all.cont, all.next, &tbs) || tbs.tag != 0x30 ||
+        rd(tbs.next, all.next, &alg) || alg.tag != 0x30 || rd(alg.next, all.next, &sig) || sig.tag != 0x03 || sig.clen < 2 ||
+        rd(alg.cont, alg.next, &oid) || oid.tag != 0x06)
+        return bad_input;
+    id a = sigalg_for(oid.cont, oid.clen);
+    if (!a) return ERR_ALG;
+    id m = data_of(tbs.start, (size_t)(tbs.next - tbs.start)), s = data_of(sig.cont + 1, sig.clen - 1), e = 0;
+    u8 ok = SecKeyVerifySignature(key, a, m, s, &e);
+    CFRelease(m); CFRelease(s);
+    if (e) CFRelease(e);
+    return ok ? CSSM_OK : ERR_CL_VERIFY;
+}
+/* a chave: a do certificado assinante, ou a do contexto de assinatura */
+static CSSM_RETURN signer_key(u64 cc, const cdata_t *signer, id *key) {
+    *key = 0;
+    if (signer && signer->Data) {
+        id d = CFDataCreate(0, signer->Data, (long)signer->Length);
+        id c = d ? SecCertificateCreateWithData(0, d) : 0;
+        *key = c ? SecCertificateCopyKey(c) : 0;
+        if (d) CFRelease(d);
+        if (c) CFRelease(c);
+        return *key ? CSSM_OK : ERR_CL_CERT;
+    }
+    ctx_t *c = ctx_of(cc);
+    if (!c || !c->key) return ERR_CL_CONTEXT;
+    *key = objc_retain(c->key);
+    return CSSM_OK;
+}
+CSSM_RETURN CSSM_CL_CertVerify(intptr_t cl, u64 cc, const cdata_t *cert, const cdata_t *signer, const void *scope, u32 nscope) {
+    (void)scope; (void)nscope;
+    if (cl != CL_HANDLE) return ERR_ADDIN_HANDLE;
+    if (!cert || !cert->Data) return E_CL(0x043);
+    id k;
+    CSSM_RETURN r = signer_key(cc, signer, &k);
+    if (r) return r;
+    r = verify_signed(cert->Data, cert->Length, k, ERR_CL_CERT);
+    objc_release(k);
+    return r;
+}
+CSSM_RETURN CSSM_CL_CertVerifyWithKey(intptr_t cl, u64 cc, const cdata_t *cert) { return CSSM_CL_CertVerify(cl, cc, cert, 0, 0, 0); }
+CSSM_RETURN CSSM_CL_CrlVerify(intptr_t cl, u64 cc, const cdata_t *crl, const cdata_t *signer, const void *scope, u32 nscope) {
+    (void)scope; (void)nscope;
+    if (cl != CL_HANDLE) return ERR_ADDIN_HANDLE;
+    if (!crl || !crl->Data) return ERR_CL_CRL;
+    id k;
+    CSSM_RETURN r = signer_key(cc, signer, &k);
+    if (r) return r;
+    r = verify_signed(crl->Data, crl->Length, k, ERR_CL_CRL);
+    objc_release(k);
+    return r;
+}
+CSSM_RETURN CSSM_CL_CrlVerifyWithKey(intptr_t cl, u64 cc, const cdata_t *crl) { return CSSM_CL_CrlVerify(cl, cc, crl, 0, 0, 0); }
+/* CRL: o certificado está revogado se o emissor (DER) bate e o serial aparece em revokedCertificates */
+static int crl_has(const u8 *crl, size_t cn, const cdata_t *cert, int *found) {
+    cert_t pc;
+    memset(&pc, 0, sizeof pc);
+    pc.der = cert->Data; pc.n = cert->Length;
+    if (parse_cert(&pc)) return -2;
+    tlv_t all, tbs, t;
+    if (rd(crl, crl + cn, &all) || all.tag != 0x30 || rd(all.cont, all.next, &tbs) || tbs.tag != 0x30) return -1;
+    const u8 *p = tbs.cont, *e = tbs.next;
+    if (rd(p, e, &t)) return -1;
+    if (t.tag == 0x02) { p = t.next; if (rd(p, e, &t)) return -1; }               /* version */
+    p = t.next;                                                                  /* signature */
+    tlv_t iss;
+    if (rd(p, e, &iss) || iss.tag != 0x30) return -1;
+    p = iss.next;
+    if (rd(p, e, &t)) return -1;                                                 /* thisUpdate */
+    p = t.next;
+    *found = 0;
+    if ((size_t)(iss.next - iss.start) != (size_t)(pc.issuer.next - pc.issuer.start) || memcmp(iss.start, pc.issuer.start, (size_t)(iss.next - iss.start)))
+        return 0;                                                                /* outro emissor */
+    if (p < e && !rd(p, e, &t) && (t.tag == 0x17 || t.tag == 0x18)) p = t.next;   /* nextUpdate */
+    if (p >= e || rd(p, e, &t) || t.tag != 0x30) return 0;                        /* sem revogados */
+    tlv_t ent, ser;
+    for (const u8 *q = t.cont; q < t.next && !rd(q, t.next, &ent); q = ent.next) {
+        if (ent.tag != 0x30 || rd(ent.cont, ent.next, &ser) || ser.tag != 0x02) continue;
+        if (ser.clen == pc.serial.clen && !memcmp(ser.cont, pc.serial.cont, ser.clen)) { *found = 1; return 0; }
+    }
+    return 0;
+}
+CSSM_RETURN CSSM_CL_IsCertInCrl(intptr_t cl, const cdata_t *cert, const cdata_t *crl, int *found) {
+    if (cl != CL_HANDLE) return ERR_ADDIN_HANDLE;
+    if (!found) return ERR_POINTER;
+    *found = 0;
+    if (!cert || !cert->Data) return E_CL(0x043);
+    if (!crl || !crl->Data) return ERR_CL_CRL;
+    int r = crl_has(crl->Data, crl->Length, cert, found);
+    return r == -2 ? ERR_CL_CERT : r ? ERR_CL_CRL : CSSM_OK;
+}
+typedef struct crlc { struct crlc *next; u8 *der; size_t n; } crlc_t;
+static crlc_t *g_crls;
+CSSM_RETURN CSSM_CL_CrlCache(intptr_t cl, const cdata_t *crl, intptr_t *handle) {
+    if (cl != CL_HANDLE) return ERR_ADDIN_HANDLE;
+    if (!crl || !crl->Data || !handle) return ERR_POINTER;
+    tlv_t all;
+    if (rd(crl->Data, crl->Data + crl->Length, &all) || all.tag != 0x30) return ERR_CL_CRL;
+    crlc_t *c = calloc(1, sizeof *c);
+    if (!c || !(c->der = malloc(crl->Length))) { free(c); return ERR_MEMORY; }
+    memcpy(c->der, crl->Data, crl->Length);
+    c->n = crl->Length;
+    c->next = g_crls; g_crls = c;
+    *handle = (intptr_t)c;
+    return CSSM_OK;
+}
+CSSM_RETURN CSSM_CL_IsCertInCachedCrl(intptr_t cl, const cdata_t *cert, intptr_t handle, int *found, cdata_t *index) {
+    if (cl != CL_HANDLE) return ERR_ADDIN_HANDLE;
+    if (!found) return ERR_POINTER;
+    *found = 0;
+    if (index) index->Length = 0;
+    for (crlc_t *c = g_crls; c; c = c->next)
+        if ((intptr_t)c == handle) {
+            if (!cert || !cert->Data) return E_CL(0x043);
+            int r = crl_has(c->der, c->n, cert, found);
+            return r == -2 ? ERR_CL_CERT : r ? ERR_CL_CRL : CSSM_OK;
+        }
+    return ERR_CL_CACHE;
+}
+CSSM_RETURN CSSM_CL_CrlAbortCache(intptr_t cl, intptr_t handle) {
+    if (cl != CL_HANDLE) return ERR_ADDIN_HANDLE;
+    for (crlc_t **pp = &g_crls; *pp; pp = &(*pp)->next)
+        if ((intptr_t)*pp == handle) { crlc_t *c = *pp; *pp = c->next; free(c->der); free(c); return CSSM_OK; }
+    return ERR_CL_CACHE;
+}
+/* o CL do mOS lê certificados; montar, assinar ou ler campo a campo uma CRL ele não faz */
+#define CL_NI(...) do { if (cl != CL_HANDLE) return ERR_ADDIN_HANDLE; return ERR_CL_NOT_IMPL; } while (0)
+CSSM_RETURN CSSM_CL_CertCreateTemplate(intptr_t cl, u32 n, const void *f, cdata_t *out) { (void)n; (void)f; if (out) out->Length = 0; CL_NI(); }
+CSSM_RETURN CSSM_CL_CertGetAllTemplateFields(intptr_t cl, const cdata_t *t, u32 *n, cfield_t **f) { (void)t; if (n) *n = 0; if (f) *f = 0; CL_NI(); }
+CSSM_RETURN CSSM_CL_CertSign(intptr_t cl, u64 cc, const cdata_t *t, const void *scope, u32 ns, cdata_t *out) { (void)cc; (void)t; (void)scope; (void)ns; if (out) out->Length = 0; CL_NI(); }
+CSSM_RETURN CSSM_CL_CertGroupToSignedBundle(intptr_t cl, u64 cc, const void *g, const void *info, cdata_t *out) { (void)cc; (void)g; (void)info; if (out) out->Length = 0; CL_NI(); }
+CSSM_RETURN CSSM_CL_CertGroupFromVerifiedBundle(intptr_t cl, u64 cc, const void *b, const cdata_t *s, void **g) { (void)cc; (void)b; (void)s; if (g) *g = 0; CL_NI(); }
+CSSM_RETURN CSSM_CL_CrlCreateTemplate(intptr_t cl, u32 n, const void *f, cdata_t *out) { (void)n; (void)f; if (out) out->Length = 0; CL_NI(); }
+CSSM_RETURN CSSM_CL_CrlSetFields(intptr_t cl, u32 n, const void *f, const cdata_t *old, cdata_t *out) { (void)n; (void)f; (void)old; if (out) out->Length = 0; CL_NI(); }
+CSSM_RETURN CSSM_CL_CrlAddCert(intptr_t cl, u64 cc, const cdata_t *c, u32 n, const void *f, const cdata_t *old, cdata_t *out) { (void)cc; (void)c; (void)n; (void)f; (void)old; if (out) out->Length = 0; CL_NI(); }
+CSSM_RETURN CSSM_CL_CrlRemoveCert(intptr_t cl, const cdata_t *c, const cdata_t *old, cdata_t *out) { (void)c; (void)old; if (out) out->Length = 0; CL_NI(); }
+CSSM_RETURN CSSM_CL_CrlSign(intptr_t cl, u64 cc, const cdata_t *u, const void *scope, u32 ns, cdata_t *out) { (void)cc; (void)u; (void)scope; (void)ns; if (out) out->Length = 0; CL_NI(); }
+CSSM_RETURN CSSM_CL_CrlGetFirstFieldValue(intptr_t cl, const cdata_t *crl, const cdata_t *f, intptr_t *res, u32 *n, cdata_t **v) { (void)crl; (void)f; if (res) *res = 0; if (n) *n = 0; if (v) *v = 0; CL_NI(); }
+CSSM_RETURN CSSM_CL_CrlGetNextFieldValue(intptr_t cl, intptr_t res, cdata_t **v) { (void)res; if (v) *v = 0; CL_NI(); }
+CSSM_RETURN CSSM_CL_CrlAbortQuery(intptr_t cl, intptr_t res) { (void)res; CL_NI(); }
+CSSM_RETURN CSSM_CL_CrlGetAllFields(intptr_t cl, const cdata_t *crl, u32 *n, cfield_t **f) { (void)crl; if (n) *n = 0; if (f) *f = 0; CL_NI(); }
+CSSM_RETURN CSSM_CL_CrlGetFirstCachedFieldValue(intptr_t cl, intptr_t h, const cdata_t *idx, const cdata_t *f, intptr_t *res, u32 *n, cdata_t **v) { (void)h; (void)idx; (void)f; if (res) *res = 0; if (n) *n = 0; if (v) *v = 0; CL_NI(); }
+CSSM_RETURN CSSM_CL_CrlGetNextCachedFieldValue(intptr_t cl, intptr_t res, cdata_t **v) { (void)res; if (v) *v = 0; CL_NI(); }
+CSSM_RETURN CSSM_CL_CrlGetAllCachedRecordFields(intptr_t cl, intptr_t h, const cdata_t *idx, u32 *n, cfield_t **f) { (void)h; (void)idx; if (n) *n = 0; if (f) *f = 0; CL_NI(); }
+CSSM_RETURN CSSM_CL_CrlDescribeFormat(intptr_t cl, u32 *n, cdata_t **oids) { if (n) *n = 0; if (oids) *oids = 0; CL_NI(); }
+CSSM_RETURN CSSM_CL_PassThrough(intptr_t cl, u64 cc, u32 pid, const void *in, void **out) { (void)cc; (void)pid; (void)in; if (out) *out = 0; CL_NI(); }
+
+/* ---- DL, TP e AC: não há módulo para eles (CSSM_ModuleAttach devolve INVALID_GUID), então nenhum handle vale */
+typedef struct { intptr_t DLHandle, DBHandle; } dldb_t;
+CSSM_RETURN CSSM_DL_DbOpen(intptr_t dl, const char *name, const void *loc, u32 acc, const void *cred, const void *op, intptr_t *db) { (void)dl; (void)name; (void)loc; (void)acc; (void)cred; (void)op; if (db) *db = 0; return ERR_DL_HANDLE; }
+CSSM_RETURN CSSM_DL_DbClose(dldb_t h) { (void)h; return ERR_DL_HANDLE; }
+CSSM_RETURN CSSM_DL_DbCreate(intptr_t dl, const char *name, const void *loc, const void *info, u32 acc, const void *rcc, const void *op, intptr_t *db) { (void)dl; (void)name; (void)loc; (void)info; (void)acc; (void)rcc; (void)op; if (db) *db = 0; return ERR_DL_HANDLE; }
+CSSM_RETURN CSSM_DL_DbDelete(intptr_t dl, const char *name, const void *loc, const void *cred) { (void)dl; (void)name; (void)loc; (void)cred; return ERR_DL_HANDLE; }
+CSSM_RETURN CSSM_DL_CreateRelation(dldb_t h, u32 rid, const char *name, u32 na, const void *ai, u32 ni, const void *ii) { (void)h; (void)rid; (void)name; (void)na; (void)ai; (void)ni; (void)ii; return ERR_DL_HANDLE; }
+CSSM_RETURN CSSM_DL_DestroyRelation(dldb_t h, u32 rid) { (void)h; (void)rid; return ERR_DL_HANDLE; }
+CSSM_RETURN CSSM_DL_Authenticate(dldb_t h, u32 acc, const void *cred) { (void)h; (void)acc; (void)cred; return ERR_DL_HANDLE; }
+CSSM_RETURN CSSM_DL_GetDbAcl(dldb_t h, const char *tag, u32 *n, void **acls) { (void)h; (void)tag; if (n) *n = 0; if (acls) *acls = 0; return ERR_DL_HANDLE; }
+CSSM_RETURN CSSM_DL_ChangeDbAcl(dldb_t h, const void *cred, const void *edit) { (void)h; (void)cred; (void)edit; return ERR_DL_HANDLE; }
+CSSM_RETURN CSSM_DL_GetDbOwner(dldb_t h, void *owner) { (void)h; (void)owner; return ERR_DL_HANDLE; }
+CSSM_RETURN CSSM_DL_ChangeDbOwner(dldb_t h, const void *cred, const void *owner) { (void)h; (void)cred; (void)owner; return ERR_DL_HANDLE; }
+CSSM_RETURN CSSM_DL_GetDbNames(intptr_t dl, void **list) { (void)dl; if (list) *list = 0; return ERR_DL_HANDLE; }
+CSSM_RETURN CSSM_DL_GetDbNameFromHandle(dldb_t h, char **name) { (void)h; if (name) *name = 0; return ERR_DL_HANDLE; }
+CSSM_RETURN CSSM_DL_FreeNameList(intptr_t dl, void *list) { (void)dl; (void)list; return ERR_DL_HANDLE; }
+CSSM_RETURN CSSM_DL_DataInsert(dldb_t h, u32 rt, const void *attrs, const cdata_t *d, void **uid) { (void)h; (void)rt; (void)attrs; (void)d; if (uid) *uid = 0; return ERR_DL_HANDLE; }
+CSSM_RETURN CSSM_DL_DataDelete(dldb_t h, const void *uid) { (void)h; (void)uid; return ERR_DL_HANDLE; }
+CSSM_RETURN CSSM_DL_DataModify(dldb_t h, u32 rt, void *uid, const void *attrs, const cdata_t *d, u32 mode) { (void)h; (void)rt; (void)uid; (void)attrs; (void)d; (void)mode; return ERR_DL_HANDLE; }
+CSSM_RETURN CSSM_DL_DataGetFirst(dldb_t h, const void *q, intptr_t *res, void *attrs, cdata_t *d, void **uid) { (void)h; (void)q; (void)attrs; (void)d; if (res) *res = 0; if (uid) *uid = 0; return ERR_DL_HANDLE; }
+CSSM_RETURN CSSM_DL_DataGetNext(dldb_t h, intptr_t res, void *attrs, cdata_t *d, void **uid) { (void)h; (void)res; (void)attrs; (void)d; if (uid) *uid = 0; return ERR_DL_HANDLE; }
+CSSM_RETURN CSSM_DL_DataAbortQuery(dldb_t h, intptr_t res) { (void)h; (void)res; return ERR_DL_HANDLE; }
+CSSM_RETURN CSSM_DL_DataGetFromUniqueRecordId(dldb_t h, const void *uid, void *attrs, cdata_t *d) { (void)h; (void)uid; (void)attrs; (void)d; return ERR_DL_HANDLE; }
+CSSM_RETURN CSSM_DL_FreeUniqueRecord(dldb_t h, void *uid) { (void)h; (void)uid; return ERR_DL_HANDLE; }
+CSSM_RETURN CSSM_DL_PassThrough(dldb_t h, u32 pid, const void *in, void **out) { (void)h; (void)pid; (void)in; if (out) *out = 0; return ERR_DL_HANDLE; }
+#define TP_NONE(p) do { if (p) *(p) = 0; return ERR_TP_HANDLE; } while (0)
+CSSM_RETURN CSSM_TP_SubmitCredRequest(intptr_t tp, const void *a, u32 t, const void *in, const void *ctx, int *est, cdata_t *ref) { (void)tp; (void)a; (void)t; (void)in; (void)ctx; if (ref) ref->Length = 0; TP_NONE(est); }
+CSSM_RETURN CSSM_TP_RetrieveCredResult(intptr_t tp, const cdata_t *ref, const void *ctx, int *est, int *confirm, void **out) { (void)tp; (void)ref; (void)ctx; if (est) *est = 0; if (confirm) *confirm = 0; TP_NONE(out); }
+CSSM_RETURN CSSM_TP_ConfirmCredResult(intptr_t tp, const cdata_t *ref, const void *ctx, const void *resp, const void *a) { (void)tp; (void)ref; (void)ctx; (void)resp; (void)a; return ERR_TP_HANDLE; }
+CSSM_RETURN CSSM_TP_ReceiveConfirmation(intptr_t tp, const cdata_t *ref, void **resp, int *el) { (void)tp; (void)ref; if (el) *el = 0; TP_NONE(resp); }
+CSSM_RETURN CSSM_TP_CertReclaimKey(intptr_t tp, const void *g, u32 i, u64 kc, intptr_t csp, const void *rcc) { (void)tp; (void)g; (void)i; (void)kc; (void)csp; (void)rcc; return ERR_TP_HANDLE; }
+CSSM_RETURN CSSM_TP_CertReclaimAbort(intptr_t tp, u64 kc) { (void)tp; (void)kc; return ERR_TP_HANDLE; }
+CSSM_RETURN CSSM_TP_FormRequest(intptr_t tp, const void *a, u32 t, cdata_t *form) { (void)tp; (void)a; (void)t; if (form) form->Length = 0; return ERR_TP_HANDLE; }
+CSSM_RETURN CSSM_TP_FormSubmit(intptr_t tp, u32 t, const cdata_t *f, const void *ca, const void *ra, void *cred) { (void)tp; (void)t; (void)f; (void)ca; (void)ra; (void)cred; return ERR_TP_HANDLE; }
+CSSM_RETURN CSSM_TP_CertGroupVerify(intptr_t tp, intptr_t cl, intptr_t csp, const void *g, const void *vc, void *res) { (void)tp; (void)cl; (void)csp; (void)g; (void)vc; (void)res; return ERR_TP_HANDLE; }
+CSSM_RETURN CSSM_TP_CertCreateTemplate(intptr_t tp, intptr_t cl, u32 n, const void *f, cdata_t *t) { (void)tp; (void)cl; (void)n; (void)f; if (t) t->Length = 0; return ERR_TP_HANDLE; }
+CSSM_RETURN CSSM_TP_CertGetAllTemplateFields(intptr_t tp, intptr_t cl, const cdata_t *t, u32 *n, void **f) { (void)tp; (void)cl; (void)t; if (n) *n = 0; TP_NONE(f); }
+CSSM_RETURN CSSM_TP_CertSign(intptr_t tp, intptr_t cl, u64 cc, const cdata_t *t, const void *sg, const void *vc, void *vr, cdata_t *out) { (void)tp; (void)cl; (void)cc; (void)t; (void)sg; (void)vc; (void)vr; if (out) out->Length = 0; return ERR_TP_HANDLE; }
+CSSM_RETURN CSSM_TP_CrlVerify(intptr_t tp, intptr_t cl, intptr_t csp, const void *crl, const void *sg, const void *vc, void *vr) { (void)tp; (void)cl; (void)csp; (void)crl; (void)sg; (void)vc; (void)vr; return ERR_TP_HANDLE; }
+CSSM_RETURN CSSM_TP_CrlCreateTemplate(intptr_t tp, intptr_t cl, u32 n, const void *f, cdata_t *out) { (void)tp; (void)cl; (void)n; (void)f; if (out) out->Length = 0; return ERR_TP_HANDLE; }
+CSSM_RETURN CSSM_TP_CertRevoke(intptr_t tp, intptr_t cl, intptr_t csp, const cdata_t *old, const void *g, const void *rg, const void *vc, void *vr, u32 reason, cdata_t *out) { (void)tp; (void)cl; (void)csp; (void)old; (void)g; (void)rg; (void)vc; (void)vr; (void)reason; if (out) out->Length = 0; return ERR_TP_HANDLE; }
+CSSM_RETURN CSSM_TP_CertRemoveFromCrlTemplate(intptr_t tp, intptr_t cl, intptr_t csp, const cdata_t *old, const void *g, const void *rg, const void *vc, void *vr, cdata_t *out) { (void)tp; (void)cl; (void)csp; (void)old; (void)g; (void)rg; (void)vc; (void)vr; if (out) out->Length = 0; return ERR_TP_HANDLE; }
+CSSM_RETURN CSSM_TP_CrlSign(intptr_t tp, intptr_t cl, u64 cc, const void *crl, const void *sg, const void *vc, void *vr, cdata_t *out) { (void)tp; (void)cl; (void)cc; (void)crl; (void)sg; (void)vc; (void)vr; if (out) out->Length = 0; return ERR_TP_HANDLE; }
+CSSM_RETURN CSSM_TP_ApplyCrlToDb(intptr_t tp, intptr_t cl, intptr_t csp, const void *crl, const void *sg, const void *vc, void *vr) { (void)tp; (void)cl; (void)csp; (void)crl; (void)sg; (void)vc; (void)vr; return ERR_TP_HANDLE; }
+CSSM_RETURN CSSM_TP_CertGroupConstruct(intptr_t tp, intptr_t cl, intptr_t csp, const void *dbl, const void *p, const void *frag, void **g) { (void)tp; (void)cl; (void)csp; (void)dbl; (void)p; (void)frag; TP_NONE(g); }
+CSSM_RETURN CSSM_TP_CertGroupPrune(intptr_t tp, intptr_t cl, const void *dbl, const void *og, void **pg) { (void)tp; (void)cl; (void)dbl; (void)og; TP_NONE(pg); }
+CSSM_RETURN CSSM_TP_CertGroupToTupleGroup(intptr_t tp, intptr_t cl, const void *g, void **tg) { (void)tp; (void)cl; (void)g; TP_NONE(tg); }
+CSSM_RETURN CSSM_TP_TupleGroupToCertGroup(intptr_t tp, intptr_t cl, const void *tg, void **g) { (void)tp; (void)cl; (void)tg; TP_NONE(g); }
+CSSM_RETURN CSSM_TP_PassThrough(intptr_t tp, intptr_t cl, u64 cc, const void *dbl, u32 pid, const void *in, void **out) { (void)tp; (void)cl; (void)cc; (void)dbl; (void)pid; (void)in; TP_NONE(out); }
+CSSM_RETURN CSSM_AC_AuthCompute(intptr_t ac, const void *base, const void *cred, u32 n, const void *req, const void *per, const void *auth, void *res) { (void)ac; (void)base; (void)cred; (void)n; (void)req; (void)per; (void)auth; (void)res; return ERR_AC_HANDLE; }
+CSSM_RETURN CSSM_AC_PassThrough(intptr_t ac, intptr_t tp, intptr_t cl, u64 cc, const void *dbl, u32 pid, const void *in, void **out) { (void)ac; (void)tp; (void)cl; (void)cc; (void)dbl; (void)pid; (void)in; if (out) *out = 0; return ERR_AC_HANDLE; }

@@ -38,7 +38,7 @@ static const hid_service_desc_t k_services[] = {
 static cx_class_t HIDClient_c, HIDClient_m, HIDService_c, HIDService_m, HIDEvent_c, HIDEvent_m;
 static int hid_ready;
 
-typedef struct { id matching; } hid_client_t;                               /* +8 */
+typedef struct { id matching; id props; } hid_client_t;                     /* +8 */
 typedef struct { const hid_service_desc_t *d; } hid_service_t;              /* +8 */
 typedef struct { u32 type; u32 nfields; u64 timestamp; double f[HID_EVENT_FIELDS]; } hid_event_t;
 
@@ -47,10 +47,17 @@ static void *ivars(id o) { return (u8 *)o + sizeof(void *); }
 static void client_dealloc(id self, SEL c) {
     hid_client_t *s = ivars(self);
     if (s->matching) objc_release(s->matching);
-    s->matching = 0;
+    if (s->props) objc_release(s->props);
+    s->matching = s->props = 0;
     IMP sup = cx_lookup(cx_class_named("NSObject"), c);
     if (sup) ((void (*)(id, SEL))sup)(self, c);
 }
+
+/* números de tipo CF (CFGetTypeID chama -_cfTypeID) */
+enum { TID_CLIENT = 0x2C6, TID_SERVICE = 0x2C7, TID_EVENT = 0x2C8 };
+static u64 tid_client(id s, SEL c) { (void)s; (void)c; return TID_CLIENT; }
+static u64 tid_service(id s, SEL c) { (void)s; (void)c; return TID_SERVICE; }
+static u64 tid_event(id s, SEL c) { (void)s; (void)c; return TID_EVENT; }
 
 static void hid_init(void) {
     if (hid_ready) return;
@@ -60,6 +67,9 @@ static void hid_init(void) {
     cx_add_method(&HIDClient_c, "dealloc", (void *)client_dealloc);
     cx_define_class(&HIDService_c, &HIDService_m, "__IOHIDServiceClient", ns, (u32)sizeof(hid_service_t));
     cx_define_class(&HIDEvent_c, &HIDEvent_m, "__IOHIDEvent", ns, (u32)sizeof(hid_event_t));
+    cx_add_method(&HIDClient_c, "_cfTypeID", (void *)tid_client);
+    cx_add_method(&HIDService_c, "_cfTypeID", (void *)tid_service);
+    cx_add_method(&HIDEvent_c, "_cfTypeID", (void *)tid_event);
     hid_ready = 1;
 }
 
@@ -124,6 +134,27 @@ void IOHIDEventSystemClientSetMatching(void *client, id matching) {
     if (matching) objc_retain(matching);
     if (s->matching) objc_release(s->matching);
     s->matching = matching;
+}
+
+u64 IOHIDEventSystemClientGetTypeID(void) { return TID_CLIENT; }
+u64 IOHIDServiceClientGetTypeID(void) { return TID_SERVICE; }
+u64 IOHIDEventGetTypeID(void) { return TID_EVENT; }
+
+/* as propriedades do cliente ficam com ele (no macOS elas vão para os serviços que aceitam a chave; os dois
+ * serviços daqui não têm ajustes graváveis) */
+u8 IOHIDEventSystemClientSetProperty(void *client, id key, id value) {
+    if (!is_kind((id)client, &HIDClient_c) || !key) return 0;
+    hid_client_t *s = ivars((id)client);
+    if (!s->props) s->props = objc_retain(MSG0(id, (id)cx_class_named("NSMutableDictionary"), "dictionary"));
+    if (value) MSG(void, s->props, "setObject:forKey:", value, key);
+    else MSG(void, s->props, "removeObjectForKey:", key);
+    return 1;
+}
+id IOHIDEventSystemClientCopyProperty(void *client, id key) {
+    if (!is_kind((id)client, &HIDClient_c) || !key) return 0;
+    hid_client_t *s = ivars((id)client);
+    id v = s->props ? MSG(id, s->props, "objectForKey:", key) : 0;
+    return v ? objc_retain(v) : 0;
 }
 
 id IOHIDEventSystemClientCopyServices(void *client) {

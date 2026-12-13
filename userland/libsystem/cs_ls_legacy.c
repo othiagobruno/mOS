@@ -697,3 +697,113 @@ OSStatus UCConvertCFAbsoluteTimeToUTCDateTime(double t, utcdt_t *u) {
     u->frac = (u16)((s - (double)whole) * 65536.0);
     return 0;
 }
+
+/* ================================================================ LaunchServices (LSInfo.h / LSOpen.h) que faltava */
+OSStatus LSCanURLAcceptURL(id target, id app, u32 roles, u32 flags, u8 *accepts);    /* openurl.c */
+OSStatus LSRegisterURL(id url, u8 update);                                             /* openurl.c */
+OSStatus LSCanRefAcceptItem(const FSRef *item, const FSRef *target, u32 roles, u32 flags, u8 *accepts) {
+    char ip[1024], tp[1024];
+    if (!accepts) return paramErr;
+    *accepts = 0;
+    if (ref_path(item, ip, sizeof ip) || ref_path(target, tp, sizeof tp)) return paramErr;
+    return LSCanURLAcceptURL(file_url(ip), file_url(tp), roles, flags, accepts);
+}
+/* vários atributos de uma vez: os que não existem ficam fora do dicionário, como no macOS */
+OSStatus LSCopyItemAttributes(const FSRef *item, u32 roles, id names, id *out) {
+    if (!out || !names) return paramErr;
+    *out = 0;
+    char p[1024];
+    if (ref_path(item, p, sizeof p)) return paramErr;
+    id d = MSG0(id, MSG0(id, (id)cx_class_named("NSMutableDictionary"), "alloc"), "init");
+    u64 n = MSG0(u64, names, "count");
+    for (u64 i = 0; i < n; i++) {
+        id a = MSG(id, names, "objectAtIndex:", i), v = 0;
+        if (!LSCopyItemAttribute(item, roles, a, &v) && v) { MSG(void, d, "setObject:forKey:", v, a); objc_release(v); }
+    }
+    *out = d;
+    return 0;
+}
+OSStatus LSCopyKindStringForMIMEType(id mime, id *kind) {
+    if (!kind) return paramErr;
+    *kind = 0;
+    if (!mime || !cx_is_str(mime)) return paramErr;
+    id uti = UTTypeCreatePreferredIdentifierForTag(cx_str("public.mime-type"), mime, 0);
+    if (!uti) return kLSDataUnavailableErr;
+    *kind = UTTypeCopyDescription(uti);
+    objc_release(uti);
+    return *kind ? 0 : kLSDataUnavailableErr;
+}
+/* opções de handler por tipo (kLSHandlerOptionsDefault = 0, kLSHandlerOptionsIgnoreCreator = 1): o Launch Services do
+ * mOS não usa creator code para escolher app, então a opção só é guardada (no processo) e devolvida */
+static id handler_opts;
+u32 LSGetHandlerOptionsForContentType(id type) {
+    id v = handler_opts && type ? MSG(id, handler_opts, "objectForKey:", type) : 0;
+    return v ? (u32)MSG0(i64, v, "longLongValue") : 0;
+}
+OSStatus LSSetHandlerOptionsForContentType(id type, u32 opts) {
+    if (!type || !cx_is_str(type) || opts > 1) return paramErr;
+    if (!handler_opts) handler_opts = MSG0(id, MSG0(id, (id)cx_class_named("NSMutableDictionary"), "alloc"), "init");
+    MSG(void, handler_opts, "setObject:forKey:", cx_num_i((i64)opts), type);
+    return 0;
+}
+OSStatus LSOpenItemsWithRole(const FSRef *items, long n, u32 role, const void *aekey, const ls_appparams_t *ap, psn_t *psns, long max) {
+    if (!items || n <= 0) return paramErr;
+    id urls = urls_of_refs(items, (ItemCount)n);
+    OSStatus st = LSOpenURLsWithRole(urls, role, aekey, ap, psns, max);
+    objc_release(urls);
+    return st;
+}
+OSStatus LSRegisterFSRef(const FSRef *r, u8 update) {
+    char p[1024];
+    return ref_path(r, p, sizeof p) ? paramErr : LSRegisterURL(file_url(p), update);
+}
+OSStatus LSSetExtensionHiddenForRef(const FSRef *r, u8 hide) {
+    return LSSetItemAttribute(r, 0xFFFFFFFFu, cx_str("LSItemExtensionIsHidden"), cx_num_i(hide ? 1 : 0));
+}
+OSStatus LSSetExtensionHiddenForURL(id url, u8 hide) {
+    char p[1024];
+    FSRef r;
+    if (!url_path(url, p, sizeof p) || FSPathMakeRef((const u8 *)p, &r, 0)) return paramErr;
+    return LSSetExtensionHiddenForRef(&r, hide);
+}
+
+/* UTTypeCopyDeclaringBundleURL: o bundle cujo Info.plist exporta o tipo. Os tipos do sistema vêm da tabela do
+ * Launch Services do kernel, que não tem bundle; para eles (e para tipo desconhecido) a resposta é NULL. */
+static id declaring_in(const char *dir, const char *uti) {
+    id fm = MSG0(id, (id)cx_class_named("NSFileManager"), "defaultManager");
+    id names = MSG(id, fm, "contentsOfDirectoryAtPath:error:", cx_str(dir), (id *)0);
+    u64 n = names ? MSG0(u64, names, "count") : 0;
+    for (u64 i = 0; i < n; i++) {
+        const char *nm = cx_cstr(MSG(id, names, "objectAtIndex:", i));
+        size_t l = nm ? strlen(nm) : 0;
+        if (l < 5 || strcmp(nm + l - 4, ".app")) continue;
+        char plist[1024];
+        snprintf(plist, sizeof plist, "%s/%s/Contents/Info.plist", dir, nm);
+        id info = MSG(id, (id)cx_class_named("NSDictionary"), "dictionaryWithContentsOfFile:", cx_str(plist));
+        id decl = info ? MSG(id, info, "objectForKey:", cx_str("UTExportedTypeDeclarations")) : 0;
+        if (!decl || !MSG(BOOL, decl, "isKindOfClass:", (id)cx_class_named("NSArray"))) continue;
+        u64 m = MSG0(u64, decl, "count");
+        for (u64 k = 0; k < m; k++) {
+            id e = MSG(id, decl, "objectAtIndex:", k);
+            id ident = MSG(BOOL, e, "isKindOfClass:", (id)cx_class_named("NSDictionary")) ? MSG(id, e, "objectForKey:", cx_str("UTTypeIdentifier")) : 0;
+            if (ident && cx_is_str(ident) && !strcasecmp(cx_cstr(ident), uti)) {
+                char app[1024];
+                snprintf(app, sizeof app, "%s/%s", dir, nm);
+                return objc_retain(MSG(id, (id)cx_class_named("NSURL"), "fileURLWithPath:isDirectory:", cx_str(app), (BOOL)1));
+            }
+        }
+    }
+    return 0;
+}
+id UTTypeCopyDeclaringBundleURL(id uti) {
+    const char *u = uti && cx_is_str(uti) ? cx_cstr(uti) : 0;
+    if (!u || !u[0]) return 0;
+    const char *home = getenv("HOME");
+    char dirs[4][512];
+    snprintf(dirs[0], 512, "/Applications");
+    snprintf(dirs[1], 512, "/System/Applications");
+    snprintf(dirs[2], 512, "%s/Applications", home ? home : "");
+    snprintf(dirs[3], 512, "/Volumes/MOS-APPS/Aplicativos");
+    for (int i = 0; i < 4; i++) { id r = declaring_in(dirs[i], u); if (r) return r; }
+    return 0;
+}
