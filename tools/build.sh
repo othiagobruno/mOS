@@ -441,6 +441,8 @@ cc -O2 -I"$ROOT/userland/third_party/zlib" \
 else
     echo "compression no ELF: pulado (host $(uname -s) $(uname -m); os objetos são ELF x86_64)"
 fi
+echo "==> libcompression contra o /usr/lib/libcompression.dylib (teste de host, só no macOS)"
+ht "$ROOT/tools/compression_mac_test.sh" ht_bash "$OUT/compression-mac-test"
 echo "==> libm (musl 1.2.5, MIT; teste de host contra a glibc)"
 bash "$ROOT/tools/build-libm-musl.sh" "$ZIG" x86_64 "$OUT/libm-x86" "$JOBS"
 mapfile -t LIBM_OBJS < "$OUT/libm-x86/objs.txt"
