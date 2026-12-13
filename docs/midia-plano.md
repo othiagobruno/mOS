@@ -80,3 +80,37 @@ para BGRA com a matriz e a faixa do VUI, gira pelo tkhd (preferredTransform) e r
 iguais ao ffmpeg, em MP4 com B e GOP curto, MOV com áudio e 720p; BGRA contra a fórmula, rotação e redução exatas.
 Usado por: `AVAssetImageGenerator` (quadro real, actualTime, appliesPreferredTrackTransform, maximumSize).
 Próximo: AVAssetTrack de vídeo, AVPlayerItemVideoOutput, AVPlayerLayer e o relógio do AVPlayer sem áudio.
+## Lacunas do corpus: rodada de 13 dez. 2026 (branch `claude/pend-isabela`)
+
+Ponto de partida: a lista de [lacunas/isabela.md](lacunas/isabela.md) (2100 símbolos, medição de 17 nov.) cruzada
+com os exports do `build/libSystem.mos` de referência e dos frameworks em `build/esp/mOS/System`. Já estavam
+resolvidos 278. Dos 1822 que faltavam, 1569 são rotinas LAPACK `x$NEWLAPACK` de um único app e 106 são símbolos
+Swift (overlays e VisionKit). O resto foi atacado aqui.
+
+Feito, com onde foi verificado:
+
+| Área | O que entrou | Verificação |
+|---|---|---|
+| BLAS | `accelerate_blas_ref.c`: nível 1 em s/d/c/z (axpy, swap, copy\_, nrm2, asum, i?amax), sgemm/sgemv/strsv/strsm e as versões c, nos nomes `x_`, `x` e `x$NEWLAPACK` | `tools/accelerate_blas_ref_test.c`, 22/22 no host (macOS arm64); compila nos dois alvos do libSystem |
+| LinearAlgebra | `accelerate_la.c`: `la_object_t` (matriz de buffer, produto, soma, diferença, escala, transposta, identidade, status, atributos) | `tools/accelerate_la_test.c`, 14/14 no host |
+| vImage | escala ARGBFFFF e ARGB16U, Rotate90 PlanarF, ConvolveWithBias ARGB8888, Planar8 -> Planar16F, ARGBFFFF -> RGBFFF, ARGB16U -> RGB16U | `tools/accelerate_vimage_vdsp2_test.c`, 18/18 no host (junto do vDSP); `accelerate_corpus*_test.sh` seguem 24/24 e 16/16 |
+| vDSP | vsort, vlint, vintb, vfix16, vclipD, vaddi, meamgv | o mesmo teste |
+| AudioToolbox | `AudioQueueSetOfflineRenderFormat` / `AudioQueueOfflineRender` (PCM na taxa da fila; outra taxa é recusada, sem reamostrar), `AudioQueueNewInputWithDispatchQueue`, `AudioHardwareServiceIsPropertySettable`, `MusicDeviceSysEx` (badComponentSelector, como o MIDIEvent). O callback e o bloco de entrada passam a receber os seis argumentos (hora, pacotes, descrições); antes recebiam só três | `tools/audioqueue_offline_test.c`, 13/13 no host. A entrada (microfone) não foi executada |
+| CoreMedia | `CMSetAttachments`, `CMVideoFormatDescriptionMatchesImageBuffer`, `CMAudioFormatDescriptionCreateFromBigEndianSoundDescriptionData` (SoundDescription v0/v1/v2, PCM do QuickTime mapeado para lpcm; caixas filhas wave/esds/chan não são lidas) | só compilação nos dois alvos |
+| VideoToolbox | `VTCompressionSessionBeginPass`/`EndPass` (passada única), `VTMultiPassStorageCreate`/`Close` (objeto vazio) | só compilação |
+| Constantes | AVFoundation (formatos de metadado, chaves iTunes/udta, presets de saída, JPEG, notificação de log de erro), AVFAudio (bit rate strategy), CoreMedia (HEVC temporal level, PartialSync, TrimDurationAtStart, ISOFamily), VideoToolbox (11 chaves), MediaPlayer (PlaybackProgress), CoreImage (13 chaves do CIRAWFilter e afins) | valores lidos de um programa que imprime as constantes no macOS 26 do host, 13 dez. 2026; compilação |
+
+Stubs honestos (declarados no código):
+- `CIPlugIn` (CoreImage.framework): `+loadAllPlugIns` e afins não carregam nada; o mOS não executa Image Units.
+- `AudioComponentRegister`: devolve nulo (falha no macOS); só as unidades da tabela interna são instanciáveis.
+- `VTMultiPassStorage`: não cria arquivo; o codificador H.264 do mOS faz uma passada.
+
+Fica pendente:
+- LAPACK `$NEWLAPACK` (1569 rotinas, um app): pede uma LAPACK completa; trazer CLAPACK/reference LAPACK (BSD) é
+  decisão de vendorização que não foi tomada aqui.
+- `CMDerivedObjectCreate`/`CMBaseObjectGetDerivedStorage` e o registro de decodificador de terceiros
+  (`VTRegisterVideoDecoder`, `VTVideoDecoderGetClassID`, `VTDecoderSession*`): SPI sem cabeçalho público; o layout das
+  estruturas não foi medido, então não entrou código.
+- Símbolos Swift (libswiftCoreMedia, libswiftAccelerate, libswiftAVFoundation, VisionKit, libswiftCoreMediaIO,
+  libswiftCoreAudio, libswiftVision): dependem dos overlays de `userland/sdk/swift-objc`.
+- Nada disso foi rodado no QEMU nem medido com o `machocheck` contra um libSystem novo (o build completo não rodou).
