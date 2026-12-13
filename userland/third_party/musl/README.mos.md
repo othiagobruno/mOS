@@ -17,3 +17,15 @@ Tabelas de ctype largo (`src/ctype/alpha.h`, `nonspacing.h`, `wide.h`, `punct.h`
 teste `tools/wctype_hosttest.sh`.
 
 Compilação da libm: `tools/build-libm-musl.sh`; teste: `tools/libm_hosttest.sh`.
+
+Conversão de ponto flutuante do libSystem (`docs/runtime-c-cxx.md`), copiada da árvore do musl que vem com o zig
+0.17.1 (`lib/libc/musl`):
+
+- `src/internal/floatscan.c`: sem mudança, só os `#include` do começo saíram (marcado "mOS:"). Quem inclui é
+  `userland/libsystem/strtod_musl.c`, que define os tipos, as constantes e o leitor de string (strtod, strtof,
+  strtold, wcstod, wcstof, wcstold).
+- `src/stdio/fmt_fp.c`: `xdigits`, `fmt_u` e `fmt_fp` extraídos de `src/stdio/vfprintf.c`, sem mudança (marcado
+  "mOS:"). Quem inclui é `userland/libsystem/stdio.c` (%f, %e, %g e o %a de long double).
+
+Testes: `tools/strtod_hosttest.sh` e `tools/printf_fp_hosttest.sh` (contra a libc do macOS).
+

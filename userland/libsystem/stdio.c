@@ -327,83 +327,80 @@ typedef struct {
 static void emit(sink_t *k, const char *s, size_t n) { if (n) { k->put(k->ctx, s, n); k->total += n; } }
 static void pad(sink_t *k, char c, int n) { char b[32]; memset(b, c, sizeof b); while (n > 0) { int m = n > 32 ? 32 : n; emit(k, b, (size_t)m); n -= m; } }
 
-/* dígitos decimais de x >= 0 com prec casas (prec <= 40); retorna string em buf */
-static int fmt_fixed(double x, int prec, char *buf, int cap) {
-    int n = 0;
-    if (x < 9.0e18 && prec <= 17) {
-        double scale = 1;
-        for (int i = 0; i < prec; i++) scale *= 10;
-        double y = x * scale;
-        if (y < 9.0e18) {
-            u64 v = (u64)(y + 0.5);
-            u64 ip = (u64)(v / (u64)scale), fp = v % (u64)scale;
-            char t[24];
-            int k = 0;
-            do { t[k++] = (char)('0' + ip % 10); ip /= 10; } while (ip);
-            while (k && n < cap - 1) buf[n++] = t[--k];
-            if (prec) {
-                buf[n++] = '.';
-                char fd[24];
-                for (int i = prec - 1; i >= 0; i--) { fd[i] = (char)('0' + fp % 10); fp /= 10; }
-                for (int i = 0; i < prec && n < cap - 1; i++) buf[n++] = fd[i];
-            }
-            buf[n] = 0;
-            return n;
+/* ---- %f %e %g %a: o fmt_fp do musl (MIT, userland/third_party/musl/src/stdio/fmt_fp.c), com dígitos exatos em
+ * qualquer precisão e o long double inteiro (80 bits no x86_64). Aqui ficam o FILE (o sink), out, pad e as
+ * constantes que ele espera. */
+#define LDBL_MANT_DIG __LDBL_MANT_DIG__
+#define LDBL_MAX_EXP __LDBL_MAX_EXP__
+#define LDBL_EPSILON __LDBL_EPSILON__
+#define INT_MAX __INT_MAX__
+#define ULONG_MAX __LONG_MAX__ * 2UL + 1UL
+#define MAX(a, b) ((a) > (b) ? (a) : (b))
+#define MIN(a, b) ((a) < (b) ? (a) : (b))
+#define ALT_FORM (1U << ('#' - ' '))
+#define ZERO_PAD (1U << ('0' - ' '))
+#define LEFT_ADJ (1U << ('-' - ' '))
+#define PAD_POS (1U << (' ' - ' '))
+#define MARK_POS (1U << ('+' - ' '))
+#define signbit(x) __builtin_signbit(x)
+#define isfinite(x) __builtin_isfinite(x)
+long double frexpl(long double, int *);
+long double scalbnl(long double, int);
+static void mfp_out(sink_t *k, const char *s, size_t l) { emit(k, s, l); }
+static void mfp_pad(sink_t *k, char c, int w, int l, int fl) {
+    if (fl & (LEFT_ADJ | ZERO_PAD) || l >= w) return;
+    pad(k, c, w - l);
+}
+#define FILE sink_t
+#define out mfp_out
+#define pad mfp_pad
+#include "../third_party/musl/src/stdio/fmt_fp.c"
+#undef pad
+#undef out
+#undef FILE
+
+/* %a de double como a libc do macOS (o __hdtoa do FreeBSD): primeiro dígito 1, 13 dígitos hexadecimais depois do
+ * ponto, e com precisão menor o corte arredonda para cima só se o primeiro dígito cortado passa de 8, ou é 8 e o
+ * seguinte é ímpar (a regra do dorounding de lá, conferida contra o macOS no teste de host). O vai-um não renormaliza:
+ * 0x1.fffp+1023 com %.3a vira 0x2.000p+1023. */
+static void fmt_a_mac(sink_t *k, double y, int w, int p, int fl, int t) {
+    int neg = __builtin_signbit(y), e2;
+    if (neg) y = -y;
+    double m = __builtin_frexp(y, &e2) * 2;                     /* [1, 2) */
+    e2--;
+    u64 fr = (u64)__builtin_scalbn(m - 1, 52);                  /* os 52 bits depois do 1 */
+    unsigned char d[16];
+    d[0] = 1;
+    for (int i = 0; i < 13; i++) d[1 + i] = (unsigned char)((fr >> (48 - 4 * i)) & 15);
+    d[14] = d[15] = 0;
+    int nd;                                                      /* dígitos depois do ponto */
+    if (p < 0) { nd = 13; while (nd > 0 && !d[nd]) nd--; }
+    else if (p < 13) {
+        nd = p;
+        if (d[nd + 1] > 8 || (d[nd + 1] == 8 && (d[nd + 2] & 1))) {
+            int i = nd;
+            while (i > 0 && d[i] == 15) d[i--] = 0;
+            d[i]++;
         }
-    }
-    /* números grandes: dígitos da parte inteira por divisão sucessiva */
-    double ip = __builtin_floor(x), fp = x - ip;
-    char t[400];
-    int k = 0;
-    do {
-        double q = __builtin_floor(ip / 10);
-        int d = (int)(ip - q * 10);
-        t[k++] = (char)('0' + (d < 0 ? 0 : d > 9 ? 9 : d));
-        ip = q;
-    } while (ip >= 1 && k < 330);
-    while (k && n < cap - 1) buf[n++] = t[--k];
-    if (prec && n < cap - 2) {
-        buf[n++] = '.';
-        for (int i = 0; i < prec && n < cap - 1; i++) { fp *= 10; int d = (int)fp; buf[n++] = (char)('0' + d); fp -= d; }
-    }
-    buf[n] = 0;
-    return n;
-}
-
-static int exp10_of(double x) {
-    if (x == 0) return 0;
-    int e = 0;
-    while (x >= 10) { x /= 10; e++; }
-    while (x < 1) { x *= 10; e--; }
-    return e;
-}
-
-static int fmt_exp(double x, int prec, char *buf, int cap, int upper) {
-    int e = exp10_of(x);
-    double m = x;
-    if (e > 0) for (int i = 0; i < e; i++) m /= 10;
-    else for (int i = 0; i < -e; i++) m *= 10;
-    char tmp[64];
-    fmt_fixed(m, prec, tmp, sizeof tmp);
-    if (tmp[0] == '1' && tmp[1] == '0') { /* arredondou para 10.000 */
-        e++;
-        m /= 10;
-        fmt_fixed(m, prec, tmp, sizeof tmp);
-    }
-    return cx_snprintf(buf, (size_t)cap, "%s%c%c%02d", tmp, upper ? 'E' : 'e', e < 0 ? '-' : '+', e < 0 ? -e : e);
-}
-
-static void strip_zeros(char *s) {
-    char *dot = strchr(s, '.');
-    if (!dot) return;
-    char *e = s + strlen(s);
-    char *ex = 0;
-    for (char *p = dot; *p; p++) if (*p == 'e' || *p == 'E') { ex = p; break; }
-    char *end = ex ? ex : e;
-    char *q = end;
-    while (q > dot + 1 && q[-1] == '0') q--;
-    if (q == dot + 1) q = dot;
-    memmove(q, end, strlen(end) + 1);
+    } else nd = 13;
+    int extra0 = p > 13 ? p - 13 : 0;
+    char buf[64], ebuf[16];
+    int n = 0;
+    const char *xd = (t & 32) ? "0123456789abcdef" : "0123456789ABCDEF";
+    buf[n++] = xd[d[0]];
+    if (nd || extra0 || (fl & ALT_FORM)) buf[n++] = '.';
+    for (int i = 1; i <= nd; i++) buf[n++] = xd[d[i]];
+    int en = cx_snprintf(ebuf, sizeof ebuf, "%c%c%d", (t & 32) ? 'p' : 'P', e2 < 0 ? '-' : '+', e2 < 0 ? -e2 : e2);
+    char sg = neg ? '-' : (fl & MARK_POS) ? '+' : (fl & PAD_POS) ? ' ' : 0;
+    int l = (sg ? 1 : 0) + 2 + n + extra0 + en;
+    if (!(fl & (LEFT_ADJ | ZERO_PAD)) && w > l) pad(k, ' ', w - l);
+    if (sg) emit(k, &sg, 1);
+    emit(k, (t & 32) ? "0x" : "0X", 2);
+    if ((fl & ZERO_PAD) && w > l) pad(k, '0', w - l);
+    emit(k, buf, (size_t)n);
+    pad(k, '0', extra0);
+    emit(k, ebuf, (size_t)en);
+    if ((fl & LEFT_ADJ) && w > l) pad(k, ' ', w - l);
 }
 
 /* um ponto de código em UTF-8 (inválido vira U+FFFD) */
@@ -528,49 +525,18 @@ static void format_core(sink_t *k, const char *f, va_list ap) {
             zero = 0;
             break;
         case 'f': case 'F': case 'e': case 'E': case 'g': case 'G': case 'a': case 'A': {
-            /* %Lf consome long double (16 bytes alinhados a 16 no x86_64; 8 no arm64).
-             * A formatação usa double: a mantissa extra de 80 bits e valores fora do alcance
-             * finito de double não são preservados. O argumento seguinte permanece alinhado. */
-            double v;
-            if (ldbl) { long double ld = va_arg(ap, long double); v = (double)ld; }
-            else v = va_arg(ap, double);
-            if (prec < 0) prec = 6;
-            if (prec > 40) prec = 40;
-            u64 bits;
-            memcpy(&bits, &v, 8);
-            if (bits >> 63) { sign = '-'; v = -v; } else if (plus) sign = '+'; else if (space) sign = ' ';
-            int upper = c == 'F' || c == 'E' || c == 'G' || c == 'A';
-            if (v != v) { strcpy(buf, upper ? "NAN" : "nan"); len = 3; zero = 0; break; }
-            if (v == __builtin_inf()) { strcpy(buf, upper ? "INF" : "inf"); len = 3; zero = 0; break; }
-            if (c == 'f' || c == 'F') len = fmt_fixed(v, prec, buf, sizeof buf);
-            else if (c == 'e' || c == 'E') len = fmt_exp(v, prec, buf, sizeof buf, upper);
-            else if (c == 'a' || c == 'A') {
-                /* hexadecimal: 0x1.xxxxp+e */
-                int e2 = 0;
-                u64 man = bits & ((1ull << 52) - 1);
-                int ex = (int)((bits >> 52) & 0x7FF);
-                if (v == 0) len = cx_snprintf(buf, sizeof buf, "%s0p+0", upper ? "0X" : "0x");
-                else {
-                    e2 = ex - 1023;
-                    char h[16];
-                    int hn = 0;
-                    for (int i = 12; i >= 0 && man; i--) { h[hn++] = "0123456789abcdef"[(man >> (i * 4)) & 15]; man &= (1ull << (i * 4)) - 1; }
-                    h[hn] = 0;
-                    len = cx_snprintf(buf, sizeof buf, "0x1%s%sp%c%d", hn ? "." : "", h, e2 < 0 ? '-' : '+', e2 < 0 ? -e2 : e2);
-                }
-            } else {
-                int P = prec ? prec : 1;
-                int X = v == 0 ? 0 : exp10_of(v);
-                /* o arredondamento pode subir o expoente (9.9999 -> 10.0) */
-                char t[64];
-                fmt_exp(v, P - 1, t, sizeof t, 0);
-                char *ep = strchr(t, 'e');
-                if (ep) X = (int)strtol(ep + 1, 0, 10);
-                if (P > X && X >= -4) len = fmt_fixed(v, P - 1 - X, buf, sizeof buf);
-                else len = fmt_exp(v, P - 1, buf, sizeof buf, upper);
-                if (!alt) { strip_zeros(buf); len = (int)strlen(buf); }
+            /* %Lf consome long double (16 bytes alinhados a 16 no x86_64; 8 no arm64) e formata com todos os bits */
+            long double v = ldbl ? va_arg(ap, long double) : (long double)va_arg(ap, double);
+            int fl = (alt ? ALT_FORM : 0) | (left ? LEFT_ADJ : zero ? ZERO_PAD : 0) | (space ? PAD_POS : 0) | (plus ? MARK_POS : 0);
+            if (v != v) {                            /* a libc do macOS escreve "nan" sem sinal, nem com '+' ou ' ' */
+                v = __builtin_nanl("");
+                fl &= ~(MARK_POS | PAD_POS);
+            } else if ((c | 32) == 'a' && (!ldbl || LDBL_MANT_DIG == 53) && v - v == 0 && v != 0) {
+                fmt_a_mac(k, (double)v, width, prec, (int)fl, c);
+                continue;
             }
-            break;
+            fmt_fp(k, v, width, prec, (int)fl, c);
+            continue;
         }
         case '@': {                                  /* objeto Objective-C: [obj description] */
             extern const char *cx_describe(void *o) __attribute__((weak));
