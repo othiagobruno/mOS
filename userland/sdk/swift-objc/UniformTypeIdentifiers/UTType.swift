@@ -192,6 +192,8 @@ extension UTType {
     public static var diskImage: UTType { UTType(_unchecked: "public.disk-image") }
     public static var database: UTType { UTType(_unchecked: "public.database") }
     public static var vCard: UTType { UTType(_unchecked: "public.vcard") }
+    public static var calendarEvent: UTType { UTType(_unchecked: "public.calendar-event") }
+    public static var log: UTType { UTType(_unchecked: "public.log") }
     public static var font: UTType { UTType(_unchecked: "public.font") }
     public static var message: UTType { UTType(_unchecked: "public.message") }
     public static var emailMessage: UTType { UTType(_unchecked: "public.email-message") }

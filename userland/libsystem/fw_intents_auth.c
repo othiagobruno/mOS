@@ -670,3 +670,14 @@ void cx_pb_inits(cx_class_t *k, const char *const *sels) { inits(k, sels); }
 void cx_pb_news(cx_class_t *k, const char *const *sels) { news(k, sels); }
 id cx_pb_bag(id o) { return bag(o); }
 id cx_pb_err(const char *dom, long code, const char *msg) { return err(dom, code, msg); }
+
+/* ---- libswiftIntents: INFocusStatus.isFocused (Bool?, o __isFocused NSNumber? do ObjC na Apple). Sem Foco e com a
+ * autorização negada, o macOS responde nil; aqui também, sem ler o self (o focusStatus do centro pode vir nil).
+ * Getter swiftcc: Optional<Bool> num byte, 0 falso, 1 verdadeiro, 2 nil. */
+#if defined(__aarch64__)
+__asm__(".text\n.globl \"$sSo13INFocusStatusC7IntentsE9isFocusedSbSgvg\"\n.p2align 2\n"
+        "\"$sSo13INFocusStatusC7IntentsE9isFocusedSbSgvg\":\n  mov w0, #2\n  ret\n");
+#else
+__asm__(".text\n.globl \"$sSo13INFocusStatusC7IntentsE9isFocusedSbSgvg\"\n"
+        "\"$sSo13INFocusStatusC7IntentsE9isFocusedSbSgvg\":\n  movl $2, %eax\n  ret\n");
+#endif

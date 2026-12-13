@@ -138,6 +138,20 @@ extension CKFetchRecordsOperation {
     }
 }
 
+extension CKFetchWebAuthTokenOperation {
+    /// o token da web vem do iCloud: no mOS (sem conta) o resultado é a falha de CKErrorNotAuthenticated
+    public var fetchWebAuthTokenResultBlock: ((_ operationResult: Result<String, Error>) -> Void)? {
+        get { return _mosGet("fetchWebAuthTokenResultBlock", ((Result<String, Error>) -> Void).self) }
+        set {
+            _mosSet("fetchWebAuthTokenResultBlock", newValue)
+            guard let b = newValue else { fetchWebAuthTokenCompletionBlock = nil; return }
+            fetchWebAuthTokenCompletionBlock = { token, error in
+                if let t = token, error == nil { b(.success(t as String)) } else { b(.failure(_ckFailure(error))) }
+            }
+        }
+    }
+}
+
 extension CKModifyRecordsOperation {
     public convenience init(recordsToSave: [CKRecord]? = nil, recordIDsToDelete: [CKRecordID]? = nil) {
         self.init(__recordsToSave: recordsToSave.map { $0._bridgeToObjectiveC() }, recordIDsToDelete: recordIDsToDelete.map { $0._bridgeToObjectiveC() })
