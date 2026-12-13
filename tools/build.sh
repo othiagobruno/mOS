@@ -472,6 +472,13 @@ ht "$ROOT/tools/services_corpus_hosttest.sh" ht_bash "$OUT/services-corpus-hostt
 echo "==> Accelerate: vImage (inclui YpCbCr de tom médio), vDSP, vBigNum, posv/gels (testes de host)"
 cc -O1 -w -o "$OUT/accelerate_vimage_test" "$ROOT/tools/accelerate_vimage_test.c" "$ROOT/userland/libsystem/accelerate_vimage.c" -lm
 "$OUT/accelerate_vimage_test"
+echo "==> Accelerate: BLAS de referência (nível 1, s/c nível 2/3, nomes x_, x e x\$NEWLAPACK; teste de host)"
+cc -O1 -w -o "$OUT/accelerate_blas_ref_test" "$ROOT/tools/accelerate_blas_ref_test.c" \
+    "$ROOT/userland/libsystem/accelerate_blas_ref.c" "$ROOT/userland/libsystem/accelerate_blas.c" -lm
+"$OUT/accelerate_blas_ref_test"
+echo "==> Accelerate: LinearAlgebra (la_object_t; teste de host)"
+cc -O1 -w -DMOS_HOST_TEST -o "$OUT/accelerate_la_test" "$ROOT/tools/accelerate_la_test.c" "$ROOT/userland/libsystem/accelerate_la.c"
+"$OUT/accelerate_la_test"
 ht "$ROOT/tools/accelerate_corpus_test.sh" ht_bash "$OUT/accelerate-corpus-test"
 echo "==> Accelerate do corpus (2 apps): vImage de rotação/composição/convolução, CVPixelBuffer e FFT complexa (teste de host)"
 ht "$ROOT/tools/accelerate_corpus2_test.sh" ht_bash "$OUT/accelerate-corpus2-test"
