@@ -672,6 +672,10 @@ fi
 if [ -f "$ROOT/build/swift/objc/dylib/usr/lib/swift/libswiftCore.dylib" ]; then
     MOS_ZIG="$ZIG" bash "$ROOT/tools/build-swift-foundation-objc.sh" || echo "aviso: Foundation Swift não compilou; continua o stub" >&2
 fi
+# overlays Swift dos frameworks fechados (Network, CoreMedia, CoreAudio, AVFoundation, ScreenCaptureKit...): depois do Foundation
+if [ -f "$ROOT/build/swift/objc/dylib/usr/lib/swift/libswiftCore.dylib" ]; then
+    MOS_ZIG="$ZIG" bash "$ROOT/tools/build-swift-overlays-sdk.sh" || echo "aviso: overlays Swift do SDK (Network, CoreMedia, AVFoundation...) não compilaram" >&2
+fi
 # frameworks cujo overlay Swift importa o Foundation acima (arquivo swift-needs, ex.: CloudKit): segunda passada.
 # Antes dela, o DeveloperToolsSupport sozinho: o overlay do AppKit e o SwiftUI importam o módulo dele e a passada
 # segue a ordem alfabética (o AppKit viria antes e ficaria adiado)
@@ -887,6 +891,7 @@ rm -rf "$A64FW/System"
 if [ -f "$A64FW/usr/lib/swift/libswiftCore.dylib" ]; then
     MOS_ZIG="$ZIG" MOS_ARCH=arm64 bash "$ROOT/tools/build-swift-combine.sh" || echo "aviso: Combine arm64 não compilou" >&2
     MOS_ZIG="$ZIG" MOS_ARCH=arm64 bash "$ROOT/tools/build-swift-foundation-objc.sh" || echo "aviso: Foundation Swift arm64 não compilou" >&2
+    MOS_ZIG="$ZIG" MOS_ARCH=arm64 bash "$ROOT/tools/build-swift-overlays-sdk.sh" || echo "aviso: overlays Swift do SDK arm64 não compilaram" >&2
     MOS_ZIG="$ZIG" MOS_ARCH=arm64 bash "$ROOT/tools/build-frameworks-objc.sh" "$A64FW" "DeveloperToolsSupport" || echo "aviso: DeveloperToolsSupport arm64 não compilou" >&2
     MOS_ZIG="$ZIG" MOS_ARCH=arm64 python3 "$ROOT/tools/build-swiftui-objc.py" || echo "aviso: SwiftUI.framework arm64 não compilou" >&2
 fi

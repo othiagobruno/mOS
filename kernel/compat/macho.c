@@ -507,6 +507,10 @@ static bool framework_has_libsystem_fallback(const char *n) {
     }
     static const char *fw[] = {
         "/System/Library/Frameworks/QuickLookUI.framework/",
+        "/System/Library/Frameworks/Network.framework/",
+        "/System/Library/Frameworks/CoreMedia.framework/",
+        "/System/Library/Frameworks/VideoToolbox.framework/",
+        "/System/Library/Frameworks/ScreenCaptureKit.framework/",
         "/System/Library/Frameworks/StoreKit.framework/",
         "/System/Library/Frameworks/CoreData.framework/",
         "/System/Library/Frameworks/WebKit.framework/",
