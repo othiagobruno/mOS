@@ -253,6 +253,103 @@ float CGShadingGetContentHeadroom(const void *s) {
     return !h ? 0 : h->headroom >= 1 ? h->headroom : 1.0f;
 }
 
+/* gradiente cônico como CGShading (SPI): o ângulo em volta do centro, a partir de 'angle' (radianos), percorre o
+ * domínio da função de 0 a 1, como o CGContextDrawConicGradient. Desenhado por CGContextDrawShading (radial = 2). */
+void *CGShadingCreateConic(void *space, CGPoint center, double angle, void *fn) {
+    return shade_new(2, space, center, angle, center, 0, fn, 0, 0);
+}
+
+/* ---------------------------------------------------------------- CGStyle (SPI que o WebKit usa) */
+/* tipos e estruturas de CoreGraphicsSPI.h (WebKit). CGContextSetStyle aplica a sombra pelo mesmo caminho de
+ * CGContextSetShadowWithColor; anel de foco, desfoque gaussiano e matriz de cor ficam guardados no estilo, mas o
+ * rasterizador do mOS não tem esses efeitos e o desenho sai sem eles. */
+enum { kCGStyleUnknown = 0, kCGStyleShadow = 1, kCGStyleFocusRing = 2, kCGStyleGaussianBlur = 3, kCGStyleColorMatrix = 4 };
+typedef struct { u32 version; CGFloat azimuth, altitude, height, radius, saturation; } cg_shadow_style_t;
+typedef struct { u32 version; i32 ordering; CGFloat alpha, radius, threshold; CGRect bounds; i32 accumulate; CGFloat tint, attenuation; } cg_focus_style_t;
+typedef struct { u32 version; CGFloat radius; } cg_blur_style_t;
+typedef struct { u32 version; CGFloat matrix[20]; } cg_matrix_style_t;
+typedef struct {
+    cx_class_t *isa; u64 cfinfo;
+    i32 type;
+    void *color;                     /* CGColor retido (sombra e anel de foco) */
+    CGSize off;                      /* deslocamento da sombra no espaço do usuário */
+    union { cg_shadow_style_t shadow; cg_focus_style_t focus; cg_blur_style_t blur; cg_matrix_style_t matrix; } d;
+} cgstyle_t;
+static cx_class_t *style_cls;
+void *CGColorRetain(void *c);
+void CGColorRelease(void *c);
+static void style_dealloc(id self, SEL s) {
+    (void)s;
+    cgstyle_t *st = (cgstyle_t *)self;
+    if (st->color) CGColorRelease(st->color);
+    cx_object_free(self);
+}
+static cgstyle_t *style_new(i32 type, void *color) {
+    if (!style_cls) style_cls = mkcls("CGStyle", sizeof(cgstyle_t), style_dealloc);
+    cgstyle_t *st = (cgstyle_t *)class_createInstance(style_cls, 0);
+    if (!st) return 0;
+    st->type = type;
+    st->color = color ? CGColorRetain(color) : 0;
+    return st;
+}
+static cgstyle_t *style_of(const void *p) {
+    return p && style_cls && *(cx_class_t *const *)p == style_cls ? (cgstyle_t *)p : 0;     /* CGStyle não tem subclasse */
+}
+/* azimute (graus, a partir do eixo x), altura (distância) e raio: a sombra antiga do CGStyleCreateShadow */
+void *CGStyleCreateShadow(const void *style) {
+    const cg_shadow_style_t *in = style;
+    if (!in) return 0;
+    cgstyle_t *st = style_new(kCGStyleShadow, 0);
+    if (!st) return 0;
+    st->d.shadow = *in;
+    double a = in->azimuth * 3.141592653589793 / 180.0;
+    st->off.width = in->height * cos(a);
+    st->off.height = in->height * sin(a);
+    return st;
+}
+void *CGStyleCreateShadow2(CGSize offset, CGFloat radius, void *color) {
+    cgstyle_t *st = style_new(kCGStyleShadow, color);
+    if (!st) return 0;
+    st->off = offset;
+    st->d.shadow.azimuth = atan2(offset.height, offset.width) * 180.0 / 3.141592653589793;
+    st->d.shadow.height = sqrt(offset.width * offset.width + offset.height * offset.height);
+    st->d.shadow.radius = radius;
+    return st;
+}
+void *CGStyleCreateFocusRingWithColor(const void *style, void *color) {
+    if (!style) return 0;
+    cgstyle_t *st = style_new(kCGStyleFocusRing, color);
+    if (st) memcpy(&st->d.focus, style, sizeof st->d.focus);
+    return st;
+}
+void *CGStyleCreateFocusRing(const void *style) { return CGStyleCreateFocusRingWithColor(style, 0); }
+void *CGStyleCreateGaussianBlur(const void *style) {
+    if (!style) return 0;
+    cgstyle_t *st = style_new(kCGStyleGaussianBlur, 0);
+    if (st) memcpy(&st->d.blur, style, sizeof st->d.blur);
+    return st;
+}
+void *CGStyleCreateColorMatrix(const void *style) {
+    if (!style) return 0;
+    cgstyle_t *st = style_new(kCGStyleColorMatrix, 0);
+    if (st) memcpy(&st->d.matrix, style, sizeof st->d.matrix);
+    return st;
+}
+i32 CGStyleGetType(const void *style) { cgstyle_t *st = style_of(style); return st ? st->type : kCGStyleUnknown; }
+const void *CGStyleGetData(const void *style) { cgstyle_t *st = style_of(style); return st ? (const void *)&st->d : 0; }
+void *CGStyleGetColor(const void *style) { cgstyle_t *st = style_of(style); return st ? st->color : 0; }
+void *CGStyleRetain(void *style) { return style ? (void *)objc_retain((id)style) : 0; }
+void CGStyleRelease(void *style) { if (style) objc_release((id)style); }
+u64 CGStyleGetTypeID(void) { return 0x2AE; }
+/* NULL tira a sombra; um estilo de sombra vira a sombra do estado gráfico (vale até o próximo RestoreGState) */
+void CGContextSetStyle(void *c, void *style) {
+    cgstyle_t *st = style_of(style);
+    if (!style) { CGContextSetShadowWithColor(c, (CGSize){0, 0}, 0, 0); return; }
+    if (!st || st->type != kCGStyleShadow) return;
+    if (st->color) CGContextSetShadowWithColor(c, st->off, st->d.shadow.radius, st->color);
+    else CGContextSetShadow(c, st->off, st->d.shadow.radius);
+}
+
 /* ---------------------------------------------------------------- CGColorSpace */
 void *CGColorSpaceCopyBaseColorSpace(const void *s) {
     const cgspace_t *cs = s;

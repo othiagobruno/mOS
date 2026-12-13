@@ -1,5 +1,5 @@
 /* NSDockTile (I19). setBadgeLabel: publica o texto no Dock.
- * contentView fica no tile; o kernel ainda não desenha essa view no ícone (K19).
+ * display com contentView desenha a view no tamanho do tile e manda a imagem como ícone do app (DK_ICON).
  * Com -DCX_DOCK_HOST o teste liga só o modelo, sem ObjC e sem syscall. */
 #ifdef CX_DOCK_HOST
 #include <string.h>
@@ -7,6 +7,8 @@
 #include "foundation.h"
 #include "libc.h"
 #include "../../kernel/include/syscall.h"
+#include "sys.h"
+#include "../../kernel/include/compat_gui.h"
 #endif
 #include "appkit_docktile.h"
 
@@ -153,7 +155,57 @@ static void tile_set_content(id self, SEL c, id view) {
     cx_dock_set_content(view);
 }
 static id tile_content(id self, SEL c) { (void)self; (void)c; return g_content_obj; }
-static void tile_display(id self, SEL c) { (void)self; (void)c; cx_dock_display(); }
+
+/* -[NSDockTile display] com contentView: como no macOS, a view é desenhada no tamanho do tile e vira a imagem do ícone
+ * no Dock (o mesmo DK_ICON do setApplicationIconImage:, ARGB não pré-multiplicado). Sem contentView o Dock volta ao
+ * ícone do app. O selo continua por cima, desenhado pelo kernel. */
+typedef struct { double x, y, w, h; } dock_rect_t;
+void *CGBitmapContextCreate(void *data, size_t w, size_t h, size_t bpc, size_t bpr, void *space, u32 info);
+void *CGBitmapContextGetData(void *c);
+void *CGColorSpaceCreateDeviceRGB(void);
+void CGColorSpaceRelease(void *s);
+void CGContextRelease(void *c);
+void CGContextDrawImage(void *c, dock_rect_t r, void *img);
+static int g_icon_from_view;
+static void push_content_icon(void) {
+    id v = g_content_obj;
+    if (!v) {
+        if (g_icon_from_view) { SYS3(GUI_DEVICE, DEV_DOCK, DK_ICON, 0); g_icon_from_view = 0; }
+        return;
+    }
+    if (!cx_responds(object_getClass(v), sel_registerName("cacheDisplayInRect:toBitmapImageRep:"))) return;
+    double tw, th;
+    cx_dock_size(&tw, &th);
+    dock_rect_t b = ((dock_rect_t (*)(id, SEL))objc_msgSend)(v, sel_registerName("bounds"));
+    if (b.w <= 0 || b.h <= 0) b = (dock_rect_t){0, 0, tw, th};
+    id rep = ((id (*)(id, SEL, dock_rect_t))objc_msgSend)(v, sel_registerName("bitmapImageRepForCachingDisplayInRect:"), b);
+    if (!rep) return;
+    ((void (*)(id, SEL, dock_rect_t, id))objc_msgSend)(v, sel_registerName("cacheDisplayInRect:toBitmapImageRep:"), b, rep);
+    void *img = MSG0(void *, rep, "CGImage");
+    long side = (long)(tw > th ? tw : th);
+    if (side > GUI_DOCK_ICON_MAX) side = GUI_DOCK_ICON_MAX;
+    void *space = CGColorSpaceCreateDeviceRGB();
+    void *ctx = img ? CGBitmapContextCreate(0, (size_t)side, (size_t)side, 8, (size_t)side * 4, space, 2u | (2u << 12)) : 0;
+    CGColorSpaceRelease(space);
+    if (!ctx) return;
+    double sc = (double)side / (b.w > b.h ? b.w : b.h), dw = b.w * sc, dh = b.h * sc;
+    CGContextDrawImage(ctx, (dock_rect_t){(side - dw) / 2, (side - dh) / 2, dw, dh}, img);
+    u32 *src = CGBitmapContextGetData(ctx);
+    gui_dock_icon_t *di = src ? malloc(sizeof *di) : 0;
+    if (di) {
+        di->w = di->h = (unsigned)side;
+        for (long i = 0; i < side * side; i++) {
+            u32 p = src[i], a = p >> 24;
+            if (!a) { di->px[i] = 0; continue; }
+            u32 r = ((p >> 16) & 255) * 255 / a, g = ((p >> 8) & 255) * 255 / a, bl = (p & 255) * 255 / a;
+            di->px[i] = (a << 24) | ((r > 255 ? 255 : r) << 16) | ((g > 255 ? 255 : g) << 8) | (bl > 255 ? 255 : bl);
+        }
+        if (SYS3(GUI_DEVICE, DEV_DOCK, DK_ICON, di) == 0) g_icon_from_view = 1;
+        free(di);
+    }
+    CGContextRelease(ctx);
+}
+static void tile_display(id self, SEL c) { (void)self; (void)c; push_content_icon(); cx_dock_display(); }
 static void tile_set_shows(id self, SEL c, BOOL on) { (void)self; (void)c; cx_dock_set_shows_app_badge(on ? 1 : 0); }
 static BOOL tile_shows(id self, SEL c) { (void)self; (void)c; return cx_dock_shows_app_badge() ? YES : NO; }
 static dock_size_t tile_size(id self, SEL c) {

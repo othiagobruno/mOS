@@ -5,6 +5,47 @@ Ordenados pelo número de apps que pedem o símbolo. Gerado por `tools/corpus/ha
 
 **221** símbolos distintos.
 
+## Situação no branch `claude/pend-camila` (13/12/2026)
+
+Medido com `nm -g --defined-only` sobre o `build/libSystem.mos` de referência, que é anterior a este branch: 101 dos 210 nomes distintos da tabela não eram exportados. Desses, 26 já estavam no fonte (`cg_region.c`, `cg_wserver.c`, `cgevent.c`, `cg_keys.c`) e só faltava um libSystem novo. Os outros 75 foram escritos neste branch. Compilei os objetos de `cg_skylight.c`, `cgdisplay.c`, `cgdisplaystream.c`, `coregraphics.c`, `cg_region.c`, `cg_wserver.c`, `cgevent.c` e `cg_keys.c` com as flags do `tools/build.sh` e os somei aos exports de referência. Nessa conta, os 101 aparecem exportados. O `libSystem.mos` completo não foi gerado (sem build completo), o `machocheck` não rodou e nenhum app rodou no QEMU. A tabela abaixo é a do gerador e ainda lista esses nomes.
+
+O que tem comportamento:
+
+- **SkyLight/CGS** (`userland/libsystem/cg_skylight.c`, novo):
+  - conexões, com `CGSNewConnection` dando números distintos;
+  - registro de notify procs, sem duplicar e com Remove só do que casa;
+  - `SLSRequestNotificationsForWindows`;
+  - `SLSWindowQueryWindows` e o iterador sobre a lista de janelas do compositor (`cx_cg_window_at`), com tags, atributo "na tela", nível, pid, título e retângulo;
+  - tags por janela;
+  - cursores registrados por nome, e a escala do cursor de 1 a 4;
+  - um Space só (id 1, "Main") e uma tela só, com informações, serviço do framebuffer e "segundos desde a última entrada";
+  - `SLSGetAppearanceThemeLegacy` lê o tema pelo `DEV_THEME`;
+  - os aliases `SLS*` dos `CGS*` que já existiam.
+- **CoreGraphics**:
+  - `CGShadingCreateConic` (desenhado em `CGContextDrawShading`);
+  - os objetos `CGStyle` (sombra, anel de foco, desfoque, matriz de cor) com `GetType`/`GetData`/`GetColor`;
+  - `CGContextSetStyle` com estilo de sombra, que liga a sombra do contexto (NULL desliga);
+  - `CGDisplayStreamUpdateCreateMergedUpdate`, que é um objeto CF de verdade e responde a `CGDisplayStreamUpdateGetRects`.
+
+Stubs honestos, que devolvem o que o macOS devolve quando o recurso não existe:
+
+- Os notify procs são guardados, mas **nunca são chamados**: o window server não gera essas notificações.
+- `CGSGetEventPort` e `CGSActuateDeviceWithPattern` devolvem `kCGErrorCannotComplete`. `CGSDisplayStatusQuery` devolve `kCGErrorNotImplemented`.
+- `CGSGetPerformanceData` devolve zeros. `ALCALSCopyALSServiceClient` devolve NULL, porque não há sensor de luz.
+- `SLSSetAppearanceThemeLegacy` não troca o tema.
+- A rotação só aceita 0°, o underscan só aceita 0 e não há presets de tela. `CGSSpaceCopyOwners` devolve uma lista vazia.
+- `kSLSSpaceAbsoluteLevelNotificationCenterAtScreenLock` tem o valor 1001, escolhido pelo mOS.
+- `CGEventCreateNextEvent` devolve NULL. Os eventos chegam pela fila do processo, não por essa porta.
+- `CGDisplayForceToGray` e `CGDisplaySetInvertedPolarity` não mudam a tela, e os `Uses*` continuam dizendo desligado. O compositor não tem esses filtros.
+- `CGContextSetStyle` com estilo que não é sombra não tem efeito.
+
+Testes de host que rodaram no macOS arm64 deste Mac:
+
+- `tools/cg_skylight_host.c`: 35/35. Também rodou como x86_64 pelo Rosetta e entrou no `tools/build.sh`.
+- `tools/cg_context_test.c`: 0 falhas, com os casos novos de pixels do shading cônico e do `CGContextSetStyle`. Para ligar esse teste no macOS são precisos um shim de `kCFType*CallBacks` e o `-D__CFConstantStringClassReference=...`, que estão no comentário do topo.
+
+`cg_skylight.c` e `cgdisplaystream.c` também compilam com as flags do `tools/build-libsystem-arm64.sh`.
+
 | biblioteca | símbolo | apps | exemplos |
 |---|---|---:|---|
 | CoreGraphics.framework | `_CGDisplayCopyAllDisplayModes` | 36 | android-studio, anydesk, bambu-studio, bettertouchtool |

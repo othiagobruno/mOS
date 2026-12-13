@@ -218,6 +218,7 @@ void cx_corpus_classes_init(void) {
     cx_add_cmethod(&NEFilterManager_c, "sharedManager", (void *)shared_of);
     cx_add_cmethod(&NEDNSProxyManager_c, "sharedManager", (void *)shared_of);
     cx_add_cmethod(&NEDNSSettingsManager_c, "sharedManager", (void *)shared_of);
+    cx_add_cmethod(&OSDManager_c, "sharedManager", (void *)shared_of);
     cx_add_cmethod(&NEHotspotConfigurationManager_c, "sharedManager", (void *)shared_of);
     cx_add_cmethod(&NETunnelProviderManager_c, "loadAllFromPreferencesWithCompletionHandler:", (void *)load_all);
     cx_add_cmethod(&NETransparentProxyManager_c, "loadAllFromPreferencesWithCompletionHandler:", (void *)load_all);

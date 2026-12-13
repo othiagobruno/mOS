@@ -16,7 +16,7 @@ O banner do desktop (`kernel/ui/desktop.c`, `notify_tagged`) recebe o aviso por 
 
 Stub ou limite:
 
-- Não há APNs nem `UNNotificationSettings`. `userInfo` devolve um dicionário vazio. A descrição do `NSError` é o texto genérico já existente ("Erro").
+- Não há APNs. `UNNotificationSettings` existe em `userland/libsystem/usernotifications.c` (`getNotificationSettingsWithCompletionHandler:`). `userInfo` devolve um dicionário vazio. A descrição do `NSError` é o texto genérico já existente ("Erro").
 - Não Perturbe (`g_notify_dnd`) não publica o cartão. O som do kernel toca em todo aviso publicado; o bit de som da apresentação não é separado.
 - Há 24 pedidos. Um pedido que se repete ocupa o mesmo lugar: continua pendente e entregue, e cada disparo chama `willPresent` de novo. Não é um histórico.
 - O completion do delegate é síncrono. Se o app não chamar o bloco, o padrão é banner e lista.
@@ -32,7 +32,9 @@ Funciona no app (`userland/libsystem/appkit_docktile.c`, cabeçalho em `userland
 - `setBadgeLabel:` publica o texto por `MOS_DESK_BADGE`. O kernel grava no app proxy e, se existir, no atalho de `/Aplicativos` (`compat_gui_set_badge_label`). Número positivo vira o selo numérico (teto 999). Texto vira selo com esse texto (até 7 caracteres). Vazio ou zero tira o selo. `showsApplicationBadge` NO esconde o selo e guarda o texto.
 - A classe `NSDockTile` é exportada. Seletor que o tile não tem cai no método ausente do runtime e não aborta. `cx_docktile_load_path` lê `NSPrincipalClass` e `CFBundleExecutable` do `Info.plist`, faz `dlopen` e chama `setDockTile:` se a classe responder. Caminho vazio, arquivo ausente ou `dlopen` falho devolvem 0.
 
-K19 não está em `main` nem neste checkout. Não há syscall nem desenhador que pinte um `NSView` dentro do ícone do Dock. `contentView` fica guardado no tile; `display` só republica o selo. Isso é o que falta do lado do kernel para o tile completo.
+K19, pelo caminho do app: `display` com `contentView` desenha a view (`bitmapImageRepForCachingDisplayInRect:` + `cacheDisplayInRect:toBitmapImageRep:`, centrada no quadrado de 128×128) e manda os pixels pelo mesmo `DK_ICON` do `setApplicationIconImage:`. O Dock passa a mostrar essa imagem no lugar do ícone e o selo continua por cima. `display` sem `contentView` (depois de o app tirá-la) devolve o ícone do bundle. Não há syscall nova: o kernel não desenha a view, só recebe a imagem pronta. O Dock só muda quando o app chama `display`, como no macOS.
+
+Verificado: compila no libSystem x86_64 e arm64 (zig cc, flags do `tools/build.sh`) e o teste de host do modelo (`docktile_host`, 37/37) continua passando. O caminho com pixels não tem teste de host (o modelo `-DCX_DOCK_HOST` não tem ObjC) e não rodou no QEMU. Um `contentView` que muda sozinho depois do `display` não é redesenhado, e o `setApplicationIconImage:` chamado depois do `display` troca a imagem de novo (o último a chamar vence).
 
 O binário `CodexDockTilePlugin` do ChatGPT não foi baixado nem executado, e não houve login. O teste de host chama os mesmos seletores que o plugin precisa, mais um seletor desconhecido, e o carregador de um caminho ausente devolve 0.
 

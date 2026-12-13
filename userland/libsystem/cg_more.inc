@@ -469,14 +469,23 @@ void CGContextDrawShading(void *c, void *shading) {
     if (!ctm_inverse(o, &ia, &ib, &ic, &id, &itx, &ity)) return;
     u32 lut[256];
     shade_lut(h, lut);
-    if (o->pdf && pw_shading(o, lut, ((const cgfunc_t *)h->fn)->dom[0], ((const cgfunc_t *)h->fn)->dom[1], h->radial, h->p0, h->r0, h->p1, h->r1, h->e0, h->e1)) return;
+    /* cônico (radial == 2, cg_spi.inc) não tem tipo de shading no PDF: vai rasterizado como os outros sem gravador */
+    if (o->pdf && h->radial != 2 && pw_shading(o, lut, ((const cgfunc_t *)h->fn)->dom[0], ((const cgfunc_t *)h->fn)->dom[1], h->radial, h->p0, h->r0, h->p1, h->r1, h->e0, h->e1)) return;
     int flags = (h->e0 ? 1 : 0) | (h->e1 ? 2 : 0);
     u32 k = (u32)((o->gx ? o->gx->galpha : 1) * 255 + 0.5);
     int sh = shadow_begin(o);
     for (int y = o->ct; y < o->cbt; y++)
         for (int x = o->cl; x < o->cr; x++) {
             double ux = ia * (x + 0.5) + ic * (y + 0.5) + itx, uy = ib * (x + 0.5) + id * (y + 0.5) + ity, t;
-            int ok = h->radial ? cgr_radial_t(ux, uy, h->p0.x, h->p0.y, h->r0, h->p1.x, h->p1.y, h->r1, flags, &t)
+            int ok;
+            if (h->radial == 2) {                 /* cônico: o ângulo em volta de p0, a partir de r0 (radianos), de 0 a 1 */
+                double a = atan2(uy - h->p0.y, ux - h->p0.x) - h->r0, tau = 6.283185307179586;
+                while (a < 0) a += tau;
+                while (a >= tau) a -= tau;
+                t = a / tau;
+                ok = 1;
+            } else
+                ok = h->radial ? cgr_radial_t(ux, uy, h->p0.x, h->p0.y, h->r0, h->p1.x, h->p1.y, h->r1, flags, &t)
                                : cgr_linear_t(ux, uy, h->p0.x, h->p0.y, h->p1.x, h->p1.y, flags, &t);
             if (!ok) continue;
             int i = (int)((t < 0 ? 0 : t > 1 ? 1 : t) * 255 + 0.5);
