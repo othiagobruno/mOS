@@ -6,6 +6,12 @@
  */
 #include "a64_xmon.h"
 
+#if defined(__x86_64__)
+#define xm_pause() __builtin_ia32_pause()
+#else
+#define xm_pause() __asm__ volatile("yield" ::: "memory")   /* harness tools/a64hw_host.c num host arm64 */
+#endif
+
 #if !defined(A64_RUNTIME_MOS)
 _Thread_local a64_cpu *a64_xmon_tls;
 #endif
@@ -62,7 +68,7 @@ static void xmon_lock(a64_xmon_gate *g) {
     if (g->held) { g->held++; return; }
     a64_u32 t = __atomic_fetch_add(&lk_tail, 1, __ATOMIC_RELAXED);
     while (__atomic_load_n(&lk_head, __ATOMIC_ACQUIRE) != t)
-        __builtin_ia32_pause();
+        xm_pause();
     g->held = 1;
 }
 
@@ -137,7 +143,7 @@ static void wait_quiet(int self) {
     for (a64_u32 i = 0; i < n; i++) {
         if ((int)i == self) continue;
         while (__atomic_load_n(&gates[i].inflight, __ATOMIC_ACQUIRE))
-            __builtin_ia32_pause();
+            xm_pause();
     }
 }
 
@@ -155,8 +161,12 @@ typedef long long a64x_v2di __attribute__((vector_size(16)));
 
 static void raw_ld16(a64_u64 a, a64_u64 *lo, a64_u64 *hi) {
     if ((a & 15) == 0) {
+#if defined(__x86_64__)
         a64x_v2di v;
         __asm__ volatile("movdqa (%1), %0" : "=x"(v) : "r"((uintptr_t)a) : "memory");
+#else
+        unsigned __int128 v = __atomic_load_n((volatile unsigned __int128 *)(uintptr_t)a, __ATOMIC_RELAXED);
+#endif
         __builtin_memcpy(lo, &v, 8);
         __builtin_memcpy(hi, (const char *)&v + 8, 8);
     } else {
@@ -177,7 +187,13 @@ static void raw_st(a64_u64 a, a64_u32 n, a64_u64 lo, a64_u64 hi) {
             a64x_v2di v;
             __builtin_memcpy(&v, &lo, 8);
             __builtin_memcpy((char *)&v + 8, &hi, 8);
+#if defined(__x86_64__)
             __asm__ volatile("movdqa %0, (%1)" :: "x"(v), "r"(p) : "memory");
+#else
+            unsigned __int128 w;
+            __builtin_memcpy(&w, &v, 16);
+            __atomic_store_n((volatile unsigned __int128 *)p, w, __ATOMIC_RELAXED);
+#endif
         } else {
             *(volatile a64_u64 *)p = lo;
             *(volatile a64_u64 *)(p + 8) = hi;
