@@ -1,6 +1,6 @@
 /* NSDockTile do app (I19). O teste de host compila appkit_docktile.c com -DCX_DOCK_HOST.
- * O desenho do selo no Dock é do kernel (dock_set_badge_label). A view de conteúdo
- * fica guardada aqui: o Dock ainda não a pinta no ícone (K19). */
+ * O desenho do selo no Dock é do kernel (dock_set_badge_label). A view de conteúdo vira a
+ * imagem do ícone em -display (DK_ICON, appkit_docktile.c); o modelo de host não desenha. */
 #pragma once
 
 void cx_dock_reset(void);
