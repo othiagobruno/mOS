@@ -1042,7 +1042,9 @@ static void *listener_thread(void *arg) {
             setsockopt(cfd, 0xffff, 0x200, &one, sizeof one);   /* SO_REUSEPORT */
             bind(cfd, got, got[0]);
             connect(cfd, peer, pl);
-            id c = nw_connection_create(nw_endpoint_create_address(peer), L->params);
+            id ep = nw_endpoint_create_address(peer);
+            id c = nw_connection_create(ep, L->params);
+            rel(ep);
             CN(c)->accepted_fd = cfd;
             ws_in(c, 0, d, (size_t)k);
             lev_t *e = calloc(1, sizeof *e); e->l = retain(l); e->conn = c;

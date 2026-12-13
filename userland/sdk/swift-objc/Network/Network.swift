@@ -2,11 +2,14 @@
 // /System/Library/Frameworks/Network.framework/Versions/A/Network; tools/build-swift-overlays-sdk.sh). As assinaturas
 // são as do overlay da Apple, para os nomes mangled ($s7Network13NWPathMonitorC...) que os apps importam saírem
 // iguais; por baixo, a API C nw_path_monitor_* / nw_path_* / nw_interface_* do libSystem (nwnet.c).
-// Por enquanto: NWPathMonitor, NWPath e NWInterface. NWConnection, NWListener, NWEndpoint e NWParameters ainda não.
+// Este arquivo: NWPathMonitor, NWPath e NWInterface. NWConnection/NWListener/NWBrowser em NetworkConnection.swift,
+// NWEndpoint/NWError/endereços em NetworkAddress.swift, NWParameters em NetworkParameters.swift, as opções de
+// protocolo em NetworkProtocols.swift e o NWProtocolFramer em NetworkFramer.swift.
 // Os == dos enums são explícitos: o sintetizado de enum sem payload sai como __derived_enum_equals, e os apps importam
 // o símbolo == ($s7Network6NWPathV6StatusO2eeoiySbAE_AEtFZ).
 @_exported import Network
 import Dispatch
+import _Concurrency
 
 // ---------------------------------------------------------------- NWInterface
 
@@ -141,9 +144,13 @@ public struct NWPath: Equatable, CustomDebugStringConvertible, Sendable {
     public let supportsIPv6: Bool
     public let supportsDNS: Bool
 
+    public let localEndpoint: NWEndpoint?
+    public let remoteEndpoint: NWEndpoint?
+
     internal let _reason: UnsatisfiedReason
     internal let _constrained: Bool
     internal let _usedTypes: [NWInterface.InterfaceType]
+    internal let _gateways: [NWEndpoint]
 
     /// foto de um nw_path_t emprestado (o do update handler): os valores são copiados, o objeto não fica retido
     internal init(_nw p: UnsafeMutableRawPointer) {
@@ -171,6 +178,24 @@ public struct NWPath: Equatable, CustomDebugStringConvertible, Sendable {
         supportsIPv6 = nw_path_has_ipv6(p)
         supportsDNS = nw_path_has_dns(p)
         _usedTypes = NWInterface.InterfaceType._all.filter { nw_path_uses_interface_type(p, $0._nw) }
+        var gws: [NWEndpoint] = []
+        nw_path_enumerate_gateways(p) { e in
+            if let g = NWEndpoint(_nw: e) { gws.append(g) }
+            return true
+        }
+        _gateways = gws
+        if let e = nw_path_copy_effective_local_endpoint(p) {
+            localEndpoint = NWEndpoint(_nw: e)
+            nw_release(e)
+        } else {
+            localEndpoint = nil
+        }
+        if let e = nw_path_copy_effective_remote_endpoint(p) {
+            remoteEndpoint = NWEndpoint(_nw: e)
+            nw_release(e)
+        } else {
+            remoteEndpoint = nil
+        }
     }
 
     /// o caminho antes da primeira atualização do monitor (como no macOS: insatisfeito, sem interfaces)
@@ -184,7 +209,13 @@ public struct NWPath: Equatable, CustomDebugStringConvertible, Sendable {
         _reason = .notAvailable
         _constrained = false
         _usedTypes = []
+        _gateways = []
+        localEndpoint = nil
+        remoteEndpoint = nil
     }
+
+    /// roteadores padrão das interfaces do caminho
+    public var gateways: [NWEndpoint] { _gateways }
 
     public var unsatisfiedReason: UnsatisfiedReason { _reason }
     public var isConstrained: Bool { _constrained }
@@ -209,13 +240,16 @@ public struct NWPath: Equatable, CustomDebugStringConvertible, Sendable {
         lhs.status == rhs.status && lhs.availableInterfaces == rhs.availableInterfaces &&
             lhs.isExpensive == rhs.isExpensive && lhs._constrained == rhs._constrained &&
             lhs.supportsIPv4 == rhs.supportsIPv4 && lhs.supportsIPv6 == rhs.supportsIPv6 &&
-            lhs.supportsDNS == rhs.supportsDNS && lhs._reason == rhs._reason
+            lhs.supportsDNS == rhs.supportsDNS && lhs._reason == rhs._reason && lhs._gateways == rhs._gateways &&
+            lhs.localEndpoint == rhs.localEndpoint && lhs.remoteEndpoint == rhs.remoteEndpoint
     }
 }
 
 // ---------------------------------------------------------------- NWPathMonitor
 
-final public class NWPathMonitor {
+// não é final: os apps compilados com SDKs anteriores ao macOS 14 chamam os inits pelos dispatch thunks
+// ($s7Network13NWPathMonitorC21requiredInterfaceTypeAcA11NWInterfaceV0dE0O_tcfCTj)
+public class NWPathMonitor {
     internal let _monitor: UnsafeMutableRawPointer   // nw_path_monitor_t, +1
     internal let _state = DispatchQueue(label: "mos.network.path-monitor")
     internal var _path = NWPath(_unsatisfied: ())
@@ -265,18 +299,57 @@ final public class NWPathMonitor {
         nw_path_monitor_set_update_handler(_monitor) { [weak self] p in
             guard let self = self else { return }
             let path = NWPath(_nw: p)
-            let h = self._state.sync { () -> (@Sendable (NWPath) -> Void)? in
+            let (h, conts) = self._state.sync { () -> ((@Sendable (NWPath) -> Void)?, [AsyncStream<NWPath>.Continuation]) in
                 self._path = path
-                return self._handler
+                return (self._handler, self._continuations)
             }
             h?(path)
+            for c in conts { c.yield(path) }
         }
         nw_path_monitor_start(_monitor)
     }
 
-    final public func cancel() { nw_path_monitor_cancel(_monitor) }
+    final public func cancel() {
+        nw_path_monitor_cancel(_monitor)
+        let c = _state.sync { () -> [AsyncStream<NWPath>.Continuation] in
+            let c = _continuations
+            _continuations = []
+            return c
+        }
+        for k in c { k.finish() }
+    }
+
+    internal var _continuations: [AsyncStream<NWPath>.Continuation] = []
+    internal var _startedForIterator = false
 }
 
-extension NWPathMonitor: @unchecked Sendable, CustomDebugStringConvertible {
+extension NWPathMonitor: @unchecked Sendable, CustomDebugStringConvertible, AsyncSequence {
+    public typealias Element = NWPath
+    public typealias AsyncIterator = NWPathMonitor.Iterator
+
     final public var debugDescription: String { "NWPathMonitor (\(currentPath.debugDescription))" }
+
+    /// cada iterador recebe os caminhos seguintes; o monitor começa (numa fila própria) se o app ainda não chamou start
+    public struct Iterator: AsyncIteratorProtocol {
+        public typealias Element = NWPath
+        internal var _it: AsyncStream<NWPath>.Iterator
+        public mutating func next() async -> NWPath? { await _it.next() }
+    }
+
+    final public __consuming func makeAsyncIterator() -> NWPathMonitor.Iterator {
+        var cont: AsyncStream<NWPath>.Continuation!
+        let stream = AsyncStream<NWPath> { cont = $0 }
+        let start = _state.sync { () -> Bool in
+            _continuations.append(cont)
+            if _queue == nil && !_startedForIterator {
+                _startedForIterator = true
+                return true
+            }
+            return false
+        }
+        if start { self.start(queue: DispatchQueue(label: "mos.network.path-monitor.async")) }
+        return Iterator(_it: stream.makeAsyncIterator())
+    }
 }
+
+extension NWPathMonitor.Iterator: @unchecked Sendable {}

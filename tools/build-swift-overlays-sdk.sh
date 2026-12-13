@@ -7,7 +7,7 @@
 # Precisa ter rodado: tools/build-libswift-real.sh (runtime e overlays base) e tools/build-swift-foundation-objc.sh
 # (o Foundation; só os módulos que o importam esperam por ele).
 # Saída, como no SDK da Apple (o dono do símbolo no .tbd):
-#   /usr/lib/swift/libswift{CoreAudio,CoreLocation,AVFoundation}.dylib
+#   /usr/lib/swift/libswift{CoreAudio,CoreLocation,AVFoundation,Network}.dylib
 #   /System/Library/Frameworks/{CoreMedia,Network,VideoToolbox,ScreenCaptureKit}.framework/Versions/A/<Fw>
 # Um binário de framework no disco só entra na árvore se o carregador (kernel/compat/macho.c,
 # framework_has_libsystem_fallback) completa com o libSystem os símbolos C/ObjC que ele não tem; sem isso o app
@@ -170,12 +170,6 @@ if want CoreMedia; then
     build_mod CoreMedia -- -import-underlying-module -- "${f[@]}" && link_fw CoreMedia "$out/CoreMedia.o"
 fi
 
-# ---- Network: NWPathMonitor, NWPath, NWInterface sobre nw_path_monitor_* (no binário do framework)
-if want Network; then
-    mapfile -t f < <(swift_of Network)
-    build_mod Network -- -import-underlying-module -- "${f[@]}" && link_fw Network "$out/Network.o"
-fi
-
 # ---- VideoToolbox e CoreLocation: por enquanto só o módulo (o __swift_FORCE_LOAD_$_swiftX que os apps importam);
 # a API C/ObjC deles é do libSystem
 if want VideoToolbox; then
@@ -193,6 +187,23 @@ if tem_foundation && [ -f "$dest/libswiftFoundation.dylib" ]; then
         build_mod ScreenCaptureKit -- -import-underlying-module -- "${f[@]}" &&
             link_fw ScreenCaptureKit "$out/ScreenCaptureKit.o" "$dest/libswiftFoundation.dylib"
     fi
+    # Network: NWConnection, NWListener, NWEndpoint, NWParameters, NWPathMonitor... sobre a API C nw_* do libSystem
+    # (nwnet.c), no binário do framework. Os apps feitos com SDK antigo importam os mesmos símbolos de
+    # /usr/lib/swift/libswiftNetwork.dylib: ela sai vazia, só com o LC_LOAD_DYLIB do framework, e o carregador acha
+    # os símbolos no framework pela busca plana (o zig não liga com -reexport_library)
+    if want Network; then
+        mapfile -t f < <(swift_of Network)
+        if build_mod Network -- -import-underlying-module -- "${f[@]}" &&
+            link_fw Network "$out/Network.o" "$dest/libswiftFoundation.dylib"; then
+            : > "$out/swiftNetwork-vazio.c"
+            if "$zig" cc -target "$zt" -c "$out/swiftNetwork-vazio.c" -o "$out/swiftNetwork-vazio.o"; then
+                link_lib libswiftNetwork "$out/swiftNetwork-vazio.o" "$out/Network.dylib"
+            else
+                echo "libswiftNetwork: FALHOU (objeto vazio)"
+                fails=$((fails + 1))
+            fi
+        fi
+    fi
     # AVFoundation: AVAsyncProperty e load/status(of:) sobre a KVL do libSystem; liga no CoreMedia de cima
     if want AVFoundation; then
         mapfile -t f < <(swift_of AVFoundation)
@@ -202,6 +213,6 @@ if tem_foundation && [ -f "$dest/libswiftFoundation.dylib" ]; then
             link_lib libswiftAVFoundation "$out/AVFoundation.o" "${cm[@]}" "$dest/libswiftFoundation.dylib"
     fi
 else
-    echo "aviso: sem o Foundation Swift (tools/build-swift-foundation-objc.sh): ScreenCaptureKit e AVFoundation ficam de fora" >&2
+    echo "aviso: sem o Foundation Swift (tools/build-swift-foundation-objc.sh): Network, ScreenCaptureKit e AVFoundation ficam de fora" >&2
 fi
 exit $fails
