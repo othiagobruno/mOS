@@ -375,6 +375,18 @@ typedef NS_ENUM(NSUInteger, NSURLRequestCachePolicy) {
     NSURLRequestReloadRevalidatingCacheData = 5,
 };
 
+/* InlinePresentationIntent do AttributedString(markdown:) (Markdown.swift); os valores são os do NSAttributedString.h */
+typedef NS_OPTIONS(NSUInteger, NSInlinePresentationIntent) {
+    NSInlinePresentationIntentEmphasized = 1 << 0,
+    NSInlinePresentationIntentStronglyEmphasized = 1 << 1,
+    NSInlinePresentationIntentCode = 1 << 2,
+    NSInlinePresentationIntentStrikethrough = 1 << 5,
+    NSInlinePresentationIntentSoftBreak = 1 << 6,
+    NSInlinePresentationIntentLineBreak = 1 << 7,
+    NSInlinePresentationIntentInlineHTML = 1 << 8,
+    NSInlinePresentationIntentBlockHTML = 1 << 9
+} NS_SWIFT_NAME(InlinePresentationIntent);
+
 typedef NS_OPTIONS(NSUInteger, NSKeyValueObservingOptions) {
     NSKeyValueObservingOptionNew __attribute__((swift_name("new"))) = 0x01,
     NSKeyValueObservingOptionOld __attribute__((swift_name("old"))) = 0x02,
