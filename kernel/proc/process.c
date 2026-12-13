@@ -1072,6 +1072,7 @@ static bool cow_copy_level(process_t *dst, u64 *s, u64 *d, int level) {
 /* kernel/compat/macho.c: grafo de imagens do dlopen (process_t.dyld) */
 __attribute__((weak)) void macho_dyld_free(void *d) { (void)d; }
 __attribute__((weak)) void *macho_dyld_clone(void *d) { (void)d; return NULL; }
+__attribute__((weak)) bool macho_where(process_t *p, u64 addr, char *out, usize cap) { (void)p; (void)addr; (void)out; (void)cap; return false; }
 __attribute__((weak)) i64 macho_dyld_syscall(process_t *p, u64 op, u64 a, u64 b, u64 c) {
     (void)p; (void)op; (void)a; (void)b; (void)c;
     return -MOS_EINVAL;
@@ -2356,11 +2357,25 @@ static bool sig_fault(int_frame_t *f, thread_t *t, process_t *p, u64 cr2) {
     /* bloqueado, ignorado ou sem tratador: o macOS mata (repetir a instrução daria a mesma falta para sempre) */
     if (p->sig_handler[sig] <= MOS_SIG_IGN || (t->sig_mask & SIG_BIT(sig))) {
         if (f->vector == 13 && sig == MOS_SIGTRAP) f->rip -= 1;
-        if (sig == MOS_SIGTRAP || sig == MOS_SIGILL) {          /* sem tratador: diz onde (CHECK/brk do app) */
+        {   /* sem tratador: diz onde (CHECK/brk do app, ponteiro nulo...) e em que imagem, com a cadeia de rbp */
+            static const char *const nomes[] = {[MOS_SIGTRAP] = "SIGTRAP", [MOS_SIGILL] = "SIGILL", [MOS_SIGSEGV] = "SIGSEGV",
+                                                [MOS_SIGBUS] = "SIGBUS", [MOS_SIGFPE] = "SIGFPE"};
             u8 ib[4] = {0};
+            char onde[160];
             uvm_copy_in(p, ib, f->rip, sizeof ib);
-            kprintf("proc: %s (pid %d): %s sem tratador em rip 0x%llx (%02x %02x %02x %02x) rsp 0x%llx\n", p->name, p->pid,
-                    sig == MOS_SIGTRAP ? "SIGTRAP" : "SIGILL", f->rip, ib[0], ib[1], ib[2], ib[3], f->rsp);
+            if (!macho_where(p, f->rip, onde, sizeof onde)) onde[0] = 0;
+            kprintf("proc: %s (pid %d): %s sem tratador em rip 0x%llx (%02x %02x %02x %02x) rsp 0x%llx endereço 0x%llx %s\n",
+                    p->name, p->pid, sig < (int)ARRAY_LEN(nomes) && nomes[sig] ? nomes[sig] : "sinal", f->rip, ib[0], ib[1],
+                    ib[2], ib[3], f->rsp, (unsigned long long)addr, onde);
+            u64 fp = f->rbp;
+            for (int k = 0; k < 12 && fp >= USER_BASE && fp < USER_END && !(fp & 7); k++) {
+                u64 q[2];
+                if (!uvm_pte(p, fp) || !uvm_copy_in(p, q, fp, sizeof q) || !q[1]) break;
+                if (!macho_where(p, q[1], onde, sizeof onde)) onde[0] = 0;
+                kprintf("proc:   #%d 0x%llx %s\n", k + 1, (unsigned long long)q[1], onde);
+                if (q[0] <= fp) break;
+                fp = q[0];
+            }
         }
         return false;
     }

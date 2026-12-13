@@ -365,11 +365,78 @@ static id data_init_url_opts(id self, SEL s, id url, u64 opts, id *err) {
     objc_release(self);
     return d ? objc_retain(d) : 0;
 }
+/* ---------------------------------------------------------------- NSData: gravação (o WhatsApp grava o cache do Core
+ * ML com -writeToURL:atomically:). Atômica = arquivo temporário ao lado e rename, como o NSDataWritingAtomic do macOS;
+ * NSDataWritingWithoutOverwriting (2) falha se o arquivo existe. Erros no NSCocoaErrorDomain: 4 sem a pasta, 513 sem
+ * permissão, 640 disco cheio, 516 já existe, 512 o resto, com NSFilePath. */
+int rename(const char *a, const char *b);
+int getpid(void);
+#define DW_ATOMIC 1
+#define DW_NO_OVERWRITE 2
+static BOOL data_write_err(const char *path, long code, id *err) {
+    if (err) {
+        id info = MSG(id, (id)cx_class_named("NSDictionary"), "dictionaryWithObject:forKey:", cx_str(path ? path : ""), cx_str("NSFilePath"));
+        *err = MSG(id, (id)cx_class_named("NSError"), "errorWithDomain:code:userInfo:", cx_str("NSCocoaErrorDomain"), code, info);
+    }
+    return NO;
+}
+static long data_errno_code(int e) {
+    switch (e) {
+    case 2: case 20: return 4;          /* ENOENT, ENOTDIR */
+    case 1: case 13: case 30: return 513; /* EPERM, EACCES, EROFS */
+    case 28: case 69: return 640;       /* ENOSPC, EDQUOT */
+    case 17: return 516;                /* EEXIST */
+    default: return 512;
+    }
+}
+static BOOL data_write_path(id self, const char *path, u64 opts, id *err) {
+    if (err) *err = 0;
+    if (!path || !*path) return data_write_err(path, 4, err);
+    const u8 *b = MSG0(const u8 *, self, "bytes");
+    u64 n = MSG0(u64, self, "length");
+    char tmp[1100];
+    const char *dst = path;
+    int fl = 0x1 | 0x200 | 0x400;                       /* O_WRONLY | O_CREAT | O_TRUNC (valores do macOS) */
+    if (opts & DW_NO_OVERWRITE) fl = 0x1 | 0x200 | 0x800;   /* O_EXCL */
+    else if (opts & DW_ATOMIC) {
+        if (strlen(path) + 32 > sizeof tmp) return data_write_err(path, 512, err);
+        snprintf(tmp, sizeof tmp, "%s.mos-tmp-%d", path, getpid());
+        dst = tmp;
+    }
+    int fd = open(dst, fl, 0644);
+    if (fd < 0) return data_write_err(path, data_errno_code(cx_errno), err);
+    u64 off = 0;
+    while (off < n) {
+        long w = (long)write(fd, b + off, n - off > (1u << 30) ? (1u << 30) : n - off);
+        if (w <= 0) { int e = cx_errno; close(fd); if (dst != path) unlink(dst); return data_write_err(path, data_errno_code(e), err); }
+        off += (u64)w;
+    }
+    close(fd);
+    if (dst != path && rename(dst, path) != 0) { int e = cx_errno; unlink(dst); return data_write_err(path, data_errno_code(e), err); }
+    return YES;
+}
+static id data_url_path(id url) { return url && MSG0(BOOL, url, "isFileURL") ? MSG0(id, url, "path") : 0; }
+static BOOL data_write_file_atom(id self, SEL s, id path, BOOL atom) {
+    (void)s; return data_write_path(self, path ? cx_cstr(path) : 0, atom ? DW_ATOMIC : 0, 0);
+}
+static BOOL data_write_url_atom(id self, SEL s, id url, BOOL atom) {
+    (void)s; id p = data_url_path(url); return data_write_path(self, p ? cx_cstr(p) : 0, atom ? DW_ATOMIC : 0, 0);
+}
+static BOOL data_write_file_opts(id self, SEL s, id path, u64 opts, id *err) {
+    (void)s; return data_write_path(self, path ? cx_cstr(path) : 0, opts, err);
+}
+static BOOL data_write_url_opts(id self, SEL s, id url, u64 opts, id *err) {
+    (void)s; id p = data_url_path(url); return data_write_path(self, p ? cx_cstr(p) : 0, opts, err);
+}
 static void data_opts_init(void) {
     cx_class_t *d = cx_class_named("NSData");
     if (!d) return;
     cx_class_t *meta = object_getClass((id)d);
     struct { cx_class_t *c; const char *sel; void *imp; } t[] = {
+        {d, "writeToFile:atomically:", (void *)data_write_file_atom},   /* se o appkit.c não tiver posto o dele */
+        {d, "writeToURL:atomically:", (void *)data_write_url_atom},
+        {d, "writeToFile:options:error:", (void *)data_write_file_opts},
+        {d, "writeToURL:options:error:", (void *)data_write_url_opts},
         {meta, "dataWithContentsOfURL:options:error:", (void *)data_url_opts},
         {meta, "dataWithContentsOfFile:options:error:", (void *)data_file_opts},
         {d, "initWithContentsOfURL:options:error:", (void *)data_init_url_opts},
