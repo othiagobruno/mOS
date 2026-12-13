@@ -393,6 +393,7 @@ bool libsystem_dylib_ok(const char *n) {
                                "/System/Library/Frameworks/CoreWLAN.framework/",
                                "/System/Library/Frameworks/CryptoTokenKit.framework/",
                                "/System/Library/Frameworks/DiskArbitration.framework/",
+                               "/System/Library/Frameworks/NetFS.framework/",   /* netfs.c: sem SMB/AFP/NFS, falha com ENOTSUP */
                                "/System/Library/Frameworks/ForceFeedback.framework/",
                                "/System/Library/Frameworks/GameController.framework/",
                                "/System/Library/Frameworks/IOBluetooth.framework/",
