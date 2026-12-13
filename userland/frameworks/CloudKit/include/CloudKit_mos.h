@@ -255,7 +255,7 @@ CK_SWIFT_NAME(__CKRecordObjCValue)
 @end
 @interface CKRecordZoneSubscription : CKSubscription
 - (instancetype)initWithZoneID:(CKRecordZoneID *)zoneID;
-- (instancetype)initWithZoneID:(CKRecordZoneID *)zoneID subscriptionID:(NSString *)subscriptionID;
+- (instancetype)initWithZoneID:(CKRecordZoneID *)zoneID subscriptionID:(NSString *)subscriptionID CK_REFINED;
 @property (readonly, copy) CKRecordZoneID *zoneID;
 @property (nullable, copy) NSString *recordType;
 @end
@@ -400,7 +400,7 @@ typedef NS_ENUM(NSInteger, CKQueryNotificationReason) {
 @property NSUInteger resultsLimit;
 @property (nullable, copy) NSArray<NSString *> *desiredKeys;
 @property (nullable, copy) void (^recordFetchedBlock)(CKRecord *record);
-@property (nullable, copy) void (^recordMatchedBlock)(CKRecordID *recordID, CKRecord *_Nullable record, NSError *_Nullable error);
+@property (nullable, copy) void (^recordMatchedBlock)(CKRecordID *recordID, CKRecord *_Nullable record, NSError *_Nullable error) CK_REFINED;
 @property (nullable, copy) void (^queryCompletionBlock)(CKQueryCursor *_Nullable cursor, NSError *_Nullable operationError);
 @end
 

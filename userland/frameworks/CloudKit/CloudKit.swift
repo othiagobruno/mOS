@@ -282,8 +282,180 @@ extension CKFetchRecordZoneChangesOperation {
     }
 }
 
+extension CKRecordZoneSubscription {
+    public convenience init(zoneID: CKRecordZoneID, subscriptionID: String) {
+        self.init(__zoneID: zoneID, subscriptionID: subscriptionID as NSString)
+    }
+}
+
+extension CKRecord {
+    public enum SystemType {
+        public static var userRecord: String { return CKRecordTypeUserRecord as String }
+        public static var share: String { return CKRecordTypeShare as String }
+    }
+}
+
+extension CKQueryOperation {
+    public var recordMatchedBlock: ((_ recordID: CKRecordID, _ recordResult: Result<CKRecord, Error>) -> Void)? {
+        get { return _mosGet("recordMatchedBlock", ((CKRecordID, Result<CKRecord, Error>) -> Void).self) }
+        set {
+            _mosSet("recordMatchedBlock", newValue)
+            guard let b = newValue else { __recordMatchedBlock = nil; return }
+            __recordMatchedBlock = { id, record, error in
+                if let r = record, error == nil { b(id, .success(r)) } else { b(id, .failure(_ckFailure(error))) }
+            }
+        }
+    }
+    public var queryResultBlock: ((_ operationResult: Result<CKQueryCursor?, Error>) -> Void)? {
+        get { return _mosGet("queryResultBlock", ((Result<CKQueryCursor?, Error>) -> Void).self) }
+        set {
+            _mosSet("queryResultBlock", newValue)
+            guard let b = newValue else { queryCompletionBlock = nil; return }
+            queryCompletionBlock = { cursor, error in b(error.map { .failure($0) } ?? .success(cursor)) }
+        }
+    }
+}
+
+extension CKFetchShareMetadataOperation {
+    public var perShareMetadataResultBlock: ((_ shareURL: URL, _ shareMetadataResult: Result<CKShareMetadata, Error>) -> Void)? {
+        get { return _mosGet("perShareMetadataResultBlock", ((URL, Result<CKShareMetadata, Error>) -> Void).self) }
+        set {
+            _mosSet("perShareMetadataResultBlock", newValue)
+            guard let b = newValue else { perShareMetadataBlock = nil; return }
+            perShareMetadataBlock = { url, meta, error in
+                if let m = meta, error == nil { b(url as URL, .success(m)) } else { b(url as URL, .failure(_ckFailure(error))) }
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------- async
 extension CKDatabase {
+    public enum DatabaseChange {
+        public struct Modification: Sendable {
+            public let zoneID: CKRecordZoneID
+        }
+        public struct Deletion: Sendable {
+            public let zoneID: CKRecordZoneID
+        }
+    }
+    public enum RecordZoneChange {
+        public struct Modification: Sendable {
+            public let record: CKRecord
+        }
+        public struct Deletion: Sendable {
+            public let recordID: CKRecordID
+            public let recordType: String
+        }
+    }
+
+    public func records(for ids: [CKRecordID], desiredKeys: [String]? = nil) async throws -> [CKRecordID: Result<CKRecord, Error>] {
+        return try await withCheckedThrowingContinuation { cont in
+            let op = CKFetchRecordsOperation(recordIDs: ids._bridgeToObjectiveC())
+            op.desiredKeys = desiredKeys
+            var out: [CKRecordID: Result<CKRecord, Error>] = [:]
+            op.perRecordResultBlock = { id, r in out[id] = r }
+            op.fetchRecordsResultBlock = { r in
+                switch r {
+                case .success: cont.resume(returning: out)
+                case .failure(let e): cont.resume(throwing: e)
+                }
+            }
+            self.add(op)
+        }
+    }
+
+    public func modifyRecords(saving recordsToSave: [CKRecord], deleting recordIDsToDelete: [CKRecordID],
+                              savePolicy: CKRecordSavePolicy = .ifServerRecordUnchanged, atomically: Bool = true) async throws
+        -> (saveResults: [CKRecordID: Result<CKRecord, Error>], deleteResults: [CKRecordID: Result<Void, Error>]) {
+        return try await withCheckedThrowingContinuation { cont in
+            let op = CKModifyRecordsOperation(recordsToSave: recordsToSave, recordIDsToDelete: recordIDsToDelete)
+            op.savePolicy = savePolicy
+            op.atomic = atomically
+            var saves: [CKRecordID: Result<CKRecord, Error>] = [:]
+            var deletes: [CKRecordID: Result<Void, Error>] = [:]
+            op.perRecordSaveBlock = { id, r in saves[id] = r }
+            op.perRecordDeleteBlock = { id, r in deletes[id] = r }
+            op.modifyRecordsResultBlock = { r in
+                switch r {
+                case .success: cont.resume(returning: (saveResults: saves, deleteResults: deletes))
+                case .failure(let e): cont.resume(throwing: e)
+                }
+            }
+            self.add(op)
+        }
+    }
+
+    public func subscription(for subscriptionID: String) async throws -> CKSubscription {
+        return try await withCheckedThrowingContinuation { cont in
+            self.fetchSubscription(withID: subscriptionID as NSString) { sub, error in
+                if let s = sub, error == nil { cont.resume(returning: s) } else { cont.resume(throwing: _ckFailure(error)) }
+            }
+        }
+    }
+
+    /// cada assinatura vai pelo saveSubscription/deleteSubscription do banco; sem conta todas falham com o mesmo erro,
+    /// e o resultado geral é esse erro, como a operação de lote do macOS
+    public func modifySubscriptions(saving subscriptionsToSave: [CKSubscription], deleting subscriptionIDsToDelete: [String]) async throws
+        -> (saveResults: [String: Result<CKSubscription, Error>], deleteResults: [String: Result<Void, Error>]) {
+        var saves: [String: Result<CKSubscription, Error>] = [:]
+        var deletes: [String: Result<Void, Error>] = [:]
+        var firstError: Error?
+        for sub in subscriptionsToSave {
+            let id = sub.subscriptionID as String
+            do {
+                let saved: CKSubscription = try await withCheckedThrowingContinuation { cont in
+                    self.save(sub) { s, error in
+                        if let s = s, error == nil { cont.resume(returning: s) } else { cont.resume(throwing: _ckFailure(error)) }
+                    }
+                }
+                saves[id] = .success(saved)
+            } catch { saves[id] = .failure(error); firstError = firstError ?? error }
+        }
+        for id in subscriptionIDsToDelete {
+            do {
+                try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+                    self.deleteSubscription(withID: id as NSString) { _, error in
+                        if let e = error { cont.resume(throwing: e) } else { cont.resume() }
+                    }
+                }
+                deletes[id] = .success(())
+            } catch { deletes[id] = .failure(error); firstError = firstError ?? error }
+        }
+        if let e = firstError, saves.values.allSatisfy({ if case .failure = $0 { return true }; return false }),
+           deletes.values.allSatisfy({ if case .failure = $0 { return true }; return false }) {
+            throw e
+        }
+        return (saveResults: saves, deleteResults: deletes)
+    }
+
+    public func recordZoneChanges(inZoneWith zoneID: CKRecordZoneID, since changeToken: CKServerChangeToken?,
+                                  desiredKeys: [String]? = nil, resultsLimit: Int? = nil) async throws
+        -> (modificationResultsByID: [CKRecordID: Result<RecordZoneChange.Modification, Error>], deletions: [RecordZoneChange.Deletion],
+            changeToken: CKServerChangeToken, moreComing: Bool) {
+        return try await withCheckedThrowingContinuation { cont in
+            let cfg = CKFetchRecordZoneChangesConfiguration(previousServerChangeToken: changeToken, resultsLimit: resultsLimit,
+                                                            desiredKeys: desiredKeys)
+            let op = CKFetchRecordZoneChangesOperation(recordZoneIDs: [zoneID], configurationsByRecordZoneID: [zoneID: cfg])
+            var mods: [CKRecordID: Result<RecordZoneChange.Modification, Error>] = [:]
+            var dels: [RecordZoneChange.Deletion] = []
+            var zoneResult: Result<(serverChangeToken: CKServerChangeToken, clientChangeTokenData: Data?, moreComing: Bool), Error>?
+            op.recordWasChangedBlock = { id, r in mods[id] = r.map { RecordZoneChange.Modification(record: $0) } }
+            op.recordWithIDWasDeletedBlock = { id, type in dels.append(RecordZoneChange.Deletion(recordID: id, recordType: type)) }
+            op.recordZoneFetchResultBlock = { _, r in zoneResult = r }
+            op.fetchRecordZoneChangesResultBlock = { r in
+                switch (r, zoneResult) {
+                case (.failure(let e), _): cont.resume(throwing: e)
+                case (.success, .some(.failure(let e))): cont.resume(throwing: e)
+                case (.success, .some(.success(let z))):
+                    cont.resume(returning: (modificationResultsByID: mods, deletions: dels, changeToken: z.serverChangeToken, moreComing: z.moreComing))
+                case (.success, .none): cont.resume(throwing: CKError(.internalError))
+                }
+            }
+            self.add(op)
+        }
+    }
+
     public func modifyRecordZones(saving recordZonesToSave: [CKRecordZone], deleting recordZoneIDsToDelete: [CKRecordZoneID]) async throws
         -> (saveResults: [CKRecordZoneID: Result<CKRecordZone, Error>], deleteResults: [CKRecordZoneID: Result<Void, Error>]) {
         return try await withCheckedThrowingContinuation { cont in
