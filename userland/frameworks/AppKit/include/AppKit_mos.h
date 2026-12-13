@@ -83,7 +83,21 @@ typedef struct NSEdgeInsets { CGFloat top; CGFloat left; CGFloat bottom; CGFloat
 @interface NSStoryboard : NSObject
 - (nullable id)instantiateInitialController __attribute__((swift_private));
 - (nullable id)instantiateInitialControllerWithCreator:(id _Nullable (^ _Nullable)(NSCoder * _Nonnull coder))block __attribute__((swift_private));
+- (nonnull id)instantiateControllerWithIdentifier:(nonnull NSString *)identifier
+                                          creator:(id _Nullable (^ _Nullable)(NSCoder * _Nonnull coder))block __attribute__((swift_private));
 @end
+@interface NSFont : NSObject
+@end
+@interface NSCursor : NSObject
+@end
+typedef NS_OPTIONS(long, NSUnderlineStyle) {
+    NSUnderlineStyleNone = 0x00, NSUnderlineStyleSingle = 0x01, NSUnderlineStyleThick = 0x02, NSUnderlineStyleDouble = 0x09,
+    NSUnderlineStylePatternSolid = 0x0000, NSUnderlineStylePatternDot = 0x0100, NSUnderlineStylePatternDash = 0x0200,
+    NSUnderlineStylePatternDashDot = 0x0300, NSUnderlineStylePatternDashDotDot = 0x0400, NSUnderlineStyleByWord = 0x8000
+};
+@interface NSStackView : NSView
+@end
+typedef float NSStackViewVisibilityPriority __attribute__((swift_wrapper(struct))) __attribute__((swift_name("NSStackView.VisibilityPriority")));
 @interface NSGradient : NSObject
 - (nullable instancetype)initWithColors:(nonnull NSArray *)colors atLocations:(const CGFloat * _Nullable)locations
                              colorSpace:(nonnull NSColorSpace *)colorSpace __attribute__((swift_private));
