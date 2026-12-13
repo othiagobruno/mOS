@@ -1,0 +1,5 @@
+// mOS — módulo clang WebKit mínimo para o overlay Swift (WebKit.swift); o framework é o WebKit.m daqui
+module WebKit [system] {
+    header "WebKit_mos.h"
+    export *
+}
