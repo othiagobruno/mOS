@@ -30,6 +30,8 @@ static void bmx_free(cgobj_t *o) {
     if (x->font) objc_release((id)x->font);
     for (int i = 0; i < x->gsp; i++) if (x->gs[i].font) objc_release((id)x->gs[i].font);
     if (x->ctfont) objc_release((id)x->ctfont);
+    if (x->fillc) objc_release((id)x->fillc);
+    if (x->strokec) objc_release((id)x->strokec);
     for (int i = 0; i < x->nlayer; i++) free(o->data != x->layer_data[i] ? x->layer_data[i] : 0);
     free(x);
     o->gx = 0;
@@ -608,7 +610,7 @@ void *CGPathCreateCopyByDashingPath(const void *path, const CGAffineTransform *m
 }
 
 /* ---------------------------------------------------------------- gradientes */
-typedef struct { cx_class_t *isa; u64 cfinfo; int n; double *loc; double *rgba; } cggrad_t;
+typedef struct { cx_class_t *isa; u64 cfinfo; int n; double *loc; double *rgba; float headroom; } cggrad_t;   /* headroom: cg_spi.inc */
 static cx_class_t *grad_cls;
 static void grad_dealloc(id self, SEL c) {
     cggrad_t *g = (cggrad_t *)self;

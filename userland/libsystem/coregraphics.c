@@ -745,6 +745,7 @@ typedef struct {
     void *font; double fsize; int tmode;    /* CGContextSetFont / SetFontSize / SetTextDrawingMode */
     void *stroke_space; u32 *stile; int stw, sth, spattern_on;   /* padrão de traço */
     void *ctfont, *ctfont_src; double ctfont_size;                 /* CTFont em cache para o texto do CGContext */
+    void *fillc, *strokec; u32 fillc_argb, strokec_argb;          /* CGContextGet{Fill,Stroke}ColorAsColor (cg_spi.inc) */
 } cg_bmx_t;
 typedef struct {
     cx_class_t *isa;
@@ -776,6 +777,9 @@ typedef struct {
     double decode[10]; int ndecode;
     void *pdf;                               /* CGPDFContext: o gravador (coregraphics_pdf.inc) */
     int fss;                                 /* CGContextSetFontSmoothingStyle */
+    double hdr[2];                           /* imagem: content headroom e average light level (0 = não informado);
+                                              * contexto: [0] = EDR target headroom (cg_spi.inc) */
+    int tmap; id tmopts;                     /* contexto: CGContentToneMappingInfo (opções retidas) */
 } cgobj_t;
 #include "cg_pixel.inc"
 static void pw_flush(cgobj_t *o);
@@ -801,6 +805,7 @@ static void cg_dealloc(id self, SEL c) {
     }
     if (o->owns) free(o->data);
     if (o->space) objc_release((id)o->space);
+    if (o->tmopts) objc_release(o->tmopts);
     o->data = 0;
     o->kind = 0;
     cx_object_free(self);
@@ -1577,4 +1582,5 @@ void *CGDataProviderCopyData(void *p) {
 #include "coregraphics_bm.inc"
 #include "cg_more.inc"
 #include "coregraphics_pdf.inc"
+#include "cg_spi.inc"
 static void pw_dealloc(cgobj_t *o) { pw_close(o); pw_free(o->pdf); o->pdf = 0; }

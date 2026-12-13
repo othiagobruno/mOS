@@ -144,10 +144,15 @@ void *cx_zone_realloc(void *p, size_t n, int *done) {
     return *done ? z->realloc(z, p, n) : 0;
 }
 
-void malloc_zone_register(malloc_zone_t *z) { if (nzones < 8) zones[nzones++] = z; }
+/* malloc_zones / malloc_num_zones: a lista pública de zonas (malloc/malloc.h) é a mesma tabela */
+malloc_zone_t **malloc_zones = zones;
+unsigned malloc_num_zones = 1;
+unsigned malloc_num_zones_allocated = 8;
+void malloc_zone_register(malloc_zone_t *z) { if (nzones < 8) zones[nzones++] = z; malloc_num_zones = nzones; }
 void malloc_zone_unregister(malloc_zone_t *z) {
     for (unsigned i = 0; i < nzones; i++)
         if (zones[i] == z) { zones[i] = zones[--nzones]; break; }
+    malloc_num_zones = nzones;
 }
 malloc_zone_t *malloc_create_zone(size_t start, unsigned flags) { (void)start; (void)flags; return DZ; }
 void malloc_destroy_zone(malloc_zone_t *z) { (void)z; }
@@ -167,3 +172,125 @@ int malloc_zone_claimed_address(malloc_zone_t *z, void *p) {
     if (z->version >= 10 && z->claimed_address) return z->claimed_address(z, p);
     return z->size && z->size(z, p) != 0;
 }
+
+/* ================================================================ resto de malloc/malloc.h */
+void *memset(void *d, int c, size_t n);
+size_t strlen(const char *s);
+int cx_fdprintf(int fd, const char *fmt, ...);
+static malloc_zone_t *zz(malloc_zone_t *z) { return z ? z : DZ; }
+unsigned malloc_zone_batch_malloc(malloc_zone_t *z, size_t n, void **out, unsigned num) {
+    z = zz(z);
+    if (z->batch_malloc) return z->batch_malloc(z, n, out, num);
+    unsigned i = 0;
+    for (; i < num; i++) if (!(out[i] = z->malloc(z, n))) break;
+    return i;
+}
+void malloc_zone_batch_free(malloc_zone_t *z, void **ps, unsigned num) {
+    z = zz(z);
+    if (z->batch_free) { z->batch_free(z, ps, num); return; }
+    for (unsigned i = 0; i < num; i++) if (ps[i]) z->free(z, ps[i]);
+}
+/* consistência: a zona que tem a rotina check responde; o heap brk do libc.c não tem caminhada de verificação e
+ * a zona padrão responde "consistente" (boolean_t 1), como o macOS sem MallocCheckHeap* */
+int malloc_zone_check(malloc_zone_t *z) {
+    if (!z) {
+        for (unsigned i = 0; i < nzones; i++) if (zones[i] != DZ && !malloc_zone_check(zones[i])) return 0;
+        return 1;
+    }
+    malloc_introspection_t *in = z->introspect;
+    if (z == DZ || !in || !in->check || in->check == (void *)i_zero) return 1;
+    return ((int (*)(malloc_zone_t *))in->check)(z);
+}
+void malloc_zone_print(malloc_zone_t *z, int verbose) {
+    if (!z) { for (unsigned i = 0; i < nzones; i++) malloc_zone_print(zones[i], verbose); return; }
+    malloc_introspection_t *in = z->introspect;
+    if (z != DZ && in && in->print && in->print != (void *)i_void) { ((void (*)(malloc_zone_t *, int))in->print)(z, verbose); return; }
+    cx_fdprintf(2, "Scalable zone %p: name \"%s\", version %u\n", (void *)z, z->zone_name ? z->zone_name : "", z->version);
+}
+void malloc_zone_print_ptr_info(void *p) {
+    malloc_zone_t *z = malloc_zone_from_ptr(p);
+    if (!z) { cx_fdprintf(2, "ptr %p not in heap\n", p); return; }
+    cx_fdprintf(2, "ptr %p in zone %p (\"%s\"), size %lu\n", p, (void *)z, z->zone_name ? z->zone_name : "",
+                (unsigned long)(z->size ? z->size(z, p) : 0));
+}
+static void in_call(malloc_zone_t *z, int idx, void *arg) {
+    if (!z) { for (unsigned i = 0; i < nzones; i++) in_call(zones[i], idx, arg); return; }
+    malloc_introspection_t *in = z->introspect;
+    if (!in || z->version < 5) return;
+    void *f = idx == 0 ? in->log : idx == 1 ? in->enable_discharge_checking : idx == 2 ? in->disable_discharge_checking : 0;
+    if (!f || f == (void *)i_void || f == (void *)i_zero) return;
+    if (idx == 0) ((void (*)(malloc_zone_t *, void *))f)(z, arg);
+    else ((void (*)(malloc_zone_t *))f)(z);
+}
+void malloc_zone_log(malloc_zone_t *z, void *addr) { in_call(z, 0, addr); }
+/* "discharge" (ponteiros que o app declara mortos): só zonas que trazem a rotina; a padrão não acompanha */
+int malloc_zone_enable_discharge_checking(malloc_zone_t *z) {
+    malloc_introspection_t *in = zz(z)->introspect;
+    if (!in || !in->enable_discharge_checking) return 0;
+    return ((int (*)(malloc_zone_t *))in->enable_discharge_checking)(zz(z));
+}
+void malloc_zone_disable_discharge_checking(malloc_zone_t *z) { in_call(zz(z), 2, 0); }
+void malloc_zone_discharge(malloc_zone_t *z, void *mem) {
+    malloc_introspection_t *in = zz(z)->introspect;
+    if (in && in->discharge) ((void (*)(malloc_zone_t *, void *))in->discharge)(zz(z), mem);
+}
+void malloc_zone_enumerate_discharged_pointers(malloc_zone_t *z, void *report_block) {
+    malloc_introspection_t *in = zz(z)->introspect;
+    if (in && in->enumerate_discharged_pointers)
+        ((void (*)(malloc_zone_t *, void *))in->enumerate_discharged_pointers)(zz(z), report_block);
+}
+/* memória purgável: o mOS nunca descarta o conteúdo, então tornar não purgável sempre acha os dados (0, não EFAULT) */
+void malloc_make_purgeable(void *p) { (void)p; }
+int malloc_make_nonpurgeable(void *p) { (void)p; return 0; }
+/* MALLOC_ZONE_MALLOC_OPTION_CLEAR = 1: zera; align 0 = sem alinhamento pedido */
+void *malloc_zone_malloc_with_options(malloc_zone_t *z, size_t align, size_t n, u64 opts) {
+    z = zz(z);
+    void *p = align > 16 ? z->memalign(z, align, n) : (opts & 1) ? z->calloc(z, 1, n) : z->malloc(z, n);
+    if (p && (opts & 1) && align > 16) memset(p, 0, n);
+    return p;
+}
+void *malloc_zone_malloc_with_options_np(malloc_zone_t *z, size_t align, size_t n, u64 opts) {
+    return malloc_zone_malloc_with_options(z, align, n, opts);
+}
+/* malloc_type_*: o identificador de tipo só serve para separar buckets no allocator da Apple */
+void *malloc_type_zone_malloc_with_options(malloc_zone_t *z, size_t align, size_t n, u64 type_id, u64 opts) {
+    (void)type_id; return malloc_zone_malloc_with_options(z, align, n, opts);
+}
+void *malloc_type_zone_memalign(malloc_zone_t *z, size_t align, size_t n, u64 type_id) {
+    (void)type_id; return zz(z)->memalign(zz(z), align, n);
+}
+void *malloc_type_zone_valloc(malloc_zone_t *z, size_t n, u64 type_id) { (void)type_id; return zz(z)->valloc(zz(z), n); }
+/* algum allocator registrado é dono do ponteiro? */
+int malloc_claimed_address(void *p) {
+    if (!p) return 0;
+    for (unsigned i = 0; i < nzones; i++) if (malloc_zone_claimed_address(zones[i], p)) return 1;
+    return 0;
+}
+void vfree(void *p) { free(p); }
+/* reallocarray(3): n*s com checagem de estouro; a variante "f" libera o bloco antigo quando falha */
+void *reallocarray(void *p, size_t n, size_t s) {
+    size_t t;
+    if (__builtin_mul_overflow(n, s, &t)) { cx_errno = CX_ENOMEM; return 0; }
+    return realloc(p, t);
+}
+void *reallocarrayf(void *p, size_t n, size_t s) {
+    void *r = reallocarray(p, n, s);
+    if (!r && p && n && s) free(p);
+    return r;
+}
+/* malloc_debug: nível de diagnóstico guardado (o heap do mOS não tem os modos de checagem do szone) */
+static int nivel_debug;
+void malloc_debug(int level) { nivel_debug = level; }
+/* nem a nano zone nem o allocator seguro (xzone) existem no mOS */
+int malloc_engaged_nano(void) { return 0; }
+int malloc_engaged_secure_allocator(void) { return 0; }
+/* modo de uma thread só: o heap do mOS trava sempre; a marca fica para quem consulta */
+static int uma_thread;
+void set_malloc_singlethreaded(int single) { uma_thread = single; }
+int malloc_singlethreaded(void) { return uma_thread; }
+/* congelar/descongelar o estado do allocator (só o launchd/tests da Apple): 0 = não suportado */
+unsigned long malloc_freezedry(void) { return 0; }
+int malloc_jumpstart(unsigned long cookie) { (void)cookie; return 1; }   /* 1 = falhou */
+malloc_zone_t *malloc_create_legacy_default_zone(void) { return malloc_create_zone(0, 0); }
+/* stack logging (MallocStackLogging): o mOS não grava pilhas de alocação; ligar falha (boolean_t 0) */
+int turn_on_stack_logging(int mode) { (void)mode; return 0; }

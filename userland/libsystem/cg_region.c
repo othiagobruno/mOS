@@ -338,7 +338,7 @@ static bool rg_has_point(const void *a, CGPoint p) {
 static rg_t *rg_from_rect(CGRect r) { rg_rect_t k = rect_in(r); return rg_norm(&k, 1); }
 
 /* ================================================================ CGRegion (CoreGraphics) */
-u64 CGRegionGetTypeID(void) { return 0x2B8; }
+u64 CGRegionGetTypeID(void) { return 0x330; }
 void *CGRegionRetain(void *r) { rg_retain(r); return r; }
 void CGRegionRelease(void *r) { rg_release(r); }
 void *CGRegionCreateEmptyRegion(void) { rbuf_t b = {0, 0, 0}; return rg_wrap(&b); }

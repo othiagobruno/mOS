@@ -31,7 +31,7 @@ typedef u32 io_object_t;
 #define kIOReturnNotFound        IOK_ERR(0x2f0)
 #define kIOReturnInvalid         IOK_ERR(0x1)
 #define IOK_KERN_INVALID_ARGUMENT 4
-#define IOK_KERN_INVALID_RIGHT    17
+#define IOK_KERN_INVALID_NAME     15
 
 id objc_retain(id o);
 void objc_release(id o);
@@ -63,6 +63,8 @@ int iok_node_matches(int n, id matching);
 int iok_node_by_id(u64 entry_id);
 int iok_node_by_class(const char *cls, int nth);  /* n-ésima entrada (0, 1...) que conforma a cls; -1 = fim */
 void iok_node_retain(int n);                    /* +1 na contagem do usuário (IOObjectRetain) */
+int iok_connect_node(io_object_t connect);      /* entrada de uma conexão de IOServiceOpen ou -1 */
+id iok_connect_property(io_object_t connect, id name);   /* gravado por IOConnectSetCFProperty (sem +1) */
 
 /* registry IDs dos serviços HID: os mesmos de iohid_eventsystem.c */
 #define IOK_HID_KEYBOARD_ID 0x100000501ULL

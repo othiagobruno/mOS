@@ -102,8 +102,10 @@ extern cx_class_t CALayer_c __asm__("OBJC_CLASS_$_CALayer");
 /* ---- objetos internos */
 SCLASS(MObj) SCLASS(MDev) SCLASS(MBuf) SCLASS(MTex) SCLASS(MSamp) SCLASS(MDss) SCLASS(MLib) SCLASS(MFunc)
 SCLASS(MRPipe) SCLASS(MCPipe) SCLASS(MQueue) SCLASS(MCB) SCLASS(MREnc) SCLASS(MCEnc) SCLASS(MBEnc) SCLASS(MFence)
-SCLASS(MEvent) SCLASS(MSEvent) SCLASS(MHeap) SCLASS(MDrawable) SCLASS(MErr)
-/* MTLCaptureScope e MTLArchitecture são classes públicas no macOS (o device e o MTLCaptureManager as devolvem) */
+SCLASS(MEvent) SCLASS(MSEvent) SCLASS(MHeap) SCLASS(MErr)
+/* MTLCaptureScope, MTLArchitecture e CAMetalDrawable são classes exportadas no macOS (o device, o MTLCaptureManager e o
+ * -[CAMetalLayer nextDrawable] as devolvem) */
+cx_class_t MDrawable_c __asm__("OBJC_CLASS_$_CAMetalDrawable"); cx_class_t MDrawable_m __asm__("OBJC_METACLASS_$_CAMetalDrawable");
 cx_class_t MScope_c __asm__("OBJC_CLASS_$_MTLCaptureScope"); cx_class_t MScope_m __asm__("OBJC_METACLASS_$_MTLCaptureScope");
 cx_class_t MArch_c __asm__("OBJC_CLASS_$_MTLArchitecture"); cx_class_t MArch_m __asm__("OBJC_METACLASS_$_MTLArchitecture");
 
@@ -2986,7 +2988,7 @@ void cx_metal_init(void) {
     M(MBEnc, "getTextureAccessCounters:region:mipLevel:slice:resetCounters:countersBuffer:countersBufferOffset:", noop);
     M(MBEnc, "resetTextureAccessCounters:region:mipLevel:slice:", noop);
 
-    def_obj(&MDrawable_c, &MDrawable_m, "MTLSoftDrawable", sizeof(mdraw_t));
+    def_obj(&MDrawable_c, &MDrawable_m, "CAMetalDrawable", sizeof(mdraw_t));
     M(MDrawable, "dealloc", dr_dealloc); M(MDrawable, "present", dr_present); M(MDrawable, "presentAtTime:", dr_present_t);
     M(MDrawable, "presentAfterMinimumDuration:", dr_present_t); M(MDrawable, "texture", dr_tex); M(MDrawable, "layer", dr_layer);
     M(MDrawable, "drawableID", dr_id); M(MDrawable, "presentedTime", dr_ptime); M(MDrawable, "addPresentedHandler:", dr_add_ph);

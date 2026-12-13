@@ -630,6 +630,21 @@ id CFPreferencesCopyKeyList(id app, id user, id host) {
     return a;
 }
 
+/* esvazia o cache de objetos já convertidos; a próxima leitura volta ao domínio (e ao disco, se ele mudou).
+ * Quem recebeu um valor por Copy tem a própria referência, então soltar a do cache é seguro. */
+void CFPreferencesFlushCaches(void) {
+    pf_cache *e = g_cache;
+    g_cache = 0;
+    while (e) {
+        pf_cache *n = e->next;
+        if (e->obj) objc_release(e->obj);   /* não release_tree: um Copy anterior pode ainda usar o container */
+        free(e->scope); free(e->name); free(e->key); free(e);
+        e = n;
+    }
+}
+/* o cache não é separado por domínio: esvaziar tudo é o mesmo que esvaziar o do domínio pedido */
+void _CFPreferencesFlushCachesForIdentifier(id app, id user) { (void)app; (void)user; CFPreferencesFlushCaches(); }
+
 id CFPropertyListCreateWithData(void *alloc, id data, unsigned long opt, long *fmt, id *err) {
     (void)alloc; (void)opt;
     if (err) *err = 0;

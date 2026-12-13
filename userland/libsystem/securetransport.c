@@ -899,3 +899,77 @@ OSStatus SecTrustSettingsCopyTrustSettings(id cert, int domain, id *settings) {
     if (settings) *settings = CFArrayCreateMutable(0, 0, &kCFTypeArrayCallBacks);
     return errSecSuccess;
 }
+
+/* ---------------------------------------------------------------- API antiga e funções do lado servidor/DTLS
+ * O mOS só cria contexto cliente de fluxo (SSLCreateContext acima). O que é só de servidor devolve errSecBadReq
+ * (pedido que não vale para este contexto); o que é só de DTLS devolve errSecParam (o contexto não é de datagrama),
+ * como o SecureTransport faz num contexto do tipo errado. */
+u64 CFGetTypeID(id o);
+u64 CFArrayGetTypeID(void);
+/* SSLSetProtocolVersion (anterior a Min/Max): "até esta versão". O motor fala 1.2 e 1.3. */
+OSStatus SSLSetProtocolVersion(void *ctx, int v) {
+    ssl_t *s = S(ctx);
+    if (!s) return errSecParam;
+    if (s->h >= 0) return errSecBadReq;
+    if (!proto_ok(v)) return errSecParam;
+    if (v != kSSLProtocolAll && v != kTLSProtocol12 && v != kTLSProtocol13) return errSSLBadConfiguration;
+    s->vmin = kTLSProtocol12;
+    s->vmax = v == kTLSProtocol12 ? kTLSProtocol12 : kTLSProtocol13;
+    s->pmask = (u16)(1u << kTLSProtocol12 | (s->vmax == kTLSProtocol13 ? 1u << kTLSProtocol13 : 0));
+    return errSecSuccess;
+}
+OSStatus SSLGetProtocolVersion(void *ctx, int *v) {
+    ssl_t *s = S(ctx);
+    if (!s || !v) return errSecParam;
+    *v = s->vmin == kTLSProtocol12 && s->vmax == kTLSProtocol13 ? kSSLProtocolAll : s->vmax;
+    return errSecSuccess;
+}
+/* configurações nomeadas (kSSLSessionConfig_*): as que pedem até TLS 1.0, ou suítes anônimas, o motor não faz */
+OSStatus SSLSetSessionConfig(void *ctx, id config) {
+    ssl_t *s = S(ctx);
+    if (!s || !config || !cx_is_str(config)) return errSecParam;
+    if (s->h >= 0) return errSecBadReq;
+    const char *c = cx_cstr(config);
+    static const char *const ok[] = {"default", "ATSv1", "ATSv1_noPFS", "standard", "RC4_fallback", "3DES_fallback", "legacy", "legacy_DHE"};
+    static const char *const no[] = {"TLSv1_fallback", "TLSv1_RC4_fallback", "TLSv1_3DES_fallback", "anonymous"};
+    for (unsigned i = 0; c && i < sizeof ok / sizeof *ok; i++)
+        if (!strcmp(c, ok[i])) {
+            s->vmin = kTLSProtocol12;
+            s->vmax = kTLSProtocol13;
+            s->pmask = (u16)(1u << kTLSProtocol12 | 1u << kTLSProtocol13);
+            return errSecSuccess;
+        }
+    for (unsigned i = 0; c && i < sizeof no / sizeof *no; i++) if (!strcmp(c, no[i])) return errSSLBadConfiguration;
+    return errSecParam;
+}
+/* RSA blinding é sempre ligado (o próprio header diz que desligar não vale mais) */
+OSStatus SSLSetRsaBlinding(void *ctx, Boolean blinding) { (void)blinding; return S(ctx) ? errSecSuccess : errSecParam; }
+OSStatus SSLGetRsaBlinding(void *ctx, Boolean *blinding) {
+    if (!S(ctx) || !blinding) return errSecParam;
+    *blinding = 1;
+    return errSecSuccess;
+}
+/* sem efeito no handshake desde o 10.10 (header): só confere os argumentos */
+OSStatus SSLSetEncryptionCertificate(void *ctx, id certs) {
+    if (!S(ctx) || !certs || CFGetTypeID(certs) != CFArrayGetTypeID()) return errSecParam;
+    return errSecSuccess;
+}
+/* só servidor */
+OSStatus SSLReHandshake(void *ctx) { return S(ctx) ? errSecBadReq : errSecParam; }
+OSStatus SSLSetOCSPResponse(void *ctx, id response) { return S(ctx) && response ? errSecBadReq : errSecParam; }
+OSStatus SSLAddDistinguishedName(void *ctx, const void *dn, size_t len) { return S(ctx) && (dn || !len) ? errSecBadReq : errSecParam; }
+OSStatus SSLCopyRequestedPeerNameLength(void *ctx, size_t *len) {
+    if (!S(ctx) || !len) return errSecParam;
+    *len = 0;
+    return errSecBadReq;
+}
+OSStatus SSLCopyRequestedPeerName(void *ctx, char *name, size_t *len) {
+    if (!S(ctx) || !name || !len) return errSecParam;
+    *len = 0;
+    return errSecBadReq;
+}
+/* só DTLS */
+OSStatus SSLSetDatagramHelloCookie(void *ctx, const void *cookie, size_t len) { (void)cookie; (void)len; (void)S(ctx); return errSecParam; }
+OSStatus SSLSetMaxDatagramRecordSize(void *ctx, size_t n) { (void)n; (void)S(ctx); return errSecParam; }
+OSStatus SSLGetMaxDatagramRecordSize(void *ctx, size_t *n) { if (n) *n = 0; (void)S(ctx); return errSecParam; }
+OSStatus SSLGetDatagramWriteSize(void *ctx, size_t *n) { if (n) *n = 0; (void)S(ctx); return errSecParam; }

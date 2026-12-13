@@ -21,9 +21,7 @@ void objc_setAssociatedObject(id o, const void *k, id v, u64 policy);
 id objc_getAssociatedObject(id o, const void *k);
 void *_Block_copy(const void *b);
 void _Block_release(const void *b);
-id cx_num_i(long long v);
-id objc_msgSend(id self, void *op, ...);
-void *sel_registerName(const char *name);
+extern void *kCFBooleanTrue, *kCFBooleanFalse;
 id CFRetain(id o);
 void CFRelease(id o);
 u64 CFGetTypeID(id o);
@@ -72,10 +70,10 @@ void sec_protocol_options_add_tls_ciphersuite_group(void *o, int group) { sec_pr
 static const char k_ocsp, k_sct, k_resume, k_reneg, k_fallback, k_ech, k_quic_legacy, k_peer_opt, k_dh, k_psk_hint,
     k_keyupd, k_keyupd_q, k_psksel, k_psksel_q;
 #define RETAIN_NONATOMIC 1
-static void set_flag(void *o, const char *k, u8 v) { if (is_opts(o)) objc_setAssociatedObject((id)o, k, cx_num_i(v ? 1 : 0), RETAIN_NONATOMIC); }
+static void set_flag(void *o, const char *k, u8 v) { if (is_opts(o)) objc_setAssociatedObject((id)o, k, v ? kCFBooleanTrue : kCFBooleanFalse, RETAIN_NONATOMIC); }
 static int get_flag(void *o, const char *k, int dflt) {
     id n = is_opts(o) ? objc_getAssociatedObject((id)o, k) : 0;
-    return n ? ((int (*)(id, void *))objc_msgSend)(n, sel_registerName("intValue")) != 0 : dflt;
+    return n ? n == kCFBooleanTrue : dflt;
 }
 void sec_protocol_options_set_tls_ocsp_enabled(void *o, u8 v) { set_flag(o, &k_ocsp, v); }
 void sec_protocol_options_set_tls_sct_enabled(void *o, u8 v) { set_flag(o, &k_sct, v); }
@@ -131,7 +129,7 @@ void *sec_protocol_metadata_create_secret_with_context(void *m, size_t label_len
 /* a cadeia do par vem pelo bloco de sec_protocol_metadata_access_peer_certificate_chain; aqui um bloco global feito à
  * mão (o layout da ABI de blocos: isa, flags, reserved, invoke, descriptor) junta os certificados num CFArray */
 typedef struct { void *isa; int flags, reserved; void (*invoke)(void *, void *); const void *desc; id acc; } chain_blk_t;
-extern void *_NSConcreteGlobalBlock[];
+extern char _NSConcreteGlobalBlock[];
 static const struct { unsigned long reserved, size; } chain_desc = {0, sizeof(chain_blk_t)};
 static void chain_invoke(void *b, void *sc) { CFArrayAppendValue(((chain_blk_t *)b)->acc, (id)sc); }
 static id peer_chain(void *m) {

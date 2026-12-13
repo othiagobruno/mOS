@@ -42,7 +42,16 @@ typedef struct {
 
 cx_class_t CGEventMOS_c __asm__("OBJC_CLASS_$_CGEventMOS"), CGEventMOS_m __asm__("OBJC_METACLASS_$_CGEventMOS");
 static int g_inited;
-static void boot(void) { if (!g_inited++ && !cx_class_named("CGEventMOS")) cx_define_class(&CGEventMOS_c, &CGEventMOS_m, "CGEventMOS", cx_class_named("NSObject"), (u32)(sizeof(cgev_t) - 8)); }
+/* CFGetTypeID(evento) == CGEventGetTypeID(): o CFGetTypeID (cfcollections.c) pergunta -_cfTypeID */
+#define CG_EVENT_TYPEID 0x331
+static u64 ev_tid(id self, SEL s) { (void)self; (void)s; return CG_EVENT_TYPEID; }
+u64 CGEventGetTypeID(void) { return CG_EVENT_TYPEID; }
+static void boot(void) {
+    if (!g_inited++ && !cx_class_named("CGEventMOS")) {
+        cx_define_class(&CGEventMOS_c, &CGEventMOS_m, "CGEventMOS", cx_class_named("NSObject"), (u32)(sizeof(cgev_t) - 8));
+        cx_add_method(&CGEventMOS_c, "_cfTypeID", (void *)ev_tid);
+    }
+}
 static cgev_t *ev(void *e) { return e && g_inited && cx_is_subclass(object_getClass((id)e), &CGEventMOS_c) ? (cgev_t *)e : 0; }
 
 /* posição atual do cursor em coordenadas globais (origem no canto superior esquerdo da tela principal) */
@@ -71,6 +80,14 @@ void *CGEventSourceCreate(i32 state) { (void)state; return objc_retain(MSG0(id, 
 void CGEventSourceSetLocalEventsSuppressionInterval(void *src, double s) { (void)src; (void)s; }
 void CGEventSourceSetUserData(void *src, i64 v) { (void)src; (void)v; }
 void *CGEventCreate(void *src) { (void)src; return mk(0); }
+/* a fonte do evento: o que ela carimba nele são o dado do usuário (campo 42) e o processo de origem (41) */
+i64 CGEventSourceGetUserData(void *src);
+void CGEventSetSource(void *e, void *src) {
+    cgev_t *x = ev(e);
+    if (!x) return;
+    x->user = src ? CGEventSourceGetUserData(src) : 0;
+    x->source_pid = getpid();
+}
 void *CGEventCreateKeyboardEvent(void *src, u16 key, u8 down) {
     (void)src;
     cgev_t *e = mk(down ? 10 : 11);

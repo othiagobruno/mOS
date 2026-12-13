@@ -465,6 +465,8 @@ OSStatus SecPKCS12Import(id_ data, id_ opts, id_ *items_) {
 /* ================================================================ ajustes de confiança do usuário e do admin
  * ("Confiar sempre" do Acesso às Chaves). Um arquivo de texto por domínio, uma linha "<resultado> <DER em hex>":
  * usuário em ~/Library/Keychains/mos-trust-user.txt, admin em /Library/Keychains/mos-trust-admin.txt.
+ * Depois do DER pode vir " <segundos>" (CFAbsoluteTime da última mudança, para SecTrustSettingsCopyModificationDate);
+ * linhas sem ele (arquivos antigos) continuam valendo.
  * Resultados (kSecTrustSettingsResult*): 1 TrustRoot, 2 TrustAsRoot, 3 Deny, 4 Unspecified. O SecTrust
  * (security.c) usa os 1/2 como âncoras e recusa uma cadeia com um certificado 3. */
 int open(const char *path, int flags, ...);
@@ -479,7 +481,8 @@ id_ cx_num_i(long long v);
 #define errSecItemNotFound (-25300)
 #define errSecNoTrustSettings (-25263)
 enum { TS_USER = 0, TS_ADMIN = 1 };
-typedef struct { int result; u8 *der; u32 n; } ts_ent;
+typedef struct { int result; u8 *der; u32 n; long mtime; } ts_ent;   /* mtime: segundos CFAbsoluteTime, 0 = sem registro */
+double CFAbsoluteTimeGetCurrent(void);
 static void ts_path(int domain, char *p, size_t n, int mk) {
     if (domain == TS_ADMIN) { if (mk) { mkdir("/Library", 0755); mkdir("/Library/Keychains", 0755); } cx_snprintf(p, n, "/Library/Keychains/mos-trust-admin.txt"); return; }
     const char *h = getenv("HOME");
@@ -492,6 +495,7 @@ static void ts_path(int domain, char *p, size_t n, int mk) {
     cx_snprintf(p, n, "%s/Library/Keychains/mos-trust-user.txt", h);
 }
 static int hexd(int c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; }
+static int ts_parse(const u8 *buf, usize len, ts_ent **out);
 static int ts_load(int domain, ts_ent **out) {
     char p[512];
     ts_path(domain, p, sizeof p, 0);
@@ -503,16 +507,27 @@ static int ts_load(int domain, ts_ent **out) {
     long k;
     while ((k = read(fd, tmp, sizeof tmp)) > 0) sb_put(&b, tmp, (usize)k);
     close(fd);
+    int n = ts_parse((const u8 *)b.b, b.n, out);
+    free(b.b);
+    return n;
+}
+static int ts_parse(const u8 *buf, usize len, ts_ent **out) {
+    struct { const u8 *b; usize n; } b = {buf, len};
+    *out = 0;
     int n = 0, cap = 0;
     ts_ent *a = 0;
     for (usize i = 0; i < b.n;) {
         usize e = i;
         while (e < b.n && b.b[e] != '\n') e++;
         if (e - i > 3 && b.b[i + 1] == ' ') {
-            u32 len = (u32)(e - i - 2) / 2;
-            u8 *der = malloc(len ? len : 1);
+            usize he = i + 2;
+            while (he < e && b.b[he] != ' ') he++;
+            long mt = 0;
+            for (usize t = he + 1; t < e && b.b[t] >= '0' && b.b[t] <= '9'; t++) mt = mt * 10 + (b.b[t] - '0');
+            u32 dl = (u32)(he - i - 2) / 2;
+            u8 *der = malloc(dl ? dl : 1);
             int bad = !der;
-            for (u32 j = 0; der && j < len; j++) {
+            for (u32 j = 0; der && j < dl; j++) {
                 int h = hexd(b.b[i + 2 + 2 * j]), l = hexd(b.b[i + 3 + 2 * j]);
                 if (h < 0 || l < 0) { bad = 1; break; }
                 der[j] = (u8)(h << 4 | l);
@@ -521,29 +536,33 @@ static int ts_load(int domain, ts_ent **out) {
                 if (n == cap) { cap = cap ? cap * 2 : 8; a = realloc(a, (usize)cap * sizeof *a); }
                 a[n].result = b.b[i] - '0';
                 a[n].der = der;
-                a[n].n = len;
+                a[n].n = dl;
+                a[n].mtime = mt;
                 n++;
             } else free(der);
         }
         i = e + 1;
     }
-    free(b.b);
     *out = a;
     return n;
 }
 static void ts_free(ts_ent *a, int n) { for (int i = 0; i < n; i++) free(a[i].der); free(a); }
+static void ts_serialize(sk_buf *b, ts_ent *a, int n) {
+    static const char H[] = "0123456789abcdef";
+    for (int i = 0; i < n; i++) {
+        char r[2] = {(char)('0' + a[i].result), ' '};
+        sb_put(b, r, 2);
+        for (u32 j = 0; j < a[i].n; j++) { char x[2] = {H[a[i].der[j] >> 4], H[a[i].der[j] & 15]}; sb_put(b, x, 2); }
+        if (a[i].mtime > 0) { char m[24]; int k = cx_snprintf(m, sizeof m, " %ld", a[i].mtime); sb_put(b, m, (usize)k); }
+        sb_put(b, "\n", 1);
+    }
+}
 static OSStatus ts_save(int domain, ts_ent *a, int n) {
     char p[512], t[520];
     ts_path(domain, p, sizeof p, 1);
     cx_snprintf(t, sizeof t, "%s.tmp", p);
     sk_buf b = {0};
-    static const char H[] = "0123456789abcdef";
-    for (int i = 0; i < n; i++) {
-        char r[2] = {(char)('0' + a[i].result), ' '};
-        sb_put(&b, r, 2);
-        for (u32 j = 0; j < a[i].n; j++) { char x[2] = {H[a[i].der[j] >> 4], H[a[i].der[j] & 15]}; sb_put(&b, x, 2); }
-        sb_put(&b, "\n", 1);
-    }
+    ts_serialize(&b, a, n);
     int fd = open(t, 0x601, 0644);                          /* O_WRONLY | O_CREAT | O_TRUNC (Darwin) */
     if (fd < 0) { free(b.b); return -61; }                  /* errSecWrPerm */
     long w = b.n ? write(fd, b.b, b.n) : 0;
@@ -569,10 +588,11 @@ OSStatus SecTrustSettingsSetTrustSettings(id_ cert, int domain, id_ settings) {
     ts_ent *a;
     int n = ts_load(domain, &a), r = settings_result(settings);
     int i = ts_find(a, n, CFDataGetBytePtr(cert), (u32)CFDataGetLength(cert));
-    if (i >= 0) a[i].result = r;
+    if (i >= 0) { a[i].result = r; a[i].mtime = (long)CFAbsoluteTimeGetCurrent(); }
     else {
         a = realloc(a, (usize)(n + 1) * sizeof *a);
         a[n].result = r;
+        a[n].mtime = (long)CFAbsoluteTimeGetCurrent();
         a[n].n = (u32)CFDataGetLength(cert);
         a[n].der = malloc(a[n].n);
         memcpy(a[n].der, CFDataGetBytePtr(cert), a[n].n);
@@ -592,6 +612,49 @@ OSStatus SecTrustSettingsRemoveTrustSettings(id_ cert, int domain) {
     a[i] = a[n - 1];
     OSStatus st = ts_save(domain, a, n - 1);
     ts_free(a, n - 1);
+    return st;
+}
+/* data da última mudança do ajuste do certificado (registrada a partir desta versão; ajustes antigos não têm) */
+OSStatus SecTrustSettingsCopyModificationDate(id_ cert, int domain, id_ *date) {
+    if (!date) return errSecParam;
+    *date = 0;
+    if (!is_cert(cert)) return errSecParam;
+    if (domain != TS_USER && domain != TS_ADMIN) return errSecItemNotFound;   /* sistema: raízes sem ajustes */
+    ts_ent *a;
+    int n = ts_load(domain, &a);
+    int i = ts_find(a, n, CFDataGetBytePtr(cert), (u32)CFDataGetLength(cert));
+    long mt = i >= 0 ? a[i].mtime : 0;
+    ts_free(a, n);
+    if (i < 0) return errSecItemNotFound;
+    if (mt <= 0) return errSecNoTrustSettings;
+    *date = CFDateCreate(0, (double)mt);
+    return *date ? errSecSuccess : errSecAllocate;
+}
+/* representação externa de um domínio: os bytes do próprio arquivo do mOS (o macOS usa um plist; nos dois casos o
+ * formato é opaco para o app, que só o devolve a SecTrustSettingsImportExternalRepresentation) */
+OSStatus SecTrustSettingsCreateExternalRepresentation(int domain, id_ *out) {
+    if (!out) return errSecParam;
+    *out = 0;
+    if (domain != TS_USER && domain != TS_ADMIN) return errSecNoTrustSettings;
+    ts_ent *a;
+    int n = ts_load(domain, &a);
+    if (!n) { ts_free(a, n); return errSecNoTrustSettings; }
+    sk_buf b = {0};
+    ts_serialize(&b, a, n);
+    ts_free(a, n);
+    *out = cx_data_new((const u8 *)b.b, (u32)b.n);
+    free(b.b);
+    return *out ? errSecSuccess : errSecAllocate;
+}
+OSStatus SecTrustSettingsImportExternalRepresentation(int domain, id_ data) {
+    if (!data || CFGetTypeID(data) != CFDataGetTypeID()) return errSecParam;
+    if (domain != TS_USER && domain != TS_ADMIN) return errSecParam;          /* o domínio sistema é só leitura */
+    ts_ent *a;
+    int n = ts_parse(CFDataGetBytePtr(data), (usize)CFDataGetLength(data), &a);
+    if (!n && CFDataGetLength(data)) { ts_free(a, n); return errSecParam; }  /* nada que se reconheça */
+    for (int i = 0; i < n; i++) if (a[i].result < 1 || a[i].result > 4) { ts_free(a, n); return errSecParam; }
+    OSStatus st = ts_save(domain, a, n);
+    ts_free(a, n);
     return st;
 }
 /* para securetransport.c (domínios usuário e admin) */

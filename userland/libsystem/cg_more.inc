@@ -257,7 +257,9 @@ void CGContextSetStrokePattern(void *c, void *pattern, const double *comps) {
 }
 void CGContextSetRenderingIntent(void *c, int intent) { (void)c; (void)intent; }   /* o mOS desenha em sRGB: a intenção não muda o pixel */
 void CGContextSetFlatness(void *c, double f) { cg_bmx_t *g = bmx(bm(c)); if (g) g->flat = f; }
-void CGContextSetEDRTargetHeadroom(void *c, float h) { (void)c; (void)h; }          /* sem tela HDR: headroom 1 */
+/* guardado para o CGContextGetEDRTargetHeadroom (cg_spi.inc); o bitmap do mOS é 8 bits por canal, então o desenho
+ * continua cortado em 1.0 qualquer que seja o valor */
+void CGContextSetEDRTargetHeadroom(void *c, float h) { cgobj_t *o = bm(c); if (o && h >= 1) o->hdr[0] = h; }
 
 /* ---------------------------------------------------------------- conversões de espaço */
 CGPoint CGContextConvertPointToDeviceSpace(void *c, CGPoint p) { return CGPointApplyAffineTransform(p, CGContextGetCTM(c)); }
@@ -398,7 +400,7 @@ void CGContextShowTextAtPoint(void *c, double x, double y, const char *s, size_t
 /* ---------------------------------------------------------------- CGFunction e CGShading */
 typedef struct { u32 version; void (*evaluate)(void *info, const double *in, double *out); void (*release)(void *info); } cgfunc_cb;
 typedef struct { cx_class_t *isa; u64 cfinfo; void *info; int ndom, nrange; double dom[8], range[32]; cgfunc_cb cb; } cgfunc_t;
-typedef struct { cx_class_t *isa; u64 cfinfo; int radial; void *space; CGPoint p0, p1; double r0, r1; void *fn; int e0, e1; } cgshade_t;
+typedef struct { cx_class_t *isa; u64 cfinfo; int radial; void *space; CGPoint p0, p1; double r0, r1; void *fn; int e0, e1; float headroom; } cgshade_t;
 static cx_class_t *func_cls, *shade_cls;
 static void func_dealloc(id self, SEL s) { (void)s; cgfunc_t *f = (cgfunc_t *)self; if (f->cb.release) f->cb.release(f->info); cx_object_free(self); }
 static void shade_dealloc(id self, SEL s) {

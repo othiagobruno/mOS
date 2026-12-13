@@ -41,6 +41,16 @@ int usleep(unsigned us);
  * em net/base/network_config_watcher_apple.cc); o SCError() fica por processo */
 static int sc_err;
 int SCError(void) { return sc_err; }
+/* SPI do configd (SCPrivate.h): os outros arquivos do SystemConfiguration (scnetwork.c) gravam o erro por aqui */
+void _SCErrorSet(int error) { sc_err = error; }
+/* SCCopyLastError: o SCError() embrulhado num CFError do domínio kCFErrorDomainSystemConfiguration */
+id CFErrorCreate(void *alloc, id domain, long code, id info);
+extern const void *kCFErrorDomainSystemConfiguration;            /* sc_schema.c */
+id_ SCCopyLastError(void) {
+    id info = MSG0(id, (id)cx_class_named("NSMutableDictionary"), "dictionary");
+    MSG(void, info, "setObject:forKey:", cx_str(SCErrorString(sc_err)), cx_str("NSLocalizedDescription"));
+    return CFErrorCreate(0, (id)kCFErrorDomainSystemConfiguration, sc_err, info);
+}
 const char *SCErrorString(int status) {
     switch (status) {
     case kSCStatusOK: return "Success!";
@@ -59,6 +69,7 @@ typedef struct {
     unsigned port, id;
     void *source, *loop, *queue;
     id pending;                       /* NSMutableArray das chaves que mudaram, ainda não entregues */
+    id wkeys, wpats;                  /* chaves e padrões observados (o configd recebe sempre a lista inteira) */
     volatile int lk;
 } scs_t;
 #define NSTORE 32
@@ -233,6 +244,19 @@ id_ SCDynamicStoreKeyCreateNetworkServiceEntity(void *alloc, id_ domain, id_ ser
 }
 id_ SCDynamicStoreKeyCreateComputerName(void *alloc) { (void)alloc; return objc_retain(cx_str("Setup:/System")); }
 id_ SCDynamicStoreKeyCreateHostNames(void *alloc) { (void)alloc; return objc_retain(cx_str("Setup:/Network/HostNames")); }
+/* local de rede ("Setup:" -> CurrentSet = "/Sets/<id>"): o mOS tem um só, o do scnetwork.c */
+id_ SCDynamicStoreKeyCreateLocation(void *alloc) { (void)alloc; return objc_retain(cx_str("Setup:")); }
+id_ SCDynamicStoreCopyLocation(id_ s) {
+    (void)s;
+    id_ v = SCDynamicStoreCopyValue(0, cx_str("Setup:"));
+    id cur = v ? MSG(id, v, "objectForKey:", cx_str("CurrentSet")) : 0;
+    const char *c = cur && cx_is_str(cur) ? cx_cstr(cur) : 0;
+    id r;
+    if (c && !strncmp(c, "/Sets/", 6) && c[6]) r = objc_retain(cx_str(c + 6));
+    else r = objc_retain(cx_str("6D4F5300-0000-4000-8000-000000000001"));   /* SCNetworkSetGetSetID do conjunto único */
+    if (v) objc_release(v);
+    return r;
+}
 
 /* ---------------------------------------------------------------- notificações */
 static void deliver(scs_t *st) {
@@ -296,6 +320,8 @@ u8 SCDynamicStoreSetNotificationKeys(id_ s, id_ keys, id_ patterns) {
         unsigned long tid;
         pthread_create(&tid, 0, listen_main, st);
     }
+    if (keys != st->wkeys) { objc_release(st->wkeys); st->wkeys = keys ? MSG0(id, keys, "mutableCopy") : 0; }
+    if (patterns != st->wpats) { objc_release(st->wpats); st->wpats = patterns ? MSG0(id, patterns, "mutableCopy") : 0; }
     char k[1024], p[1024];
     join_list(keys, k, sizeof k);
     join_list(patterns, p, sizeof p);
@@ -305,13 +331,25 @@ u8 SCDynamicStoreSetNotificationKeys(id_ s, id_ keys, id_ patterns) {
     if (kr) { sc_err = kSCStatusNoStoreServer; return 1; }      /* sem configd: aceita, como um store que nunca muda */
     return 1;
 }
-u8 SCDynamicStoreAddWatchedKey(id_ s, id_ key, u8 is_regex) {
-    id a = marr();
-    MSG(void, a, "addObject:", key);
-    u8 r = is_regex ? SCDynamicStoreSetNotificationKeys(s, 0, a) : SCDynamicStoreSetNotificationKeys(s, a, 0);
-    objc_release(a);
+/* AddWatchedKey/RemoveWatchedKey mexem numa chave da lista observada e reenviam a lista inteira */
+static u8 watch_edit(id_ s, id_ key, u8 is_regex, int add) {
+    scs_t *st = scs_of(s);
+    if (!st || !key) { sc_err = kSCStatusInvalidArgument; return 0; }
+    id k = st->wkeys ? objc_retain(st->wkeys) : marr(), p = st->wpats ? objc_retain(st->wpats) : marr();
+    id list = is_regex ? p : k;
+    u8 has = MSG(BOOL, list, "containsObject:", key);
+    u8 r = 1;
+    if (add && has) { sc_err = 1005; r = 0; }                  /* kSCStatusKeyExists */
+    else if (!add && !has) { sc_err = kSCStatusNoKey; r = 0; }
+    else {
+        if (add) MSG(void, list, "addObject:", key); else MSG(void, list, "removeObject:", key);
+        r = SCDynamicStoreSetNotificationKeys(s, k, p);
+    }
+    objc_release(k); objc_release(p);
     return r;
 }
+u8 SCDynamicStoreAddWatchedKey(id_ s, id_ key, u8 is_regex) { return watch_edit(s, key, is_regex, 1); }
+u8 SCDynamicStoreRemoveWatchedKey(id_ s, id_ key, u8 is_regex) { return watch_edit(s, key, is_regex, 0); }
 id_ SCDynamicStoreCreateRunLoopSource(void *alloc, id_ s, long order) {
     if (!s) return 0;
     scs_t *st = scs_of(s);

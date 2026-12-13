@@ -2,7 +2,7 @@
  * mOS libSystem — o resto pequeno do corpus (docs/lacunas/, 3 a 5 apps cada):
  *   - CoreServices: FSMoveObjectToTrashSync (pelo trashItemAtURL: do NSFileManager), TECGetTextEncodingFromInternetName,
  *     UCConvertUTCDateTimeToCFAbsoluteTime/UCConvertLongDateTimeToCFAbsoluteTime (relógio de 1904);
- *   - CoreFoundation: CFStringTokenizerGetCurrentSubTokens; CFNetwork: CFNetDiagnosticCreateWithURL;
+ *   - CoreFoundation: CFStringTokenizerGetCurrentSubTokens (o CFNetDiagnostic foi para cfnet_diagnostic.c);
  *   - CoreText: kCTFontMacintoshEncodingsAttribute; bzip2: BZ2_bzread/bzwrite/bzWriteClose (API "zlib" do libbz2);
  *   - libSystem: getmntinfo_r_np (o getmntinfo do attrlist.c com buffer do chamador).
  */
@@ -75,11 +75,7 @@ long CFStringTokenizerGetCurrentSubTokens(id tok, cfrng_t *ranges, long max, id 
     (void)tok; (void)ranges; (void)max; (void)derived;
     return 0;
 }
-/* ---- CFNetDiagnostic: o assistente de rede da Apple não existe; sem diagnóstico */
-void *CFNetDiagnosticCreateWithURL(void *alloc, id url) { (void)alloc; (void)url; return 0; }
-void *CFNetDiagnosticCreateWithStreams(void *alloc, void *rs, void *ws) { (void)alloc; (void)rs; (void)ws; return 0; }
-i32 CFNetDiagnosticDiagnoseProblemInteractively(void *d) { (void)d; return -66560; }   /* kCFNetDiagnosticErr */
-i32 CFNetDiagnosticCopyNetworkStatusPassively(void *d, id *desc) { (void)d; if (desc) *desc = 0; return 0; }  /* kCFNetDiagnosticNoErr */
+/* ---- CFNetDiagnostic: cfnet_diagnostic.c */
 
 /* ---- CoreText */
 extern cx_class_t NSConstantString_c __asm__("__CFConstantStringClassReference");

@@ -21,6 +21,7 @@
 id objc_retain(id o);
 void objc_release(id o);
 void cx_object_free(id o);
+id objc_autorelease(id o);
 id CFDataCreate(void *alloc, const u8 *bytes, long n);
 const u8 *CFDataGetBytePtr(id d);
 long CFDataGetLength(id d);
@@ -109,7 +110,7 @@ static id svc_desc(id s, SEL c) {
     char b[512];
     snprintf(b, sizeof b, "<CFNetService %p>{domain = %s, type = %s, name = %s, port = %d}", (void *)s,
              v->domain ? cx_cstr(v->domain) : "", v->type ? cx_cstr(v->type) : "", v->name ? cx_cstr(v->name) : "", v->port);
-    return cx_str(b);
+    return objc_autorelease(cx_str(b));
 }
 static void ensure(void) {
     static volatile int st;
@@ -179,7 +180,7 @@ id CFNetServiceGetProtocolSpecificInformation(id s) {
     long n = CFDataGetLength(v->txt);
     const u8 *p = CFDataGetBytePtr(v->txt);
     if (n < 1 || p[0] + 1 > n) return 0;
-    return cx_str_n((const char *)p + 1, p[0]);
+    return objc_autorelease(cx_str_n((const char *)p + 1, p[0]));   /* Get: sem posse */
 }
 void CFNetServiceSetProtocolSpecificInformation(id s, id info) {
     nsvc_t *v = SVC(s);

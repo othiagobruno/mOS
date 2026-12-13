@@ -537,6 +537,7 @@ const float NSLocaleLanguageConfidenceLow = 0.0f;
 const float NSLocaleLanguageConfidenceMedium = 0.5f;
 const float NSLocaleLanguageConfidenceHigh = 1.0f;
 /* tolerância do resolvedor de restrições (Auto Layout) para comparar coeficientes */
+const double NSBundleResourceRequestLoadingPriorityUrgent = 1.7976931348623157e308;   /* DBL_MAX */
 const double NSISEpsilon = 1e-8;
 /* NSDebug.h: o padrão do macOS (NSDebugEnabled e NSHangOnUncaughtException desligados, estatística ligada) */
 signed char NSDebugEnabled = 0;
