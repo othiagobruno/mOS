@@ -154,8 +154,12 @@ def confere_apps(apps):
         fails += 1
         print("FALHA:", msg)
 
+    # MOS_APPS (tools/stage-apps-oficiais.sh): disco só com alguns apps; os outros bundles não são cobrados
+    parcial = bool(os.environ.get("MOS_APPS"))
     for rel in APPS:
         p = os.path.join(apps, rel)
+        if parcial and not os.path.isdir(os.path.join(apps, rel.split("/")[0])):
+            continue
         if not os.path.isfile(p):
             bad("ausente " + rel)
             continue
@@ -164,6 +168,8 @@ def confere_apps(apps):
         else:
             print("real Mach-O", rel, os.path.getsize(p))
     for rel in WHATSAPP_MIN:
+        if parcial and not os.path.isdir(os.path.join(apps, "WhatsApp.app")):
+            break
         if not os.path.isdir(os.path.join(apps, rel)):
             bad("WhatsApp sem " + rel)
     if fails:

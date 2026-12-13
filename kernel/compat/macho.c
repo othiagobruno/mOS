@@ -2083,6 +2083,34 @@ static void link_keep(process_t *p, link_t *K) {
     p->dyld = K;
 }
 
+/* diagnóstico de queda: em que imagem do processo está addr. Para imagem do app, o endereço sem slide (o que o
+ * otool/atos do host mostram); no libSystem, a função global mais próxima abaixo. Devolve false se não achou. */
+bool macho_where(process_t *p, u64 addr, char *out, usize cap) {
+    link_t *K = p ? p->dyld : NULL;
+    if (!K || !cap) return false;
+    for (int i = 0; i < K->n; i++) {
+        image_t *I = K->im[i];
+        u64 lo = I->base, hi = I->base + (I->mo.vmax - I->mo.vmin);
+        if (addr < lo || addr >= hi) continue;
+        const char *b = I->path, *s;
+        for (s = I->path; *s; s++) if (*s == '/') b = s + 1;
+        snprintf(out, cap, "%s+0x%llx (vm 0x%llx)", b, (unsigned long long)(addr - lo), (unsigned long long)(addr - (u64)I->slide));
+        return true;
+    }
+    int sv = ls_cur;
+    ls_cur = K->arch;
+    bool ok = false;
+    if (addr >= LIBSYSTEM_BASE && addr < LIBSYSTEM_BASE + LIBSYSTEM_MAXSPAN && lsyms) {
+        const char *best = NULL;
+        u64 ba = 0;
+        for (u32 i = 0; i < nlsyms; i++)
+            if (lsyms[i].addr <= addr && lsyms[i].addr > ba) { ba = lsyms[i].addr; best = lsyms[i].name; }
+        if (best) { snprintf(out, cap, "libSystem:%s+0x%llx", best, (unsigned long long)(addr - ba)); ok = true; }
+    }
+    ls_cur = sv;
+    return ok;
+}
+
 /* fork: o filho tem a mesma memória, então recebe uma cópia do grafo */
 void *macho_dyld_clone(void *v) {
     link_t *S = v;
