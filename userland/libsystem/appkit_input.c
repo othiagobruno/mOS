@@ -644,6 +644,7 @@ void cx_appkit_input_init(void) {
     { extern void cx_carbon_shape_init(void); cx_carbon_shape_init(); }       /* carbon_shape.c: HIShape */
     { extern void cx_appkit_sdk_init(void); cx_appkit_sdk_init(); }           /* appkit_sdk_classes.c + appkit_sdk_objs.c: classes do SDK (antes do more2: o contexto de invalidação do fluxo herda daqui) */
     { extern void cx_appkit_more2_init(void); cx_appkit_more2_init(); }       /* appkit_more2.c: tipógrafo, árvore, busca, ajuda e mais */
+    { extern void cx_appkit_privado_init(void); cx_appkit_privado_init(); }   /* appkit_privado.c: NSScrollerImp, inércia, borracha (SPI do WebKit) */
     cx_class_t *resp = cx_class_named("NSResponder");
     cx_class_t *view = cx_class_named("NSView");
     cx_class_t *obj = cx_class_named("NSObject");

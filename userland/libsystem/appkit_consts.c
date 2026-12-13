@@ -542,7 +542,6 @@ AKC(NSTouchBarItemIdentifierTextStyle, "NSTouchBarItemIdentifierTextStyle")
 AKC(NSTrackingAttributeName, "NSTracking")
 AKC(NSTypedStreamVersionException, "NSTypedStreamVersionException")
 AKC(NSURLPboardType, "Apple URL pasteboard type")
-AKC(NSUnderlineByWordMask, "NSUnderlineByWordMask")
 AKC(NSUserActivityDocumentURLKey, "NSUserActivityDocumentURLKey")
 AKC(NSValidatesImmediatelyBindingOption, "NSValidatesImmediately")
 AKC(NSVerticalGlyphFormAttributeName, "NSVerticalGlyphFormAttributeName")
@@ -737,7 +736,20 @@ AKC(NSTextListMarkerCircle, "{circle}")
 AKC(NSTextListMarkerLowercaseAlpha, "{lower-alpha}")
 AKC(NSTextListMarkerLowercaseRoman, "{lower-roman}")
 AKC(NSTextListMarkerSquare, "{square}")
+AKC(NSTextListMarkerLowercaseHexadecimal, "{lower-hexadecimal}")
+AKC(NSTextListMarkerUppercaseHexadecimal, "{upper-hexadecimal}")
+AKC(NSTextListMarkerLowercaseLatin, "{lower-latin}")
+AKC(NSTextListMarkerUppercaseLatin, "{upper-latin}")
+AKC(NSTextListMarkerUppercaseAlpha, "{upper-alpha}")
+AKC(NSTextListMarkerUppercaseRoman, "{upper-roman}")
+AKC(NSTextListMarkerOctal, "{octal}")
+AKC(NSConvertedDocumentAttribute, "Converted")
 AKC(NSWorkspaceDesktopImageAllowClippingKey, "NSWorkspaceDesktopImageAllowClippingKey")
 AKC(NSWorkspaceDesktopImageScalingKey, "NSWorkspaceDesktopImageScalingKey")
 AKC(NSWorkspaceDidPerformFileOperationNotification, "NSWorkspaceDidPerformFileOperationNotification")
 AKC(NSWorkspaceLaunchConfigurationAppleEvent, "NSWorkspaceLaunchConfigurationAppleEvent")
+
+/* máscaras antigas do NSUnderlineStyleAttributeName (NSUInteger, não NSString): NSUnderlineStrikethroughMask e
+ * NSUnderlineByWordMask (= NSUnderlineStyleByWord) */
+const unsigned long NSUnderlineStrikethroughMask = 0x4000;
+const unsigned long NSUnderlineByWordMask = 0x8000;

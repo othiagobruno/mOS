@@ -40,6 +40,50 @@ void CGContextMoveToPoint(void *c, double x, double y);
 void CGContextAddLineToPoint(void *c, double x, double y);
 void CGContextClosePath(void *c);
 void CGContextFillPath(void *c);
+void CGContextFillRect(void *c, R r);
+void CGContextFillEllipseInRect(void *c, R r);
+void CGContextSetRGBStrokeColor(void *c, double r, double g, double b, double a);
+void CGContextStrokeRect(void *c, R r);
+
+/* ---- as chaves e os valores do dicionário do CUIDraw. Os nomes são os do CoreUI da Apple; o texto de cada um é do
+ * mOS (o CoreUI não documenta os valores), escolhido para o CUIDraw abaixo reconhecer pelo sentido: um dicionário
+ * montado com estas constantes desenha o widget pedido. Não foram conferidos contra um Mac. */
+extern char cx_cfconst_isa[] __asm__("__CFConstantStringClassReference");
+typedef struct { void *isa; u64 flags; const char *s; u64 n; } cui_str_t;
+#define CUIK(var, text) static cui_str_t var##_s = {cx_cfconst_isa, 0x7c8, text, sizeof(text) - 1}; const void *var = &var##_s;
+CUIK(kCUIWidgetKey, "widget")
+CUIK(kCUIStateKey, "state")
+CUIK(kCUIValueKey, "value")
+CUIK(kCUISizeKey, "size")
+CUIK(kCUIScaleKey, "scale")
+CUIK(kCUIOrientationKey, "orientation")
+CUIK(kCUIIsFlippedKey, "is.flipped")
+CUIK(kCUIMaskOnlyKey, "maskOnly")
+CUIK(kCUIPresentationStateKey, "presentationState")
+CUIK(kCUIPresentationStateActiveKey, "presentationStateActive")
+CUIK(kCUIPresentationStateInactive, "presentationStateInactive")
+CUIK(kCUIUserInterfaceLayoutDirectionKey, "userInterfaceLayoutDirection")
+CUIK(kCUIUserInterfaceLayoutDirectionLeftToRight, "ltr")
+CUIK(kCUIUserInterfaceLayoutDirectionRightToLeft, "rtl")
+CUIK(kCUIAnimationStartTimeKey, "animationStartTime")
+CUIK(kCUIAnimationTimeKey, "animationTime")
+CUIK(kCUIOrientHorizontal, "horizontal")
+CUIK(kCUISizeRegular, "regular")
+CUIK(kCUISizeSmall, "small")
+CUIK(kCUISizeMini, "mini")
+CUIK(kCUIStateActive, "normal")
+CUIK(kCUIStateDisabled, "disabled")
+CUIK(kCUIStatePressed, "pressed")
+CUIK(kCUIWidgetButtonComboBox, "combobox")
+CUIK(kCUIWidgetButtonLittleArrows, "littlearrows")
+CUIK(kCUIWidgetProgressBar, "progressbar")
+CUIK(kCUIWidgetProgressIndeterminateBar, "progressindeterminatebar")
+CUIK(kCUIWidgetScrollBarTrackCorner, "scrollbartrackcorner")
+CUIK(kCUIWidgetSwitchBorder, "switchborder")
+CUIK(kCUIWidgetSwitchFill, "switchfill")
+CUIK(kCUIWidgetSwitchFillMask, "switchfillmask")
+CUIK(kCUIWidgetSwitchKnob, "switchknob")
+CUIK(kCUIWidgetSwitchOnOffLabel, "switchonofflabel")
 
 /* ---- leitura tolerante do dicionário */
 static id opt(id d, const char *want) {
@@ -87,10 +131,56 @@ void CUIDraw(id renderer, R frame, void *cg, id options, id *result) {
     if (!cg) return;
     id w = opt(options, "widget"), st = opt(options, "state"), val = opt(options, "value"), dir = opt(options, "direction");
     id focus = opt(options, "focus");
+    if (!dir) dir = opt(options, "orientation");
+    /* presentationState inativo (janela de fundo): desenha como desabilitado, como o tema faz com a janela inativa */
+    id pres = MSG(id, options, "objectForKey:", (id)kCUIPresentationStateKey);
+    if (pres && has(pres, "inactive") && !st) st = (id)kCUIStateDisabled;
+    int mask_only = num(MSG(id, options, "objectForKey:", (id)kCUIMaskOnlyKey), 0) >= 1;
     u32 state = has(st, "pressed") ? 2 : (has(st, "disabled") || has(st, "inactive")) ? 0 : 1;
     double value = num(val, 0);
     R r = frame;
-    if (has(w, "check")) {
+    if (has(w, "switch")) {
+        /* NSSwitch: trilha arredondada, preenchimento azul quando ligado, botão redondo do lado do valor */
+        double rad = r.h / 2;
+        int on = value >= 1;
+        if (has(w, "knob")) {
+            double d = r.h < r.w ? r.h : r.w;
+            R k = {r.x + (r.w - d) / 2, r.y + (r.h - d) / 2, d, d};
+            CGContextSetRGBFillColor(cg, mask_only ? 0 : 1, mask_only ? 0 : 1, mask_only ? 0 : 1, state ? 1 : 0.7);
+            CGContextFillEllipseInRect(cg, k);
+        } else if (has(w, "label")) {
+            /* rótulos I/O (aumentar contraste): uma barra fina no lado ligado */
+            CGContextSetRGBFillColor(cg, 1, 1, 1, state ? 0.9 : 0.5);
+            R l = {r.x + rad * 0.8, r.y + r.h * 0.3, r.w * 0.05 + 1, r.h * 0.4};
+            CGContextFillRect(cg, l);
+        } else {
+            int fill = has(w, "fill");
+            double g = fill && !on ? 0.82 : 0.70;
+            if (mask_only) CGContextSetRGBFillColor(cg, 0, 0, 0, 1);
+            else if (fill && on) CGContextSetRGBFillColor(cg, 0.04, 0.48, 1.0, state ? 1 : 0.5);
+            else CGContextSetRGBFillColor(cg, g, g, g + 0.01, state ? 1 : 0.5);
+            R a = {r.x, r.y, rad * 2, r.h}, b = {r.x + r.w - rad * 2, r.y, rad * 2, r.h}, m = {r.x + rad, r.y, r.w - rad * 2, r.h};
+            CGContextFillEllipseInRect(cg, a);
+            CGContextFillEllipseInRect(cg, b);
+            if (m.w > 0) CGContextFillRect(cg, m);
+        }
+    } else if (has(w, "littlearrows") || has(w, "stepper")) {
+        /* NSStepper: duas metades, seta para cima e para baixo; value 1 = metade de cima pressionada, 2 = a de baixo */
+        hi_button_t b = {0, state == 2 ? 1u : state, 0, 0, 0};
+        HIThemeDrawButton(&r, &b, (id)cg, 0, 0);
+        double cx = r.x + r.w / 2, s = r.w * 0.2, q = r.h / 4;
+        CGContextSetRGBFillColor(cg, 0.2, 0.2, 0.22, state ? 1 : 0.4);
+        CGContextBeginPath(cg);
+        CGContextMoveToPoint(cg, cx - s, r.y + q + s / 2); CGContextAddLineToPoint(cg, cx + s, r.y + q + s / 2); CGContextAddLineToPoint(cg, cx, r.y + q - s / 2);
+        CGContextClosePath(cg);
+        CGContextMoveToPoint(cg, cx - s, r.y + 3 * q - s / 2); CGContextAddLineToPoint(cg, cx + s, r.y + 3 * q - s / 2); CGContextAddLineToPoint(cg, cx, r.y + 3 * q + s / 2);
+        CGContextClosePath(cg);
+        CGContextFillPath(cg);
+    } else if (has(w, "corner")) {
+        /* canto entre as duas barras de rolagem: o fundo da trilha */
+        CGContextSetRGBFillColor(cg, 0.98, 0.98, 0.98, 1);
+        CGContextFillRect(cg, r);
+    } else if (has(w, "check")) {
         hi_button_t b = {0, state, 1, (u32)value, 0};
         HIThemeDrawButton(&r, &b, (id)cg, 0, 0);
     } else if (has(w, "radio")) {

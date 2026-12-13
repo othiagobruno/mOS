@@ -892,7 +892,6 @@ void MTLSetShaderCachePath(const char *p) { (void)p; }
 void MTLMakeShaderCacheWritableByAllUsers(void) {}
 
 /* ================================================================ PrintCore / CGPSConverter */
-OSStatus PMSetPageFormatExtendedData(void *pf, u32 id_, u32 size, void *data) { (void)id_; (void)size; (void)data; return pf ? 0 : -30840; }
 OSStatus PMPaperGetPrinterID(void *paper, id *out) { if (out) *out = 0; return paper ? -9779 : -30840; }   /* kPMInvalidPaper */
 void *CGPSConverterCreate(void *info, const void *cb, id opts) { (void)info; (void)cb; (void)opts; return 0; }   /* sem interpretador PostScript */
 u8 CGPSConverterConvert(void *conv, void *prov, void *cons, id opts) { (void)conv; (void)prov; (void)cons; (void)opts; return 0; }

@@ -552,7 +552,7 @@ static void op_run_modal(id s, SEL c, id win, id dl, SEL sel, void *ctx) {
 }
 
 /* ================================================================ Core Printing (PM*) sobre o NSPrintInfo */
-enum { kPMNoError = 0, kPMInvalidParameter = -50, kPMDuplexNone = 1, kPMPrinterIdle = 3 };
+enum { kPMNoError = 0, kPMInvalidParameter = -50, kPMDuplexNone = 1, kPMPrinterIdle = 3, kPMKeyNotFound = -9589 };
 typedef struct { double top, left, bottom, right; } PMRect;
 typedef struct { double h, v; } PMResolution;
 static id new_pi(void) { return MSG0(id, MSG0(id, (id)kls("NSPrintInfo"), "alloc"), "init"); }
@@ -570,7 +570,7 @@ OSStatus PMSessionDefaultPageFormat(id s, id pf) { return PMSessionDefaultPrintS
 OSStatus PMGetCopies(id ps, u32 *n) { if (!ps || !n) return kPMInvalidParameter; *n = (u32)pn(ps, "NSCopies", 1); return 0; }
 OSStatus PMSetCopies(id ps, u32 n, u8 lock) { (void)lock; if (!ps) return kPMInvalidParameter; pset(ps, "NSCopies", num_i(n)); return 0; }
 OSStatus PMGetCollate(id ps, u8 *c) { if (!ps || !c) return kPMInvalidParameter; *c = (u8)pn(ps, "NSMustCollate", 1); return 0; }
-OSStatus PMGetDuplex(id ps, u32 *d) { if (!ps || !d) return kPMInvalidParameter; *d = kPMDuplexNone; return 0; }
+OSStatus PMGetDuplex(id ps, u32 *d) { if (!ps || !d) return kPMInvalidParameter; *d = (u32)pn(ps, "_PMDuplexing", kPMDuplexNone); return 0; }
 OSStatus PMGetFirstPage(id ps, u32 *p) { if (!ps || !p) return kPMInvalidParameter; *p = (u32)pn(ps, "NSFirstPage", 1); return 0; }
 OSStatus PMGetLastPage(id ps, u32 *p) { if (!ps || !p) return kPMInvalidParameter; *p = (u32)pn(ps, "NSLastPage", 9999); return 0; }
 OSStatus PMSetPageRange(id ps, u32 a, u32 b) {
@@ -613,6 +613,126 @@ OSStatus PMGetAdjustedPageRect(id pf, PMRect *r) {
 /* escala em porcentagem (100 = tamanho real); o NSPrintInfo guarda o fator */
 OSStatus PMGetScale(id pf, double *pct) { if (!pf || !pct) return kPMInvalidParameter; *pct = pi_scale(pf, 0) * 100.0; return 0; }
 OSStatus PMSetScale(id pf, double pct) { if (!pf || pct <= 0) return kPMInvalidParameter; pi_set_scale(pf, 0, pct / 100.0); return 0; }
+/* orientação: kPMPortrait 1, kPMLandscape 2, kPMReversePortrait 3, kPMReverseLandscape 4; o NSPrintInfo guarda 0/1 e
+ * o sentido invertido numa chave à parte */
+OSStatus PMGetOrientation(id pf, u16 *o) {
+    if (!pf || !o) return kPMInvalidParameter;
+    int land = pn(pf, "NSOrientation", 0) == 1, rev = pn(pf, "_PMReverseOrientation", 0) != 0;
+    *o = (u16)(land ? (rev ? 4 : 2) : (rev ? 3 : 1));
+    return 0;
+}
+OSStatus PMSetOrientation(id pf, u16 o, u8 lock) {
+    (void)lock;
+    if (!pf || o < 1 || o > 4) return kPMInvalidParameter;
+    pset(pf, "NSOrientation", num_i(o == 2 || o == 4));
+    pset(pf, "_PMReverseOrientation", o >= 3 ? num_i(1) : 0);
+    return 0;
+}
+OSStatus PMSetFirstPage(id ps, u32 p, u8 lock) { (void)lock; if (!ps || p < 1) return kPMInvalidParameter; pset(ps, "NSFirstPage", num_i(p)); pset(ps, "NSAllPages", num_i(0)); return 0; }
+OSStatus PMSetLastPage(id ps, u32 p, u8 lock) {
+    (void)lock;
+    if (!ps || p < 1) return kPMInvalidParameter;
+    pset(ps, "NSLastPage", num_i(p));
+    pset(ps, "NSAllPages", num_i(p == 0xFFFFFFFFu && pn(ps, "NSFirstPage", 1) == 1));
+    return 0;
+}
+OSStatus PMSetCollate(id ps, u8 c) { if (!ps) return kPMInvalidParameter; pset(ps, "NSMustCollate", num_i(c != 0)); return 0; }
+/* kPMDuplexNone 1, kPMDuplexNoTumble 2, kPMDuplexTumble 3: a impressora PDF não imprime frente e verso, mas o pedido
+ * fica guardado (o app relê o que gravou) */
+OSStatus PMSetDuplex(id ps, u32 d) { if (!ps || d < 1 || d > 3) return kPMInvalidParameter; pset(ps, "_PMDuplexing", num_i(d)); return 0; }
+/* cópia do conteúdo de um page format / print settings para outro objeto já criado */
+static OSStatus pm_copy(id src, id dst) {
+    if (!src || !dst) return kPMInvalidParameter;
+    id d = pi_d(dst);
+    MSG0(void, d, "removeAllObjects");
+    MSG(void, d, "addEntriesFromDictionary:", pi_d(src));
+    return 0;
+}
+OSStatus PMCopyPageFormat(id src, id dst) { return pm_copy(src, dst); }
+OSStatus PMCopyPrintSettings(id src, id dst) { return pm_copy(src, dst); }
+/* validar: corrige margens/escala fora do papel; *changed diz se algo mudou */
+OSStatus PMSessionValidatePageFormat(id s, id pf, u8 *changed) {
+    (void)s;
+    if (!pf) return kPMInvalidParameter;
+    u8 ch = 0;
+    double k = pi_scale(pf, 0);
+    if (!(k > 0)) { pi_set_scale(pf, 0, 1.0); ch = 1; }
+    S z = pi_paper(pf, 0);
+    static const char *const marg[4] = {"NSTopMargin", "NSBottomMargin", "NSLeftMargin", "NSRightMargin"};
+    for (int i = 0; i < 4; i++) {
+        double m = pd(pf, marg[i], -1), lim = (i < 2 ? z.h : z.w) / 2;
+        if (m < 0 && pget(pf, marg[i])) { pset(pf, marg[i], MSG(id, (id)kls("NSNumber"), "numberWithDouble:", 0.0)); ch = 1; }
+        else if (m > lim) { pset(pf, marg[i], MSG(id, (id)kls("NSNumber"), "numberWithDouble:", lim)); ch = 1; }
+    }
+    if (changed) *changed = ch;
+    return 0;
+}
+OSStatus PMSessionValidatePrintSettings(id s, id ps, u8 *changed) {
+    (void)s;
+    if (!ps) return kPMInvalidParameter;
+    u8 ch = 0;
+    if (pn(ps, "NSCopies", 1) < 1) { pset(ps, "NSCopies", num_i(1)); ch = 1; }
+    i64 a = pn(ps, "NSFirstPage", 1), b = pn(ps, "NSLastPage", 9999);
+    if (a < 1) { pset(ps, "NSFirstPage", num_i(1)); ch = 1; a = 1; }
+    if (b < a) { pset(ps, "NSLastPage", num_i(a)); ch = 1; }
+    if (changed) *changed = ch;
+    return 0;
+}
+/* chaves do PrintCore que o NSPrintInfo também tem: os dois lados leem o mesmo valor */
+static id pm_key(id key) {
+    static const char *const map[][2] = {
+        {"com.apple.print.PrintSettings.PMCopies", "NSCopies"},
+        {"com.apple.print.PrintSettings.PMCopyCollate", "NSMustCollate"},
+        {"com.apple.print.PrintSettings.PMDuplexing", "_PMDuplexing"},
+    };
+    const char *k = key && cx_is_str(key) ? cx_cstr(key) : 0;
+    if (!k) return 0;
+    for (unsigned i = 0; i < sizeof map / sizeof map[0]; i++) if (!strcmp(k, map[i][0])) return cx_str(map[i][1]);
+    return key;
+}
+OSStatus PMPrintSettingsSetValue(id ps, id key, id v, u8 locked) {
+    (void)locked;
+    id k = pm_key(key);
+    if (!ps || !k) return kPMInvalidParameter;
+    if (v) MSG(void, pi_d(ps), "setObject:forKey:", v, k);
+    else MSG(void, pi_d(ps), "removeObjectForKey:", k);
+    return 0;
+}
+/* regra Get: o valor não é retido para o chamador */
+OSStatus PMPrintSettingsGetValue(id ps, id key, id *v) {
+    id k = pm_key(key);
+    if (!ps || !k || !v) return kPMInvalidParameter;
+    *v = MSG(id, pi_d(ps), "objectForKey:", k);
+    return *v ? 0 : kPMKeyNotFound;
+}
+/* dados de extensão do page format (um bloco por id de 4 letras, como um driver guardaria) */
+static id ext_key(u32 id_) { char b[32]; snprintf(b, sizeof b, "_PMExtendedData.%08x", id_); return cx_str(b); }
+OSStatus PMSetPageFormatExtendedData(id pf, u32 id_, u32 size, void *data) {
+    if (!pf || (size && !data)) return kPMInvalidParameter;
+    id d = MSG(id, (id)kls("NSData"), "dataWithBytes:length:", data, (u64)size);
+    MSG(void, pi_d(pf), "setObject:forKey:", d, ext_key(id_));
+    return 0;
+}
+/* data nulo: devolve só o tamanho em *size (kPMDontWantData); sem bloco gravado: kPMKeyNotFound */
+OSStatus PMGetPageFormatExtendedData(id pf, u32 id_, u32 *size, void *data) {
+    if (!pf || !size) return kPMInvalidParameter;
+    id d = MSG(id, pi_d(pf), "objectForKey:", ext_key(id_));
+    if (!d) return kPMKeyNotFound;
+    u64 n = MSG0(u64, d, "length");
+    if (data) {
+        if (*size < n) return kPMInvalidParameter;
+        memcpy(data, MSG0(const void *, d, "bytes"), n);
+    }
+    *size = (u32)n;
+    return 0;
+}
+/* PPD: o conteúdo do arquivo apontado pela URL (a impressora PDF do mOS não tem PPD próprio) */
+OSStatus PMCopyPPDData(id url, id *data) {
+    if (!url || !data) return kPMInvalidParameter;
+    id d = MSG(id, (id)kls("NSData"), "dataWithContentsOfURL:", url);
+    *data = d ? objc_retain(d) : 0;
+    return d ? 0 : kPMInvalidParameter;
+}
 /* um page format por papel que a impressora PDF aceita */
 OSStatus PMSessionCreatePageFormatList(id s, id pr, id *list) {
     (void)s; (void)pr;
