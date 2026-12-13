@@ -8,6 +8,8 @@ extern unsigned long long _Unwind_GetCFA(void *);
 extern int _Unwind_Backtrace(int (*)(void *, void *), void *);
 struct uw_exc { unsigned long long cls; void (*cleanup)(int, void *); unsigned long long p1, p2; };
 extern void _Unwind_DeleteException(struct uw_exc *);
+struct dwarf_eh_bases { unsigned long long tbase, dbase, func; };
+extern const void *_Unwind_Find_FDE(const void *, struct dwarf_eh_bases *);
 
 static int saw_mid, deleted;
 
@@ -42,6 +44,12 @@ int main(void) {
     e.p1 = e.p2 = 0;
     _Unwind_DeleteException(&e);
     if (!deleted) abort();
-    printf("backtrace frames=%d delete=1\n", saw_mid);
+    /* _Unwind_Find_FDE: o FDE que cobre mid() (no ELF pelo .eh_frame_hdr; no Mach-O o teste liga com
+     * -no_compact_unwind para o DWARF ficar no __eh_frame). func é o começo da função. */
+    struct dwarf_eh_bases b = {0, 0, 0};
+    const char *pc = (const char *)(void *)mid + 4;
+    const void *fde = _Unwind_Find_FDE(pc, &b);
+    if (!fde || b.func != (unsigned long long)(void *)mid) { printf("Find_FDE falhou: %p func=%llx\n", fde, b.func); abort(); }
+    printf("backtrace frames=%d delete=1 find_fde=1\n", saw_mid);
     return 0;
 }

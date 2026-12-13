@@ -143,6 +143,23 @@ void cx_qtn_on_create(const char *path) {
     _qtn_file_apply_to_path(&q, path);
 }
 
+/* os nomes de verdade do libquarantine (o <quarantine.h> faz #define qtn_proc_alloc _qtn_proc_alloc...) */
+qtn_proc_s *_qtn_proc_alloc(void) { return qtn_proc_alloc(); }
+void _qtn_proc_free(qtn_proc_s *p) { qtn_proc_free(p); }
+void _qtn_proc_init(qtn_proc_s *p) { if (p) memset(p, 0, sizeof *p); }
+/* começa da quarentena que o processo já tem (a que o qtn_proc_apply_to_self gravou), ou vazia */
+int _qtn_proc_init_with_self(qtn_proc_s *p) {
+    if (!p) return 22;
+    if (g_proc_on) *p = g_proc; else memset(p, 0, sizeof *p);
+    return 0;
+}
+int _qtn_proc_init_with_data(qtn_proc_s *p, void *d, size_t n) { return qtn_proc_init_with_data(p, d, n); }
+int _qtn_proc_set_identifier(qtn_proc_s *p, const char *id) { if (!p) return 22; qtn_proc_set_identifier(p, id); return 0; }
+const char *_qtn_proc_get_identifier(qtn_proc_s *p) { return p && p->ident[0] ? p->ident : 0; }
+int _qtn_proc_set_flags(qtn_proc_s *p, unsigned f) { if (!p) return 22; qtn_proc_set_flags(p, f); return 0; }
+unsigned _qtn_proc_get_flags(qtn_proc_s *p) { return p ? p->flags : 0; }
+int _qtn_proc_apply_to_self(qtn_proc_s *p) { return qtn_proc_apply_to_self(p); }
+
 /* os mesmos nomes sem o "_" (o header da Apple os define como macros, mas há binários que ligam os dois) */
 qtn_file_s *qtn_file_alloc(void) { return _qtn_file_alloc(); }
 void qtn_file_free(qtn_file_s *q) { _qtn_file_free(q); }
