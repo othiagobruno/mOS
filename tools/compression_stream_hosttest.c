@@ -1,14 +1,11 @@
 /* Teste de host do compression_stream_* do libcompression do mOS com dst pequeno, como o OutputFilter/InputFilter do
  * overlay Swift Compression (64 KiB, aqui 4 KiB): a saída dos algoritmos sem fluxo (LZ4, LZFSE, LZMA, Brotli) tem de
  * sair em vários process() seguidos, e a decodificação de uma saída maior que o dst não pode truncar.
- * Linux/macOS (host):
- *   T=userland/third_party; XZ=$T/xz; BR=$T/brotli
- *   cc -O1 -w -DHAVE_CONFIG_H -DTUKLIB_SYMBOL_PREFIX=lzma_ -I$T/zlib -I$T/lz4 -I$T/lzfse -I$XZ -I$XZ/src/liblzma/api \
- *     -I$XZ/src/liblzma/common -I$XZ/src/liblzma/check -I$XZ/src/liblzma/lz -I$XZ/src/liblzma/rangecoder \
- *     -I$XZ/src/liblzma/lzma -I$XZ/src/liblzma/delta -I$XZ/src/liblzma/simple -I$XZ/src/common -I$BR/c/include \
- *     tools/compression_stream_hosttest.c userland/frameworks/libcompression/compression.c $T/zlib/*.c \
- *     $T/lz4/{lz4,lz4hc,lz4frame,xxhash}.c $T/lzfse/*.c $(find $XZ/src/liblzma $XZ/src/common -name '*.c') \
- *     $BR/c/common/*.c $BR/c/dec/*.c $BR/c/enc/*.c -lm -o /tmp/cst && /tmp/cst
+ * Linux/macOS (host; o liblzma e o zlib são os do host, o resto é o código vendorizado):
+ *   T=userland/third_party
+ *   cc -O1 -w -I$T/zlib -I$T/lz4 -I$T/lzfse -I$T/xz/src/liblzma/api -I$T/brotli/c/include \
+ *     tools/compression_stream_hosttest.c userland/frameworks/libcompression/compression.c \
+ *     $T/lz4/{lz4,lz4hc,lz4frame,xxhash}.c $T/lzfse/*.c $T/brotli/c/{common,dec,enc}/*.c -llzma -lz -lm -o /tmp/cst && /tmp/cst
  */
 #include <stdint.h>
 #include <stdio.h>
@@ -73,6 +70,28 @@ int main(void) {
         int ok = c > 0 && d == (long)n && !memcmp(plain, back, n);
         printf("%s %s: %zu -> %ld -> %ld\n", ok ? "ok" : "FALHA", algos[i].nome, n, c, d);
         falhas += !ok;
+    }
+    /* razão alta (1 MiB de zeros): a saída da decodificação passa muito do palpite inicial do buffer */
+    {
+        size_t zn = 1 << 20;
+        uint8_t *z = calloc(1, zn), *zb = malloc(zn + 65536);
+        for (i = 0; i < sizeof algos / sizeof algos[0]; i++) {
+            long c = run(0, algos[i].algo, z, zn, comp, 2 * n + 65536);
+            long d = c > 0 ? run(1, algos[i].algo, comp, (size_t)c, zb, zn + 65536) : -1;
+            int ok = c > 0 && d == (long)zn && !memcmp(z, zb, zn);
+            printf("%s %s zeros: %zu -> %ld -> %ld\n", ok ? "ok" : "FALHA", algos[i].nome, zn, c, d);
+            falhas += !ok;
+        }
+        free(z);
+        free(zb);
+    }
+    /* dado corrompido: erro, não laço nem saída */
+    {
+        long c = run(0, 0x306, plain, n, comp, 2 * n + 65536), d;
+        comp[c / 2] ^= 0x55;
+        d = run(1, 0x306, comp, (size_t)c, back, n + 65536);
+        printf("%s lzma corrompido: %ld\n", d < 0 ? "ok" : "FALHA", d);
+        falhas += d >= 0;
     }
     /* fluxo vazio: codifica e volta a nada */
     {

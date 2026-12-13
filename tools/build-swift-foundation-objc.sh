@@ -83,7 +83,9 @@ fi
 # cache de módulos próprio e limpo: dois .pcm do mesmo módulo com flags diferentes dão "module X is defined in both"
 rm -rf "$objc/modcache-foundation"
 # os cabeçalhos do Foundation ObjC e do UTType (o build-libswift-real.sh os copia; aqui de novo, para valer a última versão)
-cp -a "$root/userland/sdk/swift-objc/sdk/Foundation" "$root/userland/sdk/swift-objc/sdk/UniformTypeIdentifiers" "$inc/"
+cp -a "$root/userland/sdk/swift-objc/sdk/Foundation" "$root/userland/sdk/swift-objc/sdk/UniformTypeIdentifiers" \
+    "$root/userland/sdk/swift-objc/sdk/Compression" "$inc/"
+cp -f "$root/userland/sdk/swift-objc/sdk/module.modulemap" "$inc/module.modulemap"   # o módulo clang Compression
 fails=0
 
 # build_mod NOME LINGUAGEM EVOLUÇÃO(1/0) -- extras... -- fontes...
@@ -437,6 +439,16 @@ if [ $fails -eq 0 ] && [ -f "$dest/libswiftSystem.dylib" ] && [ -f "$dest/libswi
         "$root/userland/sdk/swift-objc/System/SystemFoundation.swift" && want _System_Foundation; then
         rm -f "$dest/libswift_System_Foundation.dylib"   # nome antigo desta cadeia
         link_dylib libswiftSystem_Foundation "$out/_System_Foundation.o" "$dest/libswiftFoundation.dylib" "$dest/libswiftSystem.dylib"
+    fi
+fi
+
+# ---- Compression: o overlay do SDK (Algorithm, FilterOperation, OutputFilter, InputFilter) sobre o compression_stream_*
+# do libcompression do mOS (no libSystem; o módulo clang é o cabeçalho de userland/sdk/swift-objc/sdk/Compression).
+# Precisa do Foundation (Data, DataProtocol).
+if [ $fails -eq 0 ] && [ -f "$dest/libswiftFoundation.dylib" ]; then
+    if build_mod Compression 5 1 -- -import-underlying-module -autolink-force-load -- \
+        "$root/userland/sdk/swift-objc/Compression/Compression.swift" && want Compression; then
+        link_dylib libswiftCompression "$out/Compression.o" "$dest/libswiftFoundation.dylib"
     fi
 fi
 
