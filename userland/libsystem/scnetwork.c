@@ -239,6 +239,8 @@ id SCPreferencesCreate(void *alloc, id name, id prefs_id) {
     return p;
 }
 id SCPreferencesCreateWithAuthorization(void *alloc, id name, id prefs_id, void *auth) { (void)auth; return SCPreferencesCreate(alloc, name, prefs_id); }
+/* as opções (kSCPreferencesOptionChangeNetworkSet, kSCPreferencesOptionRemoveWhenEmpty...) não mudam a leitura */
+id SCPreferencesCreateWithOptions(void *alloc, id name, id prefs_id, void *auth, id options) { (void)auth; (void)options; return SCPreferencesCreate(alloc, name, prefs_id); }
 static int is_pref(void *p) { return p && object_getClass((id)p) == &MOSSCPreferences_c; }
 unsigned long SCPreferencesGetTypeID(void) { sc_init(); return (unsigned long)(void *)&MOSSCPreferences_c; }
 id SCPreferencesGetValue(void *p, id key) { return is_pref(p) && key ? MSG(id, PF(p)->dict, "objectForKey:", key) : 0; }

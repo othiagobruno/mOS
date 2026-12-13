@@ -3,6 +3,7 @@
  * (docs/lacunas/: leonardo, larissa, natalia, patricia, otavio):
  *   - OpenCL: nenhuma plataforma (CL_PLATFORM_NOT_FOUND_KHR); o app cai no caminho de CPU;
  *   - vmnet e Hypervisor: sem a extensão de virtualização (VMNET_FAILURE, HV_UNSUPPORTED);
+ *   - NetworkStatistics (NStat*): o kernel não tem o ntstat; o gerente existe e as consultas terminam sem fontes;
  *   - PC/SC (cartões inteligentes): SCARD_E_NO_SERVICE; libpcap: sem dispositivo de captura;
  *   - libxar: arquivo sem assinatura (o nw_framer saiu daqui: é de verdade no nwnet.c);
  *   - DNS-SD: o mDNSResponder não roda (kDNSServiceErr_ServiceNotRunning, igual ao bunsys.c);
@@ -161,6 +162,9 @@ const char *vmnet_enable_isolation_key = "vmnet_enable_isolation";
 const char *vmnet_enable_tso_key = "vmnet_enable_tso";
 const char *vmnet_enable_checksum_offload_key = "vmnet_enable_checksum_offload";
 const char *vmnet_estimated_packets_available_key = "vmnet_estimated_packets_available";
+const char *vmnet_host_ip_address_key = "vmnet_host_ip_address";
+const char *vmnet_host_subnet_mask_key = "vmnet_host_subnet_mask";
+const char *vmnet_host_ipv6_address_key = "vmnet_host_ipv6_address";
 void dispatch_async(void *q, void *blk);
 /* o bloco de término recebe (VMNET_FAILURE, NULL) na fila pedida, como sem o com.apple.vmnet */
 void *vmnet_start_interface(void *desc, void *queue, blk_t *done) {
@@ -249,6 +253,59 @@ int xar_signature_get_x509certificate_data(void *s, int i, const u8 **data, u32 
 int xar_signature_copy_signed_data(void *s, u8 **data, u32 *len, u8 **sig, u32 *slen, long *off) {
     (void)s; if (data) *data = 0; if (len) *len = 0; if (sig) *sig = 0; if (slen) *slen = 0; if (off) *off = 0; return -1;
 }
+
+/* ================================================================ NetworkStatistics (privado)
+ * Quem usa (monitores de rede) cria o gerente, pede todas as fontes TCP/UDP e consulta. Sem o ntstat no kernel não há
+ * fonte nenhuma: o bloco de fonte nova nunca roda e os blocos de término das consultas rodam na fila do gerente.
+ * Os textos das chaves kNStatSrcKey* são do mOS (nenhum dicionário de fonte é produzido). */
+#define NK(var, text) static cs_t var##_k = {cx_cfconst_isa, 0x7c8, text, sizeof(text) - 1}; const void *var = &var##_k;
+NK(kNStatSrcKeyInterface, "interface") NK(kNStatSrcKeyLocal, "localAddress") NK(kNStatSrcKeyPID, "processID")
+NK(kNStatSrcKeyProvider, "provider") NK(kNStatSrcKeyRemote, "remoteAddress") NK(kNStatSrcKeyRxBytes, "rxBytes")
+NK(kNStatSrcKeyTCPState, "TCPState") NK(kNStatSrcKeyTxBytes, "txBytes") NK(kNStatSrcKeyUUID, "uuid")
+#undef NK
+void *_Block_copy(const void *b);
+void _Block_release(const void *b);
+void dispatch_async_f(void *q, void *ctx, void (*fn)(void *));
+void *dispatch_get_main_queue(void);
+void dispatch_retain(void *o);
+void dispatch_release(void *o);
+void free(void *p);
+typedef struct { u32 magic; void *queue; void *added; int flags; } nstat_mgr_t;
+#define NSTAT_MAGIC 0x6e737461u
+static int nstat_ok(void *m) { return m && ((nstat_mgr_t *)m)->magic == NSTAT_MAGIC; }
+void *NStatManagerCreate(void *alloc, void *queue, void *added) {
+    (void)alloc;
+    nstat_mgr_t *m = calloc(1, sizeof *m);
+    if (!m) return 0;
+    m->magic = NSTAT_MAGIC;
+    m->queue = queue; if (queue) dispatch_retain(queue);
+    m->added = added ? _Block_copy(added) : 0;
+    return m;
+}
+void NStatManagerDestroy(void *mp) {
+    if (!nstat_ok(mp)) return;
+    nstat_mgr_t *m = mp;
+    m->magic = 0;
+    if (m->added) _Block_release(m->added);
+    if (m->queue) dispatch_release(m->queue);
+    free(m);
+}
+int NStatManagerAddAllTCP(void *m) { return nstat_ok(m) ? 0 : -1; }
+int NStatManagerAddAllUDP(void *m) { return nstat_ok(m) ? 0 : -1; }
+void NStatManagerSetFlags(void *m, int f) { if (nstat_ok(m)) ((nstat_mgr_t *)m)->flags = f; }
+static void nstat_done(void *b) { ((blk_t *)b)->invoke(b); _Block_release(b); }
+static int nstat_query(void *mp, void *done) {
+    if (!nstat_ok(mp)) return -1;
+    if (done) dispatch_async_f(((nstat_mgr_t *)mp)->queue ? ((nstat_mgr_t *)mp)->queue : dispatch_get_main_queue(), _Block_copy(done), nstat_done);
+    return 0;
+}
+int NStatManagerQueryAllSources(void *m, void *done) { return nstat_query(m, done); }
+int NStatManagerQueryAllSourcesDescriptions(void *m, void *done) { return nstat_query(m, done); }
+/* sem fonte, estes nunca recebem uma de verdade */
+void NStatSourceSetDescriptionBlock(void *src, void *b) { (void)src; (void)b; }
+void NStatSourceSetRemovedBlock(void *src, void *b) { (void)src; (void)b; }
+void NStatSourceSetCountsBlock(void *src, void *b) { (void)src; (void)b; }
+int NStatSourceQueryDescription(void *src) { (void)src; return -1; }
 
 /* ================================================================ DNS-SD (igual ao bunsys.c: serviço parado) */
 #define kDNSServiceErr_ServiceNotRunning (-65563)
