@@ -359,6 +359,15 @@ def convert_swift(txt, mode='up'):
             l = re.sub(r'\bMOSCGMutablePathRef\b', 'CGMutablePath', l)
             l = re.sub(r'\bMOSCGPathRef\b', 'CGPath', l)
             l = re.sub(r'\bMOSCGPathElement\b', 'CGPathElement', l)
+            # o escopo de atributos do texto tem o nome da Apple (AttributeScopes.SwiftUIAttributes, \.swiftUI,
+            # chaves "SwiftUI.Font"...): o app liga em $s10Foundation15AttributeScopesO7SwiftUIE0D12UIAttributes...
+            if 'OpenSwiftUI' in l or 'openSwiftUI' in l:
+                l = re.sub(r'\bOpenSwiftUIAttributes\b', 'SwiftUIAttributes', l)
+                l = re.sub(r'\bvar openSwiftUI: SwiftUIAttributes\.Type', 'var swiftUI: SwiftUIAttributes.Type', l)
+                l = re.sub(r'(\\|\bself)\.openSwiftUI\b(?!_)', r'\1.swiftUI', l)
+                l = re.sub(r'"OpenSwiftUI\.(Font|ForegroundColor|BackgroundColor|StrikethroughStyle|StrikethroughColor|UnderlineStyle|'
+                           r'UnderlineColor|Encapsulation|Kern|Tracking|BaselineOffset|GlyphInfo|TextScale|Superscript|'
+                           r'CustomAttributes|FontModifiers|AdaptiveImageGlyph|InterpolationStrategy)"', r'"SwiftUI.\1"', l)
             if EXTRAS:
                 m = re.match(r'^(\s*)((?:@_spi\([^)]*\)\s*)*)((?:public|package|internal|@_exported)\s+)?import Foundation\s*$', l)
                 if m:
