@@ -56,6 +56,36 @@ e 71 do bloco arm64 de `fi_exports.c`. O CryptoKit lê e cria `Data` por `fdn_da
 `Data(bytes:count:)` e `_bridgeToObjectiveC()` do dylib real (convenção conferida com o `swiftc -emit-ir`).
 Restam **155** stubs da frente em `sys_zerados.c` ([foundation-stubs.md](foundation-stubs.md)).
 
+## API Swift que faltava aos apps (leva de dez. 2026, branch `claude/pend-eduardo`)
+
+Ponto de partida: os 553 nomes `$s…Foundation…` que `docs/lacunas/eduardo.md` (machocheck de 17 nov.) lista e o
+overlay não exportava. Depois desta leva o `Foundation.o` compilado isolado define **158** deles; nenhum deles fica
+mais em `sys_zerados.c` nem nos thunks `fi_*` (conferido por nome contra os dois). Restam **88** stubs da frente em
+`sys_zerados.c` ([foundation-stubs.md](foundation-stubs.md)).
+
+| Item | Onde | Verificado |
+|---|---|---|
+| `String.LocalizationValue` (interpolação), `String(localized:…)`, `LocalizedStringResource`, `CustomLocalizedStringResourceConvertible`, `AttributedString(localized:)` | `Foundation/Localization.swift` | compilação do módulo e nomes mangled |
+| `Locale.Language` (partes, `maximalIdentifier`/`minimalIdentifier`, direção, `parent`, equivalência), `Locale.Components(identifier:)`, listas ISO, código Windows, `TimeZone.localizedName(for:locale:)` | `Foundation/LocaleLanguage.swift` sobre `fdn_loc_likely`/`fdn_loc_lcid` (ICU) | `tools/fdn_i18n_test.c` 89/89 (ICU 79 do Homebrew) |
+| O resto da API de `NSString` em `StringProtocol`, `String.StandardComparator`, `String.Comparator`, `.localizedStandard` | `Foundation/StringExtras.swift` | compilação e nomes mangled |
+| `AttributedString(markdown:)` (String, Data, URL, com escopo), `MarkdownParsingOptions`, `PresentationIntent`, `InlinePresentationIntent`, os atributos do `FoundationAttributes` | `Foundation/Markdown.swift` (analisador CommonMark/GFM do mOS) | `tools/markdown_hosttest.sh`: 43/43 casos iguais ao `AttributedString(markdown:)` do macOS, run a run |
+| `Duration.UnitsFormatStyle`, `Duration.TimeFormatStyle`, `Attributed`, `DiscreteFormatStyle`, `.units`/`.time`, `Duration.formatted()`, `NumberFormatStyleConfiguration.Grouping` | `Foundation/DurationFormat.swift` sobre `fdn_skeleton_format` e `fdn_list_format` (ICU) | `tools/duration_hosttest.sh`: 495/495 iguais ao macOS em en_US e fr_FR; em pt_BR e de_DE, 71 textos diferem por dados do CLDR da ICU do host ("5 s" × "5 seg", estreito "2 Min." × "2min", lista com "und") |
+
+Como foi verificado: o módulo Foundation (swift-foundation + `userland/sdk/swift-objc/Foundation`) compilado sozinho com
+o `swift-frontend` 6.4.2 do Xcode e as flags do `build/swift/objc/overlays/Foundation.rsp`; os nomes exportados
+conferidos com o `.swiftinterface` do SDK; os `.c` do libSystem compilados com as flags freestanding do `build.sh`.
+O `-typecheck` do `OpenSwiftUICore` contra o Foundation novo deu 11 erros novos (tipos e membros ambíguos com as
+cópias do `MOSFoundationExtras` e do shim de texto); com as cópias tiradas, o resultado volta aos mesmos 52 erros que a
+base do branch já dá nesse mesmo arranjo isolado (pontes `String`/`NSString` com os cabeçalhos do branch sobre os
+módulos de `build/` do checkout principal). Não rodou: o build completo, a VM, nenhum app, o `tools/fitest.c` (não
+compila no Mac) e o libSystem arm64.
+
+Não feito, por peso: a API de `NSDecimal` (o `Decimal` do swift-foundation é struct Swift, não o `__C.NSDecimal` da
+Apple; mudar é desenho de ABI), `AttributedString(NSAttributedString)` (o `NSAttributedString` mora no
+`MOSFoundationExtras`/UIKit), `Date.FormatStyle` e o resto do `NumberFormatStyleConfiguration` (`Precision`),
+`ByteCountFormatStyle`, `URLResourceValues` de volume, `Measurement`, `AffineTransform` e as variantes async de
+`URLSession`. O `Attributed` dos estilos de `Duration` devolve o texto sem os atributos de campo.
+
 ## Fora da frente (combinado com o dono)
 
 - `kCFNetwork*`, `kCFStream*` (proxy, SOCKS, socket nativo), `NSURLSession`/`URLSession` async, WebSocket: Patricia.
