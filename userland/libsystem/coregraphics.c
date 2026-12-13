@@ -780,6 +780,12 @@ typedef struct {
     double hdr[2];                           /* imagem: content headroom e average light level (0 = não informado);
                                               * contexto: [0] = EDR target headroom (cg_spi.inc) */
     int tmap; id tmopts;                     /* contexto: CGContentToneMappingInfo (opções retidas) */
+    u8 ffl;                                  /* contexto: fontes, bits "desligado" (0 = o padrão, tudo ligado): 1 permite
+                                              * suavizar, 2 suavizar, 4 permite subpixel, 8 subpixel, 16 permite quantizar,
+                                              * 32 quantizar, 64 antisserrilhar fontes (cg_spi2.inc) */
+    int hasbase; double base[6];             /* contexto: CGContextSetBaseCTM (já na forma interna, com a troca de eixo) */
+    void *style;                             /* contexto: CGContextSetStyle (retido; guardado, não desenhado) */
+    u32 cachef;                              /* imagem: CGImageSetCachingFlags */
 } cgobj_t;
 #include "cg_pixel.inc"
 static void pw_flush(cgobj_t *o);
@@ -806,6 +812,7 @@ static void cg_dealloc(id self, SEL c) {
     if (o->owns) free(o->data);
     if (o->space) objc_release((id)o->space);
     if (o->tmopts) objc_release(o->tmopts);
+    if (o->style) objc_release((id)o->style);
     o->data = 0;
     o->kind = 0;
     cx_object_free(self);
@@ -1029,12 +1036,16 @@ size_t CGBitmapContextGetBytesPerRow(void *c) { cgobj_t *o = as_kind(c, CGK_BM);
 size_t CGBitmapContextGetBitsPerPixel(void *c) { cgobj_t *o = as_kind(c, CGK_BM); return o ? o->bpp * 8 : 0; }
 size_t CGBitmapContextGetBitsPerComponent(void *c) { cgobj_t *o = as_kind(c, CGK_BM); return o ? o->sbpc : 0; }
 u32 CGBitmapContextGetBitmapInfo(void *c) { cgobj_t *o = as_kind(c, CGK_BM); return o ? o->info : 0; }
-void CGContextSetShouldSmoothFonts(void *c, int v) { (void)c; (void)v; }
-void CGContextSetAllowsFontSmoothing(void *c, int v) { (void)c; (void)v; }
-void CGContextSetShouldSubpixelPositionFonts(void *c, int v) { (void)c; (void)v; }
-void CGContextSetAllowsFontSubpixelPositioning(void *c, int v) { (void)c; (void)v; }
-void CGContextSetShouldSubpixelQuantizeFonts(void *c, int v) { (void)c; (void)v; }
-void CGContextSetAllowsFontSubpixelQuantization(void *c, int v) { (void)c; (void)v; }
+/* opções de fonte: guardadas no contexto e devolvidas pelos getters (cg_spi2.inc); o rasterizador de texto do mOS
+ * desenha sempre com antisserrilhado em tons de cinza */
+static void ffl_set(void *c, u8 bit, int v) { cgobj_t *o = as_kind(c, CGK_BM); if (o) o->ffl = (u8)(v ? o->ffl & ~bit : o->ffl | bit); }
+void CGContextSetAllowsFontSmoothing(void *c, int v) { ffl_set(c, 1, v); }
+void CGContextSetShouldSmoothFonts(void *c, int v) { ffl_set(c, 2, v); }
+void CGContextSetAllowsFontSubpixelPositioning(void *c, int v) { ffl_set(c, 4, v); }
+void CGContextSetShouldSubpixelPositionFonts(void *c, int v) { ffl_set(c, 8, v); }
+void CGContextSetAllowsFontSubpixelQuantization(void *c, int v) { ffl_set(c, 16, v); }
+void CGContextSetShouldSubpixelQuantizeFonts(void *c, int v) { ffl_set(c, 32, v); }
+void CGContextSetShouldAntialiasFonts(void *c, int v) { ffl_set(c, 64, v); }
 void CGContextSetTextMatrix(void *c, CGAffineTransform t) {
     cgobj_t *o = as_kind(c, CGK_BM);
     if (!o) return;
@@ -1165,6 +1176,8 @@ void CGContextSetBaseCTM(void *c, CGAffineTransform t) {
     if (!o) return;
     /* base nova × a troca de eixo do bitmap; a CTM do usuário volta à identidade sobre ela */
     o->ca = t.a; o->cb = -t.b; o->cc = t.c; o->cd = -t.d; o->cu = t.tx; o->cv = (double)o->h - t.ty;
+    o->hasbase = 1;
+    o->base[0] = o->ca; o->base[1] = o->cb; o->base[2] = o->cc; o->base[3] = o->cd; o->base[4] = o->cu; o->base[5] = o->cv;
 }
 void CGContextSetFontSmoothingStyle(void *c, int style) { cgobj_t *o = as_kind(c, CGK_BM); if (o) o->fss = style; }
 int CGContextGetFontSmoothingStyle(void *c) { cgobj_t *o = as_kind(c, CGK_BM); return o ? o->fss : 0; }
@@ -1583,4 +1596,5 @@ void *CGDataProviderCopyData(void *p) {
 #include "cg_more.inc"
 #include "coregraphics_pdf.inc"
 #include "cg_spi.inc"
+#include "cg_spi2.inc"
 static void pw_dealloc(cgobj_t *o) { pw_close(o); pw_free(o->pdf); o->pdf = 0; }
