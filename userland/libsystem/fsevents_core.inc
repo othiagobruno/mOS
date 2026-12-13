@@ -1229,4 +1229,29 @@ void *FSEventStreamCopyDescription(void *p) {
     (void)p;
     return CFStringCreateWithCString(0, fse_kmode() ? "FSEventStream (mOS: journal do kernel)" : "FSEventStream (mOS: varredura de stat/readdir)", 0x08000100u);
 }
+/* como no macOS: o estado do stream em texto, no stderr (para depuração) */
+int snprintf(char *b, size_t n, const char *f, ...);
+long write(int fd, const void *b, size_t n);
+void FSEventStreamShow(void *p) {
+    fse_stream *s = fse_of(p);
+    char b[256];
+    int n;
+    if (!s) return;
+    fse_slock(&s->lock);
+    n = snprintf(b, sizeof b, "FSEventStreamRef @ %p:\n   callback = %p\n   info = %p\n   numPathsToWatch = %d\n", p, (void *)s->cb, s->info, s->nroots);
+    write(2, b, (size_t)n);
+    for (int i = 0; i < s->nroots; i++) { n = snprintf(b, sizeof b, "   path[%d] = %s\n", i, s->roots[i]); write(2, b, (size_t)n); }
+    for (int i = 0; i < s->nexcl; i++) { n = snprintf(b, sizeof b, "   exclusionPath[%d] = %s\n", i, s->excl[i]); write(2, b, (size_t)n); }
+    char fl[96];
+    int k = 0;
+    static const char *const nm[] = {"UseCFTypes", "NoDefer", "WatchRoot", "FileEvents", "IgnoreSelf", "MarkSelf"};
+    int on[] = {s->use_cf, s->nodefer, s->watch_root, s->file_events, s->ignore_self, s->mark_self};
+    fl[0] = 0;
+    for (int i = 0; i < 6; i++)
+        if (on[i]) k += snprintf(fl + k, sizeof fl - (size_t)k, "%s%s", k ? "|" : "", nm[i]);
+    n = snprintf(b, sizeof b, "   latestEventId = %llu\n   latency = %u (ms)\n   flags = %s\n   source = %s\n",
+                 (unsigned long long)s->latest, s->latency_ms, k ? fl : "None", fse_kmode() ? "journal do kernel" : "varredura de stat/readdir");
+    fse_sunlock(&s->lock);
+    write(2, b, (size_t)n);
+}
 #endif

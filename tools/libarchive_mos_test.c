@@ -1,7 +1,14 @@
 /*
- * mOS — teste de host de userland/libsystem/libarchive_mos.c (prefixo mos_). Rodar: tools/libarchive_mos_test.sh
- * Escreve um .tar.gz (com nome de 150+ caracteres, pasta e link) que o tar do host lista, e lê de volta um .tar.bz2 e
- * um .tar.gz gerados pelo tar do host, extraindo para uma pasta.
+ * mOS — teste de host de userland/libsystem/libarchive_mos.c (símbolos com prefixo mos_). Rodar: tools/libarchive_mos_test.sh
+ *
+ * 1. Matriz de formatos: o mesmo conjunto de entradas (pasta, arquivo, nome de 150+ caracteres, link simbólico, hard link,
+ *    xattr, arquivo de 300 KB) escrito em tar pax/ustar/gnutar/v7, zip, cpio newc/odc, ar BSD/SVR4, com os filtros
+ *    gzip/bzip2/xz/lzma/lz4, e relido. No macOS cada combinação roda nos quatro sentidos contra o
+ *    /usr/lib/libarchive.2.dylib (mOS->mOS, mOS->sistema, sistema->mOS, sistema->sistema).
+ * 2. Ferramentas do host: o tar/zip/unzip/ditto/cpio leem o que o mOS escreve e o mOS lê o que elas escrevem
+ *    (zip com __MACOSX do ditto, zip por pipe com descritor de dados lido sem seek).
+ * 3. Disco: archive_write_disk (modo, data, link, hard link, xattr, SECURE_NODOTDOT, NO_OVERWRITE) e
+ *    archive_read_disk (percorre a árvore) e archive_match.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -9,11 +16,16 @@
 #include <stdarg.h>
 #include <fcntl.h>
 #include <unistd.h>
+#include <dirent.h>
 #include <zlib.h>
-#include <bzlib.h>
 #include <sys/stat.h>
+#include <sys/time.h>
+#ifdef __APPLE__
+#include <dlfcn.h>
+#include <sys/xattr.h>
+#endif
 
-/* o código do libSystem passa ao open os O_* do macOS (a ABI do app); aqui eles viram os do host */
+/* ------------------------------------------------------------------ shims: o código do libSystem fala a ABI do macOS */
 int open(const char *path, int flags, ...) {
     va_list ap; va_start(ap, flags); int mode = va_arg(ap, int); va_end(ap);
     int h = flags & 3;
@@ -21,123 +33,713 @@ int open(const char *path, int flags, ...) {
     if (flags & 0x400) h |= O_TRUNC;
     if (flags & 0x800) h |= O_EXCL;
     if (flags & 0x8) h |= O_APPEND;
+    if (flags & 0x100) h |= O_NOFOLLOW;
     return openat(AT_FDCWD, path, h, mode);   /* o open do host está encoberto por este */
 }
-/* o deflate cru do libSystem (compression_z.c), aqui pela zlib do host */
+/* deflate cru do libSystem (compression_z.c), aqui pela zlib do host */
+int cz_raw_begin(z_stream *z, int encode) {
+    memset(z, 0, sizeof *z);
+    return (encode ? deflateInit2(z, 6, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY) : inflateInit2(z, -15)) == Z_OK;
+}
+void cz_raw_end(z_stream *z, int encode) { if (encode) deflateEnd(z); else inflateEnd(z); }
 size_t cz_raw_buffer(unsigned char *dst, size_t dn, const unsigned char *src, size_t sn, int encode) {
-    z_stream z; memset(&z, 0, sizeof z);
-    if ((encode ? deflateInit2(&z, 6, Z_DEFLATED, -15, 8, Z_DEFAULT_STRATEGY) : inflateInit2(&z, -15)) != Z_OK) return 0;
+    z_stream z;
+    if (!cz_raw_begin(&z, encode)) return 0;
     z.next_in = (unsigned char *)src; z.avail_in = (unsigned)sn; z.next_out = dst; z.avail_out = (unsigned)dn;
     int r = encode ? deflate(&z, Z_FINISH) : inflate(&z, Z_FINISH);
     size_t n = z.total_out;
-    if (encode) deflateEnd(&z); else inflateEnd(&z);
+    cz_raw_end(&z, encode);
     return r == Z_STREAM_END ? n : 0;
 }
-int lzma_stream_buffer_decode(void *a, unsigned b, const void *c, const void *d, size_t *e, size_t f, void *g, size_t *h, size_t i) {
-    (void)a; (void)b; (void)c; (void)d; (void)e; (void)f; (void)g; (void)h; (void)i; return 7;
-}
+#ifdef SEM_LZMA
+/* host sem liblzma: os filtros xz/lzma falham e o teste pula essas combinações */
+int lzma_easy_encoder(void *s, unsigned p, int c) { return 11; }
+int lzma_stream_decoder(void *s, unsigned long long m, unsigned f) { return 11; }
+int lzma_alone_decoder(void *s, unsigned long long m) { return 11; }
+int lzma_alone_encoder(void *s, const void *o) { return 11; }
+int lzma_lzma_preset(void *o, unsigned p) { return 1; }
+int lzma_code(void *s, int a) { return 11; }
+void lzma_end(void *s) {}
+#endif
 #ifndef __APPLE__
+/* Linux: errno, struct stat e dirent no formato do macOS; chflags não existe (o .sh renomeia as referências do objeto) */
 int *__error(void) { extern int *__errno_location(void); return __errno_location(); }
+static void st_mac(const struct stat *s, unsigned char *m) {
+    memset(m, 0, 144);
+    *(int *)(m + 0) = (int)s->st_dev; *(unsigned short *)(m + 4) = (unsigned short)s->st_mode;
+    *(unsigned short *)(m + 6) = (unsigned short)s->st_nlink; *(unsigned long long *)(m + 8) = s->st_ino;
+    *(unsigned *)(m + 16) = s->st_uid; *(unsigned *)(m + 20) = s->st_gid; *(int *)(m + 24) = (int)s->st_rdev;
+    *(long long *)(m + 32) = s->st_atim.tv_sec; *(long long *)(m + 40) = s->st_atim.tv_nsec;
+    *(long long *)(m + 48) = s->st_mtim.tv_sec; *(long long *)(m + 56) = s->st_mtim.tv_nsec;
+    *(long long *)(m + 64) = s->st_ctim.tv_sec; *(long long *)(m + 72) = s->st_ctim.tv_nsec;
+    *(long long *)(m + 80) = s->st_mtim.tv_sec; *(long long *)(m + 88) = s->st_mtim.tv_nsec;
+    *(long long *)(m + 96) = s->st_size; *(long long *)(m + 104) = s->st_blocks; *(int *)(m + 112) = (int)s->st_blksize;
+}
+int mos_stat_mac(const char *p, struct stat *o) { struct stat s; int r = stat(p, &s); if (!r) st_mac(&s, (unsigned char *)o); return r; }
+int mos_lstat_mac(const char *p, struct stat *o) { struct stat s; int r = lstat(p, &s); if (!r) st_mac(&s, (unsigned char *)o); return r; }
+int mos_fstat_mac(int fd, struct stat *o) { struct stat s; int r = fstat(fd, &s); if (!r) st_mac(&s, (unsigned char *)o); return r; }
+int mos_lchflags_mac(const char *p, unsigned f) { return 0; }
+int mos_fchflags_mac(int fd, unsigned f) { return 0; }
+static unsigned char mac_dirent[21 + 1024];
+void *mos_readdir_mac(DIR *d) {
+    struct dirent *e = readdir(d);
+    if (!e) return 0;
+    memset(mac_dirent, 0, sizeof mac_dirent);
+    mac_dirent[20] = e->d_type;
+    snprintf((char *)mac_dirent + 21, 1024, "%s", e->d_name);
+    return mac_dirent;
+}
 #endif
 
-typedef struct archive archive; typedef struct archive_entry archive_entry;
-archive *mos_archive_write_new(void); int mos_archive_write_set_format_pax_restricted(archive *); int mos_archive_write_add_filter_gzip(archive *);
-int mos_archive_write_open_filename(archive *, const char *); int mos_archive_write_header(archive *, archive_entry *);
-long mos_archive_write_data(archive *, const void *, size_t); int mos_archive_write_close(archive *); int mos_archive_write_free(archive *);
-int mos_archive_write_open_memory(archive *, void *, size_t, size_t *);
-archive_entry *mos_archive_entry_new(void); void mos_archive_entry_free(archive_entry *); void mos_archive_entry_set_pathname(archive_entry *, const char *);
-void mos_archive_entry_set_size(archive_entry *, long long); void mos_archive_entry_set_filetype(archive_entry *, unsigned);
-void mos_archive_entry_set_perm(archive_entry *, unsigned); void mos_archive_entry_set_symlink(archive_entry *, const char *);
-archive_entry *mos_archive_entry_clear(archive_entry *); const char *mos_archive_entry_pathname(archive_entry *);
-long long mos_archive_entry_size(archive_entry *); unsigned mos_archive_entry_filetype(archive_entry *);
-archive *mos_archive_read_new(void); int mos_archive_read_support_filter_all(archive *); int mos_archive_read_support_format_all(archive *);
-int mos_archive_read_open_filename(archive *, const char *, size_t); int mos_archive_read_open_memory(archive *, const void *, size_t);
-int mos_archive_read_next_header(archive *, archive_entry **); long mos_archive_read_data(archive *, void *, size_t);
-int mos_archive_read_extract(archive *, archive_entry *, int); int mos_archive_read_free(archive *); const char *mos_archive_error_string(archive *);
+/* ------------------------------------------------------------------ as duas implementações atrás da mesma tabela */
+typedef struct archive archive;
+typedef struct archive_entry archive_entry;
+typedef struct {
+    const char *nome;
+    archive *(*write_new)(void);
+    int (*write_set_format)(archive *, int);
+    int (*write_add_filter)(archive *, int);
+    int (*write_open_memory)(archive *, void *, size_t, size_t *);
+    int (*write_header)(archive *, archive_entry *);
+    long (*write_data)(archive *, const void *, size_t);
+    int (*write_close)(archive *);
+    int (*write_free)(archive *);
+    archive_entry *(*entry_new)(void);
+    void (*entry_free)(archive_entry *);
+    archive_entry *(*entry_clear)(archive_entry *);
+    void (*set_pathname)(archive_entry *, const char *);
+    void (*set_size)(archive_entry *, long long);
+    void (*set_filetype)(archive_entry *, unsigned);
+    void (*set_perm)(archive_entry *, unsigned);
+    void (*set_symlink)(archive_entry *, const char *);
+    void (*set_hardlink)(archive_entry *, const char *);
+    void (*set_mtime)(archive_entry *, long long, long);
+    void (*set_uid)(archive_entry *, long long);
+    void (*set_gid)(archive_entry *, long long);
+    void (*set_uname)(archive_entry *, const char *);
+    void (*xattr_add)(archive_entry *, const char *, const void *, size_t);
+    const char *(*pathname)(archive_entry *);
+    long long (*size)(archive_entry *);
+    unsigned (*filetype)(archive_entry *);
+    unsigned (*perm)(archive_entry *);
+    const char *(*symlink)(archive_entry *);
+    const char *(*hardlink)(archive_entry *);
+    long long (*mtime)(archive_entry *);
+    long long (*uid)(archive_entry *);
+    const char *(*uname)(archive_entry *);
+    int (*xattr_reset)(archive_entry *);
+    int (*xattr_next)(archive_entry *, const char **, const void **, size_t *);
+    const void *(*mac_metadata)(archive_entry *, size_t *);
+    archive *(*read_new)(void);
+    int (*read_support_filter_all)(archive *);
+    int (*read_support_format_all)(archive *);
+    int (*read_open_memory)(archive *, const void *, size_t);
+    int (*read_open)(archive *, void *, void *, long (*)(archive *, void *, const void **), void *);
+    int (*read_open_filename)(archive *, const char *, size_t);
+    int (*read_next_header)(archive *, archive_entry **);
+    long (*read_data)(archive *, void *, size_t);
+    int (*read_free)(archive *);
+    const char *(*error_string)(archive *);
+    int (*filter_code)(archive *, int);
+    int (*format)(archive *);
+    int (*write_set_format_by_name)(archive *, const char *);
+} impl;
 
-static int fails, total;
-#define CK(c, m) do { total++; if (!(c)) { fails++; printf("FALHA: %s\n", m); } } while (0)
+#define DECL(ret, nm, args) ret mos_archive_##nm args;
+DECL(archive *, write_new, (void)) DECL(int, write_set_format, (archive *, int)) DECL(int, write_add_filter, (archive *, int))
+DECL(int, write_open_memory, (archive *, void *, size_t, size_t *)) DECL(int, write_header, (archive *, archive_entry *))
+DECL(long, write_data, (archive *, const void *, size_t)) DECL(int, write_close, (archive *)) DECL(int, write_free, (archive *))
+DECL(archive_entry *, entry_new, (void)) DECL(void, entry_free, (archive_entry *)) DECL(archive_entry *, entry_clear, (archive_entry *))
+DECL(void, entry_set_pathname, (archive_entry *, const char *)) DECL(void, entry_set_size, (archive_entry *, long long))
+DECL(void, entry_set_filetype, (archive_entry *, unsigned)) DECL(void, entry_set_perm, (archive_entry *, unsigned))
+DECL(void, entry_set_symlink, (archive_entry *, const char *)) DECL(void, entry_set_hardlink, (archive_entry *, const char *))
+DECL(void, entry_set_mtime, (archive_entry *, long long, long)) DECL(void, entry_set_uid, (archive_entry *, long long))
+DECL(void, entry_set_gid, (archive_entry *, long long)) DECL(void, entry_set_uname, (archive_entry *, const char *))
+DECL(void, entry_xattr_add_entry, (archive_entry *, const char *, const void *, size_t))
+DECL(const char *, entry_pathname, (archive_entry *)) DECL(long long, entry_size, (archive_entry *))
+DECL(unsigned, entry_filetype, (archive_entry *)) DECL(unsigned, entry_perm, (archive_entry *))
+DECL(const char *, entry_symlink, (archive_entry *)) DECL(const char *, entry_hardlink, (archive_entry *))
+DECL(long long, entry_mtime, (archive_entry *)) DECL(long long, entry_uid, (archive_entry *)) DECL(const char *, entry_uname, (archive_entry *))
+DECL(int, entry_xattr_reset, (archive_entry *)) DECL(int, entry_xattr_next, (archive_entry *, const char **, const void **, size_t *))
+DECL(const void *, entry_mac_metadata, (archive_entry *, size_t *))
+DECL(archive *, read_new, (void)) DECL(int, read_support_filter_all, (archive *)) DECL(int, read_support_format_all, (archive *))
+DECL(int, read_open_memory, (archive *, const void *, size_t))
+DECL(int, read_open, (archive *, void *, void *, long (*)(archive *, void *, const void **), void *))
+DECL(int, read_open_filename, (archive *, const char *, size_t)) DECL(int, read_next_header, (archive *, archive_entry **))
+DECL(long, read_data, (archive *, void *, size_t)) DECL(int, read_free, (archive *)) DECL(const char *, error_string, (archive *))
+DECL(int, filter_code, (archive *, int)) DECL(int, format, (archive *))
+/* outras funções usadas direto */
+DECL(int, read_extract, (archive *, archive_entry *, int)) DECL(int, write_open_filename, (archive *, const char *))
+DECL(archive *, write_disk_new, (void)) DECL(int, write_disk_set_options, (archive *, int))
+DECL(int, write_finish_entry, (archive *)) DECL(archive *, read_disk_new, (void)) DECL(int, read_disk_open, (archive *, const char *))
+DECL(int, read_disk_descend, (archive *)) DECL(int, read_disk_set_standard_lookup, (archive *))
+DECL(archive *, match_new, (void)) DECL(int, match_include_pattern, (archive *, const char *))
+DECL(int, match_exclude_pattern, (archive *, const char *)) DECL(int, match_path_excluded, (archive *, archive_entry *))
+DECL(int, match_free, (archive *)) DECL(int, match_path_unmatched_inclusions, (archive *))
+DECL(int, read_data_block, (archive *, const void **, size_t *, long long *)) DECL(int, read_support_format_raw, (archive *))
+DECL(int, read_support_filter_none, (archive *)) DECL(const char *, version_string, (void))
+DECL(int, write_set_format_by_name, (archive *, const char *)) DECL(int, entry_xattr_count, (archive_entry *))
+DECL(const char *, entry_strmode, (archive_entry *)) DECL(void, entry_set_mode, (archive_entry *, unsigned))
+DECL(int, entry_acl_from_text, (archive_entry *, const char *, int)) DECL(char *, entry_acl_to_text, (archive_entry *, long *, int))
+DECL(const char *, entry_copy_fflags_text, (archive_entry *, const char *)) DECL(const char *, entry_fflags_text, (archive_entry *))
+DECL(int, write_disk_set_quarantine, (archive *, const void *)) DECL(int, read_next_header2, (archive *, archive_entry *))
+
+static impl mos = {
+    "mOS", mos_archive_write_new, mos_archive_write_set_format, mos_archive_write_add_filter, mos_archive_write_open_memory,
+    mos_archive_write_header, mos_archive_write_data, mos_archive_write_close, mos_archive_write_free,
+    mos_archive_entry_new, mos_archive_entry_free, mos_archive_entry_clear, mos_archive_entry_set_pathname, mos_archive_entry_set_size,
+    mos_archive_entry_set_filetype, mos_archive_entry_set_perm, mos_archive_entry_set_symlink, mos_archive_entry_set_hardlink,
+    mos_archive_entry_set_mtime, mos_archive_entry_set_uid, mos_archive_entry_set_gid, mos_archive_entry_set_uname,
+    mos_archive_entry_xattr_add_entry, mos_archive_entry_pathname, mos_archive_entry_size, mos_archive_entry_filetype,
+    mos_archive_entry_perm, mos_archive_entry_symlink, mos_archive_entry_hardlink, mos_archive_entry_mtime, mos_archive_entry_uid,
+    mos_archive_entry_uname, mos_archive_entry_xattr_reset, mos_archive_entry_xattr_next, mos_archive_entry_mac_metadata,
+    mos_archive_read_new, mos_archive_read_support_filter_all, mos_archive_read_support_format_all, mos_archive_read_open_memory,
+    mos_archive_read_open, mos_archive_read_open_filename, mos_archive_read_next_header, mos_archive_read_data, mos_archive_read_free,
+    mos_archive_error_string, mos_archive_filter_code, mos_archive_format, mos_archive_write_set_format_by_name,
+};
+static impl sys;
+static int have_sys;
+#ifdef __APPLE__
+static void load_sys(void) {
+    void *h = dlopen("/usr/lib/libarchive.2.dylib", RTLD_NOW | RTLD_LOCAL);
+    if (!h) return;
+    const char *n[] = {"write_new", "write_set_format", "write_add_filter", "write_open_memory", "write_header", "write_data",
+                       "write_close", "write_free", "entry_new", "entry_free", "entry_clear", "entry_set_pathname", "entry_set_size",
+                       "entry_set_filetype", "entry_set_perm", "entry_set_symlink", "entry_set_hardlink", "entry_set_mtime",
+                       "entry_set_uid", "entry_set_gid", "entry_set_uname", "entry_xattr_add_entry", "entry_pathname", "entry_size",
+                       "entry_filetype", "entry_perm", "entry_symlink", "entry_hardlink", "entry_mtime", "entry_uid", "entry_uname",
+                       "entry_xattr_reset", "entry_xattr_next", "entry_mac_metadata", "read_new", "read_support_filter_all",
+                       "read_support_format_all", "read_open_memory", "read_open", "read_open_filename", "read_next_header",
+                       "read_data", "read_free", "error_string", "filter_code", "format", "write_set_format_by_name"};
+    void **slot = (void **)&sys.write_new;
+    for (unsigned i = 0; i < sizeof n / sizeof n[0]; i++) {
+        char s[96];
+        snprintf(s, sizeof s, "archive_%s", n[i]);
+        slot[i] = dlsym(h, s);
+        if (!slot[i]) { printf("  sem %s no libarchive do sistema\n", s); return; }
+    }
+    sys.nome = "sistema";
+    have_sys = 1;
+}
+#endif
+
+static int fails, total, skipped;
+#define CK(c, ...) do { total++; if (!(c)) { fails++; printf("FALHA: "); printf(__VA_ARGS__); printf("\n"); } } while (0)
+
+/* ------------------------------------------------------------------ conjunto de entradas */
+static unsigned char big[300000];
+static char longname[200];
+enum { WANT_LONG = 1, WANT_SYM = 2, WANT_HARD = 4, WANT_XATTR = 8, WANT_DIR = 16, SHORT_NAMES = 32, WANT_OWNER = 64, ZIP_STREAM = 128 };
+/* zip lido sem seek: o cabeçalho local não tem os atributos externos (modo, link simbólico), nem no libarchive */
+static unsigned cksum(const void *p, size_t n) { return (unsigned)crc32(0, p, (unsigned)n); }
+
+static long long T0 = 1700000000;
+static int write_set(impl *I, int fmt, int filt, unsigned flags, unsigned char *buf, size_t cap, size_t *used, char *err) {
+    archive *a = I->write_new();
+    if ((fmt & 0xff0000) == 0x70000 ? I->write_set_format_by_name(a, fmt == 0x70002 ? "arbsd" : "argnu") : I->write_set_format(a, fmt)) { snprintf(err, 200, "set_format: %s", I->error_string(a)); I->write_free(a); return -1; }
+    if (filt && I->write_add_filter(a, filt)) { snprintf(err, 200, "add_filter: %s", I->error_string(a)); I->write_free(a); return -1; }
+    if (I->write_open_memory(a, buf, cap, used)) { snprintf(err, 200, "open_memory: %s", I->error_string(a)); I->write_free(a); return -1; }
+    archive_entry *e = I->entry_new();
+    int r = 0;
+#define ENT(path, type, perm, sz) do { I->entry_clear(e); I->set_pathname(e, path); I->set_filetype(e, type); I->set_perm(e, perm); \
+        I->set_mtime(e, T0, 0); if (flags & WANT_OWNER) { I->set_uid(e, 501); I->set_gid(e, 20); I->set_uname(e, "mosuser"); } \
+        if ((sz) >= 0) I->set_size(e, sz); } while (0)
+#define HDR() do { int k = I->write_header(a, e); if (k) { snprintf(err, 200, "header %s: %d %s", I->pathname(e), k, I->error_string(a)); r = -1; goto out; } } while (0)
+    const char *txt = "olá, libarchive do mOS\n";
+    if (flags & WANT_DIR) { ENT("d", 0040000, 0755, 0); HDR(); }
+    ENT(flags & SHORT_NAMES ? "a.txt" : "d/a.txt", 0100000, 0644, (long long)strlen(txt));
+    if (flags & WANT_XATTR) I->xattr_add(e, "user.mos.teste", "valor\0bin", 9);
+    HDR();
+    I->write_data(a, txt, strlen(txt));
+    if (flags & WANT_LONG) { ENT(longname, 0100000, 0600, 3); HDR(); I->write_data(a, "xyz", 3); }
+    if (flags & WANT_SYM) { ENT("d/ln", 0120000, 0755, 0); I->set_symlink(e, "a.txt"); HDR(); }
+    if (flags & WANT_HARD) { ENT("d/hl", 0100000, 0644, 0); I->set_hardlink(e, "d/a.txt"); HDR(); }
+    ENT(flags & SHORT_NAMES ? "grande.bin" : "d/grande.bin", 0100000, 0640, (long long)sizeof big);
+    HDR();
+    for (size_t off = 0; off < sizeof big; off += 7000) {
+        size_t n = sizeof big - off < 7000 ? sizeof big - off : 7000;
+        if (I->write_data(a, big + off, n) != (long)n) { snprintf(err, 200, "write_data: %s", I->error_string(a)); r = -1; goto out; }
+    }
+    if (I->write_close(a)) { snprintf(err, 200, "close: %s", I->error_string(a)); r = -1; }
+out:
+    I->entry_free(e);
+    I->write_free(a);
+    return r;
+#undef ENT
+#undef HDR
+}
+
+/* leitor por callback em pedaços de 1000 bytes, sem seek */
+typedef struct { const unsigned char *p; size_t n, pos; } memsrc;
+static long mem_read(archive *a, void *ud, const void **buf) {
+    memsrc *m = ud;
+    size_t k = m->n - m->pos;
+    if (k > 1000) k = 1000;
+    *buf = m->p + m->pos;
+    m->pos += k;
+    return (long)k;
+}
+
+static int check_set(impl *I, const unsigned char *buf, size_t n, unsigned flags, int stream, char *err) {
+    archive *a = I->read_new();
+    I->read_support_filter_all(a); I->read_support_format_all(a);
+    memsrc ms = {buf, n, 0};
+    int r = stream ? I->read_open(a, &ms, 0, mem_read, 0) : I->read_open_memory(a, buf, n);
+    if (r) { snprintf(err, 200, "open: %s", I->error_string(a)); I->read_free(a); return -1; }
+    archive_entry *e;
+    int seen = 0, want = 2 + !!(flags & WANT_DIR) + !!(flags & WANT_LONG) + !!(flags & WANT_SYM) + !!(flags & WANT_HARD);
+    static unsigned char got[sizeof big + 16];
+    int ret = 0;
+    while ((r = I->read_next_header(a, &e)) == 0 || r == -20) {
+        const char *p = I->pathname(e);
+        char name[300];
+        snprintf(name, sizeof name, "%s", p ? p : "");
+        size_t l = strlen(name);
+        if (l > 1 && name[l - 1] == '/') name[--l] = 0;
+        if (!strcmp(name, "/") || !strncmp(name, "__.SYMDEF", 9)) continue;   /* tabela de símbolos do ar */
+        seen++;
+        size_t k = 0;
+        long x;
+        while (k < sizeof got && (x = I->read_data(a, got + k, sizeof got - k)) > 0) k += (size_t)x;
+        if (x < 0 && !(I->hardlink(e) && x == -30)) { snprintf(err, 200, "read_data(%s): %s", name, I->error_string(a)); ret = -1; break; }
+        if ((flags & WANT_OWNER) && I->uid(e) != 501) { snprintf(err, 200, "%s: uid %lld", name, I->uid(e)); ret = -1; break; }
+        if (I->mtime(e) != T0) { snprintf(err, 200, "%s: mtime %lld", name, I->mtime(e)); ret = -1; break; }
+        if (!strcmp(name, "d")) {
+            if (I->filetype(e) != 0040000) { snprintf(err, 200, "d não é pasta (%o)", I->filetype(e)); ret = -1; break; }
+        } else if (!strcmp(name, "d/a.txt") || !strcmp(name, "a.txt")) {
+            if (I->filetype(e) != 0100000 || k != strlen("olá, libarchive do mOS\n") || memcmp(got, "olá, libarchive do mOS\n", k) ||
+                (!(flags & ZIP_STREAM) && I->perm(e) != 0644)) { snprintf(err, 200, "a.txt: tipo %o tam %zu perm %o", I->filetype(e), k, I->perm(e)); ret = -1; break; }
+            if (flags & WANT_XATTR) {
+                const char *xn; const void *xv; size_t xs; int ok = 0;
+                I->xattr_reset(e);
+                while (I->xattr_next(e, &xn, &xv, &xs) == 0) if (!strcmp(xn, "user.mos.teste") && xs == 9 && !memcmp(xv, "valor\0bin", 9)) ok = 1;
+                if (!ok) { snprintf(err, 200, "xattr de a.txt não voltou"); ret = -1; break; }
+            }
+        } else if (!strcmp(name, longname)) {
+            if (k != 3 || memcmp(got, "xyz", 3)) { snprintf(err, 200, "nome longo: tam %zu", k); ret = -1; break; }
+        } else if (!strcmp(name, "d/ln")) {
+            int ok = (flags & ZIP_STREAM) ? (k == 5 && !memcmp(got, "a.txt", 5)) || (I->symlink(e) && !strcmp(I->symlink(e), "a.txt"))
+                                          : I->filetype(e) == 0120000 && I->symlink(e) && !strcmp(I->symlink(e), "a.txt");
+            if (!ok) { snprintf(err, 200, "link simbólico"); ret = -1; break; }
+        } else if (!strcmp(name, "d/hl")) {
+            if (!I->hardlink(e) || strcmp(I->hardlink(e), "d/a.txt")) { snprintf(err, 200, "hard link: %s", I->hardlink(e) ? I->hardlink(e) : "(nulo)"); ret = -1; break; }
+        } else if (!strcmp(name, "d/grande.bin") || !strcmp(name, "grande.bin")) {
+            /* zip com descritor lido sem seek: o tamanho só se sabe no fim (o libarchive deixa a entrada sem tamanho) */
+            if (k != sizeof big || cksum(got, k) != cksum(big, sizeof big) || (I->size(e) != (long long)sizeof big && !((flags & ZIP_STREAM) && !I->size(e)))) {
+                snprintf(err, 200, "grande.bin: tam %zu (entrada %lld)", k, I->size(e)); ret = -1; break;
+            }
+        } else { snprintf(err, 200, "entrada inesperada '%s'", name); ret = -1; break; }
+    }
+    if (!ret && r != 1) { snprintf(err, 200, "next_header terminou com %d: %s", r, I->error_string(a)); ret = -1; }
+    if (!ret && seen != want) { snprintf(err, 200, "%d entradas, esperava %d", seen, want); ret = -1; }
+    I->read_free(a);
+    return ret;
+}
+
+static int run(const char *cmd) { return system(cmd); }
+static int have(const char *tool) { char c[200]; snprintf(c, sizeof c, "command -v %s >/dev/null 2>&1", tool); return system(c) == 0; }
+static int write_file(const char *p, const void *b, size_t n) { FILE *f = fopen(p, "wb"); if (!f) return -1; fwrite(b, 1, n, f); fclose(f); return 0; }
+static unsigned char *read_file(const char *p, size_t *n) {
+    FILE *f = fopen(p, "rb");
+    if (!f) return 0;
+    fseek(f, 0, SEEK_END); long l = ftell(f); fseek(f, 0, SEEK_SET);
+    unsigned char *b = malloc((size_t)l + 1);
+    *n = fread(b, 1, (size_t)l, f);
+    fclose(f);
+    return b;
+}
 
 int main(int argc, char **argv) {
     const char *dir = argc > 1 ? argv[1] : "/tmp";
-    char tgz[600], cmd[2048], longname[200];
-    snprintf(tgz, sizeof tgz, "%s/mos.tar.gz", dir);
-    memset(longname, 0, sizeof longname);
-    strcpy(longname, "pasta/");
-    for (int i = 0; i < 15; i++) strcat(longname, "nomecomprido");
-    strcat(longname, ".txt");                           /* > 150 caracteres: precisa do cabeçalho pax */
-    archive *a = mos_archive_write_new();
-    mos_archive_write_set_format_pax_restricted(a);
-    mos_archive_write_add_filter_gzip(a);
-    CK(mos_archive_write_open_filename(a, tgz) == 0, "write_open_filename");
-    archive_entry *e = mos_archive_entry_new();
-    mos_archive_entry_set_pathname(e, "pasta"); mos_archive_entry_set_filetype(e, 0040000); mos_archive_entry_set_perm(e, 0755);
-    CK(mos_archive_write_header(a, e) == 0, "header da pasta");
-    mos_archive_entry_clear(e);
-    const char *txt = "olá, tar do mOS\n";
-    mos_archive_entry_set_pathname(e, "pasta/a.txt"); mos_archive_entry_set_size(e, (long long)strlen(txt)); mos_archive_entry_set_perm(e, 0644);
-    mos_archive_write_header(a, e);
-    CK(mos_archive_write_data(a, txt, strlen(txt)) == (long)strlen(txt), "write_data");
-    mos_archive_entry_clear(e);
-    mos_archive_entry_set_pathname(e, longname); mos_archive_entry_set_size(e, 3); mos_archive_entry_set_perm(e, 0600);
-    mos_archive_write_header(a, e);
-    mos_archive_write_data(a, "xyz", 3);
-    mos_archive_entry_clear(e);
-    mos_archive_entry_set_pathname(e, "pasta/link"); mos_archive_entry_set_filetype(e, 0120000); mos_archive_entry_set_symlink(e, "a.txt");
-    mos_archive_write_header(a, e);
-    CK(mos_archive_write_close(a) == 0, "write_close (gzip)");
-    mos_archive_write_free(a);
-    snprintf(cmd, sizeof cmd, "tar -tzf '%s' > '%s/list.txt' 2>&1", tgz, dir);
-    CK(system(cmd) == 0, "o tar do host lê o .tar.gz do mOS");
-    char lp[600]; snprintf(lp, sizeof lp, "%s/list.txt", dir);
-    FILE *lf = fopen(lp, "r"); char line[400]; int saw_long = 0, saw_link = 0;
-    while (lf && fgets(line, sizeof line, lf)) { if (strstr(line, "nomecomprido.txt")) saw_long = 1; if (strstr(line, "pasta/link")) saw_link = 1; }
-    if (lf) fclose(lf);
-    CK(saw_long && saw_link, "nome longo (pax) e link na listagem do host");
-    /* em memória, sem filtro, e relido */
-    static unsigned char mem[1 << 16];
-    size_t used = 0;
-    a = mos_archive_write_new();
-    mos_archive_write_open_memory(a, mem, sizeof mem, &used);
-    mos_archive_entry_clear(e);
-    mos_archive_entry_set_pathname(e, "m.bin"); mos_archive_entry_set_size(e, 4);
-    mos_archive_write_header(a, e); mos_archive_write_data(a, "\x01\x02\x03\x04", 4);
-    mos_archive_write_close(a); mos_archive_write_free(a);
-    if (used != 512 * 4) printf("  usado: %zu\n", used);
-    CK(used == 512 * 4, "tar em memória: cabeçalho + dados + 2 blocos zerados");
-    archive *r = mos_archive_read_new();
-    mos_archive_read_support_filter_all(r); mos_archive_read_support_format_all(r);
-    archive_entry *re;
-    unsigned char got[8];
-    CK(mos_archive_read_open_memory(r, mem, used) == 0 && mos_archive_read_next_header(r, &re) == 0 && !strcmp(mos_archive_entry_pathname(re), "m.bin") &&
-       mos_archive_read_data(r, got, 8) == 4 && got[3] == 4 && mos_archive_read_next_header(r, &re) == 1, "ler o tar da memória");
-    mos_archive_read_free(r);
-    /* .tar.bz2 do host: listar, ler e extrair */
-    snprintf(cmd, sizeof cmd, "cd '%s' && rm -rf src out && mkdir -p src/sub out && printf 'conteudo' > src/sub/f.txt && printf 'x%%.0s' $(seq 1 3000) > src/grande.bin && "
-             "COPYFILE_DISABLE=1 tar -cjf host.tar.bz2 -C src . && COPYFILE_DISABLE=1 tar -czf host.tar.gz -C src .", dir);
-    CK(system(cmd) == 0, "tar do host cria os arquivos");
-    const char *names[2] = {"host.tar.bz2", "host.tar.gz"};
-    for (int k = 0; k < 2; k++) {
-        char p[700]; snprintf(p, sizeof p, "%s/%s", dir, names[k]);
-        r = mos_archive_read_new();
-        int ok = mos_archive_read_open_filename(r, p, 10240) == 0, files = 0, big = 0;
-        char cwd[1024]; getcwd(cwd, sizeof cwd);
-        char out[700]; snprintf(out, sizeof out, "%s/out", dir);
-        chdir(out);
-        while (ok && mos_archive_read_next_header(r, &re) == 0) {
-            if (mos_archive_entry_filetype(re) == 0100000) { files++; if (mos_archive_entry_size(re) == 3000) big = 1; }
-            if (mos_archive_read_extract(r, re, 0)) ok = 0;
+    char cmd[4096], p[1024];
+    unsigned s = 12345;
+    for (size_t i = 0; i < sizeof big; i++) { s = s * 1103515245u + 12345u; big[i] = i < 100000 ? (unsigned char)(s >> 24) : (unsigned char)("mOS libarchive "[i % 15]); }
+    strcpy(longname, "d/");                          /* 151 caracteres: pax/ustar com prefixo, LongLink no gnutar */
+    for (int i = 0; i < 6; i++) strcat(longname, "nomecomprido");
+    strcat(longname, "/");
+    for (int i = 0; i < 6; i++) strcat(longname, "nomecomprido");
+    strcat(longname, ".txt");
+#ifdef __APPLE__
+    load_sys();
+    printf("libarchive do sistema: %s\n", have_sys ? "carregado (matriz nos quatro sentidos)" : "ausente (só mOS->mOS)");
+#endif
+    /* ---------------------------------------------------------------- 1. matriz */
+    static const struct { const char *nome; int fmt; unsigned flags; } F[] = {
+        {"pax", 0x30002, WANT_DIR | WANT_LONG | WANT_SYM | WANT_HARD | WANT_XATTR | WANT_OWNER},
+        {"paxr", 0x30003, WANT_DIR | WANT_LONG | WANT_SYM | WANT_HARD | WANT_OWNER},
+        {"ustar", 0x30001, WANT_DIR | WANT_LONG | WANT_SYM | WANT_HARD | WANT_OWNER},
+        {"gnutar", 0x30004, WANT_DIR | WANT_LONG | WANT_SYM | WANT_HARD | WANT_OWNER},
+        {"zip", 0x50000, WANT_DIR | WANT_LONG | WANT_SYM},
+        {"cpio-newc", 0x10004, WANT_DIR | WANT_LONG | WANT_SYM | WANT_OWNER},
+        {"cpio-odc", 0x10001, WANT_DIR | WANT_LONG | WANT_SYM | WANT_OWNER},
+        {"ar-bsd", 0x70002, SHORT_NAMES},
+        {"ar-svr4", 0x70001, SHORT_NAMES},
+    };
+    static const struct { const char *nome; int code; } FI[] = {{"", 0}, {"gzip", 1}, {"bzip2", 2}, {"xz", 6}, {"lzma", 5}, {"lz4", 13}};
+    static unsigned char buf[4 << 20];
+    impl *W[2] = {&mos, &sys}, *R[2] = {&mos, &sys};
+    for (unsigned f = 0; f < sizeof F / sizeof F[0]; f++)
+        for (unsigned fi = 0; fi < sizeof FI / sizeof FI[0]; fi++) {
+            if (F[f].fmt == 0x50000 && fi) continue;                      /* zip já comprime */
+            if ((F[f].fmt & 0xff0000) != 0x30000 && fi > 1) continue;     /* os outros formatos só com gzip */
+            for (int w = 0; w < 1 + have_sys; w++) {
+                size_t used = 0;
+                char err[256] = {0};
+                if (write_set(W[w], F[f].fmt, FI[fi].code, F[f].flags, buf, sizeof buf, &used, err)) {
+                    if (w == 1) { skipped++; printf("  pulado: o sistema não escreve %s+%s (%s)\n", F[f].nome, FI[fi].nome, err); continue; }
+#ifdef SEM_LZMA
+                    if (FI[fi].code == 5 || FI[fi].code == 6) { skipped++; continue; }
+#endif
+                    CK(0, "escrever %s%s%s (%s): %s", F[f].nome, *FI[fi].nome ? "+" : "", FI[fi].nome, W[w]->nome, err);
+                    continue;
+                }
+                for (int rr = 0; rr < 1 + have_sys; rr++)
+                    for (int st = 0; st < 2; st++) {
+                        err[0] = 0;
+                        int k = check_set(R[rr], buf, used, F[f].flags | (st && F[f].fmt == 0x50000 ? ZIP_STREAM : 0), st, err);
+                        CK(k == 0, "%s%s%s: %s escreve, %s lê%s: %s", F[f].nome, *FI[fi].nome ? "+" : "", FI[fi].nome, W[w]->nome, R[rr]->nome,
+                           st ? " (callback sem seek)" : "", err);
+                    }
+                /* o mOS reconhece o formato e o filtro */
+                archive *a = mos_archive_read_new();
+                mos_archive_read_support_filter_all(a); mos_archive_read_support_format_all(a);
+                archive_entry *e;
+                mos_archive_read_open_memory(a, buf, used);
+                mos_archive_read_next_header(a, &e);
+                int code = mos_archive_filter_code(a, 0), fm = mos_archive_format(a);
+                mos_archive_read_free(a);
+                CK(code == FI[fi].code, "%s+%s (%s): filter_code %d", F[f].nome, FI[fi].nome, W[w]->nome, code);
+                CK((fm & 0xff0000) == (F[f].fmt & 0xff0000), "%s (%s): format 0x%x", F[f].nome, W[w]->nome, fm);
+            }
         }
-        chdir(cwd);
-        mos_archive_read_free(r);
-        if (!(ok && files == 2 && big)) printf("  %s: ok=%d arquivos=%d grande=%d\n", names[k], ok, files, big);
-        CK(ok && files == 2 && big, names[k]);
+    /* tar pax em memória: tamanho com bytes_in_last_block = 1 (cabeçalho + dados + 2 blocos), igual ao do sistema */
+    {
+        size_t u1 = 0, u2 = 0;
+        static unsigned char b2[1 << 16];
+        for (int w = 0; w < 1 + have_sys; w++) {
+            impl *I = W[w];
+            archive *a = I->write_new();
+            I->write_set_format(a, 0x30003);
+            I->write_open_memory(a, w ? b2 : buf, sizeof b2, w ? &u2 : &u1);
+            archive_entry *e = I->entry_new();
+            I->set_pathname(e, "m.bin"); I->set_filetype(e, 0100000); I->set_perm(e, 0644); I->set_size(e, 4); I->set_mtime(e, T0, 0);
+            I->write_header(a, e); I->write_data(a, "\x01\x02\x03\x04", 4);
+            I->write_close(a); I->write_free(a); I->entry_free(e);
+        }
+        CK(u1 == 2048, "tar em memória: %zu bytes (esperava 2048)", u1);
+        if (have_sys) {
+            CK(u1 == u2, "tar em memória: mOS %zu, sistema %zu", u1, u2);
+            int diff = -1;
+            for (size_t i = 0; i < u1 && i < u2; i++) if (buf[i] != b2[i]) { diff = (int)i; break; }
+            CK(diff < 0, "ustar do mOS difere do libarchive do sistema no byte %d (0x%02x vs 0x%02x)", diff, diff >= 0 ? buf[diff] : 0, diff >= 0 ? b2[diff] : 0);
+        }
     }
-    char fp[700]; snprintf(fp, sizeof fp, "%s/out/sub/f.txt", dir);
-    FILE *ff = fopen(fp, "r"); char buf[32] = {0};
-    if (ff) { fread(buf, 1, sizeof buf - 1, ff); fclose(ff); }
-    CK(!strcmp(buf, "conteudo"), "extração gravou o conteúdo");
-    mos_archive_entry_free(e);
-    printf("libarchive-mos: %d/%d ok\n", total - fails, total);
+    /* formatos não suportados: erro com mensagem, sem travar */
+    {
+        static const unsigned char sevenz[32] = {'7', 'z', 0xbc, 0xaf, 0x27, 0x1c, 0, 4};
+        archive *a = mos_archive_read_new();
+        mos_archive_read_support_filter_all(a); mos_archive_read_support_format_all(a);
+        archive_entry *e;
+        mos_archive_read_open_memory(a, sevenz, sizeof sevenz);
+        int r = mos_archive_read_next_header(a, &e);
+        CK(r == -30 && mos_archive_error_string(a) && strstr(mos_archive_error_string(a), "7-Zip"), "7z: %d %s", r, mos_archive_error_string(a));
+        mos_archive_read_free(a);
+    }
+    /* raw: um .gz de um arquivo só */
+    {
+        size_t n = sizeof buf;
+        unsigned char *gz = buf;
+        z_stream z; memset(&z, 0, sizeof z);
+        deflateInit2(&z, 6, Z_DEFLATED, 31, 8, Z_DEFAULT_STRATEGY);
+        z.next_in = big; z.avail_in = sizeof big; z.next_out = gz; z.avail_out = (unsigned)n;
+        deflate(&z, Z_FINISH); n = z.total_out; deflateEnd(&z);
+        archive *a = mos_archive_read_new();
+        mos_archive_read_support_filter_all(a); mos_archive_read_support_format_raw(a);
+        archive_entry *e;
+        mos_archive_read_open_memory(a, gz, n);
+        int r = mos_archive_read_next_header(a, &e);
+        static unsigned char got[sizeof big + 8];
+        size_t k = 0; long x;
+        while ((x = mos_archive_read_data(a, got + k, sizeof got - k)) > 0) k += (size_t)x;
+        CK(r == 0 && k == sizeof big && !memcmp(got, big, k), "raw+gzip: r=%d %zu bytes", r, k);
+        mos_archive_read_free(a);
+    }
+    /* entrada: strmode, ACL e flags em texto */
+    {
+        archive_entry *e = mos_archive_entry_new();
+        mos_archive_entry_set_mode(e, 0100000 | 04755);
+        CK(!strcmp(mos_archive_entry_strmode(e), "-rwsr-xr-x "), "strmode '%s'", mos_archive_entry_strmode(e));
+        CK(mos_archive_entry_acl_from_text(e, "user::rw-,user:501:r--,group::r--,mask::r--,other::---", 0x100) == 0, "acl_from_text");
+        char *t = mos_archive_entry_acl_to_text(e, 0, 0x100 | 0x8);
+        CK(t && !strcmp(t, "user::rw-,user:501:r--,group::r--,mask::r--,other::---"), "acl_to_text '%s'", t ? t : "(nulo)");
+        free(t);
+        CK(mos_archive_entry_copy_fflags_text(e, "uchg,nodump") == 0 && !strcmp(mos_archive_entry_fflags_text(e), "uchg,nodump"), "fflags texto");
+        mos_archive_entry_free(e);
+    }
+
+    /* ---------------------------------------------------------------- 2. ferramentas do host */
+    snprintf(cmd, sizeof cmd, "cd '%s' && rm -rf src out out2 && mkdir -p src/sub out out2 && printf 'conteudo' > src/sub/f.txt && "
+             "printf 'x%%.0s' $(seq 1 3000) > src/grande.bin && ln -s sub/f.txt src/ln", dir);
+    CK(run(cmd) == 0, "criar a árvore de teste");
+    /* o tar do host lê o .tar.gz que o mOS escreve em arquivo */
+    {
+        snprintf(p, sizeof p, "%s/mos.tar.gz", dir);
+        archive *a = mos_archive_write_new();
+        mos_archive_write_set_format_by_name(a, "pax");
+        mos_archive_write_add_filter(a, 1);
+        CK(mos_archive_write_open_filename(a, p) == 0, "write_open_filename");
+        archive_entry *e = mos_archive_entry_new();
+        mos_archive_entry_set_pathname(e, longname); mos_archive_entry_set_filetype(e, 0100000); mos_archive_entry_set_perm(e, 0644);
+        mos_archive_entry_set_size(e, 3);
+        mos_archive_write_header(a, e); mos_archive_write_data(a, "abc", 3);
+        CK(mos_archive_write_close(a) == 0, "close do .tar.gz");
+        mos_archive_write_free(a); mos_archive_entry_free(e);
+        snprintf(cmd, sizeof cmd, "tar -tzf '%s' | grep -q nomecomprido.txt", p);
+        CK(run(cmd) == 0, "o tar do host lista o .tar.gz do mOS");
+    }
+    /* o mOS lê .tar.bz2/.tar.gz/.tar.xz do host e extrai */
+    snprintf(cmd, sizeof cmd, "cd '%s' && COPYFILE_DISABLE=1 tar -cjf host.tar.bz2 -C src . && COPYFILE_DISABLE=1 tar -czf host.tar.gz -C src . && "
+             "(COPYFILE_DISABLE=1 tar -cJf host.tar.xz -C src . 2>/dev/null || true)", dir);
+    CK(run(cmd) == 0, "o tar do host cria os arquivos");
+    {
+        const char *names[3] = {"host.tar.bz2", "host.tar.gz", "host.tar.xz"};
+        for (int k = 0; k < 3; k++) {
+            snprintf(p, sizeof p, "%s/%s", dir, names[k]);
+            if (access(p, R_OK)) continue;
+#ifdef SEM_LZMA
+            if (k == 2) continue;
+#endif
+            archive *r = mos_archive_read_new();
+            mos_archive_read_support_filter_all(r); mos_archive_read_support_format_all(r);
+            int ok = mos_archive_read_open_filename(r, p, 10240) == 0, files = 0, big3 = 0, lnk = 0;
+            char cwd[1024]; getcwd(cwd, sizeof cwd);
+            char out[1100]; snprintf(out, sizeof out, "%s/out", dir);
+            chdir(out);
+            archive_entry *re;
+            while (ok && mos_archive_read_next_header(r, &re) == 0) {
+                if (mos_archive_entry_filetype(re) == 0100000) { files++; if (mos_archive_entry_size(re) == 3000) big3 = 1; }
+                if (mos_archive_entry_filetype(re) == 0120000 && !strcmp(mos_archive_entry_symlink(re), "sub/f.txt")) lnk = 1;
+                if (mos_archive_read_extract(r, re, 0x4 | 0x10)) { printf("  extract: %s\n", mos_archive_error_string(r)); ok = 0; }
+            }
+            chdir(cwd);
+            mos_archive_read_free(r);
+            CK(ok && files == 2 && big3 && lnk, "%s: ok=%d arquivos=%d grande=%d link=%d", names[k], ok, files, big3, lnk);
+        }
+        snprintf(p, sizeof p, "%s/out/sub/f.txt", dir);
+        size_t n = 0;
+        unsigned char *c = read_file(p, &n);
+        CK(c && n == 8 && !memcmp(c, "conteudo", 8), "extração gravou o conteúdo");
+        free(c);
+        snprintf(p, sizeof p, "%s/out/ln", dir);
+        char lt[64] = {0};
+        CK(readlink(p, lt, sizeof lt - 1) > 0 && !strcmp(lt, "sub/f.txt"), "extração criou o link simbólico");
+    }
+    /* zip do host (com link simbólico) e zip por pipe (descritor de dados, lido sem seek) */
+    if (have("zip")) {
+        snprintf(cmd, sizeof cmd, "cd '%s/src' && rm -f ../host.zip ../pipe.zip && zip -qry ../host.zip . && zip -qr - sub grande.bin | cat > ../pipe.zip", dir);
+        CK(run(cmd) == 0, "zip do host");
+        for (int k = 0; k < 3; k++) {
+            snprintf(p, sizeof p, "%s/%s", dir, k == 0 ? "host.zip" : "pipe.zip");
+            size_t n = 0;
+            unsigned char *z = read_file(p, &n);
+            archive *a = mos_archive_read_new();
+            mos_archive_read_support_filter_all(a); mos_archive_read_support_format_all(a);
+            memsrc ms = {z, n, 0};
+            int r = k == 2 ? mos_archive_read_open(a, &ms, 0, mem_read, 0) : mos_archive_read_open_memory(a, z, n);
+            archive_entry *e;
+            int files = 0, okdata = 1, lnk = 0;
+            static unsigned char got[8192];
+            while (!r && (r = mos_archive_read_next_header(a, &e)) == 0) {
+                size_t m = 0; long x;
+                while ((x = mos_archive_read_data(a, got + m, sizeof got - m)) > 0) m += (size_t)x;
+                if (x < 0) { okdata = 0; printf("  %s\n", mos_archive_error_string(a)); }
+                const char *nm = mos_archive_entry_pathname(e);
+                if (strstr(nm, "f.txt") && mos_archive_entry_filetype(e) == 0100000) { files++; okdata &= m == 8 && !memcmp(got, "conteudo", 8); }
+                if (strstr(nm, "grande.bin")) { files++; okdata &= m == 3000 && got[2999] == 'x'; }
+                if (!strcmp(nm, "ln") && mos_archive_entry_filetype(e) == 0120000 && !strcmp(mos_archive_entry_symlink(e), "sub/f.txt")) lnk = 1;
+            }
+            CK(r == 1 && files == 2 && okdata && (k || lnk), "%s%s: r=%d arquivos=%d dados=%d link=%d %s", k ? "pipe.zip" : "host.zip",
+               k == 2 ? " (sem seek)" : "", r, files, okdata, lnk, r < 0 ? mos_archive_error_string(a) : "");
+            mos_archive_read_free(a);
+            free(z);
+        }
+    }
+    /* o unzip do host testa o zip do mOS */
+    if (have("unzip")) {
+        size_t used = 0;
+        char err[256] = {0};
+        CK(write_set(&mos, 0x50000, 0, WANT_DIR | WANT_LONG | WANT_SYM, buf, sizeof buf, &used, err) == 0, "zip do mOS: %s", err);
+        snprintf(p, sizeof p, "%s/mos.zip", dir);
+        write_file(p, buf, used);
+        snprintf(cmd, sizeof cmd, "unzip -tq '%s' >/dev/null && unzip -Z1 '%s' | grep -q nomecomprido", p, p);
+        CK(run(cmd) == 0, "unzip -t aceita o zip do mOS");
+    }
+    /* cpio e ar do mOS pelo bsdtar do host */
+    if (have("cpio")) {
+        size_t used = 0;
+        char err[256] = {0};
+        write_set(&mos, 0x10004, 0, WANT_DIR | WANT_SYM, buf, sizeof buf, &used, err);
+        snprintf(p, sizeof p, "%s/mos.cpio", dir);
+        write_file(p, buf, used);
+        snprintf(cmd, sizeof cmd, "cpio -it < '%s' 2>/dev/null | grep -q 'd/grande.bin'", p);
+        CK(run(cmd) == 0, "cpio -it lê o newc do mOS");
+    }
+#ifdef __APPLE__
+    {
+        size_t used = 0;
+        char err[256] = {0};
+        write_set(&mos, 0x70002, 0, SHORT_NAMES, buf, sizeof buf, &used, err);
+        snprintf(p, sizeof p, "%s/mos.a", dir);
+        write_file(p, buf, used);
+        snprintf(cmd, sizeof cmd, "cd '%s' && ar t mos.a | grep -q grande.bin", dir);
+        CK(run(cmd) == 0, "ar t lê o ar BSD do mOS");
+    }
+    /* ditto: zip com __MACOSX (xattr vira mac_metadata da entrada, a pasta __MACOSX some) */
+    {
+        snprintf(cmd, sizeof cmd, "cd '%s' && rm -rf dsrc ditto.zip && mkdir dsrc && printf oi > dsrc/x.txt && xattr -w com.mos.teste valor dsrc/x.txt && "
+                 "ditto -c -k --sequesterRsrc --keepParent dsrc ditto.zip", dir);
+        if (run(cmd) == 0) {
+            snprintf(p, sizeof p, "%s/ditto.zip", dir);
+            archive *a = mos_archive_read_new();
+            mos_archive_read_support_filter_all(a); mos_archive_read_support_format_all(a);
+            mos_archive_read_open_filename(a, p, 10240);
+            archive_entry *e;
+            int macosx = 0, meta = 0, n = 0;
+            while (mos_archive_read_next_header(a, &e) == 0) {
+                n++;
+                if (strstr(mos_archive_entry_pathname(e), "__MACOSX")) macosx = 1;
+                size_t ms = 0;
+                if (strstr(mos_archive_entry_pathname(e), "x.txt") && mos_archive_entry_mac_metadata(e, &ms) && ms > 32) meta = 1;
+            }
+            mos_archive_read_free(a);
+            CK(n >= 2 && !macosx && meta, "ditto.zip: %d entradas, __MACOSX=%d, mac_metadata=%d", n, macosx, meta);
+            /* extração com mac_metadata devolve o xattr */
+            snprintf(cmd, sizeof cmd, "rm -rf '%s/out3' && mkdir '%s/out3'", dir, dir);
+            run(cmd);
+            char cwd[1024]; getcwd(cwd, sizeof cwd);
+            snprintf(p, sizeof p, "%s/out3", dir); chdir(p);
+            snprintf(p, sizeof p, "%s/ditto.zip", dir);
+            a = mos_archive_read_new();
+            mos_archive_read_support_filter_all(a); mos_archive_read_support_format_all(a);
+            mos_archive_read_open_filename(a, p, 10240);
+            while (mos_archive_read_next_header(a, &e) == 0) mos_archive_read_extract(a, e, 0x2000 | 0x4);
+            mos_archive_read_free(a);
+            chdir(cwd);
+            snprintf(p, sizeof p, "%s/out3/dsrc/x.txt", dir);
+            char v[32] = {0};
+            long vn = getxattr(p, "com.mos.teste", v, sizeof v, 0, 0);
+            CK(vn == 5 && !memcmp(v, "valor", 5), "xattr do AppleDouble extraído: %ld", vn);
+        }
+    }
+#endif
+    /* ---------------------------------------------------------------- 3. disco */
+    {
+        snprintf(cmd, sizeof cmd, "rm -rf '%s/wd' && mkdir '%s/wd'", dir, dir);
+        run(cmd);
+        char cwd[1024]; getcwd(cwd, sizeof cwd);
+        snprintf(p, sizeof p, "%s/wd", dir); chdir(p);
+        archive *d = mos_archive_write_disk_new();
+        mos_archive_write_disk_set_options(d, 0x2 | 0x4 | 0x80 | 0x200);   /* PERM | TIME | XATTR | SECURE_NODOTDOT */
+        archive_entry *e = mos_archive_entry_new();
+        mos_archive_entry_set_pathname(e, "x/y/arq.txt"); mos_archive_entry_set_filetype(e, 0100000); mos_archive_entry_set_perm(e, 0640);
+        mos_archive_entry_set_size(e, 5); mos_archive_entry_set_mtime(e, T0, 0);
+#ifdef __APPLE__
+        mos_archive_entry_xattr_add_entry(e, "com.mos.wd", "abc", 3);
+#endif
+        CK(mos_archive_write_header(d, e) == 0, "write_disk header: %s", mos_archive_error_string(d));
+        CK(mos_archive_write_data(d, "12345", 5) == 5, "write_disk data");
+        CK(mos_archive_write_finish_entry(d) == 0, "write_disk finish");
+        mos_archive_entry_clear(e);
+        mos_archive_entry_set_pathname(e, "x/y/hl"); mos_archive_entry_set_hardlink(e, "x/y/arq.txt");
+        CK(mos_archive_write_header(d, e) == 0, "write_disk hard link: %s", mos_archive_error_string(d));
+        mos_archive_entry_clear(e);
+        mos_archive_entry_set_pathname(e, "x/sl"); mos_archive_entry_set_filetype(e, 0120000); mos_archive_entry_set_symlink(e, "y/arq.txt");
+        CK(mos_archive_write_header(d, e) == 0, "write_disk link simbólico");
+        mos_archive_entry_clear(e);
+        mos_archive_entry_set_pathname(e, "x"); mos_archive_entry_set_filetype(e, 0040000); mos_archive_entry_set_perm(e, 0700);
+        mos_archive_entry_set_mtime(e, T0 + 100, 0);
+        CK(mos_archive_write_header(d, e) == 0, "write_disk pasta");
+        mos_archive_entry_clear(e);
+        mos_archive_entry_set_pathname(e, "../fora.txt"); mos_archive_entry_set_filetype(e, 0100000); mos_archive_entry_set_size(e, 0);
+        CK(mos_archive_write_header(d, e) != 0, "SECURE_NODOTDOT recusa ../");
+        mos_archive_write_close(d);
+        mos_archive_write_free(d);
+        struct stat st;
+        CK(stat("x/y/arq.txt", &st) == 0 && (st.st_mode & 07777) == 0640 && st.st_mtime == T0 && st.st_size == 5, "arquivo: modo %o data %ld",
+           (unsigned)st.st_mode & 07777, (long)st.st_mtime);
+        struct stat s2;
+        CK(stat("x/y/hl", &s2) == 0 && s2.st_ino == st.st_ino, "hard link no mesmo inode");
+        char lt[64] = {0};
+        CK(readlink("x/sl", lt, sizeof lt - 1) > 0 && !strcmp(lt, "y/arq.txt"), "link simbólico");
+        CK(stat("x", &st) == 0 && (st.st_mode & 07777) == 0700 && st.st_mtime == T0 + 100, "pasta ajustada no close: modo %o data %ld",
+           (unsigned)st.st_mode & 07777, (long)st.st_mtime);
+        CK(access("../fora.txt", F_OK) != 0, "nada fora da pasta");
+#ifdef __APPLE__
+        char v[8] = {0};
+        CK(getxattr("x/y/arq.txt", "com.mos.wd", v, sizeof v, 0, 0) == 3 && !memcmp(v, "abc", 3), "xattr gravado");
+#endif
+        /* NO_OVERWRITE */
+        d = mos_archive_write_disk_new();
+        mos_archive_write_disk_set_options(d, 0x8);
+        mos_archive_entry_clear(e);
+        mos_archive_entry_set_pathname(e, "x/y/arq.txt"); mos_archive_entry_set_filetype(e, 0100000); mos_archive_entry_set_size(e, 1);
+        CK(mos_archive_write_header(d, e) != 0, "NO_OVERWRITE recusa arquivo existente");
+        mos_archive_write_free(d);
+        mos_archive_entry_free(e);
+        chdir(cwd);
+    }
+    /* read_disk: percorre src e o resultado vira um tar que o host lê */
+    {
+        char cwd[1024]; getcwd(cwd, sizeof cwd);
+        chdir(dir);
+        archive *rd = mos_archive_read_disk_new();
+        mos_archive_read_disk_set_standard_lookup(rd);
+        CK(mos_archive_read_disk_open(rd, "src") == 0, "read_disk_open");
+        archive *w = mos_archive_write_new();
+        mos_archive_write_set_format(w, 0x30002);
+        snprintf(p, sizeof p, "%s/disk.tar", dir);
+        mos_archive_write_open_filename(w, p);
+        archive_entry *e = mos_archive_entry_new();
+        int n = 0, files = 0, lnk = 0, r;
+        while ((r = mos_archive_read_next_header2(rd, e)) == 0) {
+            n++;
+            if (mos_archive_entry_filetype(e) == 0120000 && !strcmp(mos_archive_entry_symlink(e), "sub/f.txt")) lnk = 1;
+            mos_archive_write_header(w, e);
+            if (mos_archive_entry_filetype(e) == 0100000) {
+                files++;
+                const void *b; size_t sz; long long off;
+                while (mos_archive_read_data_block(rd, &b, &sz, &off) == 0) mos_archive_write_data(w, b, sz);
+            }
+            mos_archive_read_disk_descend(rd);
+        }
+        mos_archive_write_close(w); mos_archive_write_free(w);
+        mos_archive_read_free(rd);
+        mos_archive_entry_free(e);
+        chdir(cwd);
+        CK(r == 1 && n == 5 && files == 2 && lnk, "read_disk: r=%d entradas=%d arquivos=%d link=%d", r, n, files, lnk);
+        snprintf(cmd, sizeof cmd, "cd '%s' && rm -rf out4 && mkdir out4 && tar -xf disk.tar -C out4 && cmp src/grande.bin out4/src/grande.bin", dir);
+        CK(run(cmd) == 0, "o tar do host extrai o tar feito pelo read_disk");
+    }
+    /* archive_match */
+    {
+        archive *m = mos_archive_match_new();
+        mos_archive_match_include_pattern(m, "d/*.txt");
+        mos_archive_match_include_pattern(m, "nada/*");
+        mos_archive_match_exclude_pattern(m, "*segredo*");
+        archive_entry *e = mos_archive_entry_new();
+        const char *t[][2] = {{"d/a.txt", "0"}, {"d/sub/b.txt", "0"}, {"d/a.bin", "1"}, {"d/segredo.txt", "1"}, {"x/a.txt", "1"}};
+        int ok = 1;
+        for (int i = 0; i < 5; i++) {
+            mos_archive_entry_set_pathname(e, t[i][0]);
+            int ex = mos_archive_match_path_excluded(m, e);
+            if (ex != t[i][1][0] - '0') { ok = 0; printf("  match %s: %d\n", t[i][0], ex); }
+        }
+        CK(ok, "archive_match_path_excluded");
+        CK(mos_archive_match_path_unmatched_inclusions(m) == 1, "inclusão sem casamento");
+        mos_archive_entry_free(e);
+        mos_archive_match_free(m);
+    }
+    printf("libarchive-mos: %d/%d ok%s", total - fails, total, skipped ? "" : "\n");
+    if (skipped) printf(" (%d combinações que o libarchive do sistema não escreve)\n", skipped);
     return fails ? 1 : 0;
 }

@@ -268,13 +268,15 @@ ZIG=$MOS_ZIG bash tools/libc_corpus4_hosttest.sh /tmp/libc-corpus4
 ZIG=$MOS_ZIG bash tools/libm_hosttest.sh /tmp/libm-hosttest build/libm-x86   # 2º argumento: objetos já compilados
 ```
 
-No macOS, o `ht` pula os que não têm um ramo `Darwin`: libm, libc_bsd, multibyte, wctype, rand48, libc_apps, libc_corpus 1 a 3, funopen, expat e gethostby. O `ffi_mos_test.sh` só roda em macOS arm64. O `bzip2_enc_hosttest.sh` e o `libarchive_mos_test.sh` ligam com o `-lbz2` e o `-lz` do host.
+No macOS, o `ht` pula os que não têm um ramo `Darwin`: libm, libc_bsd, multibyte, wctype, rand48, libc_apps, libc_corpus 1 a 3, funopen, expat e gethostby. O `ffi_mos_test.sh` só roda em macOS arm64. O `bzip2_enc_hosttest.sh` e o `libarchive_mos_test.sh` ligam com o `-lbz2` e o `-lz` do host; o segundo também com a liblzma do host quando existe (senão pula xz/lzma) e, no macOS, abre o `/usr/lib/libarchive.2.dylib` para a matriz cruzada. O `compression_mac_test.sh` só roda no macOS (compara com o `/usr/lib/libcompression.dylib`).
 
 | Arquivo | O que testa | Como roda |
 |---|---|---|
 | [bzip2_enc_hosttest.sh](../../../tools/bzip2_enc_hosttest.sh) | Teste de host de userland/libsystem/bzip2_enc.c (com o leitor bzip2.c). | build.sh |
 | [bzip2_enc_test.c](../../../tools/bzip2_enc_test.c) | Teste de host de userland/libsystem/bzip2_enc.c: ida e volta contra o libbz2 do host e o leitor do mOS (bzip2.c). | [bzip2_enc_hosttest.sh](../../../tools/bzip2_enc_hosttest.sh) |
 | [compression_host.c](../../../tools/compression_host.c) | Teste de host: round-trip e um vetor da referência (zlib / lz4 / lzfse). | ver o arquivo |
+| [compression_mac_test.c](../../../tools/compression_mac_test.c) | libcompression do mOS contra o `/usr/lib/libcompression.dylib` (dlopen), buffer e stream nos dois sentidos, todos os algoritmos. | [compression_mac_test.sh](../../../tools/compression_mac_test.sh) |
+| [compression_mac_test.sh](../../../tools/compression_mac_test.sh) | Compila e roda o anterior; fora do macOS sai com 0. | build.sh |
 | [compression_libsystem_host.c](../../../tools/compression_libsystem_host.c) | Ida e volta pelos símbolos que o ELF do libSystem exporta (sem o '_' do Mach-O). | build.sh |
 | [expat_hosttest.c](../../../tools/expat_hosttest.c) | Teste de host da expat vendorizada (userland/third_party/expat/expat_config.h + fonte em .tools). | [expat_hosttest.sh](../../../tools/expat_hosttest.sh) |
 | [expat_hosttest.sh](../../../tools/expat_hosttest.sh) | Teste de host da expat vendorizada (fonte real + userland/third_party/expat/expat_config.h). | build.sh |
@@ -282,7 +284,7 @@ No macOS, o `ht` pula os que não têm um ramo `Darwin`: libm, libc_bsd, multiby
 | [ffi_mos_test.sh](../../../tools/ffi_mos_test.sh) | Teste de host da libffi do mOS (userland/libsystem/ffi_mos.c). | build.sh |
 | [funopen_hosttest.c](../../../tools/funopen_hosttest.c) | funopen do stdio do libSystem: escrita e leitura por callbacks de cookie. | [funopen_hosttest.sh](../../../tools/funopen_hosttest.sh) |
 | [funopen_hosttest.sh](../../../tools/funopen_hosttest.sh) | Teste de host do funopen de userland/libsystem/stdio.c. | build.sh |
-| [libarchive_mos_test.c](../../../tools/libarchive_mos_test.c) | Teste de host de userland/libsystem/libarchive_mos.c (prefixo mos_). | [libarchive_mos_test.sh](../../../tools/libarchive_mos_test.sh) |
+| [libarchive_mos_test.c](../../../tools/libarchive_mos_test.c) | Teste de host de userland/libsystem/libarchive_mos.c (prefixo mos_): matriz de formatos e filtros contra o libarchive do macOS, ferramentas do host, write_disk, read_disk e match. | [libarchive_mos_test.sh](../../../tools/libarchive_mos_test.sh) |
 | [libarchive_mos_test.sh](../../../tools/libarchive_mos_test.sh) | Teste de host de userland/libsystem/libarchive_mos.c. | build.sh |
 | [libc_apps_hosttest.c](../../../tools/libc_apps_hosttest.c) | libc_apps.c do libSystem (prefixo mos_) contra a libc do host. | [libc_apps_hosttest.sh](../../../tools/libc_apps_hosttest.sh) |
 | [libc_apps_hosttest.sh](../../../tools/libc_apps_hosttest.sh) | Teste de host de userland/libsystem/libc_apps.c. | build.sh |

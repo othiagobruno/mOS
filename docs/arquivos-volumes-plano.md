@@ -71,6 +71,27 @@ de host passando (o build do projeto fica para o fim, pela fila `build-final.sh`
 | 8 Instalador .pkg | ✅ `/usr/sbin/installer`, `/usr/sbin/pkgutil`, motor `userland/pkg/pkgengine.c` (`docs/pkg-instalador.md`); teste 30 + pacote real. |
 | 7 .dmg e hdiutil | 🟡 `/usr/bin/hdiutil` Mach-O + `userland/pkg/udif.c` (leitor e escritor UDIF) + `volfmt.c` (HFS+/HFSX/FAT32); teste 52 (`tools/hdiutil_test.sh`). Falta UDRW gravável no kernel (`create -srcfolder`), UDSP/sparsebundle, AES, compact. |
 | 5, 6, 10, 11 | a fazer (desenho abaixo) |
+| Bibliotecas de arquivo | ✅ libarchive, libcompression, DiskArbitration, NetFS e FSEventStreamShow (13/dez/2026, seção abaixo). |
+
+## Bibliotecas de arquivo (13/dez/2026)
+
+O que entrou, e onde cada parte foi medida. Nada disto rodou no QEMU: só compilação com as flags do libSystem e
+testes de host no macOS arm64.
+
+| Biblioteca | Arquivo | O que faz | Medido |
+|---|---|---|---|
+| libarchive.2.dylib | `userland/libsystem/libarchive_mos.c` | os 427 símbolos do `.tbd` do SDK. Leitura em fluxo de tar (ustar/pax/GNU), zip (diretório central ou cabeçalhos locais sem seek), cpio newc/odc, ar e raw, com filtros gzip/bzip2/xz/lzma/lz4 em pilha. Escrita dos mesmos formatos e filtros. `archive_write_disk` (modo, datas, dono, flags, xattr, quarentena, AppleDouble, SECURE_*), `archive_read_disk`, `archive_match` | `tools/libarchive_mos_test.sh`: **420/420** no macOS, com a matriz formato × filtro nos quatro sentidos contra o `/usr/lib/libarchive.2.dylib` e com tar/zip/unzip/ditto/cpio/ar do host. No Linux só compilou (não ligou nem rodou) |
+| libcompression | `userland/frameworks/libcompression/compression.c` | LZ4 no quadro `bv41` da Apple, stream em pedaços, retorno com dst pequeno igual ao do macOS | `tools/compression_mac_test.sh`: **208/208** contra o `/usr/lib/libcompression.dylib` |
+| DiskArbitration | `userland/libsystem/diskarb.c` | todos os símbolos do `.tbd`: variantes com bloco, Idle/DiskListComplete, `DACopyAllDiskDescriptions`, `DADissenterGetProcessID`, as constantes novas com os textos do macOS (lidos no DiskArbitration do host) | `tools/diskarb_test.sh`: **32/32** no host (CF e volumes falsos) |
+| NetFS | `userland/libsystem/netfs.c` | stub honesto: sem SMB/AFP/NFS/WebDAV no mOS, `NetFSMountURLSync/Async` devolvem ENOTSUP e não chamam o bloco; `NetFSGetSupportedSchemes` é a lista vazia | só compilação; o carregador passou a aceitar `NetFS.framework` (`kernel/compat/macho.c`) |
+| FSEvents | `userland/libsystem/fsevents_core.inc` | `FSEventStreamShow` (o estado do stream no stderr) | só compilação. O `tools/fseventstest.c` não compila no macOS (`st_mtim`), roda só no Linux |
+
+Ficam de fora, com falha explícita: os formatos 7z/rar/xar/iso9660/cab/lha/warc/mtree e os filtros
+zstd/compress/lzip/lzop/uu no libarchive, zip criptografado e `archive_seek_data`; os callbacks de aprovação,
+peek e saída do DiskArbitration (não há `diskarbitrationd`, então ninguém pede aprovação); o probe e o FSKit
+(`DADiskProbeWithBlock`/`DADiskSetFSKitAdditions` devolvem `kDAReturnUnsupported`). As classes e o protocolo
+Swift do FSKit.framework (`FSUnaryFileSystem`, `FSVolume`...) não existem: um módulo FSKit precisa do
+`fskitd` e de extensões, que o mOS não tem.
 
 ## O que falta, em detalhe
 

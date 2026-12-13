@@ -477,6 +477,8 @@ cc -O2 -I"$ROOT/userland/third_party/zlib" \
 else
     echo "compression no ELF: pulado (host $(uname -s) $(uname -m); os objetos são ELF x86_64)"
 fi
+echo "==> libcompression contra o /usr/lib/libcompression.dylib (teste de host, só no macOS)"
+ht "$ROOT/tools/compression_mac_test.sh" ht_bash "$OUT/compression-mac-test"
 echo "==> libm (musl 1.2.5, MIT; teste de host contra a glibc)"
 bash "$ROOT/tools/build-libm-musl.sh" "$ZIG" x86_64 "$OUT/libm-x86" "$JOBS"
 mapfile -t LIBM_OBJS < "$OUT/libm-x86/objs.txt"
@@ -545,7 +547,7 @@ echo "==> NaturalLanguage: NLTokenizer/NLTagger (teste de host; só no macOS, co
 ht "$ROOT/tools/naturallanguage_host_test.sh" ht_bash "$OUT/naturallanguage-host-test"
 echo "==> libresolv: ns_initparse/ns_parserr (teste de host)"
 ht "$ROOT/tools/resolv_ns_test.sh" ht_bash "$OUT/resolv-ns-test"
-echo "==> libarchive do mOS: tar gzip/bzip2 contra o tar do host (teste de host)"
+echo "==> libarchive do mOS: tar/zip/cpio/ar com filtros, disco e match, contra o libarchive e as ferramentas do host (teste de host)"
 ht "$ROOT/tools/libarchive_mos_test.sh" ht_bash "$OUT/libarchive-mos-test"
 echo "==> libbz2 do mOS: compressor (bzip2_enc.c) contra o libbz2 do host (teste de host)"
 ht "$ROOT/tools/bzip2_enc_hosttest.sh" ht_bash "$OUT/bzip2-enc-hosttest"
