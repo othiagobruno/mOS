@@ -19,6 +19,7 @@
 #include "fs.h"
 #include "vmcomp.h"
 #include "vmpolicy.h"
+#include "crypto.h"
 
 #define PTE_P  1ULL
 #define PTE_RW 2ULL
@@ -2940,7 +2941,23 @@ static void fill_stat(vnode_t *v, mos_stat_t *st) {
 }
 
 /* /dev/null: não existe no VFS; open aceita, write descarta, read dá fim de arquivo (o git exige) */
-static bool is_devnull(const char *path) { return !strcmp(path, "/dev/null"); }
+/* /dev/null: não existe no VFS; open aceita, write descarta, read dá fim de arquivo (o git exige).
+ * /dev/urandom e /dev/random: idem, mas read entrega bytes do CSPRNG do kernel (o Chromium abre /dev/urandom com
+ * O_CLOEXEC no início e derruba o processo com CHECK se o open falhar; o kcseal e o SQLite também o leem). */
+static bool is_devrandom(const char *path) { return !strcmp(path, "/dev/urandom") || !strcmp(path, "/dev/random"); }
+static bool is_devnull(const char *path) { return !strcmp(path, "/dev/null") || is_devrandom(path); }
+/* read de /dev/urandom: em blocos, para não alocar o tamanho pedido inteiro */
+static i64 devrandom_read(process_t *p, u64 buf, u64 len) {
+    u8 tmp[256]; u64 done = 0;
+    while (done < len) {
+        usize n = (usize)MIN(len - done, (u64)sizeof tmp);
+        crypto_random(tmp, n);
+        if (!uvm_copy_out(p, buf + done, tmp, n)) { memset(tmp, 0, sizeof tmp); return done ? (i64)done : -MOS_EFAULT; }
+        done += n;
+    }
+    memset(tmp, 0, sizeof tmp);
+    return (i64)done;
+}
 
 /* diagnóstico: com /Sistema/Biblioteca/rastrear-munmap na imagem, o SYS_MMAP e o SYS_MUNMAP registram cada faixa no log
  * serial ("mm: ..."), para casar uma "falta em" na área de mmap com quem criou e quem tirou a faixa */
@@ -3869,6 +3886,7 @@ static u64 proc_syscall_(int_frame_t *f) {
             return sched_switch(f);
         }
         if (fd_get(p, a) < 0 || (p->fds[a].flags & MOS_O_WRONLY)) { r = -MOS_EBADF; break; }
+        if (is_devrandom(p->fds[a].path)) { r = devrandom_read(p, b, c); break; }
         if (is_devnull(p->fds[a].path)) { r = 0; break; }   /* /dev/null: sempre fim de arquivo */
         vnode_t *v = fd_vnode(p, (int)a);
         if (!v) { r = -MOS_ENOENT; break; }
@@ -3883,6 +3901,7 @@ static u64 proc_syscall_(int_frame_t *f) {
     case SYS_PREAD: {
         if (fd_get(p, a) < 0 || p->fds[a].pipe || p->fds[a].pty || p->fds[a].kind == FD_UNIX) { r = fd_get(p, a) < 0 ? -MOS_EBADF : -MOS_ESPIPE; break; }
         if (p->fds[a].flags & MOS_O_WRONLY) { r = -MOS_EBADF; break; }
+        if (is_devrandom(p->fds[a].path)) { r = devrandom_read(p, b, c); break; }
         if (is_devnull(p->fds[a].path)) { r = 0; break; }
         vnode_t *v = fd_vnode(p, (int)a);
         if (!v) { r = -MOS_ENOENT; break; }

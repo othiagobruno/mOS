@@ -780,14 +780,57 @@ void *bsearch(const void *key, const void *base, size_t n, size_t sz, int (*cmp)
 static u64 rng_state = 1;
 void srand(unsigned s) { rng_state = s ? s : 1; }
 int rand(void) { rng_state = rng_state * 1103515245 + 12345; return (int)((rng_state >> 16) & 0x7FFFFFFF); }
-static u64 xs = 0x9E3779B97F4A7C15ULL;
-u32 arc4random(void) {
-    if (xs == 0x9E3779B97F4A7C15ULL) xs ^= (u64)SYS0(SYS_TIME) * 0x2545F4914F6CDD1DULL + (u64)SYS0(SYS_UNIXTIME);
-    xs ^= xs << 13; xs ^= xs >> 7; xs ^= xs << 17;
-    return (u32)(xs >> 16);
+/* arc4random: bytes do CSPRNG do kernel (/dev/urandom, DRBG ChaCha20). Antes era um xorshift semeado com o relógio,
+ * e o CCRandomGenerateBytes e o SecRandomCopyBytes saíam dele: o BoringSSL do Chromium tira dali as chaves do TLS.
+ * Reserva de 512 bytes por processo, sob trava (várias threads), descartada no fork (o filho não repete os bytes do
+ * pai) e apagada à medida que é usada. O fd é aberto e fechado a cada recarga: o Chromium fecha fds herdados em massa e
+ * um fd guardado poderia virar outro arquivo. */
+int getpid(void);
+static volatile int a4_lk;
+static u8 a4_pool[512];
+static u32 a4_avail;
+static int a4_pid;
+static int a4_fill(void) {
+    int fd = open("/dev/urandom", 0x1000000 /* O_RDONLY | O_CLOEXEC */);
+    if (fd < 0) return -1;
+    size_t got = 0;
+    while (got < sizeof a4_pool) {
+        ssize_t k = read(fd, a4_pool + got, sizeof a4_pool - got);
+        if (k <= 0) break;
+        got += (size_t)k;
+    }
+    close(fd);
+    if (got < sizeof a4_pool) return -1;
+    a4_avail = sizeof a4_pool;
+    return 0;
 }
-u32 arc4random_uniform(u32 n) { return n ? arc4random() % n : 0; }
-void arc4random_buf(void *buf, size_t n) { u8 *b = buf; while (n--) *b++ = (u8)arc4random(); }
+void arc4random_buf(void *buf, size_t n) {
+    u8 *o = buf;
+    while (__atomic_exchange_n(&a4_lk, 1, __ATOMIC_ACQUIRE)) __asm__ volatile("pause");
+    int pid = getpid();
+    if (pid != a4_pid) { memset(a4_pool, 0, sizeof a4_pool); a4_avail = 0; a4_pid = pid; }
+    while (n) {
+        if (!a4_avail && a4_fill() < 0) {
+            /* sem /dev/urandom (kernel antigo): não devolve bytes previsíveis em silêncio */
+            __atomic_store_n(&a4_lk, 0, __ATOMIC_RELEASE);
+            abort();
+        }
+        u32 take = n < a4_avail ? (u32)n : a4_avail;
+        u8 *src = a4_pool + sizeof a4_pool - a4_avail;
+        memcpy(o, src, take);
+        memset(src, 0, take);
+        a4_avail -= take; o += take; n -= take;
+    }
+    __atomic_store_n(&a4_lk, 0, __ATOMIC_RELEASE);
+}
+u32 arc4random(void) { u32 v; arc4random_buf(&v, sizeof v); return v; }
+/* sem viés de módulo (como o da Apple): rejeita os valores abaixo de 2^32 mod n */
+u32 arc4random_uniform(u32 n) {
+    if (n < 2) return 0;
+    u32 min = (u32)(-n) % n, r;
+    do r = arc4random(); while (r < min);
+    return r % n;
+}
 
 char *getenv(const char *name) {
     size_t n = strlen(name);

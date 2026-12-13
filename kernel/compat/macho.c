@@ -2899,12 +2899,22 @@ static bool macho_load_locked(process_t *p, const u8 *img, usize len, const char
     if (K->n > 1) kprintf("macho: %d imagens carregadas (executável + bibliotecas do bundle)\n", K->n);
 #ifdef MOS_HOST_TEST
     if (getenv("MACHOTEST_MAP"))
+#else
+    /* diagnóstico (/Sistema/Biblioteca/dyld-registrar): o mapa das imagens, para simbolizar um rip da serial.
+     * Endereço no arquivo = endereço na serial - início + vmin (o vmin também sai na linha). */
+    if (vfs_lookup("/Sistema/Biblioteca/dyld-registrar"))
+#endif
         for (int i = 0; i < K->n; i++) {
+#ifdef MOS_HOST_TEST
             const char *s = strrchr(K->im[i]->path, '/');
             kprintf("  %012llx-%012llx %s (ObjC: %d seções)\n", (unsigned long long)K->im[i]->base,
                     (unsigned long long)(K->im[i]->base + K->im[i]->mo.vmax - K->im[i]->mo.vmin), s ? s + 1 : K->im[i]->path, K->im[i]->mo.nobjc);
-        }
+#else
+            kprintf("macho: mapa %012llx-%012llx vmin %llx %s\n", (unsigned long long)K->im[i]->base,
+                    (unsigned long long)(K->im[i]->base + K->im[i]->mo.vmax - K->im[i]->mo.vmin),
+                    (unsigned long long)K->im[i]->mo.vmin, K->im[i]->path);
 #endif
+        }
     if (K->nabsent) kprintf("macho: modo experimental, %d biblioteca(s) do sistema ausente(s) (ex.: %s)\n", K->nabsent, K->absent);
 
     usize area, inits_off, objc_off;

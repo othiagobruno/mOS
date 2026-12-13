@@ -979,7 +979,29 @@ int mlock(const void *a, size_t len) { (void)a; (void)len; return 0; }
 /* aleatoriedade (CommonCrypto faz parte do libSystem) */
 int CCRandomGenerateBytes(void *buf, size_t n) { arc4random_buf(buf, n); return 0; }
 #include "entropy_hw.inc"
-int getentropy(void *buf, size_t n) { return kc_hwentropy(buf, n); }
+/* getentropy: RDSEED/RDRAND e, sem eles (CPU antiga, VM sem o recurso), o /dev/urandom do kernel (DRBG ChaCha20). No
+ * macOS ele não falha com até 256 bytes; o Chromium/Electron aborta ("getentropy() failed") se falhar. A chave do
+ * Keychain não passa por aqui: o kcseal.inc chama o kc_hwentropy direto e continua exigindo a fonte de hardware. */
+int open(const char *path, int flags, ...);
+int close(int fd);
+ssize_t read(int fd, void *buf, size_t n);
+int getentropy(void *buf, size_t n) {
+    if (n > 256) { cx_errno = CX_EIO; return -1; }
+    if (!n) return 0;
+    if (!buf) { cx_errno = CX_EINVAL; return -1; }
+    if (kc_hwentropy(buf, n) == 0) return 0;
+    int fd = open("/dev/urandom", 0x1000000 /* O_RDONLY | O_CLOEXEC */);
+    if (fd < 0) { memset(buf, 0, n); cx_errno = CX_EIO; return -1; }
+    size_t got = 0;
+    while (got < n) {
+        ssize_t k = read(fd, (char *)buf + got, n - got);
+        if (k <= 0) break;
+        got += (size_t)k;
+    }
+    close(fd);
+    if (got < n) { memset(buf, 0, n); cx_errno = CX_EIO; return -1; }
+    return 0;
+}
 int SecRandomCopyBytes(void *rnd, size_t n, void *buf) { (void)rnd; arc4random_buf(buf, n); return 0; }
 
 /* libdispatch (semáforos, dispatch_time, retain/release): dispatch.c */
