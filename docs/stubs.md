@@ -96,7 +96,7 @@ Uma linha, fora de `third_party` e fora de `sys_zerados.c`. Métodos de amostra 
 | <!--n:total-swiftui-->46<!--/n--> | `userland/libsystem/swiftui_imports.c` | Interface | SwiftUI importado por Claude, ChatGPT e WhatsApp liga e não desenha. Lista no anexo. |
 | 31 | `kernel/stubs.c` | Kernel | Áudio, rede, ping e DHCP fracos (`weak`): o subsistema real, se existir, substitui. |
 | 6 | `userland/libsystem/vscode_frameworks.c` | Interface | Símbolos de framework do VS Code que só retornam vazio. |
-| 5 | `userland/libsystem/posixmore.c` | a definir | `endservent`, `getservent` (NULL), `sync`, `gethostid` (0), utmpx. |
+| 2 | `userland/libsystem/posixmore.c` | igor | `sync` (vazio) e `gethostid` (0, que também é o valor padrão do macOS). Os serviços e o utmpx deixaram de ser stub em 13 dez. 2026 ([igor-frente.md](igor-frente.md)). |
 | 4 | `userland/libsystem/chrome.c` | Interface | Kill ring do AppKit (`_NSInitializeKillRing` e vizinhos). |
 | 4 | `kernel/arch/cpu.c` | Kernel | Entradas de CPU vazias ou que retornam 0. |
 | 2 | `userland/libsystem/vscode_media.c` | Interface | `MIDIGetNumberOfSources` e `MIDIGetNumberOfDestinations` devolvem 0. |

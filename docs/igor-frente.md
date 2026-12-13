@@ -43,9 +43,32 @@ Dono: Igor (`igor`, `TIME.md`). Este arquivo é o plano e o estado honesto da fr
 | Instalador dual boot (Ubuntu) | `tools/instalar-dual-boot.py`, doc `docs/dual-boot.md` | `tools/instalar-dual-boot-teste.sh` 23/23 (ESP simulada, stubs de efibootmgr/GRUB, imagem real do mkimg lida pelo mtools sem root) | ok no host; **nada gravado no disco do Thiago** |
 | Nomes longos da imagem em UTF-16 | `tools/mkimg.c` (`name_utf16`) | `tools/mkimg-nomes-teste.sh` 13/13 (antes 4/13) | ok |
 
+## Pendências gerais do libSystem (13 dez. 2026, branch `claude/pend-igor`)
+
+As lacunas de `docs/lacunas/igor.md` são de 17 nov. 2026. Elas foram conferidas uma a uma contra os exports do
+`build/libSystem.mos` de referência. A maior parte dos símbolos de framework da Apple que o arquivo lista já é
+exportada. O resto do arquivo vem de frameworks privados dos próprios apps (OfficeArt, `mso*`, Qt3D). Esses não são
+lacunas do mOS.
+
+| Entrega | Onde | Teste | Resultado |
+|---|---|---|---|
+| O carregador aceita os frameworks e as `/usr/lib/*.dylib` que o libSystem já implementa. Antes recusava o processo com "requer X" | `kernel/compat/macho.c` (`fw_corpus`, `usrlib`), espelho em `tools/machocheck.c` | `macho.c` compilado com as flags do kernel e do teste de host; `machocheck` nos binários x86_64 de `/usr/bin` do host (less, top, bc, nano, vim) | compila. Os `libncurses.5.4` (51/0 ausentes) e `libpanel` (7/0) resolvem. O `libedit` nativo (`el_*`, `history*`) ainda falta |
+| DataDetectorsCore: links, e-mails e telefones | `userland/libsystem/datadetectors.c` | `tools/datadetectors_hosttest.c`, no host macOS | 35/35. Endereço, data e evento não são detectados |
+| FontServices: faces de sfnt/OTTO/ttcf com checagem de limites | `userland/libsystem/fontservices.c` | `tools/fontservices_hosttest.c` com Inter, Noto Sans JP e uma ttcf montada no teste | 18/18. WOFF/WOFF2 dão array vazio |
+| MobileDevice | `userland/libsystem/mobiledevice.c` | só compilação (x86_64 e arm64) | **stub honesto**: sem usbmuxd, nenhum aparelho aparece. A assinatura de notificação dá sucesso e o callback nunca vem |
+| `MDLVertexAttribute*`, `APSEnvironment*`, `NSFileProviderInitialPageSortedBy*` | `modelio.c`, `applepush.c`, `fileprovider.c` | só compilação | são constantes com os valores do macOS. As páginas do FileProvider são NSData estáticos com bytes próprios do mOS |
+| `getservent`/`getservbyname`/`getservbyport` | `posixmore.c` (os stubs de `vscode_libc.c` saíram) | trecho extraído e comparado com o `getservbyname` do macOS para 13 serviços | ok, 65 entradas |
+| utmpx: `BOOT_TIME` e `USER_PROCESS` do console, `getutxid`, `getutxline`, `pututxline` (EPERM) | `posixmore.c` | trecho extraído, com os offsets e o `sizeof` comparados com o `<utmpx.h>` do macOS | ok. O wtmp continua vazio |
+| `_objc_msgForward_stret` encaminha. Antes zerava 32 bytes | `objc_forward.S`, `objc_forward.c` | caso novo em `tools/nsexc_forward_hosttest.c`, ramo x86_64 | compila e liga com `clang -arch x86_64`. **Não executado**: o Rosetta deste Mac travou até num hello world. Roda no `tools/build.sh` do Linux |
+
+Nenhum item acima rodou na VM, e o build completo não foi feito.
+
 ## Falta
 
 - Terminar a varredura dos 300 (a trava pesada é compartilhada; um app por vez) e refazer as que falharam.
 - Mandar a cada dono a lista dele (`docs/lacunas/<dono>.md`).
 - Build final pela fila, uma vez, com a frente pronta; depois a simulação do instalador contra o `build/mOS.img` real e,
   só com a confirmação do Thiago, a gravação na ESP.
+- libSystem: API nativa do `libedit` (`el_init`, `el_gets`, `el_set`, `el_end`, `el_source`, `history_init`, `history`,
+  `history_end`). O `less`, o `bc` e o `python3` do macOS importam essa API. A API do readline já existe.
+- libSystem: `sync()` continua vazio. O kernel não tem um flush global exposto ao processo.

@@ -39,11 +39,15 @@ arm64); o staging do Cursor deixa caminhos com mais de 260 caracteres que o `bui
 
 ## 3. Achados no libSystem x86 (fora do tradutor, vistos pelo teste de referência)
 
-- O printf lê `long double` (80 bits no x86_64) como 8 bytes e desalinha os argumentos seguintes (`%Lf`).
-- O NSInvocation x86 não passa argumentos na pilha (mais de 6 inteiros ou 8 FP): o item "NSInvocation com 16
-  argumentos" falha só no x86. A versão arm64 (`foundation_extra.c` + `ffi_arm64.S`) mostra o caminho.
-- `qsort_r` é por inserção (O(n²)); o `qsort_b` de `vscode_libc.c` usa uma variável global com trava (uma exceção no
-  comparador deixa a trava presa).
+Os três já estão resolvidos no código. Isso foi conferido por leitura em 13 dez. 2026 (frente igor). Nenhum teste
+foi rodado de novo nessa conferência.
+
+- ~~O printf lê `long double` como 8 bytes (`%Lf`).~~ O `stdio.c` marca `L` como `long double` (linha 447) e lê 16
+  bytes no x86_64 e 8 no arm64 (linhas 531–535, com os `_Static_assert` do topo).
+- ~~O NSInvocation x86 não passa argumentos na pilha.~~ O `foundation_extra.c:399` chama `cx_sysv_invoke` do
+  `ffi_x64.c`, que põe na pilha o que não cabe nos registradores (`stack_put`, `put_int`, `put_fp`).
+- ~~`qsort_r` por inserção e `qsort_b` com trava global.~~ Os dois agora são o heapsort do `sortb.c`, O(n log n), sem
+  buffer e sem trava. O comentário em `vscode_libc.c:865` registra a troca.
 
 ## 4. Regras para quem mexe no `userland/libsystem` (senão o build arm64 quebra)
 
