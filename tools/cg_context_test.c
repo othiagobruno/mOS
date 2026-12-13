@@ -6,6 +6,8 @@
  *     (e cgpdf.c, pdf_core.c, cg_consumer.c compilados igual ao coregraphics.c; ct_outline.c com -DCT_HOST)
  *     userland/libsystem/cg_raster.c userland/libsystem/cgimage_crop.c -DCS_HOST userland/libsystem/colorsync.c -lm -lz \
  *     -o /tmp/cg_context_test && /tmp/cg_context_test
+ * No macOS (Mach-O põe '_' na frente dos nomes C): o teste com -D__CFConstantStringClassReference=_CFConstantStringClassReference
+ * e um .c a mais com kCFTypeArrayCallBacks, kCFTypeDictionary{Key,Value}CallBacks e CGColorRetain/CGColorRelease vazios.
  */
 #include <math.h>
 #include <stdint.h>
@@ -613,6 +615,38 @@ int main(void) {
         void *sc = ctx();
         CGContextDrawShading(sc, sh);
         CHECK(px(sc, 1, 32)[0] < 10 && px(sc, 62, 32)[0] > 245 && px(sc, 32, 32)[0] > 110 && px(sc, 32, 32)[0] < 145, "DrawShading axial: rampa de vermelho");
+        CGContextRelease(sc);
+
+        /* shading cônico (SPI): o vermelho segue o ângulo em volta do centro, a partir do eixo x, no sentido anti-horário */
+        void *CGShadingCreateConic(void *, CGPoint, double, void *);
+        CGPoint cc = {32, 32};
+        void *shc = CGShadingCreateConic(CGColorSpaceCreateDeviceRGB(), cc, 0, fn);
+        sc = ctx();
+        CGContextDrawShading(sc, shc);
+        int up = px(sc, 32, 4)[0], left = px(sc, 4, 31)[0], down = px(sc, 32, 60)[0];
+        CHECK(shc && abs(up - 63) < 6 && abs(left - 127) < 6 && abs(down - 192) < 6, "DrawShading cônico: 90°, 180° e 270° viram 1/4, 1/2 e 3/4");
+        CGContextRelease(sc);
+
+        /* CGStyle (SPI do WebKit): a sombra do estilo é a mesma de CGContextSetShadowWithColor; NULL tira */
+        typedef struct { uint32_t version; double azimuth, altitude, height, radius, saturation; } shadow_style;
+        void *CGStyleCreateShadow2(CGSize, double, void *);
+        int CGStyleGetType(const void *);
+        const void *CGStyleGetData(const void *);
+        void *CGStyleGetColor(const void *);
+        void CGContextSetStyle(void *, void *);
+        CGSize soff = {4, -4};
+        void *stl = CGStyleCreateShadow2(soff, 0, cx_color(0, 0, 0, 1));
+        const shadow_style *sd = CGStyleGetData(stl);
+        CHECK(stl && CGStyleGetType(stl) == 1 && CGStyleGetColor(stl) && sd && fabs(sd->azimuth + 45) < 1e-9 && fabs(sd->height - sqrt(32)) < 1e-9,
+              "CGStyleCreateShadow2: tipo sombra, cor, azimute −45° e altura √32");
+        sc = ctx();
+        CGContextSetStyle(sc, stl);
+        red(sc);
+        cx_bm_fill_rect(sc, 10, 40, 10, 10);
+        CHECK(px(sc, 22, 64 - 38)[3] == 255 && px(sc, 22, 64 - 38)[0] == 0, "CGContextSetStyle: sombra dura deslocada (4,−4)");
+        CGContextSetStyle(sc, 0);
+        cx_bm_fill_rect(sc, 40, 10, 10, 10);
+        CHECK(px(sc, 52, 64 - 8)[3] == 0, "CGContextSetStyle(NULL) tira a sombra");
         CGContextRelease(sc);
 
         /* texto: ShowGlyphsAtPoint usa a fonte do contexto e anda a posição */
