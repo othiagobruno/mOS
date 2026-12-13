@@ -540,7 +540,7 @@ int http_poll(http_req_t *r) {
         switch (p->phase) {
         case P_RESOLVE: {
             int d = dns_resolve(p->host, &p->ip);
-            if (d < 0) return fail(r, "não foi possível resolver %s", p->host);
+            if (d < 0) return fail(r, "não foi possível resolver %s: %s", p->host, dns_error(p->host));
             if (d == 0) {
                 if (now > p->deadline) return fail(r, net_configured() ? "tempo esgotado ao resolver %s" : "sem conexão de rede (%s)", p->host);
                 return 0;

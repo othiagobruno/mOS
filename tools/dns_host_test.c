@@ -8,7 +8,8 @@
  *   4. NXDOMAIN é definitivo (sem ir ao secundário) e fica no cache negativo;
  *   5. resposta vinda de outro endereço, com outro nome ou outro tipo é ignorada (falsificação);
  *   6. CNAME seguido até o A; AAAA;
- *   7. lista do DHCP com repetidos e zeros.
+ *   7. lista do DHCP com repetidos e zeros;
+ *   8. motivo da falha para o usuário (dns_error) e cache negativo curto para falha de servidor ou tempo esgotado.
  *
  *   cc -std=gnu11 -DMOS_HOST_TEST -Ikernel/include -Itools tools/dns_host_test.c kernel/net/dns.c \
  *       -o /tmp/dns-host && /tmp/dns-host
@@ -95,6 +96,11 @@ static void reply(int i, u32 from, int rcode, u16 type, const void *rdata, u16 r
 static void reply_a(int i, u32 from, u32 ip, u32 ttl) {
     u8 a[4] = {(u8)(ip >> 24), (u8)(ip >> 16), (u8)(ip >> 8), (u8)ip};
     reply(i, from, 0, 1, a, 4, ttl, NULL, 0);
+}
+
+static int has(const char *s, const char *sub) {
+    for (; *s; s++) { const char *a = s, *b = sub; while (*a && *b && *a == *b) { a++; b++; } if (!*b) return 1; }
+    return 0;
 }
 
 static int fails, passes;
@@ -200,6 +206,33 @@ int main(void) {
     check("um servidor só: SERVFAIL repete uma vez", nsent == 2 && sent[1].dst == S3);
     reply(1, S3, 2, 0, NULL, 0, 0, NULL, 0);
     check("um servidor só: 2º SERVFAIL falha", dns_resolve("unico.example", &ip) == -1 && nsent == 2);
+
+    /* 8. motivo da falha e cache negativo */
+    check("SERVFAIL: motivo é o servidor", has(dns_error("unico.example"), "não conseguiram"));
+    nsent = 0;
+    dns_resolve("typo.example", &ip);
+    reply(0, S3, 3, 0, NULL, 0, 0, NULL, 0);
+    check("NXDOMAIN: motivo diz que o nome não existe", has(dns_error("typo.example"), "não existe"));
+    nsent = 0;
+    dns_resolve("so-v6.example", &ip);
+    reply(0, S3, 0, 0, NULL, 0, 0, NULL, 0);                /* NOERROR sem resposta A */
+    check("sem registro A: motivo diz que falta o endereço IPv4", dns_resolve("so-v6.example", &ip) == -1 &&
+          has(dns_error("so-v6.example"), "não tem endereço IPv4"));
+    nsent = 0;
+    dns_resolve("caiu.example", &ip);
+    advance(15500);                                        /* envios em 0; 1,5; 4,5; 9 s; desiste em 15 s */
+    check("ninguém responde: falha depois das tentativas", dns_resolve("caiu.example", &ip) == -1 && nsent == 4);
+    check("ninguém responde: motivo é tempo esgotado", has(dns_error("caiu.example"), "não responderam"));
+    advance(2100);
+    check("tempo esgotado fica só 2 s no cache negativo", dns_resolve("caiu.example", &ip) == 0 && nsent == 5);
+    nsent = 0;
+    dns_resolve("typo2.example", &ip);
+    reply(0, S3, 3, 0, NULL, 0, 0, NULL, 0);
+    advance(2100);
+    check("NXDOMAIN continua no cache negativo depois de 2 s", dns_resolve("typo2.example", &ip) == -1);
+    advance(8000);
+    check("NXDOMAIN sai do cache negativo depois de 10 s", dns_resolve("typo2.example", &ip) == 0);
+    check("nome nunca consultado: motivo genérico", has(dns_error("outro.example"), "falha na resolução"));
 
     printf("dns-host: %d/%d\n", passes, passes + fails);
     return fails ? 1 : 0;

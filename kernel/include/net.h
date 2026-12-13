@@ -57,6 +57,7 @@ bool ip6_has_global_route(void);             /* endereço global + roteador padr
 /* DNS (assíncrono): 1 resolvido, 0 pendente, -1 falha */
 int dns_resolve(const char *host, u32 *ip);
 int dns_resolve6(const char *host, u8 *ip16);  /* registros AAAA */
+const char *dns_error(const char *host);       /* motivo da falha, em texto para o usuário */
 
 /* ICMP echo */
 bool icmp_ping_send(u32 ip, u16 seq);
