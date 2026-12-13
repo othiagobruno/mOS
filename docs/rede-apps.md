@@ -222,3 +222,12 @@ Ainda não ligado a nenhuma API pública: isso entra nas etapas 2–4.
   decodificados. Erros: `kCFStreamErrorDomainHTTP` (-1 resposta inválida, -2 laço de redirect, -3 URL inválida), POSIX,
   NetDB e SSL. Corpo em fluxo não volta: redirect 307/308 com corpo em fluxo falha.
 - `CFHost`: sem cliente, resolve na hora; com cliente, num fio, e o callback chega no run loop agendado.
+
+### Resolvedor DNS do kernel (13 dez.)
+
+`kernel/net/dns.c` guarda até 3 servidores da opção 6 do DHCP (antes só o primeiro). Cada nova tentativa de uma consulta
+vai ao servidor seguinte: um primário fora do ar resolve pelo secundário na 2ª tentativa (1,5 s), e SERVFAIL/REFUSED
+mandam a consulta ao próximo na hora, em vez de deixar o nome em falha por 10 s. Só o NXDOMAIN encerra na primeira
+resposta. A resposta só vale se vier do servidor consultado e ecoar o nome e o tipo da pergunta (antes bastava o id de
+16 bits). Teste: `tools/dns_host_test.c` (24/24, no `tools/build.sh`), o `dns.c` real contra servidores falsos.
+

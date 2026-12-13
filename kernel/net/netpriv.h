@@ -71,6 +71,7 @@ void dhcp_init(void);
 void dhcp_tick(u64 now);
 void dns_init(void);
 void dns_tick(u64 now);
+void dns_set_servers(const u32 *list, int n);   /* opção 6 do DHCP, em ordem */
 void tcp_input(u32 src, u32 dst, const u8 *seg, u16 len);
 void tcp_tick(u64 now);
 void udp_input(u32 src, u32 dst, const u8 *pkt, u16 len);
