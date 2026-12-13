@@ -1055,8 +1055,6 @@ int ldap_result(void *ld, int msgid, int all, void *timeout, void **res) { (void
 int ldap_count_entries(void *ld, void *res) { (void)ld; (void)res; return -1; }
 int _SLPSSetFrontProcessWithOptions(const void *psn, u32 wid, u32 mode) { (void)psn; (void)wid; (void)mode; return 0; }
 int SLPSPostEventRecordTo(const void *psn, const u8 *bytes) { (void)psn; (void)bytes; return 0; }
-i32 hv_vcpu_read_fpstate(u32 vcpu, void *buf, size_t n) { (void)vcpu; (void)buf; (void)n; return (i32)0xfae9400f; }
-i32 hv_vcpu_write_fpstate(u32 vcpu, const void *buf, size_t n) { (void)vcpu; (void)buf; (void)n; return (i32)0xfae9400f; }
 int pm_sample_task(u32 task, void *out, u64 now, u32 flags) { (void)task; (void)now; (void)flags; if (out) memset(out, 0, 64); return 5; }   /* KERN_FAILURE */
 double pm_energy_impact(const void *sample) { (void)sample; return 0.0; }
 void exsltRegisterAll(void) {}
