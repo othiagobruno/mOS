@@ -51,7 +51,12 @@ surface_t BGRA do tamanho da vista  ──PAINT──▶  buffer do app  ──c
 | KVO | `title`, `URL`, `loading`, `estimatedProgress`, `canGoBack`, `canGoForward`, `hasOnlySecureContent` |
 | Outros | `findString:withConfiguration:`, `takeSnapshotWithConfiguration:`, `pageZoom`, `magnification`, `drawsBackground`, `customUserAgent`, `WKWebsiteDataStore`, `WKHTTPCookieStore` (sobre o `NSHTTPCookieStorage`), `WKContentRuleListStore` (valida e guarda) |
 | WebKit1 | `WebView` (subclasse do `WKWebView`), `WebFrame`, `WebDataSource`, `WebPreferences`, `stringByEvaluatingJavaScriptFromString:`, `frameLoadDelegate` e `policyDelegate` |
-| Arquivo web | `WebArchive` e `WebResource`: plist `WebMainResource` / `WebSubresources` / `WebSubframeArchives`. `data` grava XML; `initWithData:` lê XML e bplist. Não é um `.webarchive` binário idêntico ao da Apple |
+| Arquivo web | `WebArchive` e `WebResource`: plist `WebMainResource` / `WebSubresources` / `WebSubframeArchives`. `data` grava XML; `initWithData:` lê XML e bplist. Não é um `.webarchive` binário idêntico ao da Apple. `createWebArchiveDataWithCompletionHandler:` guarda o doctype e o `outerHTML` do documento como recurso principal, sem sub-recursos |
+| PDF | `createPDFWithConfiguration:` é raster: a pintura do motor (a página inteira, até 16384 pt de altura, ou o `rect` pedido) vira um PDF de uma página pelo `CGPDFContext`, com fundo branco salvo `allowTransparentBackground`. O texto do PDF não é selecionável |
+| Download | `WKDownload` sobre o `NSURLSession` do sistema: `startDownloadUsingRequest:`, `resumeDownloadFromResumeData:` (recomeça do início) e a política `WKNavigationActionPolicyDownload` (`navigationAction:didBecomeDownload:`); o delegate escolhe o destino em `decideDestinationUsingResponse:suggestedFilename:completionHandler:` e recebe `downloadDidFinish:` ou `didFailWithError:resumeData:` |
+| DOM do WebKit1 | Além de `DOMNode`/`DOMElement`/`DOMHTMLElement`, pela etiqueta: `DOMHTMLDivElement`, `DOMHTMLPreElement`, `DOMHTMLTableElement` (`rows`, `tBodies`, `insertRow:`/`deleteRow:`, `createTHead`...), `DOMHTMLTableSectionElement`, `DOMHTMLTableRowElement` (`cells`, `rowIndex`, `insertCell:`) e `DOMHTMLTableCellElement`, sobre o JS da vista |
+| Swift | `libswiftWebKit.dylib` (`userland/frameworks/WebKit/WebKit.swift`): `pdf(configuration:)` e `evaluateJavaScript(_:in:contentWorld:)` async, `createPDF`/`createWebArchiveData` com `Result`, `find(_:configuration:completionHandler:)`, `WKPDFConfiguration.rect` (`CGRect?`) e `WKWebsiteDataStore.proxyConfigurations` (aceita e descarta) |
+| Outros nomes | `WKView` (um `WKWebView`; `pageRef` é a própria vista), `WKPageGetInspector`/`WKInspectorShowConsole`/`WKInspectorDetach`... sem efeito (o mOS não tem Web Inspector), `WebKitErrorDomain`, `WebArchivePboardType` |
 
 As classes de fachada `WKWebView`/`WKWebViewConfiguration`/`WKWebsiteDataStore` do libSystem
 (`vscode_fwclasses.c`, para apps que só referenciam o WebKit) continuam existindo. Elas ficam marcadas como stub
@@ -74,7 +79,7 @@ nos binários públicos. A tabela e o que foi implementado por causa dela estão
   Sem delegate, a resposta é a do WebKit: `confirm` é `false`, `prompt` é `null`.
 - **O que o motor ainda não suporta.** Iframes carregam, pintam, rodam JS, trocam `postMessage` e enviam
   formulários, mas sem `sandbox` nem `WKFrameInfo` ([web-electron-plano.md](web-electron-plano.md)). Mídia (`<video>`/`<audio>`), WebGL/canvas 3D e AVIF,
-  impressão e PDF ficam de fora. Os completions de PDF e impressão devolvem erro.
+  impressão ficam de fora (a impressão devolve nil). O PDF é a imagem da página, não texto vetorial.
   WebP decodifica (`kernel/web/webp.c`, idêntico ao libwebp no teste de host), `<picture>`/`srcset` escolhem o
   candidato, e SVG desenha inline e em `<img>` (`kernel/web/svg.c`; sem `<mask>`, `<pattern>`, filtros e sem os
   filhos do `<svg>` no DOM do JavaScript). Plano e estado da frente: [web-electron-plano.md](web-electron-plano.md).
@@ -84,10 +89,13 @@ nos binários públicos. A tabela e o que foi implementado por causa dela estão
 - **Resposta depois do commit.** `decidePolicyForNavigationResponse` é chamado depois que o documento chegou. Um
   "cancelar" volta à página anterior.
 - **Bloqueio de conteúdo.** As regras de conteúdo são validadas e guardadas, mas não bloqueiam nada.
-- **Desafio de autenticação, download e painel de arquivo.** Vários apps implementam
-  `webView:didReceiveAuthenticationChallenge:completionHandler:`, `webView:navigationAction:didBecomeDownload:`
-  e `webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:`. O motor não produz esses eventos,
-  então o framework não chama o delegate (não inventa um desafio, um `WKDownload` nem um cancelamento de arquivo).
+- **Desafio de autenticação e painel de arquivo.** Vários apps implementam
+  `webView:didReceiveAuthenticationChallenge:completionHandler:` e
+  `webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:`. O motor não produz esses eventos,
+  então o framework não chama o delegate. O `WKDownload` existe quando o app pede (`startDownloadUsingRequest:` ou
+  a política `Download`); a resposta que o motor não sabe exibir não vira download sozinha
+  (`navigationResponse:didBecomeDownload:` não é chamado). O download grava o arquivo só no fim (sem progresso
+  parcial nem retomada real).
 - **Instant back.** `shouldGoToBackForwardListItem:willUseInstantBack:` é chamado com `willUseInstantBack = NO`.
 
 ## Teste

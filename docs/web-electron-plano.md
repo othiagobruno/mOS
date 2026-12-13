@@ -169,10 +169,17 @@ Cada item fecha com teste de host (`tools/web_host.sh`) ou, quando depende da VM
     somente leitura respeitada) e `JSExportAs`. Chamadas nativas pelo protótipo de 6 inteiros + 8 FP (vale na
     System V e no AAPCS64); structs por valor e mais de 6 inteiros lançam TypeError. Compila e liga para
     x86_64-macos; teste na VM: `userland/tests-jsc` (`tools/build-jsctest.sh`, 12 verificações, roda no build final).
-    **Falta no JSC:** `hasInstance` e `convertToType` dos `JSClass`, structs (CGRect/NSRange) nas conversões ObjC,
-    o slice arm64 e o `JSScript`/módulos.
+    ✅ (2026-12-13) `hasInstance` e `convertToType` dos `JSClass`, `Symbol.hasInstance`/`Symbol.toPrimitive` no
+    motor (valem para a web também), `JSContextGroupSetExecutionTimeLimit`/`ClearExecutionTimeLimit` (o término
+    não é pego pelo `catch` do script, como no JSC) e as `JSPropertyDescriptor*Key`. `tools/jsc_host.sh` 54/54 no
+    host macOS arm64, também com ASan+UBSan (o script é do Linux: rodado com uma cópia que liga o CoreFoundation).
+    O ASan achou o `timer_ticks` do framework lendo o `timeval` do Darwin com `tv_usec` de 8 bytes; corrigido.
+    O slice arm64 do framework compila e liga (os passos do `jsc_build`, alvo `aarch64-macos`).
+    **Falta no JSC:** structs (CGRect/NSRange) nas conversões ObjC e o `JSScript`/módulos.
 12. **Mundos de conteúdo** (`WKContentWorld` isolado), esquemas próprios para sub-recursos, regras de conteúdo
-    que bloqueiam, `WKDownload`, desafio de autenticação e painel de arquivo.
+    que bloqueiam, desafio de autenticação e painel de arquivo. `WKDownload` ✅ parcial (2026-12-13): pelo
+    `NSURLSession` quando o app pede ou a política é `Download`; a resposta não exibível não vira download e não há
+    progresso parcial nem retomada real.
 13. **Electron/Chromium**: renderer e helpers de Cursor, Slack, Discord, Notion, Figma, Claude e ChatGPT abrindo;
     lacunas de libSystem medidas pelo `machocheck` repassadas aos donos (Leonardo, Eduardo, Beatriz, Natalia).
 
@@ -182,8 +189,18 @@ Cada item fecha com teste de host (`tools/web_host.sh`) ou, quando depende da VM
     `WebAction*Key`, e o `SafariServices.framework` (`SFSafariApplication`, `SFSafariExtensionHandler`,
     `SFSafariExtensionManager`, `SFSafariExtensionState`): sem Safari no mOS, `openWindowWithURL:` abre no
     navegador padrão e o resto responde como um Mac sem o Safari. Das 33 lacunas, 11 eram classes que já existiam
-    no WebKit.framework (o machocheck do corpus não o carregava; avisado ao Igor). Falta: o `evaluateJavaScript`
-    async do overlay Swift (`libswiftWebKit`).
+    no WebKit.framework (o machocheck do corpus não o carregava; avisado ao Igor).
+    ✅ (2026-12-13) as 34 que ainda faltavam da lista de 189 (`docs/lacunas/fabio.md`), conferidas por `nm` contra
+    as dylibs compiladas: no WebKit, PDF raster (`createPDFWithConfiguration:`), `createWebArchiveData`,
+    `WKDownload`, `DOMHTMLDiv/Pre/Table/TableSection/TableRow/TableCellElement`, `WKView` e a API C do inspetor
+    (sem efeito), `WebKitErrorDomain`, `WebArchivePboardType`; no SafariServices, `SFSafariWindow`/`Tab`/`Page`/
+    `ToolbarItem`, `SFSafariExtension`, `SFSafariExtensionViewController`, `SFSafariViewController` (Catalyst: filho
+    do `UIViewController` no primeiro alloc; abre o URL no navegador padrão) e `SSReadingList` (nil, sem Safari);
+    no JSC, o limite de tempo e as chaves de descritor; e o overlay Swift `libswiftWebKit.dylib` (os 9 símbolos
+    Swift: `pdf`/`evaluateJavaScript` async, `createPDF`/`createWebArchiveData` com `Result`, `find`,
+    `WKPDFConfiguration.rect`, `proxyConfigurations`). Medido: compilação x86_64 e arm64 (zig cc; o overlay com o
+    swift-frontend 6.4.2 do Xcode, ligado só para x86_64) e os helpers JS das tabelas do DOM num DOM de mentira no
+    motor do host. **Não executado** no QEMU nem com app nenhum; o build completo não rodou.
 
 ## Coordenação
 
@@ -193,6 +210,8 @@ Cada item fecha com teste de host (`tools/web_host.sh`) ou, quando depende da VM
 - Igor (corpus): reexecutar os apps Electron depois de cada fechamento.
 
 ## Diário
+
+- 13 dez.: lacunas do corpus da frente zeradas no `nm` (WebKit, SafariServices, JSC, `libswiftWebKit`); `jsc_host` 54/54 (também ASan+UBSan).
 
 - 15 nov.: harness de host do motor (`tools/web_host.sh`, 5/5).
 - 16 nov.: JavaScriptCore, API ObjC (compila e liga; `tests-jsc` para a VM).
