@@ -138,6 +138,18 @@ i32 clRetainMemObject(void *o) { (void)o; return CL_INVALID_MEM_OBJECT; }
 i32 clRetainEvent(void *o) { (void)o; return CL_INVALID_EVENT; }
 i32 clRetainKernel(void *o) { (void)o; return CL_INVALID_KERNEL; }
 i32 clRetainProgram(void *o) { (void)o; return CL_INVALID_PROGRAM; }
+/* OpenCL 1.2 (compilação separada, kernels nativos, extensões): sem plataforma, nenhum objeto válido existe */
+i32 clCompileProgram(void *p, u32 n, void *const *d, const char *o, u32 nh, void *const *h, const char **hn, void *cb, void *ud) {
+    (void)p; (void)n; (void)d; (void)o; (void)nh; (void)h; (void)hn; (void)cb; (void)ud; return CL_INVALID_PROGRAM;
+}
+void *clLinkProgram(void *ctx, u32 n, void *const *d, const char *o, u32 np, void *const *ps, void *cb, void *ud, i32 *err) {
+    (void)ctx; (void)n; (void)d; (void)o; (void)np; (void)ps; (void)cb; (void)ud; return cl_null(err, CL_INVALID_CONTEXT);
+}
+i32 clEnqueueNativeKernel(void *q, void (*fn)(void *), void *args, size_t cb, u32 nm, void *const *ml, const void **la, u32 n, const void *w, void **e) {
+    (void)q; (void)fn; (void)args; (void)cb; (void)nm; (void)ml; (void)la; (void)n; (void)w; if (e) *e = 0; return CL_INVALID_COMMAND_QUEUE;
+}
+i32 clSetMemObjectDestructorCallback(void *m, void (*fn)(void *, void *), void *ud) { (void)m; (void)fn; (void)ud; return CL_INVALID_MEM_OBJECT; }
+void *clGetExtensionFunctionAddressForPlatform(void *p, const char *name) { (void)p; (void)name; return 0; }
 
 /* ================================================================ vmnet e Hypervisor */
 #define VMNET_FAILURE 1001
