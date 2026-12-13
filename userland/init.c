@@ -55,7 +55,7 @@ static int snprintf(char *d, usize n, const char *fmt, const char *a) {
 }
 
 #define LEGACY_DIR "/Sistema/Biblioteca/LaunchDaemons"
-#define MAX_JOBS 64
+#define MAX_JOBS 192   /* helpers de apps (Setapp: 4 agentes), XPCServices dos bundles e login items; eram 64 */
 #define MAX_ARGS 16
 #define MAX_ENV  16
 #define MAX_SVC  16   /* o SetappAgent publica 12 nomes */

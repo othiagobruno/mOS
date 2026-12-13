@@ -30,7 +30,7 @@ Frente do loader, do Launch Services, do dyld e do VFS: abrir, encerrar e persis
 - **`MAX_IMAGES` 96** em `kernel/compat/macho.c` não mudou. Proposta para o Kernel, abaixo.
 - **NSUserDefaults / CFPreferences** não foram implementados. O contrato de diretório está abaixo para a frente Sistemas.
 - **Janela de login items.** `-[SMAppService openSystemSettingsLoginItems]` continua em `userland/libsystem/slack_frameworks.c` (`sm_open_settings`), sem UI. A janela de Ajustes é da Interface.
-- **Limite de 64 jobs** no init. Um Setapp que passe disso não sobe o restante. O init avisa "já carregado" em silêncio na revarredura; os outros motivos de recusa continuam no log.
+- **Limite de jobs no init**: era 64; desde 13 dez. 2026 é 192 (`MAX_JOBS` em `userland/init.c`; cada job tem ~9,5 KiB, a `.lbss` do init foi de 0,9 para 2,1 MiB, e o carregador ELF (`kernel/proc/elf.c`) mapeia o segmento inteiro na partida: 1,2 MiB a mais de RAM). Conferido só pela compilação com o `zig cc` freestanding do `tools/build.sh`; não rodou na VM. Um conjunto de apps que passe disso não sobe o restante. O init avisa "já carregado" em silêncio na revarredura; os outros motivos de recusa continuam no log.
 
 ## Contrato com o Kernel
 
