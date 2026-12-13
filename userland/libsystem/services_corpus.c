@@ -751,11 +751,11 @@ char *getsectdatafromheader(const void *mh, const char *seg, const char *sect, u
     if (size) *size = (u32)s;
     return (char *)r;
 }
-/* dyld: cabeçalho da imagem que contém o endereço (pelo dladdr) e o UUID (o carregador do mOS não guarda) */
+/* dyld: cabeçalho da imagem que contém o endereço (pelo dladdr) */
 typedef struct { const char *fname; void *fbase; const char *sname; void *saddr; } dlinfo_t;
 int dladdr(const void *a, dlinfo_t *i);
 const void *dyld_image_header_containing_address(const void *addr) { dlinfo_t i; return dladdr(addr, &i) ? i.fbase : 0; }
-u8 _dyld_get_image_uuid(const void *mh, u8 *uuid) { (void)mh; if (uuid) memset(uuid, 0, 16); return 0; }
+/* _dyld_get_image_uuid (LC_UUID do cabeçalho) fica em dyld_spi.c */
 /* getfsstat64 e getmntinfo_r_np: a mesma lista de volumes do getfsstat do mOS */
 int getfsstat(void *buf, int size, int flags);
 int getfsstat64(void *buf, int size, int flags) { return getfsstat(buf, size, flags); }

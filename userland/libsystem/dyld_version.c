@@ -159,3 +159,24 @@ u32 dyld_get_program_min_os_version(void) {
     read_version(_dyld_get_image_header(0), &v);
     return v.minos;
 }
+
+/* as mesmas consultas para qualquer imagem (dyld_priv.h): versão do SDK e mínima de um cabeçalho; 0 sem os comandos */
+u32 dyld_get_sdk_version(const void *mh) {
+    struct ver v;
+    read_version(mh, &v);
+    return v.sdk;
+}
+u32 dyld_get_min_os_version(const void *mh) {
+    struct ver v;
+    read_version(mh, &v);
+    return v.minos;
+}
+
+/* dyld_get_image_versions(mh, ^(platform, sdk, minos)): um chamado por plataforma do cabeçalho (o mOS lê só o
+ * primeiro LC_BUILD_VERSION / LC_VERSION_MIN_*; um zippered tem dois e o segundo fica de fora) */
+typedef struct { void *isa; int flags, reserved; void (*invoke)(void *, dyld_platform_t, u32, u32); } ver_blk_t;
+void dyld_get_image_versions(const void *mh, void *block) {
+    struct ver v;
+    if (!block || !read_version(mh, &v)) return;
+    ((ver_blk_t *)block)->invoke(block, v.platform ? v.platform : PLATFORM_MACOS, v.sdk, v.minos);
+}

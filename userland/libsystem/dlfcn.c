@@ -198,6 +198,17 @@ char *dlerror(void) {
     return dl_err;
 }
 
+/* cabeçalho da imagem de um handle do dlopen (dyld_priv.h): RTLD_MAIN_ONLY dá o executável; os outros especiais e o
+ * handle do libSystem (ELF, sem cabeçalho Mach-O) dão NULL */
+const void *_dyld_get_dlopen_image_header(void *h) {
+    long hv = (long)h;
+    if (hv == MOS_RTLD_MAIN_ONLY) return _dyld_get_image_header(0);
+    if (hv <= 0 || (hv & 15)) return 0;
+    long idx = (hv >> 4) - 1;
+    if (idx == H_LIBSYSTEM) return 0;
+    return _dyld_get_image_header((u32)idx);
+}
+
 /* dlopen_preflight: o arquivo existe (o mOS não tem como validar sem carregar) */
 int dlopen_preflight(const char *path) {
     if (!path) return 0;

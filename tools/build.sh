@@ -155,6 +155,15 @@ gcc -O1 -Wall tools/machports_host.c /tmp/machports_ls.o -o /tmp/machports_host
 gcc -O1 -Wall -Wno-builtin-declaration-mismatch -DMOS_LIBSYS_SYSCALL -I userland/libsystem -c userland/libsystem/osactivity.c -o /tmp/osactivity_ls.o
 gcc -O1 -w -pthread tools/osactivity_host.c /tmp/osactivity_ls.o -o /tmp/osactivity_host
 /tmp/osactivity_host | tail -1
+# SPI/introspecção do dyld e mach-o/utils.h (lacunas da Renata): o teste usa blocos, então só no macOS (clang -fblocks)
+if [ "$(uname -s)" = Darwin ]; then
+gcc -O1 -Wall -DMOS_LIBSYS_SYSCALL -I userland/libsystem -c userland/libsystem/dyld_spi.c -o /tmp/dyld_spi_ls.o
+gcc -O1 -Wall -DMOS_LIBSYS_SYSCALL -I userland/libsystem -c userland/libsystem/dyld_version.c -o /tmp/dyld_version_ls.o
+gcc -O1 -Wall -fblocks tools/dyld_spi_host.c /tmp/dyld_spi_ls.o /tmp/dyld_version_ls.o -o /tmp/dyld_spi_host
+/tmp/dyld_spi_host | tail -1
+else
+    echo "dyld_spi_host: pulado (precisa de blocos: rode no macOS)"
+fi
 # GPU AMD: display, vsync, troca no vblank, buffer duplo, VRAM, SMU, GART, SDMA e IH contra um Picasso simulado
 gcc -O2 -Wall -Wextra -DMOS_HOST_TEST -I kernel/dev/amdgpu -I tools tools/amdgpu_hw_host.c kernel/dev/amdgpu/amdgpu.c kernel/dev/amdgpu/engine.c kernel/dev/amdgpu/irq.c kernel/dev/amdgpu/gfx.c kernel/dev/amdgpu/compute.c kernel/dev/amdgpu/vm.c kernel/dev/amdgpu/abi.c kernel/dev/amdgpu/pm4check.c kernel/dev/amdgpu/pm.c kernel/dev/amdgpu/gfxoff.c kernel/dev/amdgpu/ddc.c kernel/dev/amdgpu/aux.c \
     kernel/dev/amdgpu/edid.c kernel/dev/amdgpu/ucode.c kernel/dev/amdgpu/dcnbw.c kernel/dev/amdgpu/dcnbw_auto.c kernel/dev/amdgpu/dml1.c kernel/dev/amdgpu/dcn.c kernel/dev/amdgpu/modeset.c kernel/dev/amdgpu/display.c kernel/dev/amdgpu/audio.c kernel/dev/amdgpu/atom.c -o /tmp/amdgpu_hw_host
