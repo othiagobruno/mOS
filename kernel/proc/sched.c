@@ -42,6 +42,7 @@ typedef struct {
     volatile u32 in_user;      /* 1 = rodando (ou a caminho do) ring 3 */
     volatile u8 release;       /* sched_post solta a trava */
     volatile u8 release_sched; /* sched_post solta a trava do escalonador (sched_lk) */
+    volatile u8 klock_after;   /* sched_post pega a trava grande depois de soltar a do escalonador (sched_kexit) */
     volatile u32 in_nobkl;     /* no kernel sem a trava grande, ainda usando a memória do processo (futex, tique do AP) */
     volatile u8 spinning;      /* esperando a trava com interrupções abertas (BSP) */
     bool online;
@@ -294,7 +295,7 @@ void sched_cpu_online(int cpu) {
     c->pending = 0;
     c->in_user = 0;
     c->in_nobkl = 0;
-    c->release = c->release_sched = 0;
+    c->release = c->release_sched = c->klock_after = 0;
     c->flush_pcid = 0;
     pcid_clear_all(cpu);
     going_down[cpu] = 0;
@@ -919,7 +920,11 @@ u64 sched_kexit(u64 r) {
         }
         __atomic_store_n(&c->in_nobkl, 0, __ATOMIC_SEQ_CST);
         if (is_kidle(c, c->cur)) { if (held) c->release = 1; return r; }
-        if (!held) sched_klock();               /* thread do kernel (ou o desktop fora do hlt): roda com a trava */
+        /* thread do kernel (ou o desktop fora do hlt): roda com a trava. Num AP que veio do tique sem a grande
+         * (sched_irq_exit_nobkl), a do escalonador ainda está presa até o sched_post: esperar a grande aqui inverteria
+         * a ordem e travava tudo (este núcleo com a do escalonador esperando a grande; o BSP com a grande esperando a
+         * do escalonador no sched_irq_exit). O sched_post pega a grande depois de soltar a do escalonador. */
+        if (!held) { if (me && c->release_sched) c->klock_after = 1; else sched_klock(); }
         return r;
     }
 }
@@ -933,6 +938,7 @@ void sched_post(void) {
         __atomic_store_n(&sl_owner, -1, __ATOMIC_RELEASE);
         irq_restore(0);                          /* só desconta o irq_save do sched_lk; o iretq decide o IF */
     }
+    if (c->klock_after) { c->klock_after = 0; sched_klock(); }   /* sched_kexit: a grande depois da do escalonador */
     if (c->release) { c->release = 0; bkl_drop(); }
 }
 static void sched_defer(void) {
