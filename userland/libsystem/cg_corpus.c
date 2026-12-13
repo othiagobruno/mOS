@@ -558,31 +558,7 @@ kern_return_t IOHIDPostEvent(u32 handle, u32 type, i32 loc, const void *data, u3
     (void)handle; (void)type; (void)loc; (void)data; (void)ver; (void)flags; (void)opts;
     return kIOReturnUnsupported;
 }
-void *IOHIDEventSystemClientCreate(void *allocator);
-void *IOHIDEventSystemClientCreateSimpleClient(void *allocator) { return IOHIDEventSystemClientCreate(allocator); }
-void *IOHIDEventSystemClientCreateWithType(void *allocator, i32 type, id attrs) { (void)type; (void)attrs; return IOHIDEventSystemClientCreate(allocator); }
-id IOHIDServiceClientCopyProperty(void *service, id key);
-u8 IOHIDServiceClientSetProperty(void *service, id key, id v) { (void)service; (void)key; (void)v; return 0; }
-id IOHIDServiceClientGetRegistryID(void *service) {
-    id v = service ? IOHIDServiceClientCopyProperty(service, cx_str("RegistryID")) : 0;
-    if (v) { objc_release(v); return v; }     /* regra Get: o serviço mantém a referência (as propriedades são estáticas) */
-    return service ? cx_num_i((i64)(uintptr_t)service) : 0;
-}
-u8 IOHIDServiceClientConformsTo(void *service, u32 page, u32 usage) {
-    if (!service) return 0;
-    id p = IOHIDServiceClientCopyProperty(service, cx_str("PrimaryUsagePage"));
-    id u = IOHIDServiceClientCopyProperty(service, cx_str("PrimaryUsage"));
-    u8 ok = p && u && MSG0(long, p, "longValue") == (long)page && MSG0(long, u, "longValue") == (long)usage;
-    if (p) objc_release(p);
-    if (u) objc_release(u);
-    return ok;
-}
-void IOHIDEventSystemClientScheduleWithRunLoop(void *c, void *rl, id mode) { (void)c; (void)rl; (void)mode; }
-void IOHIDEventSystemClientUnscheduleWithRunLoop(void *c, void *rl, id mode) { (void)c; (void)rl; (void)mode; }
-void IOHIDEventSystemClientRegisterEventCallback(void *c, void *cb, void *target, void *ref) { (void)c; (void)cb; (void)target; (void)ref; }
-void IOHIDEventSystemClientSetDispatchQueue(void *c, void *q) { (void)c; (void)q; }
-void IOHIDEventSystemClientActivate(void *c) { (void)c; }
-void IOHIDEventSystemClientCancel(void *c) { (void)c; }
+/* IOHIDEventSystemClient e IOHIDServiceClient: iohid_eventsystem.c */
 
 /* ---- CGS: lista de janelas do compositor (a mesma do CGWindowListCopyWindowInfo, DEV_WINDOW_LIST) */
 CFCONST(kCGWindowMemoryUsage, "kCGWindowMemoryUsage")
@@ -662,11 +638,9 @@ CGError CGPostMouseEvent(cgpt_t p, u32 move, u32 count, u32 down, ...) {
 }
 
 /* ---- IOKit: o que sobrou do corpus */
-u64 IOHIDEventGetSenderID(void *ev) { (void)ev; return 0; }
 kern_return_t IOPMSleepSystem(u32 port) { (void)port; return kIOReturnUnsupported; }
 u32 IOPMFindPowerManagement(u32 main) { (void)main; return 0; }
 kern_return_t IOHIDSetAccelerationWithKey(u32 h, id key, double v) { (void)h; (void)key; (void)v; return kIOReturnSuccess; }
 kern_return_t IOHIDGetAccelerationWithKey(u32 h, id key, double *v) { (void)h; (void)key; if (v) *v = 0.6875; return kIOReturnSuccess; }   /* padrão do macOS */
 /* acesso a monitorar a entrada (TCC kTCCServiceListenEvent) */
 u8 IOHIDRequestAccess(u32 type) { (void)type; return (u8)cx_tcc_request("kTCCServiceListenEvent"); }
-void *IOHIDEventSystemClientCopyServiceForRegistryID(void *client, u64 id_) { (void)client; (void)id_; return 0; }

@@ -1062,6 +1062,10 @@ IOReturn IOHIDRegisterVirtualDisplay(u32 h, u32 *token) { (void)h; if (token) *t
 IOReturn IOHIDUnregisterVirtualDisplay(u32 h, u32 token) { (void)h; (void)token; return kIOReturnBadArgument; }
 IOReturn IOHIDSetVirtualDisplayBounds(u32 h, u32 token, const void *bounds) { (void)h; (void)token; (void)bounds; return kIOReturnBadArgument; }
 
+/* MachineSettings.framework (privado): getEVSHandle dá a conexão com o IOHIDSystem que os ajustes de mouse e teclado
+ * usam. A assinatura não é pública; MACH_PORT_NULL é a resposta de "sem conexão", que o chamador já trata. */
+u32 getEVSHandle(void) { return 0; }
+
 /* NXEventHandle (o mesmo de NXOpenEventStatus em cg_corpus.c) */
 void NXSetClickTime(u32 h, double t) { set_double(h, "HIDClickTime", t); }
 void NXSetClickSpace(u32 h, const i32 *area) { if (area) IOHIDSetParameter(h, cx_str("HIDClickSpace"), area, 2 * sizeof(i32)); }

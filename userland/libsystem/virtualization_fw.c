@@ -3,6 +3,7 @@
  * Se o Mach-O do framework estiver no disco, o loader usa ele (as classes
  * daqui são stub e perdem o cx_class_named). Sem o arquivo, o bind cai aqui.
  * +isSupported devolve NÃO. validate* e start* devolvem NSError "não suportado".
+ * As classes de VZ_CLASS_LIST_EXTRA e o overlay Swift (start/pause/resume) seguem a mesma política.
  */
 #include "foundation.h"
 #include "libc.h"
@@ -16,6 +17,9 @@ void cx_mark_stub_class(cx_class_t *c);
 #define VZ_DEF_SYM(N) VZCLS(N);
 VZ_CLASS_LIST(VZ_DEF_SYM)
 #undef VZ_DEF_SYM
+#define VZ_DEF_SYM2(N, S) VZCLS(N);
+VZ_CLASS_LIST_EXTRA(VZ_DEF_SYM2)
+#undef VZ_DEF_SYM2
 
 typedef struct { void *isa; int flags, reserved; void (*invoke)(void *, id); } vz_blk_t;
 
@@ -54,6 +58,9 @@ static void vz_start_opt(id self, SEL c, unsigned long opts, id handler) {
 static void vz_fail_url(id self, SEL c, id url, id handler) {
     (void)self; (void)c; (void)url; vz_fail_block(handler);
 }
+/* overlay Swift: start/pause/resume(completionHandler:) recebem .failure com o mesmo NSError (vz_policy.h) */
+VZ_SWIFT_OVERLAY(vz_err())
+
 static id vz_init_cfg(id self, SEL c, id cfg) { (void)c; (void)cfg; return self; }
 static long vz_state(id self, SEL c) { (void)self; (void)c; return vz_policy_state(); }
 static BOOL vz_no(id self, SEL c) { (void)self; (void)c; return vz_policy_can() ? YES : NO; }
@@ -102,6 +109,10 @@ void cx_virtualization_init(void) {
 #define VZ_DEF_ONE(N) vz_def(&N##_c, &N##_m, #N, vz_super(#N));
     VZ_CLASS_LIST(VZ_DEF_ONE)
 #undef VZ_DEF_ONE
+    /* a superclasse já foi definida (vem antes na lista) ou é NSObject */
+#define VZ_DEF_TWO(N, S) vz_def(&N##_c, &N##_m, #N, cx_class_named(#S));
+    VZ_CLASS_LIST_EXTRA(VZ_DEF_TWO)
+#undef VZ_DEF_TWO
 
     cx_add_method(&VZVirtualMachine_c, "initWithConfiguration:", (void *)vz_init_cfg);
     cx_add_method(&VZVirtualMachine_c, "state", (void *)vz_state);

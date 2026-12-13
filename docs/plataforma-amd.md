@@ -41,7 +41,7 @@ Legenda: ✅ pronto com teste de host · 🔧 em andamento · ⬜ não começou.
 | S1 | AHCI 7901: NCQ (já na main), TRIM por DATA SET MANAGEMENT (IDENTIFY 169/105/69), `blkdev_t.discard` + `blk_discard()` através das partições, com a política de escrita; FLUSH CACHE EXT | ✅ código; ⬜ hardware | `tools/disktest.c` (empacotamento das faixas, 48 bits, 64 por bloco): `disktest: ok` |
 | H1 | HDA: 15e3 com ALC269VC (fone 0x15 com HP+EAPD, microfone 0x18; snoop do FCH no reg. 0x42) + 15de HDMI/DP em `kernel/dev/hda_hdmi.c` (controlador próprio sem snoop, `clflush`, pin sense, ELD, conversor digital, espelho da mesma mistura) | ✅ código; ⬜ hardware | só sintaxe; codecs conferidos no `/proc/asound` do PC (ALC269VC, ATI aa01, monitor PG-CFCFS49U com LPCM 2 canais) |
 | H2 | ACP 15e2 `kernel/dev/acp.c`: rev 0x00 (ACP3x). No firmware do PC o nó `\_SB.PCI0.GP17.ACP` só tem `_ADR` (nenhum codec I2S nem microfone PDM) e o Linux também não cria placa de som para ele; o driver confere isso no namespace e põe o ACP em D3hot (refaz depois do S3). Com codec descrito, fica em D0 e o log diz qual | ✅ | harness com o DSDT real: `ACP _ADR 0x5, 0 dispositivos filhos` |
-| R1 | RTC: século pelo índice da FADT (0x32), 12 h corrigido, escrita (`rtc_set_utc`), alarme (`rtc_alarm_set_utc`) | ✅ código; ⬜ hardware | só sintaxe (`zig cc -fsyntax-only`) |
+| R1 | RTC: século pelo índice da FADT (0x32), 12 h corrigido, escrita (`rtc_set_utc`), alarme (`rtc_alarm_set_utc`) | ✅ código; ⬜ hardware | `tools/rtc_host.c` com o MC146818 emulado (`tools/rtc_host/kernel.h`): BCD/binário × 12/24 h, meia-noite e meio-dia, século 19/20 e campo ausente ou inválido, espera do UIP, UTC-3 e UTC+5:30 cruzando ano e 29/02 (2100 não bissexto), dia da semana, escrita e leitura de volta nos quatro modos, alarme com AIE: `rtc: ok (97 verificações)` no macOS (clang, ASan+UBSan) |
 | I1 | IOMMU AMD-Vi `kernel/dev/iommu.c` + `iommu_pt.c`: IVRS (IVHD 0x40/0x11/0x10, faixas, apelidos, especiais), DTE de todos os requisitantes num domínio com tabela identidade de 2 MiB só sobre a memória do mapa UEFI (MMIO e BARs bloqueados), buffer de comandos com COMPLETION_WAIT/INVALIDATE_ALL, log de eventos (IO_PAGE_FAULT) no `acpi_poll`, interrupções sem remapear; desliga sozinho se o hardware não confirmar | ✅ código; ⬜ hardware | `tools/iommu_host.c` com a IVRS real: IVHD 0x40 em 0xFEB80000, EFR 0x004F77EF22294ADA, requisitantes de 00:01.0 a FF:1F.7 + 00A0/00A4; tabela: RAM e UMA mapeadas, MMIO/MSI/além da RAM bloqueados: `iommu: ok` |
 
 ## Ventoinha
@@ -61,6 +61,8 @@ iasl -p /tmp/teste tools/aml_tests/teste.asl && /tmp/aml --teste /tmp/teste.aml 
 gcc -O1 -fsanitize=address,undefined -DMOS_HOST_TEST -Ikernel/include tools/iommu_host.c kernel/dev/iommu_pt.c -o /tmp/iommu && /tmp/iommu IVRS.dat
 # teclas de mídia com os descritores reais
 gcc -O1 -fsanitize=address,undefined -DMOS_HOST_TEST -Ikernel/include tools/hidcc_host.c kernel/dev/hid_cc.c -o /tmp/hidcc && /tmp/hidcc tools/hidcc
+# RTC (CMOS emulado; o próprio kernel/dev/rtc.c é incluído pelo teste)
+gcc -O1 -fsanitize=address,undefined -Itools/rtc_host tools/rtc_host.c -o /tmp/rtc && /tmp/rtc              # rtc: ok
 # TRIM (faixas do DATA SET MANAGEMENT) e NCQ
 gcc -O1 -fsanitize=address,undefined -DMOS_HOST_TEST -Ikernel/include tools/disktest.c kernel/dev/ahci_ncq.c kernel/dev/nvme_xfer.c -o /tmp/disk && /tmp/disk
 ```

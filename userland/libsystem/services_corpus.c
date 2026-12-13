@@ -2,8 +2,8 @@
  * mOS libSystem — APIs de serviços que o mOS não tem, com a resposta que um Mac sem o serviço daria
  * (docs/lacunas/: leonardo, larissa, natalia, patricia, otavio):
  *   - OpenCL: nenhuma plataforma (CL_PLATFORM_NOT_FOUND_KHR); o app cai no caminho de CPU;
- *   - vmnet e Hypervisor: sem a extensão de virtualização (VMNET_FAILURE, HV_UNSUPPORTED);
- *   - PC/SC (cartões inteligentes): SCARD_E_NO_SERVICE; libpcap: sem dispositivo de captura;
+ *   - vmnet: sem a extensão de virtualização (VMNET_FAILURE; o Hypervisor fica em hypervisor.c);
+ *   - libpcap: sem dispositivo de captura (o PC/SC fica em pcsc.c);
  *   - libxar: arquivo sem assinatura; Network.framework (nw_framer): sem protocolo próprio;
  *   - DNS-SD: o mDNSResponder não roda (kDNSServiceErr_ServiceNotRunning, igual ao bunsys.c);
  *   - GLU (gluCheckExtension, gluUnProject) e VNImageRectForNormalizedRect: matemática de verdade;
@@ -139,9 +139,8 @@ i32 clRetainEvent(void *o) { (void)o; return CL_INVALID_EVENT; }
 i32 clRetainKernel(void *o) { (void)o; return CL_INVALID_KERNEL; }
 i32 clRetainProgram(void *o) { (void)o; return CL_INVALID_PROGRAM; }
 
-/* ================================================================ vmnet e Hypervisor */
+/* ================================================================ vmnet (o Hypervisor.framework fica em hypervisor.c) */
 #define VMNET_FAILURE 1001
-#define HV_UNSUPPORTED ((i32)0xfae9400f)
 typedef struct { void *isa; int flags, res; void (*invoke)(void *, ...); } blk_t;
 extern char cx_cfconst_isa[] __asm__("__CFConstantStringClassReference");
 typedef struct { void *isa; u64 flags; const char *s; u64 n; } cs_t;
@@ -177,51 +176,8 @@ u32 vmnet_read(void *iface, void *pkts, int *count) { (void)iface; (void)pkts; i
 u32 vmnet_write(void *iface, void *pkts, int *count) { (void)iface; (void)pkts; if (count) *count = 0; return VMNET_FAILURE; }
 u32 vmnet_interface_set_event_callback(void *iface, u32 mask, void *queue, void *cb) { (void)iface; (void)mask; (void)queue; (void)cb; return VMNET_FAILURE; }
 void *vmnet_copy_shared_interface_list(void) { return 0; }
-i32 hv_vm_create(u64 flags) { (void)flags; return HV_UNSUPPORTED; }
-i32 hv_vm_destroy(void) { return HV_UNSUPPORTED; }
-i32 hv_vm_map(void *uva, u64 gpa, size_t sz, u64 flags) { (void)uva; (void)gpa; (void)sz; (void)flags; return HV_UNSUPPORTED; }
-i32 hv_vm_unmap(u64 gpa, size_t sz) { (void)gpa; (void)sz; return HV_UNSUPPORTED; }
-i32 hv_vm_protect(u64 gpa, size_t sz, u64 flags) { (void)gpa; (void)sz; (void)flags; return HV_UNSUPPORTED; }
-i32 hv_vcpu_create(u32 *vcpu, u64 flags) { (void)flags; if (vcpu) *vcpu = 0; return HV_UNSUPPORTED; }
-i32 hv_vcpu_destroy(u32 vcpu) { (void)vcpu; return HV_UNSUPPORTED; }
-i32 hv_vcpu_read_register(u32 v, u32 r, u64 *val) { (void)v; (void)r; if (val) *val = 0; return HV_UNSUPPORTED; }
-i32 hv_vcpu_write_register(u32 v, u32 r, u64 val) { (void)v; (void)r; (void)val; return HV_UNSUPPORTED; }
-i32 hv_vcpu_read_msr(u32 v, u32 m, u64 *val) { (void)v; (void)m; if (val) *val = 0; return HV_UNSUPPORTED; }
-i32 hv_vcpu_write_msr(u32 v, u32 m, u64 val) { (void)v; (void)m; (void)val; return HV_UNSUPPORTED; }
-i32 hv_vcpu_enable_native_msr(u32 v, u32 m, u8 on) { (void)v; (void)m; (void)on; return HV_UNSUPPORTED; }
-i32 hv_vcpu_run(u32 v) { (void)v; return HV_UNSUPPORTED; }
-i32 hv_vcpu_run_until(u32 v, u64 deadline) { (void)v; (void)deadline; return HV_UNSUPPORTED; }
-i32 hv_vcpu_interrupt(u32 *v, u32 n) { (void)v; (void)n; return HV_UNSUPPORTED; }
-i32 hv_vcpu_invalidate_tlb(u32 v) { (void)v; return HV_UNSUPPORTED; }
-i32 hv_vcpu_flush(u32 v) { (void)v; return HV_UNSUPPORTED; }
-i32 hv_vmx_read_capability(u32 field, u64 *val) { (void)field; if (val) *val = 0; return HV_UNSUPPORTED; }
-i32 hv_vmx_vcpu_read_vmcs(u32 v, u32 f, u64 *val) { (void)v; (void)f; if (val) *val = 0; return HV_UNSUPPORTED; }
-i32 hv_vmx_vcpu_write_vmcs(u32 v, u32 f, u64 val) { (void)v; (void)f; (void)val; return HV_UNSUPPORTED; }
 
-/* ================================================================ PC/SC, libpcap, libxar */
-#define SCARD_E_NO_SERVICE ((i32)0x8010001D)
-#define SCARD_E_INVALID_HANDLE ((i32)0x80100003)
-i32 SCardEstablishContext(u32 scope, const void *r1, const void *r2, i32 *ctx) { (void)scope; (void)r1; (void)r2; if (ctx) *ctx = 0; return SCARD_E_NO_SERVICE; }
-i32 SCardReleaseContext(i32 ctx) { (void)ctx; return SCARD_E_INVALID_HANDLE; }
-i32 SCardIsValidContext(i32 ctx) { (void)ctx; return SCARD_E_INVALID_HANDLE; }
-i32 SCardListReaders(i32 ctx, const char *groups, char *readers, u32 *len) { (void)ctx; (void)groups; (void)readers; if (len) *len = 0; return SCARD_E_NO_SERVICE; }
-i32 SCardConnect(i32 ctx, const char *reader, u32 share, u32 proto, i32 *card, u32 *active) {
-    (void)ctx; (void)reader; (void)share; (void)proto; if (card) *card = 0; if (active) *active = 0; return SCARD_E_NO_SERVICE;
-}
-i32 SCardReconnect(i32 card, u32 share, u32 proto, u32 init, u32 *active) { (void)card; (void)share; (void)proto; (void)init; if (active) *active = 0; return SCARD_E_INVALID_HANDLE; }
-i32 SCardDisconnect(i32 card, u32 disp) { (void)card; (void)disp; return SCARD_E_INVALID_HANDLE; }
-i32 SCardBeginTransaction(i32 card) { (void)card; return SCARD_E_INVALID_HANDLE; }
-i32 SCardEndTransaction(i32 card, u32 disp) { (void)card; (void)disp; return SCARD_E_INVALID_HANDLE; }
-i32 SCardStatus(i32 card, char *names, u32 *nlen, u32 *state, u32 *proto, u8 *atr, u32 *atrlen) {
-    (void)card; (void)names; if (nlen) *nlen = 0; if (state) *state = 0; if (proto) *proto = 0; (void)atr; if (atrlen) *atrlen = 0;
-    return SCARD_E_INVALID_HANDLE;
-}
-i32 SCardGetStatusChange(i32 ctx, u32 timeout, void *readers, u32 n) { (void)ctx; (void)timeout; (void)readers; (void)n; return SCARD_E_NO_SERVICE; }
-i32 SCardTransmit(i32 card, const void *spci, const u8 *in, u32 inlen, void *rpci, u8 *out, u32 *outlen) {
-    (void)card; (void)spci; (void)in; (void)inlen; (void)rpci; (void)out; if (outlen) *outlen = 0; return SCARD_E_INVALID_HANDLE;
-}
-i32 SCardGetAttrib(i32 card, u32 id, u8 *attr, u32 *len) { (void)card; (void)id; (void)attr; if (len) *len = 0; return SCARD_E_INVALID_HANDLE; }
-i32 SCardCancel(i32 ctx) { (void)ctx; return SCARD_E_INVALID_HANDLE; }
+/* ================================================================ libpcap, libxar (o PC/SC fica em pcsc.c) */
 /* libpcap: sem BPF no mOS. pcap_create devolve NULL com a mensagem no errbuf (PCAP_ERRBUF_SIZE = 256) */
 #define PCAP_ERRBUF_SIZE 256
 static const char pcap_msg[] = "captura de pacotes indisponível no mOS (sem /dev/bpf)";

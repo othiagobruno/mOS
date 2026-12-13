@@ -608,17 +608,7 @@ int IOI2CInterfaceClose(void *conn, u32 opts) { (void)conn; (void)opts; return 0
 int IOI2CSendRequest(void *conn, u32 opts, void *req) { (void)conn; (void)opts; (void)req; return kIOReturnUnsupported; }
 int IOFBGetI2CInterfaceCount(u32 fb, u32 *n) { (void)fb; if (n) *n = 0; return 0; }
 int IOFBCopyI2CInterfaceForBus(u32 fb, u32 bus, u32 *iface) { (void)fb; (void)bus; if (iface) *iface = 0; return kIOReturnBadArgument; }
-void IOHIDServiceClientRegisterRemovalBlock(void *svc, void *blk, void *t, void *r) { (void)svc; (void)blk; (void)t; (void)r; }
-void IOHIDEventSystemClientScheduleWithDispatchQueue(void *c, void *q) { (void)c; (void)q; }
-void IOHIDEventSystemClientUnscheduleFromDispatchQueue(void *c, void *q) { (void)c; (void)q; }
-void IOHIDEventSystemClientRegisterDeviceMatchingBlock(void *c, void *blk, void *t, void *r) { (void)c; (void)blk; (void)t; (void)r; }
-void IOHIDEventSystemClientUnregisterDeviceMatchingBlock(void *c) { (void)c; }
-void IOHIDEventSystemClientSetMatching(void *client, id matching);
-void IOHIDEventSystemClientSetMatchingMultiple(void *c, id arr) {
-    id first = arr && MSG0(u64, arr, "count") ? MSG(id, arr, "objectAtIndex:", (u64)0) : 0;
-    IOHIDEventSystemClientSetMatching(c, first);
-}
-void IOHIDEventSetFloatValue(void *ev, u32 field, double v) { (void)ev; (void)field; (void)v; }
+/* IOHIDEventSystemClient, IOHIDServiceClient e IOHIDEvent: iohid_eventsystem.c */
 
 /* ================================================================ libpcap: pcap_open_dead e arquivos de captura */
 typedef struct { int dead; int linktype; int snaplen; char err[256]; } c2pcap_t;
@@ -1042,29 +1032,15 @@ int IOReportStateGetCount(id ch) { (void)ch; return 0; }
 i64 IOReportStateGetResidency(id ch, int i) { (void)ch; (void)i; return 0; }
 id IOReportStateGetNameForIndex(id ch, int i) { (void)ch; (void)i; return 0; }
 
-/* ================================================================ MultitouchSupport: sem trackpad multitoque */
-id MTDeviceCreateList(void) { return CFArrayCreate(0, 0, 0, kCFTypeArrayCallBacks); }
-void MTRegisterContactFrameCallback(void *dev, void *cb) { (void)dev; (void)cb; }
-void MTUnregisterContactFrameCallback(void *dev, void *cb) { (void)dev; (void)cb; }
-int MTDeviceStart(void *dev, int mode) { (void)dev; (void)mode; return dev ? 0 : -1; }
-int MTDeviceStop(void *dev) { (void)dev; return 0; }
-
 /* ================================================================ avulsos */
 int ldap_unbind(void *ld) { (void)ld; return 0; }
 int ldap_result(void *ld, int msgid, int all, void *timeout, void **res) { (void)ld; (void)msgid; (void)all; (void)timeout; if (res) *res = 0; return -1; }
 int ldap_count_entries(void *ld, void *res) { (void)ld; (void)res; return -1; }
 int _SLPSSetFrontProcessWithOptions(const void *psn, u32 wid, u32 mode) { (void)psn; (void)wid; (void)mode; return 0; }
 int SLPSPostEventRecordTo(const void *psn, const u8 *bytes) { (void)psn; (void)bytes; return 0; }
-i32 hv_vcpu_read_fpstate(u32 vcpu, void *buf, size_t n) { (void)vcpu; (void)buf; (void)n; return (i32)0xfae9400f; }
-i32 hv_vcpu_write_fpstate(u32 vcpu, const void *buf, size_t n) { (void)vcpu; (void)buf; (void)n; return (i32)0xfae9400f; }
 int pm_sample_task(u32 task, void *out, u64 now, u32 flags) { (void)task; (void)now; (void)flags; if (out) memset(out, 0, 64); return 5; }   /* KERN_FAILURE */
 double pm_energy_impact(const void *sample) { (void)sample; return 0.0; }
 void exsltRegisterAll(void) {}
-i32 SCardControl132(i32 card, u32 code, const void *in, u32 inlen, void *out, u32 outlen, u32 *ret) {
-    (void)card; (void)code; (void)in; (void)inlen; (void)out; (void)outlen;
-    if (ret) *ret = 0;
-    return (i32)0x80100003;                                              /* SCARD_E_INVALID_HANDLE */
-}
 int MACaptionAppearanceGetDisplayType(int domain) { (void)domain; return 0; }   /* kMACaptionAppearanceDisplayTypeForcedOnly */
 /* "00-1a-7d-da-71-13" ou com ':' -> BluetoothDeviceAddress (6 bytes) */
 int IOBluetoothNSStringToDeviceAddress(id s, u8 *addr) {
