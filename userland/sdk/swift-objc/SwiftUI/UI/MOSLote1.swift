@@ -131,19 +131,7 @@ extension ModifiedContent where Modifier == AccessibilityAttachmentModifier {
     }
 }
 
-// MARK: - Color de asset
-
-@available(macOS 10.15, *)
-extension Color {
-    /// A cor de nome dado no catálogo do bundle (NSColor(named:bundle:) do AppKit do mOS); sem a cor, transparente.
-    public init(_ name: String, bundle: Bundle? = nil) {
-        if let c = NSColor(named: name, bundle: bundle) {
-            self.init(nsColor: c)
-        } else {
-            self = .clear
-        }
-    }
-}
+// Color(_:bundle:) mora no OpenSwiftUICore (SwiftUI/Core/MOSCoreEnvironment.swift).
 
 // MARK: - split views
 
@@ -191,15 +179,10 @@ struct _MOSSplitRoot: _VariadicView_MultiViewRoot {
 
 // MARK: - rolagem e desenho
 
-private struct MOSScrollDisabledKey: EnvironmentKey { static var defaultValue: Bool { false } }
 private struct MOSScrollBackgroundKey: EnvironmentKey { static var defaultValue: Bool { true } }
 
 extension EnvironmentValues {
-    /// Se a rolagem das ScrollView desta hierarquia está desligada (o ScrollView do mOS lê esta chave).
-    public var isScrollEnabled: Bool {
-        get { !self[MOSScrollDisabledKey.self] }
-        set { self[MOSScrollDisabledKey.self] = !newValue }
-    }
+    // isScrollEnabled mora no OpenSwiftUICore (SwiftUI/Core/MOSCoreEnvironment.swift)
     var _mosScrollBackgroundVisible: Bool {
         get { self[MOSScrollBackgroundKey.self] }
         set { self[MOSScrollBackgroundKey.self] = newValue }
@@ -339,7 +322,15 @@ struct _MOSSearchable: ViewModifier {
             .background(RoundedRectangle(cornerRadius: 6).fill(Color.gray.opacity(0.12)))
             .padding(8)
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
+                .environment(\._mosIsSearching, !text.wrappedValue.isEmpty)   // EnvironmentValues.isSearching
         }
+    }
+}
+
+extension EnvironmentValues {
+    var _mosIsSearching: Bool {
+        get { self[_MOSIsSearchingKey.self] }
+        set { self[_MOSIsSearchingKey.self] = newValue }
     }
 }
 

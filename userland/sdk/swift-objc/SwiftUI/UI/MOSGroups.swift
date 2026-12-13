@@ -41,20 +41,15 @@ public struct DisclosureGroup<Label, Content>: View where Label: View, Content: 
         external = isExpanded
     }
 
+    @Environment(\._mosDisclosureGroupStyle) private var style
+
     public var body: some View {
         let open = external ?? $expanded
-        VStack(alignment: .leading, spacing: 4) {
-            Button { open.wrappedValue.toggle() } label: {
-                HStack(spacing: 4) {
-                    Text(open.wrappedValue ? "▾" : "▸").frame(width: 12)
-                    label
-                }
-            }
-            .buttonStyle(.plain)
-            if open.wrappedValue {
-                VStack(alignment: .leading, spacing: 4) { content }.padding(.leading, 16)
-            }
+        if let style, #available(macOS 13.0, *) {
+            return _mosDisclosureStyleBody(style, DisclosureGroupStyleConfiguration(
+                label: .init(base: AnyView(label)), content: .init(base: AnyView(content)), isExpanded: open))
         }
+        return AnyView(_MOSDisclosureBody(label: label, content: content, isExpanded: open))
     }
 }
 
@@ -111,7 +106,23 @@ public struct GroupBox<Label, Content>: View where Label: View, Content: View {
         self.content = content()
     }
 
+    @Environment(\._mosGroupBoxStyle) private var style
+
     public var body: some View {
+        if let style, #available(macOS 11.0, *) {
+            return _mosGroupBoxStyleBody(style, GroupBoxStyleConfiguration(
+                label: .init(base: AnyView(label)), content: .init(base: AnyView(content))))
+        }
+        return AnyView(_MOSGroupBoxBody(label: label, content: content))
+    }
+}
+
+/// O desenho do macOS: título em destaque e a caixa arredondada com o conteúdo.
+struct _MOSGroupBoxBody<L: View, C: View>: View {
+    var label: L
+    var content: C
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             label.font(.headline)
             VStack(alignment: .leading, spacing: 6) { content }

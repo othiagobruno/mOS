@@ -69,6 +69,7 @@ struct _MOSMenuControl: View {
     var configuration: MenuStyleConfiguration
     var bordered: Bool
     @State private var open = false
+    @Environment(\.menuIndicatorVisibility) private var indicator
 
     var body: some View {
         Button {
@@ -76,7 +77,7 @@ struct _MOSMenuControl: View {
         } label: {
             HStack(spacing: 4) {
                 configuration.label
-                Text("⌄")
+                if indicator != .hidden { Text("⌄") }
             }
             .padding(.horizontal, bordered ? 8 : 0).padding(.vertical, bordered ? 2 : 0)
             .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.gray.opacity(bordered ? 0.5 : 0), lineWidth: 1))

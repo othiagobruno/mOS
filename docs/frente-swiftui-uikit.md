@@ -31,7 +31,79 @@ O caminho que importa é o do **Linux** (`tools/build.sh`, o que o `build-final.
 - [x] 1 libswiftUIKit no Linux (15 nov.): `tools/build-swift-uikit-objc.sh` no `build.sh`; ligação em dois níveis (0 `_swift_*` em busca plana); `tools/test-uikit-swift.sh` **28/28** no `build/machotest`; os 278 `$s5UIKit…` saíram de `sys_zerados.c` (o overlay exporta os 278 com o mesmo nome)
 - [x] 2 PhotosUI do Catalyst (15 nov.): framework ObjC + `libswiftPhotosUI`, `tools/test-photosui.sh` **18/18**, 27 stubs fora; detalhes em `docs/photosui.md`. Falta o PhotosUI do macOS (AppKit)
 - [x] 3 Combine × Foundation (16 nov.): `userland/sdk/swift-objc/Foundation/CombinePublishers.swift` (Timer.publish/TimerPublisher, NotificationCenter.Publisher, URLSession.DataTaskPublisher, KeyValueObservingPublisher, RunLoop e OperationQueue como Scheduler; JSONDecoder: TopLevelDecoder já vinha do swift-foundation); `tools/test-combine-foundation.sh` **17/17**; os 6 stubs `…7Combine…` restantes saíram. O DataTaskPublisher só foi provado no caminho de erro: o fetch real depende do NSURLSession (frente da Patricia)
-- [ ] 4 SwiftUI.framework no Linux
-- [ ] 5 SwiftUI completo
+- [x] 4 SwiftUI.framework no build: `tools/build-swiftui-objc.py` (Deps, Core, UI, Link), chamado pelo `tools/build.sh` (x86_64 e arm64). No macOS o link do zig cai e o script repete com o `clang++` do Xcode
+- [ ] 5 SwiftUI completo — em andamento (13 dez., branch `claude/pend-ricardo`), ver a seção abaixo
+
 - [ ] 6 UIKit Catalyst completo
 - [ ] 7 Apps e build final
+
+## SwiftUI: o que entrou em 13 dez. (branch `claude/pend-ricardo`)
+
+Medida: exports do `SwiftUI.framework` gerado no worktree (`nm`) contra os símbolos SwiftUI de `docs/lacunas/ricardo.md`
+(machocheck de 17 nov.). Os símbolos que os apps pedem e o framework não exporta caíram de **1256 para 673** (889
+no primeiro lote, 673 depois do segundo). Só
+compilado com `tools/build-swiftui-objc.py --from Core` no macOS; nenhum app rodou em VM, então nada aqui diz que um
+app abre.
+
+Regra de nome que apareceu no caminho: membro de tipo do core (`EnvironmentValues`, `Color`, `Image`, `Binding`, `Text`,
+`GraphicsContext`) declarado no módulo de UI ganha contexto de extensão no nome mangled (`...VAAE...`) e não casa com o
+da Apple. Esses membros moram em `userland/sdk/swift-objc/SwiftUI/Core/*.swift`.
+
+Implementado (com o comportamento do macOS):
+
+- ambiente: `dismiss`, `isPresented`, `dismissWindow`, `presentationMode`, `isScrollEnabled`, `scenePhase` (sempre
+  `.active`), `menuIndicatorVisibility`, `disableAutocorrection`, `defaultMinListRowHeight`, `openWindow`;
+  `Color(_:bundle:)`, `Color`/`Image` de recurso do catálogo, `Binding(get:set:)` com `Transaction`, `Color.gradient`;
+- rolagem: `ScrollViewReader`/`ScrollViewProxy.scrollTo` (com a âncora da Apple), `scrollIndicators`,
+  `contentMargins`, `defaultScrollAnchor`, `scrollPosition(id:)` (só de ida);
+- `navigationTitle`/`navigationSubtitle` põem o título/subtítulo no `NSWindow`; `SecureField` (texto mascarado sobre o
+  `TextField`); `listRowBackground`, `MutableCollection.move(fromOffsets:toOffset:)`; `onContinuousHover` (sobre
+  `onHover`); `AnyShape`; `TabView(selection:content:)` para qualquer tipo (o binding só liga com `Int`);
+- `Canvas` e `GraphicsContext`: o contexto grava fill/stroke/texto/imagem com transformação, opacidade e recortes, e o
+  Canvas desenha o gravado com as views de forma (cor, estilo, gradientes linear/radial/cônico);
+- `AttributeScopes.SwiftUIAttributes` (o build renomeia o escopo do upstream e as chaves `"SwiftUI.Font"`...);
+- `Grid` com o armazenamento da Apple (`_LayoutRoot<GridLayout>`), `GridLayout` público, `gridColumnAlignment`,
+  `gridCellAnchor`, `gridCellUnsizedAxes` (o layout dos campos dos modificadores `_Grid*Modifier` foi inferido da API);
+- cenas: `Window`, `Settings`, `CommandGroup`/`CommandGroupPlacement`/`CommandMenu` e os grupos prontos,
+  `WindowStyle`/`WindowToolbarStyle` e os estilos.
+
+Stubs honestos (o app liga, o efeito não acontece): `ColorPicker` (mostra a amostra, sem painel de cores);
+`onDrop`/`onDrag`/`DropDelegate` (o window server não entrega arrastos ao SwiftUI); `fileImporter` (o `NSOpenPanel`
+do mOS responde Cancelar, então fecha sem chamar `onCompletion`); `LongPressGesture`/`onLongPressGesture` terminam no
+toque; `listRowSeparator*`, `scrollBounceBehavior`, `scrollTargetBehavior`/`scrollTargetLayout`,
+`accessibilityHidden`, `Text.accessibilityLabel`, `onDeleteCommand`, `onCommand`; no Canvas, filtros, símbolos
+(`resolveSymbol` devolve nil), `clipToLayer`, recorte inverso e rotação de texto/imagem; os comandos não entram no menu;
+`Settings` não vira janela e `openSettings` não faz nada; `windowStyle`/`windowToolbarStyle` não mudam a janela.
+
+Segundo lote (889 -> 673, mesma medida, mesmo limite: só compilado):
+
+- `Table` com `TableColumnContent`/`TableRowContent` (requisitos na ordem da Apple), `TupleTableColumnContent`
+  (@frozen), os builders, `TableColumn` (título, `value:` de `String`, `sortUsing:`, `width`), `alignment(_:)`,
+  `TableRow`, `TableForEachContent`, `DynamicTableRowContent`, `TableStyle` (inset/bordered/automatic). O corpo coleta
+  colunas (Mirror nas tuplas) e linhas em tempo de execução e desenha cabeçalho, linhas alternadas, seleção simples ou
+  múltipla; clicar no cabeçalho de uma coluna com comparador troca a ordem no binding `sortOrder`;
+- `DatePicker` (todos os inits de rótulo, título e intervalo), `DatePickerComponents` e `DatePickerStyle` com os
+  estilos do macOS: o campo mostra data e hora no fuso local e anda um dia/uma hora dentro do intervalo;
+  `DisclosureGroupStyle` e `GroupBoxStyle` (os grupos chamam o estilo do ambiente);
+- Core: `_AnchorWritingModifier`/`anchorPreference` (primitivo: a âncora sai da geometria animada da view),
+  `_FlipForRTLEffect`, `_ColorMultiplyEffect`, `OffsetShape`/`ScaledShape`/`RotatedShape`/`TransformedShape` e os
+  atalhos de `Shape`, `Animation.spring(_:blendDuration:)`, `MenuOrder`, `menuOrder`, `isSearching` (true enquanto o
+  campo do `searchable` tem texto), `defaultMinListHeaderHeight`, `textContentType` (só guarda);
+- `popover(item:)` nas duas formas de `arrowEdge`, `alert(_: LocalizedStringKey, presenting:...)`,
+  `navigationDestination(item:)`, `TextField(..., axis:)` (continua de uma linha), `WindowBackgroundShapeStyle`,
+  `NSHostingView`/`Controller.safeAreaRegions` e `sceneBridgingOptions` (guardam o valor), `PresentationDetent`.
+
+Stubs do segundo lote: `swipeActions`, `presentationDetents`, `MenuBarExtra`/`MenuBarExtraStyle` (a cena não cria item
+de status), `Gesture.modifiers` (não confere as teclas), `containerRelativeFrame` (ocupa o espaço proposto; não divide
+por `count`/`span`), `badge`, `navigationBarBackButtonHidden`, `accessibilityInputLabels`/`RespondsToUserInteraction`/
+`ScrollAction`; no `DatePicker`, `.graphical`/`.compact`/`.field` desenham o mesmo campo (sem calendário); `Table` sem
+`KeyPathComparator` (o Foundation do mOS não tem), sem personalização de colunas, linhas com filhos nem largura
+ajustável com o mouse.
+
+Falta (maiores no placar): `_TaskValueModifier` (`.task(id:)`, 18 apps: a ação async some no build),
+`Text(LocalizedStringResource)` (16, depende do Foundation), `ContentTransition.symbolEffect` (14), WidgetKit
+(`Widget`/`WidgetBundle`, 10), `ShareLink`/`SharePreview` e `dropDestination`/`draggable` (dependem de
+`CoreTransferable`), `containerBackground`, keyframes (`keyframeAnimator`, `KeyframeTrack`), leitura atrasada de
+preferência (`overlayPreferenceValue`, `_PreferenceValue`, `_DelayedPreferenceView`), `TabViewStyle`,
+`ControlGroupStyle`, `FileDocument`, `refreshable`, `presentationBackground`/`CompactAdaptation`, Charts.
+
