@@ -68,7 +68,7 @@ As duas artes em `bases/` foram editadas com imagegen a partir dos próprios ori
 ## Arquivos
 
 - `originais/<exec>.png`: 48 originais RGBA preservados.
-- `png/<exec>-<tamanho>[@2x].png`: 672 exportações públicas.
+- `png/<exec>-<tamanho>[@2x].png`: 672 exportações públicas, geradas por `tools/exportar-icones.py` e fora do git (ocupavam ~200 MB).
 - `../../root/mOS/Sistema/Biblioteca/Icones/`: 250 arquivos pequenos para a imagem do sistema (240 variantes até 256 px e 10 bases dinâmicas), sem instalar as variantes grandes ou duplicações @2x.
 - `../../tools/exportar-icones.py`: reexportação com Pillow e alfa pré-multiplicado.
 - `../../tools/verificar-icones.py`: conferência de catálogo e arquivos; aceita o caminho do teste C para comparar a decodificação real do kernel com Pillow.

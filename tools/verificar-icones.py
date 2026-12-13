@@ -33,6 +33,8 @@ def main():
     expected = set()
     runtime_files, runtime_pixels = [], []
     destination = ROOT / "assets/icones/png"
+    # A pasta png/ não é versionada: é gerada a partir dos originais.
+    require(destination.is_dir(), "assets/icones/png/ ausente: rode antes python3 tools/exportar-icones.py")
     runtime = ROOT / "root/mOS/Sistema/Biblioteca/Icones"
     runtime_expected = set()
     artworks = [(name, originals / f"{name}.png", SIZES, (1, 2)) for name in names]
