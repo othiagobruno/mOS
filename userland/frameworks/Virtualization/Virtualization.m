@@ -28,6 +28,9 @@ static void vz_fail_block(id handler) {
     if (b && b->invoke) b->invoke(handler, vz_err());
 }
 
+/* overlay Swift (vz_policy.h): start/pause/resume(completionHandler:) recebem .failure com o NSError */
+VZ_SWIFT_OVERLAY(vz_err())
+
 #define VZ_COMMON \
 + (BOOL)isSupported { return vz_policy_supported() ? YES : NO; } \
 - (BOOL)validateWithError:(NSError **)error { const char *m = 0; if (vz_policy_validate(&m)) return YES; if (error) *error = vz_err(); return NO; } \

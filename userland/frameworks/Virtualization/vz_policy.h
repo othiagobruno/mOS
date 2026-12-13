@@ -51,6 +51,52 @@
     X(VZVirtualMachineConfiguration) \
     X(VZVmnetNetworkDeviceAttachment)
 
+/* classes que vieram depois (docs/lacunas/: Virtualization.framework), com a superclasse da Apple. O framework
+ * (Virtualization.m) declara cada uma com @interface; o libSystem (virtualization_fw.c) usa esta lista.
+ * A ordem importa: a superclasse vem antes. */
+#define VZ_CLASS_LIST_EXTRA(X) \
+    X(VZSerialPortConfiguration, NSObject) \
+    X(VZVirtioConsoleDeviceSerialPortConfiguration, VZSerialPortConfiguration) \
+    X(VZSerialPortAttachment, NSObject) \
+    X(VZFileSerialPortAttachment, VZSerialPortAttachment) \
+    X(VZSingleDirectoryShare, NSObject) \
+    X(VZBridgedNetworkDeviceAttachment, NSObject) \
+    X(VZBridgedNetworkInterface, NSObject) \
+    X(VZAudioDeviceConfiguration, NSObject) \
+    X(VZVirtioSoundDeviceConfiguration, VZAudioDeviceConfiguration) \
+    X(VZVirtioSoundDeviceStreamConfiguration, NSObject) \
+    X(VZVirtioSoundDeviceOutputStreamConfiguration, VZVirtioSoundDeviceStreamConfiguration) \
+    X(VZVirtioSoundDeviceInputStreamConfiguration, VZVirtioSoundDeviceStreamConfiguration) \
+    X(VZAudioOutputStreamSink, NSObject) \
+    X(VZHostAudioOutputStreamSink, VZAudioOutputStreamSink) \
+    X(VZAudioInputStreamSource, NSObject) \
+    X(VZHostAudioInputStreamSource, VZAudioInputStreamSource) \
+    X(VZVirtioSocketConnection, NSObject) \
+    X(_VZGDBDebugStubConfiguration, NSObject)
+
+/* Overlay Swift do framework: VZVirtualMachine.start/pause/resume(completionHandler: (Result<Void, Error>) -> Void).
+ * Métodos de extensão de classe ObjC num módulo Swift: despacho estático, swiftcall, o closure em dois argumentos
+ * (função, contexto) e self no registrador swiftself (r13 no x86_64, x20 no arm64). Result<Void, Error> tem uma
+ * só carga útil com conteúdo (o caso success é vazio), então cabe num ponteiro: 0 = success, senão a caixa do
+ * Error. No Darwin a caixa de um Error pode ser o próprio NSError. O closure é chamado na hora com .failure, como
+ * o método ObjC chama o bloco, e fica com quem chamou (parâmetro guaranteed). connect(toPort:completionHandler:)
+ * do VZVirtioSocketDevice tem Result com duas cargas (a conexão e o erro), cujo leiaute depende dos bits livres
+ * dos ponteiros: fica de fora. ERRFN é uma expressão que devolve o NSError do "não suportado". */
+#define VZ_SWIFT_CC __attribute__((swiftcall))
+#define VZ_SWIFT_CTX __attribute__((swift_context))
+typedef VZ_SWIFT_CC void (*vz_swift_result_fn)(void *result, VZ_SWIFT_CTX void *ctx);
+#define VZ_SWIFT_RESULT_METHOD(SYM, ERRFN) \
+    VZ_SWIFT_CC void SYM(void *fn, void *ctx, VZ_SWIFT_CTX void *self) { \
+        const char *m_ = 0; \
+        (void)self; \
+        vz_policy_start(&m_); \
+        if (fn) ((vz_swift_result_fn)fn)((void *)(ERRFN), ctx); \
+    }
+#define VZ_SWIFT_OVERLAY(ERRFN) \
+    VZ_SWIFT_RESULT_METHOD($sSo16VZVirtualMachineC14VirtualizationE5start17completionHandleryys6ResultOyyts5Error_pGc_tF, ERRFN) \
+    VZ_SWIFT_RESULT_METHOD($sSo16VZVirtualMachineC14VirtualizationE5pause17completionHandleryys6ResultOyyts5Error_pGc_tF, ERRFN) \
+    VZ_SWIFT_RESULT_METHOD($sSo16VZVirtualMachineC14VirtualizationE6resume17completionHandleryys6ResultOyyts5Error_pGc_tF, ERRFN)
+
 #define VZ_CLASS_PLUS(N) + 1
 enum { VZ_CLASS_COUNT = 0 VZ_CLASS_LIST(VZ_CLASS_PLUS) };
 
