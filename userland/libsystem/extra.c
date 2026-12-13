@@ -1127,9 +1127,10 @@ int posix_spawnattr_init(void *a) {
     *(void **)a = t;
     return 0;
 }
+void cx_spawnattr_np_forget(void *);   /* kern_spawnattr_np.c: a tabela lateral dos atributos _np */
 int posix_spawnattr_destroy(void *a) {
     cx_at *t = a ? *(cx_at **)a : 0;
-    if (t && t->magic == AT_MAGIC) free(t);
+    if (t && t->magic == AT_MAGIC) { cx_spawnattr_np_forget(t); free(t); }
     if (a) *(void **)a = 0;
     return 0;
 }
