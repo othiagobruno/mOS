@@ -179,6 +179,12 @@ tail -1 /tmp/axremote_host.log
 gcc -std=c11 -Wall -Wextra -I userland/libsystem userland/libsystem/cgpid.c tools/cgpid_host.c -o /tmp/cgpid_host
 /tmp/cgpid_host > /tmp/cgpid_host.log || { cat /tmp/cgpid_host.log; exit 1; }
 tail -1 /tmp/cgpid_host.log
+# SkyLight/CGS: notificações, iterador de janelas, tags, cursores registrados, Space e tela únicos
+gcc -std=gnu11 -O1 -w -ffreestanding -fno-builtin -DMOS_LIBSYS_SYSCALL -I userland/libsystem/kshim -I userland/libsystem/fsinc \
+    -I kernel/include -I userland/libsystem -c userland/libsystem/cg_skylight.c -o /tmp/cg_skylight.o
+gcc -std=gnu11 -O1 -Wall -I kernel/include tools/cg_skylight_host.c /tmp/cg_skylight.o -o /tmp/cg_skylight_host
+/tmp/cg_skylight_host > /tmp/cg_skylight_host.log || { cat /tmp/cg_skylight_host.log; exit 1; }
+tail -1 /tmp/cg_skylight_host.log
 
 # OpenGL por software: fixed function, GLSL (core e compat), texturas, FBO, UBO, transform feedback
 L=userland/libsystem
