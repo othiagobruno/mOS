@@ -84,7 +84,7 @@ Próximo: AVAssetTrack de vídeo, AVPlayerItemVideoOutput, AVPlayerLayer e o rel
 
 Ponto de partida: a lista de [lacunas/isabela.md](lacunas/isabela.md) (2100 símbolos, medição de 17 nov.) cruzada
 com os exports do `build/libSystem.mos` de referência e dos frameworks em `build/esp/mOS/System`. Já estavam
-resolvidos 278. Dos 1822 que faltavam, 1569 são rotinas LAPACK `x$NEWLAPACK` de um único app e 106 são símbolos
+resolvidos 278. Dos 1822 que faltavam, 1569 são rotinas LAPACK `x$NEWLAPACK` de um único app e 107 são símbolos
 Swift (overlays e VisionKit). O resto foi atacado aqui.
 
 Feito, com onde foi verificado:
