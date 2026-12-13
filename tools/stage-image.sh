@@ -131,6 +131,25 @@ if [ -d "$SRC/Frameworks" ]; then
             done
             [ -f "$fwdir/Versions/$cur/$fw" ] && python3 "$ROOT/tools/extrair-framework.py" --copiar "$fwdir/Versions/$cur/$fw" "$vd/$fw"
         fi
+        # Libraries da versão (o Electron abre X.framework/Libraries/libGLESv2.dylib, libEGL, libffmpeg e
+        # libvk_swiftshader): vai para Versions/A, e o link do topo vira um link do mOS (o FAT não tem links; o walk
+        # do VFS segue "#mOS-link:" no meio do caminho). Com a versão em outro nome, o bloco acima já copiou a pasta
+        # inteira. Helpers tem cópia própria mais abaixo.
+        if [ -z "$cur" ] || [ "$cur" = A ]; then
+            for sub in Libraries; do
+                sd="$fwdir/Versions/A/$sub"
+                [ -d "$sd" ] || continue
+                (cd "$sd" && find . -type f -print) | while IFS= read -r rel; do
+                    out="$DST/Frameworks/$fw.framework/Versions/A/$sub/$rel"
+                    mkdir -p "$(dirname "$out")"
+                    python3 "$ROOT/tools/extrair-framework.py" --copiar "$sd/$rel" "$out"
+                done
+            done
+        fi
+        for sub in Libraries; do
+            top="$DST/Frameworks/$fw.framework/$sub"
+            [ -d "$DST/Frameworks/$fw.framework/Versions/A/$sub" ] && [ ! -e "$top" ] && printf '#mOS-link:Versions/A/%s' "$sub" > "$top"
+        done
     done
     for h in "$SRC/Frameworks"/*Helper*.app; do
         [ -d "$h" ] || continue
