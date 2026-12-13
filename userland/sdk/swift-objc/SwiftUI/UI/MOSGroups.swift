@@ -106,7 +106,23 @@ public struct GroupBox<Label, Content>: View where Label: View, Content: View {
         self.content = content()
     }
 
+    @Environment(\._mosGroupBoxStyle) private var style
+
     public var body: some View {
+        if let style, #available(macOS 11.0, *) {
+            return _mosGroupBoxStyleBody(style, GroupBoxStyleConfiguration(
+                label: .init(base: AnyView(label)), content: .init(base: AnyView(content))))
+        }
+        return AnyView(_MOSGroupBoxBody(label: label, content: content))
+    }
+}
+
+/// O desenho do macOS: título em destaque e a caixa arredondada com o conteúdo.
+struct _MOSGroupBoxBody<L: View, C: View>: View {
+    var label: L
+    var content: C
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             label.font(.headline)
             VStack(alignment: .leading, spacing: 6) { content }
