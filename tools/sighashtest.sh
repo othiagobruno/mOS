@@ -1,6 +1,7 @@
 #!/bin/bash
 # mOS — SecCertificateGetSignatureHashAlgorithm (sc_sig_hash_alg de seccert_core.inc) contra certificados que o
 # openssl assina com cada hash. Uso: bash tools/sighashtest.sh [pasta-de-saída]. Imprime "sighash: N/N ok".
+# Linux e macOS (Darwin): o cc do host e o openssl do sistema; o teste só lê DER, não depende de arquitetura.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 OUT=${1:-$(mktemp -d)}
