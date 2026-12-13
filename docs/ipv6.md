@@ -36,6 +36,8 @@ Syscalls novas no fim do enum de `SYS_NET` (`kernel/include/syscall.h`): `MOS_NE
   - `getnameinfo` e `inet_ntop` formatam IPv6 (o mapeado sai `::ffff:10.0.2.15`).
 - Os apps Chromium (Chrome, Slack, VS Code…) não mudam de caminho. O teste de IPv6 do Chromium abre um socket **UDP** `AF_INET6` para `2001:4860:4860::8888`; o mOS ainda não tem UDP para os apps, então o teste falha e o Chromium pede só registros A, como antes. E mesmo para quem pede `AF_UNSPEC`, o A vem antes do AAAA: um AAAA inalcançável (por exemplo o user-net do QEMU num host sem IPv6 de saída) nunca é tentado primeiro.
 
+- Network.framework Swift (13 dez., só compilado): `IPv6Address` lê e escreve pelo `inet_pton`/`inet_ntop`, aceita a zona (`fe80::1%en0`, índice pelo `if_nametoindex`) e diz se é loopback, link-local, multicast ou mapeado de IPv4; `NWEndpoint.hostPort` passa o endereço em texto ao `nw_endpoint_create_host` do `nwnet.c`, que reconhece o literal IPv6. Não rodou no QEMU.
+
 ## Teste
 
 `userland/tests-net6/main.c` (compila igual no macOS):
