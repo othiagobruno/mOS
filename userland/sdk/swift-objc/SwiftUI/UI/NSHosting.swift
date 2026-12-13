@@ -188,6 +188,25 @@ open class NSHostingView<Content>: NSView where Content: View {
     /// Quais tamanhos do conteúdo o hosting reflete na view (o mOS usa o tamanho do conteúdo pelo sizeThatFits).
     @available(macOS 13.0, *)
     public var sizingOptions: NSHostingSizingOptions = .standardBounds
+
+    /// As regiões de área segura que o conteúdo respeita (o mOS guarda o valor; a janela não tem área insegura).
+    @available(macOS 13.3, *)
+    public var safeAreaRegions: SafeAreaRegions = .all
+
+    /// O que a cena do SwiftUI passa para a janela do AppKit (título, barra de ferramentas). O mOS guarda o valor; o
+    /// título vem do navigationTitle de qualquer jeito.
+    @available(macOS 14.0, *)
+    public var sceneBridgingOptions: NSHostingSceneBridgingOptions = .all
+}
+
+/// O que um NSHostingView/NSHostingController leva da cena do SwiftUI para a janela.
+@available(macOS 14.0, *)
+public struct NSHostingSceneBridgingOptions: OptionSet, Sendable {
+    public let rawValue: Int
+    public init(rawValue: Int) { self.rawValue = rawValue }
+    public static let title = NSHostingSceneBridgingOptions(rawValue: 1 << 0)
+    public static let toolbars = NSHostingSceneBridgingOptions(rawValue: 1 << 1)
+    public static let all: NSHostingSceneBridgingOptions = [.title, .toolbars]
 }
 
 /// Opções de como um NSHostingView/NSHostingController reflete o tamanho do conteúdo SwiftUI.
@@ -236,6 +255,18 @@ open class NSHostingController<Content>: NSViewController where Content: View {
     public var sizingOptions: NSHostingSizingOptions {
         get { _mosHostingView.sizingOptions }
         set { _mosHostingView.sizingOptions = newValue }
+    }
+
+    @available(macOS 13.3, *)
+    public var safeAreaRegions: SafeAreaRegions {
+        get { _mosHostingView.safeAreaRegions }
+        set { _mosHostingView.safeAreaRegions = newValue }
+    }
+
+    @available(macOS 14.0, *)
+    public var sceneBridgingOptions: NSHostingSceneBridgingOptions {
+        get { _mosHostingView.sceneBridgingOptions }
+        set { _mosHostingView.sceneBridgingOptions = newValue }
     }
 }
 

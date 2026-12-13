@@ -522,4 +522,48 @@ extension View {
     @available(macOS 13.0, *)
     public func presentationDragIndicator(_ visibility: Visibility) -> some View { self }
 }
+// MARK: - PresentationDetent (as alturas de uma folha; no macOS a folha tem a altura do conteúdo)
+
+@available(macOS 13.0, *)
+public struct PresentationDetent: Hashable, Sendable {
+    enum Kind: Hashable { case medium, large, fraction(CGFloat), height(CGFloat), custom(ObjectIdentifier) }
+    var kind: Kind
+
+    public static let medium = PresentationDetent(kind: .medium)
+    public static let large = PresentationDetent(kind: .large)
+    public static func fraction(_ fraction: CGFloat) -> PresentationDetent { .init(kind: .fraction(fraction)) }
+    public static func height(_ height: CGFloat) -> PresentationDetent { .init(kind: .height(height)) }
+    public static func custom<D>(_ type: D.Type) -> PresentationDetent where D: CustomPresentationDetent {
+        .init(kind: .custom(ObjectIdentifier(type)))
+    }
+
+    @dynamicMemberLookup
+    public struct Context {
+        var environment: EnvironmentValues
+        public var maxDetentValue: CGFloat
+        public subscript<T>(dynamicMember keyPath: KeyPath<EnvironmentValues, T>) -> T { environment[keyPath: keyPath] }
+    }
+}
+
+@available(macOS 13.0, *)
+public protocol CustomPresentationDetent {
+    static func height(in context: Self.Context) -> CGFloat?
+}
+
+@available(macOS 13.0, *)
+extension CustomPresentationDetent {
+    public typealias Context = PresentationDetent.Context
+}
+
+@available(macOS 13.0, *)
+extension View {
+    /// As alturas em que a folha pode parar. No macOS (e no mOS) a folha tem a altura do conteúdo: não muda nada.
+    public func presentationDetents(_ detents: Set<PresentationDetent>) -> some View { self }
+
+    /// Idem, com a altura escolhida num binding (o mOS não troca o valor).
+    public func presentationDetents(_ detents: Set<PresentationDetent>, selection: Binding<PresentationDetent>) -> some View {
+        self
+    }
+}
+
 #endif
