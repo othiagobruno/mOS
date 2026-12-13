@@ -915,6 +915,16 @@ CFCONST(kCMFormatDescriptionTransferFunction_ITU_R_709_2, "ITU_R_709_2")
 CFCONST(kCMSampleAttachmentKey_DependsOnOthers, "DependsOnOthers")
 CFCONST(kCMSampleBufferAttachmentKey_DroppedFrameReason, "DroppedFrameReason")
 CFCONST(kCMSampleBufferAttachmentKey_EndsPreviousSampleDuration, "EndsPreviousSampleDuration")
+/* medidos num macOS 26 (13 dez. 2026) */
+CFCONST(kCMHEVCTemporalLevelInfoKey_LevelIndex, "LevelIndex")
+CFCONST(kCMHEVCTemporalLevelInfoKey_ProfileIndex, "ProfileIndex")
+CFCONST(kCMHEVCTemporalLevelInfoKey_TemporalLevel, "TemporalLevel")
+CFCONST(kCMHEVCTemporalLevelInfoKey_TierFlag, "TierFlag")
+CFCONST(kCMSampleAttachmentKey_HEVCSyncSampleNALUnitType, "HEVCSyncSampleNALUnitType")
+CFCONST(kCMSampleAttachmentKey_HEVCTemporalLevelInfo, "HEVCTemporalLevelInfo")
+CFCONST(kCMSampleAttachmentKey_PartialSync, "PartialSync")
+CFCONST(kCMSampleBufferAttachmentKey_TrimDurationAtStart, "TrimDurationAtStart")
+CFCONST(kCMSoundDescriptionFlavor_ISOFamily, "ISOFamily")
 const void *CMAudioFormatDescriptionGetChannelLayout(void *d, size_t *size) {
     fd_t *f = as_fd(d);
     if (size) *size = f ? f->layout_n : 0;

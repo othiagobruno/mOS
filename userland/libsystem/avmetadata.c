@@ -80,6 +80,16 @@ SAME(AVErrorDeviceKey) SAME(AVErrorFileSizeKey) SAME(AVErrorMediaSubTypeKey) SAM
 SAME(AVErrorRecordingSuccessfullyFinishedKey) SAME(AVErrorTimeKey) SAME(AVEncoderBitDepthHintKey) SAME(AVCaptureDeviceTypeDeskViewCamera)
 SAME(AVPlayerRateDidChangeNotification) SAME(AVSampleBufferAudioRendererWasFlushedAutomaticallyNotification)
 SAME(AVSampleBufferAudioRendererFlushTimeKey)
+/* valores medidos num macOS 26 (programa que imprime as constantes do AVFoundation do sistema, 13 dez. 2026) */
+K(AVMetadataFormatQuickTimeUserData, "com.apple.quicktime.udta") K(AVMetadataFormatISOUserData, "org.mp4ra")
+K(AVMetadataFormatQuickTimeMetadata, "com.apple.quicktime.mdta") K(AVMetadataFormatiTunesMetadata, "com.apple.itunes")
+K(AVMetadataFormatID3Metadata, "org.id3")
+K(AVMetadataCommonKeySubject, "subject") K(AVMetadataQuickTimeUserDataKeyTrackName, "tnam")
+K(AVMetadataiTunesMetadataKeyArtist, "@ART") K(AVMetadataiTunesMetadataKeySongName, "@nam")
+SAME(AVMediaCharacteristicVisual) SAME(AVOutputSettingsPreset1920x1080) SAME(AVOutputSettingsPreset3840x2160)
+SAME(AVOutputSettingsPresetHEVC7680x4320)
+K(AVPlayerItemNewErrorLogEntryNotification, "AVPlayerItemNewErrorLogEntry") K(AVVideoCodecJPEG, "jpeg")
+SAME(AVEncoderBitRateStrategyKey) SAME(AVAudioBitRateStrategy_Constant)
 
 /* ---------------------------------------------------------------- AVMetadataItem */
 typedef struct { i64 value; i32 timescale; u32 flags; i64 epoch; } cmt_t;
