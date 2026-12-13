@@ -303,7 +303,14 @@ CG_EXTERN bool CGColorSpaceIsWideGamutRGB(CGColorSpaceRef space);
 
 CG_EXTERN CFTypeID CGColorGetTypeID(void);
 CG_EXTERN CGColorRef _Nullable CGColorCreate(CGColorSpaceRef _Nullable space, const CGFloat *_Nullable components);
+/* no Swift com ObjC, como nas API notes da Apple: CGColor(red:green:blue:alpha:) é este construtor (ele satisfaz o
+ * _CGColorInitTrampoline do overlay, que um init de extensão de protocolo não satisfaz) */
+#if defined(__swift__) && defined(MOS_SWIFT_OBJC)
+CG_EXTERN CGColorRef CGColorCreateGenericRGB(CGFloat red, CGFloat green, CGFloat blue, CGFloat alpha)
+    __attribute__((swift_name("CGColor.init(red:green:blue:alpha:)")));
+#else
 CG_EXTERN CGColorRef CGColorCreateGenericRGB(CGFloat red, CGFloat green, CGFloat blue, CGFloat alpha);
+#endif
 CG_EXTERN CGColorRef CGColorCreateGenericGray(CGFloat gray, CGFloat alpha);
 CG_EXTERN CGColorRef CGColorCreateSRGB(CGFloat red, CGFloat green, CGFloat blue, CGFloat alpha);
 CG_EXTERN CGColorRef _Nullable CGColorCreateCopy(CGColorRef _Nullable color);
@@ -322,6 +329,10 @@ typedef struct MOS_CG_BRIDGED CGImage *CGImageRef;
 CG_EXTERN CGImageRef _Nullable CGImageCreateWithImageInRect(CGImageRef _Nullable image, CGRect rect);
 typedef struct MOS_CG_BRIDGED CGFont *CGFontRef;
 typedef uint16_t CGGlyph;
+#if !defined(__swift__) || defined(MOS_SWIFT_OBJC)
+/* CGLayer: só o tipo (o CGContext.draw(_:in:) do overlay Swift); a API C fica em userland/libsystem/coregraphics_bm.inc */
+typedef struct MOS_CG_BRIDGED CGLayer *CGLayerRef;
+#endif
 
 #if defined(MOS_SWIFT_OBJC)
 /* para o CGContext.draw(_:in:byTiling:) do overlay Swift (userland/sdk/swift-objc/CoreGraphics), como na Apple escondidas
