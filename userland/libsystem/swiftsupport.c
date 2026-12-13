@@ -44,7 +44,8 @@ i128 __ashrti3(i128 a, int b) { return a >> b; }
 double ceil(double), floor(double), cos(double), sin(double), exp(double), exp2(double), log(double), log2(double), log10(double),
        fmod(double, double), remainder(double, double), nearbyint(double), rint(double), round(double), trunc(double), fma(double, double, double),
        strtod(const char *, char **);
-long double strtold_l(const char *s, char **end, void *loc) { (void)loc; return strtod(s, end); }
+long double strtold(const char *, char **);
+long double strtold_l(const char *s, char **end, void *loc) { (void)loc; return strtold(s, end); }
 
 /* ---- caracteres largos (wchar_t = 32 bits) */
 typedef int wchar32;
@@ -69,9 +70,7 @@ WNUM(wcstol, long, strtoll(buf, &e, base))
 WNUM(wcstoll, long long, strtoll(buf, &e, base))
 WNUM(wcstoul, unsigned long, strtoull(buf, &e, base))
 WNUM(wcstoull, unsigned long long, strtoull(buf, &e, base))
-double wcstod(const wchar32 *s, wchar32 **end) { char buf[128]; size_t n; narrow(s, buf, sizeof buf, &n); char *e; double v = strtod(buf, &e); if (end) *end = (wchar32 *)(s + (e - buf)); return v; }
-float wcstof(const wchar32 *s, wchar32 **end) { return (float)wcstod(s, end); }
-long double wcstold(const wchar32 *s, wchar32 **end) { return wcstod(s, end); }
+/* wcstod, wcstof, wcstold: strtod_musl.c */
 int vsnprintf(char *b, size_t n, const char *fmt, va_list ap);
 /* swprintf: libc_corpus3.c (formato largo completo) */
 

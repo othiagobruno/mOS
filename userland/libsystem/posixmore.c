@@ -995,9 +995,7 @@ int rpmatch(const char *r) {
     if (*r == 'n' || *r == 'N') return 0;
     return -1;
 }
-int optreset;                                    /* getopt do BSD: o getopt_long daqui recomeça sozinho com optind = 1 */
-int getopt_long(int argc, char *const argv[], const char *s, const void *lo, int *idx);
-int getopt(int argc, char *const argv[], const char *s) { return getopt_long(argc, argv, s, 0, 0); }
+/* getopt e optreset: getopt_bsd.c */
 /* openlog/closelog: oslog.c */
 
 /* alphasort: dirent do macOS ($INODE64) tem o nome no byte 21 */

@@ -120,49 +120,7 @@ wchar32 *wcspbrk(const wchar32 *s, const wchar32 *set) {
     return 0;
 }
 
-/* getopt_long: o suficiente para "--nome", "--nome=valor", "--nome valor" e "-x" */
-struct option { const char *name; int has_arg; int *flag; int val; };
-char *optarg;
-int optind = 1, opterr = 1, optopt;
-static int optpos = 1;
-int getopt_long(int argc, char *const argv[], const char *shortopts, const struct option *longopts, int *index) {
-    optarg = 0;
-    if (optind >= argc || !argv[optind] || argv[optind][0] != '-' || !argv[optind][1]) return -1;
-    const char *a = argv[optind];
-    if (!strcmp(a, "--")) { optind++; return -1; }
-    if (a[1] == '-') {
-        const char *n = a + 2, *eq = strchr(n, '=');
-        size_t nl = eq ? (size_t)(eq - n) : strlen(n);
-        optind++;
-        for (int i = 0; longopts && longopts[i].name; i++) {
-            if (strncmp(longopts[i].name, n, nl) || longopts[i].name[nl]) continue;
-            if (index) *index = i;
-            if (longopts[i].has_arg == 1 || (longopts[i].has_arg == 2 && eq)) {
-                if (eq) optarg = (char *)eq + 1;
-                else if (optind < argc) optarg = argv[optind++];
-                else return ':';
-            }
-            if (longopts[i].flag) { *longopts[i].flag = longopts[i].val; return 0; }
-            return longopts[i].val;
-        }
-        return '?';
-    }
-    int c = (unsigned char)a[optpos];
-    const char *o = shortopts ? strchr(shortopts, c) : 0;
-    if (!o || c == ':') {
-        optopt = c;
-        if (!a[++optpos]) { optind++; optpos = 1; }
-        return '?';
-    }
-    if (o[1] == ':') {
-        if (a[optpos + 1]) optarg = (char *)a + optpos + 1;
-        else if (optind + 1 < argc) optarg = argv[++optind];
-        else { optind++; optpos = 1; return ':'; }
-        optind++;
-        optpos = 1;
-    } else if (!a[++optpos]) { optind++; optpos = 1; }
-    return c;
-}
+/* getopt, getopt_long, getopt_long_only, optarg/optind/opterr/optopt/optreset: getopt_bsd.c */
 
 typedef struct cx_file FILE;
 ssize_t getline(char **line, size_t *cap, FILE *f);

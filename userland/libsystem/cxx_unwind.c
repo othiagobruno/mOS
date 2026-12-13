@@ -705,6 +705,18 @@ u64 _Unwind_GetIPInfo(void *p, int *before) {
     return ((struct uw_ctx *)p)->r[16];
 }
 
+/* _Unwind_Find_FDE (extensão do GCC que o libunwind da Apple exporta): o FDE DWARF que cobre pc e as bases
+ * {tbase, dbase, func}. Só o DWARF conta: um pc coberto apenas pelo compact unwind devolve NULL, como no libunwind. */
+struct dwarf_eh_bases { u64 tbase, dbase, func; };
+const void *_Unwind_Find_FDE(const void *pc, struct dwarf_eh_bases *bases) {
+    struct uw_ctx c;
+    memset(&c, 0, sizeof c);
+    c.r[16] = (u64)pc + 1;                 /* load_frame olha pc - 1 (endereço de retorno) */
+    if (!load_frame(&c) || !c.fde) return 0;
+    if (bases) { bases->tbase = c.text_base; bases->dbase = c.data_base; bases->func = c.region; }
+    return c.fde;
+}
+
 int _Unwind_Backtrace(int (*cb)(void *, void *), void *arg) {
     struct uw_ctx cur;
     memset(&cur, 0, sizeof cur);

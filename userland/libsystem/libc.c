@@ -695,41 +695,7 @@ int atoi(const char *s) { return (int)strtol(s, 0, 10); }
 long atol(const char *s) { return strtol(s, 0, 10); }
 long long atoll(const char *s) { return strtoll(s, 0, 10); }
 
-double strtod(const char *s, char **end) {
-    const char *p = s;
-    while (isspace((u8)*p)) p++;
-    int neg = 0;
-    if (*p == '+' || *p == '-') { neg = *p == '-'; p++; }
-    if (!strncasecmp(p, "inf", 3)) { if (end) *end = (char *)p + (strncasecmp(p, "infinity", 8) ? 3 : 8); return neg ? -__builtin_inf() : __builtin_inf(); }
-    if (!strncasecmp(p, "nan", 3)) { if (end) *end = (char *)p + 3; return __builtin_nan(""); }
-    double v = 0;
-    int digits = 0, exp10 = 0;
-    while (isdigit((u8)*p)) { v = v * 10 + (*p++ - '0'); digits++; }
-    if (*p == '.') {
-        p++;
-        while (isdigit((u8)*p)) { v = v * 10 + (*p++ - '0'); exp10--; digits++; }
-    }
-    if (!digits) { if (end) *end = (char *)s; return 0; }
-    if ((*p | 32) == 'e') {
-        const char *q = p + 1;
-        int eneg = 0, e = 0;
-        if (*q == '+' || *q == '-') { eneg = *q == '-'; q++; }
-        if (isdigit((u8)*q)) {
-            while (isdigit((u8)*q)) { if (e < 10000) e = e * 10 + (*q - '0'); q++; }
-            exp10 += eneg ? -e : e;
-            p = q;
-        }
-    }
-    if (end) *end = (char *)p;
-    double scale = 1, base = 10;
-    int e = exp10 < 0 ? -exp10 : exp10;
-    while (e) { if (e & 1) scale *= base; base *= base; e >>= 1; }
-    v = exp10 < 0 ? v / scale : v * scale;
-    return neg ? -v : v;
-}
-float strtof(const char *s, char **end) { return (float)strtod(s, end); }
-long double strtold(const char *s, char **end) { return strtod(s, end); }
-double atof(const char *s) { return strtod(s, 0); }
+/* strtod, strtof, strtold, atof: strtod_musl.c (leitor do musl, arredondamento correto) */
 
 static void swap_bytes(u8 *a, u8 *b, size_t n) { while (n--) { u8 t = *a; *a++ = *b; *b++ = t; } }
 

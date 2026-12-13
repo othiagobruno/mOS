@@ -171,8 +171,11 @@ struct FTW { int base; int level; };
 #define FTW_DP 3
 #define FTW_NS 4
 #define FTW_SL 5
+#define FTW_SLN 6
+/* valores do <ftw.h> do macOS (FreeBSD): FTW_DEPTH é 0x04; 0x08 é FTW_CHDIR */
 #define FTW_PHYS 1
-#define FTW_DEPTH 8
+#define FTW_DEPTH 4
+#define FTW_MODO_FTW 0x1000   /* interno: ftw() relata link quebrado como FTW_SL, o nftw como FTW_SLN */
 
 static void memcpy_path(char *d, const char *s, size_t n) { for (size_t i = 0; i < n; i++) d[i] = s[i]; }
 static int path_base(const char *path) {
@@ -195,7 +198,7 @@ static int walk(const char *path, int (*fn)(const char *, const mac_stat_t *, in
             dir = (st.st_mode & 0170000) == 0040000;
         }
     }
-    int kind = link ? FTW_SL : dir ? FTW_D : FTW_F;
+    int kind = link ? ((flags & (FTW_PHYS | FTW_MODO_FTW)) ? FTW_SL : FTW_SLN) : dir ? FTW_D : FTW_F;
     if (!((flags & FTW_DEPTH) && dir && !link)) {
         int rc = fn(path, &st, kind, &info);
         if (rc) return rc;
@@ -227,5 +230,13 @@ static int walk(const char *path, int (*fn)(const char *, const mac_stat_t *, in
 int nftw(const char *path, int (*fn)(const char *, const mac_stat_t *, int, struct FTW *), int nopen, int flags) {
     (void)nopen;
     if (!path || !fn) return -1;
-    return walk(path, fn, flags, 0);
+    return walk(path, fn, flags & ~FTW_MODO_FTW, 0);
+}
+
+/* ftw: o nftw sem flags (segue links; link quebrado chega como FTW_SL, como no FreeBSD/macOS). O callback de três
+ * argumentos recebe o struct FTW num registro a mais, que ele ignora (ABI do SysV e do AAPCS64). */
+int ftw(const char *path, int (*fn)(const char *, const mac_stat_t *, int), int nopen) {
+    if (!path || !fn) return -1;
+    if (nopen < 1) { cx_errno = 22; return -1; }   /* EINVAL */
+    return walk(path, (int (*)(const char *, const mac_stat_t *, int, struct FTW *))(void *)fn, FTW_MODO_FTW, 0);
 }

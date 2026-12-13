@@ -52,7 +52,8 @@ void malloc_type_zone_free(void *zone, void *p, u64 type_id) { (void)zone; (void
 
 /* ======================================================================== matemática e locale */
 double strtod_l(const char *s, char **end, void *loc) { (void)loc; return strtod(s, end); }
-float strtof_l(const char *s, char **end, void *loc) { (void)loc; return (float)strtod(s, end); }
+float strtof(const char *s, char **end);
+float strtof_l(const char *s, char **end, void *loc) { (void)loc; return strtof(s, end); }   /* sem passar por double: arredonda uma vez só */
 int strncasecmp_l(const char *a, const char *b, size_t n, void *loc) { (void)loc; return strncasecmp(a, b, n); }
 
 /* ======================================================================== processo / usuários */
