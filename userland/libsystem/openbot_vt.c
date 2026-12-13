@@ -25,6 +25,18 @@ CFCONST(kVTCompressionPropertyKey_PixelAspectRatio, "PixelAspectRatio")
 CFCONST(kVTCompressionPropertyKey_AllowOpenGOP, "AllowOpenGOP")
 CFCONST(kVTCompressionPropertyKey_H264EntropyMode, "H264EntropyMode")
 CFCONST(kVTH264EntropyMode_CABAC, "CABAC")
+/* medidos num macOS 26 (13 dez. 2026); Usage e RequiredLowLatency não estão nos cabeçalhos públicos */
+CFCONST(kVTCompressionPropertyKey_BaseLayerFrameRate, "BaseLayerFrameRate")
+CFCONST(kVTCompressionPropertyKey_MaximizePowerEfficiency, "MaximizePowerEfficiency")
+CFCONST(kVTCompressionPropertyKey_MinAllowedFrameQP, "MinAllowedFrameQP")
+CFCONST(kVTCompressionPropertyKey_MultiPassStorage, "MultiPassStorage")
+CFCONST(kVTCompressionPropertyKey_NumberOfPendingFrames, "NumberOfPendingFrames")
+CFCONST(kVTCompressionPropertyKey_SupportsBaseFrameQP, "SupportsBaseFrameQP")
+CFCONST(kVTCompressionPropertyKey_Usage, "EncoderUsage")
+CFCONST(kVTDecompressionPropertyKey_MaximizePowerEfficiency, "MaximizePowerEfficiency")
+CFCONST(kVTDownsamplingMode_Average, "Average")
+CFCONST(kVTPropertySupportedValueListKey, "SupportedValueList")
+CFCONST(kVTVideoEncoderSpecification_RequiredLowLatency, "RequiredLowLatency")
 CFCONST(kVTPixelTransferPropertyKey_DestinationColorPrimaries, "DestinationColorPrimaries")
 CFCONST(kVTPixelTransferPropertyKey_DestinationTransferFunction, "DestinationTransferFunction")
 CFCONST(kVTPixelTransferPropertyKey_DestinationYCbCrMatrix, "DestinationYCbCrMatrix")
@@ -210,3 +222,27 @@ int VTPixelRotationSessionRotateImage(void *s, void *src, void *dst) {
     CVPixelBufferUnlockBaseAddress(dst, 0);
     return rc;
 }
+
+/* ---------------------------------------------------------------- várias passadas
+ * O codificador H.264 do mOS (vscode_media.c) faz uma passada só: BeginPass aceita, EndPass diz que não há outra
+ * passada, como um codificador de passada única no macOS. O VTMultiPassStorage é um objeto vazio (o arquivo não é
+ * criado nem lido). */
+#define kVTInvalidSessionErr (-12903)
+int VTCompressionSessionBeginPass(void *s, u32 flags, u32 *reserved) {
+    (void)flags; (void)reserved;
+    return s ? 0 : kVTInvalidSessionErr;
+}
+int VTCompressionSessionEndPass(void *s, u8 *further, u32 *reserved) {
+    (void)reserved;
+    if (!s) return kVTInvalidSessionErr;
+    if (further) *further = 0;
+    return 0;
+}
+int VTMultiPassStorageCreate(void *alloc, id url, vt_range_t range, id options, id *out) {
+    (void)alloc; (void)url; (void)range; (void)options;
+    if (!out) return -12902;   /* kVTParameterErr */
+    id o = MSG0(id, (id)cx_class_named("NSObject"), "alloc");
+    *out = o ? MSG0(id, o, "init") : 0;
+    return *out ? 0 : -12904;  /* kVTAllocationFailedErr */
+}
+int VTMultiPassStorageClose(id storage) { return storage ? 0 : -12902; }

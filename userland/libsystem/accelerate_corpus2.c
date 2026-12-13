@@ -105,6 +105,7 @@ static long rot90_n(const vimg_t *s, const vimg_t *d, uint8_t rot, int bpp) {
 }
 long vImageRotate90_Planar8(const vimg_t *s, const vimg_t *d, uint8_t rot, uint8_t bg, unsigned flags) { (void)bg; (void)flags; return rot90_n(s, d, rot, 1); }
 long vImageRotate90_Planar16U(const vimg_t *s, const vimg_t *d, uint8_t rot, uint16_t bg, unsigned flags) { (void)bg; (void)flags; return rot90_n(s, d, rot, 2); }
+long vImageRotate90_PlanarF(const vimg_t *s, const vimg_t *d, uint8_t rot, float bg, unsigned flags) { (void)bg; (void)flags; return rot90_n(s, d, rot, 4); }
 
 /* ---- espelhos (em lugar funciona) */
 static long hreflect(const vimg_t *s, const vimg_t *d, int bpp) {
@@ -286,9 +287,9 @@ long vImageDilate_ARGB8888(const vimg_t *s, const vimg_t *d, unsigned long ox, u
     if (!k) return KV_NULL;
     return morph(s, d, ox, oy, k, kh, kw, 3);
 }
-long vImageConvolve_ARGB8888(const vimg_t *s, const vimg_t *d, void *tmp, unsigned long rx, unsigned long ry, const int16_t *k,
-                             uint32_t kh, uint32_t kw, int32_t divisor, const uint8_t bg[4], unsigned flags) {
-    (void)tmp;
+/* has_bias: vImageConvolveWithBias (sum = (sum + bias) / divisor, divisão inteira); sem: arredonda ao mais próximo */
+static long conv8888(const vimg_t *s, const vimg_t *d, unsigned long rx, unsigned long ry, const int16_t *k,
+                     uint32_t kh, uint32_t kw, int32_t divisor, int has_bias, int32_t bias, const uint8_t bg[4], unsigned flags) {
     if (flags & KV_TEMP) return 0;
     long e = chk(s, d);
     if (e) return e;
@@ -323,11 +324,23 @@ long vImageConvolve_ARGB8888(const vimg_t *s, const vimg_t *d, void *tmp, unsign
             long div = divisor;
             if ((flags & KV_TRUNC) && edge && wsum) div = wsum;
             for (int c = 0; c < 4; c++) {
-                long v = sum[c] >= 0 ? (sum[c] + div / 2) / div : -((-sum[c] + div / 2) / div);
+                long v = has_bias ? (sum[c] + bias) / div
+                                  : sum[c] >= 0 ? (sum[c] + div / 2) / div : -((-sum[c] + div / 2) / div);
                 o[c] = (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v);
             }
         }
     return 0;
+}
+long vImageConvolve_ARGB8888(const vimg_t *s, const vimg_t *d, void *tmp, unsigned long rx, unsigned long ry, const int16_t *k,
+                             uint32_t kh, uint32_t kw, int32_t divisor, const uint8_t bg[4], unsigned flags) {
+    (void)tmp;
+    return conv8888(s, d, rx, ry, k, kh, kw, divisor, 0, 0, bg, flags);
+}
+long vImageConvolveWithBias_ARGB8888(const vimg_t *s, const vimg_t *d, void *tmp, unsigned long rx, unsigned long ry,
+                                     const int16_t *k, uint32_t kh, uint32_t kw, int32_t divisor, int32_t bias,
+                                     const uint8_t bg[4], unsigned flags) {
+    (void)tmp;
+    return conv8888(s, d, rx, ry, k, kh, kw, divisor, 1, bias, bg, flags);
 }
 
 /* ================================================================ conversões de formato */

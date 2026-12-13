@@ -117,6 +117,19 @@ long vImageConvert_Planar16FtoPlanarF(const vimg_t *s, const vimg_t *d, unsigned
     return 0;
 }
 
+/* [0, 255] -> half [0.0, 1.0] (v / 255, arredondado ao half mais próximo) */
+long vImageConvert_Planar8toPlanar16F(const vimg_t *s, const vimg_t *d, unsigned flags) {
+    (void)flags;
+    long e = check2(s, d);
+    if (e) return e;
+    for (unsigned long y = d->height; y-- > 0;) {        /* de trás para frente: em lugar o destino é maior */
+        const uint8_t *in = ROW(s, y);
+        uint16_t *o = (uint16_t *)ROW(d, y);
+        for (unsigned long x = d->width; x-- > 0;) o[x] = f2h((float)in[x] / 255.0f);
+    }
+    return 0;
+}
+
 /* ---------------------------------------------------------------- YpCbCr */
 /* o mesmo layout do ycc_info_t de accelerate_vimage.c (vImage_YpCbCrToARGB é opaco) */
 typedef struct { uint32_t magic; float yb, cb, ys, cs, cr_r, cr_g, cb_g, cb_b; float ymin, ymax, cmin, cmax; } ycc_info_t;
@@ -231,6 +244,31 @@ long vImageConvert_ARGB8888toRGB888(const vimg_t *s, const vimg_t *d, unsigned f
         for (unsigned long x = 0; x < d->width; x++) {
             const uint8_t *in = ROW(s, y) + x * 4;
             uint8_t *o = ROW(d, y) + x * 3;
+            o[0] = in[1]; o[1] = in[2]; o[2] = in[3];
+        }
+    return 0;
+}
+/* tira o alfa (primeiro canal) das versões de 16 bits e de float */
+long vImageConvert_ARGB16UtoRGB16U(const vimg_t *s, const vimg_t *d, unsigned flags) {
+    (void)flags;
+    long e = check2(s, d);
+    if (e) return e;
+    for (unsigned long y = 0; y < d->height; y++)
+        for (unsigned long x = 0; x < d->width; x++) {
+            const uint16_t *in = (const uint16_t *)ROW(s, y) + x * 4;
+            uint16_t *o = (uint16_t *)ROW(d, y) + x * 3;
+            o[0] = in[1]; o[1] = in[2]; o[2] = in[3];
+        }
+    return 0;
+}
+long vImageConvert_ARGBFFFFtoRGBFFF(const vimg_t *s, const vimg_t *d, unsigned flags) {
+    (void)flags;
+    long e = check2(s, d);
+    if (e) return e;
+    for (unsigned long y = 0; y < d->height; y++)
+        for (unsigned long x = 0; x < d->width; x++) {
+            const float *in = (const float *)ROW(s, y) + x * 4;
+            float *o = (float *)ROW(d, y) + x * 3;
             o[0] = in[1]; o[1] = in[2]; o[2] = in[3];
         }
     return 0;

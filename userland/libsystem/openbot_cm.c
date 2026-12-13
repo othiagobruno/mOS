@@ -915,6 +915,16 @@ CFCONST(kCMFormatDescriptionTransferFunction_ITU_R_709_2, "ITU_R_709_2")
 CFCONST(kCMSampleAttachmentKey_DependsOnOthers, "DependsOnOthers")
 CFCONST(kCMSampleBufferAttachmentKey_DroppedFrameReason, "DroppedFrameReason")
 CFCONST(kCMSampleBufferAttachmentKey_EndsPreviousSampleDuration, "EndsPreviousSampleDuration")
+/* medidos num macOS 26 (13 dez. 2026) */
+CFCONST(kCMHEVCTemporalLevelInfoKey_LevelIndex, "LevelIndex")
+CFCONST(kCMHEVCTemporalLevelInfoKey_ProfileIndex, "ProfileIndex")
+CFCONST(kCMHEVCTemporalLevelInfoKey_TemporalLevel, "TemporalLevel")
+CFCONST(kCMHEVCTemporalLevelInfoKey_TierFlag, "TierFlag")
+CFCONST(kCMSampleAttachmentKey_HEVCSyncSampleNALUnitType, "HEVCSyncSampleNALUnitType")
+CFCONST(kCMSampleAttachmentKey_HEVCTemporalLevelInfo, "HEVCTemporalLevelInfo")
+CFCONST(kCMSampleAttachmentKey_PartialSync, "PartialSync")
+CFCONST(kCMSampleBufferAttachmentKey_TrimDurationAtStart, "TrimDurationAtStart")
+CFCONST(kCMSoundDescriptionFlavor_ISOFamily, "ISOFamily")
 const void *CMAudioFormatDescriptionGetChannelLayout(void *d, size_t *size) {
     fd_t *f = as_fd(d);
     if (size) *size = f ? f->layout_n : 0;
@@ -1001,3 +1011,77 @@ void CMMemoryPoolInvalidate(void *pool) { cm_pool_t *p = pool; if (p && p->magic
 int CMAudioClockCreate(void *a, void **out);
 int CMAudioDeviceClockCreate(void *a, id uid, void **out) { (void)uid; return CMAudioClockCreate(a, out); }
 int CMAudioDeviceClockCreateFromAudioDeviceID(void *a, u32 dev, void **out) { (void)dev; return CMAudioClockCreate(a, out); }
+
+/* ---------------------------------------------------------------- anexos em lote, conferência com a imagem */
+void CMSetAttachments(void *target, id dict, u32 mode) {
+    if (!target || !dict) return;
+    id keys = MSG0(id, dict, "allKeys");
+    u64 n = keys ? MSG0(u64, keys, "count") : 0;
+    for (u64 i = 0; i < n; i++) {
+        id k = MSG(id, keys, "objectAtIndex:", i);
+        CMSetAttachment(target, k, MSG(id, dict, "objectForKey:", k), mode);
+    }
+}
+/* o macOS confere tipo de pixel e dimensões (e extensões de cor, que o mOS não grava ao criar pela imagem) */
+u8 CMVideoFormatDescriptionMatchesImageBuffer(void *d, void *img) {
+    fd_t *f = as_fd(d);
+    if (!f || !img || f->media != 0x76696465) return 0;
+    u32 fmt = CVPixelBufferGetPixelFormatType(img);
+    return f->subtype == (fmt ? fmt : 0x42475241) && (u64)f->w == CVPixelBufferGetWidth(img) &&
+           (u64)f->h == CVPixelBufferGetHeight(img);
+}
+
+/* ---------------------------------------------------------------- SoundDescription do QuickTime / ISO (big endian)
+ * Lê as versões 0, 1 e 2 da caixa de descrição de amostra de som e monta o AudioStreamBasicDescription. Os formatos
+ * PCM do QuickTime (twos, sowt, raw, in24, in32, fl32, fl64, lpcm) viram kAudioFormatLinearPCM com as flags certas;
+ * os comprimidos guardam o código de quatro letras. As caixas filhas (wave, esds, chan) não são lidas: sem magic
+ * cookie nem layout de canais. */
+static u32 be32(const u8 *p) { return (u32)p[0] << 24 | (u32)p[1] << 16 | (u32)p[2] << 8 | p[3]; }
+static u32 be16(const u8 *p) { return (u32)p[0] << 8 | p[1]; }
+int CMAudioFormatDescriptionCreateFromBigEndianSoundDescriptionData(void *a, const u8 *data, size_t len, id flavor, void **out) {
+    (void)flavor;
+    if (!out || !data || len < 36) return CM_BAD_FMT;
+    *out = 0;
+    u32 fmt = be32(data + 4), ver = be16(data + 16);
+    struct {
+        double rate;
+        u32 id, flags, bpp, fpp, bpf, ch, bits, res;
+    } d = {0, fmt, 0, 0, 0, 0, be16(data + 24), be16(data + 26), 0};
+    d.rate = (double)be32(data + 32) / 65536.0;
+    if (ver == 2) {
+        if (len < 72) return CM_BAD_FMT;
+        u64 r = (u64)be32(data + 40) << 32 | be32(data + 44);
+        memcpy(&d.rate, &r, 8);
+        d.ch = be32(data + 48);
+        d.bits = be32(data + 56);
+        d.flags = be32(data + 60);
+        d.bpp = be32(data + 64);
+        d.fpp = be32(data + 68);
+    } else if (ver == 1) {
+        if (len < 52) return CM_BAD_FMT;
+        d.fpp = be32(data + 36);
+        d.bpp = be32(data + 44);   /* bytesPerFrame: bytes de um pacote somando os canais */
+    } else if (ver != 0) return CM_BAD_FMT;
+    const u32 F = 1, BE = 2, SI = 4, PK = 8;
+    int pcm = 1;
+    switch (fmt) {
+    case 0x74776F73: d.flags = SI | PK | (d.bits > 8 ? BE : 0); break;   /* twos */
+    case 0x736F7774: d.flags = SI | PK; break;                          /* sowt */
+    case 0x72617720: d.flags = PK; break;                               /* raw  */
+    case 0x696E3234: d.flags = SI | PK | BE; d.bits = 24; break;         /* in24 */
+    case 0x696E3332: d.flags = SI | PK | BE; d.bits = 32; break;         /* in32 */
+    case 0x666C3332: d.flags = F | PK | BE; d.bits = 32; break;          /* fl32 */
+    case 0x666C3634: d.flags = F | PK | BE; d.bits = 64; break;          /* fl64 */
+    case 0x6C70636D: if (ver != 2) d.flags = SI | PK | BE; break;        /* lpcm */
+    default: pcm = 0;
+    }
+    if (pcm) {
+        d.id = 0x6C70636D;
+        d.fpp = 1;
+        d.bpf = d.bpp = d.ch * ((d.bits + 7) / 8);
+    } else {
+        d.bits = 0;
+    }
+    if (!d.ch) return CM_BAD_FMT;
+    return CMAudioFormatDescriptionCreate(a, &d, 0, 0, 0, 0, 0, out);
+}

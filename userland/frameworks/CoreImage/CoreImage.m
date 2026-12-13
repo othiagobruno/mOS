@@ -52,6 +52,20 @@ NSString *const kCIInputBackgroundImageKey = @"inputBackgroundImage";
 NSString *const kCIInputRadiusKey = @"inputRadius";
 NSString *const kCIInputSaturationKey = @"inputSaturation";
 NSString *const kCIInputBrightnessKey = @"inputBrightness";
+/* chaves do CIRAWFilter e de autoAdjustmentFilters; valores medidos num macOS 26 (13 dez. 2026) */
+NSString *const kCIInputShadingImageKey = @"inputShadingImage";
+NSString *const kCIInputNoiseReductionSharpnessAmountKey = @"inputNoiseReductionSharpnessAmount";
+NSString *const kCIInputNeutralChromaticityXKey = @"inputNeutralChromaticityX";
+NSString *const kCIInputNeutralChromaticityYKey = @"inputNeutralChromaticityY";
+NSString *const kCIInputLuminanceNoiseReductionAmountKey = @"inputLuminanceNoiseReductionAmount";
+NSString *const kCIInputLinearSpaceFilter = @"inputLinearSpaceFilter";
+NSString *const kCIInputEnableChromaticNoiseTrackingKey = @"inputEnableNoiseTracking";
+NSString *const kCIInputColorNoiseReductionAmountKey = @"inputColorNoiseReductionAmount";
+NSString *const kCIInputBoostShadowAmountKey = @"inputBoostShadowAmount";
+NSString *const kCIInputBoostKey = @"inputBoost";
+NSString *const kCIInputBiasKey = @"inputBias";
+NSString *const kCIImageAutoAdjustRedEye = @"kCIImageAutoAdjustRedEye";
+NSString *const kCIActiveKeys = @"activeKeys";
 NSString *const kCIInputContrastKey = @"inputContrast";
 NSString *const kCIInputScaleKey = @"inputScale";
 NSString *const kCIInputAspectRatioKey = @"inputAspectRatio";
@@ -918,6 +932,18 @@ static void free_bytes(void *info, const void *data, size_t size) {
 + (instancetype)darken { return nil; }
 + (instancetype)lighten { return nil; }
 - (CIImage *)applyWithForeground:(CIImage *)fg background:(CIImage *)bg { (void)bg; return fg; }
+@end
+/* CIPlugIn: carrega Image Units (.plugin em /Library/Graphics/Image Units). O mOS não carrega Image Units (o código
+ * deles é kernel CoreImage ou Metal, que não compila aqui): as chamadas não registram filtro nenhum, e +filterNames
+ * continua sem os filtros de terceiros. Stub declarado em docs/midia-plano.md. */
+@interface CIPlugIn : NSObject
+@end
+@implementation CIPlugIn
++ (void)loadAllPlugIns {}
++ (void)loadNonExecutablePlugIns {}
++ (void)loadNonExecutablePlugIn:(NSURL *)url { (void)url; }
++ (void)loadPlugIn:(NSURL *)url allowNonExecutable:(BOOL)b { (void)url; (void)b; }
++ (void)loadPlugIn:(NSURL *)url allowExecutableCode:(BOOL)b { (void)url; (void)b; }
 @end
 /* CISampler: guarda a imagem e as opções; os kernels que o usariam não compilam no mOS */
 @interface CISampler : NSObject {
