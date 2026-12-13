@@ -950,8 +950,13 @@ void *CGFontCreateWithFontName(id name) {
  * registrada). Referência que não é uma face conhecida não vira fonte, como um ATSFontRef inválido. */
 void *CGFontCreateWithPlatformFont(void *platformFontReference) {
     if (!platformFontReference) return 0;
-    return cgfont_from_face((int)*(const u32 *)platformFontReference);
+    u32 ref = *(const u32 *)platformFontReference;
+    /* ATSFontRef de ats.c: 0x41000000 | face (o zero fica livre para kATSFontRefUnspecified) */
+    if ((ref & 0xFF000000u) == 0x41000000u) ref &= 0xFFFFu;
+    return cgfont_from_face((int)ref);
 }
+/* face do kernel de um NSFont/CTFont (ats.c: ATSFontFindFromName e família) */
+int cx_ct_face_of_font(id f) { return f ? fweight(f) : -1; }
 void *CGFontRetain(void *font) { return font ? (void *)objc_retain((id)font) : 0; }
 static cgf_t *cgf_of(void *font) {
     if (!font || !cgfont_ready || object_getClass((id)font) != &CGFont_c) return 0;

@@ -1039,3 +1039,47 @@ int cx_ax_param_names(id elem, id *names) {
     objc_release(held);
     return AX_OK;
 }
+
+/* ================================================================ funções C do NSAccessibility e SPI do HIServices */
+void cx_ax_note_view(id obj, const char *note);
+/* AXUIElementRef (+1) de um elemento deste processo: o NSApplication vira o elemento do app, o resto (janela, view,
+ * elemento próprio do app) vira o elemento que a árvore AX já serve para ele */
+id NSAccessibilityCreateAXUIElementRef(id element) {
+    if (!element) return 0;
+    if (ax_of(element)) return objc_retain(element);
+    if (is_a(element, "NSApplication")) return cx_ax_application(getpid());
+    return wrap_obj(element);
+}
+/* o foco mudou fora do caminho normal (makeFirstResponder:): avisa os observadores AX com o elemento focado */
+void NSAccessibilityHandleFocusChanged(void) {
+    id app = nsapp();
+    id key = app ? MSG0(id, app, "keyWindow") : 0;
+    id fr = key ? MSG0(id, key, "firstResponder") : 0;
+    cx_ax_note_view(fr ? fr : key ? key : app, "AXFocusedUIElementChanged");
+}
+/* o elemento sai da tabela objeto <-> id: um id antigo que volte de outro processo não acha mais o objeto */
+void NSAccessibilityUnregisterUniqueIdForUIElement(id element) {
+    if (!element) return;
+    axel_t *e = ax_of(element);
+    id obj = e ? e->obj : element;
+    for (int i = 0; i < g_ntab; i++) {
+        if (g_tab[i].obj != obj) continue;
+        g_tab[i] = g_tab[--g_ntab];
+        return;
+    }
+}
+/* AXClientType: o mOS não identifica o cliente de um pedido AX (o transporte leva só o pedido); 0 =
+ * kAXClientTypeNoActiveRequestFound, o mesmo que fora de um pedido */
+long _AXGetClientForCurrentRequestUntrusted(void) { return 0; }
+/* a árvore AX do mOS é servida pela thread do run loop (axserver.c); não há thread AX secundária a ligar */
+int _AXUIElementUseSecondaryAXThread(BOOL use) { (void)use; return AX_OK; }
+/* suspensão do processo (o app avisa que vai dormir): o servidor AX do mOS responde enquanto o processo roda */
+int _AXUIElementNotifyProcessSuspendStatus(long status) { (void)status; return AX_OK; }
+
+/* chaves do domínio com.apple.universalaccess (preferências de acessibilidade da interface) */
+extern char cx_cfconst_isa[] __asm__("__CFConstantStringClassReference");
+typedef struct { void *isa; u64 flags; const char *s; u64 n; } axk_str_t;
+#define AXKS(var, text) static axk_str_t var##_s = {cx_cfconst_isa, 0x7c8, text, sizeof(text) - 1}; const void *var = &var##_s;
+AXKS(kAXInterfaceReduceMotionKey, "reduceMotion")
+AXKS(kAXInterfaceIncreaseContrastKey, "increaseContrast")
+AXKS(kAXInterfaceDifferentiateWithoutColorKey, "differentiateWithoutColor")

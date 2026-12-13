@@ -569,6 +569,12 @@ void cx_drag_event(id win, const gui_event_t *g) {
     }
     drag_dest_event(win, g);
 }
+/* o arrasto em curso visto deste processo (CoreDragGetCurrentDrag em appkit_carbon2.c): a sessão que este processo
+ * começou, senão o NSDraggingInfo do arrasto que está sobre uma janela dele; 0 fora de um arrasto */
+id cx_drag_current(void) {
+    if (dsrc.session) return dsrc.session;
+    return ddst.view ? ddst.info : 0;
+}
 
 
 static void add_if_missing(cx_class_t *k, const char *sel, void *imp) {
@@ -644,6 +650,7 @@ void cx_appkit_input_init(void) {
     { extern void cx_carbon_shape_init(void); cx_carbon_shape_init(); }       /* carbon_shape.c: HIShape */
     { extern void cx_appkit_sdk_init(void); cx_appkit_sdk_init(); }           /* appkit_sdk_classes.c + appkit_sdk_objs.c: classes do SDK (antes do more2: o contexto de invalidação do fluxo herda daqui) */
     { extern void cx_appkit_more2_init(void); cx_appkit_more2_init(); }       /* appkit_more2.c: tipógrafo, árvore, busca, ajuda e mais */
+    { extern void cx_appkit_privado_init(void); cx_appkit_privado_init(); }   /* appkit_privado.c: NSScrollerImp, inércia, borracha (SPI do WebKit) */
     cx_class_t *resp = cx_class_named("NSResponder");
     cx_class_t *view = cx_class_named("NSView");
     cx_class_t *obj = cx_class_named("NSObject");

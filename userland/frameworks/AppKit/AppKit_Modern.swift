@@ -13,6 +13,7 @@ import DeveloperToolsSupport
 // MARK: - NSWindowLevel
 
 extension NSWindowLevel: _AppKitKitNumericRawRepresentable {}
+extension NSStackView.VisibilityPriority: _AppKitKitNumericRawRepresentable {}
 
 // MARK: - literal de cor e recursos de catálogo
 
@@ -224,6 +225,24 @@ extension NSStoryboard {
         if let creator { return __instantiateInitialController(creator: { coder in creator(coder) }) as? Controller }
         return __instantiateInitialController() as? Controller
     }
+
+    /// O controlador da cena com esse identificador, criado pelo bloco quando ele é dado. Como no macOS, o tipo
+    /// pedido tem de bater com o da cena (senão é erro de programação e o processo para).
+    public func instantiateController<Controller: NSViewController>(identifier: String, creator: ((NSCoder) -> Controller?)? = nil) -> Controller {
+        let block: ((NSCoder) -> Any?)? = creator.map { c in { coder in c(coder) } }
+        guard let vc = __instantiateController(withIdentifier: identifier as NSString, creator: block) as? Controller else {
+            fatalError("NSStoryboard: a cena \(identifier) não é um \(Controller.self)")
+        }
+        return vc
+    }
+
+    public func instantiateController<Controller: NSWindowController>(identifier: String, creator: ((NSCoder) -> Controller?)? = nil) -> Controller {
+        let block: ((NSCoder) -> Any?)? = creator.map { c in { coder in c(coder) } }
+        guard let wc = __instantiateController(withIdentifier: identifier as NSString, creator: block) as? Controller else {
+            fatalError("NSStoryboard: a cena \(identifier) não é um \(Controller.self)")
+        }
+        return wc
+    }
 }
 
 // MARK: - NSPasteboard.detectedValues (macOS 15)
@@ -295,6 +314,10 @@ extension AttributeScopes {
         public let foregroundColor: ForegroundColorAttribute
         public let backgroundColor: BackgroundColorAttribute
         public let paragraphStyle: ParagraphStyleAttribute
+        public let font: FontAttribute
+        public let cursor: CursorAttribute
+        public let underlineColor: UnderlineColorAttribute
+        public let underlineStyle: UnderlineStyleAttribute
         public let foundation: FoundationAttributes
 
         public enum ForegroundColorAttribute: AttributedStringKey {
@@ -309,8 +332,28 @@ extension AttributeScopes {
             public typealias Value = NSParagraphStyle
             public static let name = "NSParagraphStyle"
         }
+        public enum FontAttribute: AttributedStringKey {
+            public typealias Value = NSFont
+            public static let name = "NSFont"
+        }
+        public enum CursorAttribute: AttributedStringKey {
+            public typealias Value = NSCursor
+            public static let name = "NSCursor"
+        }
+        public enum UnderlineColorAttribute: AttributedStringKey {
+            public typealias Value = NSColor
+            public static let name = "NSUnderlineColor"
+        }
+        public enum UnderlineStyleAttribute: AttributedStringKey {
+            public typealias Value = NSUnderlineStyle
+            public static let name = "NSUnderline"
+        }
     }
 }
+
+/// O valor do atributo de sublinhado precisa ser Hashable (o NSUnderlineStyle importado do header do mOS não vem com a
+/// conformidade que o importador do SDK da Apple dá às NS_OPTIONS).
+extension NSUnderlineStyle: Hashable {}
 
 extension AttributeDynamicLookup {
     public subscript<T: AttributedStringKey>(dynamicMember keyPath: KeyPath<AttributeScopes.AppKitAttributes, T>) -> T {

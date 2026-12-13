@@ -475,6 +475,9 @@ OSStatus TISRegisterInputSource(id url) {
 typedef struct { u32 hi, lo; } psn_t;
 enum { procNotFound = -600, kCurrentProcess = 2 };
 OSStatus GetCurrentProcess(psn_t *psn) { if (!psn) return paramErr; psn->hi = 0; psn->lo = kCurrentProcess; return 0; }
+/* SPI do HIServices que o NSApplication chama para se registrar no window server; no mOS o registro acontece na
+ * primeira janela/menu (cx_appkit_*), então só devolve o psn do processo atual */
+OSStatus _RegisterApplication(void *info, psn_t *psn) { (void)info; if (psn) { psn->hi = 0; psn->lo = kCurrentProcess; } return 0; }
 static id running(void) { return MSG0(id, (id)kls("NSRunningApplication"), "runningApplications"); }
 static i64 pid_of(psn_t *psn) {
     if (!psn) return -1;

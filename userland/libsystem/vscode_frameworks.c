@@ -158,7 +158,8 @@ OSStatus UAZoomChangeFocus(const void *a, const void *b, int type) { (void)a; (v
 OSStatus GetProcessInformation(const void *psn, void *info) { (void)psn; (void)info; return -600; /* procNotFound */ }
 OSStatus TransformProcessType(const void *psn, u32 type) { (void)psn; (void)type; return 0; }
 
-/* ---- impressão (PM*): sem impressora; o diálogo do Chromium mostra "nenhuma impressora" */
+/* ---- impressão (PM*): o que sobrou sem impressora real; o Core Printing de verdade (sobre o NSPrintInfo) está em
+ * appkit_print.c */
 #define kPMNoDefaultPrinter (-30872)
 #define kPMGeneralError (-30870)
 OSStatus PMPrinterCreateFromPrinterID(id pid, void **out) { (void)pid; if (out) *out = 0; return kPMNoDefaultPrinter; }
@@ -168,7 +169,6 @@ OSStatus PMPrinterCreateFromPrinterID(id pid, void **out) { (void)pid; if (out) 
 #define PM_OUT0(name) OSStatus name(void *a, void **out) { (void)a; if (out) *out = 0; return kPMGeneralError; }
 PM_FAIL3(PMPrinterGetIndexedPrinterResolution, void *, u32, void *)
 PM_FAIL2(PMPrinterGetPrinterResolutionCount, void *, u32 *)
-PM_FAIL2(PMGetOrientation, void *, u16 *)
 id PMPrinterGetID(void *p) { (void)p; return 0; }
 PM_OUT0(PMSessionCopyDestinationLocation)
 PM_OUT0(PMSessionCopyDestinationFormat)
@@ -185,20 +185,10 @@ OSStatus PMPaperCreateCustom(void *p, id id_, id name, double w, double h, const
 PM_FAIL2(PMPaperGetMargins, void *, void *)
 PM_OUT0(PMGetPageFormatPaper)
 PM_OUT0(PMPrinterGetPaperList)
-PM_FAIL2(PMSetDuplex, void *, u32)
-PM_FAIL2(PMSetCollate, void *, u8)
 OSStatus PMSessionSetDestination(void *s, void *ps, u16 type, id fmt, id loc) { (void)s; (void)ps; (void)type; (void)fmt; (void)loc; return kPMGeneralError; }
 PM_FAIL2(PMSessionSetCurrentPMPrinter, void *, void *)
 OSStatus PMPrinterSetOutputResolution(void *p, void *ps, const void *res) { (void)p; (void)ps; (void)res; return kPMGeneralError; }
-PM_FAIL3(PMSetLastPage, void *, u32, u8)
-PM_FAIL3(PMSetFirstPage, void *, u32, u8)
-PM_FAIL3(PMSessionValidatePageFormat, void *, void *, u8 *)
-PM_FAIL3(PMSetOrientation, void *, u16, u8)
-PM_FAIL2(PMCopyPageFormat, void *, void *)
 PM_FAIL2(PMCreatePageFormatWithPMPaper, void **, void *)
-OSStatus PMPrintSettingsSetValue(void *ps, id key, id v, u8 locked) { (void)ps; (void)key; (void)v; (void)locked; return kPMGeneralError; }
-PM_FAIL2(PMCopyPrintSettings, void *, void *)
-PM_FAIL3(PMSessionValidatePrintSettings, void *, void *, u8 *)
 PM_FAIL2(PMPageFormatCreateWithDataRepresentation, id, void **)
 PM_FAIL2(PMPrintSettingsCreateWithDataRepresentation, id, void **)
 PM_FAIL3(PMSessionBeginCGDocumentNoDialog, void *, void *, void *)

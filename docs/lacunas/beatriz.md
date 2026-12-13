@@ -5,6 +5,53 @@ Ordenados pelo número de apps que pedem o símbolo. Gerado por `tools/corpus/ha
 
 **187** símbolos distintos.
 
+## Situação em 13 dez. 2026 (branch `claude/pend-beatriz`)
+
+A tabela abaixo é a medição de 17 nov. 2026 e não foi regerada. Conferido símbolo a símbolo contra o
+`build/libSystem.mos` de referência (leitor ELF próprio) e contra o fonte:
+
+| Grupo | Símbolos | Situação |
+|---|---:|---|
+| Já exportados pelo libSystem de referência | 28 | nada a fazer (a lista é anterior a eles) |
+| C/ObjC já no fonte, mais novo que a referência (`appkit_sdk_consts.c`, `classes_corpus.c`) | 17 | nada a fazer |
+| C/ObjC que não existiam em lugar nenhum | 88 | implementados nesta branch (abaixo) |
+| Swift (`libswiftAppKit.dylib` e `Accessibility.framework`) | 54 | implementados ou já presentes no fonte Swift (abaixo) |
+
+Onde foi cada um dos 88 de C/ObjC:
+
+| Arquivo | O que entrou | Comportamento |
+|---|---|---|
+| `cui.c` | 34 `kCUI*` (chaves e valores do `CUIDraw`) | real: o `CUIDraw` desenha switch (trilho, botão, rótulo), stepper (`littlearrows`), canto da rolagem, `maskOnly`, estado de apresentação inativo. Os **valores** das strings são do mOS, não conferidos num Mac |
+| `appkit_scroll_core.c` + `appkit_privado.c` | `_NSScrollingMomentumCalculator`, `_NSScrollingPredominantAxisFilter`, `_NSElasticDeltaForTimeDelta`, `_NSElasticDeltaForReboundDelta`, `_NSReboundDeltaForElasticDelta`, `NSScrollerImp`, `NSScrollerImpPair` | real: inércia com decaimento exponencial e destino ajustável, trava de eixo, borracha (mola amortecida e curva de resistência), geometria e desenho da barra de rolagem. O par de barras guarda estado; as animações das barras sobrepostas não existem (o mOS usa o estilo clássico). Os números da física são do mOS |
+| `appkit_privado.c` | `_NSRecommendedScrollerStyle` (= `+[NSScroller preferredScrollerStyle]`), `_NSPathForSystemFramework`, `NSDrawMenuBackground`, `NSInitializeCGFocusRingStyleForTime` (só a ordem do anel), `-[NSWindow windowRef]`/`initWithWindowRef:` | real; `_NSResetKillRingOperationFlag` é stub (o mOS não tem kill ring) |
+| `appkit_privado.c` | `NSColorPopoverController`, `NSPopoverColorWell`, `NSServicesRolloverButtonCell`, `NSTextTouchBarItemController`, `NSToolbarItemViewer`, `NSToolbarView` | stub: subclasses sem comportamento próprio além da superclasse |
+| `appkit_ax.c` | `NSAccessibilityCreateAXUIElementRef`, `NSAccessibilityHandleFocusChanged`, `NSAccessibilityUnregisterUniqueIdForUIElement`, `kAXInterface{ReduceMotion,IncreaseContrast,DifferentiateWithoutColor}Key` | real (elemento AX do objeto, aviso de foco, tabela de ids) |
+| `appkit_ax.c` | `_AXGetClientForCurrentRequestUntrusted`, `_AXUIElementUseSecondaryAXThread`, `_AXUIElementNotifyProcessSuspendStatus` | stub honesto: o transporte AX do mOS não identifica o cliente nem tem thread AX à parte |
+| `ax_chart.c` | `AXChartDescriptor`, `AXDataSeriesDescriptor`, `AXDataPoint`, `AXDataPointValue`, `AXNumericDataAxisDescriptor`, `AXCategoricalDataAxisDescriptor`, `-[NSObject accessibilityChartDescriptor]` | real como objetos de valor; o servidor AX **não** publica o descritor para os clientes |
+| `appkit_consts.c` | 7 `NSTextListMarker*`, `NSConvertedDocumentAttribute`, `NSUnderlineStrikethroughMask` (e `NSUnderlineByWordMask` corrigido: era NSString, é NSUInteger `0x8000`) | valores do SDK |
+| `appkit_print.c` | `PMPrintSettingsGetValue`, `PMGetPageFormatExtendedData`, `PMCopyPPDData`; e os stubs que só falhavam (`PMSetOrientation`, `PMGetOrientation`, `PMSet{First,Last}Page`, `PMSetCollate`, `PMSetDuplex`, `PMCopy{PageFormat,PrintSettings}`, `PMSessionValidate{PageFormat,PrintSettings}`, `PMPrintSettingsSetValue`, `PMSetPageFormatExtendedData`) saíram de `vscode_frameworks.c`/`corpus2.c` | real, sobre o dicionário do `NSPrintInfo`; o duplex fica gravado, mas a impressora PDF não imprime frente e verso |
+| `ats.c` (novo) | `ATSFontFindFromName`, `ATSFontFindFromPostScriptName`, `ATSFontGetTable`, `ATSFontGetTableDirectory` | real: `ATSFontRef` = `0x41000000 \| face`, tabelas do kernel (`GUI_FONT`/`GF_TABLE`), diretório sfnt com checksums |
+| `ats.c` | `ATSFontGetFileReference`, `ATSFontGetFontFamilyResource` | stub honesto: as fontes do mOS não têm FSRef nem recurso `FOND` (`fnfErr`, `resNotFound`) |
+| `appkit_carbon2.c` | `IsWindowVisible` (o WindowRef do mOS é o NSWindow), `CoreDragGetCurrentDrag` (sessão/info do arrasto em curso, `appkit_input.c`) | real |
+| `appkit_carbon2.c` | `CoreDragSetImage` | stub: aceita e ignora (a imagem é a do início do arrasto); a ordem dos argumentos depois do DragRef não foi conferida |
+| `appkit_carbon.c` | `_RegisterApplication` | devolve o psn do processo atual |
+
+Swift (54 símbolos): o `Accessibility.swift` já tinha `post()`, `Announcement(String)`, `LayoutChanged` e
+`ScreenChanged` com os nomes certos; o framework x86_64 não aparecia no build de referência (só o arm64). Entraram o
+escopo `AttributeScopes.AccessibilityAttributes` (`HeadingLevel`, `IncludesPunctuation`, `AnnouncementPriority` e mais
+quatro), `Announcement`/`PageScrolled` com `AttributedString` e os inits Swift dos descritores de gráfico. No
+`libswiftAppKit`: `font`, `cursor`, `underlineColor`, `underlineStyle` em `AppKitAttributes`,
+`NSStackView.VisibilityPriority: _AppKitKitNumericRawRepresentable` e `NSStoryboard.instantiateController(identifier:creator:)`.
+Os nomes dos atributos de acessibilidade (`"AXHeadingLevel"` etc.) são do mOS, não conferidos num Mac, e o AppKit não
+os lê ao montar a árvore AX.
+
+**Verificação:** cada `.c` mudado compilou sem aviso novo com o `zig cc` do libSystem em x86_64 e em arm64
+(`-target x86_64-freestanding-none` e `arm64-apple-macos11-elf`); os 88 símbolos de C/ObjC aparecem nos objetos.
+`userland/tests-appkit/scroll_host.c` (física da rolagem): 27/27 no host. Os overlays Swift compilaram com o
+`swift-frontend` 6.4.2 do Xcode (x86_64 e arm64) contra o runtime Swift do build de referência, e os 54 símbolos Swift
+saem nos `.o` (`nm`). **Não executado:** o build completo (`tools/build-mac.sh`), a ligação do libSystem inteiro, o
+`machocheck` contra um libSystem novo e qualquer teste na VM.
+
 | biblioteca | símbolo | apps | exemplos |
 |---|---|---:|---|
 | Accessibility.framework | `_$s13Accessibility01_A13NotificationsPAAE4postyyF` | 9 | coteditor, fluidvoice, macwhisper, microsoft-excel |
