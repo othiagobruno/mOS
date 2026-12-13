@@ -484,6 +484,12 @@ cc -O1 -w -o "$OUT/accelerate_vimage_vdsp2_test" "$ROOT/tools/accelerate_vimage_
     "$ROOT/userland/libsystem/accelerate_mais.c" "$ROOT/userland/libsystem/accelerate_corpus.c" \
     "$ROOT/userland/libsystem/accelerate_corpus2.c" "$ROOT/userland/libsystem/accelerate_wa.c" -lm
 "$OUT/accelerate_vimage_vdsp2_test"
+echo "==> AudioToolbox: AudioQueue offline (SetOfflineRenderFormat/OfflineRender) e MusicDeviceSysEx; teste de host"
+cc -std=gnu11 -O1 -w -fno-builtin -I"$ROOT/userland/libsystem/kshim" -I"$ROOT/userland/libsystem" -I"$ROOT/kernel/include" \
+    -c "$ROOT/userland/libsystem/coreaudio.c" -o "$OUT/aqo_ca.o"
+cc -O1 -w -o "$OUT/audioqueue_offline_test" "$ROOT/tools/audioqueue_offline_test.c" "$OUT/aqo_ca.o" \
+    "$ROOT/tools/audioconverter_host_stubs.c" -lm -lpthread
+"$OUT/audioqueue_offline_test"
 ht "$ROOT/tools/accelerate_corpus_test.sh" ht_bash "$OUT/accelerate-corpus-test"
 echo "==> Accelerate do corpus (2 apps): vImage de rotação/composição/convolução, CVPixelBuffer e FFT complexa (teste de host)"
 ht "$ROOT/tools/accelerate_corpus2_test.sh" ht_bash "$OUT/accelerate-corpus2-test"

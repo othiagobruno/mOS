@@ -606,6 +606,8 @@ OSStatus AudioObjectIsPropertySettable(u32 obj, const paddr_t *a, u8 *out) {
     if (out) *out = obj == DEV_OUT && (s == FCC('n', 's', 'r', 't') || s == FCC('f', 's', 'i', 'z') || s == FCC('v', 'o', 'l', 'm') || s == FCC('m', 'u', 't', 'e'));
     return 0;
 }
+/* a forma antiga (AudioHardwareService), com o mesmo comportamento */
+OSStatus AudioHardwareServiceIsPropertySettable(u32 obj, const paddr_t *a, u8 *out) { return AudioObjectIsPropertySettable(obj, a, out); }
 OSStatus AudioObjectGetPropertyDataSize(u32 obj, const paddr_t *a, u32 qs, const void *q, u32 *size) {
     (void)qs; (void)q;
     if (!a || !size) return kAudio_ParamError;
@@ -882,6 +884,12 @@ u32 AudioComponentCount(const acdesc_t *d) { u32 n = 0; for (void *c = AudioComp
 OSStatus AudioComponentGetDescription(void *c, acdesc_t *out) { if (!c || !out) return kAudio_ParamError; *out = ((acomp_t *)c)->d; return 0; }
 OSStatus AudioComponentCopyName(void *c, id *out) { if (!c || !out) return kAudio_ParamError; *out = objc_retain(cx_str(((acomp_t *)c)->name)); return 0; }
 OSStatus AudioComponentGetVersion(void *c, u32 *v) { if (!c || !v) return kAudio_ParamError; *v = 0x10000; return 0; }
+/* Registro de AudioUnit no processo (fábrica do app): o mOS só instancia as unidades da tabela acima, então não
+ * aceita a fábrica e devolve nulo, que é o retorno de falha do macOS. Stub declarado em docs/midia-plano.md. */
+void *AudioComponentRegister(const acdesc_t *d, id name, u32 version, void *factory) {
+    (void)d; (void)name; (void)version; (void)factory;
+    return 0;
+}
 
 typedef OSStatus (*aurender_fn)(void *refcon, u32 *flags, const ats_t *ts, u32 bus, u32 frames, ablist_t *data);
 /* barramento de entrada do mixer: o callback do app ou a saída de outra unidade, com o formato próprio e a
@@ -1795,6 +1803,10 @@ OSStatus MusicDeviceMIDIEvent(void *u, u32 status, u32 d1, u32 d2, u32 off) {
     (void)status; (void)d1; (void)d2; (void)off;
     return au_of(u) ? (OSStatus)0x80000002 /* badComponentSelector */ : kAudio_ParamError;
 }
+OSStatus MusicDeviceSysEx(void *u, const u8 *data, u32 n) {
+    (void)data; (void)n;
+    return au_of(u) ? (OSStatus)0x80000002 : kAudio_ParamError;
+}
 
 /* ================================================================ AudioQueue de saída */
 typedef struct {
@@ -1812,6 +1824,9 @@ typedef struct {
 } aqbuf_t;
 typedef void (*aqout_fn)(void *ud, void *q, aqbuf_t *b);
 typedef void (*aqout_blockfn)(void *blk, void *q, aqbuf_t *b);
+/* entrada: o callback e o bloco recebem também a hora, o número de pacotes e as descrições (nulas para PCM) */
+typedef void (*aqin_fn)(void *ud, void *q, aqbuf_t *b, const ats_t *t, u32 npk, const void *pd);
+typedef void (*aqin_blockfn)(void *blk, void *q, aqbuf_t *b, const ats_t *t, u32 npk, const void *pd);
 typedef void (*aqprop_fn)(void *ud, void *q, u32 id);
 #define AQ_MAXBUF 64
 #define AQ_MAGIC 0x41515545u
@@ -1841,6 +1856,9 @@ typedef struct aq {
     int free_on_exit;
     unsigned long ithread;
     struct aqtap *tap;           /* AudioQueueProcessingTapNew */
+    int offline;                 /* AudioQueueSetOfflineRenderFormat: sem saída, o app puxa com AudioQueueOfflineRender */
+    asbd_t ofmt;
+    double osample;
 } aq_t;
 
 static aq_t *aq_of(void *q) { aq_t *a = q; return a && a->magic == AQ_MAGIC && !a->disposed ? a : 0; }
@@ -1850,7 +1868,15 @@ static void aq_deliver(void *ctx) {
     aqcall_t *c = ctx;
     aq_t *q = c->q;
     if (q->magic == AQ_MAGIC && !q->disposed) {
-        if (c->kind == 0) {
+        if (c->kind == 0 && q->input) {
+            ats_t t;
+            memset(&t, 0, sizeof t);
+            t.mFlags = 1;   /* kAudioTimeStampSampleTimeValid */
+            u32 bpf = q->fmt.mBytesPerFrame ? q->fmt.mBytesPerFrame : 1;
+            u32 npk = c->b ? c->b->mAudioDataByteSize / bpf : 0;
+            if (q->cb_block) ((aqin_blockfn)BLK_FN(q->cb_block))(q->cb_block, q, c->b, &t, npk, 0);
+            else if (q->cb) ((aqin_fn)(void *)q->cb)(q->ud, q, c->b, &t, npk, 0);
+        } else if (c->kind == 0) {
             if (q->cb_block) ((aqout_blockfn)BLK_FN(q->cb_block))(q->cb_block, q, c->b);
             else if (q->cb) q->cb(q->ud, q, c->b);
         } else {
@@ -1867,9 +1893,8 @@ static void aq_call(aq_t *q, int kind, aqbuf_t *b, u32 prop) {
     else aq_deliver(c);   /* sem run loop: na thread interna, como o AudioQueue da Apple */
 }
 
-static void aq_render(cae_t *e, float *stereo, u32 frames, const ats_t *ts) {
-    (void)ts;
-    aq_t *q = e->ctx;
+/* tira até frames quadros dos buffers enfileirados para estéreo float; devolve quantos vieram */
+static u32 aq_pull(aq_t *q, cae_t *e, float *stereo, u32 frames) {
     u32 bpf = q->fmt.mBytesPerFrame;
     u32 done = 0;
     while (done < frames) {
@@ -1879,7 +1904,7 @@ static void aq_render(cae_t *e, float *stereo, u32 frames, const ats_t *ts) {
             if (q->stopping) {   /* AudioQueueStop(q, false): tocou tudo, para e avisa */
                 q->stopping = 0;
                 q->running = 0;
-                e->run = 0;
+                if (e) e->run = 0;
                 aq_call(q, 1, 0, FCC('a', 'q', 'r', 'n'));
             }
             break;
@@ -1902,6 +1927,11 @@ static void aq_render(cae_t *e, float *stereo, u32 frames, const ats_t *ts) {
         pthread_mutex_unlock(q->lock);
         if (finished) aq_call(q, 0, b, 0);
     }
+    return done;
+}
+static void aq_render(cae_t *e, float *stereo, u32 frames, const ats_t *ts) {
+    (void)ts;
+    aq_pull(e->ctx, e, stereo, frames);
 }
 
 static OSStatus aq_new(const asbd_t *f, aqout_fn cb, void *block, void *ud, int on_main, void **out) {
@@ -2135,6 +2165,13 @@ OSStatus AudioQueueStart(void *q_, const ats_t *t) {
         if (!was) aq_call(q, 1, 0, FCC('a', 'q', 'r', 'n'));
         return 0;
     }
+    if (q->offline) {   /* renderização offline: nada vai para o dispositivo */
+        bool was = q->running;
+        q->running = 1;
+        q->stopping = 0;
+        if (!was) aq_call(q, 1, 0, FCC('a', 'q', 'r', 'n'));
+        return 0;
+    }
     if (!q->eng) q->eng = cae_new(q->fmt.mSampleRate, 0, aq_render, q);
     if (!q->eng) return -108;
     q->eng->gain = q->volume;
@@ -2277,6 +2314,57 @@ OSStatus AudioQueueNewInput(const asbd_t *f, void *cb, void *ud, void *rl, id mo
     OSStatus r = aq_new(f, (aqout_fn)cb, 0, ud, rl != 0, out);
     if (r == 0 && out && *out) ((aq_t *)*out)->input = 1;
     return r;
+}
+OSStatus AudioQueueNewInputWithDispatchQueue(void **out, const asbd_t *f, u32 flags, void *dq, void *block) {
+    (void)flags;
+    int perm = cx_media_tcc("kTCCServiceMicrophone");
+    if (perm != 1) { if (out) *out = 0; return perm < 0 ? -66680 : -54; }
+    if (!block) return kAudio_ParamError;
+    OSStatus r = aq_new(f, 0, block, 0, dq == dispatch_get_main_queue(), out);
+    if (r == 0 && out && *out) ((aq_t *)*out)->input = 1;
+    return r;
+}
+/* Renderização offline: o formato tem de ser PCM na taxa da fila (o mOS não reamostra aqui; outra taxa é
+ * recusada em vez de sair com a altura errada). fmt nulo volta ao modo normal. */
+OSStatus AudioQueueSetOfflineRenderFormat(void *q_, const asbd_t *fmt, const void *layout) {
+    (void)layout;
+    aq_t *q = aq_of(q_);
+    if (!q || q->input) return -66681;
+    if (!fmt) { q->offline = 0; return 0; }
+    asbd_t o = *fmt;
+    lpcm_fix(&o);
+    if (!lpcm_ok(&o) || (o.mFormatFlags & kFmtNonInterleaved) || (o.mSampleRate && o.mSampleRate != q->fmt.mSampleRate))
+        return kAudioFormatUnsupportedDataFormatError;
+    if (q->eng) { cae_stop(q->eng, true); cae_free(q->eng); q->eng = 0; }
+    q->ofmt = o;
+    q->offline = 1;
+    q->osample = 0;
+    return 0;
+}
+OSStatus AudioQueueOfflineRender(void *q_, const ats_t *ts, aqbuf_t *b, u32 frames) {
+    (void)ts;
+    aq_t *q = aq_of(q_);
+    if (!q) return -66681;
+    if (!q->offline) return -66626;   /* kAudioQueueErr_InvalidOfflineMode */
+    if (!b) return kAudio_ParamError;
+    u32 bpf = q->ofmt.mBytesPerFrame ? q->ofmt.mBytesPerFrame : 1;
+    if (frames > b->mAudioDataBytesCapacity / bpf) frames = b->mAudioDataBytesCapacity / bpf;
+    b->mAudioDataByteSize = 0;
+    if (!frames) return 0;   /* a primeira chamada, com 0 quadros, só prepara */
+    float *st = calloc((size_t)frames * 2, sizeof(float));
+    if (!st) return -108;
+    if (q->running) aq_pull(q, 0, st, frames);
+    ablist_t l;
+    memset(&l, 0, sizeof l);
+    l.mNumberBuffers = 1;
+    l.mBuffers[0].mNumberChannels = q->ofmt.mChannelsPerFrame;
+    l.mBuffers[0].mDataByteSize = frames * bpf;
+    l.mBuffers[0].mData = b->mAudioData;
+    from_stereo(&q->ofmt, &l, frames, st);
+    free(st);
+    b->mAudioDataByteSize = frames * bpf;
+    q->osample += frames;
+    return 0;
 }
 
 /* ================================================================ AudioConverter (LPCM -> LPCM e decodificação) */
