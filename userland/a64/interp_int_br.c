@@ -108,8 +108,15 @@ static int hint(a64_cpu *c, a64_u32 i) {
 /* TSO: mfence só quando o ARM ordena store→load ((CRm & 3) == 3). LD/ST já estão no TSO.
  * SSBB/PSSBB e SB são barreiras de especulação: lfence. ISB é sincronização de contexto,
  * não barreira de dado. */
+#if defined(__x86_64__)
 static void fence_spec(void) { __asm__ volatile("lfence" ::: "memory"); }
 static void fence_comp(void) { __asm__ volatile("" ::: "memory"); }
+#else
+/* host que não é TSO (só o harness tools/a64hw_host.c, no Apple Silicon): barreira completa. Os loads e stores
+ * comuns do interpretador não têm aquisição/liberação, então nesse host ele só vale para uma thread. */
+static void fence_spec(void) { __atomic_thread_fence(__ATOMIC_SEQ_CST); }
+static void fence_comp(void) { __atomic_thread_fence(__ATOMIC_SEQ_CST); }
+#endif
 
 static int barrier(a64_cpu *c, a64_u32 i) {
     unsigned crm = BITS(i, 11, 8), op2 = BITS(i, 7, 5);

@@ -25,7 +25,10 @@ O que já existe e não é desta frente refazer: `a64rt` (processo, threads, sin
 | libSystem arm64 | fontes com a convenção Swift do x86 escrita à mão fora do arm64 (`X86_SWIFTCC` em `build-libsystem-arm64.sh`: `swiftui_*.c`, `string_fdn.c`, `foundation_swift_data.c`, `combine_link.c`, `combine_meta.c`, `combine_meta.S`) | — |
 
 Achados no carregador, repassados à Paula (dona do `macho.c`): num universal com arm64 **e** arm64e, `pick_slice` fica
-com a última fatia da tabela; deveria preferir arm64 puro.
+com a última fatia da tabela; deveria preferir arm64 puro. **Corrigido em 2026-12-13** (`kernel/compat/macho.c`,
+`pick_slice`): a fatia arm64 pura ganha da arm64e (`cpusubtype & 0xFFFFFF == 2`) em qualquer ordem da tabela, e o
+nome "arm64e" entra na lista de arquiteturas do aviso. Verificado só compilando o `macho.c` com as flags do kernel
+(`zig cc -target x86_64-uefi-msvc`, sem aviso); não rodou na VM.
 
 ## Plano
 
@@ -75,6 +78,6 @@ python3 -I tools/verificar-imagem-arm64.py --relatorio <esp>  # lacunas de uma E
 | 2. `/usr/lib` universal | pronto no `tools/build.sh`: libc++, libz, libsqlite3, libcurl e libxml2 com x86_64 + arm64 (`MOS_ARCH=arm64` nos scripts). As quatro fatias arm64 novas compilaram neste Linux; libicucore (`tools/build-icu.sh`, `MOS_ARCH=arm64`, 445 fontes compilados aqui) também universal; libcompression fica com o libSystem |
 | 3. Swift arm64 | runtime pronto: `build-libswift-real.sh` com `MOS_ARCH=arm64` compilou aqui a stdlib, 89 fontes do runtime C++ e as 19 dylibs (Core 8,9 MB, _Concurrency, Dispatch, Darwin, ObjectiveC, os, Metal, overlays), com as checagens do script. `build-swift-foundation-objc.sh` e `build-swift-combine.sh` aceitam `MOS_ARCH=arm64`; o `tools/build.sh` roda as três e junta na ESP |
 | 4. Frameworks arm64 | parte ObjC/C pronta no `tools/build.sh` (`MOS_ARCH=arm64` no `build-frameworks-objc.sh` e no `build-coreimage.sh`, `lipo-mos.py --arvore` na ESP): 19 frameworks compilaram em arm64 aqui (AudioToolbox, CloudKit, Collaboration, CoreData, CoreImage, FinderSync, NaturalLanguage, Photos, PhotosUI, QuickLookUI, SecurityInterface, ServiceManagement, StoreKit, UIKit, Virtualization, WebKit...). Falta o que é Swift: ExtensionFoundation, ExtensionKit, overlays de CoreData/NaturalLanguage, Combine e CryptoKit (dependem do item 3) |
-| 5. swiftcc arm64 no libSystem | a fazer |
-| 6. Verificador no build | a fazer (entra quando 2–5 fecharem, senão o build para) |
+| 5. swiftcc arm64 no libSystem | parcial (conferido em 2026-12-13 no `tools/build-libsystem-arm64.sh`): o `X86_SWIFTCC` só tem `combine_link.c`, `combine_meta.c` e `combine_meta.S`. O resto do SwiftUI saiu do libSystem (vem do SwiftUI.framework real) e o `swiftui_geom.c` é C puro. O Combine arm64 vem do `build-swift-combine.sh` com `MOS_ARCH=arm64` (item 3), então esses três ficam fora do libSystem arm64 de propósito |
+| 6. Verificador no build | pronto: o `tools/build.sh` roda `verificar-imagem-arm64.py` sem `--relatorio` no fim e para o build se reprovar (conferido no script em 2026-12-13) |
 | 7. Build final | a fazer |

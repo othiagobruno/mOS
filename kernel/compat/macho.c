@@ -666,14 +666,20 @@ static bool pick_slice(const u8 *img, usize len, const u8 **out, usize *olen, ch
         if (n == 0 || n > 32) { snprintf(err, errlen, "binário universal inválido"); return false; }
         const u8 *found = NULL;
         usize flen = 0;
+        bool found_e = false;
         for (u32 i = 0; i < n; i++) {
             const u8 *a = img + 8 + i * (b64 ? 32 : 20);
             if ((usize)(a - img) + (b64 ? 32 : 20) > len) break;
             u32 cpu = be32_(a);
             u64 off = b64 ? be64_(a + 8) : be32_(a + 8), sz = b64 ? be64_(a + 16) : be32_(a + 12);
+            /* arm64e = CPU_TYPE_ARM64 com CPU_SUBTYPE_ARM64E (2) nos 24 bits baixos do subtipo */
+            bool e = cpu == 0x0100000C && (be32_(a + 4) & 0x00FFFFFFu) == 2;
             usize al = strlen(archs);
-            snprintf(archs + al, acap - al, "%s%s", al ? ", " : "", arch_name(cpu));
-            if (cpu == LS_CPU && off < len && sz <= len - off) { found = img + off; flen = (usize)sz; }
+            snprintf(archs + al, acap - al, "%s%s", al ? ", " : "", e ? "arm64e" : arch_name(cpu));
+            /* como o dyld num processo arm64 (sem ABI arm64e): a fatia arm64 pura ganha da arm64e, em qualquer ordem */
+            if (cpu == LS_CPU && off < len && sz <= len - off && (!found || (found_e && !e))) {
+                found = img + off; flen = (usize)sz; found_e = e;
+            }
         }
         if (!found) { snprintf(err, errlen, "sem versão %s (só %s)", arch_name(LS_CPU), archs); return false; }
         *out = found;

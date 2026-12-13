@@ -87,8 +87,10 @@ colhida no Electron arm64 rodando de verdade na VM. As listas do machotest já e
 - Não há commpage arm64: a região baixa não é memória do usuário no mOS. O tamanho de página do processo arm64 não depende dela (`docs/pagesize-arm64.md`).
 - O `build.ps1` liga o a64rt sem `-Parcial`. O interruptor continua em `tools/build-a64rt.ps1` só para
   iterar uma frente com símbolo ainda ausente; a imagem oficial não pode cair num stub.
-- O harness (machotest) não emula portas Mach, `socketpair` nem `futex`. No Electron ele sempre para no mesmo ponto
-  nas duas arquiteturas; a comparação real é na VM.
+- ~~O harness (machotest) não emula portas Mach, `socketpair` nem `futex`.~~ Conferido no código em 2026-12-13
+  (leitura, sem rodar): o `tools/machotest.c` já emula threads, pipes, `socketpair`, `futex`
+  (`SYS_FUTEX_WAIT/WAKE`) e portas Mach, igual no Windows e no Linux. Se o Electron ainda para no mesmo ponto
+  nas duas arquiteturas não foi medido de novo; a comparação real continua sendo na VM.
 
 ### 7. Fechamento
 - Atualizar a linha RUNTIME do Estado em `docs/tradutor-arm64.md` com o resultado dos apps.

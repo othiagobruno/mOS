@@ -711,15 +711,57 @@ static void darwin_svc(rt_thread_t *T) {
     }
     switch (n) {
     case 1: RS1(SYS_EXIT, c->x[0]); for (;;) {}
-    case 3: case 4: {                                  /* read/write: EINTR e SA_RESTART iguais ao svc do mOS */
+    case 3: case 4: case 396: case 397: {             /* read/write (e _nocancel): EINTR e SA_RESTART iguais ao svc do mOS */
+        int rd = n == 3 || n == 396;
         T->in_svc = 1;
-        r = n == 3 ? RS3(SYS_READ, c->x[0], c->x[1], c->x[2]) : RS3(SYS_WRITE, c->x[0], c->x[1], c->x[2]);
+        r = rd ? RS3(SYS_READ, c->x[0], c->x[1], c->x[2]) : RS3(SYS_WRITE, c->x[0], c->x[1], c->x[2]);
         T->in_svc = 0;
-        if (r > 0 && n == 3) touch_writes(SYS_READ, c->x[0], c->x[1], c->x[2], 0, 0, r);
-        if (r == -MOS_EINTR && rt_sig_should_restart(T, n == 3 ? SYS_READ : SYS_WRITE)) { c->pc -= 4; return; }
+        if (r > 0 && rd) touch_writes(SYS_READ, c->x[0], c->x[1], c->x[2], 0, 0, r);
+        if (r == -MOS_EINTR && rt_sig_should_restart(T, rd ? SYS_READ : SYS_WRITE)) { c->pc -= 4; return; }
         T->intr_sig = 0;
         break;
     }
+    case 153: case 154: case 414: case 415: {         /* pread/pwrite(fd, buf, n, off) e _nocancel */
+        int rd = n == 153 || n == 414;
+        T->in_svc = 1;
+        r = rt_sys(rd ? SYS_PREAD : SYS_PWRITE, (long)c->x[0], (long)c->x[1], (long)c->x[2], (long)c->x[3], 0, 0);
+        T->in_svc = 0;
+        if (r > 0 && rd) touch_writes(SYS_PREAD, c->x[0], c->x[1], c->x[2], c->x[3], 0, r);
+        if (r == -MOS_EINTR && rt_sig_should_restart(T, rd ? SYS_PREAD : SYS_PWRITE)) { c->pc -= 4; return; }
+        T->intr_sig = 0;
+        break;
+    }
+    case 5: case 398: {                                /* open(path, oflag, mode) e _nocancel */
+        int of = (int)c->x[1], k = darwin_oflags(of);
+        if (!c->x[0]) { r = -MOS_EFAULT; break; }
+        if (of & 0x0004) k |= MOS_O_NONBLOCK;          /* O_NONBLOCK do Darwin */
+        if (of & 0x20000) k |= MOS_O_NOCTTY;           /* O_NOCTTY do Darwin */
+        r = RS3(SYS_OPEN, c->x[0], k, (of & 0x0200) ? (c->x[2] & 07777) : 0);
+        break;
+    }
+    case 6: case 399: r = RS1(SYS_CLOSE, c->x[0]); break;   /* close e close_nocancel */
+    case 199: r = RS3(SYS_LSEEK, c->x[0], c->x[1], c->x[2]); break;
+    case 41: r = RS3(SYS_DUP2, c->x[0], MOS_DUP_ANY, 0); break;    /* dup: o menor fd livre */
+    case 90: r = RS2(SYS_DUP2, c->x[0], c->x[1]); break;
+    case 42: {                                         /* pipe(): o Darwin devolve os dois fds em x0 e x1 */
+        int fds[2] = {-1, -1};
+        r = RS2(SYS_PIPE, fds, 0);
+        if (r == 0) {
+            c->x[0] = (u64)(unsigned)fds[0];
+            c->x[1] = (u64)(unsigned)fds[1];
+            c->nzcv &= ~A64_C;
+            return;
+        }
+        break;
+    }
+    case 201: r = RS2(SYS_FTRUNCATE, c->x[0], c->x[1]); break;
+    case 12: r = c->x[0] ? RS1(SYS_CHDIR, c->x[0]) : -MOS_EFAULT; break;
+    case 128: r = c->x[0] && c->x[1] ? RS2(SYS_RENAME, c->x[0], c->x[1]) : -MOS_EFAULT; break;
+    case 24: r = RS0(SYS_GETUID); break;
+    case 25: r = RS0(SYS_GETEUID); break;
+    case 47: r = RS0(SYS_GETGID); break;
+    case 43: r = RS0(SYS_GETEGID); break;
+    case 327: r = 0; break;                            /* issetugid: o mOS não executa com setuid/setgid */
     case 2: case 66: r = rt_do_fork(T); break;         /* fork; vfork continua fork (espaço próprio, ver rt_do_fork) */
     case 59: {                                         /* execve(path, argv, envp) */
         mos_spawn_vec_t v;

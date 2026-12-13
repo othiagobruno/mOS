@@ -188,8 +188,9 @@ static int fonte_tem(const char *path, const char *agulha) {
 }
 
 static void testa_x86_inalterado(void) {
-    CHECK("hw.pagesize do x86_64 no darwin.c continua 4096",
-          fonte_tem("userland/libsystem/darwin.c", "{\"hw.pagesize\", 8, 4096, 0}"));
+    /* a tabela de sysctl saiu do darwin.c para o sysctl.c (tipo T_QUAD, valor fixo) */
+    CHECK("hw.pagesize do x86_64 no sysctl.c continua 4096",
+          fonte_tem("userland/libsystem/sysctl.c", "{\"hw.pagesize\", T_QUAD, 0, V_FIX, 0, 0, 4096, 0}"));
     CHECK("vm_page_size do x86_64 no mach.c continua 4096",
           fonte_tem("userland/libsystem/mach.c", "vm_page_size = 4096"));
 }
