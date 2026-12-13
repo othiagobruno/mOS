@@ -1823,19 +1823,21 @@ static int link_add(link_t *K, const char *path, const u8 *file, usize flen, boo
             if (d >= 0) { I->dep[i] = (i16)d; continue; }
         }
         if (libsystem_dylib_ok(dn)) {
-            /* Foundation.framework é do libSystem, mas a parte Swift dele (overlay + FoundationEssentials com o ABI da
-             * Apple, docs/swift-objc-runtime.md, fase 5) é uma dylib Mach-O: no macOS 14+ ela mora dentro do framework,
-             * no SDK antigo em /usr/lib/swift/libswiftFoundation.dylib. Se existir no disco, entra junto. */
-            /* o mesmo para o AppKit: no SDK do macOS 14+ o overlay Swift (NSEvent.SpecialKey, diffables...) é importado
-             * do AppKit.framework; no mOS ele é /usr/lib/swift/libswiftAppKit.dylib (userland/frameworks/AppKit). O que
-             * não estiver nele cai no libSystem (resolve). */
-            int fnd = !strncmp(dn, "/System/Library/Frameworks/Foundation.framework/", 48);
-            int akt = !strncmp(dn, "/System/Library/Frameworks/AppKit.framework/", 44);
-            if (fnd || akt) {
-                char sw[64];
-                const char *src = fnd ? "/usr/lib/swift/libswiftFoundation.dylib" : "/usr/lib/swift/libswiftAppKit.dylib";
+            /* um framework servido pelo libSystem (Foundation, AppKit, CoreGraphics...) tem a parte Swift numa dylib
+             * Mach-O: no SDK do macOS 14+ o app a importa do próprio framework, no SDK antigo de
+             * /usr/lib/swift/libswift<Nome>.dylib (Foundation: overlay + FoundationEssentials com o ABI da Apple,
+             * docs/swift-objc-runtime.md, fase 5). Se ela existir no disco, entra no lugar do framework; o que não
+             * estiver nela cai no libSystem (resolve). */
+            static const char fwpre[] = "/System/Library/Frameworks/";
+            const char *nm = !strncmp(dn, fwpre, sizeof fwpre - 1) ? dn + sizeof fwpre - 1 : 0;
+            const char *ponto = nm ? strstr(nm, ".framework/") : 0;
+            if (ponto && ponto > nm && (usize)(ponto - nm) < 40) {
+                char sw[80];
+                static const char swpre[] = "/usr/lib/swift/libswift";
                 u32 k = 0;
-                while (src[k] && k + 1 < sizeof sw) { sw[k] = src[k]; k++; }
+                for (const char *q = swpre; *q; q++) sw[k++] = *q;
+                for (const char *q = nm; q < ponto; q++) sw[k++] = *q;
+                for (const char *q = ".dylib"; *q; q++) sw[k++] = *q;
                 sw[k] = 0;
                 const u8 *data; usize len;
                 int d = locate(K, sw, sizeof sw, &data, &len);
