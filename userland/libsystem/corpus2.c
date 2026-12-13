@@ -568,11 +568,9 @@ void *CGSRegionEnumerator(void *g) {
 }
 c2rect_t *CGSNextRect(void *en) { cgs_region_t *e = en; return e && e->cur < e->n ? &e->r[e->cur++] : 0; }
 int CGSReleaseRegionEnumerator(void *en) { return CGSReleaseRegion(en); }
-int CGSRegisterNotifyProc(void *proc, u32 type, void *ud) { (void)proc; (void)type; (void)ud; return 0; }
-int CGSRegisterConnectionNotifyProc(int cid, void *proc, u32 type, void *ud) { (void)cid; (void)proc; (void)type; (void)ud; return 0; }
+/* CGSRegisterNotifyProc, CGSRegisterConnectionNotifyProc e CGSGetCursorScale: cg_skylight.c */
 int CGSSetSymbolicHotKeyValue(int hk, u16 ch, u16 key, u32 mods) { (void)hk; (void)ch; (void)key; (void)mods; return 0; }
 void CGSMoveWindowsToManagedSpace(int cid, id windows, u64 space) { (void)cid; (void)windows; (void)space; }
-int CGSGetCursorScale(int cid, float *s) { (void)cid; if (s) *s = 1.0f; return 0; }
 size_t CGDisplayPixelsWide(u32 d);
 size_t CGDisplayPixelsHigh(u32 d);
 /* CGSDisplayModeDescription: número, flags, largura, altura, profundidade; ... frequência em 0xBC (u16) e densidade */
