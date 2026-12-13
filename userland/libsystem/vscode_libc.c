@@ -329,8 +329,7 @@ int connectx(int s, const void *eps, u32 aid, u32 flags, const void *iov, u32 io
     return -1;
 }
 int disconnectx(int s, u32 aid, u32 cid) { (void)s; (void)aid; (void)cid; set_errno(E_NOTSUP); return -1; }
-void *getservbyport(int port, const char *proto) { (void)port; (void)proto; return 0; }
-void *getservbyname(const char *name, const char *proto) { (void)name; (void)proto; return 0; }
+/* getservbyname e getservbyport: posixmore.c (tabela de serviços) */
 /* fileports: o kernel guarda uma cópia do descritor numa porta Mach (machipc.c, KP_FILE), que viaja numa mensagem
  * como qualquer direito de envio; quem recebe ganha um descritor novo para o mesmo arquivo/pipe. O Mojo do Chromium
  * manda arquivos para os helpers assim. Descritores que só existem no libSystem (kqueue 0x4000+, sockets 0x5000+)

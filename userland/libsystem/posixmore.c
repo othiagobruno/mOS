@@ -11,7 +11,9 @@ size_t strlen(const char *s);
 int strcmp(const char *a, const char *b);
 int strncmp(const char *a, const char *b, size_t n);
 char *strchr(const char *s, int c);
+char *strcpy(char *d, const char *s);
 void *memcpy(void *d, const void *s, size_t n);
+int memcmp(const void *a, const void *b, size_t n);
 void *memset(void *d, int c, size_t n);
 void *malloc(size_t n);
 void *calloc(size_t n, size_t m);
@@ -202,9 +204,64 @@ int getgroups(int n, unsigned *list) {
     list[0] = 20;
     return 1;
 }
-void setservent(int stay) { (void)stay; }
-void endservent(void) {}
-void *getservent(void) { return 0; }
+/* base de serviços (/etc/services): o mOS não tem o arquivo, então a tabela é estática, com os serviços que os apps
+ * consultam. struct servent do macOS { s_name, s_aliases, s_port (ordem de rede), s_proto }. Um nome com tcp e udp
+ * tem duas entradas, como no arquivo. */
+typedef struct { char *s_name; char **s_aliases; int s_port; char *s_proto; } mac_servent_t;
+static const struct { const char *name, *alias; unsigned short port; const char *proto; } serv_tab[] = {
+    {"echo", 0, 7, "tcp"}, {"echo", 0, 7, "udp"}, {"discard", "sink", 9, "tcp"}, {"daytime", 0, 13, "tcp"},
+    {"ftp-data", 0, 20, "tcp"}, {"ftp", 0, 21, "tcp"}, {"ssh", 0, 22, "tcp"}, {"ssh", 0, 22, "udp"}, {"telnet", 0, 23, "tcp"},
+    {"smtp", "mail", 25, "tcp"}, {"time", "timserver", 37, "tcp"}, {"whois", "nicname", 43, "tcp"},
+    {"domain", 0, 53, "tcp"}, {"domain", 0, 53, "udp"}, {"bootps", 0, 67, "udp"}, {"bootpc", 0, 68, "udp"},
+    {"tftp", 0, 69, "udp"}, {"gopher", 0, 70, "tcp"}, {"finger", 0, 79, "tcp"}, {"http", "www", 80, "tcp"},
+    {"http", "www", 80, "udp"}, {"kerberos", "kerberos5", 88, "tcp"}, {"kerberos", "kerberos5", 88, "udp"},
+    {"pop3", "pop-3", 110, "tcp"}, {"sunrpc", "portmapper", 111, "tcp"}, {"sunrpc", "portmapper", 111, "udp"},
+    {"auth", "ident", 113, "tcp"}, {"nntp", "usenet", 119, "tcp"}, {"ntp", 0, 123, "udp"}, {"netbios-ns", 0, 137, "udp"},
+    {"netbios-dgm", 0, 138, "udp"}, {"netbios-ssn", 0, 139, "tcp"}, {"imap", "imap2", 143, "tcp"},
+    {"snmp", 0, 161, "udp"}, {"snmptrap", 0, 162, "udp"}, {"ldap", 0, 389, "tcp"}, {"https", 0, 443, "tcp"},
+    {"https", 0, 443, "udp"}, {"microsoft-ds", 0, 445, "tcp"}, {"kpasswd", 0, 464, "tcp"}, {"submissions", "smtps", 465, "tcp"},
+    {"syslog", 0, 514, "udp"}, {"printer", "spooler", 515, "tcp"}, {"submission", 0, 587, "tcp"}, {"ipp", 0, 631, "tcp"},
+    {"ldaps", 0, 636, "tcp"}, {"rsync", 0, 873, "tcp"}, {"ftps-data", 0, 989, "tcp"}, {"ftps", 0, 990, "tcp"},
+    {"imaps", 0, 993, "tcp"}, {"pop3s", 0, 995, "tcp"}, {"socks", 0, 1080, "tcp"}, {"openvpn", 0, 1194, "udp"},
+    {"ms-sql-s", 0, 1433, "tcp"}, {"nfs", 0, 2049, "tcp"}, {"nfs", 0, 2049, "udp"}, {"mysql", 0, 3306, "tcp"},
+    {"rdp", "ms-wbt-server", 3389, "tcp"}, {"svn", 0, 3690, "tcp"}, {"mdns", 0, 5353, "udp"},
+    {"postgresql", "postgres", 5432, "tcp"}, {"vnc", "rfb", 5900, "tcp"}, {"x11", 0, 6000, "tcp"},
+    {"http-alt", "webcache", 8080, "tcp"}, {"git", 0, 9418, "tcp"}, {0, 0, 0, 0},
+};
+static mac_servent_t serv_cur;
+static char *serv_alias_list[2];
+static char serv_name_buf[32], serv_alias_buf[32], serv_proto_buf[8];
+static int serv_idx;
+static mac_servent_t *serv_fill(int i) {
+    strcpy(serv_name_buf, serv_tab[i].name);
+    strcpy(serv_proto_buf, serv_tab[i].proto);
+    serv_alias_list[0] = serv_alias_list[1] = 0;
+    if (serv_tab[i].alias) { strcpy(serv_alias_buf, serv_tab[i].alias); serv_alias_list[0] = serv_alias_buf; }
+    serv_cur.s_name = serv_name_buf;
+    serv_cur.s_aliases = serv_alias_list;
+    serv_cur.s_port = (int)(unsigned short)((serv_tab[i].port >> 8) | (serv_tab[i].port << 8));   /* htons */
+    serv_cur.s_proto = serv_proto_buf;
+    return &serv_cur;
+}
+void setservent(int stay) { (void)stay; serv_idx = 0; }
+void endservent(void) { serv_idx = 0; }
+void *getservent(void) { return serv_tab[serv_idx].name ? serv_fill(serv_idx++) : 0; }
+/* proto NULL casa com qualquer protocolo (a primeira entrada do nome, tcp antes de udp) */
+void *getservbyname(const char *name, const char *proto) {
+    if (!name) return 0;
+    for (int i = 0; serv_tab[i].name; i++) {
+        if (proto && strcmp(proto, serv_tab[i].proto)) continue;
+        if (!strcmp(name, serv_tab[i].name) || (serv_tab[i].alias && !strcmp(name, serv_tab[i].alias))) return serv_fill(i);
+    }
+    return 0;
+}
+/* port em ordem de rede, como no macOS */
+void *getservbyport(int port, const char *proto) {
+    unsigned short p = (unsigned short)port, h = (unsigned short)((p >> 8) | (p << 8));
+    for (int i = 0; serv_tab[i].name; i++)
+        if (serv_tab[i].port == h && (!proto || !strcmp(proto, serv_tab[i].proto))) return serv_fill(i);
+    return 0;
+}
 
 /* ------------------------------------------------------------ processos, terminal e tempo */
 /* getpgrp, tcsetpgrp, ttyname e cfgetospeed: em pty.c (SYS_TTY) */
@@ -791,9 +848,64 @@ int clock_settime(int clk, const cx_ts_t *ts) { (void)clk; (void)ts; cx_errno = 
 int settimeofday(const void *tv, const void *tz) { (void)tv; (void)tz; cx_errno = 1; return -1; }
 long gethostid(void) { return 0; }
 int fdatasync(int fd) { (void)fd; return 0; }
-void setutxent(void) {}
-void endutxent(void) {}
-void *getutxent(void) { return 0; }            /* sem registro de logins (who/users ficam vazios) */
+/* registro de logins (utmpx): o mOS tem uma sessão só, a do desktop, sem arquivo /var/run/utmpx. A leitura dá as
+ * duas entradas que o macOS tem logo depois do boot: BOOT_TIME (hora do boot, kern.boottime) e o USER_PROCESS do
+ * console com o usuário da sessão (getlogin) e a hora do boot como início. A sessão roda no kernel, sem um
+ * loginwindow: o pid é 1. pututxline não grava (EPERM, como para quem não é root no macOS).
+ * struct utmpx do macOS: user[256] id[4] line[32] pid type(short) timeval(16) host[256] pad[16]: 640 bytes. */
+typedef struct {
+    char ut_user[256]; char ut_id[4]; char ut_line[32]; int ut_pid; short ut_type;
+    struct { long tv_sec; int tv_usec; } ut_tv; char ut_host[256]; unsigned ut_pad[16];
+} mac_utmpx_t;
+_Static_assert(sizeof(mac_utmpx_t) == 640, "struct utmpx do macOS");
+#define UTX_EMPTY 0
+#define UTX_BOOT_TIME 2
+#define UTX_USER_PROCESS 7
+#define UTX_DEAD_PROCESS 8
+#define UTX_LOGIN_PROCESS 6
+#define UTX_INIT_PROCESS 5
+u64 mach_boottime_usec(void);
+static mac_utmpx_t utx_cur;
+static int utx_idx;
+static mac_utmpx_t *utx_fill(int i) {
+    u64 b = mach_boottime_usec();
+    memset(&utx_cur, 0, sizeof utx_cur);
+    utx_cur.ut_tv.tv_sec = (long)(b / 1000000);
+    utx_cur.ut_tv.tv_usec = (int)(b % 1000000);
+    if (i == 0) {
+        utx_cur.ut_type = UTX_BOOT_TIME;
+        return &utx_cur;
+    }
+    if (i != 1) return 0;
+    const char *u = getlogin();
+    strlcpy(utx_cur.ut_user, u ? u : "visitante", sizeof utx_cur.ut_user);
+    memcpy(utx_cur.ut_id, "/1", 2);
+    strlcpy(utx_cur.ut_line, "console", sizeof utx_cur.ut_line);
+    utx_cur.ut_pid = 1;
+    utx_cur.ut_type = UTX_USER_PROCESS;
+    return &utx_cur;
+}
+void setutxent(void) { utx_idx = 0; }
+void endutxent(void) { utx_idx = 0; }
+void *getutxent(void) { mac_utmpx_t *u = utx_fill(utx_idx); if (u) utx_idx++; return u; }
+/* getutxid: BOOT_TIME casa pelo tipo; os tipos de processo casam pelo ut_id. getutxline: pelo ut_line de
+ * LOGIN_PROCESS/USER_PROCESS. As duas continuam do ponto atual da leitura, como no macOS. */
+void *getutxid(const mac_utmpx_t *q) {
+    if (!q) return 0;
+    for (mac_utmpx_t *u; (u = getutxent());) {
+        if (q->ut_type == UTX_BOOT_TIME && u->ut_type == UTX_BOOT_TIME) return u;
+        if (q->ut_type >= UTX_INIT_PROCESS && q->ut_type <= UTX_DEAD_PROCESS &&
+            u->ut_type >= UTX_INIT_PROCESS && u->ut_type <= UTX_DEAD_PROCESS && !memcmp(q->ut_id, u->ut_id, 4)) return u;
+    }
+    return 0;
+}
+void *getutxline(const mac_utmpx_t *q) {
+    if (!q) return 0;
+    for (mac_utmpx_t *u; (u = getutxent());)
+        if ((u->ut_type == UTX_LOGIN_PROCESS || u->ut_type == UTX_USER_PROCESS) && !strncmp(q->ut_line, u->ut_line, 32)) return u;
+    return 0;
+}
+void *pututxline(const mac_utmpx_t *u) { (void)u; cx_errno = 1; return 0; }
 int utmpxname(const char *f) { (void)f; return 0; }
 /* o histórico de logins (wtmp) também não existe: a leitura acaba na primeira chamada, como um arquivo vazio */
 int setutxent_wtmp(int dir) { (void)dir; return 1; }
