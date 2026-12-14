@@ -837,6 +837,46 @@ No libSystem há 34 arquivos com nome de app (14.474 linhas medidas com `wc -l` 
 - **R3.** As exceções de `kernel/compat/macho.c` viram regras do carregador (por formato de binário, não por app).
 - **R4.** Quando o último sair, um teste de host falha se aparecer arquivo novo com nome de app em `userland/libsystem`.
 
+### V. A versão do macOS informada aos apps: 27.2 (14 dez. 2026)
+
+Decisão do usuário: o mOS informa a versão do MacOSX.sdk com que compila, e não mais o 14.0. Os números vêm do SDK e do
+host do build, medidos. O SDKSettings.json dá 27.2. O SystemVersion.plist do SDK dá ProductBuildVersion 26B118 e
+iOSSupportVersion 27.2. O Mac do build roda o macOS 27.2.1 e dá `uname -r` 27.2.0: desde o 26, o Darwin tem o mesmo
+número do macOS.
+
+- **Um lugar só:** `userland/libsystem/mos_versao_os.h`. Leem dali:
+  - o `#available`: `__isPlatformVersionAtLeast`, `_availability_version_check` e `os_system_version_get_current_version`;
+  - o `_swift_stdlib_operatingSystemVersion`;
+  - o sysctl: `kern.osproductversion`, `osversion`, `osrelease`, `version` e `iossupportversion`;
+  - o `NSProcessInfo`, o SystemVersion do CF e o Gestalt.
+- **O bug corrigido:** o `-[NSProcessInfo isOperatingSystemAtLeastVersion:]` dava false para qualquer 14.x acima do
+  14.0.0. Agora ele usa a mesma comparação do `#available` (`mos_os_pelo_menos`). O teste de host é o
+  `tools/versao_os_host.c`, que roda no `tools/build.sh` e deu 12/12.
+- **Medido com o 27.2** (build completo em `build/frentes/compat`, VM QEMU/TCG):
+
+  | Teste | Antes (14.0) | Com 27.2 |
+  |---|---|---|
+  | smoke dos apps do sistema (2 núcleos, 1 GiB) | 49 ok, 1 ok-sem-janela, 1 sem janela, de 51 | 50 ok e 1 ok-sem-janela (`captura`), de 51; sem appguard, pânico ou SIGSEGV |
+  | `swiftui-rolagem` | 39/39 | 50/50 (o teste cresceu) |
+  | `swiftui-compat` | 18/18 | 18/18 |
+  | Applite x86_64 (`--smp 1`) | abre a janela | abre a janela "Applite" |
+  | Desenho e Abas (frente SwiftUI, 1 GiB) | — | abrem e respondem aos cliques; a aba Ajustes continua colada na barra, defeito que já existia |
+
+- **Fila (o que não ficou bom ou não foi medido):**
+  - **Applite arm64** (fatia arm64 pelo `preferir-arm64`, `--smp 1`, 1 GiB): o processo sobe pelo tradutor e, em 600 s,
+    não abre janela. O serial não mostra sinal, appguard nem pânico. Não há medida do Applite arm64 com o 14.0 para
+    comparar, então não dá para dizer se isso vem da versão.
+  - **`smoke --terceiros`**: contou como do Applite a janela do `statusbar-demo`, que abre no boot. O placar "1 ok"
+    dele não vale. A medida certa foi a abertura direta.
+  - **`mosctl abrir --env MOS_ARCH=arm64`** não força a fatia arm64: a variável chega ao processo depois de o
+    carregador escolher a fatia. O arquivo `/Sistema/Biblioteca/a64/preferir-arm64` força.
+  - **As APIs do 26 e do 27 que os apps passaram a pedir** não foram medidas: o mOS não registra qual ramo do
+    `#available` o app tomou. Nas rodadas acima não apareceu símbolo ausente novo, mas sem base do 14.0 não dá para
+    afirmar. O Applite x86_64 importa 2 símbolos que o libSystem não tem (ex.: `_OBJC_CLASS_$_OS_os_workgroup`). O
+    próximo passo é medir com o `machocheck` e o `sdk-cobertura.py` os apps do corpus que têm ramos 26/27.
+  - **O build completo** terminou com o `verificar-imagem-arm64` reprovado: o `_StoreKit_SwiftUI.framework` (b5fb08ee)
+    não tem fatia arm64. Isso é da frente dos frameworks da onda 8 e não vem da versão.
+
 ### C. Medição
 
 1. **C1. Corpus amplo.** Hoje o peso vem de 3 pacotes Electron, e eles já estão em 100%. O corpus amplo já existe
