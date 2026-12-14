@@ -514,12 +514,81 @@ static void test_session(void) {
     if (lis) xpc_listener_cancel(lis);
 }
 
+/* xpc_activity: o agendador do próprio processo */
+extern const char *const XPC_ACTIVITY_DELAY, *const XPC_ACTIVITY_REPEATING, *const XPC_ACTIVITY_INTERVAL;
+extern void *const XPC_ACTIVITY_CHECK_IN;
+void xpc_activity_register(const char *id, xpc_object_t crit, void (^h)(xpc_object_t));
+void xpc_activity_unregister(const char *id);
+long xpc_activity_get_state(xpc_object_t a);
+int xpc_activity_set_state(xpc_object_t a, long st);
+xpc_object_t xpc_activity_copy_criteria(xpc_object_t a);
+void xpc_activity_set_criteria(xpc_object_t a, xpc_object_t c);
+int xpc_activity_run(const char *id);
+void xpc_dictionary_set_bool(xpc_object_t d, const char *k, int v);
+static volatile int act_runs, act_state_ok, act_checkin, act_checkin_null, act_rep, act_cont;
+static volatile xpc_object_t act_cont_obj;
+static void wait_for(volatile int *v, int n) { for (int i = 0; i < 300 && *v < n; i++) usleep(10000); }
+static void test_activity(void) {
+    xpc_object_t c = xpc_dictionary_create(0, 0, 0);
+    xpc_dictionary_set_int64(c, XPC_ACTIVITY_DELAY, 0);
+    xpc_activity_register("org.mos.teste.uma", c, ^(xpc_object_t a) {
+        if (xpc_activity_get_state(a) == 2 /* RUN */) act_state_ok++;
+        act_runs++;
+    });
+    wait_for(&act_runs, 1);
+    usleep(150000);
+    CHECK(act_runs == 1 && act_state_ok == 1, "atividade sem Repeating roda uma vez, em RUN (%d)", act_runs);
+
+    xpc_activity_register("org.mos.teste.checkin", XPC_ACTIVITY_CHECK_IN, ^(xpc_object_t a) {
+        long st = xpc_activity_get_state(a);
+        if (st == 0 /* CHECK_IN */) {
+            act_checkin++;
+            xpc_object_t cur = xpc_activity_copy_criteria(a);
+            if (!cur) act_checkin_null++;
+            xpc_activity_set_criteria(a, c);
+        } else if (st == 2) act_runs++;
+    });
+    CHECK(act_checkin == 1 && act_checkin_null == 1, "CHECK_IN: o handler roda já, com critérios nulos");
+    wait_for(&act_runs, 2);
+    CHECK(act_runs == 2, "depois de set_criteria no CHECK_IN, a atividade roda (%d)", act_runs);
+
+    xpc_object_t r = xpc_dictionary_create(0, 0, 0);
+    xpc_dictionary_set_int64(r, XPC_ACTIVITY_DELAY, 3600);
+    xpc_dictionary_set_bool(r, XPC_ACTIVITY_REPEATING, 1);
+    xpc_dictionary_set_int64(r, XPC_ACTIVITY_INTERVAL, 3600);
+    xpc_activity_register("org.mos.teste.repete", r, ^(xpc_object_t a) { (void)a; act_rep++; });
+    usleep(200000);
+    CHECK(act_rep == 0, "Delay de 1 h: não roda antes");
+    CHECK(xpc_activity_run("org.mos.teste.repete") == 0, "xpc_activity_run acha a atividade");
+    wait_for(&act_rep, 1);
+    CHECK(act_rep == 1, "xpc_activity_run tira da espera (%d)", act_rep);
+    xpc_activity_unregister("org.mos.teste.repete");
+    CHECK(xpc_activity_run("org.mos.teste.repete") != 0, "depois de unregister, run não acha");
+
+    xpc_activity_register("org.mos.teste.continua", c, ^(xpc_object_t a) {
+        if (xpc_activity_get_state(a) != 2) return;
+        xpc_activity_set_state(a, 4 /* CONTINUE */);
+        act_cont_obj = a;
+        act_cont++;
+    });
+    wait_for(&act_cont, 1);
+    CHECK(act_cont == 1 && act_cont_obj && xpc_activity_get_state(act_cont_obj) == 4, "CONTINUE segura a atividade");
+    if (act_cont_obj) {
+        xpc_activity_set_state(act_cont_obj, 5 /* DONE */);
+        usleep(300000);
+        CHECK(act_cont == 1, "DONE encerra sem nova execução");
+    }
+    xpc_release(c);
+    xpc_release(r);
+}
+
 int main(void) {
     pgsz = (size_t)getpagesize();
     test_shmem_local();
     test_wire();
     test_connection();
     test_session();
+    test_activity();
     printf("xpc_host: %d/%d ok%s\n", ok, ok + bad, bad ? " — FALHOU" : "");
     return bad ? 1 : 0;
 }
