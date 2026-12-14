@@ -54,11 +54,13 @@ CG_EXTERN void CGContextFillRect(CGContextRef _Nullable c, CGRect r) __attribute
 CG_EXTERN void CGContextStrokeRectWithWidth(CGContextRef _Nullable c, CGRect r, CGFloat width) __attribute__((swift_name("pk_strokeRect(_:_:_:)")));
 
 /* ---- Foundation: NSAttributedString (__C.NSAttributedString), que o módulo Foundation mínimo não declara */
+#ifndef MOS_NSATTRIBUTEDSTRING_DECLARED   /* o Foundation.h do overlay Swift passa a declarar a classe */
 @interface NSAttributedString : NSObject
 - (instancetype)initWithString:(NSString *)str;
 @property (readonly, copy) NSString *string;
 @property (readonly) NSUInteger length;
 @end
+#endif
 
 /* ---- CoreText: o texto das caixas de texto */
 typedef const struct CF_BRIDGED_TYPE(id) __CTLine *CTLineRef;
