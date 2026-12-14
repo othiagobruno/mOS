@@ -17,6 +17,12 @@ Ordenados pelo número de apps que pedem o símbolo. Gerado por `tools/corpus/ha
 > do CoreML e do MPS que não existem no libSystem, `MLShapedArray`/`MLMultiArray` e os métodos `async` do overlay Swift
 > do CoreML (não há runtime de modelos), e as classes do SceneKit além das vazias do `classes_corpus.c`. Nada disso
 > foi medido com o `machocheck` nem rodado na VM.
+>
+> **14 dez. (`main`)**: as classes `MPSImageAreaMax`, `MPSImageAreaMin`, `MPSImageBox`, `MPSImageConvolution` e
+> `MPSImageGaussianBlur` (4 e 2 apps) passaram de vazias a filtros de verdade (`metal.c` + `metalexec.c`, teste
+> `tools/mps_filters_host.c` 32/32 no host); `NSOpenGLLayer` (2 apps) e o `CAOpenGLLayer` de baixo dele desenham pelo GL
+> de software (`ca_opengl_layer.c`, só compilado). `MPSImage`, `MPSTemporaryImage`, `MPSImageDescriptor`, `CABackdropLayer`
+> e `CAFilter` continuam classes vazias. O OpenCL continua sem plataforma (`clGetPlatformIDs` não acha nenhuma).
 
 | biblioteca | símbolo | apps | exemplos |
 |---|---|---:|---|

@@ -60,8 +60,15 @@ dispara o boot se ainda não houve.
   todos os comandos de C, swizzles de leitura e escrita, construtores, listas de inicialização,
   `static_cast`/`as_type`, e as funções embutidas comuns (math, geométricas, `select`, `mix`,
   `smoothstep`, bits, pack/unpack, `atomic_*_explicit`). Fora: templates, lambdas, métodos em struct,
-  argument buffers, function constants (ficam com o valor padrão), mesh/tile/raytracing, derivadas
-  (`dfdx` = 0).
+  argument buffers, function constants (ficam com o valor padrão), mesh/tile/raytracing.
+- **Derivadas** (14 dez.): `dfdx`, `dfdy`, `fwidth` e a lod implícita do `sample` (sem `level()`/gradient) saem por
+  reexecução, como no GL: o compilador marca o fragmento (`msl_fn_deriv`), e o rasterizador roda o fragmento antes nos
+  vizinhos x+1 e y+1 (baricêntricas extrapoladas pela variação por pixel do triângulo, também fora dele) e a execução
+  real usa as diferenças. Custa 3 execuções por pixel: sempre com `dfdx`/`dfdy`/`fwidth`, e com `sample` só quando há
+  textura de mipmap ligada ao fragmento. Uma auxiliar com derivada marca todos os fragmentos da biblioteca (não há
+  grafo de chamadas). Linhas e pontos ficam com derivada 0. Escrita em memória `device` dentro do fragmento acontece
+  também nas execuções dos vizinhos. Funções vindas de `.metallib` (AIR) não são marcadas. Teste de host
+  `tools/metal_deriv_host.c`: 15/15 no macOS arm64.
 - **CAMetalLayer**: `nextDrawable` devolve uma textura sobre um IOSurface BGRA (pool de até 3,
   sem reaproveitar o que está na tela); `present` põe o IOSurface como `contents` do layer e o
   compositor do QuartzCore desenha na janela. Formatos que não são BGRA8 (RGBA16Float, BGR10A2...)
@@ -134,8 +141,18 @@ formato `C:/...`, senão o `MACHOTEST_PATH` vira um caminho do Windows.
   `_bridgeToObjectiveC` e `_conditionally`/`_forceBridgeFromObjectiveC_` (`ca_swift_bridge.c`, sobre o `NSValue` do
   `coreanimation.c`). `tools/mtl_swift_overlay_test.c` chama os símbolos com `swiftcall`: 5/5 no macOS arm64 (o
   caminho x86_64 só foi compilado e desmontado; o `tools/mtl_vbufs_test.c` antigo é só x86_64).
-- **MetalPerformanceShaders**: `MPSSupportsMTLDevice`- **MetalPerformanceShaders**: `MPSSupportsMTLDevice`, `MPSImageBilinearScale` e `MPSImageLanczosScale`
-  (com `scaleTransform`; na redução o destino é a média da área coberta).
+- **MetalPerformanceShaders**: `MPSSupportsMTLDevice`, `MPSImageBilinearScale` e `MPSImageLanczosScale`
+  (com `scaleTransform`; na redução o destino é a média da área coberta). Filtros (14 dez., `mx_filter` no
+  `metalexec.c`): `MPSImageBox` e `MPSImageAreaMax`/`AreaMin` (`initWithDevice:kernelWidth:kernelHeight:`, tamanhos
+  ímpares até 1024), `MPSImageConvolution` (`...weights:`, pesos em ordem de linha sem espelhar, `bias`) e
+  `MPSImageGaussianBlur` (`initWithDevice:sigma:`, raio ⌈3σ⌉ até 128). No `MPSUnaryImageKernel`: `edgeMode` (zero ou
+  clamp; AreaMax/AreaMin sempre clamp), `offset` e `clipRect`. `encodeToCommandBuffer:inPlaceTexture:fallbackCopyAllocator:`
+  roda os filtros na própria textura (a janela inteira é lida antes da escrita); a escala devolve NO. Box, AreaMax/Min e
+  a gaussiana são separáveis; a convolução é direta. Lê e grava pelo nível 0, fatia 0. As classes de filtro continuam
+  nascendo no `classes_corpus.c`; os métodos entram no primeiro device pedido (`MTLCreateSystemDefaultDevice`,
+  `MTLCopyAllDevices`, `preferredDevice` do `CAMetalLayer`, `MPSSupportsMTLDevice`). Teste de host
+  `tools/mps_filters_host.c`: 32/32 no macOS arm64. O caminho ObjC (init, propriedades, encode) só foi compilado.
+  `MPSImage`/`MPSTemporaryImage`/`MPSImageDescriptor` continuam vazias.
 
 ## CoreAnimation (`coreanimation.c`)
 

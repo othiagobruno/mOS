@@ -26,6 +26,7 @@ caminho: a aceleração pela Radeon Vega do Thiago depende do driver da frente 1
 | `glu_mos.c`, `glu_mipmap.c`, `glu_nurbs.c` | GLU: matrizes (`gluOrtho2D`, `gluPickMatrix`, `gluUnProject4`, `gluGetString`), `gluScaleImage` e `gluBuild{1,2,3}DMipmaps`/`...MipmapLevels`, NURBS (curvas e superfícies, avaliação em grade, recorte por curvas de trim, modo tesselador com callbacks, callback de erro) e as variantes `CTX` |
 | `mtltex.c` | Formatos de pixel e amostragem, divididos com o Metal |
 | `appkit_nsopengl.c` | CGL e NSOpenGL ligados ao contexto GL: framebuffer do tamanho da view, `flushBuffer` → IOSurface BGRA no `contents` do layer, `CGLSetOffScreen`, `kCGLCPSurfaceBackingSize`, pbuffers (`CGLCreatePBuffer`, `CGLSetPBuffer`, `CGLTexImagePBuffer`, retain/describe/destroy) e `CGLCopyContext` |
+| `ca_opengl_layer.c` | `CAOpenGLLayer` e `NSOpenGLLayer` (14 dez.): no `-display` o layer pede pixel format e contexto (`copyCGLPixelFormatForDisplayMask:`, `copyCGLContextForPixelFormat:`), aponta o framebuffer para o bitmap do `contents` (`CGLSetOffScreen` no tamanho em pixels), chama `canDrawInCGLContext:...`/`drawInCGLContext:...` com o contexto corrente e copia o quadro; `asynchronous` pede o quadro seguinte. O `NSOpenGLLayer` tem `view`, `openGLPixelFormat`, `openGLContext` e os métodos `...OpenGLContext...` ligados aos da CGL. **Só compilado** (x86_64 e arm64): o harness de ObjC do `nsopengl_host.c` é de Linux x86_64 e não rodou aqui |
 
 ## Como o GLSL roda
 
