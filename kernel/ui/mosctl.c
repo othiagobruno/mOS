@@ -507,8 +507,12 @@ static void ax_poll(void) {
     ax_disarm();
     rect_t c = wm_content_rect(w);
     int dx = w->x - c.x, dy = w->y - c.y;              /* superfície começa no quadro; o clicar usa o conteúdo */
-    static bool usado[AX_NT];
+    static bool usado[AX_NT], dup[AX_NT];
     memset(usado, 0, sizeof usado);
+    memset(dup, 0, sizeof dup);
+    for (int k = 1; k < ax_nt; k++)                   /* o 2º passe da pintura (depois de um clique) repete os textos */
+        for (int j = 0; j < k && !dup[k]; j++)
+            dup[k] = ax_t[j].x == ax_t[k].x && ax_t[j].y == ax_t[k].y && !strcmp(ax_t[j].t, ax_t[k].t);
     o_begin(true);
     o_fmt(",\"janela\":%d,\"controles\":[", w->id);
     for (int i = 0; i < ax_nc; i++) {
@@ -516,6 +520,7 @@ static void ax_poll(void) {
               ax_c[i].x + dx, ax_c[i].y + dy, ax_c[i].w, ax_c[i].h);
         int n = 0;
         for (int k = 0; k < ax_nt; k++) {
+            if (dup[k]) continue;
             int cx = ax_t[k].x + ax_t[k].w / 2, cy = ax_t[k].y + ax_t[k].h / 2;
             if (cx < ax_c[i].x || cx >= ax_c[i].x + ax_c[i].w || cy < ax_c[i].y || cy >= ax_c[i].y + ax_c[i].h) continue;
             usado[k] = true;
@@ -526,10 +531,7 @@ static void ax_poll(void) {
     }
     o_raw("],\"textos\":[");
     for (int k = 0, n = 0; k < ax_nt; k++) {
-        if (usado[k]) continue;
-        bool dup = false;                              /* uma 2ª pintura no mesmo quadro repete os textos */
-        for (int j = 0; j < k && !dup; j++) dup = ax_t[j].x == ax_t[k].x && ax_t[j].y == ax_t[k].y && !strcmp(ax_t[j].t, ax_t[k].t);
-        if (dup) continue;
+        if (usado[k] || dup[k]) continue;
         o_fmt("%s{\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d,\"texto\":", n++ ? "," : "", ax_t[k].x + dx, ax_t[k].y + dy, ax_t[k].w, ax_t[k].h);
         o_str(ax_t[k].t);
         o_raw("}");

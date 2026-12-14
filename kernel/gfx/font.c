@@ -889,7 +889,7 @@ void (*g_ax_ctl)(int id, int x, int y, int w, int h);          /* chamado por be
 int text_draw_n(surface_t *s, font_t *f, float size, int x, int baseline, u32 color, const char *t, int bytes) {
     if (__builtin_expect(g_ax_surf == (void *)s, 0) && g_ax_text) {
         int asc = text_ascent(f, size);
-        g_ax_text(x, baseline - asc, text_width_n(f, size, t, bytes), asc + text_descent(f, size), t, bytes);
+        g_ax_text(x + s->ox, baseline - asc + s->oy, text_width_n(f, size, t, bytes), asc + text_descent(f, size), t, bytes);
     }
     float pen = (float)x;
     const char *e = bytes < 0 ? NULL : t + bytes;

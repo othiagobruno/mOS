@@ -21,7 +21,7 @@ extern void *g_ax_surf;                         /* árvore de controles do harne
 extern void (*g_ax_ctl)(int id, int x, int y, int w, int h);
 
 static bool behave(ui_t *u, int id, rect_t r, bool *held) {
-    if (__builtin_expect(g_ax_surf == (void *)u->s, 0) && g_ax_ctl) g_ax_ctl(id, r.x, r.y, r.w, r.h);
+    if (__builtin_expect(g_ax_surf == (void *)u->s, 0) && g_ax_ctl) g_ax_ctl(id, r.x + u->s->ox, r.y + u->s->oy, r.w, r.h);
     bool hover = ui_hit(u, r);
     if (hover && u->pressed) { u->active = id; u->drag_x = u->mx; u->drag_y = u->my; }
     bool click = false;

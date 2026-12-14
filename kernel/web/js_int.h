@@ -177,6 +177,7 @@ typedef struct jsfunc {
     int nfuncs, cfuncs;
     u8 is_arrow, expr_body, uses_args, is_method, is_ctor, is_derived, simple_params, is_getter, is_static, uses_this;
     u8 is_gen, is_async;
+    u8 is_sblock, is_finit;    /* bloco static { } de classe / inicializador de campo */
     int line;
     int length;               /* nº de parâmetros antes do primeiro com padrão/resto */
 } jsfunc;
@@ -224,7 +225,7 @@ enum {
 enum {
     NF_COMPUTED = 1, NF_OPTIONAL = 2, NF_PREFIX = 4, NF_HASLEX = 8, NF_PERITER = 16, NF_SHORTHAND = 32,
     NF_GETTER = 64, NF_SETTER = 128, NF_METHOD = 256, NF_STATIC = 512, NF_SPREADPROP = 1024, NF_FIELD = 2048,
-    NF_AWAIT = 4096
+    NF_AWAIT = 4096, NF_STATICBLOCK = 8192
 };
 enum { VK_VAR, VK_LET, VK_CONST };
 

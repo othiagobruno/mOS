@@ -287,6 +287,11 @@ def captura(nome, png, janela=None, mos=None):
 
 # ------------------------------------------------------------------ VM
 def pid_vivo(pid):
+    try:                                       # filho deste processo (servidor MCP): recolhe o zumbi, senão conta como vivo
+        if os.waitpid(pid, os.WNOHANG)[0] == pid:
+            return False
+    except ChildProcessError:
+        pass
     try:
         os.kill(pid, 0)
         return True
@@ -586,8 +591,11 @@ def smoke(mos, nome, argv):
     for a in apps:
         t0 = time.time()
         pos = os.path.getsize(log) if os.path.exists(log) else 0
-        antes = {w["id"] for w in mos.janelas()}
         item = {"app": a["exec"], "nome": a["nome"]}
+        if any(j["exec"] == a["exec"] for j in mos.janelas()):   # já aberto (pedido em --apps): fecha antes
+            mos.cmd(f"sair {a['exec']}")
+            mos.esperar(app=a["exec"], sumir=True, timeout=3)
+        antes = {w["id"] for w in mos.janelas()}
         ab = mos.cmd(f"abrir {a['exec']}")
         if not ab.get("ok"):
             item.update(resultado="erro-abrir", erro=ab.get("erro"))

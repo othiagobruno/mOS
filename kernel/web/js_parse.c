@@ -53,6 +53,7 @@ typedef struct {
     jsblock *blk;          /* bloco que recebe as declarações léxicas atuais */
     jsblock *fnblk;        /* bloco do corpo da função atual */
     bool noin;
+    bool no_params;   /* parse_function sem lista de parâmetros (bloco static de classe) */
     bool in_class_ctor;
     bool next_gen, next_async;   /* a próxima função criada é geradora / async */
     bool module, anon_default;   /* analisando um módulo; export default function sem nome */
@@ -1015,7 +1016,10 @@ static jsnode *parse_primary(parser *P) {
         n->str = name;
         n->line = line;
         if (name == A[A_arguments]) {
-            for (int i = P->nf - 1; i >= 0; i--) if (!P->fstack[i]->is_arrow) { P->fstack[i]->uses_args = 1; break; }
+            for (int i = P->nf - 1; i >= 0; i--) if (!P->fstack[i]->is_arrow) {
+                if (P->fstack[i]->is_sblock || P->fstack[i]->is_finit) { error_at(P, line, "'arguments' não é permitido em bloco static nem em inicializador de campo"); break; }
+                P->fstack[i]->uses_args = 1; break;
+            }
         }
         return n;
     }
@@ -1394,7 +1398,8 @@ static jsnode *parse_function(parser *P, jsstr *name, int kind, int line) {
     nlist ps = {0};
     f->simple_params = 1;
     f->length = -1;
-    if (expect(P, P_LPAREN)) {
+    if (P->no_params) P->no_params = false;
+    else if (expect(P, P_LPAREN)) {
         while (!is_p(P, P_RPAREN) && !P->failed) {
             jsnode *pn;
             if (is_p(P, P_ELLIPSIS)) {
@@ -1450,6 +1455,20 @@ static jsnode *parse_class(parser *P, bool is_decl) {
         int line = P->t.line;
         if (P->t.type == TK_IDENT && P->t.str == A[A_static]) {
             token nx = peek(P);
+            if (nx.type == TK_PUNCT && nx.op == P_LBRACE) {
+                /* ClassStaticBlock (ES2022): corpo de método sem parâmetros, chamado com this = a classe */
+                next(P);
+                m->flags |= NF_STATIC | NF_STATICBLOCK;
+                P->no_params = true;
+                m->b = parse_function(P, NULL, FK_METHOD, line);
+                jsfunc *bf = m->b->x;
+                if (bf) { bf->is_sblock = 1; bf->is_static = 1; }
+                nl_push(P, &l, m);
+                continue;
+            }
+        }
+        if (P->t.type == TK_IDENT && P->t.str == A[A_static]) {
+            token nx = peek(P);
             if (!(nx.type == TK_PUNCT && (nx.op == P_LPAREN || nx.op == P_ASSIGN || nx.op == P_SEMI))) { m->flags |= NF_STATIC; next(P); }
         }
         int kind = 0;
@@ -1495,6 +1514,7 @@ static jsnode *parse_class(parser *P, bool is_decl) {
                 jsfunc *ff = P->nf < 250 ? palloc(P, sizeof(jsfunc)) : NULL;
                 if (ff) {
                     ff->is_method = 1;
+                    ff->is_finit = 1;
                     ff->expr_body = 1;
                     ff->line = line;
                     P->fstack[P->nf++] = ff;
@@ -1954,6 +1974,7 @@ static jsnode *parse_statement(parser *P) {
             return n;
         case KW_RETURN:
             if (P->nf <= 1) { error_at(P, line, "'return' fora de função"); return mk(P, N_EMPTY); }
+            if (P->fn && P->fn->is_sblock) { error_at(P, line, "'return' em bloco static de classe"); return mk(P, N_EMPTY); }
             n = mk(P, N_RETURN);
             next(P);
             if (!is_p(P, P_SEMI) && !is_p(P, P_RBRACE) && P->t.type != TK_EOF && !P->t.nl) n->a = parse_expr(P);

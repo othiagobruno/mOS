@@ -911,28 +911,25 @@ static NOINL jsv eval_class(jsnode *n, jsenv *env) {
     F->u.f.cenv = cenv;
     js_defprop(F, A[A_prototype], jv_obj(proto), PF_NOENUM | PF_RO);
     js_defprop(proto, A[A_constructor], jv_obj(F), PF_NOENUM);
+    /* ClassDefinitionEvaluation (ECMA-262 15.7.14): 1º passo define métodos e acessores e avalia as chaves dos
+       campos estáticos; depois liga o nome da classe; 2º passo roda campos estáticos e blocos static { } na
+       ordem do texto, com this = a classe. As chaves computadas ficam na pilha (o GC varre a pilha). */
+    jsstr *skeys[64];
+    int nsk = 0;
     for (int i = 0; i < n->n; i++) {
         jsnode *m = n->list[i];
         bool st = (m->flags & NF_STATIC) != 0;
         jsobj *target = st ? F : proto;
+        if (m->flags & NF_STATICBLOCK) continue;
         if (m->flags & NF_FIELD) {
             if (!st) continue;
-            jsv key = eval_key(m->a, cenv, (m->flags & NF_COMPUTED) != 0);
-            if (key == JS_EXC) return JS_EXC;
-            jsstr *ks = js_tokey(key);
-            if (!ks) return JS_EXC;
-            jsv v = JS_UNDEF;
-            if (m->b) {
-                jsenv *fe = js_newenv(cenv, 0);
-                fe->has_this = 1;
-                fe->is_func = 1;
-                fe->thisv = jv_obj(F);
-                fe->fnobj = F;
-                jsfunc *ff = m->b->x;
-                v = eval(ff->body, fe);
-                if (v == JS_EXC) return JS_EXC;
+            if ((m->flags & NF_COMPUTED) && nsk < (int)ARRAY_LEN(skeys)) {
+                jsv key = eval_key(m->a, cenv, true);
+                if (key == JS_EXC) return JS_EXC;
+                jsstr *ks = js_tokey(key);
+                if (!ks) return JS_EXC;
+                skeys[nsk++] = ks;
             }
-            js_defprop(F, ks, v, 0);
             continue;
         }
         jsv key = eval_key(m->a, cenv, (m->flags & NF_COMPUTED) != 0);
@@ -946,6 +943,40 @@ static NOINL jsv eval_class(jsnode *n, jsenv *env) {
         else js_defprop(target, ks, jv_obj(f), PF_NOENUM);
     }
     if (n->str) init_lex(cenv, n->str, jv_obj(F));
+    int ik = 0;
+    for (int i = 0; i < n->n; i++) {
+        jsnode *m = n->list[i];
+        if (!(m->flags & NF_STATIC)) continue;
+        if (m->flags & NF_STATICBLOCK) {
+            jsobj *bf = js_make_closure(m->b->x, cenv, cur_script);
+            bf->u.f.home = F;
+            jsv r = js_call(jv_obj(bf), jv_obj(F), 0, NULL);
+            if (r == JS_EXC) return JS_EXC;
+            continue;
+        }
+        if (!(m->flags & NF_FIELD)) continue;
+        jsstr *ks;
+        if ((m->flags & NF_COMPUTED) && ik < nsk) ks = skeys[ik++];
+        else {
+            jsv key = eval_key(m->a, cenv, (m->flags & NF_COMPUTED) != 0);
+            if (key == JS_EXC) return JS_EXC;
+            ks = js_tokey(key);
+            if (!ks) return JS_EXC;
+        }
+        jsv v = JS_UNDEF;
+        if (m->b) {
+            jsenv *fe = js_newenv(cenv, 0);
+            fe->has_this = 1;
+            fe->is_func = 1;
+            fe->thisv = jv_obj(F);
+            fe->fnobj = F;
+            jsfunc *ff = m->b->x;
+            v = eval(ff->body, fe);
+            if (v == JS_EXC) return JS_EXC;
+        }
+        if (ks == A[A_prototype]) return js_throw_err(E_TYPE, "Campo estático 'prototype' não pode ser redefinido");
+        js_defprop(F, ks, v, 0);
+    }
     return jv_obj(F);
 }
 
