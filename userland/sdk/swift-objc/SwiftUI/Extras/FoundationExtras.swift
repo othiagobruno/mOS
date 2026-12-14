@@ -43,9 +43,4 @@ public typealias CFRunLoop = MOSCFRunLoopRef
 public typealias CFRunLoopObserver = MOSCFRunLoopObserverRef
 public typealias CFRunLoopTimer = MOSCFRunLoopTimerRef
 
-// MARK: - IndexSet (o que o IndexSet do mOS ainda não tem)
-
-extension IndexSet {
-    public func integerLessThan(_ integer: Int) -> Int? { self.filter { $0 < integer }.max() }
-    public func integerGreaterThan(_ integer: Int) -> Int? { self.filter { $0 > integer }.min() }
-}
+// IndexSet.integerLessThan/integerGreaterThan vêm do Foundation (IndexSetExtras.swift)

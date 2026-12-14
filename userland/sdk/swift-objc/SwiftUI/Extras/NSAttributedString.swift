@@ -202,13 +202,6 @@ extension Range where Bound == Int {
     }
 }
 
-// MARK: - ReferenceConvertible (Foundation da Apple; o swift-foundation não tem)
-
-public protocol ReferenceConvertible: _ObjectiveCBridgeable, CustomStringConvertible, CustomDebugStringConvertible, Hashable {
-    associatedtype ReferenceType: NSObject, NSCopying
-}
-extension Data: ReferenceConvertible { public typealias ReferenceType = NSData }
-extension Date: ReferenceConvertible { public typealias ReferenceType = NSDate }
-extension URL: ReferenceConvertible { public typealias ReferenceType = NSURL }
+// ReferenceConvertible e as conformidades de Data/Date/URL vêm do Foundation (ReferenceConvertible.swift)
 
 // NSRange(_:in:), Range(_:in:), intersection e Hashable vêm do Foundation desta variante (RangeNumberFile.swift)
