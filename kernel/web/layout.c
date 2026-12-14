@@ -1838,8 +1838,12 @@ static int layout_flex(lay_t *L, box_t *b, int cx, int cy, int cw, int *obp) {
                 it->minm = (float)(rl(st->min_w, cw) + (st->border_box ? 0 : h));
             else if (st && st->clip_overflow) it->minm = 0;
             else {
+                /* mínimo automático (CSS Flexbox 4.5): o min-content, limitado pela largura declarada (não pela base) */
                 it->minm = (float)content_minw(L, c);
-                if (wdef && it->base < it->minm) it->minm = it->base;
+                if (wdef && c->kind != B_REPLACED) {
+                    float sw = (float)(rl(st->width, cw) + (st->border_box ? 0 : h));
+                    if (sw < it->minm) it->minm = sw;
+                } else if (c->kind == B_REPLACED && it->base < it->minm) it->minm = it->base;
             }
             it->maxm = st && (st->max_w.u == U_PX || st->max_w.u == U_PCT) ? (float)(rl(st->max_w, cw) + (st->border_box ? 0 : h)) : FBIG;
             if (it->maxm < it->minm) it->maxm = it->minm;
@@ -1922,7 +1926,11 @@ static int layout_flex(lay_t *L, box_t *b, int cx, int cy, int cw, int *obp) {
             else it->base = nat;
             if (st && st->min_h.u == U_PX && st->min_h.v > 0) it->minm = st->min_h.v + (st->border_box ? 0 : (float)vt(c));
             else if (st && st->clip_overflow) it->minm = 0;
-            else it->minm = st && st->height.u == U_PX ? MIN(nat, it->base) : nat;
+            else if (st && st->height.u == U_PX) {
+                /* altura declarada: o mínimo automático é o menor entre o conteúdo e ela */
+                float cont = (float)MAX(0, c->ob - c->y);
+                it->minm = MIN(cont, nat);
+            } else it->minm = nat;
             it->maxm = FBIG;
             it->hyp = it->base < it->minm ? it->minm : it->base;
         }
