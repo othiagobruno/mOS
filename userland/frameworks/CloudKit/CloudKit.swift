@@ -7,6 +7,7 @@
 
 @_exported import CloudKit
 import Foundation
+import Darwin
 
 // ---------------------------------------------------------------- valores de registro
 public protocol CKRecordValueProtocol {}
@@ -481,4 +482,397 @@ extension CKContainer {
                                   body: (CKContainer) async throws -> R) async throws -> R {
         return try await body(self)
     }
+}
+
+extension CKQuery {
+    public convenience init(recordType: String, predicate: NSPredicate) {
+        self.init(__recordType: recordType as NSString, predicate: predicate)
+    }
+}
+
+// ---------------------------------------------------------------- CKSyncEngine (macOS 14)
+// O estado (mudanças pendentes) é real e vai e volta pela Serialization; cada mudança de estado chega ao delegate como
+// .stateUpdate, como no macOS. Sem conta do iCloud no mOS, fetchChanges/sendChanges lançam CKError.notAuthenticated e
+// o motor não sincroniza sozinho (automaticallySync não agenda nada).
+
+public protocol CKSyncEngineDelegate: AnyObject, Sendable {
+    func handleEvent(_ event: CKSyncEngine.Event, syncEngine: CKSyncEngine) async
+    func nextRecordZoneChangeBatch(_ context: CKSyncEngine.SendChangesContext, syncEngine: CKSyncEngine) async -> CKSyncEngine.RecordZoneChangeBatch?
+    func nextFetchChangesOptions(_ context: CKSyncEngine.FetchChangesContext, syncEngine: CKSyncEngine) async -> CKSyncEngine.FetchChangesOptions
+}
+extension CKSyncEngineDelegate {
+    public func nextFetchChangesOptions(_ context: CKSyncEngine.FetchChangesContext, syncEngine: CKSyncEngine) async -> CKSyncEngine.FetchChangesOptions {
+        return context.options
+    }
+}
+
+/// trava do estado do motor (o Foundation Swift do mOS não tem NSLock); o mutex fica no heap, fora do objeto Swift
+private final class _CKLock: @unchecked Sendable {
+    private let m: UnsafeMutablePointer<pthread_mutex_t>
+    init() {
+        m = UnsafeMutablePointer<pthread_mutex_t>.allocate(capacity: 1)
+        m.initialize(to: pthread_mutex_t())
+        pthread_mutex_init(m, nil)
+    }
+    deinit {
+        pthread_mutex_destroy(m)
+        m.deinitialize(count: 1)
+        m.deallocate()
+    }
+    func lock() { pthread_mutex_lock(m) }
+    func unlock() { pthread_mutex_unlock(m) }
+}
+
+private func _ckZoneKey(_ z: CKRecordZoneID) -> [String] { return [z.zoneName as String, z.ownerName as String] }
+private func _ckRecordKey(_ r: CKRecordID) -> [String] { return [r.recordName as String] + _ckZoneKey(r.zoneID) }
+
+public final class CKSyncEngine: @unchecked Sendable {
+    public struct Configuration: @unchecked Sendable {
+        public var database: CKDatabase
+        public var stateSerialization: CKSyncEngine.State.Serialization?
+        public weak var delegate: (any CKSyncEngineDelegate)?
+        public var automaticallySync: Bool = true
+        public init(database: CKDatabase, stateSerialization: CKSyncEngine.State.Serialization?, delegate: any CKSyncEngineDelegate) {
+            self.database = database
+            self.stateSerialization = stateSerialization
+            self.delegate = delegate
+        }
+    }
+
+    public enum PendingRecordZoneChange: Hashable, Sendable, CustomStringConvertible {
+        case saveRecord(CKRecordID)
+        case deleteRecord(CKRecordID)
+        public var description: String {
+            switch self {
+            case .saveRecord(let id): return "saveRecord(\(id.recordName as String))"
+            case .deleteRecord(let id): return "deleteRecord(\(id.recordName as String))"
+            }
+        }
+        var recordID: CKRecordID {
+            switch self { case .saveRecord(let id), .deleteRecord(let id): return id }
+        }
+    }
+
+    public enum PendingDatabaseChange: Hashable, Sendable, CustomStringConvertible {
+        case saveZone(CKRecordZone)
+        case deleteZone(CKRecordZoneID)
+        public var zoneID: CKRecordZoneID {
+            switch self {
+            case .saveZone(let z): return z.zoneID
+            case .deleteZone(let id): return id
+            }
+        }
+        public var description: String {
+            switch self {
+            case .saveZone(let z): return "saveZone(\(z.zoneID.zoneName as String))"
+            case .deleteZone(let id): return "deleteZone(\(id.zoneName as String))"
+            }
+        }
+        public static func == (a: PendingDatabaseChange, b: PendingDatabaseChange) -> Bool {
+            switch (a, b) {
+            case (.saveZone(let x), .saveZone(let y)): return x.zoneID == y.zoneID
+            case (.deleteZone(let x), .deleteZone(let y)): return x == y
+            default: return false
+            }
+        }
+        public func hash(into h: inout Hasher) {
+            switch self {
+            case .saveZone(let z): h.combine(0); h.combine(z.zoneID)
+            case .deleteZone(let id): h.combine(1); h.combine(id)
+            }
+        }
+    }
+
+    public final class State: @unchecked Sendable, CustomStringConvertible {
+        private let lock = _CKLock()
+        private var records: [PendingRecordZoneChange] = []
+        private var zones: [PendingDatabaseChange] = []
+        private var untracked = false
+        fileprivate var onChange: (() -> Void)?
+
+        public struct Serialization: Sendable, Codable, Hashable, CustomStringConvertible {
+            // as listas guardam [tipo, nome do registro?, zona, dono]; tipo: "sr"/"dr" (registro), "sz"/"dz" (zona)
+            var records: [[String]]
+            var zones: [[String]]
+            var untracked: Bool
+            public var description: String { "CKSyncEngine.State.Serialization(\(records.count) registros, \(zones.count) zonas)" }
+        }
+
+        init(_ s: Serialization?) {
+            guard let s = s else { return }
+            for r in s.records where r.count == 4 {
+                let id = CKRecordID(recordName: r[1], zoneID: CKRecordZoneID(zoneName: r[2], ownerName: r[3]))
+                records.append(r[0] == "dr" ? .deleteRecord(id) : .saveRecord(id))
+            }
+            for z in s.zones where z.count == 3 {
+                let id = CKRecordZoneID(zoneName: z[1], ownerName: z[2])
+                zones.append(z[0] == "dz" ? .deleteZone(id) : .saveZone(CKRecordZone(zoneID: id)))
+            }
+            untracked = s.untracked
+        }
+
+        var serialization: Serialization {
+            lock.lock(); defer { lock.unlock() }
+            return Serialization(
+                records: records.map { c in
+                    switch c {
+                    case .saveRecord(let id): return ["sr"] + _ckRecordKey(id)
+                    case .deleteRecord(let id): return ["dr"] + _ckRecordKey(id)
+                    }
+                },
+                zones: zones.map { c in
+                    switch c {
+                    case .saveZone(let z): return ["sz"] + _ckZoneKey(z.zoneID)
+                    case .deleteZone(let id): return ["dz"] + _ckZoneKey(id)
+                    }
+                },
+                untracked: untracked)
+        }
+
+        public var pendingRecordZoneChanges: [PendingRecordZoneChange] { lock.lock(); defer { lock.unlock() }; return records }
+        public var pendingDatabaseChanges: [PendingDatabaseChange] { lock.lock(); defer { lock.unlock() }; return zones }
+        public var hasPendingUntrackedChanges: Bool {
+            get { lock.lock(); defer { lock.unlock() }; return untracked }
+            set { lock.lock(); let mudou = untracked != newValue; untracked = newValue; lock.unlock(); if mudou { onChange?() } }
+        }
+        /// sem servidor não há o que buscar
+        public var zoneIDsWithUnfetchedServerChanges: [CKRecordZoneID] { return [] }
+
+        /// a mesma mudança não entra duas vezes; a ordem de chegada fica (como no macOS)
+        public func add(pendingRecordZoneChanges changes: [PendingRecordZoneChange]) {
+            lock.lock()
+            var mudou = false
+            for c in changes where !records.contains(c) { records.append(c); mudou = true }
+            lock.unlock()
+            if mudou { onChange?() }
+        }
+        public func remove(pendingRecordZoneChanges changes: [PendingRecordZoneChange]) {
+            lock.lock()
+            let antes = records.count
+            records.removeAll { changes.contains($0) }
+            let mudou = records.count != antes
+            lock.unlock()
+            if mudou { onChange?() }
+        }
+        public func add(pendingDatabaseChanges changes: [PendingDatabaseChange]) {
+            lock.lock()
+            var mudou = false
+            for c in changes where !zones.contains(c) { zones.append(c); mudou = true }
+            lock.unlock()
+            if mudou { onChange?() }
+        }
+        public func remove(pendingDatabaseChanges changes: [PendingDatabaseChange]) {
+            lock.lock()
+            let antes = zones.count
+            zones.removeAll { changes.contains($0) }
+            let mudou = zones.count != antes
+            lock.unlock()
+            if mudou { onChange?() }
+        }
+        public var description: String {
+            lock.lock(); defer { lock.unlock() }
+            return "CKSyncEngine.State(\(records.count) mudanças de registro, \(zones.count) de zona)"
+        }
+    }
+
+    public enum SyncReason: Sendable, Hashable {
+        case scheduled
+        case manual
+    }
+
+    public struct FetchChangesOptions: @unchecked Sendable {
+        public enum Scope: Sendable, Hashable {
+            case all
+            case allExcluding([CKRecordZoneID])
+            case zoneIDs([CKRecordZoneID])
+            public func contains(_ zoneID: CKRecordZoneID) -> Bool {
+                switch self {
+                case .all: return true
+                case .allExcluding(let z): return !z.contains(zoneID)
+                case .zoneIDs(let z): return z.contains(zoneID)
+                }
+            }
+        }
+        public var scope: Scope
+        public var operationGroup: CKOperationGroup?
+        public var prioritizedZoneIDs: [CKRecordZoneID] = []
+        public init(scope: Scope = .all, operationGroup: CKOperationGroup? = nil) {
+            self.scope = scope
+            self.operationGroup = operationGroup
+        }
+    }
+
+    public struct SendChangesOptions: @unchecked Sendable {
+        public enum Scope: Sendable, Hashable {
+            case all
+            case zoneIDs([CKRecordZoneID])
+            case allExcluding([CKRecordZoneID])
+            case recordIDs([CKRecordID])
+            public func contains(_ zoneID: CKRecordZoneID) -> Bool {
+                switch self {
+                case .all: return true
+                case .zoneIDs(let z): return z.contains(zoneID)
+                case .allExcluding(let z): return !z.contains(zoneID)
+                case .recordIDs(let r): return r.contains { $0.zoneID == zoneID }
+                }
+            }
+            public func contains(_ pendingChange: PendingRecordZoneChange) -> Bool {
+                if case .recordIDs(let r) = self { return r.contains(pendingChange.recordID) }
+                return contains(pendingChange.recordID.zoneID)
+            }
+        }
+        public var scope: Scope
+        public var operationGroup: CKOperationGroup?
+        public init(scope: Scope = .all, operationGroup: CKOperationGroup? = nil) {
+            self.scope = scope
+            self.operationGroup = operationGroup
+        }
+    }
+
+    public struct FetchChangesContext: Sendable {
+        public let reason: SyncReason
+        public let options: FetchChangesOptions
+    }
+
+    public struct SendChangesContext: Sendable {
+        public let reason: SyncReason
+        public let options: SendChangesOptions
+    }
+
+    public struct RecordZoneChangeBatch: @unchecked Sendable {
+        public var recordsToSave: [CKRecord]
+        public var recordIDsToDelete: [CKRecordID]
+        public var atomicByZone: Bool
+
+        public init(recordsToSave: [CKRecord] = [], recordIDsToDelete: [CKRecordID] = [], atomicByZone: Bool = false) {
+            self.recordsToSave = recordsToSave
+            self.recordIDsToDelete = recordIDsToDelete
+            self.atomicByZone = atomicByZone
+        }
+
+        /// monta o lote a partir das mudanças pendentes: salvar pede o registro ao app (sem registro, a mudança fica de
+        /// fora); nil quando não sobra nada, como no macOS
+        public init?(pendingChanges: [PendingRecordZoneChange], recordProvider: @Sendable (CKRecordID) async -> CKRecord?) async {
+            var save: [CKRecord] = []
+            var del: [CKRecordID] = []
+            for c in pendingChanges {
+                switch c {
+                case .saveRecord(let id): if let r = await recordProvider(id) { save.append(r) }
+                case .deleteRecord(let id): del.append(id)
+                }
+            }
+            if save.isEmpty && del.isEmpty { return nil }
+            self.init(recordsToSave: save, recordIDsToDelete: del)
+        }
+    }
+
+    public enum Event: @unchecked Sendable, CustomStringConvertible {
+        case stateUpdate(StateUpdate)
+        case accountChange(AccountChange)
+        case fetchedDatabaseChanges(FetchedDatabaseChanges)
+        case fetchedRecordZoneChanges(FetchedRecordZoneChanges)
+        case sentDatabaseChanges(SentDatabaseChanges)
+        case sentRecordZoneChanges(SentRecordZoneChanges)
+        case willFetchChanges(WillFetchChanges)
+        case willFetchRecordZoneChanges(WillFetchRecordZoneChanges)
+        case didFetchRecordZoneChanges(DidFetchRecordZoneChanges)
+        case didFetchChanges(DidFetchChanges)
+        case willSendChanges(WillSendChanges)
+        case didSendChanges(DidSendChanges)
+
+        public struct StateUpdate: Sendable {
+            public let stateSerialization: State.Serialization
+        }
+        public struct AccountChange: Sendable {
+            public enum ChangeType: Sendable {
+                case signIn(currentUser: CKRecordID)
+                case signOut(previousUser: CKRecordID)
+                case switchAccounts(previousUser: CKRecordID, currentUser: CKRecordID)
+            }
+            public let changeType: ChangeType
+        }
+        public struct FetchedDatabaseChanges: Sendable {
+            public let modifications: [CKDatabase.DatabaseChange.Modification]
+            public let deletions: [CKDatabase.DatabaseChange.Deletion]
+        }
+        public struct FetchedRecordZoneChanges: Sendable {
+            public let modifications: [CKDatabase.RecordZoneChange.Modification]
+            public let deletions: [CKDatabase.RecordZoneChange.Deletion]
+        }
+        public struct SentDatabaseChanges: @unchecked Sendable {
+            public struct FailedZoneSave: @unchecked Sendable {
+                public let zone: CKRecordZone
+                public let error: CKError
+            }
+            public let savedZones: [CKRecordZone]
+            public let failedZoneSaves: [FailedZoneSave]
+            public let deletedZoneIDs: [CKRecordZoneID]
+            public let failedZoneDeletes: [CKRecordZoneID: CKError]
+        }
+        public struct SentRecordZoneChanges: @unchecked Sendable {
+            public struct FailedRecordSave: @unchecked Sendable {
+                public let record: CKRecord
+                public let error: CKError
+            }
+            public let savedRecords: [CKRecord]
+            public let failedRecordSaves: [FailedRecordSave]
+            public let deletedRecordIDs: [CKRecordID]
+            public let failedRecordDeletes: [CKRecordID: CKError]
+        }
+        public struct WillFetchChanges: Sendable {}
+        public struct WillFetchRecordZoneChanges: Sendable { public let zoneID: CKRecordZoneID }
+        public struct DidFetchRecordZoneChanges: Sendable {
+            public let zoneID: CKRecordZoneID
+            public let error: CKError?
+        }
+        public struct DidFetchChanges: Sendable {}
+        public struct WillSendChanges: Sendable { public let context: SendChangesContext }
+        public struct DidSendChanges: Sendable { public let context: SendChangesContext }
+
+        public var description: String {
+            switch self {
+            case .stateUpdate: return "stateUpdate"
+            case .accountChange: return "accountChange"
+            case .fetchedDatabaseChanges: return "fetchedDatabaseChanges"
+            case .fetchedRecordZoneChanges: return "fetchedRecordZoneChanges"
+            case .sentDatabaseChanges: return "sentDatabaseChanges"
+            case .sentRecordZoneChanges: return "sentRecordZoneChanges"
+            case .willFetchChanges: return "willFetchChanges"
+            case .willFetchRecordZoneChanges: return "willFetchRecordZoneChanges"
+            case .didFetchRecordZoneChanges: return "didFetchRecordZoneChanges"
+            case .didFetchChanges: return "didFetchChanges"
+            case .willSendChanges: return "willSendChanges"
+            case .didSendChanges: return "didSendChanges"
+            }
+        }
+    }
+
+    public let database: CKDatabase
+    public let state: State
+    private weak var delegate: (any CKSyncEngineDelegate)?
+
+    public init(_ configuration: Configuration) {
+        database = configuration.database
+        delegate = configuration.delegate
+        state = State(configuration.stateSerialization)
+        state.onChange = { [weak self] in self?.postStateUpdate() }
+    }
+
+    private func postStateUpdate() {
+        guard let d = delegate else { return }
+        let ev = Event.stateUpdate(Event.StateUpdate(stateSerialization: state.serialization))
+        Task { await d.handleEvent(ev, syncEngine: self) }
+    }
+
+    /// sem conta do iCloud: CKError.notAuthenticated, como as operações de CloudKit.m
+    public func fetchChanges(_ options: FetchChangesOptions = FetchChangesOptions()) async throws {
+        throw CKError(.notAuthenticated)
+    }
+
+    public func sendChanges(_ options: SendChangesOptions = SendChangesOptions()) async throws {
+        throw CKError(.notAuthenticated)
+    }
+
+    /// nenhuma operação fica em voo
+    public func cancelOperations() async {}
 }

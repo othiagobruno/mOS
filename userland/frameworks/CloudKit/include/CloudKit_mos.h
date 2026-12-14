@@ -215,7 +215,7 @@ CK_SWIFT_NAME(__CKRecordObjCValue)
 @end
 
 @interface CKQuery : NSObject <NSCopying>
-- (instancetype)initWithRecordType:(NSString *)recordType predicate:(NSPredicate *)predicate;
+- (instancetype)initWithRecordType:(NSString *)recordType predicate:(NSPredicate *)predicate CK_REFINED;
 @property (readonly, copy) NSString *recordType;
 @property (readonly, copy) NSPredicate *predicate;
 @property (nullable, copy) NSArray<NSSortDescriptor *> *sortDescriptors;
