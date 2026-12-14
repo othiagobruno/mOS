@@ -9,8 +9,8 @@ dest=${1:-"$root/build/esp/mOS/usr/lib/swift"}
 mkdir -p "$dest"
 if [ -f "$root/build/universal-swift/usr/lib/swift/libswiftCore.dylib" ]; then
     cp -n "$root/build/universal-swift/usr/lib/swift/"*.dylib "$dest/" 2>/dev/null || true
-elif [ -f "$root/build/swift/objc/dylib/usr/lib/swift/libswiftCore.dylib" ]; then
-    cp -n "$root/build/swift/objc/dylib/usr/lib/swift/"*.dylib "$dest/" 2>/dev/null || true
+elif [ -f "${MOS_SWIFT_BUILD:-$root/build/swift}/objc/dylib/usr/lib/swift/libswiftCore.dylib" ]; then
+    cp -n "${MOS_SWIFT_BUILD:-$root/build/swift}/objc/dylib/usr/lib/swift/"*.dylib "$dest/" 2>/dev/null || true
 fi
 cc=$(command -v gcc || command -v cc)
 "$cc" -O2 -o /tmp/gen-libswift-stubs "$root/tools/gen-libswift-stubs.c"

@@ -32,8 +32,8 @@ if [ ! -x "${zig:-/}" ] || [ ! -x "${fe:-/}" ]; then
     exit 1
 fi
 case "${MOS_ARCH:-x86_64}" in
-    x86_64) zt=x86_64-macos; st=x86_64-apple-macos26; objc="$root/build/swift/objc" ;;
-    arm64) zt=aarch64-macos; st=arm64-apple-macos26; objc="$root/build/swift/objc-arm64" ;;   # docs/runtime-arm64-plano.md
+    x86_64) zt=x86_64-macos; st=x86_64-apple-macos26; objc="${MOS_SWIFT_BUILD:-$root/build/swift}/objc" ;;
+    arm64) zt=aarch64-macos; st=arm64-apple-macos26; objc="${MOS_SWIFT_BUILD:-$root/build/swift}/objc-arm64" ;;   # docs/runtime-arm64-plano.md
     *) echo "MOS_ARCH=$MOS_ARCH: use x86_64 ou arm64" >&2; exit 1 ;;
 esac
 out="$objc/overlays"

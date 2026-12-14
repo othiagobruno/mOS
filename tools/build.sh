@@ -29,6 +29,9 @@ done
 # (build/frentes/<frente>), como o libarchive_mos_test, que não achava mais o ditto.zip
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
+# árvore Swift (runtime, overlays, Foundation, SwiftUI, frameworks) dentro do --out: os scripts Swift leem a
+# variável, então dois builds com --out diferente não gravam no mesmo build/swift
+export MOS_SWIFT_BUILD="${MOS_SWIFT_BUILD:-$OUT/swift}"
 # binários e logs dos testes de host: numa pasta do próprio build, não no /tmp compartilhado (sessões diferentes
 # rodando o build ao mesmo tempo sobrescreviam os mesmos /tmp/<teste> umas das outras)
 mkdir -p "$OUT/host-tmp"
@@ -757,33 +760,33 @@ fi
 # Frameworks ObjC do mOS (UIKit do Catalyst, CoreData, ImageIO...) e o Combine (OpenCombine como módulo
 # "Combine") na mesma raiz das dylibs Swift; o cp -a abaixo leva tudo para a imagem.
 MOS_ZIG="$ZIG" bash "$ROOT/tools/build-frameworks-objc.sh" || echo "aviso: algum framework ObjC não compilou" >&2
-if [ -f "$ROOT/build/swift/objc/dylib/usr/lib/swift/libswiftCore.dylib" ]; then
+if [ -f "$MOS_SWIFT_BUILD/objc/dylib/usr/lib/swift/libswiftCore.dylib" ]; then
     MOS_ZIG="$ZIG" bash "$ROOT/tools/build-swift-combine.sh" || echo "aviso: Combine.framework não compilou" >&2
 fi
 # Foundation Swift real (swift-foundation; libswiftFoundation, _StringProcessing, UniformTypeIdentifiers, Observation):
 # sem ele URL, Data, Date... dos apps caem nos stubs zerados do libSystem. Depois do Combine: com o módulo Combine o
 # swift-foundation conforma JSONEncoder/JSONDecoder a TopLevelEncoder/Decoder, como na Apple, e liga o Combine.framework
-if [ -f "$ROOT/build/swift/objc/dylib/usr/lib/swift/libswiftCore.dylib" ]; then
+if [ -f "$MOS_SWIFT_BUILD/objc/dylib/usr/lib/swift/libswiftCore.dylib" ]; then
     MOS_ZIG="$ZIG" bash "$ROOT/tools/build-swift-foundation-objc.sh" || echo "aviso: Foundation Swift não compilou; continua o stub" >&2
 fi
 # overlays Swift dos frameworks fechados (Network, CoreMedia, CoreAudio, AVFoundation, ScreenCaptureKit...): depois do Foundation
-if [ -f "$ROOT/build/swift/objc/dylib/usr/lib/swift/libswiftCore.dylib" ]; then
+if [ -f "$MOS_SWIFT_BUILD/objc/dylib/usr/lib/swift/libswiftCore.dylib" ]; then
     MOS_ZIG="$ZIG" bash "$ROOT/tools/build-swift-overlays-sdk.sh" || echo "aviso: overlays Swift do SDK (Network, CoreMedia, AVFoundation...) não compilaram" >&2
 fi
 # frameworks cujo overlay Swift importa o Foundation acima (arquivo swift-needs, ex.: CloudKit): segunda passada.
 # Antes dela, o DeveloperToolsSupport sozinho: o overlay do AppKit e o SwiftUI importam o módulo dele e a passada
 # segue a ordem alfabética (o AppKit viria antes e ficaria adiado)
-if [ -e "$ROOT/build/swift/objc/overlays/Foundation.swiftmodule" ]; then
+if [ -e "$MOS_SWIFT_BUILD/objc/overlays/Foundation.swiftmodule" ]; then
     MOS_ZIG="$ZIG" bash "$ROOT/tools/build-frameworks-objc.sh" "" "DeveloperToolsSupport" || echo "aviso: DeveloperToolsSupport não compilou" >&2
     precisa=$(cd "$ROOT/userland/frameworks" && grep -l . */swift-needs 2>/dev/null | cut -d/ -f1 | paste -sd, -)
     [ -n "$precisa" ] && { MOS_ZIG="$ZIG" bash "$ROOT/tools/build-frameworks-objc.sh" "" "$precisa" || echo "aviso: overlay Swift de $precisa não compilou" >&2; }
 fi
 # overlay Swift do UIKit do Catalyst (/System/iOSSupport/usr/lib/swift/libswiftUIKit.dylib): importa o Foundation acima
-if [ -e "$ROOT/build/swift/objc/overlays/Foundation.swiftmodule" ]; then
+if [ -e "$MOS_SWIFT_BUILD/objc/overlays/Foundation.swiftmodule" ]; then
     MOS_ZIG="$ZIG" bash "$ROOT/tools/build-swift-uikit-objc.sh" || echo "aviso: libswiftUIKit não compilou" >&2
 fi
 # SwiftUI.framework (OpenSwiftUI e dependências fixados por commit e SHA-256): depois do Foundation e do Combine acima
-if [ -e "$ROOT/build/swift/objc/overlays/Foundation.swiftmodule" ]; then
+if [ -e "$MOS_SWIFT_BUILD/objc/overlays/Foundation.swiftmodule" ]; then
     MOS_ZIG="$ZIG" python3 "$ROOT/tools/build-swiftui-objc.py" || echo "aviso: SwiftUI.framework não compilou" >&2
     # frameworks que importam o SwiftUI (arquivo swiftui-needs, ex.: TipKit): terceira passada, depois dele
     precisa=$(cd "$ROOT/userland/frameworks" && ls */swiftui-needs 2>/dev/null | cut -d/ -f1 | paste -sd, -)
@@ -791,10 +794,10 @@ if [ -e "$ROOT/build/swift/objc/overlays/Foundation.swiftmodule" ]; then
 fi
 if [ -f "$ROOT/build/universal-swift/usr/lib/swift/libswiftCore.dylib" ]; then
     cp -a "$ROOT/build/universal-swift/." "$ESP/mOS/"
-elif [ -d "$ROOT/build/swift/objc/dylib" ]; then
+elif [ -d "$MOS_SWIFT_BUILD/objc/dylib" ]; then
     # os frameworks ObjC (UIKit, WebKit, CoreData, ImageIO...) entram mesmo sem o libswiftCore real;
     # antes só iam junto com ele e, sem toolchain Swift, a imagem ficava sem nenhum
-    cp -a "$ROOT/build/swift/objc/dylib/." "$ESP/mOS/"
+    cp -a "$MOS_SWIFT_BUILD/objc/dylib/." "$ESP/mOS/"
 fi
 sh "$ROOT/tools/stage-libswift.sh" "$ESP/mOS/usr/lib/swift"
 
@@ -859,7 +862,7 @@ sk_one() {
 # a fatia de cada arquitetura: o binário do tools/build-swift-overlays-sdk.sh (StoreKit.m + a parte Swift do
 # StoreKit 2) quando existe, senão só o StoreKit.m
 sk_slice() {
-    local ov="$ROOT/build/swift/$2/dylib/System/Library/Frameworks/StoreKit.framework/Versions/A/StoreKit"
+    local ov="$MOS_SWIFT_BUILD/$2/dylib/System/Library/Frameworks/StoreKit.framework/Versions/A/StoreKit"
     if [ -f "$ov" ]; then cp -f "$ov" "$3"; else sk_one "$1" "$3"; fi
 }
 if sk_slice x86_64-macos objc "$SKOUT/StoreKit.x86" && sk_slice aarch64-macos objc-arm64 "$SKOUT/StoreKit.arm"; then
@@ -984,7 +987,7 @@ fi
 # Frameworks do mOS (userland/frameworks: UIKit, CoreData, WebKit, CoreImage...) com a fatia arm64: a mesma árvore do
 # x86_64, compilada com MOS_ARCH=arm64, entra arquivo por arquivo nos Mach-O que já estão na ESP.
 echo "==> frameworks universais (x86_64 + arm64)"
-A64FW="$ROOT/build/swift/objc-arm64/dylib"
+A64FW="$MOS_SWIFT_BUILD/objc-arm64/dylib"
 # runtime Swift, overlays, Foundation Swift e Combine arm64 (as mesmas etapas do x86_64 acima, MOS_ARCH=arm64)
 MOS_ZIG="$ZIG" MOS_ARCH=arm64 bash "$ROOT/tools/build-libswift-real.sh" || echo "aviso: runtime Swift arm64 falhou" >&2
 rm -rf "$A64FW/System"
@@ -992,12 +995,15 @@ if [ -f "$A64FW/usr/lib/swift/libswiftCore.dylib" ]; then
     MOS_ZIG="$ZIG" MOS_ARCH=arm64 bash "$ROOT/tools/build-swift-combine.sh" || echo "aviso: Combine arm64 não compilou" >&2
     MOS_ZIG="$ZIG" MOS_ARCH=arm64 bash "$ROOT/tools/build-swift-foundation-objc.sh" || echo "aviso: Foundation Swift arm64 não compilou" >&2
     MOS_ZIG="$ZIG" MOS_ARCH=arm64 bash "$ROOT/tools/build-swift-overlays-sdk.sh" || echo "aviso: overlays Swift do SDK arm64 não compilaram" >&2
-    MOS_ZIG="$ZIG" MOS_ARCH=arm64 bash "$ROOT/tools/build-frameworks-objc.sh" "$A64FW" "DeveloperToolsSupport" || echo "aviso: DeveloperToolsSupport arm64 não compilou" >&2
+    MOS_ZIG="$ZIG" MOS_ARCH=arm64 bash "$ROOT/tools/build-frameworks-objc.sh" "$A64FW" "DeveloperToolsSupport,Symbols,UniformTypeIdentifiers" || echo "aviso: DeveloperToolsSupport/Symbols/UniformTypeIdentifiers arm64 não compilaram" >&2
+    # o SwiftUI importa o CoreTransferable (swift-needs: UniformTypeIdentifiers, logo acima): sem o módulo Swift arm64,
+    # o módulo clang vazio dele faz o canImport do upstream dar certo e o Never perde o Body
+    MOS_ZIG="$ZIG" MOS_ARCH=arm64 bash "$ROOT/tools/build-frameworks-objc.sh" "$A64FW" "CoreTransferable" || echo "aviso: CoreTransferable arm64 não compilou" >&2
     MOS_ZIG="$ZIG" MOS_ARCH=arm64 python3 "$ROOT/tools/build-swiftui-objc.py" || echo "aviso: SwiftUI.framework arm64 não compilou" >&2
 fi
 MOS_ZIG="$ZIG" MOS_ARCH=arm64 bash "$ROOT/tools/build-frameworks-objc.sh" "$A64FW" || echo "aviso: algum framework arm64 não compilou" >&2
 # overlays Swift do UIKit/PhotosUI do Catalyst (/System/iOSSupport/usr/lib/swift) e o JavaScriptCore, fatia arm64
-if [ -e "$ROOT/build/swift/objc-arm64/overlays/Foundation.swiftmodule" ]; then
+if [ -e "$MOS_SWIFT_BUILD/objc-arm64/overlays/Foundation.swiftmodule" ]; then
     MOS_ZIG="$ZIG" MOS_ARCH=arm64 bash "$ROOT/tools/build-swift-uikit-objc.sh" || echo "aviso: libswiftUIKit arm64 não compilou" >&2
 fi
 jsc_build aarch64-macos "$A64FW" || echo "aviso: JavaScriptCore.framework arm64 não compilou" >&2
