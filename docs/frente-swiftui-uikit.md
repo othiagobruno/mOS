@@ -157,6 +157,22 @@ Medido no host: **SwiftUI 9944 → 10009 (92,8%)**, total **93,8%** (20382/21719
 | — | `d8b214b5` | `DropProposal(withinApplication:outsideApplication:)`, `operationOutsideApplication` e `debugDescription` |
 | 44 | `cde64c7f` | `TableRowContent.itemProvider(_:)` (onDrag em cada linha), `_TypeSelectEquivalentTableRowModifier` (a tabela não tem busca por digitação: o texto fica guardado) e `_DraggingModifier` |
 
+### Lote 49 e o reset de eventos no fim do gesto (14 dez.)
+
+Medido no host: SwiftUICore 10523 (96,3%), **SwiftUI 10072 (93,4%)**, total 94,8%. Dos 390 imports dos apps faltam
+**170**, lido na trie. x86_64 e arm64 compilam. **QEMU/TCG (harness, nome `swiftui`): swiftui 54/54 ok e
+swiftui-rolagem 50/50 ok.** Tudo entrou na main pelo `602f8e45`, um smart commit do usuário.
+
+- `AsyncImage(request:)`, nos três inits do SDK do macOS 27, e `_AsyncImageConditionalContent`. O carregador usa só a URL
+  do pedido: cabeçalhos e método ficam de fora.
+- `SliderTick` com rótulo (LocalizedStringKey, LocalizedStringResource e String).
+- `CommandMenu.body` e `CommandGroup.body` passam a `some Commands`, como no SDK. Antes eram `Never`. O grafo continua no
+  `_makeCommands` próprio.
+- `MOSEventHost.didUpdate`: no fim de um gesto chama `eventBindingManager.reset(resetForwardedEventDispatchers: false)`,
+  como o delegate do `CAHostingLayer`. Sem isso o grafo de gestos ficava na fase failed depois de um clique, e todo
+  evento seguinte saía failed. Achado pela frente Applite, que mediu 7 cliques seguidos respondendo. Falta: depois de um
+  tempo o `began` ainda pode sair failed, sem reprodução ainda.
+
 ### Lote 48, idioma .mac, fittingSize e apelidos do @isolated(any) (14 dez.)
 
 Medido no host: **SwiftUICore 10523 (96,3%)**, **SwiftUI 10056 (93,2%)**, total **94,8%** (20579/21719). Dos 390 imports
