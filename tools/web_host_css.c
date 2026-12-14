@@ -354,6 +354,16 @@ static const char *pse_txt(pg_t *p, const char *id, int k) {
     return n->pse[k]->first->text;
 }
 
+WEB_HOST_CASE(fonte_ahem_de_teste) {
+    /* 20px: ascendente 16, descendente 4; X cheio, p só embaixo da linha de base, espaço vazio */
+    pg_t p = FLEXPG("<div style=\"font:20px/1 Ahem;color:#0000ff\">X p</div>");
+    CHECK(px(&p, 10, 2) == 0x0000FF && px(&p, 10, 18) == 0x0000FF, "X cheio: %06x %06x", px(&p, 10, 2), px(&p, 10, 18));
+    CHECK(px(&p, 30, 10) == 0xFFFFFF, "espaço vazio: %06x", px(&p, 30, 10));
+    CHECK(px(&p, 50, 10) == 0xFFFFFF && px(&p, 50, 18) == 0x0000FF, "p só embaixo: %06x %06x", px(&p, 50, 10), px(&p, 50, 18));
+    CHECK(px(&p, 61, 10) == 0xFFFFFF && px(&p, 10, 21) == 0xFFFFFF, "largura 3em e altura 1em: %06x %06x", px(&p, 61, 10), px(&p, 10, 21));
+    pg_free(&p);
+}
+
 WEB_HOST_CASE(contadores_css) {
     pg_t p = FLEXPG("<style>body{counter-reset:sec} h2{counter-increment:sec;counter-reset:sub} h2::before{content:counter(sec) '. '}"
                     "h3{counter-increment:sub} h3::before{content:counter(sec) '.' counter(sub, lower-alpha) ' '}"

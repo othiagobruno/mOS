@@ -36,7 +36,30 @@ static int mono_count(const char *t, int len) {
     return n;
 }
 
+/* Ahem: todo glifo (e o espaço) avança 1em; ascendente 0,8em e descendente 0,2em */
+static int ahem_em(style_t *st) { return (int)(fsize(st) + 0.5f); }
+static int st_asc(style_t *st) { return st->ahem ? (int)(fsize(st) * 0.8f + 0.5f) : text_ascent(font_of(st), fsize(st)); }
+static int st_desc(style_t *st) { return st->ahem ? ahem_em(st) - st_asc(st) : text_descent(font_of(st), fsize(st)); }
+
+static void ahem_draw(surface_t *s, style_t *st, int x, int base, u32 col, const char *t, int len) {
+    int em = ahem_em(st), A = st_asc(st), D = st_desc(st);
+    for (int i = 0; i < len;) {
+        u32 cp = (u8)t[i];
+        int n = 1;
+        if (cp >= 0xF0 && i + 3 < len) { cp = ((cp & 7) << 18) | (((u8)t[i + 1] & 63) << 12) | (((u8)t[i + 2] & 63) << 6) | ((u8)t[i + 3] & 63); n = 4; }
+        else if (cp >= 0xE0 && i + 2 < len) { cp = ((cp & 15) << 12) | (((u8)t[i + 1] & 63) << 6) | ((u8)t[i + 2] & 63); n = 3; }
+        else if (cp >= 0xC0 && i + 1 < len) { cp = ((cp & 31) << 6) | ((u8)t[i + 1] & 63); n = 2; }
+        i += n;
+        if (cp == ' ' || cp == 0xA0 || cp == '\t' || cp == 0x200B) { x += cp == 0x200B ? 0 : em; continue; }
+        if (cp == 'p') gfx_fill(s, x, base, em, D, col);            /* só a parte de baixo */
+        else if (cp == 0xC9) gfx_fill(s, x, base - A, em, A, col); /* É: só a parte de cima */
+        else gfx_fill(s, x, base - A, em, A + D, col);
+        x += em;
+    }
+}
+
 static int text_w(style_t *st, const char *t, int len) {
+    if (st->ahem) return mono_count(t, len) * ahem_em(st);
     if (st->mono) return mono_count(t, len) * mono_cell_w(fsize(st));
     return text_width_n(font_of(st), fsize(st), t, len);
 }
@@ -410,7 +433,7 @@ static void push_text_item(lay_t *L, int kind, const char *t, int len, style_t *
     it->glue = glue;
     it->bg = L->cur_bg;
     if (kind == IT_WORD) it->w = (short)MIN(text_w(st, t, len), 32000);
-    else if (kind == IT_SPACE) it->w = (short)(st->mono ? mono_cell_w(fsize(st)) : text_width(font_of(st), fsize(st), " "));
+    else if (kind == IT_SPACE) it->w = (short)(st->ahem ? ahem_em(st) : st->mono ? mono_cell_w(fsize(st)) : text_width(font_of(st), fsize(st), " "));
 }
 
 static int last_kind(lay_t *L, int start) { return L->ni > start ? L->it[L->ni - 1].kind : -1; }
@@ -1311,9 +1334,7 @@ static void finish_line(lctx2_t *C) {
         }
         if (!f->t || !f->st) continue;
         style_t *st = f->st;
-        font_t *ft = font_of(st);
-        float sz = fsize(st);
-        int A = text_ascent(ft, sz), D = text_descent(ft, sz);
+        int A = st_asc(st), D = st_desc(st);
         int lh = line_height_of(st, A, D);
         int lead = lh - (A + D);
         int shift = st->valign == VA_SUPER ? -(int)(st->size * 0.45f) : st->valign == VA_SUB ? (int)(st->size * 0.25f) : 0;
@@ -1347,9 +1368,7 @@ static void finish_line(lctx2_t *C) {
             continue;
         }
         style_t *st = f->st ? f->st : C->cst;
-        font_t *ft = font_of(st);
-        float sz = fsize(st);
-        int A = text_ascent(ft, sz), D = text_descent(ft, sz);
+        int A = st_asc(st), D = st_desc(st);
         int shift = st->valign == VA_SUPER ? -(int)(st->size * 0.45f) : st->valign == VA_SUB ? (int)(st->size * 0.25f) : 0;
         f->base = base + shift;
         f->y = f->base - A;
@@ -1393,9 +1412,8 @@ static void layout_lines(lay_t *L, box_t *lb, int x, int y, int W, style_t *cst)
     C.fs = L->nf;
     C.lf = L->nf;
     int ls = L->nl;
-    font_t *sf = font_of(cst);
-    C.sasc = text_ascent(sf, fsize(cst));
-    C.sdesc = text_descent(sf, fsize(cst));
+    C.sasc = st_asc(cst);
+    C.sdesc = st_desc(cst);
     C.slh = line_height_of(cst, C.sasc, C.sdesc);
     C.lx = rl(cst->indent, W);
     C.bx = x;
@@ -2718,9 +2736,7 @@ static void paint_lines(pctx_t *P, box_t *lb) {
             if (!st || st->hidden) continue;
             int x = f->x + P->ox, base = f->base + P->oy;
             if (f->bg && C_A(f->bg)) {
-                font_t *ft = font_of(st);
-                float sz = fsize(st);
-                int A = text_ascent(ft, sz), D = text_descent(ft, sz);
+                int A = st_asc(st), D = st_desc(st);
                 int top = f->t ? f->y : f->base - A;
                 int hh = f->t ? f->h : A + D;
                 int bw = f->w + (k + 1 < ln->n ? f->sp : 0);
@@ -2729,7 +2745,8 @@ static void paint_lines(pctx_t *P, box_t *lb) {
             if (!f->t) continue;
             u32 col = st->color;
             float sz = fsize(st);
-            if (st->mono) mono_draw(P->s, sz, x, base, col, f->t, mono_count(f->t, f->len));
+            if (st->ahem) ahem_draw(P->s, st, x, base, col, f->t, f->len);
+            else if (st->mono) mono_draw(P->s, sz, x, base, col, f->t, mono_count(f->t, f->len));
             else text_draw_n(P->s, font_of(st), sz, x, base, col, f->t, f->len);
             bool hov = P->hover && f->node && f->node->link == P->hover;
             if (st->underline || hov) {

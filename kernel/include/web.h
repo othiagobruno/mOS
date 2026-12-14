@@ -114,6 +114,7 @@ enum { TT_NONE, TT_UPPER, TT_LOWER, TT_CAPITALIZE };
 typedef struct style {
     u8 display, ws, align, weight, list, valign, transform;
     u8 italic, underline, strike, mono, hidden, collapse, nowrap_cell, center_block, flexrow, border_box;
+    u8 ahem;                       /* font-family Ahem: a fonte de teste do WPT (glifos quadrados de 1em, desenhada pelo motor) */
     float size;            /* px (já com zoom) */
     float lh;              /* altura de linha: lh_mode 0 normal, 1 fator, 2 px */
     u8 lh_mode;

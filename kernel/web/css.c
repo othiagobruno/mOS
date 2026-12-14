@@ -1120,6 +1120,12 @@ static bool family_mono(const char *v) {
            strstr(b, "code") || strstr(b, "fixed");
 }
 
+/* Ahem é a fonte de referência dos testes de CSS (web-platform-tests): o motor a desenha sozinho */
+static bool family_ahem(const char *v) {
+    while (isspace(*v) || *v == '"' || *v == '\'') v++;
+    return !strncasecmp(v, "ahem", 4) && (!v[4] || v[4] == ',' || v[4] == '"' || v[4] == '\'' || isspace(v[4]));
+}
+
 static bool set_font_size(style_t *st, const char *v, lctx_t *c, float parent_fs) {
     static const struct { const char *k; float px; } kw[] = {
         {"xx-small", 9}, {"x-small", 10}, {"small", 13}, {"medium", 16}, {"large", 18}, {"x-large", 24}, {"xx-large", 32}, {"xxx-large", 48}};
@@ -1827,7 +1833,7 @@ static void apply_decl(style_t *st, const style_t *ps, int prop, const char *v, 
         break;
     case P_FONT_WEIGHT: st->weight = (u8)(inherit ? ps->weight : weight_of(v, st->weight)); break;
     case P_FONT_STYLE: st->italic = !strcasecmp(v, "italic") || !strcasecmp(v, "oblique"); break;
-    case P_FONT_FAMILY: st->mono = family_mono(v); break;
+    case P_FONT_FAMILY: st->mono = family_mono(v); st->ahem = family_ahem(v); break;
     case P_TEXT_ALIGN:
         x->set_align = true;
         if (!strcasecmp(v, "center") || !strcasecmp(v, "-webkit-center") || !strcasecmp(v, "-moz-center")) st->align = TA_CENTER;
@@ -2113,6 +2119,7 @@ static void apply_font(style_t *st, const style_t *ps, int prop, const char *v, 
             sbuf_t fam = {0};
             for (int k = i + 1; k < n; k++) { sb_puts(&fam, tok[k]); sb_putc(&fam, ','); }
             st->mono = fam.p ? family_mono(fam.p) : false;
+            st->ahem = fam.p ? family_ahem(fam.p) : false;
             sb_free(&fam);
             break;
         }
