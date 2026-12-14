@@ -3117,8 +3117,6 @@ static int s_fminmax(T *t, int dbl, int which, int n, int m, int d) {
 
 /* FRINT escalar. opc 8..11 = N/P/M/Z, 12 = A, 14 = X (IXC), 15 = I (FPCR, sem IXC). */
 static int s_frint_sc(T *t, int dbl, int opc, int n, int d) {
-    /* FRINTA: somar 0,5 e arredondar erra 2^52+1 / 2^23+1 e o zero com sinal. Interpretador. */
-    if (opc == 12) return 0;
     if (!jit_g.sse41) return 0;
     static const int mode[4] = { 0, 2, 1, 3 };      /* N P M Z → par, teto, chão, trunca */
     int kind = dbl ? 1 : 0;
@@ -3128,18 +3126,10 @@ static int s_frint_sc(T *t, int dbl, int opc, int n, int d) {
     mx_clean(t);
     if (dbl) x_movq_ld(B, 0, VO(n)); else x_movd_ld(B, 0, VO(n));
     if (opc == 12) {
-        x_mov_ri(B, XAX, dbl ? 0x3fe0000000000000ull : 0x3f000000u);
-        if (dbl) xop2(B, XF_66 | XF_W, 0x6E, 3, XR(XAX)); else x_movd_ld(B, 3, XR(XAX));
-        if (dbl) xop2(B, XF_66 | XF_W, 0x7E, 0, XR(XAX)); else x_movd_st(B, XR(XAX), 0);
-        x_test_rr(B, dbl, XAX, XAX);
-        a64_u8 *jneg = x_jcc32(B, CC_S);
-        xop2(B, dbl ? XF_F2 : XF_F3, 0x58, 0, XR(3));
-        s_round_packed(t, kind, 0, 0, 1);
-        a64_u8 *jd = x_jmp32(B);
-        if (!t->b.ovf) x_patch32(jneg, t->b.p);
-        xop2(B, dbl ? XF_F2 : XF_F3, 0x5C, 0, XR(3));
-        s_round_packed(t, kind, 0, 0, 2);
-        if (!t->b.ovf) x_patch32(jd, t->b.p);
+        /* FRINTA: trunca e soma ±1 onde |resto| >= 0,5 (s_fround, o mesmo do vetor). Somar 0,5 e arredondar
+         * errava 2^52+1 / 2^23+1 e o zero com sinal; o resto é exato e o ±1 só entra onde muda. As lanes de
+         * cima do xmm0 são zero (movd/movq), então as operações empacotadas do s_fround não levantam nada. */
+        s_fround(t, dbl, 0, 0, 4);
     } else if (opc == 14 || opc == 15) s_round_fpcr(t, kind);
     else s_round_packed(t, kind, 0, 0, mode[opc - 8]);
     xop2(B, 0, 0xAE, 3, XM(XSP, 0));
