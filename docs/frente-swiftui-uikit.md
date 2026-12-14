@@ -94,8 +94,10 @@ O que entrou:
   `TabView` com abas. Cada aba vira a página `content.tabItem { label }` da `TabView` do mOS, que agora liga a seleção
   tipada pelo valor de `Tab(value:)`. Badge, papel, posição, personalização e cabeçalho de seção ficam guardados sem
   efeito: a barra do mOS é uma fila de rótulos, sem barra lateral. Medido no `nm`: 205 dos 225 nomes da família.
-  Faltam `ForEach`/`Group` como `TabContent`, `Tab(systemItem:)` e o `PresentedWindowContent` genérico (o do upstream
-  é um esboço não genérico).
+  Compila em x86_64 e arm64 (rc=0, 50239 exports no arm64). Faltam três coisas, e nenhuma fecha só no módulo UI:
+  `ForEach`/`Group` como `TabContent` (o `Group` do core fixa `typealias Body = Never` na própria declaração, e o
+  `TabContent` pede um `Body` que seja `TabContent`), `Tab(systemItem:)` (o `TabItemKind` não está na interface do
+  macOS) e o `PresentedWindowContent` genérico (o do upstream é um esboço não genérico em `OpenSwiftUI`).
 
 Os 379 que faltavam ficaram, a partir de 14 dez., com as fatias da compat geral (`Core/Abi`, `UI/Abi`). Entre eles: `SceneStorage` (é `@frozen`, e o app lê os campos direto, então o layout tem de ser o da
 Apple), `WindowGroup(for:)` com `PresentedWindowContent`, `Shader`/`ShaderLibrary` e os efeitos de shader,
