@@ -174,6 +174,7 @@ IIOK(kCGImageSourceSubsampleFactor, "kCGImageSourceSubsampleFactor")
 IIOK(kCGImageSourceDecodeRequest, "kCGImageSourceDecodeRequest")
 IIOK(kCGImageSourceDecodeToHDR, "kCGImageSourceDecodeToHDR")
 IIOK(kCGImageSourceDecodeToSDR, "kCGImageSourceDecodeToSDR")
+IIOK(kCGImageSourceAllowableTypes, "kCGImageSourceAllowableTypes")
 /* opções do destino */
 IIOK(kCGImageDestinationLossyCompressionQuality, "kCGImageDestinationLossyCompressionQuality")
 IIOK(kCGImageDestinationBackgroundColor, "kCGImageDestinationBackgroundColor")
@@ -294,6 +295,7 @@ typedef struct {
     iio_image img;
     int ok;
     char hint[64];
+    void *allow;          /* kCGImageSourceAllowableTypes desta fonte (CFArray retido) */
 } isrc_t;
 
 typedef struct { u32 *px; int w, h, delay_ms, orientation; double dpi_x, dpi_y, quality; } dframe_t;
@@ -324,6 +326,7 @@ static void src_dealloc(id self, SEL c) {
     isrc_t *s = (isrc_t *)self;
     iio_image_free(&s->img);
     free(s->bytes);
+    if (s->allow) CFRelease(s->allow);
     s->magic = 0;
     cx_object_free(self);
 }
@@ -370,6 +373,47 @@ static void *type_array(const char *const *t) {
 void *CGImageSourceCopyTypeIdentifiers(void) { return type_array(iio_read_types); }
 void *CGImageDestinationCopyTypeIdentifiers(void) { return type_array(iio_write_types); }
 
+/* ------------------------------------------------------------------ tipos permitidos */
+long CFArrayGetCount(void *a);
+void *CFArrayGetValueAtIndex(void *a, long i);
+u64 CFArrayGetTypeID(void);
+/* lista do processo (CGImageSourceSetAllowableTypes): -1 = sem lista; 0 = lista vazia, nada decodifica */
+static char (*iio_allow_proc)[64];
+static long iio_allow_nproc = -1;
+static int in_cf_list(void *arr, const char *u) {
+    long n = CFArrayGetCount(arr);
+    for (long i = 0; i < n; i++) {
+        const char *t = str_of(CFArrayGetValueAtIndex(arr, i));
+        if (t && !strcmp(t, u)) return 1;
+    }
+    return 0;
+}
+static int type_allowed(isrc_t *s, const char *u) {
+    if (!u) return 1;
+    if (iio_allow_nproc >= 0) {
+        long i = 0;
+        while (i < iio_allow_nproc && strcmp(iio_allow_proc[i], u)) i++;
+        if (i == iio_allow_nproc) return 0;
+    }
+    return !s->allow || in_cf_list(s->allow, u);
+}
+/* só vale a primeira chamada do processo; identificadores desconhecidos não entram (não casam com nenhum formato) */
+int CGImageSourceSetAllowableTypes(void *types) {
+    if (!types || CFGetTypeID(types) != CFArrayGetTypeID()) return -50; /* paramErr */
+    if (iio_allow_nproc >= 0) return 0;
+    long n = CFArrayGetCount(types), k = 0;
+    char (*l)[64] = n ? malloc((usize)n * 64) : 0;
+    if (n && !l) return -108; /* memFullErr */
+    for (long i = 0; i < n; i++) {
+        const char *t = str_of(CFArrayGetValueAtIndex(types, i));
+        if (!t || strlen(t) > 63) continue;
+        memcpy(l[k++], t, strlen(t) + 1);
+    }
+    iio_allow_proc = l;
+    iio_allow_nproc = k;
+    return 0;
+}
+
 /* ------------------------------------------------------------------ fonte */
 static isrc_t *src_new(u8 *bytes, usize n, int final, void *opts) {
     iio_classes();
@@ -382,13 +426,16 @@ static isrc_t *src_new(u8 *bytes, usize n, int final, void *opts) {
     s->final = final;
     const char *h = str_of(opt_dict(opts, kCGImageSourceTypeIdentifierHint));
     if (h) { usize k = strlen(h); if (k > 63) k = 63; memcpy(s->hint, h, k); s->hint[k] = 0; }
+    void *al = opt_dict(opts, kCGImageSourceAllowableTypes);
+    if (al && CFGetTypeID(al) == CFArrayGetTypeID()) s->allow = CFRetain(al);
     return s;
 }
 static int src_ensure(isrc_t *s) {
     if (!s) return 0;
     if (s->tried) return s->ok;
     s->tried = 1;
-    s->ok = s->n && iio_decode(s->bytes, s->n, &s->img) == 0;
+    /* formato fora da lista de tipos permitidos: a fonte não decodifica, como no macOS */
+    s->ok = s->n && type_allowed(s, iio_sniff(s->bytes, s->n)) && iio_decode(s->bytes, s->n, &s->img) == 0;
     return s->ok;
 }
 static u8 *dup_bytes(const u8 *p, usize n) {
@@ -454,6 +501,70 @@ const void *CGImageSourceGetType(void *src) {
     const char *u = src_uti(as_src(src));
     return u ? uti_cfstr(u) : 0;
 }
+
+/* tipo pelo conteúdo, sem criar a fonte (o segundo argumento, a dica, não muda o resultado: o conteúdo decide).
+ * Devolvem a mesma CFString estável do CGImageSourceGetType (regra "Get": quem chama não solta). */
+const void *CGImageSourceGetTypeWithData(void *data, const void *hint) {
+    (void)hint;
+    const u8 *p = data ? CFDataGetBytePtr(data) : 0;
+    long n = data ? CFDataGetLength(data) : 0;
+    const char *u = p && n > 0 ? iio_sniff(p, (usize)n) : 0;
+    return u ? uti_cfstr(u) : 0;
+}
+const void *CGImageSourceGetTypeWithDataProvider(void *prov, const void *hint) {
+    void *d = prov ? CGDataProviderCopyData(prov) : 0;
+    if (!d) return 0;
+    const void *r = CGImageSourceGetTypeWithData(d, hint);
+    CFRelease(d);
+    return r;
+}
+/* extensão de arquivo (sem o ponto, qualquer caixa) -> tipo que esta fonte decodifica */
+static const char *uti_of_ext(const char *e) {
+    static const struct { const char *ext, *uti; } map[] = {
+        {"png", "public.png"}, {"apng", "public.png"}, {"jpg", "public.jpeg"}, {"jpeg", "public.jpeg"}, {"jpe", "public.jpeg"},
+        {"jfif", "public.jpeg"}, {"gif", "com.compuserve.gif"}, {"tif", "public.tiff"}, {"tiff", "public.tiff"},
+        {"bmp", "com.microsoft.bmp"}, {"dib", "com.microsoft.bmp"}, {"ico", "com.microsoft.ico"}, {"cur", "com.microsoft.cur"},
+        {"webp", "org.webmproject.webp"}};
+    char low[8];
+    usize k = 0;
+    if (!e) return 0;
+    if (*e == '.') e++;
+    for (; e[k] && k < sizeof low - 1; k++) low[k] = (char)(e[k] >= 'A' && e[k] <= 'Z' ? e[k] + 32 : e[k]);
+    if (e[k]) return 0;
+    low[k] = 0;
+    for (usize i = 0; i < sizeof map / sizeof map[0]; i++) if (!strcmp(low, map[i].ext)) return map[i].uti;
+    return 0;
+}
+const void *CGImageSourceGetTypeWithExtension(const void *ext) {
+    const char *u = uti_of_ext(str_of(ext));
+    return u ? uti_cfstr(u) : 0;
+}
+/* pelo começo do arquivo; se o conteúdo não diz, pela extensão do caminho */
+const void *CGImageSourceGetTypeWithURL(void *url, const void *hint) {
+    char path[1024];
+    u8 head[64];
+    (void)hint;
+    if (!url_path(url, path, sizeof path)) return 0;
+    int fd = open(path, 0);
+    if (fd >= 0) {
+        long n = read(fd, head, sizeof head);
+        close(fd);
+        const char *u = n > 0 ? iio_sniff(head, (usize)n) : 0;
+        if (u) return uti_cfstr(u);
+    }
+    const char *dot = 0;
+    for (const char *c = path; *c; c++) { if (*c == '/') dot = 0; else if (*c == '.') dot = c; }
+    const char *u = dot ? uti_of_ext(dot + 1) : 0;
+    return u ? uti_cfstr(u) : 0;
+}
+/* a fonte tem uma sequência animável: GIF, APNG ou WebP com mais de um quadro */
+bool CGImageSourceCanAnimate(void *src) {
+    isrc_t *s = as_src(src);
+    if (!src_ensure(s) || s->img.nframes < 2) return 0;
+    const char *u = s->img.uti;
+    return !strcmp(u, "com.compuserve.gif") || !strcmp(u, "public.png") || !strcmp(u, "org.webmproject.webp");
+}
+
 size_t CGImageSourceGetCount(void *src) {
     isrc_t *s = as_src(src);
     return src_ensure(s) ? (size_t)s->img.nframes : 0;
@@ -898,3 +1009,6 @@ bool CGImageDestinationFinalize(void *dst) {
 }
 
 #include "imageio_meta.inc"
+#ifndef IIO_CF_HOST
+#include "imageio_anim.inc"
+#endif

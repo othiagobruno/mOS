@@ -618,7 +618,6 @@ void IOHIDEventSystemClientSetMatchingMultiple(void *c, id arr) {
     id first = arr && MSG0(u64, arr, "count") ? MSG(id, arr, "objectAtIndex:", (u64)0) : 0;
     IOHIDEventSystemClientSetMatching(c, first);
 }
-void IOHIDEventSetFloatValue(void *ev, u32 field, double v) { (void)ev; (void)field; (void)v; }
 
 /* ================================================================ libpcap: pcap_open_dead e arquivos de captura */
 typedef struct { int dead; int linktype; int snaplen; char err[256]; } c2pcap_t;

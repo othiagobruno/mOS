@@ -300,6 +300,8 @@ u32 CGEventSourceGetLocalEventsFilterDuringSuppressionState(void *src, u32 state
 static u32 g_kbd_type = 40;     /* ANSI */
 void CGEventSourceSetKeyboardType(void *src, u32 t) { (void)src; g_kbd_type = t; }
 u32 CGEventSourceGetKeyboardType(void *src) { (void)src; return g_kbd_type; }
+/* o tipo do teclado padrão do sistema (CGEventSource.h: o que GetKeyboardType devolve para uma fonte inválida) */
+u32 CGSDefaultKeyboardID(void) { return g_kbd_type; }
 double CGEventSourceGetLocalEventsSuppressionInterval(void *src) { (void)src; return 0.25; }
 i32 CGEventSourceGetSourceStateID(void *src) { (void)src; return 0; }     /* kCGEventSourceStatePrivate */
 i64 CGEventSourceGetUserData(void *src) { (void)src; return 0; }

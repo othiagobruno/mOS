@@ -318,3 +318,15 @@ CGError CGSSetWindowTitle(u32 cid, u32 wid, id title) {
     MSG(void, w, "setTitle:", title ? title : cx_str(""));
     return kCGErrorSuccess;
 }
+
+/* ================================================================ porta do window server (CGEventSource.h, CGSession.h)
+ * O window server do mOS é o compositor do kernel e vive enquanto o processo vive: a porta é um CFMachPort do
+ * processo, criado uma vez, que nunca é invalidado (o callback de invalidação que o app instalar não dispara, que é
+ * o que o macOS faz enquanto o servidor não morre). */
+void *CFMachPortCreate(void *alloc, void *callout, const void *ctx, u8 *should_free);
+static void *g_wsport;
+void *CGWindowServerCreateServerPort(void) {
+    if (!g_wsport) g_wsport = CFMachPortCreate(0, 0, 0, 0);
+    return g_wsport ? (void *)objc_retain((id)g_wsport) : 0;
+}
+void *CGWindowServerCFMachPort(void) { return CGWindowServerCreateServerPort(); }

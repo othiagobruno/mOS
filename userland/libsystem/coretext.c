@@ -495,13 +495,15 @@ static int desc_weight(id desc) {
     }
     id tr = MSG(id, desc, "objectForKey:", (id)kCTFontTraitsAttribute);
     if (tr) {
+        /* o traço simbólico de negrito vale por cima do peso numérico (no macOS, peso regular + kCTFontBoldTrait casa
+         * com a face negrito: é o que CTFontDescriptorCreateCopyWithSymbolicTraits(.boldTrait) produz) */
+        id s = MSG(id, tr, "objectForKey:", (id)kCTFontSymbolicTrait);
+        if (s && (MSG0(i64, s, "longLongValue") & TRAIT_BOLD)) return 3;
         id v = MSG(id, tr, "objectForKey:", (id)kCTFontWeightTrait);
         if (v) {
             double w = MSG0(double, v, "doubleValue");
             return w >= 0.35 ? 3 : w >= 0.27 ? 2 : w >= 0.2 ? 1 : 0;
         }
-        id s = MSG(id, tr, "objectForKey:", (id)kCTFontSymbolicTrait);
-        if (s && (MSG0(i64, s, "longLongValue") & TRAIT_BOLD)) return 3;
     }
     return -1;
 }
@@ -3049,3 +3051,6 @@ ct_rect_t CTRunGetImageBounds(id run, void *ctx, ct_range_t range) {
 
 #include "coretext_frame.inc"
 #include "coretext_fonts.inc"
+
+/* CGFont em PostScript Type 42 */
+#include "cg_fontps.inc"

@@ -3,7 +3,7 @@
 Gerado por `tools/sdk-cobertura.py` (ver [compat-geral.md](compat-geral.md)). Não edite à mão.
 
 - SDK: `macOS 27.2 SDK`, alvo `x86_64-macos`, 778 imagens (.tbd) com exports
-- mOS: `libSystem.mos` (33352 nomes) + 183 dylibs reais do disco (5 com marcador de stub, fora)
+- mOS: `libSystem.mos` (54743 nomes) + 181 dylibs reais do disco (5 com marcador de stub, fora)
 - **Presente** = o nome está exportado no mOS. Não quer dizer que a implementação está certa nem completa.
 - **Vazio** = exportado só como corpo vazio em `sys_zerados.c`/`swiftui_imports.c`: conta como ausente.
 - Classes ObjC contam a classe, não os métodos.
@@ -13,9 +13,9 @@ Gerado por `tools/sdk-cobertura.py` (ver [compat-geral.md](compat-geral.md)). N�
 
 | Medida | Presentes | Total | % |
 |---|---:|---:|---:|
-| Toda a API x86_64 do SDK | 108431 | 671995 | 16.1% |
-| ... só C e ObjC | 41040 | 245001 | 16.8% |
-| ... só Swift | 67391 | 426994 | 15.8% |
+| Toda a API x86_64 do SDK | 127137 | 671995 | 18.9% |
+| ... só C e ObjC | 59652 | 245001 | 24.3% |
+| ... só Swift | 67485 | 426994 | 15.8% |
 | Só o que os 94 binários do corpus importam | 6802 | 6802 | 100.0% |
 
 Stubs vazios alcançados pela API do SDK: 320.
@@ -26,36 +26,36 @@ Ordenado pelo que o corpus usa e falta; depois pelo tamanho da API.
 
 | Framework | Presentes | Total | % | C/ObjC | Swift | Classes ObjC | Corpus (presentes/usados) |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| SwiftUICore | 23335 | 46072 | 50.6% | 0.0% | 50.7% | 0/8 | 425/425 |
+| SwiftUICore | 23338 | 46072 | 50.7% | 0.0% | 50.7% | 0/8 | 425/425 |
 | libusd_ms.dylib | 0 | 42175 | 0.0% | 0.0% | 0.0% | 0/0 | — |
 | FinanceKit | 0 | 32441 | 0.0% | 0.0% | 0.0% | 0/251 | — |
 | RealityFoundation | 0 | 28327 | 0.0% | 0.0% | 0.0% | 0/2 | — |
-| SwiftUI | 4274 | 21337 | 20.0% | 0.0% | 20.0% | 0/2 | 153/153 |
+| SwiftUI | 4299 | 21337 | 20.1% | 0.0% | 20.2% | 0/2 | 153/153 |
 | AppIntents | 0 | 18945 | 0.0% | 0.0% | 0.0% | 0/17 | — |
-| Network | 358 | 17957 | 2.0% | 4.6% | 1.0% | 5/56 | 24/24 |
+| Network | 596 | 17957 | 3.3% | 9.5% | 1.0% | 5/56 | 24/24 |
 | MusicKit | 0 | 17635 | 0.0% | 0.0% | 0.0% | 0/38 | — |
 | USDKit | 0 | 16490 | 0.0% | 0.0% | 0.0% | 0/0 | — |
 | Foundation | 9472 | 16261 | 58.2% | 77.3% | 56.4% | 244/398 | 424/424 |
 | libswiftCore.dylib | 15017 | 15017 | 100.0% | 100.0% | 100.0% | 23/23 | 1010/1010 |
-| /System/Library/Frameworks/ImageIO.framework/Versions/A/ImageIO | 245 | 12863 | 1.9% | 3.9% | 0.0% | 0/0 | 14/14 |
+| /System/Library/Frameworks/ImageIO.framework/Versions/A/ImageIO | 6174 | 12863 | 48.0% | 97.4% | 0.0% | 0/0 | 14/14 |
 | /System/Library/Frameworks/Vision.framework/Versions/A/Vision | 66 | 10971 | 0.6% | 9.5% | 0.0% | 38/232 | 20/20 |
 | AppKit | 2807 | 10566 | 26.6% | 73.1% | 6.0% | 279/701 | 340/340 |
-| /System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks/vecLib.framework/Versions/A/libLAPACK.dylib | 100 | 10014 | 1.0% | 1.0% | — | 0/0 | — |
+| /System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks/vecLib.framework/Versions/A/libLAPACK.dylib | 5030 | 10014 | 50.2% | 50.2% | — | 0/0 | — |
 | /System/Library/Frameworks/OpenGL.framework/Versions/A/Libraries/libLLVMContainer.dylib | 21 | 9702 | 0.2% | 0.2% | — | 0/0 | 2/2 |
 | HealthKit | 0 | 9524 | 0.0% | 0.0% | 0.0% | 0/684 | — |
-| CoreMedia | 329 | 9092 | 3.6% | 4.8% | 1.8% | 0/1 | 109/109 |
+| CoreMedia | 833 | 9092 | 9.2% | 13.9% | 1.8% | 0/1 | 109/109 |
 | libicucore.A.dylib | 8159 | 8934 | 91.3% | 91.3% | — | 0/0 | — |
 | PaperKit | 0 | 7889 | 0.0% | 0.0% | 0.0% | 0/12 | — |
-| /System/Library/Frameworks/MediaToolbox.framework/Versions/A/MediaToolbox | 3 | 7008 | 0.0% | 0.0% | 0.0% | 0/24 | — |
+| /System/Library/Frameworks/MediaToolbox.framework/Versions/A/MediaToolbox | 67 | 7008 | 1.0% | 1.0% | 0.0% | 0/24 | — |
 | GroupActivities | 0 | 6263 | 0.0% | 0.0% | 0.0% | 0/7 | — |
 | /System/Library/Frameworks/CoreTelephony.framework/Support/libCommCenterBase.dylib | 0 | 5848 | 0.0% | 0.0% | — | 0/1 | — |
-| CoreGraphics | 1529 | 5408 | 28.3% | 32.0% | 10.9% | 4/8 | 236/236 |
+| CoreGraphics | 1625 | 5408 | 30.0% | 34.2% | 10.9% | 4/8 | 236/236 |
 | CreateMLComponents | 0 | 5185 | 0.0% | — | 0.0% | 0/0 | — |
 | WeatherKit | 0 | 4885 | 0.0% | — | 0.0% | 0/0 | — |
 | WidgetKit | 0 | 4884 | 0.0% | 0.0% | 0.0% | 0/15 | — |
-| Security | 2563 | 4651 | 55.1% | 55.1% | — | 1/57 | 309/309 |
+| Security | 2839 | 4651 | 61.0% | 61.0% | — | 1/57 | 309/309 |
 | libswiftARKit.dylib | 0 | 4339 | 0.0% | 0.0% | 0.0% | 0/0 | — |
-| Intents | 47 | 4304 | 1.1% | 1.1% | — | 44/1322 | — |
+| Intents | 575 | 4304 | 13.4% | 13.4% | — | 308/1322 | — |
 | FoundationModels | 151 | 4263 | 3.5% | — | 3.5% | 0/0 | — |
 | libswiftAccelerate.dylib | 0 | 4101 | 0.0% | 0.0% | 0.0% | 0/0 | — |
 | CloudKit | 213 | 4063 | 5.2% | 6.4% | 4.8% | 43/419 | — |
@@ -71,22 +71,22 @@ Ordenado pelo que o corpus usa e falta; depois pelo tamanho da API.
 | ActivityKit | 0 | 2444 | 0.0% | 0.0% | 0.0% | 0/22 | — |
 | /System/Library/Frameworks/CoreTelephony.framework/Versions/A/CoreTelephony | 0 | 2436 | 0.0% | 0.0% | 0.0% | 0/275 | — |
 | Ruby | 2 | 2353 | 0.1% | 0.1% | — | 0/0 | 1/1 |
-| StoreKit | 24 | 2318 | 1.0% | 34.0% | 0.3% | 13/30 | 3/3 |
+| StoreKit | 91 | 2318 | 3.9% | 34.0% | 3.2% | 13/30 | 3/3 |
 | CoreVideo | 175 | 2194 | 8.0% | 35.7% | 0.0% | 0/0 | 105/105 |
-| IOKit | 451 | 2179 | 20.7% | 20.7% | — | 1/7 | 84/84 |
+| IOKit | 580 | 2179 | 26.6% | 26.6% | — | 1/7 | 84/84 |
 | MapKit | 53 | 2162 | 2.5% | 6.7% | 0.0% | 34/265 | — |
 | FinanceKitUI | 0 | 2161 | 0.0% | 0.0% | 0.0% | 0/15 | — |
 | Charts | 0 | 2156 | 0.0% | — | 0.0% | 0/0 | — |
 | /System/Library/PrivateFrameworks/FontServices.framework/libFontParser.dylib | 0 | 2146 | 0.0% | 0.0% | 0.0% | 0/0 | — |
 | Combine | 1917 | 2129 | 90.0% | — | 90.0% | 0/0 | 47/47 |
-| CoreSpotlight | 7 | 2067 | 0.3% | 0.4% | 0.0% | 5/258 | 3/3 |
+| CoreSpotlight | 1282 | 2067 | 62.0% | 80.8% | 0.0% | 14/258 | 3/3 |
 | libswiftSpatial.dylib | 1 | 2051 | 0.0% | 100.0% | 0.0% | 0/0 | 1/1 |
 | ImagePlayground | 0 | 2043 | 0.0% | 0.0% | 0.0% | 0/12 | — |
 | libc++.1.dylib | 1967 | 1968 | 99.9% | 99.9% | — | 0/0 | 407/407 |
-| QuartzCore | 185 | 1952 | 9.5% | 9.5% | — | 39/122 | 34/34 |
+| QuartzCore | 922 | 1952 | 47.2% | 47.2% | — | 39/122 | 34/34 |
 | libswiftRuntime.dylib | 1940 | 1940 | 100.0% | 100.0% | 100.0% | 0/0 | — |
 | SensitiveContentAnalysis | 0 | 1915 | 0.0% | 0.0% | 0.0% | 0/26 | — |
-| CarbonCore | 246 | 1909 | 12.9% | 12.9% | — | 0/0 | 2/2 |
+| CarbonCore | 901 | 1909 | 47.2% | 47.2% | — | 0/0 | 2/2 |
 | Contacts | 102 | 1905 | 5.4% | 11.3% | 0.0% | 17/294 | 4/4 |
 | CryptoKit | 885 | 1892 | 46.8% | — | 46.8% | 0/0 | 40/40 |
 | SwiftData | 0 | 1889 | 0.0% | — | 0.0% | 0/0 | — |
@@ -95,8 +95,8 @@ Ordenado pelo que o corpus usa e falta; depois pelo tamanho da API.
 | libaxis.dylib | 0 | 1823 | 0.0% | 0.0% | — | 0/0 | — |
 | ManagedAppDistribution | 0 | 1820 | 0.0% | 0.0% | 0.0% | 0/3 | — |
 | libcoreroutine.dylib | 0 | 1797 | 0.0% | 0.0% | 0.0% | 0/682 | — |
-| VideoToolbox | 175 | 1738 | 10.1% | 12.1% | 0.0% | 0/19 | 79/79 |
-| MediaPlayer | 33 | 1725 | 1.9% | 1.9% | 0.0% | 17/364 | 11/11 |
+| VideoToolbox | 1125 | 1738 | 64.7% | 77.7% | 0.0% | 0/19 | 79/79 |
+| MediaPlayer | 1045 | 1725 | 60.6% | 60.9% | 0.0% | 44/364 | 11/11 |
 | ExtensionFoundation | 81 | 1724 | 4.7% | 0.0% | 4.9% | 0/41 | — |
 | libxml2.2.dylib | 1476 | 1683 | 87.7% | 87.7% | — | 0/0 | — |
 | libsystem_kernel.dylib | 1612 | 1613 | 99.9% | 99.9% | — | 0/0 | 293/293 |
@@ -105,7 +105,7 @@ Ordenado pelo que o corpus usa e falta; depois pelo tamanho da API.
 | libswiftsimd.dylib | 1550 | 1550 | 100.0% | 100.0% | 100.0% | 0/0 | 1/1 |
 | libmorphun.dylib | 0 | 1543 | 0.0% | 0.0% | — | 0/0 | — |
 | NetworkExtension | 66 | 1532 | 4.3% | 6.4% | 0.0% | 56/241 | — |
-| /System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks/vecLib.framework/Versions/A/libBLAS.dylib | 91 | 1432 | 6.4% | 6.4% | — | 0/0 | — |
+| /System/Library/Frameworks/Accelerate.framework/Versions/A/Frameworks/vecLib.framework/Versions/A/libBLAS.dylib | 1379 | 1432 | 96.3% | 96.3% | — | 0/0 | — |
 | libTelephonyUtilDynamic.dylib | 0 | 1400 | 0.0% | 0.0% | 0.0% | 0/0 | — |
 | libMobileGestalt.dylib | 0 | 1396 | 0.0% | 0.0% | 0.0% | 0/1 | — |
 | MetricKit | 9 | 1386 | 0.6% | 15.8% | 0.0% | 9/53 | — |
@@ -139,7 +139,7 @@ Ordenado pelo que o corpus usa e falta; depois pelo tamanho da API.
 | _GroupActivities_AppKit | 0 | 1028 | 0.0% | 0.0% | 0.0% | 0/5 | — |
 | libnetsnmp.25.dylib | 0 | 1024 | 0.0% | 0.0% | — | 0/0 | — |
 | DiscRecording | 0 | 1022 | 0.0% | 0.0% | — | 0/16 | — |
-| CoreText | 676 | 1016 | 66.5% | 72.8% | 0.0% | 2/8 | 87/87 |
+| CoreText | 677 | 1016 | 66.6% | 73.0% | 0.0% | 2/8 | 87/87 |
 | Metadata | 271 | 1009 | 26.9% | 26.9% | — | 0/4 | — |
 | LiveCommunicationKit | 0 | 1004 | 0.0% | 0.0% | 0.0% | 0/2 | — |
 | libncurses.5.4.dylib | 277 | 943 | 29.4% | 29.4% | — | 0/0 | — |
@@ -536,7 +536,7 @@ Ordenado pelo que o corpus usa e falta; depois pelo tamanho da API.
 | MPSHost | 0 | 29 | 0.0% | 0.0% | — | 0/28 | — |
 | _SceneKit_SwiftUI | 0 | 29 | 0.0% | — | 0.0% | 0/0 | — |
 | libsbuf.dylib | 0 | 29 | 0.0% | 0.0% | — | 0/0 | — |
-| libswiftNaturalLanguage.dylib | 1 | 29 | 3.4% | 0.0% | 3.6% | 0/0 | — |
+| libswiftNaturalLanguage.dylib | 0 | 29 | 0.0% | 0.0% | 0.0% | 0/0 | — |
 | libpam.1.dylib | 4 | 28 | 14.3% | 14.3% | — | 0/0 | — |
 | libSystem.B.dylib | 1 | 27 | 3.7% | 3.7% | — | 0/0 | — |
 | _PermissionKit_SwiftUI | 0 | 27 | 0.0% | — | 0.0% | 0/0 | — |

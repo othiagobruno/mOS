@@ -160,6 +160,12 @@ static id system_descriptor(double size, double weight, id extra, id style) {
     return CTFontDescriptorCreateWithAttributes(d);
 }
 
+/* CTFontDescriptorOptions (pular a fonte do sistema na busca, preferir as de UI) só afinam a busca; o descritor é o mesmo */
+id CTFontDescriptorCreateWithAttributesAndOptions(id attributes, u32 options) {
+    (void)options;
+    return CTFontDescriptorCreateWithAttributes(attributes);
+}
+
 id CTFontDescriptorCreateWithTextStyleAndAttributes(id style, id category, id attributes) {
     const style_t *s = style_of(style);
     return system_descriptor(s->size * category_scale(category), s->weight, attributes, style);

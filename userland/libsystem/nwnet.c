@@ -8,7 +8,11 @@
  * interface exigida/proibida, cara/restrita, endpoint local, reuso), opções TCP/UDP/TLS/WebSocket, conexão (estados,
  * send/receive/receive_message, contexto, metadados TLS e WS, caminho), listener TCP/UDP/WS (TLS de servidor: o motor
  * ainda não tem lado servidor, falha com erro TLS), monitor de caminho com interfaces reais, erros.
- * Fora: nw_browser/Bonjour (etapa de mDNS) e nw_framer.
+ * Também: relatórios de estabelecimento e de transferência (tempos e bytes medidos no fio da conexão), metadados
+ * IP/UDP/TCP/QUIC, opções QUIC (guardadas: o mOS não tem transporte QUIC), pedido/resposta de WebSocket, mensagens do
+ * framer (valores por chave), parâmetros de IP próprio (socket bruto), listener do launchd.
+ * Descritores de anúncio/busca, TXT, grupos de conexão, contexto de privacidade, proxies e canal Ethernet: nwnet_ext.c.
+ * Fora: nw_browser/Bonjour (etapa de mDNS) e o motor do nw_framer (as definições são de services_corpus.c).
  */
 #include "foundation.h"
 #include "libc.h"
@@ -78,12 +82,35 @@ static id retain(id o) { return o ? objc_retain(o) : 0; }
 static void rel(id o) { if (o) objc_release(o); }
 static char *dupc(const char *s) { return s ? mnet_strndup(s, strlen(s)) : 0; }
 
+/* valores por chave (mensagens e opções do framer): ponteiro com bloco de descarte, ou objeto retido */
+typedef struct kv { char *key; void *val; void *dispose; int obj; struct kv *next; } kv_t;
+static void kv_drop(kv_t *e) {
+    if (e->obj) rel((id)e->val);
+    else if (e->dispose) ((void (*)(void *, void *))BLK(e->dispose)->invoke)(e->dispose, e->val);
+    brel(e->dispose); free(e->key); free(e);
+}
+static void kv_free(kv_t **l) { while (*l) { kv_t *e = *l; *l = e->next; kv_drop(e); } }
+static kv_t *kv_find(kv_t *l, const char *k) { for (; l; l = l->next) if (!strcmp(l->key, k)) return l; return 0; }
+static void kv_set(kv_t **l, const char *k, void *v, void *dispose, int obj) {
+    if (!k) return;
+    LK();
+    for (kv_t **pp = l; *pp; pp = &(*pp)->next)
+        if (!strcmp((*pp)->key, k)) { kv_t *o = *pp; *pp = o->next; ULK(); kv_drop(o); LK(); break; }
+    if (v || dispose) {
+        kv_t *e = calloc(1, sizeof *e);
+        e->key = dupc(k); e->val = obj ? (void *)retain((id)v) : v; e->dispose = bcopy_(dispose); e->obj = obj;
+        e->next = *l; *l = e;
+    }
+    ULK();
+}
+
 /* ---------------------------------------------------------------- classes */
 #define CLASS(N) cx_class_t N##_c __asm__("OBJC_CLASS_$_" #N); cx_class_t N##_m __asm__("OBJC_METACLASS_$_" #N);
 CLASS(OS_nw_object) CLASS(OS_nw_endpoint) CLASS(OS_nw_parameters) CLASS(OS_nw_protocol_stack) CLASS(OS_nw_protocol_options)
 CLASS(OS_nw_protocol_definition) CLASS(OS_nw_protocol_metadata) CLASS(OS_nw_connection) CLASS(OS_nw_listener)
 CLASS(OS_nw_path) CLASS(OS_nw_path_monitor) CLASS(OS_nw_interface) CLASS(OS_nw_content_context) CLASS(OS_nw_error)
 CLASS(OS_sec_protocol_options) CLASS(OS_sec_protocol_metadata) CLASS(OS_nw_ws_request) CLASS(OS_nw_ws_response)
+CLASS(OS_nw_establishment_report) CLASS(OS_nw_resolution_report) CLASS(OS_nw_data_transfer_report)
 static int g_ready;
 static void nw_init_classes(void);
 static id nwnew(cx_class_t *k, size_t sz) { nw_init_classes(); id o = cx_alloc_instance(k); memset((u8 *)o + 8, 0, sz - 8); return o; }
@@ -96,6 +123,11 @@ enum { ED_INVALID, ED_POSIX, ED_DNS, ED_TLS };
 typedef struct { cx_class_t *isa; int domain, code; } NWError_t;
 #define ER(o) ((NWError_t *)(o))
 static id err_new(int dom, int code) { id e = nwnew(&OS_nw_error_c, sizeof(NWError_t)); ER(e)->domain = dom; ER(e)->code = code; return e; }
+/* para nwnet_ext.c (grupos, canal Ethernet): erro +1 do domínio dado (nw_error_domain_t) */
+id cx_nw_error_new(int dom, int code) { return err_new(dom, code); }
+/* relógio dos relatórios, em milissegundos */
+u64 clock_gettime_nsec_np(int clk);
+static u64 now_ms(void) { return clock_gettime_nsec_np(6) / 1000000; }     /* CLOCK_MONOTONIC */
 int nw_error_get_error_domain(void *e) { return e ? ER(e)->domain : ED_INVALID; }
 int nw_error_get_error_code(void *e) { return e ? ER(e)->code : 0; }
 id nw_error_copy_cf_error(void *e) {
@@ -183,6 +215,11 @@ const char *nw_endpoint_get_url(void *e) { return e && EP(e)->type == EP_URL ? E
 const char *nw_endpoint_get_bonjour_service_name(void *e) { return e && EP(e)->type == EP_BONJOUR ? EP(e)->bj_name : 0; }
 const char *nw_endpoint_get_bonjour_service_type(void *e) { return e && EP(e)->type == EP_BONJOUR ? EP(e)->bj_type : 0; }
 const char *nw_endpoint_get_bonjour_service_domain(void *e) { return e && EP(e)->type == EP_BONJOUR ? EP(e)->bj_domain : 0; }
+/* o TXT de um endpoint Bonjour vem do resultado da busca (nw_browser, etapa de mDNS); os endpoints criados pelo app
+ * não têm TXT, como no macOS */
+id nw_endpoint_copy_txt_record(void *e) { (void)e; return 0; }
+/* assinatura: só endpoints de serviço de aplicativo descobertos pelo DeviceDiscovery a têm; os do mOS não */
+const u8 *nw_endpoint_get_signature(void *e, size_t *len) { (void)e; if (len) *len = 0; return 0; }
 static id ep_desc(id s, SEL c) {
     (void)c;
     char b[400];
@@ -193,7 +230,7 @@ static id ep_desc(id s, SEL c) {
 }
 
 /* ---------------------------------------------------------------- opções de protocolo */
-enum { PR_TCP = 1, PR_UDP, PR_TLS, PR_WS, PR_IP, PR_QUIC };
+enum { PR_TCP = 1, PR_UDP, PR_TLS, PR_WS, PR_IP, PR_QUIC, PR_FRAMER };
 typedef struct {
     cx_class_t *isa; int kind;
     /* tcp */ int no_delay, keepalive, ka_idle, ka_count, ka_interval, conn_timeout, no_push, fast_open, persist_timeout, drop_time;
@@ -201,7 +238,11 @@ typedef struct {
     /* tls */ id sec;
     /* ws */ int ws_version, auto_reply_ping, skip_handshake; size_t max_msg; mnet_hdrs_t ws_hdrs; char **ws_protos; int nprotos;
     void *ws_handler; void *ws_queue;
-    /* ip */ int ip_version, hop_limit, use_minimum_mtu, disable_fragmentation;
+    /* ip */ int ip_version, hop_limit, use_minimum_mtu, disable_fragmentation, no_mcast_loop, calc_rx_time, local_pref;
+    /* tcp */ int no_options, mp_version;
+    /* quic (guardadas: o mOS ainda não tem transporte QUIC) */ int q_uni, q_dgram; u32 q_idle; u16 q_udp_payload, q_dgram_frame;
+    u64 q_max_data, q_streams_bidi, q_streams_uni, q_sd_bidi_local, q_sd_bidi_remote, q_sd_uni;
+    /* framer */ kv_t *kv;
 } NWOptions_t;
 #define PO(o) ((NWOptions_t *)(o))
 typedef struct {
@@ -216,7 +257,7 @@ typedef struct {
 static void po_dealloc(id s, SEL c) {
     rel(PO(s)->sec); mnet_hdrs_free(&PO(s)->ws_hdrs);
     for (int i = 0; i < PO(s)->nprotos; i++) free(PO(s)->ws_protos[i]);
-    free(PO(s)->ws_protos); brel(PO(s)->ws_handler);
+    free(PO(s)->ws_protos); brel(PO(s)->ws_handler); kv_free(&PO(s)->kv);
     IMP sup = cx_lookup(&OS_nw_object_c, c); if (sup) ((void (*)(id, SEL))sup)(s, c);
 }
 static void so_dealloc(id s, SEL c) {
@@ -227,7 +268,7 @@ static void so_dealloc(id s, SEL c) {
 static id opts_new(int kind) {
     id o = nwnew(&OS_nw_protocol_options_c, sizeof(NWOptions_t));
     PO(o)->kind = kind;
-    if (kind == PR_TLS) { PO(o)->sec = nwnew(&OS_sec_protocol_options_c, sizeof(SecOpts_t)); SO(PO(o)->sec)->min_ver = 0x0303; SO(PO(o)->sec)->max_ver = 0x0304; SO(PO(o)->sec)->peer_auth_required = 1; }
+    if (kind == PR_TLS || kind == PR_QUIC) { PO(o)->sec = nwnew(&OS_sec_protocol_options_c, sizeof(SecOpts_t)); SO(PO(o)->sec)->min_ver = 0x0303; SO(PO(o)->sec)->max_ver = 0x0304; SO(PO(o)->sec)->peer_auth_required = 1; }
     if (kind == PR_WS) { PO(o)->ws_version = 1; PO(o)->auto_reply_ping = 0; }
     return o;
 }
@@ -251,6 +292,9 @@ void nw_tcp_options_set_maximum_segment_size(void *o, u32 v) { (void)o; (void)v;
 void nw_tcp_options_set_disable_ack_stretching(void *o, u8 v) { (void)o; (void)v; }
 void nw_tcp_options_set_disable_ecn(void *o, u8 v) { (void)o; (void)v; }
 void nw_tcp_options_set_retransmit_fin_drop(void *o, u8 v) { (void)o; (void)v; }
+void nw_tcp_options_set_no_options(void *o, u8 v) { if (is_opts(o, PR_TCP)) PO(o)->no_options = v; }
+/* MPTCP: a pilha do kernel não tem; a versão fica guardada (nw_multipath_version_t, -1 = não especificada) */
+void nw_tcp_options_set_multipath_force_version(void *o, int v) { if (is_opts(o, PR_TCP)) PO(o)->mp_version = v; }
 void nw_udp_options_set_prefer_no_checksum(void *o, u8 v) { if (is_opts(o, PR_UDP)) PO(o)->prefer_no_checksum = v; }
 id nw_tls_copy_sec_protocol_options(void *o) { return is_opts(o, PR_TLS) ? retain(PO(o)->sec) : 0; }
 /* WebSocket */
@@ -269,8 +313,35 @@ void nw_ip_options_set_version(void *o, int v) { if (is_opts(o, PR_IP)) PO(o)->i
 void nw_ip_options_set_hop_limit(void *o, u8 v) { if (is_opts(o, PR_IP)) PO(o)->hop_limit = v; }
 void nw_ip_options_set_use_minimum_mtu(void *o, u8 v) { if (is_opts(o, PR_IP)) PO(o)->use_minimum_mtu = v; }
 void nw_ip_options_set_disable_fragmentation(void *o, u8 v) { if (is_opts(o, PR_IP)) PO(o)->disable_fragmentation = v; }
-void nw_ip_options_set_calculate_receive_time(void *o, u8 v) { (void)o; (void)v; }
-void nw_ip_options_set_local_address_preference(void *o, int v) { (void)o; (void)v; }
+void nw_ip_options_set_calculate_receive_time(void *o, u8 v) { if (is_opts(o, PR_IP)) PO(o)->calc_rx_time = v; }
+void nw_ip_options_set_local_address_preference(void *o, int v) { if (is_opts(o, PR_IP)) PO(o)->local_pref = v; }
+void nw_ip_options_set_disable_multicast_loopback(void *o, u8 v) { if (is_opts(o, PR_IP)) PO(o)->no_mcast_loop = v; }
+void sec_protocol_options_add_tls_application_protocol(void *o, const char *p);
+/* QUIC: opções guardadas e devolvidas; o mOS não tem o transporte, então uma conexão QUIC não chega a pronta */
+void nw_quic_add_tls_application_protocol(void *o, const char *p) { if (is_opts(o, PR_QUIC)) sec_protocol_options_add_tls_application_protocol(PO(o)->sec, p); }
+id nw_quic_copy_sec_protocol_options(void *o) { return is_opts(o, PR_QUIC) ? retain(PO(o)->sec) : 0; }
+#define QOPT(T, F, NAME) \
+    T nw_quic_get_##NAME(void *o) { return is_opts(o, PR_QUIC) ? (T)PO(o)->F : 0; } \
+    void nw_quic_set_##NAME(void *o, T v) { if (is_opts(o, PR_QUIC)) PO(o)->F = v; }
+QOPT(u8, q_uni, stream_is_unidirectional)
+QOPT(u8, q_dgram, stream_is_datagram)
+QOPT(u64, q_max_data, initial_max_data)
+QOPT(u16, q_udp_payload, max_udp_payload_size)
+QOPT(u32, q_idle, idle_timeout)
+QOPT(u64, q_streams_bidi, initial_max_streams_bidirectional)
+QOPT(u64, q_streams_uni, initial_max_streams_unidirectional)
+QOPT(u64, q_sd_bidi_local, initial_max_stream_data_bidirectional_local)
+QOPT(u64, q_sd_bidi_remote, initial_max_stream_data_bidirectional_remote)
+QOPT(u64, q_sd_uni, initial_max_stream_data_unidirectional)
+QOPT(u16, q_dgram_frame, max_datagram_frame_size)
+#undef QOPT
+/* framer: valores guardados nas opções (nw_framer_options_set_object_value) */
+void nw_framer_options_set_object_value(void *o, const char *k, id v) { if (is_opts(o, 0)) kv_set(&PO(o)->kv, k, v, 0, 1); }
+id nw_framer_options_copy_object_value(void *o, const char *k) {
+    if (!is_opts(o, 0) || !k) return 0;
+    LK(); kv_t *e = kv_find(PO(o)->kv, k); id v = e && e->obj ? retain((id)e->val) : 0; ULK();
+    return v;
+}
 /* sec_protocol_options (Security, parte TLS do Network) */
 static int is_sec(void *o) { return o && object_getClass((id)o) == &OS_sec_protocol_options_c; }
 void sec_protocol_options_add_tls_application_protocol(void *o, const char *p) {
@@ -361,10 +432,16 @@ typedef struct { cx_class_t *isa; id app[4]; int napp; id transport, internet; }
 typedef struct {
     cx_class_t *isa; id stack; id local; int req_type, proh[5], nproh, expensive_ok, constrained_ok, reuse, p2p, fast_open,
     service_class, local_only, prefer_no_proxy, multipath; id req_iface; int udp;
+    id proh_if[8]; int nproh_if;            /* interfaces proibidas (nw_parameters_prohibit_interface) */
+    int attribution, expired_dns, dnssec, ultra_ok, custom_ip, app_service;
+    id privacy;                             /* nw_privacy_context_t (nwnet_ext.c) */
 } NWParams_t;
 #define PA(o) ((NWParams_t *)(o))
 static void st_dealloc(id s, SEL c) { for (int i = 0; i < ST(s)->napp; i++) rel(ST(s)->app[i]); rel(ST(s)->transport); rel(ST(s)->internet); IMP sup = cx_lookup(&OS_nw_object_c, c); if (sup) ((void (*)(id, SEL))sup)(s, c); }
-static void pa_dealloc(id s, SEL c) { rel(PA(s)->stack); rel(PA(s)->local); rel(PA(s)->req_iface); IMP sup = cx_lookup(&OS_nw_object_c, c); if (sup) ((void (*)(id, SEL))sup)(s, c); }
+static void pa_dealloc(id s, SEL c) {
+    rel(PA(s)->stack); rel(PA(s)->local); rel(PA(s)->req_iface); rel(PA(s)->privacy);
+    for (int i = 0; i < PA(s)->nproh_if; i++) rel(PA(s)->proh_if[i]);
+    IMP sup = cx_lookup(&OS_nw_object_c, c); if (sup) ((void (*)(id, SEL))sup)(s, c); }
 /* constantes de bloco: _nw_parameters_configure_protocol_default_configuration / _disable_protocol */
 static void cfg_noop(void *b, void *o) { (void)b; (void)o; }
 static struct { unsigned long r, size; } blk_desc = {0, sizeof(blk_t)};
@@ -394,6 +471,16 @@ static id params_new(int udp, void *tls_cfg, void *transport_cfg) {
 id nw_parameters_create_secure_tcp(void *tls, void *tcp) { return params_new(0, tls, tcp); }
 id nw_parameters_create_secure_udp(void *dtls, void *udp) { return params_new(1, dtls, udp); }
 id nw_parameters_create(void) { return params_new(0, &_nw_parameters_configure_protocol_disable, 0); }
+/* serviço de aplicativo (pareamento do DeviceDiscovery): parâmetros comuns marcados; o mOS não tem o serviço */
+id nw_parameters_create_application_service(void) { id p = nw_parameters_create(); PA(p)->app_service = 1; return p; }
+/* IP com protocolo próprio: sem transporte, a conexão abre um socket bruto (SOCK_RAW) com o número dado */
+id nw_parameters_create_custom_ip(u8 proto, void *cfg) {
+    id p = params_new(1, &_nw_parameters_configure_protocol_disable, 0);
+    rel(ST(PA(p)->stack)->transport); ST(PA(p)->stack)->transport = 0;
+    configure(cfg, ST(PA(p)->stack)->internet);
+    PA(p)->custom_ip = (int)proto + 1;      /* 0 = não é IP próprio */
+    return p;
+}
 id nw_parameters_create_quic(void *cfg) { id p = params_new(1, &_nw_parameters_configure_protocol_disable, 0); id q = opts_new(PR_QUIC); configure(cfg, q); rel(ST(PA(p)->stack)->transport); ST(PA(p)->stack)->transport = q; return p; }
 id nw_parameters_copy(void *src) {
     if (!src) return 0;
@@ -404,6 +491,8 @@ id nw_parameters_copy(void *src) {
     for (int i = 0; i < o->napp; i++) ST(st)->app[i] = retain(o->app[i]);
     ST(st)->napp = o->napp; ST(st)->transport = retain(o->transport); ST(st)->internet = retain(o->internet);
     PA(p)->stack = st; PA(p)->local = retain(PA(src)->local); PA(p)->req_iface = retain(PA(src)->req_iface);
+    PA(p)->privacy = retain(PA(src)->privacy);
+    for (int i = 0; i < PA(p)->nproh_if; i++) retain(PA(p)->proh_if[i]);
     return p;
 }
 id nw_parameters_copy_default_protocol_stack(void *p) { return p ? retain(PA(p)->stack) : 0; }
@@ -446,7 +535,41 @@ void nw_parameters_set_local_only(void *p, u8 v) { if (p) PA(p)->local_only = v;
 u8 nw_parameters_get_local_only(void *p) { return p && PA(p)->local_only; }
 void nw_parameters_set_prefer_no_proxy(void *p, u8 v) { if (p) PA(p)->prefer_no_proxy = v; }
 u8 nw_parameters_get_prefer_no_proxy(void *p) { return p && PA(p)->prefer_no_proxy; }
-void nw_parameters_set_expired_dns_behavior(void *p, int v) { (void)p; (void)v; }
+/* nw_parameters_expired_dns_behavior_t: guardado; o resolvedor do mOS não serve respostas vencidas */
+void nw_parameters_set_expired_dns_behavior(void *p, int v) { if (p) PA(p)->expired_dns = v; }
+int nw_parameters_get_expired_dns_behavior(void *p) { return p ? PA(p)->expired_dns : 0; }
+void nw_parameters_set_requires_dnssec_validation(void *p, u8 v) { if (p) PA(p)->dnssec = v; }
+u8 nw_parameters_requires_dnssec_validation(void *p) { return p && PA(p)->dnssec; }
+void nw_parameters_set_allow_ultra_constrained(void *p, u8 v) { if (p) PA(p)->ultra_ok = v; }
+u8 nw_parameters_get_allow_ultra_constrained(void *p) { return p && PA(p)->ultra_ok; }
+/* nw_parameters_attribution_t: 1 desenvolvedor (padrão), 2 usuário */
+void nw_parameters_set_attribution(void *p, int v) { if (p) PA(p)->attribution = v; }
+int nw_parameters_get_attribution(void *p) { return p ? (PA(p)->attribution ? PA(p)->attribution : 1) : 0; }
+void nw_parameters_set_privacy_context(void *p, void *ctx) { if (!p) return; id o = PA(p)->privacy; PA(p)->privacy = retain((id)ctx); rel(o); }
+id cx_nw_parameters_privacy_context(void *p) { return p ? PA(p)->privacy : 0; }
+u8 cx_nw_parameters_multicast_loopback_disabled(void *p) {
+    id ip = p ? ST(PA(p)->stack)->internet : 0;
+    return ip && PO(ip)->no_mcast_loop;
+}
+void nw_parameters_prohibit_interface(void *p, void *i) {
+    if (!p || !i) return;
+    LK();
+    if (PA(p)->nproh_if < 8) PA(p)->proh_if[PA(p)->nproh_if++] = retain((id)i);
+    ULK();
+}
+void nw_parameters_clear_prohibited_interfaces(void *p) {
+    if (!p) return;
+    LK(); int n = PA(p)->nproh_if; id v[8]; memcpy(v, PA(p)->proh_if, sizeof v); PA(p)->nproh_if = 0; ULK();
+    for (int i = 0; i < n; i++) rel(v[i]);
+}
+void nw_parameters_iterate_prohibited_interfaces(void *p, void *b) {
+    if (!p || !b) return;
+    for (int i = 0; i < PA(p)->nproh_if; i++) if (!((u8 (*)(void *, id))BLK(b)->invoke)(b, PA(p)->proh_if[i])) break;
+}
+void nw_parameters_iterate_prohibited_interface_types(void *p, void *b) {
+    if (!p || !b) return;
+    for (int i = 0; i < PA(p)->nproh; i++) if (!((u8 (*)(void *, int))BLK(b)->invoke)(b, PA(p)->proh[i])) break;
+}
 static id find_app(id params, int kind) {
     NWStack_t *s = params ? ST(PA(params)->stack) : 0;
     for (int i = 0; s && i < s->napp; i++) if (PO(s->app[i])->kind == kind) return s->app[i];
@@ -497,6 +620,11 @@ int nw_path_get_status(void *p) { return p ? PT(p)->status : PS_INVALID; }
 int nw_path_get_unsatisfied_reason(void *p) { (void)p; return 0; }   /* nw_path_unsatisfied_reason_not_available */
 u8 nw_path_is_expensive(void *p) { (void)p; return 0; }          /* cabo e Wi-Fi: não é rede tarifada */
 u8 nw_path_is_constrained(void *p) { (void)p; return 0; }
+u8 nw_path_is_ultra_constrained(void *p) { (void)p; return 0; }     /* idem: o mOS não tem enlaces ultrarrestritos (satélite) */
+/* o driver não mede a qualidade do enlace: nw_link_quality_unknown, o valor documentado para "sem estimativa" */
+int nw_path_get_link_quality(void *p) { (void)p; return 0; }
+/* foto do caminho atual, sem restrição de interface (grupos de conexão em nwnet_ext.c) */
+id cx_nw_path_now(void) { return path_snapshot(-1, 0, 0, 0); }
 u8 nw_path_has_ipv4(void *p) { return p && PT(p)->v4; }
 u8 nw_path_has_ipv6(void *p) { return p && PT(p)->v6; }
 u8 nw_path_has_dns(void *p) { return p && PT(p)->dns; }
@@ -519,6 +647,8 @@ typedef struct { cx_class_t *isa; void *queue, *update, *cancel_h; int req_type,
 static void mo_dealloc(id s, SEL c) { brel(MO(s)->update); brel(MO(s)->cancel_h); if (MO(s)->queue) dispatch_release(MO(s)->queue); IMP sup = cx_lookup(&OS_nw_object_c, c); if (sup) ((void (*)(id, SEL))sup)(s, c); }
 id nw_path_monitor_create(void) { id m = nwnew(&OS_nw_path_monitor_c, sizeof(NWMonitor_t)); MO(m)->req_type = -1; return m; }
 id nw_path_monitor_create_with_type(int t) { id m = nw_path_monitor_create(); MO(m)->req_type = t; return m; }
+/* canal Ethernet: só as interfaces cabeadas servem */
+id nw_path_monitor_create_for_ethernet_channel(void) { return nw_path_monitor_create_with_type(IT_WIRED); }
 void nw_path_monitor_prohibit_interface_type(void *m, int t) { if (m && MO(m)->nproh < 5) MO(m)->proh[MO(m)->nproh++] = t; }
 void nw_path_monitor_set_queue(void *m, void *q) { if (!m) return; if (q) dispatch_retain(q); if (MO(m)->queue) dispatch_release(MO(m)->queue); MO(m)->queue = q; }
 void nw_path_monitor_set_update_handler(void *m, void *b) { if (!m) return; brel(MO(m)->update); MO(m)->update = bcopy_(b); }
@@ -587,18 +717,137 @@ void nw_content_context_set_antecedent(void *c, void *a) { if (!c) return; id o 
 id nw_content_context_copy_antecedent(void *c) { return c ? retain(CT(c)->antecedent) : 0; }
 
 /* metadados de WebSocket (opcode e código de fechamento) */
-typedef struct { cx_class_t *isa; int kind; int opcode, close_code; } NWWsMeta_t;
+/* metadados de protocolo (um tipo para todos: o kind diz de qual protocolo é). WebSocket: opcode, código de
+ * fechamento e a resposta do servidor; IP: ECN, classe de serviço e hora de chegada; TCP: foto dos buffers;
+ * QUIC: campos do fluxo; framer: valores por chave da mensagem */
+typedef struct {
+    cx_class_t *isa; int kind; int opcode, close_code;
+    id ws_resp;
+    int ecn, svc; u64 rx_time;
+    u32 tcp_rx, tcp_tx; u64 pacing;
+    u64 q_stream_id, q_stream_err, q_local_bidi, q_local_uni, q_remote_bidi, q_remote_uni, q_app_err, q_remote_idle;
+    char *q_reason; u16 q_keepalive, q_usable_dgram; u8 q_stream_type;
+    id def; kv_t *kv;                       /* framer */
+} NWWsMeta_t;
 #define WSM(o) ((NWWsMeta_t *)(o))
+static void md_dealloc(id s, SEL c) {
+    rel(WSM(s)->ws_resp); rel(WSM(s)->def); free(WSM(s)->q_reason); kv_free(&WSM(s)->kv);
+    IMP sup = cx_lookup(&OS_nw_object_c, c); if (sup) ((void (*)(id, SEL))sup)(s, c);
+}
+static id meta_new(int kind) { id m = nwnew(&OS_nw_protocol_metadata_c, sizeof(NWWsMeta_t)); WSM(m)->kind = kind; return m; }
+static int is_md(void *m, int k) { return m && object_getClass((id)m) == &OS_nw_protocol_metadata_c && (!k || WSM(m)->kind == k); }
 enum { WSO_INVALID = -1, WSO_CONT = 0, WSO_TEXT = 1, WSO_BINARY = 2, WSO_CLOSE = 8, WSO_PING = 9, WSO_PONG = 10 };
-id nw_ws_create_metadata(int opcode) { id m = nwnew(&OS_nw_protocol_metadata_c, sizeof(NWWsMeta_t)); WSM(m)->kind = PR_WS; WSM(m)->opcode = opcode; WSM(m)->close_code = 1000; return m; }
-int nw_ws_metadata_get_opcode(void *m) { return m && object_getClass((id)m) == &OS_nw_protocol_metadata_c ? WSM(m)->opcode : WSO_INVALID; }
-void nw_ws_metadata_set_close_code(void *m, int c) { if (m && object_getClass((id)m) == &OS_nw_protocol_metadata_c) WSM(m)->close_code = c; }
-int nw_ws_metadata_get_close_code(void *m) { return m && object_getClass((id)m) == &OS_nw_protocol_metadata_c ? WSM(m)->close_code : 0; }
+id nw_ws_create_metadata(int opcode) { id m = meta_new(PR_WS); WSM(m)->opcode = opcode; WSM(m)->close_code = 1000; return m; }
+int nw_ws_metadata_get_opcode(void *m) { return is_md(m, PR_WS) ? WSM(m)->opcode : WSO_INVALID; }
+void nw_ws_metadata_set_close_code(void *m, int c) { if (is_md(m, PR_WS)) WSM(m)->close_code = c; }
+int nw_ws_metadata_get_close_code(void *m) { return is_md(m, PR_WS) ? WSM(m)->close_code : 0; }
 void nw_ws_metadata_set_pong_handler(void *m, void *q, void *b) { (void)m; (void)q; (void)b; }
-u8 nw_protocol_metadata_is_ws(void *m) { return m && object_getClass((id)m) == &OS_nw_protocol_metadata_c && WSM(m)->kind == PR_WS; }
+id nw_ws_metadata_copy_server_response(void *m) { return is_md(m, PR_WS) ? retain(WSM(m)->ws_resp) : 0; }
+u8 nw_protocol_metadata_is_ws(void *m) { return is_md(m, PR_WS); }
 u8 nw_protocol_metadata_is_tls(void *m) { return m && object_getClass((id)m) == &OS_sec_protocol_metadata_c; }
-u8 nw_protocol_metadata_is_tcp(void *m) { (void)m; return 0; }
-u8 nw_protocol_metadata_is_udp(void *m) { (void)m; return 0; }
+u8 nw_protocol_metadata_is_tcp(void *m) { return is_md(m, PR_TCP); }
+u8 nw_protocol_metadata_is_udp(void *m) { return is_md(m, PR_UDP); }
+u8 nw_protocol_metadata_is_ip(void *m) { return is_md(m, PR_IP); }
+u8 nw_protocol_metadata_is_quic(void *m) { return is_md(m, PR_QUIC); }
+u8 nw_protocol_metadata_is_framer_message(void *m) { return is_md(m, PR_FRAMER); }
+id nw_protocol_metadata_copy_definition(void *m) {
+    if (nw_protocol_metadata_is_tls(m)) return retain(def_of(PR_TLS));
+    if (!is_md(m, 0)) return 0;
+    if (WSM(m)->kind == PR_FRAMER && WSM(m)->def) return retain(WSM(m)->def);
+    return retain(def_of(WSM(m)->kind));
+}
+/* IP e UDP: metadados de envio (ECN e classe de serviço) e de recepção (hora, se pedida nas opções de IP) */
+id nw_ip_create_metadata(void) { return meta_new(PR_IP); }
+id nw_udp_create_metadata(void) { return meta_new(PR_UDP); }
+void nw_ip_metadata_set_ecn_flag(void *m, int f) { if (is_md(m, PR_IP)) WSM(m)->ecn = f & 3; }
+int nw_ip_metadata_get_ecn_flag(void *m) { return is_md(m, PR_IP) ? WSM(m)->ecn : 0; }
+void nw_ip_metadata_set_service_class(void *m, int v) { if (is_md(m, PR_IP)) WSM(m)->svc = v; }
+int nw_ip_metadata_get_service_class(void *m) { return is_md(m, PR_IP) ? WSM(m)->svc : 0; }
+u64 nw_ip_metadata_get_receive_time(void *m) { return is_md(m, PR_IP) ? WSM(m)->rx_time : 0; }
+void cx_nw_ip_metadata_set_receive_time(id m, u64 t) { if (is_md(m, PR_IP)) WSM(m)->rx_time = t; }
+/* TCP: os números são da foto tirada em nw_connection_copy_protocol_metadata */
+u32 nw_tcp_get_available_receive_buffer(void *m) { return is_md(m, PR_TCP) ? WSM(m)->tcp_rx : 0; }
+u32 nw_tcp_get_available_send_buffer(void *m) { return is_md(m, PR_TCP) ? WSM(m)->tcp_tx : 0; }
+/* a pilha TCP do kernel do mOS não tem pacing: EINVAL para o que não é TCP, ENOTSUP para o resto */
+int nw_tcp_set_max_pacing_rate(void *m, u64 rate) { if (!is_md(m, PR_TCP)) return 22; WSM(m)->pacing = rate; return 45; }
+/* QUIC: metadados de fluxo (só existiriam numa conexão QUIC, que o mOS ainda não estabelece) */
+id nw_quic_copy_sec_protocol_metadata(void *m) { (void)m; return 0; }      /* sem handshake QUIC, sem metadados TLS */
+u64 nw_quic_get_stream_id(void *m) { return is_md(m, PR_QUIC) ? WSM(m)->q_stream_id : 0; }
+u8 nw_quic_get_stream_type(void *m) { return is_md(m, PR_QUIC) ? WSM(m)->q_stream_type : 0; }
+u8 nw_quic_stream_get_type(void *m) { return nw_quic_get_stream_type(m); }
+#define QMD(T, F, NAME) \
+    T nw_quic_get_##NAME(void *m) { return is_md(m, PR_QUIC) ? (T)WSM(m)->F : 0; } \
+    void nw_quic_set_##NAME(void *m, T v) { if (is_md(m, PR_QUIC)) WSM(m)->F = v; }
+QMD(u64, q_stream_err, stream_application_error)
+QMD(u64, q_local_bidi, local_max_streams_bidirectional)
+QMD(u64, q_local_uni, local_max_streams_unidirectional)
+QMD(u16, q_keepalive, keepalive_interval)
+#undef QMD
+u64 nw_quic_get_remote_max_streams_bidirectional(void *m) { return is_md(m, PR_QUIC) ? WSM(m)->q_remote_bidi : 0; }
+u64 nw_quic_get_remote_max_streams_unidirectional(void *m) { return is_md(m, PR_QUIC) ? WSM(m)->q_remote_uni : 0; }
+u16 nw_quic_get_stream_usable_datagram_frame_size(void *m) { return is_md(m, PR_QUIC) ? WSM(m)->q_usable_dgram : 0; }
+u64 nw_quic_get_remote_idle_timeout(void *m) { return is_md(m, PR_QUIC) ? WSM(m)->q_remote_idle : 0; }
+u64 nw_quic_get_application_error(void *m) { return is_md(m, PR_QUIC) ? WSM(m)->q_app_err : 0; }
+const char *nw_quic_get_application_error_reason(void *m) { return is_md(m, PR_QUIC) ? WSM(m)->q_reason : 0; }
+void nw_quic_set_application_error(void *m, u64 err, const char *reason) {
+    if (!is_md(m, PR_QUIC)) return;
+    char *r = dupc(reason);
+    LK(); free(WSM(m)->q_reason); WSM(m)->q_reason = r; WSM(m)->q_app_err = err; ULK();
+}
+/* mensagens do framer: um metadado do protocolo do framer com valores por chave */
+id nw_framer_protocol_create_message(void *def) {
+    if (!def) return 0;
+    id m = meta_new(PR_FRAMER);
+    WSM(m)->def = retain((id)def);
+    return m;
+}
+void nw_framer_message_set_value(void *m, const char *k, void *v, void *dispose) { if (is_md(m, PR_FRAMER)) kv_set(&WSM(m)->kv, k, v, dispose, 0); }
+u8 nw_framer_message_access_value(void *m, const char *k, void *blk) {
+    if (!is_md(m, PR_FRAMER) || !k || !blk) return 0;
+    LK(); kv_t *e = kv_find(WSM(m)->kv, k); void *v = e && !e->obj ? e->val : 0; ULK();
+    return ((u8 (*)(void *, const void *))BLK(blk)->invoke)(blk, v);
+}
+void nw_framer_message_set_object_value(void *m, const char *k, id v) { if (is_md(m, PR_FRAMER)) kv_set(&WSM(m)->kv, k, v, 0, 1); }
+id nw_framer_message_copy_object_value(void *m, const char *k) {
+    if (!is_md(m, PR_FRAMER) || !k) return 0;
+    LK(); kv_t *e = kv_find(WSM(m)->kv, k); id v = e && e->obj ? retain((id)e->val) : 0; ULK();
+    return v;
+}
+
+/* pedido do cliente (lado servidor de WebSocket) e resposta */
+typedef struct { cx_class_t *isa; char **protos; int nprotos; mnet_hdrs_t hdrs; } NWWsReq_t;
+typedef struct { cx_class_t *isa; int status; char *proto; mnet_hdrs_t hdrs; } NWWsResp_t;
+#define WRQ(o) ((NWWsReq_t *)(o))
+#define WRS(o) ((NWWsResp_t *)(o))
+static void wrq_dealloc(id s, SEL c) {
+    for (int i = 0; i < WRQ(s)->nprotos; i++) free(WRQ(s)->protos[i]);
+    free(WRQ(s)->protos); mnet_hdrs_free(&WRQ(s)->hdrs);
+    IMP sup = cx_lookup(&OS_nw_object_c, c); if (sup) ((void (*)(id, SEL))sup)(s, c);
+}
+static void wrs_dealloc(id s, SEL c) { free(WRS(s)->proto); mnet_hdrs_free(&WRS(s)->hdrs); IMP sup = cx_lookup(&OS_nw_object_c, c); if (sup) ((void (*)(id, SEL))sup)(s, c); }
+static int is_wrq(void *r) { return r && object_getClass((id)r) == &OS_nw_ws_request_c; }
+static int is_wrs(void *r) { return r && object_getClass((id)r) == &OS_nw_ws_response_c; }
+u8 nw_ws_request_enumerate_subprotocols(void *r, void *blk) {
+    if (!is_wrq(r) || !blk) return 0;
+    for (int i = 0; i < WRQ(r)->nprotos; i++) if (!((u8 (*)(void *, const char *))BLK(blk)->invoke)(blk, WRQ(r)->protos[i])) break;
+    return 1;
+}
+static u8 hdrs_enum(const mnet_hdrs_t *h, void *blk) {
+    for (int i = 0; i < h->n; i++) if (!((u8 (*)(void *, const char *, const char *))BLK(blk)->invoke)(blk, h->v[i].name, h->v[i].value)) break;
+    return 1;
+}
+u8 nw_ws_request_enumerate_additional_headers(void *r, void *blk) { return is_wrq(r) && blk ? hdrs_enum(&WRQ(r)->hdrs, blk) : 0; }
+/* nw_ws_response_status_t: 0 inválido, 1 aceita, 2 recusa */
+id nw_ws_response_create(int status, const char *proto) {
+    nw_init_classes();
+    id r = nwnew(&OS_nw_ws_response_c, sizeof(NWWsResp_t));
+    WRS(r)->status = status; WRS(r)->proto = dupc(proto);
+    return r;
+}
+int nw_ws_response_get_status(void *r) { return is_wrs(r) ? WRS(r)->status : 0; }
+const char *nw_ws_response_get_selected_subprotocol(void *r) { return is_wrs(r) ? WRS(r)->proto : 0; }
+void nw_ws_response_add_additional_header(void *r, const char *n, const char *v) { if (is_wrs(r) && n && v) mnet_hdrs_add(&WRS(r)->hdrs, n, strlen(n), v, strlen(v)); }
+u8 nw_ws_response_enumerate_additional_headers(void *r, void *blk) { return is_wrs(r) && blk ? hdrs_enum(&WRS(r)->hdrs, blk) : 0; }
 id nw_tls_copy_sec_protocol_metadata(void *m) { return nw_protocol_metadata_is_tls(m) ? retain((id)m) : 0; }
 
 /* ---------------------------------------------------------------- conexões */
@@ -619,14 +868,20 @@ typedef struct {
     sendq_t *sq, *sq_tail;
     recvq_t *rq, *rq_tail;
     mnet_buf_t inbuf;               /* bytes recebidos ainda não entregues (TCP) */
-    struct dgram { mnet_buf_t b; int op; struct dgram *next; } *dq, *dq_tail;   /* datagramas/mensagens */
+    struct dgram { mnet_buf_t b; int op; u64 t; struct dgram *next; } *dq, *dq_tail;   /* datagramas/mensagens */
     u8 local_sa[28], remote_sa[28];
     unsigned long thread;
+    /* relatórios: bytes e datagramas do app, tempos (ms monotônicos) de cada etapa do estabelecimento */
+    u64 rx_app, tx_app, rx_dg, tx_dg, tx_queued;
+    u64 t_start, t_dns0, t_dns1, t_tcp1, t_tls1, t_ready;
+    int dns_count, dns_done;
+    id dns_ep;                      /* primeiro endereço que o DNS devolveu */
+    id ws_resp;                     /* resposta 101 do servidor (nw_ws_metadata_copy_server_response) */
 } NWConn_t;
 #define CN(o) ((NWConn_t *)(o))
 static void cn_dealloc(id s, SEL c) {
     NWConn_t *n = CN(s);
-    rel(n->endpoint); rel(n->params); rel(n->path); rel(n->tls_meta); rel(n->error);
+    rel(n->endpoint); rel(n->params); rel(n->path); rel(n->tls_meta); rel(n->error); rel(n->dns_ep); rel(n->ws_resp);
     brel(n->state_h); brel(n->viab_h); brel(n->better_h); brel(n->path_h);
     if (n->queue) dispatch_release(n->queue);
     mnet_buf_free(&n->inbuf);
@@ -654,7 +909,19 @@ u32 nw_connection_get_maximum_datagram_size(void *c) { return c && PA(CN(c)->par
 id nw_connection_copy_protocol_metadata(void *c, void *def) {
     if (!c) return 0;
     if (def && ((NWDef_t *)def)->kind == PR_TLS) return retain(CN(c)->tls_meta);
-    if (def && ((NWDef_t *)def)->kind == PR_WS && CN(c)->is_ws) return nw_ws_create_metadata(WSO_BINARY);
+    if (def && ((NWDef_t *)def)->kind == PR_WS && CN(c)->is_ws) {
+        id m = nw_ws_create_metadata(WSO_BINARY);
+        LK(); WSM(m)->ws_resp = retain(CN(c)->ws_resp); ULK();
+        return m;
+    }
+    if (def && ((NWDef_t *)def)->kind == PR_TCP && !PA(CN(c)->params)->udp && CN(c)->state == CS_READY) {
+        /* foto: bytes recebidos ainda não lidos pelo app e bytes enfileirados que ainda não saíram */
+        id m = meta_new(PR_TCP);
+        LK(); WSM(m)->tcp_rx = (u32)CN(c)->inbuf.n; WSM(m)->tcp_tx = (u32)CN(c)->tx_queued; ULK();
+        return m;
+    }
+    if (def && ((NWDef_t *)def)->kind == PR_UDP && PA(CN(c)->params)->udp) return meta_new(PR_UDP);
+    if (def && ((NWDef_t *)def)->kind == PR_IP) return meta_new(PR_IP);
     return 0;
 }
 id nw_connection_copy_description(void *c) { (void)c; return 0; }
@@ -684,7 +951,8 @@ void nw_connection_send(void *c, void *content, void *ctx, u8 is_complete, void 
     s->ctx = retain(ctx ? (id)ctx : _nw_content_context_default_message);
     s->complete = is_complete;
     s->done = done == &_nw_connection_send_idempotent_content ? 0 : bcopy_(done);
-    LK(); if (CN(c)->sq_tail) CN(c)->sq_tail->next = s; else CN(c)->sq = s; CN(c)->sq_tail = s; ULK();
+    size_t len = content ? dispatch_data_get_size(content) : 0;
+    LK(); CN(c)->tx_queued += len; if (CN(c)->sq_tail) CN(c)->sq_tail->next = s; else CN(c)->sq = s; CN(c)->sq_tail = s; ULK();
 }
 void nw_connection_receive(void *c, u32 min, u32 max, void *done) {
     if (!c || !done) return;
@@ -728,6 +996,7 @@ static void ws_in(void *x, int op, const u8 *d, size_t n) {
     struct dgram *g = calloc(1, sizeof *g);
     mnet_buf_put(&g->b, d, n);
     g->op = op;
+    g->t = clock_gettime_nsec_np(4);        /* CLOCK_MONOTONIC_RAW, a base de nw_ip_metadata_get_receive_time */
     LK(); if (CN(c)->dq_tail) CN(c)->dq_tail->next = g; else CN(c)->dq = g; CN(c)->dq_tail = g; ULK();
 }
 static void nwws_rand(void *ctx, uint8_t *b, size_t n) { (void)ctx; arc4random_buf(b, n); }
@@ -749,6 +1018,13 @@ static void pump_recv(id c) {
                 id ctx = nw_content_context_create("nw");
                 CT(ctx)->is_final = 0;
                 if (n->is_ws) { id m = nw_ws_create_metadata(g->op == MNET_WS_TEXT ? WSO_TEXT : WSO_BINARY); nw_content_context_set_metadata_for_protocol(ctx, m); rel(m); }
+                else {
+                    id ip = ST(PA(n->params)->stack)->internet;
+                    id m = meta_new(PR_IP);
+                    if (ip && PO(ip)->calc_rx_time) WSM(m)->rx_time = g->t;
+                    nw_content_context_set_metadata_for_protocol(ctx, m); rel(m);
+                }
+                LK(); n->rx_app += g->b.n; n->rx_dg++; ULK();
                 size_t k = g->b.n < r->max ? g->b.n : r->max;
                 post_recv(c, r, g->b.p, k, ctx, 1, 0);
                 rel(ctx);
@@ -765,6 +1041,7 @@ static void pump_recv(id c) {
         mnet_buf_put(&take, n->inbuf.p, k);
         mnet_buf_consume(&n->inbuf, k);
         int fin = n->eof_in && !n->inbuf.n;
+        n->rx_app += take.n;
         ULK();
         post_recv(c, r, take.p, take.n, fin ? _nw_content_context_final_send : _nw_content_context_default_stream, fin, 0);
         mnet_buf_free(&take);
@@ -798,6 +1075,23 @@ static long io_write_all(id c, const u8 *d, size_t len) {
     }
     return (long)off;
 }
+/* resolução medida para o relatório de estabelecimento: o kernel guarda a resposta no cache de DNS, então o
+ * connect do transporte logo depois não repete a consulta na rede */
+static struct mos_ai *resolve_measured(NWConn_t *n, const char *host, int port, int socktype) {
+    char ps[8]; snprintf(ps, sizeof ps, "%d", port);
+    struct mos_ai hint, *res = 0;
+    memset(&hint, 0, sizeof hint); hint.socktype = socktype;
+    n->t_dns0 = now_ms();
+    if (getaddrinfo(host, ps, &hint, (void **)&res)) res = 0;
+    n->t_dns1 = now_ms();
+    if (EP(n->endpoint)->type == EP_HOST) {
+        int k = 0;
+        for (struct mos_ai *a = res; a; a = a->next) k++;
+        id ep = res ? nw_endpoint_create_address(res->addr) : 0;
+        LK(); n->dns_count = k; n->dns_done = 1; rel(n->dns_ep); n->dns_ep = ep; ULK();
+    }
+    return res;
+}
 static void *conn_thread(void *arg) {
     id c = arg;
     NWConn_t *n = CN(c);
@@ -822,11 +1116,27 @@ static void *conn_thread(void *arg) {
         if (tls) err = MNET_E_TLS;                              /* TLS de servidor: o motor ainda não tem */
     } else if (!host[0] || EP(n->endpoint)->type == EP_BONJOUR) {
         err = MNET_E_NO_HOST;
+    } else if (PA(n->params)->custom_ip) {
+        /* IP com protocolo próprio: socket bruto conectado ao endereço; erro do kernel vira erro POSIX */
+        struct mos_ai *res = resolve_measured(n, host, 0, 3);
+        if (!res) err = MNET_E_NO_HOST;
+        else {
+            n->udp_fd = socket(res->family, 3, PA(n->params)->custom_ip - 1);
+            if (n->udp_fd < 0 || connect(n->udp_fd, res->addr, res->addrlen)) {
+                int e = *__error() ? *__error() : 43;
+                freeaddrinfo(res);
+                if (n->udp_fd >= 0) { close(n->udp_fd); n->udp_fd = -1; }
+                id er = err_new(ED_POSIX, e);
+                fail_pending(c, er);
+                set_state(c, n->cancel ? CS_CANCELLED : CS_FAILED, er);
+                goto out;
+            }
+            int fl = fcntl(n->udp_fd, 3, 0); fcntl(n->udp_fd, 4, fl | 4);
+            freeaddrinfo(res);
+        }
     } else if (PA(n->params)->udp) {
-        char ps[8]; snprintf(ps, sizeof ps, "%d", port);
-        struct mos_ai hint, *res = 0;
-        memset(&hint, 0, sizeof hint); hint.socktype = 2;
-        if (getaddrinfo(host, ps, &hint, (void **)&res) || !res) err = MNET_E_NO_HOST;
+        struct mos_ai *res = resolve_measured(n, host, port, 2);
+        if (!res) err = MNET_E_NO_HOST;
         else {
             n->udp_fd = socket(res->family, 2, 17);
             if (n->udp_fd < 0 || connect(n->udp_fd, res->addr, res->addrlen)) err = MNET_E_CONNECT;
@@ -848,10 +1158,20 @@ static void *conn_thread(void *arg) {
         char msg[160];
         err = mnet_ws_open(cx_mnet_client(), &q, (char *)pb.p, n->ws, msg, sizeof msg);
         mnet_buf_free(&pb);
-        if (!err) n->tconn = n->ws->conn;
+        if (!err) {
+            n->tconn = n->ws->conn;
+            n->t_tcp1 = now_ms();
+            /* a resposta 101: subprotocolo aceito e cabeçalhos */
+            id r = nw_ws_response_create(1, n->ws->protocol);
+            for (int i = 0; i < n->ws->resp.hdrs.n; i++)
+                nw_ws_response_add_additional_header(r, n->ws->resp.hdrs.v[i].name, n->ws->resp.hdrs.v[i].value);
+            LK(); rel(n->ws_resp); n->ws_resp = r; ULK();
+        }
     } else {
         int e = 0;
+        if (EP(n->endpoint)->type == EP_HOST) { struct mos_ai *r = resolve_measured(n, host, port, 1); if (r) freeaddrinfo(r); }
         n->tconn = io->connect(0, host, port, PO(ST(PA(n->params)->stack)->transport)->conn_timeout > 0 ? PO(ST(PA(n->params)->stack)->transport)->conn_timeout * 1000 : 30000, &e);
+        n->t_tcp1 = now_ms();
         if (!n->tconn) err = e ? e : MNET_E_CONNECT;
         else if (tls) {
             SecOpts_t *so = SO(PO(tls)->sec);
@@ -862,6 +1182,7 @@ static void *conn_thread(void *arg) {
             char got[33] = "", msg[160];
             err = io->starttls(0, n->tconn, so->sni[0] ? so->sni : host, al.p, al.n, got, 30000, msg, sizeof msg);
             mnet_buf_free(&al);
+            n->t_tls1 = now_ms();
             if (!err) {
                 id m = nwnew(&OS_sec_protocol_metadata_c, sizeof(SecMeta_t));
                 memcpy(SM(m)->alpn, got, sizeof got);
@@ -894,6 +1215,8 @@ static void *conn_thread(void *arg) {
         set_state(c, n->cancel ? CS_CANCELLED : CS_FAILED, e);
         goto out;
     }
+    if (!n->t_tcp1) n->t_tcp1 = now_ms();
+    n->t_ready = now_ms();
     set_state(c, CS_READY, 0);
     u8 buf[32768];
     while (!n->cancel) {
@@ -913,6 +1236,10 @@ static void *conn_thread(void *arg) {
                 else if (op != MNET_WS_CLOSE && (len || s->complete)) mnet_ws_send(&n->ws->ws, op, p, len);
                 if (mnet_wsconn_flush(n->ws, 30000)) e = err_new(ED_POSIX, 32);
             } else if (len && io_write_all(c, p, len) < 0) e = err_new(ED_POSIX, 32);   /* EPIPE */
+            LK();
+            n->tx_queued = n->tx_queued > len ? n->tx_queued - len : 0;
+            if (!e) { n->tx_app += len; if (PA(n->params)->udp || n->is_ws) n->tx_dg++; }
+            ULK();
             if (map) dispatch_release(map);
             post_send_done(c, s, e);
             rel(e);
@@ -948,6 +1275,7 @@ out:
 void nw_connection_start(void *c) {
     if (!c || CN(c)->started) return;
     CN(c)->started = 1;
+    CN(c)->t_start = now_ms();
     retain((id)c);
     unsigned long t;
     if (!pthread_create(&t, 0, conn_thread, c)) pthread_detach(t); else { set_state((id)c, CS_FAILED, err_new(ED_POSIX, 35)); rel((id)c); }
@@ -960,14 +1288,147 @@ void nw_connection_cancel(void *c) {
 }
 void nw_connection_force_cancel(void *c) { if (c) CN(c)->force = 1; nw_connection_cancel(c); }
 void nw_connection_cancel_current_endpoint(void *c) { nw_connection_cancel(c); }
-void nw_connection_access_establishment_report(void *c, void *q, void *b) { (void)c; if (b) ((void (*)(void *, id))BLK(b)->invoke)(b, 0); (void)q; }
+
+/* ---------------------------------------------------------------- relatórios */
+/* estabelecimento: tempos medidos no fio da conexão (resolução, TCP e TLS) */
+typedef struct {
+    cx_class_t *isa; u64 duration, started_after, dns_ms, tcp_ms, tls_ms; int dns_count, dns_done, has_tls, attempts, udp;
+    id dns_ep, endpoint; int literal;
+} NWEstab_t;
+#define ES(o) ((NWEstab_t *)(o))
+/* uma resolução (nw_resolution_report_t) */
+typedef struct { cx_class_t *isa; int source, proto; u64 ms; u32 count; id ok_ep; } NWResol_t;
+#define RS(o) ((NWResol_t *)(o))
+static void es_dealloc(id s, SEL c) { rel(ES(s)->dns_ep); rel(ES(s)->endpoint); IMP sup = cx_lookup(&OS_nw_object_c, c); if (sup) ((void (*)(id, SEL))sup)(s, c); }
+static void rs_dealloc(id s, SEL c) { rel(RS(s)->ok_ep); IMP sup = cx_lookup(&OS_nw_object_c, c); if (sup) ((void (*)(id, SEL))sup)(s, c); }
+static int is_es(void *r) { return r && object_getClass((id)r) == &OS_nw_establishment_report_c; }
+static int is_rs(void *r) { return r && object_getClass((id)r) == &OS_nw_resolution_report_c; }
+typedef struct { void *blk; id rep; } erun_t;
+static void erun(void *x) { erun_t *e = x; ((void (*)(void *, id))BLK(e->blk)->invoke)(e->blk, e->rep); brel(e->blk); rel(e->rep); free(e); }
+/* o relatório só existe depois que a conexão ficou pronta; antes disso o bloco recebe NULL, como no macOS */
+void nw_connection_access_establishment_report(void *c, void *q, void *b) {
+    if (!b) return;
+    id r = 0;
+    if (c && CN(c)->t_ready) {
+        NWConn_t *n = CN(c);
+        r = nwnew(&OS_nw_establishment_report_c, sizeof(NWEstab_t));
+        ES(r)->duration = n->t_ready - n->t_start;
+        ES(r)->started_after = 0;                       /* uma tentativa só, que começa no start */
+        ES(r)->attempts = 0;
+        LK();
+        ES(r)->dns_done = n->dns_done; ES(r)->dns_count = n->dns_count; ES(r)->dns_ep = retain(n->dns_ep);
+        ULK();
+        ES(r)->dns_ms = n->dns_done ? n->t_dns1 - n->t_dns0 : 0;
+        u64 t0 = n->dns_done ? n->t_dns1 : n->t_start;
+        ES(r)->tcp_ms = n->t_tcp1 > t0 ? n->t_tcp1 - t0 : 0;
+        ES(r)->has_tls = n->t_tls1 != 0;
+        ES(r)->tls_ms = n->t_tls1 > n->t_tcp1 ? n->t_tls1 - n->t_tcp1 : 0;
+        ES(r)->endpoint = retain(n->endpoint);
+        ES(r)->udp = PA(n->params)->udp;
+    }
+    erun_t *e = calloc(1, sizeof *e); e->blk = bcopy_(b); e->rep = r;
+    dispatch_async_f(q ? q : dispatch_get_main_queue(), e, erun);
+}
+u64 nw_establishment_report_get_duration_milliseconds(void *r) { return is_es(r) ? ES(r)->duration : 0; }
+u64 nw_establishment_report_get_attempt_started_after_milliseconds(void *r) { return is_es(r) ? ES(r)->started_after : 0; }
+u32 nw_establishment_report_get_previous_attempt_count(void *r) { return is_es(r) ? (u32)ES(r)->attempts : 0; }
+/* o transporte do Network do mOS conecta direto (o proxy do sistema é do NSURLSession): sem proxy aqui */
+u8 nw_establishment_report_get_used_proxy(void *r) { (void)r; return 0; }
+u8 nw_establishment_report_get_proxy_configured(void *r) { (void)r; return 0; }
+id nw_establishment_report_copy_proxy_endpoint(void *r) { (void)r; return 0; }
+/* nw_report_resolution_source_t 1 = consulta, nw_report_resolution_protocol_t 1 = UDP (o resolvedor do kernel) */
+static id resol_of(void *r) {
+    id x = nwnew(&OS_nw_resolution_report_c, sizeof(NWResol_t));
+    RS(x)->source = 1; RS(x)->proto = 1; RS(x)->ms = ES(r)->dns_ms; RS(x)->count = (u32)ES(r)->dns_count; RS(x)->ok_ep = retain(ES(r)->dns_ep);
+    return x;
+}
+void nw_establishment_report_enumerate_resolutions(void *r, void *b) {
+    if (!is_es(r) || !b || !ES(r)->dns_done) return;
+    ((u8 (*)(void *, int, u64, u32, id, id))BLK(b)->invoke)(b, 1, ES(r)->dns_ms, (u32)ES(r)->dns_count, ES(r)->dns_ep, ES(r)->dns_ep);
+}
+void nw_establishment_report_enumerate_resolution_reports(void *r, void *b) {
+    if (!is_es(r) || !b || !ES(r)->dns_done) return;
+    id x = resol_of(r);
+    ((u8 (*)(void *, id))BLK(b)->invoke)(b, x);
+    rel(x);
+}
+/* protocolos na ordem de baixo para cima: TCP (ou UDP) e, se houve, TLS; o RTT do handshake não é medido à parte */
+void nw_establishment_report_enumerate_protocols(void *r, void *b) {
+    if (!is_es(r) || !b) return;
+    if (!((u8 (*)(void *, id, u64, u64))BLK(b)->invoke)(b, def_of(ES(r)->udp ? PR_UDP : PR_TCP), ES(r)->tcp_ms, ES(r)->tcp_ms)) return;
+    if (ES(r)->has_tls) ((u8 (*)(void *, id, u64, u64))BLK(b)->invoke)(b, def_of(PR_TLS), ES(r)->tls_ms, ES(r)->tcp_ms);
+}
+int nw_resolution_report_get_source(void *r) { return is_rs(r) ? RS(r)->source : 0; }
+u64 nw_resolution_report_get_milliseconds(void *r) { return is_rs(r) ? RS(r)->ms : 0; }
+u32 nw_resolution_report_get_endpoint_count(void *r) { return is_rs(r) ? RS(r)->count : 0; }
+id nw_resolution_report_copy_successful_endpoint(void *r) { return is_rs(r) ? retain(RS(r)->ok_ep) : 0; }
+id nw_resolution_report_copy_preferred_endpoint(void *r) { return is_rs(r) ? retain(RS(r)->ok_ep) : 0; }
+int nw_resolution_report_get_protocol(void *r) { return is_rs(r) ? RS(r)->proto : 0; }
+
+/* transferência: diferença dos contadores entre a criação e o collect. Um caminho só (o mOS não faz multipath).
+ * Bytes de transporte = bytes do app (o kernel não expõe os contadores do TCP); pacotes IP = datagramas, para UDP
+ * e WebSocket; RTT, retransmissão, duplicados e fora de ordem: o kernel não expõe, ficam 0. */
+enum { DT_COLLECTING = 1, DT_COLLECTED = 2 };
+const u32 _nw_data_transfer_report_all_paths = 0xFFFFFFFFu;
+typedef struct { cx_class_t *isa; id conn; int state; u64 t0, t1, rx0, tx0, rx1, tx1, rdg0, tdg0, rdg1, tdg1; id iface; } NWXfer_t;
+#define XF(o) ((NWXfer_t *)(o))
+static void xf_dealloc(id s, SEL c) { rel(XF(s)->conn); rel(XF(s)->iface); IMP sup = cx_lookup(&OS_nw_object_c, c); if (sup) ((void (*)(id, SEL))sup)(s, c); }
+static int is_xf(void *r) { return r && object_getClass((id)r) == &OS_nw_data_transfer_report_c; }
+id nw_connection_create_new_data_transfer_report(void *c) {
+    if (!c) return 0;
+    id r = nwnew(&OS_nw_data_transfer_report_c, sizeof(NWXfer_t));
+    NWConn_t *n = CN(c);
+    XF(r)->conn = retain((id)c); XF(r)->state = DT_COLLECTING; XF(r)->t0 = now_ms();
+    LK(); XF(r)->rx0 = n->rx_app; XF(r)->tx0 = n->tx_app; XF(r)->rdg0 = n->rx_dg; XF(r)->tdg0 = n->tx_dg; ULK();
+    return r;
+}
+int nw_data_transfer_report_get_state(void *r) { return is_xf(r) ? XF(r)->state : 0; }
+static void xrun(void *x) { erun_t *e = x; ((void (*)(void *, id))BLK(e->blk)->invoke)(e->blk, e->rep); brel(e->blk); rel(e->rep); free(e); }
+void nw_data_transfer_report_collect(void *r, void *q, void *b) {
+    if (!is_xf(r)) return;
+    if (XF(r)->state == DT_COLLECTING) {
+        NWConn_t *n = CN(XF(r)->conn);
+        LK();
+        XF(r)->rx1 = n->rx_app; XF(r)->tx1 = n->tx_app; XF(r)->rdg1 = n->rx_dg; XF(r)->tdg1 = n->tx_dg;
+        id path = retain(n->path);
+        ULK();
+        XF(r)->t1 = now_ms();
+        for (int i = 0; path && i < PT(path)->nifs; i++)
+            if (!IFC(PT(path)->ifs[i])->f.loopback || i == PT(path)->nifs - 1) { XF(r)->iface = retain(PT(path)->ifs[i]); break; }
+        rel(path);
+        XF(r)->state = DT_COLLECTED;
+        rel(XF(r)->conn); XF(r)->conn = 0;
+    }
+    if (!b) return;
+    erun_t *e = calloc(1, sizeof *e); e->blk = bcopy_(b); e->rep = retain((id)r);
+    dispatch_async_f(q ? q : dispatch_get_main_queue(), e, xrun);
+}
+static int xf_ok(void *r, u32 i) { return is_xf(r) && XF(r)->state == DT_COLLECTED && (i == 0 || i == 0xFFFFFFFFu); }
+u64 nw_data_transfer_report_get_duration_milliseconds(void *r) { return is_xf(r) && XF(r)->state == DT_COLLECTED ? XF(r)->t1 - XF(r)->t0 : 0; }
+u32 nw_data_transfer_report_get_path_count(void *r) { return is_xf(r) && XF(r)->state == DT_COLLECTED ? 1 : 0; }
+u64 nw_data_transfer_report_get_received_application_byte_count(void *r, u32 i) { return xf_ok(r, i) ? XF(r)->rx1 - XF(r)->rx0 : 0; }
+u64 nw_data_transfer_report_get_sent_application_byte_count(void *r, u32 i) { return xf_ok(r, i) ? XF(r)->tx1 - XF(r)->tx0 : 0; }
+u64 nw_data_transfer_report_get_received_transport_byte_count(void *r, u32 i) { return nw_data_transfer_report_get_received_application_byte_count(r, i); }
+u64 nw_data_transfer_report_get_sent_transport_byte_count(void *r, u32 i) { return nw_data_transfer_report_get_sent_application_byte_count(r, i); }
+u64 nw_data_transfer_report_get_received_ip_packet_count(void *r, u32 i) { return xf_ok(r, i) ? XF(r)->rdg1 - XF(r)->rdg0 : 0; }
+u64 nw_data_transfer_report_get_sent_ip_packet_count(void *r, u32 i) { return xf_ok(r, i) ? XF(r)->tdg1 - XF(r)->tdg0 : 0; }
+u64 nw_data_transfer_report_get_received_transport_duplicate_byte_count(void *r, u32 i) { (void)r; (void)i; return 0; }
+u64 nw_data_transfer_report_get_received_transport_out_of_order_byte_count(void *r, u32 i) { (void)r; (void)i; return 0; }
+u64 nw_data_transfer_report_get_sent_transport_retransmitted_byte_count(void *r, u32 i) { (void)r; (void)i; return 0; }
+u64 nw_data_transfer_report_get_transport_smoothed_rtt_milliseconds(void *r, u32 i) { (void)r; (void)i; return 0; }
+u64 nw_data_transfer_report_get_transport_minimum_rtt_milliseconds(void *r, u32 i) { (void)r; (void)i; return 0; }
+u64 nw_data_transfer_report_get_transport_rtt_variance(void *r, u32 i) { (void)r; (void)i; return 0; }
+id nw_data_transfer_report_copy_path_interface(void *r, u32 i) { return xf_ok(r, i) && i != 0xFFFFFFFFu ? retain(XF(r)->iface) : 0; }
+/* nw_interface_radio_type_unknown: o driver Wi-Fi do mOS não informa o padrão do rádio */
+int nw_data_transfer_report_get_path_radio_type(void *r, u32 i) { (void)r; (void)i; return 0; }
 
 /* ---------------------------------------------------------------- listener */
 enum { LS_INVALID, LS_WAITING, LS_READY, LS_FAILED, LS_CANCELLED };
-typedef struct { cx_class_t *isa; id params; void *queue, *state_h, *conn_h, *adv_h; int fd, port, state, cancel, started, limit; } NWListener_t;
+typedef struct { cx_class_t *isa; id params; void *queue, *state_h, *conn_h, *adv_h, *group_h; int fd, port, state, cancel, started, limit, pre_fd; } NWListener_t;
 #define LI(o) ((NWListener_t *)(o))
 static void li_dealloc(id s, SEL c) {
-    rel(LI(s)->params); brel(LI(s)->state_h); brel(LI(s)->conn_h); brel(LI(s)->adv_h);
+    rel(LI(s)->params); brel(LI(s)->state_h); brel(LI(s)->conn_h); brel(LI(s)->adv_h); brel(LI(s)->group_h);
+    if (!LI(s)->started && LI(s)->pre_fd >= 0) close(LI(s)->pre_fd);
     if (LI(s)->queue) dispatch_release(LI(s)->queue);
     IMP sup = cx_lookup(&OS_nw_object_c, c); if (sup) ((void (*)(id, SEL))sup)(s, c);
 }
@@ -978,10 +1439,28 @@ static id listener_new(const char *port, void *params) {
     LI(l)->port = port ? atoi(port) : 0;
     LI(l)->fd = -1;
     LI(l)->limit = -1;
+    LI(l)->pre_fd = -1;
     return l;
 }
 id nw_listener_create(void *params) { id l = listener_new(0, params); if (l && PA(LI(l)->params)->local) LI(l)->port = EP(PA(LI(l)->params)->local)->port; return l; }
 id nw_listener_create_with_port(const char *port, void *params) { return listener_new(port, params); }
+/* socket aberto pelo launchd (chave Sockets do plist do job): launch_activate_socket; sem ele, NULL */
+int launch_activate_socket(const char *name, int **fds, size_t *cnt);
+id nw_listener_create_with_launchd_key(void *params, const char *key) {
+    if (!params || !key) return 0;
+    int *fds = 0; size_t n = 0;
+    if (launch_activate_socket(key, &fds, &n) || !n) { free(fds); return 0; }
+    id l = listener_new(0, params);
+    LI(l)->pre_fd = fds[0];
+    for (size_t i = 1; i < n; i++) close(fds[i]);
+    free(fds);
+    return l;
+}
+/* listener de fluxos de entrada sobre uma conexão multiplexada (QUIC, HTTP/2): o mOS não tem transporte
+ * multiplexado no Network, e o macOS devolve NULL quando a conexão não é de um protocolo assim */
+id nw_listener_create_with_connection(void *conn, void *params) { (void)conn; (void)params; return 0; }
+/* grupos de entrada só nascem de protocolos multiplexados; o bloco fica guardado */
+void nw_listener_set_new_connection_group_handler(void *l, void *b) { if (!l) return; brel(LI(l)->group_h); LI(l)->group_h = bcopy_(b); }
 void nw_listener_set_queue(void *l, void *q) { if (!l) return; if (q) dispatch_retain(q); if (LI(l)->queue) dispatch_release(LI(l)->queue); LI(l)->queue = q; }
 void nw_listener_set_state_changed_handler(void *l, void *b) { if (!l) return; brel(LI(l)->state_h); LI(l)->state_h = bcopy_(b); }
 void nw_listener_set_new_connection_handler(void *l, void *b) { if (!l) return; brel(LI(l)->conn_h); LI(l)->conn_h = bcopy_(b); }
@@ -1014,10 +1493,14 @@ static void *listener_thread(void *arg) {
     if (PA(L->params)->local && EP(PA(L->params)->local)->type == EP_ADDRESS && EP(PA(L->params)->local)->sa[1] == 2) {
         memset(sa, 0, sizeof sa); memcpy(sa, EP(PA(L->params)->local)->sa, 16); sa[2] = (u8)(L->port >> 8); sa[3] = (u8)L->port;
     }
-    L->fd = socket(sa[1], udp ? 2 : 1, udp ? 17 : 6);
-    int one = 1;
-    if (L->fd >= 0 && PA(L->params)->reuse) setsockopt(L->fd, 0xffff, 4, &one, sizeof one);       /* SO_REUSEADDR */
-    if (L->fd < 0 || bind(L->fd, sa, sa[0]) || (!udp && listen(L->fd, 16))) {
+    int one = 1, from_ld = L->pre_fd >= 0;
+    if (from_ld) {
+        L->fd = L->pre_fd; L->pre_fd = -1;          /* do launchd: já vem ligado à porta */
+    } else {
+        L->fd = socket(sa[1], udp ? 2 : 1, udp ? 17 : 6);
+        if (L->fd >= 0 && PA(L->params)->reuse) setsockopt(L->fd, 0xffff, 4, &one, sizeof one);       /* SO_REUSEADDR */
+    }
+    if (L->fd < 0 || (!from_ld && bind(L->fd, sa, sa[0])) || (!udp && listen(L->fd, 16))) {
         lstate(l, LS_FAILED, err_new(ED_POSIX, *__error() ? *__error() : 48));
         if (L->fd >= 0) close(L->fd);
         rel(l);
@@ -1074,6 +1557,7 @@ void nw_listener_start(void *l) {
 void nw_listener_cancel(void *l) { if (l) LI(l)->cancel = 1; }
 
 /* ---------------------------------------------------------------- registro das classes */
+void cx_nw_ext_init(void);
 void cx_nw_init(void) { nw_init_classes(); }       /* chamado no início do processo (nsurlsession.c): os contextos globais já valem */
 static void nw_init_classes(void) {
     if (g_ready) return;
@@ -1087,7 +1571,8 @@ static void nw_init_classes(void) {
         D(OS_nw_connection, NWConn_t); D(OS_nw_listener, NWListener_t); D(OS_nw_path, NWPath_t); D(OS_nw_path_monitor, NWMonitor_t);
         D(OS_nw_interface, NWIface_t); D(OS_nw_content_context, NWCtx_t); D(OS_nw_error, NWError_t);
         D(OS_sec_protocol_options, SecOpts_t); D(OS_sec_protocol_metadata, SecMeta_t);
-        D(OS_nw_ws_request, NWDef_t); D(OS_nw_ws_response, NWDef_t);
+        D(OS_nw_ws_request, NWWsReq_t); D(OS_nw_ws_response, NWWsResp_t);
+        D(OS_nw_establishment_report, NWEstab_t); D(OS_nw_resolution_report, NWResol_t); D(OS_nw_data_transfer_report, NWXfer_t);
 #undef D
         cx_add_method(&OS_nw_endpoint_c, "dealloc", (void *)ep_dealloc); cx_add_method(&OS_nw_endpoint_c, "description", (void *)ep_desc);
         cx_add_method(&OS_nw_protocol_options_c, "dealloc", (void *)po_dealloc);
@@ -1101,10 +1586,17 @@ static void nw_init_classes(void) {
         cx_add_method(&OS_nw_connection_c, "dealloc", (void *)cn_dealloc);
         cx_add_method(&OS_nw_listener_c, "dealloc", (void *)li_dealloc);
         cx_add_method(&OS_nw_error_c, "description", (void *)err_desc);
+        cx_add_method(&OS_nw_protocol_metadata_c, "dealloc", (void *)md_dealloc);
+        cx_add_method(&OS_nw_ws_request_c, "dealloc", (void *)wrq_dealloc);
+        cx_add_method(&OS_nw_ws_response_c, "dealloc", (void *)wrs_dealloc);
+        cx_add_method(&OS_nw_establishment_report_c, "dealloc", (void *)es_dealloc);
+        cx_add_method(&OS_nw_resolution_report_c, "dealloc", (void *)rs_dealloc);
+        cx_add_method(&OS_nw_data_transfer_report_c, "dealloc", (void *)xf_dealloc);
         __sync_synchronize();
         g_ready = 1;
     }
     ULK();
+    cx_nw_ext_init();           /* classes de nwnet_ext.c e o contexto de privacidade padrão */
     if (!_nw_content_context_default_message) {
         id a = nw_content_context_create("default_message"); CT(a)->is_final = 0;
         id b = nw_content_context_create("final_send"); CT(b)->is_final = 1;

@@ -131,7 +131,7 @@ typedef struct { int page; double r[4]; char *uri; char *dest; } pw_link;
 typedef struct {
     int id, parent, page;
     const char *type;
-    char *alt, *actual, *title, *lang;
+    char *alt, *actual, *title, *lang, *exp;
     int *kid; int nkid;                  /* > 0: MCID + 1 (na página do elemento); < 0: −(elemento + 1) */
     int *kpage;
 } pw_elem_t;
@@ -167,6 +167,14 @@ typedef struct pdfw {
     int *pmc; int npmc;                  /* MCID → elemento, da página atual */
     int *ptree; int nptree;              /* StructParents da página k → array de MCIDs (obj) */
     int closed;
+    /* tags da API nova (CGPDFStructureElement / CGPDFMarkedContentItem): os MCIDs da página apontam para um item
+     * (pmc < 0: −(item + 1)), e o elemento dono do item só se sabe no fechamento; por isso o array MCID → elemento
+     * de cada página (o da ParentTree) é escrito no pw_close, com o id reservado no fim da página */
+    void **items; int nitems, capitems;  /* itens de marked content do documento (retidos) */
+    void **roots; int nroots, caproots;  /* filhos da raiz da estrutura (retidos) */
+    int nm_open, nm_item;                /* sequência aberta: 0 nenhuma, 1 estrutural (item nm_item), 2 não estrutural */
+    struct { int pid, n; int *map; } *ptd; int nptd;
+    u32 serial;                          /* identifica o documento nos itens (o ponteiro pode ser reaproveitado) */
 } pdfw;
 
 static pbuf *pw_out(pdfw *w) { return w->nlayer ? w->lstack[w->nlayer - 1] : &w->page; }
@@ -799,6 +807,7 @@ static void pw_el_addkid(pw_elem_t *e, int kid, int page) {
 }
 /* abre um trecho de marked content para o elemento e (MCID novo na página) */
 static void pw_mc_open(pdfw *w, int e) {
+    if (w->nm_open) return;             /* sequência da API nova aberta: a tag antiga volta no fim dela */
     pbuf *out = pw_out(w);
     int mc = w->mcid++;
     pb_s(out, "/"); pb_s(out, w->el[e].type); pb_s(out, " <</MCID "); pb_int(out, mc); pb_s(out, ">> BDC\n");
@@ -909,6 +918,7 @@ void CGPDFContextEndPage(void *c) {
     pw_flush(o);
     while (w->nlayer) pw_layer_end(o);
     pw_mc_close(w);
+    if (w->nm_open) { pb_s(&w->page, "EMC\n"); w->nm_open = 0; }   /* sequência da API nova não atravessa a página */
     while (w->qdepth > 0) { pb_s(&w->page, "Q\n"); w->qdepth--; }
     pb_s(&w->page, "Q\n");
     int cid = pw_newid(w);
@@ -928,22 +938,22 @@ void CGPDFContextEndPage(void *c) {
         free(a.b);
         pb_ref(&annots, aid); pb_sp(&annots);
     }
-    /* estrutura: array MCID → elemento da página */
+    /* estrutura: array MCID → elemento da página (id reservado aqui, escrito no pw_close: pw_ptree_write) */
     int sp = -1;
     if (w->npmc) {
         int *n = realloc(w->ptree, (size_t)(w->nptree + 1) * sizeof *n);
-        if (n) {
-            w->ptree = n;
+        void *d = realloc(w->ptd, (size_t)(w->nptd + 1) * sizeof *w->ptd);
+        if (d) w->ptd = d;
+        int *map = malloc((size_t)w->npmc * sizeof *map);
+        if (n) w->ptree = n;
+        if (n && d && map) {
             int pid = pw_newid(w);
             sp = w->nptree;
-            pbuf a = {0};
-            pb_s(&a, "[");
-            for (int i = 0; i < w->npmc; i++) { if (w->el[w->pmc[i]].id) pb_ref(&a, w->el[w->pmc[i]].id); else pb_s(&a, "null"); pb_sp(&a); }
-            pb_s(&a, "]");
-            pw_obj(w, pid, &a);
-            free(a.b);
+            memcpy(map, w->pmc, (size_t)w->npmc * sizeof *map);
+            w->ptd[w->nptd].pid = pid; w->ptd[w->nptd].n = w->npmc; w->ptd[w->nptd].map = map;
+            w->nptd++;
             w->ptree[w->nptree++] = pid;
-        }
+        } else free(map);
     }
     pbuf p = {0};
     pb_s(&p, "<< /Type /Page /Parent "); pb_ref(&p, w->pages_id);
@@ -1062,6 +1072,274 @@ void CGPDFContextEndTag(void *c) {
 }
 void CGPDFContextSetIDTree(void *c, id tree) { (void)c; (void)tree; }          /* árvore de IDs: a do PDF de estrutura já sai pelos elementos */
 void CGPDFContextSetPageTagStructureTree(void *c, id tree) { (void)c; (void)tree; }
+
+/* ---------------------------------------------------------------- tags: API nova (CGPDFStructureElement.h)
+ * A árvore é montada pelo app fora do contexto: CGPDFStructureElementCreate cria o elemento, os itens de marked
+ * content saem de CGPDFContextBeginMarkedContentSequence (um MCID novo na página) e o elemento vira filho da raiz
+ * em CGPDFContextAddStructureTreeRootChild. No fechamento (pw_roots_flatten) os elementos alcançáveis da raiz viram
+ * entradas de w->el, as mesmas da API antiga, e cada MCID passa a apontar para o elemento que recebeu o item.
+ * Referência de objeto (BeginObjectReference): o mOS não escreve um /OBJR (o gravador não guarda o número do objeto
+ * desenhado); o objeto fica num marked content /Figure com MCID, e o item entra no elemento como um /MCR comum. */
+#define PSE_MAGIC 0x50534545u
+#define PMCI_MAGIC 0x504D4349u
+typedef struct cgpse {
+    cx_class_t *isa; u32 magic;
+    int type;
+    char *txt[5];                        /* título, idioma, texto alternativo, expansão, texto real */
+    void **kid; u8 *kk; int nkid, capkid;   /* kk: 0 elemento, 1 item */
+    struct cgpse *parent;                /* referência fraca (o pai retém o filho) */
+} cgpse_t;
+typedef struct { cx_class_t *isa; u32 magic; u32 serial; int page, mcid, el, owned; } cgmci_t;
+static cx_class_t pse_c, pse_m, pmci_c, pmci_m;
+static int pse_ready;
+static u32 pw_serials;
+static void pse_dealloc(id self, SEL s) {
+    (void)s;
+    cgpse_t *e = (cgpse_t *)self;
+    for (int i = 0; i < e->nkid; i++) {
+        if (!e->kk[i]) ((cgpse_t *)e->kid[i])->parent = 0;
+        objc_release((id)e->kid[i]);
+    }
+    free(e->kid); free(e->kk);
+    for (int i = 0; i < 5; i++) free(e->txt[i]);
+    e->magic = 0;
+    cx_object_free(self);
+}
+static void pmci_dealloc(id self, SEL s) { (void)s; ((cgmci_t *)self)->magic = 0; cx_object_free(self); }
+static u64 pse_tid(id self, SEL s) { (void)self; (void)s; return 0x2BA; }
+static u64 pmci_tid(id self, SEL s) { (void)self; (void)s; return 0x2BB; }
+static int pse_classes(void) {
+    if (pse_ready) return 1;
+    cx_class_t *ns = cx_class_named("NSObject");
+    if (!ns) return 0;
+    cx_define_class(&pse_c, &pse_m, "CGPDFStructureElement", ns, (u32)(sizeof(cgpse_t) - sizeof(void *)));
+    cx_define_class(&pmci_c, &pmci_m, "CGPDFMarkedContentItem", ns, (u32)(sizeof(cgmci_t) - sizeof(void *)));
+    cx_add_method(&pse_c, "dealloc", (void *)pse_dealloc);
+    cx_add_method(&pmci_c, "dealloc", (void *)pmci_dealloc);
+    cx_add_method(&pse_c, "_cfTypeID", (void *)pse_tid);
+    cx_add_method(&pmci_c, "_cfTypeID", (void *)pmci_tid);
+    pse_ready = 1;
+    return 1;
+}
+static cgpse_t *as_pse(const void *p) { const cgpse_t *e = p; return e && e->magic == PSE_MAGIC ? (cgpse_t *)e : 0; }
+static cgmci_t *as_pmci(const void *p) { const cgmci_t *m = p; return m && m->magic == PMCI_MAGIC ? (cgmci_t *)m : 0; }
+u64 CGPDFStructureElementGetTypeID(void) { return 0x2BA; }
+u64 CGPDFMarkedContentItemGetTypeID(void) { return 0x2BB; }
+
+/* nome do tipo no PDF (ISO 32000-1 14.8.4); os não estruturais (900 em diante) são o nome do marked content */
+const char *CGPDFTagTypeGetName(int t) {
+    if (t == 800) return "OBJR";
+    if (t == 900) return "Artifact";
+    const char *n = pw_tag_name(t);
+    return strcmp(n, "Span") || t == 500 ? n : 0;          /* pw_tag_name cai em "Span" para valor desconhecido */
+}
+static int pw_struct_type(int t) { return t >= 100 && t < 800 && CGPDFTagTypeGetName(t) != 0; }
+
+void *CGPDFStructureElementCreate(int type) {
+    if (!pw_struct_type(type) || !pse_classes()) return 0;
+    cgpse_t *e = (cgpse_t *)cx_alloc_instance(&pse_c);
+    if (!e) return 0;
+    e->magic = PSE_MAGIC;
+    e->type = type;
+    return e;
+}
+void *CGPDFStructureElementRetain(void *e) { if (as_pse(e)) objc_retain((id)e); return e; }
+void CGPDFStructureElementRelease(void *e) { if (as_pse(e)) objc_release((id)e); }
+void *CGPDFMarkedContentItemRetain(void *m) { if (as_pmci(m)) objc_retain((id)m); return m; }
+void CGPDFMarkedContentItemRelease(void *m) { if (as_pmci(m)) objc_release((id)m); }
+static void pse_set(void *e, int i, id s) {
+    cgpse_t *x = as_pse(e);
+    if (!x) return;
+    char *d = pw_cfstr_dup(s);
+    if (s && !d) return;
+    free(x->txt[i]);
+    x->txt[i] = d;
+}
+void CGPDFStructureElementSetTitle(void *e, id s) { pse_set(e, 0, s); }
+void CGPDFStructureElementSetLanguageIdentifier(void *e, id s) { pse_set(e, 1, s); }
+void CGPDFStructureElementSetAlternativeText(void *e, id s) { pse_set(e, 2, s); }
+void CGPDFStructureElementSetExpansionText(void *e, id s) { pse_set(e, 3, s); }
+void CGPDFStructureElementSetActualText(void *e, id s) { pse_set(e, 4, s); }
+static int pse_addkid(cgpse_t *e, void *k, u8 kind) {
+    if (e->nkid == e->capkid) {
+        int cp = e->capkid ? e->capkid * 2 : 8;
+        void **n = realloc(e->kid, (size_t)cp * sizeof *n);
+        if (!n) return 0;
+        e->kid = n;
+        u8 *m = realloc(e->kk, (size_t)cp);
+        if (!m) return 0;
+        e->kk = m;
+        e->capkid = cp;
+    }
+    objc_retain((id)k);
+    e->kid[e->nkid] = k;
+    e->kk[e->nkid++] = kind;
+    return 1;
+}
+enum { pw_paramErr = -50, pw_memFullErr = -108 };
+/* um elemento tem um pai só, e não pode virar filho de um descendente dele */
+i32 CGPDFStructureElementAddStructureElement(void *e, void *child) {
+    cgpse_t *p = as_pse(e), *c = as_pse(child);
+    if (!p || !c || c->parent) return pw_paramErr;
+    for (cgpse_t *a = p; a; a = a->parent) if (a == c) return pw_paramErr;
+    if (!pse_addkid(p, c, 0)) return pw_memFullErr;
+    c->parent = p;
+    return 0;
+}
+/* o item vai para um elemento só ("must be added to a single CGPDFStructureElementRef") */
+i32 CGPDFStructureElementAddMarkedContentItem(void *e, void *item) {
+    cgpse_t *p = as_pse(e);
+    cgmci_t *m = as_pmci(item);
+    if (!p || !m || m->owned) return pw_paramErr;
+    if (!pse_addkid(p, m, 1)) return pw_memFullErr;
+    m->owned = 1;
+    return 0;
+}
+
+static pdfw *pw_of(void *c, cgobj_t **out) {
+    cgobj_t *o = as_kind(c, CGK_BM);
+    if (out) *out = o;
+    pdfw *w = o ? o->pdf : 0;
+    if (w && !w->serial) w->serial = ++pw_serials;
+    return w;
+}
+/* abre o marked content de um item novo: tag, MCID da página, e o MCID passa a apontar para o item */
+static void *pw_item_open(cgobj_t *o, pdfw *w, const char *tag) {
+    if (!w->in_page || w->closed || w->nm_open || !pse_classes()) return 0;
+    if (w->nitems == w->capitems) {
+        int cp = w->capitems ? w->capitems * 2 : 32;
+        void **n = realloc(w->items, (size_t)cp * sizeof *n);
+        if (!n) return 0;
+        w->items = n; w->capitems = cp;
+    }
+    int mc = w->mcid;
+    int *pm = realloc(w->pmc, (size_t)(mc + 1) * sizeof *pm);
+    if (!pm) return 0;
+    w->pmc = pm;
+    cgmci_t *m = (cgmci_t *)cx_alloc_instance(&pmci_c);
+    if (!m) return 0;
+    m->magic = PMCI_MAGIC;
+    m->serial = w->serial;
+    m->page = w->npages;
+    m->mcid = mc;
+    m->el = -1;
+    pw_flush(o);
+    pw_mc_close(w);                      /* tag da API antiga aberta: fecha aqui e reabre no End */
+    pbuf *out = pw_out(w);
+    pb_s(out, "/"); pb_s(out, tag); pb_s(out, " <</MCID "); pb_int(out, mc); pb_s(out, ">> BDC\n");
+    w->mcid++;
+    w->items[w->nitems] = objc_retain((id)m);    /* o documento guarda um; o outro é do chamador (Create) */
+    w->pmc[mc] = -(w->nitems + 1);
+    w->npmc = mc + 1;
+    w->nitems++;
+    w->nm_open = 1;
+    w->nm_item = w->nitems - 1;
+    return m;
+}
+static void pw_seq_end(cgobj_t *o, pdfw *w) {
+    if (!w->in_page || !w->nm_open) return;
+    pw_flush(o);
+    pb_s(pw_out(w), "EMC\n");
+    w->nm_open = 0;
+    if (w->ntag) pw_mc_open(w, w->tagstk[w->ntag - 1]);
+}
+void *CGPDFContextBeginMarkedContentSequence(void *c, int type) {
+    cgobj_t *o;
+    pdfw *w = pw_of(c, &o);
+    if (!w || !pw_struct_type(type)) return 0;
+    return pw_item_open(o, w, CGPDFTagTypeGetName(type));
+}
+void CGPDFContextBeginNonStructuralMarkedContentSequence(void *c, int type) {
+    cgobj_t *o;
+    pdfw *w = pw_of(c, &o);
+    if (!w || !w->in_page || w->nm_open || type != 900) return;   /* só CGPDFTagTypeArtifact é válido aqui */
+    pw_flush(o);
+    pw_mc_close(w);
+    pb_s(pw_out(w), "/Artifact BMC\n");
+    w->nm_open = 2;
+}
+void CGPDFContextEndMarkedContentSequence(void *c) {
+    cgobj_t *o;
+    pdfw *w = pw_of(c, &o);
+    if (w) pw_seq_end(o, w);
+}
+void *CGPDFContextBeginObjectReference(void *c) {
+    cgobj_t *o;
+    pdfw *w = pw_of(c, &o);
+    return w ? pw_item_open(o, w, "Figure") : 0;
+}
+void CGPDFContextEndObjectReference(void *c) { CGPDFContextEndMarkedContentSequence(c); }
+i32 CGPDFContextAddStructureTreeRootChild(void *c, void *e) {
+    pdfw *w = pw_of(c, 0);
+    cgpse_t *x = as_pse(e);
+    if (!w || !x || w->closed) return pw_paramErr;
+    for (int i = 0; i < w->nroots; i++) if (w->roots[i] == x) return pw_paramErr;
+    if (w->nroots == w->caproots) {
+        int cp = w->caproots ? w->caproots * 2 : 8;
+        void **n = realloc(w->roots, (size_t)cp * sizeof *n);
+        if (!n) return pw_memFullErr;
+        w->roots = n; w->caproots = cp;
+    }
+    w->roots[w->nroots++] = objc_retain((id)x);
+    return 0;
+}
+/* elemento da API nova → entrada de w->el (recursivo; a profundidade é limitada como a pilha de tags) */
+static void pw_se_flatten(pdfw *w, cgpse_t *se, int parent, int depth) {
+    if (depth > 64) return;
+    if (w->nel + 1 > w->capel) {
+        int cp = w->capel ? w->capel * 2 : 32;
+        pw_elem_t *n = realloc(w->el, (size_t)cp * sizeof *n);
+        if (!n) return;
+        w->el = n; w->capel = cp;
+    }
+    int e = w->nel++;
+    pw_elem_t *el = &w->el[e];
+    memset(el, 0, sizeof *el);
+    el->type = CGPDFTagTypeGetName(se->type);
+    el->parent = parent;
+    el->page = -1;
+    el->id = pw_newid(w);
+    char **dst[5] = {&el->title, &el->lang, &el->alt, &el->exp, &el->actual};
+    for (int i = 0; i < 5; i++)
+        if (dst[i] && se->txt[i]) {
+            size_t n = strlen(se->txt[i]);
+            char *d = malloc(n + 1);
+            if (d) { memcpy(d, se->txt[i], n + 1); *dst[i] = d; }
+        }
+    if (parent >= 0) pw_el_addkid(&w->el[parent], -(e + 1), 0);
+    for (int k = 0; k < se->nkid; k++) {
+        if (!se->kk[k]) { pw_se_flatten(w, (cgpse_t *)se->kid[k], e, depth + 1); continue; }
+        cgmci_t *m = se->kid[k];
+        if (m->serial != w->serial) continue;          /* item de outro documento */
+        pw_el_addkid(&w->el[e], m->mcid + 1, m->page);
+        m->el = e;
+        if (w->el[e].page < 0) w->el[e].page = m->page;
+    }
+    if (w->el[e].page < 0) w->el[e].page = 0;
+}
+static void pw_roots_flatten(pdfw *w) {
+    for (int i = 0; i < w->nroots; i++) pw_se_flatten(w, (cgpse_t *)w->roots[i], -1, 0);
+}
+/* os arrays MCID → elemento de cada página (ParentTree), com os ids reservados no fim da página */
+static void pw_ptree_write(pdfw *w) {
+    for (int p = 0; p < w->nptd; p++) {
+        pbuf a = {0};
+        pb_s(&a, "[");
+        for (int i = 0; i < w->ptd[p].n; i++) {
+            int v = w->ptd[p].map[i], id = 0;
+            if (v >= 0 && v < w->nel) id = w->el[v].id;
+            else if (v < 0 && -v - 1 < w->nitems) {
+                cgmci_t *m = w->items[-v - 1];
+                if (m->el >= 0 && m->el < w->nel) id = w->el[m->el].id;
+            }
+            if (id) pb_ref(&a, id); else pb_s(&a, "null");
+            pb_sp(&a);
+        }
+        pb_s(&a, "]");
+        pw_obj(w, w->ptd[p].pid, &a);
+        free(a.b);
+    }
+}
 
 /* ---------------------------------------------------------------- fechamento */
 static int pw_outline_items(pdfw *w, id arr, int parent, int *first, int *last, int *count);
@@ -1198,6 +1476,8 @@ static void pw_close(cgobj_t *o) {
     pw_obj(w, w->pages_id, &p);
     free(p.b);
     /* estrutura */
+    pw_roots_flatten(w);
+    pw_ptree_write(w);
     int stroot = 0;
     if (w->nel) {
         stroot = pw_newid(w);
@@ -1213,6 +1493,7 @@ static void pw_close(cgobj_t *o) {
             if (el->actual) { pb_s(&b, " /ActualText "); pw_text(w, &b, el->id, el->actual); }
             if (el->title) { pb_s(&b, " /T "); pw_text(w, &b, el->id, el->title); }
             if (el->lang) { pb_s(&b, " /Lang "); pw_text(w, &b, el->id, el->lang); }
+            if (el->exp) { pb_s(&b, " /E "); pw_text(w, &b, el->id, el->exp); }
             pb_s(&b, " /K [");
             for (int k = 0; k < el->nkid; k++) {
                 int v = el->kid[k];
@@ -1385,8 +1666,14 @@ static void pw_free(pdfw *w) {
     free(w->dests);
     for (int i = 0; i < w->nlinks; i++) { free(w->links[i].uri); free(w->links[i].dest); }
     free(w->links);
-    for (int i = 0; i < w->nel; i++) { free(w->el[i].kid); free(w->el[i].kpage); free(w->el[i].alt); free(w->el[i].actual); free(w->el[i].title); free(w->el[i].lang); }
+    for (int i = 0; i < w->nel; i++) { free(w->el[i].kid); free(w->el[i].kpage); free(w->el[i].alt); free(w->el[i].actual); free(w->el[i].title); free(w->el[i].lang); free(w->el[i].exp); }
     free(w->el); free(w->pmc); free(w->ptree);
+    for (int i = 0; i < w->nptd; i++) free(w->ptd[i].map);
+    free(w->ptd);
+    for (int i = 0; i < w->nitems; i++) objc_release((id)w->items[i]);
+    free(w->items);
+    for (int i = 0; i < w->nroots; i++) objc_release((id)w->roots[i]);
+    free(w->roots);
     for (int i = 0; i < w->nlayer; i++) { free(w->lstack[i]->b); free(w->lstack[i]); }
     if (w->outline) CFRelease(w->outline);
     if (w->xmp) CFRelease(w->xmp);

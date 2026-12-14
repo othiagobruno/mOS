@@ -1,5 +1,5 @@
 /*
- * mOS libSystem: AVMakeRectWithAspectRatioInsideRect, MTAudioProcessingTap e BNNSCopy,
+ * mOS libSystem: AVMakeRectWithAspectRatioInsideRect, MTAudioProcessingTap (com o formato preferido) e BNNSCopy,
  * que o WhatsApp 2.26.45.13 importa (machocheck, 10 nov. 2026).
  */
 #ifdef WA_MEDIA_HOST
@@ -36,7 +36,7 @@ typedef struct {
     void (*unprepare)(void *tap);
     void (*process)(void *tap, long frames, u32 flags, void *bufferList, long *framesOut, u32 *flagsOut);
 } mt_cb_t;
-typedef struct { u32 magic; mt_cb_t cb; void *storage; u32 flags; int refs; } mt_tap_t;
+typedef struct { u32 magic; mt_cb_t cb; void *storage; u32 flags; int refs; int has_pref; unsigned char pref[40]; } mt_tap_t;
 #define MT_MAGIC 0x4D545450u
 int MTAudioProcessingTapCreate(void *alloc, const mt_cb_t *cb, u32 flags, void **out) {
     mt_tap_t *t;
@@ -50,6 +50,31 @@ int MTAudioProcessingTapCreate(void *alloc, const mt_cb_t *cb, u32 flags, void *
     *out = t;
     return 0;
 }
+/* O formato preferido (macOS 27) só vale se for PCM linear; ele fica no tap como o AudioStreamBasicDescription
+ * (40 bytes) para o pipeline que preparar o tap. O CMAudioFormatDescription não fica preso ao tap. */
+#ifndef WA_MEDIA_HOST
+const void *CMAudioFormatDescriptionGetStreamBasicDescription(void *d);
+#endif
+int MTAudioProcessingTapCreateWithPreferredFormat(void *alloc, const mt_cb_t *cb, u32 flags, void *preferredFormat, void **out) {
+    const unsigned char *asbd = 0;
+    if (out) *out = 0;
+    if (preferredFormat) {
+#ifndef WA_MEDIA_HOST
+        asbd = CMAudioFormatDescriptionGetStreamBasicDescription(preferredFormat);
+#else
+        asbd = preferredFormat;   /* teste de host: o próprio AudioStreamBasicDescription */
+#endif
+        u32 fmt;
+        if (!asbd) return -50;
+        memcpy(&fmt, asbd + 8, 4);   /* mFormatID, depois de mSampleRate */
+        if (fmt != 0x6C70636Du) return -50;   /* 'lpcm' */
+    }
+    int rc = MTAudioProcessingTapCreate(alloc, cb, flags, out);
+    if (!rc && asbd) { mt_tap_t *t = *out; memcpy(t->pref, asbd, 40); t->has_pref = 1; }
+    return rc;
+}
+/* o tap do mOS não é um objeto CF registrado: o tipo é fixo, distinto dos outros tipos do libSystem */
+unsigned long MTAudioProcessingTapGetTypeID(void) { return 0x2E6; }
 void *MTAudioProcessingTapGetStorage(void *tap) {
     mt_tap_t *t = tap;
     return t && t->magic == MT_MAGIC ? t->storage : 0;

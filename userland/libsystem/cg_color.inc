@@ -212,7 +212,7 @@ void *CGColorSpaceCreateCopyWithStandardRange(void *s) { return space_variant(s,
 /* ---------------------------------------------------------------- CGColor em qualquer espaço */
 /* subclasse do NSColor do mOS: r, g, b, a (sRGB, o que o AppKit lê) no mesmo lugar, e depois o espaço,
  * os componentes originais (com o alfa no fim) e o padrão de uma cor de padrão */
-typedef struct cgcolx { void *space; int n; double c[6]; void *pattern; } cgcolx_t;
+typedef struct cgcolx { void *space; int n; double c[6]; void *pattern; float headroom; } cgcolx_t;   /* headroom: cg_spi2.inc */
 static cx_class_t SC_c, SC_m;
 static int sc_ready;
 static void *sc_isa;                               /* isa das instâncias (o runtime pode não usar &SC_c) */

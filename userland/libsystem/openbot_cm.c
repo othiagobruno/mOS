@@ -17,9 +17,8 @@ void objc_release(id o);
 void cx_objc_boot(unsigned long long sects, unsigned long long n);
 int h264_sps_wh(const u8 *nal, int n, int *w, int *h);
 
-typedef struct { i64 value; i32 timescale; u32 flags; i64 epoch; } cm_time_t;
-typedef struct { cm_time_t duration, presentationTimeStamp, decodeTimeStamp; } cm_timing_t;
-typedef struct { i32 w, h; } cm_dim_t;
+#include "cm_objs.h"
+void _Block_release(const void *b);
 typedef struct { u32 mNumberChannels; u32 mDataByteSize; void *mData; } audio_buf_t;
 typedef struct { u32 mNumberBuffers; audio_buf_t mBuffers[1]; } abl_t;
 
@@ -39,65 +38,23 @@ CFCONST(kCMFormatDescriptionExtension_AmbientViewingEnvironment, "AmbientViewing
 CFCONST(kCMSampleAttachmentKey_DoNotDisplay, "DoNotDisplay")
 CFCONST(kCMSampleBufferAttachmentKey_EmptyMedia, "EmptyMedia")
 CFCONST(kCMFormatDescriptionExtension_VerbatimSampleDescription, "VerbatimSampleDescription")
-CFCONST(kCMMetadataFormatDescriptionKey_Namespace, "Namespace")
-CFCONST(kCMMetadataFormatDescriptionKey_Value, "Value")
-CFCONST(kCMMetadataFormatDescriptionKey_LocalID, "LocalID")
-CFCONST(kCMMetadataFormatDescriptionKey_DataType, "DataType")
-CFCONST(kCMMetadataFormatDescriptionKey_DataTypeNamespace, "DataTypeNamespace")
-CFCONST(kCMMetadataFormatDescriptionKey_ConformingDataTypes, "ConformingDataTypes")
-CFCONST(kCMMetadataFormatDescriptionKey_LanguageTag, "LanguageTag")
-CFCONST(kCMMetadataFormatDescriptionKey_SetupData, "SetupData")
-CFCONST(kCMMetadataFormatDescriptionKey_StructuralDependency, "StructuralDependency")
-CFCONST(kCMMetadataFormatDescriptionMetadataSpecificationKey_Identifier, "Identifier")
-CFCONST(kCMMetadataFormatDescriptionMetadataSpecificationKey_DataType, "DataType")
-CFCONST(kCMMetadataFormatDescriptionMetadataSpecificationKey_ExtendedLanguageTag, "ExtendedLanguageTag")
-CFCONST(kCMMetadataFormatDescriptionMetadataSpecificationKey_SetupData, "SetupData")
+CFCONST(kCMMetadataFormatDescriptionKey_Namespace, "MetadataKeyNamespace")
+CFCONST(kCMMetadataFormatDescriptionKey_Value, "MetadataKeyValue")
+CFCONST(kCMMetadataFormatDescriptionKey_LocalID, "MetadataKeyLocalID")
+CFCONST(kCMMetadataFormatDescriptionKey_DataType, "MetadataKeyDataType")
+CFCONST(kCMMetadataFormatDescriptionKey_DataTypeNamespace, "MetadataKeyDataTypeNameSpace")
+CFCONST(kCMMetadataFormatDescriptionKey_ConformingDataTypes, "MetadataKeyConformingDataTypes")
+CFCONST(kCMMetadataFormatDescriptionKey_LanguageTag, "MetadataKeyLanguageTag")
+CFCONST(kCMMetadataFormatDescriptionKey_SetupData, "MetadataKeySetupData")
+CFCONST(kCMMetadataFormatDescriptionKey_StructuralDependency, "MetadataKeyStructuralDependency")
+CFCONST(kCMMetadataFormatDescriptionMetadataSpecificationKey_Identifier, "MetadataIdentifier")
+CFCONST(kCMMetadataFormatDescriptionMetadataSpecificationKey_DataType, "MetadataDataType")
+CFCONST(kCMMetadataFormatDescriptionMetadataSpecificationKey_ExtendedLanguageTag, "MetadataExtendedLanguageTag")
+CFCONST(kCMMetadataFormatDescriptionMetadataSpecificationKey_SetupData, "MetadataKeySetupData")
 CFCONST(kCMMetadataFormatDescriptionMetadataSpecificationKey_StructuralDependency, "StructuralDependency")
-CFCONST(kCMMetadataFormatDescription_StructuralDependencyKey_DependencyIsInvalidFlag, "DependencyIsInvalidFlag")
+CFCONST(kCMMetadataFormatDescription_StructuralDependencyKey_DependencyIsInvalidFlag, "StructuralDependencyIsInvalidFlag")
 
-enum { KIND_BB = 1, KIND_FD = 2, KIND_SB = 3 };
-
-typedef struct {
-    cx_class_t *isa;
-    u32 kind;
-    u8 *data;
-    size_t len, cap;
-} bb_t;
-
-typedef struct {
-    cx_class_t *isa;
-    u32 kind, media, subtype;
-    i32 w, h;
-    u8 asbd[40];
-    int has_asbd;
-    id ext;
-    id specs;
-    u8 *pset;
-    size_t *poff, *psz;
-    size_t np, nal;
-    u8 *cookie;                 /* magic cookie do áudio (esds/ASC, OpusHead, alac...) */
-    size_t cookie_n;
-    void *layout;               /* AudioChannelLayout do áudio */
-    size_t layout_n;
-} fd_t;
-
-typedef struct {
-    cx_class_t *isa;
-    u32 kind;
-    int valid, ready;
-    bb_t *data;
-    id image;
-    fd_t *fmt;
-    cm_timing_t *times;
-    size_t *sizes;
-    long ns;
-    id attach;
-    cm_time_t opt;
-    int has_opt;
-    void *pkts;
-    long npkts;
-} sb_t;
-
+/* bb_t, fd_t e sb_t: cm_objs.h */
 static cx_class_t BB_c, BB_m, FD_c, FD_m, SB_c, SB_m;
 static int cm_ready;
 
@@ -116,6 +73,9 @@ static void fd_dealloc(id s, SEL c) {
     free(f->poff);
     free(f->psz);
     free(f->cookie);
+    free(f->layout);
+    free(f->fmtlist);
+    if (f->tags) objc_release(f->tags);
     IMP sup = cx_lookup(cx_class_named("NSObject"), c);
     if (sup) ((void (*)(id, SEL))sup)(s, c);
 }
@@ -128,10 +88,19 @@ static void sb_dealloc(id s, SEL c) {
     free(b->times);
     free(b->sizes);
     free(b->pkts);
+    if (b->tbg) objc_release(b->tbg);
+    if (b->track) objc_release((id)b->track);
+    if (b->noprop) objc_release(b->noprop);
+    if (b->ready_blk) _Block_release(b->ready_blk);
+    if (b->inval_blk) _Block_release(b->inval_blk);
     IMP sup = cx_lookup(cx_class_named("NSObject"), c);
     if (sup) ((void (*)(id, SEL))sup)(s, c);
 }
 
+/* CFGetTypeID: os tipos respondem a -_cfTypeID (cfcollections.c) */
+static u64 bb_tid(id s, SEL c) { (void)s; (void)c; return 0x434D4101; }
+static u64 fd_tid(id s, SEL c) { (void)s; (void)c; return 0x434D4102; }
+static u64 sb_tid(id s, SEL c) { (void)s; (void)c; return 0x434D4103; }
 static void cm_ensure(void) {
     if (cm_ready) return;
     cx_objc_boot(0, 0);
@@ -139,10 +108,13 @@ static void cm_ensure(void) {
     if (!ob) return;
     cx_define_class(&BB_c, &BB_m, "CMBlockBuffer", ob, (u32)(sizeof(bb_t) - sizeof(void *)));
     cx_add_method(&BB_c, "dealloc", (void *)bb_dealloc);
+    cx_add_method(&BB_c, "_cfTypeID", (void *)bb_tid);
     cx_define_class(&FD_c, &FD_m, "CMFormatDescription", ob, (u32)(sizeof(fd_t) - sizeof(void *)));
     cx_add_method(&FD_c, "dealloc", (void *)fd_dealloc);
+    cx_add_method(&FD_c, "_cfTypeID", (void *)fd_tid);
     cx_define_class(&SB_c, &SB_m, "CMSampleBuffer", ob, (u32)(sizeof(sb_t) - sizeof(void *)));
     cx_add_method(&SB_c, "dealloc", (void *)sb_dealloc);
+    cx_add_method(&SB_c, "_cfTypeID", (void *)sb_tid);
     cm_ready = 1;
 }
 
@@ -170,6 +142,20 @@ static fd_t *fd_new(u32 media, u32 sub) {
     f->ext = objc_retain(MSG0(id, (id)cx_class_named("NSMutableDictionary"), "dictionary"));
     return f;
 }
+static int bb_grow(bb_t *b, size_t need);
+static int fd_store_sets(fd_t *f, size_t n, const u8 *const *p, const size_t *sz, int nal);
+static sb_t *sb_new(void);
+static int sb_copy_timing(sb_t *s, long ns, long nt, const cm_timing_t *t, long nsz, const size_t *sz);
+/* para os cm_*.c que completam as famílias (cm_objs.h) */
+bb_t *cx_cm_as_bb(void *p) { return as_bb(p); }
+fd_t *cx_cm_as_fd(void *p) { return as_fd(p); }
+sb_t *cx_cm_as_sb(void *p) { return as_sb(p); }
+bb_t *cx_cm_bb_new(void) { return bb_new(); }
+fd_t *cx_cm_fd_new(u32 media, u32 sub) { return fd_new(media, sub); }
+sb_t *cx_cm_sb_new(void) { return sb_new(); }
+int cx_cm_bb_grow(bb_t *b, size_t need) { return bb_grow(b, need); }
+int cx_cm_fd_store_sets(fd_t *f, size_t n, const u8 *const *p, const size_t *sz, int nal) { return fd_store_sets(f, n, p, sz, nal); }
+int cx_cm_sb_copy_timing(sb_t *s, long ns, long nt, const cm_timing_t *t, long nsz, const size_t *sz) { return sb_copy_timing(s, ns, nt, t, nsz, sz); }
 static int bb_grow(bb_t *b, size_t need) {
     if (need <= b->cap) return 0;
     size_t ncap = b->cap ? b->cap : 64;
@@ -497,11 +483,13 @@ static int sb_copy_timing(sb_t *s, long ns, long nt, const cm_timing_t *t, long 
     return 0;
 }
 int CMSampleBufferCreate(void *a, void *db, u8 ready, void *cb, void *ref, void *fd, long ns, long nt, const void *t, long nsz, const size_t *sz, void **out) {
-    (void)a; (void)cb; (void)ref;
+    (void)a;
     if (!out) return CM_BAD_SAMPLE;
     sb_t *s = sb_new();
     if (!s) return CM_BAD_SAMPLE;
     s->ready = ready ? 1 : 0;
+    s->ready_cb = cb;                                     /* CMSampleBufferMakeDataReadyCallback e o refcon */
+    s->ready_ref = ref;
     if (db && as_bb(db)) s->data = (bb_t *)objc_retain((id)db);
     if (fd && as_fd(fd)) s->fmt = (fd_t *)objc_retain((id)fd);
     if (sb_copy_timing(s, ns, nt, (const cm_timing_t *)t, nsz, sz)) { objc_release((id)s); return CM_BAD_SAMPLE; }
@@ -570,7 +558,7 @@ int CMSampleBufferCreateForImageBuffer(void *a, void *img, u8 ready, void *cb, v
     if (own && fmt) objc_release((id)fmt);
     if (rc == 0 && *out) {
         sb_t *s = as_sb(*out);
-        if (s) s->image = objc_retain((id)img);
+        if (s) { s->image = objc_retain((id)img); s->ready_cb = cb; s->ready_ref = ref; }
     }
     return rc;
 }
@@ -589,19 +577,7 @@ int CMFormatDescriptionEqual(void *a, void *b) {
 int CMSampleBufferCreateReady(void *a, void *db, void *fd, long ns, long nt, const void *t, long nsz, const size_t *sz, void **out) {
     return CMSampleBufferCreate(a, db, 1, 0, 0, fd, ns, nt, t, nsz, sz, out);
 }
-int CMTextFormatDescriptionCreateFromBigEndianTextDescriptionData(void *a, const u8 *data, size_t n, void **out, u32 *subtype) {
-    (void)a;
-    if (!out || !data || n < 8) return CM_BAD_FMT;
-    u32 fmt = ((u32)data[4] << 24) | ((u32)data[5] << 16) | ((u32)data[6] << 8) | data[7];
-    fd_t *f = fd_new(0x74657874 /* text */, fmt);
-    if (!f) return CM_BAD_FMT;
-    const u8 *p = data;
-    size_t sz = n;
-    if (fd_store_sets(f, 1, &p, &sz, 0)) { objc_release((id)f); return CM_BAD_FMT; }
-    if (subtype) *subtype = fmt;
-    *out = f;
-    return 0;
-}
+/* CMTextFormatDescriptionCreateFromBigEndianTextDescriptionData: cm_descricoes.c */
 int CMSampleBufferCreateReadyWithImageBuffer(void *a, void *img, void *fd, const void *timing, void **out) {
     return CMSampleBufferCreateForImageBuffer(a, img, 1, 0, 0, fd, timing, out);
 }
@@ -689,17 +665,40 @@ size_t CMSampleBufferGetTotalSampleSize(void *s) {
     if (!n) n = CMBlockBufferGetDataLength(b->data);
     return n;
 }
-u8 CMSampleBufferDataIsReady(void *s) { sb_t *b = as_sb(s); return b && b->valid && b->ready; }
+/* com CMSampleBufferTrackDataReadiness, a prontidão é a do buffer rastreado */
+u8 CMSampleBufferDataIsReady(void *s) {
+    sb_t *b = as_sb(s);
+    if (!b || !b->valid || b->failed) return 0;
+    if (b->track) return CMSampleBufferDataIsReady(b->track);
+    return b->ready;
+}
 u8 CMSampleBufferIsValid(void *s) { sb_t *b = as_sb(s); return b && b->valid; }
+/* chama a callback (ou o bloco) de "make data ready"; se ela devolver 0, os dados ficam prontos. Sem callback e
+ * sem dados prontos é kCMSampleBufferError_BufferNotReady. */
 int CMSampleBufferMakeDataReady(void *s) {
     sb_t *b = as_sb(s);
-    if (!b || !b->valid) return CM_BAD_SAMPLE;
+    if (!b) return -12731;                               /* kCMSampleBufferError_RequiredParameterMissing */
+    if (!b->valid) return -12744;                        /* kCMSampleBufferError_Invalidated */
+    if (b->failed) return b->fail_status ? b->fail_status : -12733;
+    if (CMSampleBufferDataIsReady(s)) return 0;
+    if (b->track) return CMSampleBufferMakeDataReady(b->track);
+    int rc;
+    if (b->ready_blk) rc = ((int (*)(void *, void *))((void **)b->ready_blk)[2])(b->ready_blk, s);
+    else if (b->ready_cb) rc = ((int (*)(void *, void *))b->ready_cb)(s, b->ready_ref);
+    else return -12733;                                  /* kCMSampleBufferError_BufferNotReady */
+    if (rc) return rc;
     b->ready = 1;
     return 0;
 }
+/* a callback/bloco de invalidação roda uma vez, antes de marcar inválido */
 int CMSampleBufferInvalidate(void *s) {
     sb_t *b = as_sb(s);
-    if (!b) return CM_BAD_SAMPLE;
+    if (!b) return -12731;
+    if (!b->valid) return 0;
+    void *cb = b->inval_cb, *blk = b->inval_blk;
+    b->inval_cb = 0; b->inval_blk = 0;
+    if (blk) { ((void (*)(void *, void *))((void **)blk)[2])(blk, s); _Block_release(blk); }
+    else if (cb) ((void (*)(void *, u64))cb)(s, b->inval_ref);
     b->valid = 0;
     b->ready = 0;
     return 0;
@@ -721,29 +720,46 @@ static id sb_dict(sb_t *b) {
     }
     return d;
 }
+/* Anexos: num sample buffer ficam no dicionário dele (o mesmo que o CMGetAttachment lê), com as chaves de
+ * kCMAttachmentMode_ShouldNotPropagate (0) anotadas à parte; numa descrição são as extensões; num CVBuffer
+ * vão para o CVBuffer. */
+void CVBufferSetAttachment(void *buf, id key, id val, u32 mode);
+id CVBufferCopyAttachments(void *buf, u32 mode);
+static void sb_note_mode(sb_t *b, id key, u32 mode, int present) {
+    if (!b->noprop && mode == 0 && present) b->noprop = objc_retain(MSG0(id, (id)cx_class_named("NSMutableArray"), "array"));
+    if (!b->noprop) return;
+    MSG(void, b->noprop, "removeObject:", key);
+    if (present && mode == 0) MSG(void, b->noprop, "addObject:", key);
+}
 void CMSetAttachment(void *target, id key, id value, u32 mode) {
-    (void)mode;
     sb_t *b = as_sb(target);
+    if (!key) return;
     if (b) {
         id d = sb_dict(b);
-        if (!d || !key) return;
+        if (!d) return;
         if (value) MSG(void, d, "setObject:forKey:", value, key);
         else MSG(void, d, "removeObjectForKey:", key);
+        sb_note_mode(b, key, mode, value != 0);
         return;
     }
     fd_t *f = as_fd(target);
-    if (f && f->ext && key) {
+    if (f) {
+        if (!f->ext) return;
         if (value) MSG(void, f->ext, "setObject:forKey:", value, key);
         else MSG(void, f->ext, "removeObjectForKey:", key);
+        return;
     }
+    if (target) CVBufferSetAttachment(target, key, value, mode);
 }
+/* mode 1 (ShouldPropagate) devolve só as que propagam; mode 0, só as que não propagam (como no CoreMedia) */
 id CMCopyDictionaryOfAttachments(void *a, void *target, u32 mode) {
-    (void)a; (void)mode;
+    (void)a;
     id src = 0;
     sb_t *b = as_sb(target);
-    if (b) src = sb_dict(b);
     fd_t *f = as_fd(target);
-    if (f) src = f->ext;
+    if (b) src = sb_dict(b);
+    else if (f) src = f->ext;
+    else if (target) return CVBufferCopyAttachments(target, mode);
     cx_class_t *mk = cx_class_named("NSMutableDictionary");
     id d = mk ? cx_alloc_instance(mk) : 0;
     if (src && d) {
@@ -751,6 +767,8 @@ id CMCopyDictionaryOfAttachments(void *a, void *target, u32 mode) {
         u64 n = keys ? MSG0(u64, keys, "count") : 0;
         for (u64 i = 0; i < n; i++) {
             id k = MSG(id, keys, "objectAtIndex:", i);
+            int np = b && b->noprop && MSG(BOOL, b->noprop, "containsObject:", k);
+            if (b && (mode == 0) != (np != 0)) continue;
             id v = MSG(id, src, "objectForKey:", k);
             MSG(void, d, "setObject:forKey:", v, k);
         }
@@ -800,8 +818,8 @@ int CMSampleBufferGetAudioBufferListWithRetainedBlockBuffer(void *s, size_t *nee
 
 /* ---- WhatsApp (machocheck, 10 nov. 2026): anexos, cópia, áudio de AudioBufferList,
  * CMTime/CMTimeRange em dicionário ---- */
-u64 CMFormatDescriptionGetTypeID(void) { return 0x2C1; }
-u64 CMSampleBufferGetTypeID(void) { return 0x2C2; }
+u64 CMFormatDescriptionGetTypeID(void) { return 0x434D4102; }
+u64 CMSampleBufferGetTypeID(void) { return 0x434D4103; }
 id CVBufferGetAttachment(void *buf, id key, u32 *mode);
 /* CMGetAttachment: anexos de sample buffer e extensões de descrição; num CVBuffer, os dele. */
 id CMGetAttachment(void *target, id key, u32 *mode) {
@@ -855,10 +873,10 @@ int CMSampleBufferSetDataBufferFromAudioBufferList(void *sbuf, void *bba, void *
 int CMAudioSampleBufferCreateWithPacketDescriptions(void *a, void *db, u8 ready, void *cb, void *ref, void *fd, long ns, cm_time_t pts, const void *pkts, void **out) {
     int rc = CMAudioSampleBufferCreateReadyWithPacketDescriptions(a, db, fd, ns, pts, pkts, out);
     sb_t *s = !rc && out ? as_sb(*out) : 0;
-    (void)cb; (void)ref;
-    if (s) s->ready = ready ? 1 : 0;
+    if (s) { s->ready = ready ? 1 : 0; s->ready_cb = cb; s->ready_ref = ref; }
     return rc;
 }
+/* (valores das chaves de metadados conferidos com o CoreMedia do macOS) */
 /* chaves de kCMTimeValueKey etc. ("value", "timescale", "flags", "epoch") e da faixa ("start", "duration") */
 id CMTimeCopyAsDictionary(cm_time_t t, void *alloc) {
     id d = MSG0(id, (id)cx_class_named("NSMutableDictionary"), "new");
@@ -944,7 +962,15 @@ cm_rect_t CMVideoFormatDescriptionGetCleanAperture(void *d, u8 top_left) {
     r.x = (f->w - w) / 2 + ho; r.y = (f->h - h) / 2 + vo; r.w = w; r.h = h;
     return r;
 }
-int CMSampleBufferSetDataReady(void *s) { sb_t *b = as_sb(s); if (!b) return CM_BAD_SAMPLE; b->ready = 1; return 0; }
+extern const void *kCMSampleBufferNotification_DataBecameReady;
+int CMSampleBufferSetDataReady(void *s) {
+    sb_t *b = as_sb(s);
+    if (!b) return CM_BAD_SAMPLE;
+    int was = b->ready;
+    b->ready = 1;
+    if (!was) cx_cm_sb_post(b, kCMSampleBufferNotification_DataBecameReady, 0);
+    return 0;
+}
 /* CMTimeMakeFromDictionary: chaves value, timescale, flags, epoch */
 cm_time_t CMTimeMakeFromDictionary(id d) {
     cm_time_t t = {0, 0, 0, 0};
@@ -999,5 +1025,55 @@ void CMMemoryPoolFlush(void *pool) { (void)pool; }
 void CMMemoryPoolInvalidate(void *pool) { cm_pool_t *p = pool; if (p && p->magic == 0x4c4f4f50) p->valid = 0; }
 /* relógio do dispositivo de áudio: o mOS tem uma saída; o relógio anda com o host, como o CMAudioClock */
 int CMAudioClockCreate(void *a, void **out);
-int CMAudioDeviceClockCreate(void *a, id uid, void **out) { (void)uid; return CMAudioClockCreate(a, out); }
-int CMAudioDeviceClockCreateFromAudioDeviceID(void *a, u32 dev, void **out) { (void)dev; return CMAudioClockCreate(a, out); }
+/* qual dispositivo cada relógio segue fica numa tabela ao lado (UID nulo / id 0 = segue o dispositivo padrão) */
+typedef struct { void *clock; id uid; u32 dev; int tracking; } cm_adc_t;
+static cm_adc_t g_adc[32];
+static volatile int g_adc_lock;
+static cm_adc_t *adc_slot(void *clock, int make) {
+    cm_adc_t *free_s = 0;
+    for (int i = 0; i < 32; i++) {
+        if (g_adc[i].clock == clock) return &g_adc[i];
+        if (!g_adc[i].clock && !free_s) free_s = &g_adc[i];
+    }
+    if (make && free_s) { free_s->clock = clock; return free_s; }
+    return 0;
+}
+static int adc_set(void *clock, id uid, u32 dev, int make) {
+    while (__atomic_exchange_n(&g_adc_lock, 1, __ATOMIC_ACQUIRE)) {}
+    cm_adc_t *s = adc_slot(clock, make);
+    if (s) {
+        if (s->uid) objc_release(s->uid);
+        s->uid = uid ? objc_retain(uid) : 0;
+        s->dev = dev;
+        s->tracking = !uid && !dev;
+    }
+    __atomic_store_n(&g_adc_lock, 0, __ATOMIC_RELEASE);
+    return s ? 0 : -12746;                               /* kCMClockError_InvalidParameter: não é relógio de dispositivo */
+}
+int CMAudioDeviceClockCreate(void *a, id uid, void **out) {
+    int rc = CMAudioClockCreate(a, out);
+    if (!rc && out && *out) adc_set(*out, uid, 0, 1);
+    return rc;
+}
+int CMAudioDeviceClockCreateFromAudioDeviceID(void *a, u32 dev, void **out) {
+    int rc = CMAudioClockCreate(a, out);
+    if (!rc && out && *out) adc_set(*out, 0, dev, 1);
+    return rc;
+}
+int CMAudioDeviceClockSetAudioDeviceUID(void *clock, id uid) { return clock ? adc_set(clock, uid, 0, 0) : -12745; }
+int CMAudioDeviceClockSetAudioDeviceID(void *clock, u32 dev) { return clock ? adc_set(clock, 0, dev, 0) : -12745; }
+int CMAudioDeviceClockGetAudioDevice(void *clock, id *uid, u32 *dev, u8 *tracking) {
+    if (!clock) return -12745;                           /* kCMClockError_MissingRequiredParameter */
+    while (__atomic_exchange_n(&g_adc_lock, 1, __ATOMIC_ACQUIRE)) {}
+    cm_adc_t *s = adc_slot(clock, 0);
+    if (s) {
+        if (uid) *uid = s->uid;
+        if (dev) *dev = s->dev;
+        if (tracking) *tracking = (u8)s->tracking;
+    }
+    __atomic_store_n(&g_adc_lock, 0, __ATOMIC_RELEASE);
+    return s ? 0 : -12746;
+}
+/* CFTypeIDs da faixa do CoreMedia do mOS (cm_objs.h) */
+u64 CMSimpleQueueGetTypeID(void) { return 0x434D4107; }
+u64 CMMemoryPoolGetTypeID(void) { return 0x434D4108; }
