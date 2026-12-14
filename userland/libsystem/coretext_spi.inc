@@ -141,7 +141,7 @@ ct_sz_t CTRunGetInitialAdvance(id run) { (void)run; ct_sz_t s = {0, 0}; return s
  * não faz as formas contextuais do árabe (init/medi/fina, que pedem a análise de junção dos caracteres), nem
  * substituição múltipla, marcas (mark/mkmk) ou AAT (morx/kerx), então o bloco de realocação nunca é chamado. */
 #include "ct_shape.h"
-typedef struct { ct_tab_t gsub, gpos, gdef, kern; cts_font_t f; } ct_shape_tabs_t;
+typedef struct { ct_tab_t gsub, gpos, gdef, kern, hmtx, hhea; cts_font_t f; } ct_shape_tabs_t;
 /* As tabelas de uma face do kernel vêm por cópia (GF_TABLE) e não mudam: ficam guardadas por face, publicadas com
  * CAS e nunca liberadas (sem despejo, não há uso depois de liberar entre threads). As fontes do processo já apontam
  * para os bytes registrados, sem cópia. */
@@ -150,10 +150,13 @@ static ct_shape_tabs_t *ct_shape_cache[CT_SHAPE_FACES];
 static void ct_shape_fetch(id font, ct_shape_tabs_t *t) {
     ct_tab(font, 0x47535542u, &t->gsub); ct_tab(font, 0x47504F53u, &t->gpos);
     ct_tab(font, 0x47444546u, &t->gdef); ct_tab(font, 0x6B65726Eu, &t->kern);
+    ct_tab(font, 0x686D7478u, &t->hmtx); ct_tab(font, 0x68686561u, &t->hhea);
     t->f.gsub = t->gsub.p; t->f.ngsub = t->gsub.n; t->f.gpos = t->gpos.p; t->f.ngpos = t->gpos.n;
     t->f.gdef = t->gdef.p; t->f.ngdef = t->gdef.n; t->f.kern = t->kern.p; t->f.nkern = t->kern.n;
 }
-static void ct_shape_close(ct_shape_tabs_t *t) { free(t->gsub.own); free(t->gpos.own); free(t->gdef.own); free(t->kern.own); }
+static void ct_shape_close(ct_shape_tabs_t *t) {
+    free(t->gsub.own); free(t->gpos.own); free(t->gdef.own); free(t->kern.own); free(t->hmtx.own); free(t->hhea.own);
+}
 static void ct_shape_open(id font, ct_shape_tabs_t *t) {
     int w = fweight_raw(font), face = is_user(w) ? -1 : (w >= 0 ? w : fweight(font));
     if (face >= 0 && face < CT_SHAPE_FACES && !is_user(face)) {
@@ -166,7 +169,7 @@ static void ct_shape_open(id font, ct_shape_tabs_t *t) {
                 else { ct_shape_close(n); free(n); c = nul; }
             }
         }
-        if (c) { *t = *c; t->gsub.own = t->gpos.own = t->gdef.own = t->kern.own = 0; return; }
+        if (c) { *t = *c; t->gsub.own = t->gpos.own = t->gdef.own = t->kern.own = t->hmtx.own = t->hhea.own = 0; return; }
     }
     ct_shape_fetch(font, t);
 }
@@ -236,18 +239,20 @@ ct_sz_t CTFontShapeGlyphs(id font, u16 *glyphs, ct_sz_t *adv, ct_pt_t *origins, 
     return z;
 }
 
-/* ---------------------------------------------------------------- shaping do CTLine (ligaduras e kerning da fonte)
- * O CTLine do macOS aplica o GSUB padrão e o kerning da fonte sem que o app peça nada. Medido no CoreText do macOS 27
- * (Inter e JetBrains Mono, corpo 12, tools/ct_shape_host.c):
+/* ---------------------------------------------------------------- shaping do CTLine (cts_shape do ct_shape.c)
+ * O CTLine do macOS aplica o GSUB padrão, o kerning e as marcas da fonte sem que o app peça nada. Medido no CoreText do
+ * macOS 27 (Inter, JetBrains Mono e Noto Sans Arabic, corpo 12, tools/ct_shape_host.c):
  *  - o shaping atravessa as mudanças de atributo que não mexem na fonte (cor, outra instância da mesma fonte) e para
  *    na troca de fonte ou de corpo;
  *  - o glifo da ligadura fica com o índice do primeiro caractere e os componentes somem da linha (a contagem cai);
  *  - kCTKernAttributeName igual a 0 num dos dois glifos desliga o kerning do par; outro valor soma ao avanço e não
  *    desliga o kerning da fonte; numa ligadura o valor entra uma vez só;
- *  - dentro da ligadura, os cursores dividem o avanço por igual entre os caracteres.
- * kCTLigatureAttributeName: 0 tira liga/clig, 2 acrescenta dlig (os valores do header; as fontes do mOS não têm
- * 'liga' em latim para conferir no host). Os scripts de junção (árabe, siríaco, n'ko, mongol) ficam de fora: sem a
- * análise de junção e a substituição múltipla, aplicar só parte do GSUB deles troca glifos errado. */
+ *  - dentro da ligadura, os cursores dividem o avanço por igual entre os caracteres;
+ *  - no árabe as letras tomam a forma da junção, um caractere pode virar vários glifos (o esqueleto e os pontos), e as
+ *    marcas ficam presas à base pelas âncoras do GPOS, com avanço zero.
+ * Um caractere que vira vários glifos fica com um cluster por glifo: o primeiro leva as unidades do texto, os outros
+ * têm units = 0 e o mesmo índice. kCTLigatureAttributeName: 0 tira liga/clig, 2 acrescenta dlig (os valores do
+ * header; as fontes do mOS não têm 'liga' latino para conferir no host). */
 static int ct_line_kern_off(id astr, long idx) {
     id attrs = ct_attrs(astr, idx);
     static id k1, k2;
@@ -263,17 +268,20 @@ static int ct_line_liga(id astr, long idx) {
     long l = MSG0(long, v, "integerValue");
     return l < 0 ? 1 : l > 2 ? 2 : (int)l;
 }
-/* script OpenType do caractere: 0 = comum (espaço, pontuação, dígito), 1 = script de junção (não faz shaping) */
+/* script OpenType do caractere: 0 = comum (espaço, pontuação, dígito, marca combinante) */
 static u32 ct_line_script(u32 cp) {
     if (cp < 0x80) return ((cp | 32) >= 'a' && (cp | 32) <= 'z') ? CTS_TAG('l', 'a', 't', 'n') : 0;
     if (cp < 0x250) return (cp >= 0xC0 && cp != 0xD7 && cp != 0xF7) ? CTS_TAG('l', 'a', 't', 'n') : 0;
-    if (cp >= 0x300 && cp < 0x370) return 0;                                  /* marcas combinantes: herdam */
-    if (cp >= 0x370 && cp < 0x400) return CTS_TAG('g', 'r', 'e', 'k');
-    if (cp >= 0x1F00 && cp < 0x2000) return CTS_TAG('g', 'r', 'e', 'k');
+    if (cp >= 0x300 && cp < 0x370) return 0;
+    if ((cp >= 0x370 && cp < 0x400) || (cp >= 0x1F00 && cp < 0x2000)) return CTS_TAG('g', 'r', 'e', 'k');
     if (cp >= 0x400 && cp < 0x530) return CTS_TAG('c', 'y', 'r', 'l');
     if ((cp >= 0x590 && cp < 0x600) || (cp >= 0xFB1D && cp < 0xFB50)) return CTS_TAG('h', 'e', 'b', 'r');
-    if ((cp >= 0x600 && cp < 0x800) || (cp >= 0x860 && cp < 0x900) || (cp >= 0x1800 && cp < 0x18B0) ||
-        (cp >= 0xFB50 && cp < 0xFE00) || (cp >= 0xFE70 && cp < 0xFF00) || (cp >= 0x10D00 && cp < 0x10D40)) return 1;
+    if ((cp >= 0x64B && cp < 0x660) || cp == 0x670 || (cp >= 0x6D6 && cp < 0x6EE && cp != 0x6DD && cp != 0x6DE && cp != 0x6E5 &&
+                                                       cp != 0x6E6 && cp != 0x6E9)) return 0;   /* harakat: herdam */
+    if ((cp >= 0x600 && cp < 0x700) || (cp >= 0x750 && cp < 0x780) || (cp >= 0x870 && cp < 0x900) || (cp >= 0xFB50 && cp < 0xFE00) ||
+        (cp >= 0xFE70 && cp < 0xFF00)) return CTS_TAG('a', 'r', 'a', 'b');
+    if (cp >= 0x700 && cp < 0x750) return CTS_TAG('s', 'y', 'r', 'c');
+    if (cp >= 0x7C0 && cp < 0x800) return CTS_TAG('n', 'k', 'o', ' ');
     if (cp >= 0x1E00 && cp < 0x1F00) return CTS_TAG('l', 'a', 't', 'n');
     if ((cp >= 0x3040 && cp < 0x3100) || (cp >= 0x31F0 && cp < 0x3200)) return CTS_TAG('k', 'a', 'n', 'a');
     if ((cp >= 0x1100 && cp < 0x1200) || (cp >= 0xAC00 && cp < 0xD7B0) || (cp >= 0x3130 && cp < 0x3190)) return CTS_TAG('h', 'a', 'n', 'g');
@@ -285,78 +293,152 @@ static int ct_line_same_font(id a, id b) {
     if (!a || !b) return 0;
     return fweight(a) == fweight(b) && fsize(a) == fsize(b);
 }
-static int ct_line_shapeable(const ct_clus *c) { return !c->rd && c->cp >= 0x20 && c->cp != 0x7F && c->cp != 0x2028 && c->cp != 0x2029; }
-static void ct_line_segment(id astr, ct_clus *g, long n, u32 script, int liga) {
+static int ct_line_shapeable(const ct_clus *c) {
+    return !c->rd && c->cp >= 0x20 && c->cp != 0x7F && c->cp != '\t' && c->cp != 0x2028 && c->cp != 0x2029;
+}
+/* dynamic: a linha nova (os trechos com shaping podem ter mais glifos que caracteres) */
+typedef struct { ct_clus *g; long n, cap; } ct_cvec_t;
+static ct_clus *ct_cvec_add(ct_cvec_t *v) {
+    if (v->n == v->cap) {
+        long nc = v->cap ? v->cap * 2 : 16;
+        ct_clus *ng = calloc((size_t)nc, sizeof *ng);
+        if (!ng) return 0;
+        if (v->n) memcpy(ng, v->g, (size_t)v->n * sizeof *ng);
+        free(v->g);
+        v->g = ng;
+        v->cap = nc;
+    }
+    ct_clus *c = &v->g[v->n++];
+    memset(c, 0, sizeof *c);
+    return c;
+}
+/* um trecho g[0..n) de mesma fonte e script; acrescenta o resultado em out. Devolve 0 se não fez shaping (o chamador
+ * copia o trecho como está). */
+static int ct_line_segment(id astr, const ct_clus *g, long n, u32 script, int liga, ct_cvec_t *out) {
     id font = g[0].font;
     ct_shape_tabs_t t;
     memset(&t, 0, sizeof t);
     ct_shape_open(font, &t);
-    if (!t.f.gsub && !t.f.gpos && !t.f.kern) { ct_shape_close(&t); return; }
-    u16 *gl = malloc((size_t)n * sizeof *gl);
-    int *dx = calloc((size_t)n, sizeof *dx);
+    if (!t.f.gsub && !t.f.gpos && !t.f.kern) { ct_shape_close(&t); return 0; }
+    ct_tab_t hm = t.hmtx, hh = t.hhea;
+    unsigned nhm = hh.p && hh.n >= 36 ? rd16(hh.p + 34) : 0;
+    long cap = 4 * n + 8;
+    u16 *gl = malloc((size_t)cap * sizeof *gl);
+    long *cl = malloc((size_t)cap * sizeof *cl);
+    int *adv = malloc((size_t)cap * sizeof *adv), *ox = malloc((size_t)cap * sizeof *ox), *oy = malloc((size_t)cap * sizeof *oy);
+    unsigned *cps = malloc((size_t)n * sizeof *cps);
     u8 *off = malloc((size_t)n);
-    if (!gl || !dx || !off) { free(gl); free(dx); free(off); ct_shape_close(&t); return; }
-    for (long i = 0; i < n; i++) { gl[i] = g[i].glyph; off[i] = astr ? (u8)ct_line_kern_off(astr, g[i].idx) : 0; }
-    if (cts_line(&t.f, script, liga, gl, n, off, dx)) {
-        unsigned upem = CTFontGetUnitsPerEm(font);
-        double k = upem ? CTFontGetSize(font) / (double)upem : 0;
-        if (gl[0] == CTS_DELETED) gl[0] = g[0].glyph;     /* não acontece: a ligadura fica no primeiro componente */
+    int done = 0;
+    if (gl && cl && adv && ox && oy && cps && off && hm.p && nhm) {
         for (long i = 0; i < n; i++) {
-            if (gl[i] == CTS_DELETED) { g[i].glyph = CTS_DELETED; continue; }
-            if (gl[i] != g[i].glyph) {
-                ct_sz_t a = {0, 0};
-                CTFontGetAdvancesForGlyphs(font, 0, &gl[i], &a, 1);
-                g[i].adv = a.w + (astr ? ct_kern_at(astr, g[i].idx) : 0);
-                g[i].glyph = gl[i];
+            gl[i] = g[i].glyph; cl[i] = i; cps[i] = g[i].cp;
+            off[i] = astr ? (u8)ct_line_kern_off(astr, g[i].idx) : 0;
+        }
+        int join = script == CTS_TAG('a', 'r', 'a', 'b') || script == CTS_TAG('s', 'y', 'r', 'c') || script == CTS_TAG('n', 'k', 'o', ' ');
+        int rtl = join || script == CTS_TAG('h', 'e', 'b', 'r');
+        cts_buf_t b = {gl, cl, adv, ox, oy, n, cap, ct_glyph(font, ' ')};
+        long m = cts_shape(&t.f, script, liga, join, rtl, cps, off, hm.p, hm.n, nhm, &b);
+        int mono = m > 0;
+        for (long v = 1; v < m && mono; v++) mono = cl[v] >= cl[v - 1];
+        if (mono && cl[0] == 0) {
+            unsigned upem = CTFontGetUnitsPerEm(font);
+            double k = upem ? CTFontGetSize(font) / (double)upem : 0;
+            done = 1;
+            for (long v = 0; v < m && done; v++) {
+                const ct_clus *src = &g[cl[v]];
+                ct_clus *c = ct_cvec_add(out);
+                if (!c) { done = 0; break; }
+                *c = *src;
+                c->font = objc_retain(src->font);
+                c->glyph = gl[v];
+                c->ox = (float)(ox[v] * k);
+                c->oy = (float)(oy[v] * k);
+                c->lig = 0;
+                /* o avanço base vem do mesmo caminho de antes do shaping (CTFontGetAdvancesForGlyphs, que conhece as
+                 * instâncias variáveis); do cts_shape entra só a diferença para o hmtx (kerning, marca zerada) */
+                long ho = 4L * (gl[v] < nhm ? gl[v] : nhm - 1);
+                int hadv = ho + 2 <= hm.n ? (int)rd16(hm.p + ho) : 0;
+                double base;
+                int first = !(v > 0 && cl[v] == cl[v - 1]);
+                if (first && gl[v] == src->glyph) base = src->adv - (astr ? ct_kern_at(astr, src->idx) : 0);
+                else {
+                    ct_sz_t sz = {0, 0};
+                    u16 one = gl[v];
+                    CTFontGetAdvancesForGlyphs(font, 0, &one, &sz, 1);
+                    base = sz.w;
+                }
+                double fa = adv[v] == 0 && hadv > 0 ? 0 : base + (adv[v] - hadv) * k;
+                if (!first) {
+                    /* outro glifo do mesmo caractere (substituição múltipla): sem unidades no texto */
+                    c->units = 0;
+                    c->adv = fa;
+                } else {
+                    c->adv = fa + (astr ? ct_kern_at(astr, src->idx) : 0);
+                    long e = v + 1 < m ? cl[v + 1] : n;          /* caracteres sem glifo: absorvidos pela ligadura */
+                    for (long q = cl[v] + 1; q < e; q++) {
+                        c->units += g[q].units;
+                        if (c->lig < 255) c->lig++;
+                    }
+                }
+                if (c->adv < 0) c->adv = 0;
+                c->ink = c->adv == 0 && gl[v] != b.space;
             }
-            if (dx[i]) g[i].adv += dx[i] * k;
-            if (g[i].adv < 0) g[i].adv = 0;
         }
     }
-    free(gl);
-    free(dx);
-    free(off);
+    free(gl); free(cl); free(adv); free(ox); free(oy); free(cps); free(off);
     ct_shape_close(&t);
+    return done;
 }
-/* aplica o shaping por trecho de mesma fonte, mesmo script e mesmo nível de ligadura, e tira da linha os componentes
- * absorvidos pelas ligaduras (o cluster da ligadura passa a cobrir os caracteres deles) */
-static void ct_line_shape(id astr, ct_clus *g, long *pn) {
+/* aplica o shaping por trecho de mesma fonte, mesmo script e mesmo nível de ligadura; os clusters dos outros
+ * caracteres (controles, tabulação, run delegates) passam como estão */
+static void ct_line_shape(id astr, ct_clus **pg, long *pn) {
 #if defined(CT_HOST)
-    (void)astr; (void)g; (void)pn;
+    (void)astr; (void)pg; (void)pn;
 #else
+    ct_clus *g = *pg;
     long n = *pn;
-    if (n < 1 || !font_live()) return;
-    int any = 0;
-    for (long a = 0; a < n;) {
-        if (!ct_line_shapeable(&g[a])) { a++; continue; }
-        u32 script = ct_line_script(g[a].cp);
-        int liga = astr ? ct_line_liga(astr, g[a].idx) : 1, join = script == 1;
+    if (n < 1 || !g || !font_live()) return;
+    /* a linha nova tem retain próprio de cada fonte; a original só é solta no fim, se tudo deu certo */
+    ct_cvec_t out = {0, 0, 0};
+    int any = 0, fail = 0;
+    for (long a = 0; a < n && !fail;) {
         long b = a + 1;
-        while (b < n && ct_line_shapeable(&g[b]) && ct_line_same_font(g[a].font, g[b].font)) {
-            u32 sc = ct_line_script(g[b].cp);
-            if (sc == 1) join = 1;
-            else if (sc && script && sc != script) break;
-            else if (sc && !script) script = sc;
-            if (astr && ct_line_liga(astr, g[b].idx) != liga) break;
-            b++;
+        int ok = 0;
+        if (ct_line_shapeable(&g[a])) {
+            u32 script = ct_line_script(g[a].cp);
+            int liga = astr ? ct_line_liga(astr, g[a].idx) : 1;
+            while (b < n && ct_line_shapeable(&g[b]) && ct_line_same_font(g[a].font, g[b].font)) {
+                u32 sc = ct_line_script(g[b].cp);
+                if (sc && script && sc != script) break;
+                if (sc && !script) script = sc;
+                if (astr && ct_line_liga(astr, g[b].idx) != liga) break;
+                b++;
+            }
+            long before = out.n;
+            ok = ct_line_segment(astr, g + a, b - a, script, liga, &out);
+            if (!ok) {   /* desfaz o que entrou pela metade */
+                for (long q = before; q < out.n; q++) objc_release(out.g[q].font);
+                out.n = before;
+            }
         }
-        if (!join && (b - a >= 2)) { ct_line_segment(astr, g + a, b - a, script, liga); any = 1; }
+        if (ok) any = 1;
+        else
+            for (long q = a; q < b; q++) {
+                ct_clus *c = ct_cvec_add(&out);
+                if (!c) { fail = 1; break; }
+                *c = g[q];
+                c->font = objc_retain(g[q].font);
+            }
         a = b;
     }
-    if (!any) return;
-    long k = 0;
-    for (long i = 0; i < n; i++) {
-        if (g[i].glyph == CTS_DELETED && k > 0 && g[k - 1].idx + g[k - 1].units == g[i].idx) {
-            ct_clus *h = &g[k - 1];
-            h->units += g[i].units;
-            if (h->lig < 255) h->lig++;
-            objc_release(g[i].font);
-            continue;
-        }
-        if (g[i].glyph == CTS_DELETED) g[i].glyph = 0;
-        if (k != i) g[k] = g[i];
-        k++;
+    if (!any || fail) {
+        for (long q = 0; q < out.n; q++) objc_release(out.g[q].font);
+        free(out.g);
+        return;
     }
-    *pn = k;
+    for (long q = 0; q < n; q++) objc_release(g[q].font);
+    free(g);
+    *pg = out.g;
+    *pn = out.n;
 #endif
 }

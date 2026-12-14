@@ -1580,6 +1580,8 @@ typedef struct {
     double rasc, rdesc;
     double lpad, rpad;  /* ruby: espaço antes do glifo e depois (já dentro de adv): overhang e ruby inline */
     u8 lig;         /* ligadura: quantos caracteres além do primeiro o glifo cobre (os cursores dividem o avanço) */
+    u8 ink;         /* glifo sem avanço que tem tinta (marca, ponto do árabe): é desenhado mesmo com adv 0 */
+    float ox, oy;   /* deslocamento do glifo em relação à caneta (marcas presas à base pelo GPOS) */
 } ct_clus;
 typedef struct {
     id astr;
@@ -1870,13 +1872,22 @@ static void ct_bidi_text(ct_line_t *b, const u16 *text, const u8 *lv, long ntext
         }
         b->g[j + 1] = c;
     }
+    /* os vários glifos de um caractere (mesmo índice) ficam na ordem lógica pela ordenação estável; no RTL a ordem
+     * visual deles é a inversa (o ponto antes do esqueleto, como no CTRun do macOS) */
+    for (long i = 0; i < n;) {
+        long j = i + 1;
+        while (j < n && b->g[j].idx == b->g[i].idx) j++;
+        if (j - i > 1 && (b->g[i].level & 1))
+            for (long p = i, q = j - 1; p < q; p++, q--) { ct_clus t = b->g[p]; b->g[p] = b->g[q]; b->g[q] = t; }
+        i = j;
+    }
     free(map);
     free(vis);
 }
 static int ct_run_delegate_at(id astr, long idx, double *adv, double *asc, double *desc);
 static void ct_glyph_info_at(id astr, long idx, id font, u16 *glyph);
 static void ct_ruby_adjust(id astr, ct_clus *g, long n);
-static void ct_line_shape(id astr, ct_clus *g, long *n);
+static void ct_line_shape(id astr, ct_clus **g, long *n);
 static id ct_build_font;    /* fonte das linhas de ruby (sem texto atribuído) */
 static int ct_build(id astr, id str, ct_clus **out, long *nout, long *seen) {
     long len = str ? (long)MSG0(u64, str, "length") : 0;
@@ -1914,7 +1925,7 @@ static int ct_build(id astr, id str, ct_clus **out, long *nout, long *seen) {
         i += units;
     }
     if (fallback) objc_release(fallback);
-    ct_line_shape(astr, g, &n);
+    ct_line_shape(astr, &g, &n);
     if (astr) ct_ruby_adjust(astr, g, n);
     *out = g;
     *nout = n;
@@ -2017,6 +2028,7 @@ static long ct_suggest(ct_ts_t *t, long start, double width, int word) {
     int any = 0;
     for (; i < t->n; i++) {
         ct_clus *g = &t->g[i];
+        if (!g->units) continue;           /* outro glifo do mesmo caractere: vai junto com o primeiro */
         long end = g->idx + g->units;
         int hard = g->cp == '\n' || g->cp == '\r' || g->cp == 0x2028 || g->cp == 0x2029 || (t->brk && end <= t->seen && t->brk[end] == 2);
         /* espaço no fim da linha "pendura": não conta para a largura (como no macOS) */
@@ -2109,7 +2121,7 @@ void CTLineDraw(id line, void *ctx) {
             id col = ct_color_at(b->astr, g->idx);
             if (ct_is_color(col)) cx_bm_set_fill(ctx, ct_argb(col));
         }
-        if (g->cp > 0x20 && g->cp != 0x7F && g->adv > 0) ct_paint(ctx, x + g->lpad, y, g);
+        if (g->cp > 0x20 && g->cp != 0x7F && (g->adv > 0 || g->ink)) ct_paint(ctx, x + g->lpad + g->ox, y + g->oy, g);
         x += g->adv;
     }
     if (b->astr) ct_ruby_draw(b, ctx, m.tx, m.ty);
@@ -2136,7 +2148,8 @@ static ct_rect_t ct_path_bounds(ct_line_t *b) {
             r.w = g->adv;
             r.h = 1.193 * s;
         }
-        r.x += x;
+        r.x += x + g->ox;
+        r.y += g->oy;
         if (!any) u = r;
         else {
             double x1 = u.x < r.x ? u.x : r.x, y1 = u.y < r.y ? u.y : r.y;
@@ -2550,8 +2563,8 @@ static void ct_run_cache(ct_run_t *r) {
     for (i = 0; i < r->count; i++) {
         ct_clus *g = &r->line->g[r->begin + i];
         r->glyphs[i] = g->glyph;
-        r->pos[i].x = x + g->lpad;
-        r->pos[i].y = 0;
+        r->pos[i].x = x + g->lpad + g->ox;
+        r->pos[i].y = g->oy;
         r->idxs[i] = g->idx < 0 ? 0 : g->idx;
         x += g->adv;
     }
@@ -2629,7 +2642,7 @@ void CTRunDraw(id run, void *ctx, ct_range_t range) {
     for (long i = 0; i < a; i++) x += r->line->g[r->begin + i].adv;
     for (long i = a; i < b; i++) {
         ct_clus *g = &r->line->g[r->begin + i];
-        if (g->cp > 0x20 && g->cp != 0x7F && g->adv > 0) ct_paint(ctx, x + g->lpad, m.ty, g);
+        if (g->cp > 0x20 && g->cp != 0x7F && (g->adv > 0 || g->ink)) ct_paint(ctx, x + g->lpad + g->ox, m.ty + g->oy, g);
         x += g->adv;
     }
 }

@@ -436,7 +436,7 @@ static void ct_ruby_paint(void *ctx, ct_line_t *L, double x, double y, double ga
     }
     for (long i = 0; i < L->n; i++) {
         ct_clus *g = &L->g[i];
-        if (g->cp > 0x20 && g->cp != 0x7F && g->adv > 0) ct_paint(ctx, x + g->lpad, y, g);
+        if (g->cp > 0x20 && g->cp != 0x7F && (g->adv > 0 || g->ink)) ct_paint(ctx, x + g->lpad + g->ox, y + g->oy, g);
         x += g->adv + gap;
     }
     if (scale != 1) CGContextRestoreGState(ctx);
@@ -522,6 +522,7 @@ long CTLineGetStringIndexForPosition(id line, ct_pt_t pos) {
     for (long i = 0; i < b->n; i++) {
         ct_clus *g = &b->g[i];
         int rtl = g->level & 1;
+        if (!g->units && i < b->n - 1) { x += g->adv; continue; }   /* glifo extra de um caractere */
         if (pos.x < x + g->adv || i == b->n - 1) {
             if (g->lig && g->units > 1 && g->adv > 0 && pos.x >= x && pos.x < x + g->adv) {
                 /* ligadura: cada caractere tem a sua fatia do avanço, e o cursor vai para a borda mais próxima */
@@ -643,6 +644,7 @@ static long ct_fit(ct_ts_t *t, long pos, long stop, double w, const ct_ps_t *p, 
     int any = 0;
     for (; i < t->n && t->g[i].idx < stop; i++) {
         ct_clus *g = &t->g[i];
+        if (!g->units) { x += g->adv; continue; }   /* outro glifo do mesmo caractere: vai junto com o primeiro */
         long e = g->idx + g->units;
         double adv = g->cp == '\t' ? ct_tab_advance(p, x, ct_seg_width(t, i + 1, stop)) : g->adv;
         int hard = g->cp == '\n' || g->cp == '\r' || g->cp == 0x2028 || g->cp == 0x2029 || (t->brk && e <= t->seen && t->brk[e] == 2);

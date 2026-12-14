@@ -181,6 +181,34 @@ static void rodar_linha(const char *arq, const linha_t *cs, int ncs) {
         }
         int ok = no == t->nout && fabs(w - t->w) < 0.002;
         for (int i = 0; ok && i < no; i++) ok = og[i] == t->out[i] && oi[i] == t->iout[i] && fabs(oa[i] - t->aout[i]) < 0.0006;
+        /* o mesmo caso pelo cts_shape, que é o que o CTLine do mOS chama (o tracking entra no primeiro glifo de cada
+         * caractere, como no coretext_spi.inc) */
+        {
+            unsigned cps[16];
+            const unsigned char *u8 = (const unsigned char *)t->txt;
+            for (int i = 0; i < t->n && *u8; i++) {
+                unsigned c = *u8++;
+                if (c >= 0xE0) { c = (c & 15) << 12 | (u8[0] & 63) << 6 | (u8[1] & 63); u8 += 2; }
+                else if (c >= 0xC0) { c = (c & 31) << 6 | (u8[0] & 63); u8 += 1; }
+                cps[i] = c;
+            }
+            unsigned short sg[64]; long scl[64]; int sadv[64], sox[64], soy[64];
+            for (int i = 0; i < t->n; i++) { sg[i] = t->in[i]; scl[i] = i; }
+            cts_buf_t sb = {sg, scl, sadv, sox, soy, t->n, 64, 0};
+            long m = cts_shape(&ft, script, t->liga < 0 ? 1 : t->liga, 0, 0, cps, off, hmtx, l, nhm, &sb);
+            double sw = 0;
+            int sok = m == t->nout;
+            for (long v = 0; v < m; v++) {
+                double a = sadv[v] * k + ((v == 0 || scl[v] != scl[v - 1]) ? track[scl[v]] : 0);
+                sw += a;
+                if (sok && (sg[v] != t->out[v] || scl[v] != t->iout[v] || fabs(a - t->aout[v]) >= 0.0006 || sox[v] || soy[v])) sok = 0;
+            }
+            if (fabs(sw - t->w) >= 0.002) sok = 0;
+            if (!sok) {
+                ok = 0;
+                printf("  (cts_shape: %ld glifos, largura %.4f)\n", m, sw);
+            }
+        }
         const char *nome = strrchr(arq, '/') ? strrchr(arq, '/') + 1 : arq;
         if (ok) { oks++; printf("ok   linha %s \"%s\" kern=\"%s\"/%.0f liga=%d\n", nome, t->txt, t->kern, t->kv, t->liga); continue; }
         falhas++;
@@ -288,7 +316,17 @@ static const arab_t arab_mac[] = {
     {"اللّٰه", 6, {0x0627,0x0644,0x0644,0x0651,0x0670,0x0647,}, {8,68,68,367,410,84,}, 1, {{233,0,0.0000,0.0000},}, 15.4080},
     {"ی‌ها", 4, {0x06CC,0x200C,0x0647,0x0627,}, {795,167,84,8,}, 4, {{9,3,0.0000,0.0000},{87,2,3.4920,0.0000},{3,1,10.3800,0.0000},{103,0,10.3800,0.0000},}, 19.5000},
 };
+/* marcas latinas sem forma composta na fonte (o CoreText compõe as outras pelo cmap, o que o mOS não faz): a
+ * posição das marcas pelo GPOS mark e mkmk da Inter, num run da esquerda para a direita */
+static const arab_t acentos_mac[] = {
+    {"q̣́", 3, {0x0071,0x0323,0x0301,}, {849,1775,1770,}, 3, {{849,0,0.0000,0.0000},{1775,1,4.4707,-2.4434},{1770,2,2.2031,0.0000},}, 7.3477},
+    {"x̄́y", 4, {0x0078,0x0304,0x0301,0x0079,}, {993,1773,1770,998,}, 4, {{993,0,0.0000,0.0000},{1773,1,0.4102,0.0000},{1770,2,1.8281,2.1855},{998,3,6.5508,0.0000},}, 13.2949},
+};
+static void rodar_pos(const char *arq, const arab_t *cs, int ncs, unsigned script, int join, int rtl, unsigned short space);
 static void rodar_arab(const char *arq) {
+    rodar_pos(arq, arab_mac, (int)(sizeof arab_mac / sizeof arab_mac[0]), CTS_TAG('a', 'r', 'a', 'b'), 1, 1, 3);
+}
+static void rodar_pos(const char *arq, const arab_t *cs, int ncs, unsigned script, int join, int rtl, unsigned short space) {
     long n = 0, l;
     unsigned char *f = ler(arq, &n);
     if (!f) { printf("FALHA: não abriu %s\n", arq); falhas++; return; }
@@ -299,27 +337,27 @@ static void rodar_arab(const char *arq) {
     long nhmtx = l;
     double k = 12.0 / be16(head + 18);
     unsigned nhm = be16(hhea + 34);
-    for (unsigned c = 0; c < sizeof arab_mac / sizeof arab_mac[0]; c++) {
-        const arab_t *t = &arab_mac[c];
+    for (int c = 0; c < ncs; c++) {
+        const arab_t *t = &cs[c];
         enum { CAP = 128 };
         unsigned short g[CAP]; long cl[CAP]; int adv[CAP], ox[CAP], oy[CAP];
         for (int i = 0; i < t->n; i++) { g[i] = t->in[i]; cl[i] = i; }
-        cts_buf_t b = {g, cl, adv, ox, oy, t->n, CAP, 3};   /* 3 = o espaço da Noto Sans Arabic */
-        long m = cts_shape(&ft, CTS_TAG('a', 'r', 'a', 'b'), 1, 1, 1, t->cp, 0, hmtx, nhmtx, nhm, &b);
-        /* ordem visual de um run RTL: o vetor ao contrário; caneta somando os avanços */
+        cts_buf_t b = {g, cl, adv, ox, oy, t->n, CAP, space};
+        long m = cts_shape(&ft, script, 1, join, rtl, t->cp, 0, hmtx, nhmtx, nhm, &b);
+        /* ordem visual: num run RTL o vetor ao contrário; caneta somando os avanços */
         apos_t got[CAP];
         double x = 0;
         for (long v = 0; v < m; v++) {
-            long i = m - 1 - v;
+            long i = rtl ? m - 1 - v : v;
             got[v].g = g[i]; got[v].i = cl[i]; got[v].x = x + ox[i] * k; got[v].y = oy[i] * k;
             x += adv[i] * k;
         }
         int ok = m == t->nout && fabs(x - t->w) < 0.002;
         for (long v = 0; ok && v < m; v++)
             ok = got[v].g == t->out[v].g && got[v].i == t->out[v].i && fabs(got[v].x - t->out[v].x) < 0.002 && fabs(got[v].y - t->out[v].y) < 0.002;
-        if (ok) { oks++; printf("ok   árabe \"%s\" (%ld glifos)\n", t->txt, m); continue; }
+        if (ok) { oks++; printf("ok   %s \"%s\" (%ld glifos)\n", rtl ? "árabe" : "marcas", t->txt, m); continue; }
         falhas++;
-        printf("FALHA: árabe \"%s\": %ld glifos, largura %.4f (esperado %d, %.4f)\n  mOS  :", t->txt, m, x, t->nout, t->w);
+        printf("FALHA: %s \"%s\": %ld glifos, largura %.4f (esperado %d, %.4f)\n  mOS  :", rtl ? "árabe" : "marcas", t->txt, m, x, t->nout, t->w);
         for (long v = 0; v < m; v++) printf(" %u/i%ld/%.3f,%.3f", got[v].g, got[v].i, got[v].x, got[v].y);
         printf("\n  macOS:");
         for (int v = 0; v < t->nout; v++) printf(" %u/i%ld/%.3f,%.3f", t->out[v].g, t->out[v].i, t->out[v].x, t->out[v].y);
@@ -336,6 +374,7 @@ int main(int argc, char **argv) {
     rodar_linha(jb, linha_jbm, (int)(sizeof linha_jbm / sizeof linha_jbm[0]));
     rodar_junta();
     rodar_arab(argc > 3 ? argv[3] : "root/mOS/Sistema/Biblioteca/Fontes/NotoSansArabic-Regular.ttf");
+    rodar_pos(in, acentos_mac, (int)(sizeof acentos_mac / sizeof acentos_mac[0]), CTS_TAG('l', 'a', 't', 'n'), 0, 0, 0);
     printf("ct_shape: %d ok, %d falha(s)\n", oks, falhas);
     return falhas ? 1 : 0;
 }
