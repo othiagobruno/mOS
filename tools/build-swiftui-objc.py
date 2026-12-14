@@ -784,16 +784,11 @@ def stage_deps():
     build_swift('OpenRenderBoxShims', swift_files(ORB + '/OpenRenderBoxShims'), orb_flags)
 
 
-# blocos (arquivo, linha do #if no fonte original) que pedem o Date.ComponentsFormatStyle completo (style, Style,
-# format, timeDuration) ou a interpolação com options do LocalizedStringResource: o FoundationInternationalization de
-# código aberto só tem o stub do ComponentsFormatStyle, e eles seguem de fora mesmo com o FI
+# blocos (arquivo, linha do #if no fonte original) que pedem a interpolação com options do LocalizedStringResource
+# (o AttributedString interpolado com options:), que o Foundation do mOS ainda não tem, e seguem de fora mesmo com o
+# FI. Os que pediam o Date.ComponentsFormatStyle completo entraram com o userland/sdk/swift-objc/Foundation/
+# DateComponentsFormatStyle.swift (87a77f6d).
 FI_FICA_DE_FORA = {
-    ('SystemFormatStyle+DateOffset.swift', 11),
-    ('SafelySerializableDiscreteFormatStyle.swift', 107),
-    ('SafelySerializableDiscreteFormatStyle.swift', 284),
-    ('SizeAdaptiveFormatStyle.swift', 176),
-    ('SizeAdaptiveFormatStyle.swift', 413),
-    ('CalendarDependentFormatStyle.swift', 24),
     ('SystemFormatStyle+Timer.swift', 231),
     ('SystemFormatStyle+Timer.swift', 372),
 }
