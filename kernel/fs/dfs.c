@@ -82,9 +82,9 @@ i64 dfs_read(dnode_t *f, u64 off, void *buf, u64 len) {
 u8 *dfs_read_all(dnode_t *f, u64 max, u64 *out_len) {
     if (!f || f->type == DN_DIR || f->size > max) return NULL;
     u8 *b = kmalloc(f->size + 1);
-    if (!b) { kprintf("dfs[diag]: sem memória para %s (%llu bytes)\n", f->name, (u64)f->size); return NULL; }
+    if (!b) return NULL;
     i64 r = dfs_read(f, 0, b, f->size);
-    if (r < 0) { kprintf("dfs[diag]: erro de leitura em %s (%llu bytes)\n", f->name, (u64)f->size); kfree(b); return NULL; }
+    if (r < 0) { kfree(b); return NULL; }
     b[r] = 0;
     if (out_len) *out_len = (u64)r;
     return b;
