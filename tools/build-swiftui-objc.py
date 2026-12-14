@@ -526,6 +526,23 @@ COMPUTE_PATCHES = [
 ]
 
 CORE_PATCHES = [
+    # StaticIf e ViewInputPredicate públicos, como na Apple (SPI que os apps dela importam: StaticIf: View,
+    # init(_:then:else:), View.staticIf): o tipo, o protocolo e os métodos que as conformidades públicas pedem.
+    ('View/Input/ViewInputPredicate.swift',
+     'package protocol ViewInputPredicate {',
+     'public protocol ViewInputPredicate {'),
+    ('View/Configuration/StaticIf.swift',
+     'package struct StaticIf<Predicate, TrueBody, FalseBody> where Predicate: ViewInputPredicate {',
+     'public struct StaticIf<Predicate, TrueBody, FalseBody> where Predicate: ViewInputPredicate {'),
+    ('View/Configuration/StaticIf.swift',
+     'nonisolated package static func _',
+     'nonisolated public static func _'),
+    ('View/Configuration/StaticIf.swift',
+     '    package typealias Value = TrueBody.Value',
+     '    public typealias Value = TrueBody.Value'),
+    ('View/Configuration/StaticIf.swift',
+     '    package init(_ predicate: Predicate, then: () -> TrueBody, else: () -> FalseBody) {',
+     '    public init(_ predicate: Predicate, then: () -> TrueBody, else: () -> FalseBody) {'),
     # requisitos dos protocolos que o SDK tem e os apps chamam pelo descritor do método: _preferenceValuesEqual (o
     # grafo compara valores de preferência; padrão falso, verdadeiro só com Equatable e valores iguais) e
     # _propertyStorageSize (padrão nil, como na Apple).

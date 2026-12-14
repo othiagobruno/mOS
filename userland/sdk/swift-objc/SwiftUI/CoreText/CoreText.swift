@@ -82,3 +82,47 @@ extension Optional where Wrapped == AnyObject {
 // MARK: - conformâncias que o Swift da Apple dá aos tipos do CoreText
 
 extension CTCompositionLanguage: Codable {}
+
+// MARK: - AttributedString.LineHeight (macOS 26)
+
+/// A altura de linha de um texto, com os casos do CoreText da Apple: variável (a da fonte), normal, apertada, solta,
+/// múltiplo da altura, acréscimo ao entrelinha e altura exata em pontos.
+@available(macOS 26.0, *)
+extension AttributedString {
+    public struct LineHeight: Codable, Hashable, Sendable {
+        enum Tipo: Codable, Hashable, Sendable {
+            case variable, normal, tight, loose
+            case multiple(CGFloat)
+            case leading(CGFloat)
+            case exact(CGFloat)
+        }
+        let tipo: Tipo
+
+        public static var variable: LineHeight { LineHeight(tipo: .variable) }
+        public static var normal: LineHeight { LineHeight(tipo: .normal) }
+        public static var tight: LineHeight { LineHeight(tipo: .tight) }
+        public static var loose: LineHeight { LineHeight(tipo: .loose) }
+        public static func multiple(factor: CGFloat) -> LineHeight { LineHeight(tipo: .multiple(factor)) }
+        public static func leading(increase: CGFloat) -> LineHeight { LineHeight(tipo: .leading(increase)) }
+        public static func exact(points: CGFloat) -> LineHeight { LineHeight(tipo: .exact(points)) }
+
+        public static func == (a: LineHeight, b: LineHeight) -> Bool { a.tipo == b.tipo }
+        public func hash(into hasher: inout Hasher) { hasher.combine(tipo) }
+        public func encode(to encoder: any Encoder) throws { try tipo.encode(to: encoder) }
+        public init(from decoder: any Decoder) throws { tipo = try Tipo(from: decoder) }
+        init(tipo: Tipo) { self.tipo = tipo }
+
+        /// O espaço a mais entre as linhas, em pontos, para uma fonte do tamanho dado; nil quando é o da fonte.
+        public func _mosEspacoExtra(tamanhoDaFonte t: CGFloat) -> CGFloat? {
+            let natural = t * 1.2
+            switch tipo {
+            case .variable, .normal: return nil
+            case .tight: return -t * 0.1
+            case .loose: return t * 0.2
+            case .multiple(let f): return natural * (f - 1)
+            case .leading(let a): return a
+            case .exact(let p): return p - natural
+            }
+        }
+    }
+}

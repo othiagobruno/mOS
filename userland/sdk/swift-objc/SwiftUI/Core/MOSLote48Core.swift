@@ -13,6 +13,7 @@ public import Foundation
 public import CoreGraphics
 public import AppKit
 import ObjectiveC
+public import CoreText
 
 @available(macOS 26.0, *)
 extension EdgeInsets {
@@ -180,5 +181,40 @@ extension UserInterfaceSizeClass {
         case .regular: self = .regular
         default: return nil
         }
+    }
+}
+
+// MARK: - lote 55 (Core): View.lineHeight (macOS 26)
+
+@available(macOS 26.0, *)
+extension View {
+    /// A altura das linhas do texto. O mOS a aplica como espaço entre as linhas, medido para o corpo de 13 pt do
+    /// macOS; `.variable` e `.normal` deixam o espaçamento da fonte.
+    nonisolated public func lineHeight(_ lineHeight: AttributedString.LineHeight?) -> some View {
+        lineSpacing(lineHeight?._mosEspacoExtra(tamanhoDaFonte: 13) ?? 0)
+    }
+}
+
+// MARK: - lote 55 (Core): StaticIf com um predicado só no ramo verdadeiro e View.staticIf (SPI da Apple)
+
+extension StaticIf where TrueBody: View, FalseBody: View {
+    public init(_ predicate: Predicate, then: () -> TrueBody) where FalseBody == EmptyView {
+        self.init(predicate, then: then, else: { EmptyView() })
+    }
+}
+
+extension View {
+    /// Escolhe entre duas transformações da view pelo predicado, avaliado sobre as entradas do grafo.
+    nonisolated public func staticIf<Predicate, TrueBody, FalseBody>(
+        _ predicate: Predicate, then: (Self) -> TrueBody, else: (Self) -> FalseBody
+    ) -> some View where Predicate: ViewInputPredicate, TrueBody: View, FalseBody: View {
+        StaticIf(predicate, then: { then(self) }, else: { `else`(self) })
+    }
+
+    /// Aplica a transformação quando o predicado vale; senão, deixa a view como está.
+    nonisolated public func staticIf<Predicate, TrueBody>(
+        _ predicate: Predicate, then: (Self) -> TrueBody
+    ) -> some View where Predicate: ViewInputPredicate, TrueBody: View {
+        StaticIf(predicate, then: { then(self) }, else: { self })
     }
 }

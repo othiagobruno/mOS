@@ -196,6 +196,7 @@ void free(void *p) {
 #define NBINS (SMALL_MAX / 16 + 1)
 static blk_t *bins[NBINS];
 static void *general_alloc(size_t need);
+static void scr_fill(blk_t *b);
 /* reabastece a caixa de `need`: um pedaço da lista geral cortado em até 32 blocos desse tamanho */
 static void bin_refill(size_t need) {
     char *c = general_alloc(need * 32);
@@ -207,7 +208,7 @@ static void bin_refill(size_t need) {
         blk_t *b = (blk_t *)(base + i * need);
         b->size = need + (i == k - 1 ? rest : 0);    /* a sobra (< 64, múltiplo de 16) vai no último */
         size_t idx = b->size / 16;
-        if (b->size <= SMALL_MAX) { b->next = bins[idx]; bins[idx] = b; }
+        if (b->size <= SMALL_MAX) { scr_fill(b); b->next = bins[idx]; bins[idx] = b; }
         else { b->next = (blk_t *)MAGIC_USED; insert_free(b); }
     }
 }
@@ -232,6 +233,24 @@ static int med_floor(size_t s) {
     size_t step = (size_t)1 << (p - 2);
     return (p - 10) * 4 + (int)((s - ((size_t)1 << p)) / step);
 }
+/* DIAG temporário: blocos pequenos livres ficam com 0xA5 e o malloc confere ao reusar (escrita depois do free) */
+static int scr_n;
+static void scr_fill(blk_t *b) { if (b->size > HDR && b->size <= SMALL_MAX) memset((char *)b + HDR, 0xA5, b->size - HDR); }
+static void scr_check(blk_t *b, size_t need) {
+    if ((b->size < need || b->size >= need + 64) && scr_n < 30) { scr_n++; cx_fdprintf(2, "diag[heap]: bloco %p da caixa %lu com size %lu\n", (void *)b, (unsigned long)need, (unsigned long)b->size); }
+    if (b->size > SMALL_MAX) return;
+    const unsigned char *q = (const unsigned char *)b + HDR;
+    size_t n = b->size - HDR;
+    for (size_t i = 0; i < n; i++) if (q[i] != 0xA5) {
+        if (scr_n++ < 30) {
+            size_t o = i & ~(size_t)7;
+            const u64 *w = (const u64 *)(q + o);
+            cx_fdprintf(2, "diag[heap]: escrita em livre %p size %lu off %lu: %lx %lx %lx %lx\n", (void *)b, (unsigned long)b->size,
+                        (unsigned long)(o + HDR), (unsigned long)w[0], (unsigned long)(o + 8 < n ? w[1] : 0), (unsigned long)(o + 16 < n ? w[2] : 0), (unsigned long)(o + 24 < n ? w[3] : 0));
+        }
+        return;
+    }
+}
 static void *malloc_unlocked(size_t n) {
     size_t need = (n + HDR + 15) & ~(size_t)15;
     if (need < 32) need = 32;
@@ -250,6 +269,8 @@ static void *malloc_unlocked(size_t n) {
         blk_t *b = bins[need / 16];
         if (!b) { bin_refill(need); b = bins[need / 16]; }
         if (b) {
+            if (b->next && !in_heap(b->next)) { cx_fdprintf(2, "diag[heap]: caixa %lu: bloco %p com next %p fora do heap\n", (unsigned long)need, (void *)b, (void *)b->next); bins[need / 16] = 0; return general_alloc(need); }
+            scr_check(b, need);
             bins[need / 16] = b->next;
             b->next = (blk_t *)MAGIC_USED;
             return (char *)b + HDR;
@@ -294,7 +315,7 @@ static void free_unlocked(void *p) {
     blk_t *b = (blk_t *)((char *)p - HDR);
     if (b->next == (blk_t *)MAGIC_ALIGNED) { free_unlocked((void *)b->size); return; }
     if (b->next != (blk_t *)MAGIC_USED) { hu(); cx_fdprintf(2, "malloc: *** error for object %p: pointer being freed was not allocated\n", p); abort(); }
-    if (b->size <= SMALL_MAX) { size_t idx = b->size / 16; b->next = bins[idx]; bins[idx] = b; return; }
+    if (b->size <= SMALL_MAX) { size_t idx = b->size / 16; scr_fill(b); b->next = bins[idx]; bins[idx] = b; return; }
     if (b->size <= MED_MAX) { int ix = med_floor(b->size); b->next = mbins[ix]; mbins[ix] = b; return; }
     insert_free(b);
 }
