@@ -282,3 +282,12 @@ https://example.com/` seguidos no Terminal trazem a página inteira e o serial r
 pedido usou a conexão do pool. Depois de 25 s parado, o próximo `curl` abre conexão nova (TLS retomado por ticket) e o
 seguinte volta a reaproveitar. Não foi medido o ganho de tempo numa página com muitos recursos no Horizonte, nem o caso
 de o servidor fechar a conexão ociosa antes dos 20 s (esse caminho só tem o teste de host).
+
+### HTTP do kernel: gzip (13 dez.)
+
+O cliente pede `Accept-Encoding: gzip` (ou `identity` quando a requisição tem `Range`). Um corpo com
+`Content-Encoding: gzip` é descomprimido no fim pelo `zlib_decompress` (`kernel/fs/inflate.c`), conferindo o tamanho do
+trailer ISIZE. Um gzip inválido falha com "resposta gzip inválida". Quem chamou recebe o corpo descomprimido, e os
+cabeçalhos ficam como o servidor mandou. Teste: `tools/http_keepalive_host.c` (43/43, com 6 casos de gzip, também com
+ASan). Não rodou no QEMU: o build completo caiu numa corrida em `build/libcxx`, pasta compartilhada entre builds
+simultâneos de outras sessões.
