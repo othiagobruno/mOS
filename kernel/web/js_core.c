@@ -17,6 +17,20 @@ static jsstr *char_strs[128];
 
 usize gc_heap_bytes(void) { return gc_bytes; }
 
+/* memória fora dos cabeçalhos do coletor (elementos de vetor, tabelas de propriedades) também empurra a próxima
+   coleta: senão milhões de elementos crescem sem que gc_since chegue ao limite */
+static void gc_extern(usize n) { gc_since += n; }
+
+/* krealloc de um bloco de um objeto vivo: sem memória, coleta e tenta de novo antes de desistir */
+static void *gc_krealloc(void *p, usize n) {
+    void *q = krealloc(p, n);
+    if (!q && J.entry > 0 && !J.gc_running) {
+        gc_collect();
+        q = krealloc(p, n);
+    }
+    return q;
+}
+
 void *gc_alloc(int gtype, usize size) {
     if (!J.gc_running && gc_since > gc_threshold && J.entry > 0) gc_collect();
     gch_t *h = kcalloc(1, size);
@@ -290,8 +304,12 @@ void gc_collect(void) {
     J.gc_count++;
     J.gc_running = false;
     u64 dt = timer_ticks() - t0;
-    if (dt > 30) kprintf("JS: coleta %u em %u ms (%u KiB -> %u KiB, %u objetos)\n", J.gc_count, (u32)dt,
-                         (u32)(before / 1024), (u32)(gc_bytes / 1024), gc_n);
+    if (dt > 30) {
+        u32 hm = 0, fm = 0;
+        if (js_mem_hook) js_mem_hook(&hm, &fm);
+        kprintf("JS: coleta %u em %u ms (%u KiB -> %u KiB, %u objetos; heap do kernel %u MiB, livres %u MiB)\n",
+                J.gc_count, (u32)dt, (u32)(before / 1024), (u32)(gc_bytes / 1024), gc_n, hm, fm);
+    }
 }
 
 void gc_maybe(void) { if (gc_since > gc_threshold / 2) gc_collect(); }
@@ -600,8 +618,9 @@ void js_arr_reserve(jsobj *a, u32 n) {
     if (n <= a->acap) return;
     u32 nc = a->acap ? a->acap : 4;
     while (nc < n) nc *= 2;
-    jsv *na = krealloc(a->arr, sizeof(jsv) * nc);
-    if (!na) panic("JS: memória esgotada (vetor)");
+    gc_extern(sizeof(jsv) * (nc - a->acap));
+    jsv *na = gc_krealloc(a->arr, sizeof(jsv) * nc);
+    if (!na) panic("JS: memória esgotada (vetor de %u elementos; coletor com %u KiB em %u objetos)", nc, (u32)(gc_bytes / 1024), gc_n);
     a->arr = na;
     a->acap = nc;
 }
@@ -708,7 +727,8 @@ jsprop *js_findprop(jsobj *o, jsstr *k, jsobj **owner) {
 jsprop *js_addprop(jsobj *o, jsstr *k) {
     if (o->nprops == o->cprops) {
         u32 nc = o->cprops ? o->cprops * 2 : 4;
-        jsprop *np = krealloc(o->props, sizeof(jsprop) * nc);
+        gc_extern(sizeof(jsprop) * (nc - o->cprops));
+        jsprop *np = gc_krealloc(o->props, sizeof(jsprop) * nc);
         if (!np) panic("JS: memória esgotada (propriedades)");
         o->props = np;
         o->cprops = nc;
@@ -1684,6 +1704,7 @@ bool js_check_stack(void) {
 
 bool (*js_deadline_hook)(void);
 void (*js_alive_hook)(void);
+void (*js_mem_hook)(u32 *heap_mib, u32 *free_mib);
 /* cada tarefa nova é progresso: avisa o vigia (um tique com milhares de tarefas curtas também não é travamento) */
 void js_set_budget(u32 ms) { J.deadline = timer_ticks() + ms; J.steps = 0; if (js_alive_hook) js_alive_hook(); }
 

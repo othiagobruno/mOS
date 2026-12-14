@@ -187,8 +187,15 @@ static void app_guard_alive(void) {
     watch_t0_ns = g->t0_ns;
 }
 
+/* memória do kernel para o log das coletas do motor JS */
+static void app_guard_mem(u32 *heap_mib, u32 *free_mib) {
+    *heap_mib = (u32)(heap_used() >> 20);
+    *free_mib = (u32)(pmm_free_pages() >> 8);
+}
+
 bool app_guard_run(app_t *a, void (*fn)(void *ctx), void *ctx) {
     { extern void (*js_alive_hook)(void); js_alive_hook = app_guard_alive; }
+    { extern void (*js_mem_hook)(u32 *, u32 *); js_mem_hook = app_guard_mem; }
     if (!a) { fn(ctx); return true; }
     if (is_dead(a)) return false;                     /* já caiu: nada mais dele roda até o reap */
     guard_t g;
