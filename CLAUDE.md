@@ -15,6 +15,7 @@ Toolchain: Zig 0.17.1 como `zig cc` (via `MOS_ZIG`, `PATH` ou `.tools/zig-*`). S
 ```bash
 tools/build-mac.sh [--out DIR] [--jobs N]   # macOS: ajeita PATH (GNU tools do Homebrew), zig e swift-frontend 6.4.2 do Xcode, depois roda tools/build.sh
 tools/build.sh     [--out DIR] [--jobs N]   # Linux: build completo + testes de host
+tools/build-rapido.sh [--out DIR] [--base build]   # só o kernel (~3 s) sobre a ESP de um build completo + imagem do harness
 tools/qemu-mac.sh  [--compat] [--img X] [--apps X] [--smp N] [--mem MiB] [--sem-janela]   # boot no QEMU do Mac (TCG)
 ```
 
@@ -27,6 +28,8 @@ Pré-requisitos no Mac: `brew install zig coreutils findutils gnu-sed gnu-tar qe
 - `kernel/compat/libsystem_blob.S` faz `.incbin "build/libSystem.mos"`. O build reescreve a linha `/* libSystem.mos sha256: ... */` nesse arquivo a cada libSystem novo, para forçar a recompilação do kernel. Esse diff é esperado. Ele entra no commit quando o libSystem mudou de fato.
 - Os apps de terceiros não vão no `mOS.img`. O `tools/build-apps-img.sh` gera o `build/apps.img`, um segundo disco NVMe que aparece em `/Volumes/MOS-APPS/Aplicativos`. O `qemu-mac.sh` liga esse disco sozinho se o arquivo existir.
 - O log serial da VM fica em `<img>.serial.log` (no Mac, `build/mOS.serial.log`).
+- **Build rápido primeiro.** O build completo leva ~20 min (o runtime Swift é recompilado duas vezes, sem cache) e a máquina é compartilhada por várias sessões. Mexeu só em `kernel/**`? Use `tools/build-rapido.sh --out build/frentes/<frente>` (kernel em ~1 s, imagem pronta em ~3 s, medido no Mac) e teste com `tools/mosctl.py snapshot`/`boot --nome <frente>`. O build completo só quando mudar libSystem, frameworks, Swift ou programas de userland, e um por vez.
+- A VM do harness sobe enxuta: 2 núcleos, 512 MiB, cache do TCG de 256 MiB (~590 MiB de RSS, contra 2,4 GiB do perfil interativo do `qemu-mac.sh`). Ajuste com `MOS_HARNESS_SMP`/`MOS_HARNESS_MEM`/`MOS_HARNESS_TB`. Pare a sua VM (`mosctl.py parar`) quando terminar.
 
 ## Testes
 
