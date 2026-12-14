@@ -257,3 +257,23 @@ segmento perdido, forçando o servidor a reenviar a janela inteira. Agora:
 Teste: `tools/tcp_host_test.c` (23/23, no `tools/build.sh`), o `tcp.c` real com IP falso. Ele inclui uma transferência
 de 4 MiB com 2,7% de perda e troca de ordem contra um emissor com placar SACK: chega íntegra e só os 113 880 bytes
 perdidos são reenviados. O `tcp.c` anterior passa em 8/23 e, no mesmo cenário, não termina em 20 000 rodadas.
+
+### HTTP do kernel: keep-alive (13 dez.)
+
+`kernel/net/http.c` mandava `Connection: close` em toda requisição, então cada imagem, CSS ou `fetch()` da mesma
+página pagava DNS, TCP e (no https) o handshake TLS de novo. Agora:
+
+- GET, HEAD e OPTIONS saem sem `Connection: close`. Os outros métodos (POST, PUT, PATCH, DELETE...) continuam pedindo
+  para fechar e nunca pegam conexão do pool, porque não podem ser reenviados se a conexão cair.
+- Uma resposta HTTP/1.1 lida até o fim (Content-Length, chunked, 204, 304 ou HEAD) e sem `Connection: close` devolve a
+  conexão a um pool de 8 ociosas, com a sessão TLS já negociada. Não volta ao pool: HTTP/1.0, corpo lido até o
+  fechamento, bytes a mais depois do corpo, ou conexão que o servidor já fechou.
+- A próxima requisição idempotente ao mesmo esquema, host (sem diferença de maiúsculas) e porta usa a ociosa e pula DNS,
+  TCP e TLS. Ociosa há mais de 20 s, ou com FIN do servidor, é fechada na hora de procurar. Com o pool cheio sai a mais
+  antiga. `http_pool_flush()` fecha todas.
+- Se a conexão reaproveitada cair antes de qualquer byte da resposta (o servidor fechou a ociosa sem o FIN ter chegado),
+  a requisição sai de novo, uma vez, numa conexão nova.
+
+Teste: `tools/http_keepalive_host.c` (37/37, no `tools/build.sh`), o `http.c` real contra um servidor falso que atende
+várias respostas por conexão. O `tools/http_url_longa_host.c` continua em 12/12. Não rodou no QEMU contra um servidor
+de verdade.

@@ -187,6 +187,9 @@ tail -1 /tmp/amdgpu_hw_host.log
 gcc -std=gnu11 -DMOS_HOST_TEST -I kernel/include -I tools tools/http_url_longa_host.c kernel/net/http.c -o /tmp/http_url_longa
 /tmp/http_url_longa > /tmp/http_url_longa.log || { cat /tmp/http_url_longa.log; exit 1; }
 tail -1 /tmp/http_url_longa.log
+gcc -std=gnu11 -w -DMOS_HOST_TEST -I kernel/include -I tools tools/http_keepalive_host.c kernel/net/http.c -o /tmp/http_keepalive
+/tmp/http_keepalive > /tmp/http_keepalive.log || { cat /tmp/http_keepalive.log; exit 1; }
+tail -1 /tmp/http_keepalive.log
 # resolvedor DNS do kernel: vários servidores do DHCP, SERVFAIL/REFUSED no próximo, resposta falsificada ignorada
 gcc -std=gnu11 -w -DMOS_HOST_TEST -I kernel/include -I tools tools/dns_host_test.c kernel/net/dns.c -o /tmp/dns_host_test
 /tmp/dns_host_test > /tmp/dns_host_test.log || { cat /tmp/dns_host_test.log; exit 1; }
