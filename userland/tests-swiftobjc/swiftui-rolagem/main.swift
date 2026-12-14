@@ -151,5 +151,12 @@ check(r1.isOpaque && r1.colorMode == .linear && r1.proposedSize.width == 50 && r
 // onOpenURL com OpenURLOptions: monta a view como o de um argumento
 _ = hospedar("onOpenURL com opções", Text("url").onOpenURL { (url: URL, opcoes: OpenURLOptions?) in _ = (url, opcoes?.referrerURL, opcoes?.sourceApplication) })
 
+// InterfaceIdiom: o ambiente de um app AppKit é .mac, e os idiomas se distinguem
+let idioma = EnvironmentValues().interfaceIdiom
+check(InterfaceIdiom.vision == .vision && InterfaceIdiom.mac == .mac, "InterfaceIdiom: um idioma é igual a ele mesmo")
+check(InterfaceIdiom.phone != .pad && InterfaceIdiom.mac != .macCatalyst, "InterfaceIdiom: idiomas diferentes se distinguem")
+check(idioma == .mac, "InterfaceIdiom: o ambiente de um app AppKit é .mac")
+check(idioma != .pad, "InterfaceIdiom: o ambiente não é .pad")
+
 print("swiftui-rolagem: \(passou)/\(total) ok")
 exit(passou == total ? 0 : 1)

@@ -2676,3 +2676,29 @@ extension View {
         onOpenURL { (url: URL) in action(url, nil) }
     }
 }
+
+// MARK: InterfaceIdiom
+
+/// O tipo de interface em que a view roda (Mac, iPhone, iPad...). Os apps comparam o `EnvironmentValues.interfaceIdiom`
+/// com `.mac`, `.pad` etc. Por baixo fica o `AnyInterfaceIdiom` do Core, o tipo que o grafo usa no `StaticIf`. O
+/// protocolo `package` homônimo do Core (`OpenSwiftUICore.InterfaceIdiom`) continua sendo o dos tipos concretos.
+public struct InterfaceIdiom: Equatable {
+    package let _base: AnyInterfaceIdiom
+
+    package init(_ base: AnyInterfaceIdiom) { _base = base }
+
+    public static var mac: InterfaceIdiom { InterfaceIdiom(AnyInterfaceIdiom(.mac)) }
+    public static var macCatalyst: InterfaceIdiom { InterfaceIdiom(AnyInterfaceIdiom(.macCatalyst)) }
+    public static var phone: InterfaceIdiom { InterfaceIdiom(AnyInterfaceIdiom(.phone)) }
+    public static var pad: InterfaceIdiom { InterfaceIdiom(AnyInterfaceIdiom(.pad)) }
+    public static var vision: InterfaceIdiom { InterfaceIdiom(AnyInterfaceIdiom(.vision)) }
+
+    public static func == (lhs: InterfaceIdiom, rhs: InterfaceIdiom) -> Bool { lhs._base == rhs._base }
+}
+
+extension EnvironmentValues {
+    /// O idioma da interface deste processo: `.mac`, como num app AppKit do macOS (todo processo SwiftUI do mOS é um).
+    /// Não vem do `_GraphInputs.defaultInterfaceIdiom` do Core: o build troca `os(macOS)` por `false` no Core, e lá
+    /// esse padrão sai `.nokit`.
+    public var interfaceIdiom: InterfaceIdiom { .mac }
+}
