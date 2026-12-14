@@ -4,5 +4,6 @@
 module Accelerate [system] [extern_c] {
     header "Accelerate_mos.h"
     header "Accelerate_onda11.h"
+    header "Accelerate_onda12_bnns.h"
     export *
 }

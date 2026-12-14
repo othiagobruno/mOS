@@ -83,8 +83,18 @@ void *BNNSFilterCreateLayerBroadcastMatMul(const bnns_matmul_params *lp, const v
     if (m->a.n > m->c.n || m->b.n > m->c.n) { free(m); return 0; }
     return m;
 }
+/* os demais filtros (bnns_onda12_*.c) têm outro magic e são atendidos por lá; o teste de host só deste arquivo
+ * (tools/bnns_test.sh) compila sem eles */
+#if !defined(BNNS_HOST) || defined(BNNS_O12)
+#define BNNS_COM_O12 1
+int bnns_o12_aplicar2(void *f, const void *a, const void *b, void *out);
+void bnns_o12_destruir(void *f);
+#endif
 int BNNSFilterApplyTwoInput(void *f, const void *inA, const void *inB, void *out) {
     mm_t *m = f;
+#ifdef BNNS_COM_O12
+    if (m && m->magic != MM_MAGIC) return bnns_o12_aplicar2(f, inA, inB, out);
+#endif
     if (!m || m->magic != MM_MAGIC || !out) return -1;
     const float *A = m->p.a_is_weights ? (const float *)m->p.iA.data : (const float *)inA;
     const float *B = m->p.quadratic ? A : m->p.b_is_weights ? (const float *)m->p.iB.data : (const float *)inB;
@@ -123,4 +133,7 @@ int BNNSFilterApplyTwoInput(void *f, const void *inA, const void *inB, void *out
 void BNNSFilterDestroy(void *f) {
     mm_t *m = f;
     if (m && m->magic == MM_MAGIC) { m->magic = 0; free(m); }
+#ifdef BNNS_COM_O12
+    else if (m) bnns_o12_destruir(f);
+#endif
 }
