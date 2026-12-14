@@ -8,6 +8,7 @@ FlexInteraction...), que nenhum app chama e que o OpenSwiftUI organiza de outro 
 1. compila o `.swiftinterface` x86_64 do SDK em módulo binário (SwiftUICore primeiro, depois o SwiftUI);
 2. gera o tbd desse módulo (`-emit-tbd -embed-tbd-for-module`, com um arquivo vazio), ou seja, os símbolos que as
    declarações públicas produzem;
+   As declarações `@available(macOS, unavailable)` (visionOS, iOS) ficam de fora (-unavailable-decl-optimization=complete);
 3. fica só com os nomes que também estão no `.tbd` do SDK, que é o que o dylib da Apple exporta de fato;
 4. compara com a export trie do dylib do SwiftUI do mOS.
 
@@ -60,7 +61,7 @@ def simbolos_publicos(sdk, cache):
     open(vazio, 'w').close()
     saida = {}
     for fw in FWS:
-        lista = os.path.join(cache, fw + '.publicos.txt')
+        lista = os.path.join(cache, fw + '.publicos-mac.txt')
         if not os.path.exists(lista):
             base = os.path.join(sdk, 'System/Library/Frameworks', fw + '.framework/Versions/A')
             iface = os.path.join(base, 'Modules', fw + '.swiftmodule', 'x86_64-apple-macos.swiftinterface')
@@ -72,7 +73,9 @@ def simbolos_publicos(sdk, cache):
             # o arquivo vazio não pode se chamar SwiftUICore (o módulo só aceita ser importado pelo SwiftUI)
             subprocess.run([fe, '-frontend', '-emit-object', vazio, '-o', obj, '-module-name', 'MOSVazio' + fw,
                             '-parse-as-library', '-emit-tbd', '-emit-tbd-path', tbd, '-embed-tbd-for-module', fw,
-                            '-tbd-install_name', '/x'] + comum, check=True)
+                            '-tbd-install_name', '/x',
+                            # sem as declarações @available(macOS, unavailable): um app de Mac não as chama
+                            '-unavailable-decl-optimization=complete'] + comum, check=True)
             os.remove(obj)
             # o tbd sai em JSON, com entradas $ld$hide$... na frente de alguns nomes
             txt = open(tbd, encoding='utf-8', errors='replace').read()
