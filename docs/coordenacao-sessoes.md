@@ -37,6 +37,8 @@ A sessão **"Coordenação de sessões para main"** é a coordenadora. Ela divid
 
    Os testes de host gravam em `<out>/host-tmp`, não no `/tmp`. O `build.sh` roda a partir de uma cópia de si mesmo, então commitar o `build.sh` durante o build de outra sessão já não quebra esse build.
 
+   **Os outros scripts de `tools/` não têm essa proteção.** O bash lê o script aos poucos enquanto roda. Se você editar um `tools/*.sh` que o build de outra sessão está executando, esse build lê metade de cada versão e cai com "erro de sintaxe", ou sai com stub calado: foi o que deixou o runtime Swift x86_64 stub no build da cobertura, quando o `build-libswift-real.sh` mudou às 02:07. Antes de mexer num script de build, avise no quadro ou por mensagem, faça a mudança de uma vez (escreva o arquivo novo ao lado e troque com `mv`, que é atômico) e espere os builds em andamento terminarem. Um build que caiu com "erro de sintaxe" num script que mudou no meio dele deve ser refeito, não investigado.
+
    O `build.sh` ainda copia o `libSystem.mos` para `build/libSystem.mos` e reescreve a linha do hash no `kernel/compat/libsystem_blob.S`. Isso é esperado. Commite o `libsystem_blob.S` só quando o libSystem mudou por causa do seu commit, e nunca brigue com a linha de hash de outra sessão.
 
    - **Arquivo .c novo no libSystem:** antes do commit, rode `tools/libsystem-dupcheck.sh userland/libsystem/<arquivo>.c`. Ele acusa cada símbolo global que outro arquivo já define. Vários arquivos definindo o mesmo nome param o link do libSystem para todo mundo (foi o caso do `com_err`, no e7e8f68a). Comentário e `extern` também dão alerta: confira à mão.
