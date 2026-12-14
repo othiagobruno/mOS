@@ -8,7 +8,7 @@
 # (o Foundation; só os módulos que o importam esperam por ele).
 # Saída, como no SDK da Apple (o dono do símbolo no .tbd):
 #   /usr/lib/swift/libswift{CoreAudio,CoreLocation,AVFoundation,Network,Accelerate,Spatial,ARKit,AppleArchive}.dylib
-#   /System/Library/Frameworks/{CoreMedia,CoreVideo,ImageIO,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation,RealityKit,Vision,GroupActivities,ActivityKit,CoreHID,ManagedSettings,MetricKit,Speech,SoundAnalysis,TabularData,CreateML,CreateMLComponents,CoreTelephony,TelephonyMessagingKit,DeviceActivity,ImmersiveMediaSupport,SensitiveContentAnalysis,ManagedAppDistribution,CoreML,AVFAudio,MusicUnderstanding,USDKit,WorkoutKit,WiFiAware,GameController,SensorKit,CoreSpotlight,DataDetection,NetworkExtension,DockKit,Cinematic,MatterSupport,PermissionKit,BackgroundAssets}.framework/Versions/A/<Fw>
+#   /System/Library/Frameworks/{CoreMedia,CoreVideo,ImageIO,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation,RealityKit,Vision,GroupActivities,ActivityKit,CoreHID,ManagedSettings,MetricKit,Speech,SoundAnalysis,TabularData,CreateML,CreateMLComponents,CoreTelephony,TelephonyMessagingKit,DeviceActivity,ImmersiveMediaSupport,SensitiveContentAnalysis,ManagedAppDistribution,CoreML,AVFAudio,MusicUnderstanding,USDKit,WorkoutKit,WiFiAware,GameController,SensorKit,CoreSpotlight,DataDetection,NetworkExtension,DockKit,Cinematic,MatterSupport,PermissionKit,BackgroundAssets,ColorSync,VideoSubscriberAccount}.framework/Versions/A/<Fw>
 # Um binário de framework no disco só entra na árvore se o carregador (kernel/compat/macho.c,
 # framework_has_libsystem_fallback) completa com o libSystem os símbolos C/ObjC que ele não tem; sem isso o app
 # perderia toda a API C do framework, então o script avisa e deixa o framework para o libSystem.
@@ -484,6 +484,18 @@ if tem_foundation && [ -f "$dest/libswiftFoundation.dylib" ]; then
     # MatterSupport, PermissionKit e BackgroundAssets: como num Mac sem HomeKit, sem Conta Apple e sem o daemon de
     # pacotes (os erros medidos no Mac); o BackgroundAssets usa FilePath/FileDescriptor do System e os protocolos do
     # ExtensionFoundation
+    # ColorSync: a curva de ganho (HAGC) com o fluxo de bits medido no Mac; VideoSubscriberAccount: as contas no
+    # NSUserDefaults (classes ObjC em videosubscriberaccount_onda14.c)
+    if want ColorSync; then
+        mapfile -t f < <(swift_of ColorSync)
+        build_mod ColorSync -- -import-underlying-module -- "${f[@]}" &&
+            link_fw ColorSync "$out/ColorSync.o" "$dest/libswiftFoundation.dylib"
+    fi
+    if want VideoSubscriberAccount; then
+        mapfile -t f < <(swift_of VideoSubscriberAccount)
+        build_mod VideoSubscriberAccount -- -import-underlying-module -- "${f[@]}" &&
+            link_fw VideoSubscriberAccount "$out/VideoSubscriberAccount.o" "$dest/libswiftFoundation.dylib"
+    fi
     if want MatterSupport; then
         mapfile -t f < <(swift_of MatterSupport)
         build_mod MatterSupport -- -import-underlying-module -- "${f[@]}" &&

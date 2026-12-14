@@ -234,6 +234,7 @@ void cx_corpus_classes_init(void) {
     cx_add_method(&MLArrayBatchProvider_c, "count", (void *)vpn_status);
     /* classes_sdk_tab.c: as classes públicas do SDK da cauda dos frameworks pequenos (algumas herdam das daqui) */
     { extern void cx_sdk_tab_classes_init(void); cx_sdk_tab_classes_init(); }
+    { extern void cx_videosubscriberaccount_onda14_init(void); cx_videosubscriberaccount_onda14_init(); }   /* videosubscriberaccount_onda14.c: as contas guardadas no NSUserDefaults */
     { extern void cx_netext_onda5_init(void); cx_netext_onda5_init(); }   /* herdam por nome das classes NE acima */
     { extern void cx_networkextension_onda13_init(void); cx_networkextension_onda13_init(); }   /* networkextension_onda13.c: preferências de VPN reais e os métodos do overlay Swift */
     { extern void cx_intents_onda5_init(void); cx_intents_onda5_init(); }  /* chama o cx_intents_classes_init antes */
