@@ -481,3 +481,65 @@ public struct TextInputDictationActivation: Equatable, Sendable {
 
     public static func == (a: TextInputDictationActivation, b: TextInputDictationActivation) -> Bool { a.mosRaw == b.mosRaw }
 }
+
+// MARK: - AppStorage com Date
+
+@available(macOS 15.0, *)
+extension AppStorage {
+    /// Data guardada como NSDate nos defaults, como a Apple.
+    public init(wrappedValue: Value, _ key: String, store: UserDefaults? = nil) where Value == Date {
+        self.init(key: key, store: store, defaultValue: wrappedValue,
+                  codec: _mosCodec({ ($0 as? NSDate).map { $0 as Date } }, { $0 as NSDate }))
+    }
+}
+
+@available(macOS 15.0, *)
+extension AppStorage where Value: ExpressibleByNilLiteral {
+    public init(_ key: String, store: UserDefaults? = nil) where Value == Date? {
+        self.init(key: key, store: store, defaultValue: nil,
+                  codec: _mosCodec({ ($0 as? NSDate).map { $0 as Date } }, { $0.map { $0 as NSDate } }))
+    }
+}
+
+// MARK: - ForEach como conteúdo de toolbar
+
+@available(macOS 13.0, *)
+extension ForEach: ToolbarContent where Content: ToolbarContent {
+    public static func _makeToolbar(content: _GraphValue<ForEach<Data, ID, Content>>, inputs: _ToolbarInputs) -> _ToolbarOutputs {
+        _ToolbarOutputs()
+    }
+
+    public typealias Body = Never
+
+    public var body: Never {
+        return preconditionFailure("ForEach não tem body de toolbar")
+    }
+
+    /// Um item de toolbar por elemento da coleção, na ordem dela.
+    public var _mosToolbarItems: [_MOSToolbarItem] {
+        data.flatMap { content($0)._mosToolbarItems }
+    }
+}
+
+@available(macOS 13.0, *)
+extension ForEach: CustomizableToolbarContent where Content: CustomizableToolbarContent {}
+
+// MARK: - ToolbarItem: showsByDefault e os requisitos da ABI
+
+@available(macOS 11.0, *)
+extension ToolbarItem {
+    public static func _makeToolbar(content: _GraphValue<ToolbarItem<ID, Content>>, inputs: _ToolbarInputs) -> _ToolbarOutputs {
+        _ToolbarOutputs()
+    }
+
+    public static func _makeContent(content: _GraphValue<ToolbarItem<ID, Content>>, inputs: _GraphInputs, resolved: inout _ToolbarItemList) {}
+}
+
+@available(macOS 13.0, *)
+extension ToolbarItem where ID == String {
+    /// Item personalizável. O mOS não tem a folha de personalização do toolbar: o item aparece sempre, mesmo com
+    /// `showsByDefault: false` (na Apple ele começaria escondido, à espera do usuário).
+    public init(id: String, placement: ToolbarItemPlacement = .automatic, showsByDefault: Bool, @ViewBuilder content: () -> Content) {
+        self.init(id: id, placement: placement, content: content)
+    }
+}
