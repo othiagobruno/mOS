@@ -685,7 +685,7 @@ static void paint_som(void) {
 
 /* ================================================================== Geral */
 static void paint_geral(void) {
-    hero(P_GERAL, "Gerencie a configuração geral do mOS, atualizações, armazenamento e mais.", NULL, 0);
+    hero(P_GERAL, "Gerencie configurações e preferências gerais do mOS, como atualizações de software, idioma do dispositivo, AirDrop e outras.", NULL, 0);
     /* grupos na ordem do Geral do Mac */
     static const int grupos[][8] = {
         {P_SOBRE, P_UPDATE, P_STORAGE, -1},
@@ -1808,7 +1808,7 @@ static void paint_sidebar(window_t *w, ui_t *u) {
         }
         if (!found) text_draw_center(u->s, F(FONT_REGULAR), 13, rect_make(ix, y + 20, iw, 20), T.text3, "Nenhum resultado");
     }
-    sb_content_h = y + sb_scroll - y0 + 10;
+    sb_content_h = y - y0 + 10;   /* y0 já desconta a rolagem */
     u->mx = saved_mx;
     surface_pop_clip(u->s, pc);
     ui_scroll(u, 7003, view, sb_content_h, &sb_scroll);

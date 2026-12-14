@@ -1,7 +1,6 @@
 // mOS — segundo lote de APIs do SwiftUI.framework que os binários da Apple importam e o upstream OpenSwiftUI não
 // declara, com as assinaturas da Apple: título da janela (navigationTitle/Subtitle), SecureField, ColorPicker,
-// listas (listRowBackground/Separator/Insets, move/remove por offsets), arrastar e soltar (DropDelegate, onDrop,
-// onDrag), fileImporter, onContinuousHover, onLongPressGesture/LongPressGesture, AnyShape e miudezas de
+// listas (listRowBackground/Separator/Insets, move/remove por offsets), fileImporter, onContinuousHover, onLongPressGesture/LongPressGesture, AnyShape e miudezas de
 // acessibilidade e de comandos. O que é stub diz no comentário o que fica de fora.
 #if !OPENSWIFTUI_SWIFTUI_RENDERER
 public import AppKit
@@ -291,100 +290,7 @@ extension ColorPicker where Label == Text {
     }
 }
 
-// MARK: - arrastar e soltar
-
-/// O que um soltar vai fazer com os dados.
-@available(macOS 10.15, *)
-public enum DropOperation: Equatable {
-    case cancel
-    case forbidden
-    case copy
-    case move
-    @available(macOS 13.0, *)
-    case delete
-}
-
-/// A resposta de um DropDelegate durante o arrasto.
-@available(macOS 10.15, *)
-public struct DropProposal: Equatable {
-    public let operation: DropOperation
-
-    public init(operation: DropOperation) {
-        self.operation = operation
-    }
-}
-
-/// O estado de um arrasto sobre uma view. O window server do mOS não entrega arrastos entre views ao SwiftUI, então
-/// nenhum DropInfo chega a ser criado: o tipo existe para os delegates dos apps compilarem e ligarem.
-@available(macOS 10.15, *)
-public struct DropInfo {
-    var providers: [NSItemProvider]
-
-    /// Onde está o arrasto, no espaço da view.
-    public private(set) var location: CGPoint
-
-    public func hasItemsConforming(to contentTypes: [UTType]) -> Bool { !providers.isEmpty && !contentTypes.isEmpty }
-
-    @available(macOS, deprecated: 100000.0, message: "Provide `UTType`s as the `types` instead.")
-    public func hasItemsConforming(to types: [String]) -> Bool { !providers.isEmpty && !types.isEmpty }
-
-    public func itemProviders(for contentTypes: [UTType]) -> [NSItemProvider] { contentTypes.isEmpty ? [] : providers }
-
-    @available(macOS, deprecated: 100000.0, message: "Provide `UTType`s as the `types` instead.")
-    public func itemProviders(for types: [String]) -> [NSItemProvider] { types.isEmpty ? [] : providers }
-}
-
-/// Um tipo que trata um soltar sobre uma view.
-@available(macOS 10.15, *)
-public protocol DropDelegate {
-    func validateDrop(info: DropInfo) -> Bool
-    func performDrop(info: DropInfo) -> Bool
-    func dropEntered(info: DropInfo)
-    func dropUpdated(info: DropInfo) -> DropProposal?
-    func dropExited(info: DropInfo)
-}
-
-@available(macOS 10.15, *)
-extension DropDelegate {
-    public func validateDrop(info: DropInfo) -> Bool { info.hasItemsConforming(to: [UTType.item]) }
-    public func dropEntered(info: DropInfo) {}
-    public func dropUpdated(info: DropInfo) -> DropProposal? { nil }
-    public func dropExited(info: DropInfo) {}
-}
-
-/// Arrastar e soltar no SwiftUI do mOS: a view aceita os modificadores e fica como é. O window server não entrega
-/// arrastos ao SwiftUI (sem NSDraggingDestination no NSHostingView do mOS), então `perform`/`delegate` não são
-/// chamados e `isTargeted` fica falso. Stub honesto: o app abre e o resto funciona; só soltar não acontece.
-@available(macOS 11.0, *)
-extension View {
-    public func onDrop(of supportedContentTypes: [UTType], isTargeted: Binding<Bool>?,
-                       perform action: @escaping ([NSItemProvider]) -> Bool) -> some View { self }
-
-    public func onDrop(of supportedContentTypes: [UTType], isTargeted: Binding<Bool>?,
-                       perform action: @escaping ([NSItemProvider], CGPoint) -> Bool) -> some View { self }
-
-    public func onDrop(of supportedContentTypes: [UTType], delegate: DropDelegate) -> some View { self }
-
-    /// Começar um arrasto: o mOS não arrasta dados entre apps pelo SwiftUI (o provedor não é pedido).
-    public func onDrag(_ data: @escaping () -> NSItemProvider) -> some View { self }
-
-    @available(macOS 12.0, *)
-    public func onDrag<V>(_ data: @escaping () -> NSItemProvider, @ViewBuilder preview: () -> V) -> some View where V: View { self }
-}
-
-@available(macOS 10.15, *)
-extension View {
-    @available(macOS, deprecated: 100000.0, message: "Provide `UTType`s as the `supportedContentTypes` instead.")
-    public func onDrop(of supportedTypes: [String], isTargeted: Binding<Bool>?,
-                       perform action: @escaping ([NSItemProvider]) -> Bool) -> some View { self }
-
-    @available(macOS, deprecated: 100000.0, message: "Provide `UTType`s as the `supportedContentTypes` instead.")
-    public func onDrop(of supportedTypes: [String], isTargeted: Binding<Bool>?,
-                       perform action: @escaping ([NSItemProvider], CGPoint) -> Bool) -> some View { self }
-
-    @available(macOS, deprecated: 100000.0, message: "Provide `UTType`s as the `supportedContentTypes` instead.")
-    public func onDrop(of supportedTypes: [String], delegate: DropDelegate) -> some View { self }
-}
+// arrastar e soltar (DropOperation, DropInfo, DropDelegate, onDrop, onDrag, dropDestination, draggable): MOSDragDrop.swift
 
 // MARK: - fileImporter
 

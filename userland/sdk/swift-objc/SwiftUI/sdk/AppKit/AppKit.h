@@ -127,18 +127,76 @@ typedef NS_ENUM(NSInteger, NSPopoverBehavior) {
 @property (nullable, weak) id<NSApplicationDelegate> delegate;
 @end
 
-/* NSPasteboard do libSystem (appkit.c): o ShareLink do mOS põe os itens na área de transferência geral */
-@interface NSPasteboardItem : NSObject
+/* NSPasteboard do libSystem (appkit.c): o ShareLink do mOS põe os itens na área de transferência geral; o arrastar e
+ * soltar do SwiftUI lê e escreve o pasteboard de arrasto */
+@protocol NSPasteboardWriting <NSObject>
+@end
+@interface NSPasteboardItem : NSObject <NSPasteboardWriting>
+@property (readonly, copy) NSArray<NSString *> *types;
 - (BOOL)setData:(NSData *)data forType:(NSString *)type;
 - (BOOL)setString:(NSString *)string forType:(NSString *)type;
+- (nullable NSData *)dataForType:(NSString *)type;
+- (nullable NSString *)stringForType:(NSString *)type;
 @end
 @interface NSPasteboard : NSObject
 @property (class, readonly, strong) NSPasteboard *generalPasteboard;
+@property (nullable, readonly, copy) NSArray<NSString *> *types;
+@property (nullable, readonly, copy) NSArray<NSPasteboardItem *> *pasteboardItems;
 - (NSInteger)clearContents;
 - (BOOL)setString:(NSString *)string forType:(NSString *)dataType;
 - (BOOL)setData:(nullable NSData *)data forType:(NSString *)dataType;
 - (nullable NSString *)stringForType:(NSString *)dataType;
+- (nullable NSData *)dataForType:(NSString *)dataType;
 - (BOOL)writeObjects:(NSArray *)objects;
+@end
+
+/* arrastar e soltar (appkit_input.c): o window server leva o arrasto entre janelas e apps */
+typedef NS_OPTIONS(NSUInteger, NSDragOperation) {
+    NSDragOperationNone = 0,
+    NSDragOperationCopy = 1,
+    NSDragOperationLink = 2,
+    NSDragOperationGeneric = 4,
+    NSDragOperationPrivate = 8,
+    NSDragOperationMove = 16,
+    NSDragOperationDelete = 32,
+    NSDragOperationEvery = NSUIntegerMax,
+};
+typedef NS_ENUM(NSInteger, NSDraggingContext) {
+    NSDraggingContextOutsideApplication = 0,
+    NSDraggingContextWithinApplication,
+};
+@interface NSEvent : NSObject
+@property (readonly) NSPoint locationInWindow;
+@property (nullable, readonly, weak) NSWindow *window;
+@end
+@protocol NSDraggingInfo <NSObject>
+@property (readonly, strong) NSPasteboard *draggingPasteboard;
+@property (readonly) NSPoint draggingLocation;
+@property (readonly) NSDragOperation draggingSourceOperationMask;
+@property (readonly) NSInteger draggingSequenceNumber;
+@end
+@interface NSDraggingSession : NSObject
+@property (readonly) NSPasteboard *draggingPasteboard;
+@property (readonly) NSInteger draggingSequenceNumber;
+@end
+@protocol NSDraggingSource <NSObject>
+- (NSDragOperation)draggingSession:(NSDraggingSession *)session sourceOperationMaskForDraggingContext:(NSDraggingContext)context;
+@optional
+- (void)draggingSession:(NSDraggingSession *)session movedToPoint:(NSPoint)screenPoint;
+- (void)draggingSession:(NSDraggingSession *)session endedAtPoint:(NSPoint)screenPoint operation:(NSDragOperation)operation;
+@end
+@interface NSDraggingItem : NSObject
+- (instancetype)initWithPasteboardWriter:(id<NSPasteboardWriting>)pasteboardWriter;
+- (void)setDraggingFrame:(NSRect)frame contents:(nullable id)contents;
+@end
+@interface NSView (NSDraggingMOS)
+- (void)registerForDraggedTypes:(NSArray<NSString *> *)newTypes;
+- (void)unregisterDraggedTypes;
+- (NSDraggingSession *)beginDraggingSessionWithItems:(NSArray<NSDraggingItem *> *)items event:(NSEvent *)event source:(id<NSDraggingSource>)source;
+- (NSPoint)convertPoint:(NSPoint)point fromView:(nullable NSView *)view;
+@end
+@interface NSApplication (NSEventMOS)
+@property (nullable, readonly, strong) NSEvent *currentEvent;
 @end
 
 NS_ASSUME_NONNULL_END
