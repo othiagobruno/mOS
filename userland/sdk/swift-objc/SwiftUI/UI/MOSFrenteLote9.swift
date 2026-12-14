@@ -6,18 +6,102 @@ public import OpenSwiftUICore
 
 // MARK: - formas retangulares com cantos
 
-/// Os raios dos cantos de uma forma retangular: fixos ou concêntricos ao contêiner. O mOS desenha os concêntricos com o
-/// raio mínimo pedido (ou nenhum).
+/// Os raios dos cantos de uma forma retangular, um Edge.Corner.Style por canto (fixo ou concêntrico ao contêiner),
+/// como no SDK do macOS 26. O mOS desenha os concêntricos com o raio mínimo pedido (ou nenhum).
 @available(macOS 26.0, *)
-public struct RoundedRectangularShapeCorners: Sendable, Hashable {
-    let raio: CGFloat?
-    let concentrico: Bool
+public struct RoundedRectangularShapeCorners: Sendable, Hashable, Animatable {
+    public var topLeading: Edge.Corner.Style
+    public var bottomLeading: Edge.Corner.Style
+    public var topTrailing: Edge.Corner.Style
+    public var bottomTrailing: Edge.Corner.Style
+
+    public init(topLeading: Edge.Corner.Style = 0, topTrailing: Edge.Corner.Style = 0,
+                bottomLeading: Edge.Corner.Style = 0, bottomTrailing: Edge.Corner.Style = 0) {
+        self.topLeading = topLeading
+        self.bottomLeading = bottomLeading
+        self.topTrailing = topTrailing
+        self.bottomTrailing = bottomTrailing
+    }
+
+    public init(all: Edge.Corner.Style) {
+        self.init(topLeading: all, topTrailing: all, bottomLeading: all, bottomTrailing: all)
+    }
 
     public static func fixed(_ radius: CGFloat) -> RoundedRectangularShapeCorners {
-        RoundedRectangularShapeCorners(raio: radius, concentrico: false)
+        RoundedRectangularShapeCorners(all: .fixed(radius))
     }
+
     public static var concentric: RoundedRectangularShapeCorners {
-        RoundedRectangularShapeCorners(raio: nil, concentrico: true)
+        RoundedRectangularShapeCorners(all: .concentric)
+    }
+
+    public static func concentric(minimum: Edge.Corner.Style? = nil) -> RoundedRectangularShapeCorners {
+        RoundedRectangularShapeCorners(all: .concentric(minimum: minimum))
+    }
+
+    public subscript(corner: Edge.Corner) -> Edge.Corner.Style {
+        switch corner {
+        case .topLeading: topLeading
+        case .topTrailing: topTrailing
+        case .bottomLeading: bottomLeading
+        case .bottomTrailing: bottomTrailing
+        }
+    }
+
+    public var animatableData: RoundedRectangularShapeCorners.AnimatableData {
+        get {
+            AnimatableData(_cantos: [topLeading.animatableData, topTrailing.animatableData,
+                                     bottomLeading.animatableData, bottomTrailing.animatableData])
+        }
+        set {
+            let c = newValue._normalizado
+            topLeading.animatableData = c[0]
+            topTrailing.animatableData = c[1]
+            bottomLeading.animatableData = c[2]
+            bottomTrailing.animatableData = c[3]
+        }
+    }
+
+    public struct AnimatableData: Equatable, VectorArithmetic, Sendable {
+        internal var _cantos: [Edge.Corner.Style.AnimatableData]
+
+        internal init(_cantos: [Edge.Corner.Style.AnimatableData]) { self._cantos = _cantos }
+
+        internal var _normalizado: [Edge.Corner.Style.AnimatableData] {
+            _cantos.count == 4 ? _cantos : Array(repeating: .zero, count: 4)
+        }
+
+        public mutating func scale(by rhs: Double) {
+            _cantos = _normalizado.map { var c = $0; c.scale(by: rhs); return c }
+        }
+        public var magnitudeSquared: Double { _normalizado.reduce(0) { $0 + $1.magnitudeSquared } }
+        public static var zero: RoundedRectangularShapeCorners.AnimatableData {
+            AnimatableData(_cantos: Array(repeating: .zero, count: 4))
+        }
+        public static func + (lhs: RoundedRectangularShapeCorners.AnimatableData,
+                              rhs: RoundedRectangularShapeCorners.AnimatableData) -> RoundedRectangularShapeCorners.AnimatableData {
+            AnimatableData(_cantos: zip(lhs._normalizado, rhs._normalizado).map { $0 + $1 })
+        }
+        public static func - (lhs: RoundedRectangularShapeCorners.AnimatableData,
+                              rhs: RoundedRectangularShapeCorners.AnimatableData) -> RoundedRectangularShapeCorners.AnimatableData {
+            AnimatableData(_cantos: zip(lhs._normalizado, rhs._normalizado).map { $0 - $1 })
+        }
+        public static func == (a: RoundedRectangularShapeCorners.AnimatableData,
+                               b: RoundedRectangularShapeCorners.AnimatableData) -> Bool {
+            a._normalizado == b._normalizado
+        }
+    }
+
+    public static func == (a: RoundedRectangularShapeCorners, b: RoundedRectangularShapeCorners) -> Bool {
+        a.topLeading == b.topLeading && a.topTrailing == b.topTrailing
+            && a.bottomLeading == b.bottomLeading && a.bottomTrailing == b.bottomTrailing
+    }
+
+    public func hash(into hasher: inout Hasher) {
+        hasher.combine(topLeading)
+        hasher.combine(topTrailing)
+        hasher.combine(bottomLeading)
+        hasher.combine(bottomTrailing)
     }
 }
 
@@ -40,7 +124,10 @@ extension RoundedRectangle: RoundedRectangularShape {
 
 @available(macOS 26.0, *)
 extension UnevenRoundedRectangle: RoundedRectangularShape {
-    public func corners(in size: CGSize?) -> RoundedRectangularShapeCorners? { .fixed(cornerRadii.topLeading) }
+    public func corners(in size: CGSize?) -> RoundedRectangularShapeCorners? {
+        RoundedRectangularShapeCorners(topLeading: .fixed(cornerRadii.topLeading), topTrailing: .fixed(cornerRadii.topTrailing),
+                                       bottomLeading: .fixed(cornerRadii.bottomLeading), bottomTrailing: .fixed(cornerRadii.bottomTrailing))
+    }
 }
 
 @available(macOS 26.0, *)
