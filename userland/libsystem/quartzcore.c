@@ -785,7 +785,7 @@ static BOOL get_src(id contents, src_t *s) {
                 const u32 *p0 = (const u32 *)s->px;
                 QLOG("IOSurface %dx%d (bpr %ld) desenhado #%d: %d cores na grade; (0,0)=%08x centro=%08x (40,100)=%08x", s->w, s->h,
                      s->bpr, n, ns, p0[0], *(const u32 *)(s->px + (long)(s->h / 2) * s->bpr + (long)(s->w / 2) * 4),
-                     *(const u32 *)(s->px + 100L * s->bpr + 40L * 4));
+                     s->w > 40 && s->h > 100 ? *(const u32 *)(s->px + 100L * s->bpr + 40L * 4) : 0u);   /* fora da superfície: 0 */
             }
         }
         return s->px != 0;
@@ -1178,7 +1178,14 @@ static void render(id l, map_t m, clip_t k, float op, int depth, BOOL skip_bg) {
         if (hl && hl != l) render(hl, child_map(m, ls(hl), 0), kk, op, depth + 1, NO);
         else if (!hl) {
             src_t rem;
-            if (ca_frame(L->ctx_id, &rem)) blit(kk, &rem, 0, 0, rem.w, rem.h, rx0, ry0, rx1, ry1, op);
+            if (ca_frame(L->ctx_id, &rem)) {
+                /* como no macOS, a árvore remota aparece no tamanho dela a partir da origem do host, sem esticar
+                 * para os bounds do CALayerHost (o do Chromium fica com bounds zero) */
+                double hx0 = m.ax + m.bx * L->bounds.o.x, hx1 = hx0 + m.bx * rem.w;
+                double hy0 = m.ay + m.by * L->bounds.o.y, hy1 = hy0 + m.by * rem.h;
+                blit(kk, &rem, 0, 0, rem.w, rem.h, hx0 < hx1 ? hx0 : hx1, hy0 < hy1 ? hy0 : hy1, hx0 < hx1 ? hx1 : hx0,
+                     hy0 < hy1 ? hy1 : hy0, op);
+            }
         }
     }
     if (L->nsub) {
