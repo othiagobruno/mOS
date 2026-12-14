@@ -1178,9 +1178,9 @@ done:
     free(L.iloc);
 }
 
-static air_module_t *open_mod(const void *data, u64 len, char *err, int errn) {
+static air_module_t *open_mod(const void *data, u64 len, int idx, char *err, int errn) {
     const u8 *p = data;
-    if (len >= 4 && p[0] == 'M' && p[1] == 'T' && p[2] == 'L' && p[3] == 'B') return mtlair_parse(data, len, err, errn);
+    if (len >= 4 && p[0] == 'M' && p[1] == 'T' && p[2] == 'L' && p[3] == 'B') return mtlair_parse_at(data, len, idx, err, errn);
     if (len >= 4 && p[0] == 'B' && p[1] == 'C' && p[2] == 0xC0 && p[3] == 0xDE) return airmod_parse(p + 4, len - 4, err, errn);
     if (err && errn) snprintf(err, errn, "nem MTLB nem bitcode LLVM");
     return 0;
@@ -1200,12 +1200,9 @@ static void lib_add(msl_lib_t *L, msl_fn_t *f) {
 /* into: biblioteca já existente para acrescentar, ou 0 para criar uma.
  * fn/attrs/idxs: amarração explícita (o teste). attrs nulo = só metadado e o fallback de ponteiro.
  * Devolve NULL só quando nada entrou e a lib era nova. Função que não baixa é omitida. */
-msl_lib_t *mtlair_lower_binds(msl_lib_t *into, const void *data, u64 len, const char *fn,
-                              const int *attrs, const int *idxs, int nargs, char *err, int errn) {
-    char local[160];
-    if (!err) { err = local; errn = sizeof local; }
-    err[0] = 0;
-    air_module_t *m = open_mod(data, len, err, errn);
+static msl_lib_t *lower_mod(msl_lib_t *into, const void *data, u64 len, int idx, const char *fn,
+                            const int *attrs, const int *idxs, int nargs, char *err, int errn) {
+    air_module_t *m = open_mod(data, len, idx, err, errn);
     if (!m) return into && into->nfn ? into : 0;
     int created = 0;
     msl_lib_t *lib = into;
@@ -1268,6 +1265,31 @@ msl_lib_t *mtlair_lower_binds(msl_lib_t *into, const void *data, u64 len, const 
         return into;
     }
     err[0] = 0;
+    return lib;
+}
+/* um .metallib traz um módulo de bitcode por função: traduz cada um (uma vez por deslocamento) para a mesma
+ * biblioteca. A função que não baixa (um inicializador global do C++, um intrínseco que falta) fica de fora sem
+ * derrubar as outras; o erro só volta quando nenhuma entrou. */
+msl_lib_t *mtlair_lower_binds(msl_lib_t *into, const void *data, u64 len, const char *fn,
+                              const int *attrs, const int *idxs, int nargs, char *err, int errn) {
+    char local[160], e[160];
+    if (!err) { err = local; errn = sizeof local; }
+    err[0] = 0;
+    const u8 *p = data;
+    if (!(len >= 4 && p[0] == 'M' && p[1] == 'T' && p[2] == 'L' && p[3] == 'B'))
+        return lower_mod(into, data, len, 0, fn, attrs, idxs, nargs, err, errn);
+    msl_lib_t *lib = into;
+    int before = into ? into->nfn : 0;
+    for (int i = 0;; i++) {
+        int r = mtlair_mod_first(data, len, i);
+        if (r < 0) break;
+        if (!r) continue;
+        e[0] = 0;
+        msl_lib_t *nl = lower_mod(lib, data, len, i, fn, attrs, idxs, nargs, e, sizeof e);
+        if (nl) lib = nl;
+        if (e[0] && !err[0] && errn) snprintf(err, errn, "%s", e);
+    }
+    if (lib && lib->nfn > before) err[0] = 0;
     return lib;
 }
 msl_lib_t *mtlair_lower(const void *data, u64 len, char *err, int errn) {

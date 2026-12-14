@@ -127,7 +127,12 @@ static int air_locate_bitcode(air_container_t *c, u64 off, u64 size) {
     return 1;
 }
 
-static int air_open(air_container_t *c, const u8 *data, u64 len) {
+/* idx: a função do contêiner cujo módulo de bitcode se quer. Cada função de um .metallib do Xcode tem o próprio módulo
+ * (OFFT, relativo à seção de bitcode); antes só o primeiro era lido, e uma biblioteca com 40 funções (o ANGLE do
+ * Chromium) virava as 3 do primeiro módulo. */
+static int air_open_at(air_container_t *c, const u8 *data, u64 len, int idx);
+static int air_open(air_container_t *c, const u8 *data, u64 len) { return air_open_at(c, data, len, 0); }
+static int air_open_at(air_container_t *c, const u8 *data, u64 len, int idx) {
     memset(c, 0, sizeof *c);
     c->data = data;
     c->len = len;
@@ -138,10 +143,33 @@ static int air_open(air_container_t *c, const u8 *data, u64 len) {
     u64 fl_off = rd64(data + 0x18), fl_size = rd64(data + 0x20);
     u64 bc_off = rd64(data + 0x48), bc_size = rd64(data + 0x50);
     if (!air_parse_funclist(c, fl_off, fl_size)) return 0;
+    if (idx > 0 && idx < c->nfuncs) {
+        u64 o = c->funcs[idx].bc_off, end = bc_size;
+        for (int i = 0; i < c->nfuncs; i++) if (c->funcs[i].bc_off > o && c->funcs[i].bc_off < end) end = c->funcs[i].bc_off;
+        if (o >= bc_size) return air_fail(c, "bitcode da função fora da seção");
+        bc_off += o;
+        bc_size = end - o;
+    } else if (c->nfuncs > 0) {
+        u64 end = bc_size;
+        for (int i = 1; i < c->nfuncs; i++) if (c->funcs[i].bc_off > c->funcs[0].bc_off && c->funcs[i].bc_off < end) end = c->funcs[i].bc_off;
+        if (c->funcs[0].bc_off < bc_size) { bc_off += c->funcs[0].bc_off; bc_size = end - c->funcs[0].bc_off; }
+    }
     if (!air_locate_bitcode(c, bc_off, bc_size)) return 0;
     return 1;
 }
+
 static void air_close(air_container_t *c) { free(c->funcs); }
+
+/* módulos de um .metallib: -1 se idx passa do fim; 1 se o módulo da função idx é o primeiro com esse deslocamento
+ * (funções que dividem o mesmo módulo só o traduzem uma vez); 0 se repete um anterior */
+int mtlair_mod_first(const void *data, u64 len, int idx) {
+    air_container_t c;
+    if (!air_open(&c, data, len)) { air_close(&c); return idx ? -1 : 1; }
+    int r = idx >= c.nfuncs ? (idx ? -1 : 1) : 1;
+    for (int i = 0; r == 1 && i < idx && i < c.nfuncs; i++) if (c.funcs[i].bc_off == c.funcs[idx].bc_off) r = 0;
+    air_close(&c);
+    return r;
+}
 
 #include "mtlair_mod.inc"
 
@@ -158,9 +186,11 @@ int mtlair_scan(const void *data, u64 len, void (*cb)(void *ud, const char *name
 }
 
 /* parse completo do módulo: devolve a lista de módulo (tipos, funções, metadados) ou 0 com erro */
-air_module_t *mtlair_parse(const void *data, u64 len, char *err, int errn) {
+air_module_t *mtlair_parse_at(const void *data, u64 len, int idx, char *err, int errn);
+air_module_t *mtlair_parse(const void *data, u64 len, char *err, int errn) { return mtlair_parse_at(data, len, 0, err, errn); }
+air_module_t *mtlair_parse_at(const void *data, u64 len, int idx, char *err, int errn) {
     air_container_t c;
-    if (!air_open(&c, data, len)) { if (err) snprintf(err, errn, "%s", c.errmsg); air_close(&c); return 0; }
+    if (!air_open_at(&c, data, len, idx)) { if (err) snprintf(err, errn, "%s", c.errmsg); air_close(&c); return 0; }
     air_module_t *m = airmod_parse(c.bc, c.bclen, err, errn);
     if (m) {
         m->nfuncs_container = c.nfuncs;
