@@ -217,6 +217,13 @@ int main(int argc, char **argv) {
         [p removeObserver:a forKeyPath:@"nome"];
         [p removeObserver:b forKeyPath:@"nome"];
         [p removeObserver:b forKeyPath:@"nomeCompleto"];
+        printf("15 removeObserver:forKeyPath: sem contexto tira só o mais recente\n");
+        [p addObserver:a forKeyPath:@"apelido" options:0 context:(void *)1];
+        [p addObserver:a forKeyPath:@"apelido" options:0 context:(void *)2];
+        [p removeObserver:a forKeyPath:@"apelido"];
+        [p willChangeValueForKey:@"apelido"]; [p didChangeValueForKey:@"apelido"];
+        [p removeObserver:a forKeyPath:@"apelido"];
+        [p willChangeValueForKey:@"apelido"]; [p didChangeValueForKey:@"apelido"];
         printf("fim\n");
     }
     return 0;
