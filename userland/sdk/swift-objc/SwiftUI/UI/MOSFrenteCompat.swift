@@ -1192,3 +1192,268 @@ extension URLDocumentConfiguration: Equatable {
 
 @available(macOS 27.0, *)
 extension URLDocumentConfiguration: @unchecked Sendable {}
+
+// MARK: - Telas de abertura de documentos (DocumentLaunchView, DocumentGroupLaunchScene)
+//
+// No SDK são do iOS (macOS indisponível), mas o SwiftUI do macOS exporta os nomes. Aqui são uma tela de verdade:
+// o fundo (a view ou o estilo dado), os acessórios de fundo e de frente com a geometria da tela e, no meio, o título
+// e as ações (por padrão o botão de documento novo). `onDocumentOpen` fica guardado e não é chamado: escolher um
+// documento existente pede o painel de abrir, que no mOS ainda responde Cancelar (ver os documentos acima).
+
+/// A geometria da tela de abertura, para posicionar os acessórios.
+@available(macOS 15.0, *)
+public struct DocumentLaunchGeometryProxy {
+    public var frame: CGRect
+    public var titleViewFrame: CGRect
+}
+
+struct _MOSTelaDeAbertura: View {
+    var titulo: Text?
+    var acoes: AnyView
+    var fundo: AnyView
+    var acessorioFundo: ((DocumentLaunchGeometryProxy) -> AnyView)?
+    var acessorioFrente: ((DocumentLaunchGeometryProxy) -> AnyView)?
+
+    var body: some View {
+        GeometryReader { g in
+            let quadro = CGRect(origin: .zero, size: g.size)
+            let tituloQuadro = CGRect(x: 0, y: g.size.height * 0.3, width: g.size.width, height: 44)
+            let proxy = DocumentLaunchGeometryProxy(frame: quadro, titleViewFrame: tituloQuadro)
+            ZStack {
+                fundo
+                if let acessorioFundo { acessorioFundo(proxy) }
+                VStack(spacing: 16) {
+                    if let titulo { titulo.font(.largeTitle).bold() }
+                    acoes
+                }
+                if let acessorioFrente { acessorioFrente(proxy) }
+            }
+            .frame(width: g.size.width, height: g.size.height)
+        }
+        .frame(minWidth: 400, minHeight: 300)
+    }
+}
+
+/// As ações padrão da tela de abertura: o botão de documento novo.
+@available(macOS 15.0, *)
+nonisolated public struct DefaultDocumentGroupLaunchActions: View {
+    nonisolated public init() {}
+    public var body: some View { NewDocumentButton() }
+}
+
+/// A tela de abertura de um app de documentos, como view.
+@available(macOS 15.0, *)
+nonisolated public struct DocumentLaunchView<Actions, DocumentView>: View where Actions: View, DocumentView: View {
+    var _tela: _MOSTelaDeAbertura
+    var _aoAbrir: (URL) -> DocumentView
+    var _tipos: [UTType]
+    public var body: some View { _tela }
+}
+
+/// A tela de abertura de um app de documentos, como cena (a janela do app mostra a tela).
+@available(macOS 15.0, *)
+nonisolated public struct DocumentGroupLaunchScene<Actions>: Scene where Actions: View {
+    var _vista: _MOSTelaDeAbertura
+    public var body: some Scene {
+        WindowSceneList(
+            configuration: WindowSceneConfiguration(
+                attributes: WindowGroupConfigurationAttributes(),
+                mainContent: AnyView(_vista),
+                title: nil,
+                presentationDataType: nil,
+                decoder: nil
+            ),
+            id: nil,
+            contentType: Actions.self
+        )
+    }
+}
+
+// gerado de x86_64-apple-macos.swiftinterface (DocumentLaunchView)
+@available(macOS 15.0, *)
+extension DocumentLaunchView {
+    nonisolated public init(_ title: LocalizedStringKey, for contentTypes: [UTType], @ViewBuilder _ actions: () -> Actions, @ViewBuilder onDocumentOpen: @escaping (URL) -> DocumentView, @ViewBuilder background: () -> some View, @ViewBuilder backgroundAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View, @ViewBuilder overlayAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View) {
+        self.init(_tela: _MOSTelaDeAbertura(titulo: Text(title), acoes: AnyView(actions()), fundo: AnyView(background()), acessorioFundo: { AnyView(backgroundAccessoryView($0)) }, acessorioFrente: { AnyView(overlayAccessoryView($0)) }), _aoAbrir: onDocumentOpen, _tipos: contentTypes)
+    }
+    nonisolated public init(_ title: LocalizedStringKey, for contentTypes: [UTType], @ViewBuilder _ actions: () -> Actions, @ViewBuilder onDocumentOpen: @escaping (URL) -> DocumentView, @ViewBuilder background: () -> some View, @ViewBuilder backgroundAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View) {
+        self.init(_tela: _MOSTelaDeAbertura(titulo: Text(title), acoes: AnyView(actions()), fundo: AnyView(background()), acessorioFundo: { AnyView(backgroundAccessoryView($0)) }, acessorioFrente: nil), _aoAbrir: onDocumentOpen, _tipos: contentTypes)
+    }
+    nonisolated public init(_ title: LocalizedStringKey, for contentTypes: [UTType], @ViewBuilder _ actions: () -> Actions, @ViewBuilder onDocumentOpen: @escaping (URL) -> DocumentView, @ViewBuilder background: () -> some View, @ViewBuilder overlayAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View) {
+        self.init(_tela: _MOSTelaDeAbertura(titulo: Text(title), acoes: AnyView(actions()), fundo: AnyView(background()), acessorioFundo: nil, acessorioFrente: { AnyView(overlayAccessoryView($0)) }), _aoAbrir: onDocumentOpen, _tipos: contentTypes)
+    }
+    nonisolated public init(_ title: LocalizedStringKey, for contentTypes: [UTType], @ViewBuilder _ actions: () -> Actions, @ViewBuilder onDocumentOpen: @escaping (URL) -> DocumentView, @ViewBuilder background: () -> some View) {
+        self.init(_tela: _MOSTelaDeAbertura(titulo: Text(title), acoes: AnyView(actions()), fundo: AnyView(background()), acessorioFundo: nil, acessorioFrente: nil), _aoAbrir: onDocumentOpen, _tipos: contentTypes)
+    }
+    @_disfavoredOverload nonisolated public init(_ title: some StringProtocol, for contentTypes: [UTType], @ViewBuilder _ actions: () -> Actions, @ViewBuilder onDocumentOpen: @escaping (URL) -> DocumentView, @ViewBuilder background: () -> some View, @ViewBuilder backgroundAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View, @ViewBuilder overlayAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View) {
+        self.init(_tela: _MOSTelaDeAbertura(titulo: Text(title), acoes: AnyView(actions()), fundo: AnyView(background()), acessorioFundo: { AnyView(backgroundAccessoryView($0)) }, acessorioFrente: { AnyView(overlayAccessoryView($0)) }), _aoAbrir: onDocumentOpen, _tipos: contentTypes)
+    }
+    @_disfavoredOverload nonisolated public init(_ title: some StringProtocol, for contentTypes: [UTType], @ViewBuilder _ actions: () -> Actions, @ViewBuilder onDocumentOpen: @escaping (URL) -> DocumentView, @ViewBuilder background: () -> some View, @ViewBuilder backgroundAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View) {
+        self.init(_tela: _MOSTelaDeAbertura(titulo: Text(title), acoes: AnyView(actions()), fundo: AnyView(background()), acessorioFundo: { AnyView(backgroundAccessoryView($0)) }, acessorioFrente: nil), _aoAbrir: onDocumentOpen, _tipos: contentTypes)
+    }
+    @_disfavoredOverload nonisolated public init(_ title: some StringProtocol, for contentTypes: [UTType], @ViewBuilder _ actions: () -> Actions, @ViewBuilder onDocumentOpen: @escaping (URL) -> DocumentView, @ViewBuilder background: () -> some View, @ViewBuilder overlayAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View) {
+        self.init(_tela: _MOSTelaDeAbertura(titulo: Text(title), acoes: AnyView(actions()), fundo: AnyView(background()), acessorioFundo: nil, acessorioFrente: { AnyView(overlayAccessoryView($0)) }), _aoAbrir: onDocumentOpen, _tipos: contentTypes)
+    }
+    @_disfavoredOverload nonisolated public init(_ title: some StringProtocol, for contentTypes: [UTType], @ViewBuilder _ actions: () -> Actions, @ViewBuilder onDocumentOpen: @escaping (URL) -> DocumentView, @ViewBuilder background: () -> some View) {
+        self.init(_tela: _MOSTelaDeAbertura(titulo: Text(title), acoes: AnyView(actions()), fundo: AnyView(background()), acessorioFundo: nil, acessorioFrente: nil), _aoAbrir: onDocumentOpen, _tipos: contentTypes)
+    }
+    nonisolated public init(_ title: Text? = nil, for contentTypes: [UTType], @ViewBuilder _ actions: () -> Actions, @ViewBuilder onDocumentOpen: @escaping (URL) -> DocumentView, @ViewBuilder background: () -> some View, @ViewBuilder backgroundAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View, @ViewBuilder overlayAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View) {
+        self.init(_tela: _MOSTelaDeAbertura(titulo: title, acoes: AnyView(actions()), fundo: AnyView(background()), acessorioFundo: { AnyView(backgroundAccessoryView($0)) }, acessorioFrente: { AnyView(overlayAccessoryView($0)) }), _aoAbrir: onDocumentOpen, _tipos: contentTypes)
+    }
+    nonisolated public init(_ title: Text? = nil, for contentTypes: [UTType], @ViewBuilder _ actions: () -> Actions, @ViewBuilder onDocumentOpen: @escaping (URL) -> DocumentView, @ViewBuilder background: () -> some View, @ViewBuilder backgroundAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View) {
+        self.init(_tela: _MOSTelaDeAbertura(titulo: title, acoes: AnyView(actions()), fundo: AnyView(background()), acessorioFundo: { AnyView(backgroundAccessoryView($0)) }, acessorioFrente: nil), _aoAbrir: onDocumentOpen, _tipos: contentTypes)
+    }
+    nonisolated public init(_ title: Text? = nil, for contentTypes: [UTType], @ViewBuilder _ actions: () -> Actions, @ViewBuilder onDocumentOpen: @escaping (URL) -> DocumentView, @ViewBuilder background: () -> some View, @ViewBuilder overlayAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View) {
+        self.init(_tela: _MOSTelaDeAbertura(titulo: title, acoes: AnyView(actions()), fundo: AnyView(background()), acessorioFundo: nil, acessorioFrente: { AnyView(overlayAccessoryView($0)) }), _aoAbrir: onDocumentOpen, _tipos: contentTypes)
+    }
+    nonisolated public init(_ title: Text? = nil, for contentTypes: [UTType], @ViewBuilder _ actions: () -> Actions, @ViewBuilder onDocumentOpen: @escaping (URL) -> DocumentView, @ViewBuilder background: () -> some View) {
+        self.init(_tela: _MOSTelaDeAbertura(titulo: title, acoes: AnyView(actions()), fundo: AnyView(background()), acessorioFundo: nil, acessorioFrente: nil), _aoAbrir: onDocumentOpen, _tipos: contentTypes)
+    }
+    nonisolated public init<B>(_ title: LocalizedStringKey, for contentTypes: [UTType], backgroundStyle: B, @ViewBuilder _ actions: () -> Actions, @ViewBuilder onDocumentOpen: @escaping (URL) -> DocumentView, @ViewBuilder backgroundAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View, @ViewBuilder overlayAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View) where B : ShapeStyle {
+        self.init(_tela: _MOSTelaDeAbertura(titulo: Text(title), acoes: AnyView(actions()), fundo: AnyView(Rectangle().fill(backgroundStyle)), acessorioFundo: { AnyView(backgroundAccessoryView($0)) }, acessorioFrente: { AnyView(overlayAccessoryView($0)) }), _aoAbrir: onDocumentOpen, _tipos: contentTypes)
+    }
+    nonisolated public init<B>(_ title: LocalizedStringKey, for contentTypes: [UTType], backgroundStyle: B, @ViewBuilder _ actions: () -> Actions, @ViewBuilder onDocumentOpen: @escaping (URL) -> DocumentView, @ViewBuilder backgroundAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View) where B : ShapeStyle {
+        self.init(_tela: _MOSTelaDeAbertura(titulo: Text(title), acoes: AnyView(actions()), fundo: AnyView(Rectangle().fill(backgroundStyle)), acessorioFundo: { AnyView(backgroundAccessoryView($0)) }, acessorioFrente: nil), _aoAbrir: onDocumentOpen, _tipos: contentTypes)
+    }
+    nonisolated public init<B>(_ title: LocalizedStringKey, for contentTypes: [UTType], backgroundStyle: B, @ViewBuilder _ actions: () -> Actions, @ViewBuilder onDocumentOpen: @escaping (URL) -> DocumentView, @ViewBuilder overlayAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View) where B : ShapeStyle {
+        self.init(_tela: _MOSTelaDeAbertura(titulo: Text(title), acoes: AnyView(actions()), fundo: AnyView(Rectangle().fill(backgroundStyle)), acessorioFundo: nil, acessorioFrente: { AnyView(overlayAccessoryView($0)) }), _aoAbrir: onDocumentOpen, _tipos: contentTypes)
+    }
+    nonisolated public init<B>(_ title: LocalizedStringKey, for contentTypes: [UTType], backgroundStyle: B, @ViewBuilder _ actions: () -> Actions, @ViewBuilder onDocumentOpen: @escaping (URL) -> DocumentView) where B : ShapeStyle {
+        self.init(_tela: _MOSTelaDeAbertura(titulo: Text(title), acoes: AnyView(actions()), fundo: AnyView(Rectangle().fill(backgroundStyle)), acessorioFundo: nil, acessorioFrente: nil), _aoAbrir: onDocumentOpen, _tipos: contentTypes)
+    }
+    @_disfavoredOverload nonisolated public init<B>(_ title: some StringProtocol, for contentTypes: [UTType], backgroundStyle: B, @ViewBuilder _ actions: () -> Actions, @ViewBuilder onDocumentOpen: @escaping (URL) -> DocumentView, @ViewBuilder backgroundAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View, @ViewBuilder overlayAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View) where B : ShapeStyle {
+        self.init(_tela: _MOSTelaDeAbertura(titulo: Text(title), acoes: AnyView(actions()), fundo: AnyView(Rectangle().fill(backgroundStyle)), acessorioFundo: { AnyView(backgroundAccessoryView($0)) }, acessorioFrente: { AnyView(overlayAccessoryView($0)) }), _aoAbrir: onDocumentOpen, _tipos: contentTypes)
+    }
+    @_disfavoredOverload nonisolated public init<B>(_ title: some StringProtocol, for contentTypes: [UTType], backgroundStyle: B, @ViewBuilder _ actions: () -> Actions, @ViewBuilder onDocumentOpen: @escaping (URL) -> DocumentView, @ViewBuilder backgroundAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View) where B : ShapeStyle {
+        self.init(_tela: _MOSTelaDeAbertura(titulo: Text(title), acoes: AnyView(actions()), fundo: AnyView(Rectangle().fill(backgroundStyle)), acessorioFundo: { AnyView(backgroundAccessoryView($0)) }, acessorioFrente: nil), _aoAbrir: onDocumentOpen, _tipos: contentTypes)
+    }
+    @_disfavoredOverload nonisolated public init<B>(_ title: some StringProtocol, for contentTypes: [UTType], backgroundStyle: B, @ViewBuilder _ actions: () -> Actions, @ViewBuilder onDocumentOpen: @escaping (URL) -> DocumentView, @ViewBuilder overlayAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View) where B : ShapeStyle {
+        self.init(_tela: _MOSTelaDeAbertura(titulo: Text(title), acoes: AnyView(actions()), fundo: AnyView(Rectangle().fill(backgroundStyle)), acessorioFundo: nil, acessorioFrente: { AnyView(overlayAccessoryView($0)) }), _aoAbrir: onDocumentOpen, _tipos: contentTypes)
+    }
+    @_disfavoredOverload nonisolated public init<B>(_ title: some StringProtocol, for contentTypes: [UTType], backgroundStyle: B, @ViewBuilder _ actions: () -> Actions, @ViewBuilder onDocumentOpen: @escaping (URL) -> DocumentView) where B : ShapeStyle {
+        self.init(_tela: _MOSTelaDeAbertura(titulo: Text(title), acoes: AnyView(actions()), fundo: AnyView(Rectangle().fill(backgroundStyle)), acessorioFundo: nil, acessorioFrente: nil), _aoAbrir: onDocumentOpen, _tipos: contentTypes)
+    }
+    nonisolated public init<B>(_ title: Text? = nil, for contentTypes: [UTType], backgroundStyle: B, @ViewBuilder _ actions: () -> Actions, @ViewBuilder onDocumentOpen: @escaping (URL) -> DocumentView, @ViewBuilder backgroundAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View, @ViewBuilder overlayAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View) where B : ShapeStyle {
+        self.init(_tela: _MOSTelaDeAbertura(titulo: title, acoes: AnyView(actions()), fundo: AnyView(Rectangle().fill(backgroundStyle)), acessorioFundo: { AnyView(backgroundAccessoryView($0)) }, acessorioFrente: { AnyView(overlayAccessoryView($0)) }), _aoAbrir: onDocumentOpen, _tipos: contentTypes)
+    }
+    nonisolated public init<B>(_ title: Text? = nil, for contentTypes: [UTType], backgroundStyle: B, @ViewBuilder _ actions: () -> Actions, @ViewBuilder onDocumentOpen: @escaping (URL) -> DocumentView, @ViewBuilder overlayAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View) where B : ShapeStyle {
+        self.init(_tela: _MOSTelaDeAbertura(titulo: title, acoes: AnyView(actions()), fundo: AnyView(Rectangle().fill(backgroundStyle)), acessorioFundo: nil, acessorioFrente: { AnyView(overlayAccessoryView($0)) }), _aoAbrir: onDocumentOpen, _tipos: contentTypes)
+    }
+    nonisolated public init<B>(_ title: Text? = nil, for contentTypes: [UTType], backgroundStyle: B, @ViewBuilder _ actions: () -> Actions, @ViewBuilder onDocumentOpen: @escaping (URL) -> DocumentView, @ViewBuilder backgroundAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View) where B : ShapeStyle {
+        self.init(_tela: _MOSTelaDeAbertura(titulo: title, acoes: AnyView(actions()), fundo: AnyView(Rectangle().fill(backgroundStyle)), acessorioFundo: { AnyView(backgroundAccessoryView($0)) }, acessorioFrente: nil), _aoAbrir: onDocumentOpen, _tipos: contentTypes)
+    }
+    nonisolated public init<B>(_ title: Text? = nil, for contentTypes: [UTType], backgroundStyle: B, @ViewBuilder _ actions: () -> Actions, @ViewBuilder onDocumentOpen: @escaping (URL) -> DocumentView) where B : ShapeStyle {
+        self.init(_tela: _MOSTelaDeAbertura(titulo: title, acoes: AnyView(actions()), fundo: AnyView(Rectangle().fill(backgroundStyle)), acessorioFundo: nil, acessorioFrente: nil), _aoAbrir: onDocumentOpen, _tipos: contentTypes)
+    }
+    nonisolated public init(_ title: LocalizedStringKey, for contentTypes: [UTType], @ViewBuilder _ actions: () -> Actions, @ViewBuilder onDocumentOpen: @escaping (URL) -> DocumentView, @ViewBuilder backgroundAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View, @ViewBuilder overlayAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View) {
+        self.init(_tela: _MOSTelaDeAbertura(titulo: Text(title), acoes: AnyView(actions()), fundo: AnyView(Color.clear), acessorioFundo: { AnyView(backgroundAccessoryView($0)) }, acessorioFrente: { AnyView(overlayAccessoryView($0)) }), _aoAbrir: onDocumentOpen, _tipos: contentTypes)
+    }
+    nonisolated public init(_ title: LocalizedStringKey, for contentTypes: [UTType], @ViewBuilder _ actions: () -> Actions, @ViewBuilder onDocumentOpen: @escaping (URL) -> DocumentView, @ViewBuilder overlayAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View) {
+        self.init(_tela: _MOSTelaDeAbertura(titulo: Text(title), acoes: AnyView(actions()), fundo: AnyView(Color.clear), acessorioFundo: nil, acessorioFrente: { AnyView(overlayAccessoryView($0)) }), _aoAbrir: onDocumentOpen, _tipos: contentTypes)
+    }
+    nonisolated public init(_ title: LocalizedStringKey, for contentTypes: [UTType], @ViewBuilder _ actions: () -> Actions, @ViewBuilder onDocumentOpen: @escaping (URL) -> DocumentView, @ViewBuilder backgroundAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View) {
+        self.init(_tela: _MOSTelaDeAbertura(titulo: Text(title), acoes: AnyView(actions()), fundo: AnyView(Color.clear), acessorioFundo: { AnyView(backgroundAccessoryView($0)) }, acessorioFrente: nil), _aoAbrir: onDocumentOpen, _tipos: contentTypes)
+    }
+    nonisolated public init(_ title: LocalizedStringKey, for contentTypes: [UTType], @ViewBuilder _ actions: () -> Actions, @ViewBuilder onDocumentOpen: @escaping (URL) -> DocumentView) {
+        self.init(_tela: _MOSTelaDeAbertura(titulo: Text(title), acoes: AnyView(actions()), fundo: AnyView(Color.clear), acessorioFundo: nil, acessorioFrente: nil), _aoAbrir: onDocumentOpen, _tipos: contentTypes)
+    }
+    @_disfavoredOverload nonisolated public init(_ title: some StringProtocol, for contentTypes: [UTType], @ViewBuilder _ actions: () -> Actions, @ViewBuilder onDocumentOpen: @escaping (URL) -> DocumentView, @ViewBuilder backgroundAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View, @ViewBuilder overlayAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View) {
+        self.init(_tela: _MOSTelaDeAbertura(titulo: Text(title), acoes: AnyView(actions()), fundo: AnyView(Color.clear), acessorioFundo: { AnyView(backgroundAccessoryView($0)) }, acessorioFrente: { AnyView(overlayAccessoryView($0)) }), _aoAbrir: onDocumentOpen, _tipos: contentTypes)
+    }
+    @_disfavoredOverload nonisolated public init(_ title: some StringProtocol, for contentTypes: [UTType], @ViewBuilder _ actions: () -> Actions, @ViewBuilder onDocumentOpen: @escaping (URL) -> DocumentView, @ViewBuilder backgroundAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View) {
+        self.init(_tela: _MOSTelaDeAbertura(titulo: Text(title), acoes: AnyView(actions()), fundo: AnyView(Color.clear), acessorioFundo: { AnyView(backgroundAccessoryView($0)) }, acessorioFrente: nil), _aoAbrir: onDocumentOpen, _tipos: contentTypes)
+    }
+    @_disfavoredOverload nonisolated public init(_ title: some StringProtocol, for contentTypes: [UTType], @ViewBuilder _ actions: () -> Actions, @ViewBuilder onDocumentOpen: @escaping (URL) -> DocumentView, @ViewBuilder overlayAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View) {
+        self.init(_tela: _MOSTelaDeAbertura(titulo: Text(title), acoes: AnyView(actions()), fundo: AnyView(Color.clear), acessorioFundo: nil, acessorioFrente: { AnyView(overlayAccessoryView($0)) }), _aoAbrir: onDocumentOpen, _tipos: contentTypes)
+    }
+    @_disfavoredOverload nonisolated public init(_ title: some StringProtocol, for contentTypes: [UTType], @ViewBuilder _ actions: () -> Actions, @ViewBuilder onDocumentOpen: @escaping (URL) -> DocumentView) {
+        self.init(_tela: _MOSTelaDeAbertura(titulo: Text(title), acoes: AnyView(actions()), fundo: AnyView(Color.clear), acessorioFundo: nil, acessorioFrente: nil), _aoAbrir: onDocumentOpen, _tipos: contentTypes)
+    }
+    nonisolated public init(_ title: Text? = nil, for contentTypes: [UTType], @ViewBuilder _ actions: () -> Actions, @ViewBuilder onDocumentOpen: @escaping (URL) -> DocumentView, @ViewBuilder backgroundAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View, @ViewBuilder overlayAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View) {
+        self.init(_tela: _MOSTelaDeAbertura(titulo: title, acoes: AnyView(actions()), fundo: AnyView(Color.clear), acessorioFundo: { AnyView(backgroundAccessoryView($0)) }, acessorioFrente: { AnyView(overlayAccessoryView($0)) }), _aoAbrir: onDocumentOpen, _tipos: contentTypes)
+    }
+    nonisolated public init(_ title: Text? = nil, for contentTypes: [UTType], @ViewBuilder _ actions: () -> Actions, @ViewBuilder onDocumentOpen: @escaping (URL) -> DocumentView, @ViewBuilder backgroundAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View) {
+        self.init(_tela: _MOSTelaDeAbertura(titulo: title, acoes: AnyView(actions()), fundo: AnyView(Color.clear), acessorioFundo: { AnyView(backgroundAccessoryView($0)) }, acessorioFrente: nil), _aoAbrir: onDocumentOpen, _tipos: contentTypes)
+    }
+    nonisolated public init(_ title: Text? = nil, for contentTypes: [UTType], @ViewBuilder _ actions: () -> Actions, @ViewBuilder onDocumentOpen: @escaping (URL) -> DocumentView, @ViewBuilder overlayAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View) {
+        self.init(_tela: _MOSTelaDeAbertura(titulo: title, acoes: AnyView(actions()), fundo: AnyView(Color.clear), acessorioFundo: nil, acessorioFrente: { AnyView(overlayAccessoryView($0)) }), _aoAbrir: onDocumentOpen, _tipos: contentTypes)
+    }
+    nonisolated public init(_ title: Text? = nil, for contentTypes: [UTType], @ViewBuilder _ actions: () -> Actions, @ViewBuilder onDocumentOpen: @escaping (URL) -> DocumentView) {
+        self.init(_tela: _MOSTelaDeAbertura(titulo: title, acoes: AnyView(actions()), fundo: AnyView(Color.clear), acessorioFundo: nil, acessorioFrente: nil), _aoAbrir: onDocumentOpen, _tipos: contentTypes)
+    }
+}
+
+@available(macOS 15.0, *)
+extension DocumentGroupLaunchScene {
+    nonisolated public init(_ title: LocalizedStringKey, @ViewBuilder _ actions: () -> Actions, @ViewBuilder background: () -> some View, @ViewBuilder backgroundAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View, @ViewBuilder overlayAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View) {
+        self.init(_vista: _MOSTelaDeAbertura(titulo: Text(title), acoes: AnyView(actions()), fundo: AnyView(background()), acessorioFundo: { AnyView(backgroundAccessoryView($0)) }, acessorioFrente: { AnyView(overlayAccessoryView($0)) }))
+    }
+    nonisolated public init(_ title: LocalizedStringKey, @ViewBuilder _ actions: () -> Actions, @ViewBuilder background: () -> some View, @ViewBuilder backgroundAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View) {
+        self.init(_vista: _MOSTelaDeAbertura(titulo: Text(title), acoes: AnyView(actions()), fundo: AnyView(background()), acessorioFundo: { AnyView(backgroundAccessoryView($0)) }, acessorioFrente: nil))
+    }
+    nonisolated public init(_ title: LocalizedStringKey, @ViewBuilder _ actions: () -> Actions, @ViewBuilder background: () -> some View, @ViewBuilder overlayAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View) {
+        self.init(_vista: _MOSTelaDeAbertura(titulo: Text(title), acoes: AnyView(actions()), fundo: AnyView(background()), acessorioFundo: nil, acessorioFrente: { AnyView(overlayAccessoryView($0)) }))
+    }
+    nonisolated public init(_ title: LocalizedStringKey, @ViewBuilder _ actions: () -> Actions, @ViewBuilder background: () -> some View) {
+        self.init(_vista: _MOSTelaDeAbertura(titulo: Text(title), acoes: AnyView(actions()), fundo: AnyView(background()), acessorioFundo: nil, acessorioFrente: nil))
+    }
+    @_disfavoredOverload nonisolated public init(_ title: some StringProtocol, @ViewBuilder _ actions: () -> Actions, @ViewBuilder background: () -> some View, @ViewBuilder backgroundAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View, @ViewBuilder overlayAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View) {
+        self.init(_vista: _MOSTelaDeAbertura(titulo: Text(title), acoes: AnyView(actions()), fundo: AnyView(background()), acessorioFundo: { AnyView(backgroundAccessoryView($0)) }, acessorioFrente: { AnyView(overlayAccessoryView($0)) }))
+    }
+    @_disfavoredOverload nonisolated public init(_ title: some StringProtocol, @ViewBuilder _ actions: () -> Actions, @ViewBuilder background: () -> some View, @ViewBuilder backgroundAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View) {
+        self.init(_vista: _MOSTelaDeAbertura(titulo: Text(title), acoes: AnyView(actions()), fundo: AnyView(background()), acessorioFundo: { AnyView(backgroundAccessoryView($0)) }, acessorioFrente: nil))
+    }
+    @_disfavoredOverload nonisolated public init(_ title: some StringProtocol, @ViewBuilder _ actions: () -> Actions, @ViewBuilder background: () -> some View, @ViewBuilder overlayAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View) {
+        self.init(_vista: _MOSTelaDeAbertura(titulo: Text(title), acoes: AnyView(actions()), fundo: AnyView(background()), acessorioFundo: nil, acessorioFrente: { AnyView(overlayAccessoryView($0)) }))
+    }
+    @_disfavoredOverload nonisolated public init(_ title: some StringProtocol, @ViewBuilder _ actions: () -> Actions, @ViewBuilder background: () -> some View) {
+        self.init(_vista: _MOSTelaDeAbertura(titulo: Text(title), acoes: AnyView(actions()), fundo: AnyView(background()), acessorioFundo: nil, acessorioFrente: nil))
+    }
+    nonisolated public init(_ title: Text? = nil, @ViewBuilder _ actions: () -> Actions, @ViewBuilder background: () -> some View, @ViewBuilder backgroundAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View, @ViewBuilder overlayAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View) {
+        self.init(_vista: _MOSTelaDeAbertura(titulo: title, acoes: AnyView(actions()), fundo: AnyView(background()), acessorioFundo: { AnyView(backgroundAccessoryView($0)) }, acessorioFrente: { AnyView(overlayAccessoryView($0)) }))
+    }
+    nonisolated public init(_ title: Text? = nil, @ViewBuilder _ actions: () -> Actions, @ViewBuilder background: () -> some View, @ViewBuilder backgroundAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View) {
+        self.init(_vista: _MOSTelaDeAbertura(titulo: title, acoes: AnyView(actions()), fundo: AnyView(background()), acessorioFundo: { AnyView(backgroundAccessoryView($0)) }, acessorioFrente: nil))
+    }
+    nonisolated public init(_ title: Text? = nil, @ViewBuilder _ actions: () -> Actions, @ViewBuilder background: () -> some View, @ViewBuilder overlayAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View) {
+        self.init(_vista: _MOSTelaDeAbertura(titulo: title, acoes: AnyView(actions()), fundo: AnyView(background()), acessorioFundo: nil, acessorioFrente: { AnyView(overlayAccessoryView($0)) }))
+    }
+    nonisolated public init(_ title: Text? = nil, @ViewBuilder _ actions: () -> Actions, @ViewBuilder background: () -> some View) {
+        self.init(_vista: _MOSTelaDeAbertura(titulo: title, acoes: AnyView(actions()), fundo: AnyView(background()), acessorioFundo: nil, acessorioFrente: nil))
+    }
+    nonisolated public init<B>(_ title: LocalizedStringKey, backgroundStyle: B = BackgroundStyle(), @ViewBuilder _ actions: () -> Actions = { DefaultDocumentGroupLaunchActions() }, @ViewBuilder backgroundAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View, @ViewBuilder overlayAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View) where B : ShapeStyle {
+        self.init(_vista: _MOSTelaDeAbertura(titulo: Text(title), acoes: AnyView(actions()), fundo: AnyView(Rectangle().fill(backgroundStyle)), acessorioFundo: { AnyView(backgroundAccessoryView($0)) }, acessorioFrente: { AnyView(overlayAccessoryView($0)) }))
+    }
+    nonisolated public init<B>(_ title: LocalizedStringKey, backgroundStyle: B = BackgroundStyle(), @ViewBuilder _ actions: () -> Actions = { DefaultDocumentGroupLaunchActions() }, @ViewBuilder backgroundAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View) where B : ShapeStyle {
+        self.init(_vista: _MOSTelaDeAbertura(titulo: Text(title), acoes: AnyView(actions()), fundo: AnyView(Rectangle().fill(backgroundStyle)), acessorioFundo: { AnyView(backgroundAccessoryView($0)) }, acessorioFrente: nil))
+    }
+    nonisolated public init<B>(_ title: LocalizedStringKey, backgroundStyle: B = BackgroundStyle(), @ViewBuilder _ actions: () -> Actions = { DefaultDocumentGroupLaunchActions() }, @ViewBuilder overlayAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View) where B : ShapeStyle {
+        self.init(_vista: _MOSTelaDeAbertura(titulo: Text(title), acoes: AnyView(actions()), fundo: AnyView(Rectangle().fill(backgroundStyle)), acessorioFundo: nil, acessorioFrente: { AnyView(overlayAccessoryView($0)) }))
+    }
+    nonisolated public init<B>(_ title: LocalizedStringKey, backgroundStyle: B = BackgroundStyle(), @ViewBuilder _ actions: () -> Actions = { DefaultDocumentGroupLaunchActions() }) where B : ShapeStyle {
+        self.init(_vista: _MOSTelaDeAbertura(titulo: Text(title), acoes: AnyView(actions()), fundo: AnyView(Rectangle().fill(backgroundStyle)), acessorioFundo: nil, acessorioFrente: nil))
+    }
+    @_disfavoredOverload nonisolated public init<B>(_ title: some StringProtocol, backgroundStyle: B = BackgroundStyle(), @ViewBuilder _ actions: () -> Actions = { DefaultDocumentGroupLaunchActions() }, @ViewBuilder backgroundAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View, @ViewBuilder overlayAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View) where B : ShapeStyle {
+        self.init(_vista: _MOSTelaDeAbertura(titulo: Text(title), acoes: AnyView(actions()), fundo: AnyView(Rectangle().fill(backgroundStyle)), acessorioFundo: { AnyView(backgroundAccessoryView($0)) }, acessorioFrente: { AnyView(overlayAccessoryView($0)) }))
+    }
+    @_disfavoredOverload nonisolated public init<B>(_ title: some StringProtocol, backgroundStyle: B = BackgroundStyle(), @ViewBuilder _ actions: () -> Actions = { DefaultDocumentGroupLaunchActions() }, @ViewBuilder backgroundAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View) where B : ShapeStyle {
+        self.init(_vista: _MOSTelaDeAbertura(titulo: Text(title), acoes: AnyView(actions()), fundo: AnyView(Rectangle().fill(backgroundStyle)), acessorioFundo: { AnyView(backgroundAccessoryView($0)) }, acessorioFrente: nil))
+    }
+    @_disfavoredOverload nonisolated public init<B>(_ title: some StringProtocol, backgroundStyle: B = BackgroundStyle(), @ViewBuilder _ actions: () -> Actions = { DefaultDocumentGroupLaunchActions() }, @ViewBuilder overlayAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View) where B : ShapeStyle {
+        self.init(_vista: _MOSTelaDeAbertura(titulo: Text(title), acoes: AnyView(actions()), fundo: AnyView(Rectangle().fill(backgroundStyle)), acessorioFundo: nil, acessorioFrente: { AnyView(overlayAccessoryView($0)) }))
+    }
+    @_disfavoredOverload nonisolated public init<B>(_ title: some StringProtocol, backgroundStyle: B = BackgroundStyle(), @ViewBuilder _ actions: () -> Actions = { DefaultDocumentGroupLaunchActions() }) where B : ShapeStyle {
+        self.init(_vista: _MOSTelaDeAbertura(titulo: Text(title), acoes: AnyView(actions()), fundo: AnyView(Rectangle().fill(backgroundStyle)), acessorioFundo: nil, acessorioFrente: nil))
+    }
+    nonisolated public init<B>(_ title: Text? = nil, backgroundStyle: B = BackgroundStyle(), @ViewBuilder _ actions: () -> Actions = { DefaultDocumentGroupLaunchActions() }, @ViewBuilder backgroundAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View, @ViewBuilder overlayAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View) where B : ShapeStyle {
+        self.init(_vista: _MOSTelaDeAbertura(titulo: title, acoes: AnyView(actions()), fundo: AnyView(Rectangle().fill(backgroundStyle)), acessorioFundo: { AnyView(backgroundAccessoryView($0)) }, acessorioFrente: { AnyView(overlayAccessoryView($0)) }))
+    }
+    nonisolated public init<B>(_ title: Text? = nil, backgroundStyle: B = BackgroundStyle(), @ViewBuilder _ actions: () -> Actions = { DefaultDocumentGroupLaunchActions() }, @ViewBuilder backgroundAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View) where B : ShapeStyle {
+        self.init(_vista: _MOSTelaDeAbertura(titulo: title, acoes: AnyView(actions()), fundo: AnyView(Rectangle().fill(backgroundStyle)), acessorioFundo: { AnyView(backgroundAccessoryView($0)) }, acessorioFrente: nil))
+    }
+    nonisolated public init<B>(_ title: Text? = nil, backgroundStyle: B = BackgroundStyle(), @ViewBuilder _ actions: () -> Actions = { DefaultDocumentGroupLaunchActions() }, @ViewBuilder overlayAccessoryView: @escaping (DocumentLaunchGeometryProxy) -> some View) where B : ShapeStyle {
+        self.init(_vista: _MOSTelaDeAbertura(titulo: title, acoes: AnyView(actions()), fundo: AnyView(Rectangle().fill(backgroundStyle)), acessorioFundo: nil, acessorioFrente: { AnyView(overlayAccessoryView($0)) }))
+    }
+    nonisolated public init<B>(_ title: Text? = nil, backgroundStyle: B = BackgroundStyle(), @ViewBuilder _ actions: () -> Actions = { DefaultDocumentGroupLaunchActions() }) where B : ShapeStyle {
+        self.init(_vista: _MOSTelaDeAbertura(titulo: title, acoes: AnyView(actions()), fundo: AnyView(Rectangle().fill(backgroundStyle)), acessorioFundo: nil, acessorioFrente: nil))
+    }
+}
