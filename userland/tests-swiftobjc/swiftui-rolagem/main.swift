@@ -247,5 +247,11 @@ check(pptRodou == "rapido", "NSHostingView.runTest roda o tratador do onTest com
 let impressao = PrintingHostingView(rootView: Text("impressão"))
 check(impressao.rootView is Text, "PrintingHostingView guarda a raiz")
 
+// sharingServices e accessibilitySubrole: o filtro roda com a lista vazia; o subpapel monta
+nonisolated(unsafe) var filtroRodou = false
+_ = hospedar("sharingServices", Text("c").sharingServices { _, servicos in filtroRodou = true; return servicos })
+check(filtroRodou, "sharingServices chama o filtro com a lista vazia do mOS")
+_ = hospedar("accessibilitySubrole", Text("s").accessibilitySubrole(NSAccessibilitySubrole(rawValue: "AXSecureTextField")))
+
 print("swiftui-rolagem: \(passou)/\(total) ok")
 exit(passou == total ? 0 : 1)

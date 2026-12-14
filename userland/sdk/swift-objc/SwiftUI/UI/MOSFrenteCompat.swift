@@ -3205,3 +3205,21 @@ public struct UIApplicationDelegateAdaptor<DelegateType>: DynamicProperty where 
 enum _MOSUIDelegadoUnico {
     nonisolated(unsafe) static var instancia: AnyObject?
 }
+
+// MARK: compartilhar e acessibilidade do AppKit
+
+extension View {
+    /// Filtra os serviços de compartilhamento (NSSharingService) que o ShareLink e o menu de compartilhar oferecem.
+    /// O mOS não tem serviços de compartilhamento do sistema: a lista que chega ao filtro é vazia, e o filtro é guardado
+    /// sem mudar o desenho.
+    nonisolated public func sharingServices(_ filter: @escaping ([Any], [NSSharingService]) -> [NSSharingService]) -> some View {
+        _ = filter([], [])
+        return self
+    }
+
+    /// O subpapel de acessibilidade do AppKit (NSAccessibilitySubrole) do elemento. O mOS não tem leitor de tela que leia
+    /// subpapéis: o elemento fica marcado como acessível, como os outros atributos do AppKit desta camada.
+    nonisolated public func accessibilitySubrole(_ subrole: NSAccessibilitySubrole) -> ModifiedContent<Self, AccessibilityAttachmentModifier> {
+        accessibilityAddTraits([])
+    }
+}
