@@ -37,6 +37,56 @@ O caminho que importa é o do **Linux** (`tools/build.sh`, o que o `build-final.
 - [ ] 6 UIKit Catalyst completo
 - [ ] 7 Apps e build final
 
+## SwiftUI: quinto lote (14 dez., na main)
+
+A medida mudou: os nomes exportados agora saem da export trie do binário (`tools/macho-alias.py`, `ler_trie`), não do
+`nm`, que não lista os apelidos da trie. Os arquivos de `Core/` (e `Core/Abi`, das fatias da compat geral) só entram
+com `tools/build-swiftui-objc.py --from Core`; um build só `--from UI` deixava de fora parte do que as fatias
+trouxeram. Os pedidos continuam vindo de `docs/lacunas/ricardo.md`.
+
+| Framework | Nomes do SDK presentes | Pedidos pelo corpus que faltam |
+|---|---:|---:|
+| SwiftUI | 9477 / 21337 (44,4%) | 59 de 4394 (eram 171) |
+| SwiftUICore | 26399 / 46072 (57,3%) | (contados no SwiftUI) |
+| CoreTransferable | 245 / 256 | 0 |
+| Symbols | 609 / 692 | 0 |
+
+O que entrou (compilado no macOS para x86_64, rc=0; o arm64 foi conferido só com a família Tab):
+
+- `tools/swiftui-apelidos.py` também lê os nomes das tabelas de `docs/lacunas/*.md`, e não só do `.tbd`: os nomes
+  antigos que os apps pedem (sem o contexto de extensão) ganham apelido para o nome novo;
+- `WindowGroup(for:)` em todas as formas (com id, título `Text`, `LocalizedStringKey` e `StringProtocol`), com
+  `PresentedWindowContent` genérico e o valor da janela decodificado por `JSONDecoder`;
+- WidgetKit no SwiftUI: `Widget`, `WidgetBundle`, `WidgetBundleBuilder` (com pacote de parâmetros), `ControlWidget`,
+  `ControlWidgetConfiguration` e o builder deles. Não há host de widgets: o corpo nunca é desenhado;
+- ticks do `Slider` (`SliderTickContent`, `SliderTick`, o builder e o `ForEach` deles), `ToolbarSpacer`, `Group` como
+  `ToolbarContent`, `ContentUnavailableView.search(text:)`, `Button(role:action:)` com o título do papel,
+  `AccessibilityRotorContent` e o builder dele, `RoundedRectangularShape` (retângulo, retângulo arredondado, cápsula e
+  círculo), `VisualEffect.colorEffect` (devolve o efeito sem shader), `LocalizedStringResource` interpolado numa
+  `LocalizedStringKey`, e uma série de modificadores aceitos sem efeito (`submitLabel`, `toolbarRole`,
+  `toolbarBackground`, `scrollEdgeEffectStyle`, `restorationBehavior`...).
+
+Correção da família Tab, testada na VM (QEMU/TCG, `tools/mosctl.py --nome swiftui`, kernel do build
+`harness-rapido` com o SwiftUI desta frente trocado na ESP). O app de teste é `userland/samples-swiftui/Abas`,
+compilado com o `swiftc` do Xcode contra o MacOSX.sdk como um app de terceiros: 100 imports de SwiftUI, nenhum
+ausente.
+
+- a barra saía invertida (Notas, Ajustes, Início): a aba se registrava no `_identifiedView`, e uma `TabSection`
+  avalia as abas dela antes de o `buildBlock` de fora pedir a primeira. Agora o registro é no init da `Tab`, que roda
+  na ordem da árvore;
+- o clique na barra e a troca feita por fora (um botão que muda o `@State`) não trocavam a aba: a `TabView` guardava
+  a seleção como `Binding?`, que não é `DynamicProperty`, e lia um valor velho. Agora é um `Binding` projetado para
+  `SelectionValue?`;
+- medido depois da correção: a barra sai Início, Notas, Ajustes; o clique em Notas e em Início troca a aba; o botão
+  leva a Ajustes; o contador em `@SceneStorage` fica entre as trocas. O ícone `note.text` não aparece, porque falta no
+  catálogo de símbolos. No TCG, uma captura logo depois do clique ainda mostra o quadro anterior; com alguns segundos
+  de espera a tela já mostra a troca, sem precisar de outro evento.
+
+Os 59 que faltam: `ScrollPosition` (o upstream é uma struct vazia), `TextRenderer` e `Text.Layout`,
+`GraphicsContext.withCGContext`, `Image(size:label:opaque:colorMode:renderer:)` e `Image: Transferable`, `List` com
+`editActions`, `Preview(traits:body:)`, as tabelas de testemunhas de `_TransformEffect` e `AXChartDescriptorRepresentable`,
+e os nomes só do UIKit (`UIViewRepresentable`, `UIHostingController`), que o macOS não tem.
+
 ## SwiftUI: quarto lote (13 dez., na main)
 
 Mesma medida do terceiro lote (`nm -gU` contra os `.tbd` x86_64 e contra `docs/lacunas/ricardo.md`), agora do
