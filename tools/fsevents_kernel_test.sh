@@ -1,5 +1,6 @@
 #!/bin/sh
 # FSEvents do mOS (modo journal) sobre o VFS e o journal reais do kernel, no host
+# roda no Linux e no macOS (Darwin): gcc é o clang do Xcode no Mac
 set -e
 cd "$(dirname "$0")/.."
 D=$(mktemp -d)

@@ -1,5 +1,6 @@
 #!/bin/sh
 # DiskArbitration do libSystem no host (CF e volumes falsos; a lógica é a do diskarb.c)
+# roda no Linux e no macOS (Darwin): gcc é o clang do Xcode no Mac
 set -e
 cd "$(dirname "$0")/.."
 D=$(mktemp -d)

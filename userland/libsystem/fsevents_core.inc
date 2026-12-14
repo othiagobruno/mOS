@@ -4,6 +4,9 @@
  * O callback recebe char **, CFArray de CFString (UseCFTypes) ou de CFDictionary (UseExtendedData).
  */
 #if defined(FSE_HOST)
+#if defined(__APPLE__) && !defined(_DARWIN_C_SOURCE)
+#define _DARWIN_C_SOURCE                            /* st_mtimespec e mkdtemp junto com o _POSIX_C_SOURCE */
+#endif
 #ifndef _POSIX_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #endif
@@ -118,8 +121,13 @@ static int fse_plat_lstat(const char *path, fse_st *out) {
     else out->kind = FSE_FILE;
     out->ino = (u64)st.st_ino;
     out->dev = (u64)st.st_dev;
+#if defined(__APPLE__)
+    out->mtime_s = (i64)st.st_mtimespec.tv_sec;     /* macOS: st_mtimespec (st_mtim só no Linux/POSIX 2008) */
+    out->mtime_ns = (i64)st.st_mtimespec.tv_nsec;
+#else
     out->mtime_s = (i64)st.st_mtim.tv_sec;
     out->mtime_ns = (i64)st.st_mtim.tv_nsec;
+#endif
     out->size = (i64)st.st_size;
     out->mode = (u32)(st.st_mode & 07777);
     return 0;

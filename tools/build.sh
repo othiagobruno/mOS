@@ -625,8 +625,13 @@ echo "==> NaturalLanguage: NLTokenizer/NLTagger (teste de host; só no macOS, co
 ht "$ROOT/tools/naturallanguage_host_test.sh" ht_bash "$OUT/naturallanguage-host-test"
 echo "==> libresolv: ns_initparse/ns_parserr (teste de host)"
 ht "$ROOT/tools/resolv_ns_test.sh" ht_bash "$OUT/resolv-ns-test"
-echo "==> libarchive do mOS: tar/zip/cpio/ar com filtros, disco e match, contra o libarchive e as ferramentas do host (teste de host)"
+echo "==> libarchive do mOS: tar/zip/cpio/ar, filtros (zstd, compress, lzip, uu...), disco e match, contra o libarchive e as ferramentas do host (teste de host)"
 ht "$ROOT/tools/libarchive_mos_test.sh" ht_bash "$OUT/libarchive-mos-test"
+echo "==> FSEvents (varredura e journal do kernel) e DiskArbitration (testes de host)"
+gcc -std=c11 -O1 -DFSE_HOST "$ROOT/tools/fseventstest.c" -o "$HT_TMP/fseventstest" -pthread
+(cd "$HT_TMP" && ./fseventstest)
+ht "$ROOT/tools/fsevents_kernel_test.sh" sh
+ht "$ROOT/tools/diskarb_test.sh" sh
 echo "==> libbz2 do mOS: compressor (bzip2_enc.c) contra o libbz2 do host (teste de host)"
 ht "$ROOT/tools/bzip2_enc_hosttest.sh" ht_bash "$OUT/bzip2-enc-hosttest"
 echo "==> GLU do mOS: tesselador, gluProject e quádricas (teste de host)"

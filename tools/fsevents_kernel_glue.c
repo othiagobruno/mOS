@@ -13,3 +13,6 @@ void persist_delete(vnode_t *n) { (void)n; }
 void persist_move(const char *o, vnode_t *n) { (void)o; (void)n; }
 bool persist_available(void) { return false; }
 void persist_meta_mark(void) {}
+/* o vfs.c os declara weak; o ld do macOS não aceita weak sem definição, então o teste dá o "ausente" do host */
+const char *account_home(void) { return 0; }
+bool macho_is_macho(const u8 *data, usize len) { (void)data; (void)len; return false; }
