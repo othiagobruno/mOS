@@ -374,3 +374,24 @@ public struct PointerStyle: Sendable {
         PointerStyle(_tipo: .forma(size, eoFill))
     }
 }
+
+// MARK: - RoundedBorderTextEditorStyle
+
+/// O editor com borda arredondada. No mOS é o visual com borda do TextEditor (o oposto do .plain).
+@available(macOS 14.0, *)
+nonisolated public struct RoundedBorderTextEditorStyle: TextEditorStyle {
+    nonisolated public func makeBody(configuration: RoundedBorderTextEditorStyle.Configuration) -> some View {
+        EmptyView()
+    }
+    nonisolated public init() {}
+}
+
+// MARK: - TouchBarItemPresence
+
+/// Como um item entra na Touch Bar: obrigatório, presente por padrão ou opcional, com o identificador dele.
+@available(macOS 10.15, *)
+public enum TouchBarItemPresence: Sendable {
+    case required(_: String)
+    case `default`(_: String)
+    case optional(_: String)
+}

@@ -18,94 +18,6 @@ public struct ButtonSizing: Hashable, Sendable {
     public func hash(into hasher: inout Hasher) { hasher.combine(_tipo) }
 }
 
-// MARK: - Shader.Argument
-
-@available(macOS 14.0, iOS 17.0, tvOS 17.0, *)
-extension Shader {
-    /// Um argumento passado à função do shader. O mOS guarda o valor; quem desenha é o renderizador.
-    public struct Argument: Equatable, Sendable {
-        internal enum _Valor: Equatable, Sendable {
-            case floats([Float])
-            case floatArray([Float])
-            case boundingRect
-            case color(Color)
-            case colorArray([Color])
-            case image(Image)
-            case data(Data)
-        }
-        internal var _valor: _Valor
-        internal init(_valor: _Valor) { self._valor = _valor }
-
-        @usableFromInline
-        internal static func _float(_ x: Float) -> Shader.Argument {
-            Argument(_valor: .floats([x]))
-        }
-        @usableFromInline
-        internal static func _float2(_ x: Float, _ y: Float) -> Shader.Argument {
-            Argument(_valor: .floats([x, y]))
-        }
-        @usableFromInline
-        internal static func _float3(_ x: Float, _ y: Float, _ z: Float) -> Shader.Argument {
-            Argument(_valor: .floats([x, y, z]))
-        }
-        @usableFromInline
-        internal static func _float4(_ x: Float, _ y: Float, _ z: Float, _ w: Float) -> Shader.Argument {
-            Argument(_valor: .floats([x, y, z, w]))
-        }
-
-        @_alwaysEmitIntoClient
-        public static func float<T>(_ x: T) -> Shader.Argument where T: BinaryFloatingPoint {
-            _float(Float(x))
-        }
-        @_alwaysEmitIntoClient
-        public static func float2<T>(_ x: T, _ y: T) -> Shader.Argument where T: BinaryFloatingPoint {
-            _float2(Float(x), Float(y))
-        }
-        @_alwaysEmitIntoClient
-        public static func float3<T>(_ x: T, _ y: T, _ z: T) -> Shader.Argument where T: BinaryFloatingPoint {
-            _float3(Float(x), Float(y), Float(z))
-        }
-        @_alwaysEmitIntoClient
-        public static func float4<T>(_ x: T, _ y: T, _ z: T, _ w: T) -> Shader.Argument where T: BinaryFloatingPoint {
-            _float4(Float(x), Float(y), Float(z), Float(w))
-        }
-        @_alwaysEmitIntoClient
-        public static func float2(_ point: CGPoint) -> Shader.Argument {
-            _float2(Float(point.x), Float(point.y))
-        }
-        @_alwaysEmitIntoClient
-        public static func float2(_ size: CGSize) -> Shader.Argument {
-            _float2(Float(size.width), Float(size.height))
-        }
-        @_alwaysEmitIntoClient
-        public static func float2(_ vector: CGVector) -> Shader.Argument {
-            _float2(Float(vector.dx), Float(vector.dy))
-        }
-
-        public static func floatArray(_ array: [Float]) -> Shader.Argument {
-            Argument(_valor: .floatArray(array))
-        }
-        public static var boundingRect: Shader.Argument {
-            Argument(_valor: .boundingRect)
-        }
-        public static func color(_ color: Color) -> Shader.Argument {
-            Argument(_valor: .color(color))
-        }
-        public static func colorArray(_ array: [Color]) -> Shader.Argument {
-            Argument(_valor: .colorArray(array))
-        }
-        public static func image(_ image: Image) -> Shader.Argument {
-            Argument(_valor: .image(image))
-        }
-        public static func data(_ data: Data) -> Shader.Argument {
-            Argument(_valor: .data(data))
-        }
-        public static func == (a: Shader.Argument, b: Shader.Argument) -> Bool {
-            a._valor == b._valor
-        }
-    }
-}
-
 // MARK: - _ShapeSubtraction
 
 /// A forma da esquerda menos a da direita (o que `Shape.subtracting(_:eoFill:)` devolve).
@@ -142,4 +54,62 @@ extension Shader {
     }
 
     public typealias Body = _ShapeView<_ShapeSubtraction<T, U>, ForegroundStyle>
+}
+
+// MARK: - AccessibilityZoomGestureAction
+
+/// A ação de zoom que a acessibilidade entrega a `accessibilityZoomAction(_:)`.
+@available(macOS 14.0, iOS 17.0, tvOS 17.0, watchOS 10.0, *)
+public struct AccessibilityZoomGestureAction {
+    public enum Direction {
+        case zoomIn
+        case zoomOut
+
+        public static func == (a: AccessibilityZoomGestureAction.Direction, b: AccessibilityZoomGestureAction.Direction) -> Bool {
+            switch (a, b) {
+            case (.zoomIn, .zoomIn), (.zoomOut, .zoomOut): return true
+            default: return false
+            }
+        }
+        public func hash(into hasher: inout Hasher) {
+            hasher.combine(self == .zoomIn ? 0 : 1)
+        }
+    }
+
+    public let direction: AccessibilityZoomGestureAction.Direction
+    /// O ponto do gesto relativo ao quadro do elemento (0...1 nos dois eixos).
+    public let location: UnitPoint
+    /// O ponto do gesto nas coordenadas do elemento.
+    public let point: CGPoint
+
+    internal init(direction: AccessibilityZoomGestureAction.Direction, point: CGPoint, frame: CGRect) {
+        self.direction = direction
+        self.point = point
+        let w = frame.width, h = frame.height
+        self.location = UnitPoint(x: w == 0 ? 0.5 : (point.x - frame.minX) / w,
+                                  y: h == 0 ? 0.5 : (point.y - frame.minY) / h)
+    }
+}
+
+@available(macOS 14.0, iOS 17.0, tvOS 17.0, watchOS 10.0, *)
+extension AccessibilityZoomGestureAction.Direction: Equatable {}
+@available(macOS 14.0, iOS 17.0, tvOS 17.0, watchOS 10.0, *)
+extension AccessibilityZoomGestureAction.Direction: Hashable {}
+@available(macOS 14.0, iOS 17.0, tvOS 17.0, watchOS 10.0, *)
+extension AccessibilityZoomGestureAction.Direction: Sendable {}
+@available(macOS 14.0, iOS 17.0, tvOS 17.0, watchOS 10.0, *)
+extension AccessibilityZoomGestureAction.Direction: BitwiseCopyable {}
+
+// MARK: - LiftHoverEffect
+
+/// O efeito de foco que "levanta" a view sob o ponteiro. Sem ponteiro de visionOS/iPadOS,
+/// o mOS devolve o conteúdo como está.
+@available(iOS 18.0, tvOS 18.0, visionOS 2.0, *)
+@available(macOS, unavailable)
+@available(watchOS, unavailable)
+public struct LiftHoverEffect: CustomHoverEffect {
+    public init() {}
+    public func body(content: LiftHoverEffect.Content) -> some CustomHoverEffect {
+        content
+    }
 }
