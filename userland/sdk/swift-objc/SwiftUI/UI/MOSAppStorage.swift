@@ -25,6 +25,8 @@ final class _MOSAppStorageBox<Value>: Observation.Observable {
     let codec: _MOSDefaultsCodec<Value>
     private var cached: Value
     private var token: NSObjectProtocol?
+    /// sobe a cada mudança do valor (por esta caixa ou pelo UserDefaults): o update() do UserDefaultLocation compara
+    private(set) var geracao = 0
 
     static var changed: Notification.Name { Notification.Name("_MOSAppStorageDidChange") }
 
@@ -49,6 +51,7 @@ final class _MOSAppStorageBox<Value>: Observation.Observable {
         }
         set {
             registrar.withMutation(of: self, keyPath: \.value) { cached = newValue }
+            geracao &+= 1
             if let o = codec.write(newValue) { store.setObject(o, forKey: key) } else { store.removeObject(forKey: key) }
             NotificationCenter.default.post(Notification(name: Self.changed, object: key as NSString))
         }
@@ -57,6 +60,7 @@ final class _MOSAppStorageBox<Value>: Observation.Observable {
     func reload() {
         let v = store.object(forKey: key).flatMap(codec.read) ?? defaultValue
         registrar.withMutation(of: self, keyPath: \.value) { cached = v }
+        geracao &+= 1
     }
 }
 
@@ -82,8 +86,10 @@ extension View {
 /// A chave de uma AppStorage: o campo único do `AppStorage` `@frozen` da Apple (`location: UserDefaultLocation<Value>`,
 /// uma referência Swift). O app compila esse leiaute para dentro do binário e copia o campo direto (initializeWithCopy
 /// do struct que o contém); por isso o resto do estado mora aqui, não no struct.
+/// Os membros `@usableFromInline` (wasRead, get, set(_:transaction:), update, ==) são os do SDK: a classe não é final,
+/// como na Apple, e eles ganham os dispatch thunks que o código do SwiftUI compilado para dentro dos apps chama.
 @usableFromInline
-final class UserDefaultLocation<Value> {
+class UserDefaultLocation<Value>: @unchecked Sendable {
     let key: String
     let explicitStore: UserDefaults?
     let defaultValue: Value
@@ -97,6 +103,32 @@ final class UserDefaultLocation<Value> {
         explicitStore = store
         self.defaultValue = defaultValue
         self.codec = codec
+    }
+
+    /// se o valor foi lido desde o último update()
+    @usableFromInline internal var wasRead = false
+    private var geracaoVista = -1
+
+    @usableFromInline internal func get() -> Value {
+        wasRead = true
+        return resolved.value
+    }
+
+    @usableFromInline internal func set(_ value: Value, transaction: Transaction) {
+        withTransaction(transaction) { resolved.value = value }
+    }
+
+    /// o valor atual e se ele mudou desde o update() anterior (o primeiro conta como mudança)
+    @usableFromInline internal func update() -> (Value, Bool) {
+        let caixa = resolved
+        let mudou = caixa.geracao != geracaoVista
+        geracaoVista = caixa.geracao
+        wasRead = false
+        return (caixa.value, mudou)
+    }
+
+    @usableFromInline internal static func == (lhs: UserDefaultLocation<Value>, rhs: UserDefaultLocation<Value>) -> Bool {
+        lhs === rhs || (lhs.key == rhs.key && lhs.explicitStore === rhs.explicitStore)
     }
 
     /// a caixa da chave (criada na primeira leitura, com o store explícito, o do ambiente ou o padrão)
@@ -226,3 +258,6 @@ extension AppStorage {
                   codec: _mosCodec({ _mosNumber($0).flatMap { R(rawValue: $0.intValue) } }, { $0.map { NSNumber(value: $0.rawValue) } }))
     }
 }
+
+@available(macOS 11.0, *)
+extension UserDefaultLocation: Equatable {}
