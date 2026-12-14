@@ -662,6 +662,9 @@ def smoke(mos, nome, argv):
         os.makedirs(o.capturas, exist_ok=True)
     res = []
     t_ini = time.time()
+    # logo depois de um boot a frio, com a máquina carregada, o desktop ainda termina de subir (rede, launchd,
+    # processos do boot): o canal responde, mas um abrir pode passar dos 15 s. Espera a fila de entrada esvaziar antes
+    mos.ocioso(timeout=60)
     for a in apps:
         t0 = time.time()
         pos = os.path.getsize(log) if os.path.exists(log) else 0
@@ -671,6 +674,13 @@ def smoke(mos, nome, argv):
             mos.esperar(app=a["exec"], sumir=True, timeout=3)
         antes = {w["id"] for w in mos.janelas()}
         ab = mos.cmd(f"abrir {a['exec']}")
+        if not ab.get("ok") and str(ab.get("erro", "")).startswith("sem resposta"):
+            mos.ocioso(timeout=60)             # VM lenta, não recusa: espera e tenta de novo com prazo longo
+            if not any(j["exec"] == a["exec"] for j in mos.janelas()):
+                ab = mos.cmd(f"abrir {a['exec']}", timeout=60)
+            else:
+                ab = {"ok": True}
+            item["abrir_repetido"] = True
         if not ab.get("ok"):
             item.update(resultado="erro-abrir", erro=ab.get("erro"))
         else:
