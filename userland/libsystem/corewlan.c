@@ -46,6 +46,9 @@ CLS(CWConfiguration) CLS(CWMutableConfiguration) CLS(CWMOSWatcher)
 /* ---------------------------------------------------------------- constantes (CoreWLANConstants.h) */
 extern cx_class_t NSConstantString_c __asm__("__CFConstantStringClassReference");
 #define KS(sym, lit) static nsstr_t sym##_o = { &NSConstantString_c, 0, (char *)lit, sizeof(lit) - 1 }; id sym = (id)&sym##_o;
+/* definidas com o valor do SDK em corewlan_chaves_sdk.c */
+extern const void *CWLinkQualityNotificationRSSIKey;
+extern const void *CWLinkQualityNotificationTransmitRateKey;
 KS(CWErrorDomain, "com.apple.coreWLAN.error")
 KS(CWPowerDidChangeNotification, "com.apple.coreWLAN.notification.power")
 KS(CWSSIDDidChangeNotification, "com.apple.coreWLAN.notification.ssid")
@@ -55,8 +58,6 @@ KS(CWModeDidChangeNotification, "com.apple.coreWLAN.notification.mode")
 KS(CWCountryCodeDidChangeNotification, "com.apple.coreWLAN.notification.countryCode")
 KS(CWScanCacheDidUpdateNotification, "com.apple.coreWLAN.notification.scanCache")
 KS(CWLinkQualityDidChangeNotification, "com.apple.coreWLAN.notification.linkQuality")
-KS(CWLinkQualityNotificationRSSIKey, "rssi")
-KS(CWLinkQualityNotificationTransmitRateKey, "transmitRate")
 /* nomes antigos (10.6) com o prefixo k: mesmos textos */
 KS(kCWPowerDidChangeNotification, "com.apple.coreWLAN.notification.power")
 KS(kCWSSIDDidChangeNotification, "com.apple.coreWLAN.notification.ssid")

@@ -202,6 +202,6 @@ extension Range where Bound == Int {
     }
 }
 
-// ReferenceConvertible e as conformidades de Data/Date/URL vêm do Foundation (ReferenceConvertible.swift)
+// ReferenceConvertible e as conformidades de Data, Date e URL ficam no overlay Foundation (ReferenceConvertible.swift)
 
 // NSRange(_:in:), Range(_:in:), intersection e Hashable vêm do Foundation desta variante (RangeNumberFile.swift)

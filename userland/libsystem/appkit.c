@@ -1193,8 +1193,18 @@ int cx_appkit_view_frame(id v, double *x, double *y, double *wd, double *ht) {
 static double win_h(id w) { wstate_t *s = ws(w); return s->frame.s.h; }
 /* conversões entre views passam pela base da janela (from/to nil = a janela, como no AppKit) */
 static NSPoint v_convert_to(id self, SEL c, NSPoint p, id to);
+/* a moldura da janela (NSThemeFrame, nsurl.c) é um objeto sem o estado de view deste arquivo, na posição do
+ * superview da view de conteúdo: as coordenadas dela são as da janela, as mesmas de toView:nil / fromView:nil */
+static BOOL is_theme_frame(id v) {
+    static cx_class_t *tf;
+    if (!v) return NO;
+    if (!tf) tf = cx_class_named("NSThemeFrame");
+    return tf && v->isa == tf;
+}
 static NSPoint v_convert_from(id self, SEL c, NSPoint p, id from) {
     absr_t a;
+    if (is_theme_frame(from)) from = 0;
+    if (is_theme_frame(self)) return from ? v_convert_to(from, c, p, 0) : p;
     if (from == self) return p;
     if (from) p = v_convert_to(from, c, p, 0);    /* da outra view para a janela */
     if (!abs_rect(self, &a)) return p;
@@ -1204,6 +1214,8 @@ static NSPoint v_convert_from(id self, SEL c, NSPoint p, id from) {
 }
 static NSPoint v_convert_to(id self, SEL c, NSPoint p, id to) {
     absr_t a;
+    if (is_theme_frame(to)) to = 0;
+    if (is_theme_frame(self)) return to ? v_convert_from(to, c, p, 0) : p;
     if (to == self) return p;
     if (!abs_rect(self, &a)) return p;
     double py = a.flipped ? a.tly + p.y : a.tly + a.h - p.y;
@@ -2180,7 +2192,9 @@ static void w_order_in(id self) {
         long id_ = SYS4(GUI_WIN_CREATE, w_shown_title(self), (long)s->frame.s.w, (long)s->frame.s.h, fl);
         if (id_ <= 0) { cx_fdprintf(2, "AppKit[mOS]: não foi possível criar a janela (%ld)\n", id_); return; }
         s->gid = (int)id_;
-        if (objc_getAssociatedObject(self, &k_pos_set)) w_push_frame(self, 0);   /* o app pediu um lugar */
+        /* o app pediu um lugar; e, como no Cocoa, a janela sem moldura (menu, popover, dica) fica no contentRect
+         * do -initWithContentRect: — o GUI_WIN_CREATE centraliza, o que punha o menu de um pull-down no meio da janela */
+        if (objc_getAssociatedObject(self, &k_pos_set) || !(s->style & 1)) w_push_frame(self, 0);
         if (w_level(self, 0)) SYS3(GUI_WIN_FOCUS, s->gid, GUI_FOCUS_LEVEL, w_level(self, 0));
         if (cx_responds(self->isa, sel_registerName("_cxPushLimits"))) MSG0(void, self, "_cxPushLimits");
         w_sync_owner(self);   /* filha registrada (addChildWindow:) antes de ter janela no window server */

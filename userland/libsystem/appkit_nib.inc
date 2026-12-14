@@ -229,6 +229,27 @@ static id v_init_coder(id self, SEL c, id coder) {
         break;
     }
     }
+    /* NSPopUpButton: menu, modo pull-down e item escolhida ficam na NSPopUpButtonCell. Num pull-down o título do
+     * botão é o da 1ª item do menu (no nib ela costuma vir oculta: só dá o título, não aparece no menu aberto) */
+    {
+        static cx_class_t *popk;
+        if (!popk) popk = cx_class_named("NSPopUpButton");
+        if (popk && cx_is_subclass(self->isa, popk) && cell >= 0) {
+            unsigned ce = (unsigned)cell;
+            if (nv(x, ce, "NSPullDown")) MSG(void, self, "setPullsDown:", (BOOL)(nib_n(x, ce, "NSPullDown", 0) != 0));
+            if (nv(x, ce, "NSAltersState")) MSG(void, self, "setAltersStateOfSelectedItem:", (BOOL)(nib_n(x, ce, "NSAltersState", 1) != 0));
+            if (nv(x, ce, "NSUsesItemFromMenu")) MSG(void, self, "setUsesItemFromMenu:", (BOOL)(nib_n(x, ce, "NSUsesItemFromMenu", 1) != 0));
+            if (nv(x, ce, "NSPreferredEdge")) MSG(void, self, "setPreferredEdge:", (i64)nib_n(x, ce, "NSPreferredEdge", 1));
+            id m = nib_obj(x, ce, "NSMenu");
+            if (m) MSG(void, self, "setMenu:", m);
+            id selit = nib_obj(x, ce, "NSMenuItem");
+            if (selit && !MSG0(BOOL, self, "pullsDown")) MSG(void, self, "selectItem:", selit);
+            int fo = nib_ref(x, ce, "NSSupport");
+            if (fo >= 0 && nis(x, (unsigned)fo, "NSFont")) MSG(void, self, "setFont:", nib_font(x, (unsigned)fo));
+            /* alinhamento do título: bits 26..28 do NSCellFlags2, já no NSTextAlignment do macOS */
+            if (nv(x, ce, "NSCellFlags2")) MSG(void, self, "setAlignment:", (i64)(((unsigned long long)nib_n(x, ce, "NSCellFlags2", 0) >> 26) & 7));
+        }
+    }
     if (s->kind == K_SCROLL) {
         int clip = nib_ref(x, idx, "NSContentView");
         int doc = clip >= 0 ? nib_ref(x, (unsigned)clip, "NSDocView") : -1;
@@ -315,6 +336,7 @@ static id nib_menu_item(nibctx_t *x, unsigned idx) {
         if (nib_n(x, idx, "NSIsDisabled", 0)) MSG(void, it, "setEnabled:", 0);
         if (nv(x, idx, "NSTag")) MSG(void, it, "setTag:", (i64)nib_n(x, idx, "NSTag", 0));
         if (nib_n(x, idx, "NSState", 0)) MSG(void, it, "setState:", (i64)1);
+        if (nib_n(x, idx, "NSIsHidden", 0)) MSG(void, it, "setHidden:", (BOOL)YES);
     }
     x->memo[idx] = it;
     id sub = nib_obj(x, idx, "NSSubmenu");

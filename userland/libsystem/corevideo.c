@@ -46,7 +46,6 @@ CFCONST(kCVImageBufferContentLightLevelInfoKey, "ContentLightLevelInfo")
 CFCONST(kCVImageBufferAmbientViewingEnvironmentKey, "AmbientViewingEnvironment")
 CFCONST(kCVImageBufferChromaLocationTopFieldKey, "CVImageBufferChromaLocationTopField")
 CFCONST(kCVImageBufferCGColorSpaceKey, "CVImageBufferCGColorSpace")
-CFCONST(kCVImageBufferDisplayDimensionsKey, "CVImageBufferDisplayDimensions")
 CFCONST(kCVImageBufferDisplayWidthKey, "Width") CFCONST(kCVImageBufferDisplayHeightKey, "Height")
 CFCONST(kCVPixelBufferExtendedPixelsLeftKey, "ExtendedPixelsLeft") CFCONST(kCVPixelBufferExtendedPixelsTopKey, "ExtendedPixelsTop")
 /* chaves das descrições de formato (CVPixelFormatDescription.h) */

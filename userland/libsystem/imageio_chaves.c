@@ -5844,7 +5844,6 @@ K(kCGImagePropertyPNGPixelsAspectRatio, "PixelAspectRatio")
 K(kCGImagePropertyPNGSoftware, "Software")
 K(kCGImagePropertyPNGSource, "Source")
 K(kCGImagePropertyPNGTitle, "Title")
-K(kCGImagePropertyPNGTransparency, "kCGImagePropertyPNGTransparency")
 K(kCGImagePropertyPNGWarning, "Warning")
 
 /* ---- TGA */

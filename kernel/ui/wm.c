@@ -25,6 +25,9 @@ static bool green_fired;
 
 /* faixa da barra de menus (no monitor principal, que pode estar em qualquer lugar do arranjo) */
 static rect_t menubar_rect(void) { rect_t p = display_rect(0); return rect_make(p.x, p.y, p.w, MENUBAR_H); }
+/* faixa do Dock no monitor principal (com folga para a ampliação): o Dock mostra um ícone por app com janela aberta,
+ * então abrir, fechar, mostrar ou esconder uma janela muda o Dock mesmo quando a janela não o cobre */
+static void dock_damage(void) { rect_t p = display_rect(0); wm_damage(rect_make(p.x, p.y + p.h - 220, p.w, 220)); }
 
 /* contorno vermelho no monitor que está sendo arrastado no organizador (Ajustes > Monitores) */
 static void draw_identify(surface_t *s) {
@@ -232,6 +235,7 @@ void wm_set_hidden(window_t *w, bool hidden) {
     w->visible = !hidden;
     w->needs_paint = true;
     wm_damage(win_bounds(w));
+    dock_damage();
     if (!hidden) wm_focus(w);
 }
 
@@ -346,6 +350,7 @@ window_t *wm_create(app_t *app, const char *title, int x, int y, int w, int h, u
     if (old) old->needs_paint = true;
     wm_damage(win_bounds(win));
     wm_damage(menubar_rect());
+    dock_damage();
     return win;
 }
 
@@ -367,6 +372,7 @@ static void destroy(window_t *w) {
     window_t *f = wm_focused();
     if (f) f->needs_paint = true;
     wm_damage(menubar_rect());
+    dock_damage();
 }
 
 void wm_close(window_t *w) {

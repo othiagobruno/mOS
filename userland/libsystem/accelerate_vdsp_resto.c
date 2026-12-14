@@ -30,6 +30,14 @@ typedef struct { double *realp, *imagp; } zd_t;
 typedef struct { float real, imag; } cpf_t;
 typedef struct { double real, imag; } cpd_t;
 typedef struct { unsigned char bytes[3]; } i24_t;
+/* a versão float destas cinco fica no accelerate_mais.c (com teste de host): aqui a instância float do macro
+ * sai com outro nome, oculta, para não duplicar o símbolo; a versão double (sufixo D) continua daqui */
+#define vDSP_vintb __attribute__((visibility("hidden"))) cx_vdsp_resto_vintb_f
+#define vDSP_meamgv __attribute__((visibility("hidden"))) cx_vdsp_resto_meamgv_f
+#define vDSP_vfix16 __attribute__((visibility("hidden"))) cx_vdsp_resto_vfix16_f
+#define vDSP_vlint __attribute__((visibility("hidden"))) cx_vdsp_resto_vlint_f
+#define vDSP_vsort __attribute__((visibility("hidden"))) cx_vdsp_resto_vsort_f
+
 #define PI 3.14159265358979323846
 
 static double dabs(double x) { return x < 0 ? -x : x; }
@@ -869,3 +877,8 @@ void vDSP_biquadmD(void *setup, const double **x, vstride ix, double **y, vstrid
         }
     }
 }
+#undef vDSP_vintb
+#undef vDSP_meamgv
+#undef vDSP_vfix16
+#undef vDSP_vlint
+#undef vDSP_vsort

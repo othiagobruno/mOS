@@ -314,6 +314,14 @@ static id tf_subviews(id self, SEL c) {
     return a;
 }
 static void tf_event(id self, SEL c, id ev) { (void)self; (void)c; (void)ev; }
+/* -hitTest: na moldura: o ponto vem nas coordenadas da janela, que são as do superview da view de conteúdo */
+typedef struct { double x, y; } tf_point_t;
+static id tf_hit_test(id self, SEL c, tf_point_t p) {
+    (void)c;
+    id cv = MSG0(id, ((theme_frame_t *)self)->window, "contentView");
+    id h = cv ? ((id (*)(id, SEL, tf_point_t))objc_msgSend)(cv, sel_registerName("hitTest:"), p) : 0;
+    return h ? h : self;
+}
 typedef struct { double x, y, w, h; } tf_rect_t;
 static tf_rect_t tf_frame(id self, SEL c) {
     (void)c;
@@ -416,6 +424,7 @@ static void frame_class_init(void) {
     cx_add_method(&NSThemeFrame_c, "setFrameSize:", (void *)tf_set_size);
     cx_add_method(&NSThemeFrame_c, "addSubview:", (void *)tf_add_subview);
     cx_add_method(&NSThemeFrame_c, "isFlipped", (void *)tf_yes);
+    cx_add_method(&NSThemeFrame_c, "hitTest:", (void *)tf_hit_test);
     cx_add_method(&NSThemeFrame_c, "isHidden", (void *)tf_no);
     cx_add_method(&NSThemeFrame_c, "isHiddenOrHasHiddenAncestor", (void *)tf_no);
     /* eventos que o Electron troca ou consulta na moldura */
