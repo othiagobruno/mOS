@@ -15,9 +15,7 @@
  *      - o StructTreeRoot da origem → o StructTreeRoot do documento novo;
  *      - stream: dicionário copiado (menos /Length) e os bytes crus, com os filtros de origem;
  *      - strings: cifradas com a chave do objeto novo quando o documento novo tem senha.
- * 2. CGContextSetFontRenderingStyle / GetFontRenderingStyle / GetAllowedFontRenderingStyle: o estilo é a soma dos
- *    bits "Should*" de fonte do contexto (os mesmos de CGContextSetShouldAntialiasFonts etc., coregraphics.c) e o
- *    permitido é a dos bits "Allows*".
+ * O gancho no gravador (coregraphics_pdf.inc) ainda não está ligado: até lá, nada aqui é chamado.
  */
 #include "foundation.h"
 #include "libc.h"
@@ -305,38 +303,4 @@ void cx_cg5_pdf_emit(cg5_pdfgraph *g, int id0, const cg5_pdfsink *s) {
         free(out.b);
     }
     free(ids);
-}
-
-/* ---------------------------------------------------------------- estilo de renderização de fonte
- * CGFontRenderingStyle: 1 antisserrilhado, 2 suavização, 4 posição subpixel, 8 quantização subpixel, 0x200
- * "plataforma". O mOS guarda os quatro primeiros no contexto; o bit de plataforma não muda o desenho aqui e não
- * é guardado. */
-void CGContextSetShouldAntialiasFonts(void *c, int v);
-void CGContextSetShouldSmoothFonts(void *c, int v);
-void CGContextSetShouldSubpixelPositionFonts(void *c, int v);
-void CGContextSetShouldSubpixelQuantizeFonts(void *c, int v);
-bool CGContextGetShouldAntialiasFonts(void *c);
-bool CGContextGetShouldSmoothFonts(void *c);
-bool CGContextGetShouldSubpixelPositionFonts(void *c);
-bool CGContextGetShouldSubpixelQuantizeFonts(void *c);
-bool CGContextGetAllowsAntialiasing(void *c);
-bool CGContextGetAllowsFontSmoothing(void *c);
-bool CGContextGetAllowsFontSubpixelPositioning(void *c);
-bool CGContextGetAllowsFontSubpixelQuantization(void *c);
-void CGContextSetFontRenderingStyle(void *c, u32 style) {
-    if (!c) return;
-    CGContextSetShouldAntialiasFonts(c, (style & 1) != 0);
-    CGContextSetShouldSmoothFonts(c, (style & 2) != 0);
-    CGContextSetShouldSubpixelPositionFonts(c, (style & 4) != 0);
-    CGContextSetShouldSubpixelQuantizeFonts(c, (style & 8) != 0);
-}
-u32 CGContextGetFontRenderingStyle(void *c) {
-    if (!c) return 0;
-    return (CGContextGetShouldAntialiasFonts(c) ? 1u : 0) | (CGContextGetShouldSmoothFonts(c) ? 2u : 0) |
-           (CGContextGetShouldSubpixelPositionFonts(c) ? 4u : 0) | (CGContextGetShouldSubpixelQuantizeFonts(c) ? 8u : 0);
-}
-u32 CGContextGetAllowedFontRenderingStyle(void *c) {
-    if (!c) return 0;
-    return (CGContextGetAllowsAntialiasing(c) ? 1u : 0) | (CGContextGetAllowsFontSmoothing(c) ? 2u : 0) |
-           (CGContextGetAllowsFontSubpixelPositioning(c) ? 4u : 0) | (CGContextGetAllowsFontSubpixelQuantization(c) ? 8u : 0);
 }
