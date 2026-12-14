@@ -37,6 +37,53 @@ O caminho que importa é o do **Linux** (`tools/build.sh`, o que o `build-final.
 - [ ] 6 UIKit Catalyst completo
 - [ ] 7 Apps e build final
 
+## SwiftUI: lotes 24 a 30 e o FoundationInternationalization (14 dez., na main)
+
+Medido no host com `tools/swiftui-api-publica.py` (API pública só do macOS, contra o `.tbd` do SDK). Cada lote
+compilou nas duas arquiteturas (x86_64 e arm64). Nada disto rodou na VM.
+
+| Depois de | SwiftUICore | SwiftUI | Total |
+|---|---|---|---|
+| lote 23 (`1bbd815c`) | 10195/10931 (93,3%) | 8804/10788 (81,6%) | 87,5% |
+| lote 26 (`931519ca`) | 10195 | 9058 (84,0%) | 88,6% |
+| lote 28 (`31afa772`) | 10195 | 9335 (86,5%) | 89,9% |
+| lote 30 (`3f5cd013`) | 10195 | 9456 (87,7%) | 90,5% |
+| FI (`de242761`) | 10219/10931 (93,5%) | 9456/10788 (87,7%) | 19675/21719 (90,6%) |
+
+O que entrou, em resumo:
+
+- **Lote 24** (`a669b1ba`): NSHostingMenu (vazio: ainda não há a ponte de botão para NSMenuItem),
+  NSHostingSceneRepresentation, os contextos de documento, DropConfiguration, FindContext e `_SplitViewContainer`.
+- **Lote 25** (`97964168`): `userActivity` e `onContinueUserActivity` (registram, mas sem Handoff ninguém recebe),
+  `scenePadding`, `_onEnvironmentChange` com o valor antigo, `fileImporter` com cancelamento (volta cancelado: não há
+  painel), `focusedValue` observável, `reorderContainer` e as variantes de arrasto.
+- **Lote 26** (`931519ca`): NavigationTransition, a fonte de transição casada, NSGestureRecognizerRepresentable (o
+  reconhecedor é criado, mas os eventos do mOS ainda não chegam a ele), traços da Touch Bar,
+  `accessibilityZoomAction`, `contentToolbar` e os rotores com o construtor.
+- **Lote 27** (`7f5a26fe`): rotores e marcas do Slider em tupla, os traços internos que as funções `@inlinable` do SDK
+  usam, `.plain` em janela, `.page`/`.form` em apresentação, WindowPlacementContext, a carga tipada da NSUserActivity
+  (JSON no userInfo) e `OpenWindowAction.SharingBehavior` (no Core, para o nome mangled casar).
+- **Lote 28** (`31afa772`): RemoteImmersiveSpace, CompositorContent (com AnyCompositorContent, o construtor e os
+  modificadores), ImmersiveSpaceContent e os estilos de imersão. Não há aparelho remoto: as cenas compilam e se
+  declaram, o conteúdo não é desenhado.
+- **Lote 29** (`d72be9f0`): as peças internas da família Widget que o código inline do SDK usa
+  (LimitedAvailabilityConfiguration/Widget, TupleWidgetConfiguration), as configurações vazias e o
+  ControlWidgetTemplate. Sem central de widgets, nada é desenhado.
+- **Lote 30** (`3f5cd013`): assinaturas do SDK em tipos comuns. Os inits de WindowGroup com título e com
+  `defaultValue`, os de NavigationLink com o destino por valor e com o `Label == Text` no próprio init (é o que entra no
+  nome mangled), GridRow `@frozen` com os campos `@usableFromInline`, e os setters estáticos do WindowResizability.
+- **FoundationInternationalization** (`de242761`): com a marca `overlays/Foundation.fi` (Foundation compilado com
+  `MOS_FI=1`, frente de compatibilidade), o `build-swiftui-objc.py` passa `-D MOS_FI`. As `Extras/FormatStyles.swift`
+  saem, menos o `AttributedString.AdaptiveImageGlyph`, e os blocos `canImport(Darwin)` de `View/Text/FormatStyle` ligam:
+  SystemFormatStyle.DateReference e os estilos que dependem de fuso, capitalização e frequência. A cadeia passou nas
+  duas arquiteturas. Seguem de fora (`FI_FICA_DE_FORA`) o DateOffset e partes do SizeAdaptive, do SafelySerializable,
+  do CalendarDependent e do Timer, que pedem o `Date.ComponentsFormatStyle` completo: o swift-foundation de código
+  aberto só tem o stub (só `Field`). O caminho sem a marca não foi recompilado depois da mudança.
+
+Lacunas conhecidas: o `task(name:executorPreference:)` não casa porque o nosso swift-frontend tira o `@isolated(any)`
+do nome; as witness tables das conformidades a protocolos do Core; a família `_ScrollView*`/`_PagingView` (frente de
+compatibilidade); os inits com `ImageResource` (DeveloperToolsSupport) em Button, Toggle, Picker e MenuBarExtra.
+
 ## SwiftUI: lotes 19 a 23 e o ScrollTargetBehavior do SDK (14 dez., na main)
 
 Medido no host com `tools/swiftui-api-publica.py` (métrica só do macOS), depois de regenerar os apelidos a cada
