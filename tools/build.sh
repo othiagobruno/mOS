@@ -723,6 +723,11 @@ gcc -std=c11 -O1 -DFSE_HOST "$ROOT/tools/fseventstest.c" -o "$HT_TMP/fseventstes
 (cd "$HT_TMP" && ./fseventstest)
 ht "$MOS_TOOLS/fsevents_kernel_test.sh" sh
 ht "$MOS_TOOLS/diskarb_test.sh" sh
+# drivers de FS do kernel com o macOS de oráculo (fsck_hfs/fsck_msdos e hdiutil; ~2 min, anexa imagens): só com MOS_FS_ORACULO=1
+if [ "${MOS_FS_ORACULO:-0}" = 1 ]; then
+    bash "$MOS_TOOLS/fs_macos_oracle_test.sh" "$OUT/fs-oracle-test" > "$HT_TMP/fs_oracle.log" 2>&1 || { tail -40 "$HT_TMP/fs_oracle.log"; exit 1; }
+    tail -1 "$HT_TMP/fs_oracle.log"
+fi
 echo "==> libbz2 do mOS: compressor (bzip2_enc.c) contra o libbz2 do host (teste de host)"
 ht "$MOS_TOOLS/bzip2_enc_hosttest.sh" ht_bash "$OUT/bzip2-enc-hosttest"
 echo "==> GLU do mOS: tesselador, gluProject e quádricas (teste de host)"
