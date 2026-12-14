@@ -37,6 +37,42 @@ O caminho que importa é o do **Linux** (`tools/build.sh`, o que o `build-final.
 - [ ] 6 UIKit Catalyst completo
 - [ ] 7 Apps e build final
 
+## SwiftUI: sexto lote (14 dez., na main)
+
+Medido na export trie (`tools/macho-alias.py`, `ler_trie`), com os pedidos de `docs/lacunas/ricardo.md`. Compilado
+no macOS para x86_64 (`--from Core`, rc=0). Nada deste lote rodou na VM.
+
+| Framework | Nomes do SDK presentes | Pedidos pelo corpus que faltam |
+|---|---:|---:|
+| SwiftUI | 9564 / 21337 (44,8%) | 40 de 4394 (eram 59) |
+| SwiftUICore | 26780 / 46072 (58,1%) | (contados no SwiftUI) |
+| DeveloperToolsSupport | — | 0 de 14 (eram 7) |
+
+- `tools/swiftui-apelidos.py` tem mais duas regras. Na primeira, um nome com as mesmas restrições genéricas em outra
+  ordem é o mesmo nome. Isso acontece porque o nosso módulo real, o OpenSwiftUICore, ordena antes de `Swift`, e o
+  SwiftUICore da Apple ordena depois. Na segunda, um símbolo definido mas oculto ("private external") é exportado com
+  o próprio nome, pela tabela de símbolos (`tools/macho-alias.py`, `ocultos`). São 1427 pares.
+- `ScrollPosition` completo: alvo por id, borda, ponto, x e y, `isPositionedByUser` e `Equatable`. O modificador
+  `scrollPosition(_:anchor:)` ainda não rola.
+- `#Preview`: o DeveloperToolsSupport ganhou `Preview`, `PreviewTrait`, `PreviewRegistry` e os builders, e o SwiftUI
+  ganhou os inits da `Preview` com corpo de View. O mOS não tem o canvas do Xcode, então nada desenha a prévia.
+- Desenho e texto:
+  - `TextRenderer` e `View.textRenderer` existem, mas o modificador só repassa a view, porque o mOS não produz
+    `Text.Layout`.
+  - `GraphicsContext.draw` de `Text.Layout.Run` e `RunSlice` não gravam nada.
+  - `withCGContext` usa o CGContext de um NSImage focado e grava o resultado como imagem.
+  - `Image(size:label:opaque:colorMode:renderer:)` sai do ImageRenderer, desenhada pelas mesmas views do Canvas.
+- Outras APIs:
+  - `List(_:editActions:rowContent:)`, com um Binding por linha; apagar e mover ainda não existem.
+  - `Image: Transferable`, que exporta PNG pelo NSBitmapImageRep do AppKit do mOS.
+  - `NSWindow.beginSheet(content:)` e `endSheet(_:)`.
+- Faltam 6 nomes de macOS:
+  - 5 usam tipos ObjC que o build troca por shims Swift: `NSDirectionalEdgeInsets`, `AXChartDescriptor` (3 nomes) e
+    `AXCustomContentImportance`.
+  - 1 é a witness table de `_TransformEffect : ViewModifier`: o compilador emite a tabela instanciada (`WL`/`MK`), e
+    não a estática (`WP`).
+- Os outros 34 são só de UIKit.
+
 ## SwiftUI: quinto lote (14 dez., na main)
 
 A medida mudou: os nomes exportados agora saem da export trie do binário (`tools/macho-alias.py`, `ler_trie`), não do
