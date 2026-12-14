@@ -22,7 +22,7 @@ enum {
     P_GRID_AREA, P_GRID_COLUMN, P_GRID_ROW, P_GRID_CS, P_GRID_CE, P_GRID_RS, P_GRID_RE,
     P_JUSTIFY_ITEMS, P_JUSTIFY_SELF, P_PLACE_ITEMS, P_PLACE_SELF, P_PLACE_CONTENT, P_CONTENT,
     P_COUNTER_RESET, P_COUNTER_INCREMENT, P_COUNTER_SET, P_DIRECTION, P_TRANSFORM, P_TRANSLATE,
-    P_OVERFLOW_X, P_OVERFLOW_Y,
+    P_OVERFLOW_X, P_OVERFLOW_Y, P_BACKDROP_FILTER,
     P_COUNT
 };
 static const char *prop_names[P_COUNT] = {
@@ -45,7 +45,7 @@ static const char *prop_names[P_COUNT] = {
     "grid-auto-flow", "grid-area", "grid-column", "grid-row", "grid-column-start", "grid-column-end", "grid-row-start", "grid-row-end",
     "justify-items", "justify-self", "place-items", "place-self", "place-content", "content",
     "counter-reset", "counter-increment", "counter-set", "direction", "transform", "translate",
-    "overflow-x", "overflow-y",
+    "overflow-x", "overflow-y", "backdrop-filter",
 };
 
 static int prop_lookup(const char *n) {
@@ -817,6 +817,7 @@ static int parse_decls(arena_t *a, const char *p, const char *e, decl_t **out) {
         if (!prop) {
             if (!strcmp(name, "-webkit-box-shadow")) prop = P_BOX_SHADOW;
             else if (!strcmp(name, "-webkit-transform")) prop = P_TRANSFORM;
+            else if (!strcmp(name, "-webkit-backdrop-filter")) prop = P_BACKDROP_FILTER;
             else if (!strcmp(name, "overflow-x")) prop = P_OVERFLOW_X;
             else if (!strcmp(name, "overflow-y")) prop = P_OVERFLOW_Y;
             else if (!strcmp(name, "grid-gap")) prop = P_GAP;
@@ -2292,6 +2293,83 @@ static const char *tr_arg(const char *p, const char *e, bool spaces) {
     }
     return p;
 }
+/* <filter-value-list> (Filter Effects 1, 13.1): até 6 funções; um valor inválido anula a declaração inteira */
+static void filter_decl(style_t *st, const char *v, lctx_t *c) {
+    static const struct { const char *n; u8 op; float def; } F[] = {
+        {"blur", FX_BLUR, 0}, {"brightness", FX_BRIGHTNESS, 1}, {"contrast", FX_CONTRAST, 1}, {"grayscale", FX_GRAYSCALE, 1},
+        {"invert", FX_INVERT, 1}, {"opacity", FX_OPACITY, 1}, {"saturate", FX_SATURATE, 1}, {"sepia", FX_SEPIA, 1},
+        {"hue-rotate", FX_HUE, 0},
+    };
+    u8 op[6];
+    float val[6];
+    int n = 0;
+    const char *p = v, *e = v + strlen(v);
+    while (p < e && isspace((u8)*p)) p++;
+    if (p >= e || !strncasecmp(p, "none", 4)) { st->bdf_n = 0; return; }
+    while (p < e) {
+        while (p < e && isspace((u8)*p)) p++;
+        if (p >= e) break;
+        const char *ns = p;
+        while (p < e && *p != '(' && !isspace((u8)*p)) p++;
+        if (p >= e || *p != '(') return;   /* url(#id) e outros: não suportados, a declaração não vale */
+        char fn[16];
+        int fl = (int)(p - ns);
+        if (fl <= 0 || fl >= (int)sizeof fn) return;
+        for (int i = 0; i < fl; i++) fn[i] = (char)tolower((u8)ns[i]);
+        fn[fl] = 0;
+        const char *as = ++p;
+        int lvl = 1;
+        while (p < e && lvl) { if (*p == '(') lvl++; else if (*p == ')') lvl--; if (lvl) p++; }
+        const char *ae = p;
+        if (p < e) p++;
+        int k = -1;
+        for (int i = 0; i < (int)(sizeof F / sizeof F[0]); i++) if (!strcmp(fn, F[i].n)) k = i;
+        if (k < 0 || n >= 6) return;
+        while (as < ae && isspace((u8)*as)) as++;
+        while (ae > as && isspace((u8)ae[-1])) ae--;
+        float x = F[k].def;
+        if (ae > as) {
+            char t[64];
+            int tl = (int)(ae - as);
+            if (tl >= (int)sizeof t) return;
+            memcpy(t, as, (usize)tl);
+            t[tl] = 0;
+            if (F[k].op == FX_BLUR) {
+                len_t L;
+                if (!strcmp(t, "0")) x = 0;
+                else if (parse_len(t, c, &L, false) && L.u == U_PX) x = L.v;
+                else return;
+            } else if (F[k].op == FX_HUE) {
+                const char *end = t;
+                bool ok;
+                double d = parse_num(&end, &ok);
+                if (!ok) return;
+                if (!strcasecmp(end, "rad")) d = d * 180.0 / 3.14159265358979;
+                else if (!strcasecmp(end, "turn")) d *= 360.0;
+                else if (!strcasecmp(end, "grad")) d *= 0.9;
+                else if (*end && strcasecmp(end, "deg")) return;
+                x = (float)d;
+            } else {
+                const char *end = t;
+                bool ok;
+                double d = parse_num(&end, &ok);
+                if (!ok || d < 0) return;
+                if (*end == '%') d /= 100.0;
+                else if (*end) return;
+                x = (float)d;
+                /* grayscale, invert, opacity e sepia saturam em 100% */
+                if ((F[k].op == FX_GRAYSCALE || F[k].op == FX_INVERT || F[k].op == FX_OPACITY || F[k].op == FX_SEPIA) && x > 1) x = 1;
+            }
+        }
+        if (x < 0 && F[k].op == FX_BLUR) return;
+        op[n] = F[k].op;
+        val[n] = x;
+        n++;
+    }
+    st->bdf_n = (u8)n;
+    for (int i = 0; i < n; i++) { st->bdf_op[i] = op[i]; st->bdf_v[i] = val[i]; }
+}
+
 static void transform_decl(style_t *st, const char *v, lctx_t *c, int which) {
     len_t x = {0, U_PX, 0}, y = {0, U_PX, 0};
     bool any = false;
@@ -2638,6 +2716,7 @@ static void apply_decl(style_t *st, const style_t *ps, int prop, const char *v, 
         break;
     }
     case P_TRANSFORM: case P_TRANSLATE: transform_decl(st, v, c, prop == P_TRANSLATE); break;
+    case P_BACKDROP_FILTER: filter_decl(st, v, c); break;
     case P_OPACITY: { const char *p = v; bool ok; float o = parse_num(&p, &ok); x->opacity0 = ok && o < 0.05f; break; }
     case P_FLOAT:
         x->flt = !strcasecmp(v, "left") || !strcasecmp(v, "inline-start") ? 1 : !strcasecmp(v, "right") || !strcasecmp(v, "inline-end") ? 2 : 0;
@@ -2922,7 +3001,7 @@ static const char *unset_value(int prop) {
     case P_VERTICAL_ALIGN: return "baseline";
     case P_POSITION: return "static";
     case P_OVERFLOW: case P_OVERFLOW_X: case P_OVERFLOW_Y: return "visible";
-    case P_TRANSFORM: case P_TRANSLATE: return "none";
+    case P_TRANSFORM: case P_TRANSLATE: case P_BACKDROP_FILTER: return "none";
     case P_OPACITY: return "1";
     case P_FLEX_DIRECTION: return "row";
     case P_BOX_SIZING: return "content-box";
@@ -3102,6 +3181,7 @@ static void presentational(sctx_t *S, node_t *n, style_t *st, const style_t *ps,
 static void reset_noninherited(style_t *st) {
     st->display = D_INLINE;
     st->has_tr = 0;
+    st->bdf_n = 0;
     st->contents = 0;
     st->bg = 0;
     st->grad_top = st->grad_bot = 0;

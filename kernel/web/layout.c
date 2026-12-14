@@ -2901,6 +2901,126 @@ static void paint_shadow(pctx_t *P, style_t *st, int x, int y, int w, int h, flo
     gfx_shadow(P->s, sx, sy, sw, sh, r + MAX(0, sp), st->sh_blur, a, 0);
 }
 
+/* ---------------------------------------------------------------- backdrop-filter (Filter Effects 2) */
+/* desfoque de caixa em uma dimensão (n pixels com passo st), janela de 2r+1, bordas repetidas: três passadas de
+   caixa aproximam a gaussiana de desvio σ (o tamanho de cada caixa sai de σ, como em "Fast Almost-Gaussian
+   Filtering", W. Jarosz) */
+static void box_blur_line(u32 *px, int n, int st, int r, u32 *tmp) {
+    if (r <= 0 || n <= 1) return;
+    for (int i = 0; i < n; i++) tmp[i] = px[(usize)i * st];
+    u32 sa = 0, sr = 0, sg = 0, sb = 0, w = (u32)(2 * r + 1);
+    for (int i = -r; i <= r; i++) {
+        u32 c = tmp[i < 0 ? 0 : i >= n ? n - 1 : i];
+        sa += c >> 24; sr += (c >> 16) & 255; sg += (c >> 8) & 255; sb += c & 255;
+    }
+    for (int i = 0; i < n; i++) {
+        px[(usize)i * st] = ((sa / w) << 24) | ((sr / w) << 16) | ((sg / w) << 8) | (sb / w);
+        u32 o = tmp[i - r < 0 ? 0 : i - r], q = tmp[i + r + 1 >= n ? n - 1 : i + r + 1];
+        sa += (q >> 24) - (o >> 24); sr += ((q >> 16) & 255) - ((o >> 16) & 255);
+        sg += ((q >> 8) & 255) - ((o >> 8) & 255); sb += (q & 255) - (o & 255);
+    }
+}
+
+static inline int clamp255(float v) { return v < 0 ? 0 : v > 255 ? 255 : (int)(v + 0.5f); }
+
+/* matriz de cor 3x3 das funções de filtro (Filter Effects 1, 13.2) */
+static void fx_matrix(int op, float v, float m[9]) {
+    float s;
+    switch (op) {
+    case FX_GRAYSCALE: s = 1 - v;
+        m[0] = 0.2126f + 0.7874f * s; m[1] = 0.7152f - 0.7152f * s; m[2] = 0.0722f - 0.0722f * s;
+        m[3] = 0.2126f - 0.2126f * s; m[4] = 0.7152f + 0.2848f * s; m[5] = 0.0722f - 0.0722f * s;
+        m[6] = 0.2126f - 0.2126f * s; m[7] = 0.7152f - 0.7152f * s; m[8] = 0.0722f + 0.9278f * s; break;
+    case FX_SEPIA: s = 1 - v;
+        m[0] = 0.393f + 0.607f * s; m[1] = 0.769f - 0.769f * s; m[2] = 0.189f - 0.189f * s;
+        m[3] = 0.349f - 0.349f * s; m[4] = 0.686f + 0.314f * s; m[5] = 0.168f - 0.168f * s;
+        m[6] = 0.272f - 0.272f * s; m[7] = 0.534f - 0.534f * s; m[8] = 0.131f + 0.869f * s; break;
+    case FX_SATURATE: s = v;
+        m[0] = 0.213f + 0.787f * s; m[1] = 0.715f - 0.715f * s; m[2] = 0.072f - 0.072f * s;
+        m[3] = 0.213f - 0.213f * s; m[4] = 0.715f + 0.285f * s; m[5] = 0.072f - 0.072f * s;
+        m[6] = 0.213f - 0.213f * s; m[7] = 0.715f - 0.715f * s; m[8] = 0.072f + 0.928f * s; break;
+    default: {   /* FX_HUE */
+        float a = v * 3.14159265f / 180.0f, c = fcos(a), n = fsin(a);
+        m[0] = 0.213f + c * 0.787f - n * 0.213f; m[1] = 0.715f - c * 0.715f - n * 0.715f; m[2] = 0.072f - c * 0.072f + n * 0.928f;
+        m[3] = 0.213f - c * 0.213f + n * 0.143f; m[4] = 0.715f + c * 0.285f + n * 0.140f; m[5] = 0.072f - c * 0.072f - n * 0.283f;
+        m[6] = 0.213f - c * 0.213f - n * 0.787f; m[7] = 0.715f - c * 0.715f + n * 0.715f; m[8] = 0.072f + c * 0.928f + n * 0.072f;
+    }
+    }
+}
+
+/* está dentro da borda arredondada de raio r da caixa (x, y, w, h)? */
+static bool in_round(int px, int py, int x, int y, int w, int h, float r) {
+    if (r <= 0.5f) return true;
+    float cx = px + 0.5f, cy = py + 0.5f, dx = 0, dy = 0;
+    if (cx < x + r) dx = x + r - cx; else if (cx > x + w - r) dx = cx - (x + w - r);
+    if (cy < y + r) dy = y + r - cy; else if (cy > y + h - r) dy = cy - (y + h - r);
+    return dx * dx + dy * dy <= r * r;
+}
+
+/* aplica a lista de filtros ao que já foi pintado sob a caixa de borda (o "backdrop"), antes do fundo dela */
+static void paint_backdrop(pctx_t *P, style_t *st, int x, int y, int w, int h, float r) {
+    surface_t *s = P->s;
+    int ax = x + s->ox, ay = y + s->oy;
+    rect_t box = rect_intersect(rect_make(ax, ay, w, h), s->clip);
+    if (rect_empty(box)) return;
+    /* o desfoque lê além da caixa (3σ) para a borda não clarear; fora da superfície, repete a borda */
+    float sig = 0;
+    for (int i = 0; i < st->bdf_n; i++) if (st->bdf_op[i] == FX_BLUR) sig += st->bdf_v[i];
+    int ext = (int)(sig * 3 + 1);
+    rect_t src = rect_intersect(rect_make(box.x - ext, box.y - ext, box.w + 2 * ext, box.h + 2 * ext),
+                                rect_make(0, 0, s->w, s->h));
+    if (src.w * src.h > 4 << 20) return;   /* backdrop gigante: não vale o custo */
+    u32 *buf = kmalloc(sizeof(u32) * (usize)src.w * (usize)src.h);
+    u32 *tmp = kmalloc(sizeof(u32) * (usize)MAX(src.w, src.h));
+    if (!buf || !tmp) { kfree(buf); kfree(tmp); return; }
+    for (int j = 0; j < src.h; j++) memcpy(buf + (usize)j * src.w, s->px + (usize)(src.y + j) * s->stride + src.x, sizeof(u32) * (usize)src.w);
+    for (int i = 0; i < st->bdf_n; i++) {
+        int op = st->bdf_op[i];
+        float v = st->bdf_v[i];
+        if (op == FX_BLUR) {
+            if (v < 0.5f) continue;
+            /* três caixas de largura ~ sqrt(12σ²/3 + 1) */
+            int bw = (int)(fsqrt(4 * v * v + 1));
+            int rr = bw / 2;
+            if (rr < 1) rr = 1;
+            for (int pass = 0; pass < 3; pass++) {
+                for (int j = 0; j < src.h; j++) box_blur_line(buf + (usize)j * src.w, src.w, 1, rr, tmp);
+                for (int k = 0; k < src.w; k++) box_blur_line(buf + k, src.h, src.w, rr, tmp);
+            }
+            continue;
+        }
+        float m[9];
+        bool mat = op == FX_GRAYSCALE || op == FX_SEPIA || op == FX_SATURATE || op == FX_HUE;
+        if (mat) fx_matrix(op, v, m);
+        for (usize q = 0; q < (usize)src.w * src.h; q++) {
+            u32 c = buf[q];
+            int a = (int)(c >> 24);
+            if (!a) continue;
+            /* os filtros trabalham sem pré-multiplicação */
+            float R = ((c >> 16) & 255) * 255.0f / a, G = ((c >> 8) & 255) * 255.0f / a, B = (c & 255) * 255.0f / a, A = (float)a;
+            switch (op) {
+            case FX_BRIGHTNESS: R *= v; G *= v; B *= v; break;
+            case FX_CONTRAST: R = (R - 127.5f) * v + 127.5f; G = (G - 127.5f) * v + 127.5f; B = (B - 127.5f) * v + 127.5f; break;
+            case FX_INVERT: R = R + (255 - 2 * R) * v; G = G + (255 - 2 * G) * v; B = B + (255 - 2 * B) * v; break;
+            case FX_OPACITY: A *= v; break;
+            default: if (mat) {
+                float r2 = m[0] * R + m[1] * G + m[2] * B, g2 = m[3] * R + m[4] * G + m[5] * B, b2 = m[6] * R + m[7] * G + m[8] * B;
+                R = r2; G = g2; B = b2;
+            }
+            }
+            int ia = clamp255(A);
+            buf[q] = ((u32)ia << 24) | ((u32)(clamp255(R) * ia / 255) << 16) | ((u32)(clamp255(G) * ia / 255) << 8) | (u32)(clamp255(B) * ia / 255);
+        }
+    }
+    for (int j = box.y; j < box.y + box.h; j++) {
+        u32 *d = s->px + (usize)j * s->stride;
+        const u32 *o = buf + (usize)(j - src.y) * src.w - src.x;
+        for (int i = box.x; i < box.x + box.w; i++) if (in_round(i, j, ax, ay, w, h, r)) d[i] = o[i];
+    }
+    kfree(buf);
+    kfree(tmp);
+}
+
 static void paint_bg(pctx_t *P, box_t *b) {
     style_t *st = b->st;
     if (!st || st->hidden) return;
@@ -2912,6 +3032,7 @@ static void paint_bg(pctx_t *P, box_t *b) {
     float r = st->radius;
     if (r > MIN(w, h) / 2.0f) r = MIN(w, h) / 2.0f;
     bool is_root = b->node && (b->node->tag == T_HTML || b->node->tag == T_BODY);
+    if (st->bdf_n && !is_root) paint_backdrop(P, st, x, y, w, h, r);
     if (st->shadow) paint_shadow(P, st, x, y, w, h, r);
     if (st->mask.url) {
         /* mask-image: o fundo só aparece pelo alfa da máscara (o caso dos ícones: cor de fundo + SVG de máscara) */
