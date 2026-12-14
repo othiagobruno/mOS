@@ -85,8 +85,7 @@ Ele clona os três arquivos para a pasta da VM com `cp -c` (APFS: cópia por ref
 snapshot, porque a imagem mudou. O snapshot guarda `--smp` e `--mem` da hora em que foi feito, e o `boot` usa os
 mesmos.
 
-O estado salvo é o da hora do snapshot: as janelas abertas (ex.: a "Status" do `statusbar-demo`, que fica listada em
-`info.json`), o relógio do convidado e a rede. Um teste que depende da hora certa ou de uma conexão já aberta precisa do
+O estado salvo é o da hora do snapshot: as janelas abertas (listadas em `info.json`), o relógio do convidado e a rede. Um teste que depende da hora certa ou de uma conexão já aberta precisa do
 boot do zero.
 
 Toda saída é uma linha JSON. O código de saída é 1 quando o mOS responde `"ok": false` ou quando o tempo de `esperar`
@@ -281,9 +280,6 @@ e a ESP do build da main da véspera (o build completo com `tools/build-mac.sh` 
 
 Observações dessas rodadas, ainda não explicadas:
 
-- A imagem de teste sobe um app de exemplo do macOS (`statusbar-demo`, serviço `com.mos.statusbar`) que abre a janela
-  "Status" alguns segundos depois do desktop e toma o foco. Um roteiro deve esperar por ela (`esperar --titulo Status`) e
-  fechá-la, ou focar a janela certa antes de digitar.
 - No Notas, um clique abaixo do texto seguido de `texto " Olá"` começa uma linha nova e o espaço inicial não aparece;
   espaços no meio do texto e `tecla espaco` aparecem. Não se sabe se é do app ou do harness.
 

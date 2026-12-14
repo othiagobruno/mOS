@@ -44,8 +44,6 @@ sua VM (`mcp-<pid>`). Se não, use a linha de comando `tools/mosctl.py` com um `
 
 ## Cuidados
 
-- A imagem de teste abre sozinha a janela "Status" do `statusbar-demo`, que toma o foco. Feche-a
-  (`mos_janela_acao fechar <id>`) ou foque a janela certa antes de digitar.
 - Afirme só o que mediu: diga que rodou no QEMU/TCG, com que build e o que ficou de fora.
 - Um build novo exige `mos_preparar` de novo (ou o `build-rapido.sh`, que já chama), e o `preparar` apaga o snapshot
   daquele nome. Cada nome tem a sua imagem e o seu snapshot.

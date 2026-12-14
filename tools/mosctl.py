@@ -780,9 +780,9 @@ def smoke_terceiros(mos, nome, o):
         pos = os.path.getsize(log) if os.path.exists(log) else 0
         ja = mos.janelas()
         antes = {w["id"] for w in ja}
-        # janela nova só conta se for de um processo que não tinha janela antes do abrir: a barra de status
-        # (statusbar-demo, exec "macapp") e outros processos do boot podem abrir ou repintar uma janela no meio
-        procs_antes = {w["app"] for w in ja} | {"statusbar-demo"}
+        # janela nova só conta se for de um processo que não tinha janela antes do abrir: processos do boot
+        # (exec "macapp") podem abrir ou repintar uma janela no meio
+        procs_antes = {w["app"] for w in ja}
         item = {"app": app}
         ab = mos.cmd(f"abrir {o.terceiros}/{app}", timeout=max(timeout, 300))  # o ls_open roda no laço do desktop
         item["ls_open_s"] = round(time.time() - t0, 1)

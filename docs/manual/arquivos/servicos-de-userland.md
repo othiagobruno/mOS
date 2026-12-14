@@ -48,9 +48,9 @@ AtrasoMs=2500            # espera antes de iniciar (apps que precisam do desktop
 Entrada=/dev/null        # stdin; sem ela, o terminal do console
 ```
 
-Os dois `.servico` do repositório ([root/mOS/Sistema/Biblioteca/LaunchDaemons/](../../../root/mOS/Sistema/Biblioteca/LaunchDaemons/)):
-`com.mos.relogio.servico` (`relogiod 10`, mantido vivo) e `com.mos.statusbar.servico` (`/usr/bin/statusbar-demo`, 2,5 s
-depois do boot).
+O `.servico` do repositório ([root/mOS/Sistema/Biblioteca/LaunchDaemons/](../../../root/mOS/Sistema/Biblioteca/LaunchDaemons/)):
+`com.mos.relogio.servico` (`relogiod 10`, mantido vivo). O app de exemplo `statusbar-demo` e o `com.mos.statusbar.servico`
+saíram em 2026-12-14: a janela "Status" abria em todo boot e tomava o foco.
 
 ### Plist do launchd
 
