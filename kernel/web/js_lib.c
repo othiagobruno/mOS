@@ -2514,5 +2514,6 @@ void js_lib_init(jsrealm *r) {
     js_lib2_init(r);
     js_typed_init(r);
     reflect_init(r, g);
+    js_intl_init(r, g);
     js_bigint_init(r);
 }

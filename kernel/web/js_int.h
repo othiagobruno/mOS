@@ -77,7 +77,7 @@ enum {
     CL_OBJECT, CL_ARRAY, CL_FUNCTION, CL_NATIVE, CL_BOUND, CL_ERROR, CL_DATE, CL_REGEXP, CL_BOOLEAN, CL_NUMBER,
     CL_STRING, CL_SYMBOL, CL_ARGUMENTS, CL_PROMISE, CL_MAP, CL_SET, CL_ITER, CL_GEN, CL_BIGINT, CL_MODULE,
     CL_ARRAYBUFFER, CL_TYPED, CL_DATAVIEW, CL_NODE, CL_STYLE, CL_CLASSLIST,
-    CL_EVENT, CL_STORAGE, CL_LOCATION, CL_DATASET, CL_HOST, CL_COUNT
+    CL_EVENT, CL_STORAGE, CL_LOCATION, CL_DATASET, CL_HOST, CL_INTL, CL_COUNT
 };
 enum { PF_ACCESSOR = 1, PF_NOENUM = 2, PF_RO = 4, PF_NOCONF = 8 };
 
@@ -495,6 +495,7 @@ jsv    js_big_from_str_value(jsstr *s);            /* StringToBigInt; JS_UNDEF s
 jsv    js_big_from_u64(u64 m, bool neg);           /* magnitude m com sinal */
 u64    js_big_to_u64(jsbig *b);                    /* módulo 2^64, complemento de dois */
 void   js_bigint_init(jsrealm *r);
+void   js_intl_init(jsrealm *r, jsobj *g);         /* Intl e os toLocale*String (js_intl.c) */
 
 /* ============================================================ módulos ES (js_module.c) */
 jsv    js_dynamic_import(jsv spec);                 /* import(): Promise do namespace */

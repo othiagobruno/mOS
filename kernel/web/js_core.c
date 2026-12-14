@@ -78,7 +78,7 @@ static void mark_obj(jsobj *o) {
     case CL_MAP: case CL_SET: gc_mark_ptr(o->u.map.keys); gc_mark_ptr(o->u.map.vals); break;
     case CL_ITER: gc_mark_val(o->u.it.target); break;
     case CL_GEN: js_coro_mark_owner(o); break;
-    case CL_BOOLEAN: case CL_NUMBER: case CL_STRING: case CL_SYMBOL: case CL_BIGINT: gc_mark_val(o->u.prim); break;
+    case CL_BOOLEAN: case CL_NUMBER: case CL_STRING: case CL_SYMBOL: case CL_BIGINT: case CL_INTL: gc_mark_val(o->u.prim); break;
     case CL_MODULE: js_module_mark(o); break;
     case CL_TYPED: case CL_DATAVIEW: gc_mark_ptr(o->u.ta.buffer); break;
     case CL_NODE: case CL_STYLE: case CL_CLASSLIST: case CL_EVENT: case CL_STORAGE: case CL_LOCATION: case CL_DATASET: case CL_HOST:
