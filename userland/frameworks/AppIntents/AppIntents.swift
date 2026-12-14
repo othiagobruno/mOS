@@ -10,42 +10,9 @@
 import Foundation
 import UniformTypeIdentifiers
 
-// ---------------------------------------------------------------- tipos que a Apple pôs no Foundation
-// LocalizedStringResource e CustomLocalizedStringResourceConvertible são do Foundation do macOS 13, que o Foundation do
-// mOS ainda não tem. Ficam aqui com @_originallyDefinedIn, que dá o nome mangled do Foundation
-// (10Foundation23LocalizedStringResourceV); quando o Foundation do mOS ganhar o tipo, estes saem daqui.
-
-@available(macOS 13.0, *)
-@_originallyDefinedIn(module: "Foundation", macOS 13.0)
-public struct LocalizedStringResource: Hashable, Sendable, ExpressibleByStringInterpolation, CustomStringConvertible {
-    public var key: String
-    public var table: String?
-    public var locale: Locale
-    public init(stringLiteral value: String) {
-        key = value
-        table = nil
-        locale = .current
-    }
-    /// a interpolação vira o texto já montado (o macOS guarda os argumentos à parte para traduzir o formato)
-    public init(stringInterpolation: DefaultStringInterpolation) {
-        key = String(stringInterpolation: stringInterpolation)
-        table = nil
-        locale = .current
-    }
-    public init(_ key: String, table: String? = nil, locale: Locale = .current) {
-        self.key = key
-        self.table = table
-        self.locale = locale
-    }
-    /// sem tabela de tradução carregada, o texto é a própria chave (o que o macOS mostra quando falta a tradução)
-    public var description: String { key }
-}
-
-@available(macOS 13.0, *)
-@_originallyDefinedIn(module: "Foundation", macOS 13.0)
-public protocol CustomLocalizedStringResourceConvertible {
-    var localizedStringResource: LocalizedStringResource { get }
-}
+// LocalizedStringResource e CustomLocalizedStringResourceConvertible vêm do Foundation Swift do mOS
+// (userland/sdk/swift-objc/Foundation/Localization.swift), como no macOS 13. Uma cópia aqui teria outro layout e
+// quebraria os valores que o app monta com o Foundation.
 
 // ---------------------------------------------------------------- protocolos-base
 
@@ -751,7 +718,9 @@ public final class EntityProperty<Value>: AnyIntentValue, @unchecked Sendable wh
     }
     public final var isOptional: Bool { Value.self != Value.UnwrappedType.self }
     public init() { _title = "" }
-    init(title: LocalizedStringResource) { _title = title }
+    // designado com rótulo próprio: as convenience init(title:) das extensões abaixo chamam este (com o mesmo rótulo
+    // elas chamavam a si mesmas, recursão infinita)
+    init(_mosTitle title: LocalizedStringResource) { _title = title }
     public final var projectedValue: EntityProperty<Value> { self }
     public final var wrappedValue: Value {
         get {
@@ -766,10 +735,30 @@ extension EntityProperty: CustomStringConvertible {
     public final var description: String { _value.map { "\($0)" } ?? "nil" }
 }
 extension EntityProperty where Value.ValueType == String {
-    public convenience init(title: LocalizedStringResource) { self.init(title: title) }
+    public convenience init(title: LocalizedStringResource) { self.init(_mosTitle: title) }
+    public convenience init() { self.init(_mosTitle: "") }
 }
 extension EntityProperty where Value.ValueType == Date {
-    public convenience init(title: LocalizedStringResource) { self.init(title: title) }
+    public convenience init(title: LocalizedStringResource) { self.init(_mosTitle: title) }
+}
+extension EntityProperty where Value.ValueType == URL {
+    public convenience init(title: LocalizedStringResource) { self.init(_mosTitle: title) }
+}
+extension EntityProperty where Value.ValueType == Bool {
+    public convenience init(title: LocalizedStringResource) { self.init(_mosTitle: title) }
+    public convenience init() { self.init(_mosTitle: "") }
+}
+extension EntityProperty where Value.ValueType == Int {
+    public convenience init(title: LocalizedStringResource) { self.init(_mosTitle: title) }
+}
+extension EntityProperty where Value.ValueType: AppEnum {
+    public convenience init(title: LocalizedStringResource) { self.init(_mosTitle: title) }
+}
+extension EntityProperty where Value.ValueType: AppEntity {
+    public convenience init() { self.init(_mosTitle: "") }
+}
+extension EntityProperty where Value.ValueType == IntentFile {
+    public convenience init() { self.init(_mosTitle: "") }
 }
 
 // ---------------------------------------------------------------- arquivos
@@ -817,7 +806,7 @@ extension IntentFile: Equatable, Hashable {
 }
 extension IntentFile: DisplayRepresentable {
     public static var typeDisplayRepresentation: TypeDisplayRepresentation { "File" }
-    public var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: LocalizedStringResource(filename)) }
+    public var displayRepresentation: DisplayRepresentation { DisplayRepresentation(title: LocalizedStringResource(String.LocalizationValue(filename))) }
 }
 extension IntentFile: _IntentValue {
     public typealias UnwrappedType = IntentFile
@@ -908,7 +897,97 @@ extension AppShortcutsProvider {
     public static func updateAppShortcutParameters() {}
 }
 
-public protocol WidgetConfigurationIntent: AppIntent {}
+public protocol WidgetConfigurationIntent: AppIntent {
+    /// o resultado de perform() quando o widget não executa nada (o padrão abaixo)
+    associatedtype NeverResult = Never
+}
+extension WidgetConfigurationIntent {
+    /// um intent de configuração de widget só carrega parâmetros: o WidgetKit não chama perform(). Como no macOS, chamar
+    /// é erro de programação
+    public func perform() async throws -> Never {
+        fatalError("AppIntents: perform() de um WidgetConfigurationIntent (\(Self.self)) não deve ser chamado")
+    }
+}
+
+// ---------------------------------------------------------------- resumo dos parâmetros (construtor)
+
+@resultBuilder
+public enum ParameterSummaryBuilder<Intent> {
+    public static func buildBlock<Content>(_ content: Content) -> Content
+        where Intent == Content.Intent, Content: ParameterSummary { content }
+    public static func buildExpression<Content>(_ content: Content) -> Content
+        where Intent == Content.Intent, Content: ParameterSummary { content }
+}
+
+// ---------------------------------------------------------------- entidades transitórias
+
+/// entidade que só existe durante a execução de um intent (não é guardada nem consultada): o id é derivado do valor
+public protocol TransientAppEntity: AppEntity {
+    init()
+}
+
+public struct _TransientAppEntityQuery<Entity>: EntityQuery where Entity: TransientAppEntity {
+    public typealias Result = [Entity]
+    public init() {}
+    /// entidades transitórias não são achadas pelo id: o sistema nunca as guarda
+    public func entities(for identifiers: [Entity.ID]) async throws -> [Entity] { [] }
+    public func suggestedEntities() async throws -> [Entity] { [] }
+}
+
+extension TransientAppEntity {
+    public static var defaultQuery: _TransientAppEntityQuery<Self> { _TransientAppEntityQuery<Self>() }
+    /// estável para valores iguais: FNV-1a de 128 bits da descrição do valor, com a versão 8 (RFC 9562) e a variante
+    public var id: UUID {
+        var h1: UInt64 = 0xcbf2_9ce4_8422_2325, h2: UInt64 = 0x6c62_272e_07bb_0142
+        for b in String(reflecting: self).utf8 {
+            h1 = (h1 ^ UInt64(b)) &* 0x0000_0100_0000_01b3
+            h2 = (h2 ^ UInt64(b) ^ (h1 >> 29)) &* 0x0000_0100_0000_01b3
+        }
+        var u = [UInt8](repeating: 0, count: 16)
+        for i in 0..<8 { u[i] = UInt8(truncatingIfNeeded: h1 >> (8 * UInt64(i))); u[8 + i] = UInt8(truncatingIfNeeded: h2 >> (8 * UInt64(i))) }
+        u[6] = (u[6] & 0x0F) | 0x80
+        u[8] = (u[8] & 0x3F) | 0x80
+        return UUID(uuid: (u[0], u[1], u[2], u[3], u[4], u[5], u[6], u[7], u[8], u[9], u[10], u[11], u[12], u[13], u[14], u[15]))
+    }
+}
+
+// ---------------------------------------------------------------- esquemas do assistente (Apple Intelligence)
+
+public protocol AssistantEntity: AppEntity {}
+public protocol AssistantIntent: AppIntent {}
+public protocol AssistantSchemaEntity: AssistantEntity {
+    static var isAssistantOnly: Bool { get }
+}
+extension AssistantSchemaEntity {
+    public static var isAssistantOnly: Bool { false }
+}
+public protocol AssistantSchemaIntent: AssistantIntent {
+    static var isAssistantOnly: Bool { get }
+}
+extension AssistantSchemaIntent {
+    public static var isAssistantOnly: Bool { false }
+}
+
+// ---------------------------------------------------------------- filtros de Foco
+
+/// o contexto em que o sistema pede sugestões de filtro; o mOS não tem Foco, então nunca pede
+public struct FocusFilterSuggestionContext: Sendable {
+    public init() {}
+}
+
+/// o que o filtro de Foco ativo pede ao app; sem Foco no mOS, nada é filtrado
+public struct FocusFilterAppContext: Sendable {
+    public init() {}
+}
+
+public protocol SetFocusFilterIntent: AppIntent, InstanceDisplayRepresentable {
+    static func suggestedFocusFilters(for context: FocusFilterSuggestionContext) async -> [Self]
+    var appContext: FocusFilterAppContext { get }
+}
+extension SetFocusFilterIntent {
+    public static func suggestedFocusFilters(for context: FocusFilterSuggestionContext) async -> [Self] { [] }
+    public var appContext: FocusFilterAppContext { FocusFilterAppContext() }
+}
 
 public protocol CustomIntentMigratedAppIntent: AppIntent {
     static var intentClassName: String { get }
