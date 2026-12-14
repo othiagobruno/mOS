@@ -649,6 +649,13 @@ Medido:
   nenhum importa `WP` de tipo genérico do SwiftUI. Dos 50 `WP` do SwiftUI que eles importam, faltam 5 no mOS, e
   nenhum por causa do compilador: os tipos inteiros não existem (`GroupedListStyle`, `WheelPickerStyle`,
   `LazyPageTabViewStyle`, `ZoomNavigationTransition`, `BorderlessMenuPickerStyle`).
+- Esses 5 tipos entraram depois (`MOSFrenteCompat.swift`), com os estáticos `.grouped`, `.wheel`, `.lazyPage` e
+  `.zoom(sourceID:in:)`. Cada um desenha como o equivalente do mOS: lista com recuo, picker inline, menu, a barra
+  de abas e a troca de tela sem animação.
+  - Os 50 `WP` que os apps importam existem todos agora.
+  - Dos 4323 símbolos únicos do SwiftUI que os 65 apps importam, faltam 803 (eram 823).
+  - O `swiftui-rolagem` ganhou 5 verificações (o picker em roda, a lista agrupada e as abas em páginas montadas numa
+    janela) e deu 25/25 na VM x86_64.
 - VM (QEMU/TCG, harness, boot novo): `userland/tests-swiftobjc/swiftui-rolagem` (montado por
   `tools/test-swiftui-rolagem.sh`) deu `swiftui-rolagem: 20/20 ok`. Cobre a configuração, a transação, `_scrollable`,
   o layout (100 itens, 15 montados no viewport de 300 pt), as páginas e os limites (nil fora, o viewport dentro).

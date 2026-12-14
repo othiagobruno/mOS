@@ -2542,3 +2542,85 @@ struct _MOSLimitesRolagem<Result: ViewModifier>: ViewModifier {
         content.modifier(transform(viewport?.size ?? .zero, viewport))
     }
 }
+
+// MARK: - Estilos do iOS que apps do Mac importam (lista agrupada, picker em roda e sem borda, abas em páginas, zoom)
+//
+// O SwiftUI do macOS exporta esses tipos, e os apps do sistema os importam (o nm -u de 65 apps deste Mac mostra os
+// witness tables). Cada um desenha com o equivalente do mOS:
+//  - a lista agrupada, como a lista com recuo;
+//  - o picker em roda, como o inline (as opções todas à vista);
+//  - o picker sem borda, como o menu;
+//  - as abas em páginas preguiçosas, como as abas do mOS;
+//  - a transição em zoom, como a automática (o NavigationStack do mOS troca de tela sem animação).
+
+/// Lista agrupada do iOS. No mOS, desenha como a lista com recuo.
+@available(macOS 10.15, *)
+public struct GroupedListStyle: ListStyle {
+    var recuoDaSecao: EdgeInsets?
+    public init() {}
+    public var _mosInfo: _MOSListStyleInfo { .init(inset: true) }
+
+    /// A mesma lista com outro recuo de seção (o mOS guarda o valor, e a List usa o recuo do estilo com recuo).
+    public static func _sectionInset(_ insets: EdgeInsets) -> GroupedListStyle {
+        var s = GroupedListStyle(); s.recuoDaSecao = insets; return s
+    }
+}
+
+@available(macOS 10.15, *)
+extension ListStyle where Self == GroupedListStyle {
+    public static var grouped: GroupedListStyle { .init() }
+}
+
+/// Picker em roda do iOS. No mOS, as opções aparecem todas, como no inline.
+@available(macOS 10.15, *)
+public struct WheelPickerStyle: PickerStyle {
+    public init() {}
+    public var _mosKind: _MOSPickerKind { .inline }
+}
+
+@available(macOS 10.15, *)
+extension PickerStyle where Self == WheelPickerStyle {
+    public static var wheel: WheelPickerStyle { .init() }
+}
+
+/// Picker de menu sem borda. No mOS, o mesmo botão de menu.
+@available(macOS 10.15, *)
+public struct BorderlessMenuPickerStyle: PickerStyle {
+    public init() {}
+    public var _mosKind: _MOSPickerKind { .menu }
+}
+
+/// Abas em páginas montadas sob demanda. No mOS, a barra de abas de sempre; o estilo não monta views.
+@available(macOS 10.15, *)
+public struct LazyPageTabViewStyle: TabViewStyle {
+    nonisolated public init() {}
+    nonisolated public static func _makeView<SelectionValue>(value: _GraphValue<_TabViewValue<LazyPageTabViewStyle, SelectionValue>>,
+                                                           inputs: _ViewInputs) -> _ViewOutputs where SelectionValue: Hashable {
+        _ViewOutputs()
+    }
+    nonisolated public static func _makeViewList<SelectionValue>(value: _GraphValue<_TabViewValue<LazyPageTabViewStyle, SelectionValue>>,
+                                                               inputs: _ViewListInputs) -> _ViewListOutputs where SelectionValue: Hashable {
+        _ViewListOutputs.emptyViewList(inputs: inputs)
+    }
+}
+
+@available(macOS 10.15, *)
+extension TabViewStyle where Self == LazyPageTabViewStyle {
+    nonisolated public static var lazyPage: LazyPageTabViewStyle { .init() }
+}
+
+/// Transição em zoom a partir de uma view de origem. O mOS troca de tela sem animação, como na automática; a origem
+/// fica guardada.
+@available(macOS 15.0, *)
+public struct ZoomNavigationTransition: NavigationTransition {
+    let origem: AnyHashable
+    let espaco: Namespace.ID
+    public func _outputs(for inputs: _NavigationTransitionInputs) -> _NavigationTransitionOutputs { .init() }
+}
+
+@available(macOS 15.0, *)
+extension NavigationTransition where Self == ZoomNavigationTransition {
+    public static func zoom<ID>(sourceID: ID, in namespace: Namespace.ID) -> ZoomNavigationTransition where ID: Hashable {
+        ZoomNavigationTransition(origem: AnyHashable(sourceID), espaco: namespace)
+    }
+}

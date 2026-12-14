@@ -126,5 +126,12 @@ limitesVistos = []
 _ = hospedar("_ScrollViewBoundsModifier na rolagem", ComLimites()._scrollable())
 check(limitesVistos.contains { $0 != nil }, "limites: o viewport dentro de uma rolagem (\(limitesVistos))")
 
+// Estilos do iOS que apps do Mac importam: existem, montam a view e caem no desenho equivalente do mOS.
+check(WheelPickerStyle()._mosKind == .inline && BorderlessMenuPickerStyle()._mosKind == .menu, "estilos de picker: roda e sem borda")
+_ = hospedar("Picker .wheel", Picker("n", selection: .constant(1)) { Text("um").tag(1); Text("dois").tag(2) }.pickerStyle(.wheel))
+_ = hospedar("List .grouped", List { Text("a"); Text("b") }.listStyle(.grouped))
+_ = hospedar("TabView .lazyPage", TabView { Text("p1"); Text("p2") }.tabViewStyle(.lazyPage))
+_ = hospedar("List ._sectionInset", List { Text("a") }.listStyle(GroupedListStyle._sectionInset(EdgeInsets())))
+
 print("swiftui-rolagem: \(passou)/\(total) ok")
 exit(passou == total ? 0 : 1)
