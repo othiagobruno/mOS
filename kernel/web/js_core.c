@@ -1714,7 +1714,9 @@ int js_ordinary_hasinstance(jsv v, jsv ctor) {
 #define JS_STACK_LIMIT (600u * 1024)
 #define JS_STACK_LIMIT_OF() (J.stack_limit ? J.stack_limit : JS_STACK_LIMIT)
 
+u32 js_dom_gen;
 void js_enter(void *frame) {
+    js_dom_gen++;
     if (J.entry++ == 0) {
         J.stack_base = (uptr)frame + 1024;
         J.stack_limit = JS_STACK_LIMIT;

@@ -197,7 +197,7 @@ extension View {
 
 // MARK: - lote 55 (Core): StaticIf com um predicado só no ramo verdadeiro e View.staticIf (SPI da Apple)
 
-extension StaticIf where TrueBody: View, FalseBody: View {
+extension StaticIf where Predicate: ViewInputPredicate, TrueBody: View, FalseBody: View {
     public init(_ predicate: Predicate, then: () -> TrueBody) where FalseBody == EmptyView {
         self.init(predicate, then: then, else: { EmptyView() })
     }

@@ -450,6 +450,7 @@ void   js_exec_mark(void (*scan)(uptr lo, uptr hi));
 void   js_coro_scan_chain_from(struct jscoro *co, void (*scan)(uptr lo, uptr hi));
 uptr   js_coro_stack_top(struct jscoro *co);   /* topo da pilha da corrotina (gerador/async) */
 void   js_enter(void *frame);
+extern u32 js_dom_gen;   /* sobe a cada mutação do DOM e a cada entrada no JS: invalida as coleções vivas */
 void   js_leave(void);
 bool   js_check_stack(void);                /* false = estourou (exceção lançada) */
 void   js_set_budget(u32 ms);

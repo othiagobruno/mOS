@@ -25,8 +25,8 @@ enum { kCSIdentityQueryStringEquals = 1, kCSIdentityQueryStringBeginsWith = 2 };
 
 #define ST(T, o) (*(T **)((u8 *)(o) + 8))
 static cx_class_t Auth_c, Auth_m, Query_c, Query_m, Ident_c, Ident_m;
-typedef struct { int cls; char name[64]; char full[96]; unsigned id; int admin; } ident_t;
-typedef struct { int kind; int cls; char name[64]; int method; unsigned posix; id results; } query_t;   /* kind: 0 todos, 1 nome, 2 atual, 3 ID */
+typedef struct { int cls; char name[64]; char full[96]; unsigned id; int admin; } ident_t;   /* espelhado em osservices_onda14.c */
+typedef struct { int kind; int cls; char name[64]; int method; unsigned posix; id results; int (*filter)(id, void *); void *fctx; } query_t;   /* kind: 0 todos, 1 nome, 2 atual, 3 ID, 4 filtro */
 static id g_auth;
 static void boot(void) {
     static int done;
@@ -109,11 +109,19 @@ u8 CSIdentityQueryExecute(id query, u32 flags, id *error) {
                                                                      : (eq_ci(t->name, q->name) || eq_ci(t->full, q->name)); break;
         case 2: take = has_cur && !strcmp(t->name, cur.name); break;
         case 3: take = t->id == q->posix; break;
+        case 4: take = q->filter(o, q->fctx); break;
         }
         if (take) CFArrayAppendValue(q->results, o);
     }
     objc_release(all);
     return 1;
+}
+/* consulta com um filtro do chamador (osservices_onda14.c: membros de grupo, UUID, referência persistente) */
+id cx_csidentity_query_filter(int cls, int (*filter)(id, void *), void *fctx) {
+    id o = query_new(4, cls, 0, 0, 0);
+    ST(query_t, o)->filter = filter;
+    ST(query_t, o)->fctx = fctx;
+    return o;
 }
 id CSIdentityQueryCopyResults(id query) {
     query_t *q = query && object_getClass(query) == &Query_c ? ST(query_t, query) : 0;

@@ -3040,7 +3040,9 @@ static const char ua_css[] =
     /* HTML 15.3.13: popovers ficam na camada de cima, centrados, e somem enquanto fechados */
     "[popover]{position:fixed;inset:0;width:fit-content;height:fit-content;margin:auto;border:solid;padding:.25em;"
     "overflow:auto;color:black;background-color:white;z-index:2147483647}"
-    "[popover]:not(:popover-open):not(dialog[open]){display:none}";
+    "[popover]:not(:popover-open):not(dialog[open]){display:none}"
+    /* HTML 15.3.1: o anel de foco dos elementos focados pelo teclado ou por focus() */
+    ":focus-visible{outline:auto 1px}";
 
 static sheet_t *ua_sheet;
 sheet_t *css_ua_sheet(void) {
@@ -4195,11 +4197,41 @@ static bool transition_part(const char *v, const char *which, char *out, int cap
     return true;
 }
 
+/* um componente de outline/column-rule ("auto 1px green"): estilo, largura ou cor, na ordem que vierem (CSS UI 4,
+   5.1; o que falta fica com o valor inicial) */
+static bool line_part(const char *v, const char *which, char *out, int cap) {
+    static const char *const styles[] = { "none", "hidden", "dotted", "dashed", "solid", "double", "groove", "ridge",
+                                          "inset", "outset", "auto", NULL };
+    const char *w = strrchr(which, '-') + 1;   /* style, width, color */
+    const char *st = "none", *wd = "medium";
+    char cb[96] = "currentcolor", sb[24] = "", wb[32] = "";
+    for (const char *p = v; *p;) {
+        while (isspace((u8)*p)) p++;
+        if (!*p) break;
+        const char *e = p;
+        int dp = 0;
+        while (*e && (dp || !isspace((u8)*e))) { if (*e == '(') dp++; else if (*e == ')') dp--; e++; }
+        int l = (int)(e - p);
+        bool is_style = false;
+        for (int i = 0; styles[i]; i++) if ((int)strlen(styles[i]) == l && !strncasecmp(p, styles[i], (usize)l)) is_style = true;
+        if (is_style) { snprintf(sb, sizeof sb, "%.*s", l, p); st = sb; }
+        else if ((*p >= '0' && *p <= '9') || *p == '.' || !strncasecmp(p, "thin", 4) || !strncasecmp(p, "medium", 6) ||
+                 !strncasecmp(p, "thick", 5) || !strncasecmp(p, "calc(", 5)) { snprintf(wb, sizeof wb, "%.*s", l, p); wd = wb; }
+        else snprintf(cb, sizeof cb, "%.*s", l, p);
+        p = e;
+    }
+    snprintf(out, (usize)cap, "%s", !strcmp(w, "style") ? st : !strcmp(w, "width") ? wd : cb);
+    return true;
+}
+
 static bool cascaded_rec(sctx_t *S, node_t *n, const char *name, char *out, int cap, int depth) {
     if (!n || n->type != N_ELEM || depth > 200) return false;
     int side = 0, shp = side_shorthand(name, &side), sh = 0;
     int pid = name[0] == '-' && name[1] == '-' ? 0 : prop_lookup(name);
     const char *shname = !strncmp(name, "transition-", 11) ? "transition" : NULL;
+    bool line = !strcmp(name, "outline-style") || !strcmp(name, "outline-width") || !strcmp(name, "outline-color") ||
+                !strcmp(name, "column-rule-style") || !strcmp(name, "column-rule-width") || !strcmp(name, "column-rule-color");
+    if (line) shname = name[0] == 'o' ? "outline" : "column-rule";
     const char *v = winning_decl(S, n, name, pid, shp, &sh, shname);
     bool inh = prop_inherited(name);
     if (!pid && name[0] == '-' && name[1] == '-') { const struct preg *pr = preg_find(name, (int)strlen(name)); if (pr && !pr->inherits) inh = false; }
@@ -4212,6 +4244,7 @@ static bool cascaded_rec(sctx_t *S, node_t *n, const char *name, char *out, int 
         }
         if (!strcasecmp(r, "initial")) return false;
         if (!strcasecmp(r, "inherit")) return cascaded_rec(S, n->parent, name, out, cap, depth + 1);
+        if (sh && line) return line_part(r, name, out, cap);
         if (sh && shname) return transition_part(r, name, out, cap);
         if (sh) return side_value(r, side, out, cap);
         snprintf(out, (usize)cap, "%s", r);

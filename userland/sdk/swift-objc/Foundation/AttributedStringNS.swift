@@ -11,6 +11,13 @@
 
 @_spi(Reflection) import Swift
 internal import Synchronization
+#if canImport(CollectionsInternal)
+internal import CollectionsInternal
+#elseif canImport(_RopeModule)
+internal import _RopeModule
+#elseif canImport(_FoundationCollections)
+internal import _FoundationCollections
+#endif
 
 // MARK: - O protocolo da conversão ObjC
 
@@ -228,7 +235,7 @@ extension NSAttributedString {
                 let range = NSRange(location: nsStartIndex, length: utf16Length)
                 let attributes = try Dictionary(AttributeContainer(run.attributes), attributeTable: attributeTable, options: options)
                 if !attributes.isEmpty {
-                    result.setAttributes(attributes, range: range)
+                    result.setAttributes(attributes._bridgeToObjectiveC(), range: range)
                 }
             }
             nsStartIndex += utf16Length
@@ -267,7 +274,8 @@ extension AttributedString {
 
         var hasConstrainedAttributes = false
 
-        nsStr.enumerateAttributes(in: NSMakeRange(0, nsStr.length), options: []) { (nsAttrs, range, stop) in
+        nsStr.enumerateAttributes(in: NSRange(location: 0, length: nsStr.length), options: []) { (nsDict, range, stop) in
+            let nsAttrs = [NSAttributedString.Key: Any]._unconditionallyBridgeFromObjectiveC(nsDict)
             let container: AttributeContainer
             do {
                 container = try AttributeContainer(nsAttrs, attributeTable: attributeTable, options: options)

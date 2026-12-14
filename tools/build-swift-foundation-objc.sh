@@ -253,6 +253,10 @@ err_blocks = {'CocoaError.swift': {1, 9}, 'ErrorCodes.swift': {1, 2, 3}, 'ErrorC
 pred_blocks = {'Predicate/Expressions/PredicateEvaluation.swift': {1}, 'Predicate/Expressions/StringComparison.swift': {1},
                'Predicate/Predicate.swift': {1}, 'Predicate/Predicate+Description.swift': {1},
                'Predicate/LocalizedString.swift': {1}}
+# AttributedString <-> NSAttributedString (userland/sdk/swift-objc/Foundation/AttributedStringNS.swift): os três
+# blocos `#if FOUNDATION_FRAMEWORK` do armazenamento de atributos (guardar e ler um valor sem a restrição Sendable, como
+# a conversão da Apple faz ao percorrer um escopo) só dependem do próprio Swift e entram com MOS_ASCONV.
+asconv_blocks = {'AttributedString/AttributedStringAttributeStorage.swift': {1, 2, 3}}
 items = []
 for dp, dn, fn in os.walk(base):
     rel = os.path.relpath(dp, base)
@@ -335,6 +339,13 @@ for dp, rel, n in items:
                 nth += 1
                 if nth in pred_blocks[pk]:
                     lines[i] = '#if FOUNDATION_FRAMEWORK || MOS_PREDICATE'
+    if pk in asconv_blocks:
+        nth = 0
+        for i, l in enumerate(lines):
+            if re.match(r'^\s*#\s*if\s+FOUNDATION_FRAMEWORK\s*$', l):
+                nth += 1
+                if nth in asconv_blocks[pk]:
+                    lines[i] = re.sub(r'FOUNDATION_FRAMEWORK\s*$', 'FOUNDATION_FRAMEWORK || MOS_ASCONV', l)
     if n == 'ComparisonResult.swift':
         for i, l in enumerate(lines):
             if re.match(r'^\s*#\s*if\s+!FOUNDATION_FRAMEWORK\s*$', l):
@@ -416,7 +427,7 @@ PY
     if [ ${#fiflags[@]} -gt 0 ]; then echo "$icusrc" > "$objc/overlays/Foundation.fi"; else rm -f "$objc/overlays/Foundation.fi"; fi
     rm -f "$out/FoundationEssentials.swiftmodule" "$out/FoundationEssentials.o"
     build_mod Foundation 5 1 -- "${sfflags[@]}" -import-underlying-module -autolink-force-load \
-        -D DATA_LEGACY_ABI -D MOS_NS_OPTIONS -D MOS_NSERROR -D MOS_PREDICATE "${fiflags[@]}" -- "${f[@]}"
+        -D DATA_LEGACY_ABI -D MOS_NS_OPTIONS -D MOS_NSERROR -D MOS_PREDICATE -D MOS_ASCONV "${fiflags[@]}" -- "${f[@]}"
 fi
 
 # ---- System (FilePath, FileDescriptor, Errno, FilePermissions...): swift-system com o nome System, como o

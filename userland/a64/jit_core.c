@@ -14,6 +14,7 @@
 #include "jit.h"
 #include "a64_mem.h"
 #include "jit_share.h"
+#include "jit_teto.h"
 
 #ifdef _WIN32
 #include <windows.h>
@@ -66,19 +67,16 @@ static inline void ulk(jlock *l) { __atomic_store_n(l, 0, __ATOMIC_RELEASE); }
 /* tamanhos: cache cheio = esvaziamento total e recomeço. No mOS a memória do runtime é sob demanda (rt_alloc, SYS_MMAP
  * modo 3): só as páginas tocadas viram RAM, então a reserva grande custa o que o processo de fato traduz. Com 8 MiB
  * (até 14 dez. 2026) o VS Code arm64 esvaziava o cache a cada ~10 s e a thread principal passava 2/3 do tempo
- * traduzindo (perfil por amostragem, docs/tradutor-arm64.md). A64_JIT_CODE_MIB na build muda o tamanho do código
- * (dados = metade, blocos = código/128 B). */
+ * traduzindo (perfil por amostragem, docs/tradutor-arm64.md). O tamanho sai no jit_init (jit_teto.h): até
+ * A64_JIT_CODE_MIB, no máximo 1/4 da RAM livre nessa hora (a64_host_mem_livre), no mínimo 8 MiB. Dados = metade,
+ * blocos = código/128 B, hash proporcional. */
 #ifndef A64_JIT_CODE_MIB
 #define A64_JIT_CODE_MIB 256
 #endif
-#ifdef A64_JIT_CODE_KIB                 /* só para testar o esvaziamento */
-#define CODE_SIZE   ((a64_u64)A64_JIT_CODE_KIB << 10)
-#else
-#define CODE_SIZE   ((a64_u64)A64_JIT_CODE_MIB << 20)
-#endif
+#define CODE_SIZE   J.code_size
 #define DATA_SIZE   (CODE_SIZE / 2)
-#define MAX_BLKS    ((a64_u32)(CODE_SIZE / 128))
-#define HASH_BITS   18              /* até código/128 B blocos: cadeias curtas no hash pc → bloco */
+#define MAX_BLKS    J.max_blks
+#define HASH_BITS   J.hash_bits
 #define PGH_BITS    14
 #define VOLATILE_AFTER 2            /* invalidações por escrita até a página virar volátil */
 
@@ -93,6 +91,8 @@ typedef struct jpage {
 
 static struct {
     volatile int inited;
+    a64_u64 code_size;              /* fixos depois do jit_init (jit_teto.h) */
+    a64_u32 max_blks, hash_bits;
     jlock lock;                     /* tradução, hash, encadeamento, invalidação, esvaziamento */
     jlock wplock;                   /* páginas (proteção) — tomada também pelo handler de falhas */
     a64_u8 *code_base, *code_start, *code_ptr, *code_end;
@@ -490,6 +490,15 @@ static const int env_lzcnt = -1, env_nehalem = 0;
 static void jit_env(void) {}
 #endif
 
+/* RAM livre em bytes para o teto do cache (0 = não sei: fica o máximo). No mOS o a64rt dá a de verdade
+ * (SYS_VMCTL MOS_VM_STATS); nos harnesses de host, A64JIT_LIVRE_MIB simula uma máquina pequena. */
+#if defined(_WIN32) || defined(A64_HOST_TOOL)
+static a64_u64 mem_livre(void) { const char *s = getenv("A64JIT_LIVRE_MIB"); return s ? (a64_u64)strtoull(s, NULL, 10) << 20 : 0; }
+#else
+__attribute__((weak)) a64_u64 a64_host_mem_livre(void) { return 0; }
+static a64_u64 mem_livre(void) { return a64_host_mem_livre(); }
+#endif
+
 static void jit_cpuid(void) {
     unsigned a, b, c, d;
     __asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(1), "c"(0));
@@ -530,6 +539,14 @@ static void jit_init(void) {
     if (J.inited) return;
     lk(&init_lock);
     if (!J.inited) {
+        jit_env();
+#ifdef A64_JIT_CODE_KIB                 /* só para testar o esvaziamento (tools/a64-linux.sh jitcache) */
+        J.code_size = (a64_u64)A64_JIT_CODE_KIB << 10;
+#else
+        J.code_size = a64_jit_teto_mib(mem_livre(), A64_JIT_CODE_MIB) << 20;
+#endif
+        J.max_blks = (a64_u32)(J.code_size / 128);
+        J.hash_bits = a64_jit_hash_bits(J.code_size);
         J.code_base = host_alloc(CODE_SIZE);
         J.data_base = host_alloc(DATA_SIZE);
         a64_u8 *fixed = host_alloc((sizeof(jblk *) << HASH_BITS) + (sizeof(jpage *) << PGH_BITS) + sizeof(jblk *) * (a64_u64)MAX_BLKS);
@@ -543,7 +560,6 @@ static void jit_init(void) {
         jit_g.helpers[JH_INTERP] = (void *)jit_h_interp;
         jit_g.helpers[JH_EXEC] = (void *)jit_h_exec;
         xb b = { J.code_base + 8 * JH_COUNT, J.code_end, 0 };
-        jit_env();
         jit_cpuid();
         gen_stubs(&b);
         J.code_start = (a64_u8 *)(((uintptr_t)b.p + 63) & ~(uintptr_t)63);
