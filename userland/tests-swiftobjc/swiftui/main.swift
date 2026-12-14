@@ -423,6 +423,18 @@ if #available(macOS 15.0, *) {
     check(abs(geoLargura - 30) < 0.5, "onGeometryChange entrega a largura da view: \(geoLargura)")
 }
 
+// TupleContent (o buildBlock do SDK do macOS 27): dentro de um HStack, as duas views lado a lado
+if #available(macOS 26.0, *) {
+    m = medir(200, 100) {
+        HStack(spacing: 0) {
+            TupleContent(Color.red.frame(width: 10, height: 10).background(Sonda(id: "tc1")),
+                         Color.blue.frame(width: 20, height: 10).background(Sonda(id: "tc2")))
+        }
+    }
+    check(m["tc1"]?.width == 10 && m["tc2"]?.width == 20 && (m["tc1"]?.maxX ?? 0) == (m["tc2"]?.minX ?? 1),
+          "TupleContent põe as views lado a lado no HStack: \(desc(m["tc1"])) \(desc(m["tc2"]))")
+}
+
 // NavigationSplitView: barra lateral à esquerda, detalhe ocupando o resto
 m = medir(600, 300) {
     NavigationSplitView { Color.clear.background(Sonda(id: "lateral")) } detail: { Color.clear.background(Sonda(id: "detalhe")) }

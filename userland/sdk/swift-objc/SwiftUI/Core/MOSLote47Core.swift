@@ -53,3 +53,47 @@ extension LayoutSubview {
 extension GeometryProxy {
     public var containerCornerInsets: RectangleCornerInsets { RectangleCornerInsets() }
 }
+
+// MARK: - TupleContent
+// O resultado do buildBlock do SDK do macOS 27 (ViewBuilder e os construtores de conteúdo): um pacote de conteúdos.
+// Como View, o grafo é o do TupleView com a mesma tupla.
+
+@available(macOS 26.0, *)
+@frozen public struct TupleContent<each Content> {
+    public var content: (repeat each Content)
+
+    @inlinable public init(_ content: (repeat each Content)) {
+        self.content = content
+    }
+
+    @_disfavoredOverload @inlinable public init(_ content: repeat each Content) {
+        self.init((repeat each content))
+    }
+
+    public var body: Never { fatalError("TupleContent não tem body") }
+}
+
+@available(macOS 26.0, *)
+extension TupleContent: Sendable where repeat each Content: Sendable {}
+
+@available(macOS 26.0, *)
+extension TupleContent: View where repeat each Content: View {
+    // o mesmo layout do TupleView<(repeat each Content)> (um campo, a tupla): o valor do grafo é convertido direto. Uma
+    // key path para o TupleView montaria a metadata pelo nome mangled, e o runtime recusa o pacote ("Pack expansion
+    // count type should be a pack")
+    nonisolated public static func _makeView(view: _GraphValue<TupleContent<repeat each Content>>,
+                                             inputs: _ViewInputs) -> _ViewOutputs {
+        TupleView<(repeat each Content)>._makeView(view: view.unsafeBitCast(to: TupleView<(repeat each Content)>.self), inputs: inputs)
+    }
+
+    nonisolated public static func _makeViewList(view: _GraphValue<TupleContent<repeat each Content>>,
+                                                 inputs: _ViewListInputs) -> _ViewListOutputs {
+        TupleView<(repeat each Content)>._makeViewList(view: view.unsafeBitCast(to: TupleView<(repeat each Content)>.self), inputs: inputs)
+    }
+
+    nonisolated public static func _viewListCount(inputs: _ViewListCountInputs) -> Int? {
+        TupleView<(repeat each Content)>._viewListCount(inputs: inputs)
+    }
+
+    public typealias Body = Never
+}
