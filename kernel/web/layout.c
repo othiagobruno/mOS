@@ -4,6 +4,8 @@
 
 typedef struct {
     doc_t *d;
+    struct box *fh_box;   /* item flex com tamanho principal definido durante o refazer (height em % dos filhos) */
+    int fh;
     arena_t *a;
     item_t *it;
     int ni, ci;
@@ -1226,6 +1228,42 @@ static void translate(box_t *b, int dx, int dy) {
     for (box_t *c = b->first; c; c = c->next) translate(c, dx, dy);
 }
 
+/* altura de conteúdo definida de um bloco de contenção, ou -1 (auto): px, ou % de outro definido; a raiz usa a janela */
+static bool in_flexgrid(box_t *b) {
+    box_t *q = b ? b->parent : NULL;
+    while (q && (q->kind == B_LINES || q->is_anon)) q = q->parent;
+    return q && q->st && (q->st->flex || q->st->grid);
+}
+
+static int cb_def_h(lay_t *L, box_t *p, int depth) {
+    while (p && (p->kind == B_LINES || p->is_anon)) p = p->parent;
+    if (p && p == L->fh_box) return L->fh;
+    if (p && p->st && p->st->grid) return -1;   /* item de grid: a área do grid é o bloco de contenção */   /* item de flex/grid: o layout deles resolve */
+    if (p && p->st && p->st->height.u != U_PX && in_flexgrid(p)) {
+        /* item esticado de flex em linha, de uma linha só, com altura definida: a altura dele também é definida */
+        box_t *fc = p->parent;
+        while (fc && (fc->kind == B_LINES || fc->is_anon)) fc = fc->parent;
+        style_t *fs = fc->st;
+        int as = p->st->align_self ? p->st->align_self : fs->align_items;
+        if (fs->flex && !fs->flex_col && !fs->flex_wrap && p->st->height.u == U_AUTO && (as == FA_AUTO || as == FA_STRETCH) &&
+            !(p->st->margin[0].u == U_AUTO || p->st->margin[2].u == U_AUTO)) {
+            int ch = cb_def_h(L, fc, depth + 1);
+            if (ch < 0) return -1;
+            return MAX(0, ch - (int)(p->m[0] + p->m[2]) - vt(p));
+        }
+        return -1;
+    }
+    if (!p) return L->d->vh > 0 ? L->d->vh : -1;
+    if (depth > 64 || !p->st || p->kind == B_CELL || p->kind == B_ROW) return -1;
+    style_t *st = p->st;
+    int ph;
+    if (st->height.u == U_PX) ph = rl(st->height, 0);
+    else if (st->height.u == U_PCT && !p->abspos) { int b = cb_def_h(L, p->parent, depth + 1); if (b < 0) return -1; ph = rl(st->height, b); }
+    else return -1;
+    if (st->border_box) ph -= vt(p);
+    return MAX(0, ph);
+}
+
 /* ============================================================ layout de linhas */
 static void layout_block(lay_t *L, box_t *b, int x, int y, int w);
 
@@ -2043,6 +2081,17 @@ static int layout_flex(lay_t *L, box_t *b, int cx, int cy, int cw, int *obp) {
             fitem_t *it = &v[i];
             box_t *c = it->b;
             int t = (int)(it->target + 0.5f);
+            if (c->kind == B_BLOCK && defh >= 0 && t != c->h) {
+                /* tamanho principal flexionado num contêiner definido é definido: refaz os filhos com height em % */
+                bool pct = false;
+                for (box_t *k = c->first; k && !pct; k = k->next) pct = k->st && k->kind != B_LINES && k->st->height.u == U_PCT;
+                if (pct) {
+                    box_t *ob0 = L->fh_box; int of0 = L->fh;
+                    L->fh_box = c; L->fh = MAX(0, t - vt(c));
+                    flex_place(L, b, c, c->x, c->y, c->w);
+                    L->fh_box = ob0; L->fh = of0;
+                }
+            }
             if (c->kind != B_REPLACED) { c->h = t; c->ob = MAX(c->ob, c->y + c->h); }
             int yy = fst->flex_rev ? (int)(space - pos[i] + 0.5f) - t : (int)(pos[i] + 0.5f);
             int ow = c->w + (int)c->m[1] + (int)c->m[3];
@@ -2463,6 +2512,17 @@ static void layout_block(lay_t *L, box_t *b, int x, int y, int w) {
         L->nfl = fl_save;
         L->flo = flo_save;
     }
+    if (st->height.u == U_PCT && b->kind != B_REPLACED && !b->abspos) {
+        /* porcentagem: só contra um bloco de contenção de altura definida (CSS 2.1, 10.5); senão, auto */
+        int base = cb_def_h(L, b->parent, 0);
+        if (base >= 0) {
+            int eh = rl(st->height, base);
+            if (st->border_box) eh -= vt(b);
+            h = MAX(0, eh);
+        }
+    }
+    if (st->max_h.u == U_PCT) { int base = cb_def_h(L, b->parent, 0); if (base >= 0) { int mh = rl(st->max_h, base) - (st->border_box ? vt(b) : 0); if (h > MAX(0, mh)) h = MAX(0, mh); } }
+    if (st->min_h.u == U_PCT) { int base = cb_def_h(L, b->parent, 0); if (base >= 0) { int mh = rl(st->min_h, base) - (st->border_box ? vt(b) : 0); if (mh > h) h = mh; } }
     if (st->height.u == U_PX && b->kind != B_REPLACED) {
         int eh = rl(st->height, 0);
         if (st->border_box) eh -= vt(b);
@@ -2603,6 +2663,7 @@ static void gather_css(doc_t *d, sbuf_t *css, node_t *n) {
 }
 
 void doc_layout(doc_t *d, int width, int vh, float zoom) {
+    if (d) d->vh = vh;   /* antes do layout: a altura da janela é a do bloco de contenção inicial (height em %) */
     if (!d) return;
     u64 t0 = timer_ticks();
     if (zoom != d->styled_zoom) d->need_style = true;
@@ -2647,7 +2708,6 @@ void doc_layout(doc_t *d, int width, int vh, float zoom) {
     kfree(L.fr);
     kfree(L.ln);
     d->layout_w = width;
-    d->vh = vh;
     d->height = d->rootbox ? MAX(d->rootbox->ob, d->rootbox->y + d->rootbox->h + (int)d->rootbox->m[2]) : 0;
     d->need_layout = false;
     d->last_layout = timer_ticks();
