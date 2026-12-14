@@ -616,6 +616,8 @@ void cx_appkit_input_init(void) {
     { extern void cx_intents_auth_init(void); cx_intents_auth_init(); }             /* fw_intents_auth.c: Intents e AuthenticationServices */
     { extern void cx_healthkit_init(void); cx_healthkit_init(); }                   /* healthkit_classes.c: HealthKit */
     { extern void cx_addressbook_init(void); cx_addressbook_init(); }               /* addressbook_fw.c: AddressBook sobre a agenda do Contacts */
+    { extern void cx_discrecording_init(void); cx_discrecording_init(); }           /* discrecording_onda14.c: DR* como num Mac sem gravador */
+    { extern void cx_osservices_onda14_init(void); cx_osservices_onda14_init(); }   /* osservices_onda14.c: classes do OSServices (KC, CSIdentity, WS) */
     cx_const_objs_init();       /* constobjs.c: NSConstantArray/NSConstantDictionary dos literais do clang */
     cx_vscode_cf_classes();     /* vscode_cf.c: classes internas de CF (locale, UUID, CharacterSet, BinaryHeap) e kCFNull */
     { extern void cx_appkit_more_classes(void); cx_appkit_more_classes(); }   /* appkit_more.c: NSGestureRecognizer, NSObjectController, NSTextBlock antes das subclasses */

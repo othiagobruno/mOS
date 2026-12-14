@@ -794,22 +794,26 @@ void cx_puts_fd(int fd, const char *s) { write(fd, s, strlen(s)); }
 
 /* err.h */
 extern const char *__progname;
+extern void *cx_err_file;                            /* err_set_file / err_set_exit(_b): libc_onda14.c */
+extern void (*cx_err_exit)(int);
 static void vwarn_impl(int with_errno, const char *fmt, va_list ap) {
     int e = cx_errno;
+    FILE *o = cx_err_file ? (FILE *)cx_err_file : __stderrp;
     fflush(__stdoutp);
-    fprintf(__stderrp, "%s: ", __progname);
-    if (fmt) vfprintf(__stderrp, fmt, ap);
-    if (with_errno) fprintf(__stderrp, "%s%s", fmt ? ": " : "", strerror(e));
-    fputc('\n', __stderrp);
+    fprintf(o, "%s: ", __progname);
+    if (fmt) vfprintf(o, fmt, ap);
+    if (with_errno) fprintf(o, "%s%s", fmt ? ": " : "", strerror(e));
+    fputc('\n', o);
 }
+#define ERR_EXIT(ev) do { if (cx_err_exit) cx_err_exit(ev); exit(ev); } while (0)
 void vwarn(const char *fmt, va_list ap) { vwarn_impl(1, fmt, ap); }
 void vwarnx(const char *fmt, va_list ap) { vwarn_impl(0, fmt, ap); }
 void warn(const char *fmt, ...) { va_list ap; va_start(ap, fmt); vwarn_impl(1, fmt, ap); va_end(ap); }
 void warnx(const char *fmt, ...) { va_list ap; va_start(ap, fmt); vwarn_impl(0, fmt, ap); va_end(ap); }
-__attribute__((noreturn)) void verr(int ev, const char *fmt, va_list ap) { vwarn_impl(1, fmt, ap); exit(ev); }
-__attribute__((noreturn)) void verrx(int ev, const char *fmt, va_list ap) { vwarn_impl(0, fmt, ap); exit(ev); }
-__attribute__((noreturn)) void err(int ev, const char *fmt, ...) { va_list ap; va_start(ap, fmt); vwarn_impl(1, fmt, ap); va_end(ap); exit(ev); }
-__attribute__((noreturn)) void errx(int ev, const char *fmt, ...) { va_list ap; va_start(ap, fmt); vwarn_impl(0, fmt, ap); va_end(ap); exit(ev); }
+__attribute__((noreturn)) void verr(int ev, const char *fmt, va_list ap) { vwarn_impl(1, fmt, ap); ERR_EXIT(ev); }
+__attribute__((noreturn)) void verrx(int ev, const char *fmt, va_list ap) { vwarn_impl(0, fmt, ap); ERR_EXIT(ev); }
+__attribute__((noreturn)) void err(int ev, const char *fmt, ...) { va_list ap; va_start(ap, fmt); vwarn_impl(1, fmt, ap); va_end(ap); ERR_EXIT(ev); }
+__attribute__((noreturn)) void errx(int ev, const char *fmt, ...) { va_list ap; va_start(ap, fmt); vwarn_impl(0, fmt, ap); va_end(ap); ERR_EXIT(ev); }
 
 /* ================================================================ scanf (subconjunto) */
 typedef struct { const char *s; FILE *f; int peeked; } scan_src_t;
