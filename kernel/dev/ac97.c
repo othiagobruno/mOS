@@ -8,8 +8,20 @@
  * Captura: o mesmo anel na caixa PCM In (NABM 0x00), com o seletor de
  * gravação no microfone e +20 dB de boost. Se a caixa de entrada não
  * subir, a saída continua.
+ *
+ * Repouso: no s2idle só muta; no S3 para as duas caixas e, na volta, refaz
+ * o codec (reset, mixer, 48 kHz) e as caixas com os mesmos buffers, e
+ * devolve o mudo de antes.
  */
 #include "kernel.h"
+#include "pm.h"
+
+/* o teste de host (tools/ac97_host.c) roda em qualquer arquitetura */
+#ifndef MOS_HOST_TEST
+#define AC97_PAUSE() __asm__ volatile("pause")
+#else
+#define AC97_PAUSE() __asm__ volatile("" ::: "memory")
+#endif
 
 void snd_render(i16 *dst, u32 frames);
 bool snd_late_pending(void);
@@ -70,12 +82,15 @@ static struct {
     u32 *in_bdl;
     u32  in_rpos;
     bool in_running;
+    u64  ring_phys, bdl_phys, in_ring_phys, in_bdl_phys;
+    bool muted, in_ok;
+    pci_dev_t *pci;
 } A;
 
 static void spin_ms(u32 ms) {
     u64 end = timer_ticks() + ms + 1;
     u32 s = 0;
-    while (timer_ticks() < end && ++s < 20000000u) __asm__ volatile("pause");
+    while (timer_ticks() < end && ++s < 20000000u) AC97_PAUSE();
 }
 
 static u32 play_pos(void) {
@@ -127,13 +142,25 @@ static void capture_service(void) {
     }
 }
 
-static bool capture_open(void) {
+/* mixer da captura e caixa PCM In com os buffers já alocados */
+static void capture_start(void) {
     outw(A.nam + NAM_MIC, 0x0040);                 /* 0 dB, sem mudo, boost de 20 dB */
     outw(A.nam + NAM_RECSEL, 0x0000);              /* microfone nos dois canais */
     outw(A.nam + NAM_RECGAIN, 0x0000);             /* 0 dB, sem mudo */
     outw(A.nam + NAM_RECMIC, 0x0000);
     if (inw(A.nam + NAM_EXTCTL) & 1) outw(A.nam + NAM_ADCRATE, 48000);
+    outb(A.nabm + PI_CR, 0x02);
+    u64 end = timer_ticks() + 20;
+    while ((inb(A.nabm + PI_CR) & 0x02) && timer_ticks() < end) AC97_PAUSE();
+    outl(A.nabm + PI_BDBAR, (u32)A.in_bdl_phys);
+    outb(A.nabm + PI_LVI, NBD - 1);
+    outw(A.nabm + PI_SR, 0x1C);
+    outb(A.nabm + PI_CR, 0x01);
+    A.in_rpos = 0;
+    A.in_running = true;
+}
 
+static bool capture_open(void) {
     u64 rphys, bphys;
     A.in_ring = dma_alloc(RING_FRAMES * 4, &rphys);
     A.in_bdl = dma_alloc(NBD * 8, &bphys);
@@ -141,19 +168,14 @@ static bool capture_open(void) {
         kprintf("AC97: sem buffer para a captura\n");
         return false;
     }
+    A.in_ring_phys = rphys;
+    A.in_bdl_phys = bphys;
     for (int i = 0; i < NBD; i++) {
         A.in_bdl[i * 2] = (u32)(rphys + (u64)i * SEG_FRAMES * 4);
         A.in_bdl[i * 2 + 1] = SEG_FRAMES * 2;
     }
-    outb(A.nabm + PI_CR, 0x02);
-    u64 end = timer_ticks() + 20;
-    while ((inb(A.nabm + PI_CR) & 0x02) && timer_ticks() < end) __asm__ volatile("pause");
-    outl(A.nabm + PI_BDBAR, (u32)bphys);
-    outb(A.nabm + PI_LVI, NBD - 1);
-    outw(A.nabm + PI_SR, 0x1C);
-    outb(A.nabm + PI_CR, 0x01);
-    A.in_rpos = 0;
-    A.in_running = true;
+    A.in_ok = true;
+    capture_start();
     kprintf("AC97: captura do microfone em 48 kHz 16 bits estéreo\n");
     return true;
 }
@@ -202,9 +224,50 @@ void ac97_service(void) {
 }
 
 void ac97_set_mute(bool mute) {
+    A.muted = mute;
     if (!A.running) return;
     outw(A.nam + NAM_MASTER, mute ? 0x8000 : 0x0000);
     outw(A.nam + NAM_HEADPHONE, mute ? 0x8000 : 0x0000);
+}
+
+static const pm_ops_t ac97_pm;
+
+/* reset do link e do codec, mixer de saída em 0 dB e 48 kHz; vid = id do codec */
+static bool codec_start(u32 *vid) {
+    /* cold reset desativado (bit 1), sem interrupções; espera o codec primário */
+    outl(A.nabm + GLOB_CNT, 0x00000002);
+    u64 end = timer_ticks() + 300;
+    u32 s = 0;
+    while (!(inl(A.nabm + GLOB_STA) & (1u << 8)) && timer_ticks() < end && ++s < 5000000u) AC97_PAUSE();
+    if (!(inl(A.nabm + GLOB_STA) & (1u << 8))) { kprintf("AC97: codec não ficou pronto\n"); return false; }
+
+    outw(A.nam + NAM_RESET, 1);
+    spin_ms(20);
+    *vid = ((u32)inw(A.nam + NAM_VID1) << 16) | inw(A.nam + NAM_VID2);
+    outw(A.nam + NAM_MASTER, 0x0000);              /* 0 dB, sem mudo */
+    outw(A.nam + NAM_HEADPHONE, 0x0000);
+    outw(A.nam + NAM_PCMOUT, 0x0808);              /* 0 dB */
+    u16 ext = inw(A.nam + NAM_EXTID);
+    if (ext & 1) {                                 /* VRA: fixa 48 kHz explicitamente */
+        outw(A.nam + NAM_EXTCTL, inw(A.nam + NAM_EXTCTL) | 1);
+        outw(A.nam + NAM_FRONTRATE, 48000);
+    }
+    return true;
+}
+
+/* caixa PCM Out com o anel já alocado; o DMA recomeça do início do anel */
+static void out_start(void) {
+    outb(A.nabm + PO_CR, 0x02);                    /* reset dos registradores da caixa */
+    u64 end = timer_ticks() + 20;
+    while ((inb(A.nabm + PO_CR) & 0x02) && timer_ticks() < end) AC97_PAUSE();
+    outl(A.nabm + PO_BDBAR, (u32)A.bdl_phys);
+    outb(A.nabm + PO_LVI, NBD - 1);
+    outw(A.nabm + PO_SR, 0x1C);
+    outb(A.nabm + PO_CR, 0x01);                    /* RPBM: em execução */
+    A.running = true;
+    A.primed = false;
+    A.wpos = 0;
+    A.ahead_target = WRITE_AHEAD;
 }
 
 bool ac97_probe(char *name, usize n) {
@@ -217,49 +280,54 @@ bool ac97_probe(char *name, usize n) {
     pci_enable_bus_master(d);
     kprintf("AC97: controlador %04x:%04x, NAM 0x%x, NABM 0x%x\n", d->vendor, d->device, A.nam, A.nabm);
 
-    /* cold reset desativado (bit 1), sem interrupções; espera o codec primário */
-    outl(A.nabm + GLOB_CNT, 0x00000002);
-    u64 end = timer_ticks() + 300;
-    u32 s = 0;
-    while (!(inl(A.nabm + GLOB_STA) & (1u << 8)) && timer_ticks() < end && ++s < 5000000u) __asm__ volatile("pause");
-    if (!(inl(A.nabm + GLOB_STA) & (1u << 8))) { kprintf("AC97: codec não ficou pronto\n"); return false; }
-
-    outw(A.nam + NAM_RESET, 1);
-    spin_ms(20);
-    u32 vid = ((u32)inw(A.nam + NAM_VID1) << 16) | inw(A.nam + NAM_VID2);
-    outw(A.nam + NAM_MASTER, 0x0000);              /* 0 dB, sem mudo */
-    outw(A.nam + NAM_HEADPHONE, 0x0000);
-    outw(A.nam + NAM_PCMOUT, 0x0808);              /* 0 dB */
-    u16 ext = inw(A.nam + NAM_EXTID);
-    if (ext & 1) {                                 /* VRA: fixa 48 kHz explicitamente */
-        outw(A.nam + NAM_EXTCTL, inw(A.nam + NAM_EXTCTL) | 1);
-        outw(A.nam + NAM_FRONTRATE, 48000);
-    }
+    A.pci = d;
+    u32 vid = 0;
+    if (!codec_start(&vid)) return false;
 
     u64 rphys, bphys;
     A.ring = dma_alloc(RING_FRAMES * 4, &rphys);
     A.bdl = dma_alloc(NBD * 8, &bphys);
     if (!A.ring || !A.bdl || (rphys >> 32) || (bphys >> 32)) return false;
+    A.ring_phys = rphys;
+    A.bdl_phys = bphys;
     for (int i = 0; i < NBD; i++) {
         A.bdl[i * 2] = (u32)(rphys + (u64)i * SEG_FRAMES * 4);
         A.bdl[i * 2 + 1] = SEG_FRAMES * 2;          /* amostras de 16 bits; sem IOC/BUP */
     }
-    outb(A.nabm + PO_CR, 0x02);                    /* reset dos registradores da caixa */
-    end = timer_ticks() + 20;
-    while ((inb(A.nabm + PO_CR) & 0x02) && timer_ticks() < end) __asm__ volatile("pause");
-    outl(A.nabm + PO_BDBAR, (u32)bphys);
-    outb(A.nabm + PO_LVI, NBD - 1);
-    outw(A.nabm + PO_SR, 0x1C);
-    outb(A.nabm + PO_CR, 0x01);                    /* RPBM: em execução */
-    A.running = true;
-    A.wpos = 0;
-    A.ahead_target = WRITE_AHEAD;
+    out_start();
     kprintf("AC97: codec %04x:%04x, saída PCM 48 kHz 16 bits estéreo em execução (%d x %d quadros)\n",
             vid >> 16, vid & 0xFFFF, NBD, SEG_FRAMES);
     snprintf(name, n, "AC'97 (codec %04x:%04x)", vid >> 16, vid & 0xFFFF);
     capture_open();
+    pm_register(&ac97_pm);
     return true;
 }
 
 bool ac97_input_available(void) { return A.in_running; }
+
+/* ---------------------------------------------------------------- repouso (dev/pm.c) */
+static int ac97_pm_suspend(int state) {
+    if (!A.running) return 0;
+    bool m = A.muted;
+    ac97_set_mute(true);
+    A.muted = m;
+    if (state == 0) return 0;                      /* s2idle: só quieto */
+    outb(A.nabm + PO_CR, 0x00);                    /* para as caixas de saída e de entrada */
+    if (A.in_running) outb(A.nabm + PI_CR, 0x00);
+    A.running = false;
+    A.in_running = false;
+    return 0;
+}
+static void ac97_pm_resume(int state) {
+    if (state != 0 && A.ring) {
+        if (A.pci) pci_enable_bus_master(A.pci);
+        u32 vid = 0;
+        if (!codec_start(&vid)) { kprintf("AC97: codec não voltou do S3\n"); return; }
+        memset(A.ring, 0, RING_FRAMES * 4);
+        out_start();
+        if (A.in_ok) capture_start();
+    }
+    ac97_set_mute(A.muted);
+}
+static const pm_ops_t ac97_pm = { "AC'97", 0, ac97_pm_suspend, ac97_pm_resume, NULL };
 const char *ac97_input_name(void) { return "Microfone"; }

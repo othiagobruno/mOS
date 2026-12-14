@@ -128,6 +128,9 @@ $HT_TMP/rtc_host
 # HD Audio: caminhos, stream, mudo e troca pelos jacks com controlador e codec emulados (dev/hda.c)
 gcc -O1 -w -DMOS_HOST_TEST -Itools/hda_host tools/hda_host.c -o $HT_TMP/hda_host
 $HT_TMP/hda_host
+# AC'97: mixer, caixas de DMA, mudo e repouso (s2idle e S3) com controlador emulado (dev/ac97.c)
+gcc -O1 -w -DMOS_HOST_TEST -Itools/ac97_host tools/ac97_host.c -o $HT_TMP/ac97_host
+$HT_TMP/ac97_host
 # DisplayServices: brilho por DDC/CI, avisos de mudança e luz ambiente (docs/gpu-amd.md, F4b-1)
 gcc -O1 -Wall -Wno-incompatible-library-redeclaration -I userland/libsystem tools/displayservices_host.c \
     userland/libsystem/displayservices.c -o $HT_TMP/displayservices_host
