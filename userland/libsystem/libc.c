@@ -1347,6 +1347,15 @@ __attribute__((noreturn)) void cx_sigtramp(void *h, int style, int mossig, mos_s
         si->si_status = sig_from_mos(si->si_status);
     uc->uc_sigmask = cx_sigmask_from_mos(uc->uc_sigmask);
     { extern void cx_kq_signal_hit(int) __attribute__((weak)); if (cx_kq_signal_hit) cx_kq_signal_hit(s); }   /* EVFILT_SIGNAL */
+    { /* DIAG temporário: sinal tratado, código, endereço e rip interrompido (write cru: seguro no tratador) */
+        static int diag_n;
+        if (diag_n < 40) {
+            diag_n++;
+            const mos_mcontext_t *mc = (const mos_mcontext_t *)(uintptr_t)uc->uc_mcontext;
+            cx_fdprintf(2, "diag[sinal]: %d code %d addr %p rip %p tratador %p\n", s, si->si_code, (void *)si->si_addr,
+                        mc ? (void *)mc->ss.rip : 0, h);
+        }
+    }
     ((void (*)(int, void *, void *))h)(s, si, uc);     /* o macOS passa (sinal, siginfo, ucontext) nos dois estilos */
     uc->uc_sigmask = cx_sigmask_to_mos(uc->uc_sigmask);
     cx_errno = saved_errno;

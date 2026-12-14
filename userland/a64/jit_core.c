@@ -63,15 +63,13 @@ static inline void ulk(jlock *l) { __atomic_store_n(l, 0, __ATOMIC_RELEASE); }
 /* ---------------------------------------------------------------------------------------------
  * Estado global
  * ------------------------------------------------------------------------------------------- */
-/* tamanhos: no Windows (harness) a reserva sai barata; no mOS o mmap materializa as páginas na
- * hora, então regiões menores (cache cheio = esvaziamento total e recomeço). A64_JIT_CODE_MIB
- * na build muda o tamanho do código (dados = metade, blocos = código/128 B). */
+/* tamanhos: cache cheio = esvaziamento total e recomeço. No mOS a memória do runtime é sob demanda (rt_alloc, SYS_MMAP
+ * modo 3): só as páginas tocadas viram RAM, então a reserva grande custa o que o processo de fato traduz. Com 8 MiB
+ * (até 14 dez. 2026) o VS Code arm64 esvaziava o cache a cada ~10 s e a thread principal passava 2/3 do tempo
+ * traduzindo (perfil por amostragem, docs/tradutor-arm64.md). A64_JIT_CODE_MIB na build muda o tamanho do código
+ * (dados = metade, blocos = código/128 B). */
 #ifndef A64_JIT_CODE_MIB
-#ifdef _WIN32
 #define A64_JIT_CODE_MIB 64
-#else
-#define A64_JIT_CODE_MIB 8
-#endif
 #endif
 #ifdef A64_JIT_CODE_KIB                 /* só para testar o esvaziamento */
 #define CODE_SIZE   ((a64_u64)A64_JIT_CODE_KIB << 10)
@@ -80,7 +78,7 @@ static inline void ulk(jlock *l) { __atomic_store_n(l, 0, __ATOMIC_RELEASE); }
 #endif
 #define DATA_SIZE   (CODE_SIZE / 2)
 #define MAX_BLKS    ((a64_u32)(CODE_SIZE / 128))
-#define HASH_BITS   16
+#define HASH_BITS   18              /* até código/128 B blocos: cadeias curtas no hash pc → bloco */
 #define PGH_BITS    14
 #define VOLATILE_AFTER 2            /* invalidações por escrita até a página virar volátil */
 

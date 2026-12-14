@@ -53,6 +53,26 @@ void theme_set(bool dark, int accent);
 #define CTRL_RADIUS 7.0f
 #define FONT_UI     13.0f
 #define FONT_SMALL  11.0f
+/* escala de tipos do kit do macOS 27 (Text Styles): tamanho / altura de linha, em pt; Headline é o Body em
+ * negrito; as versões "Emphasized" usam FONT_BOLD/FONT_SEMIBOLD com o mesmo tamanho */
+#define TS_LARGE_TITLE 26.0f
+#define TS_LARGE_TITLE_LH 32
+#define TS_TITLE1      22.0f
+#define TS_TITLE1_LH   26
+#define TS_TITLE2      17.0f
+#define TS_TITLE2_LH   22
+#define TS_TITLE3      15.0f
+#define TS_TITLE3_LH   20
+#define TS_HEADLINE    13.0f
+#define TS_BODY        13.0f
+#define TS_BODY_LH     16
+#define TS_CALLOUT     12.0f
+#define TS_CALLOUT_LH  15
+#define TS_SUBHEAD     11.0f
+#define TS_SUBHEAD_LH  14
+#define TS_FOOTNOTE    10.0f
+#define TS_CAPTION     10.0f
+#define TS_CAPTION_LH  13
 
 /* ============================================================ menus */
 struct menu;
@@ -447,6 +467,7 @@ enum {
 bool ui_button_style(ui_t *u, int id, rect_t r, const char *label, int style, bool enabled, glyph_fn icon);
 /* botão circular só com ícone (ex.: seletor ⌃⌄), diâmetro d */
 bool ui_circle_button(ui_t *u, int id, int cx, int cy, int d, glyph_fn icon, bool enabled, bool show_pressed);
+bool ui_disclosure_button(ui_t *u, int id, int cx, int cy, int d, bool open, bool enabled, bool show_pressed); /* kit: 16/20/24 quadrado, 28/36 círculo */
 /* combo box: campo de texto editável + botão de lista embutido; devolve true se o valor mudou pela lista */
 bool ui_combobox(ui_t *u, int id, rect_t r, char *buf, int cap, const char **items, int n, bool enabled);
 /* desenho puro de um botão estilizado (para superfícies fora de janelas: diálogos do sistema).

@@ -956,6 +956,24 @@ bool ui_circle_button(ui_t *u, int id, int cx, int cy, int d, glyph_fn icon, boo
     return c;
 }
 
+/* botão de abertura do kit do macOS 27 (Disclosure Controls): nos tamanhos 16, 20 e 24 é um quadrado arredondado
+ * (raio 1/4), em 28 e 36 é um círculo; mesmo cinza dos botões circulares, chevron para baixo (aberto: para cima) */
+bool ui_disclosure_button(ui_t *u, int id, int cx, int cy, int d, bool open, bool enabled, bool show_pressed) {
+    rect_t r = rect_make(cx - d / 2, cy - d / 2, d, d);
+    bool held = false;
+    bool c = enabled ? behave_f(u, id, r, &held) : false;
+    int state = !enabled ? 2 : (held || show_pressed) ? 1 : 0;
+    u32 bg = T.dark ? (state == 0 ? RGB(56, 56, 58) : state == 1 ? RGB(84, 84, 88) : RGB(42, 42, 44))
+                    : (state == 0 ? RGB(230, 230, 232) : state == 1 ? RGB(206, 206, 210) : RGB(243, 243, 244));
+    u32 fg = state == 2 ? (T.dark ? RGB(96, 96, 100) : RGB(180, 180, 184)) : (T.dark ? RGB(226, 226, 230) : RGB(28, 28, 30));
+    float rad = d <= 24 ? d * 0.25f : d / 2.0f;
+    gfx_round_rect(u->s, r.x, r.y, r.w, r.h, rad, bg);
+    if (state == 0 && enabled && ui_hit(u, r)) gfx_round_rect(u->s, r.x, r.y, r.w, r.h, rad, T.dark ? RGBA(255, 255, 255, 12) : RGBA(0, 0, 0, 8));
+    int gs = MAX(8, d / 2);
+    glyph_chevron(u->s, cx - gs / 2, cy - gs / 2 + (open ? -1 : 1), gs, fg, open ? 3 : 2);
+    return c;
+}
+
 bool ui_combobox(ui_t *u, int id, rect_t r, char *buf, int cap, const char **items, int n, bool enabled) {
     bool changed = false;
     int v;

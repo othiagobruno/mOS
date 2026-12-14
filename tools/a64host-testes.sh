@@ -111,6 +111,9 @@ for n in "${names[@]}"; do
         echo "FALHA $n: JIT com A64HOST_UNWIND=1 ≠ interpretador (saída $ci × $cu)"
         diff <(echo "$oi") <(echo "$ou") | head -8
         fail=$((fail + 1))
+    elif [ $n = jit_cache_grande ] && ! A64JIT_STATS=1 timeout 120 "$HOST" --jit --argv0 prog "$OUT/$n.elf" 2>&1 | grep -q ' esvaziamentos=0 '; then
+        echo "FALHA $n: o cache de código esvaziou ($(A64JIT_STATS=1 timeout 120 "$HOST" --jit --argv0 prog "$OUT/$n.elf" 2>&1 | grep -o 'esvaziamentos=[0-9]*'))"
+        fail=$((fail + 1))
     elif [ $selfchk = 1 ] && [ $ci -ne "$esp" ]; then
         echo "FALHA $n: saída $ci, esperada $esp"; echo "$oi" | tail -5; fail=$((fail + 1))
     else

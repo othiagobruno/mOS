@@ -1,6 +1,6 @@
 // mOS — lote 53 do SwiftUI: mais nomes que os apps do corpus importam (docs/swiftui-imports-faltam.tsv).
-//  - DynamicTableRowContent.onInsert(of:perform:) (OnInsertTableRowModifier): guarda os tipos aceitos e a ação. A tabela
-//    do mOS ainda não aceita soltar entre linhas, então a ação não roda;
+//  - DynamicTableRowContent.onInsert(of:perform:): o mesmo OnInsertTableRowModifier do dropDestination (MOSDragDrop):
+//    o que cai sobre uma linha entra acima dela, ou abaixo na metade de baixo, um NSItemProvider por item solto;
 //  - SharePreview(metadata:): a prévia pelos metadados de um link. O mOS não mostra folha de compartilhar, então a prévia
 //    fica sem título;
 //  - ShareLink(items:subject:message:preview:onPresentationChanged:): o mesmo botão que copia para a área de
@@ -12,22 +12,23 @@ public import UniformTypeIdentifiers
 public import CoreTransferable
 
 @available(macOS 14.0, *)
-@MainActor @preconcurrency public struct OnInsertTableRowModifier: _TableRowContentModifier {
-    var supportedContentTypes: [UTType]
-    var action: (Int, [NSItemProvider]) -> Void
-
-    @MainActor @preconcurrency public var body: some _TableRowContentModifier {
-        _MOSRowDecorationModifier { _ in }
-    }
-}
-
-@available(macOS 14.0, *)
 extension DynamicTableRowContent {
     @MainActor @preconcurrency public func onInsert(of supportedContentTypes: [UTType],
                                                     perform action: @escaping (Int, [NSItemProvider]) -> Void)
         -> ModifiedContent<Self, OnInsertTableRowModifier> {
-        ModifiedContent(content: self, modifier: OnInsertTableRowModifier(supportedContentTypes: supportedContentTypes,
-                                                                          action: action))
+        ModifiedContent(content: self, modifier: OnInsertTableRowModifier(tipos: supportedContentTypes) { i, itens in
+            let provedores = itens.map { item -> NSItemProvider in
+                let p = NSItemProvider()
+                for (t, d) in item.dados {
+                    p.registerDataRepresentation(forTypeIdentifier: t, visibility: .all) { pronto in
+                        pronto(d, nil)
+                        return nil
+                    }
+                }
+                return p
+            }
+            action(i, provedores)
+        })
     }
 }
 

@@ -4672,11 +4672,17 @@ NATIVE(nd_multi) {
     return JS_UNDEF;
 }
 
+doc_t *js_xdoc_new(js_page_t *p, bool xml, const char *url, const char *ctype);
 static node_t *clone(doc_t *d, node_t *n, bool deep) {
     node_t *c = new_node(d, n->type);
     if (!c) return NULL;
     c->tag = n->tag;
     c->name = n->name;
+    c->ns = n->ns;              /* DOM 4.5 "clone a node": namespace, prefixo e localName vão junto */
+    c->nsuri = n->nsuri;
+    c->noprefix = n->noprefix;
+    c->pfx = n->pfx;
+    c->odoc = d;
     c->started = n->started;   /* "cloning steps" do <script> (HTML 4.12.1) */
     if (n->type == N_TEXT || n->type == N_COMMENT) { c->text = arena_strndup(&d->arena, n->text, n->len); c->len = n->len; }
     if (n->nattrs) {
@@ -4696,8 +4702,18 @@ NATIVE(nd_clone) {
     js_page_t *p = page_of(thisv);
     node_t *n = this_node(thisv, "cloneNode");
     if (!n) return JS_EXC;
-    if (n->type == N_DOC) return js_throw_dom("NotSupportedError", "não é possível clonar o documento");
-    return wrapv(p, clone(p->doc, n, js_truthy(ARG(0))));
+    bool deep = js_truthy(ARG(0));
+    doc_t *src = doc_for(p, n);
+    if (n->type == N_DOC) {   /* DOM 4.5: um documento novo do mesmo tipo, com o tipo do conteúdo e o URL */
+        doc_t *d = js_xdoc_new(p, src && src->xml, src && src->url[0] ? src->url : p->url, src ? src->ctype : "text/html");
+        if (!d) return js_throw_err(E_RANGE, "sem memória para o documento");
+        if (deep) for (node_t *k = n->first; k; k = k->next) { node_t *kc = clone(d, k, true); if (kc) insert_before(d->root, kc, NULL); }
+        for (node_t *k = d->root->first; k; k = k->next) if (k->type == N_ELEM) { d->html = k; break; }
+        if (d->html && !d->xml)
+            for (node_t *k = d->html->first; k; k = k->next) if (k->type == N_ELEM) { if (!d->head && k->tag == T_HEAD) d->head = k; if (!d->body && k->tag == T_BODY) d->body = k; }
+        return wrapv(p, d->root);
+    }
+    return wrapv(p, clone(src ? src : p->doc, n, deep));
 }
 
 NATIVE(frag_by_id) {
@@ -6146,6 +6162,26 @@ bool js_mime_is_xml(const char *m) {
 }
 
 /* HTML ou XML → Document separado (DOMParser, XHR responseType "document", responseXML) */
+/* documento vazio (sem filhos) guardado na página: cloneNode de Document */
+doc_t *js_xdoc_new(js_page_t *p, bool xml, const char *url, const char *ctype) {
+    if (p->nxdocs == p->xdocs_cap) {
+        if (p->xdocs_cap >= 16384) return NULL;
+        int nc = p->xdocs_cap ? p->xdocs_cap * 2 : 16;
+        doc_t **nx = krealloc(p->xdocs, sizeof(doc_t *) * (usize)nc);
+        if (!nx) return NULL;
+        p->xdocs = nx;
+        p->xdocs_cap = nc;
+    }
+    doc_t *d = xml ? xml_parse_doc("<x/>", 4, url) : doc_parse("", 0, url);
+    if (!d) return NULL;
+    while (d->root->first) detach(d->root->first);
+    d->html = d->head = d->body = NULL;
+    snprintf(d->ctype, sizeof d->ctype, "%s", ctype && *ctype ? ctype : xml ? "application/xml" : "text/html");
+    snprintf(d->url, sizeof d->url, "%s", url ? url : "about:blank");
+    p->xdocs[p->nxdocs++] = d;
+    return d;
+}
+
 jsv js_dom_parse_document(const char *url, jsstr *src, const char *mime) {
     js_page_t *p = cur_page();
     if (!p) return JS_NULL;

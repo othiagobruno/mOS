@@ -80,6 +80,20 @@ static void paint_buttons(ui_t *u, int y0) {
         alert_show("Salvar esta mensagem como rascunho?", "Esta mensagem não foi enviada e tem alterações não salvas. Você pode salvá-la como rascunho para continuar depois.", b, 2, alert_done, NULL);
     }
     if (ui_button_style(u, 1301, rect_make(x0 + 160, y0, 150, bh), "Alerta destrutivo…", BTN_TINTED_RED, true, NULL)) desktop_shutdown_dialog(0);
+
+    /* botões de abertura (kit: Disclosure Controls): normal, pressionado e desativado nos 5 tamanhos */
+    y0 += bh + 22;
+    section(u, 24, y0, "Botões de abertura");
+    y0 += 28;
+    static const int dd[] = {16, 20, 24, 28, 36};
+    static bool dopen;
+    for (int st = 0; st < 3; st++) {
+        int x = x0 + st * 220, cy = y0 + 18;
+        for (int i = 0; i < 5; i++) {
+            if (ui_disclosure_button(u, 1400 + st * 10 + i, x + dd[i] / 2, cy, dd[i], dopen, st != 2, st == 1)) dopen = !dopen;
+            x += dd[i] + 8;
+        }
+    }
 }
 
 static void paint_fields(ui_t *u, int y0) {
@@ -295,6 +309,20 @@ static void paint_toggles(ui_t *u, int y0) {
     static bool c1 = true, c2;
     ui_checkbox(u, 6800, cx, cy + 8, "Interativo", &c1);
     ui_checkbox(u, 6801, cx + 120, cy + 8, "Outro", &c2);
+
+    /* escala de tipos do kit (Text Styles): cada estilo na altura de linha dele, normal e enfatizado */
+    static const struct { const char *n; float fs; int lh; } ts[] = {
+        {"Large Title", TS_LARGE_TITLE, TS_LARGE_TITLE_LH}, {"Title 1", TS_TITLE1, TS_TITLE1_LH}, {"Title 2", TS_TITLE2, TS_TITLE2_LH},
+        {"Title 3", TS_TITLE3, TS_TITLE3_LH}, {"Body", TS_BODY, TS_BODY_LH}, {"Callout", TS_CALLOUT, TS_CALLOUT_LH},
+        {"Subheadline", TS_SUBHEAD, TS_SUBHEAD_LH}, {"Footnote", TS_FOOTNOTE, TS_CAPTION_LH}, {"Caption", TS_CAPTION, TS_CAPTION_LH}};
+    int ty = cy + 48;
+    section(u, cx, ty, "Tipos");
+    ty += 24;
+    for (int i = 0; i < (int)ARRAY_LEN(ts); i++) {
+        ui_label(u, cx, ty, ts[i].n, FONT_REGULAR, ts[i].fs, T.text);
+        ui_label(u, cx + 170, ty, ts[i].n, FONT_BOLD, ts[i].fs, T.text);
+        ty += ts[i].lh;
+    }
 }
 
 /* componentes avançados: abas, tabela, árvore, data, cor, tokens, dica, popover e folha */

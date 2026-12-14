@@ -17,9 +17,7 @@ main:
     .endr
     subs x2, x2, #1
     b.ne 1b
-    movz x1, #0xd400
-    movk x1, #0x3, lsl #16          /* 240 000 = 0x3a980 */
-    movz x1, #0xa980
+    movz x1, #0xa980                /* 240 000 = 0x3a980 */
     movk x1, #0x3, lsl #16
     cmp x0, x1
     b.ne 9f
