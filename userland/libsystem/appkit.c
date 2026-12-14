@@ -1978,7 +1978,17 @@ static void w_set_delegate(id self, SEL c, id d) { (void)c; ws(self)->delegate =
 static id w_delegate(id self, SEL c) { (void)c; return ws(self)->delegate; }
 /* alphaValue guardado (o mOS ainda não compõe a janela com transparência); parentWindow/addChildWindow: só registram */
 static double w_alpha(id self, SEL c) { (void)c; double a = ws(self)->alpha; return a > 0 ? a : (a < 0 ? 0 : 1.0); }
-static void w_set_alpha(id self, SEL c, double a) { (void)c; ws(self)->alpha = a <= 0 ? -1 : a; }
+/* alphaValue 0: como no macOS, a janela continua na tela para o app (isVisible, occlusionState), mas não aparece nem
+ * recebe cliques: o window server a esconde enquanto o alfa for 0 e a mostra de novo quando ele sobe. O Electron põe
+ * janelas auxiliares com alfa 0 na frente da principal, que ficava coberta por um retângulo vazio. */
+static void w_set_alpha(id self, SEL c, double a) {
+    (void)c;
+    wstate_t *s = ws(self);
+    BOOL was0 = s->alpha < 0, now0 = a <= 0;
+    s->alpha = now0 ? -1 : a;
+    if (s->gid <= 0 || !s->visible || was0 == now0) return;
+    SYS2(GUI_WIN_FOCUS, s->gid, now0 ? GUI_FOCUS_HIDE : GUI_FOCUS_SHOW);
+}
 static id w_parent(id self, SEL c) { (void)c; return ws(self)->parent; }
 /* a dona no window server (GUI_FOCUS_OWNER): a filha fica acima dela mesmo quando o usuário clica na dona ou o Dock a traz */
 static void w_sync_owner(id child) {
@@ -2215,7 +2225,8 @@ static void w_order_in(id self) {
         if (!app_windows) app_windows = cx_arr_new(&NSMutableArray_c);
         cx_arr_add(app_windows, self);
         cx_ax_note_view(self, "AXWindowCreated");
-    } else {
+        if (s->alpha < 0) SYS2(GUI_WIN_FOCUS, s->gid, GUI_FOCUS_HIDE);   /* alfa 0: na tela para o app, invisível (w_set_alpha) */
+    } else if (s->alpha >= 0) {
         if (!s->visible) SYS2(GUI_WIN_FOCUS, s->gid, GUI_FOCUS_SHOW);   /* escondida por orderOut: volta na frente */
         else SYS1(GUI_WIN_FOCUS, s->gid);
         w_raise_children(self, 0);
