@@ -1561,6 +1561,7 @@ static void qc_runloop_hook(double until) {
 #define LM(sel, fn) cx_add_method(&CALayer_c, sel, (void *)fn)
 void cx_iosurface_init(void);
 void cx_corevideo_init(void) __attribute__((weak));
+void cx_cv_onda7_init(void) __attribute__((weak));
 extern void (*cx_layer_draw_hook)(id, int, double, double, double, double, double, double, double, double);
 void cx_quartzcore_init(void) {
     static int done;
@@ -1701,4 +1702,5 @@ void cx_quartzcore_init(void) {
     cx_layer_draw_hook = layer_draw_hook;
     if (cx_runloop_hook != qc_runloop_hook) { prev_runloop_hook = cx_runloop_hook; cx_runloop_hook = qc_runloop_hook; }
     if (cx_corevideo_init) cx_corevideo_init();
+    if (cx_cv_onda7_init) cx_cv_onda7_init();   /* CVDisplayLink, CVOpenGLBuffer, CVMetalBuffer (cv_onda7.c) */
 }

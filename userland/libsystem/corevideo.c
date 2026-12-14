@@ -597,8 +597,11 @@ static id plane_desc(u32 bpb, u32 hs, u32 vs) {
     return d;
 }
 /* CFDictionaryRef (+1) ou NULL para um formato desconhecido */
+id cx_cv7_descricao_registrada(u32 fmt);
+u32 cx_cv7_formatos_registrados(u32 *out, u32 max);
 id CVPixelFormatDescriptionCreateWithPixelFormatType(void *alloc, u32 fmt) {
     (void)alloc;
+    { id r = cx_cv7_descricao_registrada(fmt); if (r) return r; }   /* CVPixelFormatDescriptionRegister... (cv_onda7.c) */
     const cvfmt_t *f = cvfmt_find(fmt);
     if (!f) return 0;
     id d = MSG0(id, MSG0(id, (id)cx_class_named("NSMutableDictionary"), "alloc"), "init");
@@ -639,6 +642,13 @@ id CVPixelFormatDescriptionArrayCreateWithAllPixelFormatTypes(void *alloc) {
     id arr = MSG0(id, MSG0(id, (id)cx_class_named("NSMutableArray"), "alloc"), "init");
     for (unsigned i = 0; arr && i < sizeof g_cvfmts / sizeof g_cvfmts[0]; i++) {
         id n = cx_num_i(g_cvfmts[i].fmt);
+        MSG(void, arr, "addObject:", n);
+        objc_release(n);
+    }
+    u32 reg[64], nr = arr ? cx_cv7_formatos_registrados(reg, 64) : 0;   /* os registrados que não são da tabela */
+    for (u32 i = 0; i < nr; i++) {
+        if (cvfmt_find(reg[i])) continue;
+        id n = cx_num_i(reg[i]);
         MSG(void, arr, "addObject:", n);
         objc_release(n);
     }
