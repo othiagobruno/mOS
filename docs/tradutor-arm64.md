@@ -798,6 +798,55 @@ Rodada de 2026-12-14, noite (frente vscode-spin; o VS Code arm64 parado sem jane
   carregador escolheu o tradutor sem `arm64 pedido`); a causa da saída silenciosa do `Code` aos ~18-19 min e do
   sinal 15 no processo de GPU; `SA_ONSTACK` com uma pilha de sinal do host no a64rt, que daria o `rip` de uma queda
   como esta; WHPX/KVM; o build completo.
+- **Pilha de sinal própria e registro do fim (2026-12-14, frente sinalpilha; código no `6d7637dc`).**
+  - O kernel já tinha a sigaltstack (`MOS_SIGOP_ALTSTACK` e o `SA_ONSTACK` do `sig_deliver`, `kernel/proc/process.c`).
+    Faltava o a64rt usá-la. Cada thread do runtime registra agora uma pilha de `A64RT_ALTSTACK` (64 KiB) dentro do
+    próprio bloco da pilha do host, logo depois do `rt_thread_t` (`a64rt_altstack_lo`, `a64rt_abi.h`). Assim o
+    `rt_self()` (rsp & ~(`A64RT_HSTACK`-1)) continua achando a thread no tratador. O `host_install` (`sig.c`) põe
+    `MOS_SA_ONSTACK` no tratador do host. Com o rsp do host ruim, o kernel monta o quadro na pilha nova, e o
+    `rt_host_signal` roda e escreve o `rip`. Um sinal fora de uma pilha do runtime agora deixa uma linha, em vez
+    de voltar calado.
+  - Registro do fim de todo processo arm64 no stderr do runtime (o serial): `exit(N)` do guest, com o pc e o lr como
+    `imagem+0xdesl` (`SYS_DYLD` `FIND`/`IMAGE`) e até 8 quadros do x29; `kill(pid, sinal)` do guest com sinal que
+    encerra; morte por sinal sem tratador do guest (`fim pelo sinal`). Os sinais assíncronos de ação padrão
+    "encerrar" (TERM, INT, HUP, ABRT, PIPE...) passam pelo tratador do host. Ele escreve o `si_pid` de quem mandou
+    e reenvia o sinal com a ação padrão (o kernel encerra como antes). A pilha de chamadas lê a memória do guest
+    pela leitura protegida (`probe`/`pjb`): uma página ausente encerra a pilha, não o processo.
+  - **Teste de host:** `tools/a64rt_altstack_test.c`, no `a64host-testes.sh`. O kernel aqui é o do host. O teste
+    confere o leiaute do bloco com o `rt_thread_t` de verdade. Numa thread cuja pilha é o bloco, faz uma falta com o
+    rsp em 0x1000, em 0xdead0003 (ímpar) e em 0x8000000000000000 (não canônico). Nos três casos o tratador
+    `SA_ONSTACK` roda na sigaltstack, o `rt_self()` acha a thread, e o quadro traz o `rip` e o `rsp` da falta.
+    Controle: sem sigaltstack o tratador não roda. No Rosetta 2 o filho fica preso na falta, e o pai o encerra.
+    15 verificações. `a64host-testes.sh` deu **74/74** no Mac (harness x86_64, Rosetta 2). Não executa o a64rt nem
+    o kernel do mOS. O `userland/tests-a64rt/sig_host.c` (só Linux) ganhou o stub `rt_guest_site`, mas não rodou.
+  - **Na VM** (QEMU/TCG, `--smp 2 --mem 4096`, a frio; kernel do `build-rapido.sh` sobre a ESP da `pend`, com o
+    `a64rt.mos` novo copiado para a ESP da frente e `/Sistema/Biblioteca/log-saida` ligado; `apps.img` novo da compat,
+    `build/frentes/compat/apps.img`, 14 dez. 09:16, com o `node_modules.asar`; aberto com `VSCODE_ASAR_TRACE=1` e
+    `ELECTRON_ENABLE_LOGGING=1`), uma rodada, das 09:25 às 10:10:
+    - Nenhuma linha `sigaltstack do host recusada`: o kernel aceitou a pilha nova em todas as threads.
+    - O `require` agora acha os pacotes no asar: `[asar-resolve] ... direct -> .../node_modules.asar/@vscode/policy-watcher/index.js (ACCEPT)`,
+      e o mesmo para `@vscode/spdlog` e `@vscode/deviceid`. Não houve `ERR_MODULE_NOT_FOUND`.
+    - **O "Network service crashed" não é queda.** Cada processo de rede (pids 8, 10, 11 e 13) saiu por conta própria
+      com `exit(0)`, 15 s depois de nascer, com a mensagem `Terminating current process after 15 seconds with no
+      connection` (`child_thread_impl.cc:908`). O caminho foi sempre o mesmo, de `libSystem.mos+0x11816e0`, com
+      lr `+0x11816c8`, e quadros `Electron Framework+0x1f363d4`, `+0x6c3ef58`, `+0x20b95c`, `+0x25f02c4`,
+      `+0x13dd9f8`, `+0x13dd32c`, `+0x1f32df4` e `+0x1bd8e4c`. O processo principal (pid 3) registra a saída como
+      `[network process] gone - pid: 11, exitCode: 0, crashed: false`, depois manda `kill(N, 9)` aos que já saíram
+      (`libSystem.mos+0x11886f8`) e reinicia o serviço. O helper de rede não recebe a conexão Mojo do pai a tempo.
+      Não investiguei por quê.
+    - **Marco: primeira janela do Code arm64.** Por volta de 10:09 (~44 min no TCG), o `mosctl janelas` mostrou a
+      janela id 2, app `Code`, 1200x800, título vazio. A captura dela só tem o fundo escuro com os botões da barra:
+      o conteúdo não foi pintado. O GPU helper (pid 7) estava vivo. Nesta rodada não houve aviso do Dawn nem sinal 15.
+    - Até a VM parar, o `Code` não terminou. A saída silenciosa aos ~18-19 min das rodadas `sinal64` **não se
+      repetiu** com o disco completo. Naquelas rodadas o disco não tinha o `node_modules.asar`. Que a causa do fim de
+      então tenha sido o disco é **inferido, não medido**: o registro de fim de processo não existia nelas.
+    - O sinal 11 aos ~2 min que a compat viu (1536 MiB) não apareceu com 4096 MiB. Nenhuma linha `sem pilha para
+      entregar` nem `fim pelo sinal`.
+  - **Não executado:** o `despejar-threads` do Code e do helper de GPU nesta rodada. O arquivo
+    `/Sistema/Biblioteca/despejar-threads` não estava na ESP, e o kernel só o lê uma vez. Sem ele, não sei o que as
+    threads faziam com a janela sem pintura. Também não rodaram: o rsp do host ruim de verdade no mOS (o caminho
+    `SA_ONSTACK` só foi exercitado no host), a causa do "no connection" do helper de rede, WHPX/KVM e o build
+    completo. Logs: `scratchpad/sinalpilha/serial-r3.log` e `code-janela2.png`, fora do repositório.
 - **Não executado:** teste de host que reproduza a inversão (os harnesses do host têm escalonador justo; o caso só
   aparece no escalonador do mOS); comparação com o interpretador (motor 0) nesta situação, porque o laço não é de código
   do guest; WHPX/KVM; a leitura do QoS da thread que segurava a trava (o despejo não imprime); `a64csuite` e os testes
