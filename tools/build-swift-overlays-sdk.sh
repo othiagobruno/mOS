@@ -8,7 +8,7 @@
 # (o Foundation; só os módulos que o importam esperam por ele).
 # Saída, como no SDK da Apple (o dono do símbolo no .tbd):
 #   /usr/lib/swift/libswift{CoreAudio,CoreLocation,AVFoundation,Network,Accelerate,Spatial,ARKit}.dylib
-#   /System/Library/Frameworks/{CoreMedia,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation,RealityKit,Vision,GroupActivities,ActivityKit,CoreHID,ManagedSettings,MetricKit,Speech,SoundAnalysis,TabularData,CreateML,CoreTelephony,TelephonyMessagingKit,DeviceActivity,ARKit,SensitiveContentAnalysis}.framework/Versions/A/<Fw>
+#   /System/Library/Frameworks/{CoreMedia,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation,RealityKit,Vision,GroupActivities,ActivityKit,CoreHID,ManagedSettings,MetricKit,Speech,SoundAnalysis,TabularData,CreateML,CreateMLComponents,CoreTelephony,TelephonyMessagingKit,DeviceActivity,ImmersiveMediaSupport,SensitiveContentAnalysis}.framework/Versions/A/<Fw>
 # Um binário de framework no disco só entra na árvore se o carregador (kernel/compat/macho.c,
 # framework_has_libsystem_fallback) completa com o libSystem os símbolos C/ObjC que ele não tem; sem isso o app
 # perderia toda a API C do framework, então o script avisa e deixa o framework para o libSystem.
@@ -252,6 +252,14 @@ if tem_foundation && [ -f "$dest/libswiftFoundation.dylib" ]; then
         mapfile -t f < <(swift_of CreateML)
         build_mod CreateML -- -- "${f[@]}" &&
             link_fw CreateML "$out/CreateML.o" "$out/TabularData.dylib" "$dest/libswiftFoundation.dylib"
+    fi
+    # CreateMLComponents: transformadores, estimadores e pipelines (escaladores, codificadores, imputadores, árvores
+    # reforçadas, aumento de dados, poses e métricas de detecção) na CPU sobre o TabularData
+    if want CreateMLComponents && [ -e "$out/TabularData.dylib" ]; then
+        mapfile -t f < <(swift_of CreateMLComponents)
+        build_mod CreateMLComponents -- -- "${f[@]}" &&
+            link_fw CreateMLComponents "$out/CreateMLComponents.o" "$out/TabularData.dylib" "$dest/libswiftFoundation.dylib" \
+                "$dest/libswiftUniformTypeIdentifiers.dylib" "$dest/libswiftCoreGraphics.dylib"
     fi
     # SoundAnalysis: SNTimeDurationConstraint
     if want SoundAnalysis; then
