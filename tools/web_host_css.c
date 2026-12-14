@@ -347,6 +347,32 @@ WEB_HOST_CASE(pseudo_is_where_not_enabled) {
 }
 
 /* ------------------------------------------------------------ ::before e ::after */
+/* texto do ::before/::after (o filho de texto do nó sintético) */
+static const char *pse_txt(pg_t *p, const char *id, int k) {
+    node_t *n = node_by_id(p->d->root, id);
+    if (!n || !n->pse[k] || !n->pse[k]->first || !n->pse[k]->first->text) return "";
+    return n->pse[k]->first->text;
+}
+
+WEB_HOST_CASE(contadores_css) {
+    pg_t p = FLEXPG("<style>body{counter-reset:sec} h2{counter-increment:sec;counter-reset:sub} h2::before{content:counter(sec) '. '}"
+                    "h3{counter-increment:sub} h3::before{content:counter(sec) '.' counter(sub, lower-alpha) ' '}"
+                    "ol.x{counter-reset:it} ol.x li{counter-increment:it} ol.x li::before{content:counters(it, '.') ':'}"
+                    "#z::before{content:counter(nada)} #r::after{content:counter(sec, upper-roman)}"
+                    "#v::before{counter-increment:sec 5;content:counter(sec)}</style>"
+                    "<h2 id=a>A</h2><h3 id=b>x</h3><h3 id=c>y</h3><h2 id=d>B</h2><h3 id=e>z</h3>"
+                    "<ol class=x><li id=f>1<ol class=x><li id=g>a</li><li id=h>b</li></ol></li><li id=i>2</li></ol>"
+                    "<p id=z></p><p id=r></p><p id=v></p>");
+    const char *exp[][3] = { {"a", "0", "1. "}, {"b", "0", "1.a "}, {"c", "0", "1.b "}, {"d", "0", "2. "}, {"e", "0", "2.a "},
+                             {"f", "0", "1:"}, {"g", "0", "1.1:"}, {"h", "0", "1.2:"}, {"i", "0", "2:"},
+                             {"z", "0", "0"}, {"r", "1", "II"}, {"v", "0", "7"} };
+    for (usize i = 0; i < sizeof exp / sizeof exp[0]; i++) {
+        const char *t = pse_txt(&p, exp[i][0], exp[i][1][0] - '0');
+        CHECK(!strcmp(t, exp[i][2]), "contador em #%s: '%s' (esperado '%s')", exp[i][0], t, exp[i][2]);
+    }
+    pg_free(&p);
+}
+
 WEB_HOST_CASE(pseudo_elementos_before_after) {
     pg_t p = FLEXPG("<style>.i::before{content:'';display:block;width:20px;height:10px;background:#ff0000}"
                     ".i::after{content:\"\";display:block;width:30px;height:10px;background:#0000ff}"

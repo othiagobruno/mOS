@@ -21,6 +21,7 @@ enum {
     P_GRID, P_GRID_TEMPLATE, P_GRID_TCOLS, P_GRID_TROWS, P_GRID_TAREAS, P_GRID_AUTO_ROWS, P_GRID_AUTO_COLS, P_GRID_AUTO_FLOW,
     P_GRID_AREA, P_GRID_COLUMN, P_GRID_ROW, P_GRID_CS, P_GRID_CE, P_GRID_RS, P_GRID_RE,
     P_JUSTIFY_ITEMS, P_JUSTIFY_SELF, P_PLACE_ITEMS, P_PLACE_SELF, P_PLACE_CONTENT, P_CONTENT,
+    P_COUNTER_RESET, P_COUNTER_INCREMENT, P_COUNTER_SET,
     P_COUNT
 };
 static const char *prop_names[P_COUNT] = {
@@ -42,6 +43,7 @@ static const char *prop_names[P_COUNT] = {
     "grid", "grid-template", "grid-template-columns", "grid-template-rows", "grid-template-areas", "grid-auto-rows", "grid-auto-columns",
     "grid-auto-flow", "grid-area", "grid-column", "grid-row", "grid-column-start", "grid-column-end", "grid-row-start", "grid-row-end",
     "justify-items", "justify-self", "place-items", "place-self", "place-content", "content",
+    "counter-reset", "counter-increment", "counter-set",
 };
 
 static int prop_lookup(const char *n) {
@@ -1234,6 +1236,7 @@ typedef struct {
     u8 flt;
     bool set_align, set_color;
     const char *content;    /* valor de content (só usado nos pseudo-elementos) */
+    const char *cnt[3];     /* counter-reset, counter-increment, counter-set */
 } extra_t;
 
 /* ------------------------------------------------------------ CSS Grid: valores */
@@ -1938,6 +1941,7 @@ static void apply_decl(style_t *st, const style_t *ps, int prop, const char *v, 
     }
     case P_BOX_SHADOW: box_shadow(st, v, c); break;
     case P_CONTENT: x->content = v; break;
+    case P_COUNTER_RESET: case P_COUNTER_INCREMENT: case P_COUNTER_SET: x->cnt[prop - P_COUNTER_RESET] = v; break;
     case P_BORDER_SPACING: {
         /* um valor: os dois eixos; dois: horizontal e vertical */
         char a[64];
@@ -2173,6 +2177,10 @@ typedef struct {
     arena_t scratch;       /* declarações de style="" e variáveis (descartadas ao fim) */
     struct cvar *vars;     /* variáveis CSS do nó que está sendo estilizado */
     u16 *bloom;            /* filtro de Bloom dos ancestrais (BLOOM_N contadores) */
+    /* contadores CSS: pilha de instâncias; cada uma vale até o fim do elemento dono (o pai de quem a criou) */
+    struct { const char *name; int val; node_t *owner; } cnt[256];
+    int ncnt;
+    const char *cnt_pending[3];   /* counter-reset/increment/set do último style_node */
 } sctx_t;
 
 /* ------------------------------------------------------------ propriedades personalizadas (var())
@@ -2540,6 +2548,7 @@ static void style_node(sctx_t *S, node_t *n, const style_t *ps, cvar_t *pv) {
         apply_inline(S, sd, nsd, st, ps, true, fp, &x);
         if (fp && n->tag == T_HTML) S->c.rootfs = st->size;
     }
+    for (int i = 0; i < 3; i++) S->cnt_pending[i] = x.cnt[i];
     /* pós-processamento */
     for (int i = 0; i < 4; i++) if (st->bc[i] == BC_CURRENT) st->bc[i] = st->color;
     if (n->tag == T_HTML) st->display = D_BLOCK;
@@ -2569,6 +2578,114 @@ static void style_node(sctx_t *S, node_t *n, const style_t *ps, cvar_t *pv) {
     st->flex = x.flex && st->display != D_NONE && st->display != D_TABLE && st->display != D_INLINE_TABLE;
     st->grid = x.grid && st->display != D_NONE && st->display != D_TABLE && st->display != D_INLINE_TABLE;
     if (n->tag == T_TD || n->tag == T_TH) st->collapse = ps->collapse;
+}
+
+/* ------------------------------------------------------------ contadores (CSS 2.1, 12.4) */
+static int cnt_find(sctx_t *S, const char *name, int nl) {
+    for (int i = S->ncnt - 1; i >= 0; i--) if ((int)strlen(S->cnt[i].name) == nl && !strncmp(S->cnt[i].name, name, (usize)nl)) return i;
+    return -1;
+}
+
+static int cnt_new(sctx_t *S, const char *name, int nl, int val, node_t *owner) {
+    if (S->ncnt >= 256) return -1;
+    S->cnt[S->ncnt].name = arena_strndup(S->a, name, nl);
+    S->cnt[S->ncnt].val = val;
+    S->cnt[S->ncnt].owner = owner;
+    return S->ncnt++;
+}
+
+/* "nome [n] nome [n]..." de counter-reset (op 0), counter-increment (1) ou counter-set (2);
+ * owner é o elemento cujo fim encerra uma instância nova (o pai de quem a cria) */
+static void cnt_apply(sctx_t *S, node_t *owner, const char *v, int op) {
+    if (!v) return;
+    while (isspace(*v)) v++;
+    if (!*v || !strcasecmp(v, "none")) return;
+    const char *p = v;
+    while (*p) {
+        while (isspace(*p)) p++;
+        if (!*p) break;
+        const char *ns = p;
+        while (*p && !isspace(*p)) p++;
+        int nl = (int)(p - ns);
+        while (isspace(*p)) p++;
+        int val = op == 1 ? 1 : 0;
+        if (*p == '-' || *p == '+' || isdigit(*p)) { val = atoi(*p == '+' ? p + 1 : p); while (*p && !isspace(*p)) p++; }
+        if (op == 0) { cnt_new(S, ns, nl, val, owner); continue; }
+        int i = cnt_find(S, ns, nl);
+        if (i < 0) i = cnt_new(S, ns, nl, 0, owner);
+        if (i < 0) continue;
+        if (op == 1) S->cnt[i].val += val; else S->cnt[i].val = val;
+    }
+}
+
+/* fim de um elemento: somem as instâncias que ele limitava */
+static void cnt_leave(sctx_t *S, node_t *n) {
+    while (S->ncnt > 0 && S->cnt[S->ncnt - 1].owner == n) S->ncnt--;
+}
+
+static void cnt_alpha(sbuf_t *b, int v, char base) {
+    char t[16];
+    int k = 0;
+    while (v > 0 && k < 15) { v--; t[k++] = (char)(base + v % 26); v /= 26; }
+    while (k) sb_putn(b, &t[--k], 1);
+}
+
+static void cnt_format(sbuf_t *b, int v, const char *st, int sl) {
+    char buf[48];
+#define CIS(lit) (sl == (int)sizeof(lit) - 1 && !strncasecmp(st, lit, sizeof(lit) - 1))
+    if ((CIS("lower-alpha") || CIS("lower-latin")) && v > 0) { cnt_alpha(b, v, 'a'); return; }
+    if ((CIS("upper-alpha") || CIS("upper-latin")) && v > 0) { cnt_alpha(b, v, 'A'); return; }
+    if ((CIS("lower-roman") || CIS("upper-roman")) && v > 0 && v < 4000) {
+        static const int vals[] = {1000, 900, 500, 400, 100, 90, 50, 40, 10, 9, 5, 4, 1};
+        static const char *syms[] = {"m", "cm", "d", "cd", "c", "xc", "l", "xl", "x", "ix", "v", "iv", "i"};
+        bool up = tolower(st[0]) == 'u';
+        for (int i = 0; i < 13; i++)
+            while (v >= vals[i]) {
+                for (const char *q = syms[i]; *q; q++) { char c = up ? (char)toupper(*q) : *q; sb_putn(b, &c, 1); }
+                v -= vals[i];
+            }
+        return;
+    }
+    if (CIS("none")) return;
+    if (CIS("disc")) { sb_puts(b, "\xe2\x80\xa2"); return; }
+    if (CIS("circle")) { sb_puts(b, "\xe2\x97\xa6"); return; }
+    if (CIS("square")) { sb_puts(b, "\xe2\x96\xaa"); return; }
+    if (CIS("decimal-leading-zero") && v >= 0 && v < 10) { snprintf(buf, sizeof buf, "0%d", v); sb_puts(b, buf); return; }
+#undef CIS
+    snprintf(buf, sizeof buf, "%d", v);
+    sb_puts(b, buf);
+}
+
+/* counter(nome[, estilo]) e counters(nome, "sep"[, estilo]); a = texto entre os parênteses */
+static void cnt_text(sctx_t *S, sbuf_t *b, const char *a, int al, bool multi, node_t *owner) {
+    const char *p = a, *e = a + al;
+    while (p < e && isspace(*p)) p++;
+    const char *ns = p;
+    while (p < e && *p != ',' && !isspace(*p)) p++;
+    int nl = (int)(p - ns);
+    const char *sep = "", *st = "decimal";
+    int sepl = 0, sl = 7;
+    while (p < e && (isspace(*p) || *p == ',')) p++;
+    if (multi && p < e && (*p == '"' || *p == '\'')) {
+        char q = *p++;
+        sep = p;
+        while (p < e && *p != q) p++;
+        sepl = (int)(p - sep);
+        if (p < e) p++;
+        while (p < e && (isspace(*p) || *p == ',')) p++;
+    }
+    if (p < e) { st = p; while (p < e && !isspace(*p) && *p != ',') p++; sl = (int)(p - st); }
+    int i = cnt_find(S, ns, nl);
+    if (i < 0) i = cnt_new(S, ns, nl, 0, owner);   /* sem instância: uma nova, com 0 */
+    if (i < 0) return;
+    if (!multi) { cnt_format(b, S->cnt[i].val, st, sl); return; }
+    bool first = true;
+    for (int k = 0; k <= i; k++) {
+        if ((int)strlen(S->cnt[k].name) != nl || strncmp(S->cnt[k].name, ns, (usize)nl)) continue;
+        if (!first) sb_putn(b, sep, sepl);
+        first = false;
+        cnt_format(b, S->cnt[k].val, st, sl);
+    }
 }
 
 /* ------------------------------------------------------------ ::before e ::after */
@@ -2613,9 +2730,11 @@ static const char *content_text(sctx_t *S, node_t *n, const char *v) {
             an[k] = 0;
             const char *av = node_attr(n, an);
             if (av) sb_puts(&b, av);
-        } else if (tl == 10 && !strncasecmp(ts, "open-quote", 10)) sb_puts(&b, "\xe2\x80\x9c");
+        } else if (tl > 8 && !strncasecmp(ts, "counter(", 8)) cnt_text(S, &b, ts + 8, tl - 9, false, n);
+        else if (tl > 9 && !strncasecmp(ts, "counters(", 9)) cnt_text(S, &b, ts + 9, tl - 10, true, n);
+        else if (tl == 10 && !strncasecmp(ts, "open-quote", 10)) sb_puts(&b, "\xe2\x80\x9c");
         else if (tl == 11 && !strncasecmp(ts, "close-quote", 11)) sb_puts(&b, "\xe2\x80\x9d");
-        /* counter(), url(), no-open-quote...: sem texto */
+        /* url(), no-open-quote...: sem texto */
     }
     char *out = arena_strndup(S->a, b.p ? b.p : "", b.len);
     sb_free(&b);
@@ -2640,6 +2759,20 @@ static node_t *style_pseudo(sctx_t *S, node_t *n, int pel, node_t *old) {
                     if (m[i]->decls[k].prop == P_CONTENT && m[i]->decls[k].important == imp) cv = m[i]->decls[k].val;
         }
     if (cv && strstr(cv, "var(")) cv = var_subst(S, S->vars, cv, 1);
+    if (cv) {
+        const char *cp[3] = {0};
+        for (int imp = 0; imp < 2; imp++)
+            for (int part = 0; part < 2; part++) {
+                rule_t **m = part ? ma : mu;
+                int nm = part ? na : nu;
+                for (int i = 0; i < nm; i++)
+                    for (int k = 0; k < m[i]->ndecls; k++) {
+                        int pr = m[i]->decls[k].prop;
+                        if (pr >= P_COUNTER_RESET && pr <= P_COUNTER_SET && m[i]->decls[k].important == imp) cp[pr - P_COUNTER_RESET] = m[i]->decls[k].val;
+                    }
+            }
+        for (int k = 0; k < 3; k++) cnt_apply(S, n, cp[k], k);
+    }
     const char *txt = content_text(S, n, cv);
     if (!txt) return NULL;
     const style_t *ps = n->st;
@@ -2714,13 +2847,15 @@ static void style_rec(sctx_t *S, node_t *n, const style_t *ps, cvar_t *pv, int d
     node_t *oldp[2] = { n->pse[0], n->pse[1] };
     n->pse[0] = n->pse[1] = NULL;
     if (n->st->display == D_NONE) return;
+    /* contadores: reset, increment e set do elemento valem antes do ::before e dos filhos */
+    const char *cp[3] = { S->cnt_pending[0], S->cnt_pending[1], S->cnt_pending[2] };
+    for (int k = 0; k < 3; k++) cnt_apply(S, n->parent, cp[k], k);
     bool hb = false;
-    if (S->author && S->author->has_pel && n->tag != T_IMG && n->tag != T_INPUT && n->tag != T_BR && n->tag != T_IFRAME &&
-        n->tag != T_SELECT && n->tag != T_TEXTAREA && n->tag != T_CANVAS && n->tag != T_SVG && n->ns == 0) {
-        for (int k = 0; k < 2; k++) {
-            n->pse[k] = style_pseudo(S, n, k + 1, oldp[k]);
-            if (n->pse[k] && is_blockish(n->pse[k]->st->display)) hb = true;
-        }
+    bool pse_ok = S->author && S->author->has_pel && n->tag != T_IMG && n->tag != T_INPUT && n->tag != T_BR && n->tag != T_IFRAME &&
+                  n->tag != T_SELECT && n->tag != T_TEXTAREA && n->tag != T_CANVAS && n->tag != T_SVG && n->ns == 0;
+    if (pse_ok) {
+        n->pse[0] = style_pseudo(S, n, 1, oldp[0]);
+        if (n->pse[0] && is_blockish(n->pse[0]->st->display)) hb = true;
         S->vars = mine;
     }
     bloom_node(S->bloom, n, 1);
@@ -2733,6 +2868,13 @@ static void style_rec(sctx_t *S, node_t *n, const style_t *ps, cvar_t *pv, int d
         if (c->st && (is_blockish(c->st->display) || c->has_block)) hb = true;
     }
     bloom_node(S->bloom, n, -1);
+    /* ::after depois dos filhos: os contadores já contaram o conteúdo */
+    if (pse_ok) {
+        S->vars = mine;
+        n->pse[1] = style_pseudo(S, n, 2, oldp[1]);
+        if (n->pse[1] && is_blockish(n->pse[1]->st->display)) hb = true;
+    }
+    cnt_leave(S, n);
     n->has_block = hb;
 }
 
