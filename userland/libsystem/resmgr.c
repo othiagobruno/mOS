@@ -12,7 +12,7 @@
 
 typedef short OSErr;
 typedef short ResID;
-typedef short ResFileRefNum;
+typedef int ResFileRefNum;                                                  /* = FSIORefNum, int no LP64 (Files.h) */
 typedef u32 ResType;
 typedef char **Handle;
 typedef u16 UniChar;

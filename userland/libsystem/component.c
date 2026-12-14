@@ -398,7 +398,7 @@ void CSSetComponentsThreadMode(u32 mode) { g_thread_mode = mode; }
 u32 CSGetComponentsThreadMode(void) { return g_thread_mode; }
 
 /* ======================================================================== componentes em arquivos de recursos */
-typedef short ResFileRefNum;
+typedef int ResFileRefNum;                                         /* = FSIORefNum, int no LP64 (Files.h) */
 ResFileRefNum FSOpenResFile(const void *ref, i8 perm);
 OSErr FSOpenResourceFile(const void *ref, long forkNameLength, const u16 *forkName, i8 perm, ResFileRefNum *refNum);
 OSErr FSGetDataForkName(void *dataForkName);
