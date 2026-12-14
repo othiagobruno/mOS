@@ -21,8 +21,15 @@
  *    notificação do setter; will/did manuais notificam sempre;
  *  - no will os observadores são chamados na ordem em que se registraram e no did na ordem inversa.
  *
- * Só o primeiro componente de um caminho "a.b" é interceptado. Setters cujo argumento é uma struct (CGRect...) não
- * são interceptados: só notificam por will/did. O objeto observado e o observador não são retidos (como no Cocoa).
+ *  - caminho "a.b.c": a raiz observa "a" no objeto; o resto vira um nó no valor de "a" (e assim por diante), refeito
+ *    quando "a" muda; mudança no meio ou no fim chega com kind 1 e o valor do caminho inteiro; mudança de índice ou de
+ *    conjunto no último componente chega com o kind dela. Dependência de vários níveis em keyPathsForValuesAffecting
+ *    funciona do mesmo jeito (kind 1 para o dependente);
+ *  - setter com struct: até 16 bytes (NSRange, CGPoint, CGSize) e, no arm64, as homogêneas de ponto flutuante
+ *    (CGRect) vão pelo trampolim comum; as maiores (CGRect no x86_64) por um trampolim do tamanho delas;
+ *  - a pilha de mudanças em curso (will -> did) é de cada thread.
+ *
+ * O objeto observado e o observador não são retidos (como no Cocoa).
  */
 #include "objc.h"
 #include "libc.h"
@@ -47,9 +54,22 @@ enum { M_UNION = 1, M_MINUS = 2, M_INTERSECT = 3, M_SET = 4 };
 enum { O_NEW = 1, O_OLD = 2, O_INITIAL = 4, O_PRIOR = 8 };
 
 #define KVO_MAXDEPS 32
-typedef struct { id obj, obs, path, key; u64 opts; void *ctx; id *deps; int ndeps; } kvo_reg_t;
+/* Um registro de addObserver: é uma árvore de nós. A raiz observa o primeiro componente do caminho no objeto; cada
+ * "elo" (o resto do caminho, ou uma dependência com vários níveis) vira um nó filho no objeto do meio, que é refeito
+ * quando o valor do meio muda. Todos os nós entregam ao mesmo observador, com o caminho e o objeto da raiz. */
+typedef struct { id via, rem; int chain; } kvo_link_t;
+typedef struct {
+    u32 id, root, parent;       /* root == id na raiz; parent 0 na raiz */
+    id obj, key, via;           /* objeto e chave que o nó observa; via = chave do pai que levou até obj */
+    int leaf;                   /* último componente do caminho da raiz (recebe o kind de índice/conjunto) */
+    id robj, rpath, obs;        /* entrega: objeto e caminho da raiz, observador */
+    u64 opts; void *ctx;
+    id *deps; int ndeps;        /* chaves (primeiro componente) de que `key` depende */
+    kvo_link_t *links; int nlinks;
+} kvo_reg_t;
 static kvo_reg_t *regs;                 /* na ordem de registro */
 static int nregs, capregs;
+static u32 next_id;
 
 typedef struct { cx_class_t *cls; SEL sel; IMP orig; id key; } kvo_hook_t;
 static kvo_hook_t hooks[256];
@@ -80,7 +100,14 @@ static id first_key(id path) {
     return cx_str(buf);
 }
 
-/* o registro é afetado por uma mudança em `key`: é a chave dele ou uma das que ela depende */
+/* o que vem depois do primeiro ponto, ou 0 */
+static id rest_of(id path) {
+    const char *p = cx_cstr(path);
+    const char *dot = p ? strchr(p, '.') : 0;
+    return dot && dot[1] ? cx_str(dot + 1) : 0;
+}
+
+/* o nó é afetado por uma mudança em `key`: é a chave dele ou uma das que ela depende */
 static int affected(const kvo_reg_t *r, id key) {
     if (str_eq(r->key, key)) return 1;
     for (int i = 0; i < r->ndeps; i++) if (str_eq(r->deps[i], key)) return 1;
@@ -105,19 +132,27 @@ static BOOL auto_notifies(id obj, id key) {
     return MSG(BOOL, (id)object_getClass(obj), "automaticallyNotifiesObserversForKey:", key);
 }
 
-/* fecho transitivo das chaves que afetam `key` (primeiro componente de cada caminho), sem a própria chave */
-static int dependencies(id obj, id key, id *out, int max) {
+/* fecho transitivo das chaves que afetam `key`: em `out` o primeiro componente de cada caminho (sem a própria
+ * chave), em `dots` os caminhos de vários níveis (retidos), que viram elos para o objeto do meio */
+static int dependencies(id obj, id key, id *out, int max, id *dots, int *ndots) {
     id cls = (id)object_getClass(obj);
     int n = 0;
     id fila[KVO_MAXDEPS + 1];
     int nf = 0, fi = 0;
+    *ndots = 0;
     fila[nf++] = key;
     while (fi < nf) {
         id set = MSG(id, cls, "keyPathsForValuesAffectingValueForKey:", fila[fi++]);
         id all = set ? MSG0(id, set, "allObjects") : 0;
         u64 c = all ? MSG0(u64, all, "count") : 0;
         for (u64 i = 0; i < c; i++) {
-            id d = first_key(MSG(id, all, "objectAtIndex:", i));
+            id path = MSG(id, all, "objectAtIndex:", i);
+            if (rest_of(path)) {
+                int dupd = 0;
+                for (int j = 0; j < *ndots && !dupd; j++) dupd = str_eq(dots[j], path);
+                if (!dupd && *ndots < max) dots[(*ndots)++] = objc_retain(path);
+            }
+            id d = first_key(path);
             int dup = str_eq(d, key);
             for (int j = 0; j < n && !dup; j++) dup = str_eq(out[j], d);
             if (dup || n >= max) continue;
@@ -136,8 +171,9 @@ typedef struct {
     int is_set;
 } kvo_change_t;
 
-/* o registro recebe o kind da mudança só se observa exatamente a chave; dependentes e caminhos recebem kind 1 */
-static int direct(const kvo_reg_t *r, id key) { return str_eq(r->path, key); }
+/* o nó recebe o kind da mudança só se é o fim do caminho da raiz e a chave é a dele; dependentes e nós do meio
+ * recebem kind 1 */
+static int direct(const kvo_reg_t *r, id key) { return r->leaf && str_eq(r->key, key); }
 
 static id new_dict(int kind) {
     id ch = MSG0(id, cls_named("NSMutableDictionary"), "dictionary");
@@ -151,7 +187,7 @@ static int wants_new(int kind) { return kind == K_SETTING || kind == K_INSERTION
 /* valor "velho" no will ou "novo" no did, já no formato que vai no dicionário */
 static id snapshot(id obj, const kvo_reg_t *r, id key, const kvo_change_t *chg, int novo) {
     if (!direct(r, key) || chg->kind == K_SETTING) {
-        id v = value_of(obj, r->path);
+        id v = value_of(r->robj, r->rpath);
         return v ? v : nsnull();
     }
     if (chg->is_set) return novo ? chg->added : chg->removed;
@@ -171,81 +207,215 @@ static id change_dict(const kvo_reg_t *r, id key, const kvo_change_t *chg, id nv
     return ch;
 }
 
-/* cópia dos registros afetados (os observadores podem mexer na tabela durante a notificação) */
+/* cópia dos nós afetados (os observadores podem mexer na tabela durante a notificação); o caminho da raiz vai
+ * retido na cópia */
 static int matching(id obj, id key, kvo_reg_t *out, int max) {
     int n = 0;
     lock();
-    for (int i = 0; i < nregs && n < max; i++) if (regs[i].obj == obj && affected(&regs[i], key)) out[n++] = regs[i];
+    for (int i = 0; i < nregs && n < max; i++)
+        if (regs[i].obj == obj && affected(&regs[i], key)) { out[n] = regs[i]; objc_retain(out[n].rpath); n++; }
     unlock();
     return n;
 }
 
-static int still_registered(const kvo_reg_t *r) {
+static int still_registered(u32 nid) {
     int ok = 0;
     lock();
-    for (int j = 0; j < nregs && !ok; j++)
-        ok = regs[j].obj == r->obj && regs[j].obs == r->obs && regs[j].ctx == r->ctx && str_eq(regs[j].path, r->path);
+    for (int j = 0; j < nregs && !ok; j++) ok = regs[j].id == nid;
     unlock();
     return ok;
 }
 
-static void notify(kvo_reg_t *r, id change) {
-    MSG(void, r->obs, "observeValueForKeyPath:ofObject:change:context:", r->path, r->obj, change, r->ctx);
+static void notify(const kvo_reg_t *r, id change) {
+    MSG(void, r->obs, "observeValueForKeyPath:ofObject:change:context:", r->rpath, r->robj, change, r->ctx);
 }
 
-/* pilha de mudanças em curso: will guarda os valores antigos, did casa com o topo */
-#define KVO_DEPTH 32
+/* ---- nós: criação, elos e remoção */
+static void hook_setter(cx_class_t *isa, id key);
+
+static u32 add_node(id o, id key, id rest, int chain, u32 parent, u32 root, id via, const kvo_reg_t *dlv);
+
+/* liga o elo `l` do nó `pid` (no objeto `o`) ao valor atual de `via` */
+static void attach_link(u32 pid, u32 root, id o, const kvo_link_t *l, const kvo_reg_t *dlv) {
+    id child = MSG(id, o, "valueForKey:", l->via);
+    if (!child || child == nsnull()) return;
+    add_node(child, first_key(l->rem), rest_of(l->rem), l->chain, pid, root, l->via, dlv);
+}
+
+static u32 add_node(id o, id key, id rest, int chain, u32 parent, u32 root, id via, const kvo_reg_t *dlv) {
+    kvo_reg_t n;
+    memset(&n, 0, sizeof n);
+    n.obj = o; n.key = objc_retain(key); n.via = via ? objc_retain(via) : 0;
+    n.leaf = chain && !rest;
+    n.robj = dlv->robj; n.rpath = objc_retain(dlv->rpath); n.obs = dlv->obs; n.opts = dlv->opts; n.ctx = dlv->ctx;
+    n.parent = parent;
+    id deps[KVO_MAXDEPS], dots[KVO_MAXDEPS];
+    int ndots = 0;
+    int nd = dependencies(o, key, deps, KVO_MAXDEPS, dots, &ndots);
+    n.deps = nd ? malloc((u64)nd * sizeof *n.deps) : 0;
+    if (n.deps) { memcpy(n.deps, deps, (u64)nd * sizeof *n.deps); n.ndeps = nd; }
+    else for (int i = 0; i < nd; i++) objc_release(deps[i]);
+    int nl = (rest ? 1 : 0) + ndots;
+    n.links = nl ? malloc((u64)nl * sizeof *n.links) : 0;
+    if (n.links) {
+        if (rest) { n.links[n.nlinks].via = objc_retain(key); n.links[n.nlinks].rem = objc_retain(rest); n.links[n.nlinks++].chain = chain; }
+        for (int i = 0; i < ndots; i++) {
+            n.links[n.nlinks].via = objc_retain(first_key(dots[i]));
+            n.links[n.nlinks].rem = objc_retain(rest_of(dots[i]));
+            n.links[n.nlinks++].chain = 0;
+        }
+    }
+    for (int i = 0; i < ndots; i++) objc_release(dots[i]);
+    lock();
+    if (nregs == capregs) {
+        capregs = capregs ? capregs * 2 : 32;
+        regs = realloc(regs, (u64)capregs * sizeof *regs);
+    }
+    n.id = ++next_id;
+    n.root = root ? root : n.id;
+    regs[nregs++] = n;
+    unlock();
+    cx_class_t *isa = object_getClass(o);
+    hook_setter(isa, key);
+    for (int i = 0; i < n.ndeps; i++) hook_setter(isa, n.deps[i]);
+    for (int i = 0; i < n.nlinks; i++) attach_link(n.id, n.root, o, &n.links[i], &n);
+    return n.id;
+}
+
+static void free_node(kvo_reg_t *r) {
+    objc_release(r->key);
+    if (r->via) objc_release(r->via);
+    objc_release(r->rpath);
+    for (int i = 0; i < r->ndeps; i++) objc_release(r->deps[i]);
+    for (int i = 0; i < r->nlinks; i++) { objc_release(r->links[i].via); objc_release(r->links[i].rem); }
+    free(r->deps);
+    free(r->links);
+}
+
+enum { D_SUB, D_ROOT, D_OBJ };
+/* tira os nós que casam e os descendentes deles, mantendo a ordem dos outros; as strings são soltas fora da trava
+ * (o dealloc delas passa por cx_kvo_forget) */
+static void drop(int how, u32 nid, id via, id obj) {
+    lock();
+    u8 *mark = nregs ? malloc((u64)nregs) : 0;
+    if (!mark) { unlock(); return; }
+    int nm = 0;
+    for (int i = 0; i < nregs; i++) {
+        int hit = how == D_SUB ? regs[i].parent == nid && str_eq(regs[i].via, via)
+                : how == D_ROOT ? regs[i].root == nid
+                : regs[i].obj == obj || regs[i].robj == obj;
+        mark[i] = (u8)hit;
+        nm += hit;
+    }
+    for (int changed = nm > 0; changed; ) {
+        changed = 0;
+        for (int i = 0; i < nregs; i++) {
+            if (mark[i] || !regs[i].parent) continue;
+            for (int j = 0; j < nregs; j++)
+                if (mark[j] && regs[j].id == regs[i].parent) { mark[i] = 1; nm++; changed = 1; break; }
+        }
+    }
+    kvo_reg_t *dead = nm ? malloc((u64)nm * sizeof *dead) : 0;
+    int nd = 0, w = 0;
+    for (int i = 0; i < nregs; i++) {
+        if (mark[i] && dead) dead[nd++] = regs[i];
+        else if (!mark[i] || !dead) regs[w++] = regs[i];
+    }
+    nregs = w;
+    unlock();
+    free(mark);
+    for (int i = 0; i < nd; i++) free_node(&dead[i]);
+    free(dead);
+}
+
+/* o valor de `key` em `self` mudou: os elos que passam por ela são refeitos no valor novo */
+#define KVO_MAXREBIND 32
+static void rebind(id self, id key) {
+    struct { u32 nid; kvo_link_t l; kvo_reg_t dlv; } rb[KVO_MAXREBIND];
+    int n = 0;
+    lock();
+    for (int i = 0; i < nregs && n < KVO_MAXREBIND; i++) {
+        if (regs[i].obj != self) continue;
+        for (int j = 0; j < regs[i].nlinks && n < KVO_MAXREBIND; j++) {
+            if (!str_eq(regs[i].links[j].via, key)) continue;
+            rb[n].nid = regs[i].id; rb[n].dlv = regs[i]; rb[n].l = regs[i].links[j];
+            objc_retain(rb[n].l.via); objc_retain(rb[n].l.rem); objc_retain(rb[n].dlv.rpath);
+            n++;
+        }
+    }
+    unlock();
+    for (int i = 0; i < n; i++) {
+        drop(D_SUB, rb[i].nid, rb[i].l.via, 0);
+        if (still_registered(rb[i].nid)) attach_link(rb[i].nid, rb[i].dlv.root, self, &rb[i].l, &rb[i].dlv);
+        objc_release(rb[i].l.via); objc_release(rb[i].l.rem); objc_release(rb[i].dlv.rpath);
+    }
+}
+
+/* ---- pilha de mudanças em curso, uma por thread: will guarda os valores antigos, did casa com o topo da
+ * mesma thread */
+void *pthread_self(void);
+#define KVO_DEPTH 64
 #define KVO_MAXOBS 16
-static struct { id obj, key; kvo_change_t chg; int n; kvo_reg_t r[KVO_MAXOBS]; id old[KVO_MAXOBS]; } pend[KVO_DEPTH];
+typedef struct { void *thr; id obj, key; kvo_change_t chg; int n; kvo_reg_t r[KVO_MAXOBS]; id old[KVO_MAXOBS]; } kvo_pend_t;
+static kvo_pend_t pend[KVO_DEPTH];
 static int npend;
 
 static void will_change(id self, id key, kvo_change_t *chg) {
     if (!self || !key) return;
-    kvo_reg_t r[KVO_MAXOBS];
-    int n = matching(self, key, r, KVO_MAXOBS);
-    if (npend >= KVO_DEPTH) return;
-    int slot = npend++;
-    pend[slot].obj = self; pend[slot].key = objc_retain(key); pend[slot].n = n;
-    pend[slot].chg = *chg;
+    kvo_pend_t p;
+    p.thr = pthread_self(); p.obj = self; p.key = key; p.chg = *chg;
+    p.n = matching(self, key, p.r, KVO_MAXOBS);
+    for (int i = 0; i < p.n; i++) {
+        int kind = direct(&p.r[i], key) ? chg->kind : K_SETTING;
+        id ov = (p.r[i].opts & O_OLD) && wants_old(kind) ? objc_retain(snapshot(self, &p.r[i], key, chg, 0)) : 0;
+        p.old[i] = ov;
+        if ((p.r[i].opts & O_PRIOR) && still_registered(p.r[i].id)) notify(&p.r[i], change_dict(&p.r[i], key, chg, 0, ov, 1));
+    }
+    lock();
+    if (npend >= KVO_DEPTH) {
+        unlock();
+        for (int i = 0; i < p.n; i++) { if (p.old[i]) objc_release(p.old[i]); objc_release(p.r[i].rpath); }
+        return;
+    }
+    objc_retain(key);
     if (chg->indexes) objc_retain(chg->indexes);
     if (chg->added) objc_retain(chg->added);
     if (chg->removed) objc_retain(chg->removed);
-    for (int i = 0; i < n; i++) {
-        pend[slot].r[i] = r[i];
-        int kind = direct(&r[i], key) ? chg->kind : K_SETTING;
-        id ov = (r[i].opts & O_OLD) && wants_old(kind) ? objc_retain(snapshot(self, &r[i], key, chg, 0)) : 0;
-        pend[slot].old[i] = ov;
-        if (r[i].opts & O_PRIOR) notify(&r[i], change_dict(&r[i], key, chg, 0, ov, 1));
-    }
+    pend[npend++] = p;
+    unlock();
 }
 
 static void did_change(id self, id key, int kind, int is_set) {
     if (!self || !key) return;
+    void *me = pthread_self();
+    kvo_pend_t p;
     int slot = -1;
+    lock();
     for (int i = npend - 1; i >= 0; i--)
-        if (pend[i].obj == self && str_eq(pend[i].key, key) && pend[i].chg.kind == kind && pend[i].chg.is_set == is_set) { slot = i; break; }
-    if (slot < 0) return;
-    int n = pend[slot].n;
-    kvo_reg_t r[KVO_MAXOBS];
-    id old[KVO_MAXOBS];
-    kvo_change_t chg = pend[slot].chg;
-    id pkey = pend[slot].key;
-    for (int i = 0; i < n; i++) { r[i] = pend[slot].r[i]; old[i] = pend[slot].old[i]; }
-    for (int i = slot; i < npend - 1; i++) pend[i] = pend[i + 1];
-    npend--;
-    for (int i = n - 1; i >= 0; i--) {
-        /* o observador pode ter saído entre o will e o did */
-        if (still_registered(&r[i])) {
-            int k = direct(&r[i], key) ? chg.kind : K_SETTING;
-            id nv = (r[i].opts & O_NEW) && wants_new(k) ? snapshot(self, &r[i], key, &chg, 1) : 0;
-            notify(&r[i], change_dict(&r[i], key, &chg, nv, old[i], 0));
-        }
-        if (old[i]) objc_release(old[i]);
+        if (pend[i].thr == me && pend[i].obj == self && str_eq(pend[i].key, key) && pend[i].chg.kind == kind &&
+            pend[i].chg.is_set == is_set) { slot = i; break; }
+    if (slot >= 0) {
+        p = pend[slot];
+        for (int i = slot; i < npend - 1; i++) pend[i] = pend[i + 1];
+        npend--;
     }
-    if (chg.indexes) objc_release(chg.indexes);
-    if (chg.added) objc_release(chg.added);
-    if (chg.removed) objc_release(chg.removed);
-    objc_release(pkey);
+    unlock();
+    if (slot < 0) return;
+    rebind(self, key);
+    for (int i = p.n - 1; i >= 0; i--) {
+        /* o observador pode ter saído entre o will e o did */
+        if (still_registered(p.r[i].id)) {
+            int k = direct(&p.r[i], key) ? p.chg.kind : K_SETTING;
+            id nv = (p.r[i].opts & O_NEW) && wants_new(k) ? snapshot(self, &p.r[i], key, &p.chg, 1) : 0;
+            notify(&p.r[i], change_dict(&p.r[i], key, &p.chg, nv, p.old[i], 0));
+        }
+        if (p.old[i]) objc_release(p.old[i]);
+        objc_release(p.r[i].rpath);
+    }
+    if (p.chg.indexes) objc_release(p.chg.indexes);
+    if (p.chg.added) objc_release(p.chg.added);
+    if (p.chg.removed) objc_release(p.chg.removed);
+    objc_release(p.key);
 }
 
 static void kvo_will(id self, SEL c, id key) {
@@ -294,9 +464,11 @@ static void kvo_did_set(id self, SEL c, id key, u64 mut, id objs) {
     did_change(self, key, kind, 1);
 }
 
-/* ---- interceptação do setter. Argumento escalar/ponteiro: chega em rdx (inteiro) ou xmm0 (ponto flutuante);
- * o trampolim recebe os dois e repassa ambos, com a mesma assinatura, ao IMP original. */
-typedef void (*setter_t)(id, SEL, u64, u64, u64, u64, double, double);
+/* ---- interceptação do setter. Argumento escalar, ponteiro ou struct que vai em registradores: chega em
+ * rdx/rcx/r8/r9 (x2..x5) ou xmm0..xmm3 (d0..d3); o trampolim recebe todos e repassa, com a mesma assinatura, ao IMP
+ * original. Struct que vai na pilha (x86_64, mais de 16 bytes) ou por referência (arm64, mais de 16 bytes e não
+ * homogênea de ponto flutuante) passa por um trampolim do tamanho dela (kvo_setter_b<n>, n palavras de 8 bytes). */
+typedef void (*setter_t)(id, SEL, u64, u64, u64, u64, double, double, double, double);
 
 static kvo_hook_t *hook_for(cx_class_t *cls, SEL s) {
     for (cx_class_t *c = cls; c; c = class_getSuperclass(c))
@@ -304,19 +476,106 @@ static kvo_hook_t *hook_for(cx_class_t *cls, SEL s) {
     return 0;
 }
 
-static void kvo_setter(id self, SEL s, u64 a, u64 b, u64 c, u64 d, double x, double y) {
-    kvo_hook_t *h = hook_for(object_getClass(self), s);
-    if (!h) return;
-    IMP o = h->orig;
-    id key = h->key;
+/* antes do IMP original: will se alguém observa a chave (direta ou por dependência) e a notificação é automática */
+static int setter_will(id self, id key) {
     int obs = 0;
     lock();
     for (int i = 0; i < nregs && !obs; i++) obs = regs[i].obj == self && affected(&regs[i], key);
     unlock();
     if (obs && !auto_notifies(self, key)) obs = 0;
     if (obs) kvo_will(self, 0, key);
-    ((setter_t)o)(self, s, a, b, c, d, x, y);
+    return obs;
+}
+
+static void kvo_setter(id self, SEL s, u64 a, u64 b, u64 c, u64 d, double x, double y, double z, double w) {
+    kvo_hook_t *h = hook_for(object_getClass(self), s);
+    if (!h) return;
+    IMP o = h->orig;
+    id key = h->key;
+    int obs = setter_will(self, key);
+    ((setter_t)o)(self, s, a, b, c, d, x, y, z, w);
     if (obs) kvo_did(self, 0, key);
+}
+
+#define KVO_BIG(k)                                                                                  \
+    typedef struct { u64 w[k]; } kvo_big##k##_t;                                                    \
+    static void kvo_setter_b##k(id self, SEL s, kvo_big##k##_t v) {                                 \
+        kvo_hook_t *h = hook_for(object_getClass(self), s);                                         \
+        if (!h) return;                                                                             \
+        IMP o = h->orig;                                                                            \
+        id key = h->key;                                                                            \
+        int obs = setter_will(self, key);                                                           \
+        ((void (*)(id, SEL, kvo_big##k##_t))o)(self, s, v);                                         \
+        if (obs) kvo_did(self, 0, key);                                                             \
+    }
+KVO_BIG(3) KVO_BIG(4) KVO_BIG(5) KVO_BIG(6) KVO_BIG(7) KVO_BIG(8)
+static const IMP big_setters[] = { (IMP)kvo_setter_b3, (IMP)kvo_setter_b4, (IMP)kvo_setter_b5,
+                                   (IMP)kvo_setter_b6, (IMP)kvo_setter_b7, (IMP)kvo_setter_b8 };
+
+static int is_tramp(IMP imp) {
+    if (imp == (IMP)kvo_setter) return 1;
+    for (u64 i = 0; i < sizeof big_setters / sizeof big_setters[0]; i++) if (imp == big_setters[i]) return 1;
+    return 0;
+}
+
+extern const char *NSGetSizeAndAlignment(const char *type, u64 *size, u64 *align);
+
+#if defined(__aarch64__)
+/* folhas de uma struct: todas f ou todas d (agregado homogêneo de ponto flutuante); devolve o fim ou 0 */
+static const char *hfa_walk(const char *t, char *base, int *n) {
+    while (*t && strchr("rnNoORV", *t)) t++;
+    if (*t == '{') {
+        while (*t && *t != '=' && *t != '}') t++;
+        if (*t != '=') return 0;
+        t++;
+        while (*t && *t != '}') {
+            if (*t == '"') { t++; while (*t && *t != '"') t++; if (*t) t++; continue; }
+            t = hfa_walk(t, base, n);
+            if (!t) return 0;
+        }
+        return *t ? t + 1 : 0;
+    }
+    if (*t == '[') {
+        int cnt = 0, m = 0;
+        t++;
+        while (*t >= '0' && *t <= '9') cnt = cnt * 10 + (*t++ - '0');
+        t = hfa_walk(t, base, &m);
+        if (!t || *t != ']') return 0;
+        *n += cnt * m;
+        return t + 1;
+    }
+    if (*t == 'f' || *t == 'd') {
+        if (*base && *base != *t) return 0;
+        *base = *t;
+        (*n)++;
+        t++;
+        while (*t >= '0' && *t <= '9') t++;
+        return t;
+    }
+    return 0;
+}
+static int is_hfa(const char *t) {
+    char base = 0;
+    int n = 0;
+    return hfa_walk(t, &base, &n) && n >= 1 && n <= 4;
+}
+#endif
+
+/* trampolim para o tipo do argumento do setter, ou 0 se não dá para interceptar */
+static IMP tramp_for(const char *p) {
+    while (*p && strchr("rnNoORV", *p)) p++;
+    if (!*p || *p == '(' || *p == '[') return 0;
+    if (*p != '{') return (IMP)kvo_setter;
+    u64 sz = 0, al = 0;
+    NSGetSizeAndAlignment(p, &sz, &al);
+    if (!sz || al > 8) return 0;
+#if defined(__aarch64__)
+    if (sz <= 16 || is_hfa(p)) return (IMP)kvo_setter;
+#else
+    if (sz <= 16) return (IMP)kvo_setter;
+#endif
+    u64 k = (sz + 7) / 8;
+    return k >= 3 && k <= 8 ? big_setters[k - 3] : 0;
 }
 
 static void hook_setter(cx_class_t *isa, id key) {
@@ -328,18 +587,19 @@ static void hook_setter(cx_class_t *isa, id key) {
     void *m = class_getInstanceMethod(isa, s);
     if (!m) return;
     IMP imp = method_getImplementation(m);
-    if (imp == (IMP)kvo_setter) return;
+    if (is_tramp(imp)) return;
     const char *t = method_getTypeEncoding(m);
+    if (!t) return;
     /* argumento: depois de "v<n>@<n>:<n>" */
     const char *p = t;
-    for (int i = 0; p && *p && i < 3; i++) {
+    for (int i = 0; *p && i < 3; i++) {
         while (*p && strchr("rnNoORV", *p)) p++;
         if (*p == '{' || *p == '(') return;
         p++;
         while (*p >= '0' && *p <= '9') p++;
     }
-    while (p && *p && strchr("rnNoORV", *p)) p++;
-    if (!p || *p == '{' || *p == '(' || *p == '[') return;
+    IMP tr = tramp_for(p);
+    if (!tr) return;
     /* a classe que define o método */
     cx_class_t *def = isa;
     for (cx_class_t *c = isa; c; c = class_getSuperclass(c)) {
@@ -352,72 +612,45 @@ static void hook_setter(cx_class_t *isa, id key) {
     hooks[nhooks].cls = def; hooks[nhooks].sel = s; hooks[nhooks].orig = imp; hooks[nhooks].key = objc_retain(key);
     nhooks++;
     unlock();
-    class_replaceMethod(def, s, (IMP)kvo_setter, t);
+    class_replaceMethod(def, s, tr, t);
 }
 
 void cx_kvo_add(id self, SEL c, id obs, id path, u64 opts, void *ctx) {
     (void)c;
     if (!self || !obs || !path) return;
-    id key = objc_retain(first_key(path));
-    id deps[KVO_MAXDEPS];
-    int nd = dependencies(self, key, deps, KVO_MAXDEPS);
-    id *dv = nd ? malloc((u64)nd * sizeof *dv) : 0;
-    if (dv) memcpy(dv, deps, (u64)nd * sizeof *dv);
-    else nd = 0;
-    lock();
-    if (nregs == capregs) {
-        capregs = capregs ? capregs * 2 : 32;
-        regs = realloc(regs, (u64)capregs * sizeof *regs);
-    }
-    regs[nregs].obj = self; regs[nregs].obs = obs; regs[nregs].path = objc_retain(path);
-    regs[nregs].key = key; regs[nregs].opts = opts; regs[nregs].ctx = ctx;
-    regs[nregs].deps = dv; regs[nregs].ndeps = nd;
-    kvo_reg_t r = regs[nregs];
-    nregs++;
-    unlock();
-    cx_class_t *isa = object_getClass(self);
-    hook_setter(isa, key);
-    for (int i = 0; i < nd; i++) hook_setter(isa, dv[i]);
+    kvo_reg_t dlv;
+    memset(&dlv, 0, sizeof dlv);
+    dlv.robj = self; dlv.rpath = path; dlv.obs = obs; dlv.opts = opts; dlv.ctx = ctx;
+    u32 nid = add_node(self, first_key(path), rest_of(path), 1, 0, 0, 0, &dlv);
     if (opts & O_INITIAL) {
         id ch = new_dict(K_SETTING);
         if (opts & O_NEW) { id v = value_of(self, path); put(ch, v ? v : nsnull(), NSKeyValueChangeNewKey); }
-        notify(&r, ch);
+        if (still_registered(nid)) notify(&dlv, ch);
     }
 }
 
-/* tira os registros que casam, mantendo a ordem dos outros; as strings são soltas fora da trava (o dealloc delas
- * passa por cx_kvo_forget) */
-static void drop(id self, id obs, id path, void *ctx, int all_of_obj) {
-    id dead[64];
-    void *deadv[16];
-    int nd, nv;
-    do {
-        nd = 0; nv = 0;
-        lock();
-        for (int i = nregs - 1; i >= 0 && nd + 2 + KVO_MAXDEPS <= 64 && nv < 16; i--) {
-            int hit = all_of_obj ? regs[i].obj == self
-                                 : regs[i].obj == self && regs[i].obs == obs && str_eq(regs[i].path, path) && (!ctx || regs[i].ctx == ctx);
-            if (!hit) continue;
-            dead[nd++] = regs[i].path; dead[nd++] = regs[i].key;
-            for (int j = 0; j < regs[i].ndeps; j++) dead[nd++] = regs[i].deps[j];
-            if (regs[i].deps) deadv[nv++] = regs[i].deps;
-            memmove(&regs[i], &regs[i + 1], (u64)(nregs - i - 1) * sizeof *regs);
-            nregs--;
-            if (!all_of_obj) break;             /* sai um registro por chamada, o mais recente (como no Cocoa) */
-        }
-        unlock();
-        for (int i = 0; i < nd; i++) objc_release(dead[i]);
-        for (int i = 0; i < nv; i++) free(deadv[i]);
-    } while (all_of_obj && (nd + 2 + KVO_MAXDEPS > 64 || nv >= 16));
+/* removeObserver: tira um registro por chamada, o mais recente (como no Cocoa), com a árvore dele */
+void cx_kvo_remove_ctx(id self, SEL c, id obs, id path, void *ctx) {
+    (void)c;
+    u32 rid = 0;
+    lock();
+    for (int i = nregs - 1; i >= 0 && !rid; i--)
+        if (!regs[i].parent && regs[i].obj == self && regs[i].obs == obs && str_eq(regs[i].rpath, path) && (!ctx || regs[i].ctx == ctx))
+            rid = regs[i].id;
+    unlock();
+    if (rid) drop(D_ROOT, rid, 0, 0);
 }
-
-void cx_kvo_remove_ctx(id self, SEL c, id obs, id path, void *ctx) { (void)c; drop(self, obs, path, ctx, 0); }
 void cx_kvo_remove(id self, SEL c, id obs, id path) { cx_kvo_remove_ctx(self, c, obs, path, 0); }
 
-/* o objeto observado morreu: os registros dele saem (chamado pelo dealloc do NSObject) */
+/* o objeto morreu: saem os registros que ele observava, os nós que estavam nele e os descendentes (chamado pelo
+ * dealloc do NSObject) */
 void cx_kvo_forget(id self) {
     if (!nregs) return;
-    drop(self, 0, 0, 0, 1);
+    int hit = 0;
+    lock();
+    for (int i = 0; i < nregs && !hit; i++) hit = regs[i].obj == self || regs[i].robj == self;
+    unlock();
+    if (hit) drop(D_OBJ, 0, 0, self);
 }
 
 static id kvo_info(id self, SEL c) { (void)self; (void)c; return 0; }

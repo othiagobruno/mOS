@@ -78,6 +78,58 @@ static NSString *fmt(id v) {
 }
 @end
 
+
+/* caminhos de vários níveis: pessoa.endereco.pais.nome */
+@interface Pais : NSObject
+@property (copy) NSString *nome;
+@end
+@implementation Pais
+@end
+@interface Endereco : NSObject
+@property (copy) NSString *rua, *cidade;
+@property (strong) Pais *pais;
+@property (strong) NSMutableArray *linhas;
+@end
+@implementation Endereco
+@end
+typedef struct { int a, b, c, d, e, f; } Trio;
+@interface Morador : NSObject
+@property (strong) Endereco *endereco;
+@property (readonly) NSString *cidadeNatal, *paisNatal;
+@property NSRange faixa;
+@property NSRect quadro;
+@property NSPoint ponto;
+@property NSSize tamanho;
+@property Trio trio;
+@property NSInteger valor;
+- (void)poeValor:(NSInteger)v;
+@end
+@implementation Morador
+- (void)poeValor:(NSInteger)v { _valor = v; }
+- (NSString *)cidadeNatal { return self.endereco.cidade; }
++ (NSSet *)keyPathsForValuesAffectingCidadeNatal { return [NSSet setWithObject:@"endereco.cidade"]; }
+- (NSString *)paisNatal { return self.endereco.pais.nome; }
++ (NSSet *)keyPathsForValuesAffectingPaisNatal { return [NSSet setWithObject:@"endereco.pais.nome"]; }
+@end
+static Endereco *novo_end(NSString *rua, NSString *cid, NSString *pais) {
+    Endereco *e = [Endereco new]; e.rua = rua; e.cidade = cid; e.pais = [Pais new]; e.pais.nome = pais;
+    e.linhas = [NSMutableArray arrayWithObject:@"l0"];
+    return e;
+}
+static Trio trio(int x) { Trio t = { x, x + 1, x + 2, x + 3, x + 4, x + 5 }; return t; }
+
+/* duas threads com will/did intercalados na mesma chave: a pilha de mudanças é de cada thread */
+static dispatch_semaphore_t s1, s2;
+static void thread_dois(Morador *m) {
+    dispatch_semaphore_wait(s2, DISPATCH_TIME_FOREVER);
+    [m willChangeValueForKey:@"valor"];
+    [m poeValor:3];
+    dispatch_semaphore_signal(s1);
+    dispatch_semaphore_wait(s2, DISPATCH_TIME_FOREVER);
+    [m didChangeValueForKey:@"valor"];
+    dispatch_semaphore_signal(s1);
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         if (argc > 1 && !strcmp(argv[1], "mos")) cx_kvo_init([NSObject class]);
@@ -224,6 +276,92 @@ int main(int argc, char **argv) {
         [p willChangeValueForKey:@"apelido"]; [p didChangeValueForKey:@"apelido"];
         [p removeObserver:a forKeyPath:@"apelido"];
         [p willChangeValueForKey:@"apelido"]; [p didChangeValueForKey:@"apelido"];
+        printf("16 caminho de dois e de três níveis\n");
+        Morador *m = [Morador new];
+        m.endereco = novo_end(@"R1", @"C1", @"P1");
+        [m addObserver:a forKeyPath:@"endereco.rua" options:NSKeyValueObservingOptionNew | NSKeyValueObservingOptionOld | NSKeyValueObservingOptionPrior context:(void *)1];
+        [m addObserver:b forKeyPath:@"endereco.pais.nome" options:NSKeyValueObservingOptionNew | NSKeyValueObservingOptionOld context:(void *)2];
+        m.endereco.rua = @"R2";
+        m.endereco.pais.nome = @"P2";
+        Endereco *velho = m.endereco;
+        m.endereco = novo_end(@"R3", @"C3", @"P3");
+        velho.rua = @"Rv"; velho.pais.nome = @"Pv";
+        m.endereco.rua = @"R4";
+        Pais *pv = m.endereco.pais;
+        m.endereco.pais = [Pais new];
+        pv.nome = @"Px";
+        m.endereco.pais.nome = @"P5";
+        m.endereco = nil;
+        velho.rua = @"Rw";
+        m.endereco = velho;
+        velho.pais.nome = @"P6";
+        [m.endereco willChangeValueForKey:@"rua"]; [m.endereco didChangeValueForKey:@"rua"];
+        [m removeObserver:a forKeyPath:@"endereco.rua"];
+        velho.rua = @"R7";
+        velho.pais.nome = @"P7";
+        [m removeObserver:b forKeyPath:@"endereco.pais.nome" context:(void *)2];
+        velho.pais.nome = @"P8";
+
+        printf("17 índices no fim de um caminho\n");
+        [m addObserver:a forKeyPath:@"endereco.linhas" options:NSKeyValueObservingOptionNew | NSKeyValueObservingOptionOld context:0];
+        ix = [NSIndexSet indexSetWithIndex:1];
+        [m.endereco willChange:NSKeyValueChangeInsertion valuesAtIndexes:ix forKey:@"linhas"];
+        [m.endereco.linhas addObject:@"l1"];
+        [m.endereco didChange:NSKeyValueChangeInsertion valuesAtIndexes:ix forKey:@"linhas"];
+        [m removeObserver:a forKeyPath:@"endereco.linhas"];
+
+        printf("18 keyPathsForValuesAffecting com caminho de vários níveis\n");
+        [m addObserver:a forKeyPath:@"cidadeNatal" options:NSKeyValueObservingOptionNew | NSKeyValueObservingOptionOld context:0];
+        [m addObserver:b forKeyPath:@"paisNatal" options:NSKeyValueObservingOptionNew | NSKeyValueObservingOptionOld | NSKeyValueObservingOptionPrior context:0];
+        m.endereco.cidade = @"C8";
+        m.endereco.pais.nome = @"P9";
+        velho = m.endereco;
+        m.endereco = novo_end(@"R9", @"C9", @"P10");
+        velho.cidade = @"Cv"; velho.pais.nome = @"Pv";
+        m.endereco.cidade = @"C10";
+        m.endereco.pais = [Pais new];
+        m.endereco.pais.nome = @"P11";
+        [m removeObserver:a forKeyPath:@"cidadeNatal"];
+        [m removeObserver:b forKeyPath:@"paisNatal"];
+        m.endereco.cidade = @"C11";
+
+        printf("19 setter com struct\n");
+        [m addObserver:a forKeyPath:@"faixa" options:NSKeyValueObservingOptionNew | NSKeyValueObservingOptionOld context:0];
+        [m addObserver:a forKeyPath:@"quadro" options:NSKeyValueObservingOptionNew | NSKeyValueObservingOptionOld context:0];
+        [m addObserver:a forKeyPath:@"ponto" options:NSKeyValueObservingOptionNew context:0];
+        [m addObserver:a forKeyPath:@"tamanho" options:NSKeyValueObservingOptionNew context:0];
+        [m addObserver:a forKeyPath:@"trio" options:NSKeyValueObservingOptionNew | NSKeyValueObservingOptionOld context:0];
+        m.faixa = NSMakeRange(3, 4);
+        m.quadro = NSMakeRect(1, 2, 3, 4);
+        m.quadro = NSMakeRect(5.5, 6, 7, 8.25);
+        m.ponto = NSMakePoint(9, 10);
+        m.tamanho = NSMakeSize(11, 12);
+        m.trio = trio(1);
+        m.trio = trio(7);
+        printf("  lidos: faixa=%s quadro=%s ponto=%s tamanho=%s trio=%d,%d,%d,%d,%d,%d\n", NSStringFromRange(m.faixa).UTF8String,
+               NSStringFromRect(m.quadro).UTF8String, NSStringFromPoint(m.ponto).UTF8String, NSStringFromSize(m.tamanho).UTF8String,
+               m.trio.a, m.trio.b, m.trio.c, m.trio.d, m.trio.e, m.trio.f);
+        [m removeObserver:a forKeyPath:@"faixa"];
+        [m removeObserver:a forKeyPath:@"quadro"];
+        [m removeObserver:a forKeyPath:@"ponto"];
+        [m removeObserver:a forKeyPath:@"tamanho"];
+        [m removeObserver:a forKeyPath:@"trio"];
+        m.faixa = NSMakeRange(0, 1);
+
+        printf("20 pilha de mudanças por thread\n");
+        m.valor = 1;
+        [m addObserver:a forKeyPath:@"valor" options:NSKeyValueObservingOptionNew | NSKeyValueObservingOptionOld context:0];
+        s1 = dispatch_semaphore_create(0); s2 = dispatch_semaphore_create(0);
+        NSThread *t = [[NSThread alloc] initWithBlock:^{ thread_dois(m); }];
+        [t start];
+        [m willChangeValueForKey:@"valor"];
+        [m poeValor:2];
+        dispatch_semaphore_signal(s2);
+        dispatch_semaphore_wait(s1, DISPATCH_TIME_FOREVER);
+        [m didChangeValueForKey:@"valor"];
+        dispatch_semaphore_signal(s2);
+        dispatch_semaphore_wait(s1, DISPATCH_TIME_FOREVER);
+        [m removeObserver:a forKeyPath:@"valor"];
         printf("fim\n");
     }
     return 0;
