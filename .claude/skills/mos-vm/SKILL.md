@@ -21,13 +21,16 @@ sua VM (`mcp-<pid>`). Se não, use a linha de comando `tools/mosctl.py` com um `
 3. `mos_boot`, e no fim `mos_parar`. Nada grava na imagem; várias VMs rodam ao mesmo tempo.
 4. `mos_abrir` (exec ou nome do app; caminho ou URL vai pelo Launch Services), depois `mos_esperar` com o app ou o
    título. Não espere tempo fixo.
-5. `mos_janelas` dá id, quadro e conteúdo. `mos_clicar` usa coordenadas relativas ao **conteúdo** da janela (abaixo da
+5. Para achar um botão, use `mos_ax` (controles com rótulo e retângulo, textos soltos) ou clique direto pelo rótulo com
+   `mos_tocar(janela, "OK")`. Use a captura só para conferir o visual. Para uma passada por todos os apps do sistema,
+   `mos_smoke` (~2,8 s por app no TCG).
+6. `mos_janelas` dá id, quadro e conteúdo. `mos_clicar` usa coordenadas relativas ao **conteúdo** da janela (abaixo da
    barra de título). Numa captura recortada com `mos_captura(janela)`, o ponto da imagem vira
    `(x, y - (conteudo.y - quadro.y))`.
-6. `mos_texto` digita na janela com foco: clique no campo antes. `mos_tecla` faz atalhos (`cmd+q`, `ctrl+cmd+q`, `ret`).
-7. `mos_captura` espera a entrada chegar à tela antes de capturar. Recorte pela janela sempre que der: a imagem fica
+7. `mos_texto` digita na janela com foco: clique no campo antes. `mos_tecla` faz atalhos (`cmd+q`, `ctrl+cmd+q`, `ret`).
+8. `mos_captura` espera a entrada chegar à tela antes de capturar. Recorte pela janela sempre que der: a imagem fica
    menor.
-8. `mos_serial` com `grep` (`appguard`, `pânico`, `SIGSEGV`, `dyld`) para ver falhas. Numa VM restaurada do snapshot o
+9. `mos_serial` com `grep` (`appguard`, `pânico`, `SIGSEGV`, `dyld`) para ver falhas. Numa VM restaurada do snapshot o
    log começa vazio: só aparece o que aconteceu depois do boot.
 
 ## Cuidados

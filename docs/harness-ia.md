@@ -5,8 +5,8 @@ para achar cada botão e só pode esperar um tempo fixo. O **mosctl** dá a um a
 server tem: a lista de janelas com id, app, título, quadro e foco. Com ela, o agente abre apps por nome, clica em
 coordenadas relativas ao conteúdo de uma janela e espera uma janela aparecer ou sumir.
 
-Fases prontas: 1 (canal de controle e `mosctl.py`), 2 (snapshot do desktop pronto, boot em ~1 s) e 3 (servidor MCP e a
-skill `mos-vm`). A seguinte (árvore de controles, cenários e smoke test de todos os apps) está no fim.
+Fases prontas: 1 (canal de controle e `mosctl.py`), 2 (snapshot do desktop pronto, boot em ~1 s), 3 (servidor MCP e a
+skill `mos-vm`) e 4 (árvore de controles `ax`, `tocar` por rótulo e smoke test dos apps do sistema).
 
 ## Peças
 
@@ -112,17 +112,28 @@ Qualquer comando que não é do harness vai direto para o mOS (`tools/mosctl.py 
 | `tecla <combo>` | ex.: `cmd+q`, `cmd+shift+n`, `ret`, `esc`, `tab`, `bs`, `cima`, `f3`, `a` |
 | `texto <utf-8>` | digita cada caractere pelo código Unicode, sem passar pelo leiaute do teclado (`ç` e acentos saem certos) |
 | `ocioso` | `true` quando toda a entrada enfileirada já foi entregue e passaram 80 ms (alguns quadros) desde o último evento, para a captura já mostrar o efeito |
+| `ax <id>` | árvore de controles da janela, lida numa pintura: `controles` (id do widget, x, y, w, h e o texto desenhado dentro) e `textos` soltos com a posição, no mesmo espaço do `clicar` |
 
 Nas coordenadas, `id` 0 quer dizer tela inteira. Com o id de uma janela, `x` e `y` são relativos ao canto superior
-esquerdo do conteúdo dela (abaixo da barra de título), o mesmo espaço do `ui_t.mx/my` que os apps recebem.
+esquerdo do retângulo `conteudo` dela (o `wm_content_rect`). Numa janela com barra de ferramentas unificada (a
+Calculadora, por exemplo) o conteúdo começa no topo do quadro; o `ax` já devolve os controles nesse espaço.
+
+**Como o `ax` lê os controles.** Os widgets do mOS são de modo imediato: não existe árvore guardada. O `ax` aponta
+`g_ax_surf` para a superfície da janela e pede uma pintura. Durante ela, `text_draw_n` (`kernel/gfx/font.c`) anota cada
+texto e `behave` (`kernel/ui/widgets.c`) anota cada controle clicável. A resposta sai no laço seguinte. Fora do comando,
+o ponteiro é nulo e o custo nos dois ganchos é uma comparação. O texto que cai dentro de um controle vira o rótulo dele.
+Controles desabilitados não passam pelo `behave` e não aparecem. Apps do macOS (Mach-O) desenham pelo libSystem, não
+pelo `ui_t`: deles o `ax` só pega o texto que chega ao `text_draw_n` do kernel.
 
 ### Comandos do harness
 
 | Comando | O que faz |
 |---|---|
-| `esperar [--app A] [--titulo T] [--sumir] [--timeout S]` | repete `janelas` a cada 200 ms até uma janela bater (app ou exec igual, título contendo T) ou, com `--sumir`, até nenhuma bater |
+| `esperar [--app A] [--titulo T] [--sumir] [--timeout S]` | repete `janelas` a cada 50 ms até uma janela bater (app ou exec igual, título contendo T) ou, com `--sumir`, até nenhuma bater |
 | `captura ARQ.png [--janela ID]` | espera a entrada esvaziar, faz `screendump` pelo QMP e grava PNG; com `--janela`, recorta o quadro dela |
 | `serial [-n N] [--grep RE]` | o fim do log serial da VM (procure `appguard:`, `pânico`, `SIGSEGV`) |
+| `tocar <id> <texto> [--direito\|--duplo]` | faz o `ax` e clica no centro do controle cujo rótulo é o texto (igual primeiro, depois contendo; sem controle, um texto solto) |
+| `smoke [--apps a,b] [--pular a,b] [--timeout S] [--capturas DIR]` | abre cada app do registro que não está rodando, espera a janela nova, faz o `ax`, procura `appguard`/pânico/`SIGSEGV` no serial que entrou nesse intervalo e fecha (força se precisar). Uma linha por app no stderr; no fim, o placar |
 | `roteiro ARQ` | um passo por linha (comandos do mOS e do harness, `dormir <ms>`, `ocioso`); para no primeiro que falha |
 
 ### Exemplo de roteiro
@@ -152,7 +163,11 @@ Code pede para aprovar o servidor do projeto; depois disso, toda sessão aberta 
 | `mos_clicar`, `mos_arrastar`, `mos_rolar`, `mos_tecla`, `mos_texto` | os comandos de entrada |
 | `mos_janela_acao` | `fechar`, `focar`, `sair`, `forcar-sair` |
 | `mos_captura` | `captura`, e devolve a imagem PNG na própria resposta (além do arquivo em `build/harness/capturas/`) |
+| `mos_ax`, `mos_tocar`, `mos_smoke` | `ax`, `tocar`, `smoke` |
 | `mos_serial`, `mos_roteiro` | `serial`, `roteiro` (os passos vão no argumento, um por linha) |
+
+O servidor reaproveita a conexão com a VM entre as chamadas (os eventos não se perdem entre elas) e a refaz quando uma
+chamada falha ou a VM para.
 
 Cada processo do servidor (uma sessão) usa a VM `mcp-<pid>`, a não ser que a chamada passe `nome`. O servidor só usa a
 biblioteca padrão do Python e fala o protocolo com o handshake `initialize` (versões até 2025-11-25); um cliente das
@@ -173,6 +188,16 @@ m.ocioso()
 ```
 
 ## O que foi medido
+
+**Fase 4** (2026-12-14, mesmo Mac, QEMU/TCG, kernel compilado sozinho sobre o `build/esp` de 12-13): pelo servidor MCP,
+`mos_tocar` em `9`, `×`, `9`, `=` na Calculadora achou os quatro botões pelo rótulo e o `mos_ax` seguinte leu `9×9` e
+`81` no visor (cada `tocar` levou 0,25 a 0,58 s; o `ax` sozinho, 0,15 a 0,56 s, quase tudo a pintura no TCG).
+`mos_smoke` passou pelos 50 apps do registro que não rodam no boot em 139 s: 47 abriram janela, pintaram (o `ax` deu
+controles e textos), não deixaram `appguard`/pânico/`SIGSEGV` no serial e fecharam sem `forcar-sair`; 3 deram
+`sem-janela` (ver "O que ainda não faz"). A abertura domina: 1,2 s por app em média. Outras medidas: captura da tela
+inteira em 0,04 s (o QEMU grava o PNG), recortada por janela em 0,013 s; `mos_parar` em 0,11 s (antes 5,7 s dentro do
+servidor, porque o QEMU filho virava zumbi). Fora: os apps de terceiros (`/Volumes/MOS-APPS`) e as `NSView` dos apps do
+macOS no `ax`.
 
 **Fase 3** (2026-12-14, mesmo Mac): o servidor conversado por stdin/stdout num script, como um cliente faria.
 `server/discover` deu -32601, `initialize` negociou 2025-11-25, `tools/list` deu as 18 ferramentas, e a sequência
@@ -212,8 +237,12 @@ Observações dessas rodadas, ainda não explicadas:
 - **Modificadores**: o `tecla` põe os modificadores em `input_event_t.mods`, que é o que o window server e os atalhos de
   menu leem. As poucas leituras de `input_mods()` (estado físico do teclado, ex.: ⌥-clique no botão verde) não veem o
   modificador sintético.
-- **Conteúdo das janelas**: o canal dá o quadro, não a árvore de controles. Para achar um botão ainda é preciso uma
-  captura. A árvore de acessibilidade (rótulos dos controles do `ui_t` e das `NSView` dos apps do macOS) é a fase 4.
+- **Árvore dos apps do macOS**: o `ax` vê os widgets do `ui_t` (apps nativos). As `NSView` dos apps Mach-O não passam
+  pelo `behave`; deles só aparece o texto que chega ao `text_draw_n` do kernel, se chegar.
+- **Apps sem janela no smoke**: Pré-Visualização sem arquivo, Instalar mOS (só no modo Live) e Captura de Tela (barra
+  de captura, não janela) dão `sem-janela`. É o comportamento deles, não uma falha.
+- **Apps de terceiros no smoke**: o `smoke` percorre o registro de apps do sistema; os `.app` de `/Volumes/MOS-APPS`
+  ainda se abrem um a um com `abrir <caminho>`.
 - **Vários monitores**: a captura é do monitor do QEMU; com um monitor só, as coordenadas de `janelas` são as da captura.
 - **Serial depois do snapshot**: numa VM restaurada, o `serial.log` começa vazio. As mensagens do boot (ex.: `mosctl:
   canal de controle na COM2`) ficaram no log de quando o snapshot foi feito.
@@ -225,5 +254,5 @@ Observações dessas rodadas, ainda não explicadas:
 1. ~~canal de controle e `mosctl.py`~~ (este documento)
 2. ~~snapshot do desktop pronto~~ (acima)
 3. ~~servidor MCP e skill~~ (acima)
-4. **árvore de controles** no canal (`ax <id>`), cenários com verificação de captura e um smoke test que abre cada app
-   do registro e de `/Volumes/MOS-APPS`, espera a janela, captura, fecha e procura `appguard`/pânico no serial
+4. ~~árvore de controles, `tocar` e smoke test dos apps do sistema~~ (acima)
+5. smoke dos `.app` de `/Volumes/MOS-APPS` e árvore das `NSView` (apps do macOS)
