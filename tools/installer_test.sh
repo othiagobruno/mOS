@@ -192,6 +192,26 @@ check(rc == 1 and 'Precisa do 14; este volume tem 13.5' in out, 'Distribution co
 pk = js_pkg('js-moderno13.pkg', dist_js(modern + '<volume-check script="moderno(\'13.0\')"/>', CH, ''))
 rc, out = run(inst, '-pkg', pk, '-target', vol13)
 check(rc == 0, 'Distribution com regex/arrow/template/new aceita o 13.5: ' + out)
+# system.applications: um app em execução (cópia do sleep dentro de um .app) faz o installation-check recusar
+if sys.platform == 'darwin':
+    import time
+    app = D + '/Rodando.app'
+    os.makedirs(app + '/Contents/MacOS')
+    open(D + '/dorme.c', 'w').write('#include <unistd.h>\n#include <stdlib.h>\nint main(int c, char **v) { sleep(c > 1 ? atoi(v[1]) : 1); return 0; }\n')
+    subprocess.run(['cc', D + '/dorme.c', '-o', app + '/Contents/MacOS/rodando'], check=True)   # cópia do /bin/sleep perde a assinatura
+    plistlib.dump({'CFBundleIdentifier': 'com.mos.teste.rodando', 'CFBundleName': 'Rodando'}, open(app + '/Contents/Info.plist', 'wb'))
+    chk = """<script>function fechado() { var l = system.applications.fromIdentifier('com.mos.teste.rodando');
+      if (l.length) { var a = system.applications.fromPID(l[0].pid); my.result.message = 'Feche ' + a.CFBundleName + ' (' + a.bundleIdentifier + ')'; return false; }
+      return system.applications.all().every(x => x.bundleIdentifier != 'com.mos.teste.rodando'); }</script>
+<installation-check script="fechado()"/>"""
+    pk = js_pkg('js-apps.pkg', dist_js(chk, CH, ''))
+    pr = subprocess.Popen([app + '/Contents/MacOS/rodando', '30'])
+    time.sleep(0.3)
+    rc, out = run(inst, '-pkg', pk, '-target', vjs)
+    check(rc == 1 and 'Feche Rodando (com.mos.teste.rodando)' in out, 'system.applications vê o app aberto: ' + out)
+    pr.kill(); pr.wait()
+    rc, out = run(inst, '-pkg', pk, '-target', vjs)
+    check(rc == 0, 'system.applications sem o app aberto instala: ' + out)
 # pkg-ref active, escolha desabilitada que -applyChoiceChangesXML não muda, aviso (Warning) e erro de sintaxe
 CH2 = ('<choices-outline><line choice="base"/><line choice="extra"/></choices-outline>\n'
        '<choice id="base" title="Base" enabled="system.compareVersions(\'1\', \'2\') &gt; 0"><pkg-ref id="com.mos.teste.js"/></choice>\n'

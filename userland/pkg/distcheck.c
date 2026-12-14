@@ -13,8 +13,8 @@
  *   allow-external-scripts), system.applications.fromIdentifier/fromPID/all, system.ioregistry.*;
  *   my.target (mountpoint, systemVersion, availableKilobytes, receiptForIdentifier(id)), my.result (type, title,
  *   message), my.choice (a escolha avaliada), choices.<id>.
- * Limites (stub honesto, ver docs/pkg-instalador.md): system.applications não enumera processos (fromIdentifier
- * devolve null, all() []), system.ioregistry devolve vazio, e de um plist binário plistAtPath/bundleAtPath só leem o dicionário de
+ * system.applications enumera os processos (proc_listpids) e devolve os que rodam de dentro de um .app.
+ * Limites (stub honesto, ver docs/pkg-instalador.md): system.ioregistry devolve vazio, e de um plist binário plistAtPath/bundleAtPath só leem o dicionário de
  * cima com valores simples (string, número, booleano).
  * Incluído só por userland/cli-macos/installer.c, depois de pkgengine.c.
  */
@@ -25,6 +25,7 @@
 #include <sys/utsname.h>
 #ifdef __APPLE__
 #include <sys/sysctl.h>
+#include <libproc.h>
 #endif
 
 typedef struct {
@@ -336,6 +337,60 @@ static jv s_run(js *J, jv self, jv *a, int n) {
 static jv s_null(js *J, jv self, jv *a, int n) { (void)J; (void)self; (void)a; (void)n; return jnull(); }
 static jv s_empty(js *J, jv self, jv *a, int n) { (void)self; (void)a; (void)n; return jobjv(jnewarr(J)); }
 
+/* ------------------------------------------------------------------------ system.applications */
+/* Os processos vêm de proc_listpids/proc_pidpath (libproc; no mOS, a lista de processos do kernel). Um processo
+ * conta como aplicativo quando o executável está em <bundle>.app/Contents/MacOS/; o dicionário traz pid,
+ * processIdentifier, bundleIdentifier/CFBundleIdentifier, CFBundleName, bundlePath e executablePath. */
+static jv dc_app_of(js *J, int pid) {
+#ifdef __APPLE__
+    char path[PROC_PIDPATHINFO_MAXSIZE];
+    if (proc_pidpath(pid, path, sizeof path) <= 0) return jnull();
+    char *m = strstr(path, ".app/Contents/MacOS/");
+    if (!m) return jnull();
+    char bundle[PROC_PIDPATHINFO_MAXSIZE], ip[PROC_PIDPATHINFO_MAXSIZE + 32], id[256] = "", nm[256] = "";
+    snprintf(bundle, sizeof bundle, "%.*s", (int)(m + 4 - path), path);
+    snprintf(ip, sizeof ip, "%s/Contents/Info.plist", bundle);
+    if (!plist_file_get(ip, "CFBundleIdentifier", id, sizeof id)) return jnull();
+    plist_file_get(ip, "CFBundleName", nm, sizeof nm);
+    jo *o = jnewo(J);
+    jset(J, o, "pid", jnum(pid));
+    jset(J, o, "processIdentifier", jnum(pid));
+    jset(J, o, "bundleIdentifier", jsv(jstr(J, id)));
+    jset(J, o, "CFBundleIdentifier", jsv(jstr(J, id)));
+    if (nm[0]) jset(J, o, "CFBundleName", jsv(jstr(J, nm)));
+    jset(J, o, "bundlePath", jsv(jstr(J, bundle)));
+    jset(J, o, "executablePath", jsv(jstr(J, path)));
+    return jobjv(o);
+#else
+    (void)J; (void)pid;
+    return jnull();
+#endif
+}
+/* todos os aplicativos em execução; com 'id', só os desse bundle id */
+static jv dc_apps(js *J, const char *id) {
+    jo *r = jnewarr(J);
+#ifdef __APPLE__
+    int cap = 4096;
+    pid_t *pids = calloc((size_t)cap, sizeof *pids);
+    if (!pids) return jobjv(r);
+    int bytes = proc_listpids(PROC_ALL_PIDS, 0, pids, cap * (int)sizeof *pids);
+    for (int i = 0; bytes > 0 && i < bytes / (int)sizeof *pids; i++) {
+        if (pids[i] <= 0) continue;
+        jv a = dc_app_of(J, pids[i]);
+        if (a.t != JO) continue;
+        if (id && strcmp(jtostr(J, getprop(J, a, "bundleIdentifier")), id)) continue;
+        jarr_push(J, r, a);
+    }
+    free(pids);
+#else
+    (void)id;
+#endif
+    return jobjv(r);
+}
+static jv s_apps_all(js *J, jv self, jv *a, int n) { (void)self; (void)a; (void)n; return dc_apps(J, 0); }
+static jv s_apps_id(js *J, jv self, jv *a, int n) { (void)self; return dc_apps(J, args(J, a, n, 0, "")); }
+static jv s_apps_pid(js *J, jv self, jv *a, int n) { (void)self; return n ? dc_app_of(J, (int)jtonum(J, a[0])) : jnull(); }
+
 /* ------------------------------------------------------------------------ my.target */
 static jv t_receipt(js *J, jv self, jv *a, int n) {
     (void)self;
@@ -390,9 +445,9 @@ static js *dc_new(dhost *h) {
     jset_fn(J, files, "plistAtPath", s_plist_at);
     jset(J, sys, "files", jobjv(files));
     jo *apps = jnewo(J);
-    jset_fn(J, apps, "fromIdentifier", s_null);
-    jset_fn(J, apps, "fromPID", s_null);
-    jset_fn(J, apps, "all", s_empty);
+    jset_fn(J, apps, "fromIdentifier", s_apps_id);
+    jset_fn(J, apps, "fromPID", s_apps_pid);
+    jset_fn(J, apps, "all", s_apps_all);
     jset(J, sys, "applications", jobjv(apps));
     jo *io = jnewo(J);
     jset_fn(J, io, "fromPath", s_null);
