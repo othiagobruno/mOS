@@ -17,6 +17,7 @@
 #include <CoreGraphics/CoreGraphics.h>
 #include <CoreMedia_mos.h>
 #include <simd/simd.h>
+#import <CoreML_mos.h>
 
 #define VNMOS_SEMERRO __attribute__((swift_error(none)))
 
@@ -53,9 +54,8 @@ typedef CF_CLOSED_ENUM(uint32_t, CGImagePropertyOrientation) {
 @end
 @interface AVDepthData : NSObject
 @end
-/* CoreML: MLModel, MLFeatureProvider, MLFeatureValue e MLMultiArray vêm do módulo do CoreML do mOS
- * (../../CoreML/include); VNCoreMLModel e VNCoreMLRequest (vision_req2.c) respondem VNErrorUnsupportedRequest ao rodar */
-#import <CoreML_mos.h>
+/* CoreML: MLModel, MLFeatureProvider, MLFeatureValue e MLMultiArray vêm do módulo do CoreML do mOS (CoreML_mos.h,
+ * importado no topo); VNCoreMLModel e VNCoreMLRequest (vision_req2.c) respondem VNErrorUnsupportedRequest ao rodar */
 
 /* as funções C abaixo seguem a regra Create/Get do CoreFoundation (o Swift gerencia os objetos devolvidos) */
 #pragma clang arc_cf_code_audited begin
@@ -327,7 +327,7 @@ extern NSString *const VNErrorDomain;
 typedef void (^VNRequestCompletionHandler)(id request, NSError *_Nullable error);
 
 /* VNComputeStage (vision_geom.c) */
-typedef NSString *VNComputeStage NS_TYPED_ENUM;
+typedef NSString *VNComputeStage NS_STRING_ENUM;
 extern VNComputeStage const VNComputeStageMain;
 extern VNComputeStage const VNComputeStagePostProcessing;
 @interface VNRequest : NSObject

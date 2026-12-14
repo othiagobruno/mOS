@@ -40,7 +40,7 @@ public protocol QuestionTopic: Decodable, Encodable {
 }
 
 public struct CommunicationHandle: Hashable, Codable, Sendable {
-    public enum Kind: Codable {
+    public enum Kind: Codable, Sendable {   // Sendable é marcador: não muda o ABI
         case phoneNumber
         case emailAddress
         case custom

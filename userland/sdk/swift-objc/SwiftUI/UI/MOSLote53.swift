@@ -10,6 +10,7 @@ public import Foundation
 public import OpenSwiftUICore
 public import UniformTypeIdentifiers
 public import CoreTransferable
+public import AppKit
 
 @available(macOS 14.0, *)
 extension DynamicTableRowContent {

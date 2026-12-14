@@ -11,6 +11,7 @@
 //  - EnvironmentValues.buttonSizing fica em .automatic: o modificador buttonSizing(_:) do mOS ainda não grava nada.
 public import Foundation
 public import CoreGraphics
+public import AppKit
 
 @available(macOS 26.0, *)
 extension EdgeInsets {

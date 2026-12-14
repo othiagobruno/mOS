@@ -14,7 +14,7 @@
  *    no texto do runtime = interpretador, helper, despachante ou tradução (J.lock desta thread). Fora do bloco, o pc
  *    guest vem do primeiro endereço de retorno da pilha do host que cai num bloco (helper chamado pelo código gerado),
  *    ou de c->pc.
- * Histogramas: pc guest da thread principal, pc guest das outras, rip do runtime da principal (deslocamento no
+ * Histogramas (sem as amostras de tradução, que não são tempo do código guest): pc guest da thread principal, pc guest das outras, rip do runtime da principal (deslocamento no
  * a64rt.mos, para o nm) e syscalls da principal. Nada disso roda com o perfil desligado: o custo é um teste de
  * rt_perfil_ms no JIT_WP e na publicação do W^X, e um de prof_on nos helpers do interpretador (jit_core.c).
  */
@@ -38,6 +38,7 @@ typedef struct { long tid; u64 c[C_N], ult[C_N]; } thr_st;
 
 static struct {
     hist hm, ho, hr, hs;                       /* principal, outras, rip do runtime (principal), syscalls (principal) */
+    hist hc;                                   /* principal parada no rt_sys: quem chamou (1º e 2º endereço de retorno do runtime) */
     thr_st *st;
     u64 amostras, t0, prox;
     long pid;
@@ -99,6 +100,20 @@ static u64 guest_pc_fora(rt_thread_t *T, u64 rsp) {
     return T->cpu.pc;
 }
 
+/* syscall do próprio runtime (trava ocupada, proteção de página, consulta de arquivo...): os dois primeiros endereços
+ * de retorno do texto do runtime na pilha do host, a partir do rsp (o rt_sys é folha: [rsp] é quem chamou). A chave
+ * junta os dois deslocamentos (32 bits cada). */
+static void chamadores(rt_thread_t *T, u64 rsp) {
+    u64 top = (u64)T + A64RT_HSTACK, r[2] = {0, 0};
+    int n = 0;
+    if (rsp < (u64)T || rsp >= top || (rsp & 7)) return;
+    for (u64 a = rsp; a + 8 <= top && a < rsp + 4096 && n < 2; a += 8) {
+        u64 v = *(volatile u64 *)a;
+        if (v > rt_text_lo && v < rt_text_hi) r[n++] = v - rt_text_lo;
+    }
+    hist_add(&P.hc, (r[0] & 0xffffffffULL) | r[1] << 32);
+}
+
 static void amostra(rt_thread_t *T, int slot, int principal) {
     thr_st *s = &P.st[slot < PF_THR ? slot : PF_THR - 1];
     s->tid = T->tid;
@@ -130,8 +145,11 @@ static void amostra(rt_thread_t *T, int slot, int principal) {
         else if (w == A64_JW_STUB) { s->c[C_STUB]++; hist_add(hg, T->cpu.pc); }
         else if (rip >= rt_text_lo && rip < rt_text_hi) {
             s->c[w == A64_JW_TRADUZ ? C_TRAD : C_RT]++;
-            hist_add(hg, w == A64_JW_TRADUZ ? T->cpu.pc : guest_pc_fora(T, rsp));
-            if (principal) hist_add(&P.hr, rip - rt_text_lo);
+            if (w != A64_JW_TRADUZ) hist_add(hg, guest_pc_fora(T, rsp));   /* a tradução não é tempo do código guest */
+            if (principal) {
+                hist_add(&P.hr, rip - rt_text_lo);
+                if (rip >= (u64)rt_sys && rip < (u64)rt_sys + 32) chamadores(T, rsp);
+            }
         } else s->c[C_OUTRO]++;
     }
     RS3(SYS_THREADCTL, MOS_THR_RESUME, tid, 0);
@@ -237,6 +255,11 @@ void rt_perfil_dump(const char *quando) {
         static u32 idx[32];
         int n = hist_top(&P.hr, idx, 30);
         for (int i = 0; i < n; i++) rt_log("%s rt +0x%lx %lu\n", pm, P.hr.t[idx[i]].k - 1, P.hr.t[idx[i]].n);
+        n = hist_top(&P.hc, idx, 20);
+        for (int i = 0; i < n; i++) {
+            u64 k = P.hc.t[idx[i]].k - 1;
+            rt_log("%s rt_sys +0x%lx <- +0x%lx %lu\n", pm, k & 0xffffffffULL, k >> 32, P.hc.t[idx[i]].n);
+        }
         n = hist_top(&P.hs, idx, 12);
         for (int i = 0; i < n; i++) rt_log("%s sys %ld %lu\n", pm, (long)(P.hs.t[idx[i]].k - 1) - 0x10000, P.hs.t[idx[i]].n);
     }
@@ -274,8 +297,8 @@ static void perfil_laco(rt_thread_t *self) {
 void rt_perfil_start(void) {
     P.pid = RS0(SYS_GETPID);
     P.st = rt_alloc(sizeof(thr_st) * PF_THR);
-    if (!P.st || !hist_new(&P.hm, 1u << 15) || !hist_new(&P.ho, 1u << 13) || !hist_new(&P.hr, 1u << 13) ||
-        !hist_new(&P.hs, 1u << 9)) {
+    if (!P.st || !hist_new(&P.hm, 1u << 17) || !hist_new(&P.ho, 1u << 13) || !hist_new(&P.hr, 1u << 13) ||
+        !hist_new(&P.hs, 1u << 9) || !hist_new(&P.hc, 1u << 10)) {
         rt_log("a64rt-perfil pid %ld: sem memória para as tabelas; perfil desligado\n", P.pid);
         rt_perfil_ms = 0;
         return;

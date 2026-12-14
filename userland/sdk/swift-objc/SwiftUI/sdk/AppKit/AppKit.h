@@ -305,7 +305,7 @@ typedef NSString *NSAccessibilitySubrole NS_TYPED_EXTENSIBLE_ENUM;
 
 /* tipos do UIKit que o SwiftUI de iOSSupport usa nas assinaturas (ImageRenderer.uiImage, os init(UI...) dos traços,
  * OpenURLOptions): weak_import, como o UIView acima; o SwiftUI acha as classes pelo nome e não liga com o UIKit. */
-__attribute__((weak_import)) @interface UIImage : NSObject
+@interface UIImage (MOSImageRenderer)
 + (UIImage *)imageWithCGImage:(void *)cgImage scale:(CGFloat)scale orientation:(NSInteger)orientation;
 @end
 __attribute__((weak_import)) @interface UISceneOpenURLOptions : NSObject
@@ -316,7 +316,7 @@ __attribute__((weak_import)) @interface UISceneOpenURLOptions : NSObject
 /* BackBoardServices: o processo que pediu a abertura; o mOS não o conhece */
 __attribute__((weak_import)) @interface BSProcessHandle : NSObject
 @end
-typedef NSString *UIContentSizeCategory NS_TYPED_ENUM;
+typedef NSString *UIContentSizeCategory __attribute__((swift_wrapper(enum)));
 typedef NS_ENUM(NSInteger, UITraitEnvironmentLayoutDirection) {
     UITraitEnvironmentLayoutDirectionUnspecified = -1,
     UITraitEnvironmentLayoutDirectionLeftToRight = 0,
