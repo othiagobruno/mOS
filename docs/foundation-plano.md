@@ -341,14 +341,71 @@ e entra na lista de ausentes.
 `docs/foundation-stubs.md` foi regerado pelo `tools/fdn-inventario.py`: 67 stubs (os outros 8 a menos em relação aos 88
 já tinham saído do `sys_zerados.c` em commits de outras frentes).
 
-Stub ou parcial: só o primeiro componente de um caminho `a.b` é interceptado e observado (mudança em `a` notifica quem
-observa `a.b` com kind 1; mudança dentro do objeto `b` não notifica); um caminho com vários níveis em
-`keyPathsForValuesAffecting<Chave>` vale só pelo primeiro componente; setter com argumento struct (`CGRect`...) não é
-interceptado; os proxies `mutableArrayValueForKey:`/`mutableSetValueForKey:` não mandam will/did de índice ou de
-conjunto (não foi conferido o que o proxy do libSystem faz); a pilha de mudanças em curso é global, não por thread;
-`NSKeyValueObservingCustomization` do overlay Swift passa pelo `kvo.c` desde a rodada 5 (seção acima); o KVO por chave do
-`NSUserDefaults` (`foundation.c`) é outro código e não ganhou nada disto.
+Stub ou parcial (até a rodada 4; o que a rodada 5 resolveu está na subseção abaixo): só o primeiro componente de um
+caminho `a.b` era observado; caminho de vários níveis em `keyPathsForValuesAffecting<Chave>` valia só pelo primeiro
+componente; setter com struct não era interceptado; não havia proxy `mutableArrayValueForKey:`/`mutableSetValueForKey:`
+no libSystem; a pilha de mudanças em curso era global. `NSKeyValueObservingCustomization` do overlay Swift passa pelo
+`kvo.c` desde a rodada 5 (seção acima); o KVO por chave do `NSUserDefaults` (`foundation.c`) é outro código e não ganhou
+nada disto.
 
 Não executado: nada rodou na VM nem num app; o libSystem inteiro não foi ligado com o `kvo.c` novo (só o objeto
 compilado; o `tools/libsystem-dupcheck.sh` não acusou definição nova duplicada); o `libsystem_blob.S` não foi
 recompilado; o overlay arm64 não existe e o caminho desses 13 símbolos num processo ARM64 não foi conferido.
+
+### KVO em C, rodada 5 (`c532a1f5`, `5d2a10a3`)
+
+Entrou:
+
+- **Caminhos `a.b.c` de vários níveis** (`kvo.c`): um registro virou uma árvore de nós. A raiz observa `a` no objeto; o
+  resto do caminho vira um nó no valor de `a`, e assim por diante. Quando `a` muda, os nós de baixo são refeitos no
+  valor novo (o valor velho deixa de notificar). Mudança no meio ou no fim chega a quem observa `a.b.c` com kind 1 e o
+  valor do caminho inteiro (`<null>` quando um objeto do meio é `nil`); mudança de índice no último componente
+  (`willChange:valuesAtIndexes:forKey:` no objeto do meio) chega com o kind e os índices dela, como no Cocoa.
+- **`keyPathsForValuesAffecting<Chave>` com caminho de vários níveis**: o caminho vira um elo do nó, refeito quando o
+  primeiro componente muda; o dependente recebe kind 1.
+- **Setter com struct**: até 16 bytes (`NSRange`, `CGPoint`, `CGSize`) e, no arm64, os agregados homogêneos de ponto
+  flutuante (`CGRect` em d0..d3) vão pelo trampolim comum, que agora repassa 4 inteiros e 4 doubles; struct maior que
+  16 bytes (`CGRect` no x86_64, que vai na pilha; struct não homogênea no arm64, que vai por referência) passa por um
+  trampolim do tamanho dela, de 24 a 64 bytes. Tamanho pelo `NSGetSizeAndAlignment`; alinhamento acima de 8, união e
+  vetor não são interceptados.
+- **Pilha de mudanças por thread**: cada entrada guarda o `pthread_self()`, e o did casa com o topo da mesma thread;
+  a pilha passou a ser mexida sob a trava.
+- **Métodos de mutação de coleção interceptados** (`kvo.c`, como o `NSKVONotifying_*`): `insertObject:in<Chave>AtIndex:`,
+  `insert<Chave>:atIndexes:`, `removeObjectFrom<Chave>AtIndex:`, `remove<Chave>AtIndexes:`,
+  `replaceObjectIn<Chave>AtIndex:withObject:`, `replace<Chave>AtIndexes:with<Chave>:` mandam will/did de índice;
+  `add<Chave>Object:`, `add<Chave>:`, `remove<Chave>Object:`, `remove<Chave>:`, `intersect<Chave>:` mandam will/did de
+  conjunto. Respeitam `automaticallyNotifiesObserversForKey:`.
+- **Proxies** (`kvo_colecao.c`, novo): `mutableArrayValueForKey:`, `mutableSetValueForKey:`,
+  `mutableOrderedSetValueForKey:` e as três `...ForKeyPath:` no `NSObject` (antes não existiam no libSystem). O proxy
+  responde `isKindOfClass:` da coleção, lê o valor atual da chave (o resto vai por `forwardingTargetForSelector:`) e
+  escreve pelo caminho do Cocoa: métodos de mutação do objeto; senão `set<Chave>:` com cópia mutável; senão a coleção
+  da variável de instância, no lugar. Nos três caminhos o proxy manda uma notificação de índice ou de conjunto por
+  operação e chama o acessor original sem a interceptação (`cx_kvo_original_imp`), como o Cocoa chama o da classe
+  original: o observador recebe kind 2/3/4 mesmo quando a escrita vai pelo setter. Medido no macOS e copiado:
+  `addObjectsFromArray:`, `removeAllObjects` (de trás para a frente), `removeObject:`/`removeObjectsInArray:` e
+  `removeObjectsInRange:` (o primeiro do intervalo, `len` vezes) dão uma notificação por objeto;
+  `insertObjects:atIndexes:` dá uma só; no conjunto ordenado, objeto repetido dá inserção com índices vazios; no
+  conjunto, `setSet:` dá um kind 4 só e `removeAllObjects` um kind 3 só.
+
+Medido (host macOS, Darwin 27.2, arm64, clang do Xcode, e x86_64 pelo Rosetta): `tools/kvo_hosttest.sh` agora compila
+`kvo.c` e `kvo_colecao.c` e roda nas duas arquiteturas. Os cenários 16 a 26 do `tools/kvo_hosttest.m` (caminho de dois
+e de três níveis com troca do objeto do meio, `nil` no meio e remoção; índices no fim do caminho; dependência de vários
+níveis com `Prior`; setter com `NSRange`, `NSRect`, `NSPoint`, `NSSize` e struct de 24 bytes; duas threads com
+will/did intercalados na mesma chave; os três proxies pelos três caminhos; `mutableArrayValueForKeyPath:` num caminho
+observado) somam-se aos 15 antigos: **290/290 notificações iguais** à Foundation do macOS em arm64 e **290/290** em
+x86_64, linha a linha. `kvo.c` e `kvo_colecao.c` compilam sem aviso (`-Wall`) para `x86_64-freestanding-none` e
+`aarch64-freestanding-none` com os flags do libSystem; o `tools/libsystem-dupcheck.sh` não acusou definição duplicada.
+
+Stub ou parcial: o proxy não implementa toda a API da coleção mutável (`sortUsingSelector:`, `exchangeObjectAtIndex:`,
+`filterUsingPredicate:`... vão para a coleção atual por `forwardingTargetForSelector:` e mudam sem notificação; no modo
+setter a coleção atual é imutável e essas chamadas falham); `setArray:` é `removeAllObjects` + `addObjectsFromArray:`
+(igual ao macOS nos cenários 21 a 23, com uma notificação por objeto); sem acessor, sem setter e sem variável mutável o proxy não
+escreve nada (o Cocoa lança `valueForUndefinedKey:`). Os elos de um caminho só são refeitos quando a própria chave do
+meio muda, não quando muda uma chave de que ela depende. Trampolim de setter numa subclasse que chama `[super set...]`
+de um setter também interceptado na superclasse entra em laço (o `hook_for` acha o gancho da subclasse de novo); isso
+já valia antes e não foi tratado. A busca de interceptação por nome pode pegar um método que não é de coleção
+(`add<Chave>:` com uma chave que coincide com outro método), como no Cocoa.
+
+Não executado: nada rodou na VM nem num app; o libSystem inteiro não foi ligado com os dois arquivos (só os objetos);
+o KVC do próprio libSystem (`valueForKey:` de variável de instância, `mutableCopy` das coleções do mOS) não entrou no
+teste, que usa o KVC e as coleções da Foundation do macOS.
