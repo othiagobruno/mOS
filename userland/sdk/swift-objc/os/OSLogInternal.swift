@@ -122,3 +122,55 @@ internal func osSignpostEmit(_ type: os_signpost_type_t, _ logObject: OSLog, _ n
     destroyStorage(stringArgumentOwners, count: stringCount)
     bufferMemory.deallocate()
 }
+
+// MARK: - o resto do .tbd do SDK
+
+/// Monta o buffer de uma mensagem como o Logger faria e o entrega a `assertion` com o formato: é o gancho dos testes
+/// do próprio overlay no SDK, público e inline como lá.
+@_transparent
+@_optimize(none)
+public func _checkFormatStringAndBuffer(_ message: OSLogMessage,
+                                        with assertion: (String, UnsafeBufferPointer<UInt8>) -> Void) {
+    let formatString = message.interpolation.formatString
+    let preamble = message.interpolation.preamble
+    let argumentCount = message.interpolation.argumentCount
+    let bufferSize = message.bufferSize
+    let objectCount = message.interpolation.objectArgumentCount
+    let stringCount = message.interpolation.stringArgumentCount
+    let argumentClosures = message.interpolation.arguments.argumentClosures
+
+    let bufferMemory = UnsafeMutablePointer<UInt8>.allocate(capacity: bufferSize)
+    let objectArguments = createStorage(capacity: objectCount, type: NSObject?.self)
+    let stringArgumentOwners = createStorage(capacity: stringCount, type: Any.self)
+
+    var currentBufferPosition = bufferMemory
+    var objectArgumentsPosition = objectArguments
+    var stringArgumentOwnersPosition = stringArgumentOwners
+    serialize(preamble, at: &currentBufferPosition)
+    serialize(argumentCount, at: &currentBufferPosition)
+    argumentClosures.forEach {
+        $0(&currentBufferPosition, &objectArgumentsPosition, &stringArgumentOwnersPosition)
+    }
+
+    assertion(formatString, UnsafeBufferPointer(start: UnsafePointer(bufferMemory), count: bufferSize))
+
+    destroyStorage(objectArguments, count: objectCount)
+    destroyStorage(stringArgumentOwners, count: stringCount)
+    bufferMemory.deallocate()
+}
+
+/// As formas de antes do macOS 12 (rótulo `using:`). O código inline de apps antigos ainda pode chamá-las; no SDK
+/// novo são indisponíveis no fonte, mas continuam exportadas.
+@usableFromInline
+@available(*, unavailable)
+internal func serialize(_ stringValue: String, at bufferPosition: inout UnsafeMutablePointer<UInt8>,
+                        using stringStorage: inout ObjectStorage<Any>) {
+    serialize(stringValue, at: &bufferPosition, storingStringOwnersIn: &stringStorage)
+}
+
+@usableFromInline
+@available(*, unavailable)
+internal func getNullTerminatedUTF8Pointer(_ stringValue: String,
+                                           using stringStorage: inout ObjectStorage<Any>) -> UnsafeRawPointer {
+    getNullTerminatedUTF8Pointer(stringValue, storingStringOwnersIn: &stringStorage)
+}
