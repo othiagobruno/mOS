@@ -386,11 +386,14 @@ static void job_free(void) {
 static void job_fail(const char *msg) {
     snprintf(J.err, sizeof J.err, "%s", msg);
     if (J.tmp[0]) { vnode_t *t = vfs_lookup_meta(J.tmp); if (t) vfs_delete(t); J.tmp[0] = 0; }
-    snprintf(M.fail, sizeof M.fail, "%s", msg);
+    char full[200];
+    snprintf(full, sizeof full, "O último backup falhou: %s", msg);
+    bool repeat = !J.manual && !strcmp(M.fail, full);   /* o automático falhando igual de novo: sem outra notificação */
+    snprintf(M.fail, sizeof M.fail, "%s", full);
     kprintf("maquinatempo: backup falhou: %s\n", msg);
     char body[260];
     snprintf(body, sizeof body, "O backup não foi concluído: %s", msg);
-    notify("Máquina do Tempo", body);
+    if (!repeat) notify("Máquina do Tempo", body);
     job_free();
     save_settings();
     if (M.w) wm_invalidate(M.w);
@@ -456,13 +459,10 @@ static void start_backup(bool manual) {
     scan_objects(J.store, &J.objs, &M.store_bytes);
     J.out.when = J.when;
     snprintf(J.out.origem, sizeof J.out.origem, "%s", J.home);
-    M.fail[0] = 0;
     J.phase = JB_SCAN;
     kprintf("maquinatempo: backup %s de %s para %s (%d instantâneo(s) antes)\n", J.snap, J.home, J.store, ns);
     if (M.w) wm_invalidate(M.w);
 }
-
-void maquinatempo_backup_now(void) { start_backup(true); }
 
 static void stop_backup(void) {
     if (!J.phase) return;
