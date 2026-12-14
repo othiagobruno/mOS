@@ -665,12 +665,28 @@ static void tlv_flush_main(void *unused) {
     if (l) { pthread_setspecific(tlv_key, 0); tlv_run_list(l); }
 }
 void _tlv_atexit(void (*fn)(void *), void *obj) {
-    if (tlv_key_state != 2) {                    /* cria a key uma vez (lazy) */
-        if (!__sync_bool_compare_and_swap(&tlv_key_state, 0, 1)) {
-            while (tlv_key_state == 1) { }        /* outra thread está criando */
+    /* cria a key uma vez (lazy). A espera lê o estado com __atomic: um while (x == 1) {} comum o compilador pode tirar
+     * (laço sem efeito), e a segunda thread seguia com tlv_key ainda 0 — o slot 0 é o próprio pthread_t ("THRD"), e o
+     * registro escrevia em 0x544852440 (Electron, threads do V8 subindo juntas). */
+    if (__atomic_load_n(&tlv_key_state, __ATOMIC_ACQUIRE) != 2) {
+        int e = 0;
+        if (!__atomic_compare_exchange_n(&tlv_key_state, &e, 1, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+            int st;
+            while ((st = __atomic_load_n(&tlv_key_state, __ATOMIC_ACQUIRE)) == 1) {
+#if defined(__aarch64__)
+                __asm__ volatile("yield");
+#else
+                __asm__ volatile("pause");
+#endif
+            }
+            if (st != 2) { __cxa_atexit(fn, obj, 0); return; }   /* a outra não conseguiu criar */
         } else {
-            if (pthread_key_create(&tlv_key, tlv_run_list) != 0) { tlv_key_state = 0; __cxa_atexit(fn, obj, 0); return; }
-            tlv_key_state = 2;
+            if (pthread_key_create(&tlv_key, tlv_run_list) != 0) {
+                __atomic_store_n(&tlv_key_state, 0, __ATOMIC_RELEASE);
+                __cxa_atexit(fn, obj, 0);
+                return;
+            }
+            __atomic_store_n(&tlv_key_state, 2, __ATOMIC_RELEASE);
         }
     }
     tlv_list_t *l = (tlv_list_t *)pthread_getspecific(tlv_key);

@@ -143,4 +143,3 @@ http_req_t *http_request(const char *url, const char *method, const char *header
 int  http_poll(http_req_t *r);                /* 0 em andamento, 1 concluído, -1 erro */
 void http_free(http_req_t *r);
 float http_progress(http_req_t *r);           /* 0..1 (estimado) */
-void http_pool_flush(void);                   /* fecha as conexões keep-alive ociosas */

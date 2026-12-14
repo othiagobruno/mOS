@@ -982,7 +982,7 @@ int open(const char *path, int flags, ...) {
     if (fd >= 0) nb_set(fd, (flags & 0x4) != 0);          /* O_NONBLOCK */
     if (fd >= 0) acc_set(fd, flags & 3);
     /* O_CREAT grava o mode (com a umask 022, como o mkdir). Arquivo que já existia não muda de modo. */
-    if (fd >= 0 && created) cx_perm_set(p, mode & 0777 & ~022u);
+    if (fd >= 0 && created) { cx_perm_set(p, mode & 0777 & ~022u); SYS2(SYS_CHMOD, p, mode & 0777 & ~022u); }
     if (fd >= 0 && created) { extern void cx_qtn_on_create(const char *path); cx_qtn_on_create(p); }   /* qtn_proc_apply_to_self (quarantine.c) */
     return fd;
 }
@@ -1003,7 +1003,9 @@ void cx_perm_set(const char *path, unsigned mode);
 int mkdir(const char *path, int mode) {
     PATH(p, path);
     int r = (int)ret_errno(SYS1(SYS_MKDIR, p));
-    if (r == 0) cx_perm_set(p, (unsigned)mode & 0777 & ~022u);   /* umask padrão do macOS */
+    /* umask padrão do macOS. O modo vai também para o kernel (SYS_CHMOD grava no volume): o stat de outro processo
+     * (filhos do Chromium) e o fill_statx deste leem de lá */
+    if (r == 0) { cx_perm_set(p, (unsigned)mode & 0777 & ~022u); SYS2(SYS_CHMOD, p, (unsigned)mode & 0777 & ~022u); }
     return r;
 }
 int rename(const char *a, const char *b) { PATH(pa, a); PATH(pb, b); return (int)ret_errno(SYS2(SYS_RENAME, pa, pb)); }
@@ -1610,9 +1612,11 @@ void cx_perm_set(const char *path, unsigned mode) {
     perms[i].ino = ino;
     perms[i].perm = (u16)(mode & 07777);
 }
-static void apply_perm(mac_stat_t *m) {
+/* pela chave do caminho (path_ino), não pelo st_ino: o fill_statx troca o st_ino pelo inode real do kernel */
+static void apply_perm(const char *abs, mac_stat_t *m) {
+    u64 ino = path_ino(abs);
     for (int i = 0; i < nperms; i++)
-        if (perms[i].ino == m->st_ino) { m->st_mode = (u16)((m->st_mode & ~07777) | perms[i].perm); return; }
+        if (perms[i].ino == ino) { m->st_mode = (u16)((m->st_mode & ~07777) | perms[i].perm); return; }
 }
 
 /* caminho absoluto seguindo links no último componente (até 8; mais que isso é ELOOP) */
@@ -1652,7 +1656,7 @@ int stat(const char *path, mac_stat_t *m) {
     m->st_ino = path_ino(abs);
     if (fill_statx(abs, -1, m) == 2) return 0;
     exec_bits(abs, m);
-    apply_perm(m);
+    apply_perm(abs, m);
     return 0;
 }
 int lstat(const char *path, mac_stat_t *m) {
@@ -1673,7 +1677,7 @@ int lstat(const char *path, mac_stat_t *m) {
     }
     if (sx == 2) return 0;
     exec_bits(abs, m);
-    apply_perm(m);
+    apply_perm(abs, m);
     return 0;
 }
 int fstat(int fd, mac_stat_t *m) {

@@ -198,6 +198,8 @@ def stubs_vazios():
     nomes = set()
     rx = re.compile(r"^\s*(?:void|int|long)\s*\*?\s*([A-Za-z_$][\w$.]*)\s*(?:\(void\)\s*\{\s*\}|;|=\s*0\s*;)\s*$")
     for rel in STUB_FONTES:
+        if not os.path.exists(os.path.join(ROOT, rel)):
+            continue  # fonte de stubs removida: não há stub vazio dela para alcançar
         for linha in open(os.path.join(ROOT, rel), encoding="utf-8"):
             m = rx.match(linha)
             if m:

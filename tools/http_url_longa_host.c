@@ -91,7 +91,6 @@ static void check(int cond, const char *what) {
     printf("%s %s\n", cond ? "  ok  " : "  FALHA", what);
 }
 static void reset(void) {
-    http_pool_flush();                       /* conexões keep-alive do caso anterior apontam para conn[] antigos */
     for (int i = 0; i < nconn; i++) free(conn[i].sent);
     memset(conn, 0, sizeof conn);
     memset(script, 0, sizeof script);
