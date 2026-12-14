@@ -156,9 +156,35 @@ open class NSHostingView<Content>: NSView where Content: View {
             }
         }
         _mosState.attach(to: self)
+        register(forDraggedTypes: _MOSPasteboardArrasto.tiposRegistrados)
     }
 
     open override var isFlipped: Bool { true }
+
+    // destino de arrasto (NSDraggingDestination): os alvos são as views com onDrop/dropDestination
+    // (MOSDragDrop.swift); o ponto vai para as coordenadas desta view, que são as `.global` do grafo
+
+    private func _mosPonto(_ info: NSDraggingInfo) -> CGPoint { convert(info.draggingLocation, from: nil) }
+
+    @objc(draggingEntered:)
+    open func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        _MOSSoltar.moveu(sender, em: _mosPonto(sender))
+    }
+
+    @objc(draggingUpdated:)
+    open func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        _MOSSoltar.moveu(sender, em: _mosPonto(sender))
+    }
+
+    @objc(draggingExited:)
+    open func draggingExited(_ sender: NSDraggingInfo?) {
+        _MOSSoltar.saiu(sender, em: sender.map { _mosPonto($0) } ?? .zero)
+    }
+
+    @objc(performDragOperation:)
+    open func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        _MOSSoltar.solta(sender, em: _mosPonto(sender))
+    }
 
     open override func setFrameSize(_ newSize: NSSize) {
         super.setFrameSize(newSize)

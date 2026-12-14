@@ -368,7 +368,7 @@ enum _MOSSoltar {
         if !novos.isEmpty {
             _MOSPasteboardArrasto.tiposExtras.formUnion(novos)
             for st in _MOSHostingState.live.values {
-                st.view?.registerForDraggedTypes(_MOSPasteboardArrasto.tiposRegistrados)
+                st.view?.register(forDraggedTypes: _MOSPasteboardArrasto.tiposRegistrados)
             }
         }
     }
@@ -697,6 +697,8 @@ final class _MOSFonteArrasto: NSObject, NSDraggingSource {
     }
 }
 
+final class _MOSCaixaDados: @unchecked Sendable { var r: [(String, Foundation.Data)] = [] }
+
 /// Os dados de um Transferable para o pasteboard: texto e URL direto; o resto por cada tipo exportável. Exportar é
 /// async e o arrasto começa dentro do evento, então a exportação roda numa tarefa à parte e o evento espera por ela
 /// (até 2 s); os exportadores do app não podem depender do ator principal.
@@ -707,8 +709,7 @@ func _mosDadosParaArrastar<T: Transferable>(_ item: T) -> [(String, Foundation.D
         return [(tipo, Foundation.Data(u.absoluteString.utf8)), (UTType.utf8PlainText.identifier, Foundation.Data(u.absoluteString.utf8))]
     }
     if let d = item as? Foundation.Data { return [(UTType.data.identifier, d)] }
-    final class Caixa: @unchecked Sendable { var r: [(String, Foundation.Data)] = [] }
-    let caixa = Caixa()
+    let caixa = _MOSCaixaDados()
     let sem = DispatchSemaphore(value: 0)
     nonisolated(unsafe) let v = item
     Task.detached {
