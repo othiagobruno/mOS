@@ -1867,9 +1867,55 @@ NATIVE(errp_tostring) {
 }
 
 /* ============================================================ Map / Set */
+/* SameValueZero: -0 vira +0 e NaN casa com NaN; o hash segue a mesma igualdade (strings pelo conteúdo, objetos e
+ * símbolos pelo endereço, números pelo valor; BigInt cai todo no mesmo balde e é comparado um a um) */
+static jsv mkey_norm(jsv k) { return jv_isnum(k) && jv_n(k) == 0 ? jv_num(0) : k; }
+
+static u32 mkey_hash(jsv k) {
+    if (jv_isstr(k)) { jsstr *s = jv_s(k); return s->sym ? (u32)((uptr)s >> 4) * 2654435761u : s->hash; }
+    if (jv_isnum(k)) {
+        double d = jv_n(k);
+        if (d != d) return 0x7FF80000u;
+        u64 b = (u64)k;
+        return (u32)(b ^ (b >> 32)) * 2654435761u;
+    }
+    if (jv_isbig(k)) return 0x51ED;
+    return (u32)((u64)k ^ ((u64)k >> 29)) * 2654435761u;
+}
+
+static void map_reindex(jsobj *m) {
+    jsobj *keys = m->u.map.keys;
+    u32 need = 16;
+    while (need < keys->alen * 2 + 2) need *= 2;
+    if (keys->alen < 8) { kfree(m->u.map.hidx); m->u.map.hidx = NULL; m->u.map.hcap = 0; return; }
+    if (m->u.map.hcap != need) {
+        kfree(m->u.map.hidx);
+        m->u.map.hidx = kcalloc(need, sizeof(u32));
+        m->u.map.hcap = m->u.map.hidx ? need : 0;
+        if (!m->u.map.hidx) return;
+    } else memset(m->u.map.hidx, 0, sizeof(u32) * need);
+    u32 mask = need - 1;
+    for (u32 i = 0; i < keys->alen; i++) {
+        if (keys->arr[i] == JS_HOLE) continue;
+        u32 h = mkey_hash(keys->arr[i]) & mask;
+        while (m->u.map.hidx[h]) h = (h + 1) & mask;
+        m->u.map.hidx[h] = i + 1;
+    }
+}
+
 static int map_find(jsobj *m, jsv k) {
     jsobj *keys = m->u.map.keys;
-    if (jv_isnum(k) && jv_n(k) == 0) k = jv_num(0);
+    k = mkey_norm(k);
+    if (m->u.map.hidx) {
+        u32 mask = m->u.map.hcap - 1;
+        for (u32 h = mkey_hash(k) & mask, n = 0; n < m->u.map.hcap; h = (h + 1) & mask, n++) {
+            u32 e = m->u.map.hidx[h];
+            if (!e) return -1;
+            jsv x = keys->arr[e - 1];
+            if (x != JS_HOLE && js_samevalue(x, k, true)) return (int)(e - 1);   /* buraco = lápide: segue sondando */
+        }
+        return -1;
+    }
     for (u32 i = 0; i < keys->alen; i++) {
         jsv x = keys->arr[i];
         if (x == JS_HOLE) continue;
@@ -1895,15 +1941,22 @@ static void map_compact(jsobj *m) {
     }
     k->alen = j;
     if (v) v->alen = j;
+    map_reindex(m);
 }
 
 static void map_put(jsobj *m, jsv k, jsv v) {
-    if (jv_isnum(k) && jv_n(k) == 0) k = jv_num(0);
+    k = mkey_norm(k);
     int i = map_find(m, k);
     if (i >= 0) { if (m->u.map.vals) m->u.map.vals->arr[i] = v; return; }
     js_arr_push(m->u.map.keys, k);
     if (m->u.map.vals) js_arr_push(m->u.map.vals, v);
     m->u.map.live++;
+    u32 n = m->u.map.keys->alen;
+    if (!m->u.map.hidx) { if (n >= 8) map_reindex(m); return; }
+    if (n * 2 + 2 > m->u.map.hcap) { map_reindex(m); return; }
+    u32 mask = m->u.map.hcap - 1, h = mkey_hash(k) & mask;
+    while (m->u.map.hidx[h]) h = (h + 1) & mask;
+    m->u.map.hidx[h] = n;
 }
 
 NATIVE(map_ctor) {
@@ -1937,6 +1990,117 @@ NATIVE(map_ctor) {
     return thisv;
 }
 
+/* WeakMap e WeakSet (24.3 e 24.4): só objetos e símbolos como chave e nada de size, clear ou iteração. O coletor da
+ * Brisa não conhece efêmeros, então as chaves ficam vivas enquanto a coleção viver (a diferença só aparece na
+ * memória; nenhum programa observa a coleta). WeakRef.deref devolve sempre o alvo e a FinalizationRegistry aceita os
+ * registros sem nunca chamar a limpeza, o que a especificação permite. */
+static bool can_hold_weakly(jsv v) { return jv_isobj(v) || jv_issym(v); }
+
+NATIVE(weak_ctor) {
+    UNUSED_ARGS;
+    bool isset = self->u.nat.magic == 1;
+    if (!(flags & NF_NEW)) return js_throw_err(E_TYPE, "O construtor %s exige 'new'", isset ? "WeakSet" : "WeakMap");
+    jsobj *m = jv_o(thisv);
+    m->cls = isset ? CL_SET : CL_MAP;
+    m->u.map.keys = js_newarr(0);
+    m->u.map.vals = isset ? NULL : js_newarr(0);
+    m->u.map.weak = 1;
+    jsv src = ARG(0);
+    if (jv_isnullish(src)) return thisv;
+    jsv adder = js_getn(thisv, isset ? "add" : "set");
+    TRYV(adder);
+    if (!js_iscallable(adder)) return js_throw_err(E_TYPE, "%s.prototype.%s não é uma função", isset ? "WeakSet" : "WeakMap", isset ? "add" : "set");
+    jsv it = js_iter_open(src);
+    TRYV(it);
+    for (;;) {
+        jsv e;
+        int r = js_iter_step(it, &e);
+        if (r < 0) return JS_EXC;
+        if (!r) break;
+        jsv a[2] = {e, JS_UNDEF};
+        if (!isset) {
+            if (!jv_isobj(e)) return js_throw_err(E_TYPE, "Entrada de WeakMap deve ser um par [chave, valor]");
+            a[0] = js_getidx(e, 0);
+            TRYV(a[0]);
+            a[1] = js_getidx(e, 1);
+            TRYV(a[1]);
+        }
+        if (js_call(adder, thisv, isset ? 1 : 2, a) == JS_EXC) return JS_EXC;
+    }
+    return thisv;
+}
+
+NATIVE(weakp_op) {
+    UNUSED_ARGS;
+    int op = self->u.nat.magic & 15;
+    bool isset = (self->u.nat.magic & 16) != 0;
+    const char *what = isset ? "WeakSet.prototype" : "WeakMap.prototype";
+    if (!jv_iscls(thisv, isset ? CL_SET : CL_MAP) || !jv_o(thisv)->u.map.weak) return js_throw_err(E_TYPE, "%s chamado em objeto incompatível", what);
+    jsobj *m = jv_o(thisv);
+    jsv k = ARG(0);
+    if (!can_hold_weakly(k)) {
+        if (op == 1) return js_throw_err(E_TYPE, "Valor inválido usado como chave fraca");
+        return op == 0 ? JS_UNDEF : JS_FALSE;
+    }
+    int i = map_find(m, k);
+    switch (op) {
+    case 0: return i >= 0 ? m->u.map.vals->arr[i] : JS_UNDEF;
+    case 1: map_put(m, k, isset ? JS_UNDEF : ARG(1)); return thisv;
+    case 2: return jv_bool(i >= 0);
+    case 3:
+        if (i < 0) return JS_FALSE;
+        m->u.map.keys->arr[i] = JS_HOLE;
+        if (m->u.map.vals) m->u.map.vals->arr[i] = JS_UNDEF;
+        m->u.map.live--;
+        map_compact(m);
+        return JS_TRUE;
+    }
+    return JS_UNDEF;
+}
+
+NATIVE(weakref_ctor) {
+    UNUSED_ARGS;
+    if (!(flags & NF_NEW)) return js_throw_err(E_TYPE, "O construtor WeakRef exige 'new'");
+    if (!can_hold_weakly(ARG(0))) return js_throw_err(E_TYPE, "WeakRef: o alvo deve ser um objeto ou símbolo");
+    jsobj *m = jv_o(thisv);
+    m->cls = CL_SET;   /* um conjunto de um só elemento guarda o alvo (marcado pelo coletor) */
+    m->u.map.keys = js_newarr(0);
+    m->u.map.weak = 2;
+    js_arr_push(m->u.map.keys, ARG(0));
+    m->u.map.live = 1;
+    return thisv;
+}
+
+NATIVE(weakref_deref) {
+    UNUSED_ARGS;
+    if (!jv_iscls(thisv, CL_SET) || jv_o(thisv)->u.map.weak != 2) return js_throw_err(E_TYPE, "WeakRef.prototype.deref chamado em objeto incompatível");
+    return jv_o(thisv)->u.map.keys->arr[0];
+}
+
+NATIVE(finreg_ctor) {
+    UNUSED_ARGS;
+    if (!(flags & NF_NEW)) return js_throw_err(E_TYPE, "O construtor FinalizationRegistry exige 'new'");
+    if (!js_iscallable(ARG(0))) return js_throw_err(E_TYPE, "FinalizationRegistry: a limpeza deve ser uma função");
+    jsobj *m = jv_o(thisv);
+    m->cls = CL_SET;
+    m->u.map.keys = js_newarr(0);
+    m->u.map.weak = 3;
+    return thisv;
+}
+
+NATIVE(finreg_op) {
+    UNUSED_ARGS;
+    if (!jv_iscls(thisv, CL_SET) || jv_o(thisv)->u.map.weak != 3) return js_throw_err(E_TYPE, "FinalizationRegistry.prototype chamado em objeto incompatível");
+    if (self->u.nat.magic == 0) {   /* register(target, held, token) */
+        if (!can_hold_weakly(ARG(0))) return js_throw_err(E_TYPE, "FinalizationRegistry.register: o alvo deve ser um objeto ou símbolo");
+        if (js_samevalue(ARG(0), ARG(1), false)) return js_throw_err(E_TYPE, "FinalizationRegistry.register: alvo e valor guardado não podem ser o mesmo");
+        if (ARG(2) != JS_UNDEF && !can_hold_weakly(ARG(2))) return js_throw_err(E_TYPE, "FinalizationRegistry.register: token inválido");
+        return JS_UNDEF;
+    }
+    if (!can_hold_weakly(ARG(0))) return js_throw_err(E_TYPE, "FinalizationRegistry.unregister: token inválido");
+    return JS_FALSE;
+}
+
 NATIVE(mapp_op) {
     UNUSED_ARGS;
     int op = self->u.nat.magic & 15;
@@ -1956,7 +2120,7 @@ NATIVE(mapp_op) {
         map_compact(m);
         return JS_TRUE;
     }
-    case 4: m->u.map.keys->alen = 0; if (m->u.map.vals) m->u.map.vals->alen = 0; m->u.map.live = 0; return JS_UNDEF; /* clear */
+    case 4: m->u.map.keys->alen = 0; if (m->u.map.vals) m->u.map.vals->alen = 0; m->u.map.live = 0; map_reindex(m); return JS_UNDEF; /* clear */
     case 5: return jv_int((int)m->u.map.live);                                                       /* size */
     case 6: {                                                                                        /* forEach */
         jsv fn = need_fn(ARG(0), "forEach");
@@ -2585,7 +2749,35 @@ void js_lib_init(jsrealm *r) {
     c = js_newctor(map_ctor, "Map", 0, r->p_map);
     c->u.nat.magic = 0;
     js_defn(g, "Map", jv_obj(c), PF_NOENUM);
-    js_defn(g, "WeakMap", jv_obj(c), PF_NOENUM);
+    js_defprop(r->p_map, A[A_sym_toStringTag], jv_str(js_intern("Map", -1)), PF_NOENUM | PF_RO);
+    {
+        jsobj *wp = js_newobj(op);
+        jsobj *wc = js_newctor(weak_ctor, "WeakMap", 0, wp);
+        wc->u.nat.magic = 0;
+        js_defn(g, "WeakMap", jv_obj(wc), PF_NOENUM);
+        js_defnative(wp, "get", weakp_op, 1, 0);
+        js_defnative(wp, "set", weakp_op, 2, 1);
+        js_defnative(wp, "has", weakp_op, 1, 2);
+        js_defnative(wp, "delete", weakp_op, 1, 3);
+        js_defprop(wp, A[A_sym_toStringTag], jv_str(js_intern("WeakMap", -1)), PF_NOENUM | PF_RO);
+        jsobj *sp = js_newobj(op);
+        jsobj *sc = js_newctor(weak_ctor, "WeakSet", 0, sp);
+        sc->u.nat.magic = 1;
+        js_defn(g, "WeakSet", jv_obj(sc), PF_NOENUM);
+        js_defnative(sp, "add", weakp_op, 1, 16 | 1);
+        js_defnative(sp, "has", weakp_op, 1, 16 | 2);
+        js_defnative(sp, "delete", weakp_op, 1, 16 | 3);
+        js_defprop(sp, A[A_sym_toStringTag], jv_str(js_intern("WeakSet", -1)), PF_NOENUM | PF_RO);
+        jsobj *rp = js_newobj(op);
+        js_defn(g, "WeakRef", jv_obj(js_newctor(weakref_ctor, "WeakRef", 1, rp)), PF_NOENUM);
+        js_defnative(rp, "deref", weakref_deref, 0, 0);
+        js_defprop(rp, A[A_sym_toStringTag], jv_str(js_intern("WeakRef", -1)), PF_NOENUM | PF_RO);
+        jsobj *fp = js_newobj(op);
+        js_defn(g, "FinalizationRegistry", jv_obj(js_newctor(finreg_ctor, "FinalizationRegistry", 1, fp)), PF_NOENUM);
+        js_defnative(fp, "register", finreg_op, 2, 0);
+        js_defnative(fp, "unregister", finreg_op, 1, 1);
+        js_defprop(fp, A[A_sym_toStringTag], jv_str(js_intern("FinalizationRegistry", -1)), PF_NOENUM | PF_RO);
+    }
     jsobj *mp = r->p_map;
     js_defnative(mp, "get", mapp_op, 1, 0);
     js_defnative(mp, "set", mapp_op, 2, 1);
@@ -2601,7 +2793,7 @@ void js_lib_init(jsrealm *r) {
     c = js_newctor(map_ctor, "Set", 0, r->p_set);
     c->u.nat.magic = 1;
     js_defn(g, "Set", jv_obj(c), PF_NOENUM);
-    js_defn(g, "WeakSet", jv_obj(c), PF_NOENUM);
+    js_defprop(r->p_set, A[A_sym_toStringTag], jv_str(js_intern("Set", -1)), PF_NOENUM | PF_RO);
     jsobj *setp = r->p_set;
     js_defnative(setp, "add", mapp_op, 1, 16 | 1);
     js_defnative(setp, "has", mapp_op, 1, 16 | 2);

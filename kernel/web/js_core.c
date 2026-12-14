@@ -213,6 +213,7 @@ static void free_obj(gch_t *h) {
         kfree(o->index);
         kfree(o->arr);
         if (o->cls == CL_REGEXP && o->u.re.prog) rx_unref(o->u.re.prog);
+        if ((o->cls == CL_MAP || o->cls == CL_SET) && o->u.map.hidx) kfree(o->u.map.hidx);
         if (o->cls == CL_GEN) js_coro_free(o->u.gen.co);
         if (o->cls == CL_MODULE) js_module_free(o);
         if ((o->cls == CL_HOST || o->cls == CL_NATIVE) && js_host_finalize_hook) js_host_finalize_hook(o);
@@ -265,6 +266,7 @@ void gc_collect(void) {
     gc_mark_ptr(J.realm ? J.realm->p_gen : NULL);
     gc_mark_ptr(J.label);
     gc_mark_ptr(J.srcname);
+    gc_mark_ptr(js_cur_script());   /* o script em execução: o código de nível superior não tem closure que o segure */
     js_mark_pages();
     js_lib_mark();
     js_coro_gc_begin();
@@ -1702,6 +1704,7 @@ void js_mark_realm(jsrealm *r) {
     gc_mark_ptr(r->p_asyncgen); gc_mark_ptr(r->p_bigint); gc_mark_ptr(r->modules); gc_mark_ptr(r->modjobs);
     gc_mark_ptr(r->glex);
     gc_mark_ptr(r->p_html); gc_mark_ptr(r->p_unknown); gc_mark_ptr(r->p_img);
+    gc_mark_ptr(r->p_nnm); gc_mark_ptr(r->p_frag); gc_mark_ptr(r->p_shadowroot);
     for (int i = 0; i < r->ntag; i++) gc_mark_ptr(r->tagproto[i]);
 }
 

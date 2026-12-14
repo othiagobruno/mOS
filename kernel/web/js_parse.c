@@ -743,6 +743,8 @@ static jsnode *parse_regex(parser *P) {
         case 's': flags |= RXF_S; break;
         case 'y': flags |= RXF_Y; break;
         case 'u': flags |= RXF_U; break;
+        case 'v': flags |= RXF_V; break;
+        case 'd': flags |= RXF_D; break;
         default: error_at(P, P->t.line, "Flag de expressão regular inválida '%c'", s[i]); return mk(P, N_EMPTY);
         }
         i++;

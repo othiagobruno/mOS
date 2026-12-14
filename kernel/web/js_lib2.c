@@ -667,12 +667,14 @@ static int parse_flags(jsstr *f, int *out) {
         case 's': b = RXF_S; break;
         case 'y': b = RXF_Y; break;
         case 'u': b = RXF_U; break;
-        case 'd': b = 0; break;
+        case 'v': b = RXF_V; break;
+        case 'd': b = RXF_D; break;
         default: return -1;
         }
         if (fl & b) return -1;
         fl |= b;
     }
+    if ((fl & RXF_U) && (fl & RXF_V)) return -1;   /* u e v juntos são erro (22.2.3.1) */
     *out = fl;
     return 0;
 }
@@ -817,13 +819,15 @@ NATIVE(rep_getter) {
     switch (self->u.nat.magic) {
     case 0: return jv_str(re->u.re.src->len ? re->u.re.src : js_strz("(?:)"));
     case 1: {
-        char b[8];
+        char b[10];
         int k = 0;
+        if (fl & RXF_D) b[k++] = 'd';
         if (fl & RXF_G) b[k++] = 'g';
         if (fl & RXF_I) b[k++] = 'i';
         if (fl & RXF_M) b[k++] = 'm';
         if (fl & RXF_S) b[k++] = 's';
         if (fl & RXF_U) b[k++] = 'u';
+        if (fl & RXF_V) b[k++] = 'v';
         if (fl & RXF_Y) b[k++] = 'y';
         return jv_str(js_strn(b, k));
     }
@@ -833,6 +837,8 @@ NATIVE(rep_getter) {
     case 5: return jv_bool(fl & RXF_S);
     case 6: return jv_bool(fl & RXF_Y);
     case 7: return jv_bool(fl & RXF_U);
+    case 8: return jv_bool(fl & RXF_V);
+    case 9: return jv_bool(fl & RXF_D);
     }
     return JS_UNDEF;
 }
@@ -1559,7 +1565,7 @@ void js_lib2_init(jsrealm *r) {
     js_defnative(rp, "exec", rep_exec, 1, 0);
     js_defnative(rp, "test", rep_test, 1, 0);
     js_defnative(rp, "toString", rep_tostring, 0, 0);
-    static const char *rg[] = {"source", "flags", "global", "ignoreCase", "multiline", "dotAll", "sticky", "unicode"};
+    static const char *rg[] = {"source", "flags", "global", "ignoreCase", "multiline", "dotAll", "sticky", "unicode", "unicodeSets", "hasIndices"};
     for (u32 i = 0; i < ARRAY_LEN(rg); i++) js_defgetter(rp, rg[i], rep_getter, (int)i);
 
     /* Promise */

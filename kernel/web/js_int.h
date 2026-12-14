@@ -117,7 +117,7 @@ typedef struct jsobj {
         struct { jsv target, handler; bool call, ctor; } px;   /* Proxy (js_proxy.c); revogado: ambos JS_NULL */
         struct { rxprog *prog; jsstr *src; jsstr *flags; } re;
         struct { int state; jsv value; struct jsobj *reactions; bool handled; } prom;
-        struct { struct jsobj *keys, *vals; u32 n, live; } map;   /* Map/Set: vetores paralelos */
+        struct { struct jsobj *keys, *vals; u32 n, live; u32 *hidx; u32 hcap; u8 weak; } map;   /* Map/Set: vetores paralelos + índice hash (posição+1) */
         struct { jsv target; int kind; u32 pos; } it;
         struct { struct js_page *page; node_t *node; jsv extra; } host;
         struct { struct jscoro *co; } gen;      /* gerador / função async em execução */
@@ -260,6 +260,7 @@ typedef struct jsrealm {
     jsobj *p_worker, *p_bchannel, *p_sharedworker;   /* web_worker.c */
     jsobj *p_mutobs, *p_mutrec, *p_resizeobs, *p_interobs, *p_domrect;   /* web_obs.c */
     jsobj *p_nnm;                                                         /* NamedNodeMap (js_dom.c) */
+    jsobj *p_frag, *p_shadowroot;                                         /* DocumentFragment e ShadowRoot (js_dom.c) */
     jsobj *p_msgport, *p_msgchannel, *p_msgevent, *p_cryptokey;   /* web_plat.c, web_crypto.c */
     jsobj *p_headers, *p_formdata, *p_request, *p_abortsig, *p_abortctl, *p_xhrup;   /* web_fetch.c */
     jsobj *p_blob, *p_file, *p_freader, *p_progress, *p_url, *p_usp, *p_imgbitmap, *p_offcanvas;   /* web_blob.c, web_url.c */
@@ -601,7 +602,7 @@ bool   js_array_iter_pristine(jsv v);
 void   js_report_unhandled(void);
 
 /* ============================================================ expressões regulares (js_regex.c) */
-enum { RXF_G = 1, RXF_I = 2, RXF_M = 4, RXF_S = 8, RXF_Y = 16, RXF_U = 32 };
+enum { RXF_G = 1, RXF_I = 2, RXF_M = 4, RXF_S = 8, RXF_Y = 16, RXF_U = 32, RXF_V = 64, RXF_D = 128 };
 rxprog *rx_compile(const char *src, int len, int flags, char *err, int errcap);
 void    rx_ref(rxprog *p);
 void    rx_unref(rxprog *p);

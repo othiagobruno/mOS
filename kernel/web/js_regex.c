@@ -151,6 +151,70 @@ static void cls_add_esc(rxparse *P, int ci, int e) {
     }
 }
 
+/* \p{...} e \P{...} (22.2.2.9): categoria geral, propriedade binária, Script e Script_Extensions do UCD */
+#include "js_uniprops.inc"
+
+static int uniprop_find(const char *nm, int len) {
+    int tipo = 0;
+    const char *eq = NULL;
+    for (int i = 0; i < len && !eq; i++) if (nm[i] == '=') eq = nm + i;
+    if (eq) {
+        int ln = (int)(eq - nm);
+        if ((ln == 16 && !strncmp(nm, "General_Category", 16)) || (ln == 2 && !strncmp(nm, "gc", 2))) tipo = 1;
+        else if ((ln == 6 && !strncmp(nm, "Script", 6)) || (ln == 2 && !strncmp(nm, "sc", 2))) tipo = 2;
+        else if ((ln == 17 && !strncmp(nm, "Script_Extensions", 17)) || (ln == 3 && !strncmp(nm, "scx", 3))) tipo = 3;
+        else return -1;
+        len -= ln + 1;
+        nm = eq + 1;
+    }
+    for (u32 i = 0; i < ARRAY_LEN(up_nomes); i++)
+        if (up_nomes[i].tipo == tipo && (int)strlen(up_nomes[i].nome) == len && !strncmp(up_nomes[i].nome, nm, (usize)len))
+            return up_nomes[i].set;
+    return -1;
+}
+
+static u32 up_varint(u32 *pos) {
+    u32 v = 0, sh = 0;
+    for (;;) {
+        u8 b = up_dados[(*pos)++];
+        v |= (u32)(b & 0x7F) << sh;
+        if (!(b & 0x80)) return v;
+        sh += 7;
+    }
+}
+
+static void cls_add(rxparse *P, int ci, u32 lo, u32 hi);
+
+static void cls_add_uniprop(rxparse *P, int ci, int set, bool neg) {
+    u32 pos = up_sets[set].off, prev = 0, start = 0;
+    for (u32 i = 0; i < up_sets[set].n; i++) {
+        u32 lo = prev + up_varint(&pos);
+        u32 hi = lo + up_varint(&pos);
+        if (neg) { if (lo > start) cls_add(P, ci, start, lo - 1); start = hi + 1; }
+        else cls_add(P, ci, lo, hi);
+        prev = hi + 1;
+    }
+    if (neg && start <= 0x10FFFF) cls_add(P, ci, start, 0x10FFFF);
+}
+
+/* lê o nome entre chaves depois de \p / \P; devolve false (com erro) se não for uma propriedade conhecida */
+static bool parse_uniprop(rxparse *P, int ci, bool neg) {
+    if (P->pos >= P->len || P->s[P->pos] != '{') { perr(P, "\\p exige {nome da propriedade}"); return false; }
+    int st = P->pos + 1, q = st;
+    while (q < P->len && P->s[q] != '}') q++;
+    if (q >= P->len) { perr(P, "\\p{ sem }"); return false; }
+    int set = uniprop_find(P->s + st, q - st);
+    if (set < 0) { perr(P, "Propriedade Unicode desconhecida"); return false; }
+    P->pos = q + 1;
+    cls_add_uniprop(P, ci, set, neg);
+    return true;
+}
+
+/* modo u: escape de identidade só de caractere de sintaxe (22.2.1 IdentityEscape[+UnicodeMode]) */
+static bool u_identity_ok(u32 e, bool in_class) {
+    return (e < 128 && strchr("^$\\.*+?()[]{}|/", (int)e) && e) || (in_class && e == '-');
+}
+
 /* escapes de caractere simples (fora e dentro de classes); devolve o code point */
 static u32 parse_char_escape(rxparse *P, u32 c, bool in_class) {
     switch (c) {
@@ -207,6 +271,30 @@ static u32 parse_char_escape(rxparse *P, u32 c, bool in_class) {
 
 static rxnode *parse_alt(rxparse *P);
 
+/* ordena e junta as faixas da classe (shellsort sobre pares), para o casamento fazer busca binária */
+static void cls_finish(rxclass *c) {
+    int n = c->n;
+    if (n < 2) return;
+    static const int gaps[] = {1750, 701, 301, 132, 57, 23, 10, 4, 1};
+    for (u32 g = 0; g < ARRAY_LEN(gaps); g++) {
+        int h = gaps[g];
+        for (int i = h; i < n; i++) {
+            u32 lo = c->r[i * 2], hi = c->r[i * 2 + 1];
+            int j = i;
+            while (j >= h && c->r[(j - h) * 2] > lo) { c->r[j * 2] = c->r[(j - h) * 2]; c->r[j * 2 + 1] = c->r[(j - h) * 2 + 1]; j -= h; }
+            c->r[j * 2] = lo;
+            c->r[j * 2 + 1] = hi;
+        }
+    }
+    int k = 0;
+    for (int i = 1; i < n; i++) {
+        u32 lo = c->r[i * 2], hi = c->r[i * 2 + 1];
+        if (lo <= c->r[k * 2 + 1] + 1 && c->r[k * 2 + 1] != 0xFFFFFFFFu) { if (hi > c->r[k * 2 + 1]) c->r[k * 2 + 1] = hi; }
+        else { k++; c->r[k * 2] = lo; c->r[k * 2 + 1] = hi; }
+    }
+    c->n = k + 1;
+}
+
 static rxnode *parse_class(rxparse *P) {
     int ci = new_class(P);
     if (P->failed) return NULL;
@@ -220,16 +308,35 @@ static rxnode *parse_class(rxparse *P) {
         if (c == '\\') {
             u32 e = getcp(P);
             if (e == 'd' || e == 'w' || e == 's' || e == 'D' || e == 'W' || e == 'S') { cls_add_esc(P, ci, (int)e); is_set = true; lo = 0; }
-            else lo = parse_char_escape(P, e, true);
+            else if ((e == 'p' || e == 'P') && (P->flags & (RXF_U | RXF_V))) {
+                if (!parse_uniprop(P, ci, e == 'P')) return NULL;
+                is_set = true;
+                lo = 0;
+            }
+            else {
+                if ((P->flags & (RXF_U | RXF_V)) && !strchr("nrtvfb0cxu", (int)(e < 128 ? e : 1)) && !u_identity_ok(e, true)) {
+                    perr(P, "Escape inválido na classe (modo u)");
+                    return NULL;
+                }
+                lo = parse_char_escape(P, e, true);
+            }
         } else lo = c;
-        if (is_set) continue;
+        if (is_set) {
+            if ((P->flags & (RXF_U | RXF_V)) && P->pos + 1 < P->len && P->s[P->pos] == '-' && P->s[P->pos + 1] != ']') {
+                perr(P, "Intervalo com classe de caracteres (modo u)");
+                return NULL;
+            }
+            continue;
+        }
         if (P->pos + 1 < P->len && P->s[P->pos] == '-' && P->s[P->pos + 1] != ']') {
             P->pos++;
             u32 c2 = getcp(P);
             u32 hi;
             if (c2 == '\\') {
                 u32 e = getcp(P);
-                if (e == 'd' || e == 'w' || e == 's' || e == 'D' || e == 'W' || e == 'S') {
+                if (e == 'd' || e == 'w' || e == 's' || e == 'D' || e == 'W' || e == 'S' ||
+                    ((e == 'p' || e == 'P') && (P->flags & (RXF_U | RXF_V)))) {
+                    if (P->flags & (RXF_U | RXF_V)) { perr(P, "Intervalo com classe de caracteres (modo u)"); return NULL; }
                     cls_add(P, ci, lo, lo); cls_add(P, ci, '-', '-'); cls_add_esc(P, ci, (int)e);
                     continue;
                 }
@@ -317,6 +424,13 @@ static rxnode *parse_atom(rxparse *P) {
             if (n) n->idx = ci;
             return n;
         }
+        if ((e == 'p' || e == 'P') && (P->flags & (RXF_U | RXF_V))) {
+            int ci = new_class(P);
+            if (P->failed || !parse_uniprop(P, ci, e == 'P')) return NULL;
+            n = nnew(P, X_CLASS);
+            if (n) n->idx = ci;
+            return n;
+        }
         if (e >= '1' && e <= '9') {
             int v = (int)(e - '0');
             while (P->pos < P->len && isdigit((u8)P->s[P->pos]) && v < 100) v = v * 10 + (P->s[P->pos++] - '0');
@@ -337,6 +451,10 @@ static rxnode *parse_atom(rxparse *P) {
             if (n->idx < 0) n->type = X_EMPTY;
             return n;
         }
+        if ((P->flags & (RXF_U | RXF_V)) && !strchr("nrtvf0cxu", (int)(e < 128 ? e : 1)) && !u_identity_ok(e, false)) {
+            perr(P, "Escape inválido na expressão regular (modo u)");
+            return NULL;
+        }
         n = nnew(P, X_CHAR);
         if (n) n->cp = parse_char_escape(P, e, false);
         return n;
@@ -348,6 +466,7 @@ static rxnode *parse_atom(rxparse *P) {
         perr(P, "Nada para repetir na expressão regular");
         return NULL;
     default:
+        if ((P->flags & (RXF_U | RXF_V)) && (c == '{' || c == '}' || c == ']')) { perr(P, "Caractere solto na expressão regular (modo u)"); return NULL; }
         n = nnew(P, X_CHAR);
         if (n) n->cp = c;
         return n;
@@ -567,6 +686,7 @@ rxprog *rx_compile(const char *src, int len, int flags, char *err, int errcap) {
     P.errcap = errcap;
     rxnode *root = parse_alt(&P);
     if (!P.failed && P.pos < P.len) perr(&P, "Parêntese ')' sem par na expressão regular");
+    for (int i = 0; !P.failed && i < p->ncls; i++) cls_finish(&p->cls[i]);
     if (!P.failed) {
         emit(&P, R_SAVE, 0, 0);
         gen(&P, root);
@@ -602,15 +722,22 @@ static u32 unfold(u32 c) {
     return c;
 }
 
+static bool cls_has(const rxclass *c, u32 cp) {   /* faixas ordenadas e disjuntas (cls_finish) */
+    int a = 0, b = c->n - 1;
+    while (a <= b) {
+        int m = (a + b) >> 1;
+        if (cp < c->r[m * 2]) b = m - 1;
+        else if (cp > c->r[m * 2 + 1]) a = m + 1;
+        else return true;
+    }
+    return false;
+}
+
 static bool in_class(rxclass *c, u32 cp, bool icase) {
-    bool hit = false;
-    for (int i = 0; i < c->n && !hit; i++) {
-        u32 lo = c->r[i * 2], hi = c->r[i * 2 + 1];
-        if (cp >= lo && cp <= hi) hit = true;
-        else if (icase) {
-            u32 a = fold(cp), b = unfold(cp);
-            if ((a >= lo && a <= hi) || (b >= lo && b <= hi)) hit = true;
-        }
+    bool hit = cls_has(c, cp);
+    if (!hit && icase) {
+        u32 a = fold(cp), b = unfold(cp);
+        hit = (a != cp && cls_has(c, a)) || (b != cp && cls_has(c, b));
     }
     return c->neg ? !hit : hit;
 }
