@@ -713,9 +713,13 @@ static void t_sae_vht(bool h2e, bool token) {
         CHECK(a->deauth_n == 1 && a->last_deauth_prot, "saída com PMF: deauth cifrado");
         return;
     }
+    int assoc_before = a->commits;
     ap_bcast_deauth_bip(a, true);
     step(2);
-    CHECK(state_now() == WIFI_FAILED, "%s: deauth de difusão com BIP válido desconecta", tag);
+    CHECK(state_now() != WIFI_CONNECTED, "%s: deauth de difusão com BIP válido derruba o enlace", tag);
+    CHECK(run_until_settled(8000) == WIFI_CONNECTED && a->commits > assoc_before && a->hs == 4,
+          "%s: e a estação volta sozinha à rede (SAE de novo com a senha guardada)", tag);
+    wifi_disconnect();
 }
 
 static void t_saq_timeout(void) {
@@ -729,7 +733,37 @@ static void t_saq_timeout(void) {
     step(500);
     CHECK(state_now() == WIFI_CONNECTED && a->act_n >= 2, "AP mudo: a SA Query é repetida (%d)", a->act_n);
     step(700);
-    CHECK(state_now() == WIFI_FAILED, "sem resposta em 1 s: desconecta");
+    CHECK(state_now() != WIFI_CONNECTED, "sem resposta em 1 s: o enlace cai");
+    CHECK(run_until_settled(8000) == WIFI_CONNECTED, "e a estação se associa de novo");
+    wifi_disconnect();
+}
+
+/* AP some (sem beacons): a estação procura a rede de novo e entra no outro AP da mesma rede */
+static void t_roam(void) {
+    reset_aps();
+    ap_t *a = add_ap("Escritorio", "senha-boa-123", 8, 1); a->akm = 1; a->wmm = a->ht = true;
+    ap_t *b = add_ap("Escritorio", "senha-boa-123", 9, 11); b->akm = 1; b->wmm = b->ht = true;
+    scan();
+    CHECK(wifi_connect("Escritorio", "senha-boa-123") && run_until_settled(4000) == WIFI_CONNECTED, "rede com dois APs: conecta");
+    wifi_status_t s; wifi_status(&s);
+    ap_t *on = s.channel == 1 ? a : b, *other = on == a ? b : a;
+    step(3000);
+    CHECK(state_now() == WIFI_CONNECTED, "beacons chegando: continua conectado");
+    on->ch = 0;                                                             /* desliga o AP */
+    int ps_before = ps_off_n;
+    step(9000);
+    CHECK(state_now() == WIFI_CONNECTED && ps_off_n > ps_before, "8 s sem beacon em economia de energia: acorda o rádio e dá mais 2 s");
+    step(2000);
+    CHECK(state_now() != WIFI_CONNECTED, "acordado e ainda sem ouvir o AP: enlace perdido");
+    CHECK(run_until_settled(20000) == WIFI_CONNECTED && other->hs == 4, "entra no outro AP da mesma rede com a PMK guardada");
+    wifi_status(&s);
+    CHECK(s.channel == other->ch, "agora no canal %d", s.channel);
+    other->ch = 0;
+    step(11000);
+    for (int i = 0; i < 60000 && state_now() != WIFI_FAILED; i++) step(1);
+    wifi_status(&s);
+    CHECK(s.state == WIFI_FAILED, "sem nenhum AP da rede: desiste depois das tentativas (%s)", s.error);
+    wifi_disconnect();
 }
 
 static void t_sae_wrong(void) {
@@ -785,6 +819,7 @@ int main(void) {
     t_sae_vht(false, true);
     t_sae_vht(true, true);
     t_saq_timeout();
+    t_roam();
     t_sae_wrong();
     t_transition();
     t_psk256();

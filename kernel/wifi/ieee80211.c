@@ -19,6 +19,8 @@
 #define SAQ_RETRY    201       /* dot11AssociationSAQueryRetryTimeout (TU ~ ms) */
 #define SAQ_MAX      1000      /* dot11AssociationSAQueryMaximumTimeout */
 #define PS_IDLE_MS   5000      /* sem tráfego por este tempo: o rádio entra em economia de energia */
+#define LOSS_MS      8000      /* sem ouvir o AP (beacon ou qualquer quadro) por este tempo: enlace perdido */
+#define MAX_REJOIN   3         /* tentativas seguidas de voltar à rede depois de perder o enlace */
 
 static const u8 BCAST[6] = {0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF};
 static const u8 OUI_RSN[3] = {0x00, 0x0F, 0xAC};
@@ -74,6 +76,9 @@ static u16 seqno, aid, last_seq[17];
 static u64 step_at;
 static int tries;
 static char want_ssid[33], want_pass[64], sae_pass[128];
+static bool have_psk, rejoining;
+static int rejoins;
+static u64 last_seen;
 static wifi_bss_t bssinfo;
 
 /* ---- SAE */
@@ -118,10 +123,16 @@ static u32 get32le(const u8 *p) { return (u32)p[0] | (u32)p[1] << 8 | (u32)p[2] 
 static u64 get48le(const u8 *p) { u64 v = 0; for (int i = 5; i >= 0; i--) v = v << 8 | p[i]; return v; }
 static void rnd(u8 *p, int n) { for (int i = 0; i < n; i++) p[i] = (u8)(rand32() ^ (u32)(rdtsc() >> (i & 7))); }
 
-static void forget_secrets(void) {
-    memset(sae_pass, 0, sizeof sae_pass);
+static void sae_clear(void) {
     memset(&sae, 0, sizeof sae);
     sae_pwe_ok = false;
+}
+
+static void forget_secrets(void) {
+    memset(sae_pass, 0, sizeof sae_pass);
+    memset(psk_pmk, 0, sizeof psk_pmk);
+    have_psk = false;
+    sae_clear();
 }
 
 static void link_down(void) {
@@ -494,7 +505,8 @@ static void handle_eapol(const u8 *p, int len) {
         memset(rx_pn_pair, 0, sizeof rx_pn_pair);
         state = WIFI_CONNECTED;
         err[0] = 0;
-        last_traffic = timer_ticks();
+        last_traffic = last_seen = timer_ticks();
+        rejoins = 0;
         if (akm != 8) memset(sae_pass, 0, sizeof sae_pass);
         kprintf("wifi: conectado a \"%s\" (canal %d, %s%s, GTK %d)\n", target.ssid, target.channel,
                 akm == 8 ? "WPA3-SAE" : "WPA2", pmf ? ", PMF" : "", gtk_id);
@@ -626,6 +638,7 @@ static void ba_timeouts(u64 now) {
 static void rx_data(const u8 *f, int len) {
     if ((f[1] & 3) != 2) return;                                             /* só FromDS */
     if (memcmp(f + 10, target.bssid, 6)) return;
+    last_seen = timer_ticks();
     if (f[0] & 0x40) return;                                                 /* Null / QoS Null: sem dados */
     if (len < hdr_len(f)) return;
     bool qos = f[0] & 0x80, unicast = !(f[4] & 1);
@@ -680,6 +693,7 @@ static void sae_send_confirm(void) {
 
 static void start_assoc(void);
 static void start_auth(void);
+static void link_lost(const char *why);
 
 /* WPA3 recusado numa rede de transição: tenta de novo com a senha WPA2 */
 static bool sae_fallback(const char *why) {
@@ -689,7 +703,8 @@ static bool sae_fallback(const char *why) {
     akm = (tgt.akm & AKM_PSK256) ? 6 : 2;
     pmf = tgt.mfpc && tgt.bip;
     memcpy(pmk, psk_pmk, 32);
-    forget_secrets();
+    sae_clear();
+    memset(sae_pass, 0, sizeof sae_pass);
     tries = 0;
     start_auth();
     return true;
@@ -889,7 +904,11 @@ static void rx_action(const u8 *f, int len) {
 /* ============================================================ recepção de gestão e controle */
 static void rx_mgmt(u8 *f, int len, int rssi) {
     u8 st = f[0] >> 4;
-    if (st == 8 || st == 5) { note_bss(f, len, rssi); if (!memcmp(f + 16, target.bssid, 6)) target.rssi = rssi; return; }
+    if (st == 8 || st == 5) {
+        note_bss(f, len, rssi);
+        if (!memcmp(f + 16, target.bssid, 6)) { target.rssi = rssi; last_seen = timer_ticks(); }
+        return;
+    }
     bool bcast = f[4] & 1;
     if ((!bcast && memcmp(f + 4, radio->mac, 6)) || memcmp(f + 16, target.bssid, 6) || memcmp(f + 10, target.bssid, 6)) return;
     static u8 buf[MAXF];
@@ -933,7 +952,8 @@ static void rx_mgmt(u8 *f, int len, int rssi) {
         if (target.security == WIFI_SEC_OPEN) {
             state = WIFI_CONNECTED;
             err[0] = 0;
-            last_traffic = timer_ticks();
+            last_traffic = last_seen = timer_ticks();
+            rejoins = 0;
             kprintf("wifi: conectado a \"%s\" (rede aberta, canal %d)\n", target.ssid, target.channel);
         } else {
             state = WIFI_HANDSHAKE;
@@ -945,6 +965,11 @@ static void rx_mgmt(u8 *f, int len, int rssi) {
     if ((st == 12 || st == 10) && state >= WIFI_AUTHENTICATING && state <= WIFI_CONNECTED) {   /* deauth / disassoc */
         u16 reason = len >= 26 ? get16le(f + 24) : 0;
         char m[80];
+        if (state == WIFI_CONNECTED) {                                       /* como o macOS: tenta voltar à rede */
+            snprintf(m, sizeof m, "Desconectado pelo roteador (motivo %u).", reason);
+            link_lost(m);
+            return;
+        }
         snprintf(m, sizeof m, reason == 15 || reason == 2 ? "Senha incorreta ou chave expirada (motivo %u)." : "Desconectado pelo roteador (motivo %u).", reason);
         fail(m);
     }
@@ -1080,23 +1105,19 @@ static void start_auth(void) {
     tx_raw(a, (u16)(n + 6));
 }
 
-bool wifi_connect(const char *ssid, const char *pass) {
-    if (!radio || !enabled || !ssid || !*ssid) return false;
-    wifi_network_t *found = NULL;
-    for (int i = 0; i < nnets; i++)
-        if (!strcmp(nets[i].ssid, ssid) && (!found || nets[i].rssi > found->rssi)) found = &nets[i];
-    if (!found) {                                                            /* ainda não visto: varre antes */
-        snprintf(want_ssid, sizeof want_ssid, "%s", ssid);
-        snprintf(want_pass, sizeof want_pass, "%s", pass ? pass : "");
-        target.ssid[0] = 0;
-        return wifi_scan();
-    }
+/* entra na BSS 'found'. pass = senha digitada; NULL = os segredos guardados da conexão anterior (volta à rede) */
+static bool join(wifi_network_t *found, const char *pass) {
     if (!found->supported) { fail("Tipo de segurança não suportado."); return false; }
-    if (state >= WIFI_AUTHENTICATING && state <= WIFI_CONNECTED) wifi_disconnect();
     bss_x_t *x = &netx[found - nets];
-    usize pl = pass ? strlen(pass) : 0;
-    bool psk_ok = (x->akm & (AKM_PSK | AKM_PSK256)) && pl >= 8 && pl <= 63;
-    bool sae_ok = (x->akm & AKM_SAE) && pl >= 1 && pl < sizeof sae_pass && x->bip && !radio->fw_connect;
+    bool psk_ok, sae_ok;
+    if (pass) {
+        usize pl = strlen(pass);
+        psk_ok = (x->akm & (AKM_PSK | AKM_PSK256)) && pl >= 8 && pl <= 63;
+        sae_ok = (x->akm & AKM_SAE) && pl >= 1 && pl < sizeof sae_pass && x->bip && !radio->fw_connect;
+    } else {
+        psk_ok = have_psk && (x->akm & (AKM_PSK | AKM_PSK256));
+        sae_ok = sae_pass[0] && (x->akm & AKM_SAE) && x->bip && !radio->fw_connect;
+    }
     if (found->security != WIFI_SEC_OPEN && !psk_ok && !sae_ok) {
         fail(x->akm & AKM_SAE ? "Digite a senha do Wi-Fi." : "A senha do Wi-Fi precisa ter de 8 a 63 caracteres.");
         return false;
@@ -1105,7 +1126,8 @@ bool wifi_connect(const char *ssid, const char *pass) {
     tgt = *x;
     want_ssid[0] = 0;
     link_down();
-    forget_secrets();
+    if (pass) forget_secrets();
+    sae_clear();
     replay = 0;
     sae_stage = 0;
     sae_token_len = 0;
@@ -1119,14 +1141,54 @@ bool wifi_connect(const char *ssid, const char *pass) {
     else akm = (x->akm & AKM_PSK256) ? 6 : 2;
     psk_fallback = akm == 8 && psk_ok;
     pmf = akm && tgt.mfpc && tgt.bip;
-    if (psk_ok) wpa_psk(pass, (const u8 *)target.ssid, strlen(target.ssid), psk_pmk);
-    if (akm == 8) snprintf(sae_pass, sizeof sae_pass, "%s", pass);
-    else if (akm) memcpy(pmk, psk_pmk, 32);
+    if (pass && psk_ok) { wpa_psk(pass, (const u8 *)target.ssid, strlen(target.ssid), psk_pmk); have_psk = true; }
+    if (pass && sae_ok) snprintf(sae_pass, sizeof sae_pass, "%s", pass);
+    if (akm && akm != 8) memcpy(pmk, psk_pmk, 32);
     tries = 0;
     kprintf("wifi: conectando a \"%s\" (canal %d%s%s%s)\n", target.ssid, target.channel,
             akm == 8 ? ", WPA3" : akm ? ", WPA2" : "", use_vht ? ", VHT" : use_ht ? ", HT" : "", pmf ? ", PMF" : "");
     start_auth();
     return true;
+}
+
+static wifi_network_t *best_bss(const char *ssid) {
+    wifi_network_t *found = NULL;
+    for (int i = 0; i < nnets; i++)
+        if (!strcmp(nets[i].ssid, ssid) && (!found || nets[i].rssi > found->rssi)) found = &nets[i];
+    return found;
+}
+
+bool wifi_connect(const char *ssid, const char *pass) {
+    if (!radio || !enabled || !ssid || !*ssid) return false;
+    rejoining = false;
+    rejoins = 0;
+    wifi_network_t *found = best_bss(ssid);
+    if (!found) {                                                            /* ainda não visto: varre antes */
+        if (state >= WIFI_AUTHENTICATING && state <= WIFI_CONNECTED) wifi_disconnect();
+        snprintf(want_ssid, sizeof want_ssid, "%s", ssid);
+        snprintf(want_pass, sizeof want_pass, "%s", pass ? pass : "");
+        target.ssid[0] = 0;
+        return wifi_scan();
+    }
+    if (state >= WIFI_AUTHENTICATING && state <= WIFI_CONNECTED) wifi_disconnect();
+    return join(found, pass ? pass : "");
+}
+
+/* o enlace caiu (AP sumiu, deauth, SA Query sem resposta): varre e volta à mesma rede, no AP de sinal melhor
+ * (outro AP da mesma rede inclusive), com a PMK ou a senha do WPA3 guardadas; desiste depois de MAX_REJOIN */
+static void link_lost(const char *why) {
+    kprintf("wifi: %s\n", why);
+    link_down();
+    bool secrets = target.security == WIFI_SEC_OPEN || have_psk || sae_pass[0];
+    if (!target.ssid[0] || !secrets || rejoins >= MAX_REJOIN) { fail(why); return; }
+    rejoins++;
+    snprintf(err, sizeof err, "%s", why);
+    snprintf(want_ssid, sizeof want_ssid, "%s", target.ssid);
+    want_pass[0] = 0;
+    rejoining = true;
+    state = WIFI_IDLE;
+    kprintf("wifi: procurando \"%s\" de novo (tentativa %d)\n", target.ssid, rejoins);
+    if (!wifi_scan()) fail(why);
 }
 
 void wifi_disconnect(void) {
@@ -1141,6 +1203,9 @@ void wifi_disconnect(void) {
     link_down();
     forget_secrets();
     target.ssid[0] = 0;
+    want_ssid[0] = 0;
+    rejoining = false;
+    rejoins = 0;
 }
 
 /* o rádio perdeu o enlace sem a pilha saber (volta do repouso S3): refaz autenticação e handshake na
@@ -1209,7 +1274,13 @@ void wifi_poll(void) {
     ba_timeouts(now);
     if (state == WIFI_SCANNING && now >= scan_until) {
         scan_next();
-        if (state != WIFI_SCANNING && want_ssid[0]) {                        /* conexão pedida antes da varredura */
+        if (state != WIFI_SCANNING && want_ssid[0] && rejoining) {           /* volta à rede depois de perder o enlace */
+            rejoining = false;
+            wifi_network_t *b = best_bss(want_ssid);
+            want_ssid[0] = 0;
+            if (b) join(b, NULL);
+            else { char m[96]; snprintf(m, sizeof m, "A rede \"%.40s\" não foi encontrada.", target.ssid); fail(m); }
+        } else if (state != WIFI_SCANNING && want_ssid[0]) {                 /* conexão pedida antes da varredura */
             char s[33], p[64];
             strcpy(s, want_ssid); strcpy(p, want_pass);
             bool seen = false;
@@ -1232,8 +1303,13 @@ void wifi_poll(void) {
         else step_at = now;
     }
     if (saq_on && state == WIFI_CONNECTED) {                                 /* SA Query sem resposta: o AP esqueceu a gente */
-        if (now >= saq_deadline) { saq_on = false; fail("Desconectado pelo roteador (sem resposta à SA Query)."); return; }
+        if (now >= saq_deadline) { saq_on = false; link_lost("O roteador não respondeu à SA Query."); return; }
         if (now >= saq_next) { saq_next = now + SAQ_RETRY; saq_send(0, saq_id); }
+    }
+    if (state == WIFI_CONNECTED && now - last_seen > LOSS_MS) {
+        if (!ps_on) { link_lost("O sinal do roteador sumiu."); return; }
+        ps_wake();                                                           /* em economia o rádio pode filtrar beacons */
+        last_seen = now - LOSS_MS + 2000;
     }
     if (state == WIFI_CONNECTED && !ps_on && radio->powersave && now - last_traffic > PS_IDLE_MS) {
         ps_on = radio->powersave(radio, true);
