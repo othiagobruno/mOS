@@ -257,9 +257,10 @@ extension View {
 @available(macOS 13.0, *)
 public struct WindowResizability: Sendable {
     let raw: Int
-    public static var automatic: WindowResizability { .init(raw: 0) }
-    public static var contentSize: WindowResizability { .init(raw: 1) }
-    public static var contentMinSize: WindowResizability { .init(raw: 2) }
+    // Como no SDK, as três são variáveis estáticas com setter.
+    nonisolated(unsafe) public static var automatic = WindowResizability(raw: 0)
+    nonisolated(unsafe) public static var contentSize = WindowResizability(raw: 1)
+    nonisolated(unsafe) public static var contentMinSize = WindowResizability(raw: 2)
 }
 
 @available(macOS 13.0, *)

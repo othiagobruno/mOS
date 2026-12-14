@@ -270,16 +270,7 @@ extension NavigationLink where Destination == Never {
     }
 }
 
-@available(macOS 13.0, *)
-extension NavigationLink where Label == Text, Destination == Never {
-    public init<P>(_ titleKey: LocalizedStringKey, value: P?) where P: Hashable {
-        self.init(value: value) { Text(titleKey) }
-    }
-    @_disfavoredOverload
-    public init<S, P>(_ title: S, value: P?) where S: StringProtocol, P: Hashable {
-        self.init(value: value) { Text(title) }
-    }
-}
+// Os inits com título e valor ficam no MOSLote30.swift, com o `Label == Text` no próprio init, como no SDK.
 
 @available(macOS 10.15, *)
 extension NavigationLink where Label == Text {

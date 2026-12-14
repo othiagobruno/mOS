@@ -252,11 +252,12 @@ struct _MOSGridRowRoot: _VariadicView_MultiViewRoot {
 
 /// Uma linha de um Grid.
 @available(macOS 13.0, *)
+@frozen
 public struct GridRow<Content>: View where Content: View {
-    var alignment: VerticalAlignment?
-    var content: Content
+    @usableFromInline internal var alignment: VerticalAlignment?
+    @usableFromInline internal var content: Content
 
-    public init(alignment: VerticalAlignment? = nil, @ViewBuilder content: () -> Content) {
+    @inlinable public init(alignment: VerticalAlignment? = nil, @ViewBuilder content: () -> Content) {
         self.alignment = alignment
         self.content = content()
     }
