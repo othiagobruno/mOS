@@ -904,6 +904,7 @@ void *CGImageCreateCopy(void *img) {
     n->ndecode = o->ndecode; memcpy(n->decode, o->decode, sizeof n->decode);
     if (o->space) n->space = objc_retain((id)o->space);
     if (o->cb_info) n->cb_info = objc_retain((id)o->cb_info);      /* mesma imagem: mesmo provedor */
+    n->iprops = iprops_copy(o->iprops);      /* as propriedades vão junto; a orientação volta a 1, como no macOS */
     return n;
 }
 /* imagens que não saíram de um CGImageSource não têm tipo, como no macOS */

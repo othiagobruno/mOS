@@ -16,6 +16,8 @@
 
 typedef double CGFloat;
 typedef struct { CGFloat x, y; } CGPoint;
+typedef struct { CGFloat width, height; } CGSize;
+typedef struct { CGPoint origin; CGSize size; } CGRect;
 typedef struct { i32 type; CGPoint *points; } CGPathElement;
 void CGPathApply(const void *path, void *info, void (*fn)(void *, const CGPathElement *));
 void *CGPathCreateMutable(void);
@@ -305,6 +307,17 @@ bool CGPathIntersectsPath(const void *a, const void *b, bool eo) {
     poly_free(&A);
     poly_free(&B);
     return hit;
+}
+/* SPI: o macOS faz o caminho do retângulo e chama CGPathIntersectsPath com a regra par-ímpar (conferido no
+ * CoreGraphics do macOS 27); NULL dá false */
+void *CGPathCreateWithRect(CGRect r, const void *m);
+bool CGPathIntersectsRect(const void *path, CGRect rect) {
+    if (!path) return false;
+    void *rp = CGPathCreateWithRect(rect, 0);
+    if (!rp) return false;
+    bool r = CGPathIntersectsPath(path, rp, true);
+    CGPathRelease(rp);
+    return r;
 }
 /* achatado: curvas viram retas dentro do limite (0 = 0,5) */
 void *CGPathCreateCopyByFlattening(const void *path, double threshold) {

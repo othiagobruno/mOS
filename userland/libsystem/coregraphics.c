@@ -786,6 +786,8 @@ typedef struct {
     int hasbase; double base[6];             /* contexto: CGContextSetBaseCTM (já na forma interna, com a troca de eixo) */
     void *style;                             /* contexto: CGContextSetStyle (retido; guardado, não desenhado) */
     u32 cachef;                              /* imagem: CGImageSetCachingFlags */
+    u8 orient;                               /* imagem: CGImagePropertyOrientation 1..8 (0 = 1, o padrão) (cg_spi2.inc) */
+    void *iprops;                            /* imagem: CGImageSetProperty, pares chave/valor retidos (cg_spi2.inc) */
 } cgobj_t;
 #include "cg_pixel.inc"
 static void pw_flush(cgobj_t *o);
@@ -799,6 +801,8 @@ static int cg_ready;
 extern void cx_object_free(id o);
 extern u32 cx_cg_fill_argb(void);
 static void pw_dealloc(cgobj_t *o);
+static void iprops_free(void *p);
+static void *iprops_copy(const void *p);
 static void cg_dealloc(id self, SEL c) {
     (void)c;
     cgobj_t *o = (cgobj_t *)self;
@@ -813,6 +817,7 @@ static void cg_dealloc(id self, SEL c) {
     if (o->space) objc_release((id)o->space);
     if (o->tmopts) objc_release(o->tmopts);
     if (o->style) objc_release((id)o->style);
+    if (o->iprops) iprops_free(o->iprops);
     o->data = 0;
     o->kind = 0;
     cx_object_free(self);

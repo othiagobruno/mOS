@@ -607,6 +607,117 @@ void *CGPatternCreateWithImage2(void *image, CGAffineTransform m, int tiling) {
 }
 u32 CGImageGetCachingFlags(void *img) { cgobj_t *o = as_kind(img, CGK_IM); return o ? o->cachef : 0; }
 void CGImageSetCachingFlags(void *img, u32 flags) { cgobj_t *o = as_kind(img, CGK_IM); if (o) o->cachef = flags; }
+
+/* ---------------------------------------------------------------- CGImage: orientação e propriedades (SPI)
+ * Comportamento conferido contra o CoreGraphics do macOS 27 (chamadas no host, caixa-preta):
+ *  - toda imagem nasce com orientação 1; CGImageCreateCopyWithOrientation devolve a mesma imagem retida quando a
+ *    orientação não muda, NULL fora de 1..8, e uma cópia com a orientação nova nos outros casos;
+ *  - CGImageCreateCopy leva as propriedades e volta a orientação a 1;
+ *  - CGImageSetProperty com a chave "com.apple.ImageIO.orientation" e um CFNumber 1..8 muda a orientação (e não guarda
+ *    o par); qualquer outra chave guarda o valor retido, kCFNull incluído (não apaga);
+ *  - CGImageGetTransformForOrientationAndSize: a matriz que leva a imagem orientada para a posição de pé (tabela EXIF),
+ *    identidade com orientação inválida ou tamanho com lado zero. */
+typedef struct { int n, cap; id *k, *v; } cgiprops_t;
+u8 CFNumberGetValue(id n, long type, void *out);
+static int iprops_key_eq(id a, const void *b) {
+    if (a == (id)b) return 1;
+    return cx_is_str(a) && cx_is_str((id)b) && !strcmp(cx_cstr(a), cx_cstr((id)b));
+}
+static void iprops_free(void *p) {
+    cgiprops_t *t = p;
+    if (!t) return;
+    for (int i = 0; i < t->n; i++) { objc_release(t->k[i]); objc_release(t->v[i]); }
+    free(t->k); free(t->v); free(t);
+}
+static void *iprops_copy(const void *p) {
+    const cgiprops_t *t = p;
+    if (!t || !t->n) return 0;
+    cgiprops_t *n = calloc(1, sizeof *n);
+    if (!n) return 0;
+    n->k = malloc(sizeof(id) * (size_t)t->n); n->v = malloc(sizeof(id) * (size_t)t->n);
+    if (!n->k || !n->v) { free(n->k); free(n->v); free(n); return 0; }
+    n->cap = n->n = t->n;
+    for (int i = 0; i < t->n; i++) { n->k[i] = objc_retain(t->k[i]); n->v[i] = objc_retain(t->v[i]); }
+    return n;
+}
+static id iprops_get(const cgobj_t *o, const void *key) {
+    const cgiprops_t *t = o ? o->iprops : 0;
+    if (!t || !key) return 0;
+    for (int i = 0; i < t->n; i++) if (iprops_key_eq(t->k[i], key)) return t->v[i];
+    return 0;
+}
+int CGImageGetOrientation(void *img) { cgobj_t *o = as_kind(img, CGK_IM); return o && o->orient ? o->orient : 1; }
+void *CGImageCreateCopyWithOrientation(void *img, int orient) {
+    if (!as_kind(img, CGK_IM)) return 0;
+    if (orient == CGImageGetOrientation(img)) return objc_retain((id)img);
+    if (orient < 1 || orient > 8) return 0;
+    cgobj_t *n = CGImageCreateCopy(img);
+    if (n) n->orient = (u8)orient;
+    return n;
+}
+/* tamanho de pé: orientações 5..8 trocam largura e altura */
+CGSize CGImageGetSizeAfterOrientation(void *img) {
+    cgobj_t *o = as_kind(img, CGK_IM);
+    CGSize s = {0, 0};
+    if (!o) return s;
+    int r = CGImageGetOrientation(img) > 4;
+    s.width = r ? o->h : o->w;
+    s.height = r ? o->w : o->h;
+    return s;
+}
+CGAffineTransform CGImageGetTransformForOrientationAndSize(int orient, CGSize sz) {
+    double w = sz.width, h = sz.height;
+    CGAffineTransform t = {1, 0, 0, 1, 0, 0};
+    if (orient < 1 || orient > 8 || w == 0 || h == 0) return t;
+    static const double m[8][4] = {{1, 0, 0, 1}, {-1, 0, 0, 1}, {-1, 0, 0, -1}, {1, 0, 0, -1},
+                                   {0, -1, -1, 0}, {0, -1, 1, 0}, {0, 1, 1, 0}, {0, 1, -1, 0}};
+    /* translação: tx = c[0]*w + c[1]*h, ty = c[2]*w + c[3]*h (2 → (w,0), 3 → (w,h), 4 → (0,h), 5 → (h,w), 6 → (0,w),
+     * 8 → (h,0)) */
+    static const double c[8][4] = {{0, 0, 0, 0}, {1, 0, 0, 0}, {1, 0, 0, 1}, {0, 0, 0, 1},
+                                   {0, 1, 1, 0}, {0, 0, 1, 0}, {0, 0, 0, 0}, {0, 1, 0, 0}};
+    const double *a = m[orient - 1], *k = c[orient - 1];
+    t.a = a[0]; t.b = a[1]; t.c = a[2]; t.d = a[3];
+    t.tx = k[0] * w + k[1] * h;
+    t.ty = k[2] * w + k[3] * h;
+    return t;
+}
+CGAffineTransform CGImageGetTransformForOrientation(void *img) {
+    cgobj_t *o = as_kind(img, CGK_IM);
+    CGAffineTransform id_ = {1, 0, 0, 1, 0, 0};
+    if (!o) return id_;
+    CGSize s = {(double)o->w, (double)o->h};
+    return CGImageGetTransformForOrientationAndSize(CGImageGetOrientation(img), s);
+}
+void CGImageSetProperty(void *img, const void *key, const void *value) {
+    cgobj_t *o = as_kind(img, CGK_IM);
+    if (!o || !key || !value) return;
+    if (cx_is_str((id)key) && !strcmp(cx_cstr((id)key), "com.apple.ImageIO.orientation")) {
+        int v = 0;
+        if (CFNumberGetValue((id)value, 9 /* kCFNumberIntType */, &v) && v >= 1 && v <= 8) o->orient = (u8)v;
+        return;                                  /* valor inválido: o macOS só registra no log */
+    }
+    cgiprops_t *t = o->iprops;
+    if (!t) { t = o->iprops = calloc(1, sizeof *t); if (!t) return; }
+    for (int i = 0; i < t->n; i++)
+        if (iprops_key_eq(t->k[i], key)) { id old = t->v[i]; t->v[i] = objc_retain((id)value); objc_release(old); return; }
+    if (t->n == t->cap) {
+        int nc = t->cap ? t->cap * 2 : 4;
+        id *nk = realloc(t->k, sizeof(id) * (size_t)nc);
+        if (!nk) return;
+        t->k = nk;
+        id *nv = realloc(t->v, sizeof(id) * (size_t)nc);
+        if (!nv) return;
+        t->v = nv; t->cap = nc;
+    }
+    t->k[t->n] = objc_retain((id)key); t->v[t->n] = objc_retain((id)value); t->n++;
+}
+const void *CGImageGetProperty(void *img, const void *key) { return iprops_get(as_kind(img, CGK_IM), key); }
+/* o macOS lê aqui outro depósito do CGImage (não identificado; sem ele a chamada cai); no mOS é o mesmo do
+ * CGImageSetProperty, com o valor retido para o chamador */
+const void *CGImageCopyProperty(void *img, const void *key) {
+    id v = iprops_get(as_kind(img, CGK_IM), key);
+    return v ? objc_retain(v) : 0;
+}
 /* depuração: grava a imagem como PNG no caminho dado (pelo ImageIO) */
 bool CGImageWriteToFile(void *img, const char *path) {
     if (!as_kind(img, CGK_IM) || !path || !path[0]) return false;

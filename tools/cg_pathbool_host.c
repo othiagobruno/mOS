@@ -5,7 +5,9 @@
  *   zig cc $F -DCT_HOST -c userland/libsystem/ct_outline.c -o /tmp/mariana-pb/ct_outline.o
  *   zig cc -std=gnu11 -O1 -w -D_DEFAULT_SOURCE -Iuserland/libsystem -Itools tools/cg_pathbool_host.c /tmp/mariana-pb/*.o \
  *     userland/libsystem/cg_raster.c userland/libsystem/cgimage_crop.c -DCS_HOST userland/libsystem/colorsync.c -lm -lz -o /tmp/mariana-pb/pbhost
- *   /tmp/mariana-pb/pbhost */
+ *   /tmp/mariana-pb/pbhost
+ * No macOS, o tools/cg_pathbool_host.c com -D__CFConstantStringClassReference=_CFConstantStringClassReference (ver
+ * cg_context_test.c). Também confere CGPathIntersectsRect e a orientação/propriedades do CGImage (cg_spi2.inc). */
 #define main cg_context_main
 #include "cg_context_test.c"
 #undef main
@@ -26,6 +28,17 @@ void *CGPathCreateCopyByFlattening(const void *p, double t);
 void *CGPathCreateCopyOfLineByIntersectingPath(const void *l, const void *r, int eo);
 void *CGPathCreateCopyOfLineBySubtractingPath(const void *l, const void *r, int eo);
 int CGPathIntersectsPath(const void *a, const void *b, int eo);
+int CGPathIntersectsRect(const void *p, CGRect r);
+void *CGBitmapContextCreateImage(void *c);
+void *CGImageCreateCopy(void *img);
+int CGImageGetOrientation(void *img);
+void *CGImageCreateCopyWithOrientation(void *img, int o);
+CGSize CGImageGetSizeAfterOrientation(void *img);
+CGAffineTransform CGImageGetTransformForOrientationAndSize(int o, CGSize s);
+CGAffineTransform CGImageGetTransformForOrientation(void *img);
+void CGImageSetProperty(void *img, const void *k, const void *v);
+const void *CGImageGetProperty(void *img, const void *k);
+const void *CGImageCopyProperty(void *img, const void *k);
 int CGPathIsEmpty(const void *p);
 void *CGPathCreateSeparateComponents(const void *p, int eo);
 int CGPathContainsPoint(const void *p, const void *m, CGPoint pt, int eo);
@@ -180,6 +193,39 @@ int main(void) {
     void *rest = CGPathCreateCopyOfLineBySubtractingPath(ln, circ, 0);
     CGRect br = CGPathGetBoundingBox(rest);
     CHECK(br.origin.x == 0 && br.size.width == 200 && !CGPathContainsPoint(rest, 0, (CGPoint){75, 75}, 0) && CGPathIsEmpty(CGPathCreateCopyOfLineByIntersectingPath(rest, circ, 0)), "linha menos o círculo: sobram as duas pontas, nada dentro do círculo");
+    /* CGPathIntersectsRect: o círculo tem centro (75,75) e raio 55 */
+    CHECK(!CGPathIntersectsRect(circ, (CGRect){{125, 125}, {10, 10}}) && CGPathIntersectsRect(circ, (CGRect){{120, 70}, {20, 10}})
+          && CGPathIntersectsRect(circ, (CGRect){{60, 60}, {5, 5}}) && !CGPathIntersectsRect(NULL, (CGRect){{0, 0}, {500, 500}}),
+          "CGPathIntersectsRect: canto fora do círculo, borda cruzando, contido, NULL");
+    /* CGImage: orientação e propriedades (valores esperados medidos no CoreGraphics do macOS 27) */
+    {
+        void *bc = CGBitmapContextCreate(0, 3, 5, 8, 12, 0, 1);
+        void *im = CGBitmapContextCreateImage(bc);
+        void *i6 = CGImageCreateCopyWithOrientation(im, 6);
+        CGSize s6 = CGImageGetSizeAfterOrientation(i6);
+        CHECK(CGImageGetOrientation(im) == 1 && CGImageGetOrientation(NULL) == 1 && i6 && i6 != im && CGImageGetOrientation(i6) == 6
+              && s6.width == 5 && s6.height == 3 && CGImageCreateCopyWithOrientation(im, 1) == im && !CGImageCreateCopyWithOrientation(im, 0)
+              && !CGImageCreateCopyWithOrientation(im, 9),
+              "CGImageCreateCopyWithOrientation: 1 = a mesma, 6 = cópia com lados trocados, 0 e 9 = NULL");
+        static const double esp[9][6] = {{1, 0, 0, 1, 0, 0}, {1, 0, 0, 1, 0, 0}, {-1, 0, 0, 1, 3, 0}, {-1, 0, 0, -1, 3, 5}, {1, 0, 0, -1, 0, 5},
+                                         {0, -1, -1, 0, 5, 3}, {0, -1, 1, 0, 0, 3}, {0, 1, 1, 0, 0, 0}, {0, 1, -1, 0, 5, 0}};
+        int okt = 1;
+        for (int o = 0; o <= 8; o++) {
+            CGAffineTransform t = CGImageGetTransformForOrientationAndSize(o, (CGSize){3, 5});
+            if (!teq(t, esp[o][0], esp[o][1], esp[o][2], esp[o][3], esp[o][4], esp[o][5])) { okt = 0; printf("  orientação %d\n", o); }
+        }
+        CGAffineTransform z = CGImageGetTransformForOrientationAndSize(2, (CGSize){0, 5}), t6 = CGImageGetTransformForOrientation(i6);
+        CHECK(okt && teq(z, 1, 0, 0, 1, 0, 0) && teq(t6, 0, -1, 1, 0, 0, 3), "CGImageGetTransformForOrientation(AndSize): as 8 matrizes do macOS");
+        void *k = CFStringCreateWithCString(0, "chave", 0x08000100), *v = CFStringCreateWithCString(0, "valor", 0x08000100);
+        void *v2 = CFStringCreateWithCString(0, "outro", 0x08000100);
+        CGImageSetProperty(im, k, v);
+        void *cp = CGImageCreateCopy(im);
+        CGImageSetProperty(im, k, v2);
+        const void *c = CGImageCopyProperty(im, k);
+        CHECK(CGImageGetProperty(im, k) == v2 && CGImageGetProperty(cp, k) == v && c == v2 && !CGImageGetProperty(im, v)
+              && CGImageGetOrientation(cp) == 1 && !CGImageGetProperty(NULL, k),
+              "CGImageSetProperty/GetProperty/CopyProperty: troca o valor, a cópia leva o anterior");
+    }
     printf("%d falha(s)\n", fails);
     return fails ? 1 : 0;
 }
