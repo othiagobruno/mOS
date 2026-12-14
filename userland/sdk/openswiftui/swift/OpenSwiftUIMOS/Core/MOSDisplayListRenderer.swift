@@ -152,8 +152,11 @@ package enum MOSDisplayListDrawing {
                 // material: sem desfoque do fundo, só a tinta
                 fill(CGRect(origin: .zero, size: frame.size), toItem, resolve(effect.color), opacity)
             case let .shape(path, paint, fillStyle):
-                guard let color = paint.mosResolvedColor else { return }
-                fill(path, fillStyle, toItem, resolve(color), opacity)
+                if let color = paint.mosResolvedColor {
+                    fill(path, fillStyle, toItem, resolve(color), opacity)
+                } else {
+                    fillGradient(paint, path, fillStyle, CGRect(origin: .zero, size: frame.size), toItem, opacity)
+                }
             case let .shadow(path, style):
                 guard !style.kind.contains(.inner) else { return }
                 let c = resolve(style.color)
@@ -193,6 +196,129 @@ package enum MOSDisplayListDrawing {
                 // .drawing (lista do RenderBox), .platformView/.platformLayer (views/camadas nativas),
                 // .view e .placeholder: não há equivalente no mOS
                 break
+            }
+        }
+
+        /// Gradientes (linear, radial, elíptico e angular): recorta pela forma e pinta faixas de cor sólida ao longo do
+        /// eixo do gradiente, com as pontas estendidas (como o .pad do SwiftUI). Os pontos e raios são relativos ao
+        /// retângulo local do item. Dentro de uma captura de máscara as faixas viram cobertura pelo alfa de cada cor.
+        func fillGradient(_ paint: AnyResolvedPaint, _ path: Path, _ style: FillStyle, _ box: CGRect,
+                          _ t: CGAffineTransform, _ opacity: Float) {
+            var v = MOSGradientPaintVisitor()
+            paint.visit(&v)
+            guard let kind = v.kind, !box.isEmpty else { return }
+            pushClip(path, style: style, inverse: false, transform: t)
+            defer { mos_clip_pop() }
+            let escala = max(t.mosScale, 0.01)
+            func ponto(_ u: UnitPoint) -> CGPoint { CGPoint(x: box.minX + u.x * box.width, y: box.minY + u.y * box.height) }
+            func cor(_ g: ResolvedGradient, _ x: CGFloat) -> Color.Resolved { resolve(g.mosColor(at: x)) }
+            // cores opacas fora de captura: cada faixa cobre até o fim e a seguinte pinta por cima (sem frestas do
+            // antisserrilhado entre faixas); com transparência, as faixas se sobrepõem meio pixel
+            func opaco(_ g: ResolvedGradient) -> Bool { capturing == 0 && opacity >= 1 && g.stops.allSatisfy { $0.color.opacity >= 1 } }
+            switch kind {
+            case let .linear(g, a, b):
+                let p0 = ponto(a), p1 = ponto(b)
+                var d = CGVector(dx: p1.x - p0.x, dy: p1.y - p0.y)
+                var l2 = d.dx * d.dx + d.dy * d.dy
+                if l2 < 1e-6 { d = CGVector(dx: 1, dy: 0); l2 = 1 }
+                let l = sqrt(l2)
+                // projeção dos cantos no eixo: o intervalo de t que cobre a caixa
+                let cantos = [CGPoint(x: box.minX, y: box.minY), CGPoint(x: box.maxX, y: box.minY),
+                              CGPoint(x: box.minX, y: box.maxY), CGPoint(x: box.maxX, y: box.maxY)]
+                let ts = cantos.map { (($0.x - p0.x) * d.dx + ($0.y - p0.y) * d.dy) / l2 }
+                let t0 = ts.min()!, t1 = ts.max()!
+                let ux = d.dx / l, uy = d.dy / l          // unitário no eixo
+                let nx = -uy, ny = ux                      // perpendicular
+                let meia = (box.width + box.height) + 2    // meia largura da faixa na perpendicular
+                func faixa(_ a: CGFloat, _ b: CGFloat, _ c: Color.Resolved) {
+                    let sa = CGPoint(x: p0.x + d.dx * a, y: p0.y + d.dy * a)
+                    let sb = CGPoint(x: p0.x + d.dx * b, y: p0.y + d.dy * b)
+                    if abs(nx) < 1e-9 || abs(ny) < 1e-9 {
+                        var r = CGRect(x: min(sa.x, sb.x) - abs(nx) * meia, y: min(sa.y, sb.y) - abs(ny) * meia,
+                                       width: abs(sb.x - sa.x) + abs(nx) * 2 * meia, height: abs(sb.y - sa.y) + abs(ny) * 2 * meia)
+                        if t.b == 0, t.c == 0, t.a > 0, t.d > 0 {
+                            // bordas em pixels inteiros: faixas vizinhas se encostam sem fresta nem sobreposição
+                            let v = r.applying(t)
+                            let x0 = v.minX.rounded(), x1 = v.maxX.rounded(), y0 = v.minY.rounded(), y1 = v.maxY.rounded()
+                            guard x1 > x0, y1 > y0 else { return }
+                            r = CGRect(x: x0, y: y0, width: x1 - x0, height: y1 - y0).applying(t.inverted())
+                        }
+                        fill(r, t, c, opacity)
+                        return
+                    }
+                    var q = Path()
+                    q.move(to: CGPoint(x: sa.x + nx * meia, y: sa.y + ny * meia))
+                    q.addLine(to: CGPoint(x: sb.x + nx * meia, y: sb.y + ny * meia))
+                    q.addLine(to: CGPoint(x: sb.x - nx * meia, y: sb.y - ny * meia))
+                    q.addLine(to: CGPoint(x: sa.x - nx * meia, y: sa.y - ny * meia))
+                    q.closeSubpath()
+                    fill(q, FillStyle(), t, c, opacity)
+                }
+                let lo = max(t0, 0), hi = min(t1, 1)
+                if t0 < 0 { faixa(t0, min(0, t1), cor(g, 0)) }
+                if hi > lo {
+                    let n = max(1, min(64, Int(((hi - lo) * l * escala / 2).rounded(.up))))
+                    let reto = abs(ux) < 1e-9 || abs(uy) < 1e-9
+                    let cheio = opaco(g) && !reto
+                    let folga = 0.5 / (l * escala)
+                    for i in 0 ..< n {
+                        let a = lo + (hi - lo) * CGFloat(i) / CGFloat(n)
+                        let b = lo + (hi - lo) * CGFloat(i + 1) / CGFloat(n)
+                        faixa(a, cheio ? max(t1, b) : (reto || i == n - 1 ? b : b + folga), cor(g, (a + b) / 2))
+                    }
+                }
+                if t1 > 1 { faixa(max(1, t0), t1, cor(g, 1)) }
+            case let .radial(g, c, r0, r1, sx, sy):
+                // elíptico: frações da metade da caixa; radial: pontos
+                let rx = sx < 0 ? box.width / 2 : sx, ry = sy < 0 ? box.height / 2 : sy
+                // anéis par-ímpar entre r0 e r1 (em unidades de rx/ry); fora deles, as cores das pontas
+                let centro = ponto(c)
+                func elipse(_ r: CGFloat) -> CGRect {
+                    CGRect(x: centro.x - r * rx, y: centro.y - r * ry, width: 2 * r * rx, height: 2 * r * ry)
+                }
+                let lo = min(r0, r1), hi = max(r0, r1)
+                let inv = r1 < r0
+                func x(_ r: CGFloat) -> CGFloat { hi - lo < 1e-9 ? 1 : (inv ? (hi - r) : (r - lo)) / (hi - lo) }
+                var fora = Path(box.insetBy(dx: -2, dy: -2))
+                if hi > 0 { fora.addEllipse(in: elipse(hi)) }
+                fill(fora, FillStyle(eoFill: true), t, cor(g, inv ? 0 : 1), opacity)
+                if lo > 0 { fill(Path(ellipseIn: elipse(lo)), FillStyle(), t, cor(g, inv ? 1 : 0), opacity) }
+                if hi > lo {
+                    let n = max(1, min(48, Int(((hi - lo) * max(rx, ry) * escala / 2).rounded(.up))))
+                    let cheio = opaco(g)
+                    let folga = 0.5 / (max(rx, ry) * escala)
+                    // de fora para dentro: com cores opacas, elipses cheias umas sobre as outras
+                    for i in stride(from: n - 1, through: 0, by: -1) {
+                        let a = lo + (hi - lo) * CGFloat(i) / CGFloat(n)
+                        let b = lo + (hi - lo) * CGFloat(i + 1) / CGFloat(n)
+                        var anel = Path(ellipseIn: elipse(i == n - 1 ? b : b + (cheio ? 0 : folga)))
+                        if a > 0 && !cheio { anel.addEllipse(in: elipse(a)) }
+                        fill(anel, FillStyle(eoFill: true), t, cor(g, x((a + b) / 2)), opacity)
+                    }
+                }
+            case let .angular(g, c, a0, a1):
+                // fatias a partir do centro; ângulo 0 aponta para +x e cresce no sentido horário (y para baixo)
+                let centro = ponto(c)
+                let raio = (box.width + box.height) * 2 + 4
+                let ini = a0
+                let fim = a1 <= a0 ? a0 + 2 * .pi : a1
+                let n = 72
+                let volta = 2 * CGFloat.pi
+                for i in 0 ..< n {
+                    let a = CGFloat(i) / CGFloat(n) * volta, b = CGFloat(i + 1) / CGFloat(n) * volta + 0.004
+                    let m = (a + b) / 2
+                    // posição do ângulo m no intervalo [ini, fim], com as pontas estendidas
+                    var rel = m - ini
+                    while rel < 0 { rel += volta }
+                    while rel >= volta { rel -= volta }
+                    let x = rel <= fim - ini ? rel / (fim - ini) : (rel - (fim - ini) < (volta - rel) ? 1 : 0)
+                    var q = Path()
+                    q.move(to: centro)
+                    q.addLine(to: CGPoint(x: centro.x + cos(a) * raio, y: centro.y + sin(a) * raio))
+                    q.addLine(to: CGPoint(x: centro.x + cos(b) * raio, y: centro.y + sin(b) * raio))
+                    q.closeSubpath()
+                    fill(q, FillStyle(), t, cor(g, x), opacity)
+                }
             }
         }
 
@@ -296,6 +422,48 @@ private struct MOSColorPaintVisitor: ResolvedPaintVisitor {
     var color: Color.Resolved?
     mutating func visitPaint<P>(_ paint: P) where P: ResolvedPaint { color = paint as? Color.Resolved }
 }
+/// Os gradientes que o renderizador sabe pintar, já com a geometria em unidades do retângulo do item.
+private enum MOSGradientKind {
+    case linear(ResolvedGradient, UnitPoint, UnitPoint)
+    /// gradiente, centro, raio inicial, raio final (em unidades de rx/ry), rx, ry (em pontos)
+    case radial(ResolvedGradient, UnitPoint, CGFloat, CGFloat, CGFloat, CGFloat)
+    case angular(ResolvedGradient, UnitPoint, CGFloat, CGFloat)
+}
+
+private struct MOSGradientPaintVisitor: ResolvedPaintVisitor {
+    var kind: MOSGradientKind?
+    mutating func visitPaint<P>(_ paint: P) where P: ResolvedPaint {
+        if let p = paint as? LinearGradient._Paint {
+            kind = .linear(p.gradient, p.startPoint, p.endPoint)
+        } else if let p = paint as? RadialGradient._Paint {
+            kind = .radial(p.gradient, p.center, p.startRadius, p.endRadius, 1, 1)
+        } else if let p = paint as? EllipticalGradient._Paint {
+            kind = .radial(p.gradient, p.center, p.startRadiusFraction, p.endRadiusFraction, -1, -1)
+        } else if let p = paint as? AngularGradient._Paint {
+            kind = .angular(p.gradient, p.center, CGFloat(p.startAngle.radians), CGFloat(p.endAngle.radians))
+        }
+    }
+}
+
+extension ResolvedGradient {
+    /// Cor na posição `x` (0...1), interpolando os componentes entre as paradas vizinhas; fora, a parada da ponta.
+    func mosColor(at x: CGFloat) -> Color.Resolved {
+        guard let primeira = stops.first else { return Color.Resolved(red: 0, green: 0, blue: 0, opacity: 0) }
+        if x <= primeira.location { return primeira.color }
+        for i in 1 ..< max(stops.count, 1) {
+            let a = stops[i - 1], b = stops[i]
+            if x <= b.location {
+                let span = b.location - a.location
+                let f = Float(span > 1e-9 ? (x - a.location) / span : 1)
+                func mix(_ u: Float, _ v: Float) -> Float { u + (v - u) * f }
+                return Color.Resolved(red: mix(a.color.red, b.color.red), green: mix(a.color.green, b.color.green),
+                                      blue: mix(a.color.blue, b.color.blue), opacity: mix(a.color.opacity, b.color.opacity))
+            }
+        }
+        return stops[stops.count - 1].color
+    }
+}
+
 extension AnyResolvedPaint {
     var mosResolvedColor: Color.Resolved? {
         var v = MOSColorPaintVisitor()
