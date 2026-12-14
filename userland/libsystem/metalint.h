@@ -107,7 +107,7 @@ typedef struct {
 } attach_t;
 typedef struct { attach_t c[8], d, s; u64 rtw, rth; } rpass_t;
 
-enum { C_RBEGIN = 1, C_DRAW, C_REND, C_DISPATCH, C_COPY_BB, C_COPY_BT, C_COPY_TB, C_COPY_TT, C_FILL, C_MIPS, C_SIGNAL, C_SCALE };
+enum { C_RBEGIN = 1, C_DRAW, C_REND, C_DISPATCH, C_COPY_BB, C_COPY_BT, C_COPY_TB, C_COPY_TT, C_FILL, C_MIPS, C_SIGNAL, C_SCALE, C_FILT };
 typedef struct cmd {
     int k;
     union {
@@ -127,8 +127,14 @@ typedef struct cmd {
         struct { mtex_t *t; } mips;
         struct { id ev; u64 v; } sig;
         struct { mtex_t *s, *d; double t[4]; int has_t, lanczos; } sc;   /* MPSImageScale */
+        struct mtl_filt { mtex_t *s, *d; const float *w; float bias, sigma; int op, kw, kh, edge, has_clip;
+                          i64 ox, oy; u64 cx, cy, cw, ch; } fl;   /* MPSImageBox/AreaMax/AreaMin/Convolution/GaussianBlur */
     };
 } cmd_t;
+
+/* filtros do MPS (metalexec.c: mx_filter) */
+enum { MX_FILT_BOX = 1, MX_FILT_MAX, MX_FILT_MIN, MX_FILT_CONV, MX_FILT_GAUSS };
+void mx_filter(const struct mtl_filt *f);
 
 /* formatos de pixel */
 int mx_bpp(int fmt);

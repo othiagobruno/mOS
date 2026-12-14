@@ -9,7 +9,7 @@
 #include "metalint.h"
 #include "mtltex.h"
 
-double pow(double, double), floor(double), sqrt(double), round(double), fabs(double), ldexp(double, int), ceil(double);
+double pow(double, double), floor(double), sqrt(double), round(double), fabs(double), ldexp(double, int), ceil(double), exp(double);
 u16 msl_f2h(float f);
 float msl_h2f(u16 h);
 
@@ -1034,6 +1034,113 @@ static void scale_tex(cmd_t *c) {
         }
 }
 
+/* Filtros de imagem do MetalPerformanceShaders. O pixel (x, y) do destino lê a janela de kw×kh da fonte centrada
+ * em (x + offset.x, y + offset.y), com o canto em -kw/2 (kernel ímpar: centro exato). Fora da fonte vale o edgeMode
+ * do kernel: 0 (MPSImageEdgeModeZero) lê zero em todos os canais, 1 (Clamp) repete a borda; AreaMax/AreaMin usam
+ * sempre Clamp, como no macOS. Só o clipRect (interseção com o destino) é escrito. A fonte inteira da janela é
+ * lida antes da primeira escrita, então fonte = destino (encode in place) dá o mesmo resultado. Box, AreaMax,
+ * AreaMin e Gaussian são separáveis (linhas, depois colunas); Convolution aplica os pesos em ordem de linha
+ * (weights[0] no canto de cima à esquerda, sem espelhar) e soma o bias. */
+void mx_filter(const struct mtl_filt *f) {
+    mtex_t *S = f->s, *D = f->d;
+    if (!S || !D || !S->t.data || !D->t.data) return;
+    i64 x0 = 0, y0 = 0, x1 = (i64)D->w, y1 = (i64)D->h;
+    if (f->has_clip) {
+        if ((i64)f->cx > x0) x0 = (i64)f->cx;
+        if ((i64)f->cy > y0) y0 = (i64)f->cy;
+        if (f->cw < (u64)1 << 40 && (i64)(f->cx + f->cw) < x1) x1 = (i64)(f->cx + f->cw);
+        if (f->ch < (u64)1 << 40 && (i64)(f->cy + f->ch) < y1) y1 = (i64)(f->cy + f->ch);
+    }
+    if (x1 <= x0 || y1 <= y0) return;
+    int op = f->op, kw = f->kw, kh = f->kh;
+    float gw[257];
+    if (op == MX_FILT_GAUSS) {
+        int r = 0;
+        if (f->sigma > 0) { r = (int)ceil(3.0 * f->sigma); if (r < 1) r = 1; if (r > 128) r = 128; }
+        kw = kh = 2 * r + 1;
+        double sum = 0;
+        for (int i = 0; i < kw; i++) { double d = i - r; gw[i] = (float)(r ? exp(-d * d / (2.0 * f->sigma * f->sigma)) : 1.0); sum += gw[i]; }
+        for (int i = 0; i < kw; i++) gw[i] = (float)(gw[i] / sum);
+    }
+    if (kw < 1 || kh < 1 || kw > 1024 || kh > 1024) return;
+    if (op == MX_FILT_CONV && !f->w) return;
+    int clamp = op == MX_FILT_MAX || op == MX_FILT_MIN || f->edge == 1;
+    i64 lx = kw / 2, ly = kh / 2;
+    i64 nw = x1 - x0, nh = y1 - y0, nc = nw + kw - 1, nr = nh + kh - 1;
+    i64 sx0 = x0 + f->ox - lx, sy0 = y0 + f->oy - ly;   /* canto da janela de leitura na fonte */
+    float *P = malloc((u64)(nc * nr * 4) * sizeof(float));
+    if (!P) return;
+    i64 sw = (i64)S->w, sh = (i64)S->h;
+    for (i64 r = 0; r < nr; r++) {
+        i64 sy = sy0 + r;
+        int out_y = sy < 0 || sy >= sh;
+        if (clamp) sy = sy < 0 ? 0 : sy >= sh ? sh - 1 : sy;
+        for (i64 c = 0; c < nc; c++) {
+            float *q = P + (r * nc + c) * 4;
+            i64 sx = sx0 + c;
+            int out_x = sx < 0 || sx >= sw;
+            if (!clamp && (out_x || out_y)) { q[0] = q[1] = q[2] = q[3] = 0; continue; }
+            if (clamp) sx = sx < 0 ? 0 : sx >= sw ? sw - 1 : sx;
+            double v[4];
+            msl_tex_load(&S->t, (int)sx, (int)sy, 0, 0, 0, v);
+            for (int k = 0; k < 4; k++) q[k] = (float)v[k];
+        }
+    }
+    if (op == MX_FILT_CONV) {
+        for (i64 y = 0; y < nh; y++)
+            for (i64 x = 0; x < nw; x++) {
+                double acc[4] = {f->bias, f->bias, f->bias, f->bias};
+                for (int j = 0; j < kh; j++)
+                    for (int i = 0; i < kw; i++) {
+                        const float *q = P + ((y + j) * nc + x + i) * 4;
+                        double wt = f->w[j * kw + i];
+                        for (int k = 0; k < 4; k++) acc[k] += wt * q[k];
+                    }
+                msl_tex_store(&D->t, (int)(x0 + x), (int)(y0 + y), 0, 0, 0, acc);
+            }
+        free(P);
+        return;
+    }
+    /* separável: H[r][x] = redução da linha r na janela horizontal; depois a redução vertical de H */
+    float *H = malloc((u64)(nw * nr * 4) * sizeof(float));
+    if (!H) { free(P); return; }
+    for (i64 r = 0; r < nr; r++)
+        for (i64 x = 0; x < nw; x++) {
+            float *h = H + (r * nw + x) * 4;
+            const float *q = P + (r * nc + x) * 4;
+            for (int k = 0; k < 4; k++) {
+                float a = op == MX_FILT_BOX || op == MX_FILT_GAUSS ? 0 : q[k];
+                for (int i = 0; i < kw; i++) {
+                    float v = q[i * 4 + k];
+                    if (op == MX_FILT_BOX) a += v;
+                    else if (op == MX_FILT_GAUSS) a += gw[i] * v;
+                    else if (op == MX_FILT_MAX) { if (v > a) a = v; }
+                    else if (v < a) a = v;
+                }
+                h[k] = op == MX_FILT_BOX ? a / (float)kw : a;
+            }
+        }
+    for (i64 y = 0; y < nh; y++)
+        for (i64 x = 0; x < nw; x++) {
+            double o[4];
+            for (int k = 0; k < 4; k++) {
+                const float *h = H + (y * nw + x) * 4 + k;
+                double a = op == MX_FILT_BOX || op == MX_FILT_GAUSS ? 0 : h[0];
+                for (int j = 0; j < kh; j++) {
+                    double v = h[(i64)j * nw * 4];
+                    if (op == MX_FILT_BOX) a += v;
+                    else if (op == MX_FILT_GAUSS) a += gw[j] * v;
+                    else if (op == MX_FILT_MAX) { if (v > a) a = v; }
+                    else if (v < a) a = v;
+                }
+                o[k] = op == MX_FILT_BOX ? a / kh : a;
+            }
+            msl_tex_store(&D->t, (int)(x0 + x), (int)(y0 + y), 0, 0, 0, o);
+        }
+    free(H);
+    free(P);
+}
+
 void mx_exec_cmd(cmd_t *c) {
     switch (c->k) {
     case C_RBEGIN: g_rp = c->rp; begin_pass(c->rp); break;
@@ -1063,5 +1170,6 @@ void mx_exec_cmd(cmd_t *c) {
     case C_MIPS: if (c->mips.t) mx_gen_mips(c->mips.t); break;
     case C_SIGNAL: mx_signal_event(c->sig.ev, c->sig.v); break;
     case C_SCALE: scale_tex(c); break;
+    case C_FILT: mx_filter(&c->fl); break;
     }
 }

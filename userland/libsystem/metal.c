@@ -1949,7 +1949,8 @@ static void ml_dealloc(id s, SEL c) {
 }
 static id ml_device(id s, SEL c) { (void)c; return ml(s)->device; }
 static void ml_set_device(id s, SEL c, id d) { (void)c; mlayer_t *m = ml(s); if (d) objc_retain(d); if (m->device) objc_release(m->device); m->device = d; }
-static id ml_pref_device(id s, SEL c) { (void)s; (void)c; return g_dev; }
+static void mps_filters_register(void);
+static id ml_pref_device(id s, SEL c) { (void)s; (void)c; mps_filters_register(); return g_dev; }
 static u64 ml_fmt(id s, SEL c) { (void)c; return ml(s)->fmt; }
 static void ml_set_fmt(id s, SEL c, u64 f) { (void)c; ml(s)->fmt = f; }
 static BOOL ml_fbonly(id s, SEL c) { (void)c; return (BOOL)ml(s)->fbonly; }
@@ -2343,11 +2344,13 @@ void cx_objc_boot(u64 sects, u64 n);
 static void metal_boot(void) { if (!g_dev) { cx_objc_boot(0, 0); cx_metal_init(); } }
 id MTLCreateSystemDefaultDevice(void) {
     metal_boot();
+    mps_filters_register();
     if (!g_dev || !metal_allowed()) return 0;
     return objc_retain(g_dev);
 }
 id MTLCopyAllDevices(void) {
     metal_boot();
+    mps_filters_register();
     id a = cx_arr_new(cx_class_named("NSMutableArray"));
     if (g_dev && metal_allowed()) cx_arr_add(a, g_dev);
     return a;
@@ -2569,26 +2572,99 @@ static void tl_register(void) {
     M(CVMTex, "dealloc", cvmt_dealloc);
 }
 
-/* ================================================================ MetalPerformanceShaders (escala de imagem) */
+/* ================================================================ MetalPerformanceShaders (escala e filtros de imagem) */
 CLASS(MPSKernel) CLASS(MPSUnaryImageKernel) CLASS(MPSImageScale) CLASS(MPSImageBilinearScale) CLASS(MPSImageLanczosScale)
-typedef struct { MHDR; u64 opts; int has_t, lanczos; double t[4]; } mps_t;
-BOOL MPSSupportsMTLDevice(id dev) { return dev && dev == g_dev; }
+/* as classes de filtro nascem no classes_corpus.c (registrado depois deste arquivo, com a superclasse procurada pelo
+ * nome); os métodos de verdade entram em mps_filters_register, no primeiro device pedido */
+extern cx_class_t MPSImageBox_c __asm__("OBJC_CLASS_$_MPSImageBox");
+extern cx_class_t MPSImageAreaMax_c __asm__("OBJC_CLASS_$_MPSImageAreaMax");
+extern cx_class_t MPSImageAreaMin_c __asm__("OBJC_CLASS_$_MPSImageAreaMin");
+extern cx_class_t MPSImageConvolution_c __asm__("OBJC_CLASS_$_MPSImageConvolution");
+extern cx_class_t MPSImageGaussianBlur_c __asm__("OBJC_CLASS_$_MPSImageGaussianBlur");
+typedef struct { i64 x, y, z; } mps_offset_t;
+typedef struct {
+    MHDR; u64 opts; int has_t, lanczos; double t[4];
+    int edge, has_clip, op, kw, kh;
+    mps_offset_t off;
+    mtl_region_t clip;
+    float sigma, bias;
+    float *w;
+} mps_t;
+BOOL MPSSupportsMTLDevice(id dev) { mps_filters_register(); return dev && dev == g_dev; }
 static id mps_init(id s, SEL c, id dev) {
     (void)c;
     mps_t *k = (mps_t *)s;
     k->dev = dev;
     k->lanczos = cx_is_subclass(s->isa, &MPSImageLanczosScale_c);
+    k->clip.s.w = k->clip.s.h = k->clip.s.d = ~(u64)0;   /* MPSRectNoClip */
     return s;
 }
+static void mps_dealloc(id s, SEL c) { mps_t *k = (mps_t *)s; free(k->w); k->w = 0; o_dealloc(s, c); }
 static const double *mps_get_t(id s, SEL c) { (void)c; mps_t *k = (mps_t *)s; return k->has_t ? k->t : 0; }
 static void mps_set_t(id s, SEL c, const double *t) { (void)c; mps_t *k = (mps_t *)s; k->has_t = t != 0; if (t) memcpy(k->t, t, sizeof k->t); }
 static u64 mps_opts(id s, SEL c) { (void)c; return ((mps_t *)s)->opts; }
 static void mps_set_opts(id s, SEL c, u64 o) { (void)c; ((mps_t *)s)->opts = o; }
+static u64 mps_edge(id s, SEL c) { (void)c; return (u64)((mps_t *)s)->edge; }
+static void mps_set_edge(id s, SEL c, u64 e) { (void)c; ((mps_t *)s)->edge = (int)e; }
+static mps_offset_t mps_off(id s, SEL c) { (void)c; return ((mps_t *)s)->off; }
+static void mps_set_off(id s, SEL c, mps_offset_t o) { (void)c; ((mps_t *)s)->off = o; }
+static mtl_region_t mps_clip(id s, SEL c) { (void)c; return ((mps_t *)s)->clip; }
+static void mps_set_clip(id s, SEL c, mtl_region_t r) { (void)c; ((mps_t *)s)->clip = r; }
+static u64 mps_kw(id s, SEL c) { (void)c; return (u64)((mps_t *)s)->kw; }
+static u64 mps_kh(id s, SEL c) { (void)c; return (u64)((mps_t *)s)->kh; }
+static float mps_sigma(id s, SEL c) { (void)c; return ((mps_t *)s)->sigma; }
+static float mps_bias(id s, SEL c) { (void)c; return ((mps_t *)s)->bias; }
+static void mps_set_bias(id s, SEL c, float b) { (void)c; ((mps_t *)s)->bias = b; }
+/* MPSImageBox/AreaMax/AreaMin: initWithDevice:kernelWidth:kernelHeight: (o macOS pede tamanhos ímpares) */
+static id mps_init_wh(id s, SEL c, id dev, u64 w, u64 h) {
+    if (!w || !h || !(w & 1) || !(h & 1) || w > 1024 || h > 1024) { objc_release(s); return 0; }
+    mps_t *k = (mps_t *)mps_init(s, c, dev);
+    k->kw = (int)w; k->kh = (int)h;
+    k->op = cx_is_subclass(s->isa, &MPSImageAreaMin_c) ? MX_FILT_MIN : cx_is_subclass(s->isa, &MPSImageAreaMax_c) ? MX_FILT_MAX : MX_FILT_BOX;
+    return s;
+}
+static id mps_init_conv(id s, SEL c, id dev, u64 w, u64 h, const float *wt) {
+    if (!wt || !w || !h || !(w & 1) || !(h & 1) || w > 1024 || h > 1024) { objc_release(s); return 0; }
+    mps_t *k = (mps_t *)mps_init(s, c, dev);
+    k->kw = (int)w; k->kh = (int)h; k->op = MX_FILT_CONV;
+    k->w = malloc(w * h * sizeof(float));
+    if (!k->w) { objc_release(s); return 0; }
+    memcpy(k->w, wt, w * h * sizeof(float));
+    return s;
+}
+static id mps_init_sigma(id s, SEL c, id dev, float sigma) {
+    mps_t *k = (mps_t *)mps_init(s, c, dev);
+    k->sigma = sigma; k->op = MX_FILT_GAUSS;
+    int r = 0;
+    if (sigma > 0) { r = (int)(3.0f * sigma); if ((float)r < 3.0f * sigma) r++; }
+    if (r > 128) r = 128;
+    k->kw = k->kh = 2 * r + 1;
+    return s;
+}
+static int mps_encode_filter(mcb_t *b, mps_t *k, id src, id dst) {
+    if (b->enc) { enc_end((menc_t *)b->enc); objc_release(b->enc); b->enc = 0; }
+    cmd_t *x = cb_cmd(b, C_FILT);
+    if (!x) return 0;
+    cb_retain(b, (id)k);
+    cb_retain(b, src);
+    cb_retain(b, dst);
+    memset(&x->fl, 0, sizeof x->fl);
+    x->fl.s = (mtex_t *)src; x->fl.d = (mtex_t *)dst;
+    x->fl.op = k->op; x->fl.kw = k->kw; x->fl.kh = k->kh; x->fl.w = k->w;
+    x->fl.bias = k->bias; x->fl.sigma = k->sigma; x->fl.edge = k->edge;
+    x->fl.ox = k->off.x; x->fl.oy = k->off.y;
+    if (k->clip.s.w != ~(u64)0 || k->clip.o.x || k->clip.o.y) {
+        x->fl.has_clip = 1;
+        x->fl.cx = k->clip.o.x; x->fl.cy = k->clip.o.y; x->fl.cw = k->clip.s.w; x->fl.ch = k->clip.s.h;
+    }
+    return 1;
+}
 static void mps_encode(id s, SEL c, id cb, id src, id dst) {
     (void)c;
     mcb_t *b = (mcb_t *)cb;
     mps_t *k = (mps_t *)s;
     if (!b || !src || !dst || b->status >= 2) return;
+    if (k->op) { mps_encode_filter(b, k, src, dst); return; }
     if (b->enc) { enc_end((menc_t *)b->enc); objc_release(b->enc); b->enc = 0; }
     cmd_t *x = cb_cmd(b, C_SCALE);
     if (!x) return;
@@ -2600,21 +2676,45 @@ static void mps_encode(id s, SEL c, id cb, id src, id dst) {
     x->sc.lanczos = k->lanczos;
     memcpy(x->sc.t, k->t, sizeof x->sc.t);
 }
-static void mps_encode_inplace(id s, SEL c, id cb, id *tex, void *fallback) { (void)s; (void)c; (void)cb; (void)tex; (void)fallback; }
-static BOOL mps_encode_inplace_b(id s, SEL c, id cb, id *tex, void *fallback) { (void)s; (void)c; (void)cb; (void)tex; (void)fallback; return NO; }
+/* in place: os filtros leem a janela inteira antes de escrever (mx_filter), então rodam sobre a própria textura;
+ * a escala muda de tamanho e devolve NO sem tocar no ponteiro, como um kernel do macOS sem alocador */
+static BOOL mps_encode_inplace_b(id s, SEL c, id cb, id *tex, void *fallback) {
+    (void)c; (void)fallback;
+    mcb_t *b = (mcb_t *)cb;
+    mps_t *k = (mps_t *)s;
+    if (!b || !tex || !*tex || b->status >= 2 || !k->op) return NO;
+    return mps_encode_filter(b, k, *tex, *tex) ? YES : NO;
+}
+static void mps_filters_register(void) {
+    static int done;
+    if (done++) return;
+    cx_add_method(&MPSImageBox_c, "initWithDevice:kernelWidth:kernelHeight:", (void *)mps_init_wh);
+    cx_add_method(&MPSImageAreaMax_c, "initWithDevice:kernelWidth:kernelHeight:", (void *)mps_init_wh);
+    cx_add_method(&MPSImageConvolution_c, "initWithDevice:kernelWidth:kernelHeight:weights:", (void *)mps_init_conv);
+    cx_add_method(&MPSImageGaussianBlur_c, "initWithDevice:sigma:", (void *)mps_init_sigma);
+    cx_class_t *wh[3] = {&MPSImageBox_c, &MPSImageAreaMax_c, &MPSImageConvolution_c};
+    for (int i = 0; i < 3; i++) {
+        cx_add_method(wh[i], "kernelWidth", (void *)mps_kw);
+        cx_add_method(wh[i], "kernelHeight", (void *)mps_kh);
+    }
+    cx_add_method(&MPSImageConvolution_c, "bias", (void *)mps_bias);
+    cx_add_method(&MPSImageConvolution_c, "setBias:", (void *)mps_set_bias);
+    cx_add_method(&MPSImageGaussianBlur_c, "sigma", (void *)mps_sigma);
+}
 static void mps_register(void) {
-    cx_class_t *ob = cx_class_named("NSObject");
     cx_define_class(&MPSKernel_c, &MPSKernel_m, "MPSKernel", &MObj_c, (u32)(sizeof(mps_t) - sizeof(mobj_t)));
     M(MPSKernel, "initWithDevice:", mps_init); M(MPSKernel, "options", mps_opts); M(MPSKernel, "setOptions:", mps_set_opts);
+    M(MPSKernel, "dealloc", mps_dealloc);
     cx_define_class(&MPSUnaryImageKernel_c, &MPSUnaryImageKernel_m, "MPSUnaryImageKernel", &MPSKernel_c, 0);
     M(MPSUnaryImageKernel, "encodeToCommandBuffer:sourceTexture:destinationTexture:", mps_encode);
     M(MPSUnaryImageKernel, "encodeToCommandBuffer:inPlaceTexture:fallbackCopyAllocator:", mps_encode_inplace_b);
+    M(MPSUnaryImageKernel, "edgeMode", mps_edge); M(MPSUnaryImageKernel, "setEdgeMode:", mps_set_edge);
+    M(MPSUnaryImageKernel, "offset", mps_off); M(MPSUnaryImageKernel, "setOffset:", mps_set_off);
+    M(MPSUnaryImageKernel, "clipRect", mps_clip); M(MPSUnaryImageKernel, "setClipRect:", mps_set_clip);
     cx_define_class(&MPSImageScale_c, &MPSImageScale_m, "MPSImageScale", &MPSUnaryImageKernel_c, 0);
     M(MPSImageScale, "scaleTransform", mps_get_t); M(MPSImageScale, "setScaleTransform:", mps_set_t);
     cx_define_class(&MPSImageBilinearScale_c, &MPSImageBilinearScale_m, "MPSImageBilinearScale", &MPSImageScale_c, 0);
     cx_define_class(&MPSImageLanczosScale_c, &MPSImageLanczosScale_m, "MPSImageLanczosScale", &MPSImageScale_c, 0);
-    (void)ob;
-    (void)mps_encode_inplace;
 }
 
 /* ---- registro */
