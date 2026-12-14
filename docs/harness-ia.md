@@ -130,7 +130,7 @@ pelo `ui_t`: deles o `ax` só pega o texto que chega ao `text_draw_n` do kernel.
 | Comando | O que faz |
 |---|---|
 | `esperar [--app A] [--titulo T] [--sumir] [--timeout S]` | repete `janelas` a cada 50 ms até uma janela bater (app ou exec igual, título contendo T) ou, com `--sumir`, até nenhuma bater |
-| `captura ARQ.png [--janela ID]` | espera a entrada esvaziar, faz `screendump` pelo QMP e grava PNG; com `--janela`, recorta o quadro dela |
+| `captura ARQ.png [--janela ID] [--espera MS]` | espera a entrada esvaziar, faz `screendump` pelo QMP e grava PNG; com `--janela`, recorta o quadro dela. Apps SwiftUI pintam num timer de 16 ms depois do evento e no TCG a troca pode levar 1 a 4 s: use `--espera` ou confira pelo `ax` |
 | `serial [-n N] [--grep RE]` | o fim do log serial da VM (procure `appguard:`, `pânico`, `SIGSEGV`) |
 | `tocar <id> <texto> [--direito\|--duplo]` | faz o `ax` e clica no centro do controle cujo rótulo é o texto (igual primeiro, depois contendo; sem controle, um texto solto) |
 | `smoke [--apps a,b] [--pular a,b] [--timeout S] [--capturas DIR]` | abre cada app do registro que não está rodando, espera a janela nova, faz o `ax`, procura `appguard`/pânico/`SIGSEGV` no serial que entrou nesse intervalo e fecha (força se precisar). Uma linha por app no stderr; no fim, o placar |

@@ -666,8 +666,12 @@ def passo(mos, nome, argv):
         p = argparse.ArgumentParser(prog="captura")
         p.add_argument("arquivo")
         p.add_argument("--janela", type=int)
+        p.add_argument("--espera", type=int, default=0,
+                       help="ms a mais depois da entrada (o SwiftUI pinta num timer depois do evento)")
         o = p.parse_args(argv[1:])
         mos.ocioso()
+        if o.espera:
+            time.sleep(o.espera / 1000)
         return captura(nome, o.arquivo, o.janela, mos)
     if c == "tocar":
         return tocar(mos, argv[1:])

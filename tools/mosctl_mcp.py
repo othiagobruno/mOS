@@ -111,7 +111,9 @@ FERRAMENTAS = [
                "Captura a tela (ou só uma janela, recortada pelo quadro dela) depois de a entrada pendente chegar à "
                "tela. Devolve a imagem PNG e o caminho do arquivo.",
                {"janela": {"type": "integer", "description": "id da janela para recortar (omitido: tela inteira)"},
-                "arquivo": {"type": "string", "description": "onde gravar (padrão: build/harness/capturas/)"}}),
+                "arquivo": {"type": "string", "description": "onde gravar (padrão: build/harness/capturas/)"},
+                "espera": {"type": "integer", "description": "ms a mais antes de capturar (apps SwiftUI pintam num "
+                           "timer depois do evento; no TCG, 1000 a 4000)"}}),
     ferramenta("mos_ax",
                "Árvore de controles de uma janela, lida na pintura: cada controle clicável (id, x, y, w, h no "
                "CONTEÚDO, como em mos_clicar, e o texto dentro dele) e os textos soltos com a posição. Use para achar "
@@ -186,7 +188,8 @@ def chamar(nome_ferr, a):
     elif nome_ferr == "mos_captura":
         os.makedirs(CAPTURAS, exist_ok=True)
         arq = a.get("arquivo") or os.path.join(CAPTURAS, f"{nome}-{len(os.listdir(CAPTURAS)) + 1:04d}.png")
-        argv = ["captura", arq] + (["--janela", str(a["janela"])] if a.get("janela") is not None else [])
+        argv = ["captura", arq] + (["--janela", str(a["janela"])] if a.get("janela") is not None else []) \
+            + (["--espera", str(a["espera"])] if a.get("espera") else [])
         r, ok = rodar(argv, nome)
         if ok and os.path.exists(r.get("arquivo", "")):
             conteudo.append({"type": "image", "mimeType": "image/png",
