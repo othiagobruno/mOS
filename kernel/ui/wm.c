@@ -1,5 +1,6 @@
 /* mOS — window server: composição, cromo das janelas, arrasto/redimensionamento e roteamento de eventos */
 #include "ui.h"
+#include "ajustes.h"
 
 #define MAX_WIN 48
 static window_t *wins[MAX_WIN]; /* índice 0 = fundo, n-1 = topo */
@@ -1374,15 +1375,17 @@ static void draw_genie(surface_t *s, window_t *w, float k) {
 }
 
 static void step_animations(void) {
+    /* Acessibilidade > Reduzir movimento: a animação acaba no quadro seguinte */
+    float k = g_aj.reduzir_movimento ? 20.0f : 1.0f;
     for (int i = 0; i < nwins; i++) {
         window_t *w = wins[i];
-        if (w->anim_dir == 1 && w->anim < 1) { w->anim += 0.12f; if (w->anim >= 1) w->anim = 1; wm_damage(win_bounds(w)); }
+        if (w->anim_dir == 1 && w->anim < 1) { w->anim += 0.12f * k; if (w->anim >= 1) w->anim = 1; wm_damage(win_bounds(w)); }
         else if (w->anim_dir == -1) {
-            w->anim -= 0.16f;
+            w->anim -= 0.16f * k;
             wm_damage(win_bounds(w));
             if (w->anim <= 0) { destroy(w); i--; continue; }
         } else if (w->anim_dir == 2) {
-            w->anim -= 0.09f;
+            w->anim -= 0.09f * k;
             rect_t d = dock_window_rect(w);
             wm_damage(rect_union(win_bounds(w), rect_make(d.x - 10, d.y - 10, d.w + 20, d.h + 20)));
             if (w->anim <= 0) {

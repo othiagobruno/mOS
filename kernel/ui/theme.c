@@ -1,5 +1,6 @@
 /* mOS — tokens de cor do design system Cupertino (aparência clara e escura) */
 #include "ui.h"
+#include "ajustes.h"
 
 theme_t T;
 int g_accent_index = 0;
@@ -155,6 +156,14 @@ void theme_set(bool dark, int accent) {
         if (g_glass_level >= 50) al += (250 - al) * (g_glass_level - 50) / 50;
         else al = al * (20 + g_glass_level * 80 / 50) / 100;
         G[k].tint = WITH_ALPHA(G[k].tint, CLAMP(al, 0, 255));
+    }
+    /* Acessibilidade > Aumentar contraste: texto secundário e terciário mais perto do principal,
+     * separadores e bordas de campo bem marcados */
+    if (g_aj.aumentar_contraste) {
+        T.text2 = color_mix(T.text2, T.text, 140);
+        T.text3 = color_mix(T.text3, T.text, 120);
+        T.separator = dark ? RGB(120, 120, 124) : RGB(150, 150, 154);
+        T.field_border = dark ? RGB(150, 150, 154) : RGB(110, 110, 114);
     }
 }
 

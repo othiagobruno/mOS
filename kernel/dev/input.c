@@ -1,6 +1,7 @@
 /* mOS — fila de eventos de entrada + controlador PS/2 (teclado e mouse) */
 #include "kernel.h"
 #include "kbd_mod.h"
+#include "ajustes.h"
 
 _Static_assert(KEY_LSHIFT == KBD_KEY_LSHIFT && KEY_RSHIFT == KBD_KEY_RSHIFT, "shift");
 _Static_assert(KEY_LCTRL == KBD_KEY_LCTRL && KEY_LALT == KBD_KEY_LALT && KEY_LCMD == KBD_KEY_LCMD, "mods esquerdos");
@@ -43,6 +44,7 @@ bool input_pop(input_event_t *e) {
     bool ok = qhead != qtail;
     if (ok) { *e = queue[qtail]; qtail = (qtail + 1) % QSIZE; }
     irq_restore(f);
+    if (ok) ajustes_input(e);   /* velocidade, rolagem e botões dos Ajustes (ui/ajustes.c) */
     return ok;
 }
 

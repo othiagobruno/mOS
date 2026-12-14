@@ -1,5 +1,6 @@
 /* mOS — ambiente de trabalho: papel de parede, barra de menus, Dock, menus, Busca, notificações e alertas */
 #include "ui.h"
+#include "ajustes.h"
 #include "statusdock.h"
 #include "kernel/dev/kbd_mod.h"
 #include "vfs.h"
@@ -455,9 +456,17 @@ static void draw_menubar(surface_t *s) {
     rtc_now(&dt);
     char clock[48];
     /* "Qua 1 de abr  9:41" — dia e hora separados por espaço duplo, como no sistema */
-    snprintf(clock, sizeof clock, "%s %d de %s  %d:%02d", bar_wday[dt.weekday], dt.day, bar_mon[dt.month - 1], dt.hour, dt.minute);
-    if (SW < 1000) snprintf(clock, sizeof clock, "%s  %d:%02d", bar_wday[dt.weekday], dt.hour, dt.minute);
-    if (SW < 760) snprintf(clock, sizeof clock, "%d:%02d", dt.hour, dt.minute);
+    /* formato da hora: Central de Controle > Relógio (24 h ou AM/PM, segundos, data) */
+    char hora[24];
+    int hh = dt.hour;
+    const char *ampm = "";
+    if (!g_aj.relogio_24h) { ampm = hh < 12 ? " AM" : " PM"; hh %= 12; if (!hh) hh = 12; }
+    if (g_aj.relogio_segundos) snprintf(hora, sizeof hora, "%d:%02d:%02d%s", hh, dt.minute, dt.second, ampm);
+    else snprintf(hora, sizeof hora, "%d:%02d%s", hh, dt.minute, ampm);
+    if (g_aj.relogio_data) snprintf(clock, sizeof clock, "%s %d de %s  %s", bar_wday[dt.weekday], dt.day, bar_mon[dt.month - 1], hora);
+    else snprintf(clock, sizeof clock, "%s  %s", bar_wday[dt.weekday], hora);
+    if (SW < 1000) snprintf(clock, sizeof clock, "%s  %s", bar_wday[dt.weekday], hora);
+    if (SW < 760) snprintf(clock, sizeof clock, "%s", hora);
     /* da direita para a esquerda: relógio, Central de Controle, busca, bateria (se houver), rede, Bluetooth, Foco */
     battery_status_t bst;
     battery_status(&bst);
@@ -465,13 +474,16 @@ static void draw_menubar(surface_t *s) {
     int nitems = 0;
     items[nitems++] = (typeof(items[0])){TITLE_CLOCK, 0};
     items[nitems++] = (typeof(items[0])){TITLE_CC, 34};
+    /* quais aparecem: Ajustes > Central de Controle (ui/ajustes.c) */
+    char batt_pct[8] = "";
+    if (bst.present && g_aj.bateria_pct) snprintf(batt_pct, sizeof batt_pct, "%d%%", CLAMP(bst.percent, 0, 100));
     if (SW >= 700) {
-        items[nitems++] = (typeof(items[0])){TITLE_SEARCH, 34};
-        if (bst.present) items[nitems++] = (typeof(items[0])){TITLE_BATT, 40};
-        items[nitems++] = (typeof(items[0])){TITLE_NET, 34};
+        if (g_aj.barra_busca) items[nitems++] = (typeof(items[0])){TITLE_SEARCH, 34};
+        if (bst.present && g_aj.barra_bateria) items[nitems++] = (typeof(items[0])){TITLE_BATT, 40 + (batt_pct[0] ? text_width(fr, 12, batt_pct) + 6 : 0)};
+        if (g_aj.barra_rede) items[nitems++] = (typeof(items[0])){TITLE_NET, 34};
         if (SW >= 1000) {
-            items[nitems++] = (typeof(items[0])){TITLE_BT, 30};
-            if (g_focus_mode) items[nitems++] = (typeof(items[0])){TITLE_FOCUS, 30};
+            if (g_aj.barra_bt) items[nitems++] = (typeof(items[0])){TITLE_BT, 30};
+            if (g_focus_mode && g_aj.barra_foco) items[nitems++] = (typeof(items[0])){TITLE_FOCUS, 30};
         }
     }
     items[0].w = text_width(fr, fs, clock) + 2 * BAR_GAP;
@@ -534,7 +546,12 @@ static void draw_menubar(surface_t *s) {
             break;
         case TITLE_BT: glyph_bluetooth(s, rx + (w - 15) / 2, cy - 8, 15, strstr(bt_status(), "Ligado") ? tc : WITH_ALPHA(tc, 120)); break;
         case TITLE_FOCUS: glyph_focus_moon(s, rx + (w - 15) / 2, cy - 8, 15, tc); break;
-        case TITLE_BATT: glyph_battery(s, rx + (w - 27) / 2, cy - 6, &bst, tc); break;
+        case TITLE_BATT:
+            if (batt_pct[0]) {
+                text_draw(s, fr, 12, rx + 7, base, tc, batt_pct);
+                glyph_battery(s, rx + w - 34, cy - 6, &bst, tc);
+            } else glyph_battery(s, rx + (w - 27) / 2, cy - 6, &bst, tc);
+            break;
         }
         status[nstatus++] = (bar_title_t){items[i].title, rx, w};
     }
@@ -2135,11 +2152,11 @@ static void spot_update(void) {
     const char *p = spot_q;
     bool has_op = strchr(spot_q, '+') || strchr(spot_q, '-') || strchr(spot_q, '*') || strchr(spot_q, '/');
     double v = calc_expr(&p, &ok);
-    if (ok && !*p && has_op) {
+    if (ok && !*p && has_op && g_aj.busca_calc) {
         if (v == (double)(i64)v) snprintf(spot_calc, sizeof spot_calc, "= %lld", (i64)v);
         else snprintf(spot_calc, sizeof spot_calc, "= %.4f", v);
     }
-    for (int i = 0; i < apps_count() && spot_n < 6; i++) {
+    for (int i = 0; i < apps_count() && spot_n < 6 && g_aj.busca_apps; i++) {
         app_t *a = apps_get(i);
         if (strstr(a->name, spot_q) || strncasecmp(a->name, spot_q, strlen(spot_q)) == 0) spot_results[spot_n++] = (spot_res_t){a, NULL};
         else {
@@ -2153,7 +2170,7 @@ static void spot_update(void) {
         }
     }
     const char *files[6];
-    int nf = vfs_search(spot_q, files, 4);
+    int nf = g_aj.busca_docs ? vfs_search(spot_q, files, 4) : 0;
     for (int i = 0; i < nf && spot_n < 10; i++) spot_results[spot_n++] = (spot_res_t){NULL, files[i]};
     if (spot_sel >= spot_n) spot_sel = 0;
 }
@@ -3898,6 +3915,7 @@ void desktop_tick(void) {
     login_tick();
     setup_tick();
     tcc_prompt_tick();
+    ajustes_tick();                               /* inatividade, Foco agendado, Tempo de Uso (ui/ajustes.c) */
     { extern void apps_refresh_mac(void); apps_refresh_mac(); }   /* apps do macOS abertos: bolinha no Dock */
     datetime_t dt;
     static u64 last_rtc;
@@ -3920,6 +3938,7 @@ void desktop_tick(void) {
             dl_last = c;
         }
         rtc_now(&dt);
+        if (g_aj.relogio_segundos) wm_damage(rect_make(0, 0, SW, MENUBAR_H));   /* relógio com segundos */
         if (dt.minute != last_minute) {
             if (last_minute >= 0 && dt.minute == 0 && g_wallpaper_style == 0 && !T.dark) desktop_rebuild_wallpaper();
             last_minute = dt.minute;

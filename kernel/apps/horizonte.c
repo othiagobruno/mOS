@@ -1,20 +1,22 @@
 /* mOS — Horizonte: navegador web (interface estilo Safari/Mojave, abas, histórico, formulários).
  * Com o Chromium instalado como motor (launchsvc.h, HORIZONTE_MOTOR), o Horizonte abre as páginas nele; o motor deste
  * arquivo fica de reserva. docs/navegador-chromium.md */
-#include "apps.h"
-#include "web.h"
+#include "kit.h"
 #include "js.h"
 #include "launchsvc.h"
 
 #define MAX_TABS 12
 #define HIST     48
 #define ADDR_ID  9001
+#define FIND_ID  9002
+#define FINDBAR  30
+#define MAX_HITS 2000
 #define TOOLBAR  38
 #define TABBAR   26
 #define SEARCH_URL "http://lite.duckduckgo.com/lite/?q="
 
 enum { M_NEWWIN = 1, M_NEWTAB, M_OPENLOC, M_CLOSETAB, M_RELOAD, M_ZOOMIN, M_ZOOMOUT, M_ZOOM0, M_BACK, M_FWD, M_HOME, M_HELP,
-       M_JS, M_JSCON,
+       M_JS, M_JSCON, M_FIND, M_FINDNEXT, M_FINDPREV, M_SOURCE, M_HISTALL, M_ADDFAV, M_DOWNLOADS,
        M_FAV0 = 50 };
 
 /* URLs da aba: até MOS_URL_MAX (net.h), sem corte. O histórico guarda cópias no heap (48 entradas de 8 KiB por aba
@@ -52,6 +54,12 @@ typedef struct tab {
     int ncss;
     u64 css_t0;
     js_page_t *js;           /* motor JavaScript da página (NULL se desativado) */
+    /* bytes da página como vieram (Mostrar Código-Fonte); NULL se não há */
+    u8 *src;
+    usize srclen;
+    bool req_viewsrc;        /* a carga em andamento é de um view-source: */
+    char note[200];          /* aviso passageiro na barra de estado (download concluído...) */
+    u64 note_t;
 } tab_t;
 
 static void css_cancel(tab_t *t) {
@@ -155,6 +163,14 @@ typedef struct bwin {
     struct { ctrl_t *c; int type; } jsq[16];
     int njsq;
     bool press_in_view;
+    /* busca na página (⌘F): barra sob a de ferramentas; as ocorrências são retângulos no documento */
+    bool find_on;
+    char find_q[128], find_last[128];
+    doc_t *find_doc;
+    u64 find_gen;
+    rect_t *hits;
+    int nhits, hit;
+    bool find_jump;
     struct bwin *next;
 } bwin_t;
 
@@ -187,6 +203,381 @@ static const fav_t favs[] = {
     {"Ajuda do mOS", "about:ajuda", "?", "#ff9f0a"},
 };
 
+/* ============================================================ histórico global, favoritos do usuário e downloads
+ * Gravados em ~/Biblioteca/Horizonte (historico.tsv, favoritos.tsv), uma entrada por linha:
+ *   H\t<url>\t<título>\t<aaaa-mm-dd hh:mm:ss>      F\t<url>\t<título> */
+#define GH_MAX 400
+#define UF_MAX 64
+#define DL_MAX 32
+typedef struct { char *url; char title[120]; datetime_t when; } ghent_t;
+typedef struct { char *url; char title[120]; } ufav_t;
+typedef struct { char name[128]; char path[300]; char *url; u32 size; datetime_t when; } dlent_t;
+static ghent_t gh[GH_MAX];
+static int ngh;
+static ufav_t uf[UF_MAX];
+static int nuf;
+static dlent_t dl[DL_MAX];
+static int ndl;
+static bool hz_loaded;
+
+static bool hz_hist_skip(const char *url) {
+    return !url || !*url || !strncmp(url, "about:", 6) || !strncmp(url, "view-source:", 12) || !strncmp(url, "data:", 5) ||
+           strlen(url) > 2048;
+}
+
+static void hz_save(void) {
+    sbuf_t b = {0};
+    sb_puts(&b, "# mOS Horizonte: histórico 1\n");
+    for (int i = 0; i < ngh; i++) {
+        char tt[120];
+        kit_field(tt, sizeof tt, gh[i].title);
+        datetime_t *w = &gh[i].when;
+        sb_printf(&b, "H\t%s\t%s\t%04d-%02d-%02d %02d:%02d:%02d\n", gh[i].url, tt, w->year, w->month, w->day, w->hour, w->minute, w->second);
+    }
+    char p[200];
+    kit_save(kit_lib("Horizonte", "historico.tsv", p, sizeof p), &b);
+    sb_puts(&b, "# mOS Horizonte: favoritos 1\n");
+    for (int i = 0; i < nuf; i++) {
+        char tt[120];
+        kit_field(tt, sizeof tt, uf[i].title);
+        sb_printf(&b, "F\t%s\t%s\n", uf[i].url, tt);
+    }
+    kit_save(kit_lib("Horizonte", "favoritos.tsv", p, sizeof p), &b);
+}
+
+static void hz_load_file(const char *file) {
+    char p[200];
+    char *buf = kit_read(kit_lib("Horizonte", file, p, sizeof p), NULL);
+    if (!buf) return;
+    char *cur = buf, *ln;
+    while ((ln = kit_line(&cur))) {
+        char *f[4];
+        int n = kit_split(ln, f, 4);
+        if (n >= 3 && !strcmp(f[0], "H") && ngh < GH_MAX && !hz_hist_skip(f[1])) {
+            ghent_t *e = &gh[ngh];
+            e->url = strdup(f[1]);
+            if (!e->url) continue;
+            strncpy(e->title, f[2], sizeof e->title - 1);
+            memset(&e->when, 0, sizeof e->when);
+            if (n >= 4) {
+                int y = 0, mo = 0, d = 0, h = 0, mi = 0, se = 0;
+                const char *q = f[3];
+                y = (int)strtol(q, (char **)&q, 10); if (*q == '-') q++;
+                mo = (int)strtol(q, (char **)&q, 10); if (*q == '-') q++;
+                d = (int)strtol(q, (char **)&q, 10); if (*q == ' ') q++;
+                h = (int)strtol(q, (char **)&q, 10); if (*q == ':') q++;
+                mi = (int)strtol(q, (char **)&q, 10); if (*q == ':') q++;
+                se = (int)strtol(q, (char **)&q, 10);
+                e->when.year = y; e->when.month = mo; e->when.day = d; e->when.hour = h; e->when.minute = mi; e->when.second = se;
+            }
+            ngh++;
+        } else if (n >= 2 && !strcmp(f[0], "F") && nuf < UF_MAX && f[1][0]) {
+            uf[nuf].url = strdup(f[1]);
+            if (!uf[nuf].url) continue;
+            strncpy(uf[nuf].title, n >= 3 ? f[2] : f[1], sizeof uf[nuf].title - 1);
+            nuf++;
+        }
+    }
+    kfree(buf);
+}
+
+static void hz_load(void) {
+    if (hz_loaded) return;
+    hz_loaded = true;
+    hz_load_file("historico.tsv");
+    hz_load_file("favoritos.tsv");
+}
+
+/* a página foi aberta (navegação nova, não voltar/avançar nem recarregar) */
+static void gh_add(const char *url, const char *title) {
+    if (hz_hist_skip(url)) return;
+    hz_load();
+    if (ngh && !strcmp(gh[ngh - 1].url, url)) {
+        rtc_now(&gh[ngh - 1].when);
+        if (title && *title) strncpy(gh[ngh - 1].title, title, sizeof gh[ngh - 1].title - 1);
+        hz_save();
+        return;
+    }
+    char *u = strdup(url);
+    if (!u) return;
+    if (ngh == GH_MAX) {
+        kfree(gh[0].url);
+        memmove(gh, gh + 1, sizeof(ghent_t) * (GH_MAX - 1));
+        ngh--;
+    }
+    ghent_t *e = &gh[ngh++];
+    memset(e, 0, sizeof *e);
+    e->url = u;
+    if (title) strncpy(e->title, title, sizeof e->title - 1);
+    rtc_now(&e->when);
+    hz_save();
+}
+
+/* o título chegou depois (scripts, <title> tardio): corrige a entrada mais recente da URL */
+static void gh_title(const char *url, const char *title) {
+    if (!title || !*title || hz_hist_skip(url)) return;
+    for (int i = ngh - 1; i >= 0 && i >= ngh - 16; i--)
+        if (!strcmp(gh[i].url, url)) {
+            if (strncmp(gh[i].title, title, sizeof gh[i].title - 1)) { strncpy(gh[i].title, title, sizeof gh[i].title - 1); hz_save(); }
+            return;
+        }
+}
+
+static void gh_clear(void) {
+    for (int i = 0; i < ngh; i++) kfree(gh[i].url);
+    ngh = 0;
+    hz_save();
+}
+
+static int uf_find(const char *url) {
+    hz_load();
+    for (int i = 0; i < nuf; i++) if (!strcmp(uf[i].url, url)) return i;
+    return -1;
+}
+
+static void uf_remove(int i) {
+    if (i < 0 || i >= nuf) return;
+    kfree(uf[i].url);
+    memmove(uf + i, uf + i + 1, sizeof(ufav_t) * (usize)(nuf - i - 1));
+    nuf--;
+    hz_save();
+}
+
+/* ⌘D: põe a página nos favoritos, ou tira se já está; devolve true se ficou */
+static bool uf_toggle(const char *url, const char *title) {
+    int i = uf_find(url);
+    if (i >= 0) { uf_remove(i); return false; }
+    if (nuf >= UF_MAX || hz_hist_skip(url)) return false;
+    uf[nuf].url = strdup(url);
+    if (!uf[nuf].url) return false;
+    memset(uf[nuf].title, 0, sizeof uf[nuf].title);
+    strncpy(uf[nuf].title, title && *title ? title : url, sizeof uf[nuf].title - 1);
+    nuf++;
+    hz_save();
+    return true;
+}
+
+static int hexv(int c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; }
+
+/* valor de um parâmetro da consulta (?a=b&c=d), decodificado (%XX e +) */
+static bool url_param(const char *url, const char *key, char *out, int cap) {
+    const char *q = strchr(url, '?');
+    if (!q || cap <= 0) return false;
+    int kl = (int)strlen(key);
+    for (q++; *q;) {
+        const char *amp = strchr(q, '&');
+        int seg = amp ? (int)(amp - q) : (int)strlen(q);
+        if (seg >= kl && !strncmp(q, key, (usize)kl) && (seg == kl || q[kl] == '=')) {
+            const char *v = q + kl + (seg > kl ? 1 : 0);
+            int n = 0;
+            for (const char *e = q + seg; v < e && n < cap - 1; v++) {
+                if (*v == '+') out[n++] = ' ';
+                else if (*v == '%' && v + 2 < e && hexv(v[1]) >= 0 && hexv(v[2]) >= 0) {
+                    out[n++] = (char)(hexv(v[1]) * 16 + hexv(v[2]));
+                    v += 2;
+                } else out[n++] = *v;
+            }
+            out[n] = 0;
+            return true;
+        }
+        if (!amp) break;
+        q = amp + 1;
+    }
+    return false;
+}
+
+static bool ci_contains(const char *hay, const char *needle) {
+    int nl = (int)strlen(needle);
+    if (!nl) return true;
+    for (; *hay; hay++) if (!strncasecmp(hay, needle, (usize)nl)) return true;
+    return false;
+}
+
+static const char *const hz_wday[7] = {"domingo", "segunda-feira", "terça-feira", "quarta-feira", "quinta-feira", "sexta-feira", "sábado"};
+
+/* dia da semana pela data (Sakamoto), 0 = domingo */
+static int weekday_of(int y, int m, int d) {
+    static const int t[] = {0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4};
+    if (m < 1 || m > 12) return 0;
+    if (m < 3) y -= 1;
+    return (y + y / 4 - y / 100 + y / 400 + t[m - 1] + d) % 7;
+}
+
+static void about_page_head(sbuf_t *s, const char *title) {
+    const char *bg, *fg, *sub, *card, *line;
+    about_colors(&bg, &fg, &sub, &card, &line);
+    sb_printf(s, "<!DOCTYPE html><html><head><meta charset=utf-8><title>%s</title><style>"
+                 "body{margin:0;background:%s;color:%s;font-family:sans-serif}"
+                 ".wrap{max-width:820px;margin:0 auto;padding:36px 30px 50px}"
+                 "h1{font-size:24px;font-weight:bold;margin:0 0 18px}"
+                 "h2{font-size:14px;font-weight:600;margin:24px 0 8px;color:%s}"
+                 ".card{background:%s;border-radius:10px;border:1px solid %s;padding:4px 0}"
+                 ".it{padding:7px 16px;font-size:13px;border-bottom:1px solid %s}"
+                 ".it a{color:%s;text-decoration:none}"
+                 ".hr{color:%s;font-size:12px;display:inline-block;width:52px}"
+                 ".host{color:%s;font-size:12px;margin-left:8px}"
+                 ".act{font-size:12px;color:#0a84ff;text-decoration:none;margin-left:10px}"
+                 ".vazio{color:%s;font-size:14px;padding:30px 0}"
+                 "form{margin:0 0 10px}"
+                 "</style></head><body><div class=wrap>",
+              title, bg, fg, sub, card, line, line, fg, sub, sub, sub);
+}
+
+static void gen_historico(sbuf_t *s, const char *url) {
+    hz_load();
+    char q[128] = "";
+    url_param(url, "q", q, sizeof q);
+    about_page_head(s, "Histórico");
+    sb_puts(s, "<h1>Histórico</h1><form action=\"about:historico\" method=get><input type=search name=q size=40 placeholder=\"Buscar no histórico\" value=\"");
+    sb_html(s, q);
+    sb_puts(s, "\"> <input type=submit value=\"Buscar\"> <a class=act href=\"about:historico?limpar=1\">Limpar Histórico…</a></form>");
+    int shown = 0, ly = -1, lm = -1, ld = -1;
+    datetime_t now;
+    rtc_now(&now);
+    for (int i = ngh - 1; i >= 0; i--) {
+        ghent_t *e = &gh[i];
+        if (q[0] && !ci_contains(e->url, q) && !ci_contains(e->title, q)) continue;
+        if (e->when.year != ly || e->when.month != lm || e->when.day != ld) {
+            if (shown) sb_puts(s, "</div>");
+            ly = e->when.year; lm = e->when.month; ld = e->when.day;
+            if (ly == now.year && lm == now.month && ld == now.day) sb_puts(s, "<h2>Hoje</h2>");
+            else if (ly > 0 && lm >= 1 && lm <= 12) sb_printf(s, "<h2>%s, %d de %s de %d</h2>", hz_wday[weekday_of(ly, lm, ld)], ld, kit_month[lm - 1], ly);
+            else sb_puts(s, "<h2>Antes</h2>");
+            sb_puts(s, "<div class=card>");
+        }
+        char host[128];
+        sb_printf(s, "<div class=it><span class=hr>%02d:%02d</span><a href=\"", e->when.hour, e->when.minute);
+        sb_html(s, e->url);
+        sb_puts(s, "\">");
+        sb_html(s, e->title[0] ? e->title : e->url);
+        sb_puts(s, "</a>");
+        if (url_host(e->url, host, sizeof host)) { sb_puts(s, "<span class=host>"); sb_html(s, host); sb_puts(s, "</span>"); }
+        sb_puts(s, "</div>");
+        shown++;
+    }
+    if (shown) sb_puts(s, "</div>");
+    else sb_puts(s, q[0] ? "<p class=vazio>Nenhuma página do histórico corresponde à busca.</p>" : "<p class=vazio>O histórico está vazio.</p>");
+    sb_puts(s, "</div></body></html>");
+}
+
+static void fmt_size(char *out, int n, u64 b) {
+    if (b < 1024) snprintf(out, n, "%u bytes", (u32)b);
+    else if (b < 1024 * 1024) snprintf(out, n, "%u KB", (u32)((b + 512) / 1024));
+    else snprintf(out, n, "%u,%u MB", (u32)(b / (1024 * 1024)), (u32)(b % (1024 * 1024) * 10 / (1024 * 1024)));
+}
+
+static void gen_downloads(sbuf_t *s) {
+    about_page_head(s, "Downloads");
+    sb_puts(s, "<h1>Downloads</h1>");
+    if (!ndl) sb_puts(s, "<p class=vazio>Nenhum arquivo baixado nesta sessão.</p>");
+    else {
+        sb_puts(s, "<div class=card>");
+        for (int i = ndl - 1; i >= 0; i--) {
+            dlent_t *e = &dl[i];
+            char sz[32];
+            fmt_size(sz, sizeof sz, e->size);
+            sb_puts(s, "<div class=it><a href=\"file://");
+            sb_html(s, e->path);
+            sb_puts(s, "\"><b>");
+            sb_html(s, e->name);
+            sb_printf(s, "</b></a><span class=host>%s &middot; %02d:%02d</span>", sz, e->when.hour, e->when.minute);
+            if (e->url) { sb_puts(s, "<div class=host style=\"margin:2px 0 0 0\">"); sb_html(s, e->url); sb_puts(s, "</div>"); }
+            sb_puts(s, "</div>");
+        }
+        sb_puts(s, "</div>");
+    }
+    sb_printf(s, "<p style=\"font-size:13px\"><a class=act style=\"margin:0\" href=\"file://%s/\">Abrir a pasta Downloads</a></p></div></body></html>",
+              home_sub("/Downloads"));
+}
+
+/* resposta que o navegador não exibe: vai para ~/Downloads */
+static bool is_download(http_req_t *r, char *fname, int cap) {
+    fname[0] = 0;
+    const char *h = r->headers;
+    bool attach = false;
+    for (const char *p = h; p && *p;) {
+        const char *e = strstr(p, "\r\n");
+        int l = e ? (int)(e - p) : (int)strlen(p);
+        if (l > 20 && !strncasecmp(p, "content-disposition:", 20)) {
+            char v[300];
+            int vl = MIN(l - 20, (int)sizeof v - 1);
+            memcpy(v, p + 20, (usize)vl);
+            v[vl] = 0;
+            if (ci_contains(v, "attachment")) attach = true;
+            const char *fn = strstr(v, "filename=");
+            if (fn) {
+                fn += 9;
+                bool qt = *fn == '"';
+                if (qt) fn++;
+                int k = 0;
+                while (*fn && k < cap - 1 && (qt ? *fn != '"' : (*fn != ';' && *fn != ' '))) fname[k++] = *fn++;
+                fname[k] = 0;
+            }
+        }
+        if (!e) break;
+        p = e + 2;
+    }
+    if (attach) return true;
+    const char *ct = r->content_type;
+    if (!ct[0] || !strncasecmp(ct, "text/", 5) || !strncasecmp(ct, "image/", 6)) return false;
+    static const char *const show[] = {"application/json", "application/javascript", "application/x-javascript", "application/xml",
+                                       "application/xhtml", "application/rss+xml", "application/atom+xml", "application/ld+json",
+                                       "application/manifest+json", "application/ecmascript"};
+    for (u32 i = 0; i < ARRAY_LEN(show); i++) if (!strncasecmp(ct, show[i], strlen(show[i]))) return false;
+    /* tipo errado em página HTML: olha o começo do corpo */
+    if (r->body && r->body_len) {
+        const u8 *b = r->body;
+        u32 n = r->body_len, i = 0;
+        if (n >= 3 && b[0] == 0xEF && b[1] == 0xBB && b[2] == 0xBF) i = 3;
+        while (i < n && (b[i] == ' ' || b[i] == '\n' || b[i] == '\r' || b[i] == '\t')) i++;
+        if (n - i >= 5 && (!strncasecmp((const char *)b + i, "<!doc", 5) || !strncasecmp((const char *)b + i, "<html", 5))) return false;
+    }
+    return true;
+}
+
+/* grava o corpo em ~/Downloads/<nome> sem sobrescrever ("nome 2.ext"); devolve a entrada da lista */
+static dlent_t *save_download(const char *url, const u8 *data, u32 len, const char *given) {
+    char name[128];
+    if (given && *given) { snprintf(name, sizeof name, "%s", given); }
+    else {
+        char path[300];
+        const char *p = strstr(url, "://");
+        p = p ? strchr(p + 3, '/') : NULL;
+        int k = 0;
+        if (p) for (; p[k] && p[k] != '?' && p[k] != '#' && k < (int)sizeof path - 1; k++) path[k] = p[k];
+        path[k] = 0;
+        char dec[300];
+        url_decode_path(path, dec, sizeof dec);
+        const char *sl = strrchr(dec, '/');
+        snprintf(name, sizeof name, "%s", sl && sl[1] ? sl + 1 : "download");
+    }
+    for (char *c = name; *c; c++) if (*c == '/' || *c == '\\' || *c == ':' || (u8)*c < 32) *c = '_';
+    if (!strcmp(name, ".") || !strcmp(name, "..")) strcpy(name, "download");
+    char dir[200];
+    snprintf(dir, sizeof dir, "%s", home_sub("/Downloads"));
+    vfs_mkdir(dir);
+    char full[300];
+    snprintf(full, sizeof full, "%s/%s", dir, name);
+    for (int n = 2; vfs_lookup(full) && n < 1000; n++) {
+        char base[128], ext[32] = "";
+        snprintf(base, sizeof base, "%s", name);
+        char *dot = strrchr(base, '.');
+        if (dot && dot != base) { snprintf(ext, sizeof ext, "%s", dot); *dot = 0; }
+        snprintf(full, sizeof full, "%s/%s %d%s", dir, base, n, ext);
+    }
+    if (!vfs_write_file(full, data, len)) return NULL;
+    if (ndl == DL_MAX) { kfree(dl[0].url); memmove(dl, dl + 1, sizeof(dlent_t) * (DL_MAX - 1)); ndl--; }
+    dlent_t *e = &dl[ndl++];
+    memset(e, 0, sizeof *e);
+    const char *sl = strrchr(full, '/');
+    snprintf(e->name, sizeof e->name, "%s", sl ? sl + 1 : full);
+    snprintf(e->path, sizeof e->path, "%s", full);
+    e->url = strdup(url);
+    e->size = len;
+    rtc_now(&e->when);
+    return e;
+}
+
 static void gen_inicio(sbuf_t *s) {
     const char *bg, *fg, *sub, *card, *line;
     about_colors(&bg, &fg, &sub, &card, &line);
@@ -199,6 +590,8 @@ static void gen_inicio(sbuf_t *s) {
                  "a.t{display:inline-block;width:106px;margin:0 8px 18px;text-align:center;text-decoration:none;color:%s;vertical-align:top}"
                  ".ic{display:block;width:72px;height:72px;margin:0 auto 8px;border-radius:16px;color:#ffffff;font-size:34px;font-weight:bold;line-height:72px;box-shadow:0 2px 6px rgba(0,0,0,.25)}"
                  ".lb{display:block;font-size:12px;line-height:1.3}"
+                 "span.t{display:inline-block;width:106px;margin:0 8px 18px;text-align:center;vertical-align:top}"
+                 ".rm{display:block;font-size:11px;color:#8e8e93;text-decoration:none;margin-top:2px}"
                  "h2{font-size:15px;font-weight:600;margin:26px 0 10px;color:%s}"
                  ".card{background:%s;border-radius:12px;padding:16px 18px;border:1px solid %s}"
                  ".card p{margin:0 0 8px;font-size:13px;line-height:1.5;color:%s}"
@@ -213,10 +606,31 @@ static void gen_inicio(sbuf_t *s) {
     for (u32 i = 0; i < ARRAY_LEN(favs); i++)
         sb_printf(s, "<a class=t href=\"%s\"><span class=ic style=\"background:%s\">%s</span><span class=lb>%s</span></a>",
                   favs[i].url, favs[i].color, favs[i].letter, favs[i].name);
+    hz_load();
+    if (nuf) {
+        static const char *const cores[] = {"#0a84ff", "#30a14e", "#ff9f0a", "#bf5af2", "#ff375f", "#5e5ce6", "#64d2ff", "#ac8e68"};
+        sb_puts(s, "</div><h2>Seus favoritos</h2><div class=grid>");
+        for (int i = 0; i < nuf; i++) {
+            const char *tt = uf[i].title[0] ? uf[i].title : uf[i].url;
+            u32 h = 5381;
+            for (const char *c = uf[i].url; *c; c++) h = h * 33 + (u8)*c;
+            char let[8] = "?";
+            if ((u8)tt[0] < 0x80 && tt[0]) { let[0] = (char)toupper(tt[0]); let[1] = 0; }
+            else if (tt[0]) { int k = 1; while (k < 4 && ((u8)tt[k] & 0xC0) == 0x80) k++; memcpy(let, tt, (usize)k); let[k] = 0; }
+            sb_puts(s, "<span class=t><a class=t style=\"margin:0\" href=\"");
+            sb_html(s, uf[i].url);
+            sb_printf(s, "\"><span class=ic style=\"background:%s\">", cores[h % ARRAY_LEN(cores)]);
+            sb_html(s, let);
+            sb_puts(s, "</span><span class=lb>");
+            sb_html(s, tt);
+            sb_printf(s, "</span></a><a class=rm href=\"about:inicio?remover=%d\">remover</a></span>", i);
+        }
+    }
     sb_printf(s, "</div><h2>Dicas</h2><div class=card>"
                  "<p>Digite um endereço ou palavras na barra no topo e tecle <b>Return</b>. Palavras soltas viram uma busca no DuckDuckGo.</p>"
                  "<p><b>⌘T</b> abre uma nova aba, <b>⌘L</b> vai para a barra de endereços, <b>⌘[</b> e <b>⌘]</b> voltam e avançam, "
-                 "<b>⌘+</b> e <b>⌘−</b> ajustam o zoom.</p>"
+                 "<b>⌘+</b> e <b>⌘−</b> ajustam o zoom. <b>⌘F</b> busca na página, <b>⌘D</b> guarda a página nos favoritos, "
+                 "<b>⌘Y</b> mostra o <a href=\"about:historico\">histórico</a> e <b>⌥⌘U</b>, o código-fonte.</p>"
                  "<p>O Horizonte executa JavaScript com o motor Brisa (desative em Visualizar &rsaquo; Ativar JavaScript); sites leves funcionam melhor. "
                  "Arquivos locais abrem com <a href=\"file:///Users/Visitante/\">file:///Users/Visitante/</a>.</p></div>"
                  "<p class=foot>Horizonte 1.0 &middot; motor web do mOS escrito do zero</p></div></body></html>");
@@ -493,7 +907,8 @@ static void normalize_into(char *tmp, char *out, int cap) {
     while (l && isspace(tmp[l - 1])) tmp[--l] = 0;
     char sch[16];
     if (url_scheme(tmp, sch, sizeof sch) && (!strcmp(sch, "http") || !strcmp(sch, "https") || !strcmp(sch, "file") ||
-                                             !strcmp(sch, "about") || !strcmp(sch, "data"))) {
+                                             !strcmp(sch, "about") || !strcmp(sch, "data") ||
+                                             !strcmp(sch, "view-source"))) {
         strncpy(out, tmp, cap - 1);
         out[cap - 1] = 0;
         return;
@@ -536,6 +951,9 @@ static void push_history(tab_t *t, const char *url) {
 
 static void commit(tab_t *t, doc_t *d, const char *url, bool record, int scroll) {
     tab_set_doc(t, d);
+    kfree(t->src);
+    t->src = NULL;
+    t->srclen = 0;
     css_start(t);
     strncpy(t->url, url, sizeof t->url - 1);
     t->url[sizeof t->url - 1] = 0;
@@ -545,7 +963,7 @@ static void commit(tab_t *t, doc_t *d, const char *url, bool record, int scroll)
     const char *fr = url_fragment(url);
     if (fr && *fr) { strncpy(t->frag, fr, sizeof t->frag - 1); t->frag[sizeof t->frag - 1] = 0; }
     else t->frag[0] = 0;
-    if (record) push_history(t, url);
+    if (record) { push_history(t, url); gh_add(url, d ? d->title : NULL); }
     else if (t->nhist && t->hpos >= 0) hent_set(&t->hist[t->hpos], url);
     /* JavaScript: executa os scripts da página (os externos continuam no tick) */
     if (d && !t->about && js_enabled) t->js = js_page_new(d, url, 0, 0);
@@ -555,6 +973,18 @@ static void commit(tab_t *t, doc_t *d, const char *url, bool record, int scroll)
         if (url_host(url, host, sizeof host)) strncpy(t->title, host, sizeof t->title - 1);
         else { const char *sl = strrchr(url, '/'); strncpy(t->title, sl && sl[1] ? sl + 1 : url, sizeof t->title - 1); }
     }
+}
+
+/* guarda uma cópia dos bytes da página (Mostrar Código-Fonte); até 8 MiB */
+static void tab_keep_src(tab_t *t, const void *data, usize len) {
+    kfree(t->src);
+    t->src = NULL;
+    t->srclen = 0;
+    if (!data || !len || len > 8u * 1024 * 1024) return;
+    t->src = kmalloc(len);
+    if (!t->src) return;
+    memcpy(t->src, data, len);
+    t->srclen = len;
 }
 
 static void show_error(tab_t *t, const char *url, const char *msg, const char *detail, bool record) {
@@ -574,13 +1004,23 @@ static bool load_local(tab_t *t, const char *url, bool record, int scroll) {
     if (!strncmp(url, "about:", 6)) {
         sbuf_t s = {0};
         const char *name = url + 6;
-        if (!strncmp(name, "inicio", 6) || !strncmp(name, "home", 4) || !strncmp(name, "favoritos", 9) || !*name) gen_inicio(&s);
+        char arg[16];
+        if (!strncmp(name, "inicio", 6) || !strncmp(name, "home", 4) || !strncmp(name, "favoritos", 9) || !*name) {
+            if (url_param(url, "remover", arg, sizeof arg)) uf_remove((int)strtol(arg, NULL, 10));
+            gen_inicio(&s);
+        }
+        else if (!strncmp(name, "historico", 9) || !strncmp(name, "history", 7)) {
+            if (url_param(url, "limpar", arg, sizeof arg)) gh_clear();
+            gen_historico(&s, url);
+        }
+        else if (!strncmp(name, "downloads", 9)) gen_downloads(&s);
         else if (!strncmp(name, "ajuda", 5) || !strncmp(name, "help", 4)) gen_ajuda(&s);
         else if (!strncmp(name, "blank", 5)) sb_puts(&s, "<html><body></body></html>");
         else { show_error(t, url, "Esta página interna não existe.", NULL, record); return true; }
         doc_t *d = doc_parse(s.p ? s.p : "", (usize)s.len, url);
-        sb_free(&s);
         commit(t, d, url, record, scroll);
+        tab_keep_src(t, s.p, (usize)s.len);
+        sb_free(&s);
         return true;
     }
     if (!strncmp(url, "file:", 5)) {
@@ -608,6 +1048,7 @@ static bool load_local(tab_t *t, const char *url, bool record, int scroll) {
         else if (is_image_name(n->name)) d = doc_from_image(n->data, n->size, url, n->name);
         else d = doc_from_text(n->data, n->size, url, n->name);
         commit(t, d, url, record, scroll);
+        if (!is_image_name(n->name)) tab_keep_src(t, n->data, n->size);
         return true;
     }
     if (!strncmp(url, "data:", 5)) {
@@ -633,6 +1074,7 @@ static void start_request(tab_t *t, const char *url, bool record, int scroll, co
     t->req_url[sizeof t->req_url - 1] = 0;
     t->req_record = record;
     t->req_scroll = scroll;
+    t->req_viewsrc = false;
     t->load_t0 = timer_ticks();
     if (!t->req) show_error(t, url, "Não foi possível iniciar a conexão.", NULL, record);
 }
@@ -646,7 +1088,9 @@ static void tab_navigate(bwin_t *b, tab_t *t, const char *input, bool record) {
     else if (input && strlen(input) >= HZ_URL) show_error(t, "about:blank", "O endereço é longo demais.", NULL, record);
     kfree(url);
 }
+static void view_source(bwin_t *b, tab_t *t, const char *inner, bool record);
 static void tab_navigate_url(bwin_t *b, tab_t *t, const char *url, bool record) {
+    if (!strncasecmp(url, "view-source:", 12)) { view_source(b, t, url + 12, record); return; }
     /* mesma página, só muda o fragmento */
     if (t->doc && url_same_doc(url, t->url) && url_fragment(url) && !t->req) {
         const char *fr = url_fragment(url);
@@ -663,6 +1107,47 @@ static void tab_navigate_url(bwin_t *b, tab_t *t, const char *url, bool record) 
     if (load_local(t, url, record, 0)) return;
     start_request(t, url, record, 0, NULL, 0);
     if (!t->doc) strncpy(t->title, "Carregando…", sizeof t->title - 1);
+}
+
+/* view-source:<url>: o código da página aberta sai da cópia guardada; senão busca de novo e mostra como texto */
+static void view_source(bwin_t *b, tab_t *t, const char *inner, bool record) {
+    char *in = kmalloc(HZ_URL), *vs = kmalloc(HZ_URL);
+    if (!in || !vs) { kfree(in); kfree(vs); return; }
+    normalize_input(inner, in, HZ_URL);
+    snprintf(vs, HZ_URL, "view-source:%s", in);
+    char title[200];
+    snprintf(title, sizeof title, "Código-fonte de %s", in);
+    if (b) b->w->ui.focus = 0;
+    cancel_load(t);
+    if (record && t->nhist) t->hist[t->hpos].scroll = t->scroll;
+    if (!in[0]) { show_error(t, vs, "Endereço inválido.", NULL, record); goto out; }
+    const u8 *data = NULL;
+    usize len = 0;
+    u8 *copy = NULL;
+    if (t->src && !strcmp(in, t->url)) {
+        copy = kmalloc(t->srclen ? t->srclen : 1);
+        if (copy) { memcpy(copy, t->src, t->srclen); data = copy; len = t->srclen; }
+    } else if (!strncmp(in, "file:", 5)) {
+        const char *p = in + 5;
+        if (!strncmp(p, "//", 2)) { p += 2; if (*p != '/') { const char *sl = strchr(p, '/'); p = sl ? sl : "/"; } }
+        char path[512];
+        url_decode_path(p, path, sizeof path);
+        vnode_t *n = vfs_lookup(path);
+        if (!n || n->dir) { show_error(t, vs, "O arquivo não foi encontrado no disco.", path, record); goto out; }
+        if (vfs_paged(n)) vfs_ensure(n);
+        data = n->data; len = n->size;
+    } else if (!strncmp(in, "http:", 5) || !strncmp(in, "https:", 6)) {
+        start_request(t, in, record, 0, NULL, 0);
+        if (t->req) t->req_viewsrc = true;
+        if (!t->doc) strncpy(t->title, "Carregando…", sizeof t->title - 1);
+        goto out;
+    } else { show_error(t, vs, "Não há código-fonte para mostrar deste endereço.", NULL, record); goto out; }
+    doc_t *d = doc_from_text(data ? data : (const u8 *)"", len, vs, title);
+    kfree(copy);
+    if (d) { commit(t, d, vs, record, 0); strncpy(t->title, title, sizeof t->title - 1); }
+out:
+    kfree(in);
+    kfree(vs);
 }
 
 static void tab_go_history(bwin_t *b, tab_t *t, int delta) {
@@ -731,6 +1216,33 @@ static void finish_request_at(tab_t *t, http_req_t *r, int st, char *url) {
     }
     const char *ct = r->content_type;
     doc_t *d = NULL;
+    /* view-source: o corpo como texto, seja qual for o tipo */
+    if (t->req_viewsrc) {
+        t->req_viewsrc = false;
+        char *vs = kmalloc(HZ_URL);
+        if (!vs) { http_free(r); return; }
+        snprintf(vs, HZ_URL, "view-source:%s", url);
+        char title[200];
+        snprintf(title, sizeof title, "Código-fonte de %s", url);
+        d = doc_from_text(r->body ? r->body : (const u8 *)"", r->body ? r->body_len : 0, vs, title);
+        if (d) { commit(t, d, vs, record, scroll); strncpy(t->title, title, sizeof t->title - 1); }
+        kfree(vs);
+        http_free(r);
+        return;
+    }
+    /* o que o navegador não exibe vai para ~/Downloads, e a aba fica na página em que estava */
+    char fname[128];
+    if (r->body && r->body_len && r->status < 400 && is_download(r, fname, sizeof fname)) {
+        dlent_t *e = save_download(url, r->body, r->body_len, fname);
+        http_free(r);
+        if (!e) { show_error(t, url, "Não foi possível gravar o arquivo baixado em Downloads.", NULL, record); return; }
+        char sz[32];
+        fmt_size(sz, sizeof sz, e->size);
+        snprintf(t->note, sizeof t->note, "Baixado: %s (%s) em Downloads", e->name, sz);
+        t->note_t = timer_ticks();
+        if (!t->doc) load_local(t, "about:downloads", record, 0);
+        return;
+    }
     if (!r->body || !r->body_len) {
         if (r->status >= 400) {
             char msg[96];
@@ -756,6 +1268,7 @@ static void finish_request_at(tab_t *t, http_req_t *r, int st, char *url) {
     }
     if (!d) { show_error(t, url, "Memória insuficiente para exibir a página.", NULL, record); http_free(r); return; }
     commit(t, d, url, record, scroll);
+    if (r->body && strncasecmp(ct, "image/", 6)) tab_keep_src(t, r->body, r->body_len);
     http_free(r);
 }
 
@@ -1002,6 +1515,7 @@ static void tab_free(tab_t *t) {
     if (t->js) { js_page_free(t->js); t->js = NULL; }
     if (t->doc) doc_free(t->doc);
     for (int i = 0; i < HIST; i++) kfree(t->hist[i].url);
+    kfree(t->src);
     kfree(t);
 }
 
@@ -1037,6 +1551,7 @@ static void win_close(window_t *w) {
     if (!b) return;
     for (int i = 0; i < b->ntabs; i++) tab_free(b->tabs[i]);
     surface_free(b->cache);
+    kfree(b->hits);
     for (bwin_t **pp = &bwins; *pp; pp = &(*pp)->next) if (*pp == b) { *pp = b->next; break; }
     kfree(b);
     w->data = NULL;
@@ -1280,6 +1795,155 @@ static void draw_tabs(bwin_t *b, ui_t *u, int y) {
     if (ui_clicked(u, 7099, pr)) { b->nav_kind = 2; strcpy(b->nav_url, "about:inicio"); }
 }
 
+/* ============================================================ busca na página (⌘F)
+ * Percorre os fragmentos diagramados (como o findString: do WebKit em kernel/web/webview.c) e guarda um retângulo por
+ * ocorrência, sem diferenciar maiúsculas em ASCII. Uma frase que atravessa fragmentos é achada pelo texto juntado
+ * (com o espaço entre palavras); o retângulo cobre o trecho de cada fragmento da mesma linha. A largura dentro do
+ * fragmento é proporcional ao número de bytes. */
+static void find_add(bwin_t *b, int x, int y, int w, int h) {
+    if (b->nhits >= MAX_HITS || w <= 0 || h <= 0) return;
+    b->hits[b->nhits++] = rect_make(x, y, w, h);
+}
+
+static void find_in_lines(bwin_t *b, box_t *bx, const char *q, int ql) {
+    static char buf[1024];
+    static int fstart[256];
+    for (int i = 0; i < bx->nfrags && b->nhits < MAX_HITS; i++) {
+        frag_t *f = &bx->frags[i];
+        if (!f->t || f->len <= 0) continue;
+        /* o fragmento e os seguintes, até cobrir uma frase do tamanho da busca */
+        int bl = 0, nf = 0;
+        for (int j = i; j < bx->nfrags && nf < (int)ARRAY_LEN(fstart) && bl < (int)sizeof buf - 2; j++) {
+            frag_t *g = &bx->frags[j];
+            fstart[nf++] = bl;
+            if (!g->t) continue;
+            int n = MIN(g->len, (int)sizeof buf - 2 - bl);
+            memcpy(buf + bl, g->t, (usize)n);
+            bl += n;
+            if (g->sp && bl < (int)sizeof buf - 2) buf[bl++] = ' ';
+            if (bl >= f->len + ql + 1) break;
+        }
+        buf[bl] = 0;
+        /* só as ocorrências que começam neste fragmento; as outras são achadas no fragmento delas */
+        for (int k = 0; k < f->len && k + ql <= bl; k++) {
+            if (strncasecmp(buf + k, q, (usize)ql)) continue;
+            int end = k + ql;   /* fim no texto juntado */
+            for (int m = 0; m < nf; m++) {
+                frag_t *g = &bx->frags[i + m];
+                if (!g->t || g->len <= 0) continue;
+                int a = fstart[m], z = fstart[m] + g->len;
+                if (end <= a) break;
+                int s0 = MAX(k, a) - a, s1 = MIN(end, z) - a;
+                if (s1 <= s0) continue;
+                if (g->y != f->y && m) break;   /* quebrou de linha: o resto fica sem destaque */
+                int x0 = g->x + g->w * s0 / g->len, x1 = g->x + g->w * s1 / g->len;
+                if (s1 == g->len && end > z && g->sp) x1 += g->sp;
+                find_add(b, x0, g->y, MAX(2, x1 - x0), g->h);
+            }
+            k = end - 1;
+        }
+    }
+}
+
+static void find_collect(bwin_t *b, doc_t *d) {
+    b->nhits = 0;
+    if (!d || !d->rootbox || !b->find_q[0]) return;
+    if (!b->hits) b->hits = kmalloc(sizeof(rect_t) * MAX_HITS);
+    if (!b->hits) return;
+    int ql = (int)strlen(b->find_q);
+    /* percurso sem recursão (a pilha do kernel é curta e as árvores podem ser fundas) */
+    box_t *root = d->rootbox, *x = root;
+    while (x) {
+        if (x->kind == B_LINES && x->nfrags) find_in_lines(b, x, b->find_q, ql);
+        if (x->first) { x = x->first; continue; }
+        while (x && x != root && !x->next) x = x->parent;
+        if (!x || x == root) break;
+        x = x->next;
+    }
+    /* em ordem de leitura: de cima para baixo, da esquerda para a direita */
+    for (int i = 1; i < b->nhits; i++) {
+        rect_t r = b->hits[i];
+        int j = i - 1;
+        while (j >= 0 && (b->hits[j].y > r.y || (b->hits[j].y == r.y && b->hits[j].x > r.x))) { b->hits[j + 1] = b->hits[j]; j--; }
+        b->hits[j + 1] = r;
+    }
+}
+
+/* refaz as ocorrências se a busca, o documento ou o layout mudaram; muda a atual para a primeira visível */
+static void find_update(bwin_t *b, tab_t *t, int view_h) {
+    doc_t *d = t->doc;
+    bool qchg = strcmp(b->find_q, b->find_last) != 0;
+    if (!qchg && d == b->find_doc && d && d->last_layout == b->find_gen) return;
+    find_collect(b, d);
+    b->find_doc = d;
+    b->find_gen = d ? d->last_layout : 0;
+    if (qchg) {
+        strcpy(b->find_last, b->find_q);
+        b->hit = 0;
+        for (int i = 0; i < b->nhits; i++) if (b->hits[i].y >= t->scroll) { b->hit = i; break; }
+        b->find_jump = b->nhits > 0;
+    }
+    if (b->hit >= b->nhits) b->hit = b->nhits ? b->nhits - 1 : 0;
+    (void)view_h;
+}
+
+static void find_step(bwin_t *b, int dir) {
+    if (!b->nhits) return;
+    b->hit = (b->hit + dir + b->nhits) % b->nhits;
+    b->find_jump = true;
+}
+
+static void find_open(bwin_t *b) {
+    b->find_on = true;
+    b->w->ui.focus = FIND_ID;
+    b->w->ui.sel_anchor = 0;
+    b->w->ui.caret = (int)strlen(b->find_q);
+    b->find_last[0] = 0;   /* força a recontagem */
+}
+
+static void find_close(bwin_t *b) {
+    b->find_on = false;
+    b->nhits = 0;
+    if (b->w->ui.focus == FIND_ID) b->w->ui.focus = 0;
+}
+
+static void draw_findbar(bwin_t *b, ui_t *u, int y) {
+    surface_t *s = u->s;
+    int cw = u->cw;
+    gfx_fill(s, 0, y, cw, FINDBAR, T.dark ? RGB(44, 44, 46) : RGB(236, 236, 236));
+    gfx_fill(s, 0, y + FINDBAR - 1, cw, 1, T.dark ? RGBA(255, 255, 255, 24) : RGBA(0, 0, 0, 40));
+    int fy = y + (FINDBAR - 22) / 2;
+    int done_w = 84, nav_w = 52, fw = MIN(280, cw - done_w - nav_w - 220);
+    if (fw < 120) fw = 120;
+    rect_t done = rect_make(cw - done_w - 10, fy, done_w, 22);
+    rect_t nav = rect_make(done.x - nav_w - 10, fy, nav_w, 22);
+    rect_t fr = rect_make(nav.x - fw - 8, fy, fw, 22);
+    /* contagem à esquerda do campo */
+    char cnt[64] = "";
+    if (b->find_q[0]) {
+        if (!b->nhits) snprintf(cnt, sizeof cnt, "Não encontrado");
+        else if (b->nhits >= MAX_HITS) snprintf(cnt, sizeof cnt, "%d de mais de %d", b->hit + 1, MAX_HITS);
+        else snprintf(cnt, sizeof cnt, "%d de %d correspondência%s", b->hit + 1, b->nhits, b->nhits == 1 ? "" : "s");
+    }
+    if (cnt[0]) {
+        font_t *f = font_get(FONT_REGULAR);
+        int tw = text_width(f, 12, cnt);
+        text_draw(s, f, 12, fr.x - tw - 10, fy + 15, b->find_q[0] && !b->nhits ? RGB(215, 60, 50) : T.text2, cnt);
+    }
+    if (ui_searchfield(u, FIND_ID, fr, b->find_q, sizeof b->find_q)) find_step(b, (u->mods & MOD_SHIFT) ? -1 : 1);
+    if (u->focus == FIND_ID && u->key == KEY_ESC) { find_close(b); u->key_used = true; u->key = 0; return; }
+    bool enabled = b->nhits > 0;
+    rect_t rp = rect_make(nav.x, nav.y, nav.w / 2, nav.h), rn = rect_make(nav.x + nav.w / 2, nav.y, nav.w / 2, nav.h);
+    gfx_round_rect(s, nav.x, nav.y, nav.w, nav.h, 5, T.dark ? RGB(88, 88, 90) : RGB(255, 255, 255));
+    gfx_round_rect_stroke(s, nav.x, nav.y, nav.w, nav.h, 5, 1, T.dark ? RGBA(255, 255, 255, 26) : RGBA(0, 0, 0, 40));
+    gfx_fill(s, rn.x, rn.y + 4, 1, rn.h - 8, T.dark ? RGBA(255, 255, 255, 30) : RGBA(0, 0, 0, 40));
+    glyph_chevron(s, rp.x + 5, rp.y + 3, 16, enabled ? T.control_text : T.text3, 1);
+    glyph_chevron(s, rn.x + 5, rn.y + 3, 16, enabled ? T.control_text : T.text3, 0);
+    if (enabled && ui_clicked(u, 7301, rp)) find_step(b, -1);
+    if (enabled && ui_clicked(u, 7302, rn)) find_step(b, 1);
+    if (ui_toolbar_button(u, 7303, done, "Concluído", true)) find_close(b);
+}
+
 static void draw_status(ui_t *u, rect_t view, const char *text) {
     if (!text[0]) return;
     font_t *f = font_get(FONT_REGULAR);
@@ -1289,6 +1953,42 @@ static void draw_status(ui_t *u, rect_t view, const char *text) {
     gfx_round_rect_ex(u->s, x, y, w, h, 0, 5, 0, 0, T.dark ? RGBA(46, 46, 48, 245) : RGBA(246, 246, 246, 245), T.dark ? RGBA(46, 46, 48, 245) : RGBA(246, 246, 246, 245));
     gfx_round_rect_stroke(u->s, x, y, w + 1, h + 6, 5, 1, T.dark ? RGBA(255, 255, 255, 30) : RGBA(0, 0, 0, 40));
     text_draw_ellipsis(u->s, f, 12, x + 8, y + 15, tw, T.text2, text);
+}
+
+/* ⌘D */
+static void hz_toggle_fav(tab_t *t) {
+    if (!t->doc || hz_hist_skip(t->url)) {
+        snprintf(t->note, sizeof t->note, "Esta página não pode ir para os favoritos.");
+    } else {
+        bool on = uf_toggle(t->url, t->title);
+        if (on) snprintf(t->note, sizeof t->note, "Adicionada aos favoritos: %s", t->title[0] ? t->title : t->url);
+        else if (nuf >= UF_MAX && uf_find(t->url) < 0) snprintf(t->note, sizeof t->note, "Os favoritos estão cheios (%d páginas).", UF_MAX);
+        else snprintf(t->note, sizeof t->note, "Removida dos favoritos: %s", t->title[0] ? t->title : t->url);
+    }
+    t->note_t = timer_ticks();
+}
+
+/* ⌥⌘U: o código-fonte numa aba nova, da cópia guardada (sem buscar de novo) */
+static void hz_show_source(bwin_t *b, tab_t *t) {
+    if (!strncmp(t->url, "view-source:", 12)) return;
+    char *vs = kmalloc(HZ_URL);
+    if (!vs) return;
+    snprintf(vs, HZ_URL, "view-source:%s", t->url);
+    if (!t->src) { add_tab(b, vs, false); kfree(vs); return; }
+    u8 *copy = kmalloc(t->srclen);
+    if (!copy) { kfree(vs); return; }
+    memcpy(copy, t->src, t->srclen);
+    usize len = t->srclen;
+    char title[200];
+    snprintf(title, sizeof title, "Código-fonte de %s", t->url);
+    add_tab(b, "about:blank", false);
+    tab_t *nt = cur_tab(b);
+    if (nt && nt != t) {
+        doc_t *d = doc_from_text(copy, len, vs, title);
+        if (d) { commit(nt, d, vs, false, 0); strncpy(nt->title, title, sizeof nt->title - 1); if (nt->nhist) hent_set(&nt->hist[nt->hpos], vs); }
+    }
+    kfree(copy);
+    kfree(vs);
 }
 
 static void paint(window_t *w, ui_t *u) {
@@ -1314,7 +2014,7 @@ static void paint(window_t *w, ui_t *u) {
         if (k == 't') { b->nav_kind = 2; strcpy(b->nav_url, "about:inicio"); }
         else if (k == 'n') { new_window("about:inicio"); }
         else if (k == 'w') b->close_tab = b->cur;
-        else if (k == 'l') {
+        else if (k == 'l' && !(u->mods & MOD_ALT)) {
             u->focus = ADDR_ID;
             strncpy(b->addr, strncmp(t->url, "about:inicio", 12) ? t->url : "", sizeof b->addr - 1);
             u->sel_anchor = 0;
@@ -1327,18 +2027,25 @@ static void paint(window_t *w, ui_t *u) {
         else if (k == '=' || k == '+') { t->zoom = MIN(3.0f, t->zoom * 1.1f); }
         else if (k == '-') { t->zoom = MAX(0.5f, t->zoom / 1.1f); }
         else if (k == '0') { t->zoom = 1; }
+        else if (k == 'f') find_open(b);
+        else if (k == 'g') { if (!b->find_on) find_open(b); else find_step(b, (u->mods & MOD_SHIFT) ? -1 : 1); }
+        else if (k == 'd') hz_toggle_fav(t);
+        else if (k == 'y') { b->nav_kind = 2; strcpy(b->nav_url, "about:historico"); }
+        else if (k == 'u' && (u->mods & MOD_ALT)) hz_show_source(b, t);
+        else if (k == 'l' && (u->mods & MOD_ALT)) { b->nav_kind = 2; strcpy(b->nav_url, "about:downloads"); }
         else if (u->key == KEY_TAB) { b->cur = (b->cur + 1) % b->ntabs; u->focus = 0; }
         else used = false;
         if (used) { u->key = 0; u->key_used = true; u->text[0] = 0; }
         t = cur_tab(b);
     }
     int tabs_h = b->ntabs > 1 ? TABBAR : 0;
-    rect_t view = rect_make(0, TOOLBAR + tabs_h, u->cw, u->ch - TOOLBAR - tabs_h);
+    int find_h = b->find_on ? FINDBAR : 0;
+    rect_t view = rect_make(0, TOOLBAR + tabs_h + find_h, u->cw, u->ch - TOOLBAR - tabs_h - find_h);
     g_view = view;
     doc_t *d = t->doc;
     if (t->js) js_page_viewport(t->js, view.w, view.h, t->scroll);
     /* keydown para o JavaScript (campo em foco ou corpo da página) */
-    if (t->js && d && u->key && !u->key_used && u->focus != ADDR_ID) {
+    if (t->js && d && u->key && !u->key_used && u->focus != ADDR_ID && u->focus != FIND_ID) {
         node_t *tg = d->body;
         for (int i = 0; i < d->nctrls; i++) if ((u32)d->ctrls[i]->id == u->focus) { tg = d->ctrls[i]->node; break; }
         if (js_page_event(t->js, tg, JSE_KEYDOWN, u->key, u->mods)) { u->key = 0; u->text[0] = 0; u->key_used = true; }
@@ -1358,7 +2065,16 @@ static void paint(window_t *w, ui_t *u) {
                 t->frag[0] = 0;
             }
         }
-        if (strcmp(t->title, d->title) && d->title[0]) strncpy(t->title, d->title, sizeof t->title - 1);
+        if (strcmp(t->title, d->title) && d->title[0]) { strncpy(t->title, d->title, sizeof t->title - 1); gh_title(t->url, d->title); }
+    }
+    /* busca na página: recontagem e rolagem até a ocorrência atual */
+    if (b->find_on) {
+        find_update(b, t, view.h);
+        if (b->find_jump && b->nhits) {
+            rect_t h = b->hits[b->hit];
+            if (h.y < t->scroll + 20 || h.y + h.h > t->scroll + view.h - 30) t->scroll = h.y - view.h / 3;
+        }
+        b->find_jump = false;
     }
     int content_h = d ? d->height : 0;
     int maxs = MAX(0, content_h - view.h);
@@ -1417,6 +2133,17 @@ static void paint(window_t *w, ui_t *u) {
                 r.x += view.x; r.y += view.y;
                 paint_control_real(u, d, b->rec[i].c, r);
             }
+            /* ocorrências da busca: amarelo claro, a atual mais forte */
+            if (b->find_on && b->find_doc == d)
+                for (int i = 0; i < b->nhits; i++) {
+                    rect_t h = b->hits[i];
+                    int y = h.y - t->scroll + view.y;
+                    if (y + h.h < view.y || y > view.y + view.h) continue;
+                    if (i == b->hit) {
+                        gfx_round_rect(s, h.x + view.x - 2, y - 1, h.w + 4, h.h + 2, 3, RGBA(255, 214, 10, 170));
+                        gfx_round_rect_stroke(s, h.x + view.x - 2, y - 1, h.w + 4, h.h + 2, 3, 1, RGBA(200, 140, 0, 220));
+                    } else gfx_fill(s, h.x + view.x, y, h.w, h.h, RGBA(255, 235, 59, 90));
+                }
             surface_pop_clip(s, pc);
         }
     }
@@ -1461,9 +2188,14 @@ static void paint(window_t *w, ui_t *u) {
     /* barra de abas e de ferramentas */
     if (tabs_h) draw_tabs(b, u, TOOLBAR);
     draw_toolbar(b, t, u);
+    if (b->find_on) draw_findbar(b, u, TOOLBAR + tabs_h);
     if (t->req && !b->status[0]) {
         char host[128];
         snprintf(b->status, sizeof b->status, "Carregando %s…", url_host(t->req_url, host, sizeof host) ? host : t->req_url);
+    }
+    if (!b->status[0] && t->note[0]) {
+        if (timer_ticks() - t->note_t < 6000) { strncpy(b->status, t->note, sizeof b->status - 1); u->repaint = true; }
+        else t->note[0] = 0;
     }
     if (!b->status[0] && t->js && js_page_errors(t->js))
         snprintf(b->status, sizeof b->status, "JavaScript: %d erro(s) nesta página (Visualizar > Console JavaScript)", js_page_errors(t->js));
@@ -1576,19 +2308,25 @@ static menu_item_t m_file[] = {
     {"Nova Janela", "⌘N", M_NEWWIN}, {"Nova Aba", "⌘T", M_NEWTAB}, {"Abrir Local…", "⌘L", M_OPENLOC}, {NULL},
     {"Fechar Aba", "⌘W", M_CLOSETAB},
 };
+static menu_item_t m_edit[] = {
+    {"Buscar…", "⌘F", M_FIND}, {"Buscar Seguinte", "⌘G", M_FINDNEXT}, {"Buscar Anterior", "⇧⌘G", M_FINDPREV},
+};
 static menu_item_t m_view[] = {
     {"Recarregar Página", "⌘R", M_RELOAD}, {NULL}, {"Aumentar Zoom", "⌘+", M_ZOOMIN}, {"Reduzir Zoom", "⌘−", M_ZOOMOUT},
-    {"Tamanho Real", "⌘0", M_ZOOM0}, {NULL}, {"Ativar JavaScript", NULL, M_JS, false, true}, {"Console JavaScript", NULL, M_JSCON},
+    {"Tamanho Real", "⌘0", M_ZOOM0}, {NULL}, {"Mostrar Código-Fonte", "⌥⌘U", M_SOURCE}, {NULL},
+    {"Ativar JavaScript", NULL, M_JS, false, true}, {"Console JavaScript", NULL, M_JSCON},
 };
 static menu_item_t m_hist[] = {
-    {"Voltar", "⌘[", M_BACK}, {"Avançar", "⌘]", M_FWD}, {NULL}, {"Favoritos", "⇧⌘H", M_HOME}, {"Ajuda do mOS", NULL, M_HELP},
+    {"Voltar", "⌘[", M_BACK}, {"Avançar", "⌘]", M_FWD}, {NULL}, {"Mostrar Todo o Histórico", "⌘Y", M_HISTALL},
+    {"Downloads", "⌥⌘L", M_DOWNLOADS}, {NULL}, {"Favoritos", "⇧⌘H", M_HOME}, {"Ajuda do mOS", NULL, M_HELP},
 };
 static menu_item_t m_favs[] = {
+    {"Adicionar aos Favoritos", "⌘D", M_ADDFAV}, {"Mostrar Favoritos", NULL, M_HOME}, {NULL},
     {"Wikipédia", NULL, M_FAV0 + 0}, {"DuckDuckGo Lite", NULL, M_FAV0 + 1}, {"Hacker News", NULL, M_FAV0 + 2},
     {"example.com", NULL, M_FAV0 + 3}, {"NeverSSL", NULL, M_FAV0 + 4}, {"Exemplo local", NULL, M_FAV0 + 10},
 };
 static menu_t menus[] = {
-    {"Arquivo", m_file, ARRAY_LEN(m_file)}, {"Visualizar", m_view, ARRAY_LEN(m_view)},
+    {"Arquivo", m_file, ARRAY_LEN(m_file)}, {"Editar", m_edit, ARRAY_LEN(m_edit)}, {"Visualizar", m_view, ARRAY_LEN(m_view)},
     {"Histórico", m_hist, ARRAY_LEN(m_hist)}, {"Favoritos", m_favs, ARRAY_LEN(m_favs)},
 };
 
@@ -1632,6 +2370,13 @@ static void on_menu(app_t *a, int act) {
     case M_FWD: tab_go_history(b, t, 1); break;
     case M_HOME: tab_navigate(b, t, "about:inicio", true); break;
     case M_HELP: tab_navigate(b, t, "about:ajuda", true); break;
+    case M_FIND: find_open(b); break;
+    case M_FINDNEXT: if (!b->find_on) find_open(b); else find_step(b, 1); break;
+    case M_FINDPREV: if (!b->find_on) find_open(b); else find_step(b, -1); break;
+    case M_SOURCE: hz_show_source(b, t); break;
+    case M_HISTALL: add_tab(b, "about:historico", false); break;
+    case M_DOWNLOADS: add_tab(b, "about:downloads", false); break;
+    case M_ADDFAV: hz_toggle_fav(t); break;
     default:
         if (act >= M_FAV0 && act < M_FAV0 + (int)ARRAY_LEN(favs)) tab_navigate(b, t, favs[act - M_FAV0].url, true);
     }

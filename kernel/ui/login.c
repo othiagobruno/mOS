@@ -1,5 +1,6 @@
 /* mOS — janela de início de sessão (login) e encerramento de sessão */
 #include "ui.h"
+#include "ajustes.h"
 #include "apps.h"
 #include "account.h"
 #include "i18n.h"
@@ -126,8 +127,12 @@ void login_draw(surface_t *s) {
     else snprintf(t, sizeof t, "%s, %d de %s", i18n_weekday(dt.weekday), dt.day, i18n_month(dt.month));
     text_draw_center(s, font_get(FONT_SEMIBOLD), 21, rect_make(0, 54, W, 30), RGBA(255, 255, 255, 235), t);
     snprintf(t, sizeof t, "%d:%02d", dt.hour, dt.minute);
-    text_draw_center(s, font_get(FONT_BOLD), 112, rect_make(0, 82, W, 150), RGBA(0, 0, 0, 40), t);
-    text_draw_center(s, font_get(FONT_BOLD), 112, rect_make(0, 78, W, 150), RGBA(255, 255, 255, 225), t);
+    /* Ajustes > Tela Bloqueada: relógio grande ou discreto, e a mensagem opcional */
+    float hs = g_aj.relogio_grande ? 112 : 64;
+    text_draw_center(s, font_get(FONT_BOLD), hs, rect_make(0, 82, W, (int)hs + 38), RGBA(0, 0, 0, 40), t);
+    text_draw_center(s, font_get(FONT_BOLD), hs, rect_make(0, 78, W, (int)hs + 38), RGBA(255, 255, 255, 225), t);
+    if (g_aj.msg_bloqueio_on && g_aj.msg_bloqueio[0])
+        text_draw_center(s, font_get(FONT_MEDIUM), 15, rect_make(0, 78 + (int)hs + 44, W, 24), RGBA(255, 255, 255, 220), g_aj.msg_bloqueio);
 
     int n = account_count();
     char name[64], full[96];

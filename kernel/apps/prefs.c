@@ -49,30 +49,60 @@ extern void bt_a2dp_test_tone(void);
 /* ------------------------------------------------------------------ painéis */
 enum {
     P_USERS, P_WIFI, P_BT, P_REDE, P_NOTIF, P_SOM, P_GERAL, P_APAR, P_MESA, P_MONITOR, P_WALL, P_PRIV, P_TECLADO,
-    /* subpáginas de Geral */
+    /* painéis de primeiro nível acrescentados depois (prefs_mais.inc) */
+    P_VPN, P_FOCO, P_TEMPOUSO, P_ACESS, P_CC, P_BUSCA, P_BATERIA, P_BLOQ, P_SENHA, P_CONTAS, P_MOUSE, P_TRACKPAD, P_IMPRESSORAS,
+    /* subpáginas de Geral (tudo daqui para baixo tem Geral como pai) */
     P_SOBRE, P_UPDATE, P_STORAGE, P_DATA, P_IDIOMA, P_STARTUP, P_LOGIN,
+    P_AIRDROP, P_COMPART, P_TIMEMACHINE, P_GERENC, P_REDEFINIR,
     P_COUNT
 };
 static const char *pane_names[P_COUNT] = {
-    "Usuários e Grupos", "Wi-Fi", "Bluetooth", "Rede", "Notificações", "Som", "Geral", "Aparência", "Mesa e Dock",
-    "Monitores", "Papel de Parede", "Privacidade e Segurança", "Teclado",
-    "Sobre", "Atualização de Software", "Armazenamento", "Data e Hora", "Idioma e Região", "Disco de Inicialização", "Itens de Início",
+    [P_USERS] = "Usuários e Grupos", [P_WIFI] = "Wi-Fi", [P_BT] = "Bluetooth", [P_REDE] = "Rede", [P_NOTIF] = "Notificações",
+    [P_SOM] = "Som", [P_GERAL] = "Geral", [P_APAR] = "Aparência", [P_MESA] = "Mesa e Dock", [P_MONITOR] = "Monitores",
+    [P_WALL] = "Papel de Parede", [P_PRIV] = "Privacidade e Segurança", [P_TECLADO] = "Teclado",
+    [P_VPN] = "VPN", [P_FOCO] = "Foco", [P_TEMPOUSO] = "Tempo de Uso", [P_ACESS] = "Acessibilidade",
+    [P_CC] = "Central de Controle", [P_BUSCA] = "Busca", [P_BATERIA] = "Bateria", [P_BLOQ] = "Tela Bloqueada",
+    [P_SENHA] = "Senha de Início de Sessão", [P_CONTAS] = "Contas de Internet", [P_MOUSE] = "Mouse", [P_TRACKPAD] = "Trackpad",
+    [P_IMPRESSORAS] = "Impressoras e Scanners",
+    [P_SOBRE] = "Sobre", [P_UPDATE] = "Atualização de Software", [P_STORAGE] = "Armazenamento", [P_DATA] = "Data e Hora",
+    [P_IDIOMA] = "Idioma e Região", [P_STARTUP] = "Disco de Inicialização", [P_LOGIN] = "Itens de Início",
+    [P_AIRDROP] = "AirDrop e Handoff", [P_COMPART] = "Compartilhamento", [P_TIMEMACHINE] = "Time Machine",
+    [P_GERENC] = "Gerenciamento de Dispositivos", [P_REDEFINIR] = "Transferir ou Redefinir",
 };
 static const char *pane_kw[P_COUNT] = {
-    "conta senha usuario login administrador", "wifi rede sem fio wpa senha internet", "bluetooth fone teclado mouse parear",
-    "rede ethernet ip dhcp dns roteador internet cabo", "notificacoes alertas nao perturbe foco", "som volume audio alto-falante saida microfone entrada",
-    "geral sistema", "aparencia tema escuro claro cor destaque", "mesa dock tamanho ampliacao", "monitores tela resolucao display",
-    "papel de parede fundo imagem dunas seda", "privacidade seguranca certificados https tls senha", "teclado layout abnt2 atalhos",
-    "sobre mac chip memoria processador versao serie", "atualizacao software versao", "armazenamento disco espaco memoria",
-    "data hora fuso relogio", "idioma regiao portugues", "disco inicializacao instalar boot",
-    "itens de inicio login abrir ao iniciar sessao segundo plano launchagents launchdaemons",
+    [P_USERS] = "conta senha usuario login administrador", [P_WIFI] = "wifi rede sem fio wpa senha internet",
+    [P_BT] = "bluetooth fone teclado mouse parear", [P_REDE] = "rede ethernet ip dhcp dns roteador internet cabo",
+    [P_NOTIF] = "notificacoes alertas nao perturbe foco", [P_SOM] = "som volume audio alto-falante saida microfone entrada",
+    [P_GERAL] = "geral sistema", [P_APAR] = "aparencia tema escuro claro cor destaque", [P_MESA] = "mesa dock tamanho ampliacao cantos ativos",
+    [P_MONITOR] = "monitores tela resolucao display", [P_WALL] = "papel de parede fundo imagem dunas seda",
+    [P_PRIV] = "privacidade seguranca certificados https tls senha", [P_TECLADO] = "teclado layout abnt2 atalhos",
+    [P_VPN] = "vpn tunel wireguard ikev2 l2tp", [P_FOCO] = "foco nao perturbe dormir trabalho pessoal silencio agendar",
+    [P_TEMPOUSO] = "tempo de uso uso de apps limite horas", [P_ACESS] = "acessibilidade contraste transparencia movimento animacao visao",
+    [P_CC] = "central de controle barra de menus relogio segundos 24 horas bateria porcentagem",
+    [P_BUSCA] = "busca spotlight pesquisa resultados categorias", [P_BATERIA] = "bateria energia repouso carga tomada",
+    [P_BLOQ] = "tela bloqueada bloquear protetor inatividade mensagem", [P_SENHA] = "senha alterar trocar touch id",
+    [P_CONTAS] = "contas de internet email mail imap smtp", [P_MOUSE] = "mouse ponteiro velocidade rolagem botao secundario",
+    [P_TRACKPAD] = "trackpad toque clique gestos rolagem", [P_IMPRESSORAS] = "impressoras scanners imprimir",
+    [P_SOBRE] = "sobre mac chip memoria processador versao serie", [P_UPDATE] = "atualizacao software versao",
+    [P_STORAGE] = "armazenamento disco espaco memoria", [P_DATA] = "data hora fuso relogio", [P_IDIOMA] = "idioma regiao portugues",
+    [P_STARTUP] = "disco inicializacao instalar boot",
+    [P_LOGIN] = "itens de inicio login abrir ao iniciar sessao segundo plano launchagents launchdaemons",
+    [P_AIRDROP] = "airdrop handoff continuidade", [P_COMPART] = "compartilhamento nome do computador tela arquivos login remoto",
+    [P_TIMEMACHINE] = "time machine backup copia de seguranca", [P_GERENC] = "gerenciamento de dispositivos perfis mdm",
+    [P_REDEFINIR] = "transferir redefinir apagar restaurar padrao",
 };
+#define CINZA RGB(142, 142, 147)
+#define AZUL RGB(10, 132, 255)
 static const u32 pane_colors[P_COUNT] = {
-    RGB(142, 142, 147), RGB(10, 132, 255), RGB(10, 132, 255), RGB(10, 132, 255), RGB(255, 59, 48), RGB(255, 45, 85),
-    RGB(142, 142, 147), RGB(28, 28, 30), RGB(28, 28, 30), RGB(10, 132, 255), RGB(50, 173, 230), RGB(10, 132, 255),
-    RGB(142, 142, 147),
-    RGB(142, 142, 147), RGB(142, 142, 147), RGB(142, 142, 147), RGB(10, 132, 255), RGB(10, 132, 255), RGB(142, 142, 147),
-    RGB(142, 142, 147),
+    [P_USERS] = CINZA, [P_WIFI] = AZUL, [P_BT] = AZUL, [P_REDE] = AZUL, [P_NOTIF] = RGB(255, 59, 48), [P_SOM] = RGB(255, 45, 85),
+    [P_GERAL] = CINZA, [P_APAR] = RGB(28, 28, 30), [P_MESA] = RGB(28, 28, 30), [P_MONITOR] = AZUL, [P_WALL] = RGB(50, 173, 230),
+    [P_PRIV] = AZUL, [P_TECLADO] = CINZA,
+    [P_VPN] = AZUL, [P_FOCO] = RGB(94, 92, 230), [P_TEMPOUSO] = RGB(88, 86, 214), [P_ACESS] = AZUL, [P_CC] = CINZA,
+    [P_BUSCA] = CINZA, [P_BATERIA] = RGB(52, 199, 89), [P_BLOQ] = RGB(28, 28, 30), [P_SENHA] = RGB(255, 59, 48),
+    [P_CONTAS] = AZUL, [P_MOUSE] = CINZA, [P_TRACKPAD] = CINZA, [P_IMPRESSORAS] = CINZA,
+    [P_SOBRE] = CINZA, [P_UPDATE] = CINZA, [P_STORAGE] = CINZA, [P_DATA] = AZUL, [P_IDIOMA] = AZUL, [P_STARTUP] = CINZA,
+    [P_LOGIN] = CINZA, [P_AIRDROP] = AZUL, [P_COMPART] = CINZA, [P_TIMEMACHINE] = RGB(48, 176, 120), [P_GERENC] = CINZA,
+    [P_REDEFINIR] = CINZA,
 };
 static int pane_parent(int p) { return p >= P_SOBRE ? P_GERAL : p; }
 
@@ -157,9 +187,18 @@ static void g_lock(surface_t *s, int x, int y, int z, u32 c) {
     gfx_round_rect(s, x + z * 0.2f, y + z * 0.48f, z * 0.6f, z * 0.42f, z * 0.08f, c);
 }
 
+#include "prefs_glifos.inc"   /* símbolos dos painéis acrescentados depois */
+
 static const glyph_fn pane_glyph[P_COUNT] = {
-    g_people, g_wifi, glyph_bluetooth, g_globe, g_bell, g_speaker, g_gear, g_appearance, g_dock, g_monitor, g_wallpaper,
-    g_hand, g_keyboard, g_info, g_update, g_disk, g_clock, g_globe, g_disk, g_dock,
+    [P_USERS] = g_people, [P_WIFI] = g_wifi, [P_BT] = glyph_bluetooth, [P_REDE] = g_globe, [P_NOTIF] = g_bell,
+    [P_SOM] = g_speaker, [P_GERAL] = g_gear, [P_APAR] = g_appearance, [P_MESA] = g_dock, [P_MONITOR] = g_monitor,
+    [P_WALL] = g_wallpaper, [P_PRIV] = g_hand, [P_TECLADO] = g_keyboard,
+    [P_VPN] = g_vpn, [P_FOCO] = g_moon, [P_TEMPOUSO] = g_ampulheta, [P_ACESS] = g_acess, [P_CC] = g_chaves,
+    [P_BUSCA] = g_lupa, [P_BATERIA] = g_bateria, [P_BLOQ] = g_lock, [P_SENHA] = g_chave, [P_CONTAS] = g_arroba,
+    [P_MOUSE] = g_mouse, [P_TRACKPAD] = g_trackpad, [P_IMPRESSORAS] = g_impressora,
+    [P_SOBRE] = g_info, [P_UPDATE] = g_update, [P_STORAGE] = g_disk, [P_DATA] = g_clock, [P_IDIOMA] = g_globe,
+    [P_STARTUP] = g_disk, [P_LOGIN] = g_dock, [P_AIRDROP] = g_airdrop, [P_COMPART] = g_compart, [P_TIMEMACHINE] = g_clock,
+    [P_GERENC] = g_gear, [P_REDEFINIR] = g_reset,
 };
 
 /* quadrado arredondado colorido com o símbolo em branco (como os ícones dos Ajustes) */

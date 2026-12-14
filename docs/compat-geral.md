@@ -166,7 +166,7 @@ O que rodou na VM está na subseção seguinte.
 | libswiftObjectiveC | 81 / 81 |
 | libswift_Builtin_float | 23 / 23 |
 | libswift_Volatile | 13 / 13 |
-| libswiftDispatch | 739 / 749 (depois do `build-swift-combine.sh`, que religa o Dispatch com o `Scheduler`) |
+| libswiftDispatch | 749 / 749 numa dylib de teste ligada no host em 13 dez. 2026 (com o religamento do `build-swift-combine.sh`, que traz o `Scheduler`); o build completo com os commits `a9e20461` e `1b1cd858` ainda não foi rodado |
 
 O que entrou para isso:
 - **libswiftCore**: as pré-especializações `Ts5` (`userland/sdk/swift-objc/Swift/Prespecializations.swift`), os tipos
@@ -188,9 +188,14 @@ O que entrou para isso:
   `_dyld_process_info_*` da própria task e `realpath$DARWIN_EXTSN`.
 
 O que falta no Swift:
-- **Dispatch, 10 nomes.** Oito são as entradas de inicialização (`fc`) dos `init` de conveniência das extensões
-  (`DispatchQueue(label:...)`, as subclasses, o `DispatchIO`): o swiftc 6.4.2 só emite a entrada de alocação (`fC`), a
-  que os apps chamam. Dois são o `makeExclavesNotificationSource`, de um tipo privado.
+- **Dispatch: os 10 nomes que faltavam entraram em 13 dez. 2026.** O `DispatchWorkloop.init(label:attributes:
+  autoreleaseFrequency:osWorkgroup:)` está no overlay. Para ele compilar, o modulemap passou a listar as partes de
+  `os/workgroup.h` no módulo clang `Dispatch`; sem isso o `WorkGroup` não chegava ao Swift. As entradas `fc` dos `init` de
+  conveniência e o `makeExclavesNotificationSource` ficam em `userland/sdk/swift-objc/Dispatch/mos_dispatch_compat.c`:
+  - A `fc` solta o objeto recebido e segue para a `fC`.
+  - O source de exclaves é um DATA_OR que nunca dispara.
+
+  Medido só no host, com uma dylib de teste. Não rodou na VM.
 - **os**: o SDK tem `OSLogMessage`, `OSLogInterpolation` e `OSLogPrivacy` como `@frozen`, e os nossos não são. Num app
   que usa `Logger`, esse código é todo inline (`@_transparent`): o app serializa o buffer sozinho e só importa do
   `libswiftos` o `Logger.init(subsystem:category:)`, o `logObject`, os níveis e o `OSLog.default`, que existem. Ficaria
@@ -344,6 +349,22 @@ próprio aviso de licença ("The license could not be verified… Postico will l
 deixou a janela com o item "Untitled Server". Defeitos de desenho na mesma captura: o item da lista sai cortado ao meio,
 os três botões no pé da coluna esquerda se sobrepõem, e "App Store Version (…)" sai truncado. Não investiguei se essas
 partes são AppKit ou SwiftUI. Também não testei conectar a um servidor.
+
+Mais tarde no mesmo dia, ainda em QEMU/TCG, corrigi o botão pull-down "Manage Servers" do pé da coluna. As mudanças
+valem para todo app:
+- **Queda ao clicar (SIGSEGV em `abs_rect`).** O app converte o ponto para a `superview` do `contentView`, que é o
+  `NSThemeFrame`, e chama `hitTest:` nela. Agora as conversões tratam o `NSThemeFrame` como a janela (`appkit.c`), e
+  ele responde ao `hitTest:` repassando ao `contentView` (`nsurl.c`).
+- **Menu no meio da janela.** O `GUI_WIN_CREATE` centraliza toda janela nova. Agora a janela sem moldura (menu,
+  popover, dica) fica no `contentRect` pedido, como no Cocoa (`w_order_in`, `appkit.c`).
+- **Desenho do botão.** O pull-down agora tem bezel arredondado, título no `alignment` da célula (bits 26–28 do
+  `NSCellFlags2`, lidos no nib) e seta em chevron (`appkit_controls.c`, `appkit_nib.inc`). O nib também passa
+  `NSPullDown`, `NSMenu` e `NSIsHidden`.
+
+Resultado na VM: o menu abre logo abaixo do botão, com Import Servers…, Export All Servers… e Library Preferences…, e
+não há queda. Com essas mudanças, o autoteste deu `teste: TODOS OS TESTES OK`, `swiftrt`/`swiftui: APROVADO` e
+`teste-sh: OK (13/13 trechos)`. O `smpteste` FALHOU, como já falhava antes. Ainda diferem do Postico no macOS: os
+botões + e de chat da barra, a lupa do campo de busca, o destaque da linha selecionada e o tamanho da janela.
 
 Não testado: nada arm64 na VM. Os testes de host do CoreText (`tools/coretext_host.c`, `tools/ctrun_host.c`) não rodaram
 depois da mudança no `desc_weight`: só montam no Linux (o `objc_msg.S` é ELF), e o `tools/build.sh` não os chama.
