@@ -2531,7 +2531,7 @@ int CVMetalTextureCacheCreateTextureFromImage(void *alloc, id cache, id pb, id t
             else objc_release((id)t);
         }
     }
-    if (!tex) return -6683;   /* kCVReturnPixelBufferNotMetalCompatible */
+    if (!tex) return -6684;   /* kCVReturnPixelBufferNotMetalCompatible */
     cvmt_t *m = (cvmt_t *)cx_alloc_instance(&CVMTex_c);
     m->tex = tex;
     m->pb = objc_retain(pb);
