@@ -14,8 +14,8 @@ zig=${MOS_ZIG:-}
 if [ -z "$zig" ]; then for z in "$root"/.tools/zig-*/zig; do [ -x "$z" ] && { zig=$z; break; }; done; fi
 fe=${SWIFTC:-$root/.tools/swift-6.4.2/usr/bin/swift-frontend}
 case "${MOS_ARCH:-x86_64}" in
-    x86_64) zt=x86_64-macos; st=x86_64-apple-macos26; objc="$root/build/swift/objc" ;;
-    arm64) zt=aarch64-macos; st=arm64-apple-macos26; objc="$root/build/swift/objc-arm64" ;;   # docs/runtime-arm64-plano.md
+    x86_64) zt=x86_64-macos; st=x86_64-apple-macos26; objc="${MOS_SWIFT_BUILD:-$root/build/swift}/objc" ;;
+    arm64) zt=aarch64-macos; st=arm64-apple-macos26; objc="${MOS_SWIFT_BUILD:-$root/build/swift}/objc-arm64" ;;   # docs/runtime-arm64-plano.md
     *) echo "MOS_ARCH=$MOS_ARCH: use x86_64 ou arm64" >&2; exit 1 ;;
 esac
 ov="$objc/overlays"
