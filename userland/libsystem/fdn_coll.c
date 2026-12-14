@@ -210,6 +210,14 @@ static BOOL write_url(id s, id url, id *err) {
     if (!ok && err) *err = MSG(id, cls("NSError"), "errorWithDomain:code:userInfo:", cx_str("NSCocoaErrorDomain"), (long)512, (id)0);
     return ok;
 }
+/* -writeToFile:atomically: do NSArray e do NSDictionary: plist XML pelo NSPropertyListSerialization, gravado pelo
+ * NSData (que cuida do atômico). Devolve NO se algum objeto não for de plist, como no macOS */
+static BOOL coll_write_file(id s, SEL c, id path, BOOL atom) {
+    (void)c;
+    if (!path) return NO;
+    id d = MSG(id, cls("NSPropertyListSerialization"), "dataWithPropertyList:format:options:error:", s, (u64)100, (u64)0, (id *)0);
+    return d && MSG(BOOL, d, "writeToFile:atomically:", path, atom);
+}
 static BOOL a_write_url_err(id s, SEL c, id url, id *err) { (void)c; return write_url(s, url, err); }
 static BOOL a_write_url(id s, SEL c, id url, BOOL atom) { (void)c; (void)atom; return write_url(s, url, 0); }
 static id read_url(id k, id url, const char *sel_file, id *err) {
@@ -593,6 +601,7 @@ void cx_fdn_coll_init(void) {
     M(A, "indexesOfObjectsAtIndexes:options:passingTest:", a_indexes_pass_at);
     M(A, "initWithArray:copyItems:", a_init_copy_items); M(A, "filteredArrayUsingPredicate:", a_filtered);
     M(A, "pathsMatchingExtensions:", a_paths_ext);
+    M(A, "writeToFile:atomically:", coll_write_file); M(D, "writeToFile:atomically:", coll_write_file);
     M(A, "writeToURL:error:", a_write_url_err); M(A, "writeToURL:atomically:", a_write_url);
     CM(A, "arrayWithContentsOfURL:error:", a_with_url_err); CM(A, "arrayWithContentsOfURL:", a_with_url);
     M(A, "initWithContentsOfURL:", a_init_url); M(A, "initWithContentsOfURL:error:", a_init_url_err);

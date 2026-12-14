@@ -5,12 +5,16 @@
  * do libSystem do mOS (classes_sdk_tab.inc); as constantes, de backgroundassets_consts_sdk.c e backgroundassets_onda14.c.
  * O Foundation.h do mOS não declara a autenticação do URLSession; os três tipos dela vão aqui, com os nomes C do SDK
  * (o mangling dos apps usa So28NSURLAuthenticationChallengeC, So15NSURLCredentialC e
- * So36NSURLSessionAuthChallengeDispositionV). Quando o Foundation do mOS os declarar, saem daqui.
+ * So36NSURLSessionAuthChallengeDispositionV). O mOS não tem o tipo URLSession: a disposição fica com o nome C no Swift
+ * (o mangling é o mesmo). Quando o Foundation do mOS os declarar, saem daqui.
  * Só o overlay Swift lê este cabeçalho: os apps foram compilados contra o SDK da Apple. Declara só o que o overlay usa.
  */
 #pragma once
 #import <Foundation/Foundation.h>
 
+#ifndef NS_UNAVAILABLE
+#define NS_UNAVAILABLE __attribute__((unavailable))
+#endif
 #ifndef NS_SWIFT_SENDABLE
 #define NS_SWIFT_SENDABLE __attribute__((swift_attr("@Sendable")))
 #endif
@@ -25,9 +29,11 @@ typedef NS_ENUM(NSInteger, NSURLSessionAuthChallengeDisposition) {
     NSURLSessionAuthChallengeRejectProtectionSpace = 3,
 };
 
+NS_SWIFT_NAME(URLCredential)
 @interface NSURLCredential : NSObject <NSSecureCoding, NSCopying>
 @end
 
+NS_SWIFT_NAME(URLAuthenticationChallenge)
 @interface NSURLAuthenticationChallenge : NSObject <NSSecureCoding>
 @property (readonly) NSInteger previousFailureCount;
 @end

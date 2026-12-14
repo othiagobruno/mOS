@@ -118,3 +118,65 @@ extension Text {
         }
     }
 }
+
+// MARK: - lote 54 (Core): tipos do UIKit (SwiftUI de iOSSupport)
+
+extension ImageRenderer {
+    /// A imagem renderizada como UIImage, quando o processo carrega o UIKit do mOS; sem ele, nil.
+    final public var uiImage: UIImage? { _uiImage }
+    final public var _uiImage: UIImage? {
+        guard NSClassFromString("UIImage") != nil, let cg = cgImage else { return nil }
+        return UIImage.imageWithCGImage(Unmanaged.passUnretained(cg).toOpaque(), scale: scale, orientation: 0)
+    }
+}
+
+extension DynamicTypeSize {
+    /// Os nomes das categorias de tamanho de texto do UIKit (os valores de UIContentSizeCategory).
+    public init?(_ uiSizeCategory: UIContentSizeCategory) {
+        switch uiSizeCategory.rawValue {
+        case "UICTContentSizeCategoryXS": self = .xSmall
+        case "UICTContentSizeCategoryS": self = .small
+        case "UICTContentSizeCategoryM": self = .medium
+        case "UICTContentSizeCategoryL": self = .large
+        case "UICTContentSizeCategoryXL": self = .xLarge
+        case "UICTContentSizeCategoryXXL": self = .xxLarge
+        case "UICTContentSizeCategoryXXXL": self = .xxxLarge
+        case "UICTContentSizeCategoryAccessibilityM": self = .accessibility1
+        case "UICTContentSizeCategoryAccessibilityL": self = .accessibility2
+        case "UICTContentSizeCategoryAccessibilityXL": self = .accessibility3
+        case "UICTContentSizeCategoryAccessibilityXXL": self = .accessibility4
+        case "UICTContentSizeCategoryAccessibilityXXXL": self = .accessibility5
+        default: return nil
+        }
+    }
+}
+
+extension LayoutDirection {
+    public init?(_ uiLayoutDirection: UITraitEnvironmentLayoutDirection) {
+        switch uiLayoutDirection {
+        case .leftToRight: self = .leftToRight
+        case .rightToLeft: self = .rightToLeft
+        default: return nil
+        }
+    }
+}
+
+extension LegibilityWeight {
+    public init?(_ uiLegibilityWeight: UILegibilityWeight) {
+        switch uiLegibilityWeight {
+        case .regular: self = .regular
+        case .bold: self = .bold
+        default: return nil
+        }
+    }
+}
+
+extension UserInterfaceSizeClass {
+    public init?(_ uiUserInterfaceSizeClass: UIUserInterfaceSizeClass) {
+        switch uiUserInterfaceSizeClass {
+        case .compact: self = .compact
+        case .regular: self = .regular
+        default: return nil
+        }
+    }
+}

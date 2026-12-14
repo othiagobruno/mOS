@@ -1797,7 +1797,7 @@ void cx_foundation_init(void) {
     cx_define_class(&NSNumber_c, &NSNumber_m, "NSNumber", &NSObject_c, sizeof(nsnum_t) - 8);
     CM(NSNumber, "numberWithInt:", n_int32_ar); CM(NSNumber, "numberWithInteger:", n_int_ar); CM(NSNumber, "numberWithLong:", n_int_ar);
     CM(NSNumber, "numberWithLongLong:", n_int_ar); CM(NSNumber, "numberWithUnsignedInt:", n_uint_ar); CM(NSNumber, "numberWithUnsignedInteger:", n_uint_ar);
-    CM(NSNumber, "numberWithUnsignedLongLong:", n_uint_ar); CM(NSNumber, "numberWithShort:", n_int32_ar); CM(NSNumber, "numberWithChar:", n_int32_ar);
+    CM(NSNumber, "numberWithUnsignedLongLong:", n_uint_ar); CM(NSNumber, "numberWithShort:", n_int32_ar); CM(NSNumber, "numberWithChar:", n_int32_ar); CM(NSNumber, "numberWithUnsignedShort:", n_uint_ar); CM(NSNumber, "numberWithUnsignedChar:", n_uint_ar);
     CM(NSNumber, "numberWithDouble:", n_double_ar); CM(NSNumber, "numberWithFloat:", n_float_ar); CM(NSNumber, "numberWithBool:", n_bool);
     M(NSNumber, "initWithInt:", n_init_int); M(NSNumber, "initWithInteger:", n_init_int); M(NSNumber, "initWithDouble:", n_init_double);
     M(NSNumber, "intValue", n_ival32); M(NSNumber, "integerValue", n_ival); M(NSNumber, "longValue", n_ival); M(NSNumber, "longLongValue", n_ival);

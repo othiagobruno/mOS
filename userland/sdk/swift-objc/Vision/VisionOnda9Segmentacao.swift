@@ -5,8 +5,8 @@
 // A segmentação iterativa depende de um modelo que o Vision baixa sob demanda. O mOS não tem esse modelo nem servidor
 // de modelos: o assetStatus fica .notReady, o downloadAssets() falha (a extensão de DownloadableAssetsRequest) e o
 // perform confere a imagem e as sementes e termina com VisionError.unsupportedRequest, como o Vision sem o modelo. A
-// variante downloadAssets(progress: Subprogress), o setComputeDevice e o supportedComputeStageDevices ficam de fora: o
-// Foundation do mOS não tem o Subprogress e não há módulo Swift do CoreML (MLComputeDevice).
+// variante downloadAssets(progress: Subprogress) fica de fora: o Foundation do mOS não tem o Subprogress. O
+// setComputeDevice e o supportedComputeStageDevices ficam em VisionOnda14Dispositivos.swift.
 @_exported import Vision
 import Foundation
 import CoreGraphics
@@ -40,6 +40,8 @@ internal enum _VNSemente: @unchecked Sendable {
 }
 
 final public class GenerateIterativeSegmentationRequest : ImageProcessingRequest, DownloadableAssetsRequest, @unchecked Sendable {
+    /// os dispositivos escolhidos com setComputeDevice(_:for:) (VisionOnda14Dispositivos.swift)
+    internal let _vnDispC = _VNMutavel(_VNDispositivos())
     public typealias Result = PixelBufferObservation?
     public enum Revision : Comparable, Sendable, Equatable, Codable, Hashable {
         case revision1

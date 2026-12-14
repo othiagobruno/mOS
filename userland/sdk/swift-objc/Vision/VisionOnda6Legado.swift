@@ -1,7 +1,7 @@
 // mOS — overlay Swift do Vision: as extensões Swift das classes VN* (a API anterior ao macOS 15), sobre os métodos
-// ObjC do libSystem. Os erros do libSystem saem como o NSError dele (com.apple.vis), como no macOS. Ficam de fora
-// supportedComputeStageDevices/computeDevice(for:)/setComputeDevice(_:for:) do VNRequest: precisam do
-// MLComputeDevice do módulo Swift do CoreML, que o mOS não tem.
+// ObjC do libSystem. Os erros do libSystem saem como o NSError dele (com.apple.vis), como no macOS. Os
+// supportedComputeStageDevices/computeDevice(for:)/setComputeDevice(_:for:) do VNRequest ficam em
+// VisionOnda14Dispositivos.swift.
 @_exported import Vision
 import Foundation
 import CoreGraphics

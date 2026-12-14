@@ -24,16 +24,17 @@ internal enum _BEErro {
     static let dominioCapacidade = "com.apple.browser-engine.errorDomain"
 
     /// o processo de extensão não pôde ser lançado (sem a extensão nem o ExtensionKit por baixo)
-    static func processo() -> NSError { NSError(domain: dominioProcesso, code: 1, userInfo: nil) }
+    static func processo() -> NSError { NSError(domain: dominioProcesso as NSString, code: 1, userInfo: nil) }
 
     /// a asserção do RunningBoard que a capacidade pede não existe no sistema
     static func assercao(_ c: ProcessCapability) -> NSError {
         var motivo = "Could not find plist for domain attribute"
         if case ._assertion = c { motivo = "Could not find attribute name in domain plist" }
         let base = NSError(domain: "RBSAssertionErrorDomain", code: 2,
-                           userInfo: [NSLocalizedFailureReasonErrorKey: motivo])
-        return NSError(domain: dominioCapacidade, code: 2,
-                       userInfo: [NSLocalizedDescriptionKey: "Failed to acquire assertion", NSUnderlyingErrorKey: base])
+                           userInfo: [NSLocalizedFailureReasonErrorKey: motivo as NSString])
+        return NSError(domain: dominioCapacidade as NSString, code: 2,
+                       userInfo: [NSLocalizedDescriptionKey: "Failed to acquire assertion" as NSString,
+                                  NSUnderlyingErrorKey: base])
     }
 }
 
@@ -110,7 +111,7 @@ public protocol NetworkingExtension: RestrictedSandboxAppliable, AppExtension {
 /// a conexão libXPC por baixo de uma NSXPCConnection (-_xpcConnection, a mesma que o ExtensionKit do macOS lê); uma
 /// conexão que não a expõe é recusada
 internal func _beEntregar(_ c: NSXPCConnection, _ tratar: (xpc_object_t) -> Void) -> Bool {
-    let sel = NSSelectorFromString("_xpcConnection")
+    let sel = sel_registerName("_xpcConnection")
     guard c.responds(to: sel), let x = c.perform(sel)?.takeUnretainedValue() as? xpc_object_t else { return false }
     tratar(x)
     return true
@@ -454,7 +455,7 @@ extension NSObject {
     /// o tamanho em pixels da imagem que o elemento de acessibilidade representa (o -browserAccessibilityImageDataSize
     /// que o motor implementa no elemento); .zero quando ele não representa uma imagem
     public var browserAccessibilityImageDataSize: CGSize {
-        let sel = NSSelectorFromString("browserAccessibilityImageDataSize")
+        let sel = sel_registerName("browserAccessibilityImageDataSize")
         guard responds(to: sel), let v = __browserAccessibilityImageDataSize() else { return .zero }
         return v.sizeValue
     }

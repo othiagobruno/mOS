@@ -44,15 +44,18 @@ typedef CF_CLOSED_ENUM(uint32_t, CGImagePropertyOrientation) {
 };
 
 @interface CIImage : NSObject
+/* do CoreImage.framework do mOS (userland/frameworks/CoreImage/CoreImage.m); o overlay só manda mensagens à instância */
+@property (readonly) CGRect extent;
+- (CIImage *)imageByApplyingTransform:(CGAffineTransform)matrix NS_SWIFT_NAME(transformed(by:));
++ (nullable CIImage *)imageWithBitmapData:(NSData *)data bytesPerRow:(long)bytesPerRow size:(CGSize)size
+                                   format:(int)format colorSpace:(nullable id)colorSpace
+    NS_SWIFT_NAME(_vnmosImagem(bitmapData:bytesPerRow:size:format:colorSpace:));
 @end
 @interface AVDepthData : NSObject
 @end
-/* CoreML: o libSystem tem só a casca (MLModel em vscode_fwclasses.c; VNCoreMLModel e VNCoreMLRequest em vision_req2.c,
- * que respondem VNErrorUnsupportedRequest ao rodar) */
-@interface MLModel : NSObject
-@end
-@protocol MLFeatureProvider
-@end
+/* CoreML: MLModel, MLFeatureProvider, MLFeatureValue e MLMultiArray vêm do módulo do CoreML do mOS
+ * (../../CoreML/include); VNCoreMLModel e VNCoreMLRequest (vision_req2.c) respondem VNErrorUnsupportedRequest ao rodar */
+#import <CoreML_mos.h>
 
 /* as funções C abaixo seguem a regra Create/Get do CoreFoundation (o Swift gerencia os objetos devolvidos) */
 #pragma clang arc_cf_code_audited begin
@@ -165,6 +168,11 @@ extern NSString *const VNErrorDomain;
 @property (readonly) CGPoint bottomRight;
 @property (readonly) CGPoint bottomLeft;
 @end
+/* VNTextObservation: o libSystem não cria (o detector de retângulos de texto não tem classe ObjC), mas o overlay
+ * converte a que vier de fora (TextObservation.init(_:)) */
+@interface VNTextObservation : VNRectangleObservation
+@property (readonly, nullable, copy) NSArray<VNRectangleObservation *> *characterBoxes;
+@end
 @interface VNFaceLandmarkRegion : NSObject
 @property (readonly) NSUInteger pointCount;
 @end
@@ -207,6 +215,10 @@ extern NSString *const VNErrorDomain;
 @property (readonly) BOOL hasPrecisionRecallCurve;
 - (BOOL)hasMinimumRecall:(float)minimumRecall forPrecision:(float)precision NS_SWIFT_NAME(hasMinimumRecall(_:forPrecision:));
 - (BOOL)hasMinimumPrecision:(float)minimumPrecision forRecall:(float)recall NS_SWIFT_NAME(hasMinimumPrecision(_:forRecall:));
+@end
+@interface VNCoreMLFeatureValueObservation : VNObservation
+@property (readonly, nullable, copy) MLFeatureValue *featureValue;
+@property (readonly, copy) NSString *featureName;
 @end
 @interface VNRecognizedObjectObservation : VNDetectedObjectObservation
 @property (readonly, copy) NSArray *labels;
@@ -314,6 +326,10 @@ extern NSString *const VNErrorDomain;
 /* ---------------------------------------------------------------- pedidos */
 typedef void (^VNRequestCompletionHandler)(id request, NSError *_Nullable error);
 
+/* VNComputeStage (vision_geom.c) */
+typedef NSString *VNComputeStage NS_TYPED_ENUM;
+extern VNComputeStage const VNComputeStageMain;
+extern VNComputeStage const VNComputeStagePostProcessing;
 @interface VNRequest : NSObject
 - (instancetype)init;
 - (instancetype)initWithCompletionHandler:(nullable VNRequestCompletionHandler)completionHandler

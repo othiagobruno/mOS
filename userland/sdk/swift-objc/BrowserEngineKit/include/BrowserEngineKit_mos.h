@@ -37,4 +37,13 @@ const char *_Nullable xpc_dictionary_get_string(xpc_object_t dictionary, const c
 - (nullable NSValue *)browserAccessibilityImageDataSize __attribute__((swift_private));
 @end
 
+/* NSURL.h: o bookmark do libSystem (bookmark.c), para o BEDownloadMonitor.Location */
+@interface NSURL (BEBookmarkMOS)
+- (nullable NSData *)bookmarkDataWithOptions:(NSUInteger)options
+              includingResourceValuesForKeys:(nullable NSArray<NSString *> *)keys
+                               relativeToURL:(nullable NSURL *)relativeURL
+                                       error:(NSError **)error
+    __attribute__((swift_name("_mosBookmarkData(options:includingResourceValuesForKeys:relativeTo:)")));
+@end
+
 NS_ASSUME_NONNULL_END

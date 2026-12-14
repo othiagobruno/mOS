@@ -196,6 +196,110 @@ static id b_url_for_sub(id self, SEL c, id name, id ext, id sub) {
     return p ? u_file_path(0, 0, p) : 0;
 }
 
+/* +URLWithString:encodingInvalidCharacters: e o -init correspondente (macOS 14): com YES, os caracteres que não cabem
+ * numa URL (espaço, acentos, aspas...) viram %XX em UTF-8 em vez de a URL sair nil; os % já escritos ficam */
+static id u_with_string_enc(id cls, SEL c, id s, BOOL enc) {
+    id u = u_with_string(cls, c, s);
+    if (u || !s || !enc) return u;
+    const unsigned char *t = (const unsigned char *)c_str(s);
+    size_t n = strlen((const char *)t);
+    char *b = malloc(n * 3 + 1);
+    if (!b) return 0;
+    size_t k = 0;
+    for (size_t i = 0; i < n; i++) {
+        unsigned char ch = t[i];
+        int ok = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || (ch && __builtin_strchr("-._~:/?#[]@!$&'()*+,;=%", ch));
+        if (ok && ch) b[k++] = (char)ch;
+        else { b[k++] = '%'; b[k++] = "0123456789ABCDEF"[ch >> 4]; b[k++] = "0123456789ABCDEF"[ch & 15]; }
+    }
+    b[k] = 0;
+    u = u_with_string(cls, c, cx_str(b));
+    free(b);
+    return u;
+}
+static id u_init_string_enc(id self, SEL c, id s, BOOL enc) {
+    id u = u_with_string_enc((id)self->isa, c, s, enc);
+    objc_release(self);
+    return u ? objc_retain(u) : 0;
+}
+
+/* NSThread com bloco ou alvo: -initWithBlock:, -initWithTarget:selector:object:, -start, -main, +detachNewThreadWithBlock:.
+ * A classe não tem ivars: o que cada objeto vai rodar fica numa tabela pequena, solta quando a thread termina */
+void *calloc(size_t n, size_t s);
+int pthread_create(unsigned long *t, const void *attr, void *(*fn)(void *), void *arg);
+int pthread_detach(unsigned long t);
+static volatile int multithreaded;
+#define TSD_THREAD_OBJ_EARLY 101   /* o mesmo slot de TSD_THREAD_OBJ, abaixo */
+typedef struct th_job { id self, block, target, arg; SEL sel; int started, done; struct th_job *next; } th_job_t;
+static th_job_t *th_jobs;
+static volatile int th_jobs_lock;
+static void tj_lock(void) { while (__sync_lock_test_and_set(&th_jobs_lock, 1)) SYS0(SYS_YIELD); }
+static void tj_unlock(void) { __sync_lock_release(&th_jobs_lock); }
+static th_job_t *tj_find(id self, int create) {
+    tj_lock();
+    th_job_t *j = th_jobs;
+    while (j && j->self != self) j = j->next;
+    if (!j && create && (j = calloc(1, sizeof *j))) { j->self = self; j->next = th_jobs; th_jobs = j; }
+    tj_unlock();
+    return j;
+}
+void *_Block_copy(const void *b);
+void _Block_release(const void *b);
+static void block_call(id b) { if (b) ((void (*)(id))(*(void **)((char *)b + 16)))(b); }
+static id th_init_block(id self, SEL c, id blk) {
+    (void)c;
+    th_job_t *j = tj_find(self, 1);
+    if (j) j->block = blk ? (id)_Block_copy(blk) : 0;
+    return self;
+}
+static id th_init_target(id self, SEL c, id target, SEL sel, id arg) {
+    (void)c;
+    th_job_t *j = tj_find(self, 1);
+    if (j) { j->target = target ? objc_retain(target) : 0; j->sel = sel; j->arg = arg ? objc_retain(arg) : 0; }
+    return self;
+}
+static void th_main_run(id self, SEL c) {
+    (void)c;
+    th_job_t *j = tj_find(self, 0);
+    if (!j) return;
+    if (j->block) block_call(j->block);
+    else if (j->target && j->sel) ((void (*)(id, SEL, id))objc_msgSend)(j->target, j->sel, j->arg);
+}
+static void *th_start_main(void *p) {
+    id self = p;
+    { extern void **cx_tsd(void); cx_tsd()[TSD_THREAD_OBJ_EARLY] = self; }   /* +currentThread dentro dela devolve este objeto */
+    MSG0(void, self, "main");
+    th_job_t *j = tj_find(self, 0);
+    if (j) {
+        j->done = 1;
+        if (j->block) _Block_release(j->block);
+        if (j->target) objc_release(j->target);
+        if (j->arg) objc_release(j->arg);
+        j->block = j->target = j->arg = 0;
+    }
+    objc_release(self);
+    return 0;
+}
+static void th_start(id self, SEL c) {
+    (void)c;
+    th_job_t *j = tj_find(self, 1);
+    if (!j || j->started) return;
+    j->started = 1;
+    multithreaded = 1;
+    unsigned long t;
+    objc_retain(self);
+    if (pthread_create(&t, 0, th_start_main, self) == 0) pthread_detach(t);
+    else { j->started = 0; objc_release(self); }
+}
+static BOOL th_executing(id self, SEL c) { (void)c; th_job_t *j = tj_find(self, 0); return j && j->started && !j->done; }
+static BOOL th_finished(id self, SEL c) { (void)c; th_job_t *j = tj_find(self, 0); return j && j->done; }
+static void th_detach_block(id cls, SEL c, id blk) {
+    (void)c;
+    id t = th_init_block(cx_alloc_instance((cx_class_t *)cls), 0, blk);
+    th_start(t, 0);
+    objc_release(t);
+}
+
 /* NSThread: +isMultiThreaded e +detachNewThreadSelector:toTarget:withObject: (thread real do mOS) */
 int pthread_create(unsigned long *t, const void *attr, void *(*fn)(void *), void *arg);
 int pthread_detach(unsigned long t);
@@ -611,6 +715,13 @@ void cx_darwin_init(void) {
         cx_add_cmethod(th, "currentThread", (void *)th_current_obj);
         cx_add_cmethod(th, "mainThread", (void *)th_main_obj);
         cx_add_method(th, "isMainThread", (void *)th_obj_is_main);
+        cx_add_method(th, "initWithBlock:", (void *)th_init_block);
+        cx_add_method(th, "initWithTarget:selector:object:", (void *)th_init_target);
+        cx_add_method(th, "main", (void *)th_main_run);
+        cx_add_method(th, "start", (void *)th_start);
+        cx_add_method(th, "isExecuting", (void *)th_executing);
+        cx_add_method(th, "isFinished", (void *)th_finished);
+        cx_add_cmethod(th, "detachNewThreadWithBlock:", (void *)th_detach_block);
     }
     if (ob) {
         cx_add_method(ob, "performSelectorOnMainThread:withObject:waitUntilDone:", (void *)o_perform_on_main);
@@ -621,6 +732,8 @@ void cx_darwin_init(void) {
     cx_add_cmethod(&NSURL_c, "fileURLWithPath:isDirectory:", (void *)u_file_path_dir);
     cx_add_cmethod(&NSURL_c, "fileURLWithPathComponents:", (void *)u_file_path_comps);
     cx_add_cmethod(&NSURL_c, "URLWithString:", (void *)u_with_string);
+    cx_add_cmethod(&NSURL_c, "URLWithString:encodingInvalidCharacters:", (void *)u_with_string_enc);
+    cx_add_method(&NSURL_c, "initWithString:encodingInvalidCharacters:", (void *)u_init_string_enc);
     cx_add_method(&NSURL_c, "path", (void *)u_path);
     cx_add_method(&NSURL_c, "isFileURL", (void *)u_is_file);
     cx_add_method(&NSURL_c, "absoluteString", (void *)u_absolute);

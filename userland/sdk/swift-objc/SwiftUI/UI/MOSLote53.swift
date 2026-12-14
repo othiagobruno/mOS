@@ -46,3 +46,14 @@ extension ShareLink where Label == DefaultShareLinkLabel {
     }
 }
 #endif
+
+// MARK: - lote 54: campos do OpenURLOptions que vêm do UIKit e do BackBoard (SwiftUI de iOSSupport)
+#if !OPENSWIFTUI_SWIFTUI_RENDERER
+extension OpenURLOptions {
+    /// As opções da cena do UIKit. O mOS não abre URLs por uma cena do UIKit: são opções vazias, da classe do UIKit
+    /// do mOS (o processo precisa ter carregado o UIKit, como no iOSSupport).
+    public var uiSceneOpenURLOptions: UISceneOpenURLOptions { UISceneOpenURLOptions() }
+    /// O processo que pediu a abertura. O mOS não o conhece.
+    public var originatingProcess: BSProcessHandle? { nil }
+}
+#endif

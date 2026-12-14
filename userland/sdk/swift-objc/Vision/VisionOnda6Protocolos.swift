@@ -1,10 +1,10 @@
 // mOS — overlay Swift do Vision: os protocolos (VisionRequest, ImageProcessingRequest, VisionObservation...), o
 // RequestDescriptor, o VisionResult, o ImageRequestHandler, o TargetedImageRequestHandler e o VideoProcessor.
 // Cada pedido Swift (VisionOnda6Pedidos*.swift) segue o protocolo interno _VNExecutavel: monta o pedido ObjC do
-// libSystem (VN*Request), e depois converte os resultados dele nas observações Swift. Os requisitos que dependem do
-// CoreML Swift (MLComputeDevice: supportedComputeStageDevices, computeDevice(for:), setComputeDevice) ficam de fora:
-// o mOS não tem o módulo Swift do CoreML.
+// libSystem (VN*Request), e depois converte os resultados dele nas observações Swift. Os requisitos de dispositivo
+// (supportedComputeStageDevices, computeDevice(for:), setComputeDevice) ficam em VisionOnda14Dispositivos.swift.
 @_exported import Vision
+import CoreML
 import Foundation
 import CoreGraphics
 import CoreMedia
@@ -48,12 +48,14 @@ internal func _vnRodarAlvo(_ e: any _VNExecutavelAlvo, fonte: _VNAlvo, alvo: _VN
 }
 internal func _vnPerform<T: VisionRequest>(_ r: T, _ a: _VNAlvo, _ o: CGImagePropertyOrientation?) throws -> T.Result {
     guard let e = r as? any _VNExecutavel else { throw VisionError.unsupportedRequest("\(r.descriptor)") }
+    try _vnConferirDispositivos(r)
     guard let v = try _vnRodar(e, a, o) as? T.Result else { throw VisionError.internalError("Resultado de tipo inesperado.") }
     return v
 }
 internal func _vnPerformAlvo<T: VisionRequest>(_ r: T, fonte: _VNAlvo, alvo: _VNAlvo,
                                                _ o: CGImagePropertyOrientation?) throws -> T.Result {
     guard let e = r as? any _VNExecutavelAlvo else { throw VisionError.unsupportedRequest("\(r.descriptor)") }
+    try _vnConferirDispositivos(r)
     guard let v = try _vnRodarAlvo(e, fonte: fonte, alvo: alvo, o) as? T.Result else {
         throw VisionError.internalError("Resultado de tipo inesperado.")
     }
@@ -81,6 +83,9 @@ extension VisionObservation {
 }
 
 public protocol VisionRequest : CustomStringConvertible, Hashable, Sendable {
+    var supportedComputeStageDevices: [ComputeStage : [MLComputeDevice]] { get }
+    func computeDevice(for computeStage: ComputeStage) -> MLComputeDevice?
+    mutating func setComputeDevice(_ computeDevice: MLComputeDevice?, for computeStage: ComputeStage)
     var descriptor: RequestDescriptor { get }
     associatedtype Result
 }
@@ -308,24 +313,24 @@ final public class ImageRequestHandler : @unchecked Sendable {
         self._alvo = _alvo
         self._orientacao = _orientacao
     }
-    convenience public init(_ imageURL: URL, orientation: CGImagePropertyOrientation? = nil) {
-        self.init(_alvo: .url(imageURL), _orientacao: orientation)
+    public init(_ imageURL: URL, orientation: CGImagePropertyOrientation? = nil) {
+        self._alvo = .url(imageURL); self._orientacao = orientation
     }
-    convenience public init(_ image: CGImage, orientation: CGImagePropertyOrientation? = nil) {
-        self.init(_alvo: .cg(image), _orientacao: orientation)
+    public init(_ image: CGImage, orientation: CGImagePropertyOrientation? = nil) {
+        self._alvo = .cg(image); self._orientacao = orientation
     }
-    convenience public init(_ image: CIImage, orientation: CGImagePropertyOrientation? = nil) {
-        self.init(_alvo: .ci(image), _orientacao: orientation)
+    public init(_ image: CIImage, orientation: CGImagePropertyOrientation? = nil) {
+        self._alvo = .ci(image); self._orientacao = orientation
     }
     /// os pedidos do mOS não usam profundidade: depthData é aceito e ignorado
-    convenience public init(_ pixelBuffer: CVPixelBuffer, depthData: AVDepthData? = nil, orientation: CGImagePropertyOrientation? = nil) {
-        self.init(_alvo: .pb(pixelBuffer), _orientacao: orientation)
+    public init(_ pixelBuffer: CVPixelBuffer, depthData: AVDepthData? = nil, orientation: CGImagePropertyOrientation? = nil) {
+        self._alvo = .pb(pixelBuffer); self._orientacao = orientation
     }
-    convenience public init(_ sampleBuffer: CMSampleBuffer, depthData: AVDepthData? = nil, orientation: CGImagePropertyOrientation? = nil) {
-        self.init(_alvo: .sb(sampleBuffer), _orientacao: orientation)
+    public init(_ sampleBuffer: CMSampleBuffer, depthData: AVDepthData? = nil, orientation: CGImagePropertyOrientation? = nil) {
+        self._alvo = .sb(sampleBuffer); self._orientacao = orientation
     }
-    convenience public init(_ data: Data, orientation: CGImagePropertyOrientation? = nil) {
-        self.init(_alvo: .data(data), _orientacao: orientation)
+    public init(_ data: Data, orientation: CGImagePropertyOrientation? = nil) {
+        self._alvo = .data(data); self._orientacao = orientation
     }
     final public func perform<T>(_ request: T) async throws -> T.Result where T : VisionRequest {
         try _vnPerform(request, _alvo, _orientacao)
@@ -346,7 +351,7 @@ final public class ImageRequestHandler : @unchecked Sendable {
 
 internal func _vnResultado(_ r: any VisionRequest, _ rodar: (any _VNExecutavel) throws -> Any) -> VisionResult {
     guard let e = r as? any _VNExecutavel else { return .error(r, VisionError.unsupportedRequest("\(r.descriptor)")) }
-    do { return e._vnCaso(try rodar(e)) } catch { return .error(r, error) }
+    do { try _vnConferirDispositivos(r); return e._vnCaso(try rodar(e)) } catch { return .error(r, error) }
 }
 
 final public class TargetedImageRequestHandler : Sendable {
@@ -358,23 +363,23 @@ final public class TargetedImageRequestHandler : Sendable {
         self._alvo = _alvo
         self._orientacao = _orientacao
     }
-    convenience public init(sourceURL: URL, targetURL: URL, orientation: CGImagePropertyOrientation? = nil) {
-        self.init(_fonte: .url(sourceURL), _alvo: .url(targetURL), _orientacao: orientation)
+    public init(sourceURL: URL, targetURL: URL, orientation: CGImagePropertyOrientation? = nil) {
+        self._fonte = .url(sourceURL); self._alvo = .url(targetURL); self._orientacao = orientation
     }
-    convenience public init(source: CGImage, target: CGImage, orientation: CGImagePropertyOrientation? = nil) {
-        self.init(_fonte: .cg(source), _alvo: .cg(target), _orientacao: orientation)
+    public init(source: CGImage, target: CGImage, orientation: CGImagePropertyOrientation? = nil) {
+        self._fonte = .cg(source); self._alvo = .cg(target); self._orientacao = orientation
     }
-    convenience public init(source: CIImage, target: CIImage, orientation: CGImagePropertyOrientation? = nil) {
-        self.init(_fonte: .ci(source), _alvo: .ci(target), _orientacao: orientation)
+    public init(source: CIImage, target: CIImage, orientation: CGImagePropertyOrientation? = nil) {
+        self._fonte = .ci(source); self._alvo = .ci(target); self._orientacao = orientation
     }
-    convenience public init(source: CVPixelBuffer, target: CVPixelBuffer, orientation: CGImagePropertyOrientation? = nil) {
-        self.init(_fonte: .pb(source), _alvo: .pb(target), _orientacao: orientation)
+    public init(source: CVPixelBuffer, target: CVPixelBuffer, orientation: CGImagePropertyOrientation? = nil) {
+        self._fonte = .pb(source); self._alvo = .pb(target); self._orientacao = orientation
     }
-    convenience public init(source: CMSampleBuffer, target: CMSampleBuffer, orientation: CGImagePropertyOrientation? = nil) {
-        self.init(_fonte: .sb(source), _alvo: .sb(target), _orientacao: orientation)
+    public init(source: CMSampleBuffer, target: CMSampleBuffer, orientation: CGImagePropertyOrientation? = nil) {
+        self._fonte = .sb(source); self._alvo = .sb(target); self._orientacao = orientation
     }
-    convenience public init(source: Data, target: Data, orientation: CGImagePropertyOrientation? = nil) {
-        self.init(_fonte: .data(source), _alvo: .data(target), _orientacao: orientation)
+    public init(source: Data, target: Data, orientation: CGImagePropertyOrientation? = nil) {
+        self._fonte = .data(source); self._alvo = .data(target); self._orientacao = orientation
     }
     final public func perform<T>(_ request: T) async throws -> T.Result where T : TargetedRequest {
         try _vnPerformAlvo(request, fonte: _fonte, alvo: _alvo, _orientacao)

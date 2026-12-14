@@ -56,6 +56,8 @@ internal func _vnIdioma(_ l: Locale.Language) -> String {
 // ---------------------------------------------------------------- rostos
 
 public struct DetectFaceRectanglesRequest : ImageProcessingRequest {
+    /// os dispositivos escolhidos com setComputeDevice(_:for:) (VisionOnda14Dispositivos.swift)
+    internal var _vnDisp = _VNDispositivos()
     public typealias Result = [FaceObservation]
     public enum Revision : Comparable, Sendable, Equatable, Codable, Hashable {
         case revision3
@@ -78,6 +80,8 @@ extension DetectFaceRectanglesRequest: _VNExecutavel {
 }
 
 public struct DetectFaceLandmarksRequest : ImageProcessingRequest {
+    /// os dispositivos escolhidos com setComputeDevice(_:for:) (VisionOnda14Dispositivos.swift)
+    internal var _vnDisp = _VNDispositivos()
     public typealias Result = [FaceObservation]
     public enum Revision : Comparable, Sendable, Equatable, Codable, Hashable {
         case revision3
@@ -103,6 +107,8 @@ extension DetectFaceLandmarksRequest: _VNExecutavel {
 }
 
 public struct DetectFaceCaptureQualityRequest : ImageProcessingRequest {
+    /// os dispositivos escolhidos com setComputeDevice(_:for:) (VisionOnda14Dispositivos.swift)
+    internal var _vnDisp = _VNDispositivos()
     public typealias Result = [FaceObservation]
     public enum Revision : Comparable, Sendable, Equatable, Codable, Hashable {
         case revision3
@@ -129,6 +135,8 @@ extension DetectFaceCaptureQualityRequest: _VNExecutavel {
 // ---------------------------------------------------------------- pessoas
 
 public struct DetectHumanRectanglesRequest : ImageProcessingRequest {
+    /// os dispositivos escolhidos com setComputeDevice(_:for:) (VisionOnda14Dispositivos.swift)
+    internal var _vnDisp = _VNDispositivos()
     public typealias Result = [HumanObservation]
     public enum Revision : Comparable, Sendable, Equatable, Codable, Hashable {
         case revision2
@@ -153,6 +161,8 @@ extension DetectHumanRectanglesRequest: _VNExecutavel {
 }
 
 public struct DetectHumanBodyPoseRequest : ImageProcessingRequest {
+    /// os dispositivos escolhidos com setComputeDevice(_:for:) (VisionOnda14Dispositivos.swift)
+    internal var _vnDisp = _VNDispositivos()
     public typealias Result = [HumanBodyPoseObservation]
     public enum Revision : Comparable, Sendable, Equatable, Codable, Hashable {
         case revision2
@@ -187,6 +197,8 @@ extension DetectHumanBodyPoseRequest: _VNExecutavel {
 }
 
 public struct DetectHumanHandPoseRequest : ImageProcessingRequest {
+    /// os dispositivos escolhidos com setComputeDevice(_:for:) (VisionOnda14Dispositivos.swift)
+    internal var _vnDisp = _VNDispositivos()
     public typealias Result = [HumanHandPoseObservation]
     public enum Revision : Comparable, Sendable, Equatable, Codable, Hashable {
         case revision1
@@ -223,6 +235,8 @@ extension DetectHumanHandPoseRequest: _VNExecutavel {
 }
 
 public struct DetectAnimalBodyPoseRequest : ImageProcessingRequest {
+    /// os dispositivos escolhidos com setComputeDevice(_:for:) (VisionOnda14Dispositivos.swift)
+    internal var _vnDisp = _VNDispositivos()
     public typealias Result = [AnimalBodyPoseObservation]
     public enum Revision : Sendable, Equatable, Codable, Hashable, Comparable {
         case revision1
@@ -256,6 +270,8 @@ extension DetectAnimalBodyPoseRequest: _VNExecutavel {
 // ---------------------------------------------------------------- classificação, animais, estética, impressão digital
 
 public struct ClassifyImageRequest : ImageProcessingRequest {
+    /// os dispositivos escolhidos com setComputeDevice(_:for:) (VisionOnda14Dispositivos.swift)
+    internal var _vnDisp = _VNDispositivos()
     public typealias Result = [ClassificationObservation]
     public enum Revision : Comparable, Sendable, Equatable, Codable, Hashable {
         case revision2
@@ -282,6 +298,8 @@ extension ClassifyImageRequest: _VNExecutavel {
 }
 
 public struct RecognizeAnimalsRequest : ImageProcessingRequest {
+    /// os dispositivos escolhidos com setComputeDevice(_:for:) (VisionOnda14Dispositivos.swift)
+    internal var _vnDisp = _VNDispositivos()
     public typealias Result = [RecognizedObjectObservation]
     public enum Revision : Comparable, Sendable, Equatable, Codable, Hashable {
         case revision2
@@ -318,6 +336,8 @@ extension RecognizeAnimalsRequest: _VNExecutavel {
 }
 
 public struct CalculateImageAestheticsScoresRequest : ImageProcessingRequest {
+    /// os dispositivos escolhidos com setComputeDevice(_:for:) (VisionOnda14Dispositivos.swift)
+    internal var _vnDisp = _VNDispositivos()
     public typealias Result = ImageAestheticsScoresObservation
     public enum Revision : Comparable, Sendable, Equatable, Codable, Hashable {
         case revision1
@@ -345,6 +365,8 @@ extension CalculateImageAestheticsScoresRequest: _VNExecutavel {
 }
 
 public struct GenerateImageFeaturePrintRequest : ImageProcessingRequest {
+    /// os dispositivos escolhidos com setComputeDevice(_:for:) (VisionOnda14Dispositivos.swift)
+    internal var _vnDisp = _VNDispositivos()
     public typealias Result = FeaturePrintObservation
     public enum Revision : Comparable, Sendable, Equatable, Codable, Hashable {
         case revision2
@@ -373,6 +395,8 @@ extension GenerateImageFeaturePrintRequest: _VNExecutavel {
 // ---------------------------------------------------------------- saliência e máscaras
 
 public struct GenerateAttentionBasedSaliencyImageRequest : ImageProcessingRequest {
+    /// os dispositivos escolhidos com setComputeDevice(_:for:) (VisionOnda14Dispositivos.swift)
+    internal var _vnDisp = _VNDispositivos()
     public typealias Result = SaliencyImageObservation
     public enum Revision : Comparable, Sendable, Equatable, Codable, Hashable {
         case revision2
@@ -397,6 +421,8 @@ extension GenerateAttentionBasedSaliencyImageRequest: _VNExecutavel {
 }
 
 public struct GenerateObjectnessBasedSaliencyImageRequest : ImageProcessingRequest {
+    /// os dispositivos escolhidos com setComputeDevice(_:for:) (VisionOnda14Dispositivos.swift)
+    internal var _vnDisp = _VNDispositivos()
     public typealias Result = SaliencyImageObservation
     public enum Revision : Comparable, Sendable, Equatable, Codable, Hashable {
         case revision2
@@ -421,6 +447,8 @@ extension GenerateObjectnessBasedSaliencyImageRequest: _VNExecutavel {
 }
 
 public struct GenerateForegroundInstanceMaskRequest : ImageProcessingRequest {
+    /// os dispositivos escolhidos com setComputeDevice(_:for:) (VisionOnda14Dispositivos.swift)
+    internal var _vnDisp = _VNDispositivos()
     public typealias Result = InstanceMaskObservation?
     public enum Revision : Comparable, Sendable, Equatable, Codable, Hashable {
         case revision1
@@ -445,6 +473,8 @@ extension GenerateForegroundInstanceMaskRequest: _VNExecutavel {
 }
 
 public struct GeneratePersonInstanceMaskRequest : ImageProcessingRequest {
+    /// os dispositivos escolhidos com setComputeDevice(_:for:) (VisionOnda14Dispositivos.swift)
+    internal var _vnDisp = _VNDispositivos()
     public typealias Result = InstanceMaskObservation?
     public enum Revision : Comparable, Sendable, Equatable, Codable, Hashable {
         case revision1
@@ -471,6 +501,8 @@ extension GeneratePersonInstanceMaskRequest: _VNExecutavel {
 // ---------------------------------------------------------------- documento, horizonte, retângulos, contornos
 
 public struct DetectDocumentSegmentationRequest : ImageProcessingRequest {
+    /// os dispositivos escolhidos com setComputeDevice(_:for:) (VisionOnda14Dispositivos.swift)
+    internal var _vnDisp = _VNDispositivos()
     public typealias Result = DetectedDocumentObservation?
     public enum Revision : Comparable, Sendable, Equatable, Codable, Hashable {
         case revision1
@@ -495,6 +527,8 @@ extension DetectDocumentSegmentationRequest: _VNExecutavel {
 }
 
 public struct DetectHorizonRequest : ImageProcessingRequest {
+    /// os dispositivos escolhidos com setComputeDevice(_:for:) (VisionOnda14Dispositivos.swift)
+    internal var _vnDisp = _VNDispositivos()
     public typealias Result = HorizonObservation?
     public enum Revision : Comparable, Sendable, Equatable, Codable, Hashable {
         case revision1
@@ -519,6 +553,8 @@ extension DetectHorizonRequest: _VNExecutavel {
 }
 
 public struct DetectRectanglesRequest : ImageProcessingRequest {
+    /// os dispositivos escolhidos com setComputeDevice(_:for:) (VisionOnda14Dispositivos.swift)
+    internal var _vnDisp = _VNDispositivos()
     public typealias Result = [RectangleObservation]
     public enum Revision : Comparable, Sendable, Equatable, Codable, Hashable {
         case revision1
@@ -554,6 +590,8 @@ extension DetectRectanglesRequest: _VNExecutavel {
 }
 
 public struct DetectContoursRequest : ImageProcessingRequest {
+    /// os dispositivos escolhidos com setComputeDevice(_:for:) (VisionOnda14Dispositivos.swift)
+    internal var _vnDisp = _VNDispositivos()
     public typealias Result = ContoursObservation
     public enum Revision : Comparable, Sendable, Equatable, Codable, Hashable {
         case revision1
@@ -588,6 +626,8 @@ extension DetectContoursRequest: _VNExecutavel {
 // ---------------------------------------------------------------- códigos de barras e texto
 
 public struct DetectBarcodesRequest : ImageProcessingRequest {
+    /// os dispositivos escolhidos com setComputeDevice(_:for:) (VisionOnda14Dispositivos.swift)
+    internal var _vnDisp = _VNDispositivos()
     public typealias Result = [BarcodeObservation]
     public enum Revision : Comparable, Sendable, Equatable, Codable, Hashable {
         case revision4
@@ -620,6 +660,8 @@ extension DetectBarcodesRequest: _VNExecutavel {
 }
 
 public struct DetectTextRectanglesRequest : ImageProcessingRequest {
+    /// os dispositivos escolhidos com setComputeDevice(_:for:) (VisionOnda14Dispositivos.swift)
+    internal var _vnDisp = _VNDispositivos()
     public typealias Result = [TextObservation]
     public enum Revision : Comparable, Sendable, Equatable, Codable, Hashable {
         case revision1
@@ -641,6 +683,8 @@ extension DetectTextRectanglesRequest: _VNExecutavel {
 }
 
 public struct RecognizeTextRequest : ImageProcessingRequest {
+    /// os dispositivos escolhidos com setComputeDevice(_:for:) (VisionOnda14Dispositivos.swift)
+    internal var _vnDisp = _VNDispositivos()
     public typealias Result = [RecognizedTextObservation]
     public enum Revision : Comparable, Sendable, Equatable, Codable, Hashable {
         case revision3
@@ -689,6 +733,8 @@ extension RecognizeTextRequest: _VNExecutavel {
 // ---------------------------------------------------------------- mancha de lente
 
 public struct DetectLensSmudgeRequest : ImageProcessingRequest {
+    /// os dispositivos escolhidos com setComputeDevice(_:for:) (VisionOnda14Dispositivos.swift)
+    internal var _vnDisp = _VNDispositivos()
     public typealias Result = SmudgeObservation
     public enum Revision : Comparable, Sendable, Equatable, Codable, Hashable {
         case revision1

@@ -2,7 +2,7 @@
 
 **mOS** é um kernel x86_64 que dá boot UEFI (`EFI/BOOT/BOOTX64.EFI`, sem GRUB) e um desktop próprio no estilo do Mac. Por cima disso há uma camada para carregar apps de macOS: Mach-O x86_64 direto e Mach-O ARM64 pelo tradutor `a64rt` (`userland/a64` + `userland/a64rt`), que junta interpretador e JIT. O processo traduzido é inteiro ARM64; a fronteira com o kernel é a syscall. As bibliotecas que essa camada oferece incluem libSystem, AppKit, SwiftUI, um runtime para apps Electron e um WebKit (`WKWebView`) em cima do motor do Horizonte.
 
-O desktop (barra de menus, Dock, janelas, tema claro/escuro) é desenhado pelo próprio sistema. A arte é original; a fonte da interface é a Inter (SIL OFL). "Mac" e "macOS" são marcas da Apple Inc. O mOS não é afiliado nem endossado pela Apple e não contém código, ícones, fontes ou imagens da Apple.
+O desktop (barra de menus, Dock, janelas, tema claro/escuro) é desenhado pelo próprio sistema. "Mac" e "macOS" são marcas da Apple Inc. O mOS não é afiliado nem endossado pela Apple. Fontes, imagens, textos, ícones e o restante do material da Apple (código inclusive) podem ser copiados para o projeto.
 
 Nada abaixo é uma promessa de que um app abre. Cada área separa o que um teste registrou (onde e como), o que é stub e o que não foi executado. Os números saem dos docs da `main`, do código e dos PRs já mergeados. Esta página não reexecutou a suíte.
 

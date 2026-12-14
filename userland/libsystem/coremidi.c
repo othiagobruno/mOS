@@ -280,6 +280,7 @@ typedef struct mobj {
     u32 nconn, cconn;
     mprop_t *props;
     u32 nprops;
+    int in_setup;                /* dispositivo externo: está no setup (MIDISetupAddExternalDevice) */
 } mobj_t;
 static mobj_t **g_obj;
 static u32 g_nobj, g_cobj, g_next_ref = 0x10000, g_next_uniq;
@@ -325,6 +326,36 @@ static void destroy(mobj_t *o) {
     free(o->conn);
     free(o);
 }
+
+/* ---- objetos do coremidi_onda14.c (dispositivos externos, entidades e endpoints delas, conexões thru): tipo
+ * negativo, para não entrar na lógica de endpoint virtual, e o pai no campo owner */
+enum { O_EXTDEV = -1, O_ENTITY = -2, O_ENT_SRC = -3, O_ENT_DST = -4 };
+u32 cx_midi_obj_novo(int tipo, u32 pai, id nome) { mlock(); mobj_t *o = add(tipo, pai, nome); u32 r = o ? o->ref : 0; munlock(); return r; }
+/* tira o objeto e tudo o que pende dele */
+static void destroy_tree(mobj_t *o) {
+    for (u32 i = 0; i < g_nobj; i++) if (g_obj[i]->type < 0 && g_obj[i]->owner == o->ref) { destroy_tree(g_obj[i]); i = (u32)-1; }
+    destroy(o);
+}
+void cx_midi_obj_fim(u32 ref) { mlock(); mobj_t *o = find(ref); if (o && o->type < 0) destroy_tree(o); munlock(); }
+/* o n-ésimo filho de um tipo, na ordem de criação; com idx = -1 só conta */
+static u32 child(u32 pai, int tipo, unsigned long idx, unsigned long *count) {
+    unsigned long k = 0;
+    u32 r = 0;
+    mlock();
+    for (u32 i = 0; i < g_nobj; i++) {
+        mobj_t *o = g_obj[i];
+        if (o->type != tipo || o->owner != pai) continue;
+        if (k == idx) r = o->ref;
+        k++;
+    }
+    munlock();
+    if (count) *count = k;
+    return r;
+}
+u32 cx_midi_obj_filho(u32 pai, int tipo, unsigned long idx, unsigned long *count) { return child(pai, tipo, idx, count); }
+/* tipo e pai de um objeto (0 se não existe) */
+int cx_midi_obj_tipo(u32 ref, u32 *pai) { mlock(); mobj_t *o = find(ref); int t = o ? o->type : 0; if (pai) *pai = o ? o->owner : 0; munlock(); return t; }
+int cx_midi_obj_setup(u32 ref, int v) { mlock(); mobj_t *o = find_t(ref, O_EXTDEV); if (o && v >= 0) o->in_setup = v; int r = o ? o->in_setup : -1; munlock(); return r; }
 
 /* ---- notificações: MIDIObjectAddRemoveNotification e kMIDIMsgSetupChanged para todos os clientes */
 typedef struct { i32 id; u32 size; u32 parent; i32 ptype; u32 child; i32 ctype; } madd_t;
@@ -488,13 +519,29 @@ u32 MIDIGetSource(unsigned long i) { return nth(O_SOURCE, i, 0); }
 u32 MIDIGetDestination(unsigned long i) { return nth(O_DEST, i, 0); }
 unsigned long MIDIGetNumberOfDevices(void) { return 0; }
 u32 MIDIGetDevice(unsigned long i) { (void)i; return 0; }
-unsigned long MIDIGetNumberOfExternalDevices(void) { return 0; }
-u32 MIDIGetExternalDevice(unsigned long i) { (void)i; return 0; }
+/* dispositivos externos que estão no setup (coremidi_onda14.c cria e põe) */
+static u32 nth_ext(unsigned long idx, unsigned long *count) {
+    unsigned long k = 0;
+    u32 r = 0;
+    mlock();
+    for (u32 i = 0; i < g_nobj; i++) {
+        if (g_obj[i]->type != O_EXTDEV || !g_obj[i]->in_setup) continue;
+        if (k == idx) r = g_obj[i]->ref;
+        k++;
+    }
+    munlock();
+    if (count) *count = k;
+    return r;
+}
+unsigned long MIDIGetNumberOfExternalDevices(void) { unsigned long n; nth_ext((unsigned long)-1, &n); return n; }
+u32 MIDIGetExternalDevice(unsigned long i) { return nth_ext(i, 0); }
 OSStatus MIDIEndpointGetEntity(u32 e, u32 *ent) {
     if (ent) *ent = 0;
     mlock();
     mobj_t *o = find(e);
+    u32 pai = o && (o->type == O_ENT_SRC || o->type == O_ENT_DST) ? o->owner : 0;
     munlock();
+    if (pai) { if (ent) *ent = pai; return 0; }
     if (!o || o->type < O_SOURCE) return kMIDIUnknownEndpoint;
     return kMIDIObjectNotFound;   /* endpoint virtual: não pertence a entidade nenhuma */
 }
@@ -726,15 +773,22 @@ OSStatus MIDIFlushOutput(u32 dest) {
 }
 OSStatus MIDIRestart(void) { return 0; }
 
-/* ---- entidades e dispositivos: o mOS ainda não tem MIDI de hardware, então não há dispositivo nem entidade (como um Mac
- * sem nada ligado); os endpoints virtuais não pertencem a entidade nenhuma */
-unsigned long MIDIDeviceGetNumberOfEntities(u32 dev) { (void)dev; return 0; }
-u32 MIDIDeviceGetEntity(u32 dev, unsigned long i) { (void)dev; (void)i; return 0; }
-unsigned long MIDIEntityGetNumberOfSources(u32 ent) { (void)ent; return 0; }
-unsigned long MIDIEntityGetNumberOfDestinations(u32 ent) { (void)ent; return 0; }
-u32 MIDIEntityGetSource(u32 ent, unsigned long i) { (void)ent; (void)i; return 0; }
-u32 MIDIEntityGetDestination(u32 ent, unsigned long i) { (void)ent; (void)i; return 0; }
-OSStatus MIDIEntityGetDevice(u32 ent, u32 *dev) { (void)ent; if (dev) *dev = 0; return kMIDIObjectNotFound; }
+/* ---- entidades e dispositivos: o mOS ainda não tem MIDI de hardware (não há dispositivo de driver, como um Mac sem
+ * nada ligado); os dispositivos externos do setup têm entidades e endpoints (coremidi_onda14.c). Os endpoints virtuais
+ * não pertencem a entidade nenhuma */
+unsigned long MIDIDeviceGetNumberOfEntities(u32 dev) { unsigned long n; child(dev, O_ENTITY, (unsigned long)-1, &n); return dev ? n : 0; }
+u32 MIDIDeviceGetEntity(u32 dev, unsigned long i) { return dev ? child(dev, O_ENTITY, i, 0) : 0; }
+unsigned long MIDIEntityGetNumberOfSources(u32 ent) { unsigned long n; child(ent, O_ENT_SRC, (unsigned long)-1, &n); return ent ? n : 0; }
+unsigned long MIDIEntityGetNumberOfDestinations(u32 ent) { unsigned long n; child(ent, O_ENT_DST, (unsigned long)-1, &n); return ent ? n : 0; }
+u32 MIDIEntityGetSource(u32 ent, unsigned long i) { return ent ? child(ent, O_ENT_SRC, i, 0) : 0; }
+u32 MIDIEntityGetDestination(u32 ent, unsigned long i) { return ent ? child(ent, O_ENT_DST, i, 0) : 0; }
+OSStatus MIDIEntityGetDevice(u32 ent, u32 *dev) {
+    mlock();
+    mobj_t *o = find_t(ent, O_ENTITY);
+    if (dev) *dev = o ? o->owner : 0;
+    munlock();
+    return o ? 0 : kMIDIObjectNotFound;
+}
 /* MIDIObjectGetProperties: name, uniqueID, as propriedades definidas e o protocolo (deep não muda: sem filhos) */
 void *CFDictionaryCreateMutable(void *a, long cap, const void *kcb, const void *vcb);
 void CFDictionarySetValue(void *d, const void *k, const void *v);

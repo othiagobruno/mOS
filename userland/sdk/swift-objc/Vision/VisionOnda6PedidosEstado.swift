@@ -25,6 +25,8 @@ internal func _vnGuardado<P: VNRequest>(_ m: _VNMutavel<P?>, _ criar: () -> P) -
 // ---------------------------------------------------------------- rastreamento de objeto e de retângulo
 
 final public class TrackObjectRequest : ImageProcessingRequest, StatefulRequest {
+    /// os dispositivos escolhidos com setComputeDevice(_:for:) (VisionOnda14Dispositivos.swift)
+    internal let _vnDispC = _VNMutavel(_VNDispositivos())
     public typealias Result = DetectedObjectObservation?
     public enum Revision : Comparable, Sendable, Equatable, Codable, Hashable {
         case revision2
@@ -66,6 +68,8 @@ extension TrackObjectRequest: _VNExecutavel {
 }
 
 final public class TrackRectangleRequest : ImageProcessingRequest, StatefulRequest {
+    /// os dispositivos escolhidos com setComputeDevice(_:for:) (VisionOnda14Dispositivos.swift)
+    internal let _vnDispC = _VNMutavel(_VNDispositivos())
     public typealias Result = RectangleObservation?
     public enum Revision : Comparable, Sendable, Equatable, Codable, Hashable {
         case revision1
@@ -119,6 +123,8 @@ extension TrackRectangleRequest: _VNExecutavel {
 // ---------------------------------------------------------------- registro de imagem
 
 final public class TrackTranslationalImageRegistrationRequest : ImageProcessingRequest, StatefulRequest, TargetedRequest {
+    /// os dispositivos escolhidos com setComputeDevice(_:for:) (VisionOnda14Dispositivos.swift)
+    internal let _vnDispC = _VNMutavel(_VNDispositivos())
     public typealias Result = ImageTranslationAlignmentObservation
     public enum Revision : Comparable, Sendable, Equatable, Codable, Hashable {
         case revision1
@@ -168,6 +174,8 @@ extension TrackTranslationalImageRegistrationRequest: _VNExecutavelAlvo {
 }
 
 final public class TrackHomographicImageRegistrationRequest : ImageProcessingRequest, StatefulRequest, TargetedRequest {
+    /// os dispositivos escolhidos com setComputeDevice(_:for:) (VisionOnda14Dispositivos.swift)
+    internal let _vnDispC = _VNMutavel(_VNDispositivos())
     public typealias Result = ImageHomographicAlignmentObservation
     public enum Revision : Comparable, Sendable, Equatable, Codable, Hashable {
         case revision1
@@ -218,6 +226,8 @@ extension TrackHomographicImageRegistrationRequest: _VNExecutavelAlvo {
 // ---------------------------------------------------------------- fluxo óptico
 
 final public class TrackOpticalFlowRequest : ImageProcessingRequest, StatefulRequest, TargetedRequest {
+    /// os dispositivos escolhidos com setComputeDevice(_:for:) (VisionOnda14Dispositivos.swift)
+    internal let _vnDispC = _VNMutavel(_VNDispositivos())
     public typealias Result = OpticalFlowObservation?
     public enum Revision : Comparable, Sendable, Equatable, Codable, Hashable {
         case revision1
@@ -306,6 +316,8 @@ extension TrackOpticalFlowRequest: _VNExecutavelAlvo {
 // ---------------------------------------------------------------- trajetórias
 
 final public class DetectTrajectoriesRequest : ImageProcessingRequest, StatefulRequest {
+    /// os dispositivos escolhidos com setComputeDevice(_:for:) (VisionOnda14Dispositivos.swift)
+    internal let _vnDispC = _VNMutavel(_VNDispositivos())
     public typealias Result = [TrajectoryObservation]
     public enum Revision : Comparable, Sendable, Equatable, Codable, Hashable {
         case revision1
@@ -366,6 +378,8 @@ extension DetectTrajectoriesRequest: _VNExecutavel {
 // ---------------------------------------------------------------- pose 3D
 
 final public class DetectHumanBodyPose3DRequest : ImageProcessingRequest, StatefulRequest {
+    /// os dispositivos escolhidos com setComputeDevice(_:for:) (VisionOnda14Dispositivos.swift)
+    internal let _vnDispC = _VNMutavel(_VNDispositivos())
     public typealias Result = [HumanBodyPose3DObservation]
     public enum Revision : Comparable, Sendable, Equatable, Codable, Hashable {
         case revision1
@@ -415,6 +429,8 @@ extension DetectHumanBodyPose3DRequest: _VNExecutavel {
 // ---------------------------------------------------------------- segmentação de pessoas
 
 final public class GeneratePersonSegmentationRequest : ImageProcessingRequest, StatefulRequest {
+    /// os dispositivos escolhidos com setComputeDevice(_:for:) (VisionOnda14Dispositivos.swift)
+    internal let _vnDispC = _VNMutavel(_VNDispositivos())
     public typealias Result = PixelBufferObservation
     public enum Revision : Comparable, Sendable, Equatable, Codable, Hashable {
         case revision1
@@ -492,6 +508,8 @@ public struct CoreMLModelContainer : Equatable, @unchecked Sendable, Hashable {
 }
 
 public struct CoreMLRequest : ImageProcessingRequest {
+    /// os dispositivos escolhidos com setComputeDevice(_:for:) (VisionOnda14Dispositivos.swift)
+    internal var _vnDisp = _VNDispositivos()
     public typealias Result = [any VisionObservation]
     public enum Revision : Comparable, Sendable, Equatable, Codable, Hashable {
         case revision1
@@ -534,6 +552,8 @@ extension CoreMLRequest: _VNExecutavel {
 // ---------------------------------------------------------------- documentos
 
 public struct RecognizeDocumentsRequest : ImageProcessingRequest {
+    /// os dispositivos escolhidos com setComputeDevice(_:for:) (VisionOnda14Dispositivos.swift)
+    internal var _vnDisp = _VNDispositivos()
     public typealias Result = [DocumentObservation]
     public enum Revision : Comparable, Sendable, Equatable, Codable, Hashable {
         case revision1
