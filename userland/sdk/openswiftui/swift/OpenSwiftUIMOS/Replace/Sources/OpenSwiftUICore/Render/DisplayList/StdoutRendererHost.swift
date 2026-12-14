@@ -64,8 +64,17 @@ final package class StdoutRendererHost<Content>: ViewRendererHost, ViewGraphRend
         invalidateProperties([.size, .containerSize], mayDeferUpdate: false)
     }
 
+    /// mOS: instante (systemUptime) do último renderOnce. O render(interval:) avança o relógio do grafo
+    /// (currentTimestamp) pelo intervalo dado; com intervalo zero o tempo ficava em 0 para sempre e nenhuma
+    /// animação nem transição andava (a view removida ficava, a inserida não aparecia). O primeiro quadro vai
+    /// com intervalo 0.
+    package var mosLastRenderUptime: Time? = nil
+
     package func renderOnce() {
-        render(interval: .zero, targetTimestamp: nil)
+        let now = Time.systemUptime
+        let interval = mosLastRenderUptime.map { max(now.seconds - $0.seconds, 0) } ?? 0
+        mosLastRenderUptime = now
+        render(interval: interval, targetTimestamp: nil)
     }
 
     package func updateRootView() {
