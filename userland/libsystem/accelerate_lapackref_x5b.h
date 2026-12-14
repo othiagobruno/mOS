@@ -10,7 +10,9 @@
  *    da referência a menos de arredondamento; os painéis xLASYF* devolvem A e KB como a referência e não
  *    preenchem W (área de trabalho);
  *  - xSYTRI_ROOK/3/3X montam a inversa resolvendo A X = I com o próprio fator;
- *  - xSYCON_ROOK/3 usam o mesmo xLACN2 da referência sobre a solução com o fator (mesma estimativa).
+ *  - xSYCON_ROOK/3 usam o mesmo xLACN2 da referência sobre a solução com o fator (mesma estimativa);
+ *  - xSYCONVF com WAY = 'R' a partir do formato de xSYTRF: a referência lê IPIV(I) já convertido (positivo)
+ *    como -IPIV(I) e troca linhas fora da matriz; aqui a reversão é a inversa exata da conversão.
  */
 
 /* ---------------------------------------------------------------- motor: BK / rook / rk, sem bloco */
@@ -781,13 +783,11 @@ static void x5_lasyf_aa(int up, int herm, long j1, long m, long nb, cd *A, long 
                 A_(kk, j + 1) = wk[1];
                 if (j < nb) {
                     for (long t = 0; t < m - j; t++) H_(j + 1 + t, j + 1) = A_(kk + 1, j + 1 + t);
-                    if (herm) lz_lacgv(m - j, &H_(j + 1, j + 1), 1);
                 }
                 if (j < m - 1) {
                     if (!cz(A_(kk, j + 1))) {
                         cd al = cdv(1, A_(kk, j + 1));
                         for (long t = 0; t < m - j - 1; t++) A_(kk, j + 2 + t) = cmul(al, wk[2 + t]);
-                        if (herm) lz_lacgv(m - j - 1, &A_(kk, j + 2), lda);
                     } else for (long t = 0; t < m - j - 1; t++) A_(kk, j + 2 + t) = 0;
                 }
             }
@@ -851,7 +851,7 @@ static void x5_aa(int up, int herm, long n, cd *A, long *piv) {
     if (!H || !wk) { free(H); free(wk); return; }
     piv[0] = 1;
     if (n > 1) {
-        for (long i = 0; i < n; i++) H[i] = up ? (herm ? ccj(A[i * n]) : A[i * n]) : A[i];
+        for (long i = 0; i < n; i++) H[i] = up ? A[i * n] : A[i];
         x5_lasyf_aa(up, herm, 1, n, n, A, n, piv, H, n, wk);
     } else if (herm) A[0] = CR(A[0]);
     free(H); free(wk);

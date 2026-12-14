@@ -592,11 +592,16 @@ static rect_t draw_fit(surface_t *s, const surface_t *img, rect_t r) {
 }
 
 static void glyph_single(surface_t *s, int x, int y, int sz, u32 c) {
-    gfx_round_rect_stroke(s, x + sz * 0.15f, y + sz * 0.2f, sz * 0.7f, sz * 0.6f, 2, 1.5f, c);
+    gpath_t g;
+    gp_begin(&g, s, x, y, sz, c);
+    gp_rrect(&g, 2.2f, 3.2f, 11.6f, 9.6f, 1.6f);
+    gp_end(&g);
 }
 static void glyph_four(surface_t *s, int x, int y, int sz, u32 c) {
-    float q = sz * 0.3f, g = sz * 0.08f, x0 = x + sz * 0.5f - q - g / 2, y0 = y + sz * 0.5f - q - g / 2;
-    for (int k = 0; k < 4; k++) gfx_round_rect(s, x0 + (k & 1) * (q + g), y0 + (k >> 1) * (q + g), q, q, 1.5f, c);
+    gpath_t g;
+    gp_begin(&g, s, x, y, sz, c);
+    for (int k = 0; k < 4; k++) gp_rrect_fill(&g, 2.6f + (k & 1) * 5.8f, 2.6f + (k >> 1) * 5.8f, 5.0f, 5.0f, 1.2f);
+    gp_end(&g);
 }
 
 static void paint_camera(ui_t *u, rect_t a) {

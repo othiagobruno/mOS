@@ -233,3 +233,76 @@ const long _INUpdateMediaAffinityMediaItemUnsupportedReasonAppNotConfigured = 10
 const long _INUpdateMediaAffinityMediaItemUnsupportedReasonAppNotAvailable = 1001;
 const long _INUpdateMediaAffinityMediaItemUnsupportedReasonAppAccountFailure = 1002;
 const long _INUpdateMediaAffinityMediaItemUnsupportedReasonAppDoesntSupportIntent = 1003;
+
+/* Os dois casos de falha de INSendMessageIntentResponseCode que o framework exporta com nome próprio (medidos). */
+const long INSendMessageIntentResponseCodeFailureMessageAttachmentError = 1000;
+const long INSendMessageIntentResponseCodeFailureMessageLocationNotAllowed = 1001;
+
+/* ---------------------------------------------------------------- funções auxiliares medidas no host */
+/* As extensões de arquivo de definição de intenção, na ordem do framework. */
+id INSchemaFileExtensions(void) {
+    id a = MSG0(id, cls("NSMutableArray"), "array");
+    MSG(void, a, "addObject:", cx_str("intentdefinition"));
+    MSG(void, a, "addObject:", cx_str("intentdefinitioninternal"));
+    return MSG(id, cls("NSArray"), "arrayWithArray:", a);
+}
+
+/* Distância de edição do framework, medida no host (3000 pares aleatórios e os casos de borda): a programação dinâmica
+ * de Levenshtein (inserção, remoção e troca valem 1, sem transposição) em unidades UTF-16, com maiúscula diferente de
+ * minúscula, mas com a primeira linha começando em 0, 0, 1, 2... em vez de 0, 1, 2, 3...: um caractere a mais no começo
+ * do segundo texto não conta ("a" e "ba" dão 0). Texto vazio ou nil devolve o tamanho do outro. */
+long INEditDistanceBetweenStrings(id a, id b) {
+    u64 n = a ? MSG0(u64, a, "length") : 0, m = b ? MSG0(u64, b, "length") : 0;
+    if (!n) return (long)m;
+    if (!m) return (long)n;
+    long *row = (long *)malloc((m + 1) * sizeof(long));
+    unsigned short *bs = (unsigned short *)malloc(m * sizeof(unsigned short));
+    if (!row || !bs) { free(row); free(bs); return -1; }
+    for (u64 j = 0; j < m; j++) bs[j] = MSG(unsigned short, b, "characterAtIndex:", j);
+    row[0] = 0;
+    for (u64 j = 1; j <= m; j++) row[j] = (long)j - 1;
+    for (u64 i = 1; i <= n; i++) {
+        unsigned short ca = MSG(unsigned short, a, "characterAtIndex:", i - 1);
+        long diag = row[0];
+        row[0] = (long)i;
+        for (u64 j = 1; j <= m; j++) {
+            long up = row[j];
+            long best = diag + (ca == bs[j - 1] ? 0 : 1);
+            if (up + 1 < best) best = up + 1;
+            if (row[j - 1] + 1 < best) best = row[j - 1] + 1;
+            row[j] = best;
+            diag = up;
+        }
+    }
+    long r = row[m];
+    free(row);
+    free(bs);
+    return r;
+}
+
+/* INVocabularyStringType -> o nome da constante e o nome do slot de sincronização; valor sem caso: nil. */
+typedef struct { long v; const char *nome, *slot; } g5_vst_t;
+static const g5_vst_t G5_VST[] = {
+    {1, "INVocabularyStringTypeContactName", "ContactNameType"},
+    {2, "INVocabularyStringTypeContactGroupName", "ContactGroupNameType"},
+    {100, "INVocabularyStringTypePhotoTag", "PhotoTagsType"},
+    {101, "INVocabularyStringTypePhotoAlbumName", "PhotoAlbumNameType"},
+    {200, "INVocabularyStringTypeWorkoutActivityName", "HealthActivityNameType"},
+    {300, "INVocabularyStringTypeCarProfileName", "CarProfileNameType"},
+    {301, "INVocabularyStringTypeCarName", "CarNameType"},
+    {400, "INVocabularyStringTypePaymentsOrganizationName", "PaymentsOrganizationNameType"},
+    {401, "INVocabularyStringTypePaymentsAccountNickname", "PaymentsAccountNicknameType"},
+    {500, "INVocabularyStringTypeNotebookItemTitle", "NotebookItemTitleType"},
+    {501, "INVocabularyStringTypeNotebookItemGroupName", "NotebookItemGroupNameType"},
+    {700, "INVocabularyStringTypeMediaPlaylistTitle", "PlaylistTitleType"},
+    {701, "INVocabularyStringTypeMediaMusicArtistName", "MusicArtistNameType"},
+    {702, "INVocabularyStringTypeMediaAudiobookTitle", "AudiobookTitleType"},
+    {703, "INVocabularyStringTypeMediaAudiobookAuthorName", "AudiobookAuthorNameType"},
+    {704, "INVocabularyStringTypeMediaShowTitle", "ShowTitleType"},
+};
+static const g5_vst_t *g5_vst(long v) {
+    for (u64 i = 0; i < sizeof G5_VST / sizeof G5_VST[0]; i++) if (G5_VST[i].v == v) return &G5_VST[i];
+    return 0;
+}
+id _INStringFromVocabularyStringType(long v) { const g5_vst_t *e = g5_vst(v); return e ? cx_str(e->nome) : 0; }
+id _INSyncSlotFromVocabularyStringType(long v) { const g5_vst_t *e = g5_vst(v); return e ? cx_str(e->slot) : 0; }

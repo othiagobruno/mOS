@@ -275,8 +275,24 @@ static void end_edit(void) {
 }
 
 /* ------------------------------------------------------------ desenho da janela */
-static void g_note(surface_t *s, int x, int y, int sz, u32 c) { gfx_round_rect_stroke(s, x + sz * 0.18f, y + sz * 0.18f, sz * 0.64f, sz * 0.64f, 2, 1.5f, c); gfx_line(s, x + sz * 0.6f, y + sz * 0.82f, x + sz * 0.82f, y + sz * 0.6f, 1.5f, c); }
-static void g_shape(surface_t *s, int x, int y, int sz, u32 c) { gfx_circle_stroke(s, x + sz * 0.62f, y + sz * 0.4f, sz * 0.22f, 1.5f, c); gfx_round_rect_stroke(s, x + sz * 0.16f, y + sz * 0.46f, sz * 0.36f, sz * 0.36f, 2, 1.5f, c); }
+static void g_note(surface_t *s, int x, int y, int sz, u32 c) {
+    gpath_t g;
+    gp_begin(&g, s, x, y, sz, c);
+    /* nota adesiva: quadrado com o canto de baixo dobrado */
+    float o[] = {2.6f, 4.2f, 2.6f, 2.6f, 13.4f, 2.6f, 13.4f, 9.6f, 9.6f, 13.4f, 2.6f, 13.4f};
+    gp_path(&g, o, 6, true);
+    float d[] = {13.4f, 9.6f, 9.6f, 9.6f, 9.6f, 13.4f};
+    gp_path(&g, d, 3, false);
+    gp_end(&g);
+}
+static void g_shape(surface_t *s, int x, int y, int sz, u32 c) {
+    gpath_t g;
+    gp_begin(&g, s, x, y, sz, c);
+    /* formas: círculo atrás e quadrado na frente */
+    gp_circle(&g, 10.0f, 6.0f, 3.6f);
+    gp_rrect(&g, 2.4f, 7.2f, 6.4f, 6.4f, 1.2f);
+    gp_end(&g);
+}
 static void g_text(surface_t *s, int x, int y, int sz, u32 c) { text_draw_center(s, font_get(FONT_SEMIBOLD), sz * 0.7f, rect_make(x, y, sz, sz), c, "A"); }
 static void g_pen(surface_t *s, int x, int y, int sz, u32 c) { glyph_pencil(s, x, y, sz, c); }
 static void g_line(surface_t *s, int x, int y, int sz, u32 c) {
@@ -288,7 +304,16 @@ static void g_line(surface_t *s, int x, int y, int sz, u32 c) {
     gp_path(&g, h, 3, false);
     gp_end(&g);
 }
-static void g_cursor(surface_t *s, int x, int y, int sz, u32 c) { float t[] = {x + sz * 0.3f, y + sz * 0.16f, x + sz * 0.74f, y + sz * 0.56f, x + sz * 0.5f, y + sz * 0.58f, x + sz * 0.36f, y + sz * 0.84f}; gfx_polygon(s, t, 4, c); }
+static void g_cursor(surface_t *s, int x, int y, int sz, u32 c) {
+    gpath_t g;
+    gp_begin(&g, s, x, y, sz, c);
+    /* seta do cursor cheia com pontas arredondadas */
+    float t[] = {4.0f, 2.2f, 12.6f, 9.4f, 8.4f, 9.8f, 5.6f, 13.6f};
+    gp_poly(&g, t, 4);
+    gp_weight(&g, 0.7f);
+    gp_path(&g, t, 4, true);
+    gp_end(&g);
+}
 
 static void paint(window_t *w, ui_t *u) {
     surface_t *s = u->s;

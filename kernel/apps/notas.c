@@ -143,10 +143,25 @@ static void first_line(const char *src, char *out, int n, int skip) {
     out[i] = 0;
 }
 
-static void g_folder(surface_t *s, int x, int y, int sz, u32 c) { gfx_round_rect_stroke(s, x + sz * 0.12f, y + sz * 0.28f, sz * 0.76f, sz * 0.52f, 2, MAX(1.2f, sz * 0.08f), c); gfx_fill(s, (int)(x + sz * 0.12f), (int)(y + sz * 0.22f), (int)(sz * 0.3f), MAX(1, (int)(sz * 0.1f)), c); }
+static void g_folder(surface_t *s, int x, int y, int sz, u32 c) { glyph_folder(s, x, y, sz, c); }
 static void g_trash(surface_t *s, int x, int y, int sz, u32 c) { glyph_sb_trash(s, x, y, sz, c); }
-static void g_check(surface_t *s, int x, int y, int sz, u32 c) { gfx_round_rect_stroke(s, x + sz * 0.18f, y + sz * 0.18f, sz * 0.64f, sz * 0.64f, sz * 0.12f, 1.5f, c); glyph_check(s, x + sz * 0.24f, y + sz * 0.24f, (int)(sz * 0.52f), c); }
-static void g_pin(surface_t *s, int x, int y, int sz, u32 c) { gfx_circle(s, x + sz * 0.5f, y + sz * 0.35f, sz * 0.2f, c); gfx_line(s, x + sz * 0.5f, y + sz * 0.5f, x + sz * 0.5f, y + sz * 0.9f, 1.5f, c); }
+static void g_check(surface_t *s, int x, int y, int sz, u32 c) {
+    gpath_t g;
+    gp_begin(&g, s, x, y, sz, c);
+    /* caixa com o visto */
+    gp_rrect(&g, 2.4f, 2.4f, 11.2f, 11.2f, 2.4f);
+    float v[] = {5.2f, 8.2f, 7.2f, 10.2f, 10.9f, 5.9f};
+    gp_path(&g, v, 3, false);
+    gp_end(&g);
+}
+static void g_pin(surface_t *s, int x, int y, int sz, u32 c) {
+    gpath_t g;
+    gp_begin(&g, s, x, y, sz, c);
+    /* alfinete: cabeça redonda e a ponta */
+    gp_disc(&g, 8.0f, 5.4f, 3.4f);
+    gp_line(&g, 8.0f, 8.6f, 8.0f, 14.4f);
+    gp_end(&g);
+}
 static void g_trashbtn(surface_t *s, int x, int y, int sz, u32 c) { glyph_sb_trash(s, x, y, sz, c); }
 
 static void paint(window_t *w, ui_t *u) {

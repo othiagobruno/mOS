@@ -240,29 +240,59 @@ static int cond_kind(int c) {
     return 2;
 }
 static void glyph_cond(surface_t *s, float x, float y, float sz, int code, bool day) {
+    /* símbolos do tempo no motor de glifos (grade de 16 = sz/2 unidades): cada camada de cor
+     * é um caminho só, então nuvem, sol e gotas não têm emenda nem borda dupla */
     int k = cond_kind(code);
-    float u = sz / 32.0f;
+    int gx = (int)x, gy = (int)y, gs = (int)sz;
     u32 sun = RGB(255, 204, 0), moon = RGB(235, 235, 245), cloud = RGB(245, 245, 250), dark_cloud = RGB(190, 195, 205);
+    gpath_t g;
     if (k == 0 || k == 1) {
-        float cx = x + (k ? 12 : 16) * u, cy = y + (k ? 12 : 16) * u, r = (k ? 6.5f : 8) * u;
+        float cx = k ? 6.0f : 8.0f, cy = k ? 6.0f : 8.0f, r = k ? 2.9f : 3.6f;
         if (day) {
-            gfx_circle(s, cx, cy, r, sun);
-            for (int i = 0; i < 8; i++) { float a = i * PI_F / 4; gfx_line(s, cx + fcos(a) * r * 1.4f, cy + fsin(a) * r * 1.4f, cx + fcos(a) * r * 1.85f, cy + fsin(a) * r * 1.85f, 1.8f * u, sun); }
+            gp_begin(&g, s, gx, gy, gs, sun);
+            gp_weight(&g, 1.15f / (16 * 0.09f));
+            gp_disc(&g, cx, cy, r);
+            for (int i = 0; i < 8; i++) {
+                float a = i * PI_F / 4, c = fcos(a), sn = fsin(a);
+                gp_line(&g, cx + c * (r + 1.5f), cy + sn * (r + 1.5f), cx + c * (r + 2.9f), cy + sn * (r + 2.9f));
+            }
+            gp_end(&g);
         } else {
-            glyph_moon(s, (int)(cx - r * 1.5f), (int)(cy - r * 1.5f), (int)(r * 3), moon);   /* lua com o recorte de verdade */
+            float d = r * 2.6f;
+            glyph_moon(s, (int)(x + (cx - d / 2) * sz / 16), (int)(y + (cy - d / 2) * sz / 16), (int)(d * sz / 16), moon);
         }
     }
     if (k >= 1) {
-        u32 cc = k >= 3 ? dark_cloud : cloud;
-        float ox = x + (k == 1 ? 4 : 2) * u, oy = y + (k == 1 ? 6 : 2) * u;
-        gfx_circle(s, ox + 11 * u, oy + 15 * u, 6 * u, cc);
-        gfx_circle(s, ox + 18 * u, oy + 12 * u, 7.5f * u, cc);
-        gfx_round_rect(s, ox + 5 * u, oy + 14 * u, 22 * u, 9 * u, 4.5f * u, cc);
+        float ox = k == 1 ? 1.6f : 0, oy = k == 1 ? 2.2f : 0;
+        gp_begin(&g, s, gx, gy, gs, k >= 3 ? dark_cloud : cloud);
+        gp_disc(&g, ox + 5.6f, oy + 8.4f, 2.9f);
+        gp_disc(&g, ox + 9.2f, oy + 6.8f, 3.7f);
+        gp_rrect_fill(&g, ox + 2.6f, oy + 7.6f, 11.0f, 4.4f, 2.2f);
+        gp_end(&g);
     }
-    if (k == 3) for (int i = 0; i < 3; i++) gfx_line(s, x + (10 + i * 6) * u, y + 26 * u, x + (8 + i * 6) * u, y + 31 * u, 1.8f * u, RGB(90, 170, 255));
-    if (k == 4) for (int i = 0; i < 3; i++) gfx_circle(s, x + (10 + i * 6) * u, y + 29 * u, 1.6f * u, RGB(255, 255, 255));
-    if (k == 5) { float b[] = {x + 16 * u, y + 22 * u, x + 12 * u, y + 29 * u, x + 15 * u, y + 29 * u, x + 13 * u, y + 34 * u, x + 20 * u, y + 26 * u, x + 17 * u, y + 26 * u}; gfx_polygon(s, b, 6, sun); }
-    if (k == 6) for (int i = 0; i < 3; i++) gfx_fill(s, (int)(x + 6 * u), (int)(y + (25 + i * 3) * u), (int)(20 * u), MAX(1, (int)(1.6f * u)), RGB(220, 220, 230));
+    if (k == 3) {
+        gp_begin(&g, s, gx, gy, gs, RGB(90, 170, 255));
+        gp_weight(&g, 1.0f / (16 * 0.09f));
+        for (int i = 0; i < 3; i++) gp_line(&g, 5.4f + i * 3, 13.2f, 4.6f + i * 3, 15.2f);
+        gp_end(&g);
+    }
+    if (k == 4) {
+        gp_begin(&g, s, gx, gy, gs, RGB(255, 255, 255));
+        for (int i = 0; i < 3; i++) gp_disc(&g, 5.0f + i * 3, 14.4f, 0.85f);
+        gp_end(&g);
+    }
+    if (k == 5) {
+        gp_begin(&g, s, gx, gy, gs, sun);
+        float b[] = {8.6f, 10.4f, 6.0f, 13.4f, 7.8f, 13.4f, 6.8f, 15.8f, 10.2f, 12.2f, 8.4f, 12.2f, 9.6f, 10.4f};
+        gp_poly(&g, b, 7);
+        gp_end(&g);
+    }
+    if (k == 6) {
+        gp_begin(&g, s, gx, gy, gs, RGB(220, 220, 230));
+        gp_weight(&g, 0.9f / (16 * 0.09f));
+        for (int i = 0; i < 3; i++) gp_line(&g, 3.4f + (i & 1), 12.6f + i * 1.5f, 12.6f + (i & 1), 12.6f + i * 1.5f);
+        gp_end(&g);
+    }
 }
 static void bg_colors(loc_t *l, u32 *top, u32 *bot) {
     int k = l->have ? cond_kind(l->code) : 1;

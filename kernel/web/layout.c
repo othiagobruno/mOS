@@ -1091,6 +1091,17 @@ static void minmax(lay_t *L, box_t *b) {
         mn = MAX(mn, c->minw + m);
         mx = MAX(mx, c->maxw + m);
     }
+    if (st->grid && b->kind == B_BLOCK && st->gcols.n && !st->gcols.rep_mode) {
+        /* grid: colunas de tamanho fixo somam; as outras contam pelo item mais largo */
+        int fixed = (int)(st->gap_col * (st->gcols.n - 1)), nflex = 0;
+        for (int i = 0; i < st->gcols.n; i++) {
+            if (st->gcols.t[i].mx.u == U_PX) fixed += (int)st->gcols.t[i].mx.v;
+            else if (st->gcols.t[i].mn.u == U_PX) { fixed += (int)st->gcols.t[i].mn.v; nflex++; }
+            else nflex++;
+        }
+        mn = nflex ? MAX(mn, fixed) : fixed;
+        mx = nflex ? fixed + mx * nflex : fixed;
+    }
     if (st->width.u == U_PX && b->kind != B_ROW) {
         int w = rl(st->width, 0) + (st->border_box ? 0 : h);
         b->minw = b->kind == B_CELL ? MAX(w, mn + h) : w;
@@ -1200,7 +1211,8 @@ static void fl_push(lay_t *L, int x, int y, int w, int h, int side) {
 static bool is_bfc(box_t *b) {
     style_t *st = b->st;
     return !b->parent || b->flt || b->abspos || b->inline_block || b->kind == B_CELL || b->kind == B_TABLE ||
-           st->clip_overflow || st->bfc || st->flex || (b->parent && b->parent->st->flex && b->parent->kind == B_BLOCK);
+           st->clip_overflow || st->bfc || st->flex || st->grid ||
+           (b->parent && (b->parent->st->flex || b->parent->st->grid) && b->parent->kind == B_BLOCK);
 }
 
 static void translate(box_t *b, int dx, int dy);
@@ -1827,6 +1839,322 @@ static int layout_flex(lay_t *L, box_t *b, int cx, int cy, int cw, int *obp) {
     return total;
 }
 
+
+/* ============================================================ grid (CSS Grid Layout 1)
+ * Posicionamento: áreas nomeadas, linhas (inclusive negativas e span) e colocação automática por linha.
+ * Trilhas: comprimento, %, fr, auto, min/max-content, minmax(), fit-content() e repeat(auto-fill/auto-fit).
+ * Simplificações: itens que cruzam várias trilhas automáticas só contam para a altura das linhas; grid-auto-flow
+ * column e dense seguem a ordem por linha. */
+#define GMAXC 64
+#define GMAXR 2048
+
+typedef struct { box_t *b; int r0, r1, c0, c1; int h, mt, mb, ml, mr; } gitem_t;
+
+static int g_def(len_t l, int avail) {
+    if (l.u == U_PX) return (int)l.v;
+    if (l.u == U_PCT) return avail >= 0 ? (int)(l.v * avail / 100.0f) : -1;
+    return -1;
+}
+
+/* expande o repeat() automático para o espaço disponível */
+static int grid_expand(const gtmpl_t *g, int avail, float gap, gtrack_t *out, int cap) {
+    if (!g->n) return 0;
+    if (!g->rep_mode) { int n = MIN(g->n, cap); memcpy(out, g->t, sizeof(gtrack_t) * (usize)n); return n; }
+    int fixed = 0, per = 0;
+    for (int i = 0; i < g->n; i++) {
+        gtrack_t t = g->t[i];
+        int s = g_def(t.mx, avail);
+        if (s < 0) s = g_def(t.mn, avail);
+        if (s < 0) s = 0;
+        if (i >= g->rep_at && i < g->rep_at + g->rep_n) per += s;
+        else fixed += s + (int)gap;
+    }
+    int k = 1;
+    if (per > 0 && avail > 0) {
+        k = (int)((avail - fixed + gap) / (per + gap * g->rep_n));
+        if (k < 1) k = 1;
+    }
+    int n = 0;
+    for (int i = 0; i < g->rep_at && n < cap; i++) out[n++] = g->t[i];
+    for (int r = 0; r < k; r++) for (int i = 0; i < g->rep_n && n < cap; i++) out[n++] = g->t[g->rep_at + i];
+    for (int i = g->rep_at + g->rep_n; i < g->n && n < cap; i++) out[n++] = g->t[i];
+    return n;
+}
+
+/* faixa [a, b) de uma linha de posicionamento num eixo com n trilhas explícitas; false se for auto */
+static bool grid_resolve(const gline_t *l, const char **areas, int ar, int ac, bool col, int n, int *a, int *b) {
+    if (l->name && areas) {
+        int lo = 1 << 20, hi = -1;
+        for (int r = 0; r < ar; r++) for (int k = 0; k < ac; k++) {
+            const char *nm = areas[r * ac + k];
+            if (!nm || strcmp(nm, l->name)) continue;
+            int i = col ? k : r;
+            lo = MIN(lo, i);
+            hi = MAX(hi, i);
+        }
+        if (hi >= 0) { *a = lo; *b = hi + 1; return true; }
+    }
+    int span = l->span > 0 ? l->span : 1;
+    if (!l->s && !l->e) return false;
+    int s = l->s > 0 ? l->s - 1 : l->s < 0 ? n + 1 + l->s : -1;
+    int e = l->e > 0 ? l->e - 1 : l->e < 0 ? n + 1 + l->e : -1;
+    if (s >= 0 && e >= 0) { if (e < s) { int t = s; s = e; e = t; } if (e == s) e = s + 1; }
+    else if (s >= 0) e = s + span;
+    else { s = e - span; }
+    if (s < 0) { e -= s; s = 0; }
+    *a = s;
+    *b = e;
+    return true;
+}
+
+static int layout_grid(lay_t *L, box_t *b, int cx, int cy, int cw, int *obp) {
+    style_t *gs = b->st;
+    float cgap = gs->gap_col, rgap = gs->gap_row;
+    *obp = cy;
+    int ni = 0;
+    for (box_t *c = b->first; c; c = c->next) { if (c->abspos) abs_defer(L, b, c, cx, cy); else ni++; }
+    if (!ni) return 0;
+    gitem_t *it = kcalloc((usize)ni, sizeof(gitem_t));
+    gtrack_t *ct = kmalloc(sizeof(gtrack_t) * GMAXC), *rt = kmalloc(sizeof(gtrack_t) * GMAXR);
+    u8 *occ = kcalloc(GMAXR, GMAXC);
+    int *cwid = kcalloc(GMAXC, sizeof(int)), *rhei = kcalloc(GMAXR, sizeof(int));
+    if (!it || !ct || !rt || !occ || !cwid || !rhei) { kfree(it); kfree(ct); kfree(rt); kfree(occ); kfree(cwid); kfree(rhei); return 0; }
+
+    /* trilhas explícitas */
+    int nc = grid_expand(&gs->gcols, cw, cgap, ct, GMAXC);
+    int defh = gs->height.u == U_PX ? (int)rl(gs->height, 0) - (gs->border_box ? vt(b) : 0) : -1;
+    int nr = grid_expand(&gs->grows, defh, rgap, rt, GMAXR);
+    for (int i = nc; i < gs->gar_c && i < GMAXC; i++) ct[i] = gs->gauto_col;
+    nc = MAX(nc, MIN(gs->gar_c, GMAXC));
+    for (int i = nr; i < gs->gar_r && i < GMAXR; i++) rt[i] = gs->gauto_row;
+    nr = MAX(nr, MIN(gs->gar_r, GMAXR));
+    int enc = nc, enr = nr;
+
+    /* posicionamento: primeiro os de linha e coluna definidas, depois os automáticos */
+    int k = 0;
+    for (box_t *c = b->first; c; c = c->next) {
+        if (c->abspos) continue;
+        gitem_t *g = &it[k++];
+        g->b = c;
+        g->r0 = g->c0 = -1;
+        if (c->kind == B_LINES) continue;
+        style_t *s = c->st;
+        int a, z;
+        if (grid_resolve(&s->gcol, gs->gareas, gs->gar_r, gs->gar_c, true, enc, &a, &z)) { g->c0 = MIN(a, GMAXC - 1); g->c1 = MIN(MAX(z, g->c0 + 1), GMAXC); }
+        if (grid_resolve(&s->grw, gs->gareas, gs->gar_r, gs->gar_c, false, enr, &a, &z)) { g->r0 = MIN(a, GMAXR - 1); g->r1 = MIN(MAX(z, g->r0 + 1), GMAXR); }
+    }
+    for (int i = 0; i < ni; i++) if (it[i].c0 >= 0) nc = MAX(nc, it[i].c1);
+    if (nc < 1) nc = 1;
+    for (int i = 0; i < ni; i++) {
+        gitem_t *g = &it[i];
+        if (g->c0 >= 0 && g->r0 >= 0) for (int r = g->r0; r < g->r1; r++) for (int q = g->c0; q < g->c1; q++) occ[r * GMAXC + q] = 1;
+    }
+    int cur_r = 0, cur_c = 0;
+    for (int i = 0; i < ni; i++) {
+        gitem_t *g = &it[i];
+        if (g->c0 >= 0 && g->r0 >= 0) continue;
+        style_t *s = g->b->kind == B_LINES ? NULL : g->b->st;
+        int cs = s && s->gcol.span > 0 && g->c0 < 0 ? s->gcol.span : 1, rs = s && s->grw.span > 0 && g->r0 < 0 ? s->grw.span : 1;
+        if (g->c0 >= 0) cs = g->c1 - g->c0;
+        if (cs > nc) cs = nc;
+        if (g->r0 >= 0) {
+            /* linha definida: primeira coluna livre nela */
+            int q = 0;
+            for (; q + cs <= nc; q++) { bool ok = true; for (int r = g->r0; r < g->r1 && ok; r++) for (int x = q; x < q + cs; x++) if (occ[r * GMAXC + x]) ok = false; if (ok) break; }
+            if (q + cs > nc) q = 0;
+            g->c0 = q; g->c1 = q + cs;
+        } else {
+            int fixc = g->c0;
+            for (int guard = 0; guard < GMAXR * 2; guard++) {
+                int q = fixc >= 0 ? fixc : cur_c;
+                if (fixc < 0 && q + cs > nc) { cur_r++; cur_c = 0; continue; }
+                if (fixc >= 0 && guard && q == fixc) {}
+                bool ok = cur_r + rs <= GMAXR;
+                for (int r = cur_r; r < cur_r + rs && ok; r++) for (int x = q; x < q + cs; x++) if (occ[r * GMAXC + x]) { ok = false; break; }
+                if (ok) { g->c0 = q; g->c1 = q + cs; g->r0 = cur_r; g->r1 = cur_r + rs; if (fixc < 0) cur_c = q + cs; break; }
+                if (fixc >= 0) cur_r++;
+                else { cur_c++; if (cur_c + cs > nc) { cur_r++; cur_c = 0; } }
+            }
+            if (g->r0 < 0) { g->r0 = MIN(cur_r, GMAXR - 1); g->r1 = g->r0 + 1; if (g->c0 < 0) { g->c0 = 0; g->c1 = cs; } }
+        }
+        for (int r = g->r0; r < g->r1; r++) for (int q = g->c0; q < g->c1; q++) occ[r * GMAXC + q] = 1;
+    }
+    for (int i = 0; i < ni; i++) nr = MAX(nr, it[i].r1);
+    for (int i = enc; i < nc; i++) ct[i] = gs->gauto_col;
+    for (int i = enr; i < nr; i++) rt[i] = gs->gauto_row;
+    /* auto-fit: trilhas repetidas vazias somem */
+    if (gs->gcols.rep_mode == 2) {
+        for (int q = 0; q < nc; q++) {
+            bool used = false;
+            for (int i = 0; i < ni && !used; i++) used = q >= it[i].c0 && q < it[i].c1;
+            if (!used && q >= gs->gcols.rep_at) ct[q] = (gtrack_t){{0, U_PX}, {0, U_PX}};
+        }
+    }
+
+    /* larguras das colunas */
+    for (int i = 0; i < ni; i++) {
+        gitem_t *g = &it[i];
+        box_t *c = g->b;
+        if (c->kind != B_LINES) { metrics(c, cw); g->ml = (int)c->m[3]; g->mr = (int)c->m[1]; g->mt = (int)c->m[0]; g->mb = (int)c->m[2]; }
+        minmax(L, c);
+    }
+    float limit[GMAXC];
+    bool isfr[GMAXC];
+    float frsum = 0;
+    int ngaps = nc > 1 ? nc - 1 : 0;
+    for (int q = 0; q < nc; q++) {
+        gtrack_t t = ct[q];
+        int mn = g_def(t.mn, cw), mx = g_def(t.mx, cw);
+        cwid[q] = mn > 0 ? mn : 0;
+        isfr[q] = t.mx.u == U_FR;
+        if (isfr[q]) frsum += t.mx.v;
+        limit[q] = mx >= 0 ? mx : isfr[q] ? 0 : -1;   /* -1: limite do conteúdo */
+        bool cmin = t.mn.u == U_AUTO || t.mn.u == U_MINC || t.mn.u == U_MAXC;
+        bool cmax = t.mx.u == U_AUTO || t.mx.u == U_MAXC || t.mx.u == U_MINC;
+        int need_min = 0, need_max = 0;
+        for (int i = 0; i < ni; i++) {
+            gitem_t *g = &it[i];
+            if (g->c0 != q || g->c1 != q + 1) continue;
+            box_t *c = g->b;
+            int m = g->ml + g->mr;
+            int imin = c->minw + m, imax = c->maxw + m;
+            if (c->kind != B_LINES && c->st->clip_overflow && t.mn.u == U_AUTO) imin = m;
+            need_min = MAX(need_min, t.mn.u == U_MAXC ? imax : imin);
+            need_max = MAX(need_max, t.mx.u == U_MINC ? imin : imax);
+        }
+        if (cmin) cwid[q] = MAX(cwid[q], need_min);
+        if (cmax && !isfr[q]) limit[q] = need_max;
+        if (limit[q] >= 0 && limit[q] < cwid[q] && !isfr[q]) limit[q] = cwid[q];
+    }
+    int used = (int)(ngaps * cgap);
+    for (int q = 0; q < nc; q++) used += cwid[q];
+    int free_ = cw - used;
+    /* cresce as não-fr até o limite, por igual */
+    for (int pass = 0; pass < 8 && free_ > 0; pass++) {
+        int cand = 0;
+        for (int q = 0; q < nc; q++) if (!isfr[q] && limit[q] > cwid[q]) cand++;
+        if (!cand) break;
+        int share = MAX(1, free_ / cand);
+        for (int q = 0; q < nc && free_ > 0; q++) if (!isfr[q] && limit[q] > cwid[q]) {
+            int add = MIN(share, (int)limit[q] - cwid[q]);
+            if (add > free_) add = free_;
+            cwid[q] += add;
+            free_ -= add;
+        }
+    }
+    if (frsum > 0) {
+        /* fr: o que sobra, proporcional, sem ficar abaixo do mínimo de cada trilha */
+        bool fixedfr[GMAXC] = {0};
+        for (int pass = 0; pass < 4; pass++) {
+            int rest = cw - (int)(ngaps * cgap);
+            float fs = 0;
+            for (int q = 0; q < nc; q++) { if (!isfr[q] || fixedfr[q]) rest -= cwid[q]; else fs += ct[q].mx.v; }
+            if (fs <= 0) break;
+            float unit = rest > 0 ? rest / (fs < 1 ? 1 : fs) : 0;
+            bool again = false;
+            for (int q = 0; q < nc; q++) if (isfr[q] && !fixedfr[q]) {
+                int want = (int)(unit * ct[q].mx.v);
+                int mn = g_def(ct[q].mn, cw);
+                int floor_ = ct[q].mn.u == U_AUTO ? cwid[q] : mn > 0 ? mn : 0;
+                if (want < floor_) { cwid[q] = floor_; fixedfr[q] = true; again = true; }
+            }
+            if (!again) { for (int q = 0; q < nc; q++) if (isfr[q] && !fixedfr[q]) cwid[q] = (int)(unit * ct[q].mx.v); break; }
+        }
+    } else if (free_ > 0 && gs->justify == FJ_START) {
+        /* justify-content normal: as trilhas auto esticam para ocupar o espaço */
+        int na = 0;
+        for (int q = 0; q < nc; q++) if (ct[q].mx.u == U_AUTO) na++;
+        if (na) for (int q = 0; q < nc; q++) if (ct[q].mx.u == U_AUTO) { int add = free_ / na; cwid[q] += add; }
+    }
+    int colx[GMAXC + 1];
+    int total = 0;
+    for (int q = 0; q < nc; q++) total += cwid[q];
+    total += (int)(ngaps * cgap);
+    int jx = 0, jgap = 0;
+    if (total < cw) {
+        int sp = cw - total;
+        if (gs->justify == FJ_CENTER) jx = sp / 2;
+        else if (gs->justify == FJ_END) jx = sp;
+        else if (gs->justify == FJ_BETWEEN && nc > 1) jgap = sp / (nc - 1);
+        else if (gs->justify == FJ_AROUND) { jgap = sp / nc; jx = jgap / 2; }
+        else if (gs->justify == FJ_EVENLY) { jgap = sp / (nc + 1); jx = jgap; }
+    }
+    colx[0] = cx + jx;
+    for (int q = 0; q < nc; q++) colx[q + 1] = colx[q] + cwid[q] + (int)cgap + jgap;
+
+    /* layout de cada item na largura da área; alturas das linhas */
+    for (int i = 0; i < ni; i++) {
+        gitem_t *g = &it[i];
+        box_t *c = g->b;
+        int aw = colx[g->c1] - colx[g->c0] - (int)cgap - jgap;
+        if (c->kind == B_LINES) { layout_lines(L, c, colx[g->c0], 0, aw, gs); g->h = c->h; continue; }
+        int js = c->st->justify_self ? c->st->justify_self : gs->justify_items;
+        bool stretch_w = c->st->width.u == U_AUTO && c->kind != B_REPLACED && (js == FA_AUTO || js == FA_STRETCH);
+        int w = stretch_w ? MAX(0, aw - g->ml - g->mr) : used_width(L, c, MAX(0, aw - g->ml - g->mr), true);
+        int x = colx[g->c0] + g->ml;
+        if (!stretch_w) {
+            int sp = aw - g->ml - g->mr - w;
+            if (js == FA_CENTER) x += sp / 2;
+            else if (js == FA_END) x += sp;
+        }
+        layout_block(L, c, x, g->mt, w);
+        g->h = c->h + g->mt + g->mb;
+    }
+    for (int r = 0; r < nr; r++) {
+        int mn = g_def(rt[r].mn, defh), mx = g_def(rt[r].mx, defh);
+        rhei[r] = mn > 0 ? mn : 0;
+        if (mx >= 0 && rt[r].mn.u != U_AUTO && rt[r].mx.u != U_FR) { rhei[r] = MAX(rhei[r], mx); continue; }
+        if (mx >= 0 && mn >= 0) { rhei[r] = mx; continue; }
+        int need = 0;
+        for (int i = 0; i < ni; i++) if (it[i].r0 == r && it[i].r1 == r + 1) need = MAX(need, it[i].h);
+        rhei[r] = MAX(rhei[r], need);
+        if (mx >= 0 && rhei[r] > mx && rt[r].mx.u != U_FR) rhei[r] = MAX(mx, mn > 0 ? mn : 0);
+    }
+    /* itens que cruzam linhas: o que faltar vai para a última linha automática da faixa */
+    for (int i = 0; i < ni; i++) {
+        gitem_t *g = &it[i];
+        if (g->r1 - g->r0 < 2) continue;
+        int sum = (int)((g->r1 - g->r0 - 1) * rgap);
+        for (int r = g->r0; r < g->r1; r++) sum += rhei[r];
+        if (sum >= g->h) continue;
+        int tgt = g->r1 - 1;
+        for (int r = g->r1 - 1; r >= g->r0; r--) if (rt[r].mx.u == U_AUTO || rt[r].mx.u == U_FR) { tgt = r; break; }
+        rhei[tgt] += g->h - sum;
+    }
+    /* linhas fr com altura definida do container */
+    if (defh >= 0) {
+        float fs = 0;
+        int rest = defh - (int)((nr > 1 ? nr - 1 : 0) * rgap);
+        for (int r = 0; r < nr; r++) { if (rt[r].mx.u == U_FR) fs += rt[r].mx.v; else rest -= rhei[r]; }
+        if (fs > 0 && rest > 0) for (int r = 0; r < nr; r++) if (rt[r].mx.u == U_FR) rhei[r] = MAX(rhei[r], (int)(rest * rt[r].mx.v / (fs < 1 ? 1 : fs)));
+    }
+    int rowy[GMAXR + 1];
+    rowy[0] = cy;
+    for (int r = 0; r < nr; r++) rowy[r + 1] = rowy[r] + rhei[r] + (int)rgap;
+    int h = nr ? rowy[nr] - cy - (int)rgap : 0;
+    int ob = cy + h;
+    for (int i = 0; i < ni; i++) {
+        gitem_t *g = &it[i];
+        box_t *c = g->b;
+        int ah = rowy[g->r1] - rowy[g->r0] - (int)rgap;
+        int ty = rowy[g->r0];
+        if (c->kind != B_LINES) {
+            int as = c->st->align_self ? c->st->align_self : gs->align_items;
+            int ih = c->h;
+            if ((as == FA_AUTO || as == FA_STRETCH) && c->st->height.u == U_AUTO && c->kind != B_REPLACED) {
+                int want = ah - g->mt - g->mb;
+                if (want > c->h) { c->h = want; c->ob = MAX(c->ob, c->y + c->h); }
+            } else if (as == FA_CENTER) ty += (ah - ih - g->mt - g->mb) / 2;
+            else if (as == FA_END) ty += ah - ih - g->mt - g->mb;
+            translate(c, 0, ty + g->mt - c->y);
+        } else translate(c, 0, ty - c->y);
+        ob = MAX(ob, c->ob);
+    }
+    kfree(it); kfree(ct); kfree(rt); kfree(occ); kfree(cwid); kfree(rhei);
+    *obp = ob;
+    return h;
+}
+
 /* ------------------------------------------------------------ position: absolute e fixed (CSS 2.1, 10.3.7 e 10.6.4) */
 static void layout_abs(lay_t *L, box_t *c, int cbx, int cby, int cbw, int cbh) {
     style_t *st = c->st;
@@ -1893,6 +2221,7 @@ static void layout_block(lay_t *L, box_t *b, int x, int y, int w) {
     if (b->kind == B_TABLE) { h = layout_table(L, b, cx, cy, cw); ob = cy + h; }
     else if (b->kind == B_REPLACED) { h = b->ih; ob = cy + h; }
     else if (st->flex && b->kind == B_BLOCK) h = layout_flex(L, b, cx, cy, cw, &ob);
+    else if (st->grid && b->kind == B_BLOCK) h = layout_grid(L, b, cx, cy, cw, &ob);
     else h = layout_children(L, b, cx, cy, cw, &ob);
     if (bfc) {
         /* a raiz de um contexto de formatação contém os floats dela (CSS 2.1, 10.6.7) */

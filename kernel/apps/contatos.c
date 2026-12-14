@@ -292,12 +292,7 @@ static void export_vcf(void) {
 }
 
 /* ------------------------------------------------------------ desenho */
-static void g_person(surface_t *s, int x, int y, int sz, u32 c) {
-    gfx_circle_stroke(s, x + sz * 0.5f, y + sz * 0.34f, sz * 0.16f, MAX(1.2f, sz * 0.08f), c);
-    /* ombros: metade de cima (o gfx_ring_arc conta do topo, no sentido horário) */
-    gfx_ring_arc(s, x + sz * 0.5f, y + sz * 0.9f, sz * 0.32f, MAX(1.2f, sz * 0.08f), 1.5f * PI_F, 2 * PI_F, c);
-    gfx_ring_arc(s, x + sz * 0.5f, y + sz * 0.9f, sz * 0.32f, MAX(1.2f, sz * 0.08f), 0, 0.5f * PI_F, c);
-}
+static void g_person(surface_t *s, int x, int y, int sz, u32 c) { glyph_person(s, x, y, sz, c); }
 static void g_group(surface_t *s, int x, int y, int sz, u32 c) {
     g_person(s, x - sz * 0.14f, y + sz * 0.04f, (int)(sz * 0.9f), c);
     g_person(s, x + sz * 0.26f, y, (int)(sz * 0.8f), c);
@@ -400,15 +395,23 @@ static void action_btn(ui_t *u, int id, int cx, int y, const char *label, glyph_
     }
 }
 static void g_msg(surface_t *s, int x, int y, int sz, u32 c) {
-    gfx_round_rect(s, x + sz * 0.1f, y + sz * 0.16f, sz * 0.8f, sz * 0.58f, sz * 0.28f, c);
-    float t[] = {x + sz * 0.24f, y + sz * 0.62f, x + sz * 0.42f, y + sz * 0.7f, x + sz * 0.18f, y + sz * 0.86f};
-    gfx_polygon(s, t, 3, c);
+    gpath_t g;
+    gp_begin(&g, s, x, y, sz, c);
+    /* balão de conversa com o rabinho embaixo à esquerda, num caminho só */
+    gp_rrect_fill(&g, 1.4f, 2.4f, 13.2f, 9.6f, 4.8f);
+    float t[] = {3.6f, 9.6f, 6.8f, 11.4f, 2.4f, 14.0f, 3.4f, 11.6f};
+    gp_poly(&g, t, 4);
+    gp_end(&g);
 }
 static void g_phone(surface_t *s, int x, int y, int sz, u32 c) { glyph_phone(s, x, y, sz, c); }
 static void g_video(surface_t *s, int x, int y, int sz, u32 c) {
-    gfx_round_rect(s, x + sz * 0.06f, y + sz * 0.28f, sz * 0.6f, sz * 0.46f, sz * 0.1f, c);
-    float t[] = {x + sz * 0.7f, y + sz * 0.5f, x + sz * 0.94f, y + sz * 0.3f, x + sz * 0.94f, y + sz * 0.72f};
-    gfx_polygon(s, t, 3, c);
+    gpath_t g;
+    gp_begin(&g, s, x, y, sz, c);
+    /* câmera: corpo arredondado e a lente em trapézio */
+    gp_rrect_fill(&g, 1.0f, 4.2f, 9.6f, 7.6f, 1.9f);
+    float t[] = {11.4f, 7.0f, 15.0f, 4.6f, 15.0f, 11.4f, 11.4f, 9.0f};
+    gp_poly(&g, t, 4);
+    gp_end(&g);
 }
 static void g_mail(surface_t *s, int x, int y, int sz, u32 c) {
     /* envelope cheio com a aba vazada de verdade */

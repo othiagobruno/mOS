@@ -264,7 +264,15 @@ static void art(surface_t *s, rect_t r, const char *seed) {
     gfx_circle(s, r.x + r.w * 0.5f, r.y + r.h * 0.5f, r.w * 0.06f, RGBA(255, 255, 255, 120));
 }
 static void g_note(surface_t *s, int x, int y, int sz, u32 c) { glyph_sb_music(s, x, y, sz, c); }
-static void g_album(surface_t *s, int x, int y, int sz, u32 c) { gfx_round_rect_stroke(s, x + sz * 0.15f, y + sz * 0.15f, sz * 0.7f, sz * 0.7f, 2, 1.5f, c); gfx_circle(s, x + sz * 0.5f, y + sz * 0.5f, sz * 0.12f, c); }
+static void g_album(surface_t *s, int x, int y, int sz, u32 c) {
+    gpath_t g;
+    gp_begin(&g, s, x, y, sz, c);
+    /* álbum: capa quadrada com o disco no meio */
+    gp_rrect(&g, 2.0f, 2.0f, 12.0f, 12.0f, 2.0f);
+    gp_circle(&g, 8.0f, 8.0f, 3.0f);
+    gp_disc(&g, 8.0f, 8.0f, 0.9f);
+    gp_end(&g);
+}
 static void g_clock(surface_t *s, int x, int y, int sz, u32 c) { glyph_sb_recents(s, x, y, sz, c); }
 static void g_list(surface_t *s, int x, int y, int sz, u32 c) { glyph_list(s, x, y, sz, c); }
 static void g_shuffle(surface_t *s, int x, int y, int sz, u32 c) {
@@ -476,6 +484,13 @@ bool musica_media_key(i32 key) {
     int act = key == KEY_PLAY ? M_PLAY : key == KEY_NEXT ? M_NEXT : key == KEY_PREV ? M_PREV : key == KEY_STOP && MU.playing ? M_PLAY : 0;
     if (!act) return false;
     return app_guard_menu(&app_musica, act);
+}
+/* "tocando agora" para a Central de Controle: título e álbum da faixa atual (NULL se nenhuma) */
+const char *musica_tocando(const char **album, bool *tocando) {
+    if (tocando) *tocando = MU.playing;
+    if (MU.cur < 0 || MU.cur >= MU.nt) return NULL;
+    if (album) *album = MU.t[MU.cur].album;
+    return MU.t[MU.cur].title;
 }
 static void icon(surface_t *s, int x, int y, int sz) { icon_musica(s, x, y, sz); }
 app_t app_musica = {.name = "Música", .exec = "musica", .draw_icon = icon, .launch = launch, .tick = tick, .on_quit = on_quit, .on_menu = on_menu,

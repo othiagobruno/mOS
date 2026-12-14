@@ -268,6 +268,7 @@ void      wm_set_cursor(int c);
 /* desktop: menubar, dock, wallpaper, notificações, busca */
 void desktop_init(void);
 void desktop_draw_background(surface_t *s, rect_t r);
+void desktop_draw_wallpaper(surface_t *s, rect_t r);   /* só o papel de parede (tela de bloqueio) */
 void desktop_draw_overlay(surface_t *s, rect_t r);
 bool desktop_handle_event(input_event_t *e);
 void desktop_tick(void);

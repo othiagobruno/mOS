@@ -5,6 +5,7 @@
 #include "tools/web_host.h"
 
 typedef struct { doc_t *d; surface_t *s; } pg_t;
+int host_write_ppm(const char *path, const u32 *px, int w, int h, int stride);
 
 static pg_t pg(const char *html, int w, int h) {
     pg_t p;
@@ -242,5 +243,71 @@ WEB_HOST_CASE(background_image_svg_repetido) {
     CHECK(px(&p, 2, 5) == 0xFF0000 && px(&p, 7, 5) == 0xFFFFFF && px(&p, 12, 5) == 0xFF0000,
           "ladrilhos em x: %06x %06x %06x", px(&p, 2, 5), px(&p, 7, 5), px(&p, 12, 5));
     CHECK(px(&p, 45, 5) == 0xFFFFFF, "fora da caixa: %06x", px(&p, 45, 5));
+    pg_free(&p);
+}
+
+/* ------------------------------------------------------------ grid */
+WEB_HOST_CASE(grid_colunas_fr_e_gap) {
+    pg_t p = FLEXPG("<div style='display:grid;grid-template-columns:100px 1fr 2fr;gap:10px'>"
+                    "<div class=r style='height:10px'></div><div class=g style='height:10px'></div><div class=b style='height:10px'></div>"
+                    "<div class=b style='height:20px'></div></div><div class=r style='height:5px'></div>");
+    /* 300 - 100 - 20 = 180: 60 e 120 */
+    CHECK(px(&p, 50, 5) == 0xFF0000 && px(&p, 105, 5) == 0xFFFFFF, "coluna fixa e gap: %06x %06x", px(&p, 50, 5), px(&p, 105, 5));
+    CHECK(px(&p, 140, 5) == 0x00FF00 && px(&p, 175, 5) == 0xFFFFFF, "1fr = 60px: %06x %06x", px(&p, 140, 5), px(&p, 175, 5));
+    CHECK(px(&p, 290, 5) == 0x0000FF, "2fr = 120px: %06x", px(&p, 290, 5));
+    CHECK(px(&p, 50, 25) == 0x0000FF, "segunda linha automática: %06x", px(&p, 50, 25));
+    CHECK(px(&p, 150, 22) == 0xFFFFFF, "linha da altura do maior item, item estica: %06x", px(&p, 150, 22));
+    CHECK(px(&p, 50, 42) == 0xFF0000, "depois do grid (10 + 10 + 20): %06x", px(&p, 50, 42));
+    pg_free(&p);
+}
+
+WEB_HOST_CASE(grid_areas_e_linhas) {
+    pg_t p = FLEXPG("<style>.gr{display:grid;grid-template:'top top' 20px 'side main' 30px / 50px minmax(0,1fr);"
+                    "grid-template-areas:'top top' 'side main'}</style>"
+                    "<div class=gr><div class=b style='grid-area:main'></div><div class=r style='grid-area:top'></div>"
+                    "<div class=g style='grid-area:side'></div></div>"
+                    "<div style='display:grid;grid-template-columns:repeat(3,1fr)'><div class=r style='grid-column:2 / -1;height:10px'></div></div>"
+                    "<div style='display:grid;grid-template-columns:repeat(auto-fill,minmax(100px,1fr))'>"
+                    "<div class=r style='height:10px'></div><div class=g style='height:10px'></div><div class=b style='height:10px'></div>"
+                    "<div class=r style='height:10px'></div></div>");
+    CHECK(px(&p, 200, 10) == 0xFF0000, "top cruza as duas colunas: %06x", px(&p, 200, 10));
+    CHECK(px(&p, 20, 35) == 0x00FF00 && px(&p, 200, 35) == 0x0000FF, "side e main: %06x %06x", px(&p, 20, 35), px(&p, 200, 35));
+    CHECK(px(&p, 50, 55) == 0xFFFFFF && px(&p, 150, 55) == 0xFF0000 && px(&p, 290, 55) == 0xFF0000, "grid-column 2 / -1: %06x %06x %06x",
+          px(&p, 50, 55), px(&p, 150, 55), px(&p, 290, 55));
+    /* 300px cabe 3 colunas de 100: o quarto item desce */
+    CHECK(px(&p, 50, 65) == 0xFF0000 && px(&p, 150, 65) == 0x00FF00 && px(&p, 250, 65) == 0x0000FF, "auto-fill 3 colunas: %06x %06x %06x",
+          px(&p, 50, 65), px(&p, 150, 65), px(&p, 250, 65));
+    CHECK(px(&p, 50, 75) == 0xFF0000, "quarto item na linha seguinte: %06x", px(&p, 50, 75));
+    pg_free(&p);
+}
+
+/* ------------------------------------------------------------ página real (manual)
+ * WEB_HOST_PAGE=<arquivo.html> [WEB_HOST_W=1280] [WEB_HOST_H=900] [WEB_HOST_PPM=<saída.ppm>]: faz o layout e grava o quadro.
+ * Sem WEB_HOST_PAGE o caso não faz nada. Serve para olhar sites salvos (com o CSS em <style>) em várias larguras. */
+WEB_HOST_CASE(pagina_salva) {
+    const char *f = getenv("WEB_HOST_PAGE");
+    if (!f) return;
+    usize n = 0;
+    char *buf = (char *)host_read_file(f, &n);
+    CHECK(buf != NULL, "abrir %s", f);
+    if (!buf) return;
+    int w = getenv("WEB_HOST_W") ? atoi(getenv("WEB_HOST_W")) : 1280, h = getenv("WEB_HOST_H") ? atoi(getenv("WEB_HOST_H")) : 900;
+    const char *base = getenv("WEB_HOST_BASE") ? getenv("WEB_HOST_BASE") : "https://pt.wikipedia.org/wiki/Brasil";
+    pg_t p;
+    p.d = doc_parse(buf, n, base);
+    extern int web_host_verbose;
+    web_host_verbose = getenv("WEB_HOST_VERBOSE") != NULL;
+    doc_layout(p.d, w, h, 1.0f);
+    web_host_verbose = 0;
+    host_printf("  pagina_salva: layout %d x %d, altura %d, %u ms\n", w, h, p.d->height, p.d->layout_ms);
+    p.s = surface_new(w, h);
+    ui_t u;
+    memset(&u, 0, sizeof u);
+    u.s = p.s;
+    u.cw = w; u.ch = h;
+    int scroll = getenv("WEB_HOST_SCROLL") ? atoi(getenv("WEB_HOST_SCROLL")) : 0;
+    doc_paint(p.d, &u, rect_make(0, 0, w, h), scroll, NULL);
+    const char *o = getenv("WEB_HOST_PPM");
+    if (o) host_write_ppm(o, p.s->px, p.s->w, p.s->h, p.s->stride);
     pg_free(&p);
 }

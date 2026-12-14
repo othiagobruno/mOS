@@ -146,30 +146,36 @@ static const char *view_name(int v) { return R.search[0] ? "Resultados" : v >= 0
 
 /* ------------------------------------------------------------ glifos */
 static void g_list(surface_t *s, int x, int y, int sz, u32 c) {
+    gpath_t g;
+    gp_begin(&g, s, x, y, sz, c);
     for (int i = 0; i < 3; i++) {
-        float yy = y + sz * (0.28f + i * 0.22f);
-        gfx_circle(s, x + sz * 0.28f, yy, sz * 0.06f, c);
-        gfx_fill(s, (int)(x + sz * 0.42f), (int)(yy - sz * 0.04f), (int)(sz * 0.36f), MAX(1, (int)(sz * 0.08f)), c);
+        float yy = 4.0f + i * 4.0f;
+        gp_disc(&g, 3.6f, yy, 1.15f);
+        gp_line(&g, 7.0f, yy, 13.6f, yy);
     }
+    gp_end(&g);
 }
 static void g_flag(surface_t *s, int x, int y, int sz, u32 c) {
-    gfx_line(s, x + sz * 0.3f, y + sz * 0.18f, x + sz * 0.3f, y + sz * 0.86f, MAX(1.2f, sz * 0.09f), c);
-    float f[] = {x + sz * 0.3f, y + sz * 0.18f, x + sz * 0.78f, y + sz * 0.32f, x + sz * 0.3f, y + sz * 0.5f};
-    gfx_polygon(s, f, 3, c);
+    gpath_t g;
+    gp_begin(&g, s, x, y, sz, c);
+    /* bandeira: mastro e pano ondulado cheio */
+    gp_line(&g, 3.6f, 2.4f, 3.6f, 14.0f);
+    float f[] = {3.6f, 2.6f, 7.0f, 1.8f, 9.6f, 3.4f, 13.0f, 2.6f, 13.0f, 9.0f, 9.6f, 9.8f, 7.0f, 8.2f, 3.6f, 9.0f};
+    gp_poly(&g, f, 8);
+    gp_end(&g);
 }
-static void g_cal(surface_t *s, int x, int y, int sz, u32 c) {
-    gfx_round_rect_stroke(s, x + sz * 0.18f, y + sz * 0.24f, sz * 0.64f, sz * 0.58f, sz * 0.1f, MAX(1.2f, sz * 0.08f), c);
-    gfx_fill(s, (int)(x + sz * 0.18f), (int)(y + sz * 0.36f), (int)(sz * 0.64f), MAX(1, (int)(sz * 0.08f)), c);
-}
+static void g_cal(surface_t *s, int x, int y, int sz, u32 c) { glyph_calendar(s, x, y, sz, c); }
 static void g_tray(surface_t *s, int x, int y, int sz, u32 c) {
-    gfx_round_rect_stroke(s, x + sz * 0.16f, y + sz * 0.3f, sz * 0.68f, sz * 0.48f, sz * 0.08f, MAX(1.2f, sz * 0.08f), c);
-    gfx_fill(s, (int)(x + sz * 0.16f), (int)(y + sz * 0.55f), (int)(sz * 0.68f), MAX(1, (int)(sz * 0.08f)), c);
+    gpath_t g;
+    gp_begin(&g, s, x, y, sz, c);
+    /* bandeja de entrada: caixa com o recorte do meio */
+    float o[] = {1.8f, 9.0f, 4.2f, 3.0f, 11.8f, 3.0f, 14.2f, 9.0f, 14.2f, 12.0f, 13.0f, 13.2f, 3.0f, 13.2f, 1.8f, 12.0f};
+    gp_path(&g, o, 8, true);
+    float m[] = {1.8f, 9.0f, 5.4f, 9.0f, 6.4f, 10.6f, 9.6f, 10.6f, 10.6f, 9.0f, 14.2f, 9.0f};
+    gp_path(&g, m, 6, false);
+    gp_end(&g);
 }
-static void g_info(surface_t *s, int x, int y, int sz, u32 c) {
-    gfx_circle_stroke(s, x + sz / 2.0f, y + sz / 2.0f, sz * 0.42f, MAX(1.2f, sz * 0.08f), c);
-    gfx_fill(s, x + sz / 2 - 1, (int)(y + sz * 0.44f), 2, (int)(sz * 0.3f), c);
-    gfx_circle(s, x + sz / 2.0f, y + sz * 0.3f, sz * 0.07f, c);
-}
+static void g_info(surface_t *s, int x, int y, int sz, u32 c) { glyph_info(s, x, y, sz, c); }
 static void smart_glyph(int i, surface_t *s, int x, int y, int sz, u32 c) {
     if (i == 0) { g_cal(s, x, y, sz, c); char d[4]; int yy, mm, dd; kit_today(&yy, &mm, &dd); snprintf(d, 4, "%d", dd);
                   text_draw_center(s, font_get(FONT_BOLD), sz * 0.36f, rect_make(x, (int)(y + sz * 0.36f), sz, (int)(sz * 0.44f)), c, d); }

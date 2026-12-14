@@ -149,8 +149,18 @@ static void open_in(window_t *w, pv_t *v, const char *path) {
 }
 
 static void g_pen(surface_t *s, int x, int y, int sz, u32 c) { glyph_pencil(s, x, y, sz, c); }
-static void g_rect(surface_t *s, int x, int y, int sz, u32 c) { gfx_round_rect_stroke(s, x + sz * 0.18f, y + sz * 0.28f, sz * 0.64f, sz * 0.44f, 2, 1.5f, c); }
-static void g_ell(surface_t *s, int x, int y, int sz, u32 c) { gfx_circle_stroke(s, x + sz * 0.5f, y + sz * 0.5f, sz * 0.3f, 1.5f, c); }
+static void g_rect(surface_t *s, int x, int y, int sz, u32 c) {
+    gpath_t g;
+    gp_begin(&g, s, x, y, sz, c);
+    gp_rrect(&g, 2.6f, 4.4f, 10.8f, 7.2f, 1.4f);
+    gp_end(&g);
+}
+static void g_ell(surface_t *s, int x, int y, int sz, u32 c) {
+    gpath_t g;
+    gp_begin(&g, s, x, y, sz, c);
+    gp_circle(&g, 8.0f, 8.0f, 5.0f);
+    gp_end(&g);
+}
 static void g_arrow(surface_t *s, int x, int y, int sz, u32 c) {
     /* seta na diagonal: haste e ponta num traço só (motor de glifos) */
     gpath_t g;

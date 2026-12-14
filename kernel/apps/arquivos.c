@@ -368,31 +368,6 @@ static void fmt_size(usize b, char *o, int n) {
     else snprintf(o, n, "%.1f MB", b / 1e6);
 }
 
-static void sidebar_glyph_folder(surface_t *s, int x, int y, int sz, u32 c) {
-    gfx_round_rect_stroke(s, x + 1, y + 4, sz - 2, sz - 6, 2, 1.4f, c);
-    gfx_line(s, x + 1.5f, y + 4, x + sz * 0.45f, y + 4, 2.4f, c);
-}
-static void sidebar_glyph_app(surface_t *s, int x, int y, int sz, u32 c) {
-    float cx = x + sz / 2.0f;
-    gfx_line(s, cx - 5, y + sz - 2, cx, y + 2, 1.5f, c);
-    gfx_line(s, cx + 5, y + sz - 2, cx, y + 2, 1.5f, c);
-    gfx_line(s, cx - 3, y + sz * 0.62f, cx + 3, y + sz * 0.62f, 1.5f, c);
-}
-static void sidebar_glyph_disk(surface_t *s, int x, int y, int sz, u32 c) {
-    gfx_round_rect_stroke(s, x + 1, y + 4, sz - 2, sz - 8, 2, 1.4f, c);
-    gfx_circle(s, x + sz - 5, y + sz - 7, 1.2f, c);
-}
-static void sidebar_glyph_trash(surface_t *s, int x, int y, int sz, u32 c) {
-    gfx_line(s, x + 2, y + 4, x + sz - 2, y + 4, 1.4f, c);
-    gfx_round_rect_stroke(s, x + 4, y + 5, sz - 8, sz - 6, 1.5f, 1.4f, c);
-}
-static void sidebar_glyph_dl(surface_t *s, int x, int y, int sz, u32 c) {
-    gfx_circle_stroke(s, x + sz / 2.0f, y + sz / 2.0f, sz / 2.0f - 1, 1.4f, c);
-    gfx_line(s, x + sz / 2.0f, y + 4, x + sz / 2.0f, y + sz - 5, 1.4f, c);
-    gfx_line(s, x + sz / 2.0f - 3, y + sz - 8, x + sz / 2.0f, y + sz - 5, 1.4f, c);
-    gfx_line(s, x + sz / 2.0f + 3, y + sz - 8, x + sz / 2.0f, y + sz - 5, 1.4f, c);
-}
-
 /* concatena com limite (o kernel não tem strncat) */
 static void path_append(char *dst, usize cap, const char *src) {
     usize l = strlen(dst);

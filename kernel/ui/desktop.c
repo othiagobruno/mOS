@@ -1832,11 +1832,11 @@ static void draw_desktop_widgets(surface_t *s, rect_t D) {
     for (int i = 0; i < 2; i++) {
         rect_t r = widget_rect(i);
         if (rect_empty(rect_intersect(r, rect_inset(D, -40)))) continue;
-        gfx_shadow(s, r.x, r.y, r.w, r.h, 24, 18, T.dark ? 110 : 60, 6);
+        gfx_shadow(s, r.x, r.y, r.w, r.h, 24, 18, T.dark ? 50 : 30, 6);
         gfx_glass(s, r.x, r.y, r.w, r.h, 24, &G[GLASS_WIDGET]);
         /* contorno: fio claro por dentro (a borda "acesa" do print) e fio escuro por fora */
-        gfx_round_rect_stroke(s, r.x + 0.5f, r.y + 0.5f, r.w - 1, r.h - 1, 23.5f, 1, RGBA(255, 255, 255, 70));
-        gfx_round_rect_stroke(s, r.x - 0.5f, r.y - 0.5f, r.w + 1, r.h + 1, 24.5f, 1, RGBA(0, 0, 0, 40));
+        /* vidro fosco plano: só um fio claro bem discreto no contorno, sem a borda acesa do vidro líquido */
+        gfx_round_rect_stroke(s, r.x + 0.5f, r.y + 0.5f, r.w - 1, r.h - 1, 23.5f, 1, RGBA(255, 255, 255, T.dark ? 22 : 18));
         if (i == 0) widget_clock(s, r); else widget_calendar(s, r);
     }
 }
@@ -2764,130 +2764,244 @@ static bool sd_mouse(int x, int y, bool lp, bool lr) {
     return true;
 }
 
-/* ============================================================ Central de Controle */
-enum { CC_NET, CC_BT, CC_DARK, CC_MAGNIFY, CC_STAGE, CC_FOCUS, CC_ACCENT, CC_SOUND, CC_DOCKSIZE, CC_GLASS, CC_N };
-#define CC_W 332
-#define CC_PAD 14
-
+/* ============================================================ Central de Controle
+ * Como a do macOS 26/27: sem painel por trás, só módulos de vidro soltos numa grade de 4 colunas
+ * (pílulas de 2 colunas com o ícone num círculo, botões redondos, um bloco 2x2 e controles deslizantes
+ * na largura toda). Cada módulo liga uma função real do mOS. */
+enum { CC_NET, CC_BT, CC_MEDIA, CC_STAGE, CC_MAGNIFY, CC_WIDGETS, CC_DARK, CC_REDUZ, CC_FOCUS, CC_SOUND, CC_GLASS, CC_EDIT, CC_N };
+#define CC_U 62                      /* lado da célula */
+#define CC_G 12                      /* espaço entre módulos */
+#define CC_W (4 * CC_U + 3 * CC_G)
+#define CC_SH 66                     /* altura dos controles deslizantes */
+#define CC_H (4 * (CC_U + CC_G) + 2 * (CC_SH + CC_G) + 2 + 26)
 
 static rect_t cc_rect(void) {
-    int w = MIN(CC_W, SW - 16), h = CC_PAD * 2 + 64 * 4 + 70 * 3 + 10 * 6;
-    int x = SW - w - 8;
+    int w = CC_W, h = CC_H;
+    int x = SW - w - 10;
     for (int i = 0; i < nstatus; i++) if (status[i].title == TITLE_CC) x = status[i].x + status[i].w - w;
     x = CLAMP(x, 8, SW - w - 8);
-    return rect_make(x, MENUBAR_H + 6, w, MIN(h, SH - MENUBAR_H - 16));
+    return rect_make(x, MENUBAR_H + 8, w, MIN(h, SH - MENUBAR_H - 16));
+}
+
+static rect_t cc_cell(int col, int row, int cw, int rh) {
+    rect_t p = cc_rect();
+    return rect_make(p.x + col * (CC_U + CC_G), p.y + row * (CC_U + CC_G), cw * CC_U + (cw - 1) * CC_G, rh * CC_U + (rh - 1) * CC_G);
 }
 
 static rect_t cc_item(int i) {
     rect_t p = cc_rect();
-    int iw = p.w - 2 * CC_PAD, half = (iw - 10) / 2;
-    int x = p.x + CC_PAD, y = p.y + CC_PAD;
+    int ys = p.y + 4 * (CC_U + CC_G);
     switch (i) {
-    case CC_NET: return rect_make(x, y, half, 64);
-    case CC_BT: return rect_make(x + half + 10, y, iw - half - 10, 64);
-    case CC_DARK: return rect_make(x, y + 74, half, 64);
-    case CC_MAGNIFY: return rect_make(x + half + 10, y + 74, iw - half - 10, 64);
-    case CC_STAGE: return rect_make(x, y + 148, half, 64);
-    case CC_FOCUS: return rect_make(x + half + 10, y + 148, iw - half - 10, 64);
-    case CC_ACCENT: return rect_make(x, y + 222, iw, 64);
-    case CC_SOUND: return rect_make(x, y + 296, iw, 70);
-    case CC_DOCKSIZE: return rect_make(x, y + 376, iw, 70);
-    default: return rect_make(x, y + 456, iw, 70);
+    case CC_NET: return cc_cell(0, 0, 2, 1);
+    case CC_BT: return cc_cell(0, 1, 2, 1);
+    case CC_MEDIA: return cc_cell(2, 0, 2, 2);
+    case CC_STAGE: return cc_cell(0, 2, 2, 1);
+    case CC_MAGNIFY: return cc_cell(2, 2, 1, 1);
+    case CC_WIDGETS: return cc_cell(3, 2, 1, 1);
+    case CC_DARK: return cc_cell(0, 3, 1, 1);
+    case CC_REDUZ: return cc_cell(1, 3, 1, 1);
+    case CC_FOCUS: return cc_cell(2, 3, 2, 1);
+    case CC_SOUND: return rect_make(p.x, ys, p.w, CC_SH);
+    case CC_GLASS: return rect_make(p.x, ys + CC_SH + CC_G, p.w, CC_SH);
+    default: return rect_make(p.x + (p.w - 132) / 2, ys + 2 * (CC_SH + CC_G) + 2, 132, 26);
     }
 }
 
-static rect_t cc_slider_track(int i) { rect_t m = cc_item(i); return rect_make(m.x + 18, m.y + 38, m.w - 36, 22); }
-static rect_t cc_accent_dot(int k) {
-    rect_t m = cc_item(CC_ACCENT);
-    int step = (m.w - 36) / 8;
-    return rect_make(m.x + 18 + k * step + (step - 22) / 2, m.y + 32, 22, 22);
+/* trilho do controle deslizante: entre o ícone pequeno (esquerda) e o grande (direita) */
+static rect_t cc_slider_track(int i) { rect_t m = cc_item(i); return rect_make(m.x + 44, m.y + 34, m.w - 88, 24); }
+/* botões do bloco de mídia: anterior, tocar/pausar, seguinte */
+static rect_t cc_media_btn(int k) {
+    rect_t m = cc_item(CC_MEDIA);
+    int bw = 34, gap = (m.w - 3 * bw) / 4;
+    return rect_make(m.x + gap + k * (bw + gap), m.y + m.h - 44, bw, 30);
+}
+/* triângulo de "tocar" e setas duplas, desenhados com linhas grossas */
+static void cc_tri(surface_t *s, float x, float y, float h, bool esq, u32 c) {
+    float d = esq ? -1 : 1;
+    for (int k = 0; k <= (int)(h * 0.85f); k++) {
+        float t = k / (h * 0.85f), half = h / 2 * (1 - t);
+        float xx = x + d * k;
+        gfx_line(s, xx, y + h / 2 - half, xx, y + h / 2 + half, 1.2f, c);
+    }
 }
 
-/* bloco de vidro aninhado (o fundo dele já é o vidro da Central) */
+/* módulo de vidro; com o mouse em cima a tinta fica um pouco mais forte */
 static void cc_module(surface_t *s, rect_t r, float rad, bool hover) {
     glass_t g = G[GLASS_CONTROL];
     if (hover) g.tint = WITH_ALPHA(g.tint, MIN(255, (int)C_A(g.tint) + 40));
+    gfx_shadow(s, r.x, r.y, r.w, r.h, rad, 14, T.dark ? 60 : 26, 4);
     gfx_glass(s, r.x, r.y, r.w, r.h, rad, &g);
 }
+static bool cc_hover(rect_t r) { return rect_contains(r, wm_mouse_x(), wm_mouse_y()); }
 
+/* pílula de 2 colunas: círculo com o ícone (cor de destaque quando ligado), título e estado */
 static void cc_tile(surface_t *s, int idx, const char *title, const char *sub, bool on, void (*glyph)(surface_t *, int, int, int, u32)) {
     rect_t r = cc_item(idx);
-    bool hov = rect_contains(r, wm_mouse_x(), wm_mouse_y());
-    cc_module(s, r, r.h / 2.0f, hov);
-    float cx = r.x + 32, cy = r.y + r.h / 2.0f;
-    if (on) { gfx_circle(s, cx, cy, 19, RGB(255, 255, 255)); gfx_specular_rim(s, cx - 19, cy - 19, 38, 38, 19, 120); }
-    else glass_capsule_fill(s, cx - 19, cy - 19, 38, 38, 19, T.glass_fill_hi, T.dark ? 90 : 200);
-    glyph(s, (int)cx - 9, (int)cy - 9, 18, on ? T.accent : T.glass_text);
+    cc_module(s, r, r.h / 2.0f, cc_hover(r));
+    float cx = r.x + r.h / 2.0f, cy = r.y + r.h / 2.0f, cr = 20;
+    /* ligado: disco branco com o símbolo na cor de destaque, como no macOS 26 */
+    if (on) { gfx_circle(s, cx, cy, cr, RGB(255, 255, 255)); gfx_specular_rim(s, cx - cr, cy - cr, 2 * cr, 2 * cr, cr, 120); }
+    else glass_capsule_fill(s, cx - cr, cy - cr, 2 * cr, 2 * cr, cr, T.glass_fill_hi, T.dark ? 90 : 200);
+    glyph(s, (int)cx - 11, (int)cy - 11, 22, on ? T.accent : T.glass_text);
     font_t *fb = font_get(FONT_SEMIBOLD), *fr = font_get(FONT_REGULAR);
-    text_draw_ellipsis(s, fb, 13, r.x + 60, r.y + 28, r.w - 68, T.glass_text, title);
-    text_draw_ellipsis(s, fr, 11.5f, r.x + 60, r.y + 45, r.w - 68, T.glass_text2, sub);
+    text_draw_ellipsis(s, fb, 13, r.x + r.h - 2, r.y + 27, r.w - r.h - 6, T.glass_text, title);
+    text_draw_ellipsis(s, fr, 11.5f, r.x + r.h - 2, r.y + 43, r.w - r.h - 6, T.glass_text2, sub);
+}
+
+/* botão redondo de uma célula: ligado, vira um disco branco com o símbolo escuro */
+static void cc_round(surface_t *s, int idx, bool on, void (*glyph)(surface_t *, int, int, int, u32)) {
+    rect_t r = cc_item(idx);
+    float cx = r.x + r.w / 2.0f, cy = r.y + r.h / 2.0f, rad = r.w / 2.0f;
+    if (on) {
+        gfx_shadow(s, r.x, r.y, r.w, r.h, rad, 14, T.dark ? 60 : 26, 4);
+        gfx_circle(s, cx, cy, rad, RGB(255, 255, 255));
+        gfx_specular_rim(s, r.x, r.y, r.w, r.h, rad, 120);
+    } else cc_module(s, r, rad, cc_hover(r));
+    glyph(s, (int)(cx - 13), (int)(cy - 13), 26, on ? RGB(28, 28, 32) : T.glass_text);
 }
 
 static void g_net(surface_t *s, int x, int y, int sz, u32 c) { if (net_link_up()) glyph_ethernet(s, x, y, sz, c); else glyph_wifi(s, x, y, sz, c, 0); }
-static void g_moon(surface_t *s, int x, int y, int sz, u32 c) { glyph_moon(s, x, y, sz, c); }
+/* símbolos da Central no motor de glifos (grade de 16, um caminho por símbolo) */
 static void g_moon_tile(surface_t *s, int x, int y, int sz, u32 c) {
-    /* meio círculo preenchido: aparência claro/escuro */
-    gfx_circle_stroke(s, x + sz / 2.0f, y + sz / 2.0f, sz * 0.45f, 1.6f, c);
-    gfx_ring_arc(s, x + sz / 2.0f, y + sz / 2.0f, sz * 0.45f, sz * 0.45f, PI_F, 2 * PI_F, c);
+    /* aparência: anel com a metade esquerda cheia */
+    gpath_t g;
+    gp_begin(&g, s, x, y, sz, c);
+    gp_weight(&g, 1.5f / (16 * 0.09f));
+    gp_circle(&g, 8, 8, 6.2f);
+    float h[2 * 14];
+    for (int i = 0; i < 13; i++) { float a = (90 + 15 * i) * PI_F / 180; h[2 * i] = 8 + fcos(a) * 4.4f; h[2 * i + 1] = 8 + fsin(a) * 4.4f; }
+    gp_poly(&g, h, 13);
+    gp_end(&g);
 }
 static void g_dockmag(surface_t *s, int x, int y, int sz, u32 c) {
-    gfx_round_rect(s, x, y + sz * 0.62f, sz, sz * 0.3f, 3, c);
-    gfx_round_rect(s, x + sz * 0.3f, y + sz * 0.05f, sz * 0.4f, sz * 0.4f, 3, c);
+    /* ampliação do Dock: barra do Dock e um ícone maior saltando dela */
+    gpath_t g;
+    gp_begin(&g, s, x, y, sz, c);
+    gp_weight(&g, 1.4f / (16 * 0.09f));
+    gp_rrect(&g, 1.6f, 9.6f, 12.8f, 4.0f, 1.6f);
+    gp_rrect_fill(&g, 5.2f, 2.2f, 5.6f, 5.6f, 1.5f);
+    gp_end(&g);
 }
-
-/* Stage Manager: retângulo central com três tracinhos à esquerda */
+static void g_widgets(surface_t *s, int x, int y, int sz, u32 c) {
+    /* widgets da mesa: um bloco largo e dois pequenos */
+    gpath_t g;
+    gp_begin(&g, s, x, y, sz, c);
+    gp_weight(&g, 1.4f / (16 * 0.09f));
+    gp_rrect(&g, 1.8f, 2.0f, 12.4f, 5.0f, 1.4f);
+    gp_rrect(&g, 1.8f, 9.0f, 5.2f, 5.0f, 1.4f);
+    gp_rrect(&g, 9.0f, 9.0f, 5.2f, 5.0f, 1.4f);
+    gp_end(&g);
+}
+static void g_reduz(surface_t *s, int x, int y, int sz, u32 c) {
+    /* reduzir transparência: cartão com a faixa de baixo cheia (opaco) */
+    gpath_t g;
+    gp_begin(&g, s, x, y, sz, c);
+    gp_weight(&g, 1.4f / (16 * 0.09f));
+    gp_rrect(&g, 1.6f, 3.0f, 12.8f, 10.0f, 2.0f);
+    gp_rrect_fill(&g, 4.2f, 8.6f, 7.6f, 2.0f, 1.0f);
+    gp_end(&g);
+}
+/* Stage Manager: três tracinhos à esquerda e a janela da frente */
 static void g_stage(surface_t *s, int x, int y, int sz, u32 c) {
-    gfx_round_rect_stroke(s, x + sz * 0.32f, y + sz * 0.16f, sz * 0.66f, sz * 0.68f, 2.5f, 1.5f, c);
-    for (int i = 0; i < 3; i++) gfx_round_rect(s, x, y + sz * (0.2f + i * 0.24f), sz * 0.2f, sz * 0.14f, 1.5f, c);
+    gpath_t g;
+    gp_begin(&g, s, x, y, sz, c);
+    gp_weight(&g, 1.4f / (16 * 0.09f));
+    gp_rrect(&g, 5.4f, 3.0f, 9.2f, 10.0f, 1.8f);
+    for (int i = 0; i < 3; i++) gp_rrect_fill(&g, 1.2f, 3.2f + i * 3.6f, 2.4f, 2.4f, 0.6f);
+    gp_end(&g);
 }
 /* Foco: lua crescente */
 void glyph_focus_moon(surface_t *s, int x, int y, int sz, u32 c) { glyph_moon(s, x, y, sz, c); }
 
-static void cc_slider(surface_t *s, int idx, const char *title, float v, void (*icon)(surface_t *, int, int, int, u32)) {
+static void cc_speaker_lo(surface_t *s, int x, int y, int sz, u32 c) { glyph_speaker(s, x, y, sz, c, 0); }
+static void cc_speaker_hi(surface_t *s, int x, int y, int sz, u32 c) { glyph_speaker(s, x, y, sz, c, 3); }
+/* vidro: gota vazada (transparente) e gota cheia (opaco) */
+static void cc_gota(surface_t *s, int x, int y, int sz, u32 c, bool cheia) {
+    gpath_t g;
+    gp_begin(&g, s, x, y, sz, c);
+    gp_weight(&g, 1.4f / (16 * 0.09f));
+    float d[2 * 16];
+    int k = 0;
+    for (int i = 0; i <= 12; i++) { float a = (-30 + 240.0f * i / 12) * PI_F / 180; d[k++] = 8 + fcos(a) * 5.0f; d[k++] = 9.8f + fsin(a) * 5.0f; }
+    d[k++] = 8; d[k++] = 1.4f;
+    if (cheia) gp_poly(&g, d, k / 2);
+    gp_path(&g, d, k / 2, true);
+    gp_end(&g);
+}
+static void cc_vidro_lo(surface_t *s, int x, int y, int sz, u32 c) { cc_gota(s, x, y, sz, c, false); }
+static void cc_vidro_hi(surface_t *s, int x, int y, int sz, u32 c) { cc_gota(s, x, y, sz, c, true); }
+
+/* controle deslizante da largura toda: título, trilho fino e um ícone em cada ponta */
+static void cc_slider(surface_t *s, int idx, const char *title, float v,
+                      void (*lo)(surface_t *, int, int, int, u32), void (*hi)(surface_t *, int, int, int, u32)) {
     rect_t m = cc_item(idx);
-    cc_module(s, m, 22, false);
+    cc_module(s, m, 24, false);
     text_draw(s, font_get(FONT_SEMIBOLD), 13, m.x + 18, m.y + 24, T.glass_text, title);
     rect_t t = cc_slider_track(idx);
     float cy = t.y + t.h / 2.0f;
-    /* trilho grosso estilo vidro, preenchido em branco como nos controles do sistema */
-    gfx_round_rect(s, t.x, cy - 8, t.w, 16, 8, T.dark ? RGBA(255, 255, 255, 30) : RGBA(0, 0, 0, 22));
-    float fw = 16 + (t.w - 16) * CLAMP(v, 0.0f, 1.0f);
-    gfx_round_rect(s, t.x, cy - 8, fw, 16, 8, T.dark ? RGBA(255, 255, 255, 235) : RGB(255, 255, 255));
-    gfx_specular_rim(s, t.x, cy - 8, t.w, 16, 8, T.dark ? 70 : 160);
-    if (icon) icon(s, t.x + 4, (int)cy - 6, 12, RGB(90, 90, 96));
+    gfx_round_rect(s, t.x, cy - 3, t.w, 6, 3, T.dark ? RGBA(255, 255, 255, 46) : RGBA(0, 0, 0, 34));
+    float fw = 6 + (t.w - 6) * CLAMP(v, 0.0f, 1.0f);
+    gfx_round_rect(s, t.x, cy - 3, fw, 6, 3, T.glass_text);
+    lo(s, m.x + 18, (int)cy - 7, 14, T.glass_text);
+    hi(s, m.x + m.w - 36, (int)cy - 9, 18, T.glass_text);
 }
-
-static void cc_speaker(surface_t *s, int x, int y, int sz, u32 c) { glyph_speaker(s, x, y, sz, c, 2); }
 
 static void draw_control_center(surface_t *s) {
     if (!cc_open) return;
     rect_t p = cc_rect();
-    glass_panel(s, p.x, p.y, p.w, p.h, 28, GLASS_REGULAR);
-    rect_t prev = surface_push_clip(s, p);
+    rect_t prev = surface_push_clip(s, rect_inset(p, -24));
     char sub[64];
     snprintf(sub, sizeof sub, "%s", net_link_up() ? "Ethernet" : "Sem conexão");
     cc_tile(s, CC_NET, "Rede", sub, net_link_up(), g_net);
     bool bt = strstr(bt_status(), "Ligado") != NULL;
-    cc_tile(s, CC_BT, "Bluetooth", bt ? "Ligado" : "Desligado", bt, glyph_bluetooth);
-    cc_tile(s, CC_DARK, "Escuro", T.dark ? "Ativado" : "Desativado", T.dark, g_moon_tile);
-    cc_tile(s, CC_MAGNIFY, "Ampliação", g_dock_magnify ? "Ativada" : "Desativada", g_dock_magnify, glyph_search);
+    cc_tile(s, CC_BT, "Bluetooth", bt ? "Ativado" : "Desativado", bt, glyph_bluetooth);
     cc_tile(s, CC_STAGE, "Stage Manager", g_stage_manager ? "Ativado" : "Desativado", g_stage_manager, g_stage);
+    cc_round(s, CC_MAGNIFY, g_dock_magnify, g_dockmag);
+    cc_round(s, CC_WIDGETS, g_desktop_widgets, g_widgets);
+    cc_round(s, CC_DARK, T.dark, g_moon_tile);
+    cc_round(s, CC_REDUZ, g_aj.reduzir_transparencia, g_reduz);
+    /* Foco: pílula com a lua num círculo e o nome do modo */
     cc_tile(s, CC_FOCUS, "Foco", g_focus_mode ? focus_names[g_focus_mode] : "Desativado", g_focus_mode != 0, glyph_focus_moon);
-    (void)g_moon; (void)g_dockmag;
-    /* cores de destaque */
-    rect_t am = cc_item(CC_ACCENT);
-    cc_module(s, am, 22, false);
-    text_draw(s, font_get(FONT_SEMIBOLD), 13, am.x + 18, am.y + 22, T.glass_text, "Cor de destaque");
-    for (int k = 0; k < 8; k++) {
-        rect_t d = cc_accent_dot(k);
-        float cx = d.x + 11, cy = d.y + 11;
-        if (k == g_accent_index) gfx_circle_stroke(s, cx, cy, 12.5f, 2, T.glass_text);
-        gfx_circle(s, cx, cy, 9, g_accent_colors[k]);
-        gfx_specular_rim(s, cx - 9, cy - 9, 18, 18, 9, 130);
+    /* tocando agora (bloco 2x2): capa, título e os controles da Música */
+    {
+        extern const char *musica_tocando(const char **album, bool *tocando);
+        const char *alb = NULL;
+        bool toc = false;
+        const char *tit = musica_tocando(&alb, &toc);
+        rect_t mm = cc_item(CC_MEDIA);
+        cc_module(s, mm, 30, false);
+        glass_capsule_fill(s, mm.x + 16, mm.y + 16, 42, 42, 9, T.glass_fill_hi, T.dark ? 70 : 160);
+        if (tit) {   /* nota musical */
+            gfx_circle(s, mm.x + 32, mm.y + 44, 4.5f, T.glass_text2);
+            gfx_line(s, mm.x + 36, mm.y + 44, mm.x + 36, mm.y + 28, 1.8f, T.glass_text2);
+            gfx_line(s, mm.x + 36, mm.y + 28, mm.x + 43, mm.y + 32, 1.8f, T.glass_text2);
+        }
+        font_t *fb = font_get(FONT_SEMIBOLD);
+        rect_t tl = rect_make(mm.x + 10, mm.y + 66, mm.w - 20, 18);
+        text_draw_center(s, fb, 13, tl, T.glass_text, tit ? tit : "Não Reproduzindo");
+        if (tit && alb && alb[0]) text_draw_center(s, font_get(FONT_REGULAR), 11, rect_make(tl.x, tl.y + 16, tl.w, 14), T.glass_text2, alb);
+        u32 c = tit ? T.glass_text : WITH_ALPHA(T.glass_text, 110);
+        for (int k = 0; k < 3; k++) {
+            rect_t b = cc_media_btn(k);
+            float cx = b.x + b.w / 2.0f, cy = b.y + b.h / 2.0f;
+            if (tit && cc_hover(b)) gfx_circle(s, cx, cy, 15, T.dark ? RGBA(255, 255, 255, 30) : RGBA(0, 0, 0, 18));
+            if (k == 1) {
+                if (toc) { gfx_round_rect(s, cx - 6, cy - 8, 4, 16, 1.5f, c); gfx_round_rect(s, cx + 2, cy - 8, 4, 16, 1.5f, c); }
+                else cc_tri(s, cx - 6, cy - 9, 18, false, c);
+            } else {
+                bool esq = k == 0;
+                float x0 = esq ? cx + 1 : cx - 1;
+                cc_tri(s, x0, cy - 6, 12, esq, c);
+                cc_tri(s, x0 + (esq ? -9 : 9), cy - 6, 12, esq, c);
+            }
+        }
     }
-    cc_slider(s, CC_SOUND, audio_available() ? "Som" : "Som (sem dispositivo)", audio_get_volume() / 100.0f, cc_speaker);
-    cc_slider(s, CC_DOCKSIZE, "Tamanho do Dock", (g_dock_size - 32) / 64.0f, NULL);
-    cc_slider(s, CC_GLASS, "Vidro (transparente → opaco)", g_glass_level / 100.0f, NULL);
+    cc_slider(s, CC_SOUND, audio_available() ? "Som" : "Som (sem dispositivo)", audio_get_volume() / 100.0f, cc_speaker_lo, cc_speaker_hi);
+    cc_slider(s, CC_GLASS, "Vidro", g_glass_level / 100.0f, cc_vidro_lo, cc_vidro_hi);
+    /* Editar Controles: abre Ajustes > Barra de Menus */
+    rect_t eb = cc_item(CC_EDIT);
+    cc_module(s, eb, eb.h / 2.0f, cc_hover(eb));
+    text_draw_center(s, font_get(FONT_MEDIUM), 12, eb, T.glass_text, "Editar Controles");
     surface_pop_clip(s, prev);
 }
 
@@ -2905,9 +3019,8 @@ static void repaint_all_windows(void) {
 
 static void cc_set_slider(int idx, int x) {
     rect_t t = cc_slider_track(idx);
-    float v = CLAMP((float)(x - t.x - 8) / MAX(1, t.w - 16), 0.0f, 1.0f);
+    float v = CLAMP((float)(x - t.x) / MAX(1, t.w), 0.0f, 1.0f);
     if (idx == CC_SOUND) audio_set_volume((int)(v * 100 + 0.5f));
-    else if (idx == CC_DOCKSIZE) { g_dock_size = 32 + (int)(v * 64 + 0.5f); }
     else {
         /* opacidade do vidro: reaplica o tema e repinta tudo */
         g_glass_level = (int)(v * 100 + 0.5f);
@@ -2927,27 +3040,39 @@ static bool cc_mouse(int x, int y, int buttons, bool lp, bool lr) {
         if (lr) cc_drag = -1;
         return true;
     }
-    if (!rect_contains(p, x, y)) {
-        if (lp && y >= MENUBAR_H) { cc_open = false; wm_damage_all(); return true; }
-        return false;
-    }
-    static int last_hover = -1;
     int hov = -1;
     for (int i = 0; i < CC_N; i++) if (rect_contains(cc_item(i), x, y)) hov = i;
+    static int last_hover = -1;
     if (hov != last_hover) { last_hover = hov; wm_damage(rect_inset(p, -40)); }
+    if (hov < 0) {
+        /* fora dos módulos (inclusive nos vãos entre eles): clicar fecha */
+        if (lp && y >= MENUBAR_H) { cc_open = false; wm_damage_all(); return true; }
+        return rect_contains(p, x, y);
+    }
     if (lp) {
-        for (int i = CC_SOUND; i <= CC_GLASS; i++)
-            if (rect_contains(rect_inset(cc_slider_track(i), -6), x, y)) { cc_drag = i; cc_set_slider(i, x); return true; }
-        for (int k = 0; k < 8; k++)
-            if (rect_contains(rect_inset(cc_accent_dot(k), -3), x, y)) {
-                theme_set(T.dark, k);
-                repaint_all_windows();
-                wm_damage_all();
-                return true;
-            }
+        if (hov == CC_SOUND || hov == CC_GLASS) {
+            cc_drag = hov;   /* o módulo inteiro arrasta, como no sistema */
+            cc_set_slider(hov, x);
+            return true;
+        }
+        if (hov == CC_MEDIA) {
+            extern bool musica_media_key(i32 key);
+            static const i32 kk[3] = {KEY_PREV, KEY_PLAY, KEY_NEXT};
+            for (int k = 0; k < 3; k++)
+                if (rect_contains(rect_inset(cc_media_btn(k), -4), x, y)) { musica_media_key(kk[k]); wm_damage_all(); }
+            return true;
+        }
         switch (hov) {
         case CC_DARK: run_action(ACT_DARK_TOGGLE); wm_damage_all(); break;
         case CC_MAGNIFY: g_dock_magnify = !g_dock_magnify; wm_damage_all(); break;
+        case CC_WIDGETS: g_desktop_widgets = !g_desktop_widgets; wm_damage_all(); break;
+        case CC_REDUZ:
+            g_aj.reduzir_transparencia = !g_aj.reduzir_transparencia;
+            ajustes_aplicar_acess();
+            ajustes_save();
+            repaint_all_windows();
+            wm_damage_all();
+            break;
         case CC_STAGE: wm_toggle_stage_manager(); wm_damage_all(); break;
         case CC_FOCUS: {
             /* menu com os modos, aberto ao lado do bloco */
@@ -2962,6 +3087,15 @@ static bool cc_mouse(int x, int y, int buttons, bool lp, bool lr) {
             int mw = list_width(M.items, M.n);
             M.x = cc_rect().x - mw - 8; M.y = r.y;
             menu_layout();
+            wm_damage_all();
+            break;
+        }
+        case CC_EDIT: {
+            extern void prefs_open_url(const char *url);
+            cc_open = false;
+            app_t *pa = apps_find("preferencias");
+            if (pa) app_launch(pa);
+            prefs_open_url("x-apple.systempreferences:com.apple.ControlCenter-Settings.extension");
             wm_damage_all();
             break;
         }
@@ -3409,7 +3543,8 @@ static int desktop_glass_rects_local(rect_t *out, int max) {
 
 /* ============================================================ API de desenho */
 static void desktop_draw_overlay_main(surface_t *s, rect_t D);
-void desktop_draw_background(surface_t *s, rect_t r) {
+/* só o papel de parede, sem widgets nem ícones da mesa (a tela de bloqueio usa este) */
+void desktop_draw_wallpaper(surface_t *s, rect_t r) {
     /* o papel de parede tem o tamanho do monitor principal; cada monitor o mostra a partir do seu canto */
     for (int i = 0; i < display_count(); i++) {
         rect_t d = display_rect(i), k = rect_intersect(r, d);
@@ -3422,6 +3557,10 @@ void desktop_draw_background(surface_t *s, rect_t r) {
             surface_pop_clip(s, pc);
         }
     }
+}
+
+void desktop_draw_background(surface_t *s, rect_t r) {
+    desktop_draw_wallpaper(s, r);
     /* ícones da mesa: no monitor principal, em coordenadas dele */
     s->ox += PX(); s->oy += PY();
     draw_desktop_widgets(s, rect_make(r.x - PX(), r.y - PY(), r.w, r.h));
@@ -3658,7 +3797,9 @@ static bool desktop_handle_event_local(input_event_t *e) {
             int k = tolower(e->key);
             window_t *f = wm_focused();
             app_t *a = active_app();
-            if (k == 'q' && (m & (MOD_SHIFT | MOD_CTRL))) { run_action(ACT_LOCK); return true; }   /* ⇧⌘Q / ⌃⌘Q */
+            /* ⌃⌘Q bloqueia a tela (a sessão continua); ⇧⌘Q encerra a sessão, como no macOS */
+            if (k == 'q' && (m & MOD_CTRL)) { extern void login_show(void); if (!login_active()) login_show(); return true; }
+            if (k == 'q' && (m & MOD_SHIFT)) { run_action(ACT_LOCK); return true; }
             if (k == 'q') { if (a && strcmp(a->exec, "arquivos")) app_quit(a); return true; }
             /* ⌘W: se o menu do app tem o atalho (o Chrome: "Fechar guia"), ele vale, como no macOS; senão fecha a janela */
             if (k == 'w') { if (dispatch_menu_shortcut(a, e)) { wm_damage_all(); return true; } if (f) wm_close(f); return true; }

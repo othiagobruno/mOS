@@ -825,22 +825,33 @@ static void g_sb_cover(surface_t *s, int x, int y, int sz, u32 c) {
     if (g_sb_show >= 0 && g_sb_show < PC.ns) draw_art(s, &PC.s[g_sb_show], x - 2, y - 2, sz + 4);
 }
 static void g_new(surface_t *s, int x, int y, int sz, u32 c) {
-    gfx_round_rect_stroke(s, x + sz * 0.1f, y + sz * 0.1f, sz * 0.8f, sz * 0.8f, sz * 0.2f, 1.6f, c);
-    gfx_circle(s, x + sz * 0.5f, y + sz * 0.5f, sz * 0.14f, c);
+    gpath_t g;
+    gp_begin(&g, s, x, y, sz, c);
+    gp_rrect(&g, 1.8f, 1.8f, 12.4f, 12.4f, 3.2f);
+    gp_disc(&g, 8.0f, 8.0f, 2.2f);
+    gp_end(&g);
 }
 static void g_back(surface_t *s, int x, int y, int sz, u32 c) {
-    float cx = x + sz * 0.5f, cy = y + sz * 0.52f, r = sz * 0.42f;
-    gfx_ring_arc(s, cx, cy, r, 1.6f, 0.0f, 5.2f, c);
-    float t[] = {cx - r * 0.1f, cy - r - 3.5f, cx - r * 0.1f, cy - r + 3.5f, cx - r * 0.1f - 5, cy - r};
-    gfx_polygon(s, t, 3, c);
-    text_draw_center(s, font_get(FONT_SEMIBOLD), sz * 0.36f, rect_make(x, y + 1, sz, sz), c, "15");
+    /* volta/avanço de 15 s: arco aberto em cima com a ponta de seta e o número dentro */
+    gpath_t g;
+    gp_begin(&g, s, x, y, sz, c);
+    gp_weight(&g, 0.85f);
+    gp_arc(&g, 8, 8.4f, 6.4f, -40, 250);
+    float h[] = {7.4f, 0.6f, 5.2f, 2.0f, 7.4f, 3.4f};
+    gp_path(&g, h, 3, false);
+    gp_end(&g);
+    text_draw_center(s, font_get(FONT_SEMIBOLD), sz * 0.34f, rect_make(x, y + (int)(sz * 0.05f), sz, sz), c, "15");
 }
 static void g_fwd(surface_t *s, int x, int y, int sz, u32 c) {
-    float cx = x + sz * 0.5f, cy = y + sz * 0.52f, r = sz * 0.42f;
-    gfx_ring_arc(s, cx, cy, r, 1.6f, 1.08f, 6.283f, c);
-    float t[] = {cx + r * 0.1f, cy - r - 3.5f, cx + r * 0.1f, cy - r + 3.5f, cx + r * 0.1f + 5, cy - r};
-    gfx_polygon(s, t, 3, c);
-    text_draw_center(s, font_get(FONT_SEMIBOLD), sz * 0.36f, rect_make(x, y + 1, sz, sz), c, "30");
+    /* volta/avanço de 30 s: arco aberto em cima com a ponta de seta e o número dentro */
+    gpath_t g;
+    gp_begin(&g, s, x, y, sz, c);
+    gp_weight(&g, 0.85f);
+    gp_arc(&g, 8, 8.4f, 6.4f, -70, 220);
+    float h[] = {8.6f, 0.6f, 10.8f, 2.0f, 8.6f, 3.4f};
+    gp_path(&g, h, 3, false);
+    gp_end(&g);
+    text_draw_center(s, font_get(FONT_SEMIBOLD), sz * 0.34f, rect_make(x, y + (int)(sz * 0.05f), sz, sz), c, "30");
 }
 static void g_trash(surface_t *s, int x, int y, int sz, u32 c) { glyph_sb_trash(s, x, y, sz, c); }
 static void g_down(surface_t *s, int x, int y, int sz, u32 c) { glyph_sb_download(s, x, y, sz, c); }

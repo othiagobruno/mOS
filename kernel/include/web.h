@@ -95,8 +95,12 @@ struct doc *xml_parse_doc(const char *src, int len, const char *url);
 void node_xml(node_t *n, sbuf_t *out);   /* serializa uma subárvore SVG como XML */
 
 /* ============================================================ CSS */
-enum { U_NONE, U_PX, U_PCT, U_AUTO };
+enum { U_NONE, U_PX, U_PCT, U_AUTO, U_FR, U_MINC, U_MAXC };   /* fr/min-content/max-content: só em trilhas de grid */
 typedef struct { float v; u8 u; } len_t;
+/* CSS Grid: trilha (mínimo e máximo), modelo de trilhas com um repeat() automático, e linha de posicionamento */
+typedef struct { len_t mn, mx; } gtrack_t;
+typedef struct { gtrack_t *t; short n, rep_at, rep_n; u8 rep_mode; } gtmpl_t;   /* rep_mode: 0 nenhum, 1 auto-fill, 2 auto-fit */
+typedef struct { short s, e, span; const char *name; } gline_t;                  /* s/e: número de linha (negativo: do fim), 0 = auto */
 
 enum { D_INLINE, D_BLOCK, D_INLINE_BLOCK, D_LIST_ITEM, D_NONE, D_TABLE, D_INLINE_TABLE, D_ROW_GROUP, D_ROW,
        D_CELL, D_CAPTION, D_COLUMN };
@@ -144,7 +148,14 @@ typedef struct style {
         u8 rep;                    /* 0 repeat, 1 no-repeat, 2 repeat-x, 3 repeat-y */
         u8 sz;                     /* 0 auto, 1 cover, 2 contain, 3 medidas em szv */
         len_t pos[2], szv[2];
-    } bgi, mask;                /* top, right, bottom, left (U_AUTO = auto) */
+    } bgi, mask;
+    /* grid */
+    u8 grid, gflow_col, justify_items, justify_self;
+    gtmpl_t gcols, grows;
+    gtrack_t gauto_row, gauto_col;
+    const char **gareas;           /* grid-template-areas: gar_r x gar_c nomes (NULL = célula vazia) */
+    short gar_r, gar_c;
+    gline_t gcol, grw;             /* posição do item (coluna, linha) */                /* top, right, bottom, left (U_AUTO = auto) */
 } style_t;
 enum { FJ_START, FJ_END, FJ_CENTER, FJ_BETWEEN, FJ_AROUND, FJ_EVENLY };
 enum { FA_AUTO, FA_STRETCH, FA_START, FA_END, FA_CENTER, FA_BASELINE };

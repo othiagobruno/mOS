@@ -18,6 +18,9 @@ enum {
     P_RIGHT, P_BOTTOM, P_INSET, P_CLEAR,
     P_BG_REPEAT, P_BG_POSITION, P_BG_SIZE, P_MASK, P_MASK_IMAGE, P_MASK_REPEAT, P_MASK_POSITION, P_MASK_SIZE,
     P_WK_MASK, P_WK_MASK_IMAGE, P_WK_MASK_REPEAT, P_WK_MASK_POSITION, P_WK_MASK_SIZE,
+    P_GRID, P_GRID_TEMPLATE, P_GRID_TCOLS, P_GRID_TROWS, P_GRID_TAREAS, P_GRID_AUTO_ROWS, P_GRID_AUTO_COLS, P_GRID_AUTO_FLOW,
+    P_GRID_AREA, P_GRID_COLUMN, P_GRID_ROW, P_GRID_CS, P_GRID_CE, P_GRID_RS, P_GRID_RE,
+    P_JUSTIFY_ITEMS, P_JUSTIFY_SELF, P_PLACE_ITEMS, P_PLACE_SELF, P_PLACE_CONTENT,
     P_COUNT
 };
 static const char *prop_names[P_COUNT] = {
@@ -36,6 +39,9 @@ static const char *prop_names[P_COUNT] = {
     "right", "bottom", "inset", "clear",
     "background-repeat", "background-position", "background-size", "mask", "mask-image", "mask-repeat", "mask-position", "mask-size",
     "-webkit-mask", "-webkit-mask-image", "-webkit-mask-repeat", "-webkit-mask-position", "-webkit-mask-size",
+    "grid", "grid-template", "grid-template-columns", "grid-template-rows", "grid-template-areas", "grid-auto-rows", "grid-auto-columns",
+    "grid-auto-flow", "grid-area", "grid-column", "grid-row", "grid-column-start", "grid-column-end", "grid-row-start", "grid-row-end",
+    "justify-items", "justify-self", "place-items", "place-self", "place-content",
 };
 
 static int prop_lookup(const char *n) {
@@ -1072,10 +1078,260 @@ static void four(const char *v, lctx_t *c, len_t out[4], bool allow_neg) {
 typedef struct {
     int position;   /* 0 static, 1 relative, 2 absolute, 3 fixed */
     float left, top;
-    bool has_left, has_top, overflow_hidden, overflow_any, opacity0, column, flex, sticky;
+    bool has_left, has_top, overflow_hidden, overflow_any, opacity0, column, flex, grid, sticky;
     u8 flt;
     bool set_align, set_color;
 } extra_t;
+
+/* ------------------------------------------------------------ CSS Grid: valores */
+/* tamanho de trilha: comprimento, %, Nfr, auto, min-content, max-content */
+static len_t grid_size(const char *s, lctx_t *c) {
+    while (isspace(*s)) s++;
+    if (!strncasecmp(s, "auto", 4)) return (len_t){0, U_AUTO};
+    if (!strncasecmp(s, "min-content", 11)) return (len_t){0, U_MINC};
+    if (!strncasecmp(s, "max-content", 11)) return (len_t){0, U_MAXC};
+    usize n = strlen(s);
+    while (n && isspace(s[n - 1])) n--;
+    if (n > 2 && !strncasecmp(s + n - 2, "fr", 2) && (isdigit((u8)s[0]) || s[0] == '.')) {
+        const char *p = s;
+        bool ok;
+        float v = parse_num(&p, &ok);
+        return (len_t){ok ? v : 1, U_FR};
+    }
+    len_t l;
+    char buf[96];
+    if (n >= sizeof buf) n = sizeof buf - 1;
+    memcpy(buf, s, n);
+    buf[n] = 0;
+    if (parse_len(buf, c, &l, false)) return l;
+    return (len_t){0, U_AUTO};
+}
+
+/* conteúdo entre parênteses de "nome(...)": copia para out e devolve o fim */
+static const char *paren_body(const char *p, char *out, int cap) {
+    int d = 1, k = 0;
+    for (; *p && d; p++) {
+        if (*p == '(') d++;
+        else if (*p == ')' && --d == 0) { p++; break; }
+        if (k < cap - 1) out[k++] = *p;
+    }
+    out[k] = 0;
+    return p;
+}
+
+static gtrack_t grid_track(const char *s, lctx_t *c) {
+    while (isspace(*s)) s++;
+    char in[128];
+    if (!strncasecmp(s, "minmax(", 7)) {
+        paren_body(s + 7, in, sizeof in);
+        char *comma = strchr(in, ',');
+        if (comma) {
+            *comma = 0;
+            gtrack_t t = {grid_size(in, c), grid_size(comma + 1, c)};
+            if (t.mn.u == U_FR) t.mn = (len_t){0, U_AUTO};
+            return t;
+        }
+    }
+    if (!strncasecmp(s, "fit-content(", 12)) {
+        paren_body(s + 12, in, sizeof in);
+        return (gtrack_t){{0, U_AUTO}, grid_size(in, c)};
+    }
+    len_t l = grid_size(s, c);
+    if (l.u == U_FR) return (gtrack_t){{0, U_AUTO}, l};
+    return (gtrack_t){l, l};
+}
+
+/* lista de trilhas: [nomes] ignorados, repeat(n | auto-fill | auto-fit, ...) */
+static void grid_tracks_into(const char *v, lctx_t *c, gtrack_t *t, int *n, int cap, gtmpl_t *g, int depth) {
+    const char *p = v;
+    while (*p && *n < cap) {
+        while (isspace(*p)) p++;
+        if (!*p) break;
+        if (*p == '[') { while (*p && *p != ']') p++; if (*p) p++; continue; }
+        if (!strncasecmp(p, "repeat(", 7) && depth == 0) {
+            char in[512];
+            p = paren_body(p + 7, in, sizeof in);
+            char *comma = strchr(in, ',');
+            if (!comma) continue;
+            *comma = 0;
+            const char *cnt = in;
+            while (isspace(*cnt)) cnt++;
+            int first = *n;
+            grid_tracks_into(comma + 1, c, t, n, cap, g, depth + 1);
+            int per = *n - first;
+            if (!strncasecmp(cnt, "auto-fill", 9) || !strncasecmp(cnt, "auto-fit", 8)) {
+                if (g && per > 0 && !g->rep_mode) { g->rep_mode = !strncasecmp(cnt, "auto-fill", 9) ? 1 : 2; g->rep_at = (short)first; g->rep_n = (short)per; }
+            } else {
+                int k = atoi(cnt);
+                for (int r = 1; r < k && *n + per <= cap; r++) for (int i = 0; i < per; i++) t[(*n)++] = t[first + i];
+            }
+            continue;
+        }
+        /* um token, com parênteses balanceados */
+        const char *s = p;
+        int d = 0;
+        while (*p && (d || !isspace(*p))) { if (*p == '(') d++; else if (*p == ')') d--; p++; }
+        char tok[160];
+        int len = (int)(p - s);
+        if (len >= (int)sizeof tok) len = sizeof tok - 1;
+        memcpy(tok, s, (usize)len);
+        tok[len] = 0;
+        if (!strcasecmp(tok, "none") || !strcasecmp(tok, "subgrid") || !strcasecmp(tok, "masonry")) continue;
+        t[(*n)++] = grid_track(tok, c);
+    }
+}
+
+static void grid_tracks(const char *v, lctx_t *c, gtmpl_t *g) {
+    gtrack_t tmp[128];
+    int n = 0;
+    *g = (gtmpl_t){0};
+    grid_tracks_into(v, c, tmp, &n, 128, g, 0);
+    if (!n || !c->a) return;
+    g->t = arena_alloc(c->a, sizeof(gtrack_t) * (usize)n);
+    if (!g->t) { g->n = 0; return; }
+    memcpy(g->t, tmp, sizeof(gtrack_t) * (usize)n);
+    g->n = (short)n;
+}
+
+/* grid-template-areas: "a a b" "c c b" */
+static void grid_areas(style_t *st, const char *v, lctx_t *c) {
+    st->gareas = NULL;
+    st->gar_r = st->gar_c = 0;
+    const char *rows[64];
+    int rl_[64], nr = 0;
+    for (const char *p = v; *p && nr < 64; p++) {
+        if (*p != '"' && *p != '\'') continue;
+        char q = *p++;
+        rows[nr] = p;
+        while (*p && *p != q) p++;
+        rl_[nr] = (int)(p - rows[nr]);
+        nr++;
+        if (!*p) break;
+    }
+    if (!nr || !c->a) return;
+    int nc = 0;
+    const char *cells[64 * 32];
+    for (int r = 0; r < nr; r++) {
+        int k = 0;
+        const char *p = rows[r], *e = rows[r] + rl_[r];
+        while (p < e) {
+            while (p < e && isspace(*p)) p++;
+            if (p >= e) break;
+            const char *s = p;
+            while (p < e && !isspace(*p)) p++;
+            if (k < 32) {
+                bool dot = true;
+                for (const char *x = s; x < p; x++) if (*x != '.') dot = false;
+                cells[r * 32 + k] = dot ? NULL : arena_strndup(c->a, s, (int)(p - s));
+            }
+            k++;
+        }
+        if (r == 0) nc = MIN(k, 32);
+        for (; k < nc; k++) cells[r * 32 + k] = NULL;
+    }
+    if (!nc) return;
+    const char **g = arena_alloc(c->a, sizeof(char *) * (usize)(nr * nc));
+    if (!g) return;
+    for (int r = 0; r < nr; r++) for (int k = 0; k < nc; k++) g[r * nc + k] = cells[r * 32 + k];
+    st->gareas = g;
+    st->gar_r = (short)nr;
+    st->gar_c = (short)nc;
+}
+
+/* parte "a / b / c" em até max pedaços (fora de parênteses) */
+static int grid_split_slash(const char *v, char out[][96], int max) {
+    int n = 0, k = 0, d = 0;
+    for (const char *p = v;; p++) {
+        if (!*p || (*p == '/' && !d)) {
+            if (n < max) { out[n][k] = 0; n++; }
+            k = 0;
+            if (!*p) break;
+            continue;
+        }
+        if (*p == '(') d++;
+        else if (*p == ')') d--;
+        if (n < max && k < 95) out[n][k++] = *p;
+    }
+    return n;
+}
+
+/* linha de posicionamento: auto | N | -N | span N | nome */
+static void grid_line(const char *s, lctx_t *c, gline_t *l) {
+    *l = (gline_t){0};
+    char t[3][64];
+    int n = split_tokens(s, t, 3);
+    for (int i = 0; i < n; i++) {
+        if (!strcasecmp(t[i], "auto")) continue;
+        if (!strcasecmp(t[i], "span")) { l->span = 1; continue; }
+        if (isdigit((u8)t[i][0]) || t[i][0] == '-' || t[i][0] == '+') {
+            int v = atoi(t[i]);
+            if (l->span) l->span = (short)MAX(1, v);
+            else l->s = (short)v;
+            continue;
+        }
+        if (c->a) l->name = arena_strndup(c->a, t[i], (int)strlen(t[i]));
+    }
+}
+
+/* grid-template / grid: none | linhas / colunas | áreas com tamanhos de linha / colunas */
+static void grid_template(style_t *st, const char *v, lctx_t *c, bool is_grid) {
+    if (!strcasecmp(v, "none")) { st->gcols = st->grows = (gtmpl_t){0}; st->gareas = NULL; st->gar_r = st->gar_c = 0; return; }
+    if (is_grid && strstr(v, "auto-flow")) {
+        /* grid: auto-flow ... / colunas, ou linhas / auto-flow ... */
+        char part[2][96];
+        int n = grid_split_slash(v, part, 2);
+        if (n == 2) {
+            if (strstr(part[0], "auto-flow")) { st->gflow_col = 0; grid_tracks(part[1], c, &st->gcols); }
+            else { st->gflow_col = 1; grid_tracks(part[0], c, &st->grows); }
+        }
+        return;
+    }
+    const char *slash = NULL;
+    int d = 0;
+    char q = 0;
+    for (const char *p = v; *p; p++) {
+        if (q) { if (*p == q) q = 0; continue; }
+        if (*p == '"' || *p == '\'') q = *p;
+        else if (*p == '(') d++;
+        else if (*p == ')') d--;
+        else if (*p == '/' && !d) { slash = p; break; }
+    }
+    char rows[512];
+    int rn = slash ? (int)(slash - v) : (int)strlen(v);
+    if (rn >= (int)sizeof rows) rn = sizeof rows - 1;
+    memcpy(rows, v, (usize)rn);
+    rows[rn] = 0;
+    if (strchr(rows, '"') || strchr(rows, '\'')) {
+        grid_areas(st, rows, c);
+        /* os tamanhos de linha vêm depois de cada string */
+        char sizes[512] = {0};
+        int k = 0;
+        q = 0;
+        bool pending = false;    /* string sem tamanho depois dela (ainda) */
+        for (const char *p = rows; *p; p++) {
+            if (q) { if (*p == q) { q = 0; pending = true; } continue; }
+            if (*p == '"' || *p == '\'') {
+                if (pending && k < 500) { memcpy(sizes + k, " auto", 5); k += 5; }
+                q = *p;
+                pending = false;
+                continue;
+            }
+            if (pending && !isspace(*p)) {
+                while (*p && *p != '"' && *p != '\'' && k < 500) sizes[k++] = *p++;
+                sizes[k++] = ' ';
+                pending = false;
+                p--;
+            }
+        }
+        if (pending && k < 500) { memcpy(sizes + k, " auto", 5); k += 5; }
+        sizes[k] = 0;
+        grid_tracks(sizes, c, &st->grows);
+    } else {
+        grid_tracks(rows, c, &st->grows);
+        if (!slash) return;
+    }
+    if (slash) grid_tracks(slash + 1, c, &st->gcols);
+}
 
 /* ------------------------------------------------------------ camadas de imagem (background-image, mask-image) */
 static bool is_hex(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); }
@@ -1333,7 +1589,13 @@ static void apply_decl(style_t *st, const style_t *ps, int prop, const char *v, 
     len_t l;
     u32 col;
     switch (prop) {
-    case P_DISPLAY: { int d = display_of(v); if (d >= 0) { st->display = (u8)d; st->bfc = !strcasecmp(v, "flow-root"); } x->flex = !strcasecmp(v, "flex") || !strcasecmp(v, "inline-flex"); break; }
+    case P_DISPLAY: {
+        int d = display_of(v);
+        if (d >= 0) { st->display = (u8)d; st->bfc = !strcasecmp(v, "flow-root"); }
+        x->flex = !strcasecmp(v, "flex") || !strcasecmp(v, "inline-flex");
+        x->grid = !strcasecmp(v, "grid") || !strcasecmp(v, "inline-grid");
+        break;
+    }
     case P_COLOR:
         if (inherit) st->color = ps->color;
         else if (!strcasecmp(v, "currentcolor")) {}
@@ -1540,6 +1802,59 @@ static void apply_decl(style_t *st, const style_t *ps, int prop, const char *v, 
     case P_ROW_GAP: if (parse_len(v, c, &l, false) && l.u == U_PX) st->gap_row = l.v; else if (!strcasecmp(v, "normal")) st->gap_row = 0; break;
     case P_COLUMN_GAP: if (parse_len(v, c, &l, false) && l.u == U_PX) st->gap_col = l.v; else if (!strcasecmp(v, "normal")) st->gap_col = 0; break;
     case P_ORDER: st->order = atoi(v); break;
+    case P_GRID_TCOLS: grid_tracks(v, c, &st->gcols); break;
+    case P_GRID_TROWS: grid_tracks(v, c, &st->grows); break;
+    case P_GRID_TAREAS: grid_areas(st, v, c); break;
+    case P_GRID_TEMPLATE: case P_GRID: grid_template(st, v, c, prop == P_GRID); break;
+    case P_GRID_AUTO_ROWS: { gtmpl_t t = {0}; grid_tracks(v, c, &t); st->gauto_row = t.n ? t.t[0] : (gtrack_t){{0, U_AUTO}, {0, U_AUTO}}; break; }
+    case P_GRID_AUTO_COLS: { gtmpl_t t = {0}; grid_tracks(v, c, &t); st->gauto_col = t.n ? t.t[0] : (gtrack_t){{0, U_AUTO}, {0, U_AUTO}}; break; }
+    case P_GRID_AUTO_FLOW: st->gflow_col = strstr(v, "column") != NULL; break;
+    case P_GRID_AREA: {
+        /* nome, ou row-start / column-start / row-end / column-end */
+        char part[4][96];
+        int n = grid_split_slash(v, part, 4);
+        gline_t l[4] = {0};
+        for (int i = 0; i < n; i++) grid_line(part[i], c, &l[i]);
+        if (n == 1 && l[0].name) { st->grw = st->gcol = (gline_t){0, 0, 0, l[0].name}; break; }
+        st->grw = (gline_t){l[0].s, n > 2 ? l[2].s : 0, n > 2 && l[2].span ? l[2].span : l[0].span, l[0].name};
+        st->gcol = (gline_t){n > 1 ? l[1].s : 0, n > 3 ? l[3].s : 0, n > 3 && l[3].span ? l[3].span : n > 1 ? l[1].span : 0, n > 1 ? l[1].name : NULL};
+        break;
+    }
+    case P_GRID_COLUMN: case P_GRID_ROW: {
+        char part[2][96];
+        int n = grid_split_slash(v, part, 2);
+        gline_t a = {0}, b = {0};
+        if (n >= 1) grid_line(part[0], c, &a);
+        if (n >= 2) grid_line(part[1], c, &b);
+        gline_t r = {a.s, b.s, b.span ? b.span : a.span, a.name};
+        if (n == 1 && a.name) r.name = a.name;
+        if (prop == P_GRID_COLUMN) st->gcol = r; else st->grw = r;
+        break;
+    }
+    case P_GRID_CS: case P_GRID_RS: case P_GRID_CE: case P_GRID_RE: {
+        gline_t a = {0};
+        grid_line(v, c, &a);
+        gline_t *g = prop == P_GRID_CS || prop == P_GRID_CE ? &st->gcol : &st->grw;
+        if (prop == P_GRID_CS || prop == P_GRID_RS) { g->s = a.s; if (a.span) g->span = a.span; if (a.name) g->name = a.name; }
+        else { g->e = a.s; if (a.span) g->span = a.span; }
+        break;
+    }
+    case P_JUSTIFY_ITEMS: { int a = align_of(v); if (a >= 0) st->justify_items = (u8)a; break; }
+    case P_JUSTIFY_SELF: { int a = align_of(v); if (a >= 0) st->justify_self = (u8)a; break; }
+    case P_PLACE_ITEMS: case P_PLACE_SELF: {
+        char t[2][64];
+        int n = split_tokens(v, t, 2);
+        int a = n >= 1 ? align_of(t[0]) : -1, b = n >= 2 ? align_of(t[1]) : a;
+        if (prop == P_PLACE_ITEMS) { if (a > 0) st->align_items = (u8)a; if (b >= 0) st->justify_items = (u8)b; }
+        else { if (a >= 0) st->align_self = (u8)a; if (b >= 0) st->justify_self = (u8)b; }
+        break;
+    }
+    case P_PLACE_CONTENT: {
+        char t[2][64];
+        int n = split_tokens(v, t, 2);
+        if (n >= 1) { int a = align_of(t[0]); st->align_content = (u8)(a > 0 ? a : FA_STRETCH); st->justify = justify_of(n >= 2 ? t[1] : t[0]); }
+        break;
+    }
     case P_CLIP: break;
     case P_BOX_SIZING: st->border_box = !strcasecmp(v, "border-box"); break;
     case P_CONTENT_VIS: break;
@@ -1926,6 +2241,12 @@ static void reset_noninherited(style_t *st) {
     st->flt = st->clear = st->bfc = 0;
     layer_reset(&st->bgi);
     layer_reset(&st->mask);
+    st->grid = st->gflow_col = st->justify_items = st->justify_self = 0;
+    st->gcols = st->grows = (gtmpl_t){0};
+    st->gauto_row = st->gauto_col = (gtrack_t){{0, U_AUTO}, {0, U_AUTO}};
+    st->gareas = NULL;
+    st->gar_r = st->gar_c = 0;
+    st->gcol = st->grw = (gline_t){0};
 }
 
 static void apply_phase(sctx_t *S, node_t *n, style_t *st, const style_t *ps, rule_t **m, int nm, bool important, bool font_pass, extra_t *x) {
@@ -2010,7 +2331,7 @@ static void style_node(sctx_t *S, node_t *n, const style_t *ps, cvar_t *pv) {
         /* barras fixas (cookies, avisos) ficam no fluxo normal */
     }
     /* float: sai do fluxo como bloco (CSS 2.1, 9.7); não vale em absolute/fixed nem em item de flex */
-    if (x.flt && st->display != D_NONE && !(x.position >= 2 && x.position <= 3) && !ps->flex) {
+    if (x.flt && st->display != D_NONE && !(x.position >= 2 && x.position <= 3) && !ps->flex && !ps->grid) {
         st->flt = x.flt;
         if (st->display == D_INLINE || st->display == D_INLINE_BLOCK) st->display = D_BLOCK;
         else if (st->display == D_INLINE_TABLE) st->display = D_TABLE;
@@ -2022,11 +2343,12 @@ static void style_node(sctx_t *S, node_t *n, const style_t *ps, cvar_t *pv) {
         else if (st->display == D_INLINE_TABLE) st->display = D_TABLE;
     }
     /* itens de um container flex são sempre de bloco (blockification); float não vale dentro dele */
-    if (ps->flex && st->display != D_NONE) {
+    if ((ps->flex || ps->grid) && st->display != D_NONE) {
         if (st->display == D_INLINE || st->display == D_INLINE_BLOCK) st->display = D_BLOCK;
         else if (st->display == D_INLINE_TABLE) st->display = D_TABLE;
     }
     st->flex = x.flex && st->display != D_NONE && st->display != D_TABLE && st->display != D_INLINE_TABLE;
+    st->grid = x.grid && st->display != D_NONE && st->display != D_TABLE && st->display != D_INLINE_TABLE;
     if (n->tag == T_TD || n->tag == T_TH) st->collapse = ps->collapse;
 }
 
