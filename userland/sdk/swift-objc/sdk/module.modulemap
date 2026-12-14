@@ -63,6 +63,12 @@ module Dispatch [system] [extern_c] {
     header "os/object.h"
     header "os/clock.h"
     header "os/workgroup.h"
+    // as partes do os/workgroup.h: sem estas linhas elas caíam no guarda-chuva do Darwin (umbrella header na raiz do
+    // include = dono de todo cabeçalho não listado), que nunca as inclui, e o WorkGroup sumia do Dispatch
+    header "os/workgroup_base.h"
+    header "os/workgroup_object.h"
+    header "os/workgroup_interval.h"
+    header "os/workgroup_parallel.h"
     export *
 }
 
