@@ -12,12 +12,58 @@
 #include <unistd.h>
 #include <wchar.h>
 #include <locale.h>
+#ifndef MOS_HOST_TEST
 #include <histedit.h>
+#else
+/* contra o mOS o teste não depende do <histedit.h> do host (o Linux pode não ter): as declarações e os valores
+ * abaixo são os do <histedit.h> do SDK do macOS */
+typedef struct editline EditLine;
+typedef struct { const char *buffer, *cursor, *lastchar; } LineInfo;
+typedef struct { const wchar_t *buffer, *cursor, *lastchar; } LineInfoW;
+typedef struct history History;
+typedef struct { int num; const char *str; } HistEvent;
+typedef struct tokenizer Tokenizer;
+enum { CC_NORM = 0 };
+enum { EL_PROMPT, EL_TERMINAL, EL_EDITOR, EL_SIGNAL, EL_BIND, EL_TELLTC, EL_SETTC, EL_ECHOTC, EL_SETTY, EL_ADDFN,
+       EL_HIST, EL_EDITMODE, EL_RPROMPT, EL_GETCFN, EL_CLIENTDATA, EL_UNBUFFERED, EL_PREP_TERM, EL_GETTC,
+       EL_GETFP, EL_SETFP, EL_REFRESH, EL_PROMPT_ESC, EL_RPROMPT_ESC, EL_RESIZE };
+#define EL_BUILTIN_GETCFN (NULL)
+enum { H_FUNC, H_SETSIZE, H_GETSIZE, H_FIRST, H_LAST, H_PREV, H_NEXT, H_SET, H_CURR, H_ADD, H_ENTER, H_APPEND,
+       H_END, H_NEXT_STR, H_PREV_STR, H_NEXT_EVENT, H_PREV_EVENT, H_LOAD, H_SAVE, H_CLEAR, H_SETUNIQUE,
+       H_GETUNIQUE, H_DEL, H_NEXT_EVDATA, H_DELDATA, H_REPLACE };
+EditLine *el_init(const char *, FILE *, FILE *, FILE *);
+void el_end(EditLine *);
+void el_reset(EditLine *);
+const char *el_gets(EditLine *, int *);
+int el_getc(EditLine *, char *);
+void el_push(EditLine *, const char *);
+int el_parse(EditLine *, int, const char **);
+int el_set(EditLine *, int, ...);
+int el_get(EditLine *, int, ...);
+int el_source(EditLine *, const char *);
+const LineInfo *el_line(EditLine *);
+int el_insertstr(EditLine *, const char *);
+void el_deletestr(EditLine *, int);
+const wchar_t *el_wgets(EditLine *, int *);
+int el_wgetc(EditLine *, wchar_t *);
+void el_wpush(EditLine *, const wchar_t *);
+const LineInfoW *el_wline(EditLine *);
+History *history_init(void);
+void history_end(History *);
+int history(History *, HistEvent *, int, ...);
+Tokenizer *tok_init(const char *);
+void tok_end(Tokenizer *);
+void tok_reset(Tokenizer *);
+int tok_line(Tokenizer *, const LineInfo *, int *, const char ***, int *, int *);
+int tok_str(Tokenizer *, const char *, int *, const char ***);
+#endif
 
 static const char *dir;
 static char path_buf[1024];
 static const char *pth(const char *n) { snprintf(path_buf, sizeof path_buf, "%s/%s", dir, n); return path_buf; }
 
+static void ev_show_nostr(const char *what, int r, HistEvent *ev) { printf("%-22s r=%d num=%d\n", what, r, ev->num); }
+#define HN(what, ...) do { HistEvent ev_; memset(&ev_, 0, sizeof ev_); int r_ = history(h, &ev_, __VA_ARGS__); ev_show_nostr(what, r_, &ev_); } while (0)
 static void ev_show(const char *what, int r, HistEvent *ev) {
     printf("%-22s r=%d num=%d str=[%s]\n", what, r, ev->num, ev->str ? ev->str : "(nulo)");
 }
@@ -49,8 +95,8 @@ static void hist_tests(void) {
     H("curr vazio", H_CURR);
     H("next vazio", H_NEXT);
     H("prev vazio", H_PREV);
-    H("enter a (max 0)", H_ENTER, "a");
-    H("enter b (max 0)", H_ENTER, "b");
+    HN("enter a (max 0)", H_ENTER, "a");
+    HN("enter b (max 0)", H_ENTER, "b");
     H("getsize", H_GETSIZE);
     H("first", H_FIRST);
     H("setsize -1", H_SETSIZE, -1);
@@ -151,14 +197,14 @@ static void hist_tests(void) {
     history_end(h);
     /* H_END libera o History (é o history_end): depois dele o ponteiro não vale mais */
     h = history_init();
-    H("enter x", H_ENTER, "x");
+    HN("enter x", H_ENTER, "x");
     H("end (op)", H_END);
 
     /* tamanho padrão: só cabe uma */
     h = history_init();
-    H("enter 1", H_ENTER, "1");
-    H("enter 2", H_ENTER, "2");
-    H("enter 3", H_ENTER, "3");
+    HN("enter 1", H_ENTER, "1");
+    HN("enter 2", H_ENTER, "2");
+    HN("enter 3", H_ENTER, "3");
     H("getsize", H_GETSIZE);
     H("last", H_LAST);
     history_end(h);
@@ -351,7 +397,8 @@ static void el_tests(void) {
     printf("source NULL sem editrc r=%d\n", el_source(el, NULL));
     write_file(".editrc", "bind -e\n");
     printf("source NULL com ~/.editrc r=%d\n", el_source(el, NULL));
-    setenv("EDITRC", pth("rc2"), 1);
+    unlink(pth(".editrc"));
+    setenv("EDITRC", pth("rc1"), 1);
     printf("source NULL com EDITRC r=%d\n", el_source(el, NULL));
     unsetenv("EDITRC");
 

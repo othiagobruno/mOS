@@ -603,6 +603,8 @@ echo "==> libc do corpus 4 (ndbm, memstream, hash, strfmon, inet_net_pton, simd,
 ht "$ROOT/tools/libc_corpus4_hosttest.sh" ht_bash "$OUT/libc-corpus4-hosttest"
 echo "==> readline do libedit e opções do CUPS (teste de host)"
 ht "$ROOT/tools/readline_cups_hosttest.sh" ht_bash "$OUT/readline-cups-hosttest"
+echo "==> libedit nativo: history, el_*, tok_* contra a saída do libedit do macOS (teste de host)"
+ht "$ROOT/tools/libedit_hosttest.sh" ht_bash "$OUT/libedit-hosttest"
 echo "==> serviços ausentes e libc pequena (vis, wordexp, TXT do DNS-SD, GLU; teste de host)"
 ht "$ROOT/tools/services_corpus_hosttest.sh" ht_bash "$OUT/services-corpus-hosttest"
 echo "==> Security: hash da assinatura do certificado (SecCertificateGetSignatureHashAlgorithm; teste de host)"

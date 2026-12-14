@@ -1,0 +1,223 @@
+== history
+init ok
+getsize vazio          r=0 num=0 str=[OK]
+first vazio            r=-1 num=3 str=[first event not found]
+last vazio             r=-1 num=4 str=[last event not found]
+curr vazio             r=-1 num=5 str=[empty list]
+next vazio             r=-1 num=5 str=[empty list]
+prev vazio             r=-1 num=5 str=[empty list]
+enter a (max 0)        r=1 num=1
+enter b (max 0)        r=1 num=2
+getsize                r=0 num=0 str=[OK]
+first                  r=-1 num=3 str=[first event not found]
+setsize -1             r=-1 num=15 str=[bad parameters]
+setsize 3              r=0 num=0 str=[OK]
+getsize                r=0 num=0 str=[OK]
+enter c                r=1 num=3 str=[c]
+enter d                r=1 num=4 str=[d]
+enter e                r=1 num=5 str=[e]
+enter f                r=1 num=6 str=[f]
+getsize                r=0 num=3 str=[OK]
+first                  r=0 num=6 str=[f]
+next                   r=0 num=5 str=[e]
+next                   r=0 num=4 str=[d]
+next (fim)             r=-1 num=6 str=[no next event]
+curr                   r=0 num=4 str=[d]
+prev                   r=0 num=5 str=[e]
+prev                   r=0 num=6 str=[f]
+prev (início)         r=-1 num=7 str=[no previous event]
+last                   r=0 num=4 str=[d]
+set 5                  r=0 num=0 str=[OK]
+set 99                 r=-1 num=9 str=[event not found]
+curr                   r=-1 num=8 str=[current event is invalid]
+next_event 4           r=-1 num=9 str=[event not found]
+prev_event 6           r=-1 num=9 str=[event not found]
+next_event 42          r=-1 num=9 str=[event not found]
+first                  r=0 num=6 str=[f]
+prev_str d             r=0 num=4 str=[d]
+next_str e             r=0 num=5 str=[e]
+next_str zz            r=-1 num=9 str=[event not found]
+prev_str zz            r=-1 num=9 str=[event not found]
+first                  r=0 num=6 str=[f]
+add +x                 r=0 num=6 str=[f+x]
+curr                   r=0 num=6 str=[f+x]
+append +y              r=0 num=6 str=[f+x+y]
+curr                   r=0 num=6 str=[f+x+y]
+getsize                r=0 num=3 str=[OK]
+del 5                  r=0 num=5 str=[e]
+del 77                 r=-1 num=9 str=[event not found]
+getsize                r=0 num=2 str=[OK]
+first                  r=0 num=6 str=[f+x+y]
+getunique              r=0 num=0 str=[OK]
+setunique 1            r=0 num=0 str=[OK]
+getunique              r=0 num=1 str=[OK]
+enter g                r=1 num=7 str=[g]
+enter g (dup)          r=0 num=0 str=[OK]
+getsize                r=0 num=3 str=[OK]
+setunique 0            r=0 num=0 str=[OK]
+enter g (dup)          r=1 num=8 str=[g]
+getsize                r=0 num=3 str=[OK]
+setsize 10             r=0 num=0 str=[OK]
+enter linha            r=1 num=9 str=[com espaço	e tab\barra
+]
+enter acento           r=1 num=10 str=[ação  fim]
+enter vazio            r=1 num=11 str=[]
+save                   r=6 num=0 str=[OK]
+arquivo h1:
+  |_HiStOrY_V2_
+  |f+x+y
+  |g
+  |g
+  |com\040espaço\011e\040tab\134barra\012
+  |ação\040\^A\040fim
+  |
+clear                  r=0 num=0 str=[OK]
+getsize                r=0 num=0 str=[OK]
+first                  r=-1 num=3 str=[first event not found]
+load                   r=6 num=0 str=[OK]
+getsize                r=0 num=6 str=[OK]
+first                  r=0 num=6 str=[]
+next                   r=0 num=5 str=[ação  fim]
+next                   r=0 num=4 str=[com espaço	e tab\barra
+]
+last                   r=0 num=1 str=[f+x+y]
+load inexistente       r=-1 num=10 str=[can't read history from file]
+load sem cabeçalho    r=-1 num=10 str=[can't read history from file]
+getsize                r=0 num=6 str=[OK]
+first                  r=0 num=6 str=[]
+clear                  r=0 num=0 str=[OK]
+load h3                r=4 num=0 str=[OK]
+getsize                r=0 num=4 str=[OK]
+first                  r=0 num=4 str=[fim]
+next                   r=0 num=3 str=[]
+next                   r=0 num=2 str=[z\w]
+next                   r=0 num=1 str=[x y]
+save dir inexistente   r=-1 num=11 str=[can't write history]
+clear                  r=0 num=0 str=[OK]
+enter p                r=1 num=1 str=[p]
+enter q                r=1 num=2 str=[q]
+first                  r=0 num=2 str=[q]
+replace Q2             r=0 num=0 str=[OK]
+next_evdata            r=0 num=2 str=[Q2] d=1234
+deldata 0              r=0 num=1 str=[p] d=0
+getsize                r=0 num=1 str=[OK]
+first                  r=0 num=2 str=[Q2]
+op 99                  r=-1 num=1 str=[unknown error]
+enter x                r=1 num=1
+end (op)               r=0 num=0 str=[OK]
+enter 1                r=1 num=1
+enter 2                r=1 num=2
+enter 3                r=1 num=3
+getsize                r=0 num=0 str=[OK]
+last                   r=-1 num=4 str=[last event not found]
+== tok
+tok [] r=0 ac=0
+tok [   ] r=0 ac=0
+tok [um dois  três] r=0 ac=3 <um> <dois> <três>
+tok [  a	b
+c  ] r=0 ac=2 <a> <b>
+tok ['aspas simples' "duplas aqui" mi'st'o] r=0 ac=3 <aspas simples> <duplas aqui> <misto>
+tok [a\ b c\\d] r=0 ac=2 <a b> <c\d>
+tok ["esc \" dentro" 'sem \ esc'] r=0 ac=2 <esc " dentro> <sem \ esc>
+tok [abre 'nunca fecha] r=1 ac=-1
+tok [abre "nunca fecha] r=2 ac=-1
+tok [barra no fim\] r=0 ac=3 <barra> <no> <fim>
+tok ["dupla com barra no fim\] r=2 ac=-1
+tok [a\
+b] r=0 ac=1 <ab>
+tok ['sim
+ples' "du
+pla"] r=0 ac=2 <sim
+ples> <du
+pla>
+tok ["a\
+b" c] r=0 ac=2 <ab> <c>
+tok ["a\xb" "c\\d" "e\'f"] r=0 ac=3 <a\xb> <c\d> <e'f>
+tok ['g\h' i\'j] r=0 ac=2 <g\h> <i'j>
+tok [''] r=0 ac=1 <>
+tok [""x] r=0 ac=1 <x>
+tok [x#y] r=0 ac=1 <x#y>
+tok sep=, r=0 ac=3 <a> <b> <c d>
+tok sem reset r=0 ac=5 <a> <b> <c d> <e> <f>
+tok com reset r=0 ac=1 <g>
+tok_line pos=0 r=0 ac=3 cc=0 co=0
+tok_line pos=1 r=0 ac=3 cc=0 co=1
+tok_line pos=2 r=0 ac=3 cc=0 co=2
+tok_line pos=3 r=0 ac=3 cc=0 co=3
+tok_line pos=4 r=0 ac=3 cc=1 co=0
+tok_line pos=5 r=0 ac=3 cc=1 co=1
+tok_line pos=6 r=0 ac=3 cc=1 co=2
+tok_line pos=7 r=0 ac=3 cc=1 co=3
+tok_line pos=8 r=0 ac=3 cc=2 co=0
+tok_line pos=9 r=0 ac=3 cc=2 co=0
+tok_line pos=10 r=0 ac=3 cc=2 co=1
+tok_line pos=11 r=0 ac=3 cc=2 co=2
+tok_line pos=12 r=0 ac=3 cc=2 co=3
+== el
+el_init ok
+set prompt r=0
+set editor emacs r=0
+set editor vi r=0
+set editor outro r=-1
+get editor r=0 [vi]
+set signal r=0
+get signal r=0 v=1
+get editmode r=0 v=1
+set editmode 0 r=0
+get editmode r=0 v=0
+set editmode 1 r=0
+set bind r=0
+set addfn r=0
+set bind minha r=0
+set hist r=0
+set clientdata r=0
+get clientdata r=0 ok=1
+get unbuffered r=0 v=0
+get fp 0 r=0 ok=1
+get fp 1 r=0 ok=1
+get fp 2 r=0 ok=1
+get fp 3 r=-1
+get prompt r=0 ok=1
+op 99 set r=-1
+gets 1             n=15 s=[primeira linha\n]
+line len=15 cursor=15
+gets 2             n=8 s=[segunda\n]
+gets push          n=1 s=[\n]
+gets 3             n=7 s=[sem fim]
+getc r=1 c=e
+gets 4 (sem \n)    n=0 s=[(nulo)]
+gets eof           n=0 s=[(nulo)]
+getc eof r=1
+getc push r=1 c=p
+gets resto push    n=0 s=[(nulo)]
+insert r=0
+line [abc] cursor=3
+line [a] cursor=1
+insert vazio r=-1
+parse bind r=0
+parse prog:bind r=0
+parse outro:bind r=0
+parse naoexiste r=-1
+parse edit off r=0
+editmode depois r=0
+parse settc r=1
+source rc1 r=0
+source rc2 r=-1
+source inexistente r=-1
+source NULL sem editrc r=-1
+source NULL com ~/.editrc r=0
+source NULL com EDITRC r=-1
+set getcfn r=0
+gets getcfn        n=11 s=[via getcfn\n]
+getcfn chamadas=11
+getc getcfn r=1 c=u
+set getcfn builtin r=0
+gets builtin eof   n=0 s=[(nulo)]
+arquivo out1:
+arquivo err1:
+wgets n=5 61 e7 e3 6f a
+wline len=5
+wgets push n=2 7a a
+gets depois de w   n=5 s=[çé\n]
+wgetc eof r=1
+fim
