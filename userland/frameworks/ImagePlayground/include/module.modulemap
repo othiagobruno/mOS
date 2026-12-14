@@ -1,0 +1,5 @@
+// mOS — módulo clang subjacente do ImagePlayground (o framework é só Swift; ver ../ImagePlaygroundOnda8*.swift)
+module ImagePlayground [system] {
+    header "ImagePlayground_mos.h"
+    export *
+}

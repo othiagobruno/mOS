@@ -1,0 +1,5 @@
+// mOS — módulo clang subjacente do FinanceKitUI (o framework é só Swift; ver ../FinanceKitUIOnda8*.swift)
+module FinanceKitUI [system] {
+    header "FinanceKitUI_mos.h"
+    export *
+}

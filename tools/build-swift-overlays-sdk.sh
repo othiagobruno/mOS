@@ -8,7 +8,7 @@
 # (o Foundation; só os módulos que o importam esperam por ele).
 # Saída, como no SDK da Apple (o dono do símbolo no .tbd):
 #   /usr/lib/swift/libswift{CoreAudio,CoreLocation,AVFoundation,Network,Accelerate,Spatial}.dylib
-#   /System/Library/Frameworks/{CoreMedia,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation,RealityKit,Vision,GroupActivities,ActivityKit,CoreHID,ManagedSettings,MetricKit,Speech,SoundAnalysis,TabularData,CreateML,CoreTelephony,TelephonyMessagingKit}.framework/Versions/A/<Fw>
+#   /System/Library/Frameworks/{CoreMedia,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation,RealityKit,Vision,GroupActivities,ActivityKit,CoreHID,ManagedSettings,MetricKit,Speech,SoundAnalysis,TabularData,CreateML,CoreTelephony,TelephonyMessagingKit,DeviceActivity}.framework/Versions/A/<Fw>
 # Um binário de framework no disco só entra na árvore se o carregador (kernel/compat/macho.c,
 # framework_has_libsystem_fallback) completa com o libSystem os símbolos C/ObjC que ele não tem; sem isso o app
 # perderia toda a API C do framework, então o script avisa e deixa o framework para o libSystem.
@@ -269,6 +269,13 @@ if tem_foundation && [ -f "$dest/libswiftFoundation.dylib" ]; then
         [ -e "$out/Combine.dylib" ] && ms_libs+=("$out/Combine.dylib")
         build_mod ManagedSettings -- -import-underlying-module -- "${f[@]}" &&
             link_fw ManagedSettings "$out/ManagedSettings.o" "${ms_libs[@]}"
+    fi
+    # DeviceActivity: centro, agendas, eventos e dados de uso; sem a autorização do Tempo de Uso, .unauthorized como
+    # no macOS. Importa o ManagedSettings (tokens): depois dele
+    if want DeviceActivity && [ -e "$out/ManagedSettings.dylib" ]; then
+        mapfile -t f < <(swift_of DeviceActivity)
+        build_mod DeviceActivity -- -- "${f[@]}" &&
+            link_fw DeviceActivity "$out/DeviceActivity.o" "$out/ManagedSettings.dylib" "$dest/libswiftFoundation.dylib"
     fi
     # CoreHID: HIDDeviceManager/HIDDeviceClient/HIDVirtualDevice/HIDElement sobre o IOHID* do libSystem (iokit_hid.c)
     if want CoreHID; then
