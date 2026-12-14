@@ -777,6 +777,23 @@ Rodada de 2026-12-14, noite (frente vscode-spin; o VS Code arm64 parado sem jane
   `[asar-resolve]   archive: package "@vscode/policy-watcher" NOT in archive -> throw`. Repare que o `resourcesPath`
   termina em `/app`; no macOS ele é `Contents/Resources`. Não investigado. Logs: `scratchpad/sinal64/serial-r1.log` e
   `serial-r2.log`, fora do repositório.
+- **Correção da causa (2026-12-14, frente compat): o `ERR_MODULE_NOT_FOUND` era do disco, não do tradutor.**
+  - O `apps.img` de `build/frentes/compat/out/vm-vscode` (13 dez., 01:08) não tem o `Contents/Resources/app/node_modules.asar`.
+    Na VM, o `listar` mostra `node_modules`, `node_modules.asar.unpacked` e `out`, sem o `.asar`.
+  - Esse disco foi gerado antes do 5a317369. Até ele, o `copy_tree_limited` do `tools/stage-image.sh` pulava sem aviso todo
+    arquivo acima de 16 MiB, e o `app/` do VS Code (sem `app.asar`) passa por ele. O `node_modules.asar` tem 60 414 040 bytes.
+  - O `resourcesPath` terminado em `/app` do rastreio é a variável do próprio `mainImpl.js` (o pai de `out/`), também
+    no macOS. Não é o `-[NSBundle resourcePath]`.
+  - **Medido:** com um `apps.img` novo, só com o VS Code e o staging do HEAD (`MOS_APPS=vscode tools/build-apps-img.sh
+    --out build/frentes/compat`, 1136 MiB), o arquivo está lá. Um teste que faz `realpath`/`stat`/`open`/`fstat`/`pread`
+    do cabeçalho do pickle e do JSON, depois `mmap` do arquivo inteiro e `memcmp` com o `pread`, foi rodado em três
+    lugares. No host (macOS arm64), ele deu cabeçalho `4 300696 300692 300688`, JSON de 300 688 bytes com o
+    `policy-watcher` e FNV-1a do arquivo `5268c83116a7ec4a`. Na VM (QEMU/TCG, `--smp 2`, 1536 MiB, a64rt do HEAD
+    `64579a2b`), em arm64, deu os mesmos valores, com 0 blocos diferentes entre o `mmap` e o `pread`. Em x86_64 bateu
+    até o `mmap`; o resto da saída não foi capturado.
+  - Com esse disco, o `Code` arm64 morreu com sinal 11 aos ~2 min, sem linha `a64rt:` nem `rip` no serial. A VM tinha
+    1536 MiB, contra 4096 nas rodadas acima. Não investigado.
+  - Quem testar o VS Code precisa de um `apps.img` gerado depois do 5a317369.
 - **Não executado:** a comparação em x86_64 do mesmo `require`, porque o bundle do `apps.img` só tem arm64 (o
   carregador escolheu o tradutor sem `arm64 pedido`); a causa da saída silenciosa do `Code` aos ~18-19 min e do
   sinal 15 no processo de GPU; `SA_ONSTACK` com uma pilha de sinal do host no a64rt, que daria o `rip` de uma queda
