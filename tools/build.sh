@@ -202,6 +202,14 @@ $HT_TMP/dyld_spi_host | tail -1
 else
     echo "dyld_spi_host: pulado (precisa de blocos: rode no macOS)"
 fi
+# libxpc (frente BSD/Mach/XPC): xpc_shmem e fd no fio sobre o Mach de verdade, então só no macOS
+if [ "$(uname -s)" = Darwin ]; then
+gcc -O1 -w -DMOS_LIBSYS_SYSCALL -I userland/libsystem -c userland/libsystem/xpc.c -o $HT_TMP/xpc_ls.o
+gcc -O1 -Wall -fblocks -pthread tools/xpc_host.c $HT_TMP/xpc_ls.o -o $HT_TMP/xpc_host
+timeout 60 $HT_TMP/xpc_host | tail -1
+else
+    echo "xpc_host: pulado (precisa do Mach do macOS)"
+fi
 # GPU AMD: display, vsync, troca no vblank, buffer duplo, VRAM, SMU, GART, SDMA e IH contra um Picasso simulado
 gcc -O2 -Wall -Wextra -DMOS_HOST_TEST -I kernel/dev/amdgpu -I tools tools/amdgpu_hw_host.c kernel/dev/amdgpu/amdgpu.c kernel/dev/amdgpu/engine.c kernel/dev/amdgpu/irq.c kernel/dev/amdgpu/gfx.c kernel/dev/amdgpu/compute.c kernel/dev/amdgpu/vm.c kernel/dev/amdgpu/abi.c kernel/dev/amdgpu/pm4check.c kernel/dev/amdgpu/pm.c kernel/dev/amdgpu/gfxoff.c kernel/dev/amdgpu/ddc.c kernel/dev/amdgpu/aux.c \
     kernel/dev/amdgpu/edid.c kernel/dev/amdgpu/ucode.c kernel/dev/amdgpu/dcnbw.c kernel/dev/amdgpu/dcnbw_auto.c kernel/dev/amdgpu/dml1.c kernel/dev/amdgpu/dcn.c kernel/dev/amdgpu/modeset.c kernel/dev/amdgpu/display.c kernel/dev/amdgpu/audio.c kernel/dev/amdgpu/atom.c -o $HT_TMP/amdgpu_hw_host
