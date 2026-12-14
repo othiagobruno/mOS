@@ -93,6 +93,9 @@ static u8 *pattern(u64 n, u32 seed) {
     return a;
 }
 
+static const char *NOMES[] = {"日本語 ガギグ パピプ.txt", "한국어 파일.txt", "Tiếng Việt Şğčąő ưở.txt", "emoji 😀🎉.txt",
+                              "ﬁ e Å ñ.txt"};
+
 /* ---- bateria em um volume (pelos ops do driver, como faz vfs_bridge.c) */
 static void phase1(dmount_t *m, bool hfs) {
     const dfs_ops_t *o = m->ops;
@@ -103,6 +106,13 @@ static void phase1(dmount_t *m, bool hfs) {
     CHECK(o->mkdir(m, "/Pasta Acentuação/Sub"), "mkdir aninhado");
     CHECK(o->write_file(m, "/Pasta Acentuação/Sub/arquivo com nome longo é ç ã.txt", "acentos", 7), "nome longo com acentos");
     CHECK(!o->write_file(m, "/Não Existe/x.txt", "x", 1), "pai inexistente falha");
+    /* nomes fora do latim: o HFS+ guarda em NFD completo (dakuten, jamos do hangul, vietnamita), o FAT em UTF-16 */
+    CHECK(o->mkdir(m, "/Nomes"), "mkdir Nomes");
+    for (u32 i = 0; i < ARRAY_LEN(NOMES); i++) {
+        char q[300];
+        snprintf(q, sizeof q, "/Nomes/%s", NOMES[i]);
+        CHECK(o->write_file(m, q, NOMES[i], strlen(NOMES[i])), "nome %s", NOMES[i]);
+    }
     /* muitos arquivos: divide nós do catálogo / cresce o diretório FAT */
     CHECK(o->mkdir(m, "/Muitos"), "mkdir Muitos");
     char p[256];
@@ -146,6 +156,11 @@ static void phase2(dmount_t *m, bool hfs) {
     CHECK(same(m, "/Pasta Acentuação/movido.txt", (const u8 *)"olá, mOS\n", 10), "movido.txt");
     CHECK(same(m, "/Sub Movida/arquivo com nome longo é ç ã.txt", (const u8 *)"acentos", 7), "nome com acentos");
     CHECK(same(m, "/Pasta Acentuação/vazio.txt", (const u8 *)"", 0), "vazio");
+    for (u32 i = 0; i < ARRAY_LEN(NOMES); i++) {
+        char q[300];
+        snprintf(q, sizeof q, "/Nomes/%s", NOMES[i]);
+        CHECK(same(m, q, (const u8 *)NOMES[i], strlen(NOMES[i])), "relê %s", NOMES[i]);
+    }
     CHECK(same(m, "/seed.txt", (const u8 *)"semente do volimg\n", 18), "seed.txt intacto");
     CHECK(!lookup(m, "/Remover") && !lookup(m, "/novo.txt") && !lookup(m, "/apagar.txt"), "removidos sumiram");
     CHECK(count(m, "/Muitos") == 150, "150 em Muitos (lidos %d)", count(m, "/Muitos"));

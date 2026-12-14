@@ -125,23 +125,35 @@ static u32 jnl_cksum(const u8 *p, u32 len) {
 }
 
 /* ---------------------------------------------------------------- nomes
- * UTF-8 (NFC, do VFS) -> UTF-16 decomposto como o macOS guarda (acentos latinos separados), e ':' do
- * VFS volta a ser '/' no catálogo (o HFS+ guarda '/' onde o POSIX mostra ':'). */
-static const struct { u16 pre, base, mark; } DECOMP[] = {
-    {0xC0, 'A', 0x300}, {0xC1, 'A', 0x301}, {0xC2, 'A', 0x302}, {0xC3, 'A', 0x303}, {0xC4, 'A', 0x308}, {0xC5, 'A', 0x30A},
-    {0xC7, 'C', 0x327}, {0xC8, 'E', 0x300}, {0xC9, 'E', 0x301}, {0xCA, 'E', 0x302}, {0xCB, 'E', 0x308},
-    {0xCC, 'I', 0x300}, {0xCD, 'I', 0x301}, {0xCE, 'I', 0x302}, {0xCF, 'I', 0x308}, {0xD1, 'N', 0x303},
-    {0xD2, 'O', 0x300}, {0xD3, 'O', 0x301}, {0xD4, 'O', 0x302}, {0xD5, 'O', 0x303}, {0xD6, 'O', 0x308},
-    {0xD9, 'U', 0x300}, {0xDA, 'U', 0x301}, {0xDB, 'U', 0x302}, {0xDC, 'U', 0x308}, {0xDD, 'Y', 0x301},
-    {0xE0, 'a', 0x300}, {0xE1, 'a', 0x301}, {0xE2, 'a', 0x302}, {0xE3, 'a', 0x303}, {0xE4, 'a', 0x308}, {0xE5, 'a', 0x30A},
-    {0xE7, 'c', 0x327}, {0xE8, 'e', 0x300}, {0xE9, 'e', 0x301}, {0xEA, 'e', 0x302}, {0xEB, 'e', 0x308},
-    {0xEC, 'i', 0x300}, {0xED, 'i', 0x301}, {0xEE, 'i', 0x302}, {0xEF, 'i', 0x308}, {0xF1, 'n', 0x303},
-    {0xF2, 'o', 0x300}, {0xF3, 'o', 0x301}, {0xF4, 'o', 0x302}, {0xF5, 'o', 0x303}, {0xF6, 'o', 0x308},
-    {0xF9, 'u', 0x300}, {0xFA, 'u', 0x301}, {0xFB, 'u', 0x302}, {0xFC, 'u', 0x308}, {0xFD, 'y', 0x301}, {0xFF, 'y', 0x308},
-};
+ * UTF-8 (NFC, do VFS) -> UTF-16 decomposto como o macOS guarda no HFS+: decomposição canônica completa (NFD) com as
+ * marcas em ordem canônica, hangul em jamos, e as faixas U+2000-2FFF, U+F900-FAFF e U+2F800-2FAFF sem decompor
+ * (TN1150); tabela gerada por tools/gen-nfc-tab.py --nfd. ':' do VFS volta a ser '/' no catálogo (o HFS+ guarda
+ * '/' onde o POSIX mostra ':'). */
+#include "nfd_tab.inc"
+
+static int nfd_of(u32 c, u32 out[4]) {
+    if (c >= 0xAC00 && c <= 0xD7A3) {                  /* hangul: L V (T) */
+        u32 si = c - 0xAC00;
+        out[0] = 0x1100 + si / 588; out[1] = 0x1161 + (si % 588) / 28;
+        if (si % 28) { out[2] = 0x11A7 + si % 28; return 3; }
+        return 2;
+    }
+    if (c >= 0xC0) {
+        int lo = 0, hi = (int)ARRAY_LEN(NFD_TAB) - 1;
+        while (lo <= hi) {
+            int m = (lo + hi) / 2;
+            if (c < NFD_TAB[m].c) hi = m - 1;
+            else if (c > NFD_TAB[m].c) lo = m + 1;
+            else { for (int i = 0; i < NFD_TAB[m].n; i++) out[i] = NFD_TAB[m].d[i]; return NFD_TAB[m].n; }
+        }
+    }
+    out[0] = c;
+    return 1;
+}
 
 /* devolve o nº de unidades UTF-16, ou -1 se não couber em 255 / for inválido */
 static int name16(const char *s, u16 *out) {
+    u32 cp[255];
     int n = 0;
     const u8 *p = (const u8 *)s;
     while (*p) {
@@ -154,20 +166,36 @@ static int name16(const char *s, u16 *out) {
             c = (c & 31) << 6 | (p[0] & 63); p += 1;
         } else if (c >= 0x80) return -1;
         if (c == ':') c = '/';
-        u32 mark = 0;
-        for (u32 i = 0; i < ARRAY_LEN(DECOMP); i++) if (DECOMP[i].pre == c) { c = DECOMP[i].base; mark = DECOMP[i].mark; break; }
-        if (c >= 0x10000) {
-            if (n + 2 > 255) return -1;
-            c -= 0x10000;
-            out[n++] = (u16)(0xD800 | (c >> 10));
-            out[n++] = (u16)(0xDC00 | (c & 0x3FF));
-        } else {
-            if (n + 1 > 255) return -1;
-            out[n++] = (u16)c;
+        u32 d[4];
+        int k = nfd_of(c, d);
+        for (int i = 0; i < k; i++) {
+            if (n == (int)ARRAY_LEN(cp)) return -1;
+            cp[n++] = d[i];
         }
-        if (mark) { if (n + 1 > 255) return -1; out[n++] = (u16)mark; }
     }
-    return n ? n : -1;
+    /* ordem canônica das marcas seguidas (a decomposição de um caractere pode vir antes de outra marca) */
+    for (int i = 1; i < n; i++) {
+        u8 cc = nfc_ccc(cp[i]);
+        if (!cc) continue;
+        u32 c = cp[i];
+        int j = i;
+        while (j > 0 && nfc_ccc(cp[j - 1]) > cc) { cp[j] = cp[j - 1]; j--; }
+        cp[j] = c;
+    }
+    int o = 0;
+    for (int i = 0; i < n; i++) {
+        u32 c = cp[i];
+        if (c >= 0x10000) {
+            if (o + 2 > 255) return -1;
+            c -= 0x10000;
+            out[o++] = (u16)(0xD800 | (c >> 10));
+            out[o++] = (u16)(0xDC00 | (c & 0x3FF));
+        } else {
+            if (o + 1 > 255) return -1;
+            out[o++] = (u16)c;
+        }
+    }
+    return o ? o : -1;
 }
 
 /* dobra de caixa para comparar nomes como o HFS+ sem diferenciar maiúsculas: 0 = caractere ignorado;

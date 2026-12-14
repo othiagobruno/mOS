@@ -725,6 +725,8 @@ gcc -std=c11 -O1 -DFSE_HOST "$ROOT/tools/fseventstest.c" -o "$HT_TMP/fseventstes
 (cd "$HT_TMP" && ./fseventstest)
 ht "$MOS_TOOLS/fsevents_kernel_test.sh" sh
 ht "$MOS_TOOLS/diskarb_test.sh" sh
+echo "==> nomes NFD do HFS+ -> NFC do VFS (utf8_compose do dfs.c) contra o unicodedata do Python (teste de host)"
+ht "$MOS_TOOLS/nfc_compose_test.sh" ht_bash "$OUT/nfc-compose-test"
 # drivers de FS do kernel com o macOS de oráculo (fsck_hfs/fsck_msdos e hdiutil; ~2 min, anexa imagens): só com MOS_FS_ORACULO=1
 if [ "${MOS_FS_ORACULO:-0}" = 1 ]; then
     bash "$MOS_TOOLS/fs_macos_oracle_test.sh" "$OUT/fs-oracle-test" > "$HT_TMP/fs_oracle.log" 2>&1 || { tail -40 "$HT_TMP/fs_oracle.log"; exit 1; }

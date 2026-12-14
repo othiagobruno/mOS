@@ -83,6 +83,23 @@ printf 'recurso' > "$SRC/com_recurso.txt.rsrc"; echo dados > "$SRC/com_recurso.t
 xattr -wx com.apple.ResourceFork "$(xxd -p "$SRC/com_recurso.txt.rsrc" | tr -d '\n')" "$SRC/com_recurso.txt"; rm "$SRC/com_recurso.txt.rsrc"
 chflags hidden "$SRC/oculta"
 touch -t 200102030405.06 "$SRC/vazio" "$SRC/Ações e Ícones/coração.txt"
+# nomes difíceis: emoji (par substituto no UTF-16 do HFS+), hangul e japonês (decompostos no HFS+), 255 bytes
+mkdir -p "$SRC/nomes"
+for n in "emoji 😀🎉.txt" "한국어 파일.txt" "日本語のファイル ガギグ パピプ.txt" "ﬁ ligadura e ñ.txt" "Tiếng Việt, Şğčąő.txt" "$(python3 -I -c "print('n' * 251 + '.txt')")"; do
+    echo "$n" > "$SRC/nomes/$n"
+done
+d="$SRC/fundo"; for i in $(seq 1 30); do d="$d/n$i"; done; mkdir -p "$d"; echo fundo > "$d/arquivo.txt"
+# arquivo esparso (buraco no meio) e arquivo fragmentado (gravado em pedaços intercalados com outro)
+python3 -I - "$SRC" <<'PY'
+import os, sys
+src = sys.argv[1]
+with open(os.path.join(src, 'esparso.bin'), 'wb') as f:
+    f.write(b'inicio'); f.seek(5 << 20); f.write(b'meio'); f.seek(12 << 20); f.write(b'fim')
+a = open(os.path.join(src, 'frag_a.bin'), 'wb'); b = open(os.path.join(src, 'frag_b.bin'), 'wb')
+for i in range(300):
+    a.write(bytes([i % 251]) * 4096); a.flush(); os.fsync(a.fileno())
+    b.write(bytes([(i * 7) % 253]) * 4096); b.flush(); os.fsync(b.fileno())
+PY
 
 for fs in "HFS+" "HFSX" "APFS" "Case-sensitive APFS" "MS-DOS FAT32"; do
     tag=$(echo "$fs" | tr -cd 'A-Za-z0-9')
@@ -106,7 +123,8 @@ for fs in "HFS+" "HFSX" "APFS" "Case-sensitive APFS" "MS-DOS FAT32"; do
     case "$fs" in *FAT*) ;; *)   # decmpfs: só HFS+/APFS
         ditto --hfsCompression "$SRC/texto.txt" "$mp/comprimido.txt"
         ditto --hfsCompression "$SRC/script.sh" "$mp/comprimido_pequeno.sh"
-        ditto --hfsCompression "$SRC/grande.bin" "$mp/comprimido_aleatorio.bin" ;;
+        ditto --hfsCompression "$SRC/grande.bin" "$mp/comprimido_aleatorio.bin"
+        case "$fs" in *APFS*) cp -c "$mp/texto.txt" "$mp/clone.txt" && echo mudou >> "$mp/clone.txt" ;; esac ;;   # clone do APFS (extents compartilhados) alterado depois
     esac
     $M gerar "$mp" > "$D/mac_$tag.txt"
     soltar "$DEV"; DEV=

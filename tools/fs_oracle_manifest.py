@@ -42,7 +42,14 @@ def gerar(raiz):
                 continue
             p = os.path.join(d, nome)
             r = rel + '/' + unicodedata.normalize('NFC', nome)
-            st = os.lstat(p)
+            # o macOS acha o nome pela forma NFC (o HFS+ decompõe o nome pedido e compara com o guardado): um nome
+            # gravado sem a decomposição canônica certa aparece na listagem mas não abre, nem pelo nome listado
+            try:
+                os.lstat(os.path.join(d, unicodedata.normalize('NFC', nome)))
+                st = os.lstat(p)
+            except OSError:
+                linhas.append('! %s não abre pelo nome' % r)
+                continue
             if stat.S_ISLNK(st.st_mode):
                 linhas.append('L %s %s' % (r, os.readlink(p)))
                 continue

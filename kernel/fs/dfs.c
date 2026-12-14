@@ -338,39 +338,90 @@ void utf16be_to_utf8(const u8 *src, u32 n, char *dst, usize cap) {
     utf8_compose(dst);
 }
 
-/* o macOS guarda nomes decompostos (NFD): "a" + U+0301. Recompõe os acentos latinos comuns. */
-static u32 compose(u32 base, u32 mark) {
-    static const struct { u16 mark; const char *from; const u8 *to; } T[] = {
-        {0x300, "AEIOUaeiou", (const u8 *)"\xC0\xC8\xCC\xD2\xD9\xE0\xE8\xEC\xF2\xF9"},
-        {0x301, "AEIOUYaeiouy", (const u8 *)"\xC1\xC9\xCD\xD3\xDA\xDD\xE1\xE9\xED\xF3\xFA\xFD"},
-        {0x302, "AEIOUaeiou", (const u8 *)"\xC2\xCA\xCE\xD4\xDB\xE2\xEA\xEE\xF4\xFB"},
-        {0x303, "ANOano", (const u8 *)"\xC3\xD1\xD5\xE3\xF1\xF5"},
-        {0x308, "AEIOUaeiouy", (const u8 *)"\xC4\xCB\xCF\xD6\xDC\xE4\xEB\xEF\xF6\xFC\xFF"},
-        {0x30A, "Aa", (const u8 *)"\xC5\xE5"},
-        {0x327, "Cc", (const u8 *)"\xC7\xE7"},
-    };
-    if (base >= 0x80) return 0;
-    for (u32 i = 0; i < ARRAY_LEN(T); i++)
-        if (T[i].mark == mark)
-            for (int j = 0; T[i].from[j]; j++)
-                if ((u32)(u8)T[i].from[j] == base) return T[i].to[j];
+/* o macOS guarda nomes decompostos (NFD) no HFS+: "a" + U+0301, "カ" + U+3099, jamos do hangul. O VFS do mOS usa
+ * NFC; aqui vai a composição canônica do Unicode (UAX #15) com as tabelas geradas de tools/gen-nfc-tab.py. */
+#include "nfc_tab.inc"
+
+u8 nfc_ccc(u32 c) {   /* classe de combinação canônica (0 = caractere-base); usada também por hfsplus_wr.c */
+    if (c < 0x300) return 0;
+    int lo = 0, hi = (int)ARRAY_LEN(NFC_CCC) - 1;
+    while (lo <= hi) {
+        int m = (lo + hi) / 2;
+        if (c < NFC_CCC[m].lo) hi = m - 1;
+        else if (c > NFC_CCC[m].hi) lo = m + 1;
+        else return NFC_CCC[m].ccc;
+    }
+    return 0;
+}
+
+static u32 nfc_pair(u32 a, u32 b) {
+    if (a >= 0x1100 && a <= 0x1112 && b >= 0x1161 && b <= 0x1175)              /* hangul: L + V */
+        return 0xAC00 + ((a - 0x1100) * 21 + (b - 0x1161)) * 28;
+    if (a >= 0xAC00 && a <= 0xD7A3 && (a - 0xAC00) % 28 == 0 && b > 0x11A7 && b <= 0x11C2)   /* LV + T */
+        return a + (b - 0x11A7);
+    int lo = 0, hi = (int)ARRAY_LEN(NFC_PAIRS) - 1;
+    while (lo <= hi) {
+        int m = (lo + hi) / 2;
+        if (a < NFC_PAIRS[m].a || (a == NFC_PAIRS[m].a && b < NFC_PAIRS[m].b)) hi = m - 1;
+        else if (a > NFC_PAIRS[m].a || b > NFC_PAIRS[m].b) lo = m + 1;
+        else return NFC_PAIRS[m].c;
+    }
+    return 0;
+}
+
+static int utf8_dec(const u8 *s, u32 *out) {
+    if (s[0] < 0x80) { *out = s[0]; return 1; }
+    if ((s[0] & 0xE0) == 0xC0 && (s[1] & 0xC0) == 0x80) { *out = (u32)(s[0] & 0x1F) << 6 | (s[1] & 0x3F); return 2; }
+    if ((s[0] & 0xF0) == 0xE0 && (s[1] & 0xC0) == 0x80 && (s[2] & 0xC0) == 0x80) {
+        *out = (u32)(s[0] & 0x0F) << 12 | (u32)(s[1] & 0x3F) << 6 | (s[2] & 0x3F); return 3;
+    }
+    if ((s[0] & 0xF8) == 0xF0 && (s[1] & 0xC0) == 0x80 && (s[2] & 0xC0) == 0x80 && (s[3] & 0xC0) == 0x80) {
+        *out = (u32)(s[0] & 0x07) << 18 | (u32)(s[1] & 0x3F) << 12 | (u32)(s[2] & 0x3F) << 6 | (s[3] & 0x3F); return 4;
+    }
     return 0;
 }
 
 void utf8_compose(char *s) {
-    u8 *r = (u8 *)s, *w = (u8 *)s;
-    while (*r) {
-        if (r[0] < 0x80 && (r[1] == 0xCC || r[1] == 0xCD)) {
-            u32 mark = ((u32)(r[1] & 0x1F) << 6) | (r[2] & 0x3F);
-            u32 c = r[2] ? compose(r[0], mark) : 0;
-            if (c) {
-                *w++ = (u8)(0xC0 | c >> 6);
-                *w++ = (u8)(0x80 | (c & 0x3F));
-                r += 3;
-                continue;
-            }
-        }
-        *w++ = *r++;
+    u32 cp[256];
+    int n = 0;
+    bool any = false;
+    for (const u8 *r = (const u8 *)s; *r;) {
+        u32 c;
+        int k = utf8_dec(r, &c);
+        if (!k || n == (int)ARRAY_LEN(cp)) return;      /* UTF-8 inválido ou nome longo demais: fica como veio */
+        if (c >= 0x300) any = true;
+        cp[n++] = c;
+        r += k;
+    }
+    if (!any || !n) return;                            /* só ASCII e latinos já compostos: nada a fazer */
+    /* ordem canônica: marcas seguidas ordenadas pela classe de combinação (ordenação estável) */
+    for (int i = 1; i < n; i++) {
+        int cc = nfc_ccc(cp[i]);
+        if (!cc) continue;
+        u32 c = cp[i];
+        int j = i;
+        while (j > 0 && nfc_ccc(cp[j - 1]) > cc) { cp[j] = cp[j - 1]; j--; }
+        cp[j] = c;
+    }
+    /* composição canônica: cada marca se junta ao último caractere-base se não estiver bloqueada */
+    int out = 1, starter = 0;
+    int last = nfc_ccc(cp[0]) ? 256 : 0;
+    for (int i = 1; i < n; i++) {
+        u32 c = cp[i];
+        int cc = nfc_ccc(c);
+        u32 comp = starter >= 0 ? nfc_pair(cp[starter], c) : 0;
+        if (comp && (last < cc || last == 0)) { cp[starter] = comp; continue; }
+        if (cc == 0) starter = out;
+        last = cc;
+        cp[out++] = c;
+    }
+    u8 *w = (u8 *)s;
+    for (int i = 0; i < out; i++) {                    /* o composto nunca ocupa mais bytes que as partes */
+        u32 c = cp[i];
+        if (c < 0x80) *w++ = (u8)c;
+        else if (c < 0x800) { *w++ = (u8)(0xC0 | c >> 6); *w++ = (u8)(0x80 | (c & 0x3F)); }
+        else if (c < 0x10000) { *w++ = (u8)(0xE0 | c >> 12); *w++ = (u8)(0x80 | ((c >> 6) & 0x3F)); *w++ = (u8)(0x80 | (c & 0x3F)); }
+        else { *w++ = (u8)(0xF0 | c >> 18); *w++ = (u8)(0x80 | ((c >> 12) & 0x3F)); *w++ = (u8)(0x80 | ((c >> 6) & 0x3F)); *w++ = (u8)(0x80 | (c & 0x3F)); }
     }
     *w = 0;
 }

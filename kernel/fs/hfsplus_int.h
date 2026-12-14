@@ -57,3 +57,4 @@ bool hfs_wr_removexattr(dmount_t *m, const char *path, const char *name);
 bool hfs_wr_setattr(dmount_t *m, const char *path, const dfs_attr_t *a);
 bool hfs_wr_symlink(dmount_t *m, const char *path, const char *target);
 int  hfs_name16(const char *s, u16 *out, int max);   /* UTF-8 -> UTF-16 (sem decompor), -1 se inválido */
+u8   nfc_ccc(u32 c);                                 /* dfs.c: classe de combinação canônica do Unicode */
