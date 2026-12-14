@@ -1972,7 +1972,7 @@ NATIVE(errp_tostring) {
 static jsv mkey_norm(jsv k) { return jv_isnum(k) && jv_n(k) == 0 ? jv_num(0) : k; }
 
 static u32 mkey_hash(jsv k) {
-    if (jv_isstr(k)) { jsstr *s = jv_s(k); return s->sym ? (u32)((uptr)s >> 4) * 2654435761u : s->hash; }
+    if (jv_isstr(k)) { jsstr *s = jv_s(k); return s->sym ? (u32)((uptr)s >> 4) * 2654435761u : js_str_hash(s); }
     if (jv_isnum(k)) {
         double d = jv_n(k);
         if (d != d) return 0x7FF80000u;

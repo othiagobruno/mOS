@@ -59,6 +59,9 @@ jsstr *js_strn(const char *s, int len);
 jsstr *js_strz(const char *s);
 jsstr *js_intern(const char *s, int len);     /* string permanente/compartilhada (nomes) */
 jsstr *js_str_cat(jsstr *a, jsstr *b);
+u32 js_str_hash_slow(jsstr *s);
+/* hash da string, calculado na primeira vez (0 = ainda não calculado; a concatenação não o calcula) */
+static inline u32 js_str_hash(jsstr *s) { return s->hash ? s->hash : js_str_hash_slow(s); }
 jsstr *js_str_fmt(const char *fmt, ...);
 bool   js_str_eq(jsstr *a, jsstr *b);
 int    js_str_cmp(jsstr *a, jsstr *b);

@@ -95,7 +95,7 @@ void js_senv_mark(void) {
 static int env_find(jsenv *e, jsstr *name) {
     for (u32 i = 0; i < e->n; i++) {
         jsstr *k = e->names[i];
-        if (k == name || (k->hash == name->hash && js_str_eq(k, name))) return (int)i;
+        if (k == name || (js_str_hash(k) == js_str_hash(name) && js_str_eq(k, name))) return (int)i;
     }
     return -1;
 }

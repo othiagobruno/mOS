@@ -19,7 +19,8 @@ usize gc_heap_bytes(void) { return gc_bytes; }
 
 /* memória fora dos cabeçalhos do coletor (elementos de vetor, tabelas de propriedades) também empurra a próxima
    coleta: senão milhões de elementos crescem sem que gc_since chegue ao limite */
-static void gc_extern(usize n) { gc_since += n; }
+static usize gc_since_ext;   /* parte de gc_since que veio de buffers externos (vetores, tabelas de propriedades) */
+static void gc_extern(usize n) { gc_since += n; gc_since_ext += n; }
 
 /* krealloc de um bloco de um objeto vivo: sem memória, coleta e tenta de novo antes de desistir */
 static void *gc_krealloc(void *p, usize n) {
@@ -213,7 +214,7 @@ static u32 icap_, icount;
 static void intern_remove(jsstr *s) {
     if (!itab) return;
     u32 m = icap_ - 1;
-    for (u32 i = s->hash & m, k = 0; k < icap_; i = (i + 1) & m, k++) {
+    for (u32 i = js_str_hash(s) & m, k = 0; k < icap_; i = (i + 1) & m, k++) {
         if (!itab[i]) return;
         if (itab[i] == s) { itab[i] = ITOMB; icount--; return; }
     }
@@ -299,7 +300,9 @@ void gc_collect(void) {
         else free_obj(h);
     }
     gc_n = k;
+    usize since = gc_since, since_ext = gc_since_ext;
     gc_since = 0;
+    gc_since_ext = 0;
     gc_threshold = MAX((usize)6 << 20, gc_bytes);
     J.gc_count++;
     J.gc_running = false;
@@ -307,8 +310,8 @@ void gc_collect(void) {
     if (dt > 30) {
         u32 hm = 0, fm = 0;
         if (js_mem_hook) js_mem_hook(&hm, &fm);
-        kprintf("JS: coleta %u em %u ms (%u KiB -> %u KiB, %u objetos; heap do kernel %u MiB, livres %u MiB)\n",
-                J.gc_count, (u32)dt, (u32)(before / 1024), (u32)(gc_bytes / 1024), gc_n, hm, fm);
+        kprintf("JS: coleta %u em %u ms (%u KiB -> %u KiB, %u objetos; desde a anterior %u KiB, %u KiB em buffers; heap do kernel %u MiB, livres %u MiB)\n",
+                J.gc_count, (u32)dt, (u32)(before / 1024), (u32)(gc_bytes / 1024), gc_n, (u32)(since / 1024), (u32)(since_ext / 1024), hm, fm);
     }
 }
 
@@ -322,6 +325,8 @@ static u32 hash_bytes(const char *s, int n) {
     for (int i = 0; i < n; i++) { h ^= (u8)s[i]; h *= 16777619u; }
     return h ? h : 1;
 }
+
+u32 js_str_hash_slow(jsstr *s) { return s->hash = hash_bytes(s->d, (int)s->len); }
 
 static jsstr *str_alloc(int len) {
     jsstr *s = gc_alloc(GT_STR, sizeof(jsstr) + (usize)len + 1);
@@ -367,7 +372,7 @@ static void itab_grow(void) {
     for (u32 i = 0; i < icap_; i++) {
         jsstr *s = itab[i];
         if (!s || s == ITOMB) continue;
-        u32 j = s->hash & (nc - 1);
+        u32 j = js_str_hash(s) & (nc - 1);
         while (nt[j]) j = (j + 1) & (nc - 1);
         nt[j] = s;
     }
@@ -429,7 +434,7 @@ jsstr *js_str_cat(jsstr *a, jsstr *b) {
         s->d[n - 2] = 0;
         s->ulen = a->ulen + b->ulen;
         s->ascii = false;
-        s->hash = hash_bytes(s->d, (int)(n - 2));
+        s->hash = 0;
         return s;
     }
     jsstr *s = str_alloc((int)n);
@@ -438,7 +443,7 @@ jsstr *js_str_cat(jsstr *a, jsstr *b) {
     s->d[n] = 0;
     s->ulen = a->ulen + b->ulen;
     s->ascii = a->ascii && b->ascii;
-    s->hash = hash_bytes(s->d, (int)n);
+    s->hash = 0;   /* preguiçoso: s += x num laço não refaz o hash da string inteira a cada passo */
     return s;
 }
 
@@ -455,7 +460,7 @@ bool js_str_eq(jsstr *a, jsstr *b) {
     if (a == b) return true;
     if (a->sym || b->sym) return false;
     if (a->intern && b->intern) return false;
-    return a->hash == b->hash && a->len == b->len && !memcmp(a->d, b->d, a->len);
+    return a->len == b->len && js_str_hash(a) == js_str_hash(b) && !memcmp(a->d, b->d, a->len);
 }
 
 int js_utf8_put(char *o, u32 cp) {
@@ -693,7 +698,7 @@ static void index_rebuild(jsobj *o) {
     if (!o->index) { o->icap = 0; return; }
     memset(o->index, 0, sizeof(u32) * nc);
     for (u32 i = 0; i < o->nprops; i++) {
-        u32 j = o->props[i].k->hash & (nc - 1);
+        u32 j = js_str_hash(o->props[i].k) & (nc - 1);
         while (o->index[j]) j = (j + 1) & (nc - 1);
         o->index[j] = i + 1;
     }
@@ -702,16 +707,16 @@ static void index_rebuild(jsobj *o) {
 jsprop *js_ownprop(jsobj *o, jsstr *k) {
     if (o->index) {
         u32 m = o->icap - 1;
-        for (u32 j = k->hash & m;; j = (j + 1) & m) {
+        for (u32 j = js_str_hash(k) & m;; j = (j + 1) & m) {
             u32 x = o->index[j];
             if (!x) return NULL;
             jsprop *p = &o->props[x - 1];
-            if (p->k == k || (p->k->hash == k->hash && js_str_eq(p->k, k))) return p;
+            if (p->k == k || (js_str_hash(p->k) == k->hash && js_str_eq(p->k, k))) return p;
         }
     }
     for (u32 i = 0; i < o->nprops; i++) {
         jsstr *pk = o->props[i].k;
-        if (pk == k || (pk->hash == k->hash && js_str_eq(pk, k))) return &o->props[i];
+        if (pk == k || (js_str_hash(pk) == js_str_hash(k) && js_str_eq(pk, k))) return &o->props[i];
     }
     return NULL;
 }
@@ -741,7 +746,7 @@ jsprop *js_addprop(jsobj *o, jsstr *k) {
     if (o->nprops > 8) {
         if (!o->index || o->nprops * 2 > o->icap) index_rebuild(o);
         else {
-            u32 m = o->icap - 1, j = k->hash & m;
+            u32 m = o->icap - 1, j = js_str_hash(k) & m;
             while (o->index[j]) j = (j + 1) & m;
             o->index[j] = o->nprops;
         }

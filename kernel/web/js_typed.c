@@ -665,6 +665,75 @@ NATIVE(td_decode) {
     return r ? jv_str(r) : JS_EXC;
 }
 
+/* indexOf / lastIndexOf / includes (ECMA-262 23.2.3.16, .19 e .15) e at (23.2.3.1): direto no buffer.
+   Antes caíam no Array.prototype, que copiava o typed array inteiro num vetor a cada chamada (quadrático em
+   laços como o leitor de stream do React, que faz buf.indexOf(10, c) por linha). */
+NATIVE(ta_search) {
+    UNUSED_ARGS;
+    int mode = self->u.nat.magic;   /* 0 indexOf, 1 lastIndexOf, 2 includes */
+    jsobj *t = this_ta(thisv, mode == 0 ? "indexOf" : mode == 1 ? "lastIndexOf" : "includes");
+    if (!t) return JS_EXC;
+    double len = js_typed_length(t);
+    jsv nf = mode == 2 ? JS_FALSE : jv_int(-1);
+    if (len == 0) return nf;
+    jsv x = ARG(0);
+    double from;
+    if (mode == 1) {
+        from = argc > 1 ? js_tointeger(argv[1]) : len - 1;
+        if (js_pending()) return JS_EXC;
+        from = from < 0 ? len + from : (from > len - 1 ? len - 1 : from);
+        if (from < 0) return nf;
+    } else {
+        from = argc > 1 ? js_tointeger(argv[1]) : 0;
+        if (js_pending()) return JS_EXC;
+        if (from < 0) { from += len; if (from < 0) from = 0; }
+        if (from >= len) return nf;
+    }
+    len = js_typed_length(t);   /* ToIntegerOrInfinity pode ter destacado o buffer */
+    int kind = t->u.ta.kind;
+    if (!jv_isnum(x)) {
+        /* BigInt só casa com os vetores de 64 bits; o resto nunca casa (includes(undefined) também é false) */
+        if (kind != TA_BIGINT64 && kind != TA_BIGUINT64) return nf;
+    } else if (kind == TA_UINT8 || kind == TA_UINT8C || kind == TA_INT8) {
+        /* byte: varredura direta */
+        double d = jv_n(x);
+        if (d != d || d != (double)(i32)d) return nf;
+        i32 iv = (i32)d;
+        if (kind == TA_INT8 ? (iv < -128 || iv > 127) : (iv < 0 || iv > 255)) return nf;
+        u8 b = (u8)iv;
+        const u8 *base = buf_bytes(t->u.ta.buffer) + t->u.ta.off;
+        u32 n = (u32)len;
+        if (mode == 1) { for (i32 i = (i32)from; i >= 0; i--) if (base[i] == b) return jv_int(i); return nf; }
+        for (u32 i = (u32)from; i < n; i++) if (base[i] == b) return mode == 2 ? JS_TRUE : jv_int((int)i);
+        return nf;
+    }
+    u32 n = (u32)len;
+    if (mode == 1) {
+        for (i32 i = (i32)from; i >= 0; i--) { u8 *p = el_ptr(t, (u32)i); if (p && js_strict_eq(read_el(kind, p), x)) return jv_int(i); }
+        return nf;
+    }
+    for (u32 i = (u32)from; i < n; i++) {
+        u8 *p = el_ptr(t, i);
+        if (!p) break;
+        jsv v = read_el(kind, p);
+        if (mode == 2 ? js_samevalue(v, x, true) : js_strict_eq(v, x)) return mode == 2 ? JS_TRUE : jv_int((int)i);
+    }
+    return nf;
+}
+
+NATIVE(ta_at) {
+    UNUSED_ARGS;
+    jsobj *t = this_ta(thisv, "at");
+    if (!t) return JS_EXC;
+    double len = js_typed_length(t);
+    double k = js_tointeger(ARG(0));
+    if (js_pending()) return JS_EXC;
+    if (k < 0) k += len;
+    if (k < 0 || k >= len) return JS_UNDEF;
+    u8 *p = el_ptr(t, (u32)k);
+    return p ? read_el(t->u.ta.kind, p) : JS_UNDEF;
+}
+
 /* ---------------------------------------------------------------- registro */
 static const char *ro_methods[] = {"join", "indexOf", "lastIndexOf", "includes", "forEach", "every", "some", "find",
                                    "findIndex", "findLast", "findLastIndex", "reduce", "reduceRight", "at", "toLocaleString", NULL};
@@ -708,6 +777,10 @@ void js_typed_init(jsrealm *r) {
         jsprop *p = js_ownprop(ap, js_intern(ro_methods[i], -1));
         if (p) js_defprop(tp, js_intern(ro_methods[i], -1), p->v, PF_NOENUM);
     }
+    js_defnative(tp, "indexOf", ta_search, 1, 0);
+    js_defnative(tp, "lastIndexOf", ta_search, 1, 1);
+    js_defnative(tp, "includes", ta_search, 1, 2);
+    js_defnative(tp, "at", ta_at, 1, 0);
     jsprop *ts = js_ownprop(ap, A[A_toString]);
     if (ts) js_defprop(tp, A[A_toString], ts->v, PF_NOENUM);
     /* os 11 construtores */
