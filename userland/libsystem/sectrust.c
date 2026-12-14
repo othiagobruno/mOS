@@ -65,6 +65,41 @@ int cx_sectrust_verify(const u8 *const *ders, const u32 *lens, unsigned n, const
     return x509_verify_chain(ders, lens, n, host, &now, err, sizeof err, 0, 0) == X509_OK;
 }
 
+/* extensão crítica que o x509.c não conhece: o macOS aceita as da Apple na assinatura de código (arco
+ * 1.2.840.113635.100.6, ex.: o marcador 6.1.13 da folha Developer ID, crítico) e as do arco 2.5.29. Devolve true se
+ * todas as críticas do certificado são dessas. */
+static bool criticas_conhecidas(const x509_cert_t *c) {
+    static const u8 apple[] = {0x2a, 0x86, 0x48, 0x86, 0xf7, 0x63, 0x64, 0x06}, x509[] = {0x55, 0x1d};
+    u8 t;
+    u32 n;
+    const u8 *nx, *tbs = cms_tlv(c->tbs, c->tbs + c->tbs_len, &t, &n, 0);
+    if (!tbs || t != 0x30) return false;
+    const u8 *q = tbs, *end = tbs + n;
+    while (q < end) {
+        const u8 *v = cms_tlv(q, end, &t, &n, &nx);
+        if (!v) return false;
+        if (t == 0xa3) {
+            const u8 *seq = cms_tlv(v, v + n, &t, &n, 0), *xn;
+            if (!seq || t != 0x30) return false;
+            for (const u8 *x = seq, *xe = seq + n; x < xe; x = xn) {
+                const u8 *e = cms_tlv(x, xe, &t, &n, &xn), *on;
+                if (!e || t != 0x30) return false;
+                u32 ol;
+                const u8 *oid = cms_tlv(e, e + n, &t, &ol, &on);
+                if (!oid || t != 0x06) return false;
+                u32 bl;
+                const u8 *bv = cms_tlv(on, e + n, &t, &bl, 0);
+                bool crit = bv && t == 0x01 && bl == 1 && bv[0];
+                if (!crit) continue;
+                if ((ol > sizeof apple && !memcmp(oid, apple, sizeof apple)) || (ol > sizeof x509 && !memcmp(oid, x509, sizeof x509))) continue;
+                return false;
+            }
+        }
+        q = nx;
+    }
+    return true;
+}
+
 /* ---- avaliação geral do SecTrust (security.c): âncoras do app, só âncoras, data, política básica ou SSL.
  * policy: 0 = X.509 básica (sem nome nem EKU), 1 = servidor SSL (host pode ser NULL: sem conferir o nome),
  * 2 = cliente SSL. at_unix < 0 = agora. Devolve um X509_E_* (0 = confiável) e a mensagem em err. */
@@ -108,6 +143,8 @@ int cx_sectrust_eval(const u8 *const *ders, const u32 *lens, unsigned n, const u
     v.used[0] = true;
     for (u32 i = 1; i < n; i++)
         if (x509_parse(&v.c[i], ders[i], lens[i]) != X509_OK) v.used[i] = true;
+    for (u32 i = 0; i < n; i++)
+        if (v.c[i].unknown_critical && criticas_conhecidas(&v.c[i])) v.c[i].unknown_critical = false;
     datetime_t now;
     unix_to_dt(at_unix >= 0 ? (long)at_unix : time(0), &now);
     v.check_time = true;

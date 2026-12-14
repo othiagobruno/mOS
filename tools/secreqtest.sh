@@ -18,6 +18,8 @@ FW=
 "$CC" -O2 -Wall -Wno-unused-function -DMOS_HOST_TEST -I"$ROOT/tools" -I"$ROOT/kernel/include" \
     "$ROOT/tools/secreqtest.c" "$ROOT/kernel/net/x509.c" "$ROOT/kernel/net/pk.c" "$ROOT/kernel/net/crypto.c" \
     $FW -o "$OUT/secreqtest"
+"$CC" -O2 -Wall -Wno-unused-function -DMOS_HOST_TEST -I"$ROOT/tools" -I"$ROOT/kernel/include" \
+    "$ROOT/tools/secreqtrust.c" "$ROOT/kernel/net/pk.c" "$ROOT/kernel/net/crypto.c" -o "$OUT/secreqtrust"
 if [ "$(uname -s)" != Darwin ]; then echo "secreq: sem csreq/codesign no host, só o teste foi compilado"; exit 0; fi
 
 # ---- (1) linguagem
@@ -204,6 +206,14 @@ avalia() {   # binário bundle-ou-traço
     local dr; dr=$(codesign -d -r- --arch x86_64 "$alvo" 2>/dev/null | grep 'designated =>' | head -1)
     "$OUT/secreqtest" eval "$bin" "$bun" "$lista" "$esp" "${dr:--}" || FALHOU=1
     rm -f "$esp" "$lista"
+    # SecTrust da cadeia (sectrust.c) contra o `security verify-cert -p basic`
+    if codesign -dvvv "$alvo" 2>&1 | grep -q '^Authority='; then
+        local d="$OUT/cadeia"; rm -rf "$d"; mkdir -p "$d"
+        "$OUT/secreqtrust" "$bin" "$d" || FALHOU=1
+        local a=() f; for f in $(ls "$d" | sort -n); do a+=(-c "$d/$f"); done
+        local w=0; security verify-cert "${a[@]}" -p basic -L -q >/dev/null 2>&1 || w=1
+        "$OUT/secreqtrust" "$bin" "$d" "$w" || FALHOU=1
+    fi
 }
 printf 'int main(void){return 0;}\n' > "$OUT/a.c"
 clang -arch x86_64 -o "$OUT/adhoc" "$OUT/a.c"
