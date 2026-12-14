@@ -123,6 +123,7 @@ open class NSHostingView<Content>: NSView where Content: View {
     public required init(rootView: Content) {
         _rootView = rootView
         super.init(frame: CGRect(x: 0, y: 0, width: 0, height: 0))
+        _mosInstalarVistaDaGravacao()   // Image(size:renderer:) do Core desenha com as views do Canvas
         _mosSetUp()
     }
 

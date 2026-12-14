@@ -10,6 +10,7 @@ public import CoreTransferable
 public import Foundation
 public import OpenSwiftUICore
 public import UniformTypeIdentifiers
+import MOSBridge
 
 // MARK: - List com ações de edição
 
@@ -59,14 +60,17 @@ extension Image: Transferable {
     }
 }
 
-/// O PNG de uma Image, desenhada pelo ImageRenderer no tamanho dela.
+/// O PNG de uma Image, desenhada pelo ImageRenderer no tamanho dela e codificada pelo NSBitmapImageRep do AppKit do
+/// mOS (representationUsingType:properties:, tipo PNG = 4).
 private func _mosPNG(de imagem: Image) -> Data? {
-    guard let cg = ImageRenderer(content: imagem).cgImage else { return nil }
-    let dados = NSMutableData()
-    guard let destino = CGImageDestinationCreateWithData(dados as CFMutableData, UTType.png.identifier as CFString, 1, nil)
+    guard let cg = ImageRenderer(content: imagem).cgImage,
+          let alocado = mos_send(mos_class("NSBitmapImageRep"), "alloc"),
+          let rep = mos_send_p(alocado, "initWithCGImage:", Unmanaged.passUnretained(cg).toOpaque())
     else { return nil }
-    CGImageDestinationAddImage(destino, cg, nil)
-    return CGImageDestinationFinalize(destino) ? dados as Data : nil
+    defer { mos_release(rep) }
+    guard let dados = mos_send_pp(rep, "representationUsingType:properties:", UnsafeMutableRawPointer(bitPattern: 4), nil)
+    else { return nil }
+    return Unmanaged<NSData>.fromOpaque(dados).takeUnretainedValue() as Data
 }
 
 // MARK: - folha de janela com conteúdo SwiftUI
@@ -76,11 +80,17 @@ extension NSWindow {
     /// A folha que beginSheet(content:) apresentou: a janela e o controlador que hospeda a view.
     public class HostingSheetRepresentation<Content> where Content: View {
         let controlador: NSHostingController<Content>
-        let janela: NSWindow
+        let janela: UnsafeMutableRawPointer?
 
         init(rootView: Content) {
             controlador = NSHostingController(rootView: rootView)
-            janela = NSWindow(contentViewController: controlador)
+            janela = mos_send_p(mos_class("NSWindow"), "windowWithContentViewController:",
+                                Unmanaged.passUnretained(controlador).toOpaque())
+            if let janela { mos_retain(janela) }
+        }
+
+        deinit {
+            if let janela { mos_release(janela) }
         }
 
         public var rootView: Content {
@@ -89,20 +99,27 @@ extension NSWindow {
         }
     }
 
-    /// Apresenta a view como folha desta janela.
+    /// Apresenta a view como folha desta janela (-[NSWindow beginSheet:completionHandler:] do AppKit do mOS).
     @discardableResult
     @MainActor
     public func beginSheet<V>(@ViewBuilder content: () -> V,
                               completionHandler: (() -> Void)? = nil) -> NSWindow.HostingSheetRepresentation<V>
         where V: View {
         let folha = HostingSheetRepresentation(rootView: content())
-        beginSheet(folha.janela) { _ in completionHandler?() }
+        let eu = Unmanaged.passUnretained(self).toOpaque()
+        if let janela = folha.janela {
+            let fim: (@convention(block) (Int) -> Void)? = completionHandler.map { f in { _ in f() } }
+            let bloco = fim.map { unsafeBitCast($0 as AnyObject, to: UnsafeMutableRawPointer.self) }
+            _ = mos_send_pp(eu, "beginSheet:completionHandler:", janela, bloco)
+        }
         return folha
     }
 
     /// Fecha a folha que beginSheet(content:) apresentou.
     @MainActor
     public func endSheet<V>(_ host: NSWindow.HostingSheetRepresentation<V>) where V: View {
-        endSheet(host.janela)
+        if let janela = host.janela {
+            _ = mos_send_p(Unmanaged.passUnretained(self).toOpaque(), "endSheet:", janela)
+        }
     }
 }

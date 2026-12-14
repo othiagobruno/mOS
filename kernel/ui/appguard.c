@@ -125,6 +125,7 @@ bool app_guard_watchdog(int_frame_t *f) {
     if (!g || this_cpu() != 0 || (f->cs & 3) || !(f->rflags & 0x200) || g_irqoff[0] || par_busy()) return false;
     if (timer_ticks() - g->t0 < hang_ms) return false;
     fault_vec = -1; fault_rip = f->rip; fault_cr2 = 0;
+    scan_stack(f->rsp);
     f->rsp = ((f->rsp - 512) & ~15ULL) - 8;
     f->rip = (u64)guard_trampoline;
     return true;
@@ -200,7 +201,7 @@ bool app_guard_run(app_t *a, void (*fn)(void *ctx), void *ctx) {
         else
             kprintf("appguard: \"%s\" falhou (vetor %d em RIP=base+0x%llx, CR2=0x%llx); o app será encerrado\n",
                     me->app->name, fault_vec, fault_rip - (u64)&__ImageBase, fault_cr2);
-        if (fault_vec >= 0 && fault_nbt) {
+        if (fault_vec != -2 && fault_nbt) {
             char bt[FAULT_BT * 12 + 8];
             int k = 0;
             for (int i = 0; i < fault_nbt && k < (int)sizeof bt - 12; i++) k += snprintf(bt + k, sizeof bt - (usize)k, " 0x%llx", fault_bt[i]);
