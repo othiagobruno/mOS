@@ -1,0 +1,468 @@
+/* mOS — canal de controle do harness de testes (docs/harness-ia.md).
+ *
+ * Um agente no host (tools/mosctl.py) manda comandos de uma linha pela COM2 e recebe uma linha JSON por comando.
+ * Assim ele lê as janelas (id, app, título, quadro, foco) em vez de adivinhar coordenadas numa captura, abre apps por
+ * nome e clica em coordenadas relativas ao conteúdo de uma janela.
+ *
+ * Só liga numa imagem de teste: precisa do arquivo FLAG_PATH, que só o overlay de teste (mkimg --test-overlay) traz e que
+ * o mkimg recusa no payload, e de uma COM2 presente. O canal
+ * controla a sessão inteira (abre e fecha apps, digita), por isso nunca vai na imagem normal.
+ *
+ * Roda no laço do desktop (desktop_run), no mesmo fio do window server: não precisa de trava.
+ *
+ * Protocolo (texto, uma linha por comando, terminada em \n):
+ *   [#<n> ]<comando> <argumentos>      → {"ok":true,...} ou {"ok":false,"erro":"..."}; com #<n>, a resposta traz "id":n
+ * Linhas espontâneas (eventos) têm "evento": janela-aberta, janela-fechada, foco, titulo.
+ * Os comandos estão em cmd_ajuda, no fim. */
+#include "kernel.h"
+#include "ui.h"
+#include "gfx.h"
+#include "vfs.h"
+#include "launchsvc.h"
+
+#define FLAG_PATH "/Sistema/Biblioteca/Preferencias/com.mos.teste.mosctl"   /* só no overlay de teste do mkimg */
+
+static bool on;
+static char line[1024];
+static int nline;
+
+/* ------------------------------------------------------------ saída */
+static char out[32768];
+static int nout;
+
+static void o_raw(const char *s) {
+    while (*s && nout < (int)sizeof out - 2) out[nout++] = *s++;
+}
+static void o_fmt(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    int room = (int)sizeof out - 2 - nout;
+    if (room > 0) {
+        int n = vsnprintf(out + nout, (usize)room, fmt, ap);
+        nout += n < room ? n : room - 1;
+    }
+    va_end(ap);
+}
+static void o_str(const char *s) {              /* string JSON (UTF-8 passa direto) */
+    o_raw("\"");
+    for (; s && *s && nout < (int)sizeof out - 8; s++) {
+        u8 c = (u8)*s;
+        if (c == '"' || c == '\\') { out[nout++] = '\\'; out[nout++] = (char)c; }
+        else if (c == '\n') o_raw("\\n");
+        else if (c == '\t') o_raw("\\t");
+        else if (c < 0x20) o_fmt("\\u%04x", c);
+        else out[nout++] = (char)c;
+    }
+    o_raw("\"");
+}
+static void o_rect(const char *k, rect_t r) { o_fmt("\"%s\":{\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d}", k, r.x, r.y, r.w, r.h); }
+static void o_send(void) {
+    out[nout++] = '\n';
+    for (int i = 0; i < nout; i++) serial2_putc(out[i]);
+    nout = 0;
+}
+
+static long req_id = -1;
+static void o_begin(bool ok) {
+    nout = 0;
+    o_fmt("{\"ok\":%s", ok ? "true" : "false");
+    if (req_id >= 0) o_fmt(",\"id\":%ld", req_id);
+}
+static void reply_err(const char *msg) { o_begin(false); o_raw(",\"erro\":"); o_str(msg); o_raw("}"); o_send(); }
+static void reply_ok(void) { o_begin(true); o_raw("}"); o_send(); }
+
+/* ------------------------------------------------------------ entrada sintética, com tempo */
+/* um clique é mover, apertar e soltar em quadros diferentes, como um mouse de verdade; a fila solta cada evento na hora */
+typedef struct { input_event_t e; u64 due; } pend_t;
+#define NPEND 512
+static pend_t pend[NPEND];
+static int phead, ptail;
+static u64 plast;                               /* hora do último evento enfileirado: os novos vão depois dele */
+
+static void enq(input_event_t *e, int after_ms) {
+    u64 now = timer_ticks();
+    u64 t = (plast > now ? plast : now) + (u64)after_ms;
+    int n = (phead + 1) % NPEND;
+    if (n == ptail) return;                     /* cheia: descarta (só acontece com um texto enorme) */
+    pend[phead].e = *e;
+    pend[phead].due = t;
+    phead = n;
+    plast = t;
+}
+static void enq_mouse(int x, int y, int buttons, int dz, int after_ms) {
+    input_event_t e = {0};
+    e.type = EV_MOUSE_ABS;
+    e.buttons = (u8)buttons;
+    e.dx = x; e.dy = y; e.dz = dz;
+    enq(&e, after_ms);
+}
+static void enq_key(i32 key, u16 mods, int after_ms) {
+    input_event_t e = {0};
+    e.type = EV_KEY_DOWN; e.key = key; e.mods = mods;
+    enq(&e, after_ms);
+    e.type = EV_KEY_UP;
+    enq(&e, 15);
+}
+static u64 last_push;                            /* hora em que o último evento entrou na fila de entrada */
+static void pend_flush(void) {
+    u64 now = timer_ticks();
+    while (ptail != phead && pend[ptail].due <= now) {
+        input_push(&pend[ptail].e);
+        ptail = (ptail + 1) % NPEND;
+        last_push = now;
+    }
+}
+/* toda a entrada entregue e já na tela: a fila vazia e alguns quadros compostos depois do último evento (o app redesenha
+ * no evento, mas o compositor só põe na tela no quadro seguinte) */
+#define OCIOSO_MS 80
+static bool idle(void) { return phead == ptail && timer_ticks() - last_push >= OCIOSO_MS; }
+
+/* ------------------------------------------------------------ janelas */
+static window_t *win_by_id(int id) {
+    for (int i = 0; i < wm_window_count(); i++) {
+        window_t *w = wm_window_at(i);
+        if (w && w->id == id) return w;
+    }
+    return NULL;
+}
+
+static void o_window(window_t *w, window_t *foc) {
+    o_fmt("{\"id\":%d,\"app\":", w->id);
+    o_str(w->app && w->app->name ? w->app->name : "");
+    o_raw(",\"exec\":");
+    o_str(w->app && w->app->exec ? w->app->exec : "");
+    o_raw(",\"titulo\":");
+    o_str(w->title);
+    o_raw(",");
+    o_rect("quadro", rect_make(w->x, w->y, w->w, w->h));
+    o_raw(",");
+    o_rect("conteudo", wm_content_rect(w));
+    o_fmt(",\"foco\":%s,\"visivel\":%s,\"minimizada\":%s,\"tela_cheia\":%s,\"nivel\":%d,\"aba_oculta\":%s}",
+          w == foc ? "true" : "false", w->visible ? "true" : "false", w->minimized ? "true" : "false",
+          w->fullscreen ? "true" : "false", w->level, w->tab_hidden ? "true" : "false");
+}
+
+/* (x, y) do comando → tela: id 0 = coordenadas de tela; senão, relativas ao conteúdo da janela */
+static bool to_screen(int id, int x, int y, int *sx, int *sy) {
+    if (id == 0) { *sx = x; *sy = y; return true; }
+    window_t *w = win_by_id(id);
+    if (!w) return false;
+    rect_t c = wm_content_rect(w);
+    *sx = c.x + x; *sy = c.y + y;
+    return true;
+}
+
+/* ------------------------------------------------------------ eventos espontâneos */
+/* o laço compara a lista de janelas com a do último giro e avisa o que mudou */
+#define NSEEN 256
+static struct { int id; char title[96]; } seen[NSEEN];
+static int nseen, seen_focus = -1;
+
+static void watch_windows(void) {
+    long keep = req_id;
+    req_id = -1;
+    int cur[NSEEN], ncur = 0;
+    for (int i = 0; i < wm_window_count() && ncur < NSEEN; i++) {
+        window_t *w = wm_window_at(i);
+        if (!w || w->closing) continue;
+        cur[ncur++] = w->id;
+        int k = -1;
+        for (int j = 0; j < nseen; j++) if (seen[j].id == w->id) { k = j; break; }
+        if (k < 0) {
+            nout = 0;
+            o_raw("{\"evento\":\"janela-aberta\",\"janela\":");
+            o_window(w, wm_focused());
+            o_raw("}");
+            o_send();
+            if (nseen < NSEEN) { seen[nseen].id = w->id; strncpy(seen[nseen].title, w->title, 95); seen[nseen].title[95] = 0; nseen++; }
+        } else if (strcmp(seen[k].title, w->title)) {
+            strncpy(seen[k].title, w->title, 95); seen[k].title[95] = 0;
+            nout = 0;
+            o_fmt("{\"evento\":\"titulo\",\"janela\":%d,\"titulo\":", w->id);
+            o_str(w->title);
+            o_raw("}");
+            o_send();
+        }
+    }
+    for (int j = 0; j < nseen; ) {
+        bool alive = false;
+        for (int i = 0; i < ncur; i++) if (cur[i] == seen[j].id) { alive = true; break; }
+        if (alive) { j++; continue; }
+        nout = 0;
+        o_fmt("{\"evento\":\"janela-fechada\",\"janela\":%d}", seen[j].id);
+        o_send();
+        seen[j] = seen[--nseen];
+    }
+    window_t *f = wm_focused();
+    int fid = f ? f->id : 0;
+    if (fid != seen_focus) {
+        seen_focus = fid;
+        nout = 0;
+        o_fmt("{\"evento\":\"foco\",\"janela\":%d}", fid);
+        o_send();
+    }
+    req_id = keep;
+}
+
+/* ------------------------------------------------------------ teclas por nome */
+static const struct { const char *n; i32 k; } keynames[] = {
+    {"ret", KEY_ENTER}, {"enter", KEY_ENTER}, {"esc", KEY_ESC}, {"tab", KEY_TAB}, {"bs", KEY_BACKSPACE},
+    {"backspace", KEY_BACKSPACE}, {"del", KEY_DELETE}, {"delete", KEY_DELETE}, {"espaco", ' '}, {"space", ' '},
+    {"up", KEY_UP}, {"down", KEY_DOWN}, {"left", KEY_LEFT}, {"right", KEY_RIGHT},
+    {"cima", KEY_UP}, {"baixo", KEY_DOWN}, {"esquerda", KEY_LEFT}, {"direita", KEY_RIGHT},
+    {"home", KEY_HOME}, {"end", KEY_END}, {"pgup", KEY_PGUP}, {"pgdn", KEY_PGDN},
+    {"f1", KEY_F1}, {"f2", KEY_F2}, {"f3", KEY_F3}, {"f4", KEY_F4}, {"f5", KEY_F5}, {"f6", KEY_F6},
+    {"f7", KEY_F7}, {"f8", KEY_F8}, {"f9", KEY_F9}, {"f10", KEY_F10}, {"f11", KEY_F11}, {"f12", KEY_F12},
+};
+
+static int mc_utf8_next(const char **ps) {        /* código do próximo caractere UTF-8; 0 no fim */
+    const u8 *s = (const u8 *)*ps;
+    int c = s[0], n = 0;
+    if (!c) return 0;
+    if (c < 0x80) n = 0;
+    else if ((c & 0xE0) == 0xC0) { c &= 0x1F; n = 1; }
+    else if ((c & 0xF0) == 0xE0) { c &= 0x0F; n = 2; }
+    else { c &= 0x07; n = 3; }
+    s++;
+    for (int i = 0; i < n && (*s & 0xC0) == 0x80; i++) c = (c << 6) | (*s++ & 0x3F);
+    *ps = (const char *)s;
+    return c;
+}
+
+/* "cmd+shift+q", "ret", "a", "ctrl+cima" → tecla e modificadores */
+static bool parse_combo(const char *s, i32 *key, u16 *mods) {
+    *key = 0; *mods = 0;
+    char tok[32];
+    while (*s) {
+        int n = 0;
+        while (*s && *s != '+' && n < 31) tok[n++] = *s++;
+        tok[n] = 0;
+        if (*s == '+') s++;
+        if (!n) { if (!*s) { *key = '+'; } continue; }   /* "cmd++" */
+        if (!strcasecmp(tok, "cmd") || !strcasecmp(tok, "meta")) *mods |= MOD_CMD;
+        else if (!strcasecmp(tok, "shift")) *mods |= MOD_SHIFT;
+        else if (!strcasecmp(tok, "ctrl")) *mods |= MOD_CTRL;
+        else if (!strcasecmp(tok, "alt") || !strcasecmp(tok, "opt")) *mods |= MOD_ALT;
+        else {
+            bool found = false;
+            for (usize i = 0; i < sizeof keynames / sizeof keynames[0]; i++)
+                if (!strcasecmp(tok, keynames[i].n)) { *key = keynames[i].k; found = true; break; }
+            if (!found) {
+                const char *p = tok;
+                int c = mc_utf8_next(&p);
+                if (!c || *p) return false;   /* um caractere só */
+                *key = c;
+            }
+        }
+    }
+    return *key != 0;
+}
+
+/* ------------------------------------------------------------ comandos */
+static char *next_tok(char **p) {
+    while (**p == ' ') (*p)++;
+    if (!**p) return NULL;
+    char *t = *p;
+    while (**p && **p != ' ') (*p)++;
+    if (**p) *(*p)++ = 0;
+    return t;
+}
+static bool tok_int(char **p, int *v) {
+    char *t = next_tok(p);
+    if (!t) return false;
+    char *e;
+    long x = strtol(t, &e, 10);
+    if (*e) return false;
+    *v = (int)x;
+    return true;
+}
+static char *rest(char *p) { while (*p == ' ') p++; return p; }
+
+static app_t *find_app(const char *q) {
+    app_t *a = apps_find(q);
+    if (a) return a;
+    for (int i = 0; i < apps_count(); i++) {
+        app_t *b = apps_get(i);
+        if (b && b->name && !strcasecmp(b->name, q)) return b;
+    }
+    return NULL;
+}
+
+static void cmd_janelas(void) {
+    window_t *foc = wm_focused();
+    o_begin(true);
+    o_raw(",\"janelas\":[");
+    bool first = true;
+    for (int i = wm_window_count() - 1; i >= 0; i--) {        /* do topo para o fundo */
+        window_t *w = wm_window_at(i);
+        if (!w || w->closing) continue;
+        if (!first) o_raw(",");
+        first = false;
+        o_window(w, foc);
+    }
+    o_raw("]}");
+    o_send();
+}
+
+static void cmd_apps(void) {
+    o_begin(true);
+    o_raw(",\"apps\":[");
+    for (int i = 0; i < apps_count(); i++) {
+        app_t *a = apps_get(i);
+        if (!a) continue;
+        if (i) o_raw(",");
+        o_raw("{\"exec\":");
+        o_str(a->exec ? a->exec : "");
+        o_raw(",\"nome\":");
+        o_str(a->name ? a->name : "");
+        o_fmt(",\"rodando\":%s,\"janelas\":%d}", a->running ? "true" : "false", wm_count_for(a));
+    }
+    o_raw("]}");
+    o_send();
+}
+
+static void cmd_estado(void) {
+    window_t *f = wm_focused();
+    app_t *a = wm_active_app();
+    o_begin(true);
+    o_fmt(",\"ms\":%llu,\"tela\":{\"w\":%d,\"h\":%d},\"mouse\":{\"x\":%d,\"y\":%d},\"foco\":%d,\"janelas\":%d,"
+          "\"entrada_pendente\":%d,\"app_ativo\":",
+          timer_ticks(), g_screen ? g_screen->w : 0, g_screen ? g_screen->h : 0, wm_mouse_x(), wm_mouse_y(),
+          f ? f->id : 0, wm_window_count(), (phead - ptail + NPEND) % NPEND);
+    o_str(a && a->name ? a->name : "");
+    o_raw("}");
+    o_send();
+}
+
+static void cmd_ajuda(void) {
+    o_begin(true);
+    o_raw(",\"comandos\":[\"ping\",\"estado\",\"janelas\",\"apps\",\"abrir <exec|nome|caminho|url>\",\"sair <exec|nome>\","
+          "\"forcar-sair <exec|nome>\",\"fechar <id>\",\"focar <id>\",\"mover <id> <x> <y>\","
+          "\"clicar <id> <x> <y> [direito|duplo]\",\"arrastar <id> <x1> <y1> <x2> <y2>\",\"rolar <id> <x> <y> <n>\","
+          "\"tecla <combo>\",\"texto <utf-8>\",\"ocioso\"],"
+          "\"nota\":\"id 0 = coordenadas de tela; senao, relativas ao conteudo da janela\"}");
+    o_send();
+}
+
+static void run_line(char *s) {
+    req_id = -1;
+    while (*s == ' ') s++;
+    if (*s == '#') {
+        char *e;
+        req_id = strtol(s + 1, &e, 10);
+        s = e;
+    }
+    char *p = s;
+    char *cmd = next_tok(&p);
+    if (!cmd) return;
+    int id, x, y, x2, y2;
+
+    if (!strcmp(cmd, "ping")) { o_begin(true); o_fmt(",\"ms\":%llu}", timer_ticks()); o_send(); }
+    else if (!strcmp(cmd, "ajuda")) cmd_ajuda();
+    else if (!strcmp(cmd, "estado")) cmd_estado();
+    else if (!strcmp(cmd, "janelas")) cmd_janelas();
+    else if (!strcmp(cmd, "apps")) cmd_apps();
+    else if (!strcmp(cmd, "ocioso")) {                 /* a entrada enfileirada já foi toda entregue? */
+        o_begin(true); o_fmt(",\"ocioso\":%s}", idle() ? "true" : "false"); o_send();
+    }
+    else if (!strcmp(cmd, "abrir")) {
+        char *q = rest(p);
+        if (!*q) { reply_err("abrir: falta o app"); return; }
+        app_t *a = find_app(q);
+        if (a) { app_launch(a); reply_ok(); return; }
+        if (q[0] == '/' || strstr(q, "://")) {
+            if (ls_open(q, NULL)) reply_ok(); else reply_err("abrir: ninguém abre isso");
+            return;
+        }
+        reply_err("abrir: app desconhecido");
+    }
+    else if (!strcmp(cmd, "sair") || !strcmp(cmd, "forcar-sair")) {
+        app_t *a = find_app(rest(p));
+        if (!a) { reply_err("app desconhecido"); return; }
+        if (cmd[0] == 'f') app_force_quit(a); else app_quit(a);
+        reply_ok();
+    }
+    else if (!strcmp(cmd, "fechar") || !strcmp(cmd, "focar")) {
+        if (!tok_int(&p, &id)) { reply_err("falta o id da janela"); return; }
+        window_t *w = win_by_id(id);
+        if (!w) { reply_err("janela não existe"); return; }
+        if (cmd[1] == 'e') wm_close(w); else { if (w->app) wm_bring_app(w->app); wm_focus(w); }
+        reply_ok();
+    }
+    else if (!strcmp(cmd, "mover") || !strcmp(cmd, "clicar") || !strcmp(cmd, "rolar")) {
+        if (!tok_int(&p, &id) || !tok_int(&p, &x) || !tok_int(&p, &y)) { reply_err("uso: <id> <x> <y>"); return; }
+        int sx, sy;
+        if (!to_screen(id, x, y, &sx, &sy)) { reply_err("janela não existe"); return; }
+        if (cmd[0] == 'm') enq_mouse(sx, sy, 0, 0, 0);
+        else if (cmd[0] == 'r') {
+            int n;
+            if (!tok_int(&p, &n)) { reply_err("rolar: falta o n"); return; }
+            enq_mouse(sx, sy, 0, 0, 0);
+            enq_mouse(sx, sy, 0, n, 20);
+        } else {
+            char *mode = next_tok(&p);
+            int b = mode && !strcmp(mode, "direito") ? 2 : 1;
+            int times = mode && !strcmp(mode, "duplo") ? 2 : 1;
+            enq_mouse(sx, sy, 0, 0, 0);
+            for (int k = 0; k < times; k++) {
+                enq_mouse(sx, sy, b, 0, k ? 40 : 30);
+                enq_mouse(sx, sy, 0, 0, 40);
+            }
+        }
+        o_begin(true); o_fmt(",\"tela\":{\"x\":%d,\"y\":%d}}", sx, sy); o_send();
+    }
+    else if (!strcmp(cmd, "arrastar")) {
+        if (!tok_int(&p, &id) || !tok_int(&p, &x) || !tok_int(&p, &y) || !tok_int(&p, &x2) || !tok_int(&p, &y2)) {
+            reply_err("uso: arrastar <id> <x1> <y1> <x2> <y2>");
+            return;
+        }
+        int ax, ay, bx, by;
+        if (!to_screen(id, x, y, &ax, &ay) || !to_screen(id, x2, y2, &bx, &by)) { reply_err("janela não existe"); return; }
+        enq_mouse(ax, ay, 0, 0, 0);
+        enq_mouse(ax, ay, 1, 0, 30);
+        for (int k = 1; k <= 10; k++) enq_mouse(ax + (bx - ax) * k / 10, ay + (by - ay) * k / 10, 1, 0, 20);
+        enq_mouse(bx, by, 0, 0, 40);
+        reply_ok();
+    }
+    else if (!strcmp(cmd, "tecla")) {
+        char *c = next_tok(&p);
+        i32 key; u16 mods;
+        if (!c || !parse_combo(c, &key, &mods)) { reply_err("tecla: combinação inválida"); return; }
+        enq_key(key, mods, 0);
+        reply_ok();
+    }
+    else if (!strcmp(cmd, "texto")) {
+        const char *t = rest(p);
+        int c, n = 0;
+        /* o primeiro espera 40 ms: um clique logo antes dá o foco ao campo no quadro dele */
+        while ((c = mc_utf8_next(&t))) { enq_key(c == '\n' ? KEY_ENTER : c, 0, n ? 10 : 40); n++; }
+        o_begin(true); o_fmt(",\"caracteres\":%d}", n); o_send();
+    }
+    else reply_err("comando desconhecido (ajuda lista os comandos)");
+}
+
+/* ------------------------------------------------------------ ligação com o desktop */
+void mosctl_init(void) {
+    if (!vfs_lookup(FLAG_PATH)) return;
+    if (!serial2_init()) { kprintf("mosctl: %s existe, mas não há COM2\n", FLAG_PATH); return; }
+    on = true;
+    kprintf("mosctl: canal de controle na COM2\n");
+    nout = 0;
+    o_fmt("{\"evento\":\"pronto\",\"ms\":%llu,\"tela\":{\"w\":%d,\"h\":%d}}", timer_ticks(),
+          g_screen ? g_screen->w : 0, g_screen ? g_screen->h : 0);
+    o_send();
+}
+
+void mosctl_poll(void) {
+    if (!on) return;
+    pend_flush();
+    for (int i = 0, c; i < 512 && (c = serial2_getc()) >= 0; i++) {
+        if (c == '\r') continue;
+        if (c == '\n') {
+            line[nline] = 0;
+            if (nline) run_line(line);
+            nline = 0;
+        } else if (nline < (int)sizeof line - 1) line[nline++] = (char)c;
+    }
+    watch_windows();
+}

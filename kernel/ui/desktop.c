@@ -4112,6 +4112,7 @@ void desktop_run(void) {
     sound_startup_chime();
     wm_damage_all();
     kprintf("Desktop pronto em %llu ms\n", timer_ticks());
+    { extern void mosctl_init(void); mosctl_init(); }   /* canal do harness de testes, só em imagem de teste (ui/mosctl.c) */
     if (gpu_display_notice()[0]) notify("Monitor externo", gpu_display_notice());   /* dev/gpu.c */
     {   /* medição do compositor (só em imagens build.ps1 -Tests): tela cheia, serial x todos os núcleos */
         if (vfs_lookup("/Sistema/Programas/.autoteste")) {
@@ -4152,6 +4153,7 @@ void desktop_run(void) {
         }
         app_guard_reap();                         /* apps que levantaram exceção: fecham aqui, fora da pilha deles */
         desktop_tick();
+        { extern void mosctl_poll(void); mosctl_poll(); }
         u64 now = timer_ticks(), ns = hpet_ns();
         if (ns) {
             if (ns >= next_ns) {

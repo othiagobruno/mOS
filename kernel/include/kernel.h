@@ -242,6 +242,9 @@ u64    clock_ns(void);                 /* monotônico, ns desde o boot: TSC inva
 void   serial_init(void);
 void   serial_putc(char c);
 void   serial_write(const char *s);
+bool   serial2_init(void);          /* COM2: canal do harness de testes (ui/mosctl.c) */
+int    serial2_getc(void);          /* -1 sem byte */
+void   serial2_putc(char c);
 
 typedef struct {
     u8  bus, dev, fn;

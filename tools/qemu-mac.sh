@@ -1,6 +1,9 @@
 #!/bin/bash
 # mOS — abre a imagem no QEMU do macOS com janela (Apple silicon ou Intel), afinado para o TCG (não há KVM no Mac).
 #   tools/qemu-mac.sh [--compat] [--img build/mOS.img] [--apps build/apps.img] [--smp N] [--mem MiB] [--sem-janela]
+#                     [--ctl SOCK] [--qmp SOCK] [--snapshot] [--log ARQ]
+# --ctl: a COM2 num socket unix (canal do harness de testes, kernel/ui/mosctl.c e tools/mosctl.py); --qmp: QMP num socket;
+# --snapshot: nada grava na imagem nem no .vars.fd (várias VMs da mesma imagem ao mesmo tempo); --log: outro log serial.
 # Perfil padrão (rápido): -accel tcg,thread=multi (um thread do host por núcleo; o QEMU desliga por padrão porque o
 # arm64 tem ordem de memória mais fraca que o x86, mas o autoteste inteiro passa) e -cpu Nehalem-v2,+fsgsbase: sem AVX o
 # kernel salva a FPU com FXSAVE em vez de XSAVE a cada interrupção e nada roda AVX emulado. +rdrand: o Nehalem não tem
@@ -18,6 +21,7 @@ SMP=$(( $(sysctl -n hw.perflevel0.physicalcpu 2>/dev/null || sysctl -n hw.ncpu) 
 [ "$SMP" -lt 2 ] && SMP=2
 MEM=4096
 DISPLAY_ARGS=(-display cocoa,zoom-to-fit=on)
+CTL= QMP= SNAP= LOG=
 while [ $# -gt 0 ]; do
     case "$1" in
         --compat) CPU=max; shift ;;
@@ -26,7 +30,11 @@ while [ $# -gt 0 ]; do
         --smp) SMP=$2; shift 2 ;;
         --mem) MEM=$2; shift 2 ;;
         --sem-janela) DISPLAY_ARGS=(-display none); shift ;;
-        *) echo "uso: tools/qemu-mac.sh [--compat] [--img X] [--apps X] [--smp N] [--mem MiB] [--sem-janela]" >&2; exit 2 ;;
+        --ctl) CTL=$2; shift 2 ;;
+        --qmp) QMP=$2; shift 2 ;;
+        --snapshot) SNAP=1; shift ;;
+        --log) LOG=$2; shift 2 ;;
+        *) echo "uso: tools/qemu-mac.sh [--compat] [--img X] [--apps X] [--smp N] [--mem MiB] [--sem-janela] [--ctl SOCK] [--qmp SOCK] [--snapshot] [--log ARQ]" >&2; exit 2 ;;
     esac
 done
 [ -f "$IMG" ] || { echo "qemu-mac: falta $IMG (tools/build.sh ou tools/build-mac.sh)" >&2; exit 1; }
@@ -41,9 +49,14 @@ if [ -f "$APPS" ]; then
     EXTRA+=(-drive "file=$APPS,format=raw,if=none,id=apps" -device nvme,drive=apps,serial=apps)
     echo "qemu-mac: disco de apps $APPS (/Volumes/MOS-APPS/Aplicativos)"
 fi
-echo "qemu-mac: $IMG, cpu $CPU, $SMP núcleos, $MEM MiB; log em ${IMG%.img}.serial.log"
+LOG=${LOG:-${IMG%.img}.serial.log}
+[ -n "$QMP" ] && EXTRA+=(-qmp "unix:$QMP,server=on,wait=off")
+[ -n "$SNAP" ] && EXTRA+=(-snapshot)
+SERIAL=(-serial "file:$LOG")
+[ -n "$CTL" ] && SERIAL+=(-serial "unix:$CTL,server=on,wait=off")   # depois do log: a ordem dá COM1, COM2
+echo "qemu-mac: $IMG, cpu $CPU, $SMP núcleos, $MEM MiB; log em $LOG"
 exec qemu-system-x86_64 -name mOS -machine q35 -accel tcg,thread=multi,tb-size=2048 -cpu "$CPU" -smp "$SMP" -m "$MEM" \
     -drive "if=pflash,format=raw,readonly=on,file=$CODE" -drive "if=pflash,format=raw,file=$VARS" \
     -drive "file=$IMG,format=raw,if=ide,index=0" ${EXTRA[@]+"${EXTRA[@]}"} \
     -vga std "${DISPLAY_ARGS[@]}" -device qemu-xhci -device usb-tablet -device usb-kbd -nic user,model=e1000 \
-    -serial "file:${IMG%.img}.serial.log" -no-reboot
+    "${SERIAL[@]}" -no-reboot

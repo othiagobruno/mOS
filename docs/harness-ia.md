@@ -1,0 +1,172 @@
+# Harness de testes para agentes (mosctl)
+
+O `tools/qmp-passos.py` move o mouse e tira capturas pelo QMP, mas quem o usa trabalha às cegas: precisa de uma captura
+para achar cada botão e só pode esperar um tempo fixo. O **mosctl** dá a um agente (ou a um script) a visão que o window
+server tem: a lista de janelas com id, app, título, quadro e foco. Com ela, o agente abre apps por nome, clica em
+coordenadas relativas ao conteúdo de uma janela e espera uma janela aparecer ou sumir.
+
+Esta é a fase 1. As fases seguintes (snapshot do desktop pronto, MCP, cenários e smoke test de todos os apps) estão no
+fim.
+
+## Peças
+
+| Lado | Arquivo | O que faz |
+|---|---|---|
+| mOS | `kernel/ui/mosctl.c` | lê comandos de linha na COM2 e responde uma linha JSON por comando; avisa quando janelas abrem, fecham, mudam de título ou de foco |
+| mOS | `kernel/dev/serial.c` | `serial2_init/getc/putc`: COM2 por sondagem, sem IRQ |
+| host | `tools/mosctl.py` | monta a imagem de teste, sobe a VM, fala com o canal e com o QMP (capturas), lê o serial |
+| host | `tools/qemu-mac.sh` | opções `--ctl SOCK` (COM2 num socket unix), `--qmp SOCK`, `--snapshot` e `--log ARQ` |
+
+O canal roda no laço do desktop (`desktop_run`), no mesmo fio do window server, por isso não precisa de trava. A entrada
+sintética entra na mesma fila do teclado e do mouse (`input_push`), em eventos com hora marcada: um clique é mover,
+apertar e soltar em quadros diferentes, como um mouse de verdade.
+
+## Segurança
+
+O canal controla a sessão inteira. Ele só liga quando as duas condições valem:
+
+1. existe o arquivo `/Sistema/Biblioteca/Preferencias/com.mos.teste.mosctl`. Esse arquivo só chega pelo overlay de teste
+   do `mkimg` (`--test-overlay`), e o `mkimg` recusa `Sistema/Biblioteca/Preferencias` no payload. O build de release não
+   passa overlay de teste;
+2. existe uma COM2 (`inb(0x2FD) != 0xFF`).
+
+Sem isso, `mosctl_init` volta sem fazer nada, e `mosctl_poll` custa um `if` por giro do laço.
+
+## Uso
+
+```bash
+tools/build-mac.sh                       # ou --out build/frentes/<frente>
+```
+
+```bash
+tools/mosctl.py preparar                 # build/harness/mOS.img, uma vez por build (--out <pasta do build>)
+```
+
+```bash
+tools/mosctl.py boot                     # sobe em segundo plano e espera o canal; --janela mostra a tela
+```
+
+```bash
+tools/mosctl.py janelas
+```
+
+```bash
+tools/mosctl.py abrir Calculadora && tools/mosctl.py esperar --app Calculadora
+```
+
+```bash
+tools/mosctl.py captura build/harness/calc.png --janela 7
+```
+
+```bash
+tools/mosctl.py parar
+```
+
+Cada VM tem nome (`--nome N` em qualquer posição, ou `MOS_HARNESS_NOME`) e pasta própria em `build/harness/<nome>/`:
+`ctl.sock`, `qmp.sock`, `pid`, `serial.log` e `qemu.log`. A imagem roda com `-snapshot`, então nada grava nela, e várias
+sessões podem subir VMs da mesma imagem ao mesmo tempo, cada uma com o seu nome.
+
+Toda saída é uma linha JSON. O código de saída é 1 quando o mOS responde `"ok": false` ou quando o tempo de `esperar`
+acaba.
+
+### Comandos do mOS
+
+Qualquer comando que não é do harness vai direto para o mOS (`tools/mosctl.py ajuda` mostra a lista).
+
+| Comando | Resposta |
+|---|---|
+| `ping` | `ms` desde o boot |
+| `estado` | tamanho da tela, mouse, janela com foco, app ativo, número de janelas, entrada ainda na fila |
+| `janelas` | do topo para o fundo: `id`, `app`, `exec`, `titulo`, `quadro` e `conteudo` (`x y w h` em pixels de tela), `foco`, `visivel`, `minimizada`, `tela_cheia`, `nivel`, `aba_oculta` |
+| `apps` | o registro de apps (`apps_get`): `exec`, `nome`, `rodando`, `janelas`. As janelas de um app do macOS aparecem com `exec` `macapp` |
+| `abrir <exec\|nome\|caminho\|url>` | abre pelo registro (`app_launch`); um caminho ou URL vai pelo Launch Services (`ls_open`) |
+| `sair <app>`, `forcar-sair <app>` | `app_quit`, `app_force_quit` |
+| `fechar <id>`, `focar <id>` | `wm_close`, `wm_focus` (e traz o app para a frente) |
+| `mover <id> <x> <y>` | mouse até o ponto |
+| `clicar <id> <x> <y> [direito\|duplo]` | clique; a resposta traz o ponto em coordenadas de tela |
+| `arrastar <id> <x1> <y1> <x2> <y2>` | aperta, move em 10 passos e solta |
+| `rolar <id> <x> <y> <n>` | roda do mouse no ponto (`dz = n`) |
+| `tecla <combo>` | ex.: `cmd+q`, `cmd+shift+n`, `ret`, `esc`, `tab`, `bs`, `cima`, `f3`, `a` |
+| `texto <utf-8>` | digita cada caractere pelo código Unicode, sem passar pelo leiaute do teclado (`ç` e acentos saem certos) |
+| `ocioso` | `true` quando toda a entrada enfileirada já foi entregue e passaram 80 ms (alguns quadros) desde o último evento, para a captura já mostrar o efeito |
+
+Nas coordenadas, `id` 0 quer dizer tela inteira. Com o id de uma janela, `x` e `y` são relativos ao canto superior
+esquerdo do conteúdo dela (abaixo da barra de título), o mesmo espaço do `ui_t.mx/my` que os apps recebem.
+
+### Comandos do harness
+
+| Comando | O que faz |
+|---|---|
+| `esperar [--app A] [--titulo T] [--sumir] [--timeout S]` | repete `janelas` a cada 200 ms até uma janela bater (app ou exec igual, título contendo T) ou, com `--sumir`, até nenhuma bater |
+| `captura ARQ.png [--janela ID]` | espera a entrada esvaziar, faz `screendump` pelo QMP e grava PNG; com `--janela`, recorta o quadro dela |
+| `serial [-n N] [--grep RE]` | o fim do log serial da VM (procure `appguard:`, `pânico`, `SIGSEGV`) |
+| `roteiro ARQ` | um passo por linha (comandos do mOS e do harness, `dormir <ms>`, `ocioso`); para no primeiro que falha |
+
+### Exemplo de roteiro
+
+```
+abrir Calculadora
+esperar --app Calculadora --timeout 20
+captura build/harness/calc-antes.png
+tecla cmd+q
+esperar --app Calculadora --sumir
+```
+
+Para clicar num botão, o agente lê o `conteudo` da janela em `janelas`, tira uma captura recortada com `--janela` e
+clica com o mesmo id: a coordenada na captura recortada menos a altura da barra de título (`conteudo.y - quadro.y`) é a
+coordenada do `clicar`.
+
+### Em Python
+
+```python
+import sys; sys.path.insert(0, "tools")
+from mosctl import Mos
+m = Mos("padrao").conectar()
+m.cmd("abrir Notas")
+w = m.esperar(app="Notas")["janela"]
+m.cmd(f"clicar {w['id']} 200 120")
+m.cmd("texto Olá, mundo")
+m.ocioso()
+```
+
+## O que foi medido
+
+Em 2026-12-14, no QEMU/TCG do Mac (M-series, `qemu-mac.sh` padrão, 1440x900), com o kernel deste commit compilado à parte
+e a ESP do build da main da véspera (o build completo com `tools/build-mac.sh` não terminou a tempo):
+
+- `boot` até a primeira resposta do canal: 8,6 s (o `Desktop pronto` sai em ~1,7 s do kernel).
+- `apps` listou 52 apps. `abrir Calculadora` + `esperar --app Calculadora` devolveu a janela com quadro e conteúdo.
+- Calculadora: `texto 12+30=` mostrou `12+30` (a tecla `=` não fecha a conta nesse app); `clicar 1 225 357` no botão
+  "=" deu `42`, conferido na captura recortada da janela.
+- `tecla cmd+q` fechou a Calculadora e `esperar --sumir` viu a janela sumir. Um roteiro de 6 passos (fechar, abrir
+  Notas, esperar, digitar, capturar) rodou em 2,5 s.
+- Notas: depois de `clicar` na área do texto, `texto Olá, mOS ç!` e `tecla x` saíram completos na captura feita logo em
+  seguida.
+
+Observações dessas rodadas, ainda não explicadas:
+
+- A imagem de teste sobe um app de exemplo do macOS (`statusbar-demo`, serviço `com.mos.statusbar`) que abre a janela
+  "Status" alguns segundos depois do desktop e toma o foco. Um roteiro deve esperar por ela (`esperar --titulo Status`) e
+  fechá-la, ou focar a janela certa antes de digitar.
+- No Notas, um clique abaixo do texto seguido de `texto " Olá"` começa uma linha nova e o espaço inicial não aparece;
+  espaços no meio do texto e `tecla espaco` aparecem. Não se sabe se é do app ou do harness.
+
+## O que ainda não faz
+
+- **Modificadores**: o `tecla` põe os modificadores em `input_event_t.mods`, que é o que o window server e os atalhos de
+  menu leem. As poucas leituras de `input_mods()` (estado físico do teclado, ex.: ⌥-clique no botão verde) não veem o
+  modificador sintético.
+- **Conteúdo das janelas**: o canal dá o quadro, não a árvore de controles. Para achar um botão ainda é preciso uma
+  captura. A árvore de acessibilidade (rótulos dos controles do `ui_t` e das `NSView` dos apps do macOS) é a fase 4.
+- **Vários monitores**: a captura é do monitor do QEMU; com um monitor só, as coordenadas de `janelas` são as da captura.
+- **Eventos perdidos**: os eventos (`janela-aberta`, ...) só chegam a quem está conectado na hora. O `esperar` não
+  depende deles: ele repete `janelas`.
+
+## Próximas fases
+
+1. ~~canal de controle e `mosctl.py`~~ (este documento)
+2. **snapshot do desktop pronto**: overlay qcow2 e `savevm`/`loadvm`, para cada teste começar no desktop em menos de 1 s
+3. **servidor MCP** em `.mcp.json` com as mesmas operações (`mos_janelas`, `mos_clicar`, `mos_captura`...) e uma skill
+   em `.claude/skills/`
+4. **árvore de controles** no canal (`ax <id>`), cenários com verificação de captura e um smoke test que abre cada app
+   do registro e de `/Volumes/MOS-APPS`, espera a janela, captura, fecha e procura `appguard`/pânico no serial
