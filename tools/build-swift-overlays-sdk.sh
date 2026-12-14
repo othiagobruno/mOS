@@ -7,7 +7,7 @@
 # Precisa ter rodado: tools/build-libswift-real.sh (runtime e overlays base) e tools/build-swift-foundation-objc.sh
 # (o Foundation; só os módulos que o importam esperam por ele).
 # Saída, como no SDK da Apple (o dono do símbolo no .tbd):
-#   /usr/lib/swift/libswift{CoreAudio,CoreLocation,AVFoundation,Network,Accelerate,Spatial,ARKit,AppleArchive}.dylib
+#   /usr/lib/swift/libswift{CoreAudio,CoreMIDI,CoreLocation,Intents,AVFoundation,Network,Accelerate,Spatial,ARKit,AppleArchive}.dylib
 #   /System/Library/Frameworks/{CoreMedia,CoreVideo,ImageIO,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation,RealityKit,Vision,GroupActivities,ActivityKit,CoreHID,ManagedSettings,MetricKit,Speech,SoundAnalysis,TabularData,CreateML,CreateMLComponents,CoreTelephony,TelephonyMessagingKit,DeviceActivity,ImmersiveMediaSupport,SensitiveContentAnalysis,ManagedAppDistribution,CoreML,AVFAudio,MusicUnderstanding,USDKit,WorkoutKit,WiFiAware,GameController,SensorKit,CoreSpotlight,DataDetection,NetworkExtension,DockKit,Cinematic,MatterSupport,PermissionKit,BackgroundAssets,ColorSync,VideoSubscriberAccount,_USDKit_RealityKit,CarKey,IdentityDocumentServices,BrowserEngineKit,CompositorServices,MediaIntelligence}.framework/Versions/A/<Fw>
 # Um binário de framework no disco só entra na árvore se o carregador (kernel/compat/macho.c,
 # framework_has_libsystem_fallback) completa com o libSystem os símbolos C/ObjC que ele não tem; sem isso o app
@@ -180,13 +180,10 @@ if want ImageIO; then
     mapfile -t f < <(swift_of ImageIO)
     build_mod ImageIO -- -import-underlying-module -- "${f[@]}" && link_fw ImageIO "$out/ImageIO.o"
 fi
-# ---- VideoToolbox e CoreLocation: por enquanto só o módulo (o __swift_FORCE_LOAD_$_swiftX que os apps importam);
-# a API C/ObjC deles é do libSystem
+# ---- VideoToolbox: por enquanto só o módulo (o __swift_FORCE_LOAD_$_swiftX que os apps importam); a API C/ObjC dele
+# é do libSystem. O CoreLocation saiu daqui: tem overlay de verdade, na seção do Foundation abaixo
 if want VideoToolbox; then
     build_mod VideoToolbox -- -- "$vazio" && link_fw VideoToolbox "$out/VideoToolbox.o"
-fi
-if want CoreLocation; then
-    build_mod CoreLocation -- -- "$vazio" && link_lib libswiftCoreLocation "$out/CoreLocation.o"
 fi
 
 # ---- os que importam o Foundation Swift
@@ -198,6 +195,27 @@ if tem_foundation && [ -f "$dest/libswiftFoundation.dylib" ]; then
         mapfile -t f < <(swift_of CoreAudio)
         build_mod CoreAudio -- -import-underlying-module -- "${f[@]}" &&
             link_lib libswiftCoreAudio "$out/CoreAudio.o" "$dest/libswiftFoundation.dylib"
+    fi
+    # CoreMIDI: MIDIEventList/MIDIPacketList em Swift, UMP e os construtores de pacote (o C é coremidi*.c); substitui o
+    # módulo vazio do build-libswift-real.sh, como o CoreAudio acima
+    if want CoreMIDI; then
+        mapfile -t f < <(swift_of CoreMIDI)
+        build_mod CoreMIDI -- -import-underlying-module -- "${f[@]}" &&
+            link_lib libswiftCoreMIDI "$out/CoreMIDI.o" "$dest/libswiftFoundation.dylib"
+    fi
+    # CoreLocation: CLMonitor, CLServiceSession, CLLocationUpdate.liveUpdates, CLBackgroundActivitySession e as pontes;
+    # antes do Intents, que liga nele
+    if want CoreLocation; then
+        mapfile -t f < <(swift_of CoreLocation)
+        build_mod CoreLocation -- -import-underlying-module -- "${f[@]}" &&
+            link_lib libswiftCoreLocation "$out/CoreLocation.o" "$dest/libswiftFoundation.dylib"
+    fi
+    # Intents: os inits e propriedades NS_REFINED_FOR_SWIFT com opcionais Swift, INParameter por KeyPath, INShortcut e
+    # INMediaDestination
+    if want Intents; then
+        mapfile -t f < <(swift_of Intents)
+        build_mod Intents -- -import-underlying-module -- "${f[@]}" &&
+            link_lib libswiftIntents "$out/Intents.o" "$dest/libswiftCoreLocation.dylib" "$dest/libswiftFoundation.dylib"
     fi
     # CoreVideo: CVReadOnlyPixelBuffer/CVMutablePixelBuffer, o pool, anexos tipados, atributos e descrições de formato
     # sobre o C do libSystem (corevideo.c, cv_onda7.c); antes do CoreMedia e do Vision, que ligam nele
