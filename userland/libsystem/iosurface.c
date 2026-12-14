@@ -51,7 +51,8 @@ typedef struct iosurf {
     u8 *mem;                    /* cabeçalho. Sem ABI, o bloco inteiro (cabeçalho + pixels) */
     u64 memlen;
     u32 abi_bo;                 /* handle do BO quando os pixels são a IOSurface da ABI */
-    int abi;
+    int abi;                    /* 1 = superfície da ABI deste processo; 2 = BO aberto pelo token de outro processo */
+    u32 abi_token;              /* token da ABI (EXPORT) que vai no cabeçalho para os outros processos */
     plane_t pl[4];
     volatile i32 use, locks;
     volatile u32 seed;
@@ -121,7 +122,8 @@ static void T_unlock(void) { __sync_lock_release(&tlock); }
 
 /* ---- memória: uma página de cabeçalho + os pixels, num bloco que pode virar entrada de memória Mach */
 #define HDR_MAGIC 0x46534F49u                   /* "IOSF" */
-typedef struct { u32 magic, sid, w, h, bpe, fmt, nplanes, pad; u64 bpr, alloc; plane_t pl[4]; } surf_hdr_t;
+/* gpu_token != 0: os pixels não vêm depois do cabeçalho; estão num BO da ABI da GPU que o receptor abre pelo token */
+typedef struct { u32 magic, sid, w, h, bpe, fmt, nplanes, gpu_token; u64 bpr, alloc; plane_t pl[4]; } surf_hdr_t;
 static BOOL surf_mem_alloc(iosurf_t *s) {
     u64 len = 4096 + s->alloc;
     void *p = mmap(0, (size_t)len, 3 /* READ|WRITE */, 0x1002 /* MAP_ANON|MAP_PRIVATE */, -1, 0);
@@ -133,13 +135,13 @@ static BOOL surf_mem_alloc(iosurf_t *s) {
 static void surf_write_hdr(iosurf_t *s) {
     surf_hdr_t *h = (surf_hdr_t *)s->mem;
     h->magic = HDR_MAGIC; h->sid = s->sid; h->w = s->w; h->h = s->h; h->bpe = s->bpe; h->fmt = s->fmt;
-    h->nplanes = s->nplanes; h->bpr = s->bpr; h->alloc = s->alloc;
+    h->nplanes = s->nplanes; h->bpr = s->bpr; h->alloc = s->alloc; h->gpu_token = s->abi_token;
     memcpy(h->pl, s->pl, sizeof h->pl);
 }
 static void surf_mem_free(iosurf_t *s) {
     if (s->abi) {
-        mos_gpu_unbind_iosurface(s->sid, s->abi_bo);
-        free(s->mem);
+        mos_gpu_unbind_iosurface(s->abi == 1 ? s->sid : 0, s->abi_bo);
+        if (s->mem) munmap(s->mem, 4096);
     } else if (s->mem) munmap(s->mem, (size_t)s->memlen);
     s->mem = s->base = 0;
     s->abi = 0;
@@ -237,8 +239,14 @@ IOSurfaceRef IOSurfaceCreate(id props) {
             s->sid = aid;
             s->abi_bo = abo;
             s->abi = 1;
-            s->mem = calloc(1, 4096);
+            /* o cabeçalho numa página própria (mmap, alinhada): é ela que a entrada de memória da porta exporta,
+             * com o token da ABI para o outro processo abrir os pixels (antes um calloc desalinhado, só com o
+             * cabeçalho, e o receptor tentava mapear cabeçalho + pixels da entrada: vm_map fora da entrada) */
+            void *hp = mmap(0, 4096, 3 /* READ|WRITE */, 0x1002 /* MAP_ANON|MAP_PRIVATE */, -1, 0);
+            s->mem = hp == (void *)-1 ? 0 : hp;
             s->memlen = 4096;
+            if (s->mem) memset(s->mem, 0, 4096);
+            if (mos_gpu_export_iosurface(aid, &s->abi_token)) s->abi_token = 0;
             if (!s->mem || !surf_register(s)) { objc_release((id)s); return 0; }
             surf_write_hdr(s);
             return s;
@@ -323,6 +331,27 @@ IOSurfaceRef IOSurfaceLookupFromMachPort(mach_port_t port) {
     surf_hdr_t h = *(surf_hdr_t *)a;
     munmap((void *)a, 4096);
     if (h.magic != HDR_MAGIC) return 0;
+    if (h.gpu_token) {                          /* pixels num BO da ABI da GPU: abre pelo token */
+        void *px = 0, *hp = 0;
+        unsigned bo = 0, gw = 0, gh = 0, gs = 0;
+        if (mos_gpu_import_iosurface(h.gpu_token, &px, &bo, &gw, &gh, &gs) || !px) return 0;
+        iosurf_t *s = surf_new();
+        hp = mmap(0, 4096, 3, 0x1002, -1, 0);
+        if (!s || hp == (void *)-1 || !hp) {
+            if (hp && hp != (void *)-1) munmap(hp, 4096);
+            mos_gpu_unbind_iosurface(0, bo);
+            if (s) objc_release((id)s);
+            return 0;
+        }
+        memcpy(hp, &h, sizeof h);
+        s->w = h.w; s->h = h.h; s->bpe = h.bpe; s->fmt = h.fmt; s->nplanes = h.nplanes > 4 ? 4 : h.nplanes;
+        s->bpr = h.bpr; s->alloc = h.alloc;
+        memcpy(s->pl, h.pl, sizeof s->pl);
+        s->mem = hp; s->memlen = 4096; s->base = px;
+        s->abi = 2; s->abi_bo = bo;
+        if (!surf_register(s)) { objc_release((id)s); return 0; }
+        return s;
+    }
     u64 len = 4096 + h.alloc, b = 0;
     if (mach_vm_map(mach_task_self(), &b, len, 0, 1, port, 0, 0, 3, 3, 0) != KERN_SUCCESS || !b) return 0;
     iosurf_t *s = surf_import((u8 *)b, len);

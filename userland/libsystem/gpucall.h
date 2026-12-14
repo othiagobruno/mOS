@@ -23,6 +23,10 @@ int mos_gpu_op(unsigned op, void *st, unsigned n);
  * Sem MOS_GPU_CAP_IOSURF devolve -MOS_ENOENT. */
 int mos_gpu_bind_iosurface(unsigned w, unsigned h, unsigned stride, void **px, unsigned *id, unsigned *bo);
 void mos_gpu_unbind_iosurface(unsigned id, unsigned bo);
+/* entre processos: o dono pega um token da superfície (EXPORT); outro processo abre o mesmo BO pelo token (LOOKUP +
+ * BO_MAP) e o solta com mos_gpu_unbind_iosurface(0, bo) */
+int mos_gpu_export_iosurface(unsigned id, unsigned *token);
+int mos_gpu_import_iosurface(unsigned token, void **px, unsigned *bo, unsigned *w, unsigned *h, unsigned *stride);
 
 /* Um [[buffer(slot)]] do dispatch. `bytes` é a memória que entra no BO.
  * `length` é o tamanho dessa memória. `offset` e `range` são o BIND. */

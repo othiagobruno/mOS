@@ -252,13 +252,50 @@ int mos_gpu_compute_submit(const mos_gpu_compute_in_t *in, unsigned *fence_out, 
     return e;
 }
 
+int mos_gpu_export_iosurface(unsigned id, unsigned *token) {
+    mos_gpu_iosurface_t sf;
+    if (!id || !token) return -MOS_EINVAL;
+    memset(&sf, 0, sizeof sf);
+    sf.id = id;
+    if (mos_gpu_op(MOS_GPU_IOSURF_EXPORT, &sf, sizeof sf) || !sf.token) return -MOS_ENOENT;
+    *token = sf.token;
+    return 0;
+}
+
+int mos_gpu_import_iosurface(unsigned token, void **px, unsigned *bo, unsigned *w, unsigned *h, unsigned *stride) {
+    mos_gpu_iosurface_t sf;
+    mos_gpu_map_t map;
+    mos_gpu_bo_t b;
+    if (!token || !px || !bo) return -MOS_EINVAL;
+    if (!(mos_gpu_caps() & MOS_GPU_CAP_IOSURF)) return -MOS_ENOENT;
+    memset(&sf, 0, sizeof sf);
+    sf.token = token;
+    if (mos_gpu_op(MOS_GPU_IOSURF_LOOKUP, &sf, sizeof sf) || !sf.bo) return -MOS_ENOENT;
+    memset(&map, 0, sizeof map);
+    map.handle = sf.bo;
+    if (mos_gpu_op(MOS_GPU_BO_MAP, &map, sizeof map)) {
+        memset(&b, 0, sizeof b);
+        b.handle = sf.bo;
+        mos_gpu_op(MOS_GPU_BO_DESTROY, &b, sizeof b);
+        return -MOS_ENOMEM;
+    }
+    *px = (void *)(unsigned long)map.addr;
+    *bo = sf.bo;
+    if (w) *w = sf.width;
+    if (h) *h = sf.height;
+    if (stride) *stride = sf.stride;
+    return 0;
+}
+
 void mos_gpu_unbind_iosurface(unsigned id, unsigned bo) {
     mos_gpu_iosurface_t sf;
     mos_gpu_map_t map;
     mos_gpu_bo_t b;
-    memset(&sf, 0, sizeof sf);
-    sf.id = id;
-    mos_gpu_op(MOS_GPU_IOSURF_DESTROY, &sf, sizeof sf);
+    if (id) {                              /* 0: BO importado de outro processo, a superfície é do dono */
+        memset(&sf, 0, sizeof sf);
+        sf.id = id;
+        mos_gpu_op(MOS_GPU_IOSURF_DESTROY, &sf, sizeof sf);
+    }
     memset(&map, 0, sizeof map);
     map.handle = bo;
     mos_gpu_op(MOS_GPU_BO_UNMAP, &map, sizeof map);
