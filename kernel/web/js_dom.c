@@ -531,6 +531,7 @@ static bool is_connected(js_page_t *p, node_t *n);
 static void set_text(js_page_t *p, node_t *n, jsstr *s) {
     if (n->type == N_TEXT || n->type == N_COMMENT) {
         js_mo_data(n, n->text ? n->text : "");
+        js_dom2_data(n, s);   /* "replace data" (DOM 4.10) com offset 0: os Range vivos dentro do texto */
         n->text = arena_strndup(&p->doc->arena, s->d, (int)s->len);
         n->len = (int)s->len;
         page_dirty(p, n->parent ? n->parent : n);

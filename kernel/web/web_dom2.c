@@ -105,6 +105,17 @@ void js_dom2_removed(node_t *n) {
 
 void js_dom2_inserted(node_t *n) { if (watchers) dom_hook("_inserted", n); }
 
+void js_dom2_data(node_t *n, jsstr *nv) {
+    if (!watchers) return;
+    jsv b = bundle();
+    if (b == JS_EXC) { js_report_exception(); return; }
+    jsv f = js_getn(js_getn(b, "m"), "_data");
+    if (!js_iscallable(f)) return;
+    jsv a[2] = { js_dom_wrap(n), jv_int((int)nv->ulen) };
+    if (a[0] == JS_NULL) return;
+    if (js_call(f, JS_UNDEF, 2, a) == JS_EXC) js_report_exception();
+}
+
 NATIVE(n_watch) { UNUSED_ARGS; watchers += (int)js_tonum(ARG(0)); if (watchers < 0) watchers = 0; return JS_UNDEF; }
 
 static jsv bundle(void) {

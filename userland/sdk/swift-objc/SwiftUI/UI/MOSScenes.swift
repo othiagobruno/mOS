@@ -90,8 +90,8 @@ public struct CommandMenu<Content>: Commands where Content: View {
         self.init(Text(name), content: content)
     }
 
-    public typealias Body = Never
-    public var body: Never { fatalError("CommandMenu não tem corpo") }
+    /// `some Commands`, como no SDK. O grafo usa o _makeCommands abaixo, nunca o corpo.
+    public var body: some Commands { EmptyCommands() }
 
     nonisolated public static func _makeCommands(content: _GraphValue<Self>, inputs: _CommandsInputs) -> _CommandsOutputs {
         _CommandsOutputs()

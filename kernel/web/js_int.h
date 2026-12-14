@@ -691,6 +691,7 @@ void   js_dom2_after_dispatch(jsv target, struct node *n, jsstr *type, jsobj *ev
 node_t *js_dom_node(jsv v);          /* js_dom.c: o nó por trás de um embrulho (NULL se não for nó) */
 void   js_dom_dirty(node_t *n);      /* js_dom.c: marca o nó para novo estilo e layout */
 void   js_dom2_removed(node_t *n);   /* web_dom2.c: antes de tirar n do pai: popovers, Range vivos e NodeIterator */
+void   js_dom2_data(node_t *n, jsstr *nv);   /* web_dom2.c: o texto de n vai virar nv (antes da troca) */
 void   js_dom2_inserted(node_t *n);  /* web_dom2.c: n acabou de entrar no pai: os Range vivos (DOM 4.2.3, "insert") */
 jsv    js_dom_wrap(node_t *n);       /* js_dom.c: o embrulho JS do nó, na página atual */
 jsv    js_dom2_call(const char *key, jsv thisv, int argc, jsv *argv);   /* web_dom2.c: M[key] do pacote */

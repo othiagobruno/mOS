@@ -295,6 +295,43 @@ void icon_forget(app_t *a) {
         nicache--;
     }
 }
+/* Ícone de app do macOS (.icns) no ladrilho dos ícones do sistema: a arte do macOS 11+ vem com ~10% de margem
+ * transparente (a grade de 824 em 1024). O que tem desenho é recortado e cobre o ladrilho (margem de 6% e raio de
+ * 22,5%, os da placa de icon_for), com os cantos arredondados; sem isso o ícone ficava menor que os do sistema, numa
+ * placa branca. Devolve false se o ícone está vazio. */
+static bool icon_cover(surface_t *d, const surface_t *src, int size) {
+    int x0 = src->w, y0 = src->h, x1 = -1, y1 = -1;
+    for (int y = 0; y < src->h; y++) {
+        const u32 *row = src->px + (usize)y * src->stride;
+        for (int x = 0; x < src->w; x++)
+            if ((row[x] >> 24) > 24) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    }
+    if (x1 < x0 || y1 < y0) return false;
+    int bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+    surface_t sub = {bw, bh, src->stride, src->px + (usize)y0 * src->stride + x0, {0, 0, bw, bh}, 0, 0};
+    float m = size * 0.06f, w = size - 2 * m, r = size * 0.225f;
+    float k = (w / bw > w / bh) ? w / bw : w / bh;   /* cobre: o lado menor preenche, o maior é cortado */
+    int dw = (int)(bw * k + 0.5f), dh = (int)(bh * k + 0.5f);
+    surface_clip(d, rect_make((int)m, (int)m, (int)(w + 0.5f), (int)(w + 0.5f)));
+    gfx_blit_scaled(d, &sub, (int)(m + (w - dw) / 2), (int)(m + (w - dh) / 2), dw, dh, 255);
+    surface_reset_clip(d);
+    /* cantos arredondados com antisserrilhado (pixels pré-multiplicados: os quatro canais escalam juntos) */
+    for (int y = 0; y < size; y++) {
+        u32 *row = d->px + (usize)y * d->stride;
+        for (int x = 0; x < size; x++) {
+            float px = x + 0.5f, py = y + 0.5f;
+            float cx = CLAMP(px, m + r, m + w - r), cy = CLAMP(py, m + r, m + w - r);
+            float dx = px - cx, dy = py - cy, dist = dx * dx + dy * dy;
+            if (dist <= (r - 1) * (r - 1)) continue;
+            float cov = r - __builtin_sqrtf(dist) + 0.5f;
+            if (cov >= 1) continue;
+            if (cov <= 0) { row[x] = 0; continue; }
+            u32 p = row[x], c = (u32)(cov * 256);
+            row[x] = (((p >> 24) * c >> 8) << 24) | ((((p >> 16) & 255) * c >> 8) << 16) | ((((p >> 8) & 255) * c >> 8) << 8) | ((p & 255) * c >> 8);
+        }
+    }
+    return true;
+}
 surface_t *icon_for(app_t *a, int size) {
     size = CLAMP(size, 8, 256);
     bool dark = T.dark;
@@ -329,9 +366,10 @@ surface_t *icon_for(app_t *a, int size) {
     const char *bundle = compat_app_bundle(a), *ex = a->exec;
     extern bool horizonte_motor_bundle(const char *bundle);
     if (horizonte_motor_bundle(bundle)) { bundle = NULL; ex = "horizonte"; }   /* o motor Chromium do Horizonte: ícone do Horizonte */
-    surface_t *bic = bundle ? macho_bundle_icon(bundle, size) : NULL;
+    /* um pouco maior que o ladrilho: o recorte da margem transparente não amplia o ícone */
+    surface_t *bic = bundle ? macho_bundle_icon(bundle, MIN(1024, size * 5 / 4)) : NULL;
     bool native_icon = false;
-    if (bic) gfx_blend(s, bic, 0, 0, 255);
+    if (bic && icon_cover(s, bic, size)) native_icon = true;   /* já ocupa o ladrilho do sistema, sem placa */
     else if (tahoe_icon(ex, s, 0, 0, size)) native_icon = true;
     else if (a->draw_icon) a->draw_icon(s, 0, 0, size);
     /* Padrão do sistema: todo ícone de app é um quadrado arredondado. Ícones de outro formato

@@ -55,11 +55,9 @@ public struct CommandGroup<Content>: Commands where Content: View {
         )
     }
 
-    public typealias Body = Never
-
-    public var body: Never {
-        _openSwiftUIUnreachableCode()
-    }
+    /// mOS: `some Commands`, como no SDK (o nome `CommandGroup.body.getter : some` é o que os apps importam). O
+    /// grafo usa o _makeCommands abaixo, nunca o corpo.
+    public var body: some Commands { EmptyCommands() }
 
     public func _resolve(
         into resolved: inout _ResolvedCommands

@@ -252,8 +252,21 @@
     offset = offset >>> 0; count = count >>> 0;
     if (offset > d.length) throw domErr('O deslocamento ' + offset + ' passa do tamanho do texto (' + d.length + ')', 'IndexSizeError');
     if (offset + count > d.length) count = d.length - offset;
-    n.data = d.slice(0, offset) + data + d.slice(offset + count);
+    dataSteps(n, offset, count, data.length);
+    dataBusy = true;
+    try { n.data = d.slice(0, offset) + data + d.slice(offset + count); } finally { dataBusy = false; }
   }
+  /* "replace data", passos 8-11: os Range vivos com um ponto dentro do trecho trocado */
+  var dataBusy = false;
+  function dataSteps(n, offset, count, len) {
+    liveRanges.forEach(function (s) {
+      if (s.sc === n && s.so > offset && s.so <= offset + count) s.so = offset;
+      if (s.ec === n && s.eo > offset && s.eo <= offset + count) s.eo = offset;
+      if (s.sc === n && s.so > offset + count) s.so += len - count;
+      if (s.ec === n && s.eo > offset + count) s.eo += len - count;
+    });
+  }
+  M._data = function (n, len) { if (!dataBusy && liveRanges.size) dataSteps(n, 0, n.data.length, len); };
   M['CharacterData.substringData'] = function (offset, count) {
     args(arguments.length, 2, 'substringData');
     var d = this.data;
