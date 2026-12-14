@@ -70,7 +70,7 @@ de host passando (o build do projeto fica para o fim, pela fila `build-final.sh`
 | 9 Bookmarks, alias e quarentena | ✅ `bookmark.c`, `quarantine.c`, `/usr/bin/xattr` (`docs/bookmarks-quarentena.md`); teste 71. File Manager do Carbon (FSRef, catálogo, forks, iteradores, `FSFindFolder`): `filemgr.c` (`docs/file-manager-carbon.md`), teste 91. |
 | 8 Instalador .pkg | ✅ `/usr/sbin/installer`, `/usr/sbin/pkgutil`, motor `userland/pkg/pkgengine.c` (`docs/pkg-instalador.md`); teste 30 + pacote real. |
 | 7 .dmg e hdiutil | 🟡 `/usr/bin/hdiutil` Mach-O + `userland/pkg/udif.c` (leitor e escritor UDIF) + `volfmt.c` (HFS+/HFSX/FAT32); teste 52 (`tools/hdiutil_test.sh`). Falta UDRW gravável no kernel (`create -srcfolder`), UDSP/sparsebundle, AES, compact. |
-| 5, 6, 10, 11 | a fazer (desenho abaixo) |
+| 5, 6, 10, 11 | a fazer (desenho abaixo). Leitura conferida pelo macOS (14/dez/2026): HFS+/HFSX/APFS/FAT32 feitos pelo macOS e HFS+/FAT gravados pelo mOS batem com o que o macOS mostra (`tools/fs_macos_oracle_test.sh`, 33/33 no macOS arm64; detalhes em `docs/volumes-graveis.md`). |
 | Bibliotecas de arquivo | ✅ libarchive, libcompression, DiskArbitration, NetFS e FSEventStreamShow (13/dez/2026); filtros zstd/compress/lzip/uu e leitor 7-Zip no libarchive (14/dez/2026). Seção abaixo. |
 
 ## Bibliotecas de arquivo (13/dez/2026)
@@ -118,8 +118,12 @@ Swift do FSKit.framework (`FSUnaryFileSystem`, `FSVolume`...) não existem: um m
 - **5 HFS+ completo** (`kernel/fs/hfsplus_wr.c`): xattr inline e em fork, FinderInfo e resource fork, árvore criada
   quando falta, modo/dono/flags/datas e links simbólicos: ✅ (`docs/volumes-graveis.md`). Falta: hard links (arquivo e pasta), links simbólicos de verdade, modo/dono/flags/
   datas do vnode no catálogo, FinderInfo, resource fork, decmpfs na escrita. TRIM do HFS+ e do FAT: ✅ (descarte
-  depois do commit, `docs/volumes-graveis.md`); falta o do APFS (fase 6).
-- **6 APFS**: leitura completa (snapshots, clones, xattrs, links, compressão, volume selado) e escrita (B-tree COW,
+  depois do commit, `docs/volumes-graveis.md`); falta o do APFS (fase 6). Nomes em NFD canônico completo na
+  gravação e NFC na leitura (14/dez/2026). Na leitura, hard link já mostra os atributos do inode e o FinderInfo sai
+  como no xnu.
+- **FAT**: FSInfo com os livres, hora local, `UF_HIDDEN`/`UF_IMMUTABLE` e xattrs lidos do AppleDouble `._`
+  (14/dez/2026). Falta gravar o `._` (setxattr no FAT ainda é `ENOTSUP`) e levá-lo junto no rename/unlink.
+- **6 APFS** (leitura já tem xattrs, dono, flags e as quatro datas, conferidos pelo macOS em 14/dez/2026): leitura completa (snapshots, clones, xattrs, links, compressão, volume selado) e escrita (B-tree COW,
   spaceman, checkpoints) com verificador próprio em `tools/volimg.c`.
 - **7 .dmg e hdiutil** — feito: `hdiutil attach [-plist]/detach/info [-plist]/imageinfo [-plist|-format]/verify/
   create -size -fs HFS+|JHFS+|HFSX|JHFSX|MS-DOS -volname -format UDRW|UDRO|UDZO|ULFO|ULMO|UDTO -layout GPTSPUD|NONE

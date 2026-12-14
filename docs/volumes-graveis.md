@@ -45,6 +45,14 @@ FSInfo. Detalhes:
 - Substituir um arquivo grave primeiro os clusters novos e só depois solta os antigos; com o disco
   cheio, solta antes (para caber).
 - `fat_rename` recusa mover uma pasta para dentro dela mesma.
+- **FSInfo** com a contagem exata de clusters livres (conta a FAT uma vez por montagem e acompanha cada
+  `fat_set`); antes ia `0xFFFFFFFF` e o `fsck_msdos` do macOS avisava "Free space in FSInfo block is unset".
+- **Hora local**: as datas FAT são locais (como no macOS/Windows); o driver converte com o fuso do sistema
+  (`g_tz_offset_min` de `kernel/dev/rtc.c`). Antes saíam deslocadas pelo fuso (3 h em UTC−3).
+- **Flags**: `ATTR_HIDDEN` vira `UF_HIDDEN` e `ATTR_READONLY` vira `UF_IMMUTABLE` no `stat`, como o msdosfs do macOS.
+- **AppleDouble** (só leitura): o `._nome` ao lado do arquivo dá os xattrs, o `com.apple.FinderInfo` e o
+  `com.apple.ResourceFork` (`getxattr`/`listxattr`), como o macOS mostra num volume FAT; o fork de recurso vazio
+  de 286 bytes que o macOS cria fica oculto. Gravar xattr em FAT ainda devolve `ENOTSUP` (não cria `._`).
 
 ## HFS+/HFSX
 
@@ -74,8 +82,12 @@ FSInfo. Detalhes:
   mais de 8 extents ganham registros na árvore de extents overflow.
 - **Catálogo**: registros de arquivo/pasta e threads, valência e `folderCount` (quando a raiz usa
   `kHFSHasFolderCountMask`), contadores e `nextCatalogID` do cabeçalho, datas (UTC desde 1904),
-  permissões `_unknown` (99) como os volumes externos do macOS. Nomes vão para o disco decompostos (NFD
-  dos acentos latinos, como o macOS guarda) e `:` do VFS volta a ser `/`.
+  permissões `_unknown` (99) como os volumes externos do macOS. Nomes vão para o disco na decomposição
+  canônica (NFD do Unicode 17, fora as faixas U+2000–2FFF, U+F900–FAFF e U+2F800–2FAFF, como na TN1150; hangul
+  em jamos; marcas em ordem canônica; tabela `kernel/fs/nfd_tab.inc`) e `:` do VFS volta a ser `/`. Na leitura,
+  `utf8_compose` (`dfs.c`) faz a composição canônica (UAX #15, com as exclusões; `nfc_tab.inc`). As duas tabelas
+  saem de `tools/gen-nfc-tab.py`. Até 14/dez/2026 só 54 acentos latinos eram decompostos: um nome com dakuten,
+  hangul, vietnamita ou `ş ğ č` gravado pelo mOS aparecia na listagem do macOS, mas não abria (nem `lstat`).
   Comparação de nomes: binária no HFSX case-sensitive (`kHFSBinaryCompare`); sem diferenciar
   maiúsculas no HFS+, com a dobra de caixa do HFS+ escrita para latim, grego, cirílico e largura total.
 - Sobrescrever um arquivo comprimido (decmpfs) o descomprime: tira a flag `UF_COMPRESSED`, o atributo
@@ -104,7 +116,13 @@ Limitações conhecidas:
   como no macOS; `com.apple.decmpfs` não aparece no `listxattr`.
 - O VFS lê os xattrs do volume no primeiro uso do vnode e grava pelo driver antes de mudar a RAM
   (`vfs_bridge.c`: `vfs_xattr_load`, `vol_xattr_write`); arquivo novo ainda pendente vai ao disco antes do atributo.
-  FAT devolve `ENOTSUP` (o AppleDouble `._` dos volumes FAT fica para depois).
+  Gravar em FAT devolve `ENOTSUP`; a leitura vem do AppleDouble `._` (ver FAT acima).
+- Leitura como o xnu (`hfs_zero_hidden_fields`): o `com.apple.FinderInfo` sai sem `document_id`, `date_added` e
+  `write_gen_counter` (bytes 16–23 e 28–31), o de link simbólico sem tipo/criador, e um FinderInfo todo zero é
+  ausente (`ENOATTR`). Hard link (`hlnk`/`hfs+` apontando para `iNode<N>`) mostra o modo, o dono, as flags, as datas
+  e o FinderInfo do inode, não os do registro do link.
+- APFS (só leitura) passou a ter `getxattr`/`listxattr` (embutidos e em stream), dono, flags e as quatro datas do
+  inode; `com.apple.decmpfs`, `com.apple.fs.symlink` e o fork de recurso de arquivo comprimido ou vazio ficam ocultos.
 - Testes: `sh tools/hfsxattr_test.sh` (79: inline, 300 KiB em fork, nome com acento, substituir, pasta, raiz,
   FinderInfo, ResourceFork, remover, remontar e reler, volume sem a árvore, `volimg check` limpo) e
   `sh tools/volxattr_test.sh` (10: VFS + ponte + driver; FAT recusa; arquivo pendente).
@@ -189,6 +207,34 @@ hora de ejetar. Resultado em 7/nov/2026: 4 volumes OK, ejeção OK, `volimg chec
 conferido byte a byte. Também pelo Terminal (msh, via QMP): `echo > arquivo`, `mkdir`, `mv`, `rm` e
 `cat` em `/Volumes/...`, desligando o QEMU sem ejetar: 0 erros e 0 avisos no `volimg check`.
 
-Não verificado: leitura dos volumes gravados pelo macOS/`fsck_hfs` de verdade e pelo Windows (não há
-como montar a imagem nesta máquina); o `volimg check` segue a TN1150, mas foi escrito junto com o
-driver, então um engano de leitura da especificação pode estar nos dois.
+### O macOS como oráculo (`tools/fs_macos_oracle_test.sh`, só no Mac)
+
+Desde 14/dez/2026 o macOS confere os drivers, sem depender do `volimg check` (que foi escrito junto com o driver).
+`bash tools/fs_macos_oracle_test.sh <dir>` (ou `MOS_FS_ORACULO=1` no `tools/build.sh`; ~2 min, anexa imagens com o
+`hdiutil` e desanexa no fim):
+
+1. **mOS grava, macOS confere.** `volimg mkdisk` + `voltest` (FAT32, FAT16, HFS+, HFSX, HFS+J); `fsck_msdos -n` nos dois
+   FAT e `fsck_hfs -fn` nos três HFS; depois monta só leitura e compara a árvore que o macOS vê com a que o `tools/fsoracle.c`
+   (os drivers do kernel no host) lê: caminho, modo, tamanho, CRC32, mtime, flags, alvo de link e cada xattr.
+2. **macOS grava, mOS lê.** Uma árvore com acentos, japonês, coreano, vietnamita, emoji, nome de 255 bytes, 30 níveis,
+   400 arquivos, hard link, links simbólicos (um quebrado), modos 755/600, xattrs pequenos e de 20000 bytes,
+   FinderInfo, ResourceFork, `chflags hidden`, `touch -t`, arquivo esparso e arquivo fragmentado vai para HFS+, HFSX,
+   APFS e APFS case-sensitive (`hdiutil -srcfolder`, mais `ditto --hfsCompression` e um clone `cp -c` alterado no APFS)
+   e para FAT32 (`cp -X`, `xattr -w`, `chflags hidden`/`uchg`). Cada imagem é comparada em RAW, UDZO, UDBZ, ULFO e ULMO.
+   No FAT o modo e o mtime ficam fora (`--sem-modo --sem-mtime`: o msdosfs mostra a máscara da montagem e arredonda a hora).
+3. O manifesto (`tools/fs_oracle_manifest.py`) também abre cada nome pela forma NFC, como um app faria. Um nome que
+   o macOS lista mas não abre vira uma linha `!` e conta como diferença.
+
+Placar medido em 14/dez/2026 (host macOS arm64, Darwin 27.2): **33 ok, 0 falha(s)**. FAT gravado pelo mOS: 330/330
+entradas iguais; HFS gravado pelo mOS: 496/496; os `fsck` limpos. Feitos pelo macOS: HFS+ e HFSX com 928 entradas, APFS e
+APFS case-sensitive com 930 e FAT32 com 1370, 0 diferenças em cada um dos 5 formatos de imagem. Com o `hfsplus_wr.c`
+anterior a essa data, o macOS não abria 3 dos 5 nomes de `/Nomes` gravados pelo `voltest`.
+
+Também no host: `bash tools/nfc_compose_test.sh <dir>` compara o `utf8_compose` com o `unicodedata.normalize('NFC')` do
+Python: todos os caracteres com decomposição canônica, as 11 172 sílabas hangul e 40 000 nomes aleatórios em NFD e NFC.
+Resultado: 64 431 nomes, 0 falhas (Unicode 17.0.0). `voltest` com os nomes novos: 232 verificações, 0 falhas.
+
+Não verificado: leitura pelo Windows/Linux; os mesmos volumes dentro da VM (o oráculo roda os drivers no host,
+sem o `pcache.c`, o `vfs_bridge.c` e o NVMe; nada disso rodou no QEMU nesta rodada); APFS comprimido com
+LZFSE/LZVN além do que o `ditto` gerou; AppleDouble gravado pelo mOS; renomear ou apagar um arquivo no FAT não leva junto o
+`._` dele. A busca do inode de cada hard link do HFS+ percorre a pasta privada inteira (O(n) por link).
