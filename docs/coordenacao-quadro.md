@@ -10,7 +10,7 @@ As regras estão em [coordenacao-sessoes.md](coordenacao-sessoes.md). Pegue a su
 | Navegador Safari completo e funcional | navegador | *a preencher pela sessão* | ativa |
 | Compatibilidade geral com aplicativos macOS | compat geral: Swift completo (overlays), Postico | `userland/sdk/swift-objc/{os,Dispatch,sdk/module.modulemap,sdk/os}`, `userland/third_party/swift-oslog`, `tools/build-libswift-real.sh`, `tools/build-swift-combine.sh`, `userland/libsystem/appkit{,_controls,_nib}.*`, `nsurl.c`, `docs/compat-geral.md` | ativa |
 | SwiftUI implementation completion | SwiftUI, CoreTransferable, Symbols | `userland/sdk/swift-objc/SwiftUI/**`, `userland/sdk/openswiftui/**`, `userland/frameworks/{CoreTransferable,Symbols}`, `tools/build-swiftui-objc.py`, `docs/frente-swiftui-uikit.md` | ativa (último: `238af039`; faltam 611 nomes pedidos ao SwiftUI) |
-| Tela de settings completa | Ajustes do Sistema | *a preencher pela sessão* | ativa |
+| Tela de settings completa | Ajustes do Sistema | `kernel/apps/prefs.c`, `kernel/apps/prefs_mais.inc`, `kernel/apps/prefs_glifos.inc`, `kernel/ui/ajustes.c`, `kernel/include/ajustes.h`; ganchos pequenos em `kernel/dev/input.c` (input_pop), `kernel/ui/wm.c` (step_animations), `kernel/ui/theme.c` (contraste), `kernel/ui/login.c` (relógio/mensagem), `kernel/ui/desktop.c` (barra de menus, Busca, desktop_tick) | ativa (código já na main: 45c39557, 694e3c03, eaf9e18e; build/QEMU em andamento) |
 | 20 agentes implementação pendências | pendências (`claude/pend-*`) | *a preencher pela sessão* | ativa |
 | Cobertura compatibility gaps | lacunas da cobertura do SDK | *a preencher pela sessão* | ativa |
 | Performance, conectividade, usabilidade, compatibilidade | rede e desempenho | *a preencher pela sessão* | ativa |
