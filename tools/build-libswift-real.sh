@@ -9,6 +9,8 @@
 #   zig 0.17.1 ELF (MOS_ZIG ou .tools/zig-*/zig)
 #   swift-frontend 6.4.2 (SWIFTC, ou .tools/swift-6.4.2/usr/bin/swift-frontend)
 #   fonte swift-6.4.2-RELEASE (SWIFT_SRC ou .tools/swift-src)
+# MOS_SWIFT_BUILD=DIR: a árvore vai para DIR/objc (ou DIR/objc-arm64) em vez de build/swift, como no
+# build-frameworks-objc.sh; uma sessão pode refazer as overlays sem mexer no build/swift das outras.
 # Se o dylib real e os módulos pequenos (lista "pequenos" abaixo) já existem, para. MOS_SWIFT_REBUILD=1 refaz.
 # Sem toolchain: avisa e sai 0 (o stage completa com stub). Com toolchain e erro de compilação: sai 1, e o trap ERR
 # diz a etapa, a linha, o comando e o código de saída (antes o set -e saía calado: o log acabava nos warnings).
@@ -22,8 +24,8 @@ fi' ERR
 root=$(CDPATH= cd -- "$(dirname "$0")/.." && pwd)
 . "$root/tools/zig-link.sh"   # zig_link: no macOS, refaz com o clang do Xcode quando o linker do zig cai
 case "${MOS_ARCH:-x86_64}" in
-    x86_64) zt=x86_64-macos; st=x86_64-apple-macos26; objc="$root/build/swift/objc" ;;
-    arm64) zt=aarch64-macos; st=arm64-apple-macos26; objc="$root/build/swift/objc-arm64" ;;
+    x86_64) zt=x86_64-macos; st=x86_64-apple-macos26; objc="${MOS_SWIFT_BUILD:-$root/build/swift}/objc" ;;
+    arm64) zt=aarch64-macos; st=arm64-apple-macos26; objc="${MOS_SWIFT_BUILD:-$root/build/swift}/objc-arm64" ;;
     *) echo "MOS_ARCH=$MOS_ARCH: use x86_64 ou arm64" >&2; exit 1 ;;
 esac
 smod=${st%26}   # nome do módulo no .swiftmodule: x86_64-apple-macos / arm64-apple-macos
