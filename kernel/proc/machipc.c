@@ -22,6 +22,10 @@
  */
 #include "proc.h"
 #include "syscall.h"
+#include "machpage.h"
+
+/* kernel/compat/macho.c dá a página do processo arm64; sem o carregador Mach-O, todo processo é de 4 KiB */
+__attribute__((weak)) u64 macho_page_size(process_t *p) { (void)p; return 4096; }
 
 #define KERN_SUCCESS            0
 #define KERN_INVALID_ADDRESS    1
@@ -758,13 +762,15 @@ static u32 insert_recv_right(mspace_t *sp, kport_t *port, u8 rtype) {
 /* reserva um intervalo virtual no receptor (como o SYS_MMAP com b=1) e mapeia as páginas físicas */
 static u64 map_ool(process_t *p, kmem_t *m) {
     if (!m || !m->npages) return 0;
-    u64 len = m->npages * 4096;
+    u64 g = macho_page_size(p);                         /* arm64: começa e termina em página guest de 16 KiB */
+    u64 len = m->npages * 4096, glen = mp_up(len, g);
     if (!p->mmap_next) p->mmap_next = USER_MMAP_BASE;
-    u64 at = p->mmap_next;
-    if (at + len > USER_END) return 0;
+    u64 at = mp_place(p->mmap_next, g);
+    if (at + glen > USER_END) return 0;
     for (u64 i = 0; i < m->npages; i++)
         if (!uvm_map_phys(p, at + i * 4096, m->pages[i], UVM_PHYS_W)) return 0;
-    p->mmap_next += len + 4096;
+    if (glen > len && !uvm_map(p, at + len, glen - len)) return 0;   /* resto da página guest, zerado */
+    p->mmap_next = at + glen + 4096;
     return at;
 }
 
@@ -844,11 +850,11 @@ static u32 deliver(mspace_t *sp, kport_t *rcv, kmsg_t *m, u8 *ubuf, u32 cap, u32
             it->buf = NULL;
         } else if (it->kind == D_OOL_PORTS) {
             u64 at = 0;
-            u64 len = (it->count * 4 + 0xFFF) & ~0xFFFULL;
+            u64 len = mp_up((u64)it->count * 4, macho_page_size(p));
             if (it->count) {
                 if (!p->mmap_next) p->mmap_next = USER_MMAP_BASE;
-                at = p->mmap_next;
-                if (uvm_map(p, at, len)) p->mmap_next += len + 4096; else at = 0;
+                at = mp_place(p->mmap_next, macho_page_size(p));
+                if (uvm_map(p, at, len)) p->mmap_next = at + len + 4096; else at = 0;
             }
             for (u32 j = 0; j < it->count; j++) {
                 u32 nm = insert_recv_right(sp, it->ports[j], it->ptype == MT_MAKE_SEND || it->ptype == MT_COPY_SEND || it->ptype == MT_MOVE_SEND ? MT_MOVE_SEND : it->ptype);
@@ -1805,7 +1811,11 @@ static u32 vm_op(mspace_t *sp, u32 op, u64 *a) {
     if (op == MACH_VM_EXC_GET) return exc_get(sp, a);
     if (op >= MACH_VM_CA_ALLOC && op <= MACH_VM_CA_DROP) return ca_op(sp, op, a);   /* só a faixa das CA (4..8) */
     if (op == MACH_VM_MAKE_ENTRY) {
-        u64 size = (a[0] + 0xFFF) & ~0xFFFULL;
+        /* página do processo: 4 KiB no x86_64, 16 KiB no arm64 traduzido (machpage.h, docs/pagesize-arm64.md) */
+        u64 g = macho_page_size(sp->proc);
+        bool create = (a[2] & 0x20000) != 0;
+        mp_entry_t me = mp_entry(a[0], a[1], create, g);
+        u64 size = me.size;
         kport_t *parent = NULL;
         if (a[3]) { ment_t *e = ent_at(sp, (u32)a[3]); if (e && e->port && e->port->kind == KP_MEM) parent = e->port; }
         kport_t *k = port_new(KP_MEM);
@@ -1815,10 +1825,8 @@ static u32 vm_op(mspace_t *sp, u32 op, u64 *a) {
             /* MAP_MEM_NAMED_CREATE (0x20000): objeto NOVO, zerado, do tamanho pedido (o caso do
              * base::SharedMemory do Chromium). Sem ele: as páginas JÁ mapeadas em [offset, offset+size) do
              * chamador, compartilhadas (não copiadas): quem mapear a entrada vê os mesmos bytes. */
-            bool create = (a[2] & 0x20000) != 0;
-            u64 first = create ? 0 : (a[1] & ~0xFFFULL);
-            u64 npages = create ? (size ? size : 4096) / 4096
-                                : (((a[1] + (size ? size : 4096) + 0xFFF) & ~0xFFFULL) - first) / 4096;
+            u64 first = me.first;
+            u64 npages = me.npages;
             kmem_t *m = kcalloc(1, sizeof *m);
             u64 *pages = m && npages ? kcalloc(npages, sizeof *pages) : NULL;
             if (!m || (npages && !pages)) { kfree(m); kfree(pages); port_unref(k); return KERN_RESOURCE_SHORTAGE; }
@@ -1844,8 +1852,8 @@ static u32 vm_op(mspace_t *sp, u32 op, u64 *a) {
             }
             if (m->npages != npages) { kmem_unref(m); port_unref(k); return create ? KERN_RESOURCE_SHORTAGE : KERN_INVALID_ADDRESS; }
             k->mem = m;
-            k->moff = create ? 0 : (a[1] & 0xFFF);
-            k->msize = size ? size : 4096;
+            k->moff = me.moff;
+            k->msize = me.msize;
             k->mprot = a[2] & 7 ? (u8)(a[2] & 7) : 7;   /* perm sem bits de proteção: tudo */
         }
         port_ref(k);
@@ -1870,9 +1878,14 @@ static u32 vm_op(mspace_t *sp, u32 op, u64 *a) {
          * dentro da entrada, a[5] = proteção atual (VM_PROT_WRITE = 2) */
         u64 start = e->port->moff + a[4];                 /* byte dentro do objeto */
         u64 len = a[1] ? a[1] : (e->port->msize > a[4] ? e->port->msize - a[4] : 0);
-        u64 pfirst = start / 4096;
-        u64 npages = ((start & 0xFFF) + len + 0xFFF) / 4096;
-        if (!len || pfirst + npages > m->npages) {
+        /* processo arm64: o mapeamento começa e termina em página guest de 16 KiB. Em 4 KiB, a entrada de 0x28
+         * bytes caía no meio de uma página guest, e o vm_deallocate do guest (que desce até a página guest)
+         * levava junto o vizinho de baixo: SIGSEGV do VS Code em 0x...a04000 (docs/tradutor-arm64.md). */
+        u64 g = macho_page_size(sp->proc);
+        mp_map_t mm = mp_map(start, len, m->npages, g);
+        u64 pfirst = mm.pfirst;
+        u64 npages = mm.npages;
+        if (!mm.shared) {
             kprintf("mach[diag]: vm_map pid %d objeto 0x%x: fora da entrada (len 0x%llx, offset 0x%llx, moff 0x%llx, msize 0x%llx, %llu páginas)\n",
                     sp->pid, (u32)a[3], len, a[4], e->port->moff, e->port->msize, m->npages);   /* DIAGNÓSTICO TEMPORÁRIO */
             return KERN_INVALID_ARGUMENT;
@@ -1886,11 +1899,11 @@ static u32 vm_op(mspace_t *sp, u32 op, u64 *a) {
         int anywhere = (a[2] & 1) || !a[0];
         if (anywhere) {
             if (!sp->proc->mmap_next) sp->proc->mmap_next = USER_MMAP_BASE;
-            at = sp->proc->mmap_next;
+            at = mp_place(sp->proc->mmap_next, g);
             if (at + bytes > USER_END) return KERN_NO_SPACE;
-            sp->proc->mmap_next += bytes + 4096;
+            sp->proc->mmap_next = at + bytes + 4096;
         } else {
-            if (a[0] & 0xFFF) return KERN_INVALID_ADDRESS;
+            if (a[0] & (g - 1)) return KERN_INVALID_ADDRESS;
             at = a[0];
             if (at < USER_BASE || at + bytes < at) return KERN_INVALID_ADDRESS;
             if (at + bytes > USER_END) return KERN_NO_SPACE;
@@ -1912,10 +1925,12 @@ static u32 vm_op(mspace_t *sp, u32 op, u64 *a) {
             if (at >= USER_MMAP_BASE && at + bytes + 4096 > sp->proc->mmap_next)
                 sp->proc->mmap_next = at + bytes + 4096;
         }
-        for (u64 i = 0; i < npages; i++)                  /* as MESMAS páginas físicas: memória compartilhada */
+        for (u64 i = 0; i < mm.shared; i++)               /* as MESMAS páginas físicas: memória compartilhada */
             if (!uvm_map_phys(sp->proc, at + i * 4096, m->pages[pfirst + i],
                               (rw ? UVM_PHYS_W : 0) | ((e->port->mprot & 2) ? UVM_PHYS_MAYW : 0))) return KERN_NO_SPACE;
-        a[0] = at + (start & 0xFFF);
+        /* fim da página guest além do objeto (entrada de 4 KiB vinda de um processo x86_64): zerado, privado */
+        if (mm.shared < npages && !uvm_map(sp->proc, at + mm.shared * 4096, (npages - mm.shared) * 4096)) return KERN_NO_SPACE;
+        a[0] = at + mm.delta;
         return KERN_SUCCESS;
     }
     if (op == MACH_VM_ENTRY_INFO) {

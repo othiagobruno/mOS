@@ -285,6 +285,8 @@ void      proc_thread_exited(thread_t *t);
 /* ---- Mach-O (kernel/compat/, opcional): monta segmentos, pilha e argumentos; devolve rip/rsp/rdi */
 bool      macho_load(process_t *p, const u8 *img, usize len, const char *arg, u64 *entry,
                      u64 *user_rsp, u64 *rdi, char *err, usize errlen);
+/* página da memória do processo nas APIs Mach: 16384 no arm64 traduzido, 4096 no resto (docs/pagesize-arm64.md) */
+u64       macho_page_size(process_t *p);
 
 /* ---- ELF (proc/elf.c) */
 bool      elf_load(process_t *p, const u8 *img, usize len, u64 *entry, char *err, usize errlen);

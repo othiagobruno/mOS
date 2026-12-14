@@ -93,6 +93,9 @@ gcc -O2 -Wall -Wextra -I kernel/include tools/vmpolicy_host.c -o $HT_TMP/vmpolic
 gcc -O2 -Wall -Wextra tools/oslog_fmt_host.c -o $HT_TMP/oslog_fmt_host
 $HT_TMP/oslog_fmt_host > /dev/null
 $HT_TMP/vmpolicy_host
+# memória Mach com página de 4 KiB (x86_64) e 16 KiB (arm64 traduzido): kernel/include/machpage.h
+gcc -O2 -Wall -Wextra -Werror -I kernel/include tools/machpage_host.c -o $HT_TMP/machpage_host
+$HT_TMP/machpage_host
 $HT_TMP/futexq_host
 gcc -O2 -Wall -Wextra -fno-builtin -DMOS_HOST_TEST -I kernel/include -I kernel/ui tools/wmlevel_host.c -o $HT_TMP/wmlevel_host
 $HT_TMP/wmlevel_host
