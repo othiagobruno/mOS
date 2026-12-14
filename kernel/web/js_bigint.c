@@ -370,11 +370,69 @@ NATIVE(bigp_tostring) {
     return jv_str(js_big_tostr(b, radix));
 }
 
+/* ToBigInt (ECMA-262 7.1.13): número, undefined, null e Symbol são TypeError; texto inválido é SyntaxError */
+static jsbig *to_bigint(jsv v0) {
+    jsv v = js_toprim(v0, 1);
+    if (v == JS_EXC) return NULL;
+    if (jv_isbig(v)) return jv_b(v);
+    if (jv_isbool(v)) { u32 one = 1; return mk(&one, v == JS_TRUE, false); }
+    if (jv_isstr(v) && !jv_s(v)->sym) {
+        jsv r = js_big_from_str_value(jv_s(v));
+        if (r == JS_UNDEF) { js_throw_err(E_SYNTAX, "Não é possível converter '%s' em BigInt", jv_s(v)->d); return NULL; }
+        return jv_b(r);
+    }
+    js_throw_err(E_TYPE, "Não é possível converter %s em BigInt",
+                 jv_isnum(v) ? "um número" : v == JS_UNDEF ? "undefined" : v == JS_NULL ? "null" : "Symbol");
+    return NULL;
+}
+
+/* nega em complemento de dois os nl limbs de t (t := 2^(32·nl) − t) */
+static void twos(u32 *t, int nl) {
+    u64 c = 1;
+    for (int i = 0; i < nl; i++) { c += (u64)(u32)~t[i]; t[i] = (u32)c; c >>= 32; }
+}
+
+/* BigInt.asUintN(bits, x) / BigInt.asIntN(bits, x) (ECMA-262 21.2.2.1-2): x módulo 2^bits, com sinal no asIntN */
+NATIVE(big_asn) {
+    UNUSED_ARGS;
+    double bits = js_tointeger(ARG(0));
+    if (js_pending()) return JS_EXC;
+    if (bits < 0 || bits > 9007199254740991.0) return js_throw_err(E_RANGE, "Índice inválido: %g", bits);
+    jsbig *x = to_bigint(ARG(1));
+    if (!x) return JS_EXC;
+    bool sgn = self->u.nat.magic == 1;
+    if (bits == 0 || !x->n) return jv_big(mk(NULL, 0, false));
+    /* já cabe: o não negativo com folga para o sinal volta igual */
+    if (bits > 32.0 * x->n + 1 && (!x->neg || sgn)) return jv_big(x);
+    if (bits > 32.0 * BIG_MAX_LIMBS) return js_throw_err(E_RANGE, "BigInt grande demais");
+    int b = (int)bits, nl = (b + 31) / 32;
+    u32 *t = kmalloc(sizeof(u32) * (usize)nl);
+    if (!t) return js_throw_err(E_RANGE, "sem memória para o BigInt");
+    for (int i = 0; i < nl; i++) t[i] = i < (int)x->n ? x->d[i] : 0;
+    u32 topmask = b % 32 ? (1u << (b % 32)) - 1 : 0xffffffffu;
+    t[nl - 1] &= topmask;
+    if (x->neg && mag_norm(t, nl)) { twos(t, nl); t[nl - 1] &= topmask; }   /* x mod 2^bits, não negativo */
+    bool neg = false;
+    if (sgn) {
+        int hb = b - 1;
+        if ((t[hb / 32] >> (hb % 32)) & 1) {   /* passa de 2^(bits−1): o resultado é t − 2^bits */
+            twos(t, nl);
+            t[nl - 1] &= topmask;
+            neg = true;
+        }
+    }
+    jsbig *r = mk(t, nl, neg);
+    kfree(t);
+    return r ? jv_big(r) : JS_EXC;
+}
+
 void js_bigint_init(jsrealm *r) {
     jsobj *bp = js_newobj(r->p_object);
     r->p_bigint = bp;
     jsobj *c = js_newctor(big_ctor, "BigInt", 1, bp);
     js_defn(r->global, "BigInt", jv_obj(c), PF_NOENUM);
+    js_defnative(c, "asUintN", big_asn, 2, 0);
+    js_defnative(c, "asIntN", big_asn, 2, 1);
     js_defnative(bp, "toString", bigp_tostring, 0, 0);
     js_defnative(bp, "valueOf", bigp_tostring, 0, 1);
     js_defnative(bp, "toLocaleString", bigp_tostring, 0, 2);
