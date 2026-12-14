@@ -1212,19 +1212,20 @@ static void run_action(int act) {
 /* ============================================================ Dock */
 static surface_t *dock_icon(app_t *a, int size) { return icon_for(a, size); }
 
-/* Proporções do Dock (relativas ao tamanho do ícone), da referência do macOS 26/27: barra baixa e justa,
- * margem vertical 16% (o ponto de app aberto fica na faixa de baixo), margem lateral 12%, espaço entre
- * ícones 20%, raio da barra 25% da altura, 4 px acima da borda da tela. */
+/* Proporções do Dock (relativas ao tamanho do ícone), medidas no kit do macOS 27 (Menu Bar and Dock: ícone 36,
+ * barra de 55, margens de 8, 9 entre ícones): margem de cima e laterais 22%, a de baixo 30% (o ponto de app
+ * aberto fica nela, 3 pt abaixo do ícone), espaço entre ícones 25%, 4 px acima da borda da tela. */
 #define DOCK_BOTTOM 4
 static int dock_base;          /* tamanho efetivo do ícone (encolhe em telas estreitas) */
-static int dock_gap, dock_hpad, dock_vpad;
+static int dock_gap, dock_hpad, dock_vpad, dock_bpad;
 static rect_t dock_tip_r;      /* balão com o nome do ícone sob o mouse (vidro) */
 static app_t downloads_app;    /* pilha "Downloads" antes da Lixeira */
 
 static void dock_metrics(int base) {
-    dock_gap = MAX(4, (int)(base * 0.20f + 0.5f));
-    dock_hpad = MAX(4, (int)(base * 0.12f + 0.5f));
-    dock_vpad = MAX(4, (int)(base * 0.16f + 0.5f));
+    dock_gap = MAX(4, (int)(base * 0.25f + 0.5f));
+    dock_hpad = MAX(4, (int)(base * 0.22f + 0.5f));
+    dock_vpad = MAX(4, (int)(base * 0.22f + 0.5f));
+    dock_bpad = MAX(6, (int)(base * 0.30f + 0.5f));
 }
 
 /* ordem dos ícones mantidos: começa pela ordem de registro (com o Launchpad em 2º) e depois é do usuário */
@@ -1483,7 +1484,7 @@ static void dock_layout(void) {
         x0 = (SW - total) / 2;
     }
     for (int i = 0; i < ndslots; i++) dslots[i].x += x0;
-    int dh = base + 2 * dock_vpad;
+    int dh = base + dock_vpad + dock_bpad;
     /* ocultar automaticamente: desliza para baixo da borda da tela */
     int hide = (int)((dh + DOCK_BOTTOM + 8) * dock_hide + 0.5f);
     dock_r = rect_make((int)x0, SH - dh - DOCK_BOTTOM + hide, (int)(total + 0.5f), dh);
@@ -1500,7 +1501,7 @@ int desktop_dock_top(void) {
 rect_t desktop_dock_rect(void) { return to_global(dock_r); }
 
 static rect_t slot_icon_rect(int i) {
-    return rect_make((int)dslots[i].x, (int)(dock_r.y + dock_r.h - dock_vpad - dslots[i].size), (int)dslots[i].size, (int)dslots[i].size);
+    return rect_make((int)dslots[i].x, (int)(dock_r.y + dock_r.h - dock_bpad - dslots[i].size), (int)dslots[i].size, (int)dslots[i].size);
 }
 
 rect_t dock_icon_rect(app_t *a) {
@@ -1630,7 +1631,7 @@ static void draw_dock(surface_t *s) {
             continue;
         }
         int sz = (int)(d->size + 0.5f);
-        int y = r.y + r.h - dock_vpad - sz;
+        int y = r.y + r.h - dock_bpad - sz;
         if (d->win) {
             /* miniatura (some enquanto o gênio a traz de volta) */
             window_t *w = d->win;
@@ -1664,7 +1665,7 @@ static void draw_dock(surface_t *s) {
              * ~4,5% do ícone (≈2,2 px de raio a 48 px) e com contraste sobre o vidro */
             float dr = MAX(2.0f, dock_base * 0.047f);
             float dcx = d->x + d->size / 2.0f;
-            float dcy = r.y + r.h - MAX(3.0f, dock_vpad * 0.45f);   /* rente à base, abaixo do ícone */
+            float dcy = r.y + r.h - MAX(3.0f, dock_bpad * 0.5f);   /* rente à base, abaixo do ícone */
             /* branco nos dois temas (como no macOS), com halo escuro suave para não sumir no vidro claro */
             gfx_circle(s, dcx, dcy, dr + 0.9f, RGBA(0, 0, 0, 40));
             gfx_circle(s, dcx, dcy, dr, RGB(255, 255, 255));
@@ -1693,7 +1694,7 @@ static void draw_dock(surface_t *s) {
             const char *name = d->win ? d->win->title : d->app->name;
             font_t *f = font_get(FONT_MEDIUM);
             int tw = text_width(f, 13, name) + 26, th = 26;
-            int tx = (int)(d->x + d->size / 2 - tw / 2), ty = (int)(r.y + r.h - dock_vpad - d->size) - th - 14;
+            int tx = (int)(d->x + d->size / 2 - tw / 2), ty = (int)(r.y + r.h - dock_bpad - d->size) - th - 14;
             tx = CLAMP(tx, 6, SW - tw - 6);
             glass_panel(s, tx, ty, tw, th, th / 2.0f, GLASS_REGULAR);
             text_draw_center(s, f, 13, rect_make(tx, ty, tw, th), T.glass_text, name);

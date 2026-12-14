@@ -1433,9 +1433,10 @@ bool ui_token_field(ui_t *u, int id, rect_t r, char tokens[][24], int *n, int ma
 rect_t ui_sheet(ui_t *u, int w, int h, int top) {
     gfx_fill(u->s, 0, 0, u->cw, u->ch, T.dark ? RGBA(0, 0, 0, 90) : RGBA(0, 0, 0, 40));
     rect_t r = rect_make((u->cw - w) / 2, top, w, h);
-    gfx_shadow(u->s, r.x, r.y, r.w, r.h, 18, 30, T.dark ? 160 : 70, 10);
-    gfx_round_rect(u->s, r.x - 0.5f, r.y - 0.5f, r.w + 1, r.h + 1, 18.5f, T.dark ? RGBA(255, 255, 255, 30) : RGBA(0, 0, 0, 30));
-    gfx_round_rect(u->s, r.x, r.y, r.w, r.h, 18, T.dark ? RGB(40, 40, 44) : RGB(255, 255, 255));
+    /* kit do macOS 27 (Sheets): raio 16, fundo da janela e sombra projetada */
+    gfx_shadow(u->s, r.x, r.y, r.w, r.h, 16, 30, T.dark ? 160 : 70, 10);
+    gfx_round_rect(u->s, r.x - 0.5f, r.y - 0.5f, r.w + 1, r.h + 1, 16.5f, T.dark ? RGBA(255, 255, 255, 30) : RGBA(0, 0, 0, 30));
+    gfx_round_rect(u->s, r.x, r.y, r.w, r.h, 16, T.dark ? RGB(40, 40, 44) : RGB(255, 255, 255));
     /* bloqueia o que está embaixo a partir do próximo quadro; o conteúdo da folha (desenhado em seguida) responde */
     u->modal_next = rect_make(0, 0, u->cw, u->ch);
     u->in_overlay = true;
