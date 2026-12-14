@@ -1645,6 +1645,72 @@ static int s_f16x(T *t, unsigned op, int lanes, int d, int n, int m, int absr) {
     return 1;
 }
 
+/* FMADD/FMSUB/FNMADD/FNMSUB de S sem FMA3 no host (o -cpu Nehalem-v2 do qemu-mac.sh não tem). Em double o
+ * produto de dois floats é exato (24 + 24 <= 53 bits) e não estoura nem fica subnormal; a soma é feita em
+ * arredondamento para ímpar (RZ e o bit baixo ligado se inexata) e só então vai a float em RN. Com 53 >= 24 + 2
+ * bits isso dá o mesmo resultado que um arredondamento só (Boldo e Melquiond, "Emulation of FMA and correctly
+ * rounded sums: proved algorithms using rounding to odd", 2008). Os operandos são negados antes, como no
+ * FPMulAdd do ARM, para o zero exato sair com o sinal do RN. IXC = PE da soma ou da conversão. FPCR fora do
+ * padrão, IE/DE da soma, OE/UE da conversão e resultado minúsculo, inf ou NaN vão ao interpretador. */
+static void mx_set_rc(T *t, int mode);
+static void mx_reset(T *t);
+static int s_fma_s_odd(T *t, a64_u32 w, int n, int d) {
+    int m = (int)BITS(w, 20, 16), a = (int)BITS(w, 14, 10);
+    int nega = (int)BIT(w, 21), negp = (int)(BIT(w, 21) ^ BIT(w, 15));
+    fl_clobber(t);
+    x_test_ri(B, 0, XM(RCPU, OFF_FPCR), 0x01C00000);           /* RMode != RN ou FZ */
+    slow_if(t, CC_NE);
+    mx_set_rc(t, 3);                                            /* RZ, flags zeradas */
+    x_mov_rm(B, 0, XAX, VO(n));
+    if (negp) x_alu_ri(B, 0, A_XOR, XR(XAX), (int32_t)0x80000000);
+    x_movd_ld(B, 1, XR(XAX));
+    xop2(B, XF_F3, 0x5A, 1, XR(1));                             /* cvtss2sd: exato */
+    x_movd_ld(B, 2, VO(m));
+    xop2(B, XF_F3, 0x5A, 2, XR(2));
+    xop2(B, XF_F2, 0x59, 1, XR(2));                             /* mulsd: exato */
+    x_mov_rm(B, 0, XAX, VO(a));
+    if (nega) x_alu_ri(B, 0, A_XOR, XR(XAX), (int32_t)0x80000000);
+    x_movd_ld(B, 0, XR(XAX));
+    xop2(B, XF_F3, 0x5A, 0, XR(0));
+    xop2(B, XF_F2, 0x58, 0, XR(1));                             /* addsd em RZ */
+    xop2(B, 0, 0xAE, 3, XM(XSP, 0));                            /* stmxcsr */
+    x_mov_rm(B, 0, XCX, XM(XSP, 0));
+    mx_reset(t);                                                /* RN, flags zeradas */
+    x_test_ri(B, 0, XR(XCX), 0x1F);                             /* inf - inf, SNaN */
+    slow_if(t, CC_NE);
+    x_mov_rr(B, 0, XDX, XCX);
+    x_shift_ri(B, 0, S_SHR, XDX, 5);
+    x_alu_ri(B, 0, A_AND, XR(XDX), 1);                          /* edx = PE da soma */
+    xop2(B, XF_66 | XF_W, 0x7E, 0, XR(XAX));                    /* movq rax, xmm0 */
+    x_alu_rr(B, 1, A_OR, XAX, XDX);                             /* arredondado para ímpar */
+    xop2(B, XF_66 | XF_W, 0x6E, 0, XR(XAX));
+    xop2(B, XF_F2, 0x5A, 0, XR(0));                             /* cvtsd2ss em RN */
+    xop2(B, 0, 0xAE, 3, XM(XSP, 0));
+    x_test8_mi(B, XM(XSP, 0), 0x1F);
+    slow_if(t, CC_NE);
+    x_movd_st(B, XR(XAX), 0);
+    x_mov_rr(B, 0, XCX, XAX);
+    x_shift_ri(B, 0, S_SHL, XCX, 1);                            /* tira o sinal; zero → rápido */
+    a64_u8 *jz = x_jcc32(B, CC_E);
+    x_shift_ri(B, 0, S_SHR, XCX, 24);
+    x_alu_ri(B, 0, A_CMP, XR(XCX), 1);
+    a64_u8 *jlo = x_jcc32(B, CC_BE);
+    x_alu_ri(B, 0, A_CMP, XR(XCX), 0xFF);
+    a64_u8 *jhi = x_jcc32(B, CC_E);
+    a64_u8 *jok = x_jmp32(B);
+    if (!t->b.ovf) { x_patch32(jlo, t->b.p); x_patch32(jhi, t->b.p); }
+    emit_slow_interp(t);
+    if (!t->b.ovf) { x_patch32(jz, t->b.p); x_patch32(jok, t->b.p); }
+    x_mov_rm(B, 0, XCX, XM(XSP, 0));
+    x_shift_ri(B, 0, S_SHR, XCX, 5);
+    x_alu_rr(B, 0, A_OR, XCX, XDX);
+    x_alu_ri(B, 0, A_AND, XR(XCX), 1);
+    x_shift_ri(B, 0, S_SHL, XCX, 4);                            /* IXC = 0x10 */
+    x_alu_mr(B, 0, A_OR, XM(RCPU, OFF_FPSR), XCX);
+    s_wsc_es(t, d, 0);
+    return 1;
+}
+
 static int s_fp(T *t, a64_u32 w) {
     int type = (int)BITS(w, 23, 22), n = (int)BITS(w, 9, 5), d = (int)(w & 31);
     if (BITS(w, 31, 29) != 0) return 0;             /* M = 0, S = 0 */
@@ -1691,7 +1757,7 @@ static int s_fp(T *t, a64_u32 w) {
         default: return 0;
         }
     } else if ((w & 0xFF000000) == 0x1F000000) {   /* FMADD FMSUB FNMADD FNMSUB (FMA3) */
-        if (!jit_g.fma) return 0;
+        if (!jit_g.fma) return dbl ? 0 : s_fma_s_odd(t, w, n, d);
         /* vfmadd231 / vfnmadd231 / vfnmsub231 / vfmsub231: a+nm, a-nm, -a-nm, -a+nm (mesmo valor
          * exato que negar os operandos antes, como o ARM faz) */
         static const unsigned fop[4] = { 0xB9, 0xBD, 0xBF, 0xBB };
