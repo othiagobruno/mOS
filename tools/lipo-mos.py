@@ -98,8 +98,9 @@ def create(out, inputs):
     return [arch_name(c, s) for c, s, _, _ in parts]
 
 
-def arvore(raiz, outra):
-    """junta cada Mach-O de `outra` no arquivo de mesmo caminho relativo em `raiz`; devolve (juntados, problemas)"""
+def arvore(raiz, outra, copiar=False):
+    """junta cada Mach-O de `outra` no arquivo de mesmo caminho relativo em `raiz`; devolve (juntados, problemas).
+    copiar: o que não tem par em `raiz` entra como está (só arm64), em vez de virar problema"""
     feitos, prob = [], []
     for d, _, files in os.walk(outra):
         for fn in sorted(files):
@@ -113,7 +114,19 @@ def arvore(raiz, outra):
             rel = os.path.relpath(src, outra)
             dst = os.path.join(raiz, rel)
             if not os.path.isfile(dst):
-                prob.append("%s: não existe em %s" % (rel, raiz))
+                if not copiar:
+                    prob.append("%s: não existe em %s" % (rel, raiz))
+                    continue
+                os.makedirs(os.path.dirname(dst), exist_ok=True)
+                with open(src, "rb") as f:
+                    data = f.read()
+                tmp = dst + ".lipo-tmp"
+                with open(tmp, "wb") as f:
+                    f.write(data)
+                os.chmod(tmp, 0o755)
+                os.replace(tmp, dst)
+                print("lipo-mos: %s: sem par em %s, copiado só com a fatia arm64" % (rel, raiz), file=sys.stderr)
+                feitos.append(rel)
                 continue
             try:
                 with open(dst, "rb") as f:
@@ -156,11 +169,14 @@ def main(argv):
         else:
             files.append(a)
         i += 1
-    if files and files[0] == "--arvore":
-        if len(files) != 3:
-            print("uso: lipo-mos.py --arvore <raiz> <arvore>", file=sys.stderr)
+    if files and files[0] in ("--arvore", "--copiar-sem-par"):
+        copiar = files[0] == "--copiar-sem-par"
+        if copiar and len(files) > 1 and files[1] == "--arvore":
+            files = files[1:]
+        if len(files) != 3 or files[0] != "--arvore":
+            print("uso: lipo-mos.py [--copiar-sem-par] --arvore <raiz> <arvore>", file=sys.stderr)
             return 1
-        feitos, prob = arvore(files[1], files[2])
+        feitos, prob = arvore(files[1], files[2], copiar)
         for p in prob:
             print("lipo-mos: " + p, file=sys.stderr)
         print("lipo-mos --arvore: %d universal(is), %d problema(s)" % (len(feitos), len(prob)))

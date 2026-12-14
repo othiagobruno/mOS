@@ -44,6 +44,11 @@ cp "$T/liba-aarch64.dylib" "$T/a/usr/lib/libmosa.dylib"
 [ "$("${LIPO[@]}" --archs "$T/r/usr/lib/libmosa.dylib")" = "x86_64 arm64" ] && ok "--arvore de novo não duplica" || falha "--arvore 2x"
 cp "$T/liba-aarch64.dylib" "$T/a/usr/lib/libso-arm.dylib"
 if "${LIPO[@]}" --arvore "$T/r" "$T/a" > /dev/null 2>&1; then falha "--arvore aceitou arquivo sem par"; else ok "--arvore acusa arquivo sem par x86_64"; fi
+# --copiar-sem-par: o que só existe na árvore arm64 (ex.: dylib que o x86_64 não gerou) entra como está
+if "${LIPO[@]}" --copiar-sem-par --arvore "$T/r" "$T/a" > /dev/null 2>&1 && \
+   [ "$("${LIPO[@]}" --archs "$T/r/usr/lib/libso-arm.dylib")" = "arm64" ]; then ok "--copiar-sem-par copia o arquivo só arm64"
+else falha "--copiar-sem-par"; fi
+rm -f "$T/a/usr/lib/libso-arm.dylib" "$T/r/usr/lib/libso-arm.dylib"
 
 # ESP mínima
 esp() {

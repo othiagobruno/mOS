@@ -1151,7 +1151,9 @@ if [ -e "$MOS_SWIFT_BUILD/objc-arm64/overlays/Foundation.swiftmodule" ]; then
 fi
 jsc_build aarch64-macos "$A64FW" || echo "aviso: JavaScriptCore.framework arm64 não compilou" >&2
 bash "$MOS_TOOLS/build-coreimage.sh" "$ZIG" "$A64FW" arm64
-"${LIPO[@]}" --arvore "$ESP/mOS" "$A64FW" || echo "aviso: fatia arm64 sem par x86_64 na ESP (verificar-imagem-arm64.py lista)" >&2
+# o que só existe no arm64 (ex.: um runtime x86_64 que caiu no stub) entra só com a fatia arm64: sem isso as dylibs
+# arm64 que dependem dele ficavam sem a dependência na imagem
+"${LIPO[@]}" --copiar-sem-par --arvore "$ESP/mOS" "$A64FW" || echo "aviso: fatia arm64 sem par x86_64 na ESP (verificar-imagem-arm64.py lista)" >&2
 # libswift* sem nenhum símbolo exportado (AppKit, UIKit, WebKit, CoreData, Network...): só existem para o LC_LOAD_DYLIB
 # do app achar o arquivo. A fatia arm64 é a mesma dylib vazia, com o mesmo install_name, feita pelo zig.
 A64VAZ="$OUT/libswift-vazias-arm64"
