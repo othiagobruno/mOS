@@ -64,6 +64,16 @@ Medido na export trie, com os pedidos de `docs/lacunas/ricardo.md`. Os builds fo
     e o `nm -u` não mostra nenhum símbolo `UI*`.
 - Falta testar um app Catalyst que use `UIViewRepresentable` ou `UIHostingController`.
 
+**Reteste na VM (QEMU/TCG, harness `--nome swiftui`, 1 GiB).** A imagem saiu do build-rapido sobre a ESP do build
+completo de conferência do HEAD 7d963cba, que tem o runtime Swift x86_64 real (`libswiftCoreGraphics` com 391
+exports). Os arquivos de diagnóstico da sessão de compatibilidade foram tirados dessa cópia. Só o SwiftUI e o UIKit
+deste lote foram mandados a quente; o runtime não.
+- Desenho: a janela desenha como no teste anterior. O `Button` foi de 0 para 1, e o `Toggle` da primeira linha do
+  `List` levou "Feitas" de 1 para 2.
+- Abas: a janela abre. "Somar" levou o contador de 0 para 1, e o clique em "Ajustes" trocou a aba.
+  - Na aba Ajustes, o conteúdo fica colado na barra de abas e não centralizado.
+- O serial não teve SIGSEGV, appguard nem pânico.
+
 ## SwiftUI: sétimo lote e primeiro teste na VM (14 dez., na main)
 
 Medido na export trie, com os pedidos de `docs/lacunas/ricardo.md`. O build foi `--from Core` no macOS, com rc=0 em
