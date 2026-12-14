@@ -255,7 +255,7 @@ static struct {
     surface_t *fxout;               /* prévia com o efeito */
     surface_t *small, *grid[FX_N];  /* grade de efeitos */
     u64 seq, fx_seq, grid_seq;
-    pbmap_t map_prev, map_grid;
+    pbmap_t map_prev, map_grid[FX_N];   /* um mapa por efeito de distorção na grade */
     char cam_names[4][64];
     const char *cam_items[4];
     /* estado */
@@ -288,7 +288,13 @@ static void free_photos(void) {
 static void scan(void) {
     char keep[220] = "";
     if (V.view >= 0 && V.view < V.n) snprintf(keep, sizeof keep, "%s", V.p[V.view].path);
-    free_photos();
+    /* as miniaturas já feitas continuam (casadas pelo caminho) */
+    static pbphoto_t old[MAXP];
+    int nold = V.n;
+    memcpy(old, V.p, sizeof(pbphoto_t) * nold);
+    V.n = 0;
+    if (V.big) { surface_free(V.big); V.big = NULL; }
+    V.big_for = -1;
     vnode_t *d = vfs_lookup(photo_dir());
     for (vnode_t *c = d && d->dir ? d->child : NULL; c && V.n < MAXP; c = c->next) {
         if (c->dir || c->name[0] == '.' || !kit_is_image(c->name)) continue;
@@ -297,7 +303,10 @@ static void scan(void) {
         vfs_path(c, ph->path, sizeof ph->path);
         snprintf(ph->name, sizeof ph->name, "%s", c->name);
         ph->mtime = c->mtime;
+        for (int k = 0; k < nold; k++)
+            if (old[k].thumb && !strcmp(old[k].path, ph->path)) { ph->thumb = old[k].thumb; old[k].thumb = NULL; break; }
     }
+    for (int k = 0; k < nold; k++) if (old[k].thumb) surface_free(old[k].thumb);
     /* mais antigas à esquerda, como a tira do macOS */
     for (int i = 1; i < V.n; i++) {
         pbphoto_t t = V.p[i];
@@ -360,7 +369,7 @@ static void delete_view(void) {
         vfs_mkdir(CUR_TRASH);
         char nm[120];
         snprintf(nm, sizeof nm, "%s", V.p[V.view].name);
-        for (int k = 2; vfs_lookup(CUR_TRASH) && k < 100; k++) {
+        for (int k = 2; k < 100; k++) {
             char tp[300];
             snprintf(tp, sizeof tp, "%s/%s", CUR_TRASH, nm);
             if (!vfs_lookup(tp)) break;
@@ -385,9 +394,10 @@ static void cam_close(void) {
     if (V.fxout) { surface_free(V.fxout); V.fxout = NULL; }
     if (V.small) { surface_free(V.small); V.small = NULL; }
     for (int i = 0; i < FX_N; i++) if (V.grid[i]) { surface_free(V.grid[i]); V.grid[i] = NULL; }
-    kfree(V.map_prev.map); kfree(V.map_grid.map);
+    kfree(V.map_prev.map);
+    for (int i = 0; i < FX_N; i++) kfree(V.map_grid[i].map);
     memset(&V.map_prev, 0, sizeof V.map_prev);
-    memset(&V.map_grid, 0, sizeof V.map_grid);
+    memset(V.map_grid, 0, sizeof V.map_grid);
 }
 static void cam_list(void) {
     V.ncam = uvc_k_count();
@@ -610,7 +620,7 @@ static void paint_camera(ui_t *u, rect_t a) {
             V.small = image_scale(V.prev, gw, gh);
             for (int i = 0; i < FX_N; i++) {
                 if (V.grid[i]) surface_free(V.grid[i]);
-                V.grid[i] = V.small ? apply_fx(i, V.small, i == FX_MIRROR || i == FX_FISHEYE || i == FX_TWIRL ? &V.map_grid : NULL) : NULL;
+                V.grid[i] = V.small ? apply_fx(i, V.small, pb_fx_is_map(i) ? &V.map_grid[i] : NULL) : NULL;
             }
             V.grid_seq = V.seq;
         }
@@ -727,7 +737,7 @@ static void paint(window_t *w, ui_t *u) {
     ui_tooltip(u, 120102, rb, V.view >= 0 ? "Voltar para a câmera" : V.mode ? "Tirar quatro fotos" : "Tirar foto");
     if (can && ui_clicked(u, UI_ID, rb)) shutter();
     if (u->key == ' ' && !u->focus && can) { shutter(); u->key_used = true; }
-    if (u->key == 27 && !u->focus) { if (V.state != ST_IDLE) { free_shots(); V.state = ST_IDLE; } else if (V.effects) V.effects = false; else V.view = -1; u->key_used = true; }
+    if (u->key == KEY_ESC && !u->focus) { if (V.state != ST_IDLE) { free_shots(); V.state = ST_IDLE; } else if (V.effects) V.effects = false; else V.view = -1; u->key_used = true; }
 
     /* tira de fotos */
     rect_t st = rect_make(0, by + BAR_H, u->cw, STRIP_H);
