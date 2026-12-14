@@ -13,13 +13,34 @@ import Foundation
 
 // ---------------------------------------------------------------- protocolos
 
-public protocol IdentityDocumentWebPresentmentRequest: Sendable {}
+// cada protocolo leva um requisito SPI com implementação padrão: o tipo de pedido do protocolo da web que o valor
+// representa (nil para um tipo que não é de nenhum), que o IdentityDocumentWebPresentmentController confere
+public protocol IdentityDocumentWebPresentmentRequest: Sendable {
+    @_spi(MOSIdentityDocument)
+    var _mosTipoDoPedido: IdentityDocumentWebPresentmentRawRequest.RequestType? { get }
+}
 
-public protocol IdentityDocumentWebPresentmentResponse: Sendable {}
+public protocol IdentityDocumentWebPresentmentResponse: Sendable {
+    @_spi(MOSIdentityDocument)
+    var _mosTipoDoPedido: IdentityDocumentWebPresentmentRawRequest.RequestType? { get }
+}
+
+extension IdentityDocumentWebPresentmentRequest {
+    @_spi(MOSIdentityDocument)
+    public var _mosTipoDoPedido: IdentityDocumentWebPresentmentRawRequest.RequestType? { nil }
+}
+
+extension IdentityDocumentWebPresentmentResponse {
+    @_spi(MOSIdentityDocument)
+    public var _mosTipoDoPedido: IdentityDocumentWebPresentmentRawRequest.RequestType? { nil }
+}
 
 // ---------------------------------------------------------------- pedido ISO 18013
 
 public struct ISO18013MobileDocumentRequest: IdentityDocumentWebPresentmentRequest {
+    @_spi(MOSIdentityDocument)
+    public var _mosTipoDoPedido: IdentityDocumentWebPresentmentRawRequest.RequestType? { .iso18013MobileDocument }
+
     public var presentmentRequests: [ISO18013MobileDocumentRequest.PresentmentRequest]
     public var requestAuthentications: [ISO18013MobileDocumentRequest.RequestAuthentication]
 
@@ -37,12 +58,12 @@ extension ISO18013MobileDocumentRequest {
         internal var _der: [Data]
 
         public var authenticationCertificateChain: [SecCertificate] {
-            get { _der.compactMap { SecCertificateCreateWithData(nil, $0) } }
-            set { _der = newValue.compactMap { SecCertificateCopyData($0) } }
+            get { _der.compactMap { SecCertificateCreateWithData(nil, _idsCFData($0)) } }
+            set { _der = newValue.map { _idsData(SecCertificateCopyData($0)) } }
         }
 
         public init(authenticationCertificateChain: [SecCertificate]) {
-            _der = authenticationCertificateChain.compactMap { SecCertificateCopyData($0) }
+            _der = authenticationCertificateChain.map { _idsData(SecCertificateCopyData($0)) }
         }
 
         internal init(der: [Data]) { _der = der }
@@ -104,6 +125,9 @@ extension ISO18013MobileDocumentRequest {
 // ---------------------------------------------------------------- resposta
 
 public struct ISO18013MobileDocumentResponse: IdentityDocumentWebPresentmentResponse {
+    @_spi(MOSIdentityDocument)
+    public var _mosTipoDoPedido: IdentityDocumentWebPresentmentRawRequest.RequestType? { .iso18013MobileDocument }
+
     /// a DeviceResponse cifrada (CBOR), como o navegador a entrega ao site
     public let responseData: Data
 
@@ -243,3 +267,16 @@ extension IdentityDocumentWebPresentmentRawRequest.RequestType: Equatable {}
 extension IdentityDocumentWebPresentmentRawRequest.RequestType: Hashable {}
 extension IdentityDocumentProviderRegistrationStore.RegistrationError: Equatable {}
 extension IdentityDocumentProviderRegistrationStore.RegistrationError: Hashable {}
+
+// ---------------------------------------------------------------- CFData
+
+/// Data → CFData (o Foundation do mOS não faz a ponte implícita)
+internal func _idsCFData(_ d: Data) -> CFData {
+    d.withUnsafeBytes { p in CFDataCreate(nil, p.bindMemory(to: UInt8.self).baseAddress, d.count) }
+}
+
+internal func _idsData(_ c: CFData) -> Data {
+    let n = CFDataGetLength(c)
+    guard n > 0, let p = CFDataGetBytePtr(c) else { return Data() }
+    return Data(bytes: p, count: n)
+}

@@ -1,0 +1,7 @@
+// mOS — módulo clang subjacente do overlay Swift do BackgroundAssets (../*.swift): as classes ObjC do BackgroundAssets
+// do libSystem (classes_sdk_tab.inc) e as constantes (backgroundassets_consts_sdk.c, backgroundassets_onda14.c).
+// tools/build-swift-overlays-sdk.sh passa esta pasta com -I.
+module BackgroundAssets [system] [extern_c] {
+    header "BackgroundAssets_mos.h"
+    export *
+}

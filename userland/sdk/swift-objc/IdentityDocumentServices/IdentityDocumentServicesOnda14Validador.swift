@@ -7,11 +7,12 @@
 //  - aceita base64 com o alfabeto da URL ou o padrão, com ou sem "="; chaves a mais no JSON são ignoradas;
 //  - DeviceRequest "1.0": um PresentmentRequest obrigatório (isMandatory true) com um DocumentRequestSet por
 //    DocRequest, na ordem; o deviceRequestInfo é ignorado;
-//  - "1.1": o deviceRequestInfo (tag 24 ou o mapa direto) precisa de useCases não vazio; cada UseCase vira um
+//  - "1.1": o deviceRequestInfo precisa de useCases não vazio; cada UseCase vira um
 //    PresentmentRequest (mandatory → isMandatory, cada documentSets[i] → um DocumentRequestSet com os DocRequest
 //    daqueles índices); um índice fora da lista é erro; DocRequest que nenhum caso cita fica de fora;
 //  - outra versão: "unsupported version"; campo que falta ou com tipo errado: "could not parse";
-//  - itemsRequest vale como tag 24 (bstr .cbor) ou como o mapa direto; nameSpaces só com booleanos (IntentToRetain);
+//  - itemsRequest e deviceRequestInfo valem como tag 24 (bstr .cbor) ou como o bstr sem a marca; nameSpaces só com
+//    booleanos (IntentToRetain);
 //    requestInfo.issuerIdentifiers ([bstr]) vira issuerKeyIdentifiers e as outras chaves ficam como extensões;
 //  - a origem é serializada como "esquema://host[:porta]" (o host como veio, a porta só se não for a padrão do
 //    esquema, sem usuário nem caminho); sem esquema ou host, "cannot be serialized" (conferido depois do parse);
@@ -359,12 +360,13 @@ internal struct _IDSValidacao {
             for x in l { guard case let .bytes(d) = x else { return nil }; cadeia.append(d) }
         default: return nil
         }
-        guard let folha = cadeia.first, let cert = SecCertificateCreateWithData(nil, folha),
+        guard let folha = cadeia.first, let cert = SecCertificateCreateWithData(nil, _idsCFData(folha)),
               let chave = SecCertificateCopyKey(cert) else { return nil }
         let cargaBytes = _IDSEscritorCBOR.codificar(_IDSEscritorCBOR.embutido(_IDSEscritorCBOR.codificar(carga)))
         let estrutura = _IDSEscritorCBOR.codificar(.lista([.texto("Signature1"), .bytes(protegido), .bytes(Data()), .bytes(cargaBytes)]))
         guard assinatura.count == 64,
-              SecKeyVerifySignature(chave, kSecKeyAlgorithmECDSASignatureMessageRFC4754SHA256, estrutura, assinatura, nil) != 0
+              SecKeyVerifySignature(chave, kSecKeyAlgorithmECDSASignatureMessageRFC4754SHA256, _idsCFData(estrutura),
+                                    _idsCFData(assinatura), nil)
         else { throw erro(_IDSMensagem.assinatura) }
         return cadeia
     }
@@ -379,18 +381,18 @@ internal struct _IDSValidacao {
         }
     }
 
-    /// o conteúdo de um #6.24(bstr) ou o próprio mapa; devolve o item e os bytes dele
+    /// o conteúdo de um #6.24(bstr), de um bstr sem a marca ou o próprio mapa; devolve o item e os bytes dele
     static func embutido(_ v: _IDSCBOR?) throws -> (_IDSCBOR, Data) {
         switch v {
-        case let .marca(24, .bytes(d))?: return (try _IDSLeitorCBOR.decodificar(d), d)
+        case let .marca(24, .bytes(d))?, let .bytes(d)?: return (try _IDSLeitorCBOR.decodificar(d), d)
         case let .mapa(p, bruto)?: return (.mapa(p, bruto: bruto), bruto)
         default: throw FalhaParse(m: _IDSMensagem.parse)
         }
     }
 
     func ler() throws -> (ISO18013MobileDocumentRequest, [Doc], _IDSCBOR?, Data?, Bool, String) {
-        guard let json = try? JSONSerialization.jsonObject(with: dados) as? [String: Any],
-              let drTexto = json["deviceRequest"] as? String, let eiTexto = json["encryptionInfo"] as? String,
+        guard let json = _IDSJSON.objetoDeTextos(dados),
+              let drTexto = json["deviceRequest"], let eiTexto = json["encryptionInfo"],
               let drDados = Self.base64(drTexto), let eiDados = Self.base64(eiTexto) else { throw FalhaParse(m: _IDSMensagem.parse) }
 
         // EncryptionInfo = ["dcapi", {"nonce": bstr, "recipientPublicKey": COSE_Key}]
@@ -477,5 +479,160 @@ internal struct _IDSValidacao {
         }
         return (ISO18013MobileDocumentRequest(presentmentRequests: apresentacoes, requestAuthentications: []),
                 docs, tudo, infoBytes, versao == "1.1", eiTexto)
+    }
+}
+
+// ---------------------------------------------------------------- JSON
+
+/// leitor JSON (RFC 8259) do objeto de topo do pedido: devolve as chaves cujo valor é texto e valida o resto (o
+/// Foundation do mOS não traz o JSONSerialization para os overlays)
+internal struct _IDSJSON {
+    let b: [UInt8]
+    var i = 0
+
+    static func objetoDeTextos(_ d: Data) -> [String: String]? {
+        var j = _IDSJSON(b: [UInt8](d))
+        j.espacos()
+        guard j.i < j.b.count, j.b[j.i] == UInt8(ascii: "{") else { return nil }
+        var saida: [String: String] = [:]
+        guard j.objeto(&saida, profundidade: 0) else { return nil }
+        j.espacos()
+        return j.i == j.b.count ? saida : nil
+    }
+
+    mutating func espacos() {
+        while i < b.count, b[i] == 0x20 || b[i] == 0x09 || b[i] == 0x0a || b[i] == 0x0d { i += 1 }
+    }
+
+    mutating func objeto(_ topo: inout [String: String], profundidade: Int) -> Bool {
+        guard profundidade < 64 else { return false }
+        i += 1
+        espacos()
+        if i < b.count, b[i] == UInt8(ascii: "}") { i += 1; return true }
+        while true {
+            espacos()
+            guard let k = texto() else { return false }
+            espacos()
+            guard i < b.count, b[i] == UInt8(ascii: ":") else { return false }
+            i += 1
+            espacos()
+            if profundidade == 0, i < b.count, b[i] == UInt8(ascii: "\"") {
+                guard let v = texto() else { return false }
+                topo[k] = v
+            } else {
+                guard valor(profundidade + 1) else { return false }
+            }
+            espacos()
+            guard i < b.count else { return false }
+            if b[i] == UInt8(ascii: ",") { i += 1; continue }
+            if b[i] == UInt8(ascii: "}") { i += 1; return true }
+            return false
+        }
+    }
+
+    mutating func valor(_ profundidade: Int) -> Bool {
+        guard profundidade < 64, i < b.count else { return false }
+        switch b[i] {
+        case UInt8(ascii: "\""): return texto() != nil
+        case UInt8(ascii: "{"):
+            var lixo: [String: String] = [:]
+            return objeto(&lixo, profundidade: profundidade)
+        case UInt8(ascii: "["):
+            i += 1
+            espacos()
+            if i < b.count, b[i] == UInt8(ascii: "]") { i += 1; return true }
+            while true {
+                espacos()
+                guard valor(profundidade + 1) else { return false }
+                espacos()
+                guard i < b.count else { return false }
+                if b[i] == UInt8(ascii: ",") { i += 1; continue }
+                if b[i] == UInt8(ascii: "]") { i += 1; return true }
+                return false
+            }
+        case UInt8(ascii: "t"): return palavra("true")
+        case UInt8(ascii: "f"): return palavra("false")
+        case UInt8(ascii: "n"): return palavra("null")
+        default: return numero()
+        }
+    }
+
+    mutating func palavra(_ p: String) -> Bool {
+        let u = [UInt8](p.utf8)
+        guard b.count - i >= u.count, Array(b[i..<(i + u.count)]) == u else { return false }
+        i += u.count
+        return true
+    }
+
+    mutating func numero() -> Bool {
+        let inicio = i
+        if i < b.count, b[i] == UInt8(ascii: "-") { i += 1 }
+        let digitos = i
+        while i < b.count, (0x30...0x39).contains(b[i]) { i += 1 }
+        guard i > digitos else { return false }
+        if i < b.count, b[i] == UInt8(ascii: ".") {
+            i += 1
+            let f = i
+            while i < b.count, (0x30...0x39).contains(b[i]) { i += 1 }
+            guard i > f else { return false }
+        }
+        if i < b.count, b[i] == UInt8(ascii: "e") || b[i] == UInt8(ascii: "E") {
+            i += 1
+            if i < b.count, b[i] == UInt8(ascii: "+") || b[i] == UInt8(ascii: "-") { i += 1 }
+            let e = i
+            while i < b.count, (0x30...0x39).contains(b[i]) { i += 1 }
+            guard i > e else { return false }
+        }
+        return i > inicio
+    }
+
+    mutating func hex4() -> UInt32? {
+        guard b.count - i >= 4 else { return nil }
+        var v: UInt32 = 0
+        for _ in 0..<4 {
+            let c = b[i]
+            i += 1
+            switch c {
+            case 0x30...0x39: v = v << 4 | UInt32(c - 0x30)
+            case 0x41...0x46: v = v << 4 | UInt32(c - 0x37)
+            case 0x61...0x66: v = v << 4 | UInt32(c - 0x57)
+            default: return nil
+            }
+        }
+        return v
+    }
+
+    mutating func texto() -> String? {
+        guard i < b.count, b[i] == UInt8(ascii: "\"") else { return nil }
+        i += 1
+        var u: [UInt8] = []
+        while i < b.count {
+            let c = b[i]
+            i += 1
+            if c == UInt8(ascii: "\"") { return String(bytes: u, encoding: .utf8) }
+            if c < 0x20 { return nil }
+            if c != UInt8(ascii: "\\") { u.append(c); continue }
+            guard i < b.count else { return nil }
+            let e = b[i]
+            i += 1
+            switch e {
+            case UInt8(ascii: "\""), UInt8(ascii: "\\"), UInt8(ascii: "/"): u.append(e)
+            case UInt8(ascii: "b"): u.append(0x08)
+            case UInt8(ascii: "f"): u.append(0x0c)
+            case UInt8(ascii: "n"): u.append(0x0a)
+            case UInt8(ascii: "r"): u.append(0x0d)
+            case UInt8(ascii: "t"): u.append(0x09)
+            case UInt8(ascii: "u"):
+                guard var cp = hex4() else { return nil }
+                if (0xd800..<0xdc00).contains(cp) {
+                    guard palavra("\\u"), let lo = hex4(), (0xdc00..<0xe000).contains(lo) else { return nil }
+                    cp = 0x10000 + ((cp - 0xd800) << 10) + (lo - 0xdc00)
+                }
+                guard let s = Unicode.Scalar(cp) else { return nil }
+                u += Array(String(Character(s)).utf8)
+            default: return nil
+            }
+        }
+        return nil
     }
 }

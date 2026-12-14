@@ -1,7 +1,5 @@
-# Foundation (URL, Data, Progress), o UTType, o CoreTransferable (Transferable) e o PhotosUI do mOS (PHPickerFilter,
-# PHPickerResult, PHPhotoLibrary; ele importa o UIKit)
+# Foundation (URL, Data, Progress), o UTType e o CoreTransferable (Transferable). O PhotosUI fica de fora: o overlay
+# Swift dele importa o UIKit, que não convive com o AppKit do SwiftUI (ver include/_PhotosUI_SwiftUI_mos.h)
 Foundation
 UniformTypeIdentifiers
 CoreTransferable
-UIKit
-PhotosUI

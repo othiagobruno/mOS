@@ -1,0 +1,6 @@
+// mOS — módulo clang subjacente do overlay Swift do ColorSync (../*.swift): as funções C do ColorSync do libSystem
+// (userland/libsystem/colorsync.c). tools/build-swift-overlays-sdk.sh passa esta pasta com -I.
+module ColorSync [system] [extern_c] {
+    header "ColorSync_mos.h"
+    export *
+}

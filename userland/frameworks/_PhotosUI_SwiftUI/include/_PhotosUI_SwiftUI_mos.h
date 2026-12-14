@@ -1,9 +1,14 @@
 /*
- * mOS — a parte ObjC do Photos que o _PhotosUI_SwiftUI (../PhotosUISwiftUIOnda14*.swift) usa e que o cabeçalho do
- * PhotosUI do mOS (sdk/swift-objc/sdk/PhotosUI/PhotosUI.h, que só traz PHPhotoLibrary e os PHPicker*) não declara. Os
- * nomes são os do SDK, para o mangling sair igual (So7PHAssetC, So11PHLivePhotoC). As classes estão no Photos.framework
- * do mOS (userland/frameworks/Photos/Photos.m), chamado pelo runtime: ficam weak_import. Só este framework lê o arquivo;
- * se o PhotosUI.h do mOS passar a declarar uma delas, a declaração sai daqui.
+ * mOS — a parte ObjC do Photos e do PhotosUI que o _PhotosUI_SwiftUI (../PhotosUISwiftUIOnda14*.swift) usa. Os nomes
+ * são os do SDK, para o mangling sair igual (So14PHPhotoLibraryC, So7PHAssetC, So11PHLivePhotoC,
+ * So20PHPickerCapabilitiesV). As classes estão no Photos.framework do mOS (userland/frameworks/Photos/Photos.m),
+ * chamado pelo runtime: ficam weak_import.
+ *
+ * PHPhotoLibrary e PHPickerCapabilities também estão no PhotosUI.h do mOS (sdk/swift-objc/sdk/PhotosUI), cópia do
+ * subconjunto que este framework lê: o módulo PhotosUI (o clang e o overlay Swift) importa o UIKit, e o UIKit não
+ * convive com o AppKit do sdk-include do SwiftUI (UIView, UIColor, UIImage e UIViewController declarados lá como
+ * NSObject; o clang recusa as duas definições no mesmo módulo). Só este framework lê o arquivo; quando o PhotosUI puder
+ * ser importado junto com o SwiftUI, as duas declarações saem daqui.
  */
 #pragma once
 #import <Foundation/Foundation.h>
@@ -29,18 +34,22 @@ __attribute__((weak_import)) @interface PHAsset : NSObject
 __attribute__((weak_import)) @interface PHLivePhoto : NSObject
 @end
 
-/* PHPicker.h (macOS 27): as opções de metadados do seletor */
-typedef NS_OPTIONS(NSUInteger, PHPickerMetadataOptions) {
-    PHPickerMetadataOptionsNone = 0,
-    PHPickerMetadataOptionsRemoveLocation = 1 << 0,
-    PHPickerMetadataOptionsRemoveCaptions = 1 << 1,
-};
-
-/* a autorização do PHPhotoLibrary (Photos.m: +authorizationStatus e +requestAuthorization:, pelo TCC
- * kTCCServicePhotos; 3 = autorizado). A classe é declarada no PhotosUI.h do mOS só com sharedPhotoLibrary */
-@interface NSObject (MOSPhotosPickerAutorizacao)
+/* PHPhotoLibrary.h: a biblioteca e a autorização (Photos.m: +authorizationStatus e +requestAuthorization:, pelo TCC
+ * kTCCServicePhotos; 3 = autorizado, 4 = limitado) */
+__attribute__((weak_import)) @interface PHPhotoLibrary : NSObject
++ (PHPhotoLibrary *)sharedPhotoLibrary;
 + (NSInteger)authorizationStatus;
 + (void)requestAuthorization:(void (^)(NSInteger status))handler;
 @end
+
+/* PHPicker.h: o que o seletor deixa desligar (photosPickerDisabledCapabilities) */
+typedef NS_OPTIONS(NSUInteger, PHPickerCapabilities) {
+    PHPickerCapabilitiesNone = 0,
+    PHPickerCapabilitiesSearch = 1 << 0,
+    PHPickerCapabilitiesStagingArea = 1 << 1,
+    PHPickerCapabilitiesCollectionNavigation = 1 << 2,
+    PHPickerCapabilitiesSelectionActions = 1 << 3,
+    PHPickerCapabilitiesSensitivityAnalysisIntervention = 1 << 4,
+};
 
 NS_ASSUME_NONNULL_END

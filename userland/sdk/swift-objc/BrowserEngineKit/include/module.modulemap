@@ -1,0 +1,7 @@
+// mOS — módulo clang subjacente do overlay Swift do BrowserEngineKit (../*.swift): o mínimo da parte ObjC/C que a API
+// Swift cita (xpc_object_t, AVCaptureSession) e as funções do libXPC do libSystem que o overlay chama.
+// tools/build-swift-overlays-sdk.sh passa esta pasta com -I.
+module BrowserEngineKit [system] [extern_c] {
+    header "BrowserEngineKit_mos.h"
+    export *
+}

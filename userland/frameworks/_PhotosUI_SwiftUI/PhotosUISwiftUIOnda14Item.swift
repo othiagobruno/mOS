@@ -7,7 +7,6 @@ public import Foundation
 public import OpenSwiftUI
 public import UniformTypeIdentifiers
 public import CoreTransferable
-public import PhotosUI
 
 // MARK: - erros do Photos (PHError.h)
 
@@ -20,8 +19,7 @@ internal enum _MOSErroFotos {
     static let acessoNegado = 3311                 // PHPhotosErrorAccessUserDenied
 
     static func erro(_ codigo: Int, _ texto: String) -> NSError {
-        NSError(domain: dominio._bridgeToObjectiveC(), code: codigo,
-                userInfo: [NSLocalizedDescriptionKey: texto._bridgeToObjectiveC()]._bridgeToObjectiveC())
+        NSError(domain: dominio, code: codigo, userInfo: [NSLocalizedDescriptionKey: texto])
     }
 }
 
@@ -115,10 +113,10 @@ public struct PhotosPickerItem: Equatable, Hashable, @unchecked Sendable {
     /// o arquivo do item; para um item pelo identificador, confere antes a biblioteca (autorização e asset)
     internal func _arquivo() throws -> URL {
         if _pelaBiblioteca {
-            guard PHPhotoLibrary.authorizationStatus() == 3 else {
+            guard PHPhotoLibrary.authorizationStatus() == 3 || PHPhotoLibrary.authorizationStatus() == 4 else {
                 throw _MOSErroFotos.erro(_MOSErroFotos.acessoNegado, "Sem acesso à biblioteca de fotos")
             }
-            let r = PHAsset.fetchAssets(withLocalIdentifiers: [_caminho._bridgeToObjectiveC()]._bridgeToObjectiveC(), options: nil)
+            let r = PHAsset.fetchAssets(withLocalIdentifiers: [_caminho], options: nil)
             guard r.count > 0 else {
                 throw _MOSErroFotos.erro(_MOSErroFotos.identificadorNaoEncontrado, "Identificador não encontrado")
             }
