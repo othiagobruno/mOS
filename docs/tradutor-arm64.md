@@ -742,6 +742,36 @@ Rodada de 2026-12-14, noite (frente vscode-spin; o VS Code arm64 parado sem jane
   do guest; WHPX/KVM; a leitura do QoS da thread que segurava a trava (o despejo não imprime); `a64csuite` e os testes
   na VM (`teste`). O escalonador sem envelhecimento continua valendo para qualquer espera ativa de userland.
 
+Rodada de 2026-12-14, manhã (frente locale64; o `Locale(identifier: "fr_FR")` arm64 preso, suspeita de regressão
+do d7c5adfd, 8ff4f369, 1aff33db ou 11308109):
+- **Não é regressão.** É o mesmo CLZ sem LZCNT do VS Code (acima), corrigido no 30106988. A frente de compat rodou
+  o caso sobre a ESP de `build/frentes/compat/esp` (13 dez. 23:14) com o kernel dela de 07:03. O `a64rt.mos` dessa
+  ESP é igual, byte a byte (`cmp`), ao compilado do 6b862133, anterior à correção. Nenhum dos quatro suspeitos
+  estava nessa VM. O libSystem arm64 também era o de 13 dez. (38668 KiB montados, contra 44476 da base `pend`).
+- **Medido** (QEMU/TCG no Mac, `-cpu Nehalem-v2`, 2 núcleos, VM `locale64` com 1536 MiB, dylibs Swift e libicucore
+  universais de `build/frentes/fi/universal`, programa em `userland/tests-swiftobjc/locale-arm64`): na pilha da
+  compat (ESP, kernel e a64rt dela), o teste para depois de `passos: 3`. O `despejar-threads` mostra a thread
+  principal **rodando**, com 92 s de CPU, rip 0x4001001a1059 (código gerado pelo JIT) e rsp na pilha do runtime.
+  Não é uma espera em ulock, psynch, mach_msg ou kevent. A segunda thread do app espera em mach_msg (espera -7)
+  com 68 ms de CPU. Na mesma pilha, só com o `a64rt.mos` trocado: 6b862133 e c7cecb6d ficam presos (60 s),
+  30106988 passa em 10 s. Com o kernel do HEAD (87a77f6d) e a base `pend`, `fr_FR` passa com o a64rt de antes do
+  d7c5adfd, com o do d7c5adfd, com o do 8ff4f369 e com o do HEAD (4 rodadas). Passa também com o a64rt que já
+  vem na base (10 a 20 s cada). O kernel do HEAD sem o 11308109 (patch reverso) também passa. Nenhuma linha
+  `a64rt: munmap do guest ... recortado/recusado` apareceu no serial. O `foundation-fi` arm64
+  (`build/frentes/fi/ffi-arm`, montado às 07:19) deu **44/44 ok** com o kernel e o a64rt do HEAD.
+- **mmap de arquivo grande no processo arm64** (pista da coordenação para o `ERR_MODULE_NOT_FOUND` do VS Code):
+  `mmapcmp.c`, na mesma pasta, compara o FNV-1a do `read` com o do `mmap` (privado e compartilhado, arquivo inteiro,
+  seis janelas em múltiplos de 16 KiB conferidas contra o `pread`) e confere que um deslocamento de 4 KiB dá `EINVAL`.
+  Na libicucore (10,8 MB) e no libswiftFoundation (28,4 MB) deu **20/20 ok**, com os hashes do macOS arm64 nativo
+  (c6ff85590d2bb65a e cf37f1ba7e8b5693), nas quatro combinações: a64rt d7c5adfd e HEAD com o kernel do HEAD,
+  a64rt anterior ao d7c5adfd e HEAD com o kernel sem o 11308109. Nesses casos, o mmap e o pread de arquivo não
+  explicam o erro do asar.
+- **Teste de host:** o caso já é pego pelo `jit_bucket_prelude` (3ffd4176): com `A64JIT_LZCNT=bsr` sai 1, sem ele
+  sai 0. `a64host-testes.sh` deu **73/73** no Mac (harness x86_64, Rosetta 2). Não há correção de código nesta rodada.
+- **Não executado:** o guest pc do laço (o despejo só dá o rip do host, e o a64rt não imprime o pc do guest). Por
+  isso, qual CLZ da ICU gira não foi identificado. Também não rodaram: o `mmapcmp` com arquivos de mais de 32 MiB e
+  com o `node_modules.asar` do VS Code, WHPX/KVM, e o a64rt do 1aff33db isolado (o HEAD o contém).
+
 Testes: `jit_fault_{mid,sub,pair,ldp,q,ld1}` (falha no meio do bloco, STP/LDP/LDP Q/ST1
 parciais), `jit_sa0`, `jit_ldar`, `jit_pairs`, `jit_smc` (IC IVAU e só rede de segurança),
 `jit_smc_wp`, `jit_v8` (duas funções na mesma página; reescrita parcial), `jit_badpc`, `jit_udf_first`, `jit_atomics`, `jit_xpair`, `jit_fp`, `jit_fcmp`, `jit_cvt`, `jit_fpv`, `jit_fpsr`, `jit_neon`, `jit_neon2`, `jit_neon3`, `jit_neon4`, `jit_ldn`, `jit_crypto`, `jit_sha`, `jit_sha1`, `jit_f16`, `jit_h2f`, `jit_fpv_fma`, `jit_fmas`, `jit_fmad`, `jit_fabd`, `jit_xpair_tam`, `jit_bench_int`, `jit_bench_mem`, `jit_bench_call`.

@@ -1,0 +1,10 @@
+import Foundation
+setvbuf(stdout, nil, _IONBF, 0)
+print("passos: 1 inicio")
+let a = Locale(identifier: "en_US")
+print("passos: 2 en_US \(a.identifier)")
+let b = Locale(identifier: "en_US")
+print("passos: 3 en_US de novo \(b.identifier)")
+let c = Locale(identifier: "fr_FR")
+print("passos: 4 fr_FR \(c.identifier)")
+print("passos: fim")
