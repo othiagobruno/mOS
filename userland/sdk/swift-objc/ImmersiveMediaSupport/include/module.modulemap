@@ -1,0 +1,7 @@
+// mOS — módulo clang subjacente do overlay Swift do ImmersiveMediaSupport (../ImmersiveMediaSupportOnda8*.swift): os
+// tipos de ModelIO, CoreVideo, CoreMedia e AVFoundation que a API pública cita. tools/build-swift-overlays-sdk.sh passa
+// esta pasta com -I.
+module ImmersiveMediaSupport [system] [extern_c] {
+    header "ImmersiveMediaSupport_mos.h"
+    export *
+}

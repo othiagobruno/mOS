@@ -7,8 +7,8 @@
 # Precisa ter rodado: tools/build-libswift-real.sh (runtime e overlays base) e tools/build-swift-foundation-objc.sh
 # (o Foundation; só os módulos que o importam esperam por ele).
 # Saída, como no SDK da Apple (o dono do símbolo no .tbd):
-#   /usr/lib/swift/libswift{CoreAudio,CoreLocation,AVFoundation,Network,Accelerate,Spatial}.dylib
-#   /System/Library/Frameworks/{CoreMedia,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation,RealityKit,Vision,GroupActivities,ActivityKit,CoreHID,ManagedSettings,MetricKit,Speech,SoundAnalysis,TabularData,CreateML,CoreTelephony,TelephonyMessagingKit,DeviceActivity}.framework/Versions/A/<Fw>
+#   /usr/lib/swift/libswift{CoreAudio,CoreLocation,AVFoundation,Network,Accelerate,Spatial,ARKit}.dylib
+#   /System/Library/Frameworks/{CoreMedia,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation,RealityKit,Vision,GroupActivities,ActivityKit,CoreHID,ManagedSettings,MetricKit,Speech,SoundAnalysis,TabularData,CreateML,CoreTelephony,TelephonyMessagingKit,DeviceActivity,ARKit,SensitiveContentAnalysis}.framework/Versions/A/<Fw>
 # Um binário de framework no disco só entra na árvore se o carregador (kernel/compat/macho.c,
 # framework_has_libsystem_fallback) completa com o libSystem os símbolos C/ObjC que ele não tem; sem isso o app
 # perderia toda a API C do framework, então o script avisa e deixa o framework para o libSystem.
@@ -210,6 +210,20 @@ if tem_foundation && [ -f "$dest/libswiftFoundation.dylib" ]; then
         build_mod HealthKit -- -import-underlying-module -- "${f[@]}" &&
             link_fw HealthKit "$out/HealthKit.o" "$dest/libswiftFoundation.dylib" "$dest/libswiftUniformTypeIdentifiers.dylib"
     fi
+    # SensitiveContentAnalysis: VideoAnalysisHandler e as análises sobre as classes SC* do libSystem
+    # (sensitivecontentanalysis_onda8.c), com os erros de um app sem o entitlement
+    if want SensitiveContentAnalysis; then
+        mapfile -t f < <(swift_of SensitiveContentAnalysis)
+        build_mod SensitiveContentAnalysis -- -import-underlying-module -- "${f[@]}" &&
+            link_fw SensitiveContentAnalysis "$out/SensitiveContentAnalysis.o" "$dest/libswiftFoundation.dylib"
+    fi
+    # ARKit: ARKitSession, âncoras e os provedores, todos isSupported == false (o macOS não tem sessão de ARKit);
+    # o binário é a /usr/lib/swift/libswiftARKit.dylib
+    if want ARKit; then
+        mapfile -t f < <(swift_of ARKit)
+        build_mod ARKit -- -import-underlying-module -Xcc -D__CLANG_TGMATH_H -- "${f[@]}" &&
+            link_lib libswiftARKit "$out/ARKit.o" "$dest/libswiftFoundation.dylib" "$dest/libswiftMetal.dylib" "$dest/libswiftsimd.dylib"
+    fi
     # TelephonyMessagingKit: tipos de valor, sessão e serviços SMS/MMS/RCS, como num Mac sem o serviço da operadora
     if want TelephonyMessagingKit; then
         mapfile -t f < <(swift_of TelephonyMessagingKit)
@@ -389,6 +403,17 @@ if tem_foundation && [ -f "$dest/libswiftFoundation.dylib" ]; then
         [ -e "$out/CoreMedia.dylib" ] && cm=("$out/CoreMedia.dylib")
         build_mod AVFoundation -- -import-underlying-module -- "${f[@]}" &&
             link_lib libswiftAVFoundation "$out/AVFoundation.o" "${cm[@]}" "$dest/libswiftFoundation.dylib"
+    fi
+    # ImmersiveMediaSupport: modelo de apresentação imersiva, leitor de descritores, validação de AIVU e a prévia
+    # remota sobre o Network; depois do AVFoundation, do Network, do CoreMedia e do Spatial
+    if want ImmersiveMediaSupport; then
+        mapfile -t f < <(swift_of ImmersiveMediaSupport)
+        im=("$dest/libswiftFoundation.dylib" "$dest/libswiftSpatial.dylib" "$dest/libswiftMetal.dylib" "$dest/libswiftObservation.dylib"
+            "$dest/libswiftAVFoundation.dylib" "$dest/libswiftCoreAudio.dylib" "$dest/libswiftsimd.dylib")
+        [ -e "$out/CoreMedia.dylib" ] && im+=("$out/CoreMedia.dylib")
+        [ -e "$out/Network.dylib" ] && im+=("$out/Network.dylib")
+        build_mod ImmersiveMediaSupport -- -import-underlying-module -Xcc -D__CLANG_TGMATH_H -- "${f[@]}" &&
+            link_fw ImmersiveMediaSupport "$out/ImmersiveMediaSupport.o" "${im[@]}"
     fi
 else
     echo "aviso: sem o Foundation Swift (tools/build-swift-foundation-objc.sh): Network, ScreenCaptureKit, StoreKit e AVFoundation ficam de fora" >&2

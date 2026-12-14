@@ -1,0 +1,4 @@
+module SensitiveContentAnalysis [system] [extern_c] {
+    header "SensitiveContentAnalysis_mos.h"
+    export *
+}

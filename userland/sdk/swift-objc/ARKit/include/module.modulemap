@@ -1,0 +1,7 @@
+// mOS — módulo clang subjacente do overlay Swift do ARKit (../ARKitOnda8*.swift): os tipos de outros frameworks que a
+// API Swift do ARKit cita (GameController, CoreVideo, ImageIO) e que o mOS ainda não tem como módulo.
+// tools/build-swift-overlays-sdk.sh passa esta pasta com -I.
+module ARKit [system] [extern_c] {
+    header "ARKit_mos.h"
+    export *
+}

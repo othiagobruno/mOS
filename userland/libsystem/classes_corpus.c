@@ -242,4 +242,5 @@ void cx_corpus_classes_init(void) {
     { extern void cx_foundation_onda7_script_init(void); cx_foundation_onda7_script_init(); }
     { extern void cx_foundation_onda7_xml_init(void); cx_foundation_onda7_xml_init(); }
     { extern void cx_coreml_onda8_init(void); cx_coreml_onda8_init(); }   /* coreml_onda8.c: depois do MLFeatureDescription da tabela */
+    { extern void cx_sensitivecontentanalysis_onda8_init(void); cx_sensitivecontentanalysis_onda8_init(); }   /* sensitivecontentanalysis_onda8.c: SCSensitivityAnalyzer e afins */
 }
