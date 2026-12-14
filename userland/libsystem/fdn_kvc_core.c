@@ -121,7 +121,10 @@ fv_t fkvc_coll_path(const fv_ops *o, fv_t coll, const char *path, ferr_t *e) {
                     if (!total) { free(l.v); return 0; }
                     nsdec_t c, q;
                     fdn_dec_from_i64(&c, (long long)total);
-                    fdn_dec_div(&q, &s, &c, DEC_PLAIN);
+                    nsdec_t zero;
+                    fdn_dec_from_i64(&zero, 0);
+                    /* o macOS corta os dígitos que sobram (2,1666...66, -0,8333...33) */
+                    fdn_dec_div(&q, &s, &c, fdn_dec_cmp(&s, &zero) < 0 ? DEC_UP : DEC_DOWN);
                     s = q;
                 }
                 nv.dec = s;

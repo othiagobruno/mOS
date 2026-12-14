@@ -525,8 +525,8 @@ static void draw_menubar(surface_t *s) {
         if (open) BAR_HL(rx, w);
         int cy = h / 2;
         switch (items[i].title) {
-        case TITLE_CC: glyph_controls(s, rx + (w - 16) / 2, cy - 8, 16, tc); break;
-        case TITLE_SEARCH: glyph_search(s, rx + (w - 15) / 2, cy - 8, 15, tc); break;
+        case TITLE_CC: glyph_controls(s, rx + (w - 15) / 2, cy - 7, 15, tc); break;
+        case TITLE_SEARCH: glyph_search(s, rx + (w - 14) / 2, cy - 7, 14, tc); break;
         case TITLE_CLOCK: text_draw(s, fr, fs, rx + BAR_GAP, base, tc, clock); break;
         case TITLE_NET:
             if (net_link_up()) glyph_wifi(s, rx + (w - 16) / 2, cy - 9, 16, tc, 3);

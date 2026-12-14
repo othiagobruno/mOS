@@ -65,6 +65,7 @@ static double k_date(fv_t v) { return ((mv *)v)->date; }
 static size_t k_count(fv_t v) { return ((mv *)v)->cnt; }
 static fv_t k_at(fv_t v, size_t i) { return ((mv *)v)->it[i]; }
 static int k_equal(fv_t a, fv_t b);
+static fv_t k_key_at(fv_t v, size_t i) { return ((mv *)v)->keys[i]; }
 static fv_t k_dict_get(fv_t d, fv_t key) {
     mv *m = d;
     for (size_t i = 0; i < m->cnt; i++) if (k_equal(m->keys[i], key)) return m->it[i];
@@ -226,7 +227,7 @@ static fv_t k_vfk(fv_t obj, const char *key, ferr_t *e) {
     case FV_ARRAY: case FV_SET: case FV_OSET:
         if (key[0] == '@') return obj_key(m, key + 1, e);
         return fkvc_coll_key(&OPS, m, key, e);
-    case FV_NULL:   /* -[NSNull valueForKey:] não existe: NSObject */
+    case FV_NULL: return m;   /* -[NSNull valueForKey:] devolve o NSNull */
     default:
         return obj_key(m, key, e);
     }
@@ -243,7 +244,7 @@ static double k_random(void) { return 0.5; }
 
 static const fv_ops OPS = {
     .kind = k_kind, .num = k_num, .num_dec = k_num_dec, .utf8 = k_utf8, .date = k_date, .count = k_count, .at = k_at,
-    .dict_get = k_dict_get, .value_for_key = k_vfk, .value_for_keypath = k_vfkp, .equal = k_equal, .compare = k_compare,
+    .dict_get = k_dict_get, .key_at = k_key_at, .value_for_key = k_vfk, .value_for_keypath = k_vfkp, .equal = k_equal, .compare = k_compare,
     .fold = k_fold, .regex = k_regex, .str_case = k_case, .mk_str = k_mk_str, .mk_num = k_mk_num, .mk_bool = k_mk_bool,
     .mk_null = k_mk_null, .mk_date = k_mk_date, .mk_coll = k_mk_coll, .mk_dict = k_mk_dict, .retain = k_retain,
     .release = k_release, .describe = k_describe, .perform = k_perform, .now = k_now, .random = k_random,
@@ -363,8 +364,7 @@ static void numtxt(sb *b, const fnum_t *n, int isbool) {
     if (isbool) { sadd(b, n->i ? "true" : "false"); return; }
     if (n->type == FN_DEC) { sadd(b, "D:"); fdn_dec_to_str(&n->dec, t, sizeof t, "."); sadd(b, t); return; }
     double d = ndbl(n);
-    if (n->type == FN_INT) { snprintf(t, sizeof t, "%lld", n->i); sadd(b, t); return; }
-    if (d == (double)(long long)d && fabs(d) < 1e18) { snprintf(t, sizeof t, "%lld", (long long)d); sadd(b, t); return; }
+    if (fabs(d) < 1e18 && d == (double)(long long)d) {   /* o mesmo teste do oráculo, sem UB */ snprintf(t, sizeof t, "%lld", (long long)d); sadd(b, t); return; }
     snprintf(t, sizeof t, "%.15g", d);
     if (strtod(t, 0) != d) snprintf(t, sizeof t, "%.17g", d);
     sadd(b, t);
@@ -431,7 +431,7 @@ static int mkargs(const char *fmt, mv *arr, farg_t *out, int max) {
         else if (conv[i] == 's') out[i].s = v && v->kind == FV_STR ? v->s : 0;
         else if (v && (v->kind == FV_NUM || v->kind == FV_BOOL)) {
             double d = ndbl(&v->n);
-            out[i].i = v->n.type == FN_INT ? v->n.i : (long long)d;
+            out[i].i = v->n.type == FN_INT ? v->n.i : fabs(d) < 9e18 ? (long long)d : 0;
             out[i].u = (unsigned long long)out[i].i;
             out[i].d = d;
         }
@@ -471,7 +471,8 @@ int main(int argc, char **argv) {
                 sadd(&out, t); free(t);
                 sadd(&out, " | ");
                 ferr_t e2 = {0};
-                if (!strcmp(k, "F")) {
+                if (!strcmp(k, "F") && (!obj || obj->kind != FV_ARRAY)) { sadd(&out, "EXC NSInvalidArgumentException"); }
+                else if (!strcmp(k, "F")) {
                     fv_t keep[256];
                     size_t m = 0;
                     for (size_t i = 0; obj && i < obj->cnt && !e2.err; i++)

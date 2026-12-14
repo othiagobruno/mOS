@@ -225,10 +225,23 @@ static void menubar(const char *path) {
     int x = 6, w = 30;
     glyph_bluetooth(s, x + (w - 15) / 2, cy - 8, 15, WITH_ALPHA(tc, 120)); x += w;
     glyph_wifi(s, x + (w - 16) / 2, cy - 9, 16, tc, 3); x += w;
-    glyph_search(s, x + (w - 15) / 2, cy - 8, 15, tc); x += w;
-    glyph_switches(s, x + (w - 16) / 2, cy - 8, 16, tc); x += w;
+    glyph_search(s, x + (w - 14) / 2, cy - 7, 14, tc); x += w;
+    glyph_switches(s, x + (w - 15) / 2, cy - 7, 15, tc); x += w;
     glyph_moon(s, x + (w - 15) / 2, cy - 8, 15, tc); x += w;
     png_write_zoom(path, s, rect_make(0, 0, W, H), 5);
+    surface_free(s);
+}
+
+/* wi-fi grande (forma) e nos tamanhos de uso, com 3, 2, 1 e 0 barras */
+static void wifi_sheet(const char *path) {
+    surface_t *s = surface_new(560, 150);
+    gfx_fill(s, 0, 0, 560, 150, RGBA(255, 255, 255, 255));
+    u32 c = RGBA(20, 20, 20, 255);
+    for (int b = 0; b < 4; b++) glyph_wifi(s, 10 + b * 100, 10, 80, c, b == 3 ? 0 : 3 - b);
+    int x = 420;
+    int szs[] = {12, 14, 16, 22, 32};
+    for (int i = 0; i < 5; i++) { glyph_wifi(s, x, 100 - szs[i], szs[i], c, 3); x += szs[i] + 6; }
+    png_write(path, s);
     surface_free(s);
 }
 
@@ -243,6 +256,8 @@ int main(int argc, char **argv) {
     controls(p);
     snprintf(p, sizeof p, "%s/barra.png", argv[1]);
     menubar(p);
+    snprintf(p, sizeof p, "%s/wifi.png", argv[1]);
+    wifi_sheet(p);
     printf("glifos_host: ok (%d glifos)\n", (int)ARRAY_LEN(glyphs));
     return 0;
 }

@@ -33,6 +33,8 @@ int vsnprintf(char *b, size_t n, const char *fmt, va_list ap);
 #endif
 
 #define LLMAX 0x7fffffffffffffffLL
+/* double para inteiro sem UB: satura e NaN vira 0 */
+static long long d2ll(double d) { return d != d ? 0 : d >= 9.2233720368547758e18 ? LLMAX : d <= -9.2233720368547758e18 ? -LLMAX - 1 : (long long)d; }
 
 /* ================================================================ texto crescente */
 typedef struct { char *p; size_t n, cap; } sb_t;
@@ -164,7 +166,7 @@ static fp_node *expr(px_t *p);
 
 static fv_t mknum_i(const fv_ops *o, long long v) { fnum_t n = { FN_INT, v, 0, (double)v, {0} }; return o->mk_num(&n); }
 static fv_t mknum_u(const fv_ops *o, unsigned long long v) { fnum_t n = { FN_UINT, 0, v, (double)v, {0} }; return o->mk_num(&n); }
-static fv_t mknum_d(const fv_ops *o, double v) { fnum_t n = { FN_DOUBLE, (long long)v, 0, v, {0} }; return o->mk_num(&n); }
+static fv_t mknum_d(const fv_ops *o, double v) { fnum_t n = { FN_DOUBLE, d2ll(v), 0, v, {0} }; return o->mk_num(&n); }
 static fp_node *constv(px_t *p, fv_t v) { fp_node *n = fp_const(p->o, v); return n; }
 
 /* número literal; neg = já veio o '-' */
@@ -347,6 +349,16 @@ static char *func_name(px_t *p) {
     if (!k || s[k] != '(') return 0;
     if (!(s[0] >= 'a' && s[0] <= 'z') && !(s[0] >= 'A' && s[0] <= 'Z')) return 0;
     /* "now(" e "sum:(", mas não um caminho reservado */
+    static const char *const known[] = {
+        "sum:", "count:", "min:", "max:", "average:", "median:", "mode:", "stddev:", "add:to:", "from:subtract:",
+        "multiply:by:", "divide:by:", "modulus:by:", "sqrt:", "log:", "ln:", "raise:toPower:", "exp:", "floor:",
+        "ceiling:", "abs:", "trunc:", "uppercase:", "lowercase:", "random", "random:", "now", "bitwiseAnd:with:",
+        "bitwiseOr:with:", "bitwiseXor:with:", "leftshift:by:", "rightshift:by:", "onesComplement:", "noindex:",
+        "castObject:toType:", "objectFrom:withIndex:", "distanceToLocation:fromLocation:", "length:", 0
+    };
+    int ok = 0;
+    for (int j = 0; known[j] && !ok; j++) ok = strlen(known[j]) == k && !memcmp(known[j], s, k);
+    if (!ok) return 0;   /* função que o _NSPredicateUtilities não tem: o macOS recusa o formato */
     char *n = xstrndup(s, k);
     p->i += k;
     return n;
@@ -389,7 +401,7 @@ static fp_node *cast_node(px_t *p, fp_node *x, fp_node *t) {
                 return 0;
             }
             int integral = !strchr(s, '.') && !strchr(s, 'e') && !strchr(s, 'E');
-            r = integral ? mknum_i(o, (long long)d) : mknum_d(o, d); done = 1;
+            r = integral ? mknum_i(o, d2ll(d)) : mknum_d(o, d); done = 1;
         } else if (!strcmp(cls, "NSNumber") && k == FV_NUM) { r = v; done = 1; }
         else if (!strcmp(cls, "NSString") && k == FV_STR) { r = v; done = 1; }
         else if (!strcmp(cls, "NSString") && k == FV_NUM) {
@@ -567,7 +579,17 @@ static fp_node *postfix(px_t *p) {
             x = func2("objectFrom:withIndex:", x, ix);
             continue;
         }
-        if (p->s[p->i] == '.' && x->kind != FX_KEYPATH) {
+        if (p->s[p->i] == '.' && x->kind == FX_KEYPATH) {   /* "%K.v": o caminho continua */
+            char *r = path_rest(p);
+            if (!r) break;
+            size_t a = strlen(x->str), b = strlen(r);
+            x->str = realloc(x->str, a + b + 2);
+            x->str[a] = '.';
+            memcpy(x->str + a + 1, r, b + 1);
+            free(r);
+            continue;
+        }
+        if (p->s[p->i] == '.') {
             char *r = path_rest(p);
             if (!r) break;
             fp_node *k = fp_keypath(r);
@@ -872,7 +894,18 @@ static void fmt_value(const fv_ops *o, sb_t *b, fv_t v) {
         sb_add(b, "}");
         return;
     }
-    /* dicionário e objetos: o texto vem do glue ({"k" = 1} no dicionário, como o macOS) */
+    case FV_DICT: {   /* {"k" = 1, "b" = {1, 2}}, na ordem da enumeração */
+        sb_add(b, "{");
+        size_t n = o->count(v);
+        for (size_t i = 0; i < n; i++) {
+            if (i) sb_add(b, ", ");
+            fmt_value(o, b, o->key_at(v, i));
+            sb_add(b, " = ");
+            fmt_value(o, b, o->at(v, i));
+        }
+        sb_add(b, "}");
+        return;
+    }
     default: {
         char *d = o->describe ? o->describe(v) : 0;
         sb_add(b, d ? d : "<objeto>");
@@ -1123,17 +1156,17 @@ static fv_t arith(ev_t *c, const char *fn, fv_t av, fv_t bv) {
     if (!numv(c, av, &a, fn) || !numv(c, bv, &b, fn)) return 0;
     int ints = a.type == FN_INT && b.type == FN_INT;
     if (!strcmp(fn, "raise:toPower:")) return mknum_d(o, pow(dv(&a), dv(&b)));
-    if (!strcmp(fn, "add:to:")) return ints ? mknum_i(o, a.i + b.i) : mknum_d(o, dv(&a) + dv(&b));
-    if (!strcmp(fn, "from:subtract:")) return ints ? mknum_i(o, a.i - b.i) : mknum_d(o, dv(&a) - dv(&b));
-    if (!strcmp(fn, "multiply:by:")) return ints ? mknum_i(o, a.i * b.i) : mknum_d(o, dv(&a) * dv(&b));
-    if (!strcmp(fn, "divide:by:")) return ints ? mknum_i(o, b.i ? a.i / b.i : 0) : mknum_d(o, dv(&a) / dv(&b));
-    if (!strcmp(fn, "modulus:by:")) return ints ? mknum_i(o, b.i ? a.i % b.i : 0) : mknum_d(o, fmod(dv(&a), dv(&b)));
-    long long x = a.type == FN_INT ? a.i : (long long)a.d, y = b.type == FN_INT ? b.i : (long long)b.d;
+    if (!strcmp(fn, "add:to:")) return ints ? mknum_i(o, (long long)((unsigned long long)a.i + (unsigned long long)b.i)) : mknum_d(o, dv(&a) + dv(&b));
+    if (!strcmp(fn, "from:subtract:")) return ints ? mknum_i(o, (long long)((unsigned long long)a.i - (unsigned long long)b.i)) : mknum_d(o, dv(&a) - dv(&b));
+    if (!strcmp(fn, "multiply:by:")) return ints ? mknum_i(o, (long long)((unsigned long long)a.i * (unsigned long long)b.i)) : mknum_d(o, dv(&a) * dv(&b));
+    if (!strcmp(fn, "divide:by:")) return ints ? mknum_i(o, !b.i || (b.i == -1 && a.i == -LLMAX - 1) ? 0 : a.i / b.i) : mknum_d(o, dv(&a) / dv(&b));
+    if (!strcmp(fn, "modulus:by:")) return ints ? mknum_i(o, !b.i || b.i == -1 ? 0 : a.i % b.i) : mknum_d(o, fmod(dv(&a), dv(&b)));
+    long long x = a.type == FN_INT ? a.i : d2ll(a.d), y = b.type == FN_INT ? b.i : d2ll(b.d);
     if (!strcmp(fn, "bitwiseAnd:with:")) return mknum_i(o, x & y);
     if (!strcmp(fn, "bitwiseOr:with:")) return mknum_i(o, x | y);
     if (!strcmp(fn, "bitwiseXor:with:")) return mknum_i(o, x ^ y);
-    if (!strcmp(fn, "leftshift:by:")) return mknum_i(o, x << y);
-    if (!strcmp(fn, "rightshift:by:")) return mknum_i(o, x >> y);
+    if (!strcmp(fn, "leftshift:by:")) return mknum_i(o, y < 0 || y > 63 ? 0 : (long long)((unsigned long long)x << y));
+    if (!strcmp(fn, "rightshift:by:")) return mknum_i(o, y < 0 || y > 63 ? (x < 0 ? -1 : 0) : x >> y);
     return 0;
 }
 
@@ -1165,10 +1198,8 @@ static fv_t utility(ev_t *c, const char *fn, fv_t *v, int n) {
             int ints = 1; long long si = 0; double sd = 0;
             for (size_t i = 0; i < m; i++) { if (a[i].type != FN_INT) ints = 0; si += a[i].type == FN_INT ? a[i].i : 0; sd += dv(&a[i]); }
             r = ints ? mknum_i(o, si) : mknum_d(o, sd);
-        } else if (!m) {
-            if (!strcmp(fn, "mode:")) r = o->mk_coll(FV_ARRAY, 0, 0);
-            else if (!strcmp(fn, "min:") || !strcmp(fn, "max:")) r = 0;
-            else fv_raise(c->e, "NSInvalidArgumentException", "%s of an empty collection", fn);
+        } else if (!m) {   /* coleção vazia: o macOS dá erro (o median: lê além do fim) */
+            fv_raise(c->e, !strcmp(fn, "median:") ? "NSRangeException" : "NSInvalidArgumentException", "%s of an empty collection", fn);
         } else if (!strcmp(fn, "min:") || !strcmp(fn, "max:")) {
             size_t best = 0;
             for (size_t i = 1; i < m; i++) if (fn[1] == 'i' ? dv(&a[i]) < dv(&a[best]) : dv(&a[i]) > dv(&a[best])) best = i;
@@ -1213,7 +1244,7 @@ static fv_t utility(ev_t *c, const char *fn, fv_t *v, int n) {
     if (!strcmp(fn, "ceiling:")) return mknum_d(o, ceil(d));
     if (!strcmp(fn, "trunc:")) return mknum_d(o, trunc(d));
     if (!strcmp(fn, "abs:")) return a.type == FN_INT ? mknum_i(o, a.i < 0 ? -a.i : a.i) : mknum_d(o, fabs(d));
-    if (!strcmp(fn, "onesComplement:")) return mknum_i(o, ~(a.type == FN_INT ? a.i : (long long)d));
+    if (!strcmp(fn, "onesComplement:")) return mknum_i(o, ~(a.type == FN_INT ? a.i : d2ll(d)));
     fv_raise(c->e, "NSInvalidArgumentException", "Unsupported function %s", fn);
     return 0;
 }
@@ -1231,7 +1262,7 @@ static fv_t index_of(ev_t *c, fv_t coll, const fp_node *ixn, fv_t ix) {
     if (k == FV_DICT) return o->dict_get(coll, ix);
     fnum_t nv;
     if (!numv(c, ix, &nv, "objectFrom:withIndex:")) return 0;
-    long long i = nv.type == FN_INT ? nv.i : (long long)nv.d;
+    long long i = nv.type == FN_INT ? nv.i : d2ll(nv.d);
     size_t n = o->count(coll);
     if (i < 0 || (size_t)i >= n) {
         fv_raise(c->e, "NSRangeException", "*** -[NSArray objectAtIndex:]: index %lld beyond bounds [0 .. %ld]", i, (long)n - 1);
@@ -1254,7 +1285,7 @@ static fv_t cast_rt(ev_t *c, fv_t v, fv_t t) {
         if (k == FV_STR) {
             const char *s = o->utf8(v); char *end = 0; double d = strtod(s, &end);
             if (!*s || (end && *end)) { fv_raise(c->e, "NSInternalInconsistencyException", "Can't convert '%s' to NSNumber", s); return 0; }
-            return strchr(s, '.') || strchr(s, 'e') || strchr(s, 'E') ? mknum_d(o, d) : mknum_i(o, (long long)d);
+            return strchr(s, '.') || strchr(s, 'e') || strchr(s, 'E') ? mknum_d(o, d) : mknum_i(o, d2ll(d));
         }
         if (k == FV_DATE) return mknum_d(o, o->date(v));
     }
@@ -1294,7 +1325,9 @@ static fv_t eval_x(ev_t *c, const fp_node *x, fv_t obj, const env_t *env) {
     case FX_VAR: return lookup(c, env, x->str);
     case FX_KEYPATH: return obj ? o->value_for_keypath(obj, x->str, c->e) : 0;
     case FX_SYMBOLIC: return o->mk_str(x->str, strlen(x->str));
-    case FX_ANYKEY: return 0;
+    case FX_ANYKEY:
+        fv_raise(c->e, "NSInvalidArgumentException", "ANYKEY can't be evaluated outside a comparison");
+        return 0;
     case FX_AGG: {
         fv_t *v = malloc(((size_t)x->nargs + 1) * sizeof *v);
         for (int i = 0; i < x->nargs; i++) v[i] = eval_x(c, x->args[i], obj, env);
@@ -1538,8 +1571,7 @@ static fp_node *subst(const fv_ops *o, const fp_node *n, fv_t vars, const bound_
     if (n->kind == FX_VAR && !is_bound(bd, n->str)) {
         fv_t k = o->mk_str(n->str, strlen(n->str));
         fv_t v = vars ? o->dict_get(vars, k) : 0;
-        if (!v) { fv_raise(e, "NSInvalidArgumentException", "Can't find variable for $%s in bindings.", n->str); return 0; }
-        return fp_const(o, v);
+        if (v) return fp_const(o, v);   /* a que não está no dicionário continua variável */
     }
     fp_node *r = fp_new(n->kind);
     r->value = n->value && o->retain ? o->retain(n->value) : n->value;

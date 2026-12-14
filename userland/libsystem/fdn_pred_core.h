@@ -44,6 +44,7 @@ typedef struct fv_ops {
     size_t (*count)(fv_t coll);                             /* array, set, ordered set, dict */
     fv_t (*at)(fv_t coll, size_t i);                        /* array/oset na ordem; set/dict (valores) na enumeração */
     fv_t (*dict_get)(fv_t dict, fv_t key);                  /* objectForKey: */
+    fv_t (*key_at)(fv_t dict, size_t i);                    /* a chave do valor at(dict, i) */
     fv_t (*value_for_key)(fv_t obj, const char *key, ferr_t *e);      /* valueForKey: de um objeto que não é coleção */
     fv_t (*value_for_keypath)(fv_t obj, const char *path, ferr_t *e); /* valueForKeyPath: (o do objeto, com os operadores) */
     int (*equal)(fv_t a, fv_t b);                           /* isEqual: */
@@ -142,7 +143,7 @@ char *fp_format(const fv_ops *o, const fp_node *n);
 /* avaliação: vars é um dicionário (pode ser nil) */
 int fp_eval_pred(const fv_ops *o, const fp_node *p, fv_t obj, fv_t vars, ferr_t *e);
 fv_t fp_eval_expr(const fv_ops *o, const fp_node *x, fv_t obj, fv_t vars, ferr_t *e);
-/* predicateWithSubstitutionVariables: (cópia; variável que falta = erro) */
+/* predicateWithSubstitutionVariables: (cópia; a variável que falta fica, e só dá erro ao avaliar) */
 fp_node *fp_substitute(const fv_ops *o, const fp_node *n, fv_t vars, ferr_t *e);
 /* igualdade estrutural (isEqual: de NSPredicate/NSExpression) e hash */
 int fp_equal(const fv_ops *o, const fp_node *a, const fp_node *b);

@@ -1,0 +1,437 @@
+P ¦ name == 'Ana' ¦ name == "Ana" | YES
+P ¦ name ==[c] 'ana' ¦ name ==[c] "ana" | YES
+P ¦ name == 'ana' ¦ name == "ana" | NO
+P ¦ name LIKE 'A?a' ¦ name LIKE "A?a" | YES
+P ¦ name LIKE[c] 'a*' ¦ name LIKE[c] "a*" | YES
+P ¦ name MATCHES 'A.a' ¦ name MATCHES "A.a" | YES
+P ¦ name MATCHES 'A' ¦ name MATCHES "A" | NO
+P ¦ age > 18 AND age < 40 ¦ age > 18 AND age < 40 | YES
+P ¦ age BETWEEN {18, 30} ¦ age BETWEEN {18, 30} | YES
+P ¦ age IN {1, 30} ¦ age IN {1, 30} | YES
+P ¦ name IN 'xAnay' ¦ name IN "xAnay" | YES
+P ¦ 'x' IN tags ¦ "x" IN tags | YES
+P ¦ tags CONTAINS 'x' ¦ tags CONTAINS "x" | YES
+P ¦ ANY tags == 'x' ¦ ANY tags == "x" | YES
+P ¦ ALL tags.length > 0 ¦ ALL tags.length > 0 | YES
+P ¦ NONE tags == 'q' ¦ NOT ANY tags == "q" | YES
+P ¦ ANY tags CONTAINS[cd] 'ze' ¦ ANY tags CONTAINS[cd] "ze" | YES
+P ¦ items.@count == 3 ¦ items.@count == 3 | YES
+P ¦ items.@sum.v == 9 ¦ items.@sum.v == 9 | YES
+P ¦ items.@avg.v == 3 ¦ items.@avg.v == 3 | YES
+P ¦ items.@max.v == 5 ¦ items.@max.v == 5 | YES
+P ¦ items[FIRST].v == 1 ¦ items[FIRST].v == 1 | YES
+P ¦ items[LAST].v == 5 ¦ items[LAST].v == 5 | YES
+P ¦ items[SIZE] == 3 ¦ items[SIZE] == 3 | YES
+P ¦ items[1].v == 3 ¦ items[1].v == 3 | YES
+P ¦ d['k'] == 7 ¦ d["k"] == 7 | YES
+P ¦ d.k == 7 ¦ d.k == 7 | YES
+P ¦ nada == nil ¦ nada == nil | YES
+P ¦ nada == NULL ¦ nada == nil | YES
+P ¦ missing == nil ¦ missing == nil | YES
+P ¦ missing != nil ¦ missing != nil | NO
+P ¦ ok == YES ¦ ok == 1 | YES
+P ¦ ok == 1 ¦ ok == 1 | YES
+P ¦ ok == TRUE ¦ ok == 1 | YES
+P ¦ score == 1.5 ¦ score == 1.5 | YES
+P ¦ age == '30' ¦ age == "30" | NO
+P ¦ age + 1 == 31 ¦ age + 1 == 31 | YES
+P ¦ age * 2 == 60 ¦ age * 2 == 60 | YES
+P ¦ age / 4 == 7.5 ¦ age / 4 == 7.5 | NO
+P ¦ age ** 2 == 900 ¦ age ** 2 == 900 | YES
+P ¦ -age == -30 ¦ 0 - age == -30 | YES
+P ¦ SUBQUERY(items, $x, $x.v > 2).@count == 2 ¦ SUBQUERY(items, $x, $x.v > 2).@count == 2 | YES
+P ¦ sum:(items.v) == 9 ¦ sum:(items.v) == 9 | YES
+P ¦ count:(tags) == 3 ¦ count:(tags) == 3 | YES
+P ¦ average:(items.v) == 3 ¦ average:(items.v) == 3 | YES
+P ¦ max:(items.v) == 5 ¦ max:(items.v) == 5 | YES
+P ¦ min:(items.v) == 1 ¦ min:(items.v) == 1 | YES
+P ¦ uppercase:(name) == 'ANA' ¦ uppercase:(name) == "ANA" | YES
+P ¦ lowercase:(name) == 'ana' ¦ lowercase:(name) == "ana" | YES
+P ¦ TERNARY(age > 18, 'adulto', 'menor') == 'adulto' ¦ TERNARY(age > 18, "adulto", "menor") == "adulto" | YES
+P ¦ s CONTAINS 2 ¦ s CONTAINS 2 | YES
+P ¦ 2 IN s ¦ 2 IN s | YES
+P ¦ ANY s > 2 ¦ ANY s > 2 | YES
+P ¦ dt > CAST(500, 'NSDate') ¦ dt > CAST(500.000000, "NSDate") | NO
+P ¦ name BEGINSWITH 'A' AND name ENDSWITH 'a' ¦ name BEGINSWITH "A" AND name ENDSWITH "a" | YES
+P ¦ name BEGINSWITH[c] 'a' ¦ name BEGINSWITH[c] "a" | YES
+P ¦ name < 'Bob' ¦ name < "Bob" | YES
+P ¦ name < 'ana' ¦ name < "ana" | YES
+P ¦ name <[c] 'ANB' ¦ name <[c] "ANB" | YES
+P ¦ $v == 3 ¦ $v == 3 | EXC NSInvalidArgumentException
+P ¦ tags == 'x' ¦ tags == "x" | NO
+P ¦ age == nil ¦ age == nil | NO
+P ¦ age > nil ¦ age > nil | NO
+P ¦ name CONTAINS nil ¦ name CONTAINS nil | NO
+P ¦ age CONTAINS 3 ¦ age CONTAINS 3 | EXC NSInvalidArgumentException
+P ¦ age LIKE 'a' ¦ age LIKE "a" | EXC NSInvalidArgumentException
+K ¦ items.v ¦ [1, 3, 5]
+K ¦ items.@sum.price ¦ D:2.8
+K ¦ items.@avg.price ¦ D:0.93333333333333333333333333333333333333
+K ¦ items.@count ¦ 3
+K ¦ items.@min.n ¦ "a"
+K ¦ items.@max.price ¦ 2.5
+U ¦ items.@distinctUnionOfObjects.n ¦ ["a", "b"]
+K ¦ items.@unionOfObjects.n ¦ ["a", "b", "a"]
+K ¦ tags.length ¦ [1, 2, 2]
+K ¦ tags.@count ¦ 3
+K ¦ s.@sum.self ¦ D:6
+K ¦ s.@count ¦ 3
+K ¦ d.@count ¦ 1
+K ¦ items.missing ¦ [null, null, null]
+K ¦ @count ¦ 10
+E ¦ 1 + 2 ¦ 1 + 2 (4) | 3
+E ¦ age * 2 ¦ age * 2 (4) | 60
+E ¦ items.@sum.v ¦ items.@sum.v (3) | D:9
+E ¦ {1, 2, 3} ¦ {1, 2, 3} (14) | [1, 2, 3]
+E ¦ sum:({1, 2, 3}) ¦ sum:({1, 2, 3}) (4) | 6
+E ¦ average:({1, 2, 4}) ¦ average:({1, 2, 4}) (4) | 2.3333333333333335
+E ¦ median:({1, 2, 4, 9}) ¦ median:({1, 2, 4, 9}) (4) | 3
+E ¦ mode:({1, 2, 2, 4}) ¦ mode:({1, 2, 2, 4}) (4) | [2]
+E ¦ stddev:({1, 2, 4}) ¦ stddev:({1, 2, 4}) (4) | 1.247219128924647
+E ¦ sqrt:(16) ¦ sqrt:(16) (4) | 4
+E ¦ log:(100) ¦ log:(100) (4) | 2
+E ¦ ln:(1) ¦ ln:(1) (4) | 0
+E ¦ exp:(0) ¦ exp:(0) (4) | 1
+E ¦ floor:(1.7) ¦ floor:(1.7) (4) | 1
+E ¦ ceiling:(1.2) ¦ ceiling:(1.2) (4) | 2
+E ¦ abs:(-3) ¦ abs:(-3) (4) | 3
+E ¦ trunc:(-1.7) ¦ trunc:(-1.7) (4) | -1
+E ¦ raise:toPower:(2, 10) ¦ 2 ** 10 (4) | 1024
+E ¦ add:to:(2, 3) ¦ 2 + 3 (4) | 5
+E ¦ from:subtract:(5, 3) ¦ 5 - 3 (4) | 2
+E ¦ multiply:by:(2, 3) ¦ 2 * 3 (4) | 6
+E ¦ divide:by:(7, 2) ¦ 7 / 2 (4) | 3
+E ¦ modulus:by:(7, 2) ¦ modulus:by:(7, 2) (4) | 1
+E ¦ bitwiseAnd:with:(6, 3) ¦ 6 & 3 (4) | 2
+E ¦ bitwiseOr:with:(6, 3) ¦ 6 | 3 (4) | 7
+E ¦ bitwiseXor:with:(6, 3) ¦ 6 ^ 3 (4) | 5
+E ¦ leftshift:by:(1, 4) ¦ 1 << 4 (4) | 16
+E ¦ rightshift:by:(16, 2) ¦ 16 >> 2 (4) | 4
+E ¦ onesComplement:(0) ¦ ~0 (4) | -1
+E ¦ noindex:(name) ¦ noindex:(name) (4) | "Ana"
+E ¦ count:(items) ¦ count:(items) (4) | 3
+E ¦ name ¦ name (3) | "Ana"
+E ¦ SELF ¦ SELF (1) | {"age": 30, "d": {"k": 7}, "dt": date:1000, "items": [{"n": "a", "price": 2.5, "v": 1}, {"n": "b", "price": 0.1, "v": 3}, {"n": "a", "price": 0.2, "v": 5}], "nada": null, "name": "Ana", "ok": true, "s": set[1, 2, 3], "score": 1.5, "tags": ["x", "yb", "Zé"]}
+E ¦ $v ¦ $v (2) | EXC NSInvalidArgumentException
+E ¦ 'abc' ¦ "abc" (0) | "abc"
+E ¦ 3 ¦ 3 (0) | 3
+E ¦ 2.5 ¦ 2.5 (0) | 2.5
+E ¦ TRUE ¦ 1 (0) | true
+E ¦ nil ¦ nil (0) | nil
+E ¦ name.length ¦ name.length (3) | 3
+E ¦ items[FIRST] ¦ items[FIRST] (4) | {"n": "a", "price": 2.5, "v": 1}
+E ¦ SUBQUERY(items, $x, $x.v > 2) ¦ SUBQUERY(items, $x, $x.v > 2) (13) | [{"n": "b", "price": 0.1, "v": 3}, {"n": "a", "price": 0.2, "v": 5}]
+E ¦ TERNARY(age > 1, 1, 2) ¦ TERNARY(age > 1, 1, 2) (20) | 1
+E ¦ %@ ¦ "x" (0) | "x"
+E ¦ %K ¦ name (3) | "Ana"
+E ¦ 2 ** 3 ** 2 ¦ (2 ** 3) ** 2 (4) | 64
+E ¦ 2 - 3 - 4 ¦ (2 - 3) - 4 (4) | -5
+E ¦ 10 / 4 ¦ 10 / 4 (4) | 2
+E ¦ 7 / 2 ¦ 7 / 2 (4) | 3
+E ¦ 1.5 + 1 ¦ 1.5 + 1 (4) | 2.5
+E ¦ {1, 2} UNION {2, 3} ¦ {1, 2} UNION {2, 3} (5) | set[1, 2, 3]
+E ¦ CAST('3', 'NSNumber') ¦ 3 (0) | 3
+E ¦ CAST(3, 'NSString') ¦ "3" (0) | "3"
+E ¦ CAST(0, 'NSDate') ¦ CAST(0.000000, "NSDate") (0) | date:978307200
+F ¦ v > 2 ¦ v > 2 | EXC NSInvalidArgumentException
+P ¦ name ==[d] 'Jose' ¦ name ==[d] "Jose" | YES
+P ¦ name ==[cd] 'jose' ¦ name ==[cd] "jose" | YES
+P ¦ name ==[c] 'josé' ¦ name ==[c] "josé" | YES
+P ¦ n BEGINSWITH[cd] 'el' ¦ n BEGINSWITH[cd] "el" | YES
+P ¦ n LIKE[cd] 'e*n' ¦ n LIKE[cd] "e*n" | YES
+P ¦ n LIKE 'É*' ¦ n LIKE "É*" | YES
+P ¦ n LIKE '*' ¦ n LIKE "*" | YES
+P ¦ name LIKE 'J\\*' ¦ name LIKE "J\\*" | NO
+P ¦ name MATCHES[c] 'josé' ¦ name MATCHES[c] "josé" | YES
+P ¦ name MATCHES '.*s.*' ¦ name MATCHES ".*s.*" | YES
+P ¦ name BETWEEN {'A', 'K'} ¦ name BETWEEN {"A", "K"} | YES
+P ¦ ALL empty == 1 ¦ ALL empty == 1 | YES
+P ¦ ANY empty == 1 ¦ ANY empty == 1 | NO
+P ¦ ANY nada == 1 ¦ ANY nada == 1 | NO
+P ¦ ALL nada == 1 ¦ ALL nada == 1 | YES
+P ¦ 'x' IN d ¦ "x" IN d | NO
+P ¦ 1 IN d ¦ 1 IN d | YES
+P ¦ d CONTAINS 1 ¦ d CONTAINS 1 | YES
+P ¦ tags CONTAINS[c] 'b' ¦ tags CONTAINS[c] "b" | NO
+P ¦ 'b' IN[c] tags ¦ "b" IN[c] tags | NO
+P ¦ b == 1 ¦ b == 1 | YES
+P ¦ b == YES ¦ b == 1 | YES
+P ¦ f == NO ¦ f == 0 | YES
+P ¦ i == 3.0 ¦ i == 3 | YES
+P ¦ x > i ¦ x > i | NO
+P ¦ i + x == 5.5 ¦ i + x == 5.5 | YES
+P ¦ i / 2 == 1 ¦ i / 2 == 1 | YES
+P ¦ x / 2 == 1.25 ¦ x / 2 == 1.25 | YES
+P ¦ i - 5 == -2 ¦ i - 5 == -2 | YES
+P ¦ z == nil ¦ z == nil | NO
+P ¦ z == NO ¦ z == 0 | YES
+P ¦ nada == 0 ¦ nada == 0 | NO
+P ¦ name != nil AND NOT name == 'x' ¦ name != nil AND (NOT name == "x") | YES
+P ¦ i IN {1, 2, 3} ¦ i IN {1, 2, 3} | YES
+P ¦ i BETWEEN %@ ¦ i BETWEEN {1, 5} | YES
+P ¦ name == %@ ¦ name == "José" | YES
+P ¦ %K CONTAINS %@ ¦ name CONTAINS "os" | YES
+P ¦ i == %d ¦ i == 3 | YES
+P ¦ x == %f ¦ x == 2.5 | YES
+P ¦ i > %@ ¦ i > 2 | YES
+P ¦ name == $who ¦ name == $who | EXC NSInvalidArgumentException
+P ¦ name.length == 4 ¦ name.length == 4 | YES
+P ¦ tags.@count == 2 ¦ tags.@count == 2 | YES
+P ¦ tags[0] == 'a' ¦ tags[0] == "a" | YES
+P ¦ tags[5] == 'a' ¦ tags[5] == "a" | EXC NSRangeException
+P ¦ d['y'] == 2 ¦ d["y"] == 2 | YES
+P ¦ d.@count == 2 ¦ d.@count == 2 | YES
+P ¦ name == "José" ¦ name == "José" | YES
+P ¦ a == 'x' OR (b == 'y' OR c == 'z') ¦ a == "x" OR b == "y" OR c == "z" | NO
+P ¦ (a == 'x' AND b == 'y') AND c == 'z' ¦ a == "x" AND b == "y" AND c == "z" | NO
+P ¦ a == 1 AND b == 2 AND c == 3 OR d == 4 ¦ (a == 1 AND b == 2 AND c == 3) OR d == 4 | NO
+P ¦ NOT (NOT a == 1) ¦ a == 1 | NO
+P ¦ NOT (a == 1 OR b == 2) AND c == 3 ¦ (NOT (a == 1 OR b == 2)) AND c == 3 | NO
+P ¦ ! a == 1 ¦ NOT a == 1 | YES
+P ¦ a == 1 && (b == 2 || c == 3) ¦ a == 1 AND (b == 2 OR c == 3) | NO
+P ¦ ANY a.b.c == 1 ¦ ANY a.b.c == 1 | NO
+P ¦ a == 1.25e2 ¦ a == 125 | NO
+P ¦ a == .5 ¦ a == 0.5 | NO
+P ¦ a == 1. ¦ EXC NSInvalidArgumentException
+P ¦ a == 12345678901234567890 ¦ a == 12345678901234567890 | NO
+P ¦ a == 0.30000000000000004 ¦ a == 0.3 | NO
+P ¦ a == 1e-5 ¦ a == 1e-05 | NO
+P ¦ a == 1e20 ¦ a == 1e+20 | NO
+P ¦ a == 3.0e0 ¦ a == 3 | NO
+P ¦ a == 'x\ny' ¦ a == "x
+y" | NO
+P ¦ a == 'x\\y' ¦ a == "x\\y" | NO
+P ¦ a == 'A' ¦ a == "A" | NO
+P ¦ a == "x'y" ¦ a == "x'y" | NO
+P ¦ a == 'x"y' ¦ a == "x\"y" | NO
+P ¦ a == nil OR b == NIL ¦ a == nil OR b == nil | YES
+P ¦ a == {'x', 1, nil} ¦ a == {"x", 1, nil} | NO
+P ¦ a == {} ¦ a == {} | NO
+P ¦ a CONTAINS[n] 'x' ¦ a CONTAINS[n] "x" | NO
+P ¦ a MATCHES[cd] 'x' ¦ a MATCHES[cd] "x" | NO
+P ¦ a IN[cd] {'x'} ¦ a IN[cd] {"x"} | NO
+P ¦ a BETWEEN[c] {1, 2} ¦ EXC NSInvalidArgumentException
+S ¦ name == $who ¦ name == $who | EXC NSInvalidArgumentException
+S ¦ name == $who ¦ name == "José" | YES
+S ¦ $who == name AND i < $lim ¦ "José" == name AND i < 3 | NO
+P ¦ name == $who ¦ name == $who | YES
+P ¦ name == $who AND i < $lim ¦ name == $who AND i < $lim | NO
+P ¦ name == $nope ¦ name == $nope | EXC NSInvalidArgumentException
+E ¦ $who ¦ $who (2) | "José"
+E ¦ {1, 'a', {2}} ¦ {1, "a", {2}} (14) | [1, "a", [2]]
+E ¦ %@ ¦ {"a", 1} (0) | ["a", 1]
+E ¦ %@ ¦ {"k" = 1} (0) | {"k": 1}
+E ¦ %@ ¦ <null> (0) | null
+E ¦ %@ ¦ 1 (0) | true
+E ¦ %@ ¦ 2.5 (0) | 2.5
+E ¦ %@ ¦ CAST(-978307200.000000, "NSDate") (0) | date:0
+E ¦ %@ ¦ {1} (0) | set[1]
+E ¦ i + x ¦ i + x (4) | 5.5
+E ¦ i * x ¦ i * x (4) | 7.5
+E ¦ i / 2 ¦ i / 2 (4) | 1
+E ¦ x / 2 ¦ x / 2 (4) | 1.25
+E ¦ b + 1 ¦ b + 1 (4) | EXC NSInvalidArgumentException
+E ¦ 5 - 7 ¦ 5 - 7 (4) | -2
+E ¦ -3 ¦ -3 (0) | -3
+E ¦ -x ¦ 0 - x (4) | -2.5
+E ¦ - (1 + 2) ¦ 0 - (1 + 2) (4) | -3
+E ¦ 2 ** 0.5 ¦ 2 ** 0.5 (4) | 1.4142135623730951
+E ¦ 2 ** -1 ¦ 2 ** -1 (4) | 0.5
+E ¦ 1 / 0 ¦ 1 / 0 (4) | 0
+E ¦ 1.0 / 0 ¦ 1 / 0 (4) | inf
+E ¦ i ** 2 ¦ i ** 2 (4) | 9
+E ¦ sum:({1.5, 2}) ¦ sum:({1.5, 2}) (4) | 3.5
+E ¦ sum:({}) ¦ sum:({}) (4) | 0
+E ¦ average:({}) ¦ average:({}) (4) | EXC NSInvalidArgumentException
+E ¦ max:({'b', 'a'}) ¦ max:({"b", "a"}) (4) | EXC NSInvalidArgumentException
+E ¦ min:({3, 1.5}) ¦ min:({3, 1.5}) (4) | 1.5
+E ¦ count:({1, nil}) ¦ count:({1, nil}) (4) | 2
+E ¦ median:({3, 1, 2}) ¦ median:({3, 1, 2}) (4) | 2
+E ¦ mode:({1, 1, 2, 2}) ¦ mode:({1, 1, 2, 2}) (4) | [1, 2]
+E ¦ uppercase:('abç') ¦ uppercase:("abç") (4) | "ABÇ"
+E ¦ lowercase:('ÀB') ¦ lowercase:("ÀB") (4) | "àb"
+E ¦ sqrt:(2) ¦ sqrt:(2) (4) | 1.4142135623730951
+E ¦ abs:(-2.5) ¦ abs:(-2.5) (4) | 2.5
+E ¦ floor:(-1.5) ¦ floor:(-1.5) (4) | -2
+E ¦ ceiling:(-1.5) ¦ ceiling:(-1.5) (4) | -1
+E ¦ trunc:(2.9) ¦ trunc:(2.9) (4) | 2
+E ¦ exp:(1) ¦ exp:(1) (4) | 2.7182818284590451
+E ¦ log:(2) ¦ log:(2) (4) | 0.3010299956639812
+E ¦ ln:(10) ¦ ln:(10) (4) | 2.3025850929940459
+E ¦ modulus:by:(-7, 3) ¦ modulus:by:(-7, 3) (4) | -1
+E ¦ modulus:by:(7.5, 2) ¦ modulus:by:(7.5, 2) (4) | 1.5
+E ¦ distinctUnionOfArrays:({{1}, {1, 2}}) ¦ EXC NSInvalidArgumentException
+E ¦ tags[FIRST] ¦ tags[FIRST] (4) | "a"
+E ¦ tags[LAST] ¦ tags[LAST] (4) | "B"
+E ¦ tags[SIZE] ¦ tags[SIZE] (4) | 2
+E ¦ d['x'] ¦ d["x"] (4) | 1
+E ¦ empty[FIRST] ¦ empty[FIRST] (4) | nil
+E ¦ {1, 2} INTERSECT {2, 3} ¦ {1, 2} INTERSECT {2, 3} (6) | set[2]
+E ¦ {1, 2} MINUS {2, 3} ¦ {1, 2} MINUS {2, 3} (7) | set[1]
+E ¦ CAST('2.5', 'NSNumber') ¦ 2.5 (0) | 2.5
+E ¦ CAST(name, 'NSString') ¦ CAST(name, "NSString") (4) | "José"
+E ¦ CAST('x', 'NSNumber') ¦ EXC NSInternalInconsistencyException
+E ¦ TERNARY(b == YES, name, 'no') ¦ TERNARY(b == 1, name, "no") (20) | "José"
+E ¦ SELF.name ¦ name (3) | "José"
+E ¦ SELF.@count ¦ @count (3) | 11
+E ¦ name.@count ¦ name.@count (3) | EXC NSUnknownKeyException
+E ¦ @count ¦ @count (3) | 11
+K ¦ tags.@max.self ¦ "a"
+K ¦ d.x ¦ 1
+K ¦ d.@allKeys ¦ ["x", "y"]
+K ¦ tags.@unionOfArrays.self ¦ EXC NSInvalidArgumentException
+K ¦ empty.@sum.x ¦ D:0
+K ¦ empty.@avg.x ¦ nil
+K ¦ empty.@max.x ¦ nil
+K ¦ empty.@count ¦ 0
+K ¦ s.n ¦ set["a", "b"]
+K ¦ s.v ¦ set[1, 2, null]
+K ¦ s.@count ¦ 4
+K ¦ s.@sum.v ¦ EXC NSInvalidArgumentException
+K ¦ s.@avg.v ¦ EXC NSInvalidArgumentException
+U ¦ s.@distinctUnionOfObjects.n ¦ EXC NSInvalidArgumentException
+K ¦ s.@unionOfObjects.n ¦ EXC NSInvalidArgumentException
+K ¦ o.n ¦ oset["a", "b"]
+K ¦ o.v ¦ oset[1, 3]
+K ¦ o.@sum.v ¦ D:4
+U ¦ o.@distinctUnionOfObjects.n ¦ EXC NSInvalidArgumentException
+K ¦ o.@unionOfObjects.n ¦ EXC NSInvalidArgumentException
+K ¦ arr.n ¦ ["a", "b", "a", null]
+K ¦ arr.v ¦ [1, null, 3, "7"]
+K ¦ arr.@sum.v ¦ D:11
+K ¦ arr.@avg.v ¦ D:2.75
+K ¦ arr.@max.v ¦ EXC NSInvalidArgumentException
+K ¦ arr.@min.v ¦ EXC NSInvalidArgumentException
+K ¦ arr.@count.v ¦ 4
+K ¦ arr.@unionOfObjects.v ¦ [1, 3, "7"]
+U ¦ arr.@distinctUnionOfObjects.v ¦ ["7", 1, 3]
+K ¦ arr.@unionOfArrays.l ¦ [1, 2, 2, 3, 3]
+U ¦ arr.@distinctUnionOfArrays.l ¦ [1, 2, 3]
+K ¦ arr.l ¦ [[1, 2], [2, 3], [3], null]
+K ¦ arr.l.@count ¦ 4
+K ¦ aa.@count ¦ 2
+K ¦ aa.@unionOfArrays.self ¦ [1, 2, 2, 3]
+U ¦ aa.@distinctUnionOfArrays.self ¦ [1, 2, 3]
+U ¦ aa.@distinctUnionOfSets.self ¦ EXC NSInvalidArgumentException
+K ¦ nums.@sum.self ¦ D:6.5
+K ¦ nums.@avg.self ¦ D:2.16666666666666666666666666666666666666
+K ¦ nums.@max.self ¦ 3
+K ¦ nums.@min.self ¦ 1.5
+K ¦ strs.@max.self ¦ "c"
+K ¦ strs.@min.self ¦ "a"
+K ¦ strs.@sum.self ¦ D:NaN
+K ¦ strs.@sum.length ¦ D:3
+K ¦ arr.@unionOfObjects.nope ¦ []
+K ¦ arr.@max.nope ¦ nil
+K ¦ arr.@sum.nope ¦ D:0
+K ¦ arr.@avg.nope ¦ D:0
+K ¦ arr.@count ¦ 4
+K ¦ arr.@first ¦ EXC NSUnknownKeyException
+K ¦ arr.n.length ¦ [1, 1, 1, null]
+K ¦ arr.@sum ¦ EXC NSUnknownKeyException
+K ¦ nums.@sum ¦ EXC NSUnknownKeyException
+K ¦ nums.@count.whatever ¦ 3
+U ¦ s.@distinctUnionOfSets.n ¦ EXC NSInvalidArgumentException
+U ¦ arr.@distinctUnionOfSets.l ¦ EXC NSInvalidArgumentException
+K ¦ o.@count ¦ 3
+K ¦ o.@max.v ¦ 3
+K ¦ nada.x ¦ null
+K ¦ nada.@count ¦ null
+S ¦ name == $who ¦ name == $who | EXC NSInvalidArgumentException
+S ¦ name == $a ¦ name == 1 | NO
+S ¦ name == $a AND SUBQUERY(x, $y, $y == $z).@count > 0 ¦ name == $a AND SUBQUERY(x, $y, $y == $z).@count > 0 | EXC NSInvalidArgumentException
+E ¦ %@ ¦ {"k" = 1, "b" = "x y", "c" = {1, 2}} (0) | {"b": "x y", "c": [1, 2], "k": 1}
+E ¦ %@ ¦ {"a b" = 1} (0) | {"a b": 1}
+K ¦ nums.@avg.self ¦ nil
+K ¦ nums.@avg.self ¦ D:-0.83333333333333333333333333333333333333
+K ¦ nums.@avg.self ¦ D:2.33333333333333333333333333333333333333
+P ¦ (a + b) * c == 20 ¦ (a + b) * c == 20 | YES
+P ¦ a + b * c == 14 ¦ a + (b * c) == 14 | YES
+P ¦ (a == 2) AND (b == 3) ¦ a == 2 AND b == 3 | YES
+P ¦ ((a == 2)) ¦ a == 2 | YES
+P ¦ a == 2 OR (b == 3 AND c == 4) ¦ a == 2 OR (b == 3 AND c == 4) | YES
+P ¦ NOT (a == 2) OR b == 3 ¦ (NOT a == 2) OR b == 3 | YES
+P ¦ TRUEPREDICATE ¦ TRUEPREDICATE | YES
+P ¦ FALSEPREDICATE ¦ FALSEPREDICATE | NO
+P ¦ TRUEPREDICATE AND a == 2 ¦ TRUEPREDICATE AND a == 2 | YES
+P ¦ a == 2 OR FALSEPREDICATE ¦ a == 2 OR FALSEPREDICATE | YES
+P ¦ truepredicate ¦ TRUEPREDICATE | YES
+P ¦ a == 2 and b == 3 or not c == 4 ¦ (a == 2 AND b == 3) OR (NOT c == 4) | YES
+P ¦ a <> 3 ¦ a != 3 | YES
+P ¦ a == 0x10 ¦ a == 16 | NO
+P ¦ a == 07 ¦ a == 7 | NO
+P ¦ a == 0b101 ¦ a == 0 | NO
+P ¦ a == 0o17 ¦ a == 0 | NO
+P ¦ name == 'Ana' ¦ name == "Ana" | YES
+P ¦ name == 'it''s' ¦ EXC NSInvalidArgumentException
+P ¦ a == 5 % 3 ¦ EXC NSInvalidArgumentException
+P ¦ #SELF == 1 ¦ #SELF == 1 | NO
+P ¦ in.x == 5 ¦ EXC NSInvalidArgumentException
+P ¦ in.#x == 5 ¦ EXC NSInvalidArgumentException
+P ¦ %K == 2 ¦ #AND == 2 | NO
+P ¦ %K.v == 1 ¦ items.v == 1 | NO
+P ¦ ANY items.v > 2 ¦ ANY items.v > 2 | YES
+P ¦ ALL items.v > 2 ¦ ALL items.v > 2 | NO
+P ¦ NONE items.v > 5 ¦ NOT ANY items.v > 5 | YES
+P ¦ SOME items.v == 1 ¦ ANY items.v == 1 | YES
+P ¦ items[FIRST].v == 1 ¦ items[FIRST].v == 1 | YES
+P ¦ d["k"] == 7 ¦ d["k"] == 7 | YES
+P ¦ SELF.name == 'Ana' ¦ name == "Ana" | YES
+P ¦ name LIKE 'A?a' ¦ name LIKE "A?a" | YES
+P ¦ t LIKE 'a\\*b\\?c' ¦ t LIKE "a\\*b\\?c" | YES
+P ¦ t LIKE 'a\\*b?c' ¦ t LIKE "a\\*b?c" | YES
+P ¦ name IN[c] {'ana'} ¦ name IN[c] {"ana"} | NO
+P ¦ name ENDSWITH[c] 'NA' ¦ name ENDSWITH[c] "NA" | YES
+P ¦ a == %s ¦ a == "2" | NO
+P ¦ a == %i ¦ a == 2 | YES
+P ¦ a == %ld ¦ a == 2 | YES
+P ¦ a == %lu ¦ a == 2 | YES
+P ¦ a == %lld ¦ a == 2 | YES
+P ¦ a == %lf ¦ a == 2 | YES
+P ¦ a == %g ¦ a == 2.5 | NO
+P ¦ name == '%@' ¦ name == "%@" | NO
+P ¦ name == %@ ¦ name == <null> | NO
+P ¦ $x.v == 1 ¦ $x.v == 1 | EXC NSInvalidArgumentException
+P ¦ SUBQUERY(items, $i, $i.v == 3).@count == 1 ¦ SUBQUERY(items, $i, $i.v == 3).@count == 1 | YES
+P ¦ a == ¦ EXC NSInvalidArgumentException
+P ¦ == 2 ¦ EXC NSInvalidArgumentException
+P ¦ a == 2) ¦ EXC NSInvalidArgumentException
+P ¦ (a == 2 ¦ EXC NSInvalidArgumentException
+P ¦ a BETWEEN {1} ¦ a BETWEEN {1} | EXC NSInvalidArgumentException
+E ¦ a + b * c ¦ a + (b * c) (4) | 14
+E ¦ (a + b) * c ¦ (a + b) * c (4) | 20
+E ¦ a - (b - c) ¦ a - (b - c) (4) | 3
+E ¦ a * (b / c) ¦ a * (b / c) (4) | 0
+E ¦ -a ¦ 0 - a (4) | -2
+E ¦ -(a) ¦ 0 - a (4) | -2
+E ¦ 2 ** -2 ¦ 2 ** -2 (4) | 0.25
+E ¦ items[LAST].v ¦ items[LAST].v (4) | 3
+E ¦ items.v ¦ items.v (3) | [1, 3]
+E ¦ items[0] ¦ items[0] (4) | {"v": 1}
+E ¦ items[9] ¦ items[9] (4) | EXC NSRangeException
+E ¦ $x.y ¦ $x.y (4) | EXC NSInvalidArgumentException
+E ¦ d.k + 1 ¦ d.k + 1 (4) | 8
+E ¦ CAST(%f, 'NSDate') ¦ CAST(500.000000, "NSDate") (0) | date:978307700
+E ¦ CAST(-978307200, 'NSDate') ¦ CAST(-978307200.000000, "NSDate") (0) | date:0
+E ¦ SUBQUERY({1, 2, 3}, $n, $n > 1) ¦ SUBQUERY({1, 2, 3}, $n, $n > 1) (13) | [2, 3]
+E ¦ {1, 2} UNION {} ¦ {1, 2} UNION {} (5) | set[1, 2]
+E ¦ ANYKEY ¦ ANYKEY (15) | EXC NSInvalidArgumentException
+E ¦ count:({}) ¦ count:({}) (4) | 0
+E ¦ max:({}) ¦ max:({}) (4) | EXC NSInvalidArgumentException
+E ¦ mode:({}) ¦ mode:({}) (4) | EXC NSInvalidArgumentException
+E ¦ stddev:({2, 4, 4, 4, 5, 5, 7, 9}) ¦ stddev:({2, 4, 4, 4, 5, 5, 7, 9}) (4) | 2
+E ¦ median:({}) ¦ median:({}) (4) | EXC NSRangeException
+E ¦ sum:(name) ¦ sum:(name) (4) | EXC NSInvalidArgumentException
+E ¦ uppercase:(3) ¦ uppercase:(3) (4) | EXC NSInvalidArgumentException
+E ¦ average:({1, 'a'}) ¦ average:({1, "a"}) (4) | EXC NSInvalidArgumentException
+E ¦ 'a' + 1 ¦ "a" + 1 (4) | EXC NSInvalidArgumentException
+E ¦ TRUE + 1 ¦ 1 + 1 (4) | EXC NSInvalidArgumentException
+E ¦ a / 0 ¦ a / 0 (4) | 0
+E ¦ 2.0 / 0 ¦ 2 / 0 (4) | inf
+E ¦ 0 / 0.0 ¦ 0 / 0 (4) | nan
+E ¦ 9223372036854775807 ¦ 9223372036854775807 (0) | 9.2233720368547758e+18
+E ¦ 1e400 ¦ inf (0) | inf
+E ¦ bitwiseAnd:with:(6.9, 3) ¦ 6.9 & 3 (4) | 2
+E ¦ leftshift:by:(1, 62) ¦ 1 << 62 (4) | 4.6116860184273879e+18
+E ¦ abs:(-9) ¦ abs:(-9) (4) | 9
+E ¦ modulus:by:(7, 0) ¦ modulus:by:(7, 0) (4) | 0

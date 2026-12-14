@@ -276,7 +276,6 @@ E ¦ CAST('2.5', 'NSNumber')
 E ¦ CAST(name, 'NSString')
 E ¦ CAST('x', 'NSNumber')
 E ¦ TERNARY(b == YES, name, 'no')
-E ¦ FIRST
 E ¦ SELF.name
 E ¦ SELF.@count
 E ¦ name.@count
@@ -341,3 +340,110 @@ U ¦ s.@distinctUnionOfSets.n
 U ¦ arr.@distinctUnionOfSets.l
 K ¦ o.@count
 K ¦ o.@max.v
+O ¦ {"nada":null,"name":"a","i":1}
+K ¦ nada.x
+K ¦ nada.@count
+V ¦ {"a":1}
+S ¦ name == $who
+S ¦ name == $a
+V ¦ {}
+S ¦ name == $a AND SUBQUERY(x, $y, $y == $z).@count > 0
+E ¦ %@ ¦ [{"k": 1, "b": "x y", "c": [1,2]}]
+E ¦ %@ ¦ [{"a b": 1}]
+K ¦ nums.@avg.self
+O ¦ {"nums":[-1,-1,-0.5]}
+K ¦ nums.@avg.self
+O ¦ {"nums":[2,2,3]}
+K ¦ nums.@avg.self
+# gramática e texto
+O ¦ {"a":2,"b":3,"c":4,"name":"Ana","items":[{"v":1},{"v":3}],"d":{"k":7},"in":{"x":5},"t":"a*b?c"}
+P ¦ (a + b) * c == 20
+P ¦ a + b * c == 14
+P ¦ (a == 2) AND (b == 3)
+P ¦ ((a == 2))
+P ¦ a == 2 OR (b == 3 AND c == 4)
+P ¦ NOT (a == 2) OR b == 3
+P ¦ TRUEPREDICATE
+P ¦ FALSEPREDICATE
+P ¦ TRUEPREDICATE AND a == 2
+P ¦ a == 2 OR FALSEPREDICATE
+P ¦ truepredicate
+P ¦ a == 2 and b == 3 or not c == 4
+P ¦ a <> 3
+P ¦ a == 0x10
+P ¦ a == 07
+P ¦ a == 0b101
+P ¦ a == 0o17
+P ¦ name == 'Ana'
+P ¦ name == 'it''s'
+P ¦ a == 5 % 3
+P ¦ #SELF == 1
+P ¦ in.x == 5
+P ¦ in.#x == 5
+P ¦ %K == 2 ¦ ["AND"]
+P ¦ %K.v == 1 ¦ ["items"]
+P ¦ ANY items.v > 2
+P ¦ ALL items.v > 2
+P ¦ NONE items.v > 5
+P ¦ SOME items.v == 1
+P ¦ items[FIRST].v == 1
+P ¦ d["k"] == 7
+P ¦ SELF.name == 'Ana'
+P ¦ name LIKE 'A?a'
+P ¦ t LIKE 'a\\*b\\?c'
+P ¦ t LIKE 'a\\*b?c'
+P ¦ name IN[c] {'ana'}
+P ¦ name ENDSWITH[c] 'NA'
+P ¦ a == %s ¦ ["2"]
+P ¦ a == %i ¦ [2]
+P ¦ a == %ld ¦ [2]
+P ¦ a == %lu ¦ [2]
+P ¦ a == %lld ¦ [2]
+P ¦ a == %lf ¦ [2]
+P ¦ a == %g ¦ [2.5]
+P ¦ name == '%@' ¦ []
+P ¦ name == %@ ¦ [null]
+P ¦ $x.v == 1
+P ¦ SUBQUERY(items, $i, $i.v == 3).@count == 1
+P ¦ a ==
+P ¦ == 2
+P ¦ a == 2)
+P ¦ (a == 2
+P ¦ a BETWEEN {1}
+E ¦ a + b * c
+E ¦ (a + b) * c
+E ¦ a - (b - c)
+E ¦ a * (b / c)
+E ¦ -a
+E ¦ -(a)
+E ¦ 2 ** -2
+E ¦ items[LAST].v
+E ¦ items.v
+E ¦ items[0]
+E ¦ items[9]
+E ¦ $x.y
+E ¦ d.k + 1
+E ¦ CAST(%f, 'NSDate') ¦ [500]
+E ¦ CAST(-978307200, 'NSDate')
+E ¦ SUBQUERY({1, 2, 3}, $n, $n > 1)
+E ¦ {1, 2} UNION {}
+E ¦ ANYKEY
+E ¦ count:({})
+E ¦ max:({})
+E ¦ mode:({})
+E ¦ stddev:({2, 4, 4, 4, 5, 5, 7, 9})
+E ¦ median:({})
+E ¦ sum:(name)
+E ¦ uppercase:(3)
+E ¦ average:({1, 'a'})
+E ¦ 'a' + 1
+E ¦ TRUE + 1
+E ¦ a / 0
+E ¦ 2.0 / 0
+E ¦ 0 / 0.0
+E ¦ 9223372036854775807
+E ¦ 1e400
+E ¦ bitwiseAnd:with:(6.9, 3)
+E ¦ leftshift:by:(1, 62)
+E ¦ abs:(-9)
+E ¦ modulus:by:(7, 0)

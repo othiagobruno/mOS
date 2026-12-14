@@ -227,15 +227,44 @@ static int is_copyable(id v) {
     return 0;
 }
 static void restore(id o, id d, int pb);
+/* a lista de chaves do init: um trecho por argumento, separado por vírgula; "a|b" grava o argumento nas duas
+ * propriedades; "<copy" copia as propriedades do objeto recebido; os trechos "=prop:t:valor" depois dos argumentos são
+ * os escalares que o init sempre põe (medidos no host: INHomeAttributeValue initWithLimitValue: deixa type = 5) */
+static const char *next_seg(const char *k, char *out, size_t cap) {
+    size_t m = 0;
+    while (*k && *k != ',') { if (m + 1 < cap) out[m++] = *k; k++; }
+    out[m] = 0;
+    return *k == ',' ? k + 1 : k;
+}
+static void put_all(id o, const char *seg, id val) {
+    char key[96];
+    while (*seg) {
+        size_t m = 0;
+        while (*seg && *seg != '|') { if (m + 1 < sizeof key) key[m++] = *seg; seg++; }
+        key[m] = 0;
+        if (*seg == '|') seg++;
+        if (m) put(o, key, val);
+    }
+}
+static void put_const(id o, const char *seg) {
+    char key[96];
+    size_t m = 0;
+    seg++;                                                       /* '=' */
+    while (*seg && *seg != ':') { if (m + 1 < sizeof key) key[m++] = *seg; seg++; }
+    key[m] = 0;
+    if (*seg != ':' || !seg[1] || seg[2] != ':') return;
+    char t = seg[1];
+    const char *num = seg + 3;
+    if (t == 'd') put(o, key, cx_num_d(strtod(num, 0)));
+    else if (t == 'B') put(o, key, num_b(strtol(num, 0, 10) != 0));
+    else put(o, key, cx_num_i(strtol(num, 0, 10)));
+}
 static void store_args(id o, const p5_meth_t *e, p5_arg_t *v, int n) {
     const char *k = e->key;
+    char seg[256];
     for (int i = 0; i < n && e->types[i]; i++) {
-        char key[160];
-        size_t m = 0;
-        while (*k && *k != ',' && m + 1 < sizeof key) key[m++] = *k++;
-        key[m] = 0;
-        if (*k == ',') k++;
-        if (!strcmp(key, "<copy")) { if (v[i].o) restore(o, cx_pb_bag(v[i].o), 0); continue; }
+        k = next_seg(k, seg, sizeof seg);
+        if (!strcmp(seg, "<copy")) { if (v[i].o) restore(o, cx_pb_bag(v[i].o), 0); continue; }
         id val = 0;
         int owned = 0;
         switch (e->types[i]) {
@@ -247,9 +276,13 @@ static void store_args(id o, const p5_meth_t *e, p5_arg_t *v, int n) {
         case 'd': val = cx_num_d(v[i].d); break;
         case 'f': val = cx_num_d((double)v[i].f); break;
         }
-        put(o, key, val);
+        put_all(o, seg, val);
         if (owned == 1) objc_release(val);
         else if (owned == 2) _Block_release(val);
+    }
+    while (*k) {
+        k = next_seg(k, seg, sizeof seg);
+        if (seg[0] == '=') put_const(o, seg);
     }
 }
 static id p5_init(id s, SEL c, p5_arg_t *v, int n) {

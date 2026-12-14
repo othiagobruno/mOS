@@ -216,36 +216,20 @@ GLYPH(list) {
 }
 
 void glyph_wifi(surface_t *s, int x, int y, int sz, u32 c, int bars) {
-    /* três faixas concêntricas de 90°, todas com a mesma espessura e o mesmo vão:
-     * embaixo um leque cheio (setor de círculo, cantos arredondados), em cima dois
-     * arcos de ponta redonda. As faixas que faltam ficam apagadas. */
-    const float cx = 8, cy = 13.4f;
-    const float T = 2.0f, G = 1.5f, r0 = 3.4f;               /* espessura, vão, raio do leque */
-    const float k = T / (16 * 0.09f);                          /* peso que dá T unidades de grade */
+    /* três barras, como no macOS: uma bolinha embaixo e dois arcos de 90° em volta
+     * dela, com a mesma espessura e o mesmo vão; as barras que faltam ficam apagadas */
+    const float cx = 8, cy = 12.6f;
+    const float T = 1.9f, G = 1.7f, rd = 1.9f;                /* espessura, vão, raio da bolinha */
     for (int pass = 0; pass < 2; pass++) {
         gpath_t g;
         gp_begin(&g, s, x, y, sz, pass ? WITH_ALPHA(c, C_A(c) * 70 / 255) : c);
+        gp_weight(&g, T / (16 * 0.09f));                       /* traço de T unidades de grade */
         bool drew = false;
         for (int i = 0; i < 3; i++) {
             bool lit = bars == 0 || i < bars;
             if (lit == (pass == 1)) continue;
-            if (i == 0) {
-                /* leque um pouco menor, contornado por um traço fino que arredonda os cantos */
-                const float rr = r0 - 0.4f;
-                float w[2 * 9];
-                int n = 0;
-                w[n++] = cx; w[n++] = cy - 0.55f;
-                for (int j = 0; j <= 7; j++) {
-                    float a = (225 + j * (90.0f / 7)) * PI_F / 180;
-                    w[n++] = cx + rr * fcos(a); w[n++] = cy + rr * fsin(a);
-                }
-                gp_poly(&g, w, n / 2);
-                gp_weight(&g, 0.8f / (16 * 0.09f));
-                gp_path(&g, w, n / 2, true);
-            } else {
-                gp_weight(&g, k);
-                gp_arc(&g, cx, cy, r0 + G + T / 2 + (i - 1) * (T + G), 225, 315);
-            }
+            if (i == 0) gp_disc(&g, cx, cy, rd);
+            else gp_arc(&g, cx, cy, rd + G + T / 2 + (i - 1) * (T + G), 225, 315);
             drew = true;
         }
         if (drew) gp_end(&g);

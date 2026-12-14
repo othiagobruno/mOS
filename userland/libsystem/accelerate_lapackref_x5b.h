@@ -297,6 +297,7 @@ static long x5_sytf(int modo, int rk, int up, int herm, long n, cd *A, long lda,
 }
 
 /* ---------------------------------------------------------------- soluções */
+static long x5_iabs(long v) { return v < 0 ? -v : v; }
 /* bloco 2 x 2 [d1 u; l d2] x = b (fórmula da referência, escalada pelos fora da diagonal) */
 static void x5_d2(cd d1, cd d2, cd u, cd l, cd *b1, cd *b2) {
     cd akm1 = cdv(d1, u), ak = cdv(d2, l), den = cmul(akm1, ak) - 1, bkm1 = cdv(*b1, u), bk = cdv(*b2, l);
@@ -390,8 +391,8 @@ static void x5_sytrs_pf(int up, int herm, int rook, long n, long nr, const cd *A
 /* formato rk: A = P U D U^T P^T (ou L), D fora da diagonal em E */
 static void x5_sytrs3(int up, int herm, long n, long nr, const cd *A, long lda, const cd *E, const long *piv, cd *B, long ldb) {
     int md = herm ? 2 : 1;
-    if (up) for (long k = n - 1; k >= 0; k--) { long kp = labs(piv[k]) - 1; if (kp != k) zswapr(nr, &B[k], ldb, &B[kp], ldb); }
-    else for (long k = 0; k < n; k++) { long kp = labs(piv[k]) - 1; if (kp != k) zswapr(nr, &B[k], ldb, &B[kp], ldb); }
+    if (up) for (long k = n - 1; k >= 0; k--) { long kp = x5_iabs(piv[k]) - 1; if (kp != k) zswapr(nr, &B[k], ldb, &B[kp], ldb); }
+    else for (long k = 0; k < n; k++) { long kp = x5_iabs(piv[k]) - 1; if (kp != k) zswapr(nr, &B[k], ldb, &B[kp], ldb); }
     ztrsm_l(up, 0, 1, n, nr, A, lda, B, ldb);
     if (up) {
         long i = n - 1;
@@ -417,8 +418,8 @@ static void x5_sytrs3(int up, int herm, long n, long nr, const cd *A, long lda, 
         }
     }
     ztrsm_l(up, md, 1, n, nr, A, lda, B, ldb);
-    if (up) for (long k = 0; k < n; k++) { long kp = labs(piv[k]) - 1; if (kp != k) zswapr(nr, &B[k], ldb, &B[kp], ldb); }
-    else for (long k = n - 1; k >= 0; k--) { long kp = labs(piv[k]) - 1; if (kp != k) zswapr(nr, &B[k], ldb, &B[kp], ldb); }
+    if (up) for (long k = 0; k < n; k++) { long kp = x5_iabs(piv[k]) - 1; if (kp != k) zswapr(nr, &B[k], ldb, &B[kp], ldb); }
+    else for (long k = n - 1; k >= 0; k--) { long kp = x5_iabs(piv[k]) - 1; if (kp != k) zswapr(nr, &B[k], ldb, &B[kp], ldb); }
 }
 
 /* ---------------------------------------------------------------- entradas: fatoração */
@@ -526,7 +527,7 @@ static void x5_tri(int k, int w, void **a, int herm, int fmt, int extra, const c
     long n = NI(1), lda = NI(3);
     CK(u != 'U' && u != 'L', nm, 1); CK(n < 0, nm, 2); CK(lda < MAX(1, n), nm, 4);
     if (extra == 1) {                                   /* xSYTRI_3: lwork */
-        long lw = NI(ip + 2), nb = 64;
+        long lw = NI(ip + 2), nb = 1;   /* ILAENV não conhece xSYTRI_3: NB = 1 */
         double lwk = n == 0 ? 1 : (double)(n + nb + 1) * (nb + 3);
         CK(lw < lwk && lw != -1, nm, 8);
         if (lw == -1) { wq(k, a[ip + 1], lwk); return; }
@@ -881,8 +882,8 @@ static void x5_lasyf_aa_e(int k, int w, void **a, int herm) {
     int up = CH(0) == 'U';
     long j1 = NI(1), m = NI(2), nb = NI(3), lda = NI(5), ldh = NI(8);
     if (m <= 0 || nb <= 0) return;
-    /* A tocada: (j1 - 1 + m) x m no superior (linhas deslocadas) e m x (j1 - 1 + m) no inferior */
-    long ra = up ? m + j1 : m, ca = up ? m : m + j1;
+    /* região tocada: (j1 - 1 + m) x m no superior e m x (j1 - 1 + m) no inferior */
+    long ra = up ? m + j1 - 1 : m, ca = up ? m : m + j1 - 1;
     cd *A = ldm(k, a[4], lda, ra, ca), *H = ldm(k, a[7], ldh, m, nb), *wk = zal(m);
     long *p = ldpiv(VI(6), m);
     if (A && H && wk && p) {
