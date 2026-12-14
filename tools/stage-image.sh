@@ -132,6 +132,11 @@ if [ -d "$SRC/Frameworks" ]; then
                 cp -fL "$fwdir/Versions/$cur/$rel" "$vd/$rel"
             done
             [ -f "$fwdir/Versions/$cur/$fw" ] && python3 "$ROOT/tools/extrair-framework.py" --copiar "$fwdir/Versions/$cur/$fw" "$vd/$fw"
+            # o nome original da versão e o Current viram links do mOS para A: o caminho que o dyld e o NSBundle dão ao
+            # app (Versions/157.0.8103.39/...) existe de verdade, e quem recorta o caminho (o Chromium acha a pasta do
+            # framework pela posição de Versions/<versão> na string) não sai da faixa
+            printf '#mOS-link:A' > "$DST/Frameworks/$fw.framework/Versions/$cur"
+            printf '#mOS-link:A' > "$DST/Frameworks/$fw.framework/Versions/Current"
         fi
         # Libraries da versão (o Electron abre X.framework/Libraries/libGLESv2.dylib, libEGL, libffmpeg e
         # libvk_swiftshader): vai para Versions/A, e o link do topo vira um link do mOS (o FAT não tem links; o walk
