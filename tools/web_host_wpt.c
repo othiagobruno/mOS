@@ -43,8 +43,8 @@ static surface_t *wpt_render(const char *rel, int w, int h) {
 
 static int iabs(int v) { return v < 0 ? -v : v; }
 
-/* quadros iguais com tolerância pequena de cor (anti-serrilhado do texto) */
-static bool same(surface_t *a, surface_t *b) {
+/* pixels diferentes, com tolerância pequena de cor (anti-serrilhado do texto) */
+static int ndiff(surface_t *a, surface_t *b) {
     int diff = 0;
     for (int y = 0; y < a->h; y++)
         for (int x = 0; x < a->w; x++) {
@@ -53,7 +53,7 @@ static bool same(surface_t *a, surface_t *b) {
                 d2 = iabs((int)((p >> 16) & 255) - (int)((q >> 16) & 255));
             if (d0 > 8 || d1 > 8 || d2 > 8) diff++;
         }
-    return diff == 0;
+    return diff;
 }
 
 WEB_HOST_CASE(wpt_reftests) {
@@ -85,7 +85,8 @@ WEB_HOST_CASE(wpt_reftests) {
         }
         if (nf == 3) {
             surface_t *a = wpt_render(t, 800, 600), *b = wpt_render(r, 800, 600);
-            bool pass = a && b && (same(a, b) == !strcmp(op, "=="));
+            int nd = a && b ? ndiff(a, b) : -1;
+            bool pass = a && b && ((nd == 0) == !strcmp(op, "=="));
             if (getenv("WPT_PPM") && a && b && !pass) {
                 char pth[600];
                 snprintf(pth, sizeof pth, "%s/%d-t.ppm", getenv("WPT_PPM"), tot);
@@ -97,7 +98,7 @@ WEB_HOST_CASE(wpt_reftests) {
             if (b) surface_free(b);
             tot++;
             ok += pass;
-            if (out) { char l[900]; snprintf(l, sizeof l, "%s %d %s\n", pass ? "PASSA" : "FALHA", tot - 1, t); host_append_file(out, l); }
+            if (out) { char l[900]; snprintf(l, sizeof l, "%s %d %s %d\n", pass ? "PASSA" : "FALHA", tot - 1, t, nd); host_append_file(out, l); }
         }
         line = nl ? nl + 1 : NULL;
     }

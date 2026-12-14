@@ -1503,13 +1503,83 @@ static void layout_lines(lay_t *L, box_t *lb, int x, int y, int W, style_t *cst)
 }
 
 /* ============================================================ blocos */
-static int collapse_m(int a, int b) {
-    if (a >= 0 && b >= 0) return MAX(a, b);
-    if (a < 0 && b < 0) return MIN(a, b);
-    return a + b;
+static int layout_table(lay_t *L, box_t *t, int x, int y, int cw);
+
+/* ------------------------------------------------------------ colapso de margens (CSS 2.1, 8.3.1)
+ * Um conjunto de margens adjacentes vale a maior positiva mais a menor negativa. A margem de cima de um bloco sem
+ * borda nem padding em cima colapsa com a do primeiro filho; a de baixo, com a do último quando a altura é automática;
+ * um bloco vazio deixa as duas margens dele colapsarem juntas, e com as dos vizinhos. */
+typedef struct { int p, n; } mset_t;
+static mset_t ms_of(int m) { mset_t r = { m > 0 ? m : 0, m < 0 ? m : 0 }; return r; }
+static mset_t ms_join(mset_t a, mset_t b) { mset_t r = { MAX(a.p, b.p), MIN(a.n, b.n) }; return r; }
+static int ms_val(mset_t a) { return a.p + a.n; }
+
+static bool mc_auto_h(style_t *st) {
+    return st->height.u != U_PX && st->height.u != U_PCT && !(st->min_h.u == U_PX && st->min_h.v > 0);
+}
+static bool mc_top(box_t *b) { return b->kind == B_BLOCK && !is_bfc(b) && b->b[0] == 0 && b->p[0] == 0 && !b->st->clear; }
+static bool mc_bottom(box_t *b) { return b->kind == B_BLOCK && !is_bfc(b) && b->b[2] == 0 && b->p[2] == 0 && mc_auto_h(b->st); }
+
+static bool lines_empty(box_t *b) {
+    for (int i = 0; i < b->nitems; i++) if (b->items[i].kind != IT_SPACE && b->items[i].kind != IT_ANCHOR) return false;
+    return true;
 }
 
-static int layout_table(lay_t *L, box_t *t, int x, int y, int cw);
+/* bloco sem conteúdo no fluxo e sem nada que separe as margens de cima e de baixo */
+static bool mc_empty(box_t *b, int cw, int depth) {
+    if (b->kind == B_LINES) return lines_empty(b);
+    if (b->kind != B_BLOCK || depth > 64) return false;
+    metrics(b, cw);
+    if (!mc_top(b) || !mc_bottom(b) || b->b[2] != 0 || b->p[2] != 0) return false;
+    for (box_t *k = b->first; k; k = k->next) {
+        if (k->abspos || k->flt) continue;
+        if (!mc_empty(k, cw, depth + 1)) return false;
+    }
+    return true;
+}
+
+static mset_t m_bottom(box_t *c, int cw, int depth);
+
+/* margem de cima efetiva: a do bloco com as dos primeiros filhos que colapsam com ela */
+static mset_t m_top(box_t *c, int cw, int depth) {
+    if (c->kind == B_LINES) return ms_of(0);
+    metrics(c, cw);
+    mset_t r = ms_of((int)c->m[0]);
+    if (depth > 64 || !mc_top(c)) return r;
+    int icw = MAX(0, cw - hz(c) - (int)(c->m[1] + c->m[3]));
+    for (box_t *k = c->first; k; k = k->next) {
+        if (k->abspos || k->flt) continue;
+        if (k->kind == B_LINES) { if (lines_empty(k)) continue; return r; }
+        r = ms_join(r, m_top(k, icw, depth + 1));
+        if (!mc_empty(k, icw, depth + 1)) return r;
+        r = ms_join(r, m_bottom(k, icw, depth + 1));
+    }
+    return r;
+}
+
+/* margem de baixo efetiva: a do bloco com as dos últimos filhos que colapsam com ela */
+static mset_t m_bottom(box_t *c, int cw, int depth) {
+    if (c->kind == B_LINES) return ms_of(0);
+    metrics(c, cw);
+    mset_t r = ms_of((int)c->m[2]);
+    if (depth > 64 || !mc_bottom(c)) return r;
+    int icw = MAX(0, cw - hz(c) - (int)(c->m[1] + c->m[3]));
+    box_t *ks[64];
+    int nk = 0;
+    for (box_t *k = c->first; k; k = k->next) {
+        if (k->abspos || k->flt) continue;
+        if (nk == 64) memmove(ks, ks + 32, sizeof(box_t *) * 32), nk = 32;   /* só os últimos importam */
+        ks[nk++] = k;
+    }
+    while (nk > 0) {
+        box_t *k = ks[--nk];
+        if (k->kind == B_LINES) { if (lines_empty(k)) continue; return r; }
+        r = ms_join(r, m_bottom(k, icw, depth + 1));
+        if (!mc_empty(k, icw, depth + 1)) return r;
+        r = ms_join(r, m_top(k, icw, depth + 1));
+    }
+    return r;
+}
 
 /* guarda uma caixa fora do fluxo com a posição estática (relativa ao pai, que ainda pode ser deslocado) */
 static void abs_defer(lay_t *L, box_t *parent, box_t *c, int x, int y) {
@@ -1528,27 +1598,39 @@ static void abs_defer(lay_t *L, box_t *parent, box_t *c, int x, int y) {
 }
 
 static int layout_children(lay_t *L, box_t *b, int cx, int cy, int cw, int *obp) {
-    int y = cy, prev_mb = 0, ob = cy;
-    bool first = true;
+    int y = cy, ob = cy;
+    mset_t pend = { 0, 0 };          /* margens adjacentes ainda não aplicadas */
+    bool absorb = mc_top(b);         /* as margens do começo já foram somadas à do próprio b, lá no pai */
     for (box_t *c = b->first; c; c = c->next) {
-        if (c->abspos) { abs_defer(L, b, c, cx, y + (prev_mb > 0 ? prev_mb : 0)); continue; }
+        int pv = absorb ? 0 : ms_val(pend);
+        if (c->abspos) { abs_defer(L, b, c, cx, y + (pv > 0 ? pv : 0)); continue; }
         if (c->flt) {
-            place_float(L, c, y + (prev_mb > 0 ? prev_mb : 0), cx, cw);
+            place_float(L, c, y + (pv > 0 ? pv : 0), cx, cw);
             ob = MAX(ob, c->ob);
             continue;
         }
         if (c->kind == B_LINES) {
-            y += prev_mb;
-            prev_mb = 0;
+            if (lines_empty(c)) { layout_lines(L, c, cx, y + (pv > 0 ? pv : 0), cw, b->st); ob = MAX(ob, c->ob); continue; }
+            y += pv;
+            pend = ms_of(0);
+            absorb = false;
             layout_lines(L, c, cx, y, cw, b->st);
             y += c->h;
             ob = MAX(ob, c->ob);
-            first = false;
             continue;
         }
         metrics(c, cw);
-        int mt = (int)c->m[0];
-        y += first ? mt : collapse_m(prev_mb, mt);
+        mset_t mtop = m_top(c, cw, 0);
+        if (mc_empty(c, cw, 0)) {
+            /* bloco vazio: as margens passam por ele; a caixa fica onde estaria a borda de cima */
+            pend = ms_join(pend, ms_join(mtop, m_bottom(c, cw, 0)));
+            int w = used_width(L, c, cw, c->inline_block);
+            layout_block(L, c, cx + (int)c->m[3], y + (absorb ? 0 : ms_val(ms_join(ms_of(pv), mtop))), w);
+            ob = MAX(ob, c->ob);
+            continue;
+        }
+        y += absorb ? 0 : ms_val(ms_join(pend, mtop));
+        absorb = false;
         if (c->st->clear && L->nfl > L->flo) { int cb = fl_bottom(L, c->st->clear); if (cb > y) y = cb; }
         /* bloco com contexto próprio (tabela, overflow, flow-root, imagem) não passa por baixo dos floats: fica ao lado */
         int bx = cx, bw = cw;
@@ -1578,11 +1660,11 @@ static int layout_children(lay_t *L, box_t *b, int cx, int cy, int cw, int *obp)
         }
         layout_block(L, c, cx + ml, y, w);
         y += c->h;
-        prev_mb = (int)c->m[2];
+        pend = m_bottom(c, cw, 0);
         ob = MAX(ob, c->ob);
-        first = false;
     }
-    y += prev_mb > 0 ? prev_mb : 0;
+    /* a margem de baixo do último filho fica dentro de b, a não ser que colapse com a do próprio b */
+    if (!absorb && !mc_bottom(b)) { int pv = ms_val(pend); y += pv > 0 ? pv : 0; }
     *obp = ob;
     return y - cy;
 }
