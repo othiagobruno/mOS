@@ -1142,27 +1142,28 @@ void ui_draw_tooltip(ui_t *u) {
 
 /* ------------------------------------------------------------ popover (painel com seta, ancorado num controle) */
 rect_t ui_popover_frame(ui_t *u, rect_t anchor, int w, int h) {
-    int arrow = 8;
+    /* kit do macOS 27 (Popovers): raio 20, seta de ~10 pt, contorno preto a 6% (branco a 10% no escuro) */
+    int arrow = 10;
     int x = CLAMP(anchor.x + anchor.w / 2 - w / 2, 6, u->cw - w - 6);
     bool below = anchor.y + anchor.h + arrow + h + 6 <= u->ch || anchor.y - arrow - h < 6;
     int y = below ? anchor.y + anchor.h + arrow + 2 : anchor.y - arrow - 2 - h;
     rect_t r = rect_make(x, y, w, h);
     u32 bg = T.dark ? RGB(44, 44, 48) : RGB(255, 255, 255);
-    gfx_shadow(u->s, r.x, r.y, r.w, r.h, 12, 22, T.dark ? 150 : 60, 8);
-    gfx_round_rect(u->s, r.x - 0.5f, r.y - 0.5f, r.w + 1, r.h + 1, 12.5f, T.dark ? RGBA(255, 255, 255, 30) : RGBA(0, 0, 0, 30));
-    float ax = CLAMP(anchor.x + anchor.w / 2.0f, r.x + 18.0f, r.x + r.w - 18.0f);
+    gfx_shadow(u->s, r.x, r.y, r.w, r.h, 20, 22, T.dark ? 150 : 60, 8);
+    gfx_round_rect(u->s, r.x - 0.5f, r.y - 0.5f, r.w + 1, r.h + 1, 20.5f, T.dark ? RGBA(255, 255, 255, 26) : RGBA(0, 0, 0, 16));
+    float ax = CLAMP(anchor.x + anchor.w / 2.0f, r.x + 26.0f, r.x + r.w - 26.0f);
     if (below) {
         float t1[] = {ax - arrow - 1, r.y + 0.5f, ax + arrow + 1, r.y + 0.5f, ax, r.y - arrow - 1.0f};
-        gfx_polygon(u->s, t1, 3, T.dark ? RGBA(255, 255, 255, 30) : RGBA(0, 0, 0, 30));
+        gfx_polygon(u->s, t1, 3, T.dark ? RGBA(255, 255, 255, 26) : RGBA(0, 0, 0, 16));
         float t2[] = {ax - arrow, r.y + 1.0f, ax + arrow, r.y + 1.0f, ax, r.y - arrow + 0.0f};
         gfx_polygon(u->s, t2, 3, bg);
     } else {
         float t1[] = {ax - arrow - 1, r.y + r.h - 0.5f, ax + arrow + 1, r.y + r.h - 0.5f, ax, r.y + r.h + arrow + 1.0f};
-        gfx_polygon(u->s, t1, 3, T.dark ? RGBA(255, 255, 255, 30) : RGBA(0, 0, 0, 30));
+        gfx_polygon(u->s, t1, 3, T.dark ? RGBA(255, 255, 255, 26) : RGBA(0, 0, 0, 16));
         float t2[] = {ax - arrow, r.y + r.h - 1.0f, ax + arrow, r.y + r.h - 1.0f, ax, r.y + r.h + arrow + 0.0f};
         gfx_polygon(u->s, t2, 3, bg);
     }
-    gfx_round_rect(u->s, r.x, r.y, r.w, r.h, 12, bg);
+    gfx_round_rect(u->s, r.x, r.y, r.w, r.h, 20, bg);
     return r;
 }
 

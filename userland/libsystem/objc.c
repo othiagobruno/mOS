@@ -112,10 +112,13 @@ u32 cx_instance_size(cx_class_t *c) { cx_rw_t *rw = rw_of(c); return rw ? rw->si
  * Com realloc, o Method velho apontava para o bloco liberado; a escrita nele caía na alocação de outra classe que
  * recebeu o bloco (o WhatsApp via os 74 métodos do WAPropertiesStore virarem lixo). Como no libobjc, Method fica
  * estável: o vetor velho continua vivo (no máximo dobra a memória das listas). */
+void *mmap(void *a, unsigned long n, int prot, int flags, int fd, long off);
 static void add_meth(cx_rw_t *rw, SEL sel, IMP imp, const char *types) {
     if (rw->nm == rw->capm) {
         u32 cap = rw->capm ? rw->capm * 2 : 16;
-        cx_meth_t *n = malloc(cap * sizeof *n);
+        /* EXPERIMENTO: listas grandes fora do malloc (mmap), para ver se a lista é vítima de bloco do heap dado a dois donos */
+        cx_meth_t *n = cap >= 64 ? mmap(0, ((u64)cap * sizeof *n + 4095) & ~4095ULL, 3, 0x1002, -1, 0) : malloc(cap * sizeof *n);
+        if (n == (void *)-1) n = malloc(cap * sizeof *n);
         if (rw->nm) memcpy(n, rw->m, rw->nm * sizeof *n);
         __atomic_store_n(&rw->m, n, __ATOMIC_RELEASE);
         rw->capm = cap;

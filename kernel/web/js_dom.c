@@ -402,6 +402,7 @@ static void detach(node_t *n) {
 
 static void adopt_tree(node_t *n, doc_t *d, int depth);
 static void insert_before(node_t *par, node_t *n, node_t *ref) {
+    if (ref == n) ref = n->next;   /* antes de si mesmo: sem isso o detach deixaria ref solto e a lista em ciclo */
     detach(n);
     n->parent = par;
     if (!ref) {
@@ -4506,6 +4507,7 @@ static jsv do_insert(js_page_t *p, node_t *par, node_t *n, node_t *ref) {
     if (ref && ref->parent != par) return js_throw_dom("NotFoundError", "o nó de referência não é filho deste nó");
     const char *pe = pre_insert_err(par, n, ref);
     if (pe) return js_throw_dom("HierarchyRequestError", pe);
+    if (ref == n) ref = n->next;   /* DOM 4.2.3 "pre-insert", passo 3: antes de si mesmo = depois do irmão */
     if (is_frag(n)) {
         while (n->first) { node_t *c = n->first; insert_before(par, c, ref); after_insert(p, c); }
         return JS_UNDEF;
@@ -4570,10 +4572,37 @@ NATIVE(nd_replacechild) {
     if (!par) return JS_EXC;
     node_t *nw = arg_node(ARG(0), "replaceChild"), *old = nw ? arg_node(ARG(1), "replaceChild") : NULL;
     if (!old) return JS_EXC;
+    /* DOM 4.2.3 "replace": as validações nesta ordem */
+    if (par->type != N_DOC && par->type != N_ELEM) return js_throw_dom("HierarchyRequestError", "o pai não pode ter filhos");
+    if (nw == par || is_desc(par, nw)) return js_throw_dom("HierarchyRequestError", "o nó é ancestral do pai");
     if (old->parent != par) return js_throw_dom("NotFoundError", "o nó não é filho deste nó");
+    if (nw->type == N_DOC) return js_throw_dom("HierarchyRequestError", "um Document não pode ser inserido");
+    if (nw->type == N_TEXT && par->type == N_DOC) return js_throw_dom("HierarchyRequestError", "um Text não pode ser filho do Document");
+    if (nw->type == N_DOCTYPE && par->type != N_DOC) return js_throw_dom("HierarchyRequestError", "um DocumentType só pode ser filho do Document");
+    if (par->type == N_DOC) {
+        bool el_other = false, dt_other = false, dt_after = false, el_before = false;
+        for (node_t *c = par->first; c; c = c->next) {
+            if (c->type == N_ELEM && c != old) el_other = true;
+            if (c->type == N_DOCTYPE && c != old) dt_other = true;
+        }
+        for (node_t *c = old->next; c; c = c->next) if (c->type == N_DOCTYPE) dt_after = true;
+        for (node_t *c = par->first; c && c != old; c = c->next) if (c->type == N_ELEM) el_before = true;
+        const char *e = NULL;
+        if (is_frag(nw)) {
+            int ne = 0;
+            for (node_t *c = nw->first; c; c = c->next) { if (c->type == N_TEXT) e = "um Text não pode ser filho do Document"; if (c->type == N_ELEM) ne++; }
+            if (!e && ne > 1) e = "o Document só pode ter um elemento";
+            if (!e && ne == 1 && (el_other || dt_after)) e = "o Document já tem um elemento";
+        } else if (nw->type == N_ELEM && (el_other || dt_after)) e = "o Document já tem um elemento";
+        else if (nw->type == N_DOCTYPE && (dt_other || el_before)) e = "o DocumentType tem de vir antes do elemento e ser único";
+        if (e) return js_throw_dom("HierarchyRequestError", e);
+    }
     node_t *ref = old->next == nw ? nw->next : old->next;
-    detach(old);
-    TRYV(do_insert(p, par, nw, ref));
+    if (old != nw) detach(old);
+    if (is_frag(nw)) { while (nw->first) { node_t *c = nw->first; insert_before(par, c, ref); after_insert(p, c); } }
+    else { insert_before(par, nw, ref); after_insert(p, nw); }
+    if (par->type == N_DOC && nw->type == N_ELEM) { doc_t *dd = doc_for(p, par); if (dd && dd->root == par) dd->html = nw; }
+    page_dirty(p, par);
     return ARG(1);
 }
 

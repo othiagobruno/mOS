@@ -521,6 +521,39 @@ COMPUTE_PATCHES = [
 ]
 
 CORE_PATCHES = [
+    # requisitos dos protocolos que o SDK tem e os apps chamam pelo descritor do método: _preferenceValuesEqual (o
+    # grafo compara valores de preferência; padrão falso, verdadeiro só com Equatable e valores iguais) e
+    # _propertyStorageSize (padrão nil, como na Apple).
+    ('Data/Preference/PreferenceKey.swift',
+     '''    static var _isReadableByHost: Bool { get }
+}
+''',
+     '''    static var _isReadableByHost: Bool { get }
+
+    static func _preferenceValuesEqual(_ lhs: Value, _ rhs: Value) -> Bool
+}
+
+extension PreferenceKey {
+    public static func _preferenceValuesEqual(_ lhs: Value, _ rhs: Value) -> Bool { false }
+}
+
+extension PreferenceKey where Value: Equatable {
+    public static func _preferenceValuesEqual(_ lhs: Value, _ rhs: Value) -> Bool { lhs == rhs }
+}
+'''),
+    ('Data/DynamicProperty/DynamicProperty.swift',
+     '''    mutating func update()
+}
+''',
+     '''    mutating func update()
+
+    static var _propertyStorageSize: Int? { get }
+}
+
+extension DynamicProperty {
+    public static var _propertyStorageSize: Int? { nil }
+}
+'''),
     # o mOS é um Mac com AppKit: o convert_swift troca os(macOS) por false, e o idioma padrão do grafo caía em .nokit
     # (os StaticIf(idiom: .mac)/InterfaceIdiomPredicate<MacInterfaceIdiom> pegavam o ramo que não é do Mac, achado pela
     # frente compat na VM). O _CFMZEnabled (Catalyst) não existe no mOS: só o ramo do AppKit.

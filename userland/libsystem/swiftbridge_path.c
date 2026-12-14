@@ -198,7 +198,11 @@ typedef struct { double x0, y0, x1, y1; mask_t mk; int inverse; } clip_t;
 static clip_t clips[MAXCLIP];
 static int nclip, nmaskclip;
 #define MAXCAP 8
-static mask_t caps[MAXCAP];
+/* captura de máscara: caps[] é a extensão (o recorte no begin; limita o que entra), capbuf[] o buffer de fato, que
+   nasce e cresce só na caixa que recebeu cobertura. Antes o begin alocava e zerava o recorte inteiro (a janela, em
+   geral) a cada captura, e o end varria tudo: um shimmer com dezenas de máscaras por quadro prendia a thread
+   principal desenhando */
+static mask_t caps[MAXCAP], capbuf[MAXCAP];
 static int ncap;
 
 static void view_xf(double *m6) {   /* view -> pixels */
@@ -335,8 +339,42 @@ static int box_for(double x0, double y0, double x1, double y1, double margin, in
     return 1;
 }
 /* compõe a cobertura (já com recortes) na captura de máscara do topo: m = m + c*(1-m) */
+/* garante que o buffer da captura do topo cubra a caixa x0..x1 (já dentro da extensão); 0 sem memória */
+static int cap_grow(mask_t *m, int x0, int y0, int x1, int y1) {
+    if (m->m && x0 >= m->x && y0 >= m->y && x1 <= m->x + m->w && y1 <= m->y + m->h) return 1;
+    if (m->m) {
+        if (m->x < x0) x0 = m->x;
+        if (m->y < y0) y0 = m->y;
+        if (m->x + m->w > x1) x1 = m->x + m->w;
+        if (m->y + m->h > y1) y1 = m->y + m->h;
+    }
+    int w = x1 - x0, h = y1 - y0;
+    u8 *n = calloc((usize)w * h + 1, 1);
+    if (!n) return 0;
+    if (m->m) {
+        for (int y = 0; y < m->h; y++) memcpy(&n[(usize)(y + m->y - y0) * w + (m->x - x0)], &m->m[(usize)y * m->w], m->w);
+        free(m->m);
+    }
+    m->m = n; m->x = x0; m->y = y0; m->w = w; m->h = h;
+    return 1;
+}
 static void cap_accumulate(const u8 *cov, int bx, int by, int bw, int bh, double alpha) {
-    mask_t *m = &caps[ncap - 1];
+    if (ncap > MAXCAP) return;   /* captura além da profundidade máxima: só contada */
+    const mask_t *e = &caps[ncap - 1];
+    /* só a parte da caixa com cobertura e dentro da extensão da captura */
+    int x0 = bw, y0 = bh, x1 = -1, y1 = -1;
+    for (int y = 0; y < bh; y++)
+        for (int x = 0; x < bw; x++)
+            if (cov[(usize)y * bw + x]) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    if (x1 < 0) return;
+    int ax = bx + x0, ay = by + y0, ax1 = bx + x1 + 1, ay1 = by + y1 + 1;
+    if (ax < e->x) ax = e->x;
+    if (ay < e->y) ay = e->y;
+    if (ax1 > e->x + e->w) ax1 = e->x + e->w;
+    if (ay1 > e->y + e->h) ay1 = e->y + e->h;
+    if (ax1 <= ax || ay1 <= ay) return;
+    mask_t *m = &capbuf[ncap - 1];
+    if (!cap_grow(m, ax, ay, ax1, ay1)) return;
     int al = (int)(alpha * 255 + 0.5);
     for (int y = 0; y < bh; y++)
         for (int x = 0; x < bw; x++) {
@@ -621,7 +659,7 @@ int mos_path_contains(void *pp, double x, double y, int eo) {
 /* ================================================================ recorte */
 void mos_clip_reset(void) {
     for (int i = 0; i < nclip; i++) free(clips[i].mk.m);
-    for (int i = 0; i < ncap; i++) free(caps[i].m);
+    for (int i = 0; i < ncap && i < MAXCAP; i++) { free(capbuf[i].m); capbuf[i].m = 0; }
     nclip = nmaskclip = ncap = 0;
     apply_clip();
 }
@@ -713,7 +751,8 @@ void mos_mask_begin(void) {
     if (m->h > 4096) m->h = 4096;
     if (m->w < 0) m->w = 0;
     if (m->h < 0) m->h = 0;
-    m->m = calloc((usize)m->w * m->h + 1, 1);
+    m->m = 0;
+    capbuf[ncap] = (mask_t){0, 0, 0, 0, 0};   /* alocado sob demanda por cap_accumulate */
     ncap++;
     TR("[path] máscara begin %d,%d %dx%d\n", m->x, m->y, m->w, m->h);
 }
@@ -721,8 +760,9 @@ static int cap_pop(mask_t *out) {
     if (!ncap) return 0;
     ncap--;
     if (ncap >= MAXCAP) return 0;
-    *out = caps[ncap];
-    caps[ncap].m = 0;
+    *out = capbuf[ncap];
+    capbuf[ncap].m = 0;
+    if (!out->m) { out->m = calloc(1, 1); out->w = out->h = 0; }   /* nada pintado: máscara vazia */
     return 1;
 }
 /* reduz a máscara à caixa dos pixels não nulos (a captura começa do tamanho do recorte inteiro) */
