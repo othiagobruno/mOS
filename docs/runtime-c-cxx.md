@@ -31,11 +31,40 @@ cada script diz), sem o kernel.
    macOS (387 nomes, todos os campos do `localeconv` e `nl_langinfo(0..57)`, compostos, ambiente, xlocale, outra
    thread e 30 mil `setlocale` sorteados). Diferenças assumidas: só UTF-8 (outra codificação, como
    `pt_BR.ISO8859-1`, é recusada; `pt_BR` sem sufixo decodifica UTF-8 e dá CODESET "UTF-8", no macOS é ISO8859-1).
-   **Falta**: ligar o LC_NUMERIC no `printf`/`strtod`/`scanf` (ainda usam o '.' em qualquer locale; o
-   `cx_locale_radix()` já existe para isso), nomes localizados no `strftime`/`strptime`, LC_COLLATE (`strcoll`/
-   `strxfrm` continuam byte a byte), e os outros `*_l` (`strtod_l`, `strftime_l`, `strcoll_l`, `__maskrune_l`…) que
-   ainda jogam o locale fora; a libc++ do disco usa esses `*_l` para `std::locale("pt_BR.UTF-8")`, `num_put`,
-   `money_put`, `time_put`, `collate`. Não rodou: link do `libSystem.mos` completo, x86_64/Rosetta, QEMU.
+   **LC_NUMERIC e LC_TIME ligados** (14 dez. 2026, `8d84f496`):
+   - `stdio.c`: `%f/%e/%g/%a` com o `decimal_point` do locale da thread (de vários bytes também, como o U+066B do
+     `fa_IR`); a flag `'` agrupa `%d/%i/%u` e, como no macOS, `%o` (o `0` do `%#o` entra no agrupamento:
+     `0.361.100`), mais a parte inteira de `%f/%F/%g/%G`, com `thousands_sep`/`grouping` (último grupo repete,
+     CHAR_MAX encerra) e largura e precisão contadas em bytes com os separadores. De quebra, a precisão de inteiro
+     (`%.100d`) não estoura mais o buffer de 24 bytes. O `%f/%e/%g/%a/%F/%A` do `scanf` passou ao `parsefloat` da
+     BSD (inf, infinity, nan(...), hexadecimal, radix do locale, devolve o que passou do último número completo);
+     como o macOS, só o primeiro byte de um radix de vários bytes conta no `scanf`.
+   - `strtod_musl.c`: `strtod`/`strtof`/`strtold`/`atof`/`wcstod*` leem o radix do locale (em `pt_BR`, "1,5" dá
+     1,5 e "1.5" para no ponto).
+   - `libc_strftime.c` (novo; sai o strftime de uma dúzia de conversões em inglês do `libc.c`): o strftime da BSD
+     que o macOS usa, com todas as conversões, `%E`/`%O` (`%OB` = mês no nominativo), `-`/`_`/`0`, `?` fora da faixa,
+     retorno 0 quando não cabe, `strftime_l`, `wcsftime`/`wcsftime_l`. Nomes, `%c/%x/%X/%r/%p` e `%+` vêm do locale;
+     a tabela ganhou `date_fmt`, `alt_month` e o am/pm/ampm_fmt crus do arquivo `LC_TIME` (o `nl_langinfo` troca os
+     vazios pelos do "C", o strftime não). `asctime`/`asctime_r` continuam em inglês em qualquer locale.
+   - `libc_locale_l.c`: todas as `_l` que dependem do LC_NUMERIC (`printf_l`, `snprintf_l`, `asprintf_l`,
+     `dprintf_l`, `sscanf_l`, `fscanf_l`, `strtod_l`, `strtof_l`, `strtold_l`, `atof_l`, `wcstod_l`, `swprintf_l`,
+     `wprintf_l`, `swscanf_l`…) num lugar só (saíram de `darwin.c`, `openbot_libc.c`, `libc_bsd.c`,
+     `foundationsys.c`, `swiftsupport.c`, `libc_corpus4.c`, `vscode_libc.c`): trocam o locale da thread pelo do
+     argumento (`cx_locale_push`/`pop`, NULL = "C", `LC_GLOBAL_LOCALE` = global) durante a chamada.
+   - Testes de host contra a libc do macOS, nos 83 locales: `tools/numlocale_hosttest.sh` **937155/937155** (Mac
+     arm64 nativo e x86_64 pelo Rosetta) e `tools/strftime_hosttest.sh` **1812969/1812969** (arm64, TZ=UTC). Os
+     antigos continuam passando: `printf_fp` 906587 e `strtod` 799460 (arm64 e x86_64), `locale` 149912, `wprintf`
+     200078, `wstdio` 400047. Diferenças assumidas: o `%z` é sempre `+0000` (o mOS só tem UTC; o macOS também ignora o
+     `tm_gmtoff` e usa o fuso do processo); com radix ou separador de vários bytes o `swprintf` do macOS escreve só o
+     primeiro byte como caractere largo (U+00C2 no lugar do U+00A0), o do mOS escreve o caractere inteiro (o teste
+     compara com o `snprintf_l` do macOS passado a largo).
+   **Falta**: `strptime` localizado (`%a/%b/%p` do locale), LC_COLLATE (`strcoll`/`strxfrm`/`wcscoll` continuam por
+   código; no macOS eles seguem a tabela de colação do locale, `strcoll("a","B") < 0` em `pt_BR`), o resto do
+   `scanf` (só o `%f` foi refeito; `%d`/`%x`/`%[` seguem o subconjunto antigo, sem `%n` nem posicionais), e as `_l`
+   de caractere (`__maskrune_l`, `toupper_l`, `isw*_l`), que ignoram o locale porque o mOS só tem um LC_CTYPE.
+   A libc++ do disco usa as `_l` do LC_NUMERIC/LC_TIME para `num_put`/`num_get`/`time_put`: agora elas recebem o
+   locale, mas não rodou um `std::locale("pt_BR.UTF-8")` de ponta a ponta. Não rodou: link do `libSystem.mos`
+   completo (só cada arquivo compilado para x86_64 e arm64 com o zig do build), QEMU.
 2. **Caracteres largos e multibyte.** Núcleo UTF-8 **feito** (`userland/libsystem/multibyte.c`,
    `tools/multibyte_hosttest.sh` 2074/2074): `mbrtowc`/`mbtowc`/`mblen`/`mbrlen`/`wctomb`/`wcrtomb`/`mbsinit`
    restartáveis e estritos (rejeitam codificação longa demais, substitutos e > U+10FFFF; guardam a sequência pela
@@ -133,6 +162,7 @@ tools/strtod_hosttest.sh; tools/printf_fp_hosttest.sh   # x86_64 pelo Rosetta e 
 tools/getopt_hosttest.sh; tools/macho_swap_hosttest.sh; tools/blocks_spi_hosttest.sh
 tools/int128_fp_hosttest.sh   # Linux (cc) ou macOS (clang -arch x86_64 pelo Rosetta)
 tools/wprintf_hosttest.sh; tools/wstdio_hosttest.sh; tools/locale_hosttest.sh   # só macOS (Mac arm64 nativo)
+tools/numlocale_hosttest.sh; tools/strftime_hosttest.sh   # só macOS (MOS_HT_ARCHS=x86_64 usa o Rosetta)
 ```
 
 Todos entram no `tools/build.sh` (helper `ht`).
