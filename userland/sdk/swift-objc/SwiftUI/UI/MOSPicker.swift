@@ -100,6 +100,8 @@ public struct Picker<Label, SelectionValue, Content>: View where Label: View, Se
     var selection: Binding<SelectionValue>
     var label: Label
     var content: Content
+    /// Feito com `sources:` vazio: sem valor para mostrar, o controle fica desligado.
+    var semFontes = false
 
     public init(selection: Binding<SelectionValue>, @ViewBuilder content: () -> Content, @ViewBuilder label: () -> Label) {
         self.selection = selection
@@ -117,7 +119,11 @@ public struct Picker<Label, SelectionValue, Content>: View where Label: View, Se
     @Environment(\._mosPickerKind) private var kind
 
     public var body: some View {
-        _VariadicView.Tree(_MOSPickerRoot(selection: selection, label: label, kind: kind)) { content }
+        if semFontes {
+            label.disabled(true)
+        } else {
+            _VariadicView.Tree(_MOSPickerRoot(selection: selection, label: label, kind: kind)) { content }
+        }
     }
 }
 
