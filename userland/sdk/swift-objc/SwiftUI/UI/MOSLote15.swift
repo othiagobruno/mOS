@@ -61,8 +61,7 @@ extension EnvironmentValues {
         get { self[_MOSAfinidadeSelecaoKey.self] }
         set { self[_MOSAfinidadeSelecaoKey.self] = newValue }
     }
-    @available(macOS 15.0, *)
-    public var writingToolsBehavior: WritingToolsBehavior? { nil }
+    // writingToolsBehavior: com getter e setter no MOSLote33.swift
     @available(macOS 15.0, *)
     public var toolbarLabelStyle: ToolbarLabelStyle? { nil }
     @available(macOS 26.0, *)
