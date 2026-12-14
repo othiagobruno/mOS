@@ -78,6 +78,7 @@ static const uti_t sys_types[] = {
     {"public.yaml", "Documento YAML", "public.text", "yaml yml", "application/x-yaml"},
     {"public.comma-separated-values-text", "Documento CSV", "public.text", "csv", "text/csv"},
     {"public.tab-separated-values-text", "Documento TSV", "public.text", "tsv", "text/tab-separated-values"},
+    {"com.mos.planilha", "Planilha", "public.data", "planilha", "application/x-mos-planilha"},
     {"net.daringfireball.markdown", "Documento Markdown", "public.plain-text", "md markdown mdown", "text/markdown"},
     {"public.log", "Arquivo de registro", "public.plain-text", "log", ""},
     {"public.source-code", "Código-fonte", "public.plain-text", "", ""},
@@ -528,6 +529,10 @@ static void register_builtins(void) {
     a = builtin(&app_script, "com.apple.ScriptEditor2", script_open_file, NULL);
     bclaim(a, "com.apple.applescript.text", LS_ROLE_EDITOR, RANK_OWNER);
     bclaim(a, "com.netscape.javascript-source", LS_ROLE_EDITOR, RANK_ALTERNATE);
+    a = builtin(&app_planilha, "com.apple.iWork.Numbers", planilha_open_file, NULL);
+    bclaim(a, "com.mos.planilha", LS_ROLE_EDITOR, RANK_OWNER);
+    bclaim(a, "public.comma-separated-values-text", LS_ROLE_EDITOR, RANK_DEFAULT);
+    bclaim(a, "public.tab-separated-values-text", LS_ROLE_EDITOR, RANK_DEFAULT);
     a = builtin(&app_mail, "com.apple.mail", NULL, mail_open_url);
     if (a) scheme_add(a, "mailto");
     a = builtin(&app_compactacao, "com.apple.archiveutility", archive_open_file, NULL);
@@ -547,6 +552,8 @@ static void register_builtins(void) {
         {&app_calculadora, "com.apple.calculator"}, {&app_musica, "com.apple.Music"}, {&app_fotos, "com.apple.Photos"},
         {&app_mapas, "com.apple.Maps"}, {&app_atividade, "com.apple.ActivityMonitor"}, {&app_console, "com.apple.Console"},
         {&app_lembretes, "com.apple.reminders"}, {&app_fontes, "com.apple.FontBook"}, {&app_disco, "com.apple.DiskUtility"},
+        {&app_photobooth, "com.apple.PhotoBooth"}, {&app_maquinatempo, "com.apple.backup.launcher"},
+        {&app_podcasts, "com.apple.podcasts"},
     };
     for (u32 i = 0; i < ARRAY_LEN(plain); i++) builtin(plain[i].a, plain[i].id, NULL, NULL);
     /* Ajustes: x-apple.systempreferences:<painel> abre o painel (SMAppService.openSystemSettingsLoginItems etc.) */

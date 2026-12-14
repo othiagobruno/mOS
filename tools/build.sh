@@ -219,6 +219,16 @@ tail -1 $HT_TMP/amdgpu_hw_host.log
 gcc -std=gnu11 -DMOS_HOST_TEST -I kernel/include -I tools tools/http_url_longa_host.c kernel/net/http.c kernel/fs/inflate.c -o $HT_TMP/http_url_longa
 $HT_TMP/http_url_longa > $HT_TMP/http_url_longa.log || { cat $HT_TMP/http_url_longa.log; exit 1; }
 tail -1 $HT_TMP/http_url_longa.log
+# apps do sistema: motores sem interface (Planilha, Máquina do Tempo, Podcasts) e conversões do Photo Booth
+gcc -O2 -Wall -Wextra -Wno-unused-function -DMOS_HOST_TEST -o $HT_TMP/planilha_host tools/planilha_host.c
+$HT_TMP/planilha_host | tail -1
+gcc -O2 -Wall -Wextra -DMOS_HOST_TEST -I kernel/apps -o $HT_TMP/maquinatempo_host tools/maquinatempo_host.c
+$HT_TMP/maquinatempo_host | tail -1
+gcc -O2 -Wall -Wextra -o $HT_TMP/podcasts_host tools/podcasts_host.c
+$HT_TMP/podcasts_host | tail -1
+mkdir -p $HT_TMP/photobooth
+gcc -std=gnu11 -O1 -Wall -o $HT_TMP/photobooth_host tools/photobooth_host.c
+$HT_TMP/photobooth_host $HT_TMP/photobooth | tail -1
 gcc -std=gnu11 -w -DMOS_HOST_TEST -I kernel/include -I tools tools/http_keepalive_host.c kernel/net/http.c kernel/fs/inflate.c -o $HT_TMP/http_keepalive
 $HT_TMP/http_keepalive > $HT_TMP/http_keepalive.log || { cat $HT_TMP/http_keepalive.log; exit 1; }
 tail -1 $HT_TMP/http_keepalive.log

@@ -76,3 +76,8 @@ extern app_t app_livros;
 extern app_t app_quicktime;
 extern app_t app_automator;
 extern app_t app_imagecapture;
+extern app_t app_planilha;
+extern app_t app_photobooth;
+extern app_t app_maquinatempo;
+extern app_t app_podcasts;
+void planilha_open_file(const char *path);

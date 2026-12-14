@@ -39,6 +39,10 @@ static app_t *all_apps[] = {
     &app_xadrez,
     &app_stickies,
     &app_relogio,
+    &app_planilha,
+    &app_photobooth,
+    &app_maquinatempo,
+    &app_podcasts,
 };
 
 /* apps do macOS (.app em /Aplicativos) registrados dinamicamente: aparecem no Launchpad e na Busca */
