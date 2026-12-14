@@ -37,6 +37,44 @@ O caminho que importa é o do **Linux** (`tools/build.sh`, o que o `build-final.
 - [ ] 6 UIKit Catalyst completo
 - [ ] 7 Apps e build final
 
+## SwiftUI: lotes 16 a 18, as estáticas e a métrica só do macOS (14 dez., na main)
+
+Medido no host com `tools/swiftui-api-publica.py`, depois de regenerar os apelidos (1605 pares). Os builds foram em
+x86_64. O arm64 compilou os lotes 16 e 17. No 18, o arm64 parou num erro de outro arquivo da frente compat. Nada
+disto rodou na VM.
+
+| | API pública antes | agora |
+|---|---|---|
+| SwiftUICore | 10054/11289 (89,1%) | **10143/10931 (92,8%)** |
+| SwiftUI | 8939/12036 (74,3%) | **8335/10788 (77,3%)** |
+| total | 81,4% | **85,1%** |
+
+O denominador caiu porque a métrica agora desconta o que o SDK marca `@available(macOS, unavailable)`
+(`-unavailable-decl-optimization=complete` no tbd gerado do swiftinterface). Ficam de fora o 3D do visionOS
+(Alignment3D, DepthAlignment), o DocumentLaunchView e os estilos só do iOS: um app de Mac não compila uma chamada a
+eles.
+
+- **Estáticas em extensão** (`tools/build-swiftui-objc.py`, `_estaticas_publicas`). O swift-frontend 6.4.2 não emite
+  o property descriptor (`…vpZMV`) de um `public static let` declarado numa extensão de um tipo do módulo (testado
+  num arquivo de 3 linhas: num tipo `@frozen` e `Hashable`, ou não-frozen, o descriptor some). O build troca a forma
+  por `public static var X: T { _mosEstatica_X }`, com o valor num `static let` privado ao lado, e o nome fica igual
+  ao do SDK. Extensões de tipos NS/CG/CF/AttributeScopes/AttributedString/UTType/URL ficam como estão.
+  `MOS_SWIFTUI_ESTATICAS=0` desliga o passo. O Core ganhou 148 nomes (Color.black, Font.body, Edge.Set...).
+- **Lote 16** (`UI/MOSLote16.swift`): SensoryFeedback.selection/press/release e FocusedObject, com focusedObject e
+  focusedSceneObject. **NSHostingView** ganhou NSUserInterfaceValidations e NSDraggingSource, além de
+  `_rendererConfiguration` e `firstTextLineCenter`.
+- **Lote 17** (`Core/MOSLote17Core.swift`): Color.ResolvedHDR com o leiaute `@frozen` do SDK (base + headroom),
+  ShapeStyle, Animatable, Codable e `resolveHDR(in:)`. O mOS não tem tela HDR: a cor desenha pela base.
+- **Lote 18** (`Core/MOSLote18Core.swift`): Font.Resolved (ctFont e os traços lidos do CTFont), as variantes Bool de
+  bold/italic/monospaced/smallCaps, `pointSize(_:)`, `scaled(by:)`, `Font.default` e `Font.TextStyle` Codable. Com
+  `isActive` falso a fonte fica como está: o mOS não remove um traço aplicado antes. A chave privada do cache de
+  CTFont do upstream também se chamava `Resolved` e foi renomeada em `CORE_PATCHES`.
+
+O que mais falta no Core (só macOS): AttributeScopes.SwiftUIAttributes 28 (com a frente compat), RoundedRectangular-
+ShapeCorners 27, `_ShapeLineSubtraction` 26, SystemFormatStyle.DateReference/DateOffset 23 cada e 22 nomes de View. No
+UI: View 86, `_ScrollViewConfig` 52, `_ScrollableLayoutProxy` 35, `_ScrollViewProxy` 34, `_PreviewHost` 32,
+CompositorContent 28 e `_PagingView` 25. Continuam abertas as witness tables (WP) das conformidades a protocolos do Core.
+
 ## SwiftUI: a métrica da API pública e os lotes 14 e 15 (14 dez., na main)
 
 O `.tbd` do SDK mistura a API pública com a implementação interna do SwiftUI da Apple. O
