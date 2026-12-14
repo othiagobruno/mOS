@@ -157,6 +157,34 @@ Medido no host: **SwiftUI 9944 → 10009 (92,8%)**, total **93,8%** (20382/21719
 | — | `d8b214b5` | `DropProposal(withinApplication:outsideApplication:)`, `operationOutsideApplication` e `debugDescription` |
 | 44 | `cde64c7f` | `TableRowContent.itemProvider(_:)` (onDrag em cada linha), `_TypeSelectEquivalentTableRowModifier` (a tabela não tem busca por digitação: o texto fica guardado) e `_DraggingModifier` |
 
+### Lotes 50 e 51, TabView, botões do kit macOS 27 e o teste sobre a versão 27.2 (14 dez.)
+
+Medido no host: SwiftUICore 10526 (96,3%), SwiftUI 10076 (93,4%), total 94,9%. Dos 390 imports dos apps faltam
+**72** (eram 170), lido na trie. x86_64 e arm64 compilam. Parte entrou por smart commits do usuário (`b16fd5c3`,
+`f4f132b3`).
+
+- Lote 50 (`b309f3f2`): modificadores de lista, formulário, rolagem e busca do SDK, a maioria SPI. Os que não têm
+  equivalente no mOS devolvem a view sem mudança. Também `swipeActions` com isPresented e com estilo, `alert` com
+  conteúdo auxiliar, `formSheet`, `bar_v1`, `textSizing`, `LazyState2` e `GridItem: Equatable`.
+- Lote 51: `BarMagicPocketStyle`, `PresentationKind`, `Solarium.isEnabled` (falso: o mOS desenha sem vidro),
+  `.navigationLink`, `VerticalAlignment.firstTextLineCenter` e os descritores de `_BackdropGroupEffect` e afins.
+- `TabView` (`617bcff0`): ocupa o espaço todo, com a barra no alto, centralizada, e a página centralizada no resto.
+  Antes encolhia ao tamanho do conteúdo, e a página colava na barra.
+- Botões com borda no kit de interface do macOS 27 (Figma, página Buttons, tamanho regular, modo claro):
+  - medidas: 24 pt de altura, 16 pt de margem lateral, raio 6;
+  - padrão: fundo do primário a 8% (16% pressionado, 4% desabilitado);
+  - tingido: a cor a 20%;
+  - proeminente: `#0088FF`, ou `#FF383C` no destrutivo;
+  - o rótulo tem largura fixa, como o `NSButton`. Antes um `HStack` cortava os primeiros rótulos;
+  - o exemplo é `userland/samples-swiftui/Botoes`;
+  - fica de fora o peso médio da fonte do kit.
+- Sobre a imagem 27.2 do build completo da compat (QEMU/TCG, harness `swiftui27`, 1 GiB):
+  - Desenho: desenha; o botão vai de 0 a 1 e o toggle leva "Feitas" de 1 a 2;
+  - Abas: "Somar" conta e Ajustes troca a aba;
+  - Botões: as seis variantes desenham sem corte;
+  - com os 512 MiB padrão do harness, o jetsam encerra os apps.
+- Harness `swiftui`: swiftui 54/54 e swiftui-rolagem 52/52.
+
 ### Lote 49 e o reset de eventos no fim do gesto (14 dez.)
 
 Medido no host: SwiftUICore 10523 (96,3%), **SwiftUI 10072 (93,4%)**, total 94,8%. Dos 390 imports dos apps faltam
