@@ -598,6 +598,16 @@ static void warn_missing(id self, SEL sel) {
     cx_rw_t *rw = rw_of(c);
     cx_fdprintf(2, "objc[mOS]: %c[%s %s] ainda não implementado no mOS (devolvendo nil)\n",
                 rw && rw->meta ? '+' : '-', rw ? rw->name : "?", sel ? sel : "?");
+    /* a classe não tem método nenhum mas o class_ro_t tem lista: a realização perdeu os métodos (erro do runtime,
+     * não do app); o estado vai junto para achar o caminho */
+    const u8 *ro = c ? (const u8 *)(c->data & ~7ULL) : 0;
+    if (rw && !rw->meta && rw->nm == 0 && ro && *(void *const *)(ro + 32)) {
+        u32 iguais = 0;
+        for (u32 k = 0; k < nclasses; k++) { cx_rw_t *o = rw_of(all_classes[k]); if (o && o->name && rw->name && !strcmp(o->name, rw->name)) iguais++; }
+        cx_fdprintf(2, "objc[mOS]:   classe %p data %p ro.flags %x métodos-ro %p rw.cls %p super %p swift-init %d registradas-com-o-nome %u\n",
+                    (void *)c, (void *)c->data, *(const u32 *)ro, *(void *const *)(ro + 32), (void *)rw->cls, (void *)c->super,
+                    needs_swift_init(c), iguais);
+    }
 }
 static id missing_imp(id self, SEL sel) { warn_missing(self, sel); return 0; }
 static void *missing_stret(void *ret, id self, SEL sel) { warn_missing(self, sel); memset(ret, 0, 32); return ret; }
@@ -860,12 +870,7 @@ int os_system_version_get_current_version(u32 v[3]) {
 }
 /* compiler-rt (os_version_check): o que `if #available`/@available chamam (a stdlib Swift com SWIFT_RUNTIME_OS_VERSIONING
  * e código C/ObjC). Plataforma 1 = macOS; as outras (iOS do Catalyst etc.) não existem no mOS. */
-static int cx_os_at_least(u32 maj, u32 min, u32 sub) {
-    u32 v[3] = {MOS_OS_MAIOR, MOS_OS_MENOR, MOS_OS_CORRECAO};
-    if (v[0] != maj) return v[0] > maj;
-    if (v[1] != min) return v[1] > min;
-    return v[2] >= sub;
-}
+static int cx_os_at_least(u32 maj, u32 min, u32 sub) { return mos_os_pelo_menos(maj, min, sub); }
 int __isPlatformVersionAtLeast(u32 platform, u32 maj, u32 min, u32 sub) { return platform == 1 ? cx_os_at_least(maj, min, sub) : 0; }
 int __isPlatformOrVariantPlatformVersionAtLeast(u32 p, u32 maj, u32 min, u32 sub, u32 vp, u32 vmaj, u32 vmin, u32 vsub) {
     return __isPlatformVersionAtLeast(p, maj, min, sub) || __isPlatformVersionAtLeast(vp, vmaj, vmin, vsub);

@@ -1040,31 +1040,4 @@ int IOBluetoothNSStringToDeviceAddress(id s, u8 *addr) {
     return *p ? (int)0xe00002c2 : 0;
 }
 
-/* ================================================================ libxslt: sem processador XSLT (as transformações falham com erro) */
-static void xslt_default_err(void *ctx, const char *msg, ...) {
-    (void)ctx;
-    if (msg) write(2, msg, strlen(msg));
-}
-void (*xsltGenericError)(void *, const char *, ...) = xslt_default_err;
-void *xsltGenericErrorContext;
-static void xslt_fail(const char *what) {
-    if (xsltGenericError) xsltGenericError(xsltGenericErrorContext, "libxslt: %s indisponível no mOS (sem processador XSLT)\n", what);
-}
-void *xsltNewSecurityPrefs(void) { return calloc(1, 64); }
-void xsltFreeSecurityPrefs(void *p) { free(p); }
-int xsltSetSecurityPrefs(void *p, int option, void *fn) { (void)option; (void)fn; return p ? 0 : -1; }
-int xsltSetCtxtSecurityPrefs(void *p, void *ctxt) { (void)p; (void)ctxt; return 0; }
-int xsltSecurityForbid(void *p, void *ctxt, const char *value) { (void)p; (void)ctxt; (void)value; return 0; }
-int xsltSecurityAllow(void *p, void *ctxt, const char *value) { (void)p; (void)ctxt; (void)value; return 1; }
-void *xsltParseStylesheetDoc(void *doc) { (void)doc; xslt_fail("xsltParseStylesheetDoc"); return 0; }
-void xsltFreeStylesheet(void *style) { (void)style; }
-void *xsltNewTransformContext(void *style, void *doc) { (void)doc; return style ? calloc(1, 64) : 0; }
-void xsltFreeTransformContext(void *ctxt) { free(ctxt); }
-void *xsltApplyStylesheet(void *style, void *doc, const char **params) { (void)style; (void)doc; (void)params; xslt_fail("xsltApplyStylesheet"); return 0; }
-void *xsltApplyStylesheetUser(void *style, void *doc, const char **params, const char *output, void *profile, void *ctxt) {
-    (void)style; (void)doc; (void)params; (void)output; (void)profile; (void)ctxt;
-    xslt_fail("xsltApplyStylesheetUser");
-    return 0;
-}
-int xsltSaveResultToString(u8 **out, int *len, void *result, void *style) { (void)result; (void)style; if (out) *out = 0; if (len) *len = 0; return -1; }
-int xsltSaveResultTo(void *buf, void *result, void *style) { (void)buf; (void)result; (void)style; return -1; }
+/* libxslt: o processador XSLT 1.0 fica em xslt_onda13_*.c */

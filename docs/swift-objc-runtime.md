@@ -88,7 +88,8 @@ Cada fase termina com um teste no harness (`build/machotest.exe`) que roda sozin
   o runtime em `userland/sdk/objc/include`; o Foundation dos apps (`userland/sdk/include`) e o CF do importador
   conflitam com os do zig.
 - O libSystem ganhou `_objc_rootAutorelease`, `_dyld_is_objc_constant` (sempre NÃO, porque o mOS reescreve as CFString
-  constantes) e `os_system_version_get_current_version` (14.0.0, igual ao `kern.osproductversion`).
+  constantes) e `os_system_version_get_current_version`, que dá a versão de `userland/libsystem/mos_versao_os.h` (hoje 27.2.0, a do
+  MacOSX.sdk do build, igual ao `kern.osproductversion`; era 14.0.0 até 14 dez. 2026).
 
 ### 3. Stdlib e overlays com `-enable-objc-interop` (`tools/build-swift-full-objc.ps1` → `build/swift/objc`)
 
@@ -103,7 +104,7 @@ Cada fase termina com um teste no harness (`build/machotest.exe`) que roda sozin
   (a ponte de `String` pede e recebe nil). Fica para a fase 5.
 - Com `SWIFT_RUNTIME_OS_VERSIONING` (como na Apple), a stdlib exporta os **584/584** símbolos que o Postico importa da
   `libswiftCore`. Ela chama `__isPlatformVersionAtLeast`/`__isPlatformOrVariantPlatformVersionAtLeast` do compiler-rt,
-  que agora estão em `objc.c` (macOS 14.0.0).
+  que agora estão em `objc.c` (a versão do `mos_versao_os.h`).
 
 **Overlays (2026-11-07)**: `tools/build-swift-overlays-objc.ps1` → `build/swift/objc/overlays`. Fontes nossas em
 `userland/sdk/swift-objc/<Módulo>`, com os nomes e layouts do SDK da Apple. Cada um sai com

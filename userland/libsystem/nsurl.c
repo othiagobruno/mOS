@@ -531,12 +531,10 @@ static os_version_t pi_os_version(id self, SEL c) {
     os_version_t v = {MOS_OS_MAIOR, MOS_OS_MENOR, MOS_OS_CORRECAO};
     return v;
 }
-/* a mesma ordem do cx_os_at_least (objc.c): maior, depois menor, depois correção */
+/* a mesma comparação do #available (objc.c) */
 static BOOL pi_at_least(id self, SEL c, os_version_t v) {
     (void)self; (void)c;
-    if (v.major != MOS_OS_MAIOR) return v.major < MOS_OS_MAIOR;
-    if (v.minor != MOS_OS_MENOR) return v.minor < MOS_OS_MENOR;
-    return v.patch <= MOS_OS_CORRECAO;
+    return mos_os_pelo_menos(v.major, v.minor, v.patch) ? YES : NO;
 }
 static id pi_os_string(id self, SEL c) {
     (void)self; (void)c;

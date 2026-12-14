@@ -218,6 +218,9 @@ if [ "$(uname -m)" = x86_64 ]; then
 else
     echo "sysctl_host: pulado (host $(uname -m), o teste lê o cpuid do x86)"
 fi
+# versão do macOS que o libSystem informa (mos_versao_os.h): a comparação do #available e do NSProcessInfo
+gcc -O1 -Wall tools/versao_os_host.c -o $HT_TMP/versao_os_host
+$HT_TMP/versao_os_host
 # libproc do libSystem (F2): proc_pidinfo/pidfdinfo/rusage/listpids/terminate contra um kernel falso
 gcc -O1 -Wall -DMOS_LIBSYS_SYSCALL -I userland/libsystem -c userland/libsystem/procinfo.c -o $HT_TMP/procinfo_ls.o
 gcc -O1 -Wall tools/procinfo_host.c $HT_TMP/procinfo_ls.o -o $HT_TMP/procinfo_host

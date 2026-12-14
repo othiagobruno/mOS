@@ -452,26 +452,10 @@ void *CGColorSpaceRetain(void *s);
 void CGColorSpaceRelease(void *s);
 void *CGColorSpaceCreateDeviceRGB(void);
 
+/* o objeto vImageCVImageFormatRef e as suas funções ficam no vimage_onda13_cv.c; aqui só se lê o começo dele */
 typedef struct { uint32_t magic, fourcc; void *space; int opaque; } cvfmt_t;
 #define CVF_MAGIC 0x43564654u
 static cvfmt_t *cvf(const void *p) { return p && ((const cvfmt_t *)p)->magic == CVF_MAGIC ? (cvfmt_t *)p : 0; }
-void *vImageCVImageFormat_Create(uint32_t fourcc, const void *matrix, const void *siting, void *space, int opaque) {
-    (void)matrix; (void)siting;
-    cvfmt_t *f = calloc(1, sizeof *f);
-    if (!f) return 0;
-    f->magic = CVF_MAGIC; f->fourcc = fourcc; f->opaque = opaque;
-    f->space = space ? CGColorSpaceRetain(space) : 0;
-    return f;
-}
-void *vImageCVImageFormat_CreateWithCVPixelBuffer(void *pb) { return pb ? vImageCVImageFormat_Create(CVPixelBufferGetPixelFormatType(pb), 0, 0, 0, 0) : 0; }
-void vImageCVImageFormat_Release(void *p) { cvfmt_t *f = cvf(p); if (f) { if (f->space) CGColorSpaceRelease(f->space); f->magic = 0; free(f); } }
-long vImageCVImageFormat_SetColorSpace(void *p, void *space) {
-    cvfmt_t *f = cvf(p);
-    if (!f) return KV_NULL;
-    if (f->space) CGColorSpaceRelease(f->space);
-    f->space = space ? CGColorSpaceRetain(space) : 0;
-    return 0;
-}
 /* o formato CG equivalente a um fourcc de 32 bits do CoreVideo */
 static int cg_of_fourcc(uint32_t fc, vimg_fmt_t *g) {
     memset(g, 0, sizeof *g);

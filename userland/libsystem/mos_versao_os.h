@@ -22,4 +22,13 @@
 #define MOS_DARWIN_RELEASE "27.2.0"         /* kern.osrelease, uname -r */
 #define MOS_IOSSUPPORT "27.2"               /* kern.iossupportversion: o iOSSupport do Mac Catalyst acompanha o macOS */
 
+/* O sistema é pelo menos maior.menor.correção? A ordem é a do compiler-rt (os_version_check) e do
+ * -[NSProcessInfo isOperatingSystemAtLeastVersion:]: maior, depois menor, depois correção. Vale para o #available
+ * (objc.c) e para o NSProcessInfo (nsurl.c), que antes divergiam. */
+static inline int mos_os_pelo_menos(long maior, long menor, long correcao) {
+    if (maior != MOS_OS_MAIOR) return maior < MOS_OS_MAIOR;
+    if (menor != MOS_OS_MENOR) return menor < MOS_OS_MENOR;
+    return correcao <= MOS_OS_CORRECAO;
+}
+
 #endif
