@@ -583,6 +583,8 @@ echo "==> Security: hash da assinatura do certificado (SecCertificateGetSignatur
 ht "$ROOT/tools/sighashtest.sh" ht_bash "$OUT/sighash-test"
 echo "==> StoreKit 2 em Swift: sem loja, payload JWS, VerificationResult (teste de host)"
 ht "$ROOT/tools/storekit2test.sh" ht_bash "$OUT/storekit2-test"
+echo "==> Security: assinatura de código (CodeDirectory, páginas, cdhash, CMS) contra o codesign (teste de host)"
+ht "$ROOT/tools/seccodetest.sh" ht_bash "$OUT/seccode-test"
 echo "==> Accelerate: vImage (inclui YpCbCr de tom médio), vDSP, vBigNum, posv/gels (testes de host)"
 cc -O1 -w -o "$OUT/accelerate_vimage_test" "$ROOT/tools/accelerate_vimage_test.c" "$ROOT/userland/libsystem/accelerate_vimage.c" -lm
 "$OUT/accelerate_vimage_test"
