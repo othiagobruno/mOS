@@ -533,7 +533,7 @@ static const char *tok_desc(parser *P, char *buf, int cap) {
 static void unexpected(parser *P) {
     char b[40];
     if (P->t.type == TK_EOF) error_at(P, P->t.line, "Fim inesperado do script");
-    else error_at(P, P->t.line, "Token inesperado '%s'", tok_desc(P, b, sizeof b));
+    else error_at(P, P->t.line, "Token inesperado '%s' (posição %d)", tok_desc(P, b, sizeof b), P->t.start);
 }
 
 static bool expect(parser *P, int op) {
