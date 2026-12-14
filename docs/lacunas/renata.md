@@ -14,6 +14,11 @@ Ordenados pelo número de apps que pedem o símbolo. Gerado por `tools/corpus/ha
 > `tools/dyld_spi_host.c` (44/44) e `tools/notify_host.c` (25/25) no macOS. O `machocheck` contra um
 > `libSystem.mos` novo e o QEMU não rodaram (build completo fora do escopo).
 
+> **14 dez. 2026.** Duas das linhas abaixo deixaram de ser casca: `xpc_shmem_create`/`xpc_shmem_map` mapeiam a mesma
+> memória (antes, uma cópia) e atravessam o fio, e `mach_vm_page_query` consulta a região (antes: presente sempre).
+> Verificado em `tools/xpc_host.c` (55/55 no macOS arm64, Mach do XNU); o kernel do mOS e o QEMU não rodaram.
+> Detalhe em `docs/darwin-bsd-mach.md`, F8 (parte 1).
+
 | biblioteca | símbolo | apps | exemplos |
 |---|---|---:|---|
 | libSystem.B.dylib | `_posix_spawnattr_getflags` | 8 | capcut, feishu, homebrew-app, kitty |

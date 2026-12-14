@@ -98,7 +98,34 @@ Nos 28 bundles do corpus local (Firefox, GIMP, Inkscape, iTerm2, Rectangle, VLC 
 | dyld SPI/introspecção | **pronto** (13 dez.): `userland/libsystem/dyld_spi.c` (`_dyld_get_image_uuid` com o LC_UUID, `_dyld_images_for_addresses`, `_dyld_register_for_image_loads`, `dyld_process_*`/`dyld_image_*` só da própria task, `mach-o/utils.h`, SPI antigo `NSAddLibrary`/`_dyld_lookup_and_bind*`), `dyld_get_sdk_version`/`min_os_version`/`image_versions` em `dyld_version.c`, `_dyld_get_dlopen_image_header` em `dlfcn.c`. Sem cache compartilhado: as funções do cache dão vazio/NULL/-1 | `tools/dyld_spi_host.c` 44/44 no macOS arm64 (imagens Mach-O falsas na memória e um fat em /tmp). Não rodou no QEMU |
 | notify (resto) | **pronto** (13 dez.): `svcclient.c` — `notify_register_plain`, `notify_peek`, `notify_simple_post`, `notify_monitor_file` (thread do processo, stat a cada 250 ms), `notify_dump_status`, `notify_get_event`, `notify_set_options`/`suspend_pid`/`resume_pid` (aceitos, sem efeito), `_notify_fork_child` | `tools/notify_host.c` 25/25 no macOS contra um notifyd falso. Não rodou no QEMU |
 | XPC/sandbox (resto) | **compilado** (13 dez.): `xpc_add_bundle`/`xpc_add_bundles_for_domain` (registram no launchd os `.xpc` de outro bundle), `xpc_copy_bootstrap` (NULL: o launchd não leva o dicionário); `sandbox_check_bulk`, `sandbox_extension_reap`, `sandbox_get_container_expected` são stubs que devolvem 0 | só compilado (zig x86_64 e arm64); sem teste |
-| F3 (resto), F5 (ptrace, syscall crua, exceção do host, EXC_RESOURCE/GUARD), F7 (resto), F8, F9 (resto) | a fazer | — |
+| F8 (parte 1) | **pronto no host** (14 dez.): `xpc_shmem_*` de verdade em `xpc.c` (entrada de memória Mach sobre a região, `mach_vm_map` num endereço novo, só leitura com `VM_PROT_READ`; antes era uma cópia em `corpus2.c`), shmem e fd no fio (a entrada e um fileport vão em descritores de porta), `xpc_connection_cancel` solta a recepção com `mod_refs(RECEIVE, -1)`, `msgh_size` alinhado em 4. `mach_vm_page_query` consulta a região (antes: presente sempre) e `VM_PAGE_QUERY_PAGE_REF` = 0x4 | `tools/xpc_host.c` 55/55 no macOS arm64, sobre o Mach do XNU (detalhe abaixo). O kernel do mOS e o QEMU não rodaram |
+| F3 (resto), F5 (ptrace, syscall crua, exceção do host, EXC_RESOURCE/GUARD), F7 (resto), F8 (resto), F9 (resto) | a fazer | — |
+
+### F8 (parte 1) em detalhe
+
+- `xpc_shmem_create(região, n)` faz `mach_make_memory_entry_64` com o endereço da região e `MAP_MEM_VM_SHARE`, sem
+  `MAP_MEM_NAMED_CREATE`: a entrada aponta para as mesmas páginas (no mOS, `MACH_VM_MAKE_ENTRY` em
+  `kernel/proc/machipc.c` já fazia isso para o Chromium). `xpc_shmem_map` faz `mach_vm_map` da entrada com
+  `VM_FLAGS_ANYWHERE` e devolve o tamanho arredondado para a página, como o `xpc.h` documenta; o chamador solta com
+  `munmap`. `create_readonly` cria a entrada só com leitura. `xpc_shmem_get_length` dá o tamanho pedido;
+  `_xpc_shmem_get_mach_port` dá a porta. `xpc_copy` de um shmem devolve o mesmo objeto retido.
+- No fio (formato próprio desta libxpc): shmem é a etiqueta 15 (tamanhos e proteção) e a porta da entrada vai num
+  descritor `COPY_SEND`; fd é a etiqueta 16 e vai como fileport (`fileport_makeport` ao enviar e solto depois do
+  `mach_msg`; `fileport_makefd` ao receber). Dentro de dicionário e de array.
+- Teste: `tools/xpc_host.c` liga o `xpc.c` compilado para o host com um runtime ObjC falso e a libdispatch na hora, e
+  usa o Mach de verdade do macOS (o `bootstrap` é falso: o launchd do macOS não deixa fazer check_in de um nome
+  qualquer). 55 verificações, 10 execuções seguidas sem falha: shmem local (escrita nos dois sentidos, só leitura sem
+  escrita no `mach_vm_region`), shmem e fd por `xpc_pipe_routine`/`xpc_pipe_receive` (quem recebe mapeia a mesma
+  memória; o fd recebido divide a posição do arquivo), conexão de serviço Mach (ouvinte, par, `reply_sync`, pid pelo
+  trailer, serviço ausente com `XPC_ERROR_CONNECTION_INVALID`, cancel do cliente vira INVALID no par), `xpc_listener`
+  e `xpc_session` (reply_sync, erro rico) e `xpc_activity` (uma vez, CHECK_IN, `xpc_activity_run`, CONTINUE/DONE).
+- Achados pelo teste: o XNU recusa `msgh_size` que não é múltiplo de 4 (`MACH_SEND_MSG_TOO_SMALL`), e o
+  `xpc_connection_cancel` chamava `mach_port_deallocate` na recepção, que não solta direito de recepção nem no XNU
+  nem no kernel do mOS: a thread de recepção ficava parada e o serviço não sabia que o cliente saiu.
+- Limites: tudo roda num processo só (os nomes de porta são do mesmo espaço). O caminho do kernel do mOS (entrada de
+  memória e fileport num `mach_msg` entre dois processos) não rodou nesta rodada, nem a libSystem arm64 (página de
+  16 KiB do convidado). Falta da F8: `xpc_copy_bootstrap` (o launchd do mOS não leva o dicionário), endpoints
+  anônimos (hoje um endpoint é o nome do serviço), XPC services sob demanda testados na VM.
 
 ### F3 (parte 1) em detalhe
 
