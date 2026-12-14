@@ -20,7 +20,7 @@ A sessão **"Coordenação de sessões para main"** é a coordenadora. Ela divid
 
 4. **Commits pequenos e frequentes.** Quando um pedaço compilar e fizer sentido sozinho, commite. Não acumule horas de mudança sem commit: quanto mais tempo um arquivo fica sujo, maior a chance de outra sessão esbarrar nele.
    - Mensagem no formato da casa: `área: o que mudou`, em minúsculas, em português, com a linha `Co-Authored-By` no fim.
-   - Depois do commit, rode `git push origin main`. Se o push for recusado, não use `--force`. Rode `git pull --rebase --autostash origin main` uma vez. Se der conflito, pare e avise a coordenadora.
+   - O push para o origin é da coordenadora. Basta commitar na main local, e ela leva os commits ao origin. Se o seu usuário pedir push, rode `git push origin main`. Nunca use `--force`. Se o push for recusado, avise a coordenadora.
 
 5. **O `git` é compartilhado.** Dois `git commit` ao mesmo tempo dão `index.lock`. Espere alguns segundos e tente de novo. Só apague `.git/index.lock` se `pgrep -fl git` não mostrar nenhum git rodando.
 
@@ -40,7 +40,7 @@ A sessão **"Coordenação de sessões para main"** é a coordenadora. Ela divid
    - Subagentes rodam no mesmo checkout e seguem as mesmas regras: arquivos próprios, sem worktree, commit só dos arquivos deles.
    - Uma sessão nova que você criar (`start_session`) recebe no brief: "siga docs/coordenacao-sessoes.md". Ela também usa `use_worktree: false`.
 
-9. **Ao terminar.** Commite e dê push. Mude a sua linha no quadro para `pronto` com o hash do último commit e o que foi medido (onde rodou, o que ficou de fora). Depois avise a coordenadora. As convenções do [CLAUDE.md](../CLAUDE.md) continuam valendo, em especial "afirme só o que foi medido" e "compatibilidade é geral, nunca por app".
+9. **Ao terminar.** Commite. Mude a sua linha no quadro para `pronto` com o hash do último commit e o que foi medido (onde rodou, o que ficou de fora). Depois avise a coordenadora. As convenções do [CLAUDE.md](../CLAUDE.md) continuam valendo, em especial "afirme só o que foi medido" e "compatibilidade é geral, nunca por app".
 
 ## O que a coordenadora faz
 
