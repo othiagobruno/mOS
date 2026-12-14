@@ -56,7 +56,13 @@ extension View {
 @available(macOS 10.15, *)
 public struct DefaultTextFieldStyle: TextFieldStyle {
     public init() {}
-    public func _body(configuration: TextField<_Label>) -> some View { configuration._mosStyledField(plain: false) }
+    /// O tipo do corpo tem nome, como no SDK (`DefaultTextFieldStyle._Body`).
+    public func _body(configuration: TextField<_Label>) -> _Body { _Body(configuration: configuration) }
+
+    @MainActor @preconcurrency public struct _Body: View {
+        let configuration: TextField<DefaultTextFieldStyle._Label>
+        @MainActor @preconcurrency public var body: some View { configuration._mosStyledField(plain: false) }
+    }
 }
 
 /// Campo sem borda nem fundo: só o texto.

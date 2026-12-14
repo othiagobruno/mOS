@@ -317,6 +317,22 @@ open class NSHostingController<Content>: NSViewController where Content: View {
 
     open override func loadView() { view = _mosHostingView }
 
+    // MARK: membros públicos do NSHostingController do SDK
+
+    /// Desenha o conteúdo agora, como se `seconds` tivessem passado (o mOS desenha o estado atual).
+    public func _render(seconds: Double) { _mosHostingView._renderForTest(interval: seconds) }
+    /// Visita as views identificadas da hierarquia. O mOS não publica proxies de views identificadas: não visita nenhuma.
+    public func _forEachIdentifiedView(body: (_IdentifiedViewProxy) -> Void) {}
+    /// A configuração do renderizador, a mesma do NSHostingView.
+    @available(macOS 11.0, *)
+    public final var _rendererConfiguration: _RendererConfiguration {
+        get { _mosHostingView._rendererConfiguration }
+        set { _mosHostingView._rendererConfiguration = newValue }
+    }
+    /// O objeto do renderizador da Apple; o mOS não tem um.
+    @available(macOS 11.0, *)
+    public final var _rendererObject: AnyObject? { _mosHostingView._rendererObject }
+
     public func sizeThatFits(in size: CGSize) -> CGSize { _mosHostingView.mosSizeThatFits(size) }
 
     @available(macOS 13.0, *)

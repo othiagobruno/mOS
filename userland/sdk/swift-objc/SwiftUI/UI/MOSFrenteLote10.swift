@@ -108,8 +108,12 @@ extension NSWindow {
         let folha = HostingSheetRepresentation(rootView: content())
         let eu = Unmanaged.passUnretained(self).toOpaque()
         if let janela = folha.janela {
-            let fim: (@convention(block) (Int) -> Void)? = completionHandler.map { f in { _ in f() } }
-            let bloco = fim.map { unsafeBitCast($0 as AnyObject, to: UnsafeMutableRawPointer.self) }
+            // sem Optional.map para o bloco: o swift-frontend 6.4.2 caiu (SIGSEGV) no thunk de reabstração dele
+            var bloco: UnsafeMutableRawPointer? = nil
+            if let f = completionHandler {
+                let fim: @convention(block) (Int) -> Void = { _ in f() }
+                bloco = unsafeBitCast(fim as AnyObject, to: UnsafeMutableRawPointer.self)
+            }
             _ = mos_send_pp(eu, "beginSheet:completionHandler:", janela, bloco)
         }
         return folha
