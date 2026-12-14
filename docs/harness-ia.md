@@ -103,7 +103,8 @@ Qualquer comando que não é do harness vai direto para o mOS (`tools/mosctl.py 
 | `janelas` | do topo para o fundo: `id`, `app`, `exec`, `titulo`, `quadro` e `conteudo` (`x y w h` em pixels de tela), `foco`, `visivel`, `minimizada`, `tela_cheia`, `nivel`, `aba_oculta` |
 | `apps` | o registro de apps (`apps_get`): `exec`, `nome`, `rodando`, `janelas`. As janelas de um app do macOS aparecem com `exec` `macapp` |
 | `abrir <exec\|nome\|caminho\|url>` | abre pelo registro (`app_launch`); um caminho ou URL vai pelo Launch Services (`ls_open`) |
-| `sair <app>`, `forcar-sair <app>` | `app_quit`, `app_force_quit` |
+| `sair <app\|id>`, `forcar-sair <app\|id>` | `app_quit`, `app_force_quit`; com o id de uma janela, o app dela (um app do macOS tem um app próprio por processo, com exec `macapp`, e é assim que se fecha) |
+| `listar <pasta>` | entradas da pasta (`nome`, `pasta`); as de `/Volumes` são lidas sob demanda (`vfs_ensure`) |
 | `fechar <id>`, `focar <id>` | `wm_close`, `wm_focus` (e traz o app para a frente) |
 | `mover <id> <x> <y>` | mouse até o ponto |
 | `clicar <id> <x> <y> [direito\|duplo]` | clique; a resposta traz o ponto em coordenadas de tela |
@@ -134,6 +135,7 @@ pelo `ui_t`: deles o `ax` só pega o texto que chega ao `text_draw_n` do kernel.
 | `serial [-n N] [--grep RE]` | o fim do log serial da VM (procure `appguard:`, `pânico`, `SIGSEGV`) |
 | `tocar <id> <texto> [--direito\|--duplo]` | faz o `ax` e clica no centro do controle cujo rótulo é o texto (igual primeiro, depois contendo; sem controle, um texto solto) |
 | `smoke [--apps a,b] [--pular a,b] [--timeout S] [--capturas DIR]` | abre cada app do registro que não está rodando, espera a janela nova, faz o `ax`, procura `appguard`/pânico/`SIGSEGV` no serial que entrou nesse intervalo e fecha (força se precisar). Uma linha por app no stderr; no fim, o placar |
+| `smoke --terceiros [PASTA] ...` | o mesmo para cada `.app` da pasta (padrão `/Volumes/MOS-APPS/Aplicativos`): abre pelo Launch Services, espera qualquer janela nova (timeout padrão 120 s), guarda também as linhas de `dyld`/símbolo do serial e fecha pela janela |
 | `roteiro ARQ` | um passo por linha (comandos do mOS e do harness, `dormir <ms>`, `ocioso`); para no primeiro que falha |
 
 ### Exemplo de roteiro

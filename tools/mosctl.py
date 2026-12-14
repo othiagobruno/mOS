@@ -681,7 +681,8 @@ def smoke_terceiros(mos, nome, o):
         pos = os.path.getsize(log) if os.path.exists(log) else 0
         antes = {w["id"] for w in mos.janelas()}
         item = {"app": app}
-        ab = mos.cmd(f"abrir {o.terceiros}/{app}")
+        ab = mos.cmd(f"abrir {o.terceiros}/{app}", timeout=max(timeout, 300))  # o ls_open roda no laço do desktop
+        item["ls_open_s"] = round(time.time() - t0, 1)
         if not ab.get("ok"):
             item.update(resultado="erro-abrir", erro=ab.get("erro"))
         else:
@@ -772,7 +773,8 @@ def passo(mos, nome, argv):
         return {"ok": True}
     if c == "ocioso":
         return {"ok": mos.ocioso()}
-    return mos.cmd(" ".join(argv))
+    # o abrir de um .app grande segura o laço do desktop (Launch Services registra o bundle) por bem mais de 15 s no TCG
+    return mos.cmd(" ".join(argv), timeout=300 if c == "abrir" else None)
 
 
 def main():

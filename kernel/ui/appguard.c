@@ -48,6 +48,26 @@ static volatile bool nmi_pending;
 static u64 guard_serial;
 static u64 hang_ms = 10000;
 static volatile u64 fault_rip, fault_cr2;
+/* candidatos a endereço de retorno achados na pilha na hora da falha (o kernel é -O2 sem frame pointer):
+   palavras da pilha que caem dentro do código da imagem, do topo para baixo */
+#define FAULT_BT 12
+static u64 fault_bt[FAULT_BT];
+static int fault_nbt;
+
+static void scan_stack(u64 rsp) {
+    extern char __ImageBase;
+    u8 *base = (u8 *)&__ImageBase;
+    u32 lfanew = *(u32 *)(base + 0x3c);
+    u8 *opt = base + lfanew + 4 + 20;                  /* cabeçalho opcional do PE32+ */
+    u64 lo = (u64)base + *(u32 *)(opt + 0x14);          /* BaseOfCode */
+    u64 hi = lo + *(u32 *)(opt + 0x04);                 /* + SizeOfCode */
+    fault_nbt = 0;
+    u64 *sp = (u64 *)(rsp & ~7ULL);
+    for (int i = 0; i < 512 && fault_nbt < FAULT_BT; i++) {   /* 4 KiB acima do ponto da falha (memória do kernel, mapeada) */
+        u64 v = sp[i];
+        if (v >= lo && v < hi) fault_bt[fault_nbt++] = v - (u64)base;
+    }
+}
 
 #define MAX_DEAD 8
 static app_t *dead[MAX_DEAD];          /* caíram e esperam app_guard_reap */
@@ -90,6 +110,7 @@ bool app_guard_fault(int_frame_t *f) {
     u64 cr2;
     __asm__ volatile("mov %%cr2,%0" : "=r"(cr2));
     fault_vec = (int)f->vector; fault_rip = f->rip; fault_cr2 = cr2;
+    scan_stack(f->rsp);
     /* o trampolim roda na mesma pilha, abaixo do ponto da falha, alinhado como na entrada de uma função */
     f->rsp = ((f->rsp - 512) & ~15ULL) - 8;
     f->rip = (u64)guard_trampoline;
@@ -171,6 +192,12 @@ bool app_guard_run(app_t *a, void (*fn)(void *ctx), void *ctx) {
         else
             kprintf("appguard: \"%s\" falhou (vetor %d em RIP=base+0x%llx, CR2=0x%llx); o app será encerrado\n",
                     me->app->name, fault_vec, fault_rip - (u64)&__ImageBase, fault_cr2);
+        if (fault_vec >= 0 && fault_nbt) {
+            char bt[FAULT_BT * 12 + 8];
+            int k = 0;
+            for (int i = 0; i < fault_nbt && k < (int)sizeof bt - 12; i++) k += snprintf(bt + k, sizeof bt - (usize)k, " 0x%llx", fault_bt[i]);
+            kprintf("appguard: pilha (base+):%s\n", bt);
+        }
         int *c = crash_count(me->app);
         if (c) (*c)++;
         if (!is_dead(me->app) && ndead < MAX_DEAD) { dead_hung[ndead] = fault_vec < 0; dead[ndead++] = me->app; }

@@ -40,9 +40,16 @@ if quer claude; then
 fetch "https://downloads.claude.ai/releases/darwin/universal/4.23118.1/Claude-e071e72f72fe1f56124e3c8a0096f4d75510060a.zip" \
     "$DL/Claude.zip" a1b69ab28237a34b9894c7fe370492107e3e3b6a6cccb98a258bde27ce98a575
 fi
+# Cursor e ChatGPT: o build x64 (o que um Mac Intel baixa) roda nativo no mOS; o arm64 passa pelo a64rt.
+# MOS_APPS_ARCH=arm64 troca para o arm64 (testes do tradutor). Hashes x64 medidos em 14 dez. 2026.
 if quer cursor; then
+if [ "${MOS_APPS_ARCH:-x64}" = arm64 ]; then
 fetch "https://downloads.cursor.com/production/86776fcb52ca505783155631089b65d646f9b03f/darwin/arm64/Cursor-darwin-arm64.zip" \
     "$DL/Cursor.zip" 8fa25e50a63b04e8d8a8645834e7471d0d102b229b8c16bf9e06dd623e694986
+else
+fetch "https://downloads.cursor.com/production/86776fcb52ca505783155631089b65d646f9b03f/darwin/x64/Cursor-darwin-x64.zip" \
+    "$DL/Cursor.zip" 7d40217c72ae20a49006ded37d1dd03fcac3a42932e84785a44fbeeb33a3cf11
+fi
 fi
 # Slack e Grok: x64, os builds que o machocheck do host lê. O DMG do Slack
 # começa com bloco bzip2 (UDIF). O zip universal do Grok 0.79.4 responde 403.
@@ -55,16 +62,21 @@ fetch "https://downloads.cursor.com/sand/stable/darwin-x64/0.79.4/Grok_Bot_0.79.
     "$DL/Grok.dmg" e756dda191013c4042b3ceb886d699f0fb07b83c93ecbe4c9181888737d9d0b6
 fi
 if quer chatgpt; then
+if [ "${MOS_APPS_ARCH:-x64}" = arm64 ]; then
 fetch "https://persistent.oaistatic.com/codex-app-prod/ChatGPT-darwin-arm64-26.1103.60933.zip" \
     "$DL/ChatGPT.zip" 1d671e7784e0e379f7293ebcfeac826c2a297524ea806cd55e994068d019e388
+else
+fetch "https://persistent.oaistatic.com/codex-app-prod/ChatGPT-darwin-x64-26.1103.60933.zip" \
+    "$DL/ChatGPT.zip" f7c3ab20b5460b490dcbd6bcf1f1349f818be09243b447f5a6126574d8baf967
+fi
 fi
 if quer vscode; then
 fetch "https://update.code.visualstudio.com/1.145.3/darwin-arm64/stable" \
     "$DL/VSCode.zip" c81d07705484b6017f34f2b1c106d2817b38e35cbd98adc9dec5c562aa945167
 fi
 if quer whatsapp; then
-fetch "https://web.whatsapp.com/desktop/mac_native/release/?version=2.26.45.13&extension=zip&configuration=Release&branch=master&is_buck=true" \
-    "$DL/WhatsApp.zip" 29c12f980448668107782f6f1b52fe28f60e8a6729032177f6002eedd917cb3f
+fetch "https://web.whatsapp.com/desktop/mac_native/release/?version=2.26.49.22&extension=zip&configuration=Release&branch=master&is_buck=true" \
+    "$DL/WhatsApp.zip" 727369b9efeb41e4cc2daed74ec54c15219e4b34503692386da5c63557b3118c
 fi
 if quer codex; then
 fetch "https://github.com/openai/codex/releases/download/rust-v0.167.0/codex-aarch64-apple-darwin.tar.gz" \

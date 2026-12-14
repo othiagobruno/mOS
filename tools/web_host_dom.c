@@ -52,3 +52,30 @@ WEB_HOST_CASE(dom_html_interfaces) {
     js_page_free(g.js);
     doc_free(g.d);
 }
+
+/* ------------------------------------------------------------ página real com scripts (manual)
+ * WEB_HOST_DIR=<site espelhado> WEB_HOST_JSPAGE=<arquivo no site>: carrega a página como http://teste/<arquivo>, roda os
+ * scripts (os <script src> vêm do mesmo diretório) e faz o layout. Sem WEB_HOST_JSPAGE o caso não faz nada. Serve para
+ * reproduzir no host falhas de sites reais (aplicações Next.js/React) com o motor compilado com os sanitizadores. */
+WEB_HOST_CASE(pagina_js) {
+    const char *f = getenv("WEB_HOST_JSPAGE"), *dir = getenv("WEB_HOST_DIR");
+    if (!f || !dir) return;
+    char path[1024], url[1024];
+    snprintf(path, sizeof path, "%s/%s", dir, f);
+    snprintf(url, sizeof url, "http://teste/%s", f);
+    usize n = 0;
+    char *buf = (char *)host_read_file(path, &n);
+    CHECK(buf != NULL, "abrir %s", path);
+    if (!buf) return;
+    dg_t g;
+    g.d = doc_parse(buf, n, url);
+    g.js = js_page_new2(g.d, url, 1280, 900, NULL, NULL);
+    int ticks = getenv("WEB_HOST_TICKS") ? atoi(getenv("WEB_HOST_TICKS")) : 300;
+    for (int i = 0; i < ticks; i++) { doc_pump_images(g.d); js_page_tick(g.js); }
+    doc_layout(g.d, 1280, 900, 1.0f);
+    host_printf("  pagina_js: %s, altura %d\n", url, g.d->height);
+    const char *probe = getenv("WEB_HOST_EVAL");
+    if (probe) host_printf("  pagina_js: %s -> %s\n", probe, run(&g, probe));
+    js_page_free(g.js);
+    doc_free(g.d);
+}
