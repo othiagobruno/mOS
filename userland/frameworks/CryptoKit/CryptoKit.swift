@@ -3,7 +3,8 @@
 // As primitivas são as do libSystem (userland/libsystem/cryptokit.c sobre kernel/net/crypto.c e pk.c):
 // SHA-1/2, MD5, HMAC, HKDF, AES-GCM, AES-KW, ChaCha20-Poly1305, X25519, Ed25519, ECDSA/ECDH P-256/P-384/P-521.
 // Não há Secure Enclave no mOS: SecureEnclave.isAvailable é false e criar uma chave lá lança, como num Mac sem o chip.
-// HPKE (RFC 9180): modos base e auth com DHKEM X25519 e P-256/384/521.
+// HPKE (RFC 9180): modos base, psk, auth e auth_psk com DHKEM X25519 e P-256/384/521 e com o KEM X-Wing.
+// SHA-3, ML-KEM, ML-DSA, X-Wing e as APIs de span ficam nos arquivos CryptoKitOnda13*.swift (núcleo em cryptokit_pq_onda13.c).
 import Foundation
 
 // MARK: - núcleo C (libSystem)
@@ -233,7 +234,7 @@ public struct SymmetricKeySize: Sendable {
 }
 public struct SymmetricKey: ContiguousBytes, Sendable {
     let b: [UInt8]
-    public init<D: ContiguousBytes>(data: D) { b = bytes(contiguous: data) }
+    public init<D: ContiguousBytes>(data: D) { b = CryptoKit.bytes(contiguous: data) }
     public init(size: SymmetricKeySize) { b = randomBytes(size.bitCount / 8) }
     public var bitCount: Int { b.count * 8 }
     public func withUnsafeBytes<R>(_ body: (UnsafeRawBufferPointer) throws -> R) rethrows -> R { try b.withUnsafeBytes(body) }
@@ -327,7 +328,7 @@ public enum AES {
             let b: [UInt8]
             public init() { b = randomBytes(12) }
             public init<D: DataProtocol>(data: D) throws {
-                let x = bytes(data)
+                let x = CryptoKit.bytes(data)
                 guard x.count >= 12 else { throw CryptoKitError.incorrectParameterSize }
                 b = x
             }
@@ -413,7 +414,7 @@ public enum ChaChaPoly {
         let b: [UInt8]
         public init() { b = randomBytes(12) }
         public init<D: DataProtocol>(data: D) throws {
-            let x = bytes(data)
+            let x = CryptoKit.bytes(data)
             guard x.count == 12 else { throw CryptoKitError.incorrectParameterSize }
             b = x
         }
@@ -616,7 +617,7 @@ public enum P256: Sendable {
             public func signature<D: DataProtocol>(for data: D) throws -> ECDSASignature { try signature(for: SHA256.hash(data: data)) }
         }
         public struct ECDSASignature: ContiguousBytes, Sendable {
-            let rs: [UInt8]
+            var rs: [UInt8]
             init(_rs: [UInt8]) { rs = _rs }
             public init<D: DataProtocol>(rawRepresentation data: D) throws {
                 let x = bytes(data)
@@ -624,7 +625,7 @@ public enum P256: Sendable {
                 rs = x
             }
             public init<D: DataProtocol>(derRepresentation data: D) throws { rs = try ECCore.rsFromDER(bytes(data), 32) }
-            public var rawRepresentation: Data { Data(rs) }
+            public var rawRepresentation: Data { get { Data(rs) } set { rs = [UInt8](newValue) } }
             public var derRepresentation: Data { Data(ECCore.rsToDER(rs, 32)) }
             public func withUnsafeBytes<R>(_ body: (UnsafeRawBufferPointer) throws -> R) rethrows -> R { try rs.withUnsafeBytes(body) }
         }
@@ -725,7 +726,7 @@ public enum P384: Sendable {
             public func signature<D: DataProtocol>(for data: D) throws -> ECDSASignature { try signature(for: SHA384.hash(data: data)) }
         }
         public struct ECDSASignature: ContiguousBytes, Sendable {
-            let rs: [UInt8]
+            var rs: [UInt8]
             init(_rs: [UInt8]) { rs = _rs }
             public init<D: DataProtocol>(rawRepresentation data: D) throws {
                 let x = bytes(data)
@@ -733,7 +734,7 @@ public enum P384: Sendable {
                 rs = x
             }
             public init<D: DataProtocol>(derRepresentation data: D) throws { rs = try ECCore.rsFromDER(bytes(data), 48) }
-            public var rawRepresentation: Data { Data(rs) }
+            public var rawRepresentation: Data { get { Data(rs) } set { rs = [UInt8](newValue) } }
             public var derRepresentation: Data { Data(ECCore.rsToDER(rs, 48)) }
             public func withUnsafeBytes<R>(_ body: (UnsafeRawBufferPointer) throws -> R) rethrows -> R { try rs.withUnsafeBytes(body) }
         }
@@ -834,7 +835,7 @@ public enum P521: Sendable {
             public func signature<D: DataProtocol>(for data: D) throws -> ECDSASignature { try signature(for: SHA512.hash(data: data)) }
         }
         public struct ECDSASignature: ContiguousBytes, Sendable {
-            let rs: [UInt8]
+            var rs: [UInt8]
             init(_rs: [UInt8]) { rs = _rs }
             public init<D: DataProtocol>(rawRepresentation data: D) throws {
                 let x = bytes(data)
@@ -842,7 +843,7 @@ public enum P521: Sendable {
                 rs = x
             }
             public init<D: DataProtocol>(derRepresentation data: D) throws { rs = try ECCore.rsFromDER(bytes(data), 66) }
-            public var rawRepresentation: Data { Data(rs) }
+            public var rawRepresentation: Data { get { Data(rs) } set { rs = [UInt8](newValue) } }
             public var derRepresentation: Data { Data(ECCore.rsToDER(rs, 66)) }
             public func withUnsafeBytes<R>(_ body: (UnsafeRawBufferPointer) throws -> R) rethrows -> R { try rs.withUnsafeBytes(body) }
         }
@@ -1114,19 +1115,34 @@ extension DataProtocol {
     public static func == <D: Digest>(lhs: Self, rhs: D) -> Bool { rhs == lhs }
 }
 
-// MARK: - HPKE (RFC 9180): modos base e auth, DHKEM(X25519, P-256, P-384, P-521), HKDF-SHA2, AES-GCM e ChaCha20-Poly1305
+// MARK: - HPKE (RFC 9180): modos base, psk, auth e auth_psk; DHKEM(X25519, P-256, P-384, P-521) e o KEM X-Wing
+// (ML-KEM-768 + X25519, id 0x647a), HKDF-SHA2, AES-GCM e ChaCha20-Poly1305. A hierarquia de protocolos é a do CryptoKit
+// do macOS 26/27 (HPKEPublicKeySerialization, hpkeRepresentation(kem:), DiffieHellmanKeyAgreement, HPKEKEM*).
+// Como no macOS 27 (medido): as entradas de PSK não são recusadas (PSK ou id vazios passam) e uma chave de KEM
+// (X-Wing) não é conferida contra o KEM do ciphersuite.
 
-public protocol HPKEDiffieHellmanPublicKey: Sendable {
+public protocol DiffieHellmanKeyAgreement: Sendable {
+    associatedtype PublicKey: Sendable
+    var publicKey: Self.PublicKey { get }
+    func sharedSecretFromKeyAgreement(with publicKeyShare: Self.PublicKey) throws -> SharedSecret
+}
+public protocol HPKEPublicKeySerialization: Sendable {
     init<D: ContiguousBytes>(_ serialization: D, kem: HPKE.KEM) throws
-    func export(as kem: HPKE.KEM) throws -> Data
+    func hpkeRepresentation(kem: HPKE.KEM) throws -> Data
 }
-public protocol HPKEDiffieHellmanPrivateKey: Sendable {
-    associatedtype PublicKey: HPKEDiffieHellmanPublicKey
-    var publicKey: PublicKey { get }
-    func sharedSecretFromKeyAgreement(with publicKeyShare: PublicKey) throws -> SharedSecret
+public protocol HPKEDiffieHellmanPublicKey: HPKEPublicKeySerialization {
+    associatedtype EphemeralPrivateKey: HPKEDiffieHellmanPrivateKeyGeneration where Self == Self.EphemeralPrivateKey.PublicKey
 }
+public protocol HPKEKEMPublicKey: HPKEPublicKeySerialization, KEMPublicKey {
+    associatedtype EphemeralPrivateKey: HPKEKEMPrivateKeyGeneration where Self == Self.EphemeralPrivateKey.PublicKey
+}
+public protocol HPKEDiffieHellmanPrivateKey: DiffieHellmanKeyAgreement where Self.PublicKey: HPKEDiffieHellmanPublicKey {}
+public protocol HPKEKEMPrivateKey: KEMPrivateKey where Self.PublicKey: HPKEKEMPublicKey {}
 public protocol HPKEDiffieHellmanPrivateKeyGeneration: HPKEDiffieHellmanPrivateKey {
     init()
+}
+public protocol HPKEKEMPrivateKeyGeneration: HPKEKEMPrivateKey {
+    init() throws
 }
 
 public enum HPKE: Sendable {
@@ -1134,13 +1150,28 @@ public enum HPKE: Sendable {
         case inconsistentParameters, inconsistentCiphersuiteAndKey, exportOnlyMode, inconsistentPSKInputs, expectedPSK, unexpectedPSK,
              outOfRangeSequenceNumber, ciphertextTooShort
     }
+    public enum DHKEM: Sendable {}
     public enum KEM: CaseIterable, Hashable, Sendable {
         case P256_HKDF_SHA256, P384_HKDF_SHA384, P521_HKDF_SHA512, Curve25519_HKDF_SHA256
-        var id: UInt16 { switch self { case .P256_HKDF_SHA256: 0x10; case .P384_HKDF_SHA384: 0x11; case .P521_HKDF_SHA512: 0x12; case .Curve25519_HKDF_SHA256: 0x20 } }
-        var kdf: KDF { switch self { case .P256_HKDF_SHA256, .Curve25519_HKDF_SHA256: .HKDF_SHA256; case .P384_HKDF_SHA384: .HKDF_SHA384; case .P521_HKDF_SHA512: .HKDF_SHA512 } }
-        var nSecret: Int { switch self { case .P256_HKDF_SHA256, .Curve25519_HKDF_SHA256: 32; case .P384_HKDF_SHA384: 48; case .P521_HKDF_SHA512: 64 } }
-        var nEnc: Int { switch self { case .Curve25519_HKDF_SHA256: 32; case .P256_HKDF_SHA256: 65; case .P384_HKDF_SHA384: 97; case .P521_HKDF_SHA512: 133 } }
-        var bits: Int32 { switch self { case .P256_HKDF_SHA256: 256; case .P384_HKDF_SHA384: 384; case .P521_HKDF_SHA512: 521; case .Curve25519_HKDF_SHA256: 0 } }
+        case XWingMLKEM768X25519
+        var id: UInt16 {
+            switch self {
+            case .P256_HKDF_SHA256: 0x10; case .P384_HKDF_SHA384: 0x11; case .P521_HKDF_SHA512: 0x12; case .Curve25519_HKDF_SHA256: 0x20
+            case .XWingMLKEM768X25519: 0x647a
+            }
+        }
+        var kdf: KDF {
+            switch self {
+            case .P256_HKDF_SHA256, .Curve25519_HKDF_SHA256, .XWingMLKEM768X25519: .HKDF_SHA256
+            case .P384_HKDF_SHA384: .HKDF_SHA384; case .P521_HKDF_SHA512: .HKDF_SHA512
+            }
+        }
+        var nSecret: Int {
+            switch self {
+            case .P256_HKDF_SHA256, .Curve25519_HKDF_SHA256, .XWingMLKEM768X25519: 32
+            case .P384_HKDF_SHA384: 48; case .P521_HKDF_SHA512: 64
+            }
+        }
     }
     public enum KDF: CaseIterable, Hashable, Sendable {
         case HKDF_SHA256, HKDF_SHA384, HKDF_SHA512
@@ -1176,6 +1207,7 @@ public enum HPKE: Sendable {
         public static let P384_SHA384_AES_GCM_256 = Ciphersuite(kem: .P384_HKDF_SHA384, kdf: .HKDF_SHA384, aead: .AES_GCM_256)
         public static let P521_SHA512_AES_GCM_256 = Ciphersuite(kem: .P521_HKDF_SHA512, kdf: .HKDF_SHA512, aead: .AES_GCM_256)
         public static let Curve25519_SHA256_ChachaPoly = Ciphersuite(kem: .Curve25519_HKDF_SHA256, kdf: .HKDF_SHA256, aead: .chaChaPoly)
+        public static let XWingMLKEM768X25519_SHA256_AES_GCM_256 = Ciphersuite(kem: .XWingMLKEM768X25519, kdf: .HKDF_SHA256, aead: .AES_GCM_256)
     }
 
     // ---- primitivas da RFC 9180 sobre bytes
@@ -1187,39 +1219,43 @@ public enum HPKE: Sendable {
     static func labeledExpand(_ kdf: KDF, _ suite: [UInt8], _ prk: [UInt8], _ label: String, _ info: [UInt8], _ n: Int) -> [UInt8] {
         kdf.expand(prk, i2osp(n, 2) + v1 + suite + Array(label.utf8) + info, n)
     }
-    /* DH e serialização por KEM; as chaves andam como bytes (X25519 cru, NIST em x963) */
-    static func generate(_ kem: KEM) -> (priv: [UInt8], pub: [UInt8]) {
-        if kem == .Curve25519_HKDF_SHA256 { let k = Curve25519.KeyAgreement.PrivateKey(); return (k.b, k.publicKey.b) }
-        let (d, q) = ECCore.generate(kem.bits, compact: false)
-        return (d, q)
-    }
-    static func publicOf(_ kem: KEM, _ priv: [UInt8]) throws -> [UInt8] {
-        if kem == .Curve25519_HKDF_SHA256 { return try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: priv).publicKey.b }
-        return try ECCore.publicFrom(priv, kem.bits)
-    }
-    static func dh(_ kem: KEM, _ priv: [UInt8], _ pub: [UInt8]) throws -> [UInt8] {
-        if kem == .Curve25519_HKDF_SHA256 {
-            let s = try Curve25519.KeyAgreement.PrivateKey(rawRepresentation: priv).sharedSecretFromKeyAgreement(with: try Curve25519.KeyAgreement.PublicKey(rawRepresentation: pub))
-            return s.b
-        }
-        return try ECCore.shared(priv, try ECCore.point(pub, ECCore.size(kem.bits)), kem.bits)
-    }
+    /* ExtractAndExpand do DHKEM */
     static func kemSecret(_ kem: KEM, _ dh: [UInt8], _ ctx: [UInt8]) -> [UInt8] {
         let suite = Array("KEM".utf8) + i2osp(Int(kem.id), 2)
         let prk = labeledExtract(kem.kdf, suite, [], "eae_prk", dh)
         return labeledExpand(kem.kdf, suite, prk, "shared_secret", ctx, kem.nSecret)
     }
+    /* Encap / AuthEncap do DHKEM sobre a chave pública do destinatário; auth devolve DH(skS, pkR) e pkS serializada */
+    static func dhEncap<PK: HPKEDiffieHellmanPublicKey>(_ pkR: PK, _ kem: KEM, _ auth: ((PK) throws -> ([UInt8], [UInt8]))?) throws -> (shared: [UInt8], enc: Data) {
+        let e = PK.EphemeralPrivateKey()
+        let enc = try e.publicKey.hpkeRepresentation(kem: kem)
+        var dh = bytes(contiguous: try e.sharedSecretFromKeyAgreement(with: pkR))
+        var kctx = [UInt8](enc) + [UInt8](try pkR.hpkeRepresentation(kem: kem))
+        if let auth { let (s, pkS) = try auth(pkR); dh += s; kctx += pkS }
+        return (kemSecret(kem, dh, kctx), enc)
+    }
+    static func dhDecap<SK: HPKEDiffieHellmanPrivateKey>(_ skR: SK, _ kem: KEM, _ enc: Data, _ pkS: SK.PublicKey?) throws -> [UInt8] {
+        let pkE = try SK.PublicKey(enc, kem: kem)
+        var dh = bytes(contiguous: try skR.sharedSecretFromKeyAgreement(with: pkE))
+        var kctx = [UInt8](enc) + [UInt8](try skR.publicKey.hpkeRepresentation(kem: kem))
+        if let pkS {
+            dh += bytes(contiguous: try skR.sharedSecretFromKeyAgreement(with: pkS))
+            kctx += [UInt8](try pkS.hpkeRepresentation(kem: kem))
+        }
+        return kemSecret(kem, dh, kctx)
+    }
     struct Context: Sendable {
         let suite: Ciphersuite
         let key: [UInt8], baseNonce: [UInt8], exporter: [UInt8]
         var seq: UInt64 = 0
-        init(_ cs: Ciphersuite, mode: UInt8, shared: [UInt8], info: [UInt8]) {
+        /* KeyScheduleS/R: modo 0 base, 1 psk, 2 auth, 3 auth_psk */
+        init(_ cs: Ciphersuite, mode: UInt8, shared: [UInt8], info: [UInt8], psk: [UInt8] = [], pskID: [UInt8] = []) {
             suite = cs
             let sid = Array("HPKE".utf8) + i2osp(Int(cs.kem.id), 2) + i2osp(Int(cs.kdf.id), 2) + i2osp(Int(cs.aead.id), 2)
-            let pskIdHash = labeledExtract(cs.kdf, sid, [], "psk_id_hash", [])
+            let pskIdHash = labeledExtract(cs.kdf, sid, [], "psk_id_hash", pskID)
             let infoHash = labeledExtract(cs.kdf, sid, [], "info_hash", info)
             let ctx = [mode] + pskIdHash + infoHash
-            let secret = labeledExtract(cs.kdf, sid, shared, "secret", [])
+            let secret = labeledExtract(cs.kdf, sid, shared, "secret", psk)
             key = cs.aead == .exportOnly ? [] : labeledExpand(cs.kdf, sid, secret, "key", ctx, cs.aead.nK)
             baseNonce = cs.aead == .exportOnly ? [] : labeledExpand(cs.kdf, sid, secret, "base_nonce", ctx, 12)
             exporter = labeledExpand(cs.kdf, sid, secret, "exp", ctx, cs.kdf.nH)
@@ -1265,22 +1301,41 @@ public enum HPKE: Sendable {
     public struct Sender: Sendable {
         var ctx: Context
         public let encapsulatedKey: Data
-        /* modo base: Encap(pkR) */
+        /* modo base com DHKEM: Encap(pkR) */
         public init<PK: HPKEDiffieHellmanPublicKey>(recipientKey: PK, ciphersuite: Ciphersuite, info: Data) throws {
-            let kem = ciphersuite.kem, pkR = [UInt8](try recipientKey.export(as: kem))
-            let e = HPKE.generate(kem)
-            let shared = HPKE.kemSecret(kem, try HPKE.dh(kem, e.priv, pkR), e.pub + pkR)
-            ctx = Context(ciphersuite, mode: 0, shared: shared, info: [UInt8](info))
-            encapsulatedKey = Data(e.pub)
+            let r = try HPKE.dhEncap(recipientKey, ciphersuite.kem, nil)
+            ctx = Context(ciphersuite, mode: 0, shared: r.shared, info: [UInt8](info))
+            encapsulatedKey = r.enc
+        }
+        /* modo base com um KEM (X-Wing): o segredo do KEM é o shared_secret */
+        public init<PK: HPKEKEMPublicKey>(recipientKey: PK, ciphersuite: Ciphersuite, info: Data) throws {
+            let r = try recipientKey.encapsulate()
+            ctx = Context(ciphersuite, mode: 0, shared: bytes(contiguous: r.sharedSecret), info: [UInt8](info))
+            encapsulatedKey = r.encapsulated
+        }
+        /* modo psk */
+        public init<PK: HPKEDiffieHellmanPublicKey>(recipientKey: PK, ciphersuite: Ciphersuite, info: Data, presharedKey psk: SymmetricKey, presharedKeyIdentifier pskID: Data) throws {
+            let r = try HPKE.dhEncap(recipientKey, ciphersuite.kem, nil)
+            ctx = Context(ciphersuite, mode: 1, shared: r.shared, info: [UInt8](info), psk: psk.b, pskID: [UInt8](pskID))
+            encapsulatedKey = r.enc
         }
         /* modo auth: AuthEncap(pkR, skS) */
         public init<SK: HPKEDiffieHellmanPrivateKey>(recipientKey: SK.PublicKey, ciphersuite: Ciphersuite, info: Data, authenticatedBy authenticationKey: SK) throws {
-            let kem = ciphersuite.kem, pkR = [UInt8](try recipientKey.export(as: kem)), pkS = [UInt8](try authenticationKey.publicKey.export(as: kem))
-            let e = HPKE.generate(kem)
-            let dhS = bytes(contiguous: try authenticationKey.sharedSecretFromKeyAgreement(with: recipientKey))
-            let shared = HPKE.kemSecret(kem, try HPKE.dh(kem, e.priv, pkR) + dhS, e.pub + pkR + pkS)
-            ctx = Context(ciphersuite, mode: 2, shared: shared, info: [UInt8](info))
-            encapsulatedKey = Data(e.pub)
+            let kem = ciphersuite.kem
+            let r = try HPKE.dhEncap(recipientKey, kem) { pkR in
+                (bytes(contiguous: try authenticationKey.sharedSecretFromKeyAgreement(with: pkR)), [UInt8](try authenticationKey.publicKey.hpkeRepresentation(kem: kem)))
+            }
+            ctx = Context(ciphersuite, mode: 2, shared: r.shared, info: [UInt8](info))
+            encapsulatedKey = r.enc
+        }
+        /* modo auth_psk */
+        public init<SK: HPKEDiffieHellmanPrivateKey>(recipientKey: SK.PublicKey, ciphersuite: Ciphersuite, info: Data, authenticatedBy authenticationKey: SK, presharedKey psk: SymmetricKey, presharedKeyIdentifier pskID: Data) throws {
+            let kem = ciphersuite.kem
+            let r = try HPKE.dhEncap(recipientKey, kem) { pkR in
+                (bytes(contiguous: try authenticationKey.sharedSecretFromKeyAgreement(with: pkR)), [UInt8](try authenticationKey.publicKey.hpkeRepresentation(kem: kem)))
+            }
+            ctx = Context(ciphersuite, mode: 3, shared: r.shared, info: [UInt8](info), psk: psk.b, pskID: [UInt8](pskID))
+            encapsulatedKey = r.enc
         }
         public mutating func seal<M: DataProtocol, AD: DataProtocol>(_ msg: M, authenticating aad: AD) throws -> Data { try ctx.seal(bytes(msg), bytes(aad)) }
         public mutating func seal<M: DataProtocol>(_ msg: M) throws -> Data { try ctx.seal(bytes(msg), []) }
@@ -1289,19 +1344,24 @@ public enum HPKE: Sendable {
     public struct Recipient: Sendable {
         var ctx: Context
         public init<SK: HPKEDiffieHellmanPrivateKey>(privateKey: SK, ciphersuite: Ciphersuite, info: Data, encapsulatedKey: Data) throws {
-            let kem = ciphersuite.kem, enc = [UInt8](encapsulatedKey), pkR = [UInt8](try privateKey.publicKey.export(as: kem))
-            guard enc.count == kem.nEnc else { throw Errors.inconsistentParameters }
-            let pkE = try SK.PublicKey(enc, kem: kem)
-            let dh = bytes(contiguous: try privateKey.sharedSecretFromKeyAgreement(with: pkE))
-            ctx = Context(ciphersuite, mode: 0, shared: HPKE.kemSecret(kem, dh, enc + pkR), info: [UInt8](info))
+            let shared = try HPKE.dhDecap(privateKey, ciphersuite.kem, encapsulatedKey, nil)
+            ctx = Context(ciphersuite, mode: 0, shared: shared, info: [UInt8](info))
+        }
+        public init<SK: HPKEKEMPrivateKey>(privateKey: SK, ciphersuite: Ciphersuite, info: Data, encapsulatedKey: Data) throws {
+            let ss = try privateKey.decapsulate(encapsulatedKey)
+            ctx = Context(ciphersuite, mode: 0, shared: bytes(contiguous: ss), info: [UInt8](info))
+        }
+        public init<SK: HPKEDiffieHellmanPrivateKey>(privateKey: SK, ciphersuite: Ciphersuite, info: Data, encapsulatedKey: Data, presharedKey psk: SymmetricKey, presharedKeyIdentifier pskID: Data) throws {
+            let shared = try HPKE.dhDecap(privateKey, ciphersuite.kem, encapsulatedKey, nil)
+            ctx = Context(ciphersuite, mode: 1, shared: shared, info: [UInt8](info), psk: psk.b, pskID: [UInt8](pskID))
         }
         public init<SK: HPKEDiffieHellmanPrivateKey>(privateKey: SK, ciphersuite: Ciphersuite, info: Data, encapsulatedKey: Data, authenticatedBy authenticationKey: SK.PublicKey) throws {
-            let kem = ciphersuite.kem, enc = [UInt8](encapsulatedKey), pkR = [UInt8](try privateKey.publicKey.export(as: kem))
-            let pkS = [UInt8](try authenticationKey.export(as: kem))
-            guard enc.count == kem.nEnc else { throw Errors.inconsistentParameters }
-            let pkE = try SK.PublicKey(enc, kem: kem)
-            let dh = bytes(contiguous: try privateKey.sharedSecretFromKeyAgreement(with: pkE)) + bytes(contiguous: try privateKey.sharedSecretFromKeyAgreement(with: authenticationKey))
-            ctx = Context(ciphersuite, mode: 2, shared: HPKE.kemSecret(kem, dh, enc + pkR + pkS), info: [UInt8](info))
+            let shared = try HPKE.dhDecap(privateKey, ciphersuite.kem, encapsulatedKey, authenticationKey)
+            ctx = Context(ciphersuite, mode: 2, shared: shared, info: [UInt8](info))
+        }
+        public init<SK: HPKEDiffieHellmanPrivateKey>(privateKey: SK, ciphersuite: Ciphersuite, info: Data, encapsulatedKey: Data, authenticatedBy authenticationKey: SK.PublicKey, presharedKey psk: SymmetricKey, presharedKeyIdentifier pskID: Data) throws {
+            let shared = try HPKE.dhDecap(privateKey, ciphersuite.kem, encapsulatedKey, authenticationKey)
+            ctx = Context(ciphersuite, mode: 3, shared: shared, info: [UInt8](info), psk: psk.b, pskID: [UInt8](pskID))
         }
         public mutating func open<C: DataProtocol, AD: DataProtocol>(_ ciphertext: C, authenticating aad: AD) throws -> Data { try ctx.open(bytes(ciphertext), bytes(aad)) }
         public mutating func open<C: DataProtocol>(_ ciphertext: C) throws -> Data { try ctx.open(bytes(ciphertext), []) }
@@ -1310,38 +1370,46 @@ public enum HPKE: Sendable {
 }
 
 /* chaves que servem ao HPKE: a serialização é a da RFC 9180 (X25519 crua; NIST não comprimida) e o KEM tem de bater */
+extension Curve25519.KeyAgreement.PrivateKey: DiffieHellmanKeyAgreement {}
 extension Curve25519.KeyAgreement.PublicKey: HPKEDiffieHellmanPublicKey {
+    public typealias EphemeralPrivateKey = Curve25519.KeyAgreement.PrivateKey
     public init<D: ContiguousBytes>(_ serialization: D, kem: HPKE.KEM) throws {
         guard kem == .Curve25519_HKDF_SHA256 else { throw HPKE.Errors.inconsistentCiphersuiteAndKey }
         try self.init(rawRepresentation: serialization)
     }
-    public func export(as kem: HPKE.KEM) throws -> Data {
+    public func hpkeRepresentation(kem: HPKE.KEM) throws -> Data {
         guard kem == .Curve25519_HKDF_SHA256 else { throw HPKE.Errors.inconsistentCiphersuiteAndKey }
         return rawRepresentation
     }
+    public typealias HPKEEphemeralPrivateKey = Curve25519.KeyAgreement.PrivateKey
 }
 extension Curve25519.KeyAgreement.PrivateKey: HPKEDiffieHellmanPrivateKeyGeneration {}
 
+extension P256.KeyAgreement.PrivateKey: DiffieHellmanKeyAgreement {}
 extension P256.KeyAgreement.PublicKey: HPKEDiffieHellmanPublicKey {
+    public typealias EphemeralPrivateKey = P256.KeyAgreement.PrivateKey
     public init<D: ContiguousBytes>(_ serialization: D, kem: HPKE.KEM) throws {
         guard kem == .P256_HKDF_SHA256 else { throw HPKE.Errors.inconsistentCiphersuiteAndKey }
         try self.init(x963Representation: serialization)
     }
-    public func export(as kem: HPKE.KEM) throws -> Data {
+    public func hpkeRepresentation(kem: HPKE.KEM) throws -> Data {
         guard kem == .P256_HKDF_SHA256 else { throw HPKE.Errors.inconsistentCiphersuiteAndKey }
         return x963Representation
     }
+    public typealias HPKEEphemeralPrivateKey = P256.KeyAgreement.PrivateKey
 }
 extension P256.KeyAgreement.PrivateKey: HPKEDiffieHellmanPrivateKeyGeneration {
     public init() { self.init(compactRepresentable: false) }
 }
 
+extension P384.KeyAgreement.PrivateKey: DiffieHellmanKeyAgreement {}
 extension P384.KeyAgreement.PublicKey: HPKEDiffieHellmanPublicKey {
+    public typealias EphemeralPrivateKey = P384.KeyAgreement.PrivateKey
     public init<D: ContiguousBytes>(_ serialization: D, kem: HPKE.KEM) throws {
         guard kem == .P384_HKDF_SHA384 else { throw HPKE.Errors.inconsistentCiphersuiteAndKey }
         try self.init(x963Representation: serialization)
     }
-    public func export(as kem: HPKE.KEM) throws -> Data {
+    public func hpkeRepresentation(kem: HPKE.KEM) throws -> Data {
         guard kem == .P384_HKDF_SHA384 else { throw HPKE.Errors.inconsistentCiphersuiteAndKey }
         return x963Representation
     }
@@ -1350,16 +1418,25 @@ extension P384.KeyAgreement.PrivateKey: HPKEDiffieHellmanPrivateKeyGeneration {
     public init() { self.init(compactRepresentable: false) }
 }
 
+extension P521.KeyAgreement.PrivateKey: DiffieHellmanKeyAgreement {}
 extension P521.KeyAgreement.PublicKey: HPKEDiffieHellmanPublicKey {
+    public typealias EphemeralPrivateKey = P521.KeyAgreement.PrivateKey
     public init<D: ContiguousBytes>(_ serialization: D, kem: HPKE.KEM) throws {
         guard kem == .P521_HKDF_SHA512 else { throw HPKE.Errors.inconsistentCiphersuiteAndKey }
         try self.init(x963Representation: serialization)
     }
-    public func export(as kem: HPKE.KEM) throws -> Data {
+    public func hpkeRepresentation(kem: HPKE.KEM) throws -> Data {
         guard kem == .P521_HKDF_SHA512 else { throw HPKE.Errors.inconsistentCiphersuiteAndKey }
         return x963Representation
     }
+    public typealias HPKEEphemeralPrivateKey = P521.KeyAgreement.PrivateKey
 }
 extension P521.KeyAgreement.PrivateKey: HPKEDiffieHellmanPrivateKeyGeneration {
     public init() { self.init(compactRepresentable: false) }
 }
+
+#if canImport(ObjectiveC)
+/* a chave do Enclave entra no HPKE como na Apple, mas no mOS nenhuma chega a existir (veja SecureEnclave acima) */
+extension SecureEnclave.P256.KeyAgreement.PrivateKey: DiffieHellmanKeyAgreement {}
+extension SecureEnclave.P256.KeyAgreement.PrivateKey: HPKEDiffieHellmanPrivateKey {}
+#endif

@@ -1,0 +1,3 @@
+# os spans do macOS 27 (RawSpan/OutputRawSpan com @_lifetime) precisam do recurso Lifetimes, como no CryptoKit da Apple
+-enable-experimental-feature
+Lifetimes

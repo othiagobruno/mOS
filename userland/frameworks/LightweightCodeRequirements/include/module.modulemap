@@ -1,0 +1,6 @@
+// mOS — módulo clang subjacente do LightweightCodeRequirements: só os tipos C do Security que a ABI do framework cita
+// (SecCodeRef, SecStaticCodeRef, SecTaskRef, SecCSFlags) e a classe NSTask (Process) que ele estende
+module LightweightCodeRequirements [system] {
+    header "LightweightCodeRequirements_mos.h"
+    export *
+}
