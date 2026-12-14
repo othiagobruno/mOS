@@ -135,4 +135,105 @@ extension String {
     }
 }
 
-// MARK: - comparadores (SortComparator): String.StandardComparator e String.Comparator ficam em Sorting.swift
+// MARK: - comparadores (SortComparator)
+
+extension String {
+    public struct StandardComparator: SortComparator, Codable, Sendable {
+        public typealias Compared = String
+
+        internal let _options: String.CompareOptions
+        internal let _localized: Bool
+
+        public static let localizedStandard = StandardComparator(_options: [.caseInsensitive, .numeric], _localized: true)
+        public static let localized = StandardComparator(_options: [], _localized: true)
+        public static let lexical = StandardComparator(_options: [], _localized: false)
+
+        public var order: SortOrder
+
+        internal init(_options: String.CompareOptions, _localized: Bool, order: SortOrder = .forward) {
+            self._options = _options; self._localized = _localized; self.order = order
+        }
+
+        public init(_ base: StandardComparator, order: SortOrder = .forward) {
+            self.init(_options: base._options, _localized: base._localized, order: order)
+        }
+
+        private enum CodingKeys: String, CodingKey { case options, isLocalized, order }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.init(_options: String.CompareOptions(rawValue: try c.decode(UInt.self, forKey: .options)),
+                      _localized: try c.decode(Bool.self, forKey: .isLocalized),
+                      order: try c.decode(SortOrder.self, forKey: .order))
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(_options.rawValue, forKey: .options)
+            try c.encode(_localized, forKey: .isLocalized)
+            try c.encode(order, forKey: .order)
+        }
+
+        public func compare(_ lhs: String, _ rhs: String) -> ComparisonResult {
+            _mosCompare(lhs, rhs, _options).withOrder(order)
+        }
+
+        public func hash(into hasher: inout Hasher) {
+            hasher.combine(_options.rawValue); hasher.combine(_localized); hasher.combine(order)
+        }
+
+        public static func == (a: StandardComparator, b: StandardComparator) -> Bool {
+            a._options == b._options && a._localized == b._localized && a.order == b.order
+        }
+    }
+
+    public struct Comparator: SortComparator, Codable, Sendable {
+        public typealias Compared = String
+
+        public let options: String.CompareOptions
+        public let locale: Locale?
+        public var order: SortOrder
+
+        public init(options: String.CompareOptions, locale: Locale? = Locale.current, order: SortOrder = .forward) {
+            self.options = options; self.locale = locale; self.order = order
+        }
+
+        public init(_ standardComparison: StandardComparator) {
+            self.init(options: standardComparison._options,
+                      locale: standardComparison._localized ? Locale.current : nil, order: standardComparison.order)
+        }
+
+        private enum CodingKeys: String, CodingKey { case options, locale, order }
+
+        public init(from decoder: any Decoder) throws {
+            let c = try decoder.container(keyedBy: CodingKeys.self)
+            self.init(options: String.CompareOptions(rawValue: try c.decode(UInt.self, forKey: .options)),
+                      locale: try c.decodeIfPresent(Locale.self, forKey: .locale),
+                      order: try c.decode(SortOrder.self, forKey: .order))
+        }
+
+        public func encode(to encoder: any Encoder) throws {
+            var c = encoder.container(keyedBy: CodingKeys.self)
+            try c.encode(options.rawValue, forKey: .options)
+            try c.encodeIfPresent(locale, forKey: .locale)
+            try c.encode(order, forKey: .order)
+        }
+
+        public func compare(_ lhs: String, _ rhs: String) -> ComparisonResult {
+            _mosCompare(lhs, rhs, options).withOrder(order)
+        }
+
+        public func hash(into hasher: inout Hasher) {
+            hasher.combine(options.rawValue); hasher.combine(locale); hasher.combine(order)
+        }
+
+        public static func == (a: Comparator, b: Comparator) -> Bool {
+            a.options == b.options && a.locale == b.locale && a.order == b.order
+        }
+    }
+}
+
+extension SortComparator where Self == String.Comparator {
+    public static var localizedStandard: String.Comparator { String.Comparator(.localizedStandard) }
+    public static var localized: String.Comparator { String.Comparator(.localized) }
+}
