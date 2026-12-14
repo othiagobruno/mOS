@@ -6,8 +6,11 @@
  * sistemas pequenos (xLALN2), condição (xTRSNA), iteração inversa (xHSEIN, xLAEIN) e os drivers xGEES, xGEESX e
  * xGEEVX. Escrito do zero a partir da semântica documentada. Código original do mOS (MIT).
  *
- * Diferenças assumidas: xTRSYL não reescala contra estouro (scale = 1); xTRSNA e xTRSEN calculam SEP de forma
- * exata (menor valor singular do operador de Sylvester, ou norma da inversa) em vez da estimativa iterativa.
+ * Diferenças assumidas: xTRSYL não reescala contra estouro (scale = 1); xTRSNA, xTRSEN e xGEESX calculam SEP de
+ * forma exata (1 / norma 1 da inversa do operador de Sylvester) em vez da estimativa iterativa do xLACN2; para um
+ * par complexo, o xTRSNA real usa o operador de Sylvester do bloco 2 x 2 (a referência usa outra formulação real).
+ * Na entrada Hessenberg complexa com subdiagonal não real, a fase das colunas de Z (e de T fora da diagonal) pode
+ * diferir da do Accelerate: a forma de Schur continua válida (medido no host: |T| e autovalores iguais a 1e-15).
  */
 
 /* ---------------------------------------------------------------- real: rotações e o bloco 2 x 2 */
@@ -560,73 +563,76 @@ static int r_laexc(int wantq, long n, double *t, long ldt, double *q, long ldq, 
         return 0;
     }
     long nd = n1 + n2;
-    cd D[16], X[4], Ac[4], Bc[4];
-    double dn = 0;
-    for (long j = 0; j < nd; j++) for (long i = 0; i < nd; i++) { D[i + j * nd] = T_(j1 + i, j1 + j); dn = MAX(dn, fabs(T_(j1 + i, j1 + j))); }
+    cd X[4], Ac[4], Bc[4];
+    double D[16], dn = 0;
+    for (long j = 0; j < nd; j++) for (long i = 0; i < nd; i++) { D[i + j * 4] = T_(j1 + i, j1 + j); dn = MAX(dn, fabs(D[i + j * 4])); }
     double eps = 2.220446049250313e-16, smin = MAX(eps * dn, SFMIN / eps), thresh = MAX(10 * eps * dn, SFMIN / eps);
-    for (long j = 0; j < n1; j++) for (long i = 0; i < n1; i++) Ac[i + j * n1] = D[i + j * nd];
-    for (long j = 0; j < n2; j++) for (long i = 0; i < n2; i++) Bc[i + j * n2] = D[n1 + i + (n1 + j) * nd];
-    for (long j = 0; j < n2; j++) for (long i = 0; i < n1; i++) X[i + j * n1] = D[i + (n1 + j) * nd];
-    /* T11 X - X T22 = T12 */
+    for (long j = 0; j < n1; j++) for (long i = 0; i < n1; i++) Ac[i + j * n1] = D[i + j * 4];
+    for (long j = 0; j < n2; j++) for (long i = 0; i < n2; i++) Bc[i + j * n2] = D[n1 + i + (n1 + j) * 4];
+    for (long j = 0; j < n2; j++) for (long i = 0; i < n1; i++) X[i + j * n1] = D[i + (n1 + j) * 4];
+    /* T11 X - X T22 = T12 (scale = 1) */
     syl_blk(0, 0, -1, n1, n2, Ac, Bc, X, 1, smin);
-    /* base do subespaço de T22: [-X; I], QR por Householder -> Qb (nd x nd) */
-    double M[16], Qb[16], tau[2];
-    for (long j = 0; j < n2; j++) for (long i = 0; i < nd; i++) M[i + j * nd] = i < n1 ? -CR(X[i + j * n1]) : (i - n1 == j ? 1 : 0);
-    for (long j = 0; j < n2; j++) {
-        tau[j] = r_larfg((int)(nd - j), &M[j + j * nd], &M[j + 1 + j * nd]);
-        for (long c = j + 1; c < n2; c++) {
-            double s = M[j + c * nd];
-            for (long i = j + 1; i < nd; i++) s += M[i + j * nd] * M[i + c * nd];
-            s *= tau[j];
-            M[j + c * nd] -= s;
-            for (long i = j + 1; i < nd; i++) M[i + c * nd] -= s * M[i + j * nd];
-        }
+#define XR(i, j) CR(X[(i) + (j) * n1])
+    double u[3], u2[3], tau, tau2 = 0, ws;
+    /* refletor H = I - tau u u^T aplicado em linhas r0.. (3) das colunas c0..c1 de M (ld), ou nas colunas */
+#define RFL(M, ld, uu, tt, r0, c0, c1) for (long c_ = (c0); c_ <= (c1); c_++) { double s_ = 0; for (int q_ = 0; q_ < 3; q_++) s_ += uu[q_] * M[(r0) + q_ + c_ * (ld)]; s_ *= tt; for (int q_ = 0; q_ < 3; q_++) M[(r0) + q_ + c_ * (ld)] -= s_ * uu[q_]; }
+#define RFR(M, ld, uu, tt, c0, r0, r1) for (long r_ = (r0); r_ <= (r1); r_++) { double s_ = 0; for (int q_ = 0; q_ < 3; q_++) s_ += uu[q_] * M[r_ + ((c0) + q_) * (ld)]; s_ *= tt; for (int q_ = 0; q_ < 3; q_++) M[r_ + ((c0) + q_) * (ld)] -= s_ * uu[q_]; }
+    if (n1 == 1 && n2 == 2) {
+        u[0] = 1; u[1] = XR(0, 0); u[2] = XR(0, 1);
+        tau = r_larfg(3, &u[2], u);
+        u[2] = 1;
+        double t11 = T_(j1, j1);
+        RFL(D, 4, u, tau, 0, 0, 2); RFR(D, 4, u, tau, 0, 0, 2);
+        ws = MAX(MAX(fabs(D[2]), fabs(D[2 + 4])), fabs(D[2 + 8] - t11));
+        if (ws > thresh) return 1;
+        RFL(t, ldt, u, tau, j1, j1, n - 1); RFR(t, ldt, u, tau, j1, 0, j1 + 1);
+        T_(j1 + 2, j1) = 0; T_(j1 + 2, j1 + 1) = 0; T_(j1 + 2, j1 + 2) = t11;
+        if (wantq) RFR(q, ldq, u, tau, j1, 0, n - 1);
+    } else if (n1 == 2 && n2 == 1) {
+        u[0] = -XR(0, 0); u[1] = -XR(1, 0); u[2] = 1;
+        tau = r_larfg(3, &u[0], &u[1]);
+        u[0] = 1;
+        double t33 = T_(j1 + 2, j1 + 2);
+        RFL(D, 4, u, tau, 0, 0, 2); RFR(D, 4, u, tau, 0, 0, 2);
+        ws = MAX(MAX(fabs(D[1]), fabs(D[2])), fabs(D[0] - t33));
+        if (ws > thresh) return 1;
+        RFR(t, ldt, u, tau, j1, 0, j1 + 2); RFL(t, ldt, u, tau, j1, j1 + 1, n - 1);
+        T_(j1, j1) = t33; T_(j1 + 1, j1) = 0; T_(j1 + 2, j1) = 0;
+        if (wantq) RFR(q, ldq, u, tau, j1, 0, n - 1);
+    } else {
+        u[0] = -XR(0, 0); u[1] = -XR(1, 0); u[2] = 1;
+        tau = r_larfg(3, &u[0], &u[1]);
+        u[0] = 1;
+        double temp = -tau * (XR(0, 1) + u[1] * XR(1, 1));
+        u2[0] = -temp * u[1] - XR(1, 1); u2[1] = -temp * u[2]; u2[2] = 1;
+        tau2 = r_larfg(3, &u2[0], &u2[1]);
+        u2[0] = 1;
+        RFL(D, 4, u, tau, 0, 0, 3); RFR(D, 4, u, tau, 0, 0, 3);
+        RFL(D, 4, u2, tau2, 1, 0, 3); RFR(D, 4, u2, tau2, 1, 0, 3);
+        ws = MAX(MAX(fabs(D[2]), fabs(D[2 + 4])), MAX(fabs(D[3]), fabs(D[3 + 4])));
+        if (ws > thresh) return 1;
+        RFL(t, ldt, u, tau, j1, j1, n - 1); RFR(t, ldt, u, tau, j1, 0, j1 + 3);
+        RFL(t, ldt, u2, tau2, j1 + 1, j1, n - 1); RFR(t, ldt, u2, tau2, j1 + 1, 0, j1 + 3);
+        T_(j1 + 2, j1) = 0; T_(j1 + 2, j1 + 1) = 0; T_(j1 + 3, j1) = 0; T_(j1 + 3, j1 + 1) = 0;
+        if (wantq) { RFR(q, ldq, u, tau, j1, 0, n - 1); RFR(q, ldq, u2, tau2, j1 + 1, 0, n - 1); }
     }
-    for (long j = 0; j < nd; j++) for (long i = 0; i < nd; i++) Qb[i + j * nd] = i == j;
-    for (long j = n2 - 1; j >= 0; j--)   /* Qb = H(0) H(1) ... */
-        for (long c = 0; c < nd; c++) {
-            double s = Qb[j + c * nd];
-            for (long i = j + 1; i < nd; i++) s += M[i + j * nd] * Qb[i + c * nd];
-            s *= tau[j];
-            Qb[j + c * nd] -= s;
-            for (long i = j + 1; i < nd; i++) Qb[i + c * nd] -= s * M[i + j * nd];
-        }
-    /* teste: Qb^T D Qb deve ter o bloco (2,1) (n1 x n2 abaixo) desprezível */
-    double W[16], E[16];
-    for (long j = 0; j < nd; j++) for (long i = 0; i < nd; i++) { double s = 0; for (long l = 0; l < nd; l++) s += CR(D[i + l * nd]) * Qb[l + j * nd]; W[i + j * nd] = s; }
-    for (long j = 0; j < nd; j++) for (long i = 0; i < nd; i++) { double s = 0; for (long l = 0; l < nd; l++) s += Qb[l + i * nd] * W[l + j * nd]; E[i + j * nd] = s; }
-    double ws = 0;
-    for (long j = 0; j < n2; j++) for (long i = n2; i < nd; i++) ws = MAX(ws, fabs(E[i + j * nd]));
-    if (ws > thresh) return 1;
-    /* aplica em T inteira e em Q */
-    double *row = ral(n);
-    if (!row) return 1;
-    for (long c = 0; c < n; c++) {
-        for (long i = 0; i < nd; i++) { double s = 0; for (long l = 0; l < nd; l++) s += Qb[l + i * nd] * T_(j1 + l, c); row[i] = s; }
-        for (long i = 0; i < nd; i++) T_(j1 + i, c) = row[i];
+#undef RFL
+#undef RFR
+#undef XR
+    /* padroniza os blocos 2 x 2 novos (T11 novo de ordem n2, T22 novo de ordem n1) */
+    double cs, sn, a1, a2, a3, a4;
+    if (n2 == 2) {
+        r_lanv2(&T_(j1, j1), &T_(j1, j1 + 1), &T_(j1 + 1, j1), &T_(j1 + 1, j1 + 1), &a1, &a2, &a3, &a4, &cs, &sn);
+        if (j1 + 2 < n) r_rot(n - j1 - 2, &T_(j1, j1 + 2), ldt, &T_(j1 + 1, j1 + 2), ldt, cs, sn);
+        r_rot(j1, &T_(0, j1), 1, &T_(0, j1 + 1), 1, cs, sn);
+        if (wantq) r_rot(n, &q[j1 * ldq], 1, &q[(j1 + 1) * ldq], 1, cs, sn);
     }
-    for (long r = 0; r < n; r++) {
-        for (long j = 0; j < nd; j++) { double s = 0; for (long l = 0; l < nd; l++) s += T_(r, j1 + l) * Qb[l + j * nd]; row[j] = s; }
-        for (long j = 0; j < nd; j++) T_(r, j1 + j) = row[j];
-    }
-    if (wantq)
-        for (long r = 0; r < n; r++) {
-            for (long j = 0; j < nd; j++) { double s = 0; for (long l = 0; l < nd; l++) s += q[r + (j1 + l) * ldq] * Qb[l + j * nd]; row[j] = s; }
-            for (long j = 0; j < nd; j++) q[r + (j1 + j) * ldq] = row[j];
-        }
-    free(row);
-    for (long j = 0; j < n2; j++) for (long i = n2; i < nd; i++) T_(j1 + i, j1 + j) = 0;
-    /* padroniza os blocos 2 x 2 novos */
-    long pos[2] = {j1, j1 + n2}, sz[2] = {n2, n1};
-    for (int b = 0; b < 2; b++) {
-        long p0 = pos[b];
-        if (sz[b] == 2) {
-            double cs, sn, a1, a2, a3, a4;
-            r_lanv2(&T_(p0, p0), &T_(p0, p0 + 1), &T_(p0 + 1, p0), &T_(p0 + 1, p0 + 1), &a1, &a2, &a3, &a4, &cs, &sn);
-            if (p0 + 2 < n) r_rot(n - p0 - 2, &T_(p0, p0 + 2), ldt, &T_(p0 + 1, p0 + 2), ldt, cs, sn);
-            r_rot(p0, &T_(0, p0), 1, &T_(0, p0 + 1), 1, cs, sn);
-            if (wantq) r_rot(n, &q[p0 * ldq], 1, &q[(p0 + 1) * ldq], 1, cs, sn);
-        } else if (p0 + 1 < n && sz[b] == 1 && b == 0 && n1 + n2 > 2) { /* nada */ }
+    if (n1 == 2) {
+        long p3 = j1 + n2;
+        r_lanv2(&T_(p3, p3), &T_(p3, p3 + 1), &T_(p3 + 1, p3), &T_(p3 + 1, p3 + 1), &a1, &a2, &a3, &a4, &cs, &sn);
+        if (p3 + 2 < n) r_rot(n - p3 - 2, &T_(p3, p3 + 2), ldt, &T_(p3 + 1, p3 + 2), ldt, cs, sn);
+        r_rot(p3, &T_(0, p3), 1, &T_(0, p3 + 1), 1, cs, sn);
+        if (wantq) r_rot(n, &q[p3 * ldq], 1, &q[(p3 + 1) * ldq], 1, cs, sn);
     }
     return 0;
 #undef T_
@@ -643,25 +649,51 @@ static long r_trexc(int wantq, long n, double *t, long ldt, double *q, long ldq,
     *pifst = ifst;
     if (ifst == ilst) { *pilst = ilst; return 0; }
     long here = ifst;
+#define EXC(j, a_, b_) do { if (r_laexc(wantq, n, t, ldt, q, ldq, (j) - 1, (a_), (b_))) { *pilst = here; return 1; } } while (0)
     if (ifst < ilst) {
         if (nbf == 2 && nbl == 1) ilst--;
         if (nbf == 1 && nbl == 2) ilst++;
         while (here < ilst) {
-            if (here + nbf > n) break;
-            long nbn = (here + nbf + 1 <= n && T_(here + nbf + 1, here + nbf) != 0) ? 2 : 1;
-            if (here + nbf + nbn - 1 > n) break;
-            if (r_laexc(wantq, n, t, ldt, q, ldq, here - 1, nbf, nbn)) { *pilst = here; return 1; }
-            here += nbn;
-            if (nbf == 2 && (here >= n || T_(here + 1, here) == 0)) nbf = 1;   /* o par virou dois reais */
+            if (nbf == 1 || nbf == 2) {
+                long nbn = 1;
+                if (here + nbf + 1 <= n && T_(here + nbf + 1, here + nbf) != 0) nbn = 2;
+                EXC(here, nbf, nbn);
+                here += nbn;
+                if (nbf == 2 && T_(here + 1, here) == 0) nbf = 3;
+            } else {   /* dois 1 x 1 que se movem um de cada vez */
+                long nbn = 1;
+                if (here + 3 <= n && T_(here + 3, here + 2) != 0) nbn = 2;
+                EXC(here + 1, 1, nbn);
+                if (nbn == 1) { EXC(here, 1, 1); here++; }
+                else {
+                    if (T_(here + 2, here + 1) == 0) nbn = 1;
+                    if (nbn == 2) { EXC(here, 1, nbn); here += 2; }
+                    else { EXC(here, 1, 1); EXC(here + 1, 1, 1); here += 2; }
+                }
+            }
         }
     } else {
         while (here > ilst) {
-            long nbn = (here >= 3 && T_(here - 1, here - 2) != 0) ? 2 : 1;
-            if (r_laexc(wantq, n, t, ldt, q, ldq, here - nbn - 1, nbn, nbf)) { *pilst = here; return 1; }
-            here -= nbn;
-            if (nbf == 2 && T_(here + 1, here) == 0) nbf = 1;
+            if (nbf == 1 || nbf == 2) {
+                long nbn = 1;
+                if (here >= 3 && T_(here - 1, here - 2) != 0) nbn = 2;
+                EXC(here - nbn, nbn, nbf);
+                here -= nbn;
+                if (nbf == 2 && T_(here + 1, here) == 0) nbf = 3;
+            } else {
+                long nbn = 1;
+                if (here >= 3 && T_(here - 1, here - 2) != 0) nbn = 2;
+                EXC(here - nbn, nbn, 1);
+                if (nbn == 1) { EXC(here, nbn, 1); here--; }
+                else {
+                    if (T_(here, here - 1) == 0) nbn = 1;
+                    if (nbn == 2) { EXC(here - 1, 2, 1); here -= 2; }
+                    else { EXC(here, 1, 1); EXC(here - 1, 1, 1); here -= 2; }
+                }
+            }
         }
     }
+#undef EXC
     *pilst = here;
     return 0;
 #undef T_
@@ -937,24 +969,242 @@ static void g_laqr1(int k, int w, void **a) {
 }
 
 /* ---------------------------------------------------------------- reordenação (xTRSEN) e condição */
-/* sep(T11, T22) exato: menor valor singular de X -> T11 X - X T22 (p x q); para p, q grandes usa a norma
- * de Frobenius da inversa por colunas (1 / ||inv||_F <= sep) */
-static double sep_exact(long p, long q, const cd *T11, long ld1, const cd *T22, long ld2) {
-    long d = p * q;
-    if (d == 0) return 0;
-    cd *K = zal(d * d);
-    double *sv = ral(d), r = 0;
-    if (!K || !sv) { free(K); free(sv); return 0; }
-    for (long c = 0; c < q; c++)
-        for (long i = 0; i < p; i++) {
-            long row = i + c * p;
-            for (long l = 0; l < p; l++) K[row + (l + c * p) * d] += T11[i + l * ld1];
-            for (long l = 0; l < q; l++) K[row + (i + l * p) * d] -= T22[l + c * ld2];
+/* ---------------------------------------------------------------- estimativa da norma 1 (xLACN2 / xLACON) */
+/* um passo da comunicação reversa do xLACN2 (Higham), real (cplx = 0, partes imaginárias nulas) ou complexo;
+ * isave[0..2] como na referência (índices 1-based em isave[1]) */
+static void lacn2_cd(int cplx, long n, cd *v, cd *x, long *isgn, double *est, int *kase, long *isave) {
+    const long itmax = 5;
+    const double safmin = SFMIN;
+#define SUM1(z) ({ double s_ = 0; for (long i_ = 0; i_ < n; i_++) s_ += cplx ? cab((z)[i_]) : fabs(CR((z)[i_])); s_; })
+#define IMAX(z) ({ long b_ = 0; double m_ = -1; for (long i_ = 0; i_ < n; i_++) { double t_ = cplx ? cab((z)[i_]) : fabs(CR((z)[i_])); if (t_ > m_) { m_ = t_; b_ = i_; } } b_ + 1; })
+    if (*kase == 0) {
+        for (long i = 0; i < n; i++) x[i] = 1.0 / (double)n;
+        *kase = 1; isave[0] = 1;
+        return;
+    }
+    long st = isave[0];
+    if (st == 1) {
+        if (n == 1) { v[0] = x[0]; *est = cplx ? cab(v[0]) : fabs(CR(v[0])); *kase = 0; return; }
+        *est = SUM1(x);
+        for (long i = 0; i < n; i++) {
+            if (cplx) { double ax = cab(x[i]); x[i] = ax > safmin ? csc(1 / ax, x[i]) : 1; }
+            else { x[i] = CR(x[i]) >= 0 ? 1 : -1; isgn[i] = CR(x[i]) > 0 ? 1 : -1; }
         }
-    if (svd_core(d, d, K, d, sv, 0, 1, 0, 0, 1, 0) == 0) r = sv[d - 1];
-    free(K); free(sv);
+        *kase = 2; isave[0] = 2;
+        return;
+    }
+    int fin = 0;
+    if (st == 2) { isave[1] = IMAX(x); isave[2] = 2; }
+    else if (st == 3) {
+        for (long i = 0; i < n; i++) v[i] = x[i];
+        double old = *est;
+        *est = SUM1(v);
+        int conv = 0;
+        if (!cplx) {
+            conv = 1;
+            for (long i = 0; i < n; i++) { long xs = CR(x[i]) >= 0 ? 1 : -1; if (xs != isgn[i]) { conv = 0; break; } }
+        }
+        if (conv || *est <= old) fin = 1;
+        else {
+            for (long i = 0; i < n; i++) {
+                if (cplx) { double ax = cab(x[i]); x[i] = ax > safmin ? csc(1 / ax, x[i]) : 1; }
+                else { x[i] = CR(x[i]) >= 0 ? 1 : -1; isgn[i] = CR(x[i]) > 0 ? 1 : -1; }
+            }
+            *kase = 2; isave[0] = 4;
+            return;
+        }
+    } else if (st == 4) {
+        long jl = isave[1];
+        isave[1] = IMAX(x);
+        double a1 = cplx ? cab(x[jl - 1]) : CR(x[jl - 1]), a2 = cplx ? cab(x[isave[1] - 1]) : fabs(CR(x[isave[1] - 1]));
+        if (a1 != a2 && isave[2] < itmax) isave[2]++;
+        else fin = 1;
+    } else if (st == 5) {
+        double t = 2 * (SUM1(x) / (double)(3 * n));
+        if (t > *est) { for (long i = 0; i < n; i++) v[i] = x[i]; *est = t; }
+        *kase = 0;
+        return;
+    }
+    if (fin) {
+        double alt = 1;
+        for (long i = 0; i < n; i++) { x[i] = alt * (1 + (double)i / (double)(n - 1)); alt = -alt; }
+        *kase = 1; isave[0] = 5;
+        return;
+    }
+    for (long i = 0; i < n; i++) x[i] = 0;
+    x[isave[1] - 1] = 1;
+    *kase = 1; isave[0] = 3;
+#undef SUM1
+#undef IMAX
+}
+/* xLACN2 real (n, v, x, isgn, est, kase, isave); complexo (n, v, x, est, kase, isave) */
+static void lacn2_user(int k, int w, void **a, long *isv, int has_isave) {
+    int c = KCPLX(k);
+    long n = NI(0);
+    iv kp = VI(c ? 4 : 5);
+    if (n < 1) return;
+    cd *v = zal(n), *x = zal(n);
+    long *sg = lal(n);
+    if (!v || !x || !sg) { free(v); free(x); free(sg); return; }
+    for (long i = 0; i < n; i++) { v[i] = gel(k, a[1], i); x[i] = gel(k, a[2], i); if (!c) sg[i] = ig(VI(3), i); }
+    long sv[3] = {0, 0, 0};
+    if (has_isave) for (int i = 0; i < 3; i++) sv[i] = ig(VI(c ? 5 : 6), i);
+    else for (int i = 0; i < 3; i++) sv[i] = isv[i];
+    int kase = (int)ig(kp, 0);
+    double est = grl(k, a[c ? 3 : 4], 0);
+    lacn2_cd(c, n, v, x, sg, &est, &kase, sv);
+    for (long i = 0; i < n; i++) { sel(k, a[1], i, v[i]); sel(k, a[2], i, x[i]); if (!c) is(VI(3), i, sg[i]); }
+    if (has_isave) for (int i = 0; i < 3; i++) is(VI(c ? 5 : 6), i, sv[i]);
+    else for (int i = 0; i < 3; i++) isv[i] = sv[i];
+    srl(k, a[c ? 3 : 4], 0, est);
+    is(kp, 0, kase);
+    free(v); free(x); free(sg);
+}
+static void g_lacn2(int k, int w, void **a) { lacn2_user(k, w, a, 0, 1); }
+/* xLACON guarda o estado entre chamadas, como o SAVE da referência (um estado por tipo, não reentrante) */
+static long lacon_isv[4][3];
+static void g_lacon(int k, int w, void **a) { lacn2_user(k, w, a, lacon_isv[k & 3], 0); }
+
+/* estimativa de ||A||_1 com o xLACN2; op(ctx, kase, x) troca x por A x (kase 1) ou A^T x / A^H x (kase 2) */
+static double est_norm1(int cplx, long n, void (*op)(void *, int, cd *), void *ctx) {
+    cd *v = zal(n), *x = zal(n);
+    long *sg = lal(n), sv[3] = {0, 0, 0};
+    double est = 0;
+    int kase = 0;
+    if (v && x && sg)
+        for (int g = 0; g < 100; g++) {
+            lacn2_cd(cplx, n, v, x, sg, &est, &kase, sv);
+            if (!kase) break;
+            op(ctx, kase, x);
+        }
+    free(v); free(x); free(sg);
+    return est;
+}
+/* operador inverso de Sylvester: kase 1 resolve T11 X - X T22 = X, kase 2 resolve op(T11) X - X op(T22) = X
+ * com op = transposta (real) ou adjunta (complexa), como o xTRSEN faz com o xTRSYL */
+typedef struct { long p, q; const cd *A, *B; int real; double smin; } syl_ctx;
+static void syl_op(void *c_, int kase, cd *x) {
+    syl_ctx *c = c_;
+    int md = kase == 1 ? 0 : (c->real ? 1 : 2);
+    syl_blk(md, md, -1, c->p, c->q, c->A, c->B, x, c->real, c->smin);
+}
+/* SEP(T11, T22) do xTRSEN: 1 / estimativa de ||inv(K)||_1 */
+static double sep_est(int k, long p, long q, const cd *T11, long ld1, const cd *T22, long ld2) {
+    if (p * q == 0) return 0;
+    cd *A = zal(p * p), *B = zal(q * q);
+    double r = 0;
+    if (A && B) {
+        for (long j = 0; j < p; j++) for (long i = 0; i < p; i++) A[i + j * p] = T11[i + j * ld1];
+        for (long j = 0; j < q; j++) for (long i = 0; i < q; i++) B[i + j * q] = T22[i + j * ld2];
+        double an = MAX(nrm_full(0, p, p, A, p), nrm_full(0, q, q, B, q));
+        syl_ctx c = {p, q, A, B, !KCPLX(k), MAX(epsk(k) * an, sfmk(k))};
+        double est = est_norm1(KCPLX(k), p * q, syl_op, &c);
+        double sml = sfmk(k) / (2 * epsk(k));
+        r = 1 / MAX(est, sml);
+    }
+    free(A); free(B);
     return r;
 }
+/* sistema de ordem n com matriz M já fatorada (LU): kase 1 resolve op1(M), kase 2 resolve op2(M); stk: o vetor do
+ * xLACN2 é real de tamanho 2 n com [Re; Im] (o xLAQTR complexo do xTRSNA real) */
+typedef struct { long n; cd *M; long *pv; int md1, md2, stk; } lu_ctx;
+static void lu_op(void *c_, int kase, cd *x) {
+    lu_ctx *c = c_;
+    long n = c->n;
+    int md = kase == 1 ? c->md1 : c->md2;
+    if (!c->stk) { lin_getrs(md, n, 1, c->M, n, c->pv, x, n); return; }
+    cd *z = zal(n);
+    if (!z) return;
+    for (long i = 0; i < n; i++) z[i] = CM(CR(x[i]), CR(x[n + i]));
+    lin_getrs(md, n, 1, c->M, n, c->pv, z, n);
+    for (long i = 0; i < n; i++) { x[i] = CR(z[i]); x[n + i] = CI(z[i]); }
+    free(z);
+}
+/* SEP do autovalor (ou par) no bloco [b0, b0 + p) da forma de Schur T (cd n x n), como o xTRSNA: leva o bloco ao
+ * alto numa cópia e estima a norma da inversa de C = T22 - lambda I */
+static double trsna_sep(int k, long n, const cd *T, long b0, long p) {
+    int c = KCPLX(k);
+    if (n == 1) return cab(T[0]);
+    cd *W = zal(n * n);
+    double r = 0;
+    if (!W) return 0;
+    memcpy(W, T, sizeof(cd) * (size_t)(n * n));
+    if (c) z_trexc(0, n, W, n, 0, n, b0 + 1, 1);
+    else {
+        double *t = ral(n * n);
+        if (t) {
+            for (long i = 0; i < n * n; i++) t[i] = CR(W[i]);
+            long f = b0 + 1, l = 1;
+            r_trexc(0, n, t, n, 0, n, &f, &l);
+            for (long i = 0; i < n * n; i++) W[i] = t[i];
+            free(t);
+        }
+    }
+    long m = n - 1;
+    cd *M = zal(m * m);
+    long *pv = lal(m);
+#define W_(i, j) W[(i) + (j) * n]
+    if (M && pv) {
+        lu_ctx cx = {m, M, pv, c ? 2 : 1, 0, 0};
+        long ne = m;
+        if (p == 1) {
+            for (long j = 0; j < m; j++) for (long i = 0; i < m; i++) M[i + j * m] = W_(i + 1, j + 1) - (i == j ? W_(0, 0) : 0);
+        } else {
+            /* par complexo: triangulariza o bloco e monta T' + i B do xTRSNA (ordem n - 1, vetor real 2 (n - 1)) */
+            double mu = sqrt(fabs(CR(W_(0, 1)))) * sqrt(fabs(CR(W_(1, 0)))), dl = la_lapy2(mu, CR(W_(1, 0)));
+            double cs = mu / dl, sn = -CR(W_(1, 0)) / dl;
+            for (long j = 0; j < m; j++)
+                for (long i = 0; i < m; i++) {
+                    long gi = i + 1, gj = j + 1;
+                    double tv = CR(W_(gi, gj));
+                    if (gi == 1 && gj >= 2) tv *= cs;
+                    if (gi == gj && gj >= 2) tv -= CR(W_(0, 0));
+                    if (gi == 1 && gj == 1) tv = 0;
+                    double bv = 0;
+                    if (i == 0) bv = j == 0 ? 2 * mu : sn * CR(W_(0, j + 1));
+                    else if (i == j) bv = mu;
+                    M[i + j * m] = CM(tv, bv);
+                }
+            cx.md1 = 1; cx.stk = 1; ne = 2 * m;
+        }
+#undef W_
+        if (lin_getrf(m, m, M, m, pv) == 0) {
+            double est = est_norm1(c, ne, lu_op, &cx);
+            r = 1 / MAX(est, sfmk(k) / (2 * epsk(k)));
+        }
+    }
+    free(M); free(pv); free(W);
+    return r;
+}
+/* xLAQTR (ltran, lreal, n, t, ldt, b, w, scale, x, work, info): op(T) p = scale c (lreal) ou op(T + i B) (p + i q)
+ * = scale (c + i d), com B = [b(1) ... b(n); w na diagonal das linhas 2..n]. Resolvido em complexo por LU (scale = 1);
+ * pivô nulo vira eps |T| e info = 1, a perturbação da referência. */
+static void g_laqtr(int k, int w, void **a) {
+    int lt = ig(VI(0), 0) != 0, lr = ig(VI(1), 0) != 0;
+    long n = NI(2), ldt = NI(4);
+    is(VI(10), 0, 0);
+    srl(k, a[7], 0, 1);
+    if (n == 0) return;
+    double wv = lr ? 0 : NR(6);
+    cd *M = zal(n * n), *z = zal(n);
+    long *pv = lal(n);
+    if (M && z && pv) {
+        for (long j = 0; j < n; j++)
+            for (long i = 0; i < n; i++) {
+                double bv = 0;
+                if (!lr) { if (i == 0) bv = grl(k, a[5], j); else if (i == j) bv = wv; }
+                M[i + j * n] = CM(grl(k, a[3], i + j * ldt), bv);
+            }
+        double tn = MAX(nrm_full(0, n, n, M, n), sfmk(k)), smin = MAX(epsk(k) * tn, sfmk(k) / epsk(k));
+        if (lin_getrf(n, n, M, n, pv)) is(VI(10), 0, 1);
+        for (long i = 0; i < n; i++) if (cab(M[i + i * n]) < smin) { M[i + i * n] = smin; is(VI(10), 0, 1); }
+        for (long i = 0; i < n; i++) z[i] = CM(grl(k, a[8], i), lr ? 0 : grl(k, a[8], n + i));
+        lin_getrs(lt ? 1 : 0, n, 1, M, n, pv, z, n);
+        for (long i = 0; i < n; i++) { srl(k, a[8], i, CR(z[i])); if (!lr) srl(k, a[8], n + i, CI(z[i])); }
+    }
+    free(M); free(z); free(pv);
+}
+
 /* reordena: os blocos selecionados para o alto; real: T e Q double; devolve m (autovalores selecionados) ou
  * -1 se uma troca falhou. sel_of(b) diz se o bloco b0 está selecionado. */
 static long reorder_real(long n, double *t, double *q, int wantq, const int *selv, long *info) {
@@ -1040,7 +1290,7 @@ static void g_trsen(int k, int w, void **a) {
                     double rn = nrm_full(3, m, n2, R, m);
                     s = 1 / sqrt(1 + rn * rn);
                 }
-                if (job == 'V' || job == 'B') sp = sep_exact(m, n2, T11, m, T22, n2);
+                if (job == 'V' || job == 'B') sp = sep_est(k, m, n2, T11, m, T22, n2);
             }
             free(T11); free(T22); free(R);
         }
@@ -1087,27 +1337,7 @@ static void g_trsna(int k, int w, void **a) {
             for (long q = 0; q < p; q++) srl(k, a[10], col + q, s);
         }
         if (job == 'V' || job == 'B') {
-            double sp = 0;
-            if (n == p) sp = cab(T[0]) > 0 || 1 ? nrm_full(0, n, n, T, n) : 0;
-            if (n > p) {   /* leva o bloco para o alto numa cópia */
-                cd *W = zal(n * n);
-                if (W) {
-                    memcpy(W, T, sizeof(cd) * (size_t)(n * n));
-                    if (c) z_trexc(0, n, W, n, 0, n, b0 + 1, 1);
-                    else {
-                        double *t = ral(n * n);
-                        if (t) {
-                            for (long i = 0; i < n * n; i++) t[i] = CR(W[i]);
-                            long f = b0 + 1, l = 1;
-                            r_trexc(0, n, t, n, 0, n, &f, &l);
-                            for (long i = 0; i < n * n; i++) W[i] = t[i];
-                            free(t);
-                        }
-                    }
-                    sp = sep_exact(p, n - p, W, n, &W[p + p * n], n);
-                    free(W);
-                }
-            }
+            double sp = trsna_sep(k, n, T, b0, p);
             for (long q = 0; q < p; q++) srl(k, a[11], col + q, sp);
         }
         col += p;
@@ -1338,7 +1568,7 @@ static void gees_core(int k, int w, void **a, const int *ix, int sense) {
                         double rn = nrm_full(3, sdim, n2, R, sdim);
                         s = 1 / sqrt(1 + rn * rn);
                     }
-                    if (sense == 'V' || sense == 'B') sp = sep_exact(sdim, n2, T11, sdim, T22, n2);
+                    if (sense == 'V' || sense == 'B') sp = sep_est(k, sdim, n2, T11, sdim, T22, n2);
                 }
                 free(T11); free(T22); free(R);
             }
@@ -1444,21 +1674,7 @@ static void g_geevx(int k, int w, void **a) {
                     for (long q = 0; q < p; q++) srl(k, a[17 + o], b0 + q, s);
                 }
                 if (sen == 'V' || sen == 'B') {
-                    double sp = 0;
-                    if (n == p) sp = nrm_full(0, n, n, T, n);
-                    else {
-                        cd *W = zal(n * n);
-                        if (W) {
-                            memcpy(W, T, sizeof(cd) * (size_t)(n * n));
-                            if (c) z_trexc(0, n, W, n, 0, n, b0 + 1, 1);
-                            else {
-                                double *t = ral(n * n);
-                                if (t) { for (long i = 0; i < n * n; i++) t[i] = CR(W[i]); long f = b0 + 1, l = 1; r_trexc(0, n, t, n, 0, n, &f, &l); for (long i = 0; i < n * n; i++) W[i] = t[i]; free(t); }
-                            }
-                            sp = sep_exact(p, n - p, W, n, &W[p + p * n], n);
-                            free(W);
-                        }
-                    }
+                    double sp = trsna_sep(k, n, T, b0, p);
                     for (long q = 0; q < p; q++) srl(k, a[18 + o], b0 + q, sp);
                 }
             }

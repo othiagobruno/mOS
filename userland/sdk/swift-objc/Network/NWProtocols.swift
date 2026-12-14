@@ -279,6 +279,19 @@ public class NWProtocolIP: NWProtocol {
     }
 }
 
+extension NWProtocolIP.Metadata {
+    /// encadeável: grava o ECN no próprio metadado e o devolve
+    public func ecn(_ ecn: NWProtocolIP.ECN) -> Self {
+        self.ecn = ecn
+        return self
+    }
+
+    public func serviceClass(_ serviceClass: NWParameters.ServiceClass) -> Self {
+        self.serviceClass = serviceClass
+        return self
+    }
+}
+
 extension NWProtocolIP.Options.Version: Equatable {}
 extension NWProtocolIP.Options.Version: Hashable {}
 extension NWProtocolIP.Options.AddressPreference: Equatable {}

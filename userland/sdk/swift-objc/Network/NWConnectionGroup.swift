@@ -144,7 +144,7 @@ final public class NWConnectionGroup: CustomDebugStringConvertible {
                        antecedent: antecedent, metadata: metadata)
         }
 
-        public init(nw: nw_content_context_t) { super.init(_nw: nw) }
+        override public init(nw: nw_content_context_t) { super.init(nw: nw) }
     }
 
     @preconcurrency

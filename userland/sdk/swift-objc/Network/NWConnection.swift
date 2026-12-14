@@ -177,13 +177,13 @@ final public class NWConnection: CustomDebugStringConvertible {
         }
 
         /// contexto que veio do C (recebido): os valores são lidos dele
-        internal init(_nw c: nw_content_context_t) {
+        public init(nw c: nw_content_context_t) {
             _nw = c
             identifier = String(cString: nw_content_context_get_identifier(c))
             expirationMilliseconds = nw_content_context_get_expiration_milliseconds(c)
             relativePriority = nw_content_context_get_relative_priority(c)
             isFinal = nw_content_context_get_is_final(c)
-            antecedent = nw_content_context_copy_antecedent(c).map { ContentContext(_nw: $0) }
+            antecedent = nw_content_context_copy_antecedent(c).map { ContentContext(nw: $0) }
         }
 
         /// os contextos globais do libSystem nascem com as classes nw_* (nw_init_classes): o objeto criado aqui
@@ -195,9 +195,9 @@ final public class NWConnection: CustomDebugStringConvertible {
             return probe
         }
 
-        public static let defaultMessage = ContentContext(_nw: _global({ _nw_content_context_default_message }, "default_message", final: true))
-        public static let finalMessage = ContentContext(_nw: _global({ _nw_content_context_final_send }, "final_send", final: true))
-        public static let defaultStream = ContentContext(_nw: _global({ _nw_content_context_default_stream }, "default_stream", final: false))
+        public static let defaultMessage = ContentContext(nw: _global({ _nw_content_context_default_message }, "default_message", final: true))
+        public static let finalMessage = ContentContext(nw: _global({ _nw_content_context_final_send }, "final_send", final: true))
+        public static let defaultStream = ContentContext(nw: _global({ _nw_content_context_default_stream }, "default_stream", final: false))
     }
 
     internal func _noConnection<T>(_ completion: @escaping (T) -> Void, _ value: T) {
@@ -209,7 +209,7 @@ final public class NWConnection: CustomDebugStringConvertible {
                               completion: @escaping @Sendable (_ content: Data?, _ contentContext: NWConnection.ContentContext?, _ isComplete: Bool, _ error: NWError?) -> Void) {
         guard let c = _nw else { return _noConnection({ completion(nil, nil, true, $0) }, NWError.posix(.ENOTCONN)) }
         nw_connection_receive(c, UInt32(clamping: minimumIncompleteLength), UInt32(clamping: maximumLength)) { d, ctx, done, e in
-            completion(_nwData(d), ctx.map { ContentContext(_nw: $0) }, done, NWError._from(e))
+            completion(_nwData(d), ctx.map { ContentContext(nw: $0) }, done, NWError._from(e))
         }
     }
 
@@ -218,7 +218,7 @@ final public class NWConnection: CustomDebugStringConvertible {
                                            completion: @escaping @Sendable (_ content: DispatchData?, _ contentContext: NWConnection.ContentContext?, _ isComplete: Bool, _ error: NWError?) -> Void) {
         guard let c = _nw else { return _noConnection({ completion(nil, nil, true, $0) }, NWError.posix(.ENOTCONN)) }
         nw_connection_receive(c, UInt32(clamping: minimumIncompleteLength), UInt32(clamping: maximumLength)) { d, ctx, done, e in
-            completion(_nwDispatchDataValue(d), ctx.map { ContentContext(_nw: $0) }, done, NWError._from(e))
+            completion(_nwDispatchDataValue(d), ctx.map { ContentContext(nw: $0) }, done, NWError._from(e))
         }
     }
 
@@ -226,7 +226,7 @@ final public class NWConnection: CustomDebugStringConvertible {
     final public func receiveMessage(completion: @escaping @Sendable (_ content: Data?, _ contentContext: NWConnection.ContentContext?, _ isComplete: Bool, _ error: NWError?) -> Void) {
         guard let c = _nw else { return _noConnection({ completion(nil, nil, true, $0) }, NWError.posix(.ENOTCONN)) }
         nw_connection_receive_message(c) { d, ctx, done, e in
-            completion(_nwData(d), ctx.map { ContentContext(_nw: $0) }, done, NWError._from(e))
+            completion(_nwData(d), ctx.map { ContentContext(nw: $0) }, done, NWError._from(e))
         }
     }
 
@@ -234,7 +234,7 @@ final public class NWConnection: CustomDebugStringConvertible {
     final public func receiveMessageDiscontiguous(completion: @escaping @Sendable (_ content: DispatchData?, _ contentContext: NWConnection.ContentContext?, _ isComplete: Bool, _ error: NWError?) -> Void) {
         guard let c = _nw else { return _noConnection({ completion(nil, nil, true, $0) }, NWError.posix(.ENOTCONN)) }
         nw_connection_receive_message(c) { d, ctx, done, e in
-            completion(_nwDispatchDataValue(d), ctx.map { ContentContext(_nw: $0) }, done, NWError._from(e))
+            completion(_nwDispatchDataValue(d), ctx.map { ContentContext(nw: $0) }, done, NWError._from(e))
         }
     }
 

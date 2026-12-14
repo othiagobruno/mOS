@@ -100,7 +100,8 @@ extension NWError: CustomNSError {
     }
 
     public var errorUserInfo: [String: Any] {
-        [NSLocalizedDescriptionKey: debugDescription]
+        // a chave como String: no Foundation do mOS NSLocalizedDescriptionKey chega como NSString
+        ["NSLocalizedDescription": debugDescription]
     }
 
     /// os valores de kNWErrorDomainPOSIX/DNS/TLS/WiFiAware do macOS

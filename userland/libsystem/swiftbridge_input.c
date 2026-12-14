@@ -52,6 +52,9 @@ static void deliver(id self, id e, int kind, int button) {
         if (kind == MOS_INPUT_SCROLL) {
             ev.delta_x = MSG0(double, e, "deltaX");
             ev.delta_y = MSG0(double, e, "scrollingDeltaY");
+            /* roda sem deltas precisos: o valor é em linhas (entalhes), como no macOS; o ScrollView do SwiftUI rola
+             * em pontos. Mesma conta do NSScrollView do mOS (40 pontos por linha, appkit.c) */
+            if (!MSG0(BOOL, e, "hasPreciseScrollingDeltas")) { ev.delta_x *= 40; ev.delta_y *= 40; }
         }
     }
     s->fn(s->ctx, &ev);

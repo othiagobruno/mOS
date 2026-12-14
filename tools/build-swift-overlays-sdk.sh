@@ -170,10 +170,15 @@ if want CoreMedia; then
     build_mod CoreMedia -- -import-underlying-module -- "${f[@]}" && link_fw CoreMedia "$out/CoreMedia.o"
 fi
 
-# ---- Network: NWPathMonitor, NWPath, NWInterface sobre nw_path_monitor_* (no binário do framework)
+# ---- Network: a API Swift (NWConnection, NWListener, NWPathMonitor...) sobre o nw_* do libSystem (no binário do framework)
 if want Network; then
     mapfile -t f < <(swift_of Network)
-    build_mod Network -- -import-underlying-module -- "${f[@]}" && link_fw Network "$out/Network.o"
+    # a API clássica (NWConnection, NWListener...) usa Data e DispatchData do Foundation Swift: liga nele quando existe
+    if tem_foundation && [ -f "$dest/libswiftFoundation.dylib" ]; then
+        build_mod Network -- -import-underlying-module -- "${f[@]}" && link_fw Network "$out/Network.o" "$dest/libswiftFoundation.dylib"
+    else
+        echo "aviso: Network sem o Foundation Swift; o overlay não é compilado" >&2
+    fi
 fi
 
 # ---- VideoToolbox e CoreLocation: por enquanto só o módulo (o __swift_FORCE_LOAD_$_swiftX que os apps importam);
