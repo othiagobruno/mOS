@@ -1042,15 +1042,164 @@ typedef struct {
 
 #define BC_CURRENT 0x00000001u
 
+/* converte número + unidade; u vazio = número puro (fica em px, como antes) */
+static bool unit_len(float v, const char *u, lctx_t *c, len_t *out) {
+    out->px = 0;
+    if (!*u) { out->u = U_PX; out->v = v * c->zoom; return true; }
+    if (!strcmp(u, "px")) { out->u = U_PX; out->v = v * c->zoom; }
+    else if (!strcmp(u, "%")) { out->u = U_PCT; out->v = v; }
+    else if (!strcmp(u, "em")) { out->u = U_PX; out->v = v * c->fs; }
+    else if (!strcmp(u, "rem")) { out->u = U_PX; out->v = v * c->rootfs; }
+    else if (!strcmp(u, "ex") || !strcmp(u, "ch")) { out->u = U_PX; out->v = v * c->fs * 0.5f; }
+    else if (!strcmp(u, "pt")) { out->u = U_PX; out->v = v * 4.0f / 3.0f * c->zoom; }
+    else if (!strcmp(u, "pc")) { out->u = U_PX; out->v = v * 16 * c->zoom; }
+    else if (!strcmp(u, "in")) { out->u = U_PX; out->v = v * 96 * c->zoom; }
+    else if (!strcmp(u, "cm")) { out->u = U_PX; out->v = v * 96 / 2.54f * c->zoom; }
+    else if (!strcmp(u, "mm")) { out->u = U_PX; out->v = v * 9.6f / 2.54f * c->zoom; }
+    else if (!strcmp(u, "vw")) { out->u = U_PX; out->v = v * c->vw / 100.0f; }
+    else if (!strcmp(u, "vh")) { out->u = U_PX; out->v = v * c->vh / 100.0f; }
+    else if (!strcmp(u, "vmin")) { out->u = U_PX; out->v = v * MIN(c->vw, c->vh) / 100.0f; }
+    else if (!strcmp(u, "vmax")) { out->u = U_PX; out->v = v * MAX(c->vw, c->vh) / 100.0f; }
+    else if (!strcmp(u, "q")) { out->u = U_PX; out->v = v * 2.4f / 2.54f * c->zoom; }
+    else if (!strcmp(u, "lh")) { out->u = U_PX; out->v = v * c->fs * 1.2f; }
+    else if (!strcmp(u, "svw") || !strcmp(u, "lvw") || !strcmp(u, "dvw")) { out->u = U_PX; out->v = v * c->vw / 100.0f; }
+    else if (!strcmp(u, "svh") || !strcmp(u, "lvh") || !strcmp(u, "dvh")) { out->u = U_PX; out->v = v * c->vh / 100.0f; }
+    else return false;
+    return true;
+}
+
+/* ------------------------------------------------------------ calc(), min(), max(), clamp() (CSS Values 4)
+ * Um valor é pct% + px + num, com flags de qual parte existe. */
+typedef struct { float pct, px, num; bool has_pct, has_len, has_num; } cval_t;
+
+static bool cv_expr(const char **pp, lctx_t *c, cval_t *o, int depth);
+
+static void cv_skip(const char **pp) { while (isspace(**pp)) (*pp)++; }
+
+static bool cv_func(const char **pp, lctx_t *c, cval_t *o, int depth, int kind) {
+    /* kind 0 min, 1 max, 2 clamp; os argumentos têm que ser do mesmo tipo de resultado */
+    cval_t a[8];
+    int n = 0;
+    for (;;) {
+        if (n >= 8 || !cv_expr(pp, c, &a[n], depth + 1)) return false;
+        n++;
+        cv_skip(pp);
+        if (**pp == ',') { (*pp)++; continue; }
+        if (**pp == ')') { (*pp)++; break; }
+        return false;
+    }
+    if (kind == 2 && n != 3) return false;
+    bool mixed = false;
+    for (int i = 0; i < n; i++) if (a[i].has_pct) mixed = true;
+    if (mixed) {
+        /* com %, só dá para comparar sem a largura do bloco: fica com o valor de referência (o do meio no clamp) */
+        *o = a[kind == 2 ? 1 : 0];
+        return true;
+    }
+    float r = a[kind == 2 ? 1 : 0].px + a[kind == 2 ? 1 : 0].num;
+    if (kind == 0) for (int i = 1; i < n; i++) r = MIN(r, a[i].px + a[i].num);
+    else if (kind == 1) for (int i = 1; i < n; i++) r = MAX(r, a[i].px + a[i].num);
+    else { float lo = a[0].px + a[0].num, hi = a[2].px + a[2].num; r = MAX(lo, MIN(r, hi)); }
+    *o = (cval_t){0};
+    bool len = false;
+    for (int i = 0; i < n; i++) len |= a[i].has_len;
+    if (len) { o->px = r; o->has_len = true; } else { o->num = r; o->has_num = true; }
+    return true;
+}
+
+static bool cv_factor(const char **pp, lctx_t *c, cval_t *o, int depth) {
+    if (depth > 32) return false;
+    cv_skip(pp);
+    const char *p = *pp;
+    *o = (cval_t){0};
+    if (*p == '(' || !strncasecmp(p, "calc(", 5)) {
+        p += *p == '(' ? 1 : 5;
+        *pp = p;
+        if (!cv_expr(pp, c, o, depth + 1)) return false;
+        cv_skip(pp);
+        if (**pp != ')') return false;
+        (*pp)++;
+        return true;
+    }
+    int fk = !strncasecmp(p, "min(", 4) ? 0 : !strncasecmp(p, "max(", 4) ? 1 : !strncasecmp(p, "clamp(", 6) ? 2 : -1;
+    if (fk >= 0) { *pp = p + (fk == 2 ? 6 : 4); return cv_func(pp, c, o, depth, fk); }
+    bool ok;
+    float v = parse_num(&p, &ok);
+    if (!ok) return false;
+    char u[8];
+    int n = 0;
+    while ((isalpha(*p) || *p == '%') && n < 7) u[n++] = (char)tolower(*p++);
+    if (isalpha(*p)) return false;
+    u[n] = 0;
+    *pp = p;
+    if (!n) { o->num = v; o->has_num = true; return true; }
+    if (!strcmp(u, "%")) { o->pct = v; o->has_pct = true; return true; }
+    len_t l;
+    if (!unit_len(v, u, c, &l)) return false;
+    o->px = l.v;
+    o->has_len = true;
+    return true;
+}
+
+static bool cv_term(const char **pp, lctx_t *c, cval_t *o, int depth) {
+    if (!cv_factor(pp, c, o, depth)) return false;
+    for (;;) {
+        cv_skip(pp);
+        char op = **pp;
+        if (op != '*' && op != '/') return true;
+        (*pp)++;
+        cval_t r;
+        if (!cv_factor(pp, c, &r, depth)) return false;
+        bool rnum = !r.has_pct && !r.has_len, onum = !o->has_pct && !o->has_len;
+        if (op == '/') {
+            if (!rnum || r.num == 0) return false;
+            o->pct /= r.num; o->px /= r.num; o->num /= r.num;
+        } else if (rnum) {
+            o->pct *= r.num; o->px *= r.num; o->num *= r.num;
+        } else if (onum) {
+            float k = o->num;
+            *o = r;
+            o->pct *= k; o->px *= k; o->num *= k;
+        } else return false;
+    }
+}
+
+static bool cv_expr(const char **pp, lctx_t *c, cval_t *o, int depth) {
+    if (!cv_term(pp, c, o, depth)) return false;
+    for (;;) {
+        cv_skip(pp);
+        char op = **pp;
+        if (op != '+' && op != '-') return true;
+        (*pp)++;
+        cval_t r;
+        if (!cv_term(pp, c, &r, depth)) return false;
+        float s = op == '-' ? -1.0f : 1.0f;
+        o->pct += s * r.pct; o->px += s * r.px; o->num += s * r.num;
+        o->has_pct |= r.has_pct; o->has_len |= r.has_len; o->has_num |= r.has_num;
+    }
+}
+
+/* calc()/min()/max()/clamp() em s; false se não for uma dessas funções ou não fizer sentido */
+static bool parse_calc(const char *s, lctx_t *c, len_t *out, bool allow_neg) {
+    const char *p = s;
+    cval_t v;
+    if (!cv_factor(&p, c, &v, 0)) return false;
+    if (v.has_num && (v.has_len || v.has_pct) && v.num != 0) return false;   /* 10px + 2: tipos misturados */
+    if (v.has_pct && (v.pct != 0 || !v.has_len)) { out->u = U_PCT; out->v = v.pct; out->px = v.px; return true; }
+    out->u = U_PX;
+    out->v = v.has_len ? v.px : v.num * c->zoom;
+    out->px = 0;
+    if (!allow_neg && out->v < 0) out->v = 0;   /* calc() fora da faixa é ajustado, não descartado */
+    return true;
+}
+
 static bool parse_len(const char *s, lctx_t *c, len_t *out, bool allow_neg) {
     while (isspace(*s)) s++;
+    out->px = 0;
     if (!strncasecmp(s, "auto", 4)) { out->u = U_AUTO; out->v = 0; return true; }
     if (!strncasecmp(s, "none", 4)) { out->u = U_NONE; out->v = 0; return true; }
-    if (!strncasecmp(s, "calc(", 5)) {
-        /* aproximação: usa o primeiro termo */
-        s += 5;
-        while (*s == '(' || isspace(*s)) s++;
-    }
+    if (!strncasecmp(s, "calc(", 5) || !strncasecmp(s, "min(", 4) || !strncasecmp(s, "max(", 4) || !strncasecmp(s, "clamp(", 6))
+        return parse_calc(s, c, out, allow_neg);
     const char *p = s;
     bool ok;
     float v = parse_num(&p, &ok);
@@ -1060,23 +1209,8 @@ static bool parse_len(const char *s, lctx_t *c, len_t *out, bool allow_neg) {
     while ((isalpha(*p) || *p == '%') && n < 7) u[n++] = (char)tolower(*p++);
     u[n] = 0;
     if (!allow_neg && v < 0) return false;
-    if (!n) { if (v != 0 && n == 0) { out->u = U_PX; out->v = v * c->zoom; return true; } out->u = U_PX; out->v = 0; return true; }
-    if (!strcmp(u, "px")) { out->u = U_PX; out->v = v * c->zoom; }
-    else if (!strcmp(u, "%")) { out->u = U_PCT; out->v = v; }
-    else if (!strcmp(u, "em")) { out->u = U_PX; out->v = v * c->fs; }
-    else if (!strcmp(u, "rem")) { out->u = U_PX; out->v = v * c->rootfs; }
-    else if (!strcmp(u, "ex") || !strcmp(u, "ch")) { out->u = U_PX; out->v = v * c->fs * 0.5f; }
-    else if (!strcmp(u, "pt")) { out->u = U_PX; out->v = v * 4.0f / 3.0f * c->zoom; }
-    else if (!strcmp(u, "pc")) { out->u = U_PX; out->v = v * 16 * c->zoom; }
-    else if (!strcmp(u, "in")) { out->u = U_PX; out->v = v * 96 * c->zoom; }
-    else if (!strcmp(u, "cm")) { out->u = U_PX; out->v = v * 37.8f * c->zoom; }
-    else if (!strcmp(u, "mm")) { out->u = U_PX; out->v = v * 3.78f * c->zoom; }
-    else if (!strcmp(u, "vw")) { out->u = U_PX; out->v = v * c->vw / 100.0f; }
-    else if (!strcmp(u, "vh")) { out->u = U_PX; out->v = v * c->vh / 100.0f; }
-    else if (!strcmp(u, "vmin")) { out->u = U_PX; out->v = v * MIN(c->vw, c->vh) / 100.0f; }
-    else if (!strcmp(u, "vmax")) { out->u = U_PX; out->v = v * MAX(c->vw, c->vh) / 100.0f; }
-    else return false;
-    return true;
+    if (!strcmp(u, "%")) { out->u = U_PCT; out->v = v; return true; }
+    return unit_len(v, u, c, out);
 }
 
 /* divide um valor em até n tokens separados por espaço (respeitando parênteses) */

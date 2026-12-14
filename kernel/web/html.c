@@ -213,6 +213,7 @@ typedef struct {
     sbuf_t tmp;
     int count;
     bool frag;             /* analisando fragmento (innerHTML) */
+    bool xhtml;            /* documento application/xhtml+xml: <x/> fecha qualquer elemento */
 } parser_t;
 
 static node_t *new_node(parser_t *P, int type) {
@@ -412,7 +413,7 @@ body_mode:
     }
     append(parent, n);
     bool known = t != T_UNKNOWN;
-    if (is_void(t) || (selfclose && !known)) return;
+    if (is_void(t) || (selfclose && (!known || P->xhtml))) return;
     if (P->sp < (int)ARRAY_LEN(P->stack)) P->stack[P->sp++] = n;
 }
 
@@ -675,12 +676,21 @@ static void parse(parser_t *P) {
     flush_text(P);
 }
 
-doc_t *doc_parse(const char *html, usize len, const char *url) {
+bool mime_is_xhtml(const char *ctype, const char *ext) {
+    if (ctype && !strncasecmp(ctype, "application/xhtml+xml", 21)) return true;
+    return !ctype && ext && (!strcasecmp(ext, "xhtml") || !strcasecmp(ext, "xht"));
+}
+
+doc_t *doc_parse(const char *html, usize len, const char *url) { return doc_parse_mime(html, len, url, NULL); }
+
+doc_t *doc_parse_mime(const char *html, usize len, const char *url, const char *ctype) {
     doc_t *d = kcalloc(1, sizeof(doc_t));
     if (!d) return NULL;
     strncpy(d->url, url, sizeof d->url - 1);
     parser_t *P = kcalloc(1, sizeof(parser_t));
+    if (!P) { kfree(d); return NULL; }
     P->d = d;
+    P->xhtml = mime_is_xhtml(ctype, NULL);
     P->s = html;
     P->e = html + len;
     d->root = new_node(P, N_DOC);

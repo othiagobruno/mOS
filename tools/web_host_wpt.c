@@ -21,7 +21,8 @@ static surface_t *wpt_render(const char *rel, int w, int h) {
     usize n = 0;
     char *src = (char *)host_read_file(path, &n);
     if (!src) return NULL;
-    doc_t *d = doc_parse(src, n, url);
+    const char *dot = strrchr(rel, '.');
+    doc_t *d = doc_parse_mime(src, n, url, mime_is_xhtml(NULL, dot ? dot + 1 : "") ? "application/xhtml+xml" : NULL);
     kfree(src);
     js_page_t *js = js_page_new2(d, url, w, h, NULL, NULL);
     for (int i = 0; i < 300 && js_page_busy(js); i++) { doc_pump_images(d); js_page_tick(js); }

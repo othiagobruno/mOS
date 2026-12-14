@@ -139,7 +139,7 @@ static doc_t *frame_make_doc(const u8 *data, usize n, const char *url, const cha
     usize ul;
     char *u = charset_to_utf8(data, n, cs[0] ? cs : NULL, &ul);
     if (!u) return NULL;
-    doc_t *d = doc_parse(u, ul, url);
+    doc_t *d = doc_parse_mime(u, ul, url, ctype);
     kfree(u);
     return d;
 }

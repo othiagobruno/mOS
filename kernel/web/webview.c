@@ -258,7 +258,7 @@ static doc_t *doc_from_html(const u8 *data, usize n, const char *url, const char
     usize ulen;
     char *u = charset_to_utf8(data, n, cs[0] ? cs : NULL, &ulen);
     if (!u) return NULL;
-    doc_t *d = doc_parse(u, ulen, url);
+    doc_t *d = doc_parse_mime(u, ulen, url, ctype);
     kfree(u);
     return d;
 }
@@ -610,7 +610,8 @@ static bool load_local(webview_t *w, const char *url, bool record, int scroll) {
         const char *e = vfs_ext(n->name);
         doc_t *d;
         const char *mime = "text/html";
-        if (!strcasecmp(e, "html") || !strcasecmp(e, "htm") || !strcasecmp(e, "xhtml")) d = doc_from_html(n->data, n->size, url, NULL);
+        if (!strcasecmp(e, "html") || !strcasecmp(e, "htm")) d = doc_from_html(n->data, n->size, url, NULL);
+        else if (mime_is_xhtml(NULL, e)) d = doc_from_html(n->data, n->size, url, "application/xhtml+xml");
         else if (is_image_name(n->name)) { d = doc_from_image(n->data, n->size, url); mime = "image/png"; }
         else { d = doc_from_text(n->data, n->size, url); mime = "text/plain"; }
         if (!d) { fail(w, "Memória insuficiente para exibir a página.", -1); return true; }

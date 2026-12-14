@@ -97,7 +97,7 @@ void node_xml(node_t *n, sbuf_t *out);   /* serializa uma subárvore SVG como XM
 
 /* ============================================================ CSS */
 enum { U_NONE, U_PX, U_PCT, U_AUTO, U_FR, U_MINC, U_MAXC };   /* fr/min-content/max-content: só em trilhas de grid */
-typedef struct { float v; u8 u; } len_t;
+typedef struct { float v; u8 u; float px; } len_t;   /* px: parte absoluta de um calc() com % (U_PCT: v% + px) */
 /* CSS Grid: trilha (mínimo e máximo), modelo de trilhas com um repeat() automático, e linha de posicionamento */
 typedef struct { len_t mn, mx; } gtrack_t;
 typedef struct { gtrack_t *t; short n, rep_at, rep_n; u8 rep_mode; } gtmpl_t;   /* rep_mode: 0 nenhum, 1 auto-fill, 2 auto-fit */
@@ -329,6 +329,9 @@ surface_t *canvas_surface(node_t *n);
 void       canvas_free_all(doc_t *d);
 
 doc_t *doc_parse(const char *html, usize len, const char *url);
+/* como doc_parse, com o tipo MIME: application/xhtml+xml liga o modo XHTML (<x/> fecha qualquer elemento) */
+doc_t *doc_parse_mime(const char *html, usize len, const char *url, const char *ctype);
+bool   mime_is_xhtml(const char *ctype, const char *ext);
 void   html_parse_fragment(doc_t *d, node_t *parent, const char *html, int len);  /* innerHTML */
 bool   html_sniff_charset(const u8 *d, usize n, char *out, int cap);
 void   doc_free(doc_t *d);

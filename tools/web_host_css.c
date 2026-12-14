@@ -354,6 +354,22 @@ static const char *pse_txt(pg_t *p, const char *id, int k) {
     return n->pse[k]->first->text;
 }
 
+WEB_HOST_CASE(calc_com_porcentagem_e_funcoes) {
+    pg_t p = FLEXPG("<div style='width:200px'>"
+                    "<div class=g style='height:10px;width:calc(100% - 50px)'></div>"
+                    "<div class=b style='height:10px;width:calc((100% - 20px) / 2 + 10px)'></div>"
+                    "<div class=r style='height:10px;width:min(30px, 50px)'></div>"
+                    "<div class=g style='height:10px;width:clamp(10px, 500px, 40px);margin-left:calc(40px / 4)'></div>"
+                    "<div class=b style='height:10px;width:max(2 * 15px, 1em)'></div></div>");
+    CHECK(px(&p, 149, 5) == 0x00FF00 && px(&p, 150, 5) == 0xFFFFFF, "100%% - 50px: %06x %06x", px(&p, 149, 5), px(&p, 150, 5));
+    CHECK(px(&p, 99, 15) == 0x0000FF && px(&p, 100, 15) == 0xFFFFFF, "(100%% - 20px) / 2 + 10px: %06x %06x", px(&p, 99, 15), px(&p, 100, 15));
+    CHECK(px(&p, 29, 25) == 0xFF0000 && px(&p, 30, 25) == 0xFFFFFF, "min(): %06x %06x", px(&p, 29, 25), px(&p, 30, 25));
+    CHECK(px(&p, 9, 35) == 0xFFFFFF && px(&p, 10, 35) == 0x00FF00 && px(&p, 49, 35) == 0x00FF00 && px(&p, 50, 35) == 0xFFFFFF,
+          "clamp() e margem calc(): %06x %06x %06x", px(&p, 9, 35), px(&p, 10, 35), px(&p, 50, 35));
+    CHECK(px(&p, 29, 45) == 0x0000FF && px(&p, 30, 45) == 0xFFFFFF, "max(2 * 15px, 1em): %06x %06x", px(&p, 29, 45), px(&p, 30, 45));
+    pg_free(&p);
+}
+
 WEB_HOST_CASE(fonte_ahem_de_teste) {
     /* 20px: ascendente 16, descendente 4; X cheio, p só embaixo da linha de base, espaço vazio */
     pg_t p = FLEXPG("<div style=\"font:20px/1 Ahem;color:#0000ff\">X p</div>");

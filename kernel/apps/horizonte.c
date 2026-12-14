@@ -801,7 +801,7 @@ static doc_t *doc_from_html(const u8 *data, usize n, const char *url, const char
     usize ulen;
     char *u = charset_to_utf8(data, n, cs, &ulen);
     if (!u) return NULL;
-    doc_t *d = doc_parse(u, ulen, url);
+    doc_t *d = doc_parse_mime(u, ulen, url, ctype);
     kfree(u);
     return d;
 }
@@ -1051,7 +1051,8 @@ static bool load_local(tab_t *t, const char *url, bool record, int scroll) {
         if (vfs_paged(n)) vfs_ensure(n);                   /* grande, ainda no disco (VFS sob demanda) */
         if (!n->data && n->size) { show_error(t, url, "O arquivo é grande demais para abrir.", path, record); return true; }
         const char *e = vfs_ext(n->name);
-        if (!strcasecmp(e, "html") || !strcasecmp(e, "htm") || !strcasecmp(e, "xhtml")) d = doc_from_html(n->data, n->size, url, NULL);
+        if (!strcasecmp(e, "html") || !strcasecmp(e, "htm")) d = doc_from_html(n->data, n->size, url, NULL);
+        else if (mime_is_xhtml(NULL, e)) d = doc_from_html(n->data, n->size, url, "application/xhtml+xml");
         else if (is_image_name(n->name)) d = doc_from_image(n->data, n->size, url, n->name);
         else d = doc_from_text(n->data, n->size, url, n->name);
         commit(t, d, url, record, scroll);
@@ -1065,7 +1066,7 @@ static bool load_local(tab_t *t, const char *url, bool record, int scroll) {
         if (!data) { show_error(t, "data:", "URL de dados inválida.", NULL, record); return true; }
         doc_t *d;
         if (!strncmp(mime, "image/", 6)) d = doc_from_image(data, len, url, "imagem");
-        else if (strstr(mime, "html")) d = doc_from_html(data, len, url, NULL);
+        else if (strstr(mime, "html")) d = doc_from_html(data, len, url, mime);
         else d = doc_from_text(data, len, url, "texto");
         kfree(data);
         commit(t, d, url, record, scroll);
