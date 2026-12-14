@@ -1,0 +1,167 @@
+/* mOS — DOM do motor web, parte 2: liga os membros escritos em JS (web_dom2.js, embutido em web_dom2_js.h) aos
+ * protótipos do reino. Cada método ou getter que o js_dom.c ainda não tem vira um trampolim nativo: na primeira
+ * chamada a página carrega o pacote e o trampolim passa a chamada adiante. Os construtores e objetos globais (Range,
+ * TreeWalker, Selection, visualViewport...) são propriedades preguiçosas do global, como as do CSSOM: o primeiro acesso
+ * carrega o pacote e troca a propriedade pelo valor. Uma página que não usa nada disso não paga a análise do JS. */
+#include "js_int.h"
+#include "web.h"
+#include "web_dom2_js.h"
+
+#define NATIVE(name) static jsv name(jsv thisv, int argc, jsv *argv, jsobj *self, int flags)
+#define UNUSED_ARGS (void)thisv; (void)argc; (void)argv; (void)self; (void)flags
+
+/* interface (construtor global; "Window" é o próprio global, "Navigator" o protótipo de navigator), membro, número de
+   argumentos e tipo: 'm' método, 'g' getter */
+static const struct { const char *iface, *name; int nargs; char kind; } members[] = {
+    {"Node", "compareDocumentPosition", 1, 'm'}, {"Node", "isEqualNode", 1, 'm'}, {"Node", "isSameNode", 1, 'm'},
+    {"Node", "normalize", 0, 'm'}, {"Node", "lookupNamespaceURI", 1, 'm'}, {"Node", "lookupPrefix", 1, 'm'},
+    {"Node", "isDefaultNamespace", 1, 'm'}, {"Node", "replaceChildren", 0, 'm'},
+    {"CharacterData", "substringData", 2, 'm'}, {"CharacterData", "appendData", 1, 'm'},
+    {"CharacterData", "insertData", 2, 'm'}, {"CharacterData", "deleteData", 2, 'm'},
+    {"CharacterData", "replaceData", 3, 'm'}, {"Text", "splitText", 1, 'm'},
+    {"Element", "getAttributeNames", 0, 'm'}, {"Element", "hasAttributes", 0, 'm'}, {"Element", "getAttributeNS", 2, 'm'},
+    {"Element", "hasAttributeNS", 2, 'm'}, {"Element", "removeAttributeNS", 2, 'm'}, {"Element", "setAttributeNS", 3, 'm'},
+    {"Element", "getAttributeNodeNS", 2, 'm'}, {"Element", "getElementsByTagNameNS", 2, 'm'},
+    {"Element", "webkitMatchesSelector", 1, 'm'}, {"Element", "getClientRects", 0, 'm'}, {"Element", "scroll", 0, 'm'},
+    {"Element", "scrollTo", 0, 'm'}, {"Element", "scrollBy", 0, 'm'}, {"Element", "checkVisibility", 0, 'm'},
+    {"Element", "setPointerCapture", 1, 'm'}, {"Element", "releasePointerCapture", 1, 'm'},
+    {"Element", "hasPointerCapture", 1, 'm'}, {"Element", "requestFullscreen", 0, 'm'},
+    {"Element", "requestPointerLock", 0, 'm'}, {"Element", "getHTML", 0, 'm'}, {"Element", "setHTMLUnsafe", 1, 'm'},
+    {"Element", "animate", 1, 'm'}, {"Element", "getAnimations", 0, 'm'},
+    {"ShadowRoot", "getHTML", 0, 'm'}, {"ShadowRoot", "setHTMLUnsafe", 1, 'm'},
+    {"Document", "importNode", 1, 'm'}, {"Document", "adoptNode", 1, 'm'}, {"Document", "createAttribute", 1, 'm'},
+    {"Document", "createAttributeNS", 2, 'm'}, {"Document", "createCDATASection", 1, 'm'},
+    {"Document", "createEvent", 1, 'm'}, {"Document", "createTreeWalker", 1, 'm'},
+    {"Document", "createNodeIterator", 1, 'm'}, {"Document", "createRange", 0, 'm'}, {"Document", "getSelection", 0, 'm'},
+    {"Document", "getElementsByTagNameNS", 2, 'm'}, {"Document", "execCommand", 1, 'm'},
+    {"Document", "queryCommandSupported", 1, 'm'}, {"Document", "queryCommandEnabled", 1, 'm'},
+    {"Document", "queryCommandState", 1, 'm'}, {"Document", "queryCommandIndeterm", 1, 'm'},
+    {"Document", "queryCommandValue", 1, 'm'}, {"Document", "exitFullscreen", 0, 'm'},
+    {"Document", "exitPointerLock", 0, 'm'}, {"Document", "caretPositionFromPoint", 2, 'm'},
+    {"Document", "caretRangeFromPoint", 2, 'm'}, {"Document", "getAnimations", 0, 'm'},
+    {"Document", "implementation", 0, 'g'}, {"Document", "timeline", 0, 'g'}, {"Document", "fullscreenElement", 0, 'g'},
+    {"Document", "fullscreenEnabled", 0, 'g'}, {"Document", "fullscreen", 0, 'g'}, {"Document", "pointerLockElement", 0, 'g'},
+    {"Document", "pictureInPictureEnabled", 0, 'g'}, {"Document", "pictureInPictureElement", 0, 'g'},
+    {"Window", "getSelection", 0, 'm'}, {"Window", "stop", 0, 'm'}, {"Window", "close", 0, 'm'}, {"Window", "blur", 0, 'm'},
+    {"Window", "find", 0, 'm'},
+    {"Navigator", "permissions", 0, 'g'}, {"Navigator", "locks", 0, 'g'}, {"Navigator", "geolocation", 0, 'g'},
+    {"Navigator", "storage", 0, 'g'},
+};
+
+static const char *globals[] = {
+    "NodeFilter", "TreeWalker", "NodeIterator", "AbstractRange", "StaticRange", "Range", "Selection", "DOMImplementation",
+    "Option", "Audio", "CaretPosition", "AnimationTimeline", "DocumentTimeline", "AnimationEffect", "KeyframeEffect",
+    "Animation", "AnimationPlaybackEvent", "MediaQueryList", "VisualViewport", "visualViewport", "Scheduler", "scheduler",
+    "TaskController", "TaskSignal", "Permissions", "PermissionStatus", "LockManager", "Lock", "Geolocation",
+    "GeolocationPosition", "GeolocationCoordinates", "GeolocationPositionError", "StorageManager", "Notification",
+};
+
+static jsv bundle(void) {
+    jsobj *g = J.realm->global;
+    jsstr *k = js_intern("\x01" "dom2", -1);
+    jsprop *p = js_ownprop(g, k);
+    if (p && jv_isobj(p->v)) return p->v;
+    jsstr *err = NULL;
+    jsscript *sc = js_parse(web_dom2_src, (int)sizeof web_dom2_src - 1, "dom2", 1, &err);
+    if (!sc) return js_throw_err(E_SYNTAX, "dom2: %s", err ? err->d : "erro de sintaxe");
+    jsv fn = js_run_script(sc);
+    if (fn == JS_EXC) return JS_EXC;
+    jsv a[2] = { jv_obj(g), jv_obj(js_newobj(J.realm->p_object)) };
+    jsv b = js_call(fn, JS_UNDEF, 2, a);
+    if (b == JS_EXC) return JS_EXC;
+    js_defprop(g, k, b, PF_NOENUM);
+    jsv tags = js_getn(b, "tags");
+    for (u32 i = 0; i < ARRAY_LEN(globals); i++) {
+        jsstr *nm = js_intern(globals[i], -1);
+        jsprop *gp = js_ownprop(g, nm);
+        if (!gp || !(gp->flags & PF_ACCESSOR)) continue;   /* a página já trocou o valor (lazy_set) */
+        js_delprop(g, nm);
+        js_defprop(g, nm, js_getk(tags, nm), PF_NOENUM);
+    }
+    return b;
+}
+
+/* trampolim: magia = índice em members[] */
+NATIVE(tramp) {
+    UNUSED_ARGS;
+    jsv b = bundle();
+    if (b == JS_EXC) return JS_EXC;
+    char key[96];
+    int i = self->u.nat.magic;
+    snprintf(key, sizeof key, "%s.%s", members[i].iface, members[i].name);
+    jsv f = js_getn(js_getn(b, "m"), key);
+    if (!js_iscallable(f)) return js_throw_err(E_TYPE, "dom2: falta %s", key);
+    return js_call(f, thisv, argc, argv);
+}
+
+NATIVE(lazy_get) {
+    UNUSED_ARGS;
+    jsv b = bundle();
+    if (b == JS_EXC) return JS_EXC;
+    return js_getn(jv_obj(J.realm->global), globals[self->u.nat.magic]);
+}
+
+NATIVE(lazy_set) {
+    UNUSED_ARGS;
+    jsobj *g = J.realm->global;
+    jsstr *n = js_intern(globals[self->u.nat.magic], -1);
+    js_delprop(g, n);
+    js_defprop(g, n, ARG(0), PF_NOENUM);
+    return JS_UNDEF;
+}
+
+/* o membro já existe em o ou na cadeia de protótipos (sem chamar getters) */
+static bool has_member(jsobj *o, jsstr *k) {
+    for (int d = 0; o && d < 64; o = o->proto, d++) if (js_ownprop(o, k)) return true;
+    return false;
+}
+
+static jsobj *iface_proto(jsrealm *r, const char *iface) {
+    if (!strcmp(iface, "Window")) return r->global;
+    if (!strcmp(iface, "Navigator")) {
+        jsprop *np = js_ownprop(r->global, js_intern("navigator", -1));
+        if (!np || !jv_isobj(np->v)) return NULL;
+        jsobj *nav = jv_o(np->v);
+        return nav->proto && nav->proto != r->p_object ? nav->proto : nav;
+    }
+    jsprop *cp = js_ownprop(r->global, js_intern(iface, -1));
+    if (!cp || !jv_isobj(cp->v)) return NULL;
+    jsv pr = js_getn(cp->v, "prototype");
+    return jv_isobj(pr) ? jv_o(pr) : NULL;
+}
+
+void js_dom2_init(jsrealm *r) {
+    /* constantes de Node (DOM 4.4): tipos de nó e posições de compareDocumentPosition */
+    static const struct { const char *n; int v; } nconst[] = {
+        {"ELEMENT_NODE", 1}, {"ATTRIBUTE_NODE", 2}, {"TEXT_NODE", 3}, {"CDATA_SECTION_NODE", 4}, {"ENTITY_REFERENCE_NODE", 5},
+        {"ENTITY_NODE", 6}, {"PROCESSING_INSTRUCTION_NODE", 7}, {"COMMENT_NODE", 8}, {"DOCUMENT_NODE", 9},
+        {"DOCUMENT_TYPE_NODE", 10}, {"DOCUMENT_FRAGMENT_NODE", 11}, {"NOTATION_NODE", 12},
+        {"DOCUMENT_POSITION_DISCONNECTED", 1}, {"DOCUMENT_POSITION_PRECEDING", 2}, {"DOCUMENT_POSITION_FOLLOWING", 4},
+        {"DOCUMENT_POSITION_CONTAINS", 8}, {"DOCUMENT_POSITION_CONTAINED_BY", 16}, {"DOCUMENT_POSITION_IMPLEMENTATION_SPECIFIC", 32},
+    };
+    jsprop *ncp = js_ownprop(r->global, js_intern("Node", -1));
+    if (ncp && jv_isobj(ncp->v)) {
+        jsobj *nc = jv_o(ncp->v), *np = r->p_node;
+        for (u32 i = 0; i < ARRAY_LEN(nconst); i++) {
+            jsstr *k = js_intern(nconst[i].n, -1);
+            if (!js_ownprop(nc, k)) js_defprop(nc, k, jv_int(nconst[i].v), PF_RO | PF_NOCONF);
+            if (np && !js_ownprop(np, k)) js_defprop(np, k, jv_int(nconst[i].v), PF_RO | PF_NOCONF);
+        }
+    }
+    for (u32 i = 0; i < ARRAY_LEN(members); i++) {
+        jsobj *o = iface_proto(r, members[i].iface);
+        if (!o) continue;
+        jsstr *k = js_intern(members[i].name, -1);
+        if (has_member(o, k)) continue;
+        jsobj *fn = js_newnative(tramp, members[i].name, members[i].nargs, (int)i);
+        if (members[i].kind == 'g') js_defaccessor(o, k, jv_obj(fn), JS_UNDEF, 0);
+        else js_defprop(o, k, jv_obj(fn), PF_NOENUM);
+    }
+    jsobj *g = r->global;
+    for (u32 i = 0; i < ARRAY_LEN(globals); i++) {
+        jsstr *k = js_intern(globals[i], -1);
+        if (has_member(g, k)) continue;
+        js_defaccessor(g, k, jv_obj(js_newnative(lazy_get, globals[i], 0, (int)i)),
+                       jv_obj(js_newnative(lazy_set, globals[i], 1, (int)i)), PF_NOENUM);
+    }
+}

@@ -686,6 +686,7 @@ void   js_obs_init(jsrealm *r);
 void   js_worker_init(jsrealm *r);
 /* Streams (web_stream.c + web_stream.js) */
 void   js_stream_init(jsrealm *r);
+void   js_dom2_init(jsrealm *r);      /* web_dom2.c: Range, Selection, TreeWalker e o resto do DOM escrito em JS */
 void   js_cssom_init(jsrealm *r);     /* web_cssom.c: document.styleSheets, elemento.sheet, CSSStyleSheet... */
 void   js_dom_restyle(struct js_page *p);   /* a folha do documento mudou: refaz a cascata e redesenha */
 jsv    js_stream_from_bytes(jsv abuf, jsv on_read);

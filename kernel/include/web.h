@@ -88,6 +88,8 @@ typedef struct node {
     struct node *aslot, *sfirst;
     struct sheet *ssheet;
     u32 ssheet_h;
+    u8 started;            /* <script>: "already started" (HTML 4.12.1.1): não roda de novo nem se vier do innerHTML */
+    struct node *tcontent; /* <template>: o DocumentFragment do conteúdo (HTML 4.12.3), fora da árvore do documento */
 } node_t;
 
 const char *node_attr(node_t *n, const char *name);
@@ -372,6 +374,7 @@ doc_t *doc_parse(const char *html, usize len, const char *url);
 doc_t *doc_parse_mime(const char *html, usize len, const char *url, const char *ctype);
 bool   mime_is_xhtml(const char *ctype, const char *ext);
 void   html_parse_fragment(doc_t *d, node_t *parent, const char *html, int len);  /* innerHTML */
+node_t *html_template_content(doc_t *d, node_t *t);   /* <template>.content: o fragmento do conteúdo (criado se faltar) */
 bool   html_sniff_charset(const u8 *d, usize n, char *out, int cap);
 void   doc_free(doc_t *d);
 void   doc_layout(doc_t *d, int width, int vh, float zoom);

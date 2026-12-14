@@ -1,5 +1,6 @@
 /* mOS — Horizonte: tokenizador HTML5 (tolerante) e construção da árvore DOM */
 #include "web.h"
+static void unstart_scripts(node_t *n, int depth);
 
 static const char *tag_names[T_COUNT] = {
     "", "html", "head", "body", "title", "meta", "link", "style", "script", "base", "noscript",
@@ -596,9 +597,42 @@ static void parse(parser_t *P) {
         const char *raw = NULL;
         switch (tag) {
         case T_SCRIPT: case T_STYLE: case T_XMP: case T_IFRAME: case T_NOEMBED: case T_NOFRAMES: case T_TEXTAREA:
-        case T_TITLE: case T_SVG: case T_MATH: case T_TEMPLATE: case T_PLAINTEXT:
+        case T_TITLE: case T_SVG: case T_MATH: case T_PLAINTEXT:
             raw = name;
             break;
+        }
+        if (tag == T_TEMPLATE && !selfclose) {
+            /* o conteúdo é analisado como fragmento no "template contents" (HTML 13.2.6.4.4, "in template"): acha o
+               </template> que fecha este, contando os <template> de dentro */
+            const char *ce = P->e, *after = P->e;
+            int dep = 1;
+            for (const char *z = p; z + 9 < P->e; z++) {
+                if (*z != '<') continue;
+                bool close = z[1] == '/';
+                const char *w = z + (close ? 2 : 1);
+                if (w + 8 > P->e || strncasecmp(w, "template", 8)) continue;
+                char nc = w + 8 < P->e ? w[8] : '>';
+                if (!(isspace((u8)nc) || nc == '>' || nc == '/')) continue;
+                if (!close) { dep++; continue; }
+                if (--dep == 0) {
+                    ce = z;
+                    after = w + 8;
+                    while (after < P->e && *after != '>') after++;
+                    if (after < P->e) after++;
+                    break;
+                }
+            }
+            handle_start(P, n, false);
+            if (ce > p) {
+                P->d->node_count = P->count;
+                html_parse_fragment(P->d, n, p, (int)(ce - p));
+                P->count = P->d->node_count;
+                /* template do documento (não de innerHTML): os scripts dele rodam se o conteúdo for clonado e inserido */
+                if (!P->frag && n->tcontent) unstart_scripts(n->tcontent, 0);
+            }
+            if (P->sp > 2 && top(P) == n) P->sp--;
+            p = after;
+            continue;
         }
         if (tag == T_SVG) {
             /* SVG inline: a fonte inteira (com <svg> aninhados) fica no nó para o renderizador (svg.c) */
@@ -638,6 +672,7 @@ static void parse(parser_t *P) {
             const char *ce;
             const char *after = tag == T_PLAINTEXT ? (ce = P->e, P->e) : raw_until(P, p, raw, &ce);
             handle_start(P, n, false);
+            if (tag == T_SCRIPT && P->frag) n->started = 1;   /* fragmento (innerHTML...): o script nunca roda (HTML 13.2.6.4.4) */
             if (tag == T_STYLE || tag == T_XMP || tag == T_TEXTAREA || tag == T_TITLE || tag == T_PLAINTEXT || (tag == T_SCRIPT && ce > p)) {
                 node_t *t = new_node(P, N_TEXT);
                 if (tag == T_STYLE || tag == T_XMP || tag == T_PLAINTEXT || tag == T_SCRIPT) {
@@ -705,6 +740,51 @@ bool mime_is_xhtml(const char *ctype, const char *ext) {
     return !ctype && ext && (!strcasecmp(ext, "xhtml") || !strcasecmp(ext, "xht"));
 }
 
+/* <template> (HTML 4.12.3): o parser põe os filhos no "template contents", um DocumentFragment do mesmo documento
+   que não faz parte da árvore (querySelector, estilo e scripts não o veem) */
+node_t *html_template_content(doc_t *d, node_t *t) {
+    if (t->tcontent) return t->tcontent;
+    node_t *f = arena_alloc(&d->arena, sizeof(node_t));
+    if (!f) return NULL;
+    f->type = N_ELEM;
+    f->ay = -1;
+    f->index = d->node_count++;
+    f->name = "#fragment";
+    f->tag = T_UNKNOWN;
+    t->tcontent = f;
+    return f;
+}
+
+static void template_adopt(doc_t *d, node_t *r, int depth);
+static void unstart_scripts(node_t *n, int depth) {
+    for (node_t *c = n->first; c && depth < 256; c = c->next) {
+        if (c->type != N_ELEM) continue;
+        if (c->tag == T_SCRIPT) c->started = 0;
+        else unstart_scripts(c, depth + 1);
+        if (c->tcontent) unstart_scripts(c->tcontent, depth + 1);
+    }
+}
+
+static void template_move(doc_t *d, node_t *t, int depth) {
+    if (t->first) {
+        node_t *f = html_template_content(d, t);
+        if (!f) return;
+        for (node_t *k = t->first; k; k = k->next) k->parent = f;
+        if (f->last) { f->last->next = t->first; t->first->prev = f->last; } else f->first = t->first;
+        f->last = t->last;
+        t->first = t->last = NULL;
+    }
+    if (t->tcontent) template_adopt(d, t->tcontent, depth + 1);
+}
+static void template_adopt(doc_t *d, node_t *r, int depth) {
+    if (depth > 512) return;
+    for (node_t *c = r->first; c; c = c->next) {
+        if (c->type != N_ELEM) continue;
+        if (c->tag == T_TEMPLATE && !c->ns) template_move(d, c, depth);
+        else template_adopt(d, c, depth + 1);
+    }
+}
+
 doc_t *doc_parse(const char *html, usize len, const char *url) { return doc_parse_mime(html, len, url, NULL); }
 
 doc_t *doc_parse_mime(const char *html, usize len, const char *url, const char *ctype) {
@@ -732,6 +812,7 @@ doc_t *doc_parse_mime(const char *html, usize len, const char *url, const char *
     sb_free(&P->text);
     sb_free(&P->tmp);
     kfree(P);
+    template_adopt(d, d->root, 0);
     if (!d->base[0]) strcpy(d->base, d->url);
     d->zoom = 1;
     d->need_style = true;
@@ -802,6 +883,8 @@ void html_parse_fragment(doc_t *d, node_t *parent, const char *html, int len) {
     sb_free(&P->text);
     sb_free(&P->tmp);
     kfree(P);
+    if (parent->type == N_ELEM && parent->tag == T_TEMPLATE && !parent->ns) template_move(d, parent, 0);
+    else template_adopt(d, parent, 0);
 }
 
 const char *html_tag_name(int tag) { return tag > 0 && tag < T_COUNT ? tag_names[tag] : NULL; }

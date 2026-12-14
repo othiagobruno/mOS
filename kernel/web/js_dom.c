@@ -513,6 +513,10 @@ static void remove_children(js_page_t *p, node_t *n) {
     page_dirty(p, n);
 }
 
+static int queue_script(js_page_t *p, node_t *n);
+static void script_inserted(js_page_t *p, node_t *n);
+static bool is_connected(js_page_t *p, node_t *n);
+
 static void set_text(js_page_t *p, node_t *n, jsstr *s) {
     if (n->type == N_TEXT || n->type == N_COMMENT) {
         js_mo_data(n, n->text ? n->text : "");
@@ -528,14 +532,34 @@ static void set_text(js_page_t *p, node_t *n, jsstr *s) {
         if (t) insert_before(n, t, NULL);
     }
     js_mo_batch(-1);
+    if (n->type == N_ELEM && n->tag == T_SCRIPT && !n->started && is_connected(p, n)) script_inserted(p, n);
     page_dirty(p, n);
 }
 
-static void queue_script(js_page_t *p, node_t *n);
+
+/* <script> que entram no documento pela inserção de n ou de um ancestral (HTML 4.12.1.1, "becomes connected"), em
+   ordem da árvore; o script pode mexer na árvore enquanto roda */
+static void insert_scripts(js_page_t *p, node_t *n, int depth) {
+    if (n->type != N_ELEM || depth > 256) return;
+    if (n->tag == T_SCRIPT) { script_inserted(p, n); return; }
+    if (n->tag == T_SVG || n->tag == T_TEMPLATE) return;
+    for (node_t *c = n->first; c;) { node_t *nx = c->next; insert_scripts(p, c, depth + 1); c = nx; }
+}
+
+static void unstart_scripts(node_t *n, int depth) {
+    for (node_t *c = n->first; c && depth < 256; c = c->next) {
+        if (c->type != N_ELEM) continue;
+        if (c->tag == T_SCRIPT) c->started = 0;
+        else unstart_scripts(c, depth + 1);
+    }
+}
 
 static void after_insert(js_page_t *p, node_t *n) {
     if (contains_style(n) && p->doc->sheet) { css_free(p->doc->sheet); p->doc->sheet = NULL; }
-    if (n->type == N_ELEM && n->tag == T_SCRIPT) queue_script(p, n);
+    if (n->type == N_ELEM && is_connected(p, n)) insert_scripts(p, n, 0);
+    else if (n->type == N_TEXT && n->parent && n->parent->type == N_ELEM && n->parent->tag == T_SCRIPT && !n->parent->started &&
+             is_connected(p, n->parent))
+        script_inserted(p, n->parent);   /* HTML 4.12.1: "children changed steps" do script conectado e ainda não iniciado */
     page_dirty(p, n);
 }
 
@@ -954,7 +978,8 @@ static void serialize(sbuf_t *sb, node_t *n, bool outer) {
         sb_putc(sb, '>');
         if (is_void_tag(n->tag)) return;
     }
-    for (node_t *c = n->first; c; c = c->next) serialize(sb, c, true);
+    node_t *kids = n->type == N_ELEM && n->tag == T_TEMPLATE && n->tcontent ? n->tcontent->first : n->first;   /* HTML 13.3 */
+    for (node_t *c = kids; c; c = c->next) serialize(sb, c, true);
     if (outer && n->type == N_ELEM) sb_printf(sb, "</%s>", n->name);
 }
 
@@ -2337,15 +2362,17 @@ static int run_timers(js_page_t *p) {
 }
 
 /* ============================================================ scripts */
-static void queue_script(js_page_t *p, node_t *n) {
-    if (sb_denies(p, JS_SB_SCRIPTS)) return;   /* sandbox sem allow-scripts */
-    for (int i = 0; i < p->nscripts; i++) if (p->scripts[i].n == n) return;
+static int queue_script(js_page_t *p, node_t *n) {
+    if (sb_denies(p, JS_SB_SCRIPTS)) return -1;   /* sandbox sem allow-scripts */
+    if (n->started) return -1;
+    for (int i = 0; i < p->nscripts; i++) if (p->scripts[i].n == n) return -1;
+    n->started = 1;
     const char *type = node_attr(n, "type");
     bool module = type && !strcasecmp(type, "module");
     if (type && !strcasecmp(type, "importmap")) {
         /* HTML 8.1.5.4 "register an import map": só inline, antes dos módulos (que são adiados) */
-        for (int i = 0; i < p->nscripts; i++) if (p->scripts[i].n == n) return;
-        if (node_attr(n, "src")) { js_console_log(3, "importmap externo não é suportado pela especificação"); return; }
+        for (int i = 0; i < p->nscripts; i++) if (p->scripts[i].n == n) return -1;
+        if (node_attr(n, "src")) { js_console_log(3, "importmap externo não é suportado pela especificação"); return -1; }
         node_t *t = n->first;
         if (t && t->type == N_TEXT && p->realm) {
             jsrealm *saved = J.realm;
@@ -2357,7 +2384,7 @@ static void queue_script(js_page_t *p, node_t *n) {
         if (p->nscripts == p->cscripts) {
             int nc = p->cscripts ? p->cscripts * 2 : 16;
             jscript_t *ns = krealloc(p->scripts, sizeof(jscript_t) * (usize)nc);
-            if (!ns) return;
+            if (!ns) return -1;
             p->scripts = ns;
             p->cscripts = nc;
         }
@@ -2366,7 +2393,7 @@ static void queue_script(js_page_t *p, node_t *n) {
         s->n = n;
         s->state = 3;
         s->job = JS_UNDEF;
-        return;
+        return -1;
     }
     if (type && *type && !module) {
         char t[64];
@@ -2374,22 +2401,55 @@ static void queue_script(js_page_t *p, node_t *n) {
         for (; type[k] && k < 63; k++) t[k] = (char)tolower((u8)type[k]);
         t[k] = 0;
         if (strcmp(t, "text/javascript") && strcmp(t, "application/javascript") && strcmp(t, "application/x-javascript") &&
-            strcmp(t, "text/ecmascript") && strcmp(t, "application/ecmascript") && strcmp(t, "text/jscript")) return;
+            strcmp(t, "text/ecmascript") && strcmp(t, "application/ecmascript") && strcmp(t, "text/jscript")) { n->started = 0; return -1; }
     }
     if (p->nscripts == p->cscripts) {
         int nc = p->cscripts ? p->cscripts * 2 : 16;
         jscript_t *ns = krealloc(p->scripts, sizeof(jscript_t) * (usize)nc);
-        if (!ns) return;
+        if (!ns) return -1;
         p->scripts = ns;
         p->cscripts = nc;
     }
-    jscript_t *s = &p->scripts[p->nscripts++];
+    int idx = p->nscripts++;
+    jscript_t *s = &p->scripts[idx];
     memset(s, 0, sizeof *s);
     s->n = n;
     s->module = module;
     s->job = JS_UNDEF;
     const char *src = node_attr(n, "src");
     if (src && *src) url_resolve(p->doc->base, src, s->url, sizeof s->url);
+    return idx;
+}
+
+static void exec_source(js_page_t *p, const char *src, int len, const char *name, node_t *n);
+
+/* script inserido pelo DOM: o clássico inline roda já, dentro da inserção (HTML 4.12.1.1, "prepare the script element",
+   passo 32); o externo e o módulo entram na fila */
+static void script_inserted(js_page_t *p, node_t *n) {
+    if (!p->realm) return;
+    int i = queue_script(p, n);
+    if (i < 0) return;
+    jscript_t *s = &p->scripts[i];
+    if (s->module || s->url[0] || node_attr(n, "src")) return;
+    sbuf_t src = {0};
+    for (node_t *t = n->first; t; t = t->next) if (t->type == N_TEXT) sb_putn(&src, t->text, t->len);
+    if (!src.len) {   /* sem texto: não inicia (passo 7 de "prepare"); roda quando o texto chegar */
+        n->started = 0;
+        if (i == p->nscripts - 1) p->nscripts--;
+        sb_free(&src);
+        return;
+    }
+    s->state = 3;
+    if (src.len) {
+        node_t *cs = p->cur_script;
+        bool ins = p->in_script;
+        char name[64];
+        snprintf(name, sizeof name, "script inline %d", i + 1);
+        exec_source(p, src.p, src.len, name, n);
+        p->cur_script = cs;
+        p->in_script = ins;
+    }
+    sb_free(&src);
 }
 
 static void collect_scripts(js_page_t *p, node_t *n) {
@@ -3056,6 +3116,10 @@ static jsv node_get(jsobj *o, jsstr *k, bool *found) {
             if (keyis(k, "activeElement") || keyis(k, "fullscreenElement") || keyis(k, "pointerLockElement")) return JS_NULL;
         }
     }
+    if (n->type == N_ELEM && n->tag == T_TEMPLATE && !n->ns && keyis(k, "content")) {
+        node_t *f = html_template_content(d, n);
+        return f ? wrapv(p, f) : JS_NULL;
+    }
     if (n->type == N_ELEM && keyis(k, "shadowRoot")) return n->shadow && !is_shadow_root(n) && n->shadow->shadow_mode == 1 ? wrapv(p, n->shadow) : JS_NULL;
     if (n->type != N_DOC && keyis(k, "assignedSlot")) {   /* o <slot> da sombra do pai que recebe este nó */
         node_t *h = n->parent;
@@ -3129,7 +3193,23 @@ static jsv node_get(jsobj *o, jsstr *k, bool *found) {
         if (keyis(k, "body")) return wrapv(p, d->body);
         if (keyis(k, "head")) return wrapv(p, d->head);
         if (keyis(k, "documentElement")) return wrapv(p, d->html);
-        if (keyis(k, "title")) return jv_str(js_strz(d->title));
+        if (keyis(k, "title")) {   /* HTML 3.1.3: o texto do primeiro <title>, com os espaços juntados */
+            node_t *t = node_find_tag(d->root, T_TITLE);
+            if (!t) return jv_str(js_strz(d->title));
+            sbuf_t tb = {0}, o = {0};
+            node_text_content(t, &tb);
+            bool sp = false;
+            for (int i = 0; i < tb.len; i++) {
+                char c = tb.p[i];
+                if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f') { sp = o.len > 0; continue; }
+                if (sp) { sb_putc(&o, ' '); sp = false; }
+                sb_putc(&o, c);
+            }
+            jsv r = jv_str(js_strn(o.p ? o.p : "", o.len));
+            sb_free(&tb);
+            sb_free(&o);
+            return r;
+        }
         if (keyis(k, "URL") || keyis(k, "documentURI")) return jv_str(js_strz(p->url));
         if (keyis(k, "location")) return jv_obj(p->location);
         if (keyis(k, "readyState")) return jv_str(js_strz(p->loaded || d->xml ? "complete" : p->dcl ? "interactive" : "loading"));
@@ -3201,6 +3281,39 @@ static jsv node_get(jsobj *o, jsstr *k, bool *found) {
     if (keyis(k, "nextElementSibling")) return wrapv(p, next_el(n));
     if (keyis(k, "previousElementSibling")) return wrapv(p, prev_el(n));
     if (keyis(k, "value")) return ctrl_value(n);
+    if (n->tag == T_OPTION && !n->ns) {   /* HTMLOptionElement (HTML 4.10.10) */
+        if (keyis(k, "defaultSelected")) return jv_bool(node_attr(n, "selected") != NULL);
+        if (keyis(k, "text") || keyis(k, "label")) {
+            const char *l = keyis(k, "label") ? node_attr(n, "label") : NULL;
+            if (l && *l) return jv_str(js_strz(l));
+            sbuf_t tb = {0}, o = {0};
+            node_text_content(n, &tb);
+            bool sp = false;
+            for (int i = 0; i < tb.len; i++) {
+                char c = tb.p[i];
+                if (c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f') { sp = o.len > 0; continue; }
+                if (sp) { sb_putc(&o, ' '); sp = false; }
+                sb_putc(&o, c);
+            }
+            jsv r = jv_str(js_strn(o.p ? o.p : "", o.len));
+            sb_free(&tb);
+            sb_free(&o);
+            return r;
+        }
+        if (keyis(k, "index")) {
+            node_t *sel = n->parent;
+            if (sel && sel->type == N_ELEM && sel->tag == T_OPTGROUP) sel = sel->parent;
+            if (!sel || sel->type != N_ELEM || sel->tag != T_SELECT) return jv_int(0);
+            int i = 0;
+            for (node_t *q = sel->first; q; q = q->next) {
+                if (q == n) return jv_int(i);
+                if (q->type != N_ELEM) continue;
+                if (q->tag == T_OPTION) i++;
+                else if (q->tag == T_OPTGROUP) for (node_t *g2 = q->first; g2; g2 = g2->next) { if (g2 == n) return jv_int(i); if (g2->type == N_ELEM && g2->tag == T_OPTION) i++; }
+            }
+            return jv_int(0);
+        }
+    }
     if (keyis(k, "checked")) return jv_bool(ctrl_checked(n));
     if (keyis(k, "defaultValue")) return str_or_empty(node_attr(n, "value"));
     if (keyis(k, "selectedIndex")) return jv_int(n->ctrl ? n->ctrl->sel : 0);
@@ -3301,6 +3414,7 @@ static int node_set(jsobj *o, jsstr *k, jsv v) {
         if (!s) return -1;
         js_mo_batch(1);
         remove_children(p, n);
+        if (n->tag == T_TEMPLATE && !n->ns && n->tcontent) remove_children(p, n->tcontent);   /* o conteúdo do template */
         if (n->tag == T_SCRIPT || n->tag == T_STYLE || n->tag == T_TEXTAREA) {
             if (s->len) { node_t *t = new_text(d, s->d, (int)s->len); if (t) insert_before(n, t, NULL); }
         } else if (n->ns) {
@@ -3335,6 +3449,11 @@ static int node_set(jsobj *o, jsstr *k, jsv v) {
     if (keyis(k, "className")) { jsstr *s = js_tostr(v); if (!s) return -1; set_attr(p, n, "class", s->d, (int)s->len); return 1; }
     if (keyis(k, "value")) { jsstr *s = jv_isnullish(v) ? A[A_empty] : js_tostr(v); if (!s) return -1; set_ctrl_value(p, n, s); return 1; }
     if (keyis(k, "checked")) { set_checked(p, n, js_truthy(v)); return 1; }
+    if (n->tag == T_OPTION && !n->ns) {
+        if (keyis(k, "defaultSelected")) { if (js_truthy(v)) set_attr(p, n, "selected", "", 0); else remove_attr(p, n, "selected"); return 1; }
+        if (keyis(k, "text")) { jsstr *s = js_tostr(v); if (!s) return -1; set_text(p, n, s); return 1; }
+        if (keyis(k, "label")) { jsstr *s = js_tostr(v); if (!s) return -1; set_attr(p, n, "label", s->d, (int)s->len); return 1; }
+    }
     if (keyis(k, "selectedIndex")) { if (n->ctrl) { n->ctrl->sel = (int)js_tointeger(v); p->dirty = true; } return 1; }
     if (keyis(k, "style")) { jsstr *s = js_tostr(v); if (!s) return -1; set_attr(p, n, "style", s->d, (int)s->len); return 1; }
     if (keyis(k, "htmlFor")) { jsstr *s = js_tostr(v); if (!s) return -1; set_attr(p, n, "for", s->d, (int)s->len); return 1; }
@@ -4264,12 +4383,17 @@ static node_t *clone(doc_t *d, node_t *n, bool deep) {
     if (!c) return NULL;
     c->tag = n->tag;
     c->name = n->name;
+    c->started = n->started;   /* "cloning steps" do <script> (HTML 4.12.1) */
     if (n->type == N_TEXT || n->type == N_COMMENT) { c->text = arena_strndup(&d->arena, n->text, n->len); c->len = n->len; }
     if (n->nattrs) {
         c->attrs = arena_alloc(&d->arena, sizeof(attr_t) * (usize)n->nattrs);
         if (c->attrs) { memcpy(c->attrs, n->attrs, sizeof(attr_t) * (usize)n->nattrs); c->nattrs = c->acap = n->nattrs; }
     }
     if (deep) for (node_t *k = n->first; k; k = k->next) { node_t *kc = clone(d, k, true); if (kc) insert_before(c, kc, NULL); }
+    if (deep && n->tag == T_TEMPLATE && n->tcontent && n->tcontent->first) {   /* "cloning steps" do template (HTML 4.12.3) */
+        node_t *f = html_template_content(d, c);
+        if (f) for (node_t *k = n->tcontent->first; k; k = k->next) { node_t *kc = clone(d, k, true); if (kc) insert_before(f, kc, NULL); }
+    }
     return c;
 }
 
@@ -4733,6 +4857,7 @@ NATIVE(doc_write) {
     node_t *tmp = new_elem(p->doc, "div", 3);
     if (tmp && sb.len) {
         html_parse_fragment(p->doc, tmp, sb.p, sb.len);
+        unstart_scripts(tmp, 0);   /* document.write: os scripts escritos rodam, ao contrário dos do innerHTML */
         node_t *par = p->cur_script->parent, *ref = p->cur_script->next;
         while (tmp->first) { node_t *c = tmp->first; insert_before(par, c, ref); after_insert(p, c); }
     }
@@ -5583,6 +5708,7 @@ void js_dom_init(jsrealm *r) {
     js_unhandled_hook = unhandled_event;
     js_canvas_init(r);
     if (r->p_canvas && r->ntag < (int)ARRAY_LEN(r->tagproto)) { r->tagname[r->ntag] = "canvas"; r->tagproto[r->ntag++] = r->p_canvas; }
+    js_dom2_init(r);   /* Range, Selection, TreeWalker, métodos de Node que faltam... (carregados na primeira vez) */
 }
 
 /* tipo MIME de XML: text/xml, application/xml ou terminado em +xml */
