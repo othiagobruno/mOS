@@ -37,6 +37,33 @@ O caminho que importa é o do **Linux** (`tools/build.sh`, o que o `build-final.
 - [ ] 6 UIKit Catalyst completo
 - [ ] 7 Apps e build final
 
+## SwiftUI: oitavo lote, os nomes de UIKit (14 dez., na main)
+
+Medido na export trie, com os pedidos de `docs/lacunas/ricardo.md`. Os builds foram no macOS (`--from Core` e
+`--from UI`), com rc=0 em x86_64 e em arm64. O UIKit também compilou nas duas arquiteturas. Nada disso rodou na VM.
+
+| Framework | Nomes do SDK presentes | Pedidos pelo corpus que faltam |
+|---|---:|---:|
+| SwiftUI | 9592 / 21337 (45,0%) | **0 de 4394** (eram 35) |
+| SwiftUICore | 26799 / 46072 (58,2%) | (contados no SwiftUI) |
+
+- `_TransformEffect` foi para o Core (Replace/OpenSwiftUICore), como no SwiftUICore do SDK. Assim a witness table
+  estática de `ViewModifier` passa a ser exportada.
+- Nomes do SwiftUI de iOSSupport (Mac Catalyst): o mOS serve o mesmo `SwiftUI.framework` nos dois caminhos.
+  - `Color(uiColor:)`, `Color(_: UIColor)` e `Image(uiImage:)` (`Core/MOSLote12Core.swift`) usam a `CGColor`, a
+    `CGImage` e a escala do objeto UIKit, pela ponte ObjC.
+  - `keyboardType(_:)` não muda nada, porque no Mac o teclado é o físico.
+  - `UIViewRepresentable` e `UIViewRepresentableContext` (`UI/MOSUIKitPonte.swift`) têm as assinaturas do
+    `x86_64-apple-ios-macabi.swiftinterface`. Eles usam a mesma ponte do `NSViewRepresentable`. A UIView entra pela
+    NSView que o UIKit do mOS dá para ela: `mos_uikit_vista_hospedeira`, que cria uma UIWindow sem NSWindow,
+    desenhada por uma `_UIHostingView`.
+  - `UIHostingController` é um `UIViewController` cuja view é a `NSHostingView` do mOS, dentro de uma UIView que o
+    UIKit põe na janela (`mos_uikit_vista_com_nsview`, em `UIKitCore.m`).
+  - Os tipos do UIKit entram só como nomes no `sdk/AppKit/AppKit.h` do build, com `weak_import`. O SwiftUI acha as
+    duas funções por `dlsym` e o `UIViewController` só pelo nome mangled. Resultado: o SwiftUI não liga com o UIKit,
+    e o `nm -u` não mostra nenhum símbolo `UI*`.
+- Falta testar um app Catalyst que use `UIViewRepresentable` ou `UIHostingController`.
+
 ## SwiftUI: sétimo lote e primeiro teste na VM (14 dez., na main)
 
 Medido na export trie, com os pedidos de `docs/lacunas/ricardo.md`. O build foi `--from Core` no macOS, com rc=0 em
