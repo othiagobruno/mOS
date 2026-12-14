@@ -10,6 +10,9 @@
 extern bool login_active(void);
 extern bool setup_active(void);
 
+#include "launchsvc.h"
+static const char *tcc_prompt_ls_name(const char *bundle) { ls_app_t *a = bundle ? ls_app_by_id(bundle) : NULL; return a ? ls_app_name(a) : NULL; }
+#define TCC_PROMPT_NAME_FOR(b) tcc_prompt_ls_name(b)
 #include "kernel/ui/tcc_prompt_core.inc"
 
 static tcc_prompt_ui Ui = {.hover = -1, .pressed = -1};

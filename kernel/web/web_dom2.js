@@ -1155,7 +1155,7 @@
       slot(IMPL, this, 'DOMImplementation');
       name = String(name);
       if (/[\s\0>]/.test(name)) throw domErr("createDocumentType: '" + name + "' não é um nome válido", 'InvalidCharacterError');
-      return document['\x01doctype'](name, String(pub), String(sys));
+      return IMPL.get(this).doc['\x01doctype'](name, String(pub), String(sys));
     },
     hasFeature: function () { return true; }
   });

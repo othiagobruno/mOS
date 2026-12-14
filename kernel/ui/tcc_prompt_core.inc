@@ -120,7 +120,16 @@ static int tcc_prompt_kind(const char *service) {
     return TCC_PROMPT_KIND_NONE;
 }
 
+/* nome que o usuário vê: o do app registrado (CFBundleDisplayName/CFBundleName, pelo Launch Services), quando o
+ * incluinte define TCC_PROMPT_NAME_FOR(bundle) -> const char * ou NULL; senão, o último pedaço do bundle id (que
+ * em ids como com.todesktop.230313mzl4w4u92 ou ...openbot.desktop não é o nome do app) */
 static void tcc_prompt_app_name(char *out, int cap, const char *bundle) {
+#ifdef TCC_PROMPT_NAME_FOR
+    {
+        const char *nm = TCC_PROMPT_NAME_FOR(bundle);
+        if (nm && nm[0]) { snprintf(out, cap, "%s", nm); return; }
+    }
+#endif
     const char *dot = strrchr(bundle, '.');
     const char *s = (dot && dot[1]) ? dot + 1 : bundle;
     int generic = !strcmp(s, "app") || !strcmp(s, "mos") || strlen(s) < 2;

@@ -515,7 +515,9 @@ static void dead_name_notify(kport_t *p) {
     while (r) {
         dnreq_t *nx = r->next;
         ment_t *e = r->sp ? ent_at(r->sp, r->name) : NULL;   /* nome morto do remetente */
-        if (e) { e->type = T_DEAD; e->drefs = e->srefs ? e->srefs : 1; e->srefs = 0; }
+        /* o aviso leva uma referência do nome, como no XNU (ipc_right_check): quem trata o aviso solta essa
+         * (o ChannelMac do Chromium faz mach_port_deallocate do not_port) e o dono do envio solta a sua */
+        if (e) { e->type = T_DEAD; e->drefs = (e->srefs ? e->srefs : 1) + (r->notify ? 1 : 0); e->srefs = 0; }
         send_notify(r->notify, NOTE_DEAD_NAME, r->name);
         kfree(r);
         r = nx;
@@ -1197,7 +1199,7 @@ static u32 port_op(mspace_t *sp, u32 op, u64 *a) {
         if (a[1] == NOTE_DEAD_NAME) {
             if (!(e->type & (T_SEND | T_SO | T_DEAD))) { drop_transit(note, t); return KERN_INVALID_RIGHT; }
             if (e->port->dead || (e->type & T_DEAD)) {          /* já morta: avisa na hora, como o XNU */
-                if (note) send_notify(note, NOTE_DEAD_NAME, (u32)a[0]);
+                if (note) { if (e->type & T_DEAD) e->drefs++; send_notify(note, NOTE_DEAD_NAME, (u32)a[0]); }   /* + a referência do aviso */
                 return KERN_SUCCESS;
             }
             dnreq_t *r = kcalloc(1, sizeof *r);
@@ -2142,6 +2144,14 @@ static bool bs_give_back(kport_t *port, mspace_t *dying) {
 void machipc_exit(process_t *p) {
     mspace_t *sp = p ? p->mach : NULL;
     if (!sp) return;
+    /* DIAG-RZV (temporário): estado das threads do pai quando um filho sai */
+    if (p->ppid > 1) {
+        process_t *pp = proc_find(p->ppid);
+        kprintf("diag-rzv: pid %d saiu; threads do pai %d em %llu ms:\n", p->pid, p->ppid, timer_ticks());
+        for (thread_t *t = sched_threads(); pp && t; t = t->next)
+            if (t->proc == pp)
+                kprintf("diag-rzv:   tid %d '%s' estado %d espera %d cpu %llu ms\n", t->id, t->name, t->state, t->wait_pid, t->cpu_ms);
+    }
     ca_drop_pid(sp->pid);
     p->mach = NULL;
     for (int x = 0; x < EXC_TYPES; x++) slot_clear(&sp->texc[x]);   /* portas de exceção da task e das threads */

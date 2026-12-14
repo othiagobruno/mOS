@@ -92,6 +92,7 @@ typedef struct node {
     u8 popopen;            /* popover aberto (HTML 6.12, "popover showing state"): casa com :popover-open */
     u8 started;            /* <script>: "already started" (HTML 4.12.1.1): não roda de novo nem se vier do innerHTML */
     struct node *tcontent; /* <template>: o DocumentFragment do conteúdo (HTML 4.12.3), fora da árvore do documento */
+    struct doc *odoc;      /* "node document" (DOM 4.4): o Document dono; a inserção em outra árvore adota a subárvore */
 } node_t;
 
 const char *node_attr(node_t *n, const char *name);

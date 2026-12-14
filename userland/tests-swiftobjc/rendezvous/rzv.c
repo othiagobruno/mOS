@@ -266,8 +266,20 @@ static int pai(const char *argv0) {
     /* o filho saiu: a recepção do canal morreu com ele, e o pai tem de ver o nome morto */
     pronta = espera(kq, 10);
     if (pronta != nport) return falha("sem aviso de nome morto depois do fim do filho", pronta);
-    diz("nome morto depois do fim do filho");
+    /* o aviso de nome morto leva uma referência do nome (XNU): o nome fica com 2 (a do envio que havia e a do aviso).
+     * O ChannelMac solta a do aviso ao tratá-lo e o ScopedMachSendRight solta a outra; uma terceira dá KERN_INVALID_NAME. */
+    buf_t nm;
+    memset(&nm, 0, sizeof nm);
+    if ((kr = mach_msg(&nm.h, MACH_RCV_MSG | MACH_RCV_TIMEOUT, 0, sizeof nm, nport, 0, MACH_PORT_NULL))) return falha("recepção do aviso de nome morto", kr);
+    mach_dead_name_notification_t *dn = (mach_dead_name_notification_t *)&nm;
+    if (nm.h.msgh_id != MACH_NOTIFY_DEAD_NAME || dn->not_port != canal) return falha("aviso de nome morto", nm.h.msgh_id);
+    if ((kr = mach_port_type(me, canal, &t)) || (t & MACH_PORT_TYPE_ALL_RIGHTS) != MACH_PORT_TYPE_DEAD_NAME) return falha("tipo do nome morto", kr ? kr : t);
+    mach_port_urefs_t refs = 0;
+    if ((kr = mach_port_get_refs(me, canal, MACH_PORT_RIGHT_DEAD_NAME, &refs)) || refs != 2) return falha("referências do nome morto (esperado 2)", kr ? kr : refs);
+    diz("nome morto depois do fim do filho (2 referências)");
+    if ((kr = mach_port_deallocate(me, canal))) return falha("deallocate do aviso de nome morto", kr);
     if ((kr = mach_port_deallocate(me, canal))) return falha("deallocate do nome morto", kr);
+    if ((kr = mach_port_deallocate(me, canal)) != KERN_INVALID_NAME) return falha("terceiro deallocate do nome morto", kr);
     if ((kr = mach_port_deallocate(me, mem))) return falha("deallocate da memória", kr);
     printf("rzv: PASS\n");
     fflush(stdout);

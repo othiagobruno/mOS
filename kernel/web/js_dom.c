@@ -399,6 +399,7 @@ static void detach(node_t *n) {
     n->parent = n->prev = n->next = NULL;
 }
 
+static void adopt_tree(node_t *n, doc_t *d, int depth);
 static void insert_before(node_t *par, node_t *n, node_t *ref) {
     detach(n);
     n->parent = par;
@@ -414,6 +415,7 @@ static void insert_before(node_t *par, node_t *n, node_t *ref) {
         ref->prev = n;
     }
     js_mo_child(par, n, NULL, n->prev, n->next);
+    { node_t *top = par; while (top->parent) top = top->parent; if (top->odoc) adopt_tree(n, top->odoc, 0); }
     js_dom2_inserted(n);
     if (ce_count) ce_tree_inserted(n);
 }
@@ -422,6 +424,7 @@ static node_t *new_node(doc_t *d, int type) {
     node_t *n = arena_alloc(&d->arena, sizeof(node_t));
     if (!n) return NULL;
     n->type = (u8)type;
+    n->odoc = d;
     n->ay = -1;
     n->index = d->node_count++;
     return n;
@@ -3170,8 +3173,17 @@ static const char *str_attrs[] = {"id", "title", "name", "placeholder", "lang", 
 static doc_t *doc_for(js_page_t *p, node_t *n) {
     node_t *top = n;
     while (top && top->parent) top = top->parent;
+    if (top && top->odoc) return top->odoc;   /* a raiz (Document ou nó solto) sabe o seu documento */
     for (int i = 0; i < p->nxdocs; i++) if (p->xdocs[i]->root == top) return p->xdocs[i];
     return p->doc;
+}
+
+/* "adopt" (DOM 4.2.4): a subárvore inserida passa a ter o documento do novo pai */
+static void adopt_tree(node_t *n, doc_t *d, int depth) {
+    if (!d || n->odoc == d || depth > 512) return;
+    n->odoc = d;
+    for (node_t *c = n->first; c; c = c->next) adopt_tree(c, d, depth + 1);
+    if (n->tcontent) adopt_tree(n->tcontent, d, depth + 1);
 }
 
 static jsv attr_node(js_page_t *p, jsv owner, const char *name, const char *value);
@@ -4922,12 +4934,14 @@ NATIVE(doc_create) {
     UNUSED_ARGS;
     js_page_t *p = page_of(thisv);
     if (!p) return JS_NULL;
+    node_t *dn = node_of(thisv);
+    doc_t *dd = dn ? doc_for(p, dn) : dd;   /* o documento em que o método foi chamado (DOMParser, createHTMLDocument) */
     jsstr *s = js_tostr(ARG(0));
     if (!s) return JS_EXC;
     node_t *n;
     switch (self->u.nat.magic) {
     case 0:
-        n = new_elem(p->doc, s->d, (int)s->len);
+        n = new_elem(dd, s->d, (int)s->len);
         if (n && ce_count) {   /* createElement(nome, {is}) de um custom element definido: construído na hora */
             if (jv_isobj(ARG(1))) {
                 jsv is = js_getn(ARG(1), "is");
@@ -4938,12 +4952,12 @@ NATIVE(doc_create) {
             if (jv_isobj(def)) { ce_upgrade(p, n, def); if (js_pending()) return JS_EXC; }
         }
         break;
-    case 1: n = new_text(p->doc, s->d, (int)s->len); break;
-    case 2: n = new_node(p->doc, N_ELEM); if (n) { n->name = "#fragment"; n->tag = T_UNKNOWN; } break;
+    case 1: n = new_text(dd, s->d, (int)s->len); break;
+    case 2: n = new_node(dd, N_ELEM); if (n) { n->name = "#fragment"; n->tag = T_UNKNOWN; } break;
     case 5: {   /* DOMImplementation.createDocumentType(nome, publicId, systemId) (DOM 4.5.1); o nome já validado no pacote */
         jsstr *pu = js_tostr(ARG(1)), *sy = pu ? js_tostr(ARG(2)) : NULL;
         if (!sy) return JS_EXC;
-        n = node_new_doctype(p->doc, s->d, (int)s->len, pu->d, (int)pu->len, sy->d, (int)sy->len);
+        n = node_new_doctype(dd, s->d, (int)s->len, pu->d, (int)pu->len, sy->d, (int)sy->len);
         break;
     }
     case 4: {   /* createProcessingInstruction(target, data) (DOM 4.5) */
@@ -4957,15 +4971,15 @@ NATIVE(doc_create) {
         }
         if (!okname) return js_throw_dom("InvalidCharacterError", "createProcessingInstruction: o target não é um nome válido");
         if (strstr(dt->d, "?>")) return js_throw_dom("InvalidCharacterError", "createProcessingInstruction: os dados contêm '?>'");
-        n = new_node(p->doc, N_COMMENT);
+        n = new_node(dd, N_COMMENT);
         if (n) {
-            n->name = arena_strndup(&p->doc->arena, s->d, (int)s->len);
-            n->text = arena_strndup(&p->doc->arena, dt->d, (int)dt->len);
+            n->name = arena_strndup(&dd->arena, s->d, (int)s->len);
+            n->text = arena_strndup(&dd->arena, dt->d, (int)dt->len);
             n->len = (int)dt->len;
         }
         break;
     }
-    default: n = new_node(p->doc, N_COMMENT); if (n) { n->text = arena_strndup(&p->doc->arena, s->d, (int)s->len); n->len = (int)s->len; } break;
+    default: n = new_node(dd, N_COMMENT); if (n) { n->text = arena_strndup(&dd->arena, s->d, (int)s->len); n->len = (int)s->len; } break;
     }
     return wrapv(p, n);
 }

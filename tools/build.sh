@@ -255,6 +255,10 @@ $HT_TMP/sandbox_host | tail -1
 gcc -O1 -Wall -Wno-builtin-declaration-mismatch -DMOS_LIBSYS_SYSCALL -I userland/libsystem -c userland/libsystem/machports.c -o $HT_TMP/machports_ls.o
 gcc -O1 -Wall tools/machports_host.c $HT_TMP/machports_ls.o -o $HT_TMP/machports_host
 $HT_TMP/machports_host | tail -1
+# aviso de nome morto das portas Mach do kernel (kernel/proc/machipc.c): o aviso leva uma referência do nome, como no XNU
+if [ "$(uname -s)" = Darwin ]; then MDNW=(-Wl,-undefined,dynamic_lookup); else MDNW=(-Wl,--unresolved-symbols=ignore-all); fi
+gcc -O1 -w -DMOS_HOST_TEST -I kernel/include tools/machipc_deadname_host.c "${MDNW[@]}" -o $HT_TMP/machipc_deadname_host
+$HT_TMP/machipc_deadname_host | tail -1
 # os_activity, bootstrap_* antigos e _dyld_bind_fully (lacunas do corpus da Renata)
 gcc -O1 -Wall -Wno-builtin-declaration-mismatch -DMOS_LIBSYS_SYSCALL -I userland/libsystem -c userland/libsystem/osactivity.c -o $HT_TMP/osactivity_ls.o
 gcc -O1 -w -pthread tools/osactivity_host.c $HT_TMP/osactivity_ls.o -o $HT_TMP/osactivity_host

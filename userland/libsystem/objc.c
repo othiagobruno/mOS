@@ -598,15 +598,19 @@ static void warn_missing(id self, SEL sel) {
     cx_rw_t *rw = rw_of(c);
     cx_fdprintf(2, "objc[mOS]: %c[%s %s] ainda não implementado no mOS (devolvendo nil)\n",
                 rw && rw->meta ? '+' : '-', rw ? rw->name : "?", sel ? sel : "?");
-    /* a classe não tem método nenhum mas o class_ro_t tem lista: a realização perdeu os métodos (erro do runtime,
-     * não do app); o estado vai junto para achar o caminho */
+    /* o estado da classe que recebeu a mensagem (class_ro_t, métodos, homônimas, seletor canônico): uma linha por
+     * seletor que falta, para separar método que o app não tem de método que a realização perdeu */
     const u8 *ro = c ? (const u8 *)(c->data & ~7ULL) : 0;
     const u8 *ml = ro ? *(const u8 *const *)(ro + 32) : 0;
-    if (rw && !rw->meta && ml && rw->nm < *(const u32 *)(ml + 4)) {
+    if (rw && !rw->meta) {
+        int mesmo_nome = -1;   /* método com o mesmo nome guardado sob outro ponteiro de seletor? */
+        for (u32 k = 0; k < rw->nm && sel; k++) if (rw->m[k].sel && rw->m[k].sel != sel && !strcmp(rw->m[k].sel, sel)) { mesmo_nome = (int)k; break; }
+        cx_fdprintf(2, "objc[mOS]:   seletor %p registrado %d; mesmo nome com outro ponteiro: %d (%p)\n", (void *)sel, sel_isMapped(sel),
+                    mesmo_nome, mesmo_nome >= 0 ? (void *)rw->m[mesmo_nome].sel : 0);
         u32 iguais = 0;
         for (u32 k = 0; k < nclasses; k++) { cx_rw_t *o = rw_of(all_classes[k]); if (o && o->name && rw->name && !strcmp(o->name, rw->name)) iguais++; }
         cx_fdprintf(2, "objc[mOS]:   classe %p data %p ro.flags %x métodos-ro %p (%u) rw.nm %u rw.cls %p super %p swift-init %d com-o-nome %u: %s %s %s\n",
-                    (void *)c, (void *)c->data, *(const u32 *)ro, (void *)ml, *(const u32 *)(ml + 4), rw->nm, (void *)rw->cls, (void *)c->super,
+                    (void *)c, (void *)c->data, ro ? *(const u32 *)ro : 0, (void *)ml, ml ? *(const u32 *)(ml + 4) : 0, rw->nm, (void *)rw->cls, (void *)c->super,
                     needs_swift_init(c), iguais, rw->nm > 0 ? rw->m[0].sel : "", rw->nm > 1 ? rw->m[1].sel : "", rw->nm > 2 ? rw->m[2].sel : "");
     }
 }

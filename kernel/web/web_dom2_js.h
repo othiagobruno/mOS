@@ -1157,7 +1157,7 @@ static const char web_dom2_src[] =
     "      slot(IMPL, this, 'DOMImplementation');\n"
     "      name = String(name);\n"
     "      if (/[\\s\\0>]/.test(name)) throw domErr(\"createDocumentType: '\" + name + \"' não é um nome válido\", 'InvalidCharacterError');\n"
-    "      return document['\\x01doctype'](name, String(pub), String(sys));\n"
+    "      return IMPL.get(this).doc['\\x01doctype'](name, String(pub), String(sys));\n"
     "    },\n"
     "    hasFeature: function () { return true; }\n"
     "  });\n"

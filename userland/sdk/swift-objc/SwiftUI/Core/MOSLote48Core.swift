@@ -76,3 +76,13 @@ extension EnvironmentValues {
 extension TapGesture {
     nonisolated public init(count: Int = 1, inputKinds: GestureInputKinds = .all) { self.init(count: count) }
 }
+
+// MARK: - lote 51 (Core)
+
+extension VerticalAlignment {
+    /// O centro da primeira linha de texto (o mesmo guia que o _firstTextLineCenter).
+    public static var firstTextLineCenter: VerticalAlignment { _firstTextLineCenter }
+}
+
+/// O sistema visual novo do macOS 26 (vidro). O estado fica numa extensão no módulo SwiftUI, como no SDK.
+public struct Solarium {}

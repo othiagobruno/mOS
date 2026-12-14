@@ -18,6 +18,9 @@
 extern int g_kbd_layout;
 #include "i18n.h"
 #include "vfs.h"
+#include "launchsvc.h"
+static const char *tcc_prompt_ls_name(const char *bundle) { ls_app_t *a = bundle ? ls_app_by_id(bundle) : NULL; return a ? ls_app_name(a) : NULL; }
+#define TCC_PROMPT_NAME_FOR(b) tcc_prompt_ls_name(b)
 #include "kernel/ui/tcc_prompt_core.inc"   /* registro do TCC: parse, set e format (frente da Natalia) */
 extern int g_tz_offset_min;
 extern bool g_rtc_is_utc;

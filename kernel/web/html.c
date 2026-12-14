@@ -220,6 +220,7 @@ typedef struct {
 static node_t *new_node(parser_t *P, int type) {
     node_t *n = arena_alloc(&P->d->arena, sizeof(node_t));
     n->type = (u8)type;
+    n->odoc = P->d;
     n->ay = -1;
     n->index = P->count++;
     return n;
@@ -281,6 +282,7 @@ node_t *node_new_doctype(doc_t *d, const char *name, int nl, const char *pub, in
     node_t *n = arena_alloc(&d->arena, sizeof(node_t));
     if (!n) return NULL;
     n->type = N_DOCTYPE;
+    n->odoc = d;
     n->ay = -1;
     n->index = d->node_count++;
     if (nl < 0) nl = (int)strlen(name);
@@ -961,6 +963,7 @@ static node_t *xnode(doc_t *d, int type, int *counter) {
     node_t *n = arena_alloc(&d->arena, sizeof(node_t));
     if (!n) return NULL;
     n->type = (u8)type;
+    n->odoc = d;
     n->ay = -1;
     n->index = (*counter)++;
     n->ns = 1;
