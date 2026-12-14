@@ -639,4 +639,5 @@ void cx_fdn_coll_init(void) {
     /* KVC de coleção e NSPredicate/NSExpression (fdn_kvc.c, fdn_predicate.c): por cima do básico, depois das coleções */
     { extern void cx_fdn_kvc_init(void); cx_fdn_kvc_init(); }
     { extern void cx_fdn_predicate_init(void); cx_fdn_predicate_init(); }
+    { extern void cx_fdn_sortdesc_init(void); cx_fdn_sortdesc_init(); }   /* fdn_sortdesc.c: NSSortDescriptor completo */
 }
