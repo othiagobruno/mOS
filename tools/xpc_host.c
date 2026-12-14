@@ -1,6 +1,6 @@
 /*
- * mOS — teste de host da libxpc do libSystem (userland/libsystem/xpc.c): modelo de objetos, xpc_shmem_* e
- * descritores (fd) no fio, com o Mach de verdade do macOS embaixo. O runtime ObjC do mOS é trocado por um falso
+ * mOS — teste de host da libxpc do libSystem (userland/libsystem/xpc.c): xpc_shmem_*, descritores (fd) no fio e
+ * conexão de serviço Mach (ouvinte, par, reply_sync, serviço ausente), com o Mach de verdade do macOS embaixo. O runtime ObjC do mOS é trocado por um falso
  * mínimo (classe, retain/release, dealloc) e a libdispatch por chamadas na hora.
  *
  * Só no macOS (precisa de mach_msg, entradas de memória e fileports reais):
@@ -32,6 +32,16 @@ static int ok, bad;
 typedef void *(*imp_t)(void *, const char *, ...);
 typedef struct fcls { struct fcls *super; char name[64]; struct { const char *sel; imp_t imp; } m[16]; int nm; } fcls_t;
 static fcls_t nsobject = { 0, "NSObject", { { 0, 0 } }, 0 };
+static pthread_mutex_t rt_mu;
+static pthread_once_t rt_once = PTHREAD_ONCE_INIT;
+static void rt_init(void) {
+    pthread_mutexattr_t a;
+    pthread_mutexattr_init(&a);
+    pthread_mutexattr_settype(&a, PTHREAD_MUTEX_RECURSIVE);
+    pthread_mutex_init(&rt_mu, &a);
+}
+static void rt_lock(void) { pthread_once(&rt_once, rt_init); pthread_mutex_lock(&rt_mu); }
+static void rt_unlock(void) { pthread_mutex_unlock(&rt_mu); }
 #define LIVE_N 65536
 static void *live[LIVE_N];
 static int *refc(void *o) { return (int *)((char *)o - 16); }
@@ -53,9 +63,14 @@ static void live_del(void *o) {
 static int nobjs;
 static const char *sels[256];
 static int nsels;
+static pthread_mutex_t sel_mu = PTHREAD_MUTEX_INITIALIZER;
 const char *sel_registerName(const char *n) {
-    for (int i = 0; i < nsels; i++) if (!strcmp(sels[i], n)) return sels[i];
-    return sels[nsels++] = strdup(n);
+    pthread_mutex_lock(&sel_mu);
+    const char *r = 0;
+    for (int i = 0; i < nsels && !r; i++) if (!strcmp(sels[i], n)) r = sels[i];
+    if (!r) r = sels[nsels++] = strdup(n);
+    pthread_mutex_unlock(&sel_mu);
+    return r;
 }
 const char *sel_getName(const char *s) { return s; }
 static void *ns_dealloc(void *self, const char *c) {
@@ -106,17 +121,20 @@ void *class_createInstance(void *k, unsigned long extra) {
     void *o = p + 16;
     *(void **)o = k;
     *refc(o) = 1;
+    rt_lock();
     live_add(o);
     nobjs++;
+    rt_unlock();
     return o;
 }
 void *cx_alloc_instance(void *k, unsigned long extra) { return class_createInstance(k, extra); }
-void *objc_retain(void *o) { if (o && is_live(o)) (*refc(o))++; return o; }
+void *objc_retain(void *o) { rt_lock(); if (o && is_live(o)) (*refc(o))++; rt_unlock(); return o; }
 void objc_release(void *o) {
-    if (!o || !is_live(o)) return;
-    if (--*refc(o) > 0) return;
+    rt_lock();
+    if (!o || !is_live(o) || --*refc(o) > 0) { rt_unlock(); return; }
     imp_t d = find_imp(*(fcls_t **)o, sel_registerName("dealloc"));
     if (d) d(o, sel_registerName("dealloc"));
+    rt_unlock();
 }
 void *objc_autorelease(void *o) { return o; }
 void *objc_msgSend(void *o, const char *s, ...) { (void)o; (void)s; return 0; }
@@ -159,6 +177,44 @@ kern_return_t mach_port_mod_refs(ipc_space_t t, mach_port_name_t n, mach_port_ri
     NEXT(mach_port_mod_refs);
     return real(FIX(t), n, r, d);
 }
+kern_return_t mach_port_request_notification(ipc_space_t t, mach_port_name_t n, mach_msg_id_t v, mach_port_mscount_t s,
+                                             mach_port_t nt, mach_msg_type_name_t d, mach_port_t *prev) {
+    NEXT(mach_port_request_notification);
+    return real(FIX(t), n, v, s, nt, d, prev);
+}
+/* bootstrap falso: o launchd do macOS não deixa um processo qualquer fazer check_in de um nome. Aqui o check_in
+ * cria a porta (recepção + envio) e o look_up devolve um envio novo dela. */
+static struct { char name[96]; mach_port_t port; } bs[8];
+static pthread_mutex_t bs_mu = PTHREAD_MUTEX_INITIALIZER;
+kern_return_t bootstrap_check_in(mach_port_t bp, const char *name, mach_port_t *port) {
+    (void)bp;
+    pthread_mutex_lock(&bs_mu);
+    for (int i = 0; i < 8; i++)
+        if (!bs[i].name[0]) {
+            mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &bs[i].port);
+            mach_port_insert_right(mach_task_self(), bs[i].port, bs[i].port, MACH_MSG_TYPE_MAKE_SEND);
+            snprintf(bs[i].name, sizeof bs[i].name, "%s", name);
+            *port = bs[i].port;
+            pthread_mutex_unlock(&bs_mu);
+            return 0;
+        }
+    pthread_mutex_unlock(&bs_mu);
+    return 1100;
+}
+kern_return_t bootstrap_look_up(mach_port_t bp, const char *name, mach_port_t *port) {
+    (void)bp;
+    pthread_mutex_lock(&bs_mu);
+    for (int i = 0; i < 8; i++)
+        if (bs[i].name[0] && !strcmp(bs[i].name, name)) {
+            mach_port_mod_refs(mach_task_self(), bs[i].port, MACH_PORT_RIGHT_SEND, 1);
+            *port = bs[i].port;
+            pthread_mutex_unlock(&bs_mu);
+            return 0;
+        }
+    pthread_mutex_unlock(&bs_mu);
+    *port = 0;
+    return 1102;   /* BOOTSTRAP_UNKNOWN_SERVICE */
+}
 kern_return_t mach_port_insert_right(ipc_space_t t, mach_port_name_t n, mach_port_t p, mach_msg_type_name_t d) {
     NEXT(mach_port_insert_right);
     return real(FIX(t), n, p, d);
@@ -197,6 +253,16 @@ void *xpc_pipe_create_from_port(unsigned port, uint64_t flags);
 int xpc_pipe_routine(void *pipe, xpc_object_t msg, xpc_object_t *reply);
 int xpc_pipe_receive(unsigned port, xpc_object_t *msg);
 int xpc_pipe_routine_reply(xpc_object_t reply);
+typedef void *xpc_connection_t;
+extern const struct _xpc_type_s _xpc_type_connection, _xpc_type_error;
+extern struct _xpc_dummy _xpc_error_connection_invalid;
+xpc_connection_t xpc_connection_create_mach_service(const char *name, void *q, uint64_t flags);
+void xpc_connection_set_event_handler(xpc_connection_t c, void (^h)(xpc_object_t));
+void xpc_connection_resume(xpc_connection_t c);
+void xpc_connection_send_message(xpc_connection_t c, xpc_object_t m);
+xpc_object_t xpc_connection_send_message_with_reply_sync(xpc_connection_t c, xpc_object_t m);
+int xpc_connection_get_pid(xpc_connection_t c);
+const char *xpc_dictionary_get_string(xpc_object_t d, const char *k);
 
 /* ---------------------------------------------------------------- cliente numa thread, servidor na principal */
 static void *g_pipe;
@@ -346,10 +412,63 @@ static void test_wire(void) {
     munmap(r, pgsz);
 }
 
+/* conexão de serviço Mach: ouvinte e cliente no mesmo processo, por mach_msg de verdade */
+static volatile int peers, invalid_seen;
+static void test_connection(void) {
+    xpc_connection_t lis = xpc_connection_create_mach_service("org.mos.teste.xpc", 0, 1 /* LISTENER */);
+    xpc_connection_set_event_handler(lis, ^(xpc_object_t peer) {
+        if (xpc_get_type(peer) != &_xpc_type_connection) return;
+        peers++;
+        xpc_connection_set_event_handler(peer, ^(xpc_object_t m) {
+            if (xpc_get_type(m) != &_xpc_type_dictionary) return;
+            xpc_object_t rep = xpc_dictionary_create_reply(m);
+            xpc_dictionary_set_int64(rep, "soma", xpc_dictionary_get_int64(m, "a") + xpc_dictionary_get_int64(m, "b"));
+            void *mm = 0;
+            xpc_object_t sh = xpc_dictionary_get_value(m, "mem");
+            size_t n = sh ? xpc_shmem_map(sh, &mm) : 0;
+            if (n) { strcpy(mm, "escrito pelo serviço"); munmap(mm, n); }
+            xpc_connection_send_message(peer, rep);
+            xpc_release(rep);
+        });
+        xpc_connection_resume(peer);
+    });
+    xpc_connection_resume(lis);
+
+    xpc_connection_t c = xpc_connection_create_mach_service("org.mos.teste.xpc", 0, 0);
+    xpc_connection_set_event_handler(c, ^(xpc_object_t e) { (void)e; });
+    xpc_connection_resume(c);
+    char *r = mmap(0, pgsz, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANON, -1, 0);
+    xpc_object_t m = xpc_dictionary_create(0, 0, 0);
+    xpc_dictionary_set_int64(m, "a", 40);
+    xpc_dictionary_set_int64(m, "b", 2);
+    xpc_object_t sh = xpc_shmem_create(r, pgsz);
+    xpc_dictionary_set_value(m, "mem", sh);
+    xpc_release(sh);
+    xpc_object_t rep = xpc_connection_send_message_with_reply_sync(c, m);
+    CHECK(peers == 1, "o ouvinte recebeu um par (%d)", peers);
+    CHECK(rep && xpc_get_type(rep) == &_xpc_type_dictionary, "send_message_with_reply_sync devolve um dicionário");
+    CHECK(rep && xpc_dictionary_get_int64(rep, "soma") == 42, "a resposta do serviço");
+    CHECK(!strcmp(r, "escrito pelo serviço"), "o serviço escreveu na memória do cliente pelo shmem");
+    CHECK(xpc_connection_get_pid(c) == getpid(), "pid do par pelo trailer de auditoria (%d)", xpc_connection_get_pid(c));
+    if (rep) xpc_release(rep);
+    xpc_release(m);
+    munmap(r, pgsz);
+
+    xpc_connection_t nx = xpc_connection_create_mach_service("org.mos.nao.existe", 0, 0);
+    xpc_connection_set_event_handler(nx, ^(xpc_object_t e) { if (e == (void *)&_xpc_error_connection_invalid) invalid_seen++; });
+    xpc_connection_resume(nx);
+    CHECK(invalid_seen == 1, "serviço ausente: o handler recebe XPC_ERROR_CONNECTION_INVALID uma vez (%d)", invalid_seen);
+    xpc_object_t q = xpc_dictionary_create(0, 0, 0);
+    xpc_object_t er = xpc_connection_send_message_with_reply_sync(nx, q);
+    CHECK(er == (void *)&_xpc_error_connection_invalid, "serviço ausente: o sync devolve o mesmo erro");
+    xpc_release(q);
+}
+
 int main(void) {
     pgsz = (size_t)getpagesize();
     test_shmem_local();
     test_wire();
+    test_connection();
     printf("xpc_host: %d/%d ok%s\n", ok, ok + bad, bad ? " — FALHOU" : "");
     return bad ? 1 : 0;
 }
