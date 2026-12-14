@@ -12,8 +12,8 @@ set -uo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 ARCH=${MOS_ARCH:-x86_64}
 case "$ARCH" in
-    x86_64) ZT=x86_64-macos; SWT=x86_64-apple-macos26; OBJC="$ROOT/build/swift/objc" ;;
-    arm64) ZT=aarch64-macos; SWT=arm64-apple-macos26; OBJC="$ROOT/build/swift/objc-arm64" ;;
+    x86_64) ZT=x86_64-macos; SWT=x86_64-apple-macos26; OBJC="${MOS_SWIFT_BUILD:-$ROOT/build/swift}/objc" ;;
+    arm64) ZT=aarch64-macos; SWT=arm64-apple-macos26; OBJC="${MOS_SWIFT_BUILD:-$ROOT/build/swift}/objc-arm64" ;;
     *) echo "MOS_ARCH=$ARCH: use x86_64 ou arm64" >&2; exit 1 ;;
 esac
 DST=${1:-$OBJC/dylib}

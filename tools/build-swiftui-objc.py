@@ -18,7 +18,8 @@ if ARCH not in ('x86_64', 'arm64'):
     sys.exit('arquitetura desconhecida: %s (x86_64 ou arm64)' % ARCH)
 TRIPLE = '%s-apple-macos26' % ARCH
 ZIGT = 'aarch64-macos' if ARCH == 'arm64' else 'x86_64-macos'
-SWB = os.path.join(ROOT, 'build', 'swift')
+# MOS_SWIFT_BUILD: a árvore build/swift de outra saída (build/frentes/<frente>/swift), para sessões em paralelo
+SWB = os.environ.get('MOS_SWIFT_BUILD') or os.path.join(ROOT, 'build', 'swift')
 SFX = '-arm64' if ARCH == 'arm64' else ''
 
 # commits do main de cada repositório em 7 nov. 2026 (o porte do Windows de 8 nov. usou o main da época)
