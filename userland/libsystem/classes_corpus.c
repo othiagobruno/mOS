@@ -236,4 +236,9 @@ void cx_corpus_classes_init(void) {
     { extern void cx_sdk_tab_classes_init(void); cx_sdk_tab_classes_init(); }
     { extern void cx_netext_onda5_init(void); cx_netext_onda5_init(); }   /* herdam por nome das classes NE acima */
     { extern void cx_intents_onda5_init(void); cx_intents_onda5_init(); }  /* chama o cx_intents_classes_init antes */
+    /* Foundation da onda 7: depois da tabela (precisam de NSScriptObjectSpecifier, NSUserScriptTask, NSPort,
+     * NSPortNameServer, NSCoder e NSXMLNode registrados); os três são idempotentes */
+    { extern void cx_foundation_onda7_init(void); cx_foundation_onda7_init(); }
+    { extern void cx_foundation_onda7_script_init(void); cx_foundation_onda7_script_init(); }
+    { extern void cx_foundation_onda7_xml_init(void); cx_foundation_onda7_xml_init(); }
 }
