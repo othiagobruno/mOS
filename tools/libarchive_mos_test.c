@@ -56,6 +56,7 @@ size_t cz_raw_buffer(unsigned char *dst, size_t dn, const unsigned char *src, si
 int lzma_easy_encoder(void *s, unsigned p, int c) { return 11; }
 int lzma_stream_decoder(void *s, unsigned long long m, unsigned f) { return 11; }
 int lzma_alone_decoder(void *s, unsigned long long m) { return 11; }
+int lzma_lzip_decoder(void *s, unsigned long long m, unsigned f) { return 11; }
 int lzma_alone_encoder(void *s, const void *o) { return 11; }
 int lzma_lzma_preset(void *o, unsigned p) { return 1; }
 int lzma_code(void *s, int a) { return 11; }
@@ -375,7 +376,8 @@ int main(int argc, char **argv) {
         {"ar-bsd", 0x70002, SHORT_NAMES},
         {"ar-svr4", 0x70001, SHORT_NAMES},
     };
-    static const struct { const char *nome; int code; } FI[] = {{"", 0}, {"gzip", 1}, {"bzip2", 2}, {"xz", 6}, {"lzma", 5}, {"lz4", 13}};
+    static const struct { const char *nome; int code; } FI[] = {{"", 0}, {"gzip", 1}, {"bzip2", 2}, {"xz", 6}, {"lzma", 5}, {"lz4", 13},
+                                                                 {"compress", 3}, {"lzip", 9}, {"uu", 7}, {"b64encode", 15}};
     static unsigned char buf[4 << 20];
     impl *W[2] = {&mos, &sys}, *R[2] = {&mos, &sys};
     for (unsigned f = 0; f < sizeof F / sizeof F[0]; f++)
@@ -388,7 +390,7 @@ int main(int argc, char **argv) {
                 if (write_set(W[w], F[f].fmt, FI[fi].code, F[f].flags, buf, sizeof buf, &used, err)) {
                     if (w == 1) { skipped++; printf("  pulado: o sistema não escreve %s+%s (%s)\n", F[f].nome, FI[fi].nome, err); continue; }
 #ifdef SEM_LZMA
-                    if (FI[fi].code == 5 || FI[fi].code == 6) { skipped++; continue; }
+                    if (FI[fi].code == 5 || FI[fi].code == 6 || FI[fi].code == 9) { skipped++; continue; }
 #endif
                     CK(0, "escrever %s%s%s (%s): %s", F[f].nome, *FI[fi].nome ? "+" : "", FI[fi].nome, W[w]->nome, err);
                     continue;
@@ -408,7 +410,8 @@ int main(int argc, char **argv) {
                 mos_archive_read_next_header(a, &e);
                 int code = mos_archive_filter_code(a, 0), fm = mos_archive_format(a);
                 mos_archive_read_free(a);
-                CK(code == FI[fi].code, "%s+%s (%s): filter_code %d", F[f].nome, FI[fi].nome, W[w]->nome, code);
+                /* base64 volta como uu (o leitor do libarchive é um só para os dois) */
+                CK(code == (FI[fi].code == 15 ? 7 : FI[fi].code), "%s+%s (%s): filter_code %d", F[f].nome, FI[fi].nome, W[w]->nome, code);
                 CK((fm & 0xff0000) == (F[f].fmt & 0xff0000), "%s (%s): format 0x%x", F[f].nome, W[w]->nome, fm);
             }
         }
@@ -463,6 +466,74 @@ int main(int argc, char **argv) {
         while ((x = mos_archive_read_data(a, got + k, sizeof got - k)) > 0) k += (size_t)x;
         CK(r == 0 && k == sizeof big && !memcmp(got, big, k), "raw+gzip: r=%d %zu bytes", r, k);
         mos_archive_read_free(a);
+    }
+    /* compress (.Z), uuencode, base64 e lzip contra as ferramentas do host, em formato raw (um fluxo só) */
+    {
+        static const struct { const char *nome; int code; const char *tool, *enc, *dec; } T[] = {
+            {"compress", 3, "compress", "compress -c", "uncompress -c"},
+            {"uuencode", 7, "uuencode", "uuencode -", "uudecode -p"},
+            {"base64", 15, "uuencode", "uuencode -m -", "uudecode -p"},
+            {"lzip", 9, "lzip", "lzip -c", "lzip -dc"},
+        };
+        snprintf(p, sizeof p, "%s/plano.bin", dir);
+        write_file(p, big, sizeof big);
+        static unsigned char got[sizeof big + 8];
+        for (unsigned t = 0; t < sizeof T / sizeof T[0]; t++) {
+            if (!have(T[t].tool)) { skipped++; printf("  pulado: sem %s no host\n", T[t].tool); continue; }
+#ifdef SEM_LZMA
+            if (T[t].code == 9) { skipped++; continue; }
+#endif
+            /* o host comprime, o mOS lê */
+            snprintf(cmd, sizeof cmd, "cd '%s' && %s < plano.bin > host.flt", dir, T[t].enc);
+            CK(run(cmd) == 0, "%s do host", T[t].enc);
+            snprintf(p, sizeof p, "%s/host.flt", dir);
+            archive *a = mos_archive_read_new();
+            mos_archive_read_support_filter_all(a); mos_archive_read_support_format_raw(a);
+            archive_entry *e;
+            int r = mos_archive_read_open_filename(a, p, 10240);
+            if (!r) r = mos_archive_read_next_header(a, &e);
+            size_t k = 0; long x = 0;
+            while (!r && (x = mos_archive_read_data(a, got + k, sizeof got - k)) > 0) k += (size_t)x;
+            int code = mos_archive_filter_code(a, 0);
+            CK(!r && x == 0 && k == sizeof big && !memcmp(got, big, k) && code == (T[t].code == 15 ? 7 : T[t].code),
+               "%s: o mOS lê o que o host escreve (r=%d x=%ld %zu bytes, filtro %d): %s", T[t].nome, r, x, k, code, mos_archive_error_string(a));
+            mos_archive_read_free(a);
+            /* o mOS comprime, o host lê */
+            snprintf(p, sizeof p, "%s/mos.flt", dir);
+            a = mos_archive_write_new();
+            mos_archive_write_set_format_by_name(a, "raw");
+            CK(mos_archive_write_add_filter(a, T[t].code) == 0, "%s: add_filter", T[t].nome);
+            mos_archive_write_open_filename(a, p);
+            e = mos_archive_entry_new();
+            mos_archive_entry_set_pathname(e, "plano.bin"); mos_archive_entry_set_filetype(e, 0100000); mos_archive_entry_set_size(e, sizeof big);
+            mos_archive_write_header(a, e);
+            for (size_t off = 0; off < sizeof big; off += 9999) mos_archive_write_data(a, big + off, sizeof big - off < 9999 ? sizeof big - off : 9999);
+            CK(mos_archive_write_close(a) == 0, "%s: close", T[t].nome);
+            mos_archive_write_free(a); mos_archive_entry_free(e);
+            snprintf(cmd, sizeof cmd, "cd '%s' && %s < mos.flt > volta.bin && cmp -s volta.bin plano.bin", dir, T[t].dec);
+            CK(run(cmd) == 0, "%s: o host lê o que o mOS escreve (%s)", T[t].nome, T[t].dec);
+        }
+        /* .Z com CLEAR no meio (o compress do host limpa a tabela quando a taxa cai): 4 MB de dados que mudam de cara */
+        if (have("compress")) {
+            static unsigned char mix[4 << 20];
+            unsigned s2 = 777;
+            for (size_t i = 0; i < sizeof mix; i++) { s2 = s2 * 1103515245u + 12345u; mix[i] = (i / 300000) & 1 ? (unsigned char)(s2 >> 24) : (unsigned char)("abcabd"[i % 6] + (i / 300000)); }
+            snprintf(p, sizeof p, "%s/mix.bin", dir);
+            write_file(p, mix, sizeof mix);
+            snprintf(cmd, sizeof cmd, "cd '%s' && compress -c < mix.bin > mix.Z", dir);
+            CK(run(cmd) == 0, "compress do host (mix)");
+            snprintf(p, sizeof p, "%s/mix.Z", dir);
+            archive *a = mos_archive_read_new();
+            mos_archive_read_support_filter_all(a); mos_archive_read_support_format_raw(a);
+            archive_entry *e;
+            int r = mos_archive_read_open_filename(a, p, 10240);
+            if (!r) r = mos_archive_read_next_header(a, &e);
+            static unsigned char g2[sizeof mix + 8];
+            size_t k = 0; long x = 0;
+            while (!r && (x = mos_archive_read_data(a, g2 + k, sizeof g2 - k)) > 0) k += (size_t)x;
+            CK(!r && x == 0 && k == sizeof mix && !memcmp(g2, mix, k), "compress com CLEAR: r=%d x=%ld %zu bytes: %s", r, x, k, mos_archive_error_string(a));
+            mos_archive_read_free(a);
+        }
     }
     /* entrada: strmode, ACL e flags em texto */
     {
