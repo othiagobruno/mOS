@@ -131,7 +131,7 @@ typedef struct jsobj {
 } jsobj;
 
 /* ============================================================ ambientes léxicos */
-enum { VF_CONST = 1, VF_LEX = 2, VF_REF = 4 };   /* VF_REF: importação viva ([namespace, nome]) */
+enum { VF_CONST = 1, VF_LEX = 2, VF_REF = 4, VF_FNAME = 8 };   /* VF_REF: importação viva ([namespace, nome]); VF_FNAME: nome de expressão de função */
 typedef struct jsenv {
     gch_t h;
     struct jsenv *parent;
@@ -181,6 +181,9 @@ typedef struct jsfunc {
     u8 is_arrow, expr_body, uses_args, is_method, is_ctor, is_derived, simple_params, is_getter, is_static, uses_this;
     u8 is_gen, is_async;
     u8 is_sblock, is_finit;    /* bloco static { } de classe / inicializador de campo */
+    int pos;                  /* byte do fonte onde a função começa (coluna do rastro de pilha em código minificado) */
+    u8 name_inferred;
+    u8 is_strict;             /* código estrito ("use strict", classe, módulo): this undefined não vira o global */         /* nome vindo da atribuição (NamedEvaluation): só a propriedade name, sem binding interno */
     int line;
     int length;               /* nº de parâmetros antes do primeiro com padrão/resto */
 } jsfunc;
@@ -397,6 +400,9 @@ static inline bool js_pending(void) { return js_exc_pending; }
 jsv    js_throw(jsv v);
 jsv    js_throw_err(int type, const char *fmt, ...);
 jsobj *js_make_err(int type, jsstr *msg);
+#define JS_NFRAMES 64
+extern struct jsobj *js_frames[JS_NFRAMES];
+jsstr *js_stack_string(const char *type, jsstr *msg);   /* função em cada profundidade de chamada (rastro de pilha) */
 jsstr *js_exc_string(jsv e);                 /* "TypeError: ..." */
 jsv    js_catch(void);                       /* pega a exceção pendente e limpa */
 

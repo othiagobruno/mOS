@@ -62,6 +62,7 @@ typedef struct {
     bool in_class_ctor;
     bool next_gen, next_async;   /* a próxima função criada é geradora / async */
     bool module, anon_default;   /* analisando um módulo; export default function sem nome */
+    bool strict;                 /* código estrito no ponto atual (herdado pelas funções aninhadas) */
     uptr stack_top;
 } parser;
 
@@ -679,8 +680,8 @@ static void pattern_names(parser *P, jsnode *n, int kind) {
 
 static void set_fn_name(jsnode *v, jsstr *name) {
     if (!v || !name) return;
-    if (v->type == N_FUNC) { jsfunc *f = v->x; if (f && !f->name) f->name = name; }
-    else if (v->type == N_CLASS && !v->str) v->str = name;
+    if (v->type == N_FUNC) { jsfunc *f = v->x; if (f && !f->name) { f->name = name; f->name_inferred = 1; } }
+    else if (v->type == N_CLASS && !v->str) { v->str = name; v->op = 1; }   /* op 1: nome inferido, sem binding */
 }
 
 static jsnode *parse_template(parser *P, jsnode *tag) {
@@ -880,6 +881,7 @@ static jsnode *parse_object_lit(parser *P) {
                     as->op = OP_ASSIGN;
                     as->a = id;
                     as->b = parse_assign(P);
+                    set_fn_name(as->b, idname);   /* {f = function(){}}: NamedEvaluation (f.name === "f") */
                     p->b = as;
                 } else p->b = id;
             } else { unexpected(P); break; }
@@ -901,6 +903,8 @@ static jsnode *make_arrow(parser *P, nlist *params, int line) {
     jsfunc *f = palloc(P, sizeof(jsfunc));
     if (!f) return fnode;
     f->is_arrow = 1;
+    f->pos = P->t.start;
+    f->is_strict = P->strict;
     f->is_async = P->next_async;
     P->next_async = false;
     f->line = line;
@@ -1439,6 +1443,43 @@ static jsnode *parse_expr(parser *P) {
 }
 
 /* ============================================================ funções e classes */
+/* prólogo de diretivas (ECMA-262 11.2.1) lido direto do fonte a partir de pos: strings sozinhas na instrução, no
+ * começo do corpo; "use strict" sem escapes liga o modo estrito. Olha antes de analisar o corpo para que as funções de
+ * dentro já nasçam estritas */
+static bool has_use_strict(parser *P, int pos) {
+    const char *s = P->s;
+    int n = P->len;
+    for (int guard = 0; guard < 64; guard++) {
+        for (;;) {   /* espaços e comentários */
+            if (pos < n && (s[pos] == ' ' || s[pos] == '\t' || s[pos] == '\n' || s[pos] == '\r' || s[pos] == '\v' || s[pos] == '\f')) { pos++; continue; }
+            if (pos + 1 < n && s[pos] == '/' && s[pos + 1] == '/') { while (pos < n && s[pos] != '\n') pos++; continue; }
+            if (pos + 1 < n && s[pos] == '/' && s[pos + 1] == '*') {
+                pos += 2;
+                while (pos + 1 < n && !(s[pos] == '*' && s[pos + 1] == '/')) pos++;
+                pos += 2;
+                continue;
+            }
+            break;
+        }
+        if (pos >= n || (s[pos] != '"' && s[pos] != '\'')) return false;
+        char q = s[pos++];
+        int st = pos;
+        bool esc = false;
+        while (pos < n && s[pos] != q && s[pos] != '\n') { if (s[pos] == '\\') { esc = true; pos++; } pos++; }
+        if (pos >= n || s[pos] != q) return false;
+        int len = pos - st;
+        pos++;
+        /* a instrução tem que acabar aí: ;, }, fim de linha (ASI) ou fim do fonte */
+        int k = pos;
+        while (k < n && (s[k] == ' ' || s[k] == '\t')) k++;
+        bool ends = k >= n || s[k] == ';' || s[k] == '}' || s[k] == '\n' || s[k] == '\r';
+        if (!ends) return false;
+        if (!esc && len == 10 && !memcmp(s + st, "use strict", 10)) return true;
+        pos = k < n && s[k] == ';' ? k + 1 : k;
+    }
+    return false;
+}
+
 static jsnode *parse_function(parser *P, jsstr *name, int kind, int line) {
     jsnode *fnode = mk(P, N_FUNC);
     fnode->line = line;
@@ -1447,6 +1488,7 @@ static jsnode *parse_function(parser *P, jsstr *name, int kind, int line) {
     fnode->x = f;
     f->name = name;
     f->line = line;
+    f->pos = P->t.start;
     f->is_gen = P->next_gen;
     f->is_async = P->next_async;
     P->next_gen = P->next_async = false;
@@ -1456,6 +1498,7 @@ static jsnode *parse_function(parser *P, jsstr *name, int kind, int line) {
     f->is_derived = kind == FK_DERIVED_CTOR;
     f->is_sblock = P->next_sblock;
     P->next_sblock = false;
+    f->is_strict = P->strict;
     if (P->nf >= 255) { error_at(P, line, "Funções aninhadas demais"); return fnode; }
     jsfunc *savef = P->fn;
     jsblock *saveb = P->blk, *savefb = P->fnblk;
@@ -1501,8 +1544,14 @@ static jsnode *parse_function(parser *P, jsstr *name, int kind, int line) {
     }
     kfree(ps.v);
     for (int i = 0; i < f->nparams && f->params; i++) pattern_names(P, f->params[i]->type == N_SPREAD ? f->params[i]->a : f->params[i], VK_VAR);
+    bool sv_strict = P->strict;
     if (!is_p(P, P_LBRACE)) unexpected(P);
-    else { fnctl_t fc = fnctl_enter(P); parse_block_body(P, body, true); fnctl_leave(P, fc); }
+    else {
+        if (!f->is_strict && has_use_strict(P, P->t.start + 1)) f->is_strict = 1;
+        P->strict = f->is_strict;
+        fnctl_t fc = fnctl_enter(P); parse_block_body(P, body, true); fnctl_leave(P, fc);
+    }
+    P->strict = sv_strict;
     f->body = body;
     P->noin = sv;
     P->nf--;
@@ -1512,7 +1561,17 @@ static jsnode *parse_function(parser *P, jsstr *name, int kind, int line) {
     return fnode;
 }
 
+static jsnode *parse_class_in(parser *P, bool is_decl);
+/* todo o código de uma classe é estrito (ECMA-262 11.2.2), o extends inclusive */
 static jsnode *parse_class(parser *P, bool is_decl) {
+    bool sv = P->strict;
+    P->strict = true;
+    jsnode *c = parse_class_in(P, is_decl);
+    P->strict = sv;
+    return c;
+}
+
+static jsnode *parse_class_in(parser *P, bool is_decl) {
     jsnode *c = mk(P, N_CLASS);
     next(P);   /* class */
     if (P->t.type == TK_IDENT) { if (sblock_badname(P, P->t.str, P->t.line)) return c; c->str = P->t.str; next(P); }
@@ -2227,12 +2286,14 @@ jsscript *js_parse_ex(const char *src, int len, const char *name, int line0, boo
     P->line = line0 > 0 ? line0 : 1;
     P->sc = sc;
     P->module = module;
+    P->strict = module || has_use_strict(P, 0);
     P->lab_chain = -1;
     sc->name = js_strz(name ? name : "script");
     jsfunc *top = palloc(P, sizeof(jsfunc));
     jsblock *tb = palloc(P, sizeof(jsblock));
     if (!top || !tb) { kfree(P); if (err) *err = js_strz("memória insuficiente"); return NULL; }
     sc->top = top;
+    top->is_strict = P->strict;
     P->fn = top;
     P->fstack[P->nf++] = top;
     P->blk = blk_in(P, tb);

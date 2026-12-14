@@ -113,6 +113,9 @@ static int set_var(jsenv *env, jsstr *name, jsv v) {
         if (i >= 0) {
             if (e->vflags[i] & VF_REF) { js_throw_err(E_TYPE, "Não é possível atribuir à importação '%s'", name->d); return -1; }
             if (e->vals[i] == JS_HOLE) { js_throw_err(E_REF, "Não é possível acessar '%s' antes da inicialização", name->d); return -1; }
+            /* o nome de uma expressão de função é imutável: em código não estrito a atribuição some em silêncio
+             * (ECMA-262 9.1.1.1.5, S = false); o motor não acompanha o modo estrito e fica com esse caso, o dos scripts */
+            if (e->vflags[i] & VF_FNAME) return 0;
             if (e->vflags[i] & VF_CONST) { js_throw_err(E_TYPE, "Atribuição a variável constante '%s'", name->d); return -1; }
             e->vals[i] = v;
             return 0;
@@ -232,6 +235,7 @@ jsv js_call_body(jsobj *f, jsv thisv, int argc, jsv *argv, jsv newtarget) {
     jsenv *env = js_newenv(f->u.f.env, fi ? fi->nparams + fi->nvars + 2 : 2);
     env->is_func = 1;
     env->fnobj = f;
+    if (J.calldepth > 0 && J.calldepth < JS_NFRAMES) js_frames[J.calldepth] = f;
     if (!fi || !fi->is_arrow) {
         env->has_this = 1;
         env->newtarget = newtarget;
@@ -247,7 +251,8 @@ jsv js_call_body(jsobj *f, jsv thisv, int argc, jsv *argv, jsv newtarget) {
                 }
             }
         } else {
-            if (jv_isnullish(thisv) && !f->is_class && !(fi && fi->is_method)) thisv = jv_obj(J.realm->global);
+            /* OrdinaryCallBindThis: só código não estrito troca undefined/null pelo objeto global */
+            if (jv_isnullish(thisv) && !f->is_class && !(fi && (fi->is_method || fi->is_strict))) thisv = jv_obj(J.realm->global);
             env->thisv = thisv;
         }
     }
@@ -758,13 +763,28 @@ static NOINL jsv eval_new(jsnode *n, jsenv *env) {
 
 static jsobj *closure_expr(jsnode *n, jsenv *env) {
     jsfunc *fi = n->x;
-    if (fi->name && !fi->is_arrow && !fi->is_method) {
+    if (fi->name && !fi->name_inferred && !fi->is_arrow && !fi->is_method) {
         jsenv *fe = js_newenv(env, 1);
         jsobj *f = js_make_closure(fi, fe, cur_script);
-        js_env_decl(fe, fi->name, jv_obj(f), VF_CONST);
+        js_env_decl(fe, fi->name, jv_obj(f), VF_CONST | VF_FNAME);
         return f;
     }
     return js_make_closure(fi, env, cur_script);
+}
+
+/* SetFunctionName (ECMA-262 10.2.9): accessors levam "get "/"set " e chave Symbol vira "[descrição]"; chave
+ * computada dá nome à função anônima. Os outros casos já saem do parser com o nome certo */
+static void method_name(jsobj *f, jsstr *ks, u16 flags) {
+    const char *pre = (flags & NF_GETTER) ? "get " : (flags & NF_SETTER) ? "set " : "";
+    if (!*pre && !(flags & NF_COMPUTED) && !ks->sym) return;
+    jsstr *nm = ks->sym ? (ks->len ? js_str_fmt("%s[%s]", pre, ks->d) : js_strz(pre)) : (*pre ? js_str_fmt("%s%s", pre, ks->d) : ks);
+    js_defprop(f, A[A_name], jv_str(nm), PF_NOENUM | PF_RO);
+}
+
+static bool anon_fn_node(jsnode *v) {
+    if (!v) return false;
+    if (v->type == N_FUNC) { jsfunc *fi = v->x; return fi && !fi->name; }
+    return v->type == N_CLASS && !v->str;
 }
 
 static NOINL jsv eval_object(jsnode *n, jsenv *env) {
@@ -792,6 +812,7 @@ static NOINL jsv eval_object(jsnode *n, jsenv *env) {
         if (p->flags & (NF_GETTER | NF_SETTER)) {
             jsobj *f = js_make_closure(p->b->x, env, cur_script);
             f->u.f.home = o;
+            method_name(f, ks, p->flags);
             if (p->flags & NF_GETTER) js_defaccessor(o, ks, jv_obj(f), JS_HOLE, 0);
             else js_defaccessor(o, ks, JS_HOLE, jv_obj(f), 0);
             continue;
@@ -800,11 +821,13 @@ static NOINL jsv eval_object(jsnode *n, jsenv *env) {
         if (p->flags & NF_METHOD) {
             jsobj *f = js_make_closure(p->b->x, env, cur_script);
             f->u.f.home = o;
+            method_name(f, ks, p->flags);
             v = jv_obj(f);
         } else {
             v = eval(p->b, env);
             if (v == JS_EXC) return JS_EXC;
             if (v == JS_SHORT) v = JS_UNDEF;
+            if ((p->flags & NF_COMPUTED) && jv_isobj(v) && anon_fn_node(p->b)) method_name(jv_o(v), ks, NF_COMPUTED);
             if (!(p->flags & (NF_COMPUTED | NF_SHORTHAND)) && ks->len == 9 && !strcmp(ks->d, "__proto__")) {
                 if (jv_isobj(v)) o->proto = jv_o(v);
                 else if (v == JS_NULL) o->proto = NULL;
@@ -909,7 +932,7 @@ static NOINL jsv eval_class(jsnode *n, jsenv *env) {
         }
     }
     jsenv *cenv = js_newenv(env, 1);
-    if (n->str) js_env_decl(cenv, n->str, JS_HOLE, VF_CONST | VF_LEX);
+    if (n->str && !n->op) js_env_decl(cenv, n->str, JS_HOLE, VF_CONST | VF_LEX);
     jsobj *proto = js_newobj(proto_parent);
     jsobj *F;
     if (n->c) {
@@ -957,11 +980,12 @@ static NOINL jsv eval_class(jsnode *n, jsenv *env) {
         if (!ks) return JS_EXC;
         jsobj *f = js_make_closure(m->b->x, cenv, cur_script);
         f->u.f.home = target;
+        method_name(f, ks, m->flags);
         if (m->flags & NF_GETTER) js_defaccessor(target, ks, jv_obj(f), JS_HOLE, PF_NOENUM);
         else if (m->flags & NF_SETTER) js_defaccessor(target, ks, JS_HOLE, jv_obj(f), PF_NOENUM);
         else js_defprop(target, ks, jv_obj(f), PF_NOENUM);
     }
-    if (n->str) init_lex(cenv, n->str, jv_obj(F));
+    if (n->str && !n->op) init_lex(cenv, n->str, jv_obj(F));
     int ik = 0;
     for (int i = 0; i < n->n; i++) {
         jsnode *m = n->list[i];

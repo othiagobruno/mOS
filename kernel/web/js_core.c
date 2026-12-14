@@ -255,6 +255,7 @@ void gc_collect(void) {
     for (int i = 0; i < 256; i++) gc_mark_ptr(small_ints[i]);
     for (int i = 0; i < 128; i++) gc_mark_ptr(char_strs[i]);
     for (jsrealm *r = J.realms; r; r = r->next) js_mark_realm(r);
+    for (int i = 0; i < JS_NFRAMES; i++) gc_mark_ptr(js_frames[i]);   /* quadros velhos também: nunca apontam para lixo */
     for (int i = 0; i < J.nroots; i++) gc_mark_val(J.roots[i]);
     gc_mark_val(J.exc);
     gc_mark_val(J.retval);
@@ -1350,6 +1351,29 @@ jsv js_catch(void) {
     return e;
 }
 
+jsobj *js_frames[JS_NFRAMES];
+
+/* "Tipo: mensagem" e uma linha "    at nome (script:linha:coluna)" por chamada, da mais interna para fora, como nos
+ * navegadores (bibliotecas leem esse formato). A coluna é a do começo da função: o código minificado vem numa linha só */
+jsstr *js_stack_string(const char *type, jsstr *msg) {
+    sbuf_t sb = {0};
+    sb_printf(&sb, "%s: %s", type, msg ? msg->d : "");
+    int d = J.calldepth < JS_NFRAMES ? J.calldepth : JS_NFRAMES - 1;
+    for (int k = 0; d >= 1 && k < 24; d--, k++) {
+        jsobj *f = js_frames[d];
+        if (!f || f->cls != CL_FUNCTION) continue;
+        jsfunc *fi = f->u.f.fi;
+        jsscript *sc = f->u.f.script;
+        const char *nm = fi && fi->name && fi->name->len ? fi->name->d : "<anônima>";
+        const char *src = sc && sc->name ? sc->name->d : "script";
+        sb_printf(&sb, "\n    at %s (%s:%d:%d)", nm, src, fi ? fi->line : 0, fi ? fi->pos + 1 : 0);
+    }
+    if (J.calldepth < 1) sb_printf(&sb, "\n    at %s:%d", J.srcname ? J.srcname->d : "script", J.line);
+    jsstr *r = js_strn(sb.p ? sb.p : "", (int)sb.len);
+    sb_free(&sb);
+    return r;
+}
+
 static const char *err_names[E_COUNT] = {"Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError", "EvalError", "URIError"};
 
 jsobj *js_make_err(int type, jsstr *msg) {
@@ -1357,9 +1381,7 @@ jsobj *js_make_err(int type, jsstr *msg) {
     jsobj *e = js_newobj_cls(CL_ERROR, r ? r->p_err[type] : NULL);
     if (msg) js_defprop(e, A[A_message], jv_str(msg), PF_NOENUM);
     if (J.line > 0) js_defprop(e, A[A_lineNumber], jv_int(J.line), PF_NOENUM);
-    char st[200];
-    snprintf(st, sizeof st, "%s: %s\n    em %s:%d", err_names[type], msg ? msg->d : "", J.srcname ? J.srcname->d : "script", J.line);
-    js_defprop(e, A[A_stack], jv_str(js_strz(st)), PF_NOENUM);
+    js_defprop(e, A[A_stack], jv_str(js_stack_string(err_names[type], msg)), PF_NOENUM);
     return e;
 }
 
@@ -1419,6 +1441,7 @@ bool js_isctor(jsv v) {
 static jsv call_native(jsobj *fo, jsv thisv, int argc, jsv *argv, int flags) {
     if (!js_check_stack()) return JS_EXC;
     J.calldepth++;
+    if (J.calldepth < JS_NFRAMES) js_frames[J.calldepth] = fo;   /* nativa: não sai no rastro, mas tira o quadro velho */
     jsv r = fo->u.nat.fn(thisv, argc, argv, fo, flags);
     J.calldepth--;
     return r;

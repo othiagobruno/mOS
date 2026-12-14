@@ -67,6 +67,8 @@ WEB_HOST_CASE(pagina_js) {
     char *buf = (char *)host_read_file(path, &n);
     CHECK(buf != NULL, "abrir %s", path);
     if (!buf) return;
+    extern int web_host_verbose;
+    web_host_verbose = getenv("WEB_HOST_VERBOSE") != NULL;   /* o console da página (JS erro/aviso) vai para o stderr */
     dg_t g;
     g.d = doc_parse(buf, n, url);
     g.js = js_page_new2(g.d, url, 1280, 900, NULL, NULL);
@@ -76,6 +78,7 @@ WEB_HOST_CASE(pagina_js) {
     host_printf("  pagina_js: %s, altura %d\n", url, g.d->height);
     const char *probe = getenv("WEB_HOST_EVAL");
     if (probe) host_printf("  pagina_js: %s -> %s\n", probe, run(&g, probe));
+    web_host_verbose = 0;
     js_page_free(g.js);
     doc_free(g.d);
 }

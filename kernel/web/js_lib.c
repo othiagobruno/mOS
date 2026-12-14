@@ -1768,8 +1768,7 @@ NATIVE(err_ctor) {
         if (h) { jsv c = js_getk(ARG(1), A[A_cause]); TRYV(c); js_defprop(e, A[A_cause], c, PF_NOENUM); }
     }
     js_defprop(e, A[A_lineNumber], jv_int(J.line), PF_NOENUM);
-    js_defprop(e, A[A_stack], jv_str(js_str_fmt("%s: %s\n    em %s:%d", err_names[type], ARG(0) == JS_UNDEF ? "" : js_tostr(ARG(0))->d,
-                                                 J.srcname ? J.srcname->d : "script", J.line)), PF_NOENUM);
+    js_defprop(e, A[A_stack], jv_str(js_stack_string(err_names[type], ARG(0) == JS_UNDEF ? NULL : js_tostr(ARG(0)))), PF_NOENUM);
     return jv_obj(e);
 }
 
@@ -2021,6 +2020,197 @@ void js_lib1_mark(void) { gc_mark_ptr(sym_registry); gc_mark_val(orig_array_iter
 /* ============================================================ montagem */
 static jsobj *mkproto(jsobj *proto) { return js_newobj(proto); }
 
+
+/* ---- Object.getOwnPropertySymbols e Reflect (ECMA-262 20.1.2.11 e 28.1) ---- */
+
+static jsobj *own_symbols(jsobj *o) {
+    jsobj *out = js_newarr(0);
+    for (u32 i = 0; i < o->nprops; i++) if (o->props[i].k->sym) js_arr_push(out, jv_str(o->props[i].k));
+    return out;
+}
+
+NATIVE(obj_getownsyms) {
+    UNUSED_ARGS;
+    jsobj *o = to_obj_arg(ARG(0));
+    if (!o) return JS_EXC;
+    return jv_obj(own_symbols(o));
+}
+
+static jsobj *refl_target(jsv v, const char *fn) {
+    if (!jv_isobj(v)) { js_throw_err(E_TYPE, "Reflect.%s chamado em algo que não é objeto", fn); return NULL; }
+    return jv_o(v);
+}
+
+static int list_from_arraylike(jsv arr, jsv **out) {
+    if (!jv_isobj(arr)) { js_throw_err(E_TYPE, "CreateListFromArrayLike chamado em algo que não é objeto"); return -1; }
+    u32 n = js_lengthof(arr);
+    if (js_pending()) return -1;
+    if (n > 65536) { js_throw_err(E_RANGE, "Argumentos demais"); return -1; }
+    jsobj *copy = js_newarr(0);
+    for (u32 i = 0; i < n; i++) { jsv v = js_getidx(arr, i); if (v == JS_EXC) return -1; js_arr_push(copy, v); }
+    *out = copy->arr;
+    return (int)copy->alen;
+}
+
+NATIVE(refl_apply) {
+    UNUSED_ARGS;
+    if (!js_iscallable(ARG(0))) return js_throw_err(E_TYPE, "Reflect.apply: o alvo não é uma função");
+    jsv *a = NULL;
+    int n = list_from_arraylike(ARG(2), &a);
+    if (n < 0) return JS_EXC;
+    return js_call(ARG(0), ARG(1), n, a);
+}
+
+NATIVE(refl_construct) {
+    UNUSED_ARGS;
+    if (!js_isctor(ARG(0))) return js_throw_err(E_TYPE, "Reflect.construct: o alvo não é um construtor");
+    jsv nt = argc > 2 ? argv[2] : ARG(0);
+    if (!js_isctor(nt)) return js_throw_err(E_TYPE, "Reflect.construct: newTarget não é um construtor");
+    jsv *a = NULL;
+    int n = list_from_arraylike(ARG(1), &a);
+    if (n < 0) return JS_EXC;
+    return js_construct(ARG(0), n, a, nt);
+}
+
+NATIVE(refl_defprop) {
+    UNUSED_ARGS;
+    jsobj *o = refl_target(ARG(0), "defineProperty");
+    if (!o) return JS_EXC;
+    jsstr *k = js_tokey(ARG(1));
+    if (!k) return JS_EXC;
+    if (o->noext && !js_ownprop(o, k)) return JS_FALSE;
+    jsprop *p = js_ownprop(o, k);
+    if (p && (p->flags & PF_NOCONF) && (p->flags & PF_RO)) return JS_FALSE;
+    if (define_from_desc(o, k, ARG(2)) < 0) return JS_EXC;
+    return JS_TRUE;
+}
+
+NATIVE(refl_delete) {
+    UNUSED_ARGS;
+    if (!refl_target(ARG(0), "deleteProperty")) return JS_EXC;
+    int r = js_delete(ARG(0), ARG(1));
+    if (r < 0) return JS_EXC;
+    return jv_bool(r != 0);
+}
+
+NATIVE(refl_get) {
+    UNUSED_ARGS;
+    if (!refl_target(ARG(0), "get")) return JS_EXC;
+    jsstr *k = js_tokey(ARG(1));
+    if (!k) return JS_EXC;
+    if (argc > 2) return js_get_with_this(ARG(0), k, argv[2]);
+    return js_getk(ARG(0), k);
+}
+
+NATIVE(refl_getdesc) {
+    if (!refl_target(ARG(0), "getOwnPropertyDescriptor")) return JS_EXC;
+    return obj_getdesc(thisv, argc, argv, self, flags);
+}
+
+NATIVE(refl_getproto) {
+    UNUSED_ARGS;
+    jsobj *o = refl_target(ARG(0), "getPrototypeOf");
+    if (!o) return JS_EXC;
+    return o->proto ? jv_obj(o->proto) : JS_NULL;
+}
+
+NATIVE(refl_has) {
+    UNUSED_ARGS;
+    if (!refl_target(ARG(0), "has")) return JS_EXC;
+    int r = js_has(ARG(0), ARG(1));
+    if (r < 0) return JS_EXC;
+    return jv_bool(r != 0);
+}
+
+NATIVE(refl_isext) {
+    UNUSED_ARGS;
+    jsobj *o = refl_target(ARG(0), "isExtensible");
+    if (!o) return JS_EXC;
+    return jv_bool(!o->noext);
+}
+
+/* [[OwnPropertyKeys]]: índices, depois nomes em ordem de criação, depois símbolos (ECMA-262 10.1.11.1) */
+NATIVE(refl_ownkeys) {
+    UNUSED_ARGS;
+    jsobj *o = refl_target(ARG(0), "ownKeys");
+    if (!o) return JS_EXC;
+    jsobj *k = js_keylist(o, false, false);
+    if (o->cls == CL_ARRAY || o->cls == CL_ARGUMENTS) js_arr_push(k, jv_str(A[A_length]));
+    jsobj *s = own_symbols(o);
+    for (u32 i = 0; i < s->alen; i++) js_arr_push(k, s->arr[i]);
+    return jv_obj(k);
+}
+
+NATIVE(refl_prevext) {
+    UNUSED_ARGS;
+    jsobj *o = refl_target(ARG(0), "preventExtensions");
+    if (!o) return JS_EXC;
+    o->noext = 1;
+    return JS_TRUE;
+}
+
+NATIVE(refl_set) {
+    UNUSED_ARGS;
+    jsobj *o = refl_target(ARG(0), "set");
+    if (!o) return JS_EXC;
+    jsstr *k = js_tokey(ARG(1));
+    if (!k) return JS_EXC;
+    jsv recv = argc > 3 ? argv[3] : ARG(0);
+    /* propriedade de dados só de leitura na cadeia, ou objeto congelado/inextensível: false, sem exceção */
+    for (jsobj *q = o; q; q = q->proto) {
+        jsprop *p = js_ownprop(q, k);
+        if (!p) continue;
+        if (p->flags & PF_ACCESSOR) {
+            if (p->set == JS_HOLE || p->set == JS_UNDEF) return JS_FALSE;
+            jsv a[1] = {ARG(2)};
+            if (js_call(p->set, recv, 1, a) == JS_EXC) return JS_EXC;
+            return JS_TRUE;
+        }
+        if ((p->flags & PF_RO) || q->frozen) return JS_FALSE;
+        break;
+    }
+    if (!jv_isobj(recv)) return JS_FALSE;
+    jsobj *ro = jv_o(recv);
+    if (ro->frozen || (ro->noext && !js_ownprop(ro, k))) return JS_FALSE;
+    jsprop *rp = js_ownprop(ro, k);
+    if (rp && ((rp->flags & PF_ACCESSOR) || (rp->flags & PF_RO))) return JS_FALSE;
+    if (js_setk(recv, k, ARG(2)) < 0) return JS_EXC;
+    return JS_TRUE;
+}
+
+NATIVE(refl_setproto) {
+    UNUSED_ARGS;
+    jsobj *o = refl_target(ARG(0), "setPrototypeOf");
+    if (!o) return JS_EXC;
+    jsv p = ARG(1);
+    if (!jv_isobj(p) && p != JS_NULL) return js_throw_err(E_TYPE, "O protótipo deve ser um objeto ou null");
+    jsobj *np = p == JS_NULL ? NULL : jv_o(p);
+    if (np == o->proto) return JS_TRUE;
+    if (o->noext) return JS_FALSE;
+    for (jsobj *q = np; q; q = q->proto) if (q == o) return JS_FALSE;
+    o->proto = np;
+    return JS_TRUE;
+}
+
+static void reflect_init(jsrealm *r, jsobj *g) {
+    jsobj *R = js_newobj(r->p_object);
+    js_defn(g, "Reflect", jv_obj(R), PF_NOENUM);
+    js_defnative(R, "apply", refl_apply, 3, 0);
+    js_defnative(R, "construct", refl_construct, 2, 0);
+    js_defnative(R, "defineProperty", refl_defprop, 3, 0);
+    js_defnative(R, "deleteProperty", refl_delete, 2, 0);
+    js_defnative(R, "get", refl_get, 2, 0);
+    js_defnative(R, "getOwnPropertyDescriptor", refl_getdesc, 2, 0);
+    js_defnative(R, "getPrototypeOf", refl_getproto, 1, 0);
+    js_defnative(R, "has", refl_has, 2, 0);
+    js_defnative(R, "isExtensible", refl_isext, 1, 0);
+    js_defnative(R, "ownKeys", refl_ownkeys, 1, 0);
+    js_defnative(R, "preventExtensions", refl_prevext, 1, 0);
+    js_defnative(R, "set", refl_set, 3, 0);
+    js_defnative(R, "setPrototypeOf", refl_setproto, 2, 0);
+    js_defprop(R, A[A_sym_toStringTag], jv_str(js_strz("Reflect")), PF_NOENUM | PF_RO);
+}
+
 void js_lib2_init(jsrealm *r);
 
 void js_lib_init(jsrealm *r) {
@@ -2071,6 +2261,7 @@ void js_lib_init(jsrealm *r) {
     js_defnative(c, "defineProperty", obj_defprop, 3, 0);
     js_defnative(c, "defineProperties", obj_defprops, 2, 0);
     js_defnative(c, "getOwnPropertyNames", obj_getownnames, 1, 0);
+    js_defnative(c, "getOwnPropertySymbols", obj_getownsyms, 1, 0);
     js_defnative(c, "getOwnPropertyDescriptor", obj_getdesc, 2, 0);
     js_defnative(c, "fromEntries", obj_fromentries, 1, 0);
     js_defnative(c, "is", obj_is, 2, 0);
@@ -2322,5 +2513,6 @@ void js_lib_init(jsrealm *r) {
 
     js_lib2_init(r);
     js_typed_init(r);
+    reflect_init(r, g);
     js_bigint_init(r);
 }
