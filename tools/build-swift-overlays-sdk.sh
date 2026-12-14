@@ -8,7 +8,7 @@
 # (o Foundation; só os módulos que o importam esperam por ele).
 # Saída, como no SDK da Apple (o dono do símbolo no .tbd):
 #   /usr/lib/swift/libswift{CoreAudio,CoreLocation,AVFoundation,Network,Accelerate,Spatial,ARKit}.dylib
-#   /System/Library/Frameworks/{CoreMedia,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation,RealityKit,Vision,GroupActivities,ActivityKit,CoreHID,ManagedSettings,MetricKit,Speech,SoundAnalysis,TabularData,CreateML,CreateMLComponents,CoreTelephony,TelephonyMessagingKit,DeviceActivity,ImmersiveMediaSupport,SensitiveContentAnalysis,ManagedAppDistribution}.framework/Versions/A/<Fw>
+#   /System/Library/Frameworks/{CoreMedia,ImageIO,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation,RealityKit,Vision,GroupActivities,ActivityKit,CoreHID,ManagedSettings,MetricKit,Speech,SoundAnalysis,TabularData,CreateML,CreateMLComponents,CoreTelephony,TelephonyMessagingKit,DeviceActivity,ImmersiveMediaSupport,SensitiveContentAnalysis,ManagedAppDistribution}.framework/Versions/A/<Fw>
 # Um binário de framework no disco só entra na árvore se o carregador (kernel/compat/macho.c,
 # framework_has_libsystem_fallback) completa com o libSystem os símbolos C/ObjC que ele não tem; sem isso o app
 # perderia toda a API C do framework, então o script avisa e deixa o framework para o libSystem.
@@ -180,6 +180,12 @@ if want Spatial; then
     build_mod Spatial -- -import-underlying-module -Xcc -D__CLANG_TGMATH_H -- "${f[@]}" && link_lib libswiftSpatial "$out/Spatial.o"
 fi
 
+# ImageIO: o enum AuxiliaryType do .swiftinterface sobre a API C do ImageIO do libSystem (imageio*.c); o resto
+# dos nomes C continua vindo do libSystem pelo framework_has_libsystem_fallback
+if want ImageIO; then
+    mapfile -t f < <(swift_of ImageIO)
+    build_mod ImageIO -- -import-underlying-module -- "${f[@]}" && link_fw ImageIO "$out/ImageIO.o"
+fi
 # ---- CoreMedia: CMTime e CMTimeRange (o overlay mora no binário do framework)
 if want CoreMedia; then
     mapfile -t f < <(swift_of CoreMedia)

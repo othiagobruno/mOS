@@ -1,0 +1,7 @@
+// mOS — módulo clang subjacente do overlay Swift do ImageIO (../*.swift): a API C do ImageIO do libSystem
+// (userland/libsystem/imageio*.c e imageio_*.inc), com os nomes do SDK. tools/build-swift-overlays-sdk.sh passa esta
+// pasta com -I.
+module ImageIO [system] [extern_c] {
+    header "ImageIO_mos.h"
+    export *
+}
