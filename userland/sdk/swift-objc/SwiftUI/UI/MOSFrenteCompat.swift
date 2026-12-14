@@ -790,3 +790,405 @@ extension SectionedFetchRequest.Configuration where Result: NSManagedObject {
     }
 }
 #endif
+
+// MARK: - Documentos: DocumentGroup, ReferenceFileDocument, NewDocumentAction/Button, RenameAction
+//
+// A cena de documentos do macOS sobre a cena de janela do mOS. O mOS abre uma janela por app (UI/MOSApp.swift), então
+// o DocumentGroup abre essa janela com um documento novo, guardado em memória (FileDocument por valor, num @State;
+// ReferenceFileDocument por referência, num @StateObject), e entrega ao editor a configuração do documento. A ação
+// newDocument do ambiente troca o documento da janela por um novo do mesmo tipo (no macOS seria uma janela nova).
+// Fica de fora, por limite do mOS e não desta camada: abrir e salvar pelo menu Arquivo (os comandos não entram no
+// menu) e escolher arquivo pelo painel (o NSOpenPanel do mOS responde Cancelar). Por isso `DocumentGroup(viewing:)`
+// abre a janela sem documento, com uma mensagem, e o `fileURL` é sempre nil. As formas do macOS 27 (protocolos
+// Document/ReadableDocument e URLDocumentConfiguration na cena) e as telas de abertura do iOS
+// (DocumentLaunchView/DocumentGroupLaunchScene, indisponíveis no macOS) não estão aqui.
+
+#if OPENSWIFTUI_OPENCOMBINE
+public import OpenCombine
+#else
+public import Combine
+#endif
+public import UniformTypeIdentifiers
+public import AppKit
+public import Observation
+
+/// Um documento guardado por referência (uma classe observável), salvo a partir de um instantâneo.
+@available(macOS 11.0, *)
+@preconcurrency public protocol ReferenceFileDocument: ObservableObject, Sendable {
+    associatedtype Snapshot
+    static var readableContentTypes: [UTType] { get }
+    static var writableContentTypes: [UTType] { get }
+    init(configuration: Self.ReadConfiguration) throws
+    typealias ReadConfiguration = FileDocumentReadConfiguration
+    func snapshot(contentType: UTType) throws -> Self.Snapshot
+    func fileWrapper(snapshot: Self.Snapshot, configuration: Self.WriteConfiguration) throws -> FileWrapper
+    typealias WriteConfiguration = FileDocumentWriteConfiguration
+}
+
+@available(macOS 11.0, *)
+extension ReferenceFileDocument {
+    public static var writableContentTypes: [UTType] { readableContentTypes }
+}
+
+/// O documento por referência aberto numa cena de documento.
+@available(macOS 11.0, *)
+@MainActor @preconcurrency public struct ReferenceFileDocumentConfiguration<Document> where Document: ReferenceFileDocument {
+    @ObservedObject public var document: Document
+    public var fileURL: URL?
+    public var isEditable: Bool
+
+    init(document: Document, fileURL: URL?, isEditable: Bool) {
+        self.document = document
+        self.fileURL = fileURL
+        self.isEditable = isEditable
+    }
+}
+
+@available(macOS 15.0, *)
+extension FileDocumentConfiguration {
+    /// A origem do documento novo. Os documentos do mOS nascem do `newDocument` da cena: sem origem.
+    public var creationSource: DocumentCreationSource? { nil }
+}
+
+/// O que o editor sabe do documento da cena: se dá para editar e a URL.
+@available(macOS 15.0, *)
+public struct DocumentConfiguration {
+    let _editavel: Bool
+    let _url: URL?
+    public var isEditable: Bool { _editavel }
+    public var fileURL: URL? { _url }
+}
+
+/// A ação de criar um documento novo na cena de documentos.
+@available(macOS 13.0, *)
+@preconcurrency @MainActor public struct NewDocumentAction {
+    /// Recebe o documento novo (nil: o da própria cena). Devolve se a cena aceitou.
+    var _criar: (@MainActor (Any?) -> Void)?
+
+    @preconcurrency @MainActor public func callAsFunction<D>(_ newDocument: @autoclosure @escaping @Sendable () -> D)
+        where D: FileDocument {
+        _criar?(newDocument())
+    }
+
+    @preconcurrency @MainActor public func callAsFunction<D>(_ newDocument: @escaping @Sendable () -> D)
+        where D: ReferenceFileDocument {
+        _criar?(newDocument())
+    }
+
+    @available(macOS 15.0, *)
+    @preconcurrency @MainActor public func callAsFunction(contentType: UTType) {
+        _criar?(nil)
+    }
+}
+
+@available(macOS 13.0, *)
+extension NewDocumentAction: Sendable {}
+
+/// Renomeia o documento ou o item em foco (o "Renomear…" do menu do título).
+@available(macOS 13.0, *)
+public struct RenameAction {
+    var _acao: () -> Void
+    public func callAsFunction() { _acao() }
+}
+
+private struct _MOSNovoDocumentoKey: EnvironmentKey {
+    static var defaultValue: NewDocumentAction { NewDocumentAction(_criar: nil) }
+}
+private struct _MOSConfigDocumentoKey: EnvironmentKey {
+    static var defaultValue: DocumentConfiguration? { nil }
+}
+private struct _MOSRenomearKey: EnvironmentKey {
+    static var defaultValue: RenameAction? { nil }
+}
+
+@available(macOS 13.0, *)
+extension EnvironmentValues {
+    public var newDocument: NewDocumentAction { self[_MOSNovoDocumentoKey.self] }
+    var _mosNewDocument: NewDocumentAction {
+        get { self[_MOSNovoDocumentoKey.self] }
+        set { self[_MOSNovoDocumentoKey.self] = newValue }
+    }
+    public var rename: RenameAction? { self[_MOSRenomearKey.self] }
+    var _mosRename: RenameAction? {
+        get { self[_MOSRenomearKey.self] }
+        set { self[_MOSRenomearKey.self] = newValue }
+    }
+}
+
+@available(macOS 15.0, *)
+extension EnvironmentValues {
+    public var documentConfiguration: DocumentConfiguration? { self[_MOSConfigDocumentoKey.self] }
+    var _mosDocumentConfiguration: DocumentConfiguration? {
+        get { self[_MOSConfigDocumentoKey.self] }
+        set { self[_MOSConfigDocumentoKey.self] = newValue }
+    }
+}
+
+@available(macOS 13.0, *)
+extension View {
+    /// A ação de renomear dada ao ambiente das views de dentro (o `rename` do ambiente). A forma com FocusState
+    /// já existe em Abi/MOSAbiFatia1.swift.
+    nonisolated public func renameAction(_ action: @escaping () -> Void) -> some View {
+        environment(\._mosRename, RenameAction(_acao: action))
+    }
+}
+
+// MARK: hospedeiros do documento
+
+private struct _MOSDocumentoValor<D: FileDocument, C: View>: View {
+    @State var documento: D
+    let novo: @Sendable () -> D
+    let editor: (FileDocumentConfiguration<D>) -> C
+
+    var body: some View {
+        editor(FileDocumentConfiguration(document: $documento, fileURL: nil, isEditable: true))
+            .environment(\._mosDocumentConfiguration, DocumentConfiguration(_editavel: true, _url: nil))
+            .environment(\._mosNewDocument, NewDocumentAction(_criar: { d in
+                documento = (d as? D) ?? novo()
+            }))
+    }
+}
+
+private struct _MOSDocumentoReferencia<D: ReferenceFileDocument, C: View>: View {
+    @StateObject var documento: D
+    @State var trocado: D?
+    let novo: @Sendable () -> D
+    let editor: (ReferenceFileDocumentConfiguration<D>) -> C
+
+    var body: some View {
+        editor(ReferenceFileDocumentConfiguration(document: trocado ?? documento, fileURL: nil, isEditable: true))
+            .environment(\._mosDocumentConfiguration, DocumentConfiguration(_editavel: true, _url: nil))
+            .environment(\._mosNewDocument, NewDocumentAction(_criar: { d in
+                trocado = (d as? D) ?? novo()
+            }))
+    }
+}
+
+private struct _MOSSemDocumento: View {
+    var body: some View {
+        Text("Nenhum documento aberto.")
+            .foregroundStyle(.secondary)
+            .frame(minWidth: 320, maxWidth: .infinity, minHeight: 200, maxHeight: .infinity)
+    }
+}
+
+/// A cena de um app de documentos.
+@available(macOS 11.0, *)
+nonisolated public struct DocumentGroup<Document, Content>: Scene where Content: View {
+    var _conteudo: AnyView
+
+    public var body: some Scene {
+        WindowSceneList(
+            configuration: WindowSceneConfiguration(
+                attributes: WindowGroupConfigurationAttributes(),
+                mainContent: _conteudo,
+                title: nil,
+                presentationDataType: nil,
+                decoder: nil
+            ),
+            id: nil,
+            contentType: Content.self
+        )
+    }
+}
+
+@available(macOS 11.0, *)
+extension DocumentGroup where Document: FileDocument {
+    @preconcurrency nonisolated public init(newDocument: @autoclosure @escaping @Sendable () -> Document,
+                                            @ViewBuilder editor: @escaping (FileDocumentConfiguration<Document>) -> Content) {
+        let novo = newDocument
+        _conteudo = AnyView(_MOSDocumentoValor(documento: novo(), novo: novo, editor: editor))
+    }
+
+    nonisolated public init(viewing documentType: Document.Type,
+                            @ViewBuilder viewer: @escaping (FileDocumentConfiguration<Document>) -> Content) {
+        _conteudo = AnyView(_MOSSemDocumento())
+    }
+}
+
+@available(macOS 11.0, *)
+extension DocumentGroup where Document: ReferenceFileDocument {
+    @preconcurrency nonisolated public init(newDocument: @escaping @Sendable () -> Document,
+                                            @ViewBuilder editor: @escaping (ReferenceFileDocumentConfiguration<Document>) -> Content) {
+        _conteudo = AnyView(_MOSDocumentoReferencia(documento: newDocument(), novo: newDocument, editor: editor))
+    }
+
+    nonisolated public init(viewing documentType: Document.Type,
+                            @ViewBuilder viewer: @escaping (ReferenceFileDocumentConfiguration<Document>) -> Content) {
+        _conteudo = AnyView(_MOSSemDocumento())
+    }
+}
+
+// MARK: NewDocumentButton
+
+/// O rótulo padrão do botão de documento novo.
+@available(macOS 15.0, *)
+@MainActor @preconcurrency public struct DefaultNewDocumentButtonLabel: View {
+    @MainActor @preconcurrency public var body: some View {
+        Label("Novo documento", systemImage: "doc.badge.plus")
+    }
+}
+
+/// Um botão que cria um documento novo na cena de documentos.
+@available(macOS 15.0, *)
+nonisolated public struct NewDocumentButton<Label>: View where Label: View {
+    var _rotulo: Label
+    /// Prepara o documento (nil: o da cena) antes de criá-lo.
+    var _preparar: @Sendable () async throws -> Any?
+
+    @Environment(\.newDocument) private var _novo
+
+    public var body: some View {
+        let preparar = _preparar
+        let novo = _novo
+        return Button {
+            Task { @MainActor in
+                guard let d = try? await preparar() else { novo._criar?(nil); return }
+                novo._criar?(d)
+            }
+        } label: { _rotulo }
+    }
+}
+
+@available(macOS 15.0, *)
+extension NewDocumentButton where Label == Text {
+    static func _texto(_ t: Text?) -> Text { t ?? Text("Novo documento") }
+
+    nonisolated public init(_ label: Text? = nil, contentType: UTType? = nil) {
+        self.init(_rotulo: Self._texto(label), _preparar: { nil })
+    }
+    nonisolated public init(_ title: LocalizedStringKey, contentType: UTType? = nil) {
+        self.init(_rotulo: Text(title), _preparar: { nil })
+    }
+    @_disfavoredOverload nonisolated public init(_ title: some StringProtocol, contentType: UTType? = nil) {
+        self.init(_rotulo: Text(title), _preparar: { nil })
+    }
+
+    nonisolated public init<D>(_ label: Text? = nil, for documentType: D.Type = D.self, contentType: UTType? = nil,
+                               prepareDocument: @escaping () async throws -> D? = { nil }) where D: FileDocument {
+        nonisolated(unsafe) let p = prepareDocument
+        self.init(_rotulo: Self._texto(label), _preparar: { try await p() })
+    }
+    nonisolated public init<D>(_ title: LocalizedStringKey, for documentType: D.Type = D.self, contentType: UTType? = nil,
+                               prepareDocument: @escaping () async throws -> D? = { nil }) where D: FileDocument {
+        self.init(Text(title), for: documentType, contentType: contentType, prepareDocument: prepareDocument)
+    }
+    @_disfavoredOverload
+    nonisolated public init<D>(_ title: some StringProtocol, for documentType: D.Type = D.self, contentType: UTType? = nil,
+                               prepareDocument: @escaping () async throws -> D? = { nil }) where D: FileDocument {
+        self.init(Text(title), for: documentType, contentType: contentType, prepareDocument: prepareDocument)
+    }
+
+    nonisolated public init<D>(_ label: Text? = nil, for documentType: D.Type = D.self, contentType: UTType? = nil,
+                               prepareDocument: @escaping () async throws -> D? = { nil }) where D: ReferenceFileDocument {
+        nonisolated(unsafe) let p = prepareDocument
+        self.init(_rotulo: Self._texto(label), _preparar: { try await p() })
+    }
+    nonisolated public init<D>(_ title: LocalizedStringKey, for documentType: D.Type = D.self, contentType: UTType? = nil,
+                               prepareDocument: @escaping () async throws -> D? = { nil }) where D: ReferenceFileDocument {
+        self.init(Text(title), for: documentType, contentType: contentType, prepareDocument: prepareDocument)
+    }
+    @_disfavoredOverload
+    nonisolated public init<D>(_ title: some StringProtocol, for documentType: D.Type = D.self, contentType: UTType? = nil,
+                               prepareDocument: @escaping () async throws -> D? = { nil }) where D: ReferenceFileDocument {
+        self.init(Text(title), for: documentType, contentType: contentType, prepareDocument: prepareDocument)
+    }
+
+    /// Com URL preparada: o mOS não abre documento de arquivo na cena (ver o topo), cria o da cena.
+    nonisolated public init(_ label: Text? = nil, contentType: UTType,
+                            prepareDocumentURL: @escaping () async throws -> URL? = { nil }) {
+        nonisolated(unsafe) let p = prepareDocumentURL
+        self.init(_rotulo: Self._texto(label), _preparar: { _ = try await p(); return nil })
+    }
+    nonisolated public init(_ title: LocalizedStringKey, contentType: UTType,
+                            prepareDocumentURL: @escaping () async throws -> URL? = { nil }) {
+        self.init(Text(title), contentType: contentType, prepareDocumentURL: prepareDocumentURL)
+    }
+    @_disfavoredOverload
+    nonisolated public init(_ title: some StringProtocol, contentType: UTType,
+                            prepareDocumentURL: @escaping () async throws -> URL? = { nil }) {
+        self.init(Text(title), contentType: contentType, prepareDocumentURL: prepareDocumentURL)
+    }
+
+    // com a origem do documento (macOS 26): a origem não muda o documento criado no mOS
+    nonisolated public init(_ label: Text? = nil, contentType: UTType? = nil, source: DocumentCreationSource) {
+        self.init(label, contentType: contentType)
+    }
+    nonisolated public init(_ title: LocalizedStringKey, contentType: UTType? = nil, source: DocumentCreationSource) {
+        self.init(Text(title), contentType: contentType)
+    }
+    @_disfavoredOverload
+    nonisolated public init(_ title: some StringProtocol, contentType: UTType? = nil, source: DocumentCreationSource) {
+        self.init(Text(title), contentType: contentType)
+    }
+    @_disfavoredOverload
+    nonisolated public init(_ title: LocalizedStringResource, contentType: UTType? = nil, source: DocumentCreationSource) {
+        self.init(Text(title), contentType: contentType)
+    }
+    nonisolated public init(_ label: Text? = nil, contentType: UTType, source: DocumentCreationSource,
+                            _ prepareDocumentURL: @escaping () async throws -> URL? = { nil }) {
+        self.init(label, contentType: contentType, prepareDocumentURL: prepareDocumentURL)
+    }
+    nonisolated public init(_ title: LocalizedStringKey, contentType: UTType, source: DocumentCreationSource,
+                            prepareDocumentURL: @escaping () async throws -> URL? = { nil }) {
+        self.init(Text(title), contentType: contentType, prepareDocumentURL: prepareDocumentURL)
+    }
+    @_disfavoredOverload
+    nonisolated public init(_ title: some StringProtocol, contentType: UTType, source: DocumentCreationSource,
+                            prepareDocumentURL: @escaping () async throws -> URL? = { nil }) {
+        self.init(Text(title), contentType: contentType, prepareDocumentURL: prepareDocumentURL)
+    }
+    @_disfavoredOverload
+    nonisolated public init(_ title: LocalizedStringResource, contentType: UTType, source: DocumentCreationSource,
+                            prepareDocumentURL: @escaping () async throws -> URL? = { nil }) {
+        self.init(Text(title), contentType: contentType, prepareDocumentURL: prepareDocumentURL)
+    }
+}
+
+// MARK: URLDocumentConfiguration (macOS 27)
+
+/// A URL e a data de modificação do documento de arquivo de uma cena de documentos.
+@available(macOS 27.0, *)
+@MainActor final public class URLDocumentConfiguration: Observation.Observable {
+    private let _registro = ObservationRegistrar()
+    private var _url: URL?
+    private var _data: Date?
+    private let _origem: DocumentCreationSource?
+
+    init(fileURL: URL?, creationSource: DocumentCreationSource? = nil) {
+        _url = fileURL
+        _origem = creationSource
+    }
+
+    @MainActor final public var fileURL: URL? {
+        get { _registro.access(self, keyPath: \.fileURL); return _url }
+        set { _registro.withMutation(of: self, keyPath: \.fileURL) { _url = newValue } }
+    }
+    @MainActor final public var lastContentModificationDate: Date? {
+        get { _registro.access(self, keyPath: \.lastContentModificationDate); return _data }
+        set { _registro.withMutation(of: self, keyPath: \.lastContentModificationDate) { _data = newValue } }
+    }
+    @MainActor final public var creationSource: DocumentCreationSource? { _origem }
+    // makeFileCoordinator() fica de fora: o NSFileCoordinator existe no runtime (libsystem/foundation_more.c), mas
+    // ainda não no módulo Foundation do Swift do mOS.
+}
+
+@available(macOS 27.0, *)
+extension URLDocumentConfiguration: CustomStringConvertible {
+    nonisolated final public var description: String {
+        MainActor.assumeIsolated { "URLDocumentConfiguration(\(fileURL?.path ?? "sem URL"))" }
+    }
+}
+
+@available(macOS 27.0, *)
+extension URLDocumentConfiguration: Hashable {
+    nonisolated final public func hash(into hasher: inout Hasher) { hasher.combine(ObjectIdentifier(self)) }
+}
+
+@available(macOS 27.0, *)
+extension URLDocumentConfiguration: Equatable {
+    nonisolated public static func == (lhs: URLDocumentConfiguration, rhs: URLDocumentConfiguration) -> Bool { lhs === rhs }
+}
+
+@available(macOS 27.0, *)
+extension URLDocumentConfiguration: @unchecked Sendable {}
