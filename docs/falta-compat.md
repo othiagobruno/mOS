@@ -1,21 +1,21 @@
 # O que ainda falta para rodar todos os apps de macOS nativamente
 
-Revisto em 14 dez. 2026, 00h35 (main em `bc339cbe`, 187 commits depois do placar de `45c39557`). Desde 13 dez., o
+Revisto em 14 dez. 2026, 12h50 (main em `6e317ff1`, 566 commits depois da revisão de `bc339cbe`). Desde 13 dez., o
 alvo é a API do macOS inteira, não uma lista de apps ([compat-geral.md](compat-geral.md)). A medida é o placar por
 framework de [compat-cobertura.md](compat-cobertura.md), que é da frente de cobertura. As seções numeradas mais abaixo
 são o registro de cada frente da ordem antiga (SwiftUI → WebKit → UDP + AVFoundation → `.metallib` → arm64).
 
-## Estado em 14 dez. 2026
+## Estado em 14 dez. 2026, 12h50
 
-**Build.** As 1.113 duplicatas do merge `c4691fc7` saíram (`ca29dc14`, `edc1b4ef`), e o `tools/libsystem-dupcheck.sh`
-(`e7dd2f60`) agora acusa um `.c` novo que repete um símbolo. No `a4c7731a` (frente de cobertura, 13 dez. 23h40) o
-build passou pelos testes de host, pelo `libSystem.mos` x86_64 e arm64, pelo kernel e pelo `verificar-imagem-apps`. A
-parte Swift desse build não fechou (`cannot load underlying module for CoreTransferable`). Num build da frente compat, a
-cadeia Swift inteira fechou no host, e o SwiftUI x86_64 ligou. O SwiftUI arm64 ainda não ligou num build da main.
+**Build.** O build completo da main fecha. Na cópia congelada de `357b8921` (rodada 5 das pendências): `exit=0`,
+`verificar-imagem-apps` ok, `verificar-imagem-arm64` com 123 bibliotecas e 0 problemas, e o runtime Swift x86_64 real
+(`libswiftCore` com 16.204 exports). No build da frente compat de 14 dez., 11h10–11h44 (depois do `67305640`, que deu a
+fatia arm64 ao `_StoreKit_SwiftUI`): `verificar-imagem-arm64` com 157 bibliotecas e 0 problemas, em 34 min 12 s, com o
+runtime Swift do cache. O mOS agora informa o macOS 27.2 (Darwin 27.2.0, build 26B118: `d25278aa`). Ficou para trás o
+"build Swift da main não fecha" da revisão anterior.
 
-**Placar** do `a4c7731a`, 13 dez. 23h40 (presença de nome exportado, não execução). O Swift do AppKit aparece com 0%
-porque os overlays não compilaram nesse build (era 36% no `98f4c5bf`). O SwiftUI deste placar ainda é de antes das
-fatias de ABI.
+**Placar.** Não foi regerado. O último continua o do `a4c7731a` (13 dez., 23h40), em que a parte Swift não tinha
+compilado. Conta presença de nome exportado, não execução:
 
 | Medida | Presentes / total |
 |---|---:|
@@ -24,78 +24,101 @@ fatias de ABI.
 | ... Swift | 75.630 / 426.994 (17,7%) |
 | O que os 94 binários do corpus importam | 6.802 / 6.802 (100%) |
 
-O SwiftUI tem números mais novos, medidos pela frente SwiftUI nos dylibs do build dela
-([frente-swiftui-uikit.md](frente-swiftui-uikit.md)): SwiftUI 30,1% e SwiftUICore 53,0%. Dos 4.394 nomes SwiftUI que os
-apps do corpus pedem, faltavam 379 no `74b2ccb8` (eram 611, e antes 1.256). As fatias 2, 3 e 8 da compat geral
-(`5280029d`, `f082c176`, `a65cda22`, `bc339cbe`) entraram depois dessa conta, e ninguém recontou.
+Esses números não contam as ondas 6 a 14 da cobertura, os lotes 13 a 55 do SwiftUI nem os overlays novos de hoje. Com
+os builds de hoje fechando, regerar o placar é o primeiro passo (da frente de cobertura).
 
-**O que entrou desde 13 dez., 23h** (e onde foi medido):
+**Ausentes reais nos apps deste Mac** (`f7ef1417`, `machocheck --disco-todo` em 84 bundles, contra o SDK 27.2): 64.828
+imports ausentes somados. 56.180 são de frameworks privados, fora do SDK. 8.648 são públicos, em 6.237 símbolos
+distintos, e 671 deles (590 símbolos) são novos no 27. 17 bundles não têm ausente, entre eles Applite, Postico,
+ChatGPT e Cursor. A lista está em [ausentes-27-por-app.tsv](ausentes-27-por-app.tsv).
 
-- **VM.** Imagem da main depois dos merges no QEMU/TCG (`1a2184c2`): boot em 524 ms, desktop em 1589 ms, 6 de 6
-  núcleos, DHCP de pé, um Mach-O (`statusbar-demo`) carregou o `libicucore` com 0 símbolos ausentes, e não houve
-  pânico. Os apps de terceiros e o autoteste não rodaram nessa imagem.
-- **SwiftUI**: arrastar e soltar de verdade (`f2205833`), `FileDocument` e `fileExporter` (`ea25885c`), tabelas
-  ordenáveis (`a6060621`), fase de rolagem, `containerBackground` e `presentationSizing` (`74b2ccb8`), e as fatias de
-  ABI 2, 3 e 8 (`MeshGradient`, `EditActions`, `Edge.Corner`, `PasteButton`...). Tudo isso só compilou.
-- **Swift `os`**: o OSLog com o layout do SDK, o `Logger` e o `OSMetric` (`f84971c0`). O `libswiftDispatch` tem
-  749/749 nomes no host. Nada disso rodou na VM.
-- **Foundation**: `NSPredicate`/`NSExpression`, KVC de coleção (`2e2aa383`, teste de host `fdn_pred_hosttest.sh`) e
-  `NSSortDescriptor` completo (`7c17a725`).
-- **Segurança e serviços**: assinatura de código lida de verdade (`6f6ce222`, `seccodetest.sh` 108/108 contra o
-  `codesign`), StoreKit 2 em Swift (teste de host), `CKSyncEngine`, AppIntents e `SecTask`.
-- **XPC**: listener, session, activity e shmem/fd no fio, 55/55 no macOS pelo `xpc_host.c`.
-- **Mídia e gráficos**: layout de canal no AudioToolbox e no AVFAudio, constantes do CoreMedia e do VideoToolbox, o
-  `CTFontShapeGlyphs` com GSUB e kerning, filtros do MPS, derivadas no Metal e o `CAOpenGLLayer`. Tudo no host.
-- **libarchive**: zstd, compress, lzip, uu e o leitor 7-zip. **arm64**: o `a64host-testes.sh` deu 62/62 no Rosetta 2
-  de um M5 Max, e o fuzz não divergiu ([tradutor-arm64.md](tradutor-arm64.md)).
-- **Frente R**: o kerberos de `vscode_media` saiu (`e7e8f68a`). Agora são 33 arquivos com nome de app
-  (13.749 linhas) e 16 linhas no `macho.c`.
+**O que rodou na VM desde a revisão anterior** (QEMU/TCG do Mac, pelo harness `tools/mosctl.py`):
+
+- **Apps do sistema:** com o build 27.2, `smoke` de 50 ok e 1 ok sem janela, de 51, sem appguard, pânico nem SIGSEGV
+  (`d25278aa`).
+- **SwiftUI:** `swiftui-rolagem` 50/50, `swiftui-compat` 18/18 e os apps de teste Desenho e Abas abrem e respondem a
+  clique (`d25278aa`, `cf6ac2be`). A frente SwiftUI mede a API pública só do macOS em ~95% no host e 0 dos 4.394 nomes
+  que o corpus pede faltando ([frente-swiftui-uikit.md](frente-swiftui-uikit.md)). Os lotes depois do 47 só compilaram.
+- **Foundation Swift:** o FoundationInternationalization sobre o `libicucore` (`b25da48c`, atrás de `MOS_FI=1`), 23/23
+  na VM em arm64 pelo tradutor (`10f821cb`) e 44/44 depois (`e0147e15`).
+- **Applite x86_64** (`--smp 1`, 2 GiB): a janela abre em 15 s, "Installed" responde em 6–9 s e "Updates" abre. Depois
+  de "Updates", a seleção da barra lateral não muda mais, e o App Migration cai em `Text+View.swift:943`
+  ("Unimplemented for this platform yet") ([coordenacao-quadro.md](coordenacao-quadro.md)). O Applite arm64 sobe pelo
+  tradutor e não abre janela em 600 s.
+- **Apps Electron** (2 núcleos, 4 GiB, sem login): Claude, Cursor, OpenBot e Grok Bot abrem e mostram a primeira tela
+  (capturas no [README](../README.md), `7753acc3`). O WhatsApp sobe sem cair e não abre janela. O ChatGPT não foi
+  reexecutado.
+- **VS Code arm64:** a janela do `Code` aparece em 299 s com o cache do JIT de 256 MiB (eram 2.218 s com 8 MiB:
+  `ec5f5edf`, uma rodada), mas abre branca. Os helpers de rede saem por `no connection`, porque a thread principal fica
+  ocupada (39% em tradução, 13% esperando a `J.lock`) ([tradutor-arm64.md](tradutor-arm64.md)).
+- **Núcleo:** uma falha do kernel dentro de uma syscall encerra só o processo (`6744bfa1`). O `timer_ticks` lê o
+  relógio calibrado (`8f4bf1ac`). O NVMe e o AHCI têm trava entre núcleos (`27a8be59`, `65667a8d`).
+
+**O que entrou e só foi testado no host ou compilado** (cada frente detalha na própria doc):
+
+- **Ondas 6 a 14 da cobertura:** Carbon/HIToolbox, ncurses, Tcl, Tk, Ruby, GLUT, APR, net-snmp, libedit em C;
+  overlays Swift de Charts, SwiftData, TabularData, CreateML, AppIntents, WidgetKit, MusicKit, WeatherKit, FinanceKit,
+  RealityKit, CoreML, CoreMedia, CoreVideo, Vision, Network, CloudKit, StoreKit, CoreMIDI, CoreLocation, Intents e
+  outros. Só compilação de arquivo único ou de módulo; nada no placar nem na VM.
+- **Foundation em C:** KVO completo (caminhos de vários níveis, proxies de coleção, 290/290 no host), `#Predicate` com
+  conversão para `NSPredicate` (33/33 contra o macOS), `NSTask` sobre o `posix_spawn`.
+- **Runtime C:** locale de verdade, `LC_NUMERIC` no printf/scanf/strtod (937.155/937.155 nos 83 locales), printf largo.
+- **Segurança:** a cadeia CMS da assinatura, os recursos selados e a linguagem de requisitos (`secreqtest` 193/193).
+  `/usr/bin/codesign` Mach-O igual byte a byte ao da Apple em 120 binários.
+- **Tradutor:** SHA1/SHA256, FMA e half nativos no JIT sem FMA3/F16C no host; `a64host-testes` 75/75 no Rosetta 2.
+- **Motor web:** Shadow DOM, CSSOM, `getComputedStyle` com cascata, seletores do Selectors 4, documentos XML, popover,
+  custom elements, Intl e Proxy no JS. Placar do WPT no host de 315 para 1.940 de 3.107 reftests.
+- **Mídia e texto:** shaping do árabe e marcas no CTLine, `AVAudioMix`, HDA e AC'97 com testes de host. O leitor AIR
+  traduz um módulo de bitcode por função do `.metallib` (`02292d43`).
 
 | Frente | Estado | Verificação |
 |---|---|---|
-| Runtime Swift real (Core, Concurrency, Darwin, Dispatch, simd, Runtime, os) | ✅ no build | Core 98%, Dispatch 749/749 no host; `swiftrtteste` na VM (QEMU/TCG) |
-| Foundation Swift | 🟡 69% (C/ObjC 77%) | `FDN-OK 34/34` na VM; NSPredicate e o resto da rodada de 14 dez. só no host |
-| SwiftUI (OpenSwiftUI) | 🟡 SwiftUI 30%, SwiftUICore 53% | `swiftuiteste` e o Postico na VM em 13 dez.; o resto só compilou |
-| AppKit | 🟡 74% do C/ObjC, 289/701 classes, Swift a remedir | apps reais na VM com defeitos de desenho |
-| WebKit / UDP | ✅ | 55/55 e 34/34 no QEMU, resultados antigos; o motor web ganhou flexbox, grid, `var()` e `position` |
+| Runtime Swift real (Core, Concurrency, Darwin, Dispatch, simd, Runtime, os) | ✅ no build | `libswiftCore` 16.204 exports no build de `357b8921`; `swiftrtteste` na VM |
+| Foundation Swift | 🟡 69% no placar velho | `FDN-OK 34/34` e FI 44/44 (arm64) na VM; `#Predicate` e KVO só no host |
+| SwiftUI (OpenSwiftUI) | 🟡 ~95% da API pública do macOS no host | rolagem 50/50, compat 18/18, Desenho e Abas na VM; lotes 48–55 só compilados |
+| AppKit | 🟡 74% do C/ObjC, 289/701 classes no placar velho | Applite e Postico na VM com defeitos de desenho e de seleção |
+| WebKit / motor web | ✅ | 55/55 e 34/34 no QEMU (antigos); WPT 1.940/3.107 no host |
 | Áudio / vídeo | 🟡 | LPCM, MP3, ALAC, AAC e Opus no host; H.264 em software; HEVC é stub; o AVPlayer não produz quadro |
-| `.metallib` (AIR) | 🟡 | 17 opcodes no host; nenhum `.metallib` de app conferido |
-| arm64 → x86_64 | 🟡 | 62/62 no Rosetta 2; nenhum app SwiftUI arm64 rodou na VM, e o SwiftUI arm64 não ligou na main |
+| `.metallib` (AIR) | 🟡 | módulo por função traduzido no host; nenhum `.metallib` de app conferido na VM |
+| arm64 → x86_64 | 🟡 | 75/75 no Rosetta 2; VS Code arm64 abre janela branca; Applite arm64 sem janela |
+| Electron | 🟡 | Claude, Cursor, OpenBot e Grok Bot mostram a primeira tela na VM; GPU process desligado (`--disable-gpu`) |
 
 ## O que falta, em ordem
 
-0. **Fechar o build Swift da main e rodar na VM.**
-   - Um build da main em que o SwiftUI x86_64 e arm64 e os overlays liguem juntos.
-   - Rodar nele o autoteste e os apps de teste. Quase tudo o que entrou desde 13 dez. só compilou ou rodou no host.
-   - Regerar o placar com esse build. Esse passo é da frente de cobertura.
-1. **SwiftUI.** Faltam ~15 mil nomes do SwiftUI e ~21,7 mil do SwiftUICore (metadados de tipo, getters, inits e
-   conformidades), e os 379 que o corpus pede menos o que as fatias já cobriram.
-   - Dos que o corpus pede, ainda faltam: `SceneStorage` (é `@frozen`), `WindowGroup(for:)`, `Shader`/`ShaderLibrary`
-     e `Tab`/`DefaultTabLabel`. `UIViewRepresentable` e `Color(uiColor:)` são do iOS.
-   - Comportamento: o `onScrollPhaseChange` nunca é chamado, porque a ScrollView não informa fases. Faltam ainda o
-     estilo de `List` do macOS e a janela fixa em 640×480. O double free com muitas views tem correção no fonte
-     (`fd242b2d`), não reexecutada.
-2. **Frameworks só Swift quase sem nada**:
-   - AppIntents (4,6%), WidgetKit (0,1%), Charts (0%), SwiftData (0%), MusicKit, TabularData, CreateML, WeatherKit e
-     FinanceKit.
-   - O CoreTransferable está em 96%. O StoreKit Swift (3,2% no placar) ganhou o StoreKit 2 depois do placar.
-3. **Overlays Swift dos frameworks em C**:
-   - Network 17%, CoreMedia 1,8%, CoreGraphics 15%, CloudKit 6,9%, HealthKit e AVFAudio 0%.
-   - ImageIO, CoreVideo e VideoToolbox também estão em 0% do lado Swift.
-   - O AppKit Swift precisa ser remedido num build em que ele compile.
-4. **C/ObjC quase vazio**:
-   - Vision, MediaToolbox, CoreTelephony e CoreML (10% do C).
-   - HealthKit (16% do C), CoreData (51% do C, mas com Swift em 0,1%), CoreMedia (13,7%), Intents e CloudKit (37,6%).
-   - Classes: AppKit 289/701, Foundation 244/398, Metal 155/326, HealthKit 109/684, CloudKit 89/419.
-5. **Métodos ObjC** (C2): o placar conta classes, não seletores. Uma classe presente com metade dos métodos passa no
-   placar e quebra o app.
-6. **Corpus amplo como peso** (C1): os 3 pacotes Electron estão em 100% e não dizem mais o que priorizar. Os 300 apps
-   do `tools/corpus/manifest.json` precisam entrar no `sdk-cobertura.py`.
-7. **Tirar o código por app** (R): 33 arquivos com nome de app no `userland/libsystem` (13.749 linhas) e 16 linhas no
-   `kernel/compat/macho.c`.
-8. **Mídia e gráficos**: vídeo no AVPlayer, HEVC, `.metallib` real de app, `<video>`/WebGL/iframes no WebKit. A
-   assinatura de código ainda não tem a cadeia do CMS, os recursos selados nem a linguagem de requisitos.
-9. **Fora do escopo**: FairPlay/DRM, iCloud/CloudKit de servidor, APNs, Sign in with Apple e App Store.
+0. **Regerar o placar e repetir o autoteste num build de hoje.** O build fecha, mas o placar ainda é do `a4c7731a`, e
+   quase tudo o que entrou em 14 dez. só compilou ou rodou no host. Placar é da frente de cobertura.
+1. **Comportamento do SwiftUI e do AppKit em apps reais**, não nomes:
+   - O Applite trava a seleção da barra lateral depois de "Updates", com a thread principal redesenhando sem parar
+     (~330 ms por quadro em `mos_path_fill`/`mos_canvas`).
+   - `Text+View.swift:943` "Unimplemented for this platform yet" no OpenSwiftUI.
+   - `onScrollPhaseChange` nunca é chamado; falta o estilo de `List` do macOS; na aba Ajustes do teste Abas, o conteúdo
+     fica colado na barra.
+   - Testar um app Catalyst com `UIViewRepresentable` ou `UIHostingController`.
+2. **Tradutor arm64 com apps grandes:**
+   - Custo por bloco do codificador e a `J.lock` global (VS Code: 39% da thread principal em tradução).
+   - Janela branca do VS Code e helpers de rede saindo por `no connection`.
+   - Applite arm64 sem janela em 600 s, sem sinal no serial.
+   - Uma VM de 512 MiB com o cache de 256 MiB não foi testada.
+3. **Electron:** o conteúdo das janelas depende do GPU process, que hoje sai com `--disable-gpu` (`996c1f05`) porque o
+   ANGLE não inicializa Metal nem OpenGL. Falta também o sandbox do helper. WhatsApp sem janela.
+4. **Os 8.648 ausentes públicos dos apps deste Mac**, a começar pelos 671 novos no 27 (Weather, Xcode, Freeform e
+   Podcasts são os que mais pedem). As APIs do 26 e do 27 que os apps tomam por `#available` não são medidas: o mOS
+   não registra o ramo tomado.
+5. **Métodos ObjC** (C2): o placar conta classes, não seletores. O libSystem ganhou o diagnóstico de método faltando
+   (`f620cba8`, `01a5669c`), mas ninguém mediu com ele ainda.
+6. **Corpus amplo como peso** (C1): os 300 apps do `tools/corpus/manifest.json` (ou os 84 bundles do
+   `--disco-todo`) precisam entrar no `sdk-cobertura.py`.
+7. **Tirar o código por app** (R): não andou. Uma busca por nome de app em `userland/libsystem` acha 27 arquivos
+   (`vscode_*`, `openbot_*`, `appkit_postico.c`, `appkit_electron.*`, `chrome.c`, `slack_frameworks.c`,
+   `swift_rt_grok.c`...), e o `kernel/compat/macho.c` tem 17 linhas que citam Electron, VS Code, OpenBot e outros.
+   O critério da contagem antiga (33 arquivos) não está escrito, então os números não se comparam.
+8. **Mídia e gráficos:** vídeo no AVPlayer, HEVC, `.metallib` real de app na VM, `<video>`, WebGL e iframes com
+   conteúdo no WebKit.
+9. **Aberto sem dono:** o redesenho contínuo das decorações no compositor (`kernel/gfx`). O pânico no `kfree` do
+   `link_keep` ao abrir o VS Code arm64 era o `envc` menor que o `envs[]` do carregador e foi corrigido no `6b85453a`
+   (medido no QEMU/TCG, 2 de 2: [compat-geral.md](compat-geral.md)). O `munmap` do guest sobre o `jthr` saiu no
+   `8ff4f369`.
+10. **Fora do escopo**: FairPlay/DRM, iCloud/CloudKit de servidor, APNs, Sign in with Apple e App Store.
 
 ## 1. WebKit — completo
 
