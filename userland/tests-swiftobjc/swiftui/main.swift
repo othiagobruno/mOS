@@ -2,6 +2,7 @@
 // mOS (OpenSwiftUI com -module-abi-name SwiftUI) e roda no build/machotest. As sondas medem com GeometryReader onde cada
 // view caiu no layout; os valores esperados são os do SwiftUI da Apple para o mesmo código.
 import AppKit
+import CoreText
 import Foundation
 import OpenSwiftUI
 import Observation
@@ -540,6 +541,40 @@ if let t = m["t"] {
     check(t.width > 10 && t.width < 200 && t.height > 5 && t.height < 100 && abs(t.midX - 100) < 1 && abs(t.midY - 50) < 1,
           "Text com tamanho próprio e centralizado: \(desc(t))")
 } else { check(false, "Text: sonda não apareceu") }
+
+@available(macOS 26.0, *)
+struct SondaAmbienteTexto: View {
+    @Environment(\.headerProminence) var destaque
+    @Environment(\.lineHeight) var altura
+    var body: some View {
+        Sonda(id: "ambiente").frame(width: destaque == .increased ? 40 : 20,
+                                    height: altura == .exact(points: 24) ? 24 : 12)
+    }
+}
+
+if #available(macOS 26.0, *) {
+    let padrao = medir(100, 100) { SondaAmbienteTexto() }
+    check(perto(padrao["ambiente"], 40, 44, 20, 12), "ambiente padrão de texto")
+    let alterado = medir(100, 100) {
+        SondaAmbienteTexto().headerProminence(.increased).lineHeight(.exact(points: 24))
+    }
+    check(perto(alterado["ambiente"], 30, 38, 40, 24), "headerProminence e lineHeight chegam à view")
+    let exata = medir(200, 160) {
+        Text("A\nB").font(.system(size: 20)).lineHeight(.exact(points: 32))
+            .lineSpacing(4).background(Sonda(id: "exata"))
+    }
+    check(exata["exata"]?.height == 68, "duas linhas de 32 pt e espaço de 4 pt: \(desc(exata["exata"]))")
+    let natural = medir(200, 160) {
+        Text("A").font(.system(size: 20)).background(Sonda(id: "natural"))
+    }
+    let dupla = medir(200, 160) {
+        Text("A").font(.system(size: 20)).environment(\.lineHeight, .multiple(factor: 2))
+            .background(Sonda(id: "dupla"))
+    }
+    let h = natural["natural"]?.height ?? 0
+    check(h > 0 && abs((dupla["dupla"]?.height ?? 0) - 2 * h) <= 1,
+          "altura múltipla acompanha a fonte: \(h) → \(desc(dupla["dupla"]))")
+}
 
 // O contêiner ignora a proposta menor do pai e muda ao entrar numa ScrollView.
 if #available(macOS 14.0, *) {

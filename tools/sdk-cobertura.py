@@ -52,8 +52,8 @@ def _itens(txt):
     return out
 
 
-def ler_tbd(caminho):
-    """Devolve (install_name, conjunto de nomes Mach-O exportados para x86_64-macos)."""
+def ler_tbd(caminho, alvo=ALVO):
+    """Devolve (install_name, conjunto de nomes Mach-O exportados para o alvo)."""
     txt = open(caminho, encoding="utf-8", errors="replace").read()
     nomes, install = set(), None
     # um .tbd pode ter vários documentos (--- ... ...); cada um é uma imagem
@@ -70,7 +70,7 @@ def ler_tbd(caminho):
             continue
         for item in re.split(r"^\s*- targets:", sec.group(1), flags=re.M)[1:]:
             alvos = _itens(item[: item.index("]") + 1]) if "]" in item else []
-            if ALVO not in alvos:
+            if alvo not in alvos:
                 continue
             for chave, corpo in _LISTA.findall(item):
                 for n in _itens(corpo):

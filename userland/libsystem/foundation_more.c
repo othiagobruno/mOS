@@ -758,17 +758,20 @@ static int re_match(const char *pat, const char *s, const char *end, const char 
         return re_quant(pat, next, s, end, start, fold, out, min, max);
     }
 }
-static id re_with(id cls, SEL c, id pat, u64 opt, id *err) {
+static id re_init(id self, SEL c, id pat, u64 opt, id *err) {
     (void)c;
     const char *p = cs(pat);
     int d = 0;
-    for (const char *q = p; *q; q++) { if (*q == '\\') { q++; continue; } if (*q == '(') d++; else if (*q == ')') d--; }
-    if (d) { if (err) *err = ar(make_err("NSCocoaErrorDomain", 2048, "expressão regular inválida")); return 0; }
+    for (const char *q = p; *q; q++) { if (*q == '\\') { if (!q[1]) { d = -1; break; } q++; continue; } if (*q == '(') d++; else if (*q == ')') d--; }
+    if (d) { rel(self); if (err) *err = ar(make_err("NSCocoaErrorDomain", 2048, "expressão regular inválida")); return 0; }
     if (err) *err = 0;
-    box_t *o = (box_t *)cx_alloc_instance((cx_class_t *)cls);
+    box_t *o = (box_t *)self;
     o->a = retain(pat);
     o->i = (i64)opt;
-    return ar((id)o);
+    return (id)o;
+}
+static id re_with(id cls, SEL c, id pat, u64 opt, id *err) {
+    return ar(re_init(cx_alloc_instance((cx_class_t *)cls), c, pat, opt, err));
 }
 static id tcr_make(u64 loc, u64 len, int type, id extra) {
     box_t *o = (box_t *)cx_alloc_instance(&NSTextCheckingResult_c);
@@ -2061,9 +2064,51 @@ static id ht_all(id s, SEL c) {
     return ar(a);
 }
 static id mt_alloc(id cls, SEL c) { (void)c; box_t *o = (box_t *)cx_alloc_instance((cx_class_t *)cls); o->p = map_new(); return (id)o; }
-static void mt_set(id s, SEL c, id v, id k) { (void)c; map_put(BOX(s)->p, k, v, 0); retain(k); retain(v); }
 static id mt_get(id s, SEL c, id k) { (void)c; return cmap_get(BOX(s)->p, k); }
-static void mt_del(id s, SEL c, id k) { (void)c; cmap_remove(BOX(s)->p, k); }
+static void mt_del(id s, SEL c, id k) {
+    id old = mt_get(s, c, k);
+    if (!old) return;
+    cmap_remove(BOX(s)->p, k);
+    BOX(s)->i++;
+    rel(k); rel(old);
+}
+static void mt_set(id s, SEL c, id v, id k) {
+    if (!k) return;
+    if (!v) { mt_del(s, c, k); return; }
+    id old = mt_get(s, c, k);
+    if (!old) retain(k);
+    map_put(BOX(s)->p, k, retain(v), 0);
+    BOX(s)->i++;
+    rel(old);
+}
+static u64 mt_count(id s, SEL c) { (void)c; cxmap_t *m = BOX(s)->p; return m ? m->n : 0; }
+static void mt_clear(id s, SEL c) {
+    (void)c;
+    cxmap_t *m = BOX(s)->p;
+    if (!m || !m->n) return;
+    cxmap_t old = *m;
+    *m = (cxmap_t){ .magic = MAP_MAGIC };
+    BOX(s)->i++;
+    for (u32 i = 0; i < old.n; i++) { rel((id)old.k[i]); rel((id)old.v[i]); }
+    free(old.k); free(old.v);
+}
+static void mt_dealloc(id s, SEL c) {
+    mt_clear(s, c);
+    cxmap_t *m = BOX(s)->p;
+    if (m) { free(m->k); free(m->v); free(m); }
+    box_dealloc(s, c);
+}
+typedef struct { u64 pos; id *items; i64 *mutations; u64 extra[5]; } mt_enum_t;
+static u64 mt_enum(id s, SEL c, mt_enum_t *st, id *buf, u64 cap) {
+    cxmap_t *m = BOX(s)->p;
+    if (!m || st->pos >= m->n) return 0;
+    u64 n = m->n - st->pos;
+    if (n > cap) n = cap;
+    st->items = buf;
+    st->mutations = &BOX(s)->i;
+    for (u64 i = 0; i < n; i++) buf[i] = (id)m->k[st->pos++];
+    return n;
+}
 static id pa_alloc(id cls, SEL c) { (void)c; box_t *o = (box_t *)cx_alloc_instance((cx_class_t *)cls); o->p = map_new(); ((cxmap_t *)o->p)->magic = HASH_MAGIC; return (id)o; }
 static void pa_add(id s, SEL c, void *p) { (void)c; NSHashInsertKnownAbsent(BOX(s)->p, p); }
 static u64 pa_count(id s, SEL c) { return ht_count(s, c); }
@@ -2567,6 +2612,8 @@ void cx_foundation_more_init(void) {
 
     DEF(&NSRegularExpression_c, &NSRegularExpression_m, "NSRegularExpression", ob, BEX);
     CM(NSRegularExpression, "regularExpressionWithPattern:options:error:", re_with);
+    M(NSRegularExpression, "initWithPattern:options:error:", re_init);
+    M(NSRegularExpression, "dealloc", box_dealloc);
     M(NSRegularExpression, "pattern", get_a);
     M(NSRegularExpression, "matchesInString:options:range:", re_matches);
     M(NSRegularExpression, "numberOfMatchesInString:options:range:", re_count);
@@ -2722,6 +2769,10 @@ void cx_foundation_more_init(void) {
     M(NSHashTable, "count", ht_count); M(NSHashTable, "allObjects", ht_all);
     DEF(&NSMapTable_c, &NSMapTable_m, "NSMapTable", ob, BEX);
     CM(NSMapTable, "strongToStrongObjectsMapTable", mt_alloc); CM(NSMapTable, "alloc", mt_alloc);
+    CM(NSMapTable, "allocWithZone:", mt_alloc);
+    M(NSMapTable, "count", mt_count); M(NSMapTable, "removeAllObjects", mt_clear);
+    M(NSMapTable, "countByEnumeratingWithState:objects:count:", mt_enum);
+    M(NSMapTable, "dealloc", mt_dealloc);
     M(NSMapTable, "setObject:forKey:", mt_set); M(NSMapTable, "objectForKey:", mt_get); M(NSMapTable, "removeObjectForKey:", mt_del);
     DEF(&NSPointerArray_c, &NSPointerArray_m, "NSPointerArray", ob, BEX);
     CM(NSPointerArray, "strongObjectsPointerArray", pa_alloc); CM(NSPointerArray, "alloc", pa_alloc);

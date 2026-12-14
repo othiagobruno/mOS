@@ -1008,7 +1008,7 @@ typedef struct {
     double t_req, t_res;
     unsigned long policy, accept_policy, service_type, tls_min, tls_max, multipath;
     long max_per_host;
-    BOOL set_cookies, cellular, expensive, constrained, waits, discretionary, pipelining, launch_events, ephemeral, background;
+    BOOL set_cookies, cellular, expensive, constrained, waits, discretionary, pipelining, launch_events, ephemeral, background, extended_idle;
 } NSURLSessionConfiguration_t;
 #define CF(o) ((NSURLSessionConfiguration_t *)(o))
 static id cfg_new(int kind) {
@@ -1056,6 +1056,7 @@ CFG_V(cfg_service, cfg_set_service, service_type, unsigned long) CFG_V(cfg_tlsmi
 CFG_V(cfg_tlsmax, cfg_set_tlsmax, tls_max, unsigned long) CFG_V(cfg_mptcp, cfg_set_mptcp, multipath, unsigned long)
 CFG_V(cfg_maxhost, cfg_set_maxhost, max_per_host, long) CFG_V(cfg_setck, cfg_set_setck, set_cookies, BOOL)
 CFG_V(cfg_cell, cfg_set_cell, cellular, BOOL) CFG_V(cfg_exp, cfg_set_exp, expensive, BOOL) CFG_V(cfg_cons, cfg_set_cons, constrained, BOOL)
+CFG_V(cfg_idle, cfg_set_idle, extended_idle, BOOL)
 CFG_V(cfg_waits, cfg_set_waits, waits, BOOL) CFG_V(cfg_disc, cfg_set_disc, discretionary, BOOL) CFG_V(cfg_pipe, cfg_set_pipe, pipelining, BOOL)
 CFG_V(cfg_launch, cfg_set_launch, launch_events, BOOL)
 
@@ -2619,6 +2620,7 @@ void cx_urlsession_init(void) {
     CP(cfg_cell, cfg_set_cell, "allowsCellularAccess", "setAllowsCellularAccess:")
     CP(cfg_exp, cfg_set_exp, "allowsExpensiveNetworkAccess", "setAllowsExpensiveNetworkAccess:")
     CP(cfg_cons, cfg_set_cons, "allowsConstrainedNetworkAccess", "setAllowsConstrainedNetworkAccess:")
+    CP(cfg_idle, cfg_set_idle, "shouldUseExtendedBackgroundIdleMode", "setShouldUseExtendedBackgroundIdleMode:")
     CP(cfg_waits, cfg_set_waits, "waitsForConnectivity", "setWaitsForConnectivity:")
     CP(cfg_disc, cfg_set_disc, "isDiscretionary", "setDiscretionary:")
     CP(cfg_pipe, cfg_set_pipe, "HTTPShouldUsePipelining", "setHTTPShouldUsePipelining:")

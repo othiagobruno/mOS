@@ -5,7 +5,7 @@ O `.tbd` do MacOSX.sdk lista também a implementação interna do SwiftUI da App
 FlexInteraction...), que nenhum app chama e que o OpenSwiftUI organiza de outro jeito. A API pública é o que o
 `.swiftinterface` declara. Este script mede só ela:
 
-1. compila o `.swiftinterface` x86_64 do SDK em módulo binário (SwiftUICore primeiro, depois o SwiftUI);
+1. compila o `.swiftinterface` da arquitetura do SDK em módulo binário (SwiftUICore primeiro, depois o SwiftUI);
 2. gera o tbd desse módulo (`-emit-tbd -embed-tbd-for-module`, com um arquivo vazio), ou seja, os símbolos que as
    declarações públicas produzem;
    As declarações `@available(macOS, unavailable)` (visionOS, iOS) ficam de fora (-unavailable-decl-optimization=complete);
@@ -15,7 +15,8 @@ FlexInteraction...), que nenhum app chama e que o OpenSwiftUI organiza de outro 
 Precisa do Xcode (swift-frontend com o SDK do macOS). O passo 1 e 2 levam ~1 min e ficam em cache em
 build/cache/swiftui-api-publica/<versão do SDK>.
 
-uso: tools/swiftui-api-publica.py [--dylib SwiftUI] [--faltando PASTA]
+uso: tools/swiftui-api-publica.py [--arch x86_64|arm64] [--dylib SwiftUI] [--faltando PASTA]
+  --arch      seleciona a fatia do mOS e a interface do SDK (arm64 usa arm64e no SDK 27.2)
   --dylib     o binário do SwiftUI do mOS (padrão: o de build/frentes/swiftui)
   --faltando  escreve em PASTA/faltando-<framework>.txt os nomes que faltam, já demangled
 """
@@ -36,14 +37,18 @@ def sh(*a):
     return subprocess.run(a, check=True, capture_output=True, text=True).stdout.strip()
 
 
-def exports(binario):
+def exports(binario, arch='x86_64'):
     """Nomes da export trie (LC_DYLD_INFO ou LC_DYLD_EXPORTS_TRIE) de um Mach-O de 64 bits."""
     cob = modulo('sdk_cobertura', 'sdk-cobertura.py')
     with open(binario, 'rb') as f:
-        return cob.macho_exports(f.read())
+        fatias = dict(cob.fatias(f.read()))
+    cpu = cob.CPU_A64 if arch == 'arm64' else cob.CPU_X64
+    if cpu not in fatias:
+        sys.exit(f'{binario}: falta a fatia {arch}')
+    return cob.macho_exports(fatias[cpu])
 
 
-def simbolos_publicos(sdk, cache):
+def simbolos_publicos(sdk, cache, alvo='x86_64'):
     """{framework: conjunto de nomes públicos que o dylib do SDK exporta}, com cache por versão do SDK."""
     fe = sh('xcrun', '-f', 'swift-frontend')
     cob = modulo('sdk_cobertura', 'sdk-cobertura.py')
@@ -55,8 +60,8 @@ def simbolos_publicos(sdk, cache):
         lista = os.path.join(cache, fw + '.publicos-mac.txt')
         if not os.path.exists(lista):
             base = os.path.join(sdk, 'System/Library/Frameworks', fw + '.framework/Versions/A')
-            iface = os.path.join(base, 'Modules', fw + '.swiftmodule', 'x86_64-apple-macos.swiftinterface')
-            comum = ['-sdk', sdk, '-target', 'x86_64-apple-macos27.0', '-I', cache]
+            iface = os.path.join(base, 'Modules', fw + '.swiftmodule', alvo + '-apple-macos.swiftinterface')
+            comum = ['-sdk', sdk, '-target', alvo + '-apple-macos27.0', '-I', cache]
             subprocess.run([fe, '-frontend', '-compile-module-from-interface', iface, '-module-name', fw,
                             '-o', os.path.join(cache, fw + '.swiftmodule')] + comum, check=True)
             tbd = os.path.join(cache, fw + '.tbd')
@@ -72,7 +77,7 @@ def simbolos_publicos(sdk, cache):
             txt = open(tbd, encoding='utf-8', errors='replace').read()
             gerados = {'_' + x.lstrip('_') for x in re.findall(r'_?\$s[A-Za-z0-9_$]+', txt)}
             os.remove(tbd)
-            reais = cob.ler_tbd(os.path.join(base, fw + '.tbd'))[1]
+            reais = cob.ler_tbd(os.path.join(base, fw + '.tbd'), alvo + '-macos')[1]
             open(lista, 'w').write('\n'.join(sorted(gerados & reais)) + '\n')
         saida[fw] = set(open(lista).read().split())
     return saida
@@ -80,14 +85,23 @@ def simbolos_publicos(sdk, cache):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    ap.add_argument('--dylib', default=os.path.join(
-        RAIZ, 'build/frentes/swiftui/swift/objc/dylib/System/Library/Frameworks/SwiftUI.framework/Versions/A/SwiftUI'))
+    ap.add_argument('--dylib')
+    ap.add_argument('--arch', choices=('x86_64', 'arm64'), default='x86_64')
     ap.add_argument('--faltando')
     a = ap.parse_args()
     sdk = sh('xcrun', '--show-sdk-path')
     versao = sh('xcrun', '--show-sdk-version')
-    pub = simbolos_publicos(sdk, os.path.join(RAIZ, 'build/cache/swiftui-api-publica', versao))
-    tem = exports(a.dylib)   # o SwiftUICore do mOS só reexporta o SwiftUI: os dois saem do mesmo dylib
+    # No SDK 27.2 a interface de Apple Silicon é arm64e. O mOS usa arm64 sem PAC.
+    alvo = 'arm64e' if a.arch == 'arm64' else 'x86_64'
+    pasta = 'objc-arm64' if a.arch == 'arm64' else 'objc'
+    binario = a.dylib or os.path.join(RAIZ, 'build/frentes/swiftui/swift', pasta,
+                                    'dylib/System/Library/Frameworks/SwiftUI.framework/Versions/A/SwiftUI')
+    tem = exports(binario, a.arch)
+    cache = os.path.join(RAIZ, 'build/cache/swiftui-api-publica', versao)
+    if alvo != 'x86_64':
+        cache = os.path.join(cache, alvo)
+    print(f'mOS {a.arch}, SDK {versao} ({alvo}-macos)')
+    pub = simbolos_publicos(sdk, cache, alvo)   # o SwiftUICore do mOS só reexporta o SwiftUI: os dois saem do mesmo dylib
     tot_p = tot_t = 0
     for fw in FWS:
         p, t = len(pub[fw] & tem), len(pub[fw])

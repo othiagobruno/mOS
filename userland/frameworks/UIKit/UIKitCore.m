@@ -158,14 +158,40 @@ C(systemPinkColor, 1, .18, .33, 1) C(systemPurpleColor, .69, .32, .87, 1) C(syst
 @end
 
 /* ================================================================ UIImage */
+@interface NSImage (MOSUIKit)
+- (void *)CGImageForProposedRect:(NSRect *)rect context:(id)ctx hints:(NSDictionary *)hints;
+@end
+@interface NSBundle (MOSUIKit)
+- (NSImage *)imageForResource:(NSString *)name;
+@end
+
 @implementation UIImage
 + (UIImage *)imageWithCGImage:(void *)cg { return [[[self alloc] initWithCGImage:cg] autorelease]; }
 + (UIImage *)imageWithCGImage:(void *)cg scale:(CGFloat)s orientation:(NSInteger)o { (void)o; UIImage *i = [self imageWithCGImage:cg]; i->_scale = s; return i; }
-+ (UIImage *)imageNamed:(NSString *)n { (void)n; return nil; }
++ (UIImage *)imageNamed:(NSString *)n {
+    return [self imageNamed:n inBundle:nil compatibleWithTraitCollection:nil];
+}
++ (UIImage *)imageNamed:(NSString *)n inBundle:(NSBundle *)bundle compatibleWithTraitCollection:(id)traits {
+    (void)traits;
+    if (!n.length) return nil;
+    NSImage *image = bundle ? [bundle imageForResource:n] : [NSImage imageNamed:n];
+    void *cg = [image CGImageForProposedRect:NULL context:nil hints:nil];
+    if (!cg) return nil;
+    CGFloat w = image.size.width;
+    return [self imageWithCGImage:cg scale:w > 0 ? CGImageGetWidth(cg) / w : 1 orientation:0];
+}
++ (UIImage *)imageWithData:(NSData *)data { return [[[self alloc] initWithData:data] autorelease]; }
 + (UIImage *)systemImageNamed:(NSString *)n { (void)n; return [[[self alloc] init] autorelease]; }
 + (UIImage *)systemImageNamed:(NSString *)n withConfiguration:(id)c { (void)c; return [self systemImageNamed:n]; }
 - (instancetype)initWithCGImage:(void *)cg { if ((self = [super init])) { _cg = cg ? CGImageRetain(cg) : 0; _scale = 1; } return self; }
-- (instancetype)initWithData:(NSData *)d { (void)d; [self release]; return nil; }
+- (instancetype)initWithData:(NSData *)d {
+    NSImage *image = [[NSImage alloc] initWithData:d];
+    void *cg = [image CGImageForProposedRect:NULL context:nil hints:nil];
+    if (cg) self = [self initWithCGImage:cg];
+    else { [self release]; self = nil; }
+    [image release];
+    return self;
+}
 - (void)dealloc { if (_cg) CGImageRelease(_cg); [super dealloc]; }
 - (void *)CGImage { return _cg; }
 - (CGSize)size { return _cg ? CGSizeMake(CGImageGetWidth(_cg) / _scale, CGImageGetHeight(_cg) / _scale) : CGSizeMake(0, 0); }

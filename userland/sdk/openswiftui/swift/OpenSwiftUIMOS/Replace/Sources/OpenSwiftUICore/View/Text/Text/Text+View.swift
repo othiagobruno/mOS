@@ -450,6 +450,16 @@ public struct TextLayoutProperties: Equatable {
         lineHeightMultiple = env.lineHeightMultiple
         maximumLineHeight = env.maximumLineHeight
         minimumLineHeight = env.minimumLineHeight
+        #if OPENSWIFTUI_MOS_OBJC
+        if #available(macOS 26.0, *), let altura = env.lineHeight?._mosMetricas {
+            lineSpacing += altura.entrelinhas
+            lineHeightMultiple = altura.fator
+            if altura.exata > 0 {
+                minimumLineHeight = altura.exata
+                maximumLineHeight = altura.exata
+            }
+        }
+        #endif
         hyphenationFactor = env.hyphenationFactor
         hyphenationDisabled = env.hyphenationDisabled
         writingMode = env.writingMode

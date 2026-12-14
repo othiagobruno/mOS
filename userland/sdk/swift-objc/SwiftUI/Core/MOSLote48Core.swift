@@ -188,10 +188,9 @@ extension UserInterfaceSizeClass {
 
 @available(macOS 26.0, *)
 extension View {
-    /// A altura das linhas do texto. O mOS a aplica como espaço entre as linhas, medido para o corpo de 13 pt do
-    /// macOS; `.variable` e `.normal` deixam o espaçamento da fonte.
+    /// A altura é resolvida pelo layout com as métricas de cada linha.
     nonisolated public func lineHeight(_ lineHeight: AttributedString.LineHeight?) -> some View {
-        lineSpacing(lineHeight?._mosEspacoExtra(tamanhoDaFonte: 13) ?? 0)
+        environment(\.lineHeight, lineHeight)
     }
 }
 

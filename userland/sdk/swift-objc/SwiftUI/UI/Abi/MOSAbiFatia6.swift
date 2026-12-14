@@ -1,5 +1,5 @@
 // ABI da fatia 6 no módulo de UI: tipos e membros que os apps compilados com o SDK da Apple pedem ao SwiftUI e ao
-// SwiftUICore. Os tipos novos de nível de topo (Chirality, Prominence) têm o mesmo nome mangled em qualquer dos dois
+// SwiftUICore. Os tipos novos de nível de topo (Chirality) têm o mesmo nome mangled em qualquer dos dois
 // módulos (os dois usam -module-abi-name SwiftUI), então moram aqui, junto de quem os usa.
 // As assinaturas seguem o SwiftUI.swiftinterface do MacOSX.sdk; os corpos são do mOS.
 public import Foundation
@@ -13,15 +13,6 @@ public import CoreGraphics
 @frozen public enum Chirality: Hashable, Sendable {
     case left
     case right
-}
-
-// MARK: - Prominence
-
-/// O destaque de um elemento (cabeçalho de seção, controle): padrão ou aumentado.
-@available(macOS 12.0, *)
-public enum Prominence: Hashable, Sendable {
-    case standard
-    case increased
 }
 
 // MARK: - SpatialEventCollection
@@ -381,22 +372,11 @@ extension Never: WidgetConfiguration {}
 
 // MARK: - modificadores de View e de ToolbarContent
 
-private struct _MOSHeaderProminenceKey: EnvironmentKey {
-    static var defaultValue: Prominence { .standard }
-}
-
-extension EnvironmentValues {
-    var _mosHeaderProminence: Prominence {
-        get { self[_MOSHeaderProminenceKey.self] }
-        set { self[_MOSHeaderProminenceKey.self] = newValue }
-    }
-}
-
 extension View {
     /// O destaque dos cabeçalhos de seção dentro desta view.
     @available(macOS 12.0, *)
     nonisolated public func headerProminence(_ prominence: Prominence) -> some View {
-        environment(\._mosHeaderProminence, prominence)
+        environment(\.headerProminence, prominence)
     }
 
     /// Afasta a view dos cantos arredondados do contêiner nas bordas dadas. As janelas do mOS não têm cantos que

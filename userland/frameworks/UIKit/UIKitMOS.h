@@ -111,6 +111,8 @@ typedef struct CATransform3D {
 }
 + (UIImage *)imageWithCGImage:(void *)cg;
 + (UIImage *)imageNamed:(NSString *)n;
++ (UIImage *)imageNamed:(NSString *)n inBundle:(NSBundle *)bundle compatibleWithTraitCollection:(id)traits;
++ (UIImage *)imageWithData:(NSData *)data;
 + (UIImage *)systemImageNamed:(NSString *)n;
 - (instancetype)initWithCGImage:(void *)cg;
 - (instancetype)initWithData:(NSData *)d;

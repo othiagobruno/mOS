@@ -112,6 +112,18 @@ extension AttributedString {
         public init(from decoder: any Decoder) throws { tipo = try Tipo(from: decoder) }
         init(tipo: Tipo) { self.tipo = tipo }
 
+        /// O layout aplica o fator à altura natural de cada linha, depois de medir as fontes.
+        public var _mosMetricas: (fator: CGFloat, exata: CGFloat, entrelinhas: CGFloat) {
+            switch tipo {
+            case .variable, .normal: return (1, 0, 0)
+            case .tight: return (0.92, 0, 0)
+            case .loose: return (1.17, 0, 0)
+            case .multiple(let f): return (f, 0, 0)
+            case .leading(let a): return (1, 0, a)
+            case .exact(let p): return (1, p, 0)
+            }
+        }
+
         /// O espaço a mais entre as linhas, em pontos, para uma fonte do tamanho dado; nil quando é o da fonte.
         public func _mosEspacoExtra(tamanhoDaFonte t: CGFloat) -> CGFloat? {
             let natural = t * 1.2
