@@ -1,0 +1,5 @@
+// mOS — módulo clang subjacente do Charts (o framework é só Swift; ver ../ChartsOnda7*.swift)
+module Charts [system] {
+    header "Charts_mos.h"
+    export *
+}

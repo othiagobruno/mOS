@@ -521,6 +521,7 @@ bool libsystem_dylib_ok(const char *n) {
                                "/System/Library/Frameworks/GroupActivities.framework/",
                                "/System/Library/Frameworks/RealityFoundation.framework/",
                                "/System/Library/Frameworks/RealityKit.framework/",
+                               "/System/Library/Frameworks/SwiftData.framework/",
                                "/System/Library/Frameworks/WeatherKit.framework/",
                                "/System/Library/Frameworks/FinanceKit.framework/",
                                "/System/Library/Frameworks/ICADevices.framework/",
@@ -649,6 +650,7 @@ static bool framework_has_libsystem_fallback(const char *n) {
         "/System/Library/Frameworks/Vision.framework/",
         "/System/Library/Frameworks/RealityFoundation.framework/",
         "/System/Library/Frameworks/RealityKit.framework/",
+        "/System/Library/Frameworks/SwiftData.framework/",
         "/System/Library/Frameworks/MusicKit.framework/",
         "/System/Library/Frameworks/WeatherKit.framework/",
         "/System/Library/Frameworks/FinanceKit.framework/",
@@ -3163,7 +3165,7 @@ static bool macho_load_locked(process_t *p, const u8 *img, usize len, const char
     if (full) argc = p->spawn_argc;
     else { av[0] = p->path; argc += split_args(arg, av + 1, 62, argstore, 4096); }
     u64 *uargv = kmalloc(sizeof(u64) * (usize)(argc > 0 ? argc : 1));
-    int envc = p->spawn_envc > 0 && p->spawn_env ? p->spawn_envc : 8;
+    int envc = p->spawn_envc > 0 && p->spawn_env ? p->spawn_envc : 9; /* DIAG agentes (era 8) */
     u64 *uenv = kmalloc(sizeof(u64) * (usize)envc);
     u64 uapple[2];
     bool args_ok = uargv && uenv;
