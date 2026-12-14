@@ -239,12 +239,64 @@ Medido (host macOS, Darwin 27.2, Xcode com swift-frontend 6.4.2; overlay compila
 Stub ou parcial: `Predicate`/`Expression` `Codable` lançam `EncodingError`/`DecodingError` (o arquivamento de verdade
 pede o `PredicateCodableConfiguration`, que depende do módulo privado `ReflectionInternal`; faltam os símbolos de
 `EncodableWithConfiguration`/`DecodableWithConfiguration`); `NSKeyValueObservingCustomization` só é declarado (o
-`kvo.c` não consulta); as variantes de índice e de conjunto do will/didChange caem no `willChangeValueForKey:`
-enquanto o `kvo.c` não tiver `willChange:valuesAtIndexes:forKey:` e `willChangeValueForKey:withSetMutation:usingObjects:`
-(o `kind` do dicionário fica 1); `CocoaError.Code.KeyValueValidationError` falta. A maior parte do que ainda falta em
+`kvo.c` não consulta); `CocoaError.Code.KeyValueValidationError` falta. (As variantes de índice e de conjunto do
+will/didChange já não caem no `willChangeValueForKey:`: o `kvo.c` as tem desde o `fc8d5753`, ver a seção "KVO em C".) A maior parte do que ainda falta em
 `Predicate`/`Expression` são witness tables `WP` de conformidades condicionais, que o nosso compilador emite como
 padrão (`Wp`).
 
 Não executado: nada rodou na VM nem em app; o KVO não tem teste que execute (só compilação e símbolos); o overlay arm64
 não foi compilado; o `tools/build-swift-foundation-objc.ps1` (Windows) não ganhou o mesmo preparo do `#Predicate`; os 13 stubs de `sys_zerados.c` continuam
-lá (são de outra frente; não foi conferido se o carregador prefere o stub do libSystem ao símbolo do dylib).
+lá (são de outra frente; não foi conferido se o carregador prefere o stub do libSystem ao símbolo do dylib). Saíram
+depois, no `feacd493` (seção "KVO em C").
+
+## KVO em C (`kvo.c`, 14 dez. 2026)
+
+Entrou (`fc8d5753`, teste em `0e08fc90`):
+
+- `willChange:valuesAtIndexes:forKey:` / `didChange:valuesAtIndexes:forKey:`: `NSKeyValueChangeKindKey` 2/3/4
+  (inserção, remoção, troca) com `NSKeyValueChangeIndexesKey`; o velho vai só na remoção e na troca, o novo só na
+  inserção e na troca, como `NSArray` dos objetos nos índices (`objectsAtIndexes:` do valor da chave). A notificação
+  prévia leva o `kind`, os índices e o velho.
+- `willChangeValueForKey:withSetMutation:usingObjects:` / `didChange...`: união = kind 2 com o novo = objetos que ainda
+  não estavam; menos = kind 3 com o velho = os objetos que estavam; interseção = kind 3 com os que não estão nos
+  objetos; troca do conjunto = kind 4 com os que saíram (velho) e os que entraram (novo), em `NSSet`.
+- `+keyPathsForValuesAffectingValueForKey:` (padrão: `+keyPathsForValuesAffecting<Chave>`, senão o conjunto vazio),
+  transitivo e sem repetir notificação; vale também quando a classe sobrescreve o método genérico. O setter das chaves
+  de que a observada depende também é interceptado. O dependente recebe kind 1 com o valor do caminho dele, inclusive
+  quando a mudança de origem é de índice ou de conjunto.
+- `+automaticallyNotifiesObserversForKey:` (padrão: `+automaticallyNotifiesObserversOf<Chave>`, senão `YES`) desliga a
+  notificação do setter interceptado, inclusive para os dependentes daquela chave; will/did manuais notificam sempre.
+- Ordem do Cocoa: no will os observadores são chamados na ordem de registro, no did na ordem inversa.
+  `removeObserver:forKeyPath:` sem contexto tira só o registro mais recente (antes tirava todos). `Initial` sem `New`
+  manda só `{kind = 1}`.
+
+Medido (host macOS, Darwin 27.2, arm64, clang do Xcode): `tools/kvo_hosttest.sh` (no `tools/build.sh`; só roda no
+macOS) compila o `kvo.c` com os cabeçalhos do libSystem, liga com a Foundation do sistema (os `cx_*` em
+`tools/kvo_hosttest_shims.m`) e roda o mesmo programa duas vezes: com o KVO da Foundation e com o do `kvo.c` trocado
+no `NSObject`. As 15 situações (setter de objeto e de `double`, `Prior`, `Initial`, dependentes direto, transitivo e
+pelo método genérico, `automaticallyNotifiesObservers*`, índices, as quatro mutações de conjunto, dependente de chave
+com índice, contextos, ordem, remoção) dão **62/62 notificações iguais** linha a linha (ordem, `kind`, `new`, `old`,
+`indexes`, `notificationIsPrior`, contexto). O `kvo.c` compila para `x86_64-freestanding-none` e
+`aarch64-freestanding-none` com os flags do libSystem.
+
+`sys_zerados.c` (`feacd493`): saíram os 13 vazios de `PredicateExpressions` (9), `_KeyValueCodingAndObserving` (2) e
+`NSExpression` (2). Conferido no `kernel/compat/macho.c` (`resolve`): com o ordinal de uma dylib carregada a busca vai
+primeiro na dylib (o `libswiftFoundation.dylib` entra no lugar do `Foundation.framework`), mas na busca plana (ordinal
+-2, ou dylib ausente) o libSystem vem antes das dylibs, e o stub esconderia o símbolo do overlay. Os 13 estão
+definidos no `libswiftFoundation.dylib` x86_64 de `build/frentes/pend` e de `build/frentes/fdn-swift` (`nm -gU`). Sem o
+overlay no disco, o import cai no `missing_stub` do carregador (função que volta na hora; nome com cara de dado lê 0)
+e entra na lista de ausentes.
+`docs/foundation-stubs.md` foi regerado pelo `tools/fdn-inventario.py`: 67 stubs (os outros 8 a menos em relação aos 88
+já tinham saído do `sys_zerados.c` em commits de outras frentes).
+
+Stub ou parcial: só o primeiro componente de um caminho `a.b` é interceptado e observado (mudança em `a` notifica quem
+observa `a.b` com kind 1; mudança dentro do objeto `b` não notifica); um caminho com vários níveis em
+`keyPathsForValuesAffecting<Chave>` vale só pelo primeiro componente; setter com argumento struct (`CGRect`...) não é
+interceptado; os proxies `mutableArrayValueForKey:`/`mutableSetValueForKey:` não mandam will/did de índice ou de
+conjunto (não foi conferido o que o proxy do libSystem faz); a pilha de mudanças em curso é global, não por thread;
+`NSKeyValueObservingCustomization` do overlay Swift continua sem ligação com o `kvo.c`; o KVO por chave do
+`NSUserDefaults` (`foundation.c`) é outro código e não ganhou nada disto.
+
+Não executado: nada rodou na VM nem num app; o libSystem inteiro não foi ligado com o `kvo.c` novo (só o objeto
+compilado; o `tools/libsystem-dupcheck.sh` não acusou definição nova duplicada); o `libsystem_blob.S` não foi
+recompilado; o overlay arm64 não existe e o caminho desses 13 símbolos num processo ARM64 não foi conferido.
