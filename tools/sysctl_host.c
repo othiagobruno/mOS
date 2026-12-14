@@ -13,6 +13,7 @@
 #include <cpuid.h>
 #define MOS_SSIZE_T_DEFINED
 #include "../kernel/include/syscall.h"
+#include "../userland/libsystem/mos_versao_os.h"
 
 int sysctl(int *mib, unsigned n, void *old, size_t *oldlen, void *newp, size_t newlen);
 int sysctlbyname(const char *name, void *old, size_t *oldlen, void *newp, size_t newlen);
@@ -134,7 +135,7 @@ int main(void) {
     { int mib[2] = {6, 24}; uint64_t v = 0; size_t l = 8; CHECK(sysctl(mib, 2, &v, &l, 0, 0) == 0 && v == 14ull << 30, "MIB hw.memsize"); }
     { int mib[2] = {6, 3}; int v = 0; size_t l = 4; CHECK(sysctl(mib, 2, &v, &l, 0, 0) == 0 && v == 8, "MIB hw.ncpu"); }
     { int mib[2] = {1, 1}; char b[16]; size_t l = 16; CHECK(sysctl(mib, 2, b, &l, 0, 0) == 0 && !strcmp(b, "Darwin"), "MIB ostype"); }
-    { int mib[2] = {1, 65}; char b[16]; size_t l = 16; CHECK(sysctl(mib, 2, b, &l, 0, 0) == 0 && !strcmp(b, "23A344"), "MIB osversion"); }
+    { int mib[2] = {1, 65}; char b[16]; size_t l = 16; CHECK(sysctl(mib, 2, b, &l, 0, 0) == 0 && !strcmp(b, MOS_OS_BUILD), "MIB osversion"); }
     { int mib[2] = {8, 1}; char b[64]; size_t l = 64; CHECK(sysctl(mib, 2, b, &l, 0, 0) == 0 && !strcmp(b, "/usr/bin:/bin:/usr/sbin:/sbin"), "user.cs_path"); }
     { int mib[2] = {6, 999}; size_t l = 4; int v; err = 0; CHECK(sysctl(mib, 2, &v, &l, 0, 0) == -1 && err == 2, "MIB desconhecida ENOENT"); }
     /* tamanho com old NULL e buffer curto */

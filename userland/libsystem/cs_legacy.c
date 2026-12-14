@@ -6,6 +6,7 @@
  * O núcleo sem CF/ObjC está em cs_legacy_core.inc (teste de host: tools/cs_legacy_host.c).
  */
 #include "foundation.h"
+#include "mos_versao_os.h"
 #include "libc.h"
 #include "fdn_encoding_core.h"
 #include "fdn_icu.h"
@@ -403,7 +404,7 @@ OSErr MemError(void) { return cs_memerr; }
 #define gestaltUndefSelectorErr (-5551)
 #define FC(a, b, c, d) ((OSType)(a) << 24 | (OSType)(b) << 16 | (OSType)(c) << 8 | (OSType)(d))
 static void os_version(int *maj, int *min, int *fix) {
-    char v[32] = "14.0";
+    char v[32] = MOS_OS_PRODUTO;
     size_t n = sizeof v;
     sysctlbyname("kern.osproductversion", v, &n, 0, 0);
     *maj = *min = *fix = 0;

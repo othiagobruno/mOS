@@ -4,6 +4,7 @@
  * URLs que não são de arquivo guardam só o texto (absoluteString); rede fica para depois.
  */
 #include "foundation.h"
+#include "mos_versao_os.h"
 
 size_t strlen(const char *s);
 void *memset(void *d, int c, size_t n);
@@ -525,12 +526,22 @@ static void nc_add_suspension(id self, SEL c, id obs, SEL sel, id name, id obj, 
 typedef struct { long major, minor, patch; } os_version_t;
 static long pi_thermal(id self, SEL c) { (void)self; (void)c; return 0; }       /* NSProcessInfoThermalStateNominal */
 static BOOL pi_low_power(id self, SEL c) { (void)self; (void)c; return NO; }
-static os_version_t pi_os_version(id self, SEL c) { (void)self; (void)c; os_version_t v = {14, 0, 0}; return v; }
+static os_version_t pi_os_version(id self, SEL c) {
+    (void)self; (void)c;
+    os_version_t v = {MOS_OS_MAIOR, MOS_OS_MENOR, MOS_OS_CORRECAO};
+    return v;
+}
+/* a mesma ordem do cx_os_at_least (objc.c): maior, depois menor, depois correção */
 static BOOL pi_at_least(id self, SEL c, os_version_t v) {
     (void)self; (void)c;
-    return v.major < 14 || (v.major == 14 && v.minor == 0 && v.patch == 0);
+    if (v.major != MOS_OS_MAIOR) return v.major < MOS_OS_MAIOR;
+    if (v.minor != MOS_OS_MENOR) return v.minor < MOS_OS_MENOR;
+    return v.patch <= MOS_OS_CORRECAO;
 }
-static id pi_os_string(id self, SEL c) { (void)self; (void)c; return ns_str("Versão 14.0 (mOS)"); }
+static id pi_os_string(id self, SEL c) {
+    (void)self; (void)c;
+    return ns_str("Versão " MOS_OS_PRODUTO " (Build " MOS_OS_BUILD ")");
+}
 
 void cx_darwin_init(void) {
     extern void cx_foundation_more_init(void);

@@ -85,13 +85,14 @@ const void *swift_checkMetadataState(size_t request, const void *metadata) {
 void swift_deletedMethodError(void);
 void swift_deletedMethodError(void) { abort(); }
 
+#include "mos_versao_os.h"
 typedef struct { uint32_t major, minor, patch; } mos_osver_t;
 mos_osver_t _swift_stdlib_operatingSystemVersion(void);
 mos_osver_t _swift_stdlib_operatingSystemVersion(void) {
     mos_osver_t v;
-    v.major = 14;
-    v.minor = 0;
-    v.patch = 0;
+    v.major = MOS_OS_MAIOR;
+    v.minor = MOS_OS_MENOR;
+    v.patch = MOS_OS_CORRECAO;
     return v;
 }
 

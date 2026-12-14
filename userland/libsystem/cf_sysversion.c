@@ -12,6 +12,7 @@
  * NULL, como num Mac sem o macOS Server.
  */
 #include "foundation.h"
+#include "mos_versao_os.h"
 
 extern char cx_cfconst_isa[] __asm__("__CFConstantStringClassReference");
 typedef struct { void *isa; u64 flags; const char *s; u64 n; } cfsv_cf_t;
@@ -66,8 +67,8 @@ static void cfsv_sysctl(const char *name, char *out, size_t cap, const char *def
 /* +1, como no CF (o chamador faz CFRelease) */
 id _CFCopySystemVersionDictionary(void) {
     char ver[64], build[64];
-    cfsv_sysctl("kern.osproductversion", ver, sizeof ver, "14.0");
-    cfsv_sysctl("kern.osversion", build, sizeof build, "23A344");
+    cfsv_sysctl("kern.osproductversion", ver, sizeof ver, MOS_OS_PRODUTO);
+    cfsv_sysctl("kern.osversion", build, sizeof build, MOS_OS_BUILD);
     id d = CFDictionaryCreateMutable(0, 0, kCFTypeDictionaryKeyCallBacks, kCFTypeDictionaryValueCallBacks);
     if (!d) return 0;
     cfsv_put(d, _kCFSystemVersionProductNameKey, "macOS");

@@ -9,6 +9,7 @@
  */
 #include "objc.h"
 #include "libc.h"
+#include "mos_versao_os.h"
 
 /* ================================================================ seletores */
 typedef struct selent { const char *name; u32 hash; struct selent *next; } selent_t;
@@ -852,11 +853,15 @@ id _objc_rootAutorelease(id o) { return objc_autorelease(o); }
  * CFString constantes no carregamento (fix_cfstrings), então o Swift não deve tratá-las como as da Apple. */
 BOOL _dyld_is_objc_constant(int kind, const void *addr) { (void)kind; (void)addr; return NO; }
 /* versão do sistema para #available no runtime Swift (Availability.mm): a mesma do kern.osproductversion */
-int os_system_version_get_current_version(u32 v[3]) { if (!v) return -1; v[0] = 14; v[1] = 0; v[2] = 0; return 0; }
+int os_system_version_get_current_version(u32 v[3]) {
+    if (!v) return -1;
+    v[0] = MOS_OS_MAIOR; v[1] = MOS_OS_MENOR; v[2] = MOS_OS_CORRECAO;
+    return 0;
+}
 /* compiler-rt (os_version_check): o que `if #available`/@available chamam (a stdlib Swift com SWIFT_RUNTIME_OS_VERSIONING
  * e código C/ObjC). Plataforma 1 = macOS; as outras (iOS do Catalyst etc.) não existem no mOS. */
 static int cx_os_at_least(u32 maj, u32 min, u32 sub) {
-    u32 v[3] = {14, 0, 0};
+    u32 v[3] = {MOS_OS_MAIOR, MOS_OS_MENOR, MOS_OS_CORRECAO};
     if (v[0] != maj) return v[0] > maj;
     if (v[1] != min) return v[1] > min;
     return v[2] >= sub;

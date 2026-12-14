@@ -12,6 +12,7 @@
  * Sem SYS_DARWIN (harness tools/machotest.c, kernel antigo) os valores do sistema caem nos padrões de antes.
  */
 #include "sys.h"
+#include "mos_versao_os.h"
 
 size_t strlen(const char *s);
 int strcmp(const char *a, const char *b);
@@ -193,11 +194,11 @@ enum { O_MMX, O_SSE, O_SSE2, O_SSE3, O_SSSE3, O_SSE41, O_SSE42, O_AES, O_AVX, O_
        O_BMI2, O_RTM, O_HLE, O_ADX, O_ERMS, O_POPCNT, O_AVX512F, O_AVX512CD, O_AVX512DQ, O_AVX512BW, O_AVX512VL,
        O_AVX512IFMA, O_SHA, O_SGX, O_MPX };
 
-#define KERNVER "Darwin Kernel Version 23.0.0: mOS Nucleo; RELEASE_X86_64"
+#define KERNVER "Darwin Kernel Version " MOS_DARWIN_RELEASE ": mOS Nucleo; RELEASE_X86_64"
 static const sc_ent_t tab[] = {
     /* CTL_KERN = 1 */
     {"kern.ostype", T_STR, 0, V_FIX, 0, 1, 0, "Darwin"},
-    {"kern.osrelease", T_STR, 0, V_FIX, 0, 2, 0, "23.0.0"},
+    {"kern.osrelease", T_STR, 0, V_FIX, 0, 2, 0, MOS_DARWIN_RELEASE},
     {"kern.osrevision", T_INT, 0, V_FIX, 0, 3, 199506, 0},
     {"kern.version", T_STR, 0, V_FIX, 0, 4, 0, KERNVER},
     {"kern.maxvnodes", T_INT, 0, V_FIX, 0, 5, 263168, 0},
@@ -229,11 +230,11 @@ static const sc_ent_t tab[] = {
     {"kern.sugid_coredump", T_INT, 0, V_FIX, 0, 52, 0, 0},
     {"kern.usrstack64", T_QUAD, 0, V_FIX, 0, 59, 0x400040000000ull, 0},   /* USER_STACK_TOP */
     {"kern.nx", T_INT, 0, V_FIX, 0, 60, 1, 0},
-    {"kern.osversion", T_STR, 0, V_FIX, 0, 65, 0, "23A344"},
+    {"kern.osversion", T_STR, 0, V_FIX, 0, 65, 0, MOS_OS_BUILD},
     {"kern.safeboot", T_INT, 0, V_SAFEBOOT, 0, 66, 0, 0},
-    {"kern.osproductversion", T_STR, 0, V_FIX, 0, 0, 0, "14.0"},
-    {"kern.osproductversioncompat", T_STR, 0, V_FIX, 0, 0, 0, "14.0"},
-    {"kern.iossupportversion", T_STR, 0, V_FIX, 0, 0, 0, "17.0"},   /* Mac Catalyst: iOSSupport do macOS 14 */
+    {"kern.osproductversion", T_STR, 0, V_FIX, 0, 0, 0, MOS_OS_PRODUTO},
+    {"kern.osproductversioncompat", T_STR, 0, V_FIX, 0, 0, 0, MOS_OS_PRODUTO},
+    {"kern.iossupportversion", T_STR, 0, V_FIX, 0, 0, 0, MOS_IOSSUPPORT},   /* Mac Catalyst */
     {"kern.bootargs", T_STR, 0, V_FIX, 0, 0, 0, ""},
     {"kern.singleuser", T_INT, 0, V_FIX, 0, 0, 0, 0},
     {"kern.num_tasks", T_INT, 0, V_NUMTASKS, 0, 0, 0, 0},
