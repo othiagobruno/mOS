@@ -82,8 +82,11 @@ FERRAMENTAS = [
                "Janelas do topo para o fundo: id, app, exec, título, quadro e conteúdo (x, y, w, h em pixels de tela), "
                "foco, visível, minimizada. Use o id e as coordenadas do conteúdo em mos_clicar."),
     ferramenta("mos_apps", "Apps do registro: exec, nome, se está rodando e quantas janelas tem."),
-    ferramenta("mos_abrir", "Abre um app pelo exec ou nome (ex.: calculadora, Notas) ou um caminho/URL pelo Launch Services.",
-               {"app": {"type": "string"}}, ["app"]),
+    ferramenta("mos_abrir", "Abre um app pelo exec ou nome (ex.: calculadora, Notas) ou um caminho/URL pelo Launch Services. "
+               "env: variáveis K=V para o processo de um .app ou executável (somadas ao ambiente padrão, só neste "
+               "lançamento; os helpers herdam), ex.: [\"ELECTRON_ENABLE_LOGGING=1\"].",
+               {"app": {"type": "string"},
+                "env": {"type": "array", "items": {"type": "string"}, "description": "K=V sem espaços, até 16"}}, ["app"]),
     ferramenta("mos_esperar",
                "Espera uma janela aparecer (ou sumir) e devolve ela. Casa app/exec igual e título contendo o texto.",
                {"app": {"type": "string"}, "titulo": {"type": "string"},
@@ -165,7 +168,10 @@ def chamar(nome_ferr, a):
     elif nome_ferr in ("mos_estado", "mos_janelas", "mos_apps"):
         argv = [nome_ferr[4:]]
     elif nome_ferr == "mos_abrir":
-        argv = ["abrir", a["app"]]
+        argv = ["abrir"]
+        for kv in a.get("env") or []:
+            argv += ["--env", kv]
+        argv.append(a["app"])
     elif nome_ferr == "mos_esperar":
         argv = ["esperar"]
         for k in ("app", "titulo"):

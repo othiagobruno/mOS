@@ -10,6 +10,7 @@ uma janela e espera uma janela aparecer. O guia está em docs/harness-ia.md.
   tools/mosctl.py boot [--nome N] [--janela] [--frio]   sobe a VM em segundo plano e espera o canal responder
   tools/mosctl.py janelas | apps | estado | ping   (qualquer comando do mOS passa direto; "ajuda" lista todos)
   tools/mosctl.py abrir Calculadora
+  tools/mosctl.py abrir --env K=V [--env K=V] "/Volumes/MOS-APPS/Aplicativos/X.app"   variáveis para o processo
   tools/mosctl.py esperar --app Calculadora [--titulo T] [--sumir] [--timeout 30]
   tools/mosctl.py clicar <id> <x> <y> [direito|duplo]    tecla cmd+q    texto "olá"
   tools/mosctl.py captura tela.png [--janela <id>]

@@ -103,6 +103,7 @@ Qualquer comando que não é do harness vai direto para o mOS (`tools/mosctl.py 
 | `janelas` | do topo para o fundo: `id`, `app`, `exec`, `titulo`, `quadro` e `conteudo` (`x y w h` em pixels de tela), `foco`, `visivel`, `minimizada`, `tela_cheia`, `nivel`, `aba_oculta` |
 | `apps` | o registro de apps (`apps_get`): `exec`, `nome`, `rodando`, `janelas`. As janelas de um app do macOS aparecem com `exec` `macapp` |
 | `abrir <exec\|nome\|caminho\|url>` | abre pelo registro (`app_launch`); um caminho ou URL vai pelo Launch Services (`ls_open`) |
+| `abrir --env K=V [--env K=V ...] <caminho>` | idem, com variáveis de ambiente para o processo lançado de dentro do caminho (`.app` ou executável): vão na frente do ambiente padrão do `macho.c`, valem uma vez e por 60 s, e os helpers herdam pelo ambiente do pai. Sem espaços no valor; até 16 e 2 KiB. No MCP, `mos_abrir(app, env=[...])` |
 | `sair <app\|id>`, `forcar-sair <app\|id>` | `app_quit`, `app_force_quit`; com o id de uma janela, o app dela (um app do macOS tem um app próprio por processo, com exec `macapp`, e é assim que se fecha) |
 | `listar <pasta>` | entradas da pasta (`nome`, `pasta`); as de `/Volumes` são lidas sob demanda (`vfs_ensure`) |
 | `fechar <id>`, `focar <id>` | `wm_close`, `wm_focus` (e traz o app para a frente) |

@@ -3281,8 +3281,19 @@ static bool macho_load_locked(process_t *p, const u8 *img, usize len, const char
      * medidos por ele antes de o envs existir; com uma variável a mais no envs e o número velho, o laço do uenv
      * escrevia uma entrada depois do bloco e sobrescrevia o cabeçalho do bloco vizinho do heap (pânico no kfree
      * do link_keep ao abrir o VS Code arm64, 3d2b9ad1). */
-    enum { MACHO_ENV_PADRAO = 8 };
-    int envc = p->spawn_envc > 0 && p->spawn_env ? p->spawn_envc : MACHO_ENV_PADRAO;
+    enum { MACHO_ENV_PADRAO = 8, MACHO_ENV_EXTRA_MAX = 16 };
+    /* variáveis pedidas pelo harness (mosctl abrir --env K=V): só no processo lançado sem ambiente próprio cujo
+     * caminho está dentro do bundle pedido, uma vez; vão ANTES das padrão (o getenv acha a primeira) */
+    const char *extra[MACHO_ENV_EXTRA_MAX];
+    int nextra = 0;
+#ifndef MOS_HOST_TEST
+    if (!(p->spawn_envc > 0 && p->spawn_env)) {
+        extern int mosctl_env_extra(const char *path, const char **out, int max);
+        nextra = mosctl_env_extra(p->path, extra, MACHO_ENV_EXTRA_MAX);
+        if (nextra) kprintf("macho: %s recebeu %d variáveis de ambiente do harness\n", p->path, nextra);
+    }
+#endif
+    int envc = p->spawn_envc > 0 && p->spawn_env ? p->spawn_envc : MACHO_ENV_PADRAO + nextra;
     u64 *uenv = kmalloc(sizeof(u64) * (usize)envc);
     u64 uapple[2];
     bool args_ok = uargv && uenv;
@@ -3321,9 +3332,9 @@ static bool macho_load_locked(process_t *p, const u8 *img, usize len, const char
                           pwd, shell_env};
     _Static_assert(ARRAY_LEN(envs) == MACHO_ENV_PADRAO, "envs[] e MACHO_ENV_PADRAO divergem: o uenv sai pequeno");
     bool own_env = p->spawn_envc > 0 && p->spawn_env;
-    int nenv = own_env ? envc : (int)ARRAY_LEN(envs);
+    int nenv = own_env ? envc : nextra + (int)ARRAY_LEN(envs);   /* == envc nos dois casos */
     for (int i = 0; args_ok && i < nenv; i++) {
-        const char *s = own_env ? (p->spawn_env[i] ? p->spawn_env[i] : "") : envs[i];
+        const char *s = own_env ? (p->spawn_env[i] ? p->spawn_env[i] : "") : i < nextra ? extra[i] : envs[i - nextra];
         soff[argc + i] = sblk;
         sblk += strlen(s) + 1;
     }
@@ -3339,7 +3350,7 @@ static bool macho_load_locked(process_t *p, const u8 *img, usize len, const char
         memcpy(sblkbuf + soff[i], s, strlen(s) + 1);
     }
     for (int i = 0; args_ok && i < nenv; i++) {
-        const char *s = own_env ? (p->spawn_env[i] ? p->spawn_env[i] : "") : envs[i];
+        const char *s = own_env ? (p->spawn_env[i] ? p->spawn_env[i] : "") : i < nextra ? extra[i] : envs[i - nextra];
         memcpy(sblkbuf + soff[argc + i], s, strlen(s) + 1);
     }
     if (args_ok) memcpy(sblkbuf + ep_off, ep, strlen(ep) + 1);

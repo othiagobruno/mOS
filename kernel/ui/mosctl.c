@@ -347,6 +347,24 @@ static void cmd_ajuda(void) {
 static void cmd_ax(int id);
 static void ax_poll(void);
 
+/* abrir --env: variáveis para o próximo processo lançado de dentro do caminho pedido (bundle ou executável), somadas
+ * ao ambiente padrão pelo macho.c. Valem uma vez e por 60 s; os helpers herdam pelo ambiente do pai */
+#define ENVX_MAX 16
+static char envx_buf[2048], envx_path[384];
+static const char *envx_v[ENVX_MAX];
+static int envx_n;
+static u64 envx_t;
+int mosctl_env_extra(const char *path, const char **out, int max) {
+    if (!envx_n || !path) return 0;
+    if (timer_ticks() - envx_t > 60000) { envx_n = 0; return 0; }
+    usize L = strlen(envx_path);
+    if (strncmp(path, envx_path, L) || (path[L] && path[L] != '/')) return 0;
+    int n = envx_n < max ? envx_n : max;
+    for (int i = 0; i < n; i++) out[i] = envx_v[i];
+    envx_n = 0;
+    return n;
+}
+
 /* envio de arquivo do host sem reboot (hot reload): "env <bytes> <caminho>", depois linhas "=<base64>" sem resposta,
    e "env-fim" grava de uma vez (cria as pastas) e responde com o tamanho e a soma FNV-1a. O app que usa o arquivo é
    fechado e aberto de novo pelo host. */
@@ -460,9 +478,39 @@ static void run_line(char *s) {
     }
     else if (!strcmp(cmd, "abrir")) {
         char *q = rest(p);
+        int nenv = 0;
+        usize used = 0;
+        while (!strncmp(q, "--env ", 6)) {         /* abrir --env K=V [--env K=V ...] /caminho: variáveis do processo */
+            q += 6;
+            while (*q == ' ') q++;
+            char *e = q;
+            while (*e && *e != ' ') e++;
+            usize n = (usize)(e - q);
+            char *eq = q; while (eq < e && *eq != '=') eq++;
+            if (!n || eq == q || eq == e || nenv >= ENVX_MAX || used + n + 1 > sizeof envx_buf) {
+                reply_err("abrir: --env K=V inválido (sem espaços; até 16 e 2 KiB)"); return;
+            }
+            memcpy(envx_buf + used, q, n);
+            envx_buf[used + n] = 0;
+            envx_v[nenv++] = envx_buf + used;
+            used += n + 1;
+            q = e;
+            while (*q == ' ') q++;
+        }
+        envx_n = 0;                                /* um pedido antigo não consumido não vale para este */
         if (!*q) { reply_err("abrir: falta o app"); return; }
         app_t *a = find_app(q);
+        if (a && nenv) { reply_err("abrir: --env só vale para um .app ou executável (os apps do sistema rodam no kernel)"); return; }
         if (a) { app_launch(a); reply_ok(); return; }
+        if (nenv && q[0] == '/') {
+            usize L = strlen(q);
+            while (L > 1 && q[L - 1] == '/') L--;
+            if (L >= sizeof envx_path) { reply_err("abrir: caminho longo demais para --env"); return; }
+            memcpy(envx_path, q, L);
+            envx_path[L] = 0;
+            envx_t = timer_ticks();
+            envx_n = nenv;
+        }
         if (q[0] == '/' || strstr(q, "://")) {
             /* o Launch Services e o Gatekeeper explicam uma recusa (ou pedem confirmação) num alerta na tela: ele vai
                junto na resposta, ok ou não */
