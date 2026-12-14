@@ -5,7 +5,10 @@
  * chunked ou sem corpo) e sem "Connection: close" devolve a conexão (TCP e, no https, a sessão TLS já negociada) a um
  * pool de HTTP_POOL conexões ociosas, por até HTTP_POOL_IDLE_MS. A próxima requisição idempotente ao mesmo
  * (esquema, host, porta) a reaproveita e pula DNS, TCP e TLS. Se o servidor tiver fechado a conexão ociosa antes de
- * qualquer byte da resposta, a requisição sai de novo, uma vez, numa conexão nova. */
+ * qualquer byte da resposta, a requisição sai de novo, uma vez, numa conexão nova.
+ * Compressão: pede "Accept-Encoding: gzip" (menos em pedidos com Range); um corpo com "Content-Encoding: gzip" é
+ * descomprimido no fim (kernel/fs/inflate.c), com o tamanho do trailer ISIZE conferido. Quem chamou recebe o corpo já
+ * descomprimido; os cabeçalhos (Content-Encoding, Content-Length) ficam como o servidor mandou. */
 #include "netpriv.h"
 
 #define HTTP_TIMEOUT_MS   15000
@@ -16,6 +19,8 @@
 #define HTTP_USER_AGENT   "mOS/0.1 Horizonte"
 #define HTTP_POOL         8         /* conexões ociosas guardadas (todas as origens) */
 #define HTTP_POOL_IDLE_MS 20000     /* ociosa por mais que isso: fechada */
+
+i64 zlib_decompress(const u8 *src, u64 slen, u8 *dst, u64 dlen);   /* kernel/fs/inflate.c */
 
 enum { P_RESOLVE, P_CONNECT, P_TLS, P_SEND, P_HEAD, P_BODY, P_DONE };
 enum { CH_SIZE, CH_DATA, CH_DATA_END, CH_TRAILER, CH_DONE };
@@ -59,6 +64,7 @@ typedef struct {
     bool fresh_only;        /* a conexão reaproveitada caiu: a nova tentativa abre uma conexão nova */
     bool reusable;          /* a resposta permite devolver a conexão ao pool (HTTP/1.1, sem Connection: close) */
     bool extra;             /* sobraram bytes depois do fim do corpo: a conexão não volta ao pool */
+    bool gzip;              /* Content-Encoding: gzip; o corpo é descomprimido no fim */
 } hp_t;
 
 /* =================================================================== URL */
@@ -277,7 +283,7 @@ static bool start_url(http_req_t *r, const char *url) {
     p->chunked = false;
     p->ch_state = CH_SIZE;
     p->ch_line_len = 0;
-    p->reused = p->fresh_only = p->reusable = p->extra = false;
+    p->reused = p->fresh_only = p->reusable = p->extra = p->gzip = false;
     p->phase = P_RESOLVE;
     touch(p);
 
@@ -291,13 +297,14 @@ static bool start_url(http_req_t *r, const char *url) {
     bool has_body = p->req_len || !strcmp(p->method, "POST") || !strcmp(p->method, "PUT") || !strcmp(p->method, "PATCH");
     /* cabeçalhos do chamador, menos os que o cliente controla; User-Agent e Accept só se ele não deu */
     const char *xh = p->req_hdrs ? p->req_hdrs : "";
-    bool has_ua = false, has_accept = false, has_ct = false;
+    bool has_ua = false, has_accept = false, has_ct = false, has_range = false;
     for (const char *l = xh; *l;) {
         const char *e = strstr(l, "\r\n");
         usize ln = e ? (usize)(e - l) : strlen(l);
         if (!strncasecmp(l, "User-Agent:", 11)) has_ua = true;
         if (!strncasecmp(l, "Accept:", 7)) has_accept = true;
         if (!strncasecmp(l, "Content-Type:", 13)) has_ct = true;
+        if (!strncasecmp(l, "Range:", 6)) has_range = true;
         l += ln + (e ? 2 : 0);
     }
     hcap += strlen(xh);
@@ -317,8 +324,9 @@ static bool start_url(http_req_t *r, const char *url) {
     if (has_body && !has_ct && (p->req_len || p->req_ct[0])) snprintf(ctl, sizeof ctl, "Content-Type: %s\r\n", p->req_ct[0] ? p->req_ct : "application/octet-stream");
     char cll[48] = "";
     if (has_body) snprintf(cll, sizeof cll, "Content-Length: %u\r\n", p->req_len);
-    hl = snprintf(head, hcap, "%s %s HTTP/1.1\r\nHost: %s\r\n%s%sAccept-Encoding: identity\r\n%s%s%s%s\r\n",
+    hl = snprintf(head, hcap, "%s %s HTTP/1.1\r\nHost: %s\r\n%s%sAccept-Encoding: %s\r\n%s%s%s%s\r\n",
                   p->method, p->path, hp, has_ua ? "" : "User-Agent: " HTTP_USER_AGENT "\r\n", has_accept ? "" : "Accept: */*\r\n",
+                  has_range ? "identity" : "gzip",
                   method_reusable(p->method) ? "" : "Connection: close\r\n", hb, ctl, cll);
     kfree(hb);
     if (hl < 0 || (usize)hl >= hcap) { kfree(head); snprintf(r->error, sizeof r->error, "URL longa demais"); r->state = -1; return false; }
@@ -450,9 +458,39 @@ static bool body_append(http_req_t *r, const u8 *d, u32 n) {
     return true;
 }
 
+/* corpo gzip (RFC 1952) → corpo descomprimido; false se inválido */
+static bool gunzip_body(http_req_t *r) {
+    const u8 *g = r->body;
+    u32 n = r->body_len;
+    if (n < 18 || g[0] != 0x1f || g[1] != 0x8b || g[2] != 8) return false;
+    u8 flg = g[3];
+    u32 off = 10;
+    if (flg & 4) { if (off + 2 > n) return false; off += 2 + (g[off] | (u32)g[off + 1] << 8); }   /* FEXTRA */
+    if (flg & 8) { while (off < n && g[off]) off++; off++; }                                       /* FNAME */
+    if (flg & 16) { while (off < n && g[off]) off++; off++; }                                      /* FCOMMENT */
+    if (flg & 2) off += 2;                                                                         /* FHCRC */
+    if (off + 8 > n) return false;
+    u32 isize = g[n - 4] | (u32)g[n - 3] << 8 | (u32)g[n - 2] << 16 | (u32)g[n - 1] << 24;
+    u64 lim = r->max_body ? r->max_body : HTTP_BODY_MAX;
+    if ((u64)isize + 1 > lim) { fail(r, "resposta grande demais (%u bytes depois do gzip)", isize); return true; }
+    u8 *out = kmalloc((usize)isize + 1);
+    if (!out) { fail(r, "sem memória para a resposta (%u bytes)", isize); return true; }
+    i64 got = zlib_decompress(g + off, n - 8 - off, out, isize);
+    if (got != (i64)isize) { kfree(out); return false; }
+    out[isize] = 0;
+    kfree(r->body);
+    r->body = out;
+    r->body_len = isize;
+    return true;
+}
+
 static void finish(http_req_t *r) {
     hp_t *p = r->priv;
     conn_release(p);
+    if (p->gzip && r->body_len) {
+        if (!gunzip_body(r)) { fail(r, "resposta gzip inválida"); return; }
+        if (r->state < 0) return;
+    }
     if (!r->body) { r->body = kmalloc(1); if (r->body) r->body[0] = 0; }
     snprintf(r->location, sizeof r->location, "%s", p->cur);
     if (p->resp_hdrs) { kfree(r->headers); r->headers = p->resp_hdrs; p->resp_hdrs = NULL; p->resp_len = 0; }
@@ -555,6 +593,7 @@ static int on_header(http_req_t *r, u32 end) {
     bool loc_long = false;
     p->content_length = -1;
     p->chunked = false;
+    p->gzip = false;
     bool conn_close = false;
     char *line = strchr(h, '\n');
     while (line) {
@@ -590,6 +629,8 @@ static int on_header(http_req_t *r, u32 end) {
             } else if (!strcasecmp(name, "Content-Type")) {
                 strncpy(r->content_type, val, sizeof r->content_type - 1);
                 r->content_type[sizeof r->content_type - 1] = 0;
+            } else if (!strcasecmp(name, "Content-Encoding")) {
+                p->gzip = !strcasecmp(val, "gzip") || !strcasecmp(val, "x-gzip");
             } else if (!strcasecmp(name, "Connection")) {
                 for (char *q = val; *q; q++) if (!strncasecmp(q, "close", 5)) conn_close = true;
             } else if (!strcasecmp(name, "Location")) {

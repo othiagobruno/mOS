@@ -203,10 +203,10 @@ gcc -O2 -Wall -Wextra -DMOS_HOST_TEST -I kernel/dev/amdgpu -I tools tools/amdgpu
 $HT_TMP/amdgpu_hw_host > $HT_TMP/amdgpu_hw_host.log || { cat $HT_TMP/amdgpu_hw_host.log; exit 1; }
 tail -1 $HT_TMP/amdgpu_hw_host.log
 # URL longa no cliente HTTP do kernel (OAuth do Google no Antigravity: invalid_scope com o scope cortado)
-gcc -std=gnu11 -DMOS_HOST_TEST -I kernel/include -I tools tools/http_url_longa_host.c kernel/net/http.c -o $HT_TMP/http_url_longa
+gcc -std=gnu11 -DMOS_HOST_TEST -I kernel/include -I tools tools/http_url_longa_host.c kernel/net/http.c kernel/fs/inflate.c -o $HT_TMP/http_url_longa
 $HT_TMP/http_url_longa > $HT_TMP/http_url_longa.log || { cat $HT_TMP/http_url_longa.log; exit 1; }
 tail -1 $HT_TMP/http_url_longa.log
-gcc -std=gnu11 -w -DMOS_HOST_TEST -I kernel/include -I tools tools/http_keepalive_host.c kernel/net/http.c -o $HT_TMP/http_keepalive
+gcc -std=gnu11 -w -DMOS_HOST_TEST -I kernel/include -I tools tools/http_keepalive_host.c kernel/net/http.c kernel/fs/inflate.c -o $HT_TMP/http_keepalive
 $HT_TMP/http_keepalive > $HT_TMP/http_keepalive.log || { cat $HT_TMP/http_keepalive.log; exit 1; }
 tail -1 $HT_TMP/http_keepalive.log
 # resolvedor DNS do kernel: vários servidores do DHCP, SERVFAIL/REFUSED no próximo, resposta falsificada ignorada

@@ -42,6 +42,7 @@ static struct {
     u16 port;
     char *sent; usize sent_n;
     const char *resp[MAXR];
+    usize resp_len[MAXR];
     int served;              /* respostas já entregues por inteiro */
     usize off;               /* posição na resposta atual */
     bool fin;                /* o servidor fechou (tcp_state = TCP_PEER_CLOSED) */
@@ -51,6 +52,7 @@ static struct {
 static int nconn;
 static const char *script[MAXC][MAXR];   /* respostas da i-ésima conexão a abrir */
 static bool script_eof[MAXC];
+static usize script_len[MAXC][MAXR];     /* 0: strlen (respostas com bytes zero dão o tamanho) */
 
 static int requests_seen(int s) {        /* requisições completas recebidas (sem corpo: termina em \r\n\r\n) */
     int n = 0;
@@ -63,7 +65,7 @@ int tcp_connect(u32 ip, u16 port) {
     if (nconn >= MAXC) return -1;
     conn[nconn].sent = calloc(1, 1);
     conn[nconn].port = port;
-    for (int k = 0; k < MAXR; k++) conn[nconn].resp[k] = script[nconn][k];
+    for (int k = 0; k < MAXR; k++) { conn[nconn].resp[k] = script[nconn][k]; conn[nconn].resp_len[k] = script_len[nconn][k]; }
     conn[nconn].eof_after = script_eof[nconn];
     return nconn++;
 }
@@ -81,11 +83,12 @@ int tcp_recv(int s, void *b, int max) {
     if (conn[s].served >= requests_seen(s)) return conn[s].fin || (conn[s].eof_after && conn[s].served) ? -1 : 0;
     const char *r = conn[s].served < MAXR ? conn[s].resp[conn[s].served] : NULL;
     if (!r) return -1;                                                       /* o servidor fecha sem responder */
-    usize left = strlen(r) - conn[s].off;
+    usize rl = conn[s].resp_len[conn[s].served] ? conn[s].resp_len[conn[s].served] : strlen(r);
+    usize left = rl - conn[s].off;
     usize k = left < (usize)max ? left : (usize)max;
     memcpy(b, r + conn[s].off, k);
     conn[s].off += k;
-    if (conn[s].off == strlen(r)) { conn[s].served++; conn[s].off = 0; }
+    if (conn[s].off == rl) { conn[s].served++; conn[s].off = 0; }
     return (int)k;
 }
 void tcp_close(int s) { conn[s].closed_by_client = true; }
@@ -112,6 +115,7 @@ static void reset(void) {
     memset(conn, 0, sizeof conn);
     memset(script, 0, sizeof script);
     memset(script_eof, 0, sizeof script_eof);
+    memset(script_len, 0, sizeof script_len);
     nconn = 0;
     dns_calls = 0;
     tls_handshakes = 0;
@@ -129,6 +133,11 @@ static bool get_ok(const char *url, const char *body) {
     http_free(r);
     return good;
 }
+
+
+/* ------------------------------------------------------------------ gzip (gerado com o gzip do Python, mtime=0) */
+static const char GZ_TXT[] = "<html>mOS comprime e descomprime mOS comprime e descomprime mOS comprime e descomprime mOS comprime e descomprime mOS comprime e descomprime mOS comprime e descomprime mOS comprime e descomprime mOS comprime e descomprime mOS comprime e descomprime mOS comprime e descomprime mOS comprime e descomprime mOS comprime e descomprime mOS comprime e descomprime mOS comprime e descomprime mOS comprime e descomprime mOS comprime e descomprime mOS comprime e descomprime mOS comprime e descomprime mOS comprime e descomprime mOS comprime e descomprime mOS comprime e descomprime mOS comprime e descomprime mOS comprime e descomprime mOS comprime e descomprime mOS comprime e descomprime mOS comprime e descomprime mOS comprime e descomprime mOS comprime e descomprime mOS comprime e descomprime mOS comprime e descomprime mOS comprime e descomprime mOS comprime e descomprime mOS comprime e descomprime mOS comprime e descomprime mOS comprime e descomprime mOS comprime e descomprime mOS comprime e descomprime mOS comprime e descomprime mOS comprime e descomprime mOS comprime e descomprime </html>";
+static const unsigned char GZ[] = {31,139,8,0,0,0,0,0,0,255,179,201,40,201,205,177,203,245,15,86,72,206,207,45,40,202,204,77,85,72,85,72,73,45,134,243,70,165,70,165,70,165,70,165,176,74,217,232,131,139,15,0,8,75,245,91,69,4,0,0};
 
 #define OK5(b) "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n" b
 
@@ -227,6 +236,40 @@ int main(void) {
     for (int i = 0; i < 9; i++) { snprintf(url, sizeof url, "http://h%d.example/", i); get_ok(url, "abcde"); now_ms += 10; }
     check(nconn == 9 && conn[0].closed_by_client && !conn[1].closed_by_client, "nove ociosas: sai a mais antiga");
     check(get_ok("http://h8.example/z", "fghij") && nconn == 9, "a mais nova continua no pool");
+
+    /* 8. gzip */
+    reset();
+    static char g1[4096], g2[4096], g3[4096];
+    int h1 = snprintf(g1, sizeof g1, "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: %u\r\n\r\n", (unsigned)sizeof GZ);
+    memcpy(g1 + h1, GZ, sizeof GZ);
+    script[0][0] = g1; script_len[0][0] = (usize)h1 + sizeof GZ;
+    /* chunked: o gzip em dois pedaços */
+    usize half = sizeof GZ / 2;
+    int h2 = snprintf(g2, sizeof g2, "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nTransfer-Encoding: chunked\r\n\r\n%x\r\n", (unsigned)half);
+    memcpy(g2 + h2, GZ, half); h2 += (int)half;
+    h2 += snprintf(g2 + h2, sizeof g2 - h2, "\r\n%x\r\n", (unsigned)(sizeof GZ - half));
+    memcpy(g2 + h2, GZ + half, sizeof GZ - half); h2 += (int)(sizeof GZ - half);
+    h2 += snprintf(g2 + h2, sizeof g2 - h2, "\r\n0\r\n\r\n");
+    script[0][1] = g2; script_len[0][1] = (usize)h2;
+    check(get_ok("http://z.example/a", GZ_TXT), "gzip com Content-Length: corpo descomprimido");
+    check(strstr(conn[0].sent, "Accept-Encoding: gzip") != NULL, "a requisição pede gzip");
+    check(get_ok("http://z.example/b", GZ_TXT), "gzip chunked em dois pedaços");
+    check(nconn == 1, "respostas gzip devolvem a conexão ao pool");
+    /* gzip corrompido: falha com mensagem */
+    int h3 = snprintf(g3, sizeof g3, "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: %u\r\n\r\n", (unsigned)sizeof GZ);
+    memcpy(g3 + h3, GZ, sizeof GZ);
+    g3[h3 + 12] ^= 0x55;
+    script[1][0] = g3; script_len[1][0] = (usize)h3 + sizeof GZ;
+    http_req_t *rz = fetch("GET", "http://y.example/");
+    check(rz->state == -1 && strstr(rz->error, "gzip"), "gzip corrompido falha com \"resposta gzip inválida\"");
+    http_free(rz);
+    /* Range pede identity; resposta sem Content-Encoding passa intacta */
+    script[2][0] = OK5("parte");
+    rz = http_request("http://x.example/", "GET", "Range: bytes=0-4\r\n", NULL, 0, 0);
+    for (int i = 0; i < 2000 && !http_poll(rz); i++) now_ms += 1;
+    check(rz->state == 1 && strstr(conn[2].sent, "Accept-Encoding: identity") && !strcmp((char *)rz->body, "parte"),
+          "pedido com Range pede identity");
+    http_free(rz);
 
     reset();
     printf("http-keepalive: %d/%d\n", ok, total);
