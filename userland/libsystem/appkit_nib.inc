@@ -246,6 +246,8 @@ static id v_init_coder(id self, SEL c, id coder) {
             if (selit && !MSG0(BOOL, self, "pullsDown")) MSG(void, self, "selectItem:", selit);
             int fo = nib_ref(x, ce, "NSSupport");
             if (fo >= 0 && nis(x, (unsigned)fo, "NSFont")) MSG(void, self, "setFont:", nib_font(x, (unsigned)fo));
+            /* alinhamento do título: bits 26..28 do NSCellFlags2, já no NSTextAlignment do macOS */
+            if (nv(x, ce, "NSCellFlags2")) MSG(void, self, "setAlignment:", (i64)(((unsigned long long)nib_n(x, ce, "NSCellFlags2", 0) >> 26) & 7));
         }
     }
     if (s->kind == K_SCROLL) {

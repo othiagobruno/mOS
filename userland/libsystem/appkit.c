@@ -1193,8 +1193,18 @@ int cx_appkit_view_frame(id v, double *x, double *y, double *wd, double *ht) {
 static double win_h(id w) { wstate_t *s = ws(w); return s->frame.s.h; }
 /* conversões entre views passam pela base da janela (from/to nil = a janela, como no AppKit) */
 static NSPoint v_convert_to(id self, SEL c, NSPoint p, id to);
+/* a moldura da janela (NSThemeFrame, nsurl.c) é um objeto sem o estado de view deste arquivo, na posição do
+ * superview da view de conteúdo: as coordenadas dela são as da janela, as mesmas de toView:nil / fromView:nil */
+static BOOL is_theme_frame(id v) {
+    static cx_class_t *tf;
+    if (!v) return NO;
+    if (!tf) tf = cx_class_named("NSThemeFrame");
+    return tf && v->isa == tf;
+}
 static NSPoint v_convert_from(id self, SEL c, NSPoint p, id from) {
     absr_t a;
+    if (is_theme_frame(from)) from = 0;
+    if (is_theme_frame(self)) return from ? v_convert_to(from, c, p, 0) : p;
     if (from == self) return p;
     if (from) p = v_convert_to(from, c, p, 0);    /* da outra view para a janela */
     if (!abs_rect(self, &a)) return p;
@@ -1204,6 +1214,8 @@ static NSPoint v_convert_from(id self, SEL c, NSPoint p, id from) {
 }
 static NSPoint v_convert_to(id self, SEL c, NSPoint p, id to) {
     absr_t a;
+    if (is_theme_frame(to)) to = 0;
+    if (is_theme_frame(self)) return to ? v_convert_from(to, c, p, 0) : p;
     if (to == self) return p;
     if (!abs_rect(self, &a)) return p;
     double py = a.flipped ? a.tly + p.y : a.tly + a.h - p.y;

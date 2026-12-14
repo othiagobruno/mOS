@@ -10,6 +10,10 @@
  * Valores das chaves: os que os headers do SDK documentam (A2B0, com.apple.cmm.Matrix, com.apple.ColorSync.ProfileClass...);
  * os que o SDK não documenta seguem o padrão com.apple.ColorSync.<nome> e não foram conferidos com o ColorSync da Apple. */
 
+/* definidas com o valor do SDK em colorsync_consts_sdk.c */
+extern const void *kColorSyncTransformCreator;
+extern const void *kColorSyncTransformSrcSpace;
+extern const void *kColorSyncTransformDstSpace;
 CSK(kCMMApplyTransformProcName, "CMMApplyTransformProcName")
 CSK(kCMMCreateTransformPropertyProcName, "CMMCreateTransformPropertyProcName")
 CSK(kCMMInitializeLinkProfileProcName, "CMMInitializeLinkProfileProcName")

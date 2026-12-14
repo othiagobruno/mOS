@@ -1,5 +1,5 @@
 // mOS — overlay Foundation: os comparadores de ordenação do Foundation da Apple que o swift-foundation não traz
-// (String.StandardComparator, String.Comparator, KeyPathComparator e SortDescriptor), sobre o SortComparator e o
+// (KeyPathComparator e SortDescriptor; os de String ficam no StringExtras.swift), sobre o SortComparator e o
 // SortOrder que ele já tem e as comparações de String do StringAPI.swift.
 
 import ObjectiveC
@@ -16,120 +16,7 @@ extension SortOrder {
     }
 }
 
-@available(iOS 15.0, macOS 12.0, tvOS 15.0, watchOS 8.0, *)
-extension String {
-    public struct StandardComparator: SortComparator, Codable, Sendable {
-        public typealias Compared = String
-
-        /// 0 léxico, 1 localizado, 2 localizado padrão (o do Finder)
-        internal let _kind: Int
-
-        public static var localizedStandard: StandardComparator { StandardComparator(_kind: 2, order: .forward) }
-        public static var localized: StandardComparator { StandardComparator(_kind: 1, order: .forward) }
-        public static var lexical: StandardComparator { StandardComparator(_kind: 0, order: .forward) }
-
-        public var order: SortOrder
-
-        internal init(_kind: Int, order: SortOrder) {
-            self._kind = _kind
-            self.order = order
-        }
-
-        public init(_ base: StandardComparator, order: SortOrder = .forward) {
-            self.init(_kind: base._kind, order: order)
-        }
-
-        private enum CodingKeys: String, CodingKey { case kind, order }
-
-        public init(from decoder: any Decoder) throws {
-            let c = try decoder.container(keyedBy: CodingKeys.self)
-            _kind = try c.decode(Int.self, forKey: .kind)
-            order = try c.decode(SortOrder.self, forKey: .order)
-        }
-
-        public func encode(to encoder: any Encoder) throws {
-            var c = encoder.container(keyedBy: CodingKeys.self)
-            try c.encode(_kind, forKey: .kind)
-            try c.encode(order, forKey: .order)
-        }
-
-        public func compare(_ lhs: String, _ rhs: String) -> ComparisonResult {
-            let r: ComparisonResult
-            switch _kind {
-            case 2: r = lhs.localizedStandardCompare(rhs)
-            case 1: r = lhs.localizedCompare(rhs)
-            default: r = lhs.compare(rhs)
-            }
-            return order._apply(r)
-        }
-
-        public func hash(into hasher: inout Hasher) {
-            hasher.combine(_kind)
-            hasher.combine(order)
-        }
-
-        public static func == (a: StandardComparator, b: StandardComparator) -> Bool { a._kind == b._kind && a.order == b.order }
-    }
-
-    public struct Comparator: SortComparator, Codable, Sendable {
-        public typealias Compared = String
-
-        public let options: String.CompareOptions
-        public let locale: Locale?
-        public var order: SortOrder
-
-        public init(options: String.CompareOptions, locale: Locale? = Locale.current, order: SortOrder = .forward) {
-            self.options = options
-            self.locale = locale
-            self.order = order
-        }
-
-        public init(_ standardComparison: StandardComparator) {
-            switch standardComparison._kind {
-            case 2: self.init(options: [.caseInsensitive, .numeric, .widthInsensitive, .forcedOrdering], locale: .current,
-                              order: standardComparison.order)
-            case 1: self.init(options: [], locale: .current, order: standardComparison.order)
-            default: self.init(options: [], locale: nil, order: standardComparison.order)
-            }
-        }
-
-        private enum CodingKeys: String, CodingKey { case options, locale, order }
-
-        public init(from decoder: any Decoder) throws {
-            let c = try decoder.container(keyedBy: CodingKeys.self)
-            options = String.CompareOptions(rawValue: try c.decode(UInt.self, forKey: .options))
-            locale = try c.decodeIfPresent(Locale.self, forKey: .locale)
-            order = try c.decode(SortOrder.self, forKey: .order)
-        }
-
-        public func encode(to encoder: any Encoder) throws {
-            var c = encoder.container(keyedBy: CodingKeys.self)
-            try c.encode(options.rawValue, forKey: .options)
-            try c.encodeIfPresent(locale, forKey: .locale)
-            try c.encode(order, forKey: .order)
-        }
-
-        public func compare(_ lhs: String, _ rhs: String) -> ComparisonResult {
-            order._apply(lhs.compare(rhs, options: options, range: nil, locale: locale))
-        }
-
-        public func hash(into hasher: inout Hasher) {
-            hasher.combine(options.rawValue)
-            hasher.combine(locale)
-            hasher.combine(order)
-        }
-
-        public static func == (a: Comparator, b: Comparator) -> Bool {
-            a.options == b.options && a.locale == b.locale && a.order == b.order
-        }
-    }
-}
-
-@available(iOS 15.0, macOS 12.0, tvOS 15.0, watchOS 8.0, *)
-extension SortComparator where Self == String.Comparator {
-    public static var localizedStandard: String.Comparator { String.Comparator(.localizedStandard) }
-    public static var localized: String.Comparator { String.Comparator(.localized) }
-}
+// String.StandardComparator e String.Comparator ficam no StringExtras.swift
 
 // MARK: - comparação por key path
 

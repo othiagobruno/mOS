@@ -79,13 +79,13 @@ static void post(const char *name, id obj) {
 static void fill(R r, double R_, double G, double B, double A) { MSG0(void, cx_color(R_, G, B, A), "setFill"); NSRectFill(r); }
 
 /* ================================================================ NSPopUpButton */
-typedef struct pstate { struct pstate *next; id obj, menu; i64 sel; BOOL pulls, alters, uses_item; i64 edge; } pstate_t;
+typedef struct pstate { struct pstate *next; id obj, menu; i64 sel; BOOL pulls, alters, uses_item; i64 edge, align; } pstate_t;
 static pstate_t *g_pb;
 static pstate_t *pb(id o) {
     for (pstate_t *p = g_pb; p; p = p->next) if (p->obj == o) return p;
     pstate_t *p = calloc(1, sizeof *p);
     if (!p) return 0;
-    p->obj = o; p->sel = -1; p->alters = YES; p->uses_item = YES; p->edge = 1;
+    p->obj = o; p->sel = -1; p->alters = YES; p->uses_item = YES; p->edge = 1; p->align = 4;
     p->menu = MSG(id, MSG0(id, (id)kls("NSMenu"), "alloc"), "initWithTitle:", cx_str(""));
     p->next = g_pb; g_pb = p;
     return p;
@@ -315,9 +315,10 @@ static void pb_draw(id self, SEL c, R dirty) {
     BOOL on = enabled(self);
     double h = b.h > 26 ? 22 : b.h - 2, y = b.y + (b.h - h) / 2;
     R box = {b.x + 1, y, b.w - 2, h};
-    fill(box, 1, 1, 1, 1);
-    MSG0(void, cx_color(0, 0, 0, 0.22), "setFill");
-    NSFrameRect(box);
+    /* mesma moldura do botão de apertar (appkit.c, K_BUTTON): retângulo arredondado claro com contorno discreto */
+    id rr = ((id (*)(id, SEL, R, double, double))objc_msgSend)((id)kls("NSBezierPath"), sl("bezierPathWithRoundedRect:xRadius:yRadius:"), box, 6.0, 6.0);
+    MSG0(void, cx_color(1, 1, 1, 1), "setFill"); MSG0(void, rr, "fill");
+    MSG0(void, cx_color(0, 0, 0, 0.19), "setStroke"); MSG0(void, rr, "stroke");
     pstate_t *p = pb(self);
     id font = ctl_font(self);
     id a = attrs(font, 0.1, 0.1, 0.1, on ? 1 : 0.4);
@@ -326,7 +327,7 @@ static void pb_draw(id self, SEL c, R dirty) {
     BOOL flipped = MSG0(BOOL, self, "isFlipped");
     double ty = flipped ? y + (h - ts.h) / 2 : y + (h - ts.h) / 2;
     /* corta o título antes das setas */
-    double room = box.w - 30;
+    double room = box.w - 32;
     if (ts.w > room) {
         const char *s = cx_cstr(t);
         size_t n = strlen(s);
@@ -340,16 +341,30 @@ static void pb_draw(id self, SEL c, R dirty) {
             if (m_size(t, a).w <= room) break;
         }
     }
-    m_draw_at(t, (P){box.x + 8, ty}, a);
-    /* setas: ⌃⌄ no pop-up, ⌄ no pull-down */
-    fill((R){box.x + box.w - 20, box.y + 3, 17, box.h - 6}, 0.0, 0.40, 0.86, on ? 1 : 0.35);
-    id aw = attrs(MSG(id, (id)kls("NSFont"), "systemFontOfSize:", 9.0), 1, 1, 1, 1);
-    if (p->pulls) m_draw_at(cx_str("\xE2\x96\xBE"), (P){box.x + box.w - 16, box.y + (box.h - 12) / 2}, aw);
-    else {
-        m_draw_at(cx_str("\xE2\x96\xB4"), (P){box.x + box.w - 16, flipped ? box.y + 2 : box.y + box.h / 2 - 1}, aw);
-        m_draw_at(cx_str("\xE2\x96\xBE"), (P){box.x + box.w - 16, flipped ? box.y + box.h / 2 - 1 : box.y + 2}, aw);
+    /* alinhamento do título (NSTextAlignment do macOS: 0 esquerda, 1 direita, 2 centro, 4 natural) */
+    double tw = m_size(t, a).w, tx = box.x + 8;
+    if (p->align == 2) tx = box.x + (box.w - 16 - tw) / 2;
+    else if (p->align == 1) tx = box.x + box.w - 24 - tw;
+    if (tx < box.x + 8) tx = box.x + 8;
+    m_draw_at(t, (P){tx, ty}, a);
+    /* setas na cor do texto: ⌄ no pull-down, ⌃⌄ no pop-up */
+    double ax = box.x + box.w - 16, cy = box.y + box.h / 2, d = flipped ? 1 : -1;
+    MSG0(void, cx_color(0.1, 0.1, 0.1, on ? 0.85 : 0.35), "setStroke");
+    id ar = MSG0(id, (id)kls("NSBezierPath"), "bezierPath");
+    MSG(void, ar, "setLineWidth:", 1.5);
+    if (p->pulls) {
+        MSG(void, ar, "moveToPoint:", (P){ax, cy - 1.5 * d}); MSG(void, ar, "lineToPoint:", (P){ax + 3.5, cy + 2 * d});
+        MSG(void, ar, "lineToPoint:", (P){ax + 7, cy - 1.5 * d});
+    } else {
+        MSG(void, ar, "moveToPoint:", (P){ax, cy - 2 * d}); MSG(void, ar, "lineToPoint:", (P){ax + 3, cy - 5 * d});
+        MSG(void, ar, "lineToPoint:", (P){ax + 6, cy - 2 * d});
+        MSG(void, ar, "moveToPoint:", (P){ax, cy + 2 * d}); MSG(void, ar, "lineToPoint:", (P){ax + 3, cy + 5 * d});
+        MSG(void, ar, "lineToPoint:", (P){ax + 6, cy + 2 * d});
     }
+    MSG0(void, ar, "stroke");
 }
+static i64 pb_align(id self, SEL c) { (void)c; return pb(self)->align; }
+static void pb_set_align(id self, SEL c, i64 al) { (void)c; pb(self)->align = al; redraw(self); }
 static S pb_intrinsic(id self, SEL c) {
     (void)c;
     id a = attrs(ctl_font(self), 0, 0, 0, 1);
@@ -589,6 +604,7 @@ void cx_appkit_controls_init(void) {
         ADD(pbc, "menu", pb_menu); ADD(pbc, "setMenu:", pb_set_menu); ADD(pbc, "pullsDown", pb_pulls); ADD(pbc, "setPullsDown:", pb_set_pulls);
         ADD(pbc, "autoenablesItems", pb_autoen); ADD(pbc, "setAutoenablesItems:", pb_set_autoen);
         ADD(pbc, "preferredEdge", pb_edge); ADD(pbc, "setPreferredEdge:", pb_set_edge);
+        ADD(pbc, "alignment", pb_align); ADD(pbc, "setAlignment:", pb_set_align);
         ADD(pbc, "altersStateOfSelectedItem", pb_alters); ADD(pbc, "setAltersStateOfSelectedItem:", pb_set_alters);
         ADD(pbc, "usesItemFromMenu", pb_uses_item); ADD(pbc, "setUsesItemFromMenu:", pb_set_uses_item);
         ADD(pbc, "addItemWithTitle:", pb_add_title); ADD(pbc, "addItemsWithTitles:", pb_add_titles);
