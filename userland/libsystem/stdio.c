@@ -157,7 +157,7 @@ int ungetc(int c, FILE *f) {
     f->ubk[f->nub++] = (u8)c; f->eof = 0; f->_flags &= ~0x20;
     return (u8)c;
 }
-/* para o stdio largo (fgetwc/fputwc/ungetwc em vscode_libc.c): marca o erro do fluxo, como o __SERR do macOS */
+/* para o stdio largo (fgetwc/fputwc/ungetwc em libc_wstdio.c): marca o erro do fluxo, como o __SERR do macOS */
 void cx_stdio_seterr(FILE *f) { f->err = 1; f->_flags |= 0x40; }
 
 /* usados pelos macros do <stdio.h> do macOS (__sgetc/__sputc) */
