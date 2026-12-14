@@ -209,6 +209,14 @@ int main(int argc, char **argv) {
         [p removeObserver:a forKeyPath:@"sobrenome" context:(void *)1];
         p.sobrenome = @"Melo";
         [p removeObserver:a forKeyPath:@"sobrenome" context:(void *)2];
+        printf("14 ordem com dois Prior e um dependente\n");
+        [p addObserver:a forKeyPath:@"nome" options:NSKeyValueObservingOptionPrior context:(void *)1];
+        [p addObserver:b forKeyPath:@"nomeCompleto" options:NSKeyValueObservingOptionPrior context:(void *)2];
+        [p addObserver:b forKeyPath:@"nome" options:NSKeyValueObservingOptionPrior | NSKeyValueObservingOptionNew context:(void *)3];
+        p.nome = @"Gil";
+        [p removeObserver:a forKeyPath:@"nome"];
+        [p removeObserver:b forKeyPath:@"nome"];
+        [p removeObserver:b forKeyPath:@"nomeCompleto"];
         printf("fim\n");
     }
     return 0;
