@@ -554,7 +554,7 @@ typedef struct {
     char id[64];
     char cls[4][48];
     int ncls;
-    struct { char name[32]; char val[64]; char op; } at[3];
+    struct { char name[48]; const char *val; char op, ci; } at[6];   /* val: no sel_pool, sem limite de tamanho */
     int nat;
     int pseudo[4];      /* 1 first-child, 2 last-child, 3 checked, 4 disabled, 5 empty, 6 nth-child, 7 only-child */
     int nth_a[4], nth_b[4];
@@ -566,6 +566,8 @@ typedef struct { csimple parts[12]; char comb[12]; int n; } cselector;   /* comb
 
 static csimple not_pool[8];
 static int not_used;
+static char sel_pool[16384];   /* valores de atributo dos seletores da última análise (como not_pool) */
+static int sel_pool_used;
 
 static const char *parse_ident(const char *s, char *out, int cap) {
     int k = 0;
@@ -591,7 +593,7 @@ static const char *parse_simple(const char *s, csimple *c, bool *ok) {
         else if (*s == '[') {
             s++;
             while (*s == ' ') s++;
-            if (c->nat >= 3) { *ok = false; return s; }
+            if (c->nat >= 6) { *ok = false; return s; }
             typeof(c->at[0]) *a = &c->at[c->nat++];
             s = parse_ident(s, a->name, sizeof a->name);
             for (char *q = a->name; *q; q++) *q = (char)tolower((u8)*q);
@@ -601,13 +603,23 @@ static const char *parse_simple(const char *s, csimple *c, bool *ok) {
             else if (*s && s[1] == '=' && strchr("^$*~|", *s)) { a->op = *s; s += 2; }
             if (a->op) {
                 while (*s == ' ') s++;
-                int k = 0;
+                char *dst = sel_pool + sel_pool_used;
+                int k = 0, room = (int)sizeof sel_pool - sel_pool_used - 1;
                 if (*s == '"' || *s == '\'') {
                     char q = *s++;
-                    while (*s && *s != q) { if (k < 63) a->val[k++] = *s; s++; }
+                    while (*s && *s != q) {
+                        char ch = *s++;
+                        if (ch == '\\' && *s) ch = *s++;   /* escape CSS simples: \" e \\ */
+                        if (k < room) dst[k++] = ch;
+                    }
                     if (*s) s++;
-                } else while (*s && *s != ']' && *s != ' ') { if (k < 63) a->val[k++] = *s; s++; }
-                a->val[k] = 0;
+                } else while (*s && *s != ']' && *s != ' ') { if (k < room) dst[k++] = *s; s++; }
+                if (room < 0) { *ok = false; return s; }
+                dst[k] = 0;
+                a->val = dst;
+                sel_pool_used += k + 1;
+                while (*s == ' ') s++;
+                if ((*s == 'i' || *s == 'I' || *s == 's' || *s == 'S') && (s[1] == ']' || s[1] == ' ')) { a->ci = (*s == 'i' || *s == 'I'); s++; }   /* flags [a=b i] */
             }
             while (*s == ' ') s++;
             if (*s != ']') { *ok = false; return s; }
@@ -688,12 +700,12 @@ static bool match_simple(csimple *c, node_t *n) {
     for (int i = 0; i < c->nat; i++) {
         const char *v = node_attr(n, c->at[i].name);
         if (!v) return false;
-        const char *w = c->at[i].val;
+        const char *w = c->at[i].val ? c->at[i].val : "";
         int vl = (int)strlen(v), wl = (int)strlen(w);
         switch (c->at[i].op) {
-        case '=': if (strcmp(v, w)) return false; break;
-        case '^': if (strncmp(v, w, (usize)wl)) return false; break;
-        case '$': if (vl < wl || strcmp(v + vl - wl, w)) return false; break;
+        case '=': if (c->at[i].ci ? strcasecmp(v, w) : strcmp(v, w)) return false; break;
+        case '^': if (c->at[i].ci ? strncasecmp(v, w, (usize)wl) : strncmp(v, w, (usize)wl)) return false; break;
+        case '$': if (vl < wl || (c->at[i].ci ? strcasecmp(v + vl - wl, w) : strcmp(v + vl - wl, w))) return false; break;
         case '*': if (!strstr(v, w)) return false; break;
         case '~': {
             bool f = false;
@@ -748,6 +760,7 @@ typedef struct { cselector *sel; int n; } cselist;
 
 static int parse_selectors(const char *s, cselector *out, int max) {
     not_used = 0;
+    sel_pool_used = 0;
     int n = 0;
     while (*s) {
         while (*s == ' ' || *s == '\t' || *s == '\n') s++;
@@ -2010,6 +2023,28 @@ static doc_t *doc_for(js_page_t *p, node_t *n) {
     return p->doc;
 }
 
+static jsv attr_node(js_page_t *p, jsv owner, const char *name, const char *value);
+
+/* NamedNodeMap.getNamedItem(name) / item(i) sobre o vetor de Attr de element.attributes */
+NATIVE(nnm_item) {
+    UNUSED_ARGS;
+    if (!jv_isobj(thisv)) return JS_NULL;
+    jsobj *a = jv_o(thisv);
+    if (a->cls != CL_DATASET || a->u.host.extra != JS_TRUE) return JS_NULL;
+    node_t *n = a->u.host.node;
+    js_page_t *p = a->u.host.page;
+    if (self->u.nat.magic == 1) {
+        double i = js_tonum(ARG(0));
+        if (js_pending()) return JS_EXC;
+        return i >= 0 && i < n->nattrs ? attr_node(p, jv_obj(wrap(p, n)), n->attrs[(int)i].name, n->attrs[(int)i].value) : JS_NULL;
+    }
+    jsstr *k = js_tostr(ARG(0));
+    if (!k) return JS_EXC;
+    for (int i = 0; i < n->nattrs; i++)
+        if (!strcasecmp(n->attrs[i].name, k->d)) return attr_node(p, jv_obj(wrap(p, n)), n->attrs[i].name, n->attrs[i].value);
+    return JS_NULL;
+}
+
 static jsv node_get(jsobj *o, jsstr *k, bool *found) {
     js_page_t *p = o->u.host.page;
     node_t *n = o->u.host.node;
@@ -2184,13 +2219,8 @@ static jsv node_get(jsobj *o, jsstr *k, bool *found) {
     if (keyis(k, "scrollTop") || keyis(k, "scrollLeft")) return jv_int(0);
     if (keyis(k, "tabIndex")) { const char *v = node_attr(n, "tabindex"); return jv_int(v ? atoi(v) : -1); }
     if (keyis(k, "attributes")) {
-        jsobj *a = js_newarr(0);
-        for (int i = 0; i < n->nattrs; i++) {
-            jsobj *at = js_newobj(p->realm->p_object);
-            js_defprop(at, A[A_name], jv_str(js_strz(n->attrs[i].name)), 0);
-            js_defprop(at, A[A_value], jv_str(js_strz(n->attrs[i].value)), 0);
-            js_arr_push(a, jv_obj(at));
-        }
+        jsobj *a = mkhost(p, CL_DATASET, p->realm->p_nnm ? p->realm->p_nnm : p->realm->p_object, n);
+        a->u.host.extra = JS_TRUE;
         return jv_obj(a);
     }
     for (int i = 0; bool_attrs[i]; i++) if (keyis(k, bool_attrs[i])) return jv_bool(node_attr(n, bool_attrs[i]) != NULL);
@@ -2494,7 +2524,30 @@ static void data_attr_name(jsstr *k, char *out, int cap) {
     out[j] = 0;
 }
 
+/* element.attributes: NamedNodeMap vivo (CL_DATASET com extra = true), sempre o estado atual do nó */
+static jsv attrs_get(jsobj *o, jsstr *k, bool *found) {
+    node_t *n = o->u.host.node;
+    js_page_t *p = o->u.host.page;
+    *found = true;
+    if (keyis(k, "length")) return jv_int(n->nattrs);
+    bool num = k->len > 0 && k->len < 10;
+    for (u32 i = 0; i < k->len && num; i++) num = k->d[i] >= '0' && k->d[i] <= '9';
+    if (num) {
+        int i = atoi(k->d);
+        if (i < n->nattrs) return attr_node(p, jv_obj(wrap(p, n)), n->attrs[i].name, n->attrs[i].value);
+        *found = false;
+        return JS_UNDEF;
+    }
+    if (!js_findprop(o->proto, k, NULL)) {
+        const char *v = node_attr(n, k->d);
+        if (v) return attr_node(p, jv_obj(wrap(p, n)), k->d, v);
+    }
+    *found = false;
+    return JS_UNDEF;
+}
+
 static jsv dataset_get(jsobj *o, jsstr *k, bool *found) {
+    if (o->u.host.extra == JS_TRUE) return attrs_get(o, k, found);
     char an[96];
     data_attr_name(k, an, sizeof an);
     const char *v = node_attr(o->u.host.node, an);
@@ -3009,13 +3062,35 @@ NATIVE(nd_haschild) {
     return jv_bool(n->first != NULL);
 }
 
+static jsv attr_node(js_page_t *p, jsv owner, const char *name, const char *value) {
+    jsobj *at = js_newobj(p->realm->p_object);
+    jsv nm = jv_str(js_strz(name));
+    js_defprop(at, A[A_name], nm, 0);
+    js_defprop(at, A[A_value], jv_str(js_strz(value)), 0);
+    js_defn(at, "localName", nm, 0);
+    js_defn(at, "nodeName", nm, 0);
+    js_defn(at, "nodeValue", jv_str(js_strz(value)), 0);
+    js_defn(at, "nodeType", jv_int(2), 0);
+    js_defn(at, "specified", JS_TRUE, 0);
+    js_defn(at, "namespaceURI", JS_NULL, 0);
+    js_defn(at, "prefix", JS_NULL, 0);
+    js_defn(at, "ownerElement", owner, 0);
+    return jv_obj(at);
+}
+
 NATIVE(el_attr) {
     UNUSED_ARGS;
     js_page_t *p = page_of(thisv);
     node_t *n = this_node(thisv, "getAttribute");
     if (!n) return JS_EXC;
     if (n->type != N_ELEM) return JS_NULL;
-    jsstr *k = js_tostr(ARG(0));
+    jsv key = ARG(0);
+    if (self->u.nat.magic == 6 || self->u.nat.magic == 7) {   /* setAttributeNode / removeAttributeNode (Attr) */
+        if (!jv_isobj(key)) return js_throw_err(E_TYPE, "O argumento não é um Attr");
+        key = js_getn(key, "name");
+        if (key == JS_EXC) return JS_EXC;
+    }
+    jsstr *k = js_tostr(key);
     if (!k) return JS_EXC;
     char low[64];
     int i = 0;
@@ -3038,6 +3113,27 @@ NATIVE(el_attr) {
     }
     case 2: remove_attr(p, n, low); return JS_UNDEF;
     case 3: return jv_bool(node_attr(n, low) != NULL);
+    case 5: {   /* getAttributeNode: um Attr com o estado de agora (o mOS não guarda nós de atributo vivos) */
+        const char *v = node_attr(n, low);
+        return v ? attr_node(p, thisv, low, v) : JS_NULL;
+    }
+    case 6: {   /* setAttributeNode: devolve o Attr substituído ou null */
+        const char *old = node_attr(n, low);
+        jsv prev = old ? attr_node(p, thisv, low, old) : JS_NULL;
+        jsv v = js_getn(ARG(0), "value");
+        if (v == JS_EXC) return JS_EXC;
+        jsstr *vs = js_tostr(v);
+        if (!vs) return JS_EXC;
+        set_attr(p, n, low, vs->d, (int)vs->len);
+        js_setn(ARG(0), "ownerElement", thisv);
+        return prev;
+    }
+    case 7: {
+        if (!node_attr(n, low)) return js_throw_err(E_TYPE, "NotFoundError: o atributo não pertence a este elemento");
+        remove_attr(p, n, low);
+        js_setn(ARG(0), "ownerElement", JS_NULL);
+        return ARG(0);
+    }
     case 4: {
         bool on = argc > 1 ? js_truthy(argv[1]) : node_attr(n, low) == NULL;
         if (on) set_attr(p, n, low, "", 0); else remove_attr(p, n, low);
@@ -3641,6 +3737,61 @@ static void html_ifaces(jsrealm *r, jsobj *g, jsobj *ep) {
     }
 }
 
+/* window.matchMedia (CSSOM View): MediaQueryList com matches avaliado na hora pelo mesmo avaliador do @media.
+ * O mOS não reavalia as consultas quando a janela muda de tamanho, então "change" nunca dispara. */
+NATIVE(mql_matches) {
+    UNUSED_ARGS;
+    jsv m = js_getn(thisv, "media");
+    TRYV(m);
+    jsstr *q = js_tostr(m);
+    if (!q) return JS_EXC;
+    js_page_t *p = cur_page();
+    int vw = p && p->vw ? p->vw : 1024;
+    if (!strcmp(q->d, "not all")) return JS_FALSE;
+    return jv_bool(css_media_ok(q->d, vw));
+}
+
+NATIVE(mql_listen) {   /* addListener/removeListener/addEventListener/removeEventListener: aceitos, nunca disparam */
+    UNUSED_ARGS;
+    return JS_UNDEF;
+}
+
+NATIVE(mql_dispatch) { UNUSED_ARGS; return JS_TRUE; }
+
+NATIVE(w_matchmedia) {
+    UNUSED_ARGS;
+    if (argc < 1) return js_throw_err(E_TYPE, "matchMedia: 1 argumento exigido");
+    jsstr *q = js_tostr(ARG(0));
+    if (!q) return JS_EXC;
+    static jsobj *mql_proto;
+    static jsrealm *mql_realm;
+    if (!mql_proto || mql_realm != J.realm) {
+        mql_proto = js_newobj(J.realm->p_object);
+        mql_realm = J.realm;
+        js_defaccessor(mql_proto, js_intern("matches", -1), jv_obj(js_newnative(mql_matches, "get matches", 0, 0)), JS_HOLE, PF_NOENUM);
+        static const char *ls[] = {"addListener", "removeListener", "addEventListener", "removeEventListener"};
+        for (int i = 0; i < 4; i++) js_defnative(mql_proto, ls[i], mql_listen, i < 2 ? 1 : 2, i);
+        js_defnative(mql_proto, "dispatchEvent", mql_dispatch, 1, 0);
+        js_defprop(mql_proto, A[A_sym_toStringTag], jv_str(js_strz("MediaQueryList")), PF_NOENUM | PF_RO);
+        js_defn(J.realm->global, "MediaQueryList", jv_obj(js_newctor(mql_dispatch, "MediaQueryList", 0, mql_proto)), PF_NOENUM);   /* mantém o protótipo vivo */
+    }
+    /* serialização: espaços repetidos viram um, como o CSSOM */
+    sbuf_t sb = {0};
+    bool sp = false;
+    for (u32 i = 0; i < q->len; i++) {
+        char c = q->d[i];
+        if (c == ' ' || c == '\t' || c == '\n') { sp = sb.len > 0; continue; }
+        if (sp) { sb_puts(&sb, " "); sp = false; }
+        char t[2] = {c, 0};
+        sb_puts(&sb, t);
+    }
+    jsobj *o = js_newobj(mql_proto);
+    js_defn(o, "media", jv_str(js_strn(sb.p ? sb.p : "", sb.len)), 0);
+    js_defn(o, "onchange", JS_NULL, 0);
+    sb_free(&sb);
+    return jv_obj(o);
+}
+
 void js_dom_init(jsrealm *r) {
     js_page_t *p = r->page;
     jsobj *g = r->global, *op = r->p_object;
@@ -3674,6 +3825,9 @@ void js_dom_init(jsrealm *r) {
     js_defnative(ep, "removeAttribute", el_attr, 1, 2);
     js_defnative(ep, "hasAttribute", el_attr, 1, 3);
     js_defnative(ep, "toggleAttribute", el_attr, 1, 4);
+    js_defnative(ep, "getAttributeNode", el_attr, 1, 5);
+    js_defnative(ep, "setAttributeNode", el_attr, 1, 6);
+    js_defnative(ep, "removeAttributeNode", el_attr, 1, 7);
     js_defnative(ep, "matches", el_matches, 1, 0);
     js_defnative(ep, "closest", el_matches, 1, 1);
     js_defnative(ep, "getBoundingClientRect", el_rect, 0, 0);
@@ -3733,6 +3887,15 @@ void js_dom_init(jsrealm *r) {
     elc->is_class = 0;
     js_defn(g, "Element", jv_obj(elc), PF_NOENUM);
     html_ifaces(r, g, ep);
+    /* NamedNodeMap de element.attributes */
+    r->p_nnm = js_newobj(r->p_object);
+    js_defnative(r->p_nnm, "getNamedItem", nnm_item, 1, 0);
+    js_defnative(r->p_nnm, "item", nnm_item, 1, 1);
+    js_defprop(r->p_nnm, A[A_sym_iterator], js_getn(jv_obj(r->p_array), "values"), PF_NOENUM);
+    js_defprop(r->p_nnm, A[A_sym_toStringTag], jv_str(js_strz("NamedNodeMap")), PF_NOENUM | PF_RO);
+    jsobj *nnmc = js_newctor(w_noop, "NamedNodeMap", 0, r->p_nnm);
+    nnmc->is_class = 0;
+    js_defn(g, "NamedNodeMap", jv_obj(nnmc), PF_NOENUM);
     /* HTMLImageElement / Image */
     js_defnative(r->p_img, "decode", img_decode, 0, 0);
     jsobj *imgk = js_newctor(img_ctor, "Image", 0, r->p_img);
@@ -3787,6 +3950,7 @@ void js_dom_init(jsrealm *r) {
     js_defnative(g, "scroll", w_scrollto, 2, 0);
     js_defnative(g, "scrollBy", w_scrollto, 2, 1);
     js_defnative(g, "getComputedStyle", w_computed, 1, 0);
+    js_defnative(g, "matchMedia", w_matchmedia, 1, 0);
     js_defnative(g, "btoa", w_btoa, 1, 0);
     js_defnative(g, "atob", w_atob, 1, 0);
     js_defnative(g, "focus", w_noop, 0, 0);

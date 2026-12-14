@@ -3,7 +3,7 @@
 #include "js_int.h"
 
 enum { R_CHAR, R_ANY, R_CLASS, R_SPLIT, R_JMP, R_SAVE, R_MATCH, R_BOL, R_EOL, R_WORDB, R_NWORDB, R_BACKREF,
-       R_LOOK, R_MARK, R_CHECK, R_FAIL };
+       R_LOOK, R_MARK, R_CHECK, R_FAIL, R_CINIT, R_CBOUND, R_CLOOP, R_CINC };
 
 typedef struct { u8 op, neg, behind, pad; int x, y; } rxins;
 typedef struct { u32 *r; int n; bool neg; } rxclass;
@@ -491,7 +491,21 @@ static void gen(rxparse *P, rxnode *n) {
     case X_REPEAT: {
         rxnode *k = n->kids[0];
         int mn = n->min, mx = n->max;
-        if (mn > 1000 || mx > 1000) { perr(P, "Quantificador grande demais"); return; }
+        /* repetição contada (ECMA-262 22.2.2.3.1 RepeatMatcher) para limites grandes ou corpo grande: um contador de
+         * iterações e a posição do início da iteração, restaurados no backtracking, em vez de copiar o corpo */
+        if (mn > 8 || mx > 8) {
+            if (mn > 1000000000 || (mx >= 0 && mx < mn)) { perr(P, "Quantificador inválido"); return; }
+            int c = P->p->ncounters;
+            P->p->ncounters += 2;
+            emit(P, R_CINIT, c, mn);
+            emit(P, R_CBOUND, mx, n->greedy);
+            int L = emit(P, R_CLOOP, c, 0);
+            gen(P, k);
+            emit(P, R_CINC, c, mn);
+            emit(P, R_JMP, L, 0);
+            P->p->code[L].y = P->p->ncode;
+            break;
+        }
         for (int i = 0; i < mn; i++) gen(P, k);
         if (mx < 0) {
             int cnt = P->p->ncounters++;
@@ -504,7 +518,7 @@ static void gen(rxparse *P, rxnode *n) {
             if (n->greedy) { P->p->code[L].x = L + 1; P->p->code[L].y = out; }
             else { P->p->code[L].x = out; P->p->code[L].y = L + 1; }
         } else {
-            int splits[1001], ns = 0;
+            int splits[16], ns = 0;
             for (int i = mn; i < mx; i++) {
                 int s = emit(P, R_SPLIT, 0, 0);
                 splits[ns++] = s;
@@ -703,6 +717,29 @@ static int run(rxvm *V, int pc, int sp, int *caps, int *cnt, int target, int dep
             break;
         case R_CHECK:
             if (cnt[in->x] == sp) goto fail;
+            pc++;
+            break;
+        case R_CINIT:   /* x: contador (x = iterações, x+1 = início da iteração); y: mínimo */
+            if (!push(V, 2, in->x, cnt[in->x]) || !push(V, 2, in->x + 1, cnt[in->x + 1])) return -1;
+            cnt[in->x] = 0;
+            cnt[in->x + 1] = -1;
+            pc += 2;      /* R_CBOUND só guarda o máximo e a gula */
+            break;
+        case R_CLOOP: {
+            rxins *ini = &p->code[pc - 2], *bnd = &p->code[pc - 1];
+            int c = in->x, n = cnt[c], mn = ini->y, mx = bnd->x;
+            if (!push(V, 2, c + 1, cnt[c + 1])) return -1;
+            cnt[c + 1] = sp;
+            if (n < mn) { pc++; break; }
+            if (mx >= 0 && n >= mx) { pc = in->y; break; }
+            if (bnd->y) { if (!push(V, 0, in->y, sp)) return -1; pc++; }
+            else { if (!push(V, 0, pc + 1, sp)) return -1; pc = in->y; }
+            break;
+        }
+        case R_CINC:    /* fim de uma iteração: vazia depois do mínimo não conta (evita laço infinito) */
+            if (cnt[in->x] >= in->y && cnt[in->x + 1] == sp) goto fail;
+            if (!push(V, 2, in->x, cnt[in->x])) return -1;
+            cnt[in->x]++;
             pc++;
             break;
         case R_MATCH:

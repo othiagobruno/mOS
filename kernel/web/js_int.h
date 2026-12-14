@@ -258,6 +258,7 @@ typedef struct jsrealm {
     int ntag;
     jsobj *p_worker, *p_bchannel, *p_sharedworker;   /* web_worker.c */
     jsobj *p_mutobs, *p_mutrec, *p_resizeobs, *p_interobs, *p_domrect;   /* web_obs.c */
+    jsobj *p_nnm;                                                         /* NamedNodeMap (js_dom.c) */
     jsobj *p_msgport, *p_msgchannel, *p_msgevent, *p_cryptokey;   /* web_plat.c, web_crypto.c */
     jsobj *p_headers, *p_formdata, *p_request, *p_abortsig, *p_abortctl, *p_xhrup;   /* web_fetch.c */
     jsobj *p_blob, *p_file, *p_freader, *p_progress, *p_url, *p_usp, *p_imgbitmap, *p_offcanvas;   /* web_blob.c, web_url.c */
