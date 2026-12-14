@@ -197,6 +197,13 @@ u8 *host_read_file(const char *path, size_t *n) {
     u8 *b = malloc(len + 1); *n = fread(b, 1, len, f); b[*n] = 0; fclose(f);
     return b;
 }
+int host_append_file(const char *path, const char *t) {
+    FILE *f = fopen(path, "ab");
+    if (!f) return -1;
+    fputs(t, f);
+    fclose(f);
+    return 0;
+}
 int host_printf(const char *fmt, ...) {
     va_list ap; va_start(ap, fmt); int r = vprintf(fmt, ap); va_end(ap); fflush(stdout); return r;
 }

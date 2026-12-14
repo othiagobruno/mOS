@@ -4,6 +4,7 @@
  * e conteúdo em grupos arredondados de linhas: rótulo à esquerda, controle à direita.
  * Tudo aqui altera ou mostra o estado real do sistema (rede, Wi-Fi, Bluetooth, som, tema...). */
 #include "apps.h"
+#include "senhas.h"
 #include "net.h"
 #include "wifi.h"
 #include "account.h"
@@ -1756,6 +1757,7 @@ static void paint_users(void) {
     if (ui_button(U, UI_ID, rect_make(bx - 140, Y - 6, 140, 26), hp ? "Alterar Senha" : "Definir Senha", true) || go2) {
         if (strcmp(np1, np2)) strcpy(err, "As senhas novas não coincidem.");
         else if (account_set_password(name, oldp, np1, err, sizeof err)) {
+            if (!strcmp(name, account_current())) senhas_trocar_senha(oldp, np1);   /* cofre do Senhas com a chave nova */
             notify(np1[0] ? "Senha alterada" : "Senha removida", fn[0] ? fn : name);
             err[0] = 0;
         }

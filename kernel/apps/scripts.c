@@ -5,6 +5,7 @@
 #include "js.h"
 #include "crypto.h"
 #include "account.h"
+#include "senhas.h"
 
 extern app_t app_script, app_senhas;
 
@@ -241,7 +242,7 @@ static int totp_code(const char *secret, int *left) {
     return (int)(bin % 1000000);
 }
 
-static void derive(const char *pw) {
+static void derive_key(const char *pw, u8 out[32]) {
     /* derivação lenta: 20 000 rodadas de SHA-256 sobre (sal ‖ senha ‖ anterior) */
     u8 h[32] = {0};
     char salt[64];
@@ -254,14 +255,14 @@ static void derive(const char *pw) {
         sha256_update(&c, h, 32);
         sha256_final(&c, h);
     }
-    memcpy(S.key, h, 32);
+    memcpy(out, h, 32);
     secure_zero(h, 32);
 }
-static void pw_save(void) {
-    if (!S.unlocked) return;
+static void derive(const char *pw) { derive_key(pw, S.key); }
+static void pw_save_with(const u8 key[32], const pw_t *arr) {
     sbuf_t b = {0};
     for (int i = 0; i < MAXPW; i++) {
-        pw_t *x = &S.p[i];
+        const pw_t *x = &arr[i];
         if (!x->used) continue;
         char a[96], c[96], d[96], t[64];
         kit_field(a, 96, x->site); kit_field(c, 96, x->user); kit_field(d, 96, x->pass); kit_field(t, 64, x->totp);
@@ -275,30 +276,33 @@ static void pw_save(void) {
     memcpy(out, "MOSPW1", 6);
     u8 *nonce = out + 6, *tag = out + 18;
     for (int i = 0; i < 12; i++) nonce[i] = (u8)rand32();
-    chacha20poly1305_seal(S.key, nonce, (const u8 *)"MOSPW1", 6, (const u8 *)(b.p ? b.p : ""), n, out + 34, tag);
+    chacha20poly1305_seal(key, nonce, (const u8 *)"MOSPW1", 6, (const u8 *)(b.p ? b.p : ""), n, out + 34, tag);
     char p[200];
     vfs_write_file(kit_lib("Senhas", "cofre.bin", p, sizeof p), out, 34 + n);
     secure_zero(b.p, b.len);
     sb_free(&b);
     kfree(out);
 }
-/* devolve false se a senha não abre o cofre */
-static bool pw_load(void) {
+static void pw_save(void) { if (S.unlocked) pw_save_with(S.key, S.p); }
+/* devolve false se a chave não abre o cofre */
+static bool pw_load_with(const u8 key[32], pw_t *arr) {
     char p[200];
     vnode_t *v = vfs_lookup(kit_lib("Senhas", "cofre.bin", p, sizeof p));
-    memset(S.p, 0, sizeof S.p);
+    memset(arr, 0, sizeof(pw_t) * MAXPW);
     if (!v || v->size < 34) return true;   /* cofre novo */
+    vfs_ensure(v);
+    if (!v->data) return false;
     if (memcmp(v->data, "MOSPW1", 6)) return false;
     usize n = v->size - 34;
     char *plain = kmalloc(n + 1);
-    if (chacha20poly1305_open(S.key, v->data + 6, (const u8 *)"MOSPW1", 6, v->data + 34, n, (u8 *)plain, v->data + 18)) { kfree(plain); return false; }
+    if (chacha20poly1305_open(key, v->data + 6, (const u8 *)"MOSPW1", 6, v->data + 34, n, (u8 *)plain, v->data + 18)) { kfree(plain); return false; }
     plain[n] = 0;
     char *cur = plain, *ln, *f[8];
     int k = 0;
     while ((ln = kit_line(&cur)) && k < MAXPW) {
         int nf = kit_split(ln, f, 8);
         if (strcmp(f[0], "P") || nf < 7) continue;
-        pw_t *x = &S.p[k++];
+        pw_t *x = &arr[k++];
         x->used = true;
         snprintf(x->site, 96, "%s", f[1]); snprintf(x->user, 96, "%s", f[2]); snprintf(x->pass, 96, "%s", f[3]); snprintf(x->totp, 64, "%s", f[4]);
         x->created = strtol(f[5], NULL, 10);
@@ -309,6 +313,7 @@ static bool pw_load(void) {
     kfree(plain);
     return true;
 }
+static bool pw_load(void) { return pw_load_with(S.key, S.p); }
 static void unlock(const char *pw) {
     if (!account_verify(account_current(), pw)) { S.failed = true; return; }
     derive(pw);
@@ -317,6 +322,148 @@ static void unlock(const char *pw) {
     S.failed = false;
 }
 static void lock(void) { if (S.unlocked) pw_save(); S.unlocked = false; secure_zero(S.key, 32); memset(S.p, 0, sizeof S.p); S.sel = -1; S.lockpw[0] = 0; S.editing = false; }
+
+/* ---------------------------------------------------------------- cofre da sessão (kernel/include/senhas.h)
+ * Como o chaveiro de sessão do macOS: o login (kernel/ui/login.c) entrega a senha da conta, a chave do cofre é
+ * derivada uma vez e fica na memória do kernel até a próxima troca de conta. Com ela, o navegador guarda e preenche
+ * logins sem abrir o app. Ver e editar as senhas no app continua pedindo a senha da conta. */
+static struct { bool open; u8 key[32]; char account[64]; } SK;
+
+void senhas_sessao_abrir(const char *account, const char *password) {
+    secure_zero(SK.key, 32);
+    SK.open = false;
+    if (!account || !password) return;
+    derive_key(password, SK.key);
+    snprintf(SK.account, sizeof SK.account, "%s", account);
+    /* um cofre que existe e não abre com esta chave (senha trocada fora do Ajustes) fica fechado para o navegador */
+    pw_t *tmp = kcalloc(MAXPW, sizeof(pw_t));
+    if (!tmp) { secure_zero(SK.key, 32); return; }
+    SK.open = pw_load_with(SK.key, tmp);
+    secure_zero(tmp, sizeof(pw_t) * MAXPW);
+    kfree(tmp);
+    if (!SK.open) secure_zero(SK.key, 32);
+}
+void senhas_sessao_fechar(void) { secure_zero(SK.key, 32); SK.open = false; SK.account[0] = 0; }
+
+/* a sessão vale só para a conta em que foi aberta; contas sem senha abrem com a senha vazia */
+static bool sess_ready(void) {
+    const char *cur = account_current();
+    if (SK.open && cur && !strcmp(cur, SK.account)) return true;
+    if (cur && account_verify(cur, "")) { senhas_sessao_abrir(cur, ""); return SK.open; }
+    return false;
+}
+bool senhas_sessao_aberta(void) { return sess_ready(); }
+
+/* "https://www.Exemplo.com/login" -> "exemplo.com" */
+static void site_norm(const char *in, char *out, int cap) {
+    const char *p = strstr(in, "://");
+    p = p ? p + 3 : in;
+    const char *at = NULL;
+    for (const char *q = p; *q && *q != '/' && *q != '?' && *q != '#'; q++) if (*q == '@') at = q;
+    if (at) p = at + 1;
+    if (!strncasecmp(p, "www.", 4)) p += 4;
+    int n = 0;
+    for (; *p && *p != '/' && *p != ':' && *p != '?' && *p != '#' && n < cap - 1; p++) out[n++] = (char)tolower((u8)*p);
+    out[n] = 0;
+}
+/* o item serve ao host: mesmo domínio ou um subdomínio dele (login.exemplo.com usa o item de exemplo.com) */
+static bool site_match(const char *item_site, const char *host) {
+    char a[128], h[128];
+    site_norm(item_site, a, sizeof a);
+    site_norm(host, h, sizeof h);
+    if (!a[0] || !h[0]) return false;
+    if (!strcmp(a, h)) return true;
+    usize la = strlen(a), lh = strlen(h);
+    return lh > la && h[lh - la - 1] == '.' && !strcmp(h + lh - la, a);
+}
+
+/* o app aberto e desbloqueado tem a cópia viva: trabalha nela para não ser sobrescrito ao bloquear */
+static pw_t *sess_items(bool *temp) {
+    if (S.unlocked) { *temp = false; return S.p; }
+    if (!sess_ready()) return NULL;
+    pw_t *arr = kcalloc(MAXPW, sizeof(pw_t));
+    if (!arr) return NULL;
+    if (!pw_load_with(SK.key, arr)) { kfree(arr); return NULL; }
+    *temp = true;
+    return arr;
+}
+static void sess_done(pw_t *arr, bool temp, bool changed) {
+    if (changed) { if (temp) pw_save_with(SK.key, arr); else pw_save(); }
+    if (temp) { secure_zero(arr, sizeof(pw_t) * MAXPW); kfree(arr); }
+}
+
+int senhas_status(const char *host, const char *user, const char *pass) {
+    bool temp;
+    pw_t *arr = sess_items(&temp);
+    if (!arr) return SENHAS_FECHADO;
+    int r = SENHAS_NOVO;
+    for (int i = 0; i < MAXPW; i++) {
+        pw_t *x = &arr[i];
+        if (!x->used || !site_match(x->site, host) || strcmp(x->user, user)) continue;
+        r = strcmp(x->pass, pass) ? SENHAS_MUDOU : SENHAS_IGUAL;
+        break;
+    }
+    sess_done(arr, temp, false);
+    return r;
+}
+
+bool senhas_guardar(const char *host, const char *user, const char *pass) {
+    if (!pass || !pass[0] || strlen(pass) >= 96 || strlen(user) >= 96) return false;
+    bool temp;
+    pw_t *arr = sess_items(&temp);
+    if (!arr) return false;
+    pw_t *x = NULL, *free_slot = NULL;
+    for (int i = 0; i < MAXPW; i++) {
+        if (!arr[i].used) { if (!free_slot) free_slot = &arr[i]; continue; }
+        if (site_match(arr[i].site, host) && !strcmp(arr[i].user, user)) { x = &arr[i]; break; }
+    }
+    bool ok = true;
+    if (x) snprintf(x->pass, sizeof x->pass, "%s", pass);
+    else if (free_slot) {
+        memset(free_slot, 0, sizeof *free_slot);
+        free_slot->used = true;
+        site_norm(host, free_slot->site, sizeof free_slot->site);
+        snprintf(free_slot->user, sizeof free_slot->user, "%s", user);
+        snprintf(free_slot->pass, sizeof free_slot->pass, "%s", pass);
+        free_slot->created = kit_now_secs();
+    } else ok = false;   /* cofre cheio */
+    sess_done(arr, temp, ok);
+    return ok;
+}
+
+int senhas_buscar(const char *host, int idx, char *user, int ucap, char *pass, int pcap) {
+    bool temp;
+    pw_t *arr = sess_items(&temp);
+    if (!arr) return 0;
+    int n = 0;
+    for (int i = 0; i < MAXPW; i++) {
+        pw_t *x = &arr[i];
+        if (!x->used || !x->pass[0] || !site_match(x->site, host)) continue;
+        if (n == idx) {
+            if (user) snprintf(user, ucap, "%s", x->user);
+            if (pass) snprintf(pass, pcap, "%s", x->pass);
+        }
+        n++;
+    }
+    sess_done(arr, temp, false);
+    return n;
+}
+
+/* a senha da conta mudou (Ajustes): o cofre é reescrito com a chave nova */
+void senhas_trocar_senha(const char *old_password, const char *new_password) {
+    u8 ko[32], kn[32];
+    derive_key(old_password ? old_password : "", ko);
+    derive_key(new_password ? new_password : "", kn);
+    pw_t *arr = kcalloc(MAXPW, sizeof(pw_t));
+    if (arr && pw_load_with(ko, arr)) {
+        pw_save_with(kn, arr);
+        if (S.unlocked) memcpy(S.key, kn, 32);
+        if (SK.open) memcpy(SK.key, kn, 32);
+        else senhas_sessao_abrir(account_current(), new_password);
+    }
+    if (arr) { secure_zero(arr, sizeof(pw_t) * MAXPW); kfree(arr); }
+    secure_zero(ko, 32); secure_zero(kn, 32);
+}
 
 static void gen_password(char *out, int n) {
     static const char *set = "abcdefghijkmnopqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";

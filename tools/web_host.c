@@ -94,9 +94,11 @@ static void t_js(void) {
 
 int main(void) {
     font_init();
-    t_basico();
-    t_js();
+    /* WEB_HOST_ONLY=<nome>: roda só esse caso (o placar do WPT, uma página salva) */
+    const char *only = getenv("WEB_HOST_ONLY");
+    if (!only) { t_basico(); t_js(); }
     for (int i = 0; i < ncasos; i++) {
+        if (only && strcmp(only, casos[i].name)) continue;
         int f0 = web_host_fail;
         casos[i].fn();
         host_printf("  %-24s %s\n", casos[i].name, web_host_fail == f0 ? "ok" : "FALHOU");

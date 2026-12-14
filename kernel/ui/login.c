@@ -7,6 +7,7 @@
 #include "sysstate.h"
 #include "crypto.h"
 #include "power.h"
+#include "senhas.h"
 
 static bool active;
 static int sel;                 /* conta selecionada */
@@ -100,7 +101,7 @@ static void try_login(void) {
     char n[64], f[96];
     bool hp;
     account_at(sel, n, sizeof n, f, sizeof f, &hp);
-    if (account_verify(n, pw)) { finish_login(n); return; }
+    if (account_verify(n, pw)) { senhas_sessao_abrir(n, pw); finish_login(n); return; }   /* cofre do Senhas da sessão */
     shake_until = timer_ticks() + 450;
     snprintf(msg, sizeof msg, "%s", tr(S_LOGIN_BAD));
     pw[0] = 0; caret = 0;

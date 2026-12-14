@@ -325,6 +325,7 @@ static void paint_senha(void) {
         else {
             char err[96] = {0};
             ok = account_set_password(account_current(), atual, nova, err, sizeof err);
+            if (ok) senhas_trocar_senha(atual, nova);   /* cofre do Senhas com a chave nova */
             snprintf(msg, sizeof msg, "%s", ok ? (nova[0] ? "Senha alterada." : "Senha removida: a conta entra sem senha.") : (err[0] ? err : "Não foi possível alterar a senha."));
         }
         memset(atual, 0, sizeof atual); memset(nova, 0, sizeof nova); memset(conf, 0, sizeof conf);

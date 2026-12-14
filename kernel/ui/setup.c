@@ -21,6 +21,7 @@
 #include "sysstate.h"
 #include "i18n.h"
 #include "crypto.h"
+#include "senhas.h"
 
 enum { FL_MEDIUM, FL_FIRSTBOOT, FL_INSTALLER };
 enum { SC_LANG, SC_KBD, SC_MODE, SC_PERSIST, SC_USER, SC_WELCOME, SC_TARGET, SC_LAYOUT, SC_FORMAT, SC_REVIEW, SC_RUN, SC_DONE, SC_FAIL };
@@ -325,6 +326,7 @@ static void do_create_user(void) {
     if (rng_ok() && !account_password_ok(f_pw1, err, sizeof err)) { snprintf(msg, sizeof msg, "%s", tr(S_ERR_PW_POLICY)); creating = false; return; }
     if (!account_create(u, full, f_pw1, true, err, sizeof err)) { snprintf(msg, sizeof msg, "%s", tr(S_ERR_USER_INVALID)); creating = false; return; }
     account_set_current(u);
+    senhas_sessao_abrir(u, f_pw1);   /* cofre do Senhas da sessão */
     sysprefs_save();
     memset(f_pw1, 0, sizeof f_pw1); memset(f_pw2, 0, sizeof f_pw2);
     creating = false;
