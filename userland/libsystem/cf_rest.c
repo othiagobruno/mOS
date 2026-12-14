@@ -194,4 +194,6 @@ id CFDictionaryCreateMutable(void *alloc, long cap, const void *k, const void *v
 void CFDictionarySetValue(id d, id k, id val);
 /* CFNetworkCopyProxiesForAutoConfigurationScript: cfpac.c (avaliação real com o JavaScriptCore) */
 
-void *CFFileSecurityCopyAccessControlList(void *s) { (void)s; return 0; }
+/* Boolean CFFileSecurityCopyAccessControlList(CFFileSecurityRef, acl_t *): a ACL fica no objeto (cf_onda6.c) */
+u8 cx_cffsec_copy_acl(void *fsec, void **out);
+u8 CFFileSecurityCopyAccessControlList(void *s, void **acl) { return cx_cffsec_copy_acl(s, acl); }

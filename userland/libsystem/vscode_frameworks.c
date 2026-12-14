@@ -415,8 +415,11 @@ OSStatus DisableSecureEventInput(void) {
     return 0;
 }
 u8 IsSecureEventInputEnabled(void) { return g_secure_input > 0; }
-OSStatus TSMSetDocumentProperty(void *doc, u32 tag, u32 size, void *data) { (void)doc; (void)tag; (void)size; (void)data; return 0; }
-OSStatus TSMRemoveDocumentProperty(void *doc, u32 tag) { (void)doc; (void)tag; return 0; }
+/* as propriedades ficam no documento do TSM (hitoolbox_onda6_misc.c, que cria o documento em NewTSMDocument) */
+OSStatus h6_tsm_set_property(void *doc, u32 tag, u32 size, const void *data);
+OSStatus h6_tsm_remove_property(void *doc, u32 tag);
+OSStatus TSMSetDocumentProperty(void *doc, u32 tag, u32 size, void *data) { return h6_tsm_set_property(doc, tag, size, data); }
+OSStatus TSMRemoveDocumentProperty(void *doc, u32 tag) { return h6_tsm_remove_property(doc, tag); }
 u8 LMGetKbdLast(void) { return 0; }
 u8 LMGetKbdType(void) { return 40; /* teclado ANSI genérico */ }
 /* fontes de entrada (TIS): um teclado ABNT2, como o layout padrão do mOS */

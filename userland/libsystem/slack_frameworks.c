@@ -74,20 +74,41 @@ typedef struct { u16 mode; u32 owner, group; u8 has_mode, has_owner, has_group, 
 void *cx_filesecurity_new(void);
 #define FSEC(s) ((cffsec_t *)((u8 *)(s) + 8))
 void *CFFileSecurityCreate(void *alloc) { (void)alloc; return cx_filesecurity_new(); }
-void *CFFileSecurityCreateCopy(void *alloc, void *s) { (void)alloc; return s ? MSG0(void *, (id)s, "copy") : 0; }
+/* o UUID do grupo e a ACL são objetos associados (cf_onda6.c): o copy do NSFileSecurity não os leva */
+u8 CFFileSecurityCopyGroupUUID(void *fsec, id *uuid);
+u8 CFFileSecuritySetGroupUUID(void *fsec, id uuid);
+u8 CFFileSecuritySetAccessControlList(void *fsec, void *acl);
+u8 cx_cffsec_copy_acl(void *fsec, void **out);
+int acl_free(void *p);
+void *CFFileSecurityCreateCopy(void *alloc, void *s) {
+    (void)alloc;
+    if (!s) return 0;
+    void *c = MSG0(void *, (id)s, "copy");
+    if (!c) return 0;
+    id u = 0;
+    if (CFFileSecurityCopyGroupUUID(s, &u) && u) { CFFileSecuritySetGroupUUID(c, u); objc_release(u); }
+    void *a = 0;
+    if (cx_cffsec_copy_acl(s, &a) && a) {
+        CFFileSecuritySetAccessControlList(c, a);
+        if (a != (void *)1 /* kCFFileSecurityRemoveACL */) acl_free(a);
+    }
+    return c;
+}
 u8 CFFileSecurityGetMode(void *s, u16 *mode) { if (!s || !FSEC(s)->has_mode) return 0; if (mode) *mode = FSEC(s)->mode; return 1; }
 u8 CFFileSecuritySetMode(void *s, u16 mode) { if (!s) return 0; FSEC(s)->mode = mode; FSEC(s)->has_mode = 1; return 1; }
 u8 CFFileSecurityGetOwner(void *s, u32 *uid) { if (!s || !FSEC(s)->has_owner) return 0; if (uid) *uid = FSEC(s)->owner; return 1; }
 u8 CFFileSecuritySetOwner(void *s, u32 uid) { if (!s) return 0; FSEC(s)->owner = uid; FSEC(s)->has_owner = 1; return 1; }
 u8 CFFileSecurityGetGroup(void *s, u32 *gid) { if (!s || !FSEC(s)->has_group) return 0; if (gid) *gid = FSEC(s)->group; return 1; }
 u8 CFFileSecuritySetGroup(void *s, u32 gid) { if (!s) return 0; FSEC(s)->group = gid; FSEC(s)->has_group = 1; return 1; }
-/* kCFFileSecurityClearOwner 1, Group 2, Mode 4, OwnerUUID 8 */
+/* kCFFileSecurityClearOwner 1, Group 2, Mode 4, OwnerUUID 8, GroupUUID 16, AccessControlList 32 */
 u8 CFFileSecurityClearProperties(void *s, unsigned long mask) {
     if (!s) return 0;
     if (mask & 1) FSEC(s)->has_owner = 0;
     if (mask & 2) FSEC(s)->has_group = 0;
     if (mask & 4) FSEC(s)->has_mode = 0;
     if (mask & 8) FSEC(s)->has_uuid = 0;
+    if (mask & 16) CFFileSecuritySetGroupUUID(s, 0);
+    if (mask & 32) CFFileSecuritySetAccessControlList(s, 0);
     return 1;
 }
 u64 CFFileSecurityGetTypeID(void) { return 44; }

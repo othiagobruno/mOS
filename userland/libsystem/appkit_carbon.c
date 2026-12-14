@@ -544,7 +544,9 @@ u32 GetCurrentEventKeyModifiers(void) {
 u32 GetCurrentEventButtonState(void) { return (u32)MSG0(u64, (id)kls("NSEvent"), "pressedMouseButtons"); }
 u32 GetCurrentButtonState(void) { return GetCurrentEventButtonState(); }
 u32 GetCurrentKeyModifiers(void) { return GetCurrentEventKeyModifiers(); }
-void *TSMGetActiveDocument(void) { return 0; }
+void *h6_tsm_active_document(void);
+/* o documento ativado por ActivateTSMDocument (hitoolbox_onda6_misc.c); NULL sem nenhum */
+void *TSMGetActiveDocument(void) { return h6_tsm_active_document(); }
 static u32 g_ui_mode, g_ui_opts;
 OSStatus SetSystemUIMode(u32 mode, u32 opts) { g_ui_mode = mode; g_ui_opts = opts; return 0; }   /* a barra e o Dock são do window server */
 void GetSystemUIMode(u32 *mode, u32 *opts) { if (mode) *mode = g_ui_mode; if (opts) *opts = g_ui_opts; }
