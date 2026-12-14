@@ -20,6 +20,12 @@ case "${MOS_ARCH:-x86_64}" in
 esac
 ov="$objc/overlays"
 inc="$objc/sdk/include"
+# o modulemap e o os/log.h vêm da fonte a cada rodada: um sdk/include de um build anterior não tinha as partes de
+# os/workgroup.h no módulo Dispatch, e o Dispatch abaixo não achava o WorkGroup
+if [ -d "$inc" ]; then
+    cp -f "$root/userland/sdk/swift-objc/sdk/module.modulemap" "$inc/module.modulemap"
+    mkdir -p "$inc/os" && cp -f "$root/userland/sdk/swift-objc/sdk/os/log.h" "$inc/os/log.h"
+fi
 res=/tmp/mos-swift-resdir
 OCVER=0.14.0
 OCSHA=161bb7907052a5a4e65356fdc3883ab1df463f1891cc8412166608d88a8d356a
