@@ -342,8 +342,10 @@ void *CGStyleRetain(void *style) { return style ? (void *)objc_retain((id)style)
 void CGStyleRelease(void *style) { if (style) objc_release((id)style); }
 u64 CGStyleGetTypeID(void) { return 0x2AE; }
 /* NULL tira a sombra; um estilo de sombra vira a sombra do estado gráfico (vale até o próximo RestoreGState) */
+static void cg_style_keep(void *c, void *style);   /* cg_spi2.inc: guarda o estilo no contexto (CGGState) */
 void CGContextSetStyle(void *c, void *style) {
     cgstyle_t *st = style_of(style);
+    cg_style_keep(c, style);
     if (!style) { CGContextSetShadowWithColor(c, (CGSize){0, 0}, 0, 0); return; }
     if (!st || st->type != kCGStyleShadow) return;
     if (st->color) CGContextSetShadowWithColor(c, st->off, st->d.shadow.radius, st->color);

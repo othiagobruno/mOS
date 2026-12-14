@@ -61,7 +61,8 @@ void CGContextSetCompositeOperation(void *c, int op) {
     static const u8 map[14] = {16, 17, 0, 18, 19, 20, 21, 22, 23, 24, 25, 26, 0, 27};
     CGContextSetBlendMode(c, op >= 0 && op < 14 ? map[op] : 0);
 }
-void CGContextSetStyle(void *c, void *style) {
+/* a parte do CGContextSetStyle (cg_spi.inc) que guarda o estilo para o CGContextCopyTopGState */
+static void cg_style_keep(void *c, void *style) {
     cgobj_t *o = bm(c);
     if (!o || o->style == style) return;
     if (style) objc_retain((id)style);
