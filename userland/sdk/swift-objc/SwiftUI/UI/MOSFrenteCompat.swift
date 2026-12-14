@@ -2844,10 +2844,42 @@ public struct PPTTestCase {
     }
 }
 
+/// Os tratadores registrados por `View.onTest`, pelo nome do teste. O `runTest(_:options:)` do `NSHostingView` e do
+/// `NSHostingController` roda o tratador daqui.
+enum _MOSPPTRegistro {
+    nonisolated(unsafe) static var tratadores: [String: (PPTTestCase) -> ()] = [:]
+
+    static func rodar(_ nome: String, _ opcoes: [AnyHashable: Any]) {
+        let caso = PPTTestCase(nome: PPTTestCase.Name(nome), parametros: opcoes)
+        guard let tratador = tratadores[nome] else {
+            caso._registrar("sem tratador registrado por onTest")
+            return
+        }
+        tratador(caso)
+    }
+}
+
+extension NSHostingView {
+    /// Roda o teste `name` registrado por `View.onTest` na hierarquia, com `options` como parâmetros do caso.
+    public func runTest(_ name: String, options: [AnyHashable: Any]) { _MOSPPTRegistro.rodar(name, options) }
+}
+
+extension NSHostingController {
+    /// Roda o teste `name` registrado por `View.onTest` na hierarquia, com `options` como parâmetros do caso.
+    public func runTest(_ name: String, options: [AnyHashable: Any]) { _MOSPPTRegistro.rodar(name, options) }
+}
+
+/// Uma NSHostingView para imprimir: a mesma hierarquia, desenhada para a operação de impressão do AppKit.
+open class PrintingHostingView<Content: View>: NSHostingView<Content> {
+    public required init(rootView: Content) { super.init(rootView: rootView) }
+    public required init?(coder: NSCoder) { super.init(coder: coder) }
+}
+
 extension View {
     /// Registra o tratador do teste `name`. Ver `PPTTestCase`.
     nonisolated public func onTest(_ name: PPTTestCase.Name, handler: @escaping (PPTTestCase) -> ()) -> some View {
         onAppear {
+            _MOSPPTRegistro.tratadores[name._valor] = handler
             let amb = ProcessInfo.processInfo.environment
             guard amb["MOS_PPT_TESTE"] == name._valor else { return }
             var parametros: [AnyHashable: Any] = [:]

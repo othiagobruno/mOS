@@ -236,5 +236,16 @@ nonisolated(unsafe) var controladorNil = false
 EnvironmentValues().withCurrentHostingController { c in controladorNil = (c == nil) }
 check(controladorNil, "withCurrentHostingController entrega nil")
 
+// runTest roda o tratador do onTest; PrintingHostingView
+nonisolated(unsafe) var pptRodou: String? = nil
+let hostPPT = NSHostingView(rootView: Text("p").onTest(PPTTestCase.Name("rolar")) { caso in pptRodou = caso.parameters["modo"] as? String })
+hostPPT.setFrameSize(NSSize(width: 100, height: 40))
+hostPPT.layout()
+RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.2))
+hostPPT.runTest("rolar", options: ["modo": "rapido"])
+check(pptRodou == "rapido", "NSHostingView.runTest roda o tratador do onTest com as opções (\(String(describing: pptRodou)))")
+let impressao = PrintingHostingView(rootView: Text("impressão"))
+check(impressao.rootView is Text, "PrintingHostingView guarda a raiz")
+
 print("swiftui-rolagem: \(passou)/\(total) ok")
 exit(passou == total ? 0 : 1)
