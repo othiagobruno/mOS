@@ -1,18 +1,380 @@
-// mOS — a parte Core Data do SwiftUI.framework: o ambiente `managedObjectContext`, os property wrappers
-// `FetchRequest` e `SectionedFetchRequest` e as coleções `FetchedResults` e `SectionedFetchResults`, com as
-// assinaturas do SwiftUI.swiftinterface do SDK (macOS 26). O upstream OpenSwiftUI não tem nada disso.
+// mOS — compatibilidade do SwiftUI.framework, com as assinaturas do SwiftUI.swiftinterface do SDK (macOS 26):
+//  - TableColumn com linhas NSObject ordenadas por SortDescriptor;
+//  - a parte Core Data: o ambiente `managedObjectContext` (em Core/MOSFrenteCompatCore.swift), os property wrappers
+//    `FetchRequest` e `SectionedFetchRequest` e as coleções `FetchedResults` e `SectionedFetchResults`.
+// O upstream OpenSwiftUI não tem nada disso.
 //
-// Como funciona: cada wrapper guarda uma referência (`_MOSBuscaCoreData`), que é observável (Observation). A caixa do
+// Core Data: cada wrapper guarda uma referência (`_MOSBuscaCoreData`), que é observável (Observation). A caixa do
 // grafo passa a ela o contexto do ambiente a cada atualização. A busca roda no contexto na primeira leitura e é
 // refeita quando o contexto avisa mudança (NSManagedObjectContextObjectsDidChange ou DidSave, que o CoreData do mOS
 // posta) ou quando o app troca o predicado ou a ordenação pela configuração. A view que leu os resultados é
 // redesenhada nesses momentos, como no macOS. `animation:` e `transaction:` são guardados e não animam: a troca de
-// resultados entra sem transição.
-//
-// Fica dentro de `#if canImport(CoreData)`: no build completo o SwiftUI pode compilar antes do overlay do CoreData.
-#if canImport(CoreData)
+// resultados entra sem transição. Essa parte fica dentro de `#if canImport(CoreData)`: no build completo o SwiftUI
+// pode compilar antes do overlay do CoreData.
 public import Foundation
 public import OpenSwiftUICore
+
+// MARK: - TableColumn com linhas NSObject (SortDescriptor)
+//
+// As formas do SDK em que a linha é um NSObject e a ordenação é um SortDescriptor da linha: uma por tipo de valor
+// (Bool, números, Date, UUID, String e os opcionais), com título LocalizedStringKey, StringProtocol ou Text. A
+// ordenação é pela chave KVC do key path, como o SortDescriptor do macOS faz com NSObject (ver _mosSortDescriptorKVC).
+// Gerado de x86_64-apple-macos.swiftinterface (extension TableColumn where RowValue: NSObject,
+// Sort == SortDescriptor<RowValue>, Label == Text); as formas @export(implementation) do SDK ficam no app.
+
+/// O SortDescriptor de uma coluna: o do NSSortDescriptor com a chave KVC do key path (a forma pública do Foundation
+/// do mOS; as formas tipadas por key path dele são internas). Um key path sem chave KVC ordena pelo próprio objeto.
+@available(macOS 12.0, *)
+func _mosSortDescriptorKVC<R: NSObject, V>(_ k: KeyPath<R, V>) -> SortDescriptor<R> {
+    let chave = k._kvcKeyPathString ?? "self"
+    return SortDescriptor(NSSortDescriptor(key: chave, ascending: true), comparing: R.self)!
+}
+
+/// A de String: a mesma, pela chave KVC (o compare: do NSString); o String.StandardComparator do SDK não muda a
+/// ordem aqui, porque o SortDescriptor vindo de NSSortDescriptor compara pelo compare: do valor.
+@available(macOS 12.0, *)
+func _mosSortDescriptor<R: NSObject, V>(_ k: KeyPath<R, V>, _ c: String.StandardComparator) -> SortDescriptor<R> {
+    var d = _mosSortDescriptorKVC(k)
+    d.order = c.order
+    return d
+}
+
+@available(macOS 12.0, *)
+extension TableColumn where RowValue: NSObject, Sort == SortDescriptor<RowValue>, Label == Text {
+    nonisolated public init(_ titleKey: LocalizedStringKey, value: KeyPath<RowValue, Bool>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: Text(titleKey), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @_disfavoredOverload nonisolated public init<S>(_ title: S, value: KeyPath<RowValue, Bool>, @ViewBuilder content: @escaping (RowValue) -> Content) where S : StringProtocol {
+        self.init(label: Text(title), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @available(iOS 16.6, macOS 13.5, *)
+    nonisolated public init(_ text: Text, value: KeyPath<RowValue, Bool>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: text, comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    nonisolated public init(_ titleKey: LocalizedStringKey, value: KeyPath<RowValue, Bool?>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: Text(titleKey), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @_disfavoredOverload nonisolated public init<S>(_ title: S, value: KeyPath<RowValue, Bool?>, @ViewBuilder content: @escaping (RowValue) -> Content) where S : StringProtocol {
+        self.init(label: Text(title), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @available(iOS 16.6, macOS 13.5, *)
+    nonisolated public init(_ text: Text, value: KeyPath<RowValue, Bool?>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: text, comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    nonisolated public init(_ titleKey: LocalizedStringKey, value: KeyPath<RowValue, Double>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: Text(titleKey), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @_disfavoredOverload nonisolated public init<S>(_ title: S, value: KeyPath<RowValue, Double>, @ViewBuilder content: @escaping (RowValue) -> Content) where S : StringProtocol {
+        self.init(label: Text(title), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @available(iOS 16.6, macOS 13.5, *)
+    nonisolated public init(_ text: Text, value: KeyPath<RowValue, Double>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: text, comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    nonisolated public init(_ titleKey: LocalizedStringKey, value: KeyPath<RowValue, Double?>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: Text(titleKey), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @_disfavoredOverload nonisolated public init<S>(_ title: S, value: KeyPath<RowValue, Double?>, @ViewBuilder content: @escaping (RowValue) -> Content) where S : StringProtocol {
+        self.init(label: Text(title), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @available(iOS 16.6, macOS 13.5, *)
+    nonisolated public init(_ text: Text, value: KeyPath<RowValue, Double?>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: text, comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    nonisolated public init(_ titleKey: LocalizedStringKey, value: KeyPath<RowValue, Float>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: Text(titleKey), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @_disfavoredOverload nonisolated public init<S>(_ title: S, value: KeyPath<RowValue, Float>, @ViewBuilder content: @escaping (RowValue) -> Content) where S : StringProtocol {
+        self.init(label: Text(title), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @available(iOS 16.6, macOS 13.5, *)
+    nonisolated public init(_ text: Text, value: KeyPath<RowValue, Float>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: text, comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    nonisolated public init(_ titleKey: LocalizedStringKey, value: KeyPath<RowValue, Float?>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: Text(titleKey), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @_disfavoredOverload nonisolated public init<S>(_ title: S, value: KeyPath<RowValue, Float?>, @ViewBuilder content: @escaping (RowValue) -> Content) where S : StringProtocol {
+        self.init(label: Text(title), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @available(iOS 16.6, macOS 13.5, *)
+    nonisolated public init(_ text: Text, value: KeyPath<RowValue, Float?>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: text, comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    nonisolated public init(_ titleKey: LocalizedStringKey, value: KeyPath<RowValue, Int8>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: Text(titleKey), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @_disfavoredOverload nonisolated public init<S>(_ title: S, value: KeyPath<RowValue, Int8>, @ViewBuilder content: @escaping (RowValue) -> Content) where S : StringProtocol {
+        self.init(label: Text(title), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @available(iOS 16.6, macOS 13.5, *)
+    nonisolated public init(_ text: Text, value: KeyPath<RowValue, Int8>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: text, comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    nonisolated public init(_ titleKey: LocalizedStringKey, value: KeyPath<RowValue, Int8?>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: Text(titleKey), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @_disfavoredOverload nonisolated public init<S>(_ title: S, value: KeyPath<RowValue, Int8?>, @ViewBuilder content: @escaping (RowValue) -> Content) where S : StringProtocol {
+        self.init(label: Text(title), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @available(iOS 16.6, macOS 13.5, *)
+    nonisolated public init(_ text: Text, value: KeyPath<RowValue, Int8?>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: text, comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    nonisolated public init(_ titleKey: LocalizedStringKey, value: KeyPath<RowValue, Int16>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: Text(titleKey), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @_disfavoredOverload nonisolated public init<S>(_ title: S, value: KeyPath<RowValue, Int16>, @ViewBuilder content: @escaping (RowValue) -> Content) where S : StringProtocol {
+        self.init(label: Text(title), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @available(iOS 16.6, macOS 13.5, *)
+    nonisolated public init(_ text: Text, value: KeyPath<RowValue, Int16>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: text, comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    nonisolated public init(_ titleKey: LocalizedStringKey, value: KeyPath<RowValue, Int16?>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: Text(titleKey), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @_disfavoredOverload nonisolated public init<S>(_ title: S, value: KeyPath<RowValue, Int16?>, @ViewBuilder content: @escaping (RowValue) -> Content) where S : StringProtocol {
+        self.init(label: Text(title), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @available(iOS 16.6, macOS 13.5, *)
+    nonisolated public init(_ text: Text, value: KeyPath<RowValue, Int16?>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: text, comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    nonisolated public init(_ titleKey: LocalizedStringKey, value: KeyPath<RowValue, Int32>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: Text(titleKey), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @_disfavoredOverload nonisolated public init<S>(_ title: S, value: KeyPath<RowValue, Int32>, @ViewBuilder content: @escaping (RowValue) -> Content) where S : StringProtocol {
+        self.init(label: Text(title), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @available(iOS 16.6, macOS 13.5, *)
+    nonisolated public init(_ text: Text, value: KeyPath<RowValue, Int32>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: text, comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    nonisolated public init(_ titleKey: LocalizedStringKey, value: KeyPath<RowValue, Int32?>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: Text(titleKey), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @_disfavoredOverload nonisolated public init<S>(_ title: S, value: KeyPath<RowValue, Int32?>, @ViewBuilder content: @escaping (RowValue) -> Content) where S : StringProtocol {
+        self.init(label: Text(title), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @available(iOS 16.6, macOS 13.5, *)
+    nonisolated public init(_ text: Text, value: KeyPath<RowValue, Int32?>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: text, comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    nonisolated public init(_ titleKey: LocalizedStringKey, value: KeyPath<RowValue, Int64>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: Text(titleKey), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @_disfavoredOverload nonisolated public init<S>(_ title: S, value: KeyPath<RowValue, Int64>, @ViewBuilder content: @escaping (RowValue) -> Content) where S : StringProtocol {
+        self.init(label: Text(title), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @available(iOS 16.6, macOS 13.5, *)
+    nonisolated public init(_ text: Text, value: KeyPath<RowValue, Int64>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: text, comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    nonisolated public init(_ titleKey: LocalizedStringKey, value: KeyPath<RowValue, Int64?>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: Text(titleKey), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @_disfavoredOverload nonisolated public init<S>(_ title: S, value: KeyPath<RowValue, Int64?>, @ViewBuilder content: @escaping (RowValue) -> Content) where S : StringProtocol {
+        self.init(label: Text(title), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @available(iOS 16.6, macOS 13.5, *)
+    nonisolated public init(_ text: Text, value: KeyPath<RowValue, Int64?>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: text, comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    nonisolated public init(_ titleKey: LocalizedStringKey, value: KeyPath<RowValue, Int>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: Text(titleKey), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @_disfavoredOverload nonisolated public init<S>(_ title: S, value: KeyPath<RowValue, Int>, @ViewBuilder content: @escaping (RowValue) -> Content) where S : StringProtocol {
+        self.init(label: Text(title), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @available(iOS 16.6, macOS 13.5, *)
+    nonisolated public init(_ text: Text, value: KeyPath<RowValue, Int>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: text, comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    nonisolated public init(_ titleKey: LocalizedStringKey, value: KeyPath<RowValue, Int?>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: Text(titleKey), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @_disfavoredOverload nonisolated public init<S>(_ title: S, value: KeyPath<RowValue, Int?>, @ViewBuilder content: @escaping (RowValue) -> Content) where S : StringProtocol {
+        self.init(label: Text(title), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @available(iOS 16.6, macOS 13.5, *)
+    nonisolated public init(_ text: Text, value: KeyPath<RowValue, Int?>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: text, comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    nonisolated public init(_ titleKey: LocalizedStringKey, value: KeyPath<RowValue, UInt8>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: Text(titleKey), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @_disfavoredOverload nonisolated public init<S>(_ title: S, value: KeyPath<RowValue, UInt8>, @ViewBuilder content: @escaping (RowValue) -> Content) where S : StringProtocol {
+        self.init(label: Text(title), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @available(iOS 16.6, macOS 13.5, *)
+    nonisolated public init(_ text: Text, value: KeyPath<RowValue, UInt8>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: text, comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    nonisolated public init(_ titleKey: LocalizedStringKey, value: KeyPath<RowValue, UInt8?>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: Text(titleKey), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @_disfavoredOverload nonisolated public init<S>(_ title: S, value: KeyPath<RowValue, UInt8?>, @ViewBuilder content: @escaping (RowValue) -> Content) where S : StringProtocol {
+        self.init(label: Text(title), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @available(iOS 16.6, macOS 13.5, *)
+    nonisolated public init(_ text: Text, value: KeyPath<RowValue, UInt8?>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: text, comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    nonisolated public init(_ titleKey: LocalizedStringKey, value: KeyPath<RowValue, UInt16>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: Text(titleKey), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @_disfavoredOverload nonisolated public init<S>(_ title: S, value: KeyPath<RowValue, UInt16>, @ViewBuilder content: @escaping (RowValue) -> Content) where S : StringProtocol {
+        self.init(label: Text(title), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @available(iOS 16.6, macOS 13.5, *)
+    nonisolated public init(_ text: Text, value: KeyPath<RowValue, UInt16>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: text, comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    nonisolated public init(_ titleKey: LocalizedStringKey, value: KeyPath<RowValue, UInt16?>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: Text(titleKey), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @_disfavoredOverload nonisolated public init<S>(_ title: S, value: KeyPath<RowValue, UInt16?>, @ViewBuilder content: @escaping (RowValue) -> Content) where S : StringProtocol {
+        self.init(label: Text(title), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @available(iOS 16.6, macOS 13.5, *)
+    nonisolated public init(_ text: Text, value: KeyPath<RowValue, UInt16?>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: text, comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    nonisolated public init(_ titleKey: LocalizedStringKey, value: KeyPath<RowValue, UInt32>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: Text(titleKey), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @_disfavoredOverload nonisolated public init<S>(_ title: S, value: KeyPath<RowValue, UInt32>, @ViewBuilder content: @escaping (RowValue) -> Content) where S : StringProtocol {
+        self.init(label: Text(title), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @available(iOS 16.6, macOS 13.5, *)
+    nonisolated public init(_ text: Text, value: KeyPath<RowValue, UInt32>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: text, comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    nonisolated public init(_ titleKey: LocalizedStringKey, value: KeyPath<RowValue, UInt32?>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: Text(titleKey), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @_disfavoredOverload nonisolated public init<S>(_ title: S, value: KeyPath<RowValue, UInt32?>, @ViewBuilder content: @escaping (RowValue) -> Content) where S : StringProtocol {
+        self.init(label: Text(title), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @available(iOS 16.6, macOS 13.5, *)
+    nonisolated public init(_ text: Text, value: KeyPath<RowValue, UInt32?>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: text, comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    nonisolated public init(_ titleKey: LocalizedStringKey, value: KeyPath<RowValue, UInt64>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: Text(titleKey), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @_disfavoredOverload nonisolated public init<S>(_ title: S, value: KeyPath<RowValue, UInt64>, @ViewBuilder content: @escaping (RowValue) -> Content) where S : StringProtocol {
+        self.init(label: Text(title), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @available(iOS 16.6, macOS 13.5, *)
+    nonisolated public init(_ text: Text, value: KeyPath<RowValue, UInt64>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: text, comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    nonisolated public init(_ titleKey: LocalizedStringKey, value: KeyPath<RowValue, UInt64?>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: Text(titleKey), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @_disfavoredOverload nonisolated public init<S>(_ title: S, value: KeyPath<RowValue, UInt64?>, @ViewBuilder content: @escaping (RowValue) -> Content) where S : StringProtocol {
+        self.init(label: Text(title), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @available(iOS 16.6, macOS 13.5, *)
+    nonisolated public init(_ text: Text, value: KeyPath<RowValue, UInt64?>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: text, comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    nonisolated public init(_ titleKey: LocalizedStringKey, value: KeyPath<RowValue, UInt>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: Text(titleKey), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @_disfavoredOverload nonisolated public init<S>(_ title: S, value: KeyPath<RowValue, UInt>, @ViewBuilder content: @escaping (RowValue) -> Content) where S : StringProtocol {
+        self.init(label: Text(title), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @available(iOS 16.6, macOS 13.5, *)
+    nonisolated public init(_ text: Text, value: KeyPath<RowValue, UInt>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: text, comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    nonisolated public init(_ titleKey: LocalizedStringKey, value: KeyPath<RowValue, UInt?>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: Text(titleKey), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @_disfavoredOverload nonisolated public init<S>(_ title: S, value: KeyPath<RowValue, UInt?>, @ViewBuilder content: @escaping (RowValue) -> Content) where S : StringProtocol {
+        self.init(label: Text(title), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @available(iOS 16.6, macOS 13.5, *)
+    nonisolated public init(_ text: Text, value: KeyPath<RowValue, UInt?>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: text, comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    nonisolated public init(_ titleKey: LocalizedStringKey, value: KeyPath<RowValue, Date>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: Text(titleKey), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @_disfavoredOverload nonisolated public init<S>(_ title: S, value: KeyPath<RowValue, Date>, @ViewBuilder content: @escaping (RowValue) -> Content) where S : StringProtocol {
+        self.init(label: Text(title), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @available(iOS 16.6, macOS 13.5, *)
+    nonisolated public init(_ text: Text, value: KeyPath<RowValue, Date>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: text, comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    nonisolated public init(_ titleKey: LocalizedStringKey, value: KeyPath<RowValue, Date?>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: Text(titleKey), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @_disfavoredOverload nonisolated public init<S>(_ title: S, value: KeyPath<RowValue, Date?>, @ViewBuilder content: @escaping (RowValue) -> Content) where S : StringProtocol {
+        self.init(label: Text(title), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @available(iOS 16.6, macOS 13.5, *)
+    nonisolated public init(_ text: Text, value: KeyPath<RowValue, Date?>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: text, comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    nonisolated public init(_ titleKey: LocalizedStringKey, value: KeyPath<RowValue, UUID>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: Text(titleKey), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @_disfavoredOverload nonisolated public init<S>(_ title: S, value: KeyPath<RowValue, UUID>, @ViewBuilder content: @escaping (RowValue) -> Content) where S : StringProtocol {
+        self.init(label: Text(title), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @available(iOS 16.6, macOS 13.5, *)
+    nonisolated public init(_ text: Text, value: KeyPath<RowValue, UUID>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: text, comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    nonisolated public init(_ titleKey: LocalizedStringKey, value: KeyPath<RowValue, UUID?>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: Text(titleKey), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @_disfavoredOverload nonisolated public init<S>(_ title: S, value: KeyPath<RowValue, UUID?>, @ViewBuilder content: @escaping (RowValue) -> Content) where S : StringProtocol {
+        self.init(label: Text(title), comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    @available(iOS 16.6, macOS 13.5, *)
+    nonisolated public init(_ text: Text, value: KeyPath<RowValue, UUID?>, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: text, comparator: _mosSortDescriptorKVC(value), content: content)
+    }
+    nonisolated public init(_ titleKey: LocalizedStringKey, value: KeyPath<RowValue, String>, comparator: String.StandardComparator = .localizedStandard, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: Text(titleKey), comparator: _mosSortDescriptor(value, comparator), content: content)
+    }
+    @_disfavoredOverload nonisolated public init<S>(_ title: S, value: KeyPath<RowValue, String>, comparator: String.StandardComparator = .localizedStandard, @ViewBuilder content: @escaping (RowValue) -> Content) where S : StringProtocol {
+        self.init(label: Text(title), comparator: _mosSortDescriptor(value, comparator), content: content)
+    }
+    @available(iOS 16.6, macOS 13.5, *)
+    nonisolated public init(_ text: Text, value: KeyPath<RowValue, String>, comparator: String.StandardComparator = .localizedStandard, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: text, comparator: _mosSortDescriptor(value, comparator), content: content)
+    }
+    nonisolated public init(_ titleKey: LocalizedStringKey, value: KeyPath<RowValue, String?>, comparator: String.StandardComparator = .localizedStandard, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: Text(titleKey), comparator: _mosSortDescriptor(value, comparator), content: content)
+    }
+    @_disfavoredOverload nonisolated public init<S>(_ title: S, value: KeyPath<RowValue, String?>, comparator: String.StandardComparator = .localizedStandard, @ViewBuilder content: @escaping (RowValue) -> Content) where S : StringProtocol {
+        self.init(label: Text(title), comparator: _mosSortDescriptor(value, comparator), content: content)
+    }
+    @available(iOS 16.6, macOS 13.5, *)
+    nonisolated public init(_ text: Text, value: KeyPath<RowValue, String?>, comparator: String.StandardComparator = .localizedStandard, @ViewBuilder content: @escaping (RowValue) -> Content) {
+        self.init(label: text, comparator: _mosSortDescriptor(value, comparator), content: content)
+    }
+    nonisolated public init(_ titleKey: LocalizedStringKey, value: KeyPath<RowValue, String>, comparator: String.StandardComparator = .localizedStandard) where Content == Text {
+        self.init(label: Text(titleKey), comparator: _mosSortDescriptor(value, comparator), content: { Text(verbatim: $0[keyPath: value]) })
+    }
+    @_disfavoredOverload nonisolated public init<S>(_ title: S, value: KeyPath<RowValue, String>, comparator: String.StandardComparator = .localizedStandard) where Content == Text, S : StringProtocol {
+        self.init(label: Text(title), comparator: _mosSortDescriptor(value, comparator), content: { Text(verbatim: $0[keyPath: value]) })
+    }
+    @available(iOS 16.6, macOS 13.5, *)
+    nonisolated public init(_ text: Text, value: KeyPath<RowValue, String>, comparator: String.StandardComparator = .localizedStandard) where Content == Text {
+        self.init(label: text, comparator: _mosSortDescriptor(value, comparator), content: { Text(verbatim: $0[keyPath: value]) })
+    }
+
+}
+
+#if canImport(CoreData)
 public import CoreData
 import Observation
 import OpenAttributeGraphShims
