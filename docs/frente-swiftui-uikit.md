@@ -145,6 +145,18 @@ Medido no host com o `tools/swiftui-api-publica.py`: **SwiftUICore 10237 → 103
 em `rightToLeft`. Fica de fora o `_ImpossibleActor`, porque o Core do mOS compila sem `_Concurrency`. O
 `SystemFormatStyle.DateOffset` espera o `Date.ComponentsFormatStyle` completo da frente de compat.
 
+### Lotes 42 a 44 do SwiftUI (14 dez.)
+
+Medido no host: **SwiftUI 9944 → 10009 (92,8%)**, total **93,8%** (20382/21719). x86_64 e arm64 compilam.
+**QEMU/TCG: swiftui 47/47 ok** depois dos três lotes (o caso do AppStorage passa com o `UserDefaultLocation` novo).
+
+| Lote | Commit | O que entrou |
+|---|---|---|
+| 42 | `79b75c95` | `NavigationSplitView` com `preferredCompactColumn` (os três inits), `ContentUnavailableView(_:image:description:)` e `.search`, e os membros `@usableFromInline` do SDK no `UserDefaultLocation` do AppStorage: a classe deixa de ser final, com `wasRead`, `get()`, `set(_:transaction:)`, `update()` e `==` |
+| 43 | `8d5443d8` | `EmptyView` como `ToolbarContent`, `CustomizableToolbarContent` e `Commands`; `ScrollDismissesKeyboardMode` Hashable |
+| — | `d8b214b5` | `DropProposal(withinApplication:outsideApplication:)`, `operationOutsideApplication` e `debugDescription` |
+| 44 | `cde64c7f` | `TableRowContent.itemProvider(_:)` (onDrag em cada linha), `_TypeSelectEquivalentTableRowModifier` (a tabela não tem busca por digitação: o texto fica guardado) e `_DraggingModifier` |
+
 Lacunas conhecidas:
 - O `task(name:executorPreference:)` não casa, porque o nosso swift-frontend tira o `@isolated(any)` do nome.
 - Faltam as witness tables das conformidades a protocolos do Core.
