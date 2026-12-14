@@ -27,6 +27,9 @@ internal func _o5CGContextEOClip(_ c: CGContext)
 internal func _o5CGContextFillRects(_ c: CGContext, _ r: UnsafePointer<CGRect>?, _ n: Int)
 @_silgen_name("CGContextDrawLayerAtPoint")
 internal func _o5CGContextDrawLayerAtPoint(_ c: CGContext, _ p: CGPoint, _ l: CGLayer)
+@_silgen_name("CGPathCreateCopyByDashingPath")
+internal func _o5CGPathCreateCopyByDashingPath(_ p: CGPath, _ t: UnsafePointer<CGAffineTransform>?, _ phase: CGFloat,
+                                               _ l: UnsafePointer<CGFloat>?, _ n: Int) -> Unmanaged<CGPath>?
 @_silgen_name("CGImageCreateWithMaskingColors")
 internal func _o5CGImageCreateWithMaskingColors(_ i: CGImage, _ comps: UnsafePointer<CGFloat>?) -> Unmanaged<CGImage>?
 
@@ -63,7 +66,8 @@ extension CGPath {
     public func copy(dashingWithPhase phase: CGFloat, lengths: [CGFloat], transform: CGAffineTransform = .identity) -> CGPath {
         var t = transform
         return lengths.withUnsafeBufferPointer {
-            CGPathCreateCopyByDashingPath(self, &t, phase, $0.baseAddress, $0.count)!
+            // o libSystem só devolve nulo para caminho nulo
+            _o5CGPathCreateCopyByDashingPath(self, &t, phase, $0.baseAddress, $0.count)!.takeRetainedValue()
         }
     }
 }
