@@ -606,10 +606,9 @@ Medido:
   44/44 na VM x86_64 (QEMU/TCG). Elas cobrem os estilos em en_US, pt_BR, de_DE e fr_FR, a faixa vazia, o singular, o
   mês e o ano, o `timeDuration` posicional ("1:02:05"), as fronteiras do `discreteInput` e o Codable.
 - ICU no host (`icu_apple_ext_host.cpp`): 18/18.
-- arm64: o Foundation e o teste compilaram, mas na VM o processo arm64 trava ao criar o segundo `Locale` diferente
-  (en_US funciona, en_US de novo funciona, fr_FR fica preso). Um programa mínimo que só cria os três
-  `Locale` já trava. A medida anterior em arm64 (23/23) passava. A causa está na cadeia arm64 e foi repassada à
-  coordenação; o placar arm64 deste teste não foi medido.
+- arm64: 44/44 na VM (6ed328db, medido pela coordenação com o kernel e o a64rt do HEAD). A trava que vi antes, ao
+  criar o segundo `Locale`, vinha de um `a64rt.mos` velho na minha ESP, de antes da correção do `lzcnt` (30106988):
+  no Nehalem do TCG o CLZ saía errado e a thread girava no JIT. Não era defeito do Foundation.
 
 O que ficou diferente do macOS:
 
