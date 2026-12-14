@@ -1078,14 +1078,15 @@ int ui_popup_inline(ui_t *u, int id, rect_t row, const char **items, int n, int 
 }
 
 bool ui_stepper(ui_t *u, int id, rect_t r, int *v, int lo, int hi) {
-    int aw = 26;
-    rect_t fr = rect_make(r.x, r.y, r.w - aw + 6, r.h), ar = rect_make(r.x + r.w - aw, r.y, aw, r.h);
-    float rad = MAX(5.0f, r.h * 0.23f);
-    /* kit: setas num bloco cinza (#EBEBEB) com borda de 1 pt; o campo branco fica por cima, à esquerda */
-    gfx_round_rect(u->s, r.x, r.y, r.w, r.h, rad, T.dark ? RGBA(255, 255, 255, 30) : RGBA(0, 0, 0, 27));
-    gfx_round_rect(u->s, r.x + 1, r.y + 1, r.w - 2, r.h - 2, rad - 1, T.dark ? RGB(52, 52, 56) : RGB(235, 235, 235));
+    /* kit do macOS 27 (Steppers, "Outside Field"): campo branco com borda e raio 6 (24 pt de altura) e,
+     * 4 pt à direita, o bloco cinza (#EBEBEB) de 20 pt com as duas setas separadas por um traço */
+    int aw = MAX(20, (int)(r.h * 0.84f + 0.5f)), gap = 4;
+    rect_t fr = rect_make(r.x, r.y, r.w - aw - gap, r.h), ar = rect_make(r.x + r.w - aw, r.y, aw, r.h);
+    float rad = MAX(6.0f, r.h * 0.25f);
     gfx_round_rect(u->s, fr.x, fr.y, fr.w, fr.h, rad, T.dark ? RGBA(255, 255, 255, 30) : RGBA(0, 0, 0, 27));
     gfx_round_rect(u->s, fr.x + 1, fr.y + 1, fr.w - 2, fr.h - 2, rad - 1, T.dark ? RGB(24, 24, 26) : RGB(255, 255, 255));
+    gfx_round_rect(u->s, ar.x, ar.y, ar.w, ar.h, rad, T.dark ? RGBA(255, 255, 255, 30) : RGB(235, 235, 235));
+    gfx_round_rect(u->s, ar.x + ar.w * 0.25f, ar.y + ar.h / 2.0f - 0.5f, ar.w * 0.5f, 1, 0.5f, T.dark ? RGBA(255, 255, 255, 40) : RGBA(0, 0, 0, 30));
     char num[16];
     snprintf(num, sizeof num, "%d", *v);
     float fs = CLAMP(r.h * 0.5f, 12.0f, 16.0f);
@@ -1129,15 +1130,17 @@ void ui_tooltip(ui_t *u, int id, rect_t r, const char *text) {
 }
 
 void ui_draw_tooltip(ui_t *u) {
-    font_t *f = F_UI;
-    float fs = 12;
-    int tw = text_width(f, fs, u->tip) + 16, th = 22;
+    /* kit do macOS 27 (Tooltips): 18 pt de altura, texto de 11 pt médio (linha de 13), 6 pt dos lados,
+     * cantos retos, contorno fino e sombra curta */
+    font_t *f = F_MED;
+    float fs = 11;
+    int tw = text_width(f, fs, u->tip) + 12, th = 18;
     int x = CLAMP(u->tip_x, 2, u->cw - tw - 2), y = u->tip_y;
-    if (y + th > u->ch - 2) y = u->tip_y - 44;
-    gfx_shadow(u->s, x, y, tw, th, 6, 8, T.dark ? 110 : 50, 2);
-    gfx_round_rect(u->s, x - 0.5f, y - 0.5f, tw + 1, th + 1, 6.5f, T.dark ? RGBA(255, 255, 255, 30) : RGBA(0, 0, 0, 30));
-    gfx_round_rect(u->s, x, y, tw, th, 6, T.dark ? RGB(50, 50, 54) : RGB(252, 252, 252));
-    text_draw_center(u->s, f, fs, rect_make(x, y - 1, tw, th), T.text, u->tip);
+    if (y + th > u->ch - 2) y = u->tip_y - 40;
+    gfx_shadow(u->s, x, y, tw, th, 0, 6, T.dark ? 110 : 50, 2);
+    gfx_fill(u->s, x - 1, y - 1, tw + 2, th + 2, T.dark ? RGBA(255, 255, 255, 30) : RGBA(0, 0, 0, 30));
+    gfx_fill(u->s, x, y, tw, th, T.dark ? RGB(50, 50, 54) : RGB(252, 252, 252));
+    text_draw_center(u->s, f, fs, rect_make(x, y, tw, th), T.text, u->tip);
 }
 
 /* ------------------------------------------------------------ popover (painel com seta, ancorado num controle) */
@@ -1370,11 +1373,13 @@ bool ui_color_well(ui_t *u, int id, rect_t r, u32 *color) {
         else { pop.win = u->win; pop.id = id; pop.kind = POP_COLOR; pop.anchor = r; pop.color = color; pop.changed = false; open = true; }
     }
     float rad = r.h / 2.0f;
-    u32 bg = T.dark ? (held ? RGB(74, 74, 78) : RGB(52, 52, 54)) : (held ? RGB(214, 214, 218) : RGB(236, 236, 238));
+    /* kit do macOS 27 (Color Wells): cápsula de fundo preto a 10% (branco no escuro), margem de 3 pt e a amostra
+     * em cápsula com contorno preto a 8% (Large 56x28) */
+    u32 bg = T.dark ? RGBA(255, 255, 255, held ? 46 : 26) : RGBA(0, 0, 0, held ? 46 : 26);
     gfx_round_rect(u->s, r.x, r.y, r.w, r.h, rad, bg);
     if (open) ui_focus_ring(u, r, rad);
-    gfx_round_rect(u->s, r.x + 4, r.y + 4, r.w - 8, r.h - 8, rad - 4, *color | 0xFF000000u);
-    gfx_round_rect_stroke(u->s, r.x + 4, r.y + 4, r.w - 8, r.h - 8, rad - 4, 1, RGBA(0, 0, 0, 30));
+    gfx_round_rect(u->s, r.x + 3, r.y + 3, r.w - 6, r.h - 6, rad - 3, *color | 0xFF000000u);
+    gfx_round_rect_stroke(u->s, r.x + 3, r.y + 3, r.w - 6, r.h - 6, rad - 3, 1, RGBA(0, 0, 0, 20));
     bool changed = false;
     if (open) {
         u->overlay_fn = pop_color_overlay;
