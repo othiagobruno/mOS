@@ -151,6 +151,13 @@ void a64_host_spin(u32 n) {
 }
 /* JIT: regiões RWX (todo mmap do mOS é leitura+escrita+execução) */
 void *a64_host_jit_alloc(a64_u64 len) { return rt_alloc(len); }
+/* RAM livre para o teto do cache de código do JIT (jit_teto.h): o pmm_free_pages do kernel, lido no jit_init */
+a64_u64 a64_host_mem_livre(void) {
+    mos_vmstats_t st;
+    __builtin_memset(&st, 0, sizeof st);
+    if (RS2(SYS_VMCTL, MOS_VM_STATS, &st) < 0) return 0;
+    return st.free_pages * (st.page_size ? st.page_size : 4096);
+}
 /* MAP_JIT e apelidos (vm_remap das mesmas páginas). O JIT chama a64_host_jit_wprotect com J.lock tomado:
  * a leitura é seqlock, sem a trava de escrita, para não inverter a ordem com J.lock. */
 #define RT_JIT_MAX   48

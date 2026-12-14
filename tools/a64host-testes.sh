@@ -80,6 +80,19 @@ if [ $# -eq 0 ] || [[ " $* " == *" a64rt_altstack "* ]]; then
     [ $# -gt 0 ] && names=("${names[@]/a64rt_altstack}")
 fi
 
+# teto do cache de código do JIT (userland/a64/jit_teto.h): min(máximo, 1/4 da RAM livre), piso de 8 MiB, hash proporcional
+if [ $# -eq 0 ] || [[ " $* " == *" a64jit_teto "* ]]; then
+    TETOT=$OUT/a64jit_teto_test
+    if ! cc -O2 -Wall "$ROOT/tools/a64jit_teto_test.c" -o "$TETOT" 2>"$OUT/a64jit_teto.cc.txt"; then
+        echo "FALHA a64jit_teto: não compilou ($(head -1 "$OUT/a64jit_teto.cc.txt"))"; fail=$((fail + 1))
+    else
+        ot=$("$TETOT" 2>&1); ct=$?
+        if [ $ct -ne 0 ]; then echo "FALHA a64jit_teto:"; echo "$ot" | grep FALHA | head -6; fail=$((fail + 1))
+        else echo "ok   a64jit_teto ($(echo "$ot" | grep -c '^ok ') verificações: teto, piso e hash)"; pass=$((pass + 1)); fi
+    fi
+    [ $# -gt 0 ] && names=("${names[@]/a64jit_teto}")
+fi
+
 for n in "${names[@]}"; do
     [ -n "$n" ] || continue
     src=$(ls "$ROOT/tools/a64tests/$n".[cS] 2>/dev/null | head -1)
@@ -111,8 +124,12 @@ for n in "${names[@]}"; do
         echo "FALHA $n: JIT com A64HOST_UNWIND=1 ≠ interpretador (saída $ci × $cu)"
         diff <(echo "$oi") <(echo "$ou") | head -8
         fail=$((fail + 1))
-    elif [ $n = jit_cache_grande ] && ! A64JIT_STATS=1 timeout 120 "$HOST" --jit --argv0 prog "$OUT/$n.elf" 2>&1 | grep -q ' esvaziamentos=0 '; then
-        echo "FALHA $n: o cache de código esvaziou ($(A64JIT_STATS=1 timeout 120 "$HOST" --jit --argv0 prog "$OUT/$n.elf" 2>&1 | grep -o 'esvaziamentos=[0-9]*'))"
+    elif [ $n = jit_cache_grande ] && ! A64JIT_STATS=1 A64JIT_LIVRE_MIB=4096 timeout 120 "$HOST" --jit --argv0 prog "$OUT/$n.elf" 2>&1 | grep -q ' esvaziamentos=0 .* cache=262144 KiB hash=18'; then
+        echo "FALHA $n: com 4 GiB livres o cache não teve 256 MiB ou esvaziou ($(A64JIT_STATS=1 A64JIT_LIVRE_MIB=4096 timeout 120 "$HOST" --jit --argv0 prog "$OUT/$n.elf" 2>&1 | grep -o 'esvaziamentos=[0-9]*\|cache=.*'))"
+        fail=$((fail + 1))
+    elif [ $n = jit_cache_grande ] && { op=$(A64JIT_STATS=1 A64JIT_LIVRE_MIB=32 timeout 120 "$HOST" --jit --argv0 prog "$OUT/$n.elf" 2>&1); cp=$?
+            [ $cp -ne $ci ] || ! echo "$op" | grep -q ' cache=8192 KiB hash=16' || echo "$op" | grep -q ' esvaziamentos=0 '; }; then
+        echo "FALHA $n: com 32 MiB livres o cache não ficou no piso de 8 MiB, não esvaziou ou a saída mudou ($cp; $(echo "$op" | grep -o 'esvaziamentos=[0-9]*\|cache=.*'))"
         fail=$((fail + 1))
     elif [ $selfchk = 1 ] && [ $ci -ne "$esp" ]; then
         echo "FALHA $n: saída $ci, esperada $esp"; echo "$oi" | tail -5; fail=$((fail + 1))

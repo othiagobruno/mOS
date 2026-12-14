@@ -462,9 +462,10 @@ static LONG CALLBACK jit_veh(EXCEPTION_POINTERS *e) {
 #include <string.h>
 static void jit_atexit(void) {
     for (int i = 0; i < 128; i++) if (J.nret[i]) fprintf(stderr, "[jit] saida %d: %llu\n", i, (unsigned long long)J.nret[i]);
-    fprintf(stderr, "[jit] blocos=%llu esvaziamentos=%llu codigo=%llu bytes falhas_escrita=%llu invalidados=%llu volateis=%llu stale=%llu\n",
+    fprintf(stderr, "[jit] blocos=%llu esvaziamentos=%llu codigo=%llu bytes falhas_escrita=%llu invalidados=%llu volateis=%llu stale=%llu cache=%llu KiB hash=%u\n",
             (unsigned long long)J.ntrans, (unsigned long long)J.nflush, (unsigned long long)(J.code_ptr - J.code_start),
-            (unsigned long long)J.nwfault, (unsigned long long)J.ninval, (unsigned long long)J.nvol, (unsigned long long)J.nstale);
+            (unsigned long long)J.nwfault, (unsigned long long)J.ninval, (unsigned long long)J.nvol, (unsigned long long)J.nstale,
+            (unsigned long long)(J.code_size >> 10), J.hash_bits);
 }
 static void fbs_line(a64_u32 key, a64_u64 n, void *arg) { (void)arg; fprintf(stderr, "[jit] interp %08x x %llu\n", key, (unsigned long long)n); }
 static void fbs_print(void) { const char *m = getenv("A64JIT_FBSTAT_MAX"); a64_jit_fbstat_dump(fbs_line, NULL, m ? atoi(m) : 60); }

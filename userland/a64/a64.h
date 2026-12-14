@@ -313,6 +313,9 @@ void *a64_host_jit_alloc(a64_u64 len);
  * gravável (devolve 1) ou devolve 0; protect=0 devolve a escrita; protect=2 só consulta (1 =
  * gravável agora). Um stub que devolve 0 desliga a rede de segurança (sobra IC IVAU). */
 int a64_host_jit_wprotect(a64_u64 page, int protect);
+/* RAM livre do sistema em bytes, lida uma vez no início do JIT para o teto do cache de código (jit_teto.h).
+ * Opcional: o JIT tem uma versão fraca que devolve 0 (não sei = o máximo da build). */
+a64_u64 a64_host_mem_livre(void);
 /* handler de SIGSEGV do runtime: chamar primeiro. true = era escrita numa página que o JIT
  * protegeu; basta retomar o contexto (a escrita é refeita). */
 bool a64_jit_write_fault(a64_u64 addr);

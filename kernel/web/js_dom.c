@@ -1364,6 +1364,11 @@ static void style_set(js_page_t *p, node_t *n, const char *prop, jsstr *val) {
     sb_free(&sb);
 }
 
+enum { LV_OP, LV_S, LV_NS, LV_ANY, LV_CACHE, LV_GEN, LV_N };
+static bool is_live(jsobj *o);
+static jsv dataset_get(jsobj *o, jsstr *k, bool *found);
+static jsobj *live_items(jsobj *o);
+static jsv live_get(jsobj *o, jsstr *k, bool *found);
 #define WINPROPS_TAG jv_int(7)   /* u.host.extra do objeto WindowProperties (CL_DATASET) */
 static jsobj *mkhost(js_page_t *p, int cls, jsobj *proto, node_t *n) {
     jsobj *o = js_newobj_cls(cls, proto);
@@ -2198,7 +2203,9 @@ static void dom_ifaces(jsrealm *r, js_page_t *p) {
     /* coleções: os vetores devolvidos herdam de NodeList.prototype (que herda de Array.prototype) */
     r->p_nodelist = js_newobj(r->p_array);
     iface(r, "NodeList", r->p_nodelist, NULL, NULL, 0, 0);
-    r->p_hcoll = js_newobj(r->p_array);
+    /* HTMLCollection (DOM 4.2.10.2): herda de Object.prototype, só length/item/namedItem e o iterador de índices */
+    r->p_hcoll = js_newobj(op);
+    js_defprop(r->p_hcoll, A[A_sym_iterator], js_getn(jv_obj(r->p_array), "values"), PF_NOENUM);
     js_defnative(r->p_hcoll, "namedItem", hcoll_named, 1, 0);
     js_defnative(r->p_hcoll, "item", hcoll_item, 1, 0);
     iface(r, "HTMLCollection", r->p_hcoll, NULL, NULL, 0, 0);
@@ -4029,6 +4036,39 @@ static void dom_host_keys(jsobj *o, jsobj *out, bool only_enum) {
         jsobj *a = live_items(o);
         char b[16];
         for (u32 i = 0; i < a->alen; i++) { snprintf(b, sizeof b, "%u", i); js_arr_push(out, jv_str(js_strz(b))); }
+        if (only_enum || (int)jv_n(jv_o(o->u.host.extra)->arr[LV_OP]) == 2) return;
+        /* nomes suportados (não enumeráveis): id e depois name de cada elemento, sem repetir */
+        jsobj *seen = js_newarr(0);
+        for (u32 i = 0; i < a->alen; i++) {
+            node_t *n = node_of(a->arr[i]);
+            if (!n) continue;
+            const char *cand[2] = { node_attr(n, "id"), n->ns ? NULL : node_attr(n, "name") };
+            for (int c = 0; c < 2; c++) {
+                if (!cand[c] || !*cand[c]) continue;
+                bool dup = false;
+                for (u32 j = 0; j < seen->alen && !dup; j++) dup = !strcmp(jv_s(seen->arr[j])->d, cand[c]);
+                if (!dup) { jsv sv = jv_str(js_strz(cand[c])); js_arr_push(seen, sv); js_arr_push(out, sv); }
+            }
+        }
+        return;
+    }
+    if (o->cls == CL_DATASET && o->u.host.extra == JS_UNDEF && o->u.host.node) {
+        /* DOMStringMap (HTML 3.2.6.6): cada data-* sem maiúscula, com "-x" virando "X" */
+        node_t *n = o->u.host.node;
+        for (int i = 0; i < n->nattrs; i++) {
+            const attr_t *at = &n->attrs[i];
+            if (at->ns || strncmp(at->name, "data-", 5)) continue;
+            bool up = false;
+            for (const char *c = at->name; *c; c++) if (*c >= 'A' && *c <= 'Z') up = true;
+            if (up) continue;
+            sbuf_t sb = {0};
+            for (const char *c = at->name + 5; *c; c++) {
+                if (*c == '-' && c[1] >= 'a' && c[1] <= 'z') { sb_putc(&sb, (char)(c[1] - 32)); c++; }
+                else sb_putc(&sb, *c);
+            }
+            js_arr_push(out, jv_str(js_strn(sb.p ? sb.p : "", (int)sb.len)));
+            sb_free(&sb);
+        }
         return;
     }
     if (o->cls != CL_DATASET || o->u.host.extra != JS_TRUE) return;
@@ -4049,6 +4089,17 @@ static void dom_host_keys(jsobj *o, jsobj *out, bool only_enum) {
 /* descritor das propriedades de element.attributes (WebIDL 3.9.1): índices enumeráveis, nomes não */
 static jsv dom_host_desc(jsobj *o, jsstr *k) {
     bool live = is_live(o);
+    if (o->cls == CL_DATASET && o->u.host.extra == JS_UNDEF && o->u.host.node) {   /* dataset: enumerável e gravável */
+        bool f = false;
+        jsv v = dataset_get(o, k, &f);
+        if (!f) return JS_UNDEF;
+        jsobj *d = js_newobj(J.realm->p_object);
+        js_defprop(d, A[A_value], v, 0);
+        js_defprop(d, A[A_writable], JS_TRUE, 0);
+        js_defprop(d, A[A_enumerable], JS_TRUE, 0);
+        js_defprop(d, A[A_configurable], JS_TRUE, 0);
+        return jv_obj(d);
+    }
     if (o->cls != CL_DATASET || (o->u.host.extra != JS_TRUE && !live)) return JS_UNDEF;
     if (live && k == A[A_length]) return JS_UNDEF;   /* length é acessor do protótipo */
     bool found = false;
@@ -5121,7 +5172,6 @@ static void bytag_collect(js_page_t *p, node_t *n, int op, const char *s, u32 sl
 
 /* coleção viva (DOM 4.2.10): CL_DATASET cujo extra é o vetor [op, s, ns, anyns, cache, geração]; o cache é refeito
    quando o DOM mudou desde a última leitura (js_dom_gen sobe em toda mutação e a cada entrada no JS) */
-enum { LV_OP, LV_S, LV_NS, LV_ANY, LV_CACHE, LV_GEN, LV_N };
 static bool is_live(jsobj *o) {
     return o->cls == CL_DATASET && jv_isobj(o->u.host.extra) && jv_o(o->u.host.extra)->cls == CL_ARRAY &&
            jv_o(o->u.host.extra)->alen == LV_N;
@@ -5142,7 +5192,7 @@ static jsv live_get(jsobj *o, jsstr *k, bool *found) {
     if (k == A[A_length]) { *found = true; return jv_int((int)a->alen); }
     u32 idx;
     if (js_str_isindex(k, &idx)) { if (idx < a->alen) { *found = true; return a->arr[idx]; } return JS_UNDEF; }
-    if (!k->len || k->sym || js_findprop(o->proto, k, NULL)) return JS_UNDEF;
+    if (!k->len || k->sym || js_ownprop(o, k) || js_findprop(o->proto, k, NULL)) return JS_UNDEF;
     if ((int)jv_n(jv_o(o->u.host.extra)->arr[LV_OP]) == 2) return JS_UNDEF;   /* NodeList: sem nomes */
     for (u32 i = 0; i < a->alen; i++) {   /* nomes suportados do HTMLCollection: id, ou name nos do espaço HTML */
         node_t *n = node_of(a->arr[i]);
