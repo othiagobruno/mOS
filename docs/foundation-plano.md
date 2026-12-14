@@ -128,10 +128,12 @@ Cada item sai com teste de host e PR próprio. Ao fechar um, o inventário é re
    single-value e as estratégias de data, dados, chave e ponto flutuante.
 7. `URL` (26), `URLComponents`, `URLQueryItem`, `URLRequest` (25), `URLResourceValues` (30), `URLError`.
 8. Lado ObjC ✅ (ver "NSPredicate, NSExpression e KVC de coleção", abaixo): `NSPredicate`/`NSExpression`/
-   `NSComparisonPredicate`/`NSCompoundPredicate` e `NSSortDescriptor`. Falta o `#Predicate` Swift
-   (`PredicateExpressions` 98, `Predicate`, `PredicateBindings`, `PredicateError`) e os dois `NSExpression` Swift.
-9. Operadores de coleção do KVC ✅ (mesma seção). Falta KVO completo (`NSKeyValueObservation`,
-   `observe(_:options:changeHandler:)`, keyPaths compostos), `NSUserDefaults` com KVO por chave.
+   `NSComparisonPredicate`/`NSCompoundPredicate` e `NSSortDescriptor`. `#Predicate` Swift ✅ em parte (ver
+   "#Predicate e KVO do Swift", abaixo): avaliação, descrição, `Predicate(all:)`/`(any:)`, as comparações de String,
+   `NSPredicate(_:)`/`NSExpression(_:)`, `NSExpression(format:_:)` e `(forKeyPath:)`. Falta o arquivamento Codable.
+9. Operadores de coleção do KVC ✅ (mesma seção). KVO do Swift ✅ em parte (mesma seção nova): `observe` com
+   `kind`/`indexes`/`isPrior`, `willChange`/`didChange` por KeyPath (simples, de índice e de conjunto),
+   `changes(for:options:)`. Falta `NSUserDefaults` com KVO por chave e o `NSKeyValueObservingCustomization` de verdade.
 10. `NSString`/`CFString` completos (UTF-16 de verdade, comparação com locale, `rangeOfString:options:`, normalização,
     transformações pelo ICU), `NSScanner` (10), `NSAttributedString`/`AttributedString` e `AttributeScopes`.
 11. `NSFileManager` (enumeração, cópia/movimento, atributos, `URLsForDirectory`), `NSFileHandle` (9), `NSTask`/`NSPipe`,
@@ -180,9 +182,69 @@ Medido:
 
 Não executado: o glue ObjC (`fdn_kvc.c`, `fdn_predicate.c`, `fdn_sortdesc.c`) não rodou — nem na VM nem em app
 (sem build completo nesta leva); o libSystem arm64 não foi compilado; o `NSSortDescriptor` só foi conferido contra o
-macOS à mão (`compareObject:toObject:`, description, nil primeiro), sem teste automático. Ficam de fora: o
-`#Predicate` Swift, `NSExpression(forKeyPath:)` e `NSExpression(format:_:)` do overlay (os dois seguem vazios em
-`sys_zerados.c`), `UTI-CONFORMS-TO` de verdade (hoje compara por igualdade), `MATCHES` usa o
+macOS à mão (`compareObject:toObject:`, description, nil primeiro), sem teste automático. Ficam de fora
+(nesta leva; o `#Predicate` Swift e os dois `NSExpression` do overlay entraram depois, ver a seção seguinte):
+`UTI-CONFORMS-TO` de verdade (hoje compara por igualdade), `MATCHES` usa o
 `rangeOfString:options:` com `NSRegularExpressionSearch` do `fdn_string.c` (no teste de host o regex é o POSIX do
 host, com padrões em que os dois concordam) e o código velho de predicado em `foundation_more.c`, que ficou sem uso
 (os métodos novos valem por cima) e pode sair numa limpeza da frente.
+
+## #Predicate e KVO do Swift (overlay Foundation, 14 dez. 2026)
+
+Entrou (os arquivos foram levados pelos commits manuais `926efd6e`, `e0d487f3`, `2ba7e777`, `db20356c` e `1638df8f`,
+junto com trabalho de outras frentes; o `tools/build.sh` com o teste novo é o `4ad106ee`):
+
+- `tools/build-swift-foundation-objc.sh`: o preparo do swift-foundation abre os blocos `#if FOUNDATION_FRAMEWORK` de
+  `PredicateEvaluation.swift` (`PredicateEvaluate`, o `#Predicate` dentro de outro), `StringComparison.swift`
+  (`caseInsensitiveCompare`), `Predicate.swift` (`Predicate(all:)`/`Predicate(any:)`) e `Predicate+Description.swift`,
+  e traz `FoundationInternationalization/Predicate/LocalizedString.swift` (`localizedCompare`,
+  `localizedStandardContains`), com `-D MOS_PREDICATE`. O código é o do swift-foundation (Apache 2.0).
+- `Foundation/PredicateMOS.swift`: `Predicate: Codable` e `Expression: Codable` (pedidos pelo `PredicateEvaluate`),
+  `NSExpression(format:_:)` com `CVarArg` (o mesmo `_mosPredicateArguments` do `NSPredicate(format:_:)`) e
+  `NSExpression(forKeyPath:)` com KeyPath `@objc`.
+- `Foundation/PredicateNSConversion.swift`: `NSPredicate(_: Predicate<T>)` e `NSExpression(_: Expression<T, U>)`, a
+  conversão com as regras do macOS: entrada = `SELF`, laços em `SUBQUERY` com `$_local_N`, `count`/`isEmpty`/
+  `first`/`last` em `@count`/`length`/`[FIRST]`/`[LAST]`, operadores, `BETWEEN`/`IN`, funções aritméticas,
+  `TERNARY` para `?:`/`??`/`flatMap`, as comparações de String com `[c]`/`[l]`/`[cdl]`, pedaço sem conversão avaliado
+  como constante se o valor for de um tipo aceito, e `nil` quando nada serve. A árvore sai das fábricas ObjC do
+  `fdn_predicate.c` pelo `objc_msgSend`.
+- `Foundation/KVO.swift`: `NSKeyValueObservedChange` com `kind`, `indexes` e `isPrior`; a observação guarda o objeto
+  fraco e o bloco recebe o objeto que o KVO manda; `invalidate()` `@objc`; `willChangeValue(for:)`/`didChangeValue(for:)`,
+  `willChange(_:valuesAt:for:)`/`didChange` e `willChangeValue(for:withSetMutation:using:)`/`didChange...` pelos
+  métodos ObjC do mesmo nome (cai no `willChangeValueForKey:` se o objeto não tem a variante); `changes(for:options:)`
+  (`NSObject.KeyValueObservedChanges`, `AsyncSequence` com buffer sem limite); o protocolo
+  `NSKeyValueObservingCustomization`. `Foundation.h` do overlay ganhou `NSKeyValueChange`, `NSKeyValueSetMutationKind`,
+  `NSExpression` e `-[NSPredicate predicateFormat]`/`evaluateWithObject:substitutionVariables:`.
+
+Medido (host macOS, Darwin 27.2, Xcode com swift-frontend 6.4.2; overlay compilado só com
+`tools/build-swift-foundation-objc.sh Foundation` em `build/frentes/fdn-swift`, 0 erros, `libswiftFoundation` ligado):
+
+- `tools/fdn_predconv_hosttest.sh` (no `tools/build.sh`; só roda no macOS): o `PredicateNSConversion.swift` compilado
+  contra o Foundation do sistema, 33 `#Predicate` convertidos pelo nosso código e pelo `NSPredicate(_:)` da Apple, com
+  o `predicateFormat` igual e a mesma avaliação em 3 objetos: **33/33**. Dois achados do oráculo: no macOS 26/27 o
+  `NSPredicate(_:)` aborta com "Array index out of range" para `first`/`last` de coleção (o caso compara com o
+  `NSPredicate(format:)` do mesmo texto), e `(1..<20).contains(x)` vira `BETWEEN {1, ..., 19}`, que lança ao avaliar
+  (o nosso faz o mesmo; o caso só compara o texto).
+- Símbolos contra o `Foundation.tbd` do MacOSX.sdk (`llvm-nm` do `Foundation.o`): ausentes com `Predicate` no nome
+  249 → 159 (de 1175), com `Expression` 226 → 136 (de 1122), com `KeyValue` 37 → 4 (de 77). Os 13 símbolos de
+  `PredicateExpressions`, `_KeyValueCodingAndObserving` e `NSExpression` que estão vazios em `sys_zerados.c` agora são
+  definidos pelo overlay.
+- Cliente: um `.swift` com `#Predicate` (capturas, `localizedStandardContains`, `caseInsensitiveCompare`, `#Predicate`
+  aninhado, `Predicate(all:)`/`(any:)`), `NSPredicate(p)`, `NSExpression(format:)`/`(forKeyPath:)`, `#Expression` →
+  `NSExpression`, e KVO (`observe` com `.prior`/`.initial`, as seis variantes de will/didChange) compilado pelo SDK da
+  Apple (`-target x86_64-apple-macos27`) importa 85 símbolos do Foundation: **85/85 definidos** no nosso
+  `Foundation.o` (antes desta leva faltavam 27). O mesmo cliente compila contra o `Foundation.swiftmodule` do mOS
+  (com o plugin `FoundationMacros` do Xcode) e os 89 imports dele também estão todos definidos.
+
+Stub ou parcial: `Predicate`/`Expression` `Codable` lançam `EncodingError`/`DecodingError` (o arquivamento de verdade
+pede o `PredicateCodableConfiguration`, que depende do módulo privado `ReflectionInternal`; faltam os símbolos de
+`EncodableWithConfiguration`/`DecodableWithConfiguration`); `NSKeyValueObservingCustomization` só é declarado (o
+`kvo.c` não consulta); as variantes de índice e de conjunto do will/didChange caem no `willChangeValueForKey:`
+enquanto o `kvo.c` não tiver `willChange:valuesAtIndexes:forKey:` e `willChangeValueForKey:withSetMutation:usingObjects:`
+(o `kind` do dicionário fica 1); `CocoaError.Code.KeyValueValidationError` falta. A maior parte do que ainda falta em
+`Predicate`/`Expression` são witness tables `WP` de conformidades condicionais, que o nosso compilador emite como
+padrão (`Wp`).
+
+Não executado: nada rodou na VM nem em app; o KVO não tem teste que execute (só compilação e símbolos); o overlay arm64
+não foi compilado; o `tools/build-swift-foundation-objc.ps1` (Windows) não ganhou o mesmo preparo do `#Predicate`; os 13 stubs de `sys_zerados.c` continuam
+lá (são de outra frente; não foi conferido se o carregador prefere o stub do libSystem ao símbolo do dylib).
