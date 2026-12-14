@@ -3077,6 +3077,10 @@ static bool macho_load_locked(process_t *p, const u8 *img, usize len, const char
     u8 *stubs = stub_area(K, &area, &inits_off, &objc_off);
     if (!stubs) { snprintf(err, errlen, "sem memória"); link_free(K); return false; }
     if (K->nmissing) kprintf("macho: %u símbolo(s) ausente(s) no libSystem do mOS (ex.: %s)\n", K->nmissing, K->missing[0]);
+#ifndef MOS_HOST_TEST
+    if (K->nmissing && vfs_lookup("/Sistema/Biblioteca/dyld-registrar"))     /* a lista inteira, para fechar as lacunas */
+        for (u32 i = 0; i < K->nmissing; i++) kprintf("macho: ausente %s\n", K->missing[i]);
+#endif
     ok = uvm_map(p, K->stub_base, area) && uvm_copy_out(p, K->stub_base, stubs, area);
     kfree(stubs);
     if (!ok) { snprintf(err, errlen, "sem memória para o processo"); link_free(K); return false; }

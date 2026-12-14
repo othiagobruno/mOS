@@ -36,6 +36,14 @@ cp -a "$OUT/esp" "$ESP"
 SVC=$ESP/mOS/Sistema/Biblioteca/LaunchDaemons
 mkdir -p "$SVC"
 printf 'Programa=/usr/bin/open\nArgumentos=/Volumes/MOS-APPS/Aplicativos/%s\nAtrasoMs=20000\n' "$APP" > "$SVC/com.mos.zz-abrir-app.servico"
+# stdout/stderr dos programas na serial; MOS_VM_DIAG=1: também o despejo das threads a cada 30 s (estado, rip e quadros
+# com imagem+offset), para achar onde um app ficou parado sem cair
+: > "$ESP/mOS/Sistema/Biblioteca/stderr-serial"
+# (e dyld-registrar: o mapa das imagens e a lista inteira dos símbolos ausentes)
+if [ -n "${MOS_VM_DIAG:-}" ]; then
+    : > "$ESP/mOS/Sistema/Biblioteca/despejar-threads"
+    : > "$ESP/mOS/Sistema/Biblioteca/dyld-registrar"
+fi
 BYTES=$(find "$ESP" -type f -printf '%s\n' | awk '{s+=$1} END {print s+0}')
 MIB=$(( (BYTES * 5 / 4 + 1048575) / 1048576 ))
 [ "$MIB" -lt 128 ] && MIB=128
