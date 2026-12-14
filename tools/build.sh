@@ -535,7 +535,8 @@ fi
 echo "==> Accelerate: vImage/vDSP das lacunas (escala ARGBFFFF/16U, convolução com viés, vsort, vlint...; teste de host)"
 cc -O1 -w -o "$OUT/accelerate_vimage_vdsp2_test" "$ROOT/tools/accelerate_vimage_vdsp2_test.c" \
     "$ROOT/userland/libsystem/accelerate_mais.c" "$ROOT/userland/libsystem/accelerate_corpus.c" \
-    "$ROOT/userland/libsystem/accelerate_corpus2.c" "$ROOT/userland/libsystem/accelerate_wa.c" -lm
+    "$ROOT/userland/libsystem/accelerate_corpus2.c" "$ROOT/userland/libsystem/accelerate_wa.c" \
+    "$ROOT/userland/libsystem/accelerate_vdsp_resto.c" -lm
 "$OUT/accelerate_vimage_vdsp2_test"
 echo "==> AudioToolbox: AudioQueue offline (SetOfflineRenderFormat/OfflineRender) e MusicDeviceSysEx; teste de host"
 cc -std=gnu11 -O1 -w -fno-builtin -I"$ROOT/userland/libsystem/kshim" -I"$ROOT/userland/libsystem" -I"$ROOT/kernel/include" \
