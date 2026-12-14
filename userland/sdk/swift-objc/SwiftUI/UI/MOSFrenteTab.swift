@@ -517,16 +517,16 @@ extension TabSection where Content: TabContent, SelectionValue: Hashable {
         where Header: View, Footer == EmptyView, SelectionValue == V?, V: Hashable {
         self.init(_mosCabecalho: header(), conteudo: content(), rodape: EmptyView())
     }
-    @_disfavoredOverload
+    @usableFromInline @_disfavoredOverload
     init<V>(@TabContentBuilder<V?> liftedContent content: () -> Content) where Header == EmptyView, Footer == EmptyView, SelectionValue == V?, V: Hashable {
         self.init(_mosCabecalho: EmptyView(), conteudo: content(), rodape: EmptyView())
     }
-    @_disfavoredOverload
+    @usableFromInline @_disfavoredOverload
     init<V, S>(_ title: S, @TabContentBuilder<V?> liftedContent content: () -> Content)
         where Header == Text, Footer == EmptyView, SelectionValue == V?, V: Hashable, S: StringProtocol {
         self.init(_mosCabecalho: Text(title), conteudo: content(), rodape: EmptyView())
     }
-    @_disfavoredOverload
+    @usableFromInline @_disfavoredOverload
     init<V>(_ titleKey: LocalizedStringKey, @TabContentBuilder<V?> liftedContent content: () -> Content)
         where Header == Text, Footer == EmptyView, SelectionValue == V?, V: Hashable {
         self.init(_mosCabecalho: Text(titleKey), conteudo: content(), rodape: EmptyView())

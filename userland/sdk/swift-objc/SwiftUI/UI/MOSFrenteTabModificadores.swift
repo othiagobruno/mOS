@@ -160,6 +160,11 @@ extension TabContent {
     public func defaultVisibility(_ visibility: Visibility, for placements: AdaptableTabBarPlacement...) -> some TabContent<Self.TabValue> {
         _mosGuardado()
     }
+    public func defaultVisibility(_ visibility: Visibility, for placements: TabPlacement...) -> some TabContent<Self.TabValue> {
+        _mosGuardado()
+    }
+    public func customizationBehavior(_ behavior: TabCustomizationBehavior, for placements: TabPlacement...)
+        -> some TabContent<Self.TabValue> { _mosGuardado() }
     public func customizationID(_ id: String) -> some TabContent<Self.TabValue> { _mosGuardado() }
     public func customizationBehavior(_ behavior: TabCustomizationBehavior, for placements: AdaptableTabBarPlacement...)
         -> some TabContent<Self.TabValue> { _mosGuardado() }
