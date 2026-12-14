@@ -2403,12 +2403,15 @@ static int layout_grid(lay_t *L, box_t *b, int cx, int cy, int cw, int *obp) {
         int aw = colx[g->c1] - colx[g->c0] - (int)cgap - jgap;
         if (c->kind == B_LINES) { layout_lines(L, c, colx[g->c0], 0, aw, gs); g->h = c->h; continue; }
         int js = c->st->justify_self ? c->st->justify_self : gs->justify_items;
-        bool stretch_w = c->st->width.u == U_AUTO && c->kind != B_REPLACED && (js == FA_AUTO || js == FA_STRETCH);
+        /* margens auto no eixo inline absorvem o espaço livre da área (CSS Grid 11.2) e desligam o stretch */
+        bool aml = c->st->margin[3].u == U_AUTO, amr = c->st->margin[1].u == U_AUTO;
+        bool stretch_w = c->st->width.u == U_AUTO && c->kind != B_REPLACED && (js == FA_AUTO || js == FA_STRETCH) && !aml && !amr;
         int w = stretch_w ? MAX(0, aw - g->ml - g->mr) : used_width(L, c, MAX(0, aw - g->ml - g->mr), true);
         int x = colx[g->c0] + g->ml;
         if (!stretch_w) {
             int sp = aw - g->ml - g->mr - w;
-            if (js == FA_CENTER) x += sp / 2;
+            if (aml || amr) { if (sp > 0) x += aml && amr ? sp / 2 : aml ? sp : 0; }
+            else if (js == FA_CENTER) x += sp / 2;
             else if (js == FA_END) x += sp;
         }
         layout_block(L, c, x, g->mt, w);
