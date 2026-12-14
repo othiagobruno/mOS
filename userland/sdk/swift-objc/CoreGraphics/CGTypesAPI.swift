@@ -130,7 +130,7 @@ extension CGMutablePath {
         var t = transform; CGPathAddCurveToPoint(self, &t, control1.x, control1.y, control2.x, control2.y, end.x, end.y)
     }
     @_alwaysEmitIntoClient public func closeSubpath() { CGPathCloseSubpath(self) }
-    @_alwaysEmitIntoClient public func addRect(_ rect: CGRect, transform: CGAffineTransform = .identity) {
+    public func addRect(_ rect: CGRect, transform: CGAffineTransform = .identity) {
         var t = transform; CGPathAddRect(self, &t, rect)
     }
     public func addRects(_ rects: [CGRect], transform: CGAffineTransform = .identity) {
@@ -149,7 +149,7 @@ extension CGMutablePath {
     public func addRelativeArc(center: CGPoint, radius: CGFloat, startAngle: CGFloat, delta: CGFloat, transform: CGAffineTransform = .identity) {
         var t = transform; CGPathAddRelativeArc(self, &t, center.x, center.y, radius, startAngle, delta)
     }
-    @_alwaysEmitIntoClient public func addPath(_ path: CGPath, transform: CGAffineTransform = .identity) {
+    public func addPath(_ path: CGPath, transform: CGAffineTransform = .identity) {
         var t = transform; CGPathAddPath(self, &t, path)
     }
     public func addLines(between points: [CGPoint], transform: CGAffineTransform = .identity) {

@@ -68,18 +68,18 @@ extension CGAffineTransform: Equatable {
 
 
 extension CGPoint {
-    @_alwaysEmitIntoClient public static var zero: CGPoint { CGPoint(x: 0, y: 0) }
+    public static var zero: CGPoint { @_transparent get { CGPoint(x: 0, y: 0) } }
     @_alwaysEmitIntoClient public func applying(_ t: CGAffineTransform) -> CGPoint { CGPointApplyAffineTransform(self, t) }
     @_alwaysEmitIntoClient public func equalTo(_ p: CGPoint) -> Bool { self == p }
 }
 extension CGSize {
-    @_alwaysEmitIntoClient public static var zero: CGSize { CGSize(width: 0, height: 0) }
+    public static var zero: CGSize { @_transparent get { CGSize(width: 0, height: 0) } }
     @_alwaysEmitIntoClient public func applying(_ t: CGAffineTransform) -> CGSize { CGSizeApplyAffineTransform(self, t) }
     @_alwaysEmitIntoClient public func equalTo(_ s: CGSize) -> Bool { self == s }
 }
-extension CGVector { @_alwaysEmitIntoClient public static var zero: CGVector { CGVector(dx: 0, dy: 0) } }
+extension CGVector { public static var zero: CGVector { @_transparent get { CGVector(dx: 0, dy: 0) } } }
 extension CGRect {
-    @_alwaysEmitIntoClient public static var zero: CGRect { CGRect(origin: .zero, size: .zero) }
+    public static var zero: CGRect { @_transparent get { CGRect(origin: .zero, size: .zero) } }
     @_alwaysEmitIntoClient public static var null: CGRect { CGRectNull }
     @_alwaysEmitIntoClient public static var infinite: CGRect { CGRectInfinite }
     @_alwaysEmitIntoClient public var minX: CGFloat { CGRectGetMinX(self) }

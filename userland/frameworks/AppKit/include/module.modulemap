@@ -2,5 +2,6 @@
 // O AppKit de verdade é o do libSystem.mos (userland/libsystem/appkit*.c); isto só declara o que o overlay usa.
 module AppKit [system] {
     header "AppKit_mos.h"
+    header "AppKit_mos_onda8.h"
     export *
 }
