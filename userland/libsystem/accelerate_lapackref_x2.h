@@ -1411,8 +1411,8 @@ static void g_geevx(int k, int w, void **a) {
         r = hqr_any(k, 1, wantv, n, ilo, ihi, A, Z, wv, ilo, ihi);
         for (long j = 0; j < n; j++) for (long i = j + 2; i < n; i++) A[i + j * n] = 0;
     }
-    is(VI(12 + o), 0, ilo); is(VI(13 + o), 0, ihi);
-    str_(k, a[14 + o], sc, n);
+    is(VI(13 + o), 0, ilo); is(VI(14 + o), 0, ihi);
+    str_(k, a[15 + o], sc, n);
     st_w(k, a[7], c ? 0 : a[8], wv, n);
     if (r) { is(info, 0, r); goto fim; }
     /* autovetores da forma de Schur, de volta pela Z e pelo balanceamento */

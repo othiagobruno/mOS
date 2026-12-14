@@ -308,30 +308,7 @@ extension URLResourceValues {
 
 // MARK: - AttributedString: escopo AppKit
 
-extension AttributeScopes {
-    public var appKit: AppKitAttributes.Type { AppKitAttributes.self }
-
-    /// Os atributos de texto do AppKit para AttributedString (attributedString.appKit.foregroundColor = .red).
-    public struct AppKitAttributes: AttributeScope {
-        public let foregroundColor: ForegroundColorAttribute
-        public let backgroundColor: BackgroundColorAttribute
-        public let paragraphStyle: ParagraphStyleAttribute
-        public let foundation: FoundationAttributes
-
-        public enum ForegroundColorAttribute: AttributedStringKey {
-            public typealias Value = NSColor
-            public static let name = "NSColor"
-        }
-        public enum BackgroundColorAttribute: AttributedStringKey {
-            public typealias Value = NSColor
-            public static let name = "NSBackgroundColor"
-        }
-        public enum ParagraphStyleAttribute: AttributedStringKey {
-            public typealias Value = NSParagraphStyle
-            public static let name = "NSParagraphStyle"
-        }
-    }
-}
+// O escopo AttributeScopes.AppKitAttributes está em AppKit_Atributos.swift.
 
 extension AttributeDynamicLookup {
     @_disfavoredOverload

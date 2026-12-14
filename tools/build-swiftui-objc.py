@@ -159,6 +159,7 @@ def stage_native():
            '-I' + s + '/Utilities/include', '-I' + s + '/ComputeCxx', '-I' + s + '/ComputeCxx/internalInclude',
            '-I' + s + '/ComputeCxx/include', '-I' + s + '/SwiftCorelibsCoreFoundation/include', '-isystem' + oag + '/SwiftCorelibs/include',
            '-DCOMPILED_WITH_SWIFT', '-DPURE_BRIDGING_MODE', '-DCOMPUTE_MOS', '-DSWIFT_INLINE_NAMESPACE=__runtime']
+    apply_patches(s, COMPUTE_PATCHES)
     files = walk([s + '/Platform', s + '/Utilities', s + '/ComputeCxx'], ('.c', '.cpp'), ('DebugServer.cpp', 'Connection.cpp'))
     files.append(os.path.join(NSDK, 'src', 'compute_mos.cpp'))
     build_files('Compute', files, inc + ['-std=c11'], inc + CXX)
@@ -408,11 +409,27 @@ def apply_patches(d, lst):
             log('  remendo: falta ' + rel)
             continue
         x = open(f).read()
+        if old not in x and new in x:
+            continue   # já aplicado (fontes compilados no lugar, como o Compute)
         if old not in x:
             log('  remendo não casou em %s: %s' % (rel, old))
             continue
         open(f, 'w').write(x.replace(old, new))
 
+
+# Compute (AttributeGraph): o util::vector guardava os elementos inline num `T _inline_buffer[N]`, que o compilador
+# constrói e destrói sozinho. Ao passar da capacidade inline, o realloc_vector copia os bytes para o heap com memcpy e
+# deixa as cópias no buffer inline; no fim, o destrutor implícito do array destrói de novo cada uma. Com util::cf_ptr
+# (a pilha de subgrafos do Subgraph::update, 32 inline) isso é um CFRelease a mais por entrada: com mais de 32
+# subgrafos filhos sujos (ForEach com 40 linhas), um subgrafo ainda em uso chegava a zero e era destruído, e o
+# próximo desenho gravava num DisplayList já liberado. Numa union anônima, só o vector cuida das entradas.
+COMPUTE_PATCHES = [
+    ('ComputeCxx/Vector/Vector.h',
+     '    T _inline_buffer[_inline_capacity];\n',
+     '    union {   // mOS: sem construção/destruição implícita (o realloc_vector move as entradas com memcpy)\n'
+     '        T _inline_buffer[_inline_capacity];\n'
+     '    };\n'),
+]
 
 CORE_PATCHES = [
     # IDView: o conteúdo sai com um fundo que mede o quadro da view (SwiftUI/Core/MOSIDFrames.swift), para o

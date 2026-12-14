@@ -11,6 +11,9 @@ nul
 # --- Toolchains e downloads locais (Zig, Swift, Chrome, OpenSwiftUI...) ---
 /.tools/
 
+
+/.claude/worktrees/
+
 # --- Artefatos de compilação ---
 *.o
 *.obj

@@ -149,6 +149,9 @@ typedef NS_OPTIONS(long, NSUnderlineStyle) {
     NSUnderlineStyleByWord = 0x8000,
 };
 typedef double NSAppKitVersion NS_TYPED_EXTENSIBLE_ENUM;
+/* No SDK é NSAttributedString.TextEffectStyle; o Foundation do mOS não declara NSAttributedString, então o tipo fica
+ * com o nome C (o mangling, So17NSTextEffectStylea, é o mesmo) */
+typedef NSString * NSTextEffectStyle __attribute__((swift_wrapper(struct)));
 
 void NSRectFillListUsingOperation(const CGRect * _Nonnull rects, long count, NSCompositingOperation op);
 void NSRectFillListWithColorsUsingOperation(const CGRect * _Nonnull rects, NSColor * _Nonnull const * _Nonnull colors, long num, NSCompositingOperation op);

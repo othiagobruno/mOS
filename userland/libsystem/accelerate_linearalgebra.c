@@ -7,8 +7,8 @@
  * objc_retain/objc_release, o ARC e o Swift funcionam neles; la_retain/la_release são os mesmos.
  * A avaliação é imediata (o macOS adia até a leitura, mas o resultado observável é o mesmo). Os elementos ficam
  * em double; um objeto float arredonda cada resultado para float.
- * la_solve: quadrada -> eliminação gaussiana com pivotamento parcial (pivô nulo = LA_SINGULAR_ERROR); mais linhas
- * que colunas -> mínimos quadrados por QR de Householder; menos linhas -> solução de norma mínima (QR de A^T).
+ * la_solve: eliminação gaussiana com pivotamento parcial (pivô nulo = LA_SINGULAR_ERROR); A não quadrada dá
+ * LA_DIMENSION_MISMATCH_ERROR, como o Accelerate do macOS faz (medido; o header fala em mínimos quadrados).
  * Código original do mOS (MIT).
  */
 #include "foundation.h"
@@ -434,49 +434,6 @@ la_object_t la_normalized_vector(la_object_t v, la_norm_t kind) {
 }
 
 /* ---------------------------------------------------------------- sistemas lineares */
-/* QR de Householder no lugar de a (m x n, m >= n, por linha). Guarda os vetores de reflexão abaixo da diagonal
- * em a e os escalares em beta; R fica no triângulo de cima. Devolve 0 se algum R[k][k] sair nulo. */
-static int house_qr(double *a, unsigned long m, unsigned long n, double *beta) {
-    int ok = 1;
-    for (unsigned long k = 0; k < n; k++) {
-        double nrm = 0;
-        for (unsigned long i = k; i < m; i++) nrm += a[i * n + k] * a[i * n + k];
-        nrm = sqrt(nrm);
-        if (nrm == 0) { beta[k] = 0; ok = 0; continue; }
-        double alpha = a[k * n + k] > 0 ? -nrm : nrm, v0 = a[k * n + k] - alpha;
-        /* v = [v0, a[k+1..m-1][k]]; beta = 2 / (v^T v) */
-        double vtv = v0 * v0;
-        for (unsigned long i = k + 1; i < m; i++) vtv += a[i * n + k] * a[i * n + k];
-        beta[k] = vtv != 0 ? 2.0 / vtv : 0;
-        for (unsigned long j = k + 1; j < n; j++) {
-            double s = v0 * a[k * n + j];
-            for (unsigned long i = k + 1; i < m; i++) s += a[i * n + k] * a[i * n + j];
-            s *= beta[k];
-            a[k * n + j] -= s * v0;
-            for (unsigned long i = k + 1; i < m; i++) a[i * n + j] -= s * a[i * n + k];
-        }
-        a[k * n + k] = alpha;
-        /* guarda v0 à parte: o diagonal agora é R[k][k]; os demais elementos de v já estão na coluna */
-        beta[n + k] = v0;
-        if (alpha == 0) ok = 0;
-    }
-    return ok;
-}
-/* aplica Q^T (dir=1) ou Q (dir=-1) à matriz b (m x k) */
-static void house_apply(const double *a, unsigned long m, unsigned long n, const double *beta, double *b, unsigned long kc, int qt) {
-    for (unsigned long t = 0; t < n; t++) {
-        unsigned long k = qt ? t : n - 1 - t;
-        if (beta[k] == 0) continue;
-        double v0 = beta[n + k];
-        for (unsigned long j = 0; j < kc; j++) {
-            double s = v0 * b[k * kc + j];
-            for (unsigned long i = k + 1; i < m; i++) s += a[i * n + k] * b[i * kc + j];
-            s *= beta[k];
-            b[k * kc + j] -= s * v0;
-            for (unsigned long i = k + 1; i < m; i++) b[i * kc + j] -= s * a[i * n + k];
-        }
-    }
-}
 la_object_t la_solve(la_object_t A, la_object_t B) {
     if (!is_mat(A) || !is_mat(B)) return la_err(LA_INVALID_PARAMETER_ERROR, 0, 0, A ? A->prec : 0);
     la_status_t st = la_inherit(A, B);
@@ -485,14 +442,14 @@ la_object_t la_solve(la_object_t A, la_object_t B) {
     unsigned long br = bvec ? vlen(B) : B->rows, kc = bvec ? 1 : B->cols;
     if (st < 0) return la_err(st, n, kc, A->prec);
     if (A->prec != B->prec) return la_err(LA_PRECISION_MISMATCH_ERROR, n, kc, A->prec);
-    if (br != m) return la_err(LA_DIMENSION_MISMATCH_ERROR, n, kc, A->prec);
-    double *a = malloc(sizeof(double) * m * n), *b = malloc(sizeof(double) * (m > n ? m : n) * kc);
-    double *beta = malloc(sizeof(double) * 2 * (m > n ? m : n));
-    if (!a || !b || !beta) { free(a); free(b); free(beta); return la_err(LA_INTERNAL_ERROR, n, kc, A->prec); }
-    memset(b, 0, sizeof(double) * (m > n ? m : n) * kc);
+    /* o header promete mínimos quadrados para A não quadrada, mas o macOS medido (macOS 27, Accelerate do
+     * sistema, chamado do host) devolve LA_DIMENSION_MISMATCH_ERROR; seguimos o comportamento medido */
+    if (br != m || m != n) return la_err(LA_DIMENSION_MISMATCH_ERROR, n, kc, A->prec);
+    double *a = malloc(sizeof(double) * m * n), *b = malloc(sizeof(double) * m * kc);
+    if (!a || !b) { free(a); free(b); return la_err(LA_INTERNAL_ERROR, n, kc, A->prec); }
     for (unsigned long i = 0; i < m; i++) for (unsigned long j = 0; j < kc; j++) b[i * kc + j] = bvec ? B->d[i] : B->d[i * B->cols + j];
     la_status_t res = LA_SUCCESS;
-    if (m == n) {
+    {
         memcpy(a, A->d, sizeof(double) * m * n);
         for (unsigned long k = 0; k < n && res == LA_SUCCESS; k++) {
             unsigned long p = k; double best = 0;
@@ -516,35 +473,9 @@ la_object_t la_solve(la_object_t A, la_object_t B) {
                     for (unsigned long q = t + 1; q < n; q++) s -= a[t * n + q] * b[q * kc + j];
                     b[t * kc + j] = s / a[t * n + t];
                 }
-    } else if (m > n) {
-        memcpy(a, A->d, sizeof(double) * m * n);
-        if (!house_qr(a, m, n, beta)) res = LA_SINGULAR_ERROR;
-        else {
-            house_apply(a, m, n, beta, b, kc, 1);
-            for (unsigned long t = n; t-- > 0;)
-                for (unsigned long j = 0; j < kc; j++) {
-                    double s = b[t * kc + j];
-                    for (unsigned long q = t + 1; q < n; q++) s -= a[t * n + q] * b[q * kc + j];
-                    b[t * kc + j] = s / a[t * n + t];
-                }
-        }
-    } else {
-        /* A^T (n x m) = Q R; A = R^T Q^T; R^T y = B; x = Q [y; 0] */
-        for (unsigned long i = 0; i < m; i++) for (unsigned long j = 0; j < n; j++) a[j * m + i] = A->d[i * n + j];
-        if (!house_qr(a, n, m, beta)) res = LA_SINGULAR_ERROR;
-        else {
-            for (unsigned long t = 0; t < m; t++)
-                for (unsigned long j = 0; j < kc; j++) {
-                    double s = b[t * kc + j];
-                    for (unsigned long q = 0; q < t; q++) s -= a[q * m + t] * b[q * kc + j];
-                    b[t * kc + j] = s / a[t * m + t];
-                }
-            for (unsigned long t = m; t < n; t++) for (unsigned long j = 0; j < kc; j++) b[t * kc + j] = 0;
-            house_apply(a, n, m, beta, b, kc, 0);
-        }
     }
     la_obj *o = res == LA_SUCCESS ? la_new(K_MAT, A->prec, n, kc, A->attrs | B->attrs) : la_err(res, n, kc, A->prec);
     if (o && o->d && res == LA_SUCCESS) { memcpy(o->d, b, sizeof(double) * n * kc); la_fix(o); o->status = st; }
-    free(a); free(b); free(beta);
+    free(a); free(b);
     return o;
 }

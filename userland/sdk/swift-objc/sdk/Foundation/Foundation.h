@@ -648,6 +648,13 @@ NS_SWIFT_NAME(UnitVolume)
 - (NSMeasurement *)measurementByAddingMeasurement:(NSMeasurement *)measurement;
 - (NSMeasurement *)measurementBySubtractingMeasurement:(NSMeasurement *)measurement;
 @end
+/* NSSortDescriptor (foundation_more.c) */
+@interface NSSortDescriptor : NSObject <NSCopying, NSSecureCoding>
++ (instancetype)sortDescriptorWithKey:(nullable NSString *)key ascending:(BOOL)ascending;
+@property (nullable, readonly, copy) NSString *key;
+@property (readonly) BOOL ascending;
+- (NSComparisonResult)compareObject:(id)object1 toObject:(id)object2;
+@end
 /* PersonNameComponents (fdn_formatters.c) */
 @interface NSPersonNameComponents : NSObject <NSCopying, NSSecureCoding>
 @property (copy, nullable) NSString *namePrefix;

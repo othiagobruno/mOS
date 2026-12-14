@@ -78,6 +78,10 @@ internal enum _MOSObjC {
         typealias F = @convention(c) (AnyObject, Selector) -> Int
         return unsafeBitCast(msgSend, to: F.self)(o, sel(s))
     }
+    static func int(_ o: AnyObject, _ s: String, _ a: AnyObject?) -> Int {
+        typealias F = @convention(c) (AnyObject, Selector, AnyObject?) -> Int
+        return unsafeBitCast(msgSend, to: F.self)(o, sel(s), a)
+    }
     static func double(_ o: AnyObject, _ s: String) -> Double {
         typealias F = @convention(c) (AnyObject, Selector) -> Double
         return unsafeBitCast(msgSendFpret, to: F.self)(o, sel(s))

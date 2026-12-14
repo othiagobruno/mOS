@@ -15,6 +15,10 @@
 #include <stddef.h>
 #include <objc/NSObject.h>
 #include <dispatch/dispatch.h>
+#if __has_include(<Security/SecProtocolOptions.h>)
+#include <Security/SecProtocolOptions.h>
+#include <Security/SecProtocolMetadata.h>
+#endif
 
 #pragma clang assume_nonnull begin
 
@@ -55,10 +59,7 @@ MOS_NW_DECL(nw_resolver_config)
 MOS_NW_DECL(nw_ws_request)
 MOS_NW_DECL(nw_ws_response)
 
-#if __has_include(<Security/SecProtocolOptions.h>)
-#include <Security/SecProtocolOptions.h>
-#include <Security/SecProtocolMetadata.h>
-#else
+#if !__has_include(<Security/SecProtocolOptions.h>)
 MOS_NW_DECL(sec_protocol_options)
 MOS_NW_DECL(sec_protocol_metadata)
 MOS_NW_DECL(sec_trust)
@@ -491,7 +492,8 @@ void nw_advertise_descriptor_set_no_auto_rename(nw_advertise_descriptor_t advert
 void nw_advertise_descriptor_set_txt_record_object(nw_advertise_descriptor_t advertise_descriptor, nw_txt_record_t _Nullable txt_record);
 
 /* ---- browser */
-typedef void (^mos_nw_browser_browse_results_changed_handler_t)(nw_browse_result_t old_result, nw_browse_result_t new_result, bool batch_complete);
+typedef void (^mos_nw_browser_browse_results_changed_handler_t)(nw_browse_result_t _Nullable old_result, nw_browse_result_t _Nullable new_result,
+                                                                bool batch_complete);
 typedef void (^mos_nw_browser_state_changed_handler_t)(int state, nw_error_t _Nullable error);
 typedef bool (^mos_nw_browse_result_enumerate_interface_t)(nw_interface_t interface);
 nw_browse_descriptor_t nw_browse_descriptor_create_bonjour_service(const char *type, const char *_Nullable domain) MOS_NW_RET;
