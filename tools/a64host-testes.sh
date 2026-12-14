@@ -10,11 +10,18 @@ set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 ZIG=${MOS_ZIG:-$(command -v zig || true)}
 [ -n "$ZIG" ] || { echo "zig: defina MOS_ZIG" >&2; exit 1; }
-OUT=$ROOT/build/a64tests
+OUT=${A64HOST_OUT:-$ROOT/build/a64tests}   # A64HOST_OUT: saída própria (o build/ é de todas as sessões)
 mkdir -p "$OUT"
-HOST=$ROOT/build/a64host
-"$ZIG" cc -target x86_64-linux-gnu -O2 -g -mcx16 -Wall -Wno-unused-function -fno-strict-aliasing -DA64_HAVE_JIT \
-    "$ROOT/tools/a64host.c" "$ROOT"/userland/a64/*.c -o "$HOST" -pthread -lm || { echo "a64host: build FALHOU"; exit 1; }
+HOST=$OUT/a64host
+if [ "$(uname -s)" = Darwin ]; then
+    # macOS: o harness é x86_64 (nativo ou Rosetta 2) com o clang do Xcode, porque o zig não traz o SDK
+    # (mach/mach_vm.h). Num processo arm64 o shared cache do dyld cobre os endereços fixos dos testes.
+    clang -arch x86_64 -O2 -g -mcx16 -Wall -Wno-unused-function -fno-strict-aliasing -DA64_HAVE_JIT \
+        "$ROOT/tools/a64host.c" "$ROOT"/userland/a64/*.c -o "$HOST" -pthread -lm || { echo "a64host: build FALHOU"; exit 1; }
+else
+    "$ZIG" cc -target x86_64-linux-gnu -O2 -g -mcx16 -Wall -Wno-unused-function -fno-strict-aliasing -DA64_HAVE_JIT \
+        "$ROOT/tools/a64host.c" "$ROOT"/userland/a64/*.c -o "$HOST" -pthread -lm || { echo "a64host: build FALHOU"; exit 1; }
+fi
 
 if [ $# -gt 0 ]; then names=("$@"); else
     names=()
