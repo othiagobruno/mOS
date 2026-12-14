@@ -142,7 +142,7 @@ fi
 stage_one() {
     local app=$1
     shift
-    bash "$ROOT/tools/stage-image.sh" --out "$OUT" --sem-imagem --app "$app" --efi "$OUT/BOOTX64.EFI" "$@"
+    bash "$ROOT/tools/stage-image.sh" --out "$OUT" --sem-imagem --bundle-completo --app "$app" --efi "$OUT/BOOTX64.EFI" "$@"
 }
 
 # DMG UDIF (o Slack aparece como bzip2 no file(1); o Grok x64, como zlib).

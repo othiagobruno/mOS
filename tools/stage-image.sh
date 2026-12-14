@@ -28,6 +28,7 @@ CURSOR=0
 BOTTLES=""
 EFI=""
 SEMIMG=0
+COMPLETO=0
 ARGSAPP=()
 
 while [ $# -gt 0 ]; do
@@ -56,6 +57,7 @@ while [ $# -gt 0 ]; do
         --bottles) BOTTLES=$2; shift 2 ;;
         --efi) EFI=$2; shift 2 ;;
         --sem-imagem) SEMIMG=1; shift ;;
+        --bundle-completo) COMPLETO=1; MAXMIB=1048576; shift ;;
         *) echo "argumento desconhecido: $1" >&2; exit 2 ;;
     esac
 done
@@ -239,6 +241,26 @@ else
     rm -rf "$DST/Resources/app" "$DST/Resources/app.asar" "$DST/Resources/app.asar.unpacked"
     mkdir -p "$DST/Resources/app"
     cp -a "$SUB/." "$DST/Resources/app/"
+fi
+
+# --bundle-completo (disco de apps, sem o limite da imagem do sistema): o resto de Contents/Resources (ícones,
+# .lproj, recursos que o app lê do próprio bundle) entra como no app original, sem trocar o que já foi copiado acima.
+# Os links viram cópias do alvo (o FAT não tem links).
+if [ "$COMPLETO" = 1 ] && [ -d "$SRC/Resources" ]; then
+    python3 - "$SRC/Resources" "$DST/Resources" <<'PY'
+import os, shutil, sys
+src, dst = sys.argv[1], sys.argv[2]
+for base, dirs, files in os.walk(src, followlinks=True):
+    rel = os.path.relpath(base, src)
+    top = rel.split(os.sep)[0]
+    if top in ("app", "app.asar.unpacked"):
+        continue
+    os.makedirs(os.path.join(dst, rel), exist_ok=True)
+    for f in files:
+        out = os.path.join(dst, rel, f)
+        if not os.path.lexists(out) and os.path.exists(os.path.join(base, f)):
+            shutil.copy2(os.path.join(base, f), out)
+PY
 fi
 
 mkdir -p "$MOS/Sistema/Biblioteca/LaunchDaemons"
