@@ -59,6 +59,13 @@ static unsigned vfmt(char *buf, unsigned cap, const char *f, va_list ap) {
     buf[o] = 0;
     return o;
 }
+unsigned rt_fmt(char *buf, unsigned cap, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    unsigned n = vfmt(buf, cap, fmt, ap);
+    va_end(ap);
+    return n;
+}
 void rt_log(const char *fmt, ...) {
     char buf[512];
     va_list ap;

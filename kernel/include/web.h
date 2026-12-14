@@ -33,7 +33,7 @@ char *charset_to_utf8(const u8 *data, usize n, const char *hint, usize *outlen);
 bool  utf8_valid(const u8 *d, usize n);
 
 /* ============================================================ DOM */
-enum { N_DOC, N_ELEM, N_TEXT, N_COMMENT };   /* N_COMMENT: text/len com o conteúdo de <!-- -->; com name, é uma
+enum { N_DOC, N_ELEM, N_TEXT, N_COMMENT, N_DOCTYPE };   /* N_DOCTYPE: name, e os atributos publicId/systemId */   /* N_COMMENT: text/len com o conteúdo de <!-- -->; com name, é uma
                                                 ProcessingInstruction (name = target, text = data) */
 
 enum {
@@ -365,6 +365,12 @@ typedef struct doc {
     int nfixed;
     int paint_scroll;           /* rolagem da última pintura (teste de clique nas fixas) */
 } doc_t;
+
+/* DocumentType (DOM 4.6) solto, na arena de d: nome, publicId e systemId (len -1 = strlen) */
+node_t *node_new_doctype(doc_t *d, const char *name, int nl, const char *pub, int pl, const char *sys, int sl);
+/* lê o corpo de um <!DOCTYPE ...> (o que vem depois de "<!DOCTYPE", até o '>') e cria o nó (HTML 13.2.5.53-67) */
+node_t *node_parse_doctype(doc_t *d, const char *s, const char *e, bool lower);
+const char *node_doctype_id(node_t *n, bool sys);   /* publicId (sys=false) ou systemId de um N_DOCTYPE */
 
 /* <canvas> (kernel/web/canvas.c): tamanho intrínseco (atributos width/height) e bitmap atual (NULL se vazio) */
 void       canvas_intrinsic(node_t *n, int *w, int *h);

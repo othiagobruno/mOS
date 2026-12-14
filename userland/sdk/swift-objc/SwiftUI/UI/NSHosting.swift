@@ -242,13 +242,41 @@ open class NSHostingView<Content>: NSView, NSUserInterfaceValidations, NSDraggin
     }
 
     /// Mede a última DisplayList no tamanho proposto e devolve a união dos itens.
+    /// O tamanho que o conteúdo pede para a proposta, pelo layout do grafo, como o sizeThatFits do SwiftUI. O host
+    /// que desenha tem a raiz com .frame(width:height:) do tamanho da view e não serve para isso: a medida usa um
+    /// host à parte, com a raiz sem o frame, que só faz layout (não desenha). O @State desse host é o inicial.
     func mosSizeThatFits(_ size: CGSize) -> CGSize {
-        guard size.width > 0, size.height > 0 else { return size }
-        _mosState.resize(size)
-        guard let list = _mosState.lastList else { return size }
-        let ext = MOSDisplayListMetrics.extent(list)
-        if ext.width <= 1 || ext.height <= 1 { return size }
-        return CGSize(width: min(size.width, ext.width), height: min(size.height, ext.height))
+        let grande: CGFloat = 2777777
+        let w: CGFloat? = (size.width <= 0 || size.width >= grande || !size.width.isFinite) ? nil : size.width
+        let h: CGFloat? = (size.height <= 0 || size.height >= grande || !size.height.isFinite) ? nil : size.height
+        return mosTamanhoIdeal(_ProposedSize(width: w, height: h))
+    }
+
+    private var _mosMedidor: StdoutRendererHost<Content>?
+
+    func mosTamanhoIdeal(_ proposta: _ProposedSize) -> CGSize {
+        var r = CGSize.zero
+        Update.dispatchImmediately(reason: nil) {
+            let host: StdoutRendererHost<Content>
+            if let m = self._mosMedidor {
+                host = m
+                host.mosSetRootView(self._rootView)
+            } else {
+                var options = _RendererConfiguration.StdoutOptions()
+                options.surface = CGSize(width: 1, height: 1)
+                host = StdoutRendererHost(rootView: self._rootView, environment: EnvironmentValues(), options: options)
+                self._mosMedidor = host
+            }
+            r = host.sizeThatFits(proposta)
+        }
+        return r
+    }
+
+    /// O tamanho ideal do conteúdo (proposta não especificada), como no macOS. O intrinsicContentSize continua sem
+    /// métrica: as janelas do mOS se ajustam pelo quadro do conteúdo, não pelo tamanho intrínseco do NSHostingView.
+    open override var fittingSize: NSSize {
+        get { mosTamanhoIdeal(.unspecified) }
+        set {}
     }
 
     open override var intrinsicContentSize: NSSize { NSSize(width: -1, height: -1) }   // NSView.noIntrinsicMetric

@@ -146,12 +146,12 @@ long vImageHorizontalReflect_Planar16U(const vimg_t *s, const vimg_t *d, unsigne
 long vImageVerticalReflect_Planar16U(const vimg_t *s, const vimg_t *d, unsigned flags) { (void)flags; return vreflect(s, d, 2); }
 
 /* ---- cisalhamento e warp afim (Planar8, bilinear, fundo fora da imagem) */
-typedef struct { uint32_t magic; float scale; } rfilter_t;
+/* flags guarda o kvImageHighQualityResampling, lido pelo vimage_onda13_geo.c */
+typedef struct { uint32_t magic; float scale; unsigned flags; } rfilter_t;
 void *vImageNewResamplingFilter(float scale, unsigned flags) {
-    (void)flags;
     if (scale == 0) return 0;
     rfilter_t *f = malloc(sizeof *f);
-    if (f) { f->magic = 0x52464c54; f->scale = scale; }
+    if (f) { f->magic = 0x52464c54; f->scale = scale; f->flags = flags; }
     return f;
 }
 void vImageDestroyResamplingFilter(void *f) { free(f); }

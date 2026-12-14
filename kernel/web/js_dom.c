@@ -93,6 +93,8 @@ static js_page_t *cur_page(void) { return J.realm ? J.realm->page : NULL; }
 static node_t *node_of(jsv v);
 static void page_dirty(js_page_t *p, node_t *n);
 node_t *js_dom_node(jsv v) { return node_of(v); }
+static jsv wrapv(js_page_t *p, node_t *n);
+jsv js_dom_wrap(node_t *n) { js_page_t *p = cur_page(); return p ? wrapv(p, n) : JS_NULL; }
 void js_dom_dirty(node_t *n) { js_page_t *p = cur_page(); if (p && n) page_dirty(p, n); }
 static jsobj *fpol_of(js_page_t *p);
 static bool policy_allows(js_page_t *p, const char *f, const char *o);
@@ -237,6 +239,7 @@ static jsobj *wrap(js_page_t *p, node_t *n) {
     }
     jsrealm *r = p->realm;
     jsobj *o = js_newobj_cls(CL_NODE, n->type == N_DOC ? (r->p_htmldoc ? r->p_htmldoc : r->p_doc) :
+                                      n->type == N_DOCTYPE && r->p_doctype ? r->p_doctype :
                                       n->type == N_COMMENT && n->name && r->p_pi ? r->p_pi :
                                       n->type == N_COMMENT && r->p_comment ? r->p_comment :
                                       n->type == N_TEXT || n->type == N_COMMENT ? r->p_text :
@@ -410,6 +413,7 @@ static void insert_before(node_t *par, node_t *n, node_t *ref) {
         ref->prev = n;
     }
     js_mo_child(par, n, NULL, n->prev, n->next);
+    js_dom2_inserted(n);
     if (ce_count) ce_tree_inserted(n);
 }
 
@@ -973,6 +977,7 @@ static void serialize(sbuf_t *sb, node_t *n, bool outer) {
         if (raw) sb_putn(sb, n->text, n->len); else esc(sb, n->text, n->len, false);
         return;
     }
+    if (n->type == N_DOCTYPE) { sb_puts(sb, "<!DOCTYPE "); sb_puts(sb, n->name ? n->name : ""); sb_putc(sb, '>'); return; }   /* HTML 13.3 */
     if (n->type == N_COMMENT && n->name) { sb_puts(sb, "<?"); sb_puts(sb, n->name); sb_putc(sb, ' '); sb_putn(sb, n->text, n->len); sb_puts(sb, "?>"); return; }
     if (n->type == N_COMMENT) { sb_puts(sb, "<!--"); sb_putn(sb, n->text, n->len); sb_puts(sb, "-->"); return; }
     if (outer && n->type == N_ELEM) {
@@ -2243,7 +2248,8 @@ static void dom_ifaces(jsrealm *r, js_page_t *p) {
     r->p_htmldoc = js_newobj(r->p_doc);
     iface(r, "HTMLDocument", r->p_htmldoc, docc, NULL, 0, 0);
     iface(r, "XMLDocument", js_newobj(r->p_doc), docc, NULL, 0, 0);
-    iface(r, "DocumentType", js_newobj(r->p_node), nodec, NULL, 0, 0);
+    r->p_doctype = js_newobj(r->p_node);
+    iface(r, "DocumentType", r->p_doctype, nodec, NULL, 0, 0);
     iface(r, "Attr", js_newobj(r->p_node), nodec, NULL, 0, 0);
     jsobj *elc = ctor_of(r, "Element");
     if (elc && nodec) elc->proto = nodec;
@@ -3193,7 +3199,7 @@ static jsv node_get(jsobj *o, jsstr *k, bool *found) {
     node_t *n = o->u.host.node;
     doc_t *d = doc_for(p, n);
     *found = true;
-    if (keyis(k, "nodeType")) return jv_int(n->type == N_DOC ? 9 : n->type == N_TEXT ? 3 : n->type == N_COMMENT ? (n->name ? 7 : 8) : n->tag == T_UNKNOWN && n->name && !strcmp(n->name, "#fragment") ? 11 : 1);
+    if (keyis(k, "nodeType")) return jv_int(n->type == N_DOC ? 9 : n->type == N_TEXT ? 3 : n->type == N_COMMENT ? (n->name ? 7 : 8) : n->type == N_DOCTYPE ? 10 : n->tag == T_UNKNOWN && n->name && !strcmp(n->name, "#fragment") ? 11 : 1);
     if (n->type == N_ELEM && n->tag == T_UNKNOWN && n->name && !strcmp(n->name, "#fragment")) {   /* DocumentFragment e ShadowRoot */
         if (keyis(k, "nodeName")) return jv_str(js_strz("#document-fragment"));
         if (keyis(k, "tagName") || keyis(k, "localName") || keyis(k, "namespaceURI") || keyis(k, "prefix")) return JS_UNDEF;
@@ -3262,6 +3268,12 @@ static jsv node_get(jsobj *o, jsstr *k, bool *found) {
         return same_origin(c, p) ? jv_obj(c->document) : JS_NULL;   /* mesma origem */
     }
     if (keyis(k, "isConnected")) return jv_bool(is_connected(p, n));
+    if (n->type == N_DOCTYPE) {   /* DOM 4.6 */
+        if (keyis(k, "name") || keyis(k, "nodeName")) return jv_str(js_strz(n->name ? n->name : ""));
+        if (keyis(k, "publicId")) return jv_str(js_strz(node_doctype_id(n, false)));
+        if (keyis(k, "systemId")) return jv_str(js_strz(node_doctype_id(n, true)));
+        if (keyis(k, "textContent") || keyis(k, "nodeValue")) return JS_NULL;
+    }
     if (keyis(k, "textContent") || keyis(k, "innerText")) {
         if (n->type == N_DOC) return JS_NULL;
         if (n->type == N_TEXT || n->type == N_COMMENT) return jv_str(js_strn(n->text, n->len));
@@ -3283,6 +3295,10 @@ static jsv node_get(jsobj *o, jsstr *k, bool *found) {
         if (keyis(k, "body")) return wrapv(p, d->body);
         if (keyis(k, "head")) return wrapv(p, d->head);
         if (keyis(k, "documentElement")) return wrapv(p, d->html);
+        if (keyis(k, "doctype")) {
+            for (node_t *c = n->first; c; c = c->next) if (c->type == N_DOCTYPE) return wrapv(p, c);
+            return JS_NULL;
+        }
         if (keyis(k, "title")) {   /* HTML 3.1.3: o texto do primeiro <title>, com os espaços juntados */
             node_t *t = node_find_tag(d->root, T_TITLE);
             if (!t) return jv_str(js_strz(d->title));
@@ -3472,6 +3488,7 @@ static int node_set(jsobj *o, jsstr *k, jsv v) {
         return 1;
     }
     if (n->type == N_TEXT || n->type == N_COMMENT) return 0;
+    if (n->type == N_DOCTYPE) return (keyis(k, "textContent") || keyis(k, "nodeValue")) ? 1 : 0;
     if (n->type == N_DOC) {
         if (keyis(k, "title")) {
             jsstr *s = js_tostr(v);
@@ -4874,6 +4891,12 @@ NATIVE(doc_create) {
         break;
     case 1: n = new_text(p->doc, s->d, (int)s->len); break;
     case 2: n = new_node(p->doc, N_ELEM); if (n) { n->name = "#fragment"; n->tag = T_UNKNOWN; } break;
+    case 5: {   /* DOMImplementation.createDocumentType(nome, publicId, systemId) (DOM 4.5.1); o nome já validado no pacote */
+        jsstr *pu = js_tostr(ARG(1)), *sy = pu ? js_tostr(ARG(2)) : NULL;
+        if (!sy) return JS_EXC;
+        n = node_new_doctype(p->doc, s->d, (int)s->len, pu->d, (int)pu->len, sy->d, (int)sy->len);
+        break;
+    }
     case 4: {   /* createProcessingInstruction(target, data) (DOM 4.5) */
         jsstr *dt = js_tostr(ARG(1));
         if (!dt) return JS_EXC;
@@ -5605,6 +5628,7 @@ void js_dom_init(jsrealm *r) {
     js_defnative(dp, "createDocumentFragment", doc_create, 0, 2);
     js_defnative(dp, "createComment", doc_create, 1, 3);
     js_defnative(dp, "createProcessingInstruction", doc_create, 2, 4);
+    js_defprop(dp, js_intern("\x01" "doctype", -1), jv_obj(js_newnative(doc_create, "createDocumentType", 3, 5)), PF_NOENUM);
     js_defnative(dp, "createElementNS", doc_create_ns, 2, 0);
     js_defnative(dp, "getElementsByName", el_bytag, 1, 2);
     js_defnative(dp, "write", doc_write, 1, 0);

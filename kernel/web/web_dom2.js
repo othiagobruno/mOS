@@ -624,7 +624,46 @@
     var s = travState(root, what, filter), it = Object.create(NodeIterator.prototype);
     s.ref = root; s.before = true;
     NI.set(it, s);
+    liveIters.add(s);
+    N.watch(1);
     return it;
+  };
+  var liveIters = new Set();
+  /* "NodeIterator pre-removing steps" (DOM 6.1) */
+  function niPreRemove(s, node) {
+    if (!node.contains(s.ref) || node.contains(s.root)) return;
+    if (s.before) {
+      var x = node, next = null;
+      while (x && x !== s.root) { if (x.nextSibling) { next = x.nextSibling; break; } x = x.parentNode; }
+      if (next) { s.ref = next; return; }
+      s.before = false;
+    }
+    var ps = node.previousSibling;
+    if (!ps) { s.ref = node.parentNode; return; }
+    while (ps.lastChild) ps = ps.lastChild;
+    s.ref = ps;
+  }
+  /* chamados pelo C (js_dom.c) com o nó ainda no pai, e logo depois de inserido */
+  M._removing = function (node) {
+    var par = node.parentNode;
+    if (!par) return;
+    var idx = index(node);
+    liveRanges.forEach(function (s) {   /* DOM 4.2.3, "removing steps" dos Range vivos */
+      if (node.contains(s.sc)) { s.sc = par; s.so = idx; }
+      if (node.contains(s.ec)) { s.ec = par; s.eo = idx; }
+      if (s.sc === par && s.so > idx) s.so--;
+      if (s.ec === par && s.eo > idx) s.eo--;
+    });
+    liveIters.forEach(function (s) { niPreRemove(s, node); });
+  };
+  M._inserted = function (node) {
+    var par = node.parentNode;
+    if (!par || !liveRanges.size) return;
+    var idx = index(node);
+    liveRanges.forEach(function (s) {   /* DOM 4.2.3, "insert": os pontos depois do índice andam um */
+      if (s.sc === par && s.so > idx) s.so++;
+      if (s.ec === par && s.eo > idx) s.eo++;
+    });
   };
 
   /* ---------------------------------------------------------------- AbstractRange, StaticRange, Range (DOM 5) */
@@ -657,6 +696,7 @@
     var s = { sc: document, so: 0, ec: document, eo: 0 };
     RS.set(this, s);
     liveRanges.add(s);
+    N.watch(1);
   }
   Range.prototype = Object.create(AbstractRange.prototype, { constructor: { value: Range, writable: true, configurable: true } });
   tag(Range, 'Range');
@@ -1105,13 +1145,7 @@
       slot(IMPL, this, 'DOMImplementation');
       name = String(name);
       if (/[\s\0>]/.test(name)) throw domErr("createDocumentType: '" + name + "' não é um nome válido", 'InvalidCharacterError');
-      var dt = Object.create(G.DocumentType ? G.DocumentType.prototype : Object.prototype);
-      var props = { name: name, publicId: String(pub), systemId: String(sys), nodeType: DOCTYPE, nodeName: name,
-                    parentNode: null, parentElement: null, firstChild: null, lastChild: null, previousSibling: null,
-                    nextSibling: null, ownerDocument: IMPL.get(this).doc, textContent: null, nodeValue: null };
-      for (var k in props) Object.defineProperty(dt, k, { value: props[k], enumerable: true, configurable: true });
-      Object.defineProperty(dt, 'childNodes', { value: [], enumerable: true, configurable: true });
-      return dt;
+      return document['\x01doctype'](name, String(pub), String(sys));
     },
     hasFeature: function () { return true; }
   });

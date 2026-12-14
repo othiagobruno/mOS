@@ -25,6 +25,13 @@
 /* pilha do host de cada thread do runtime: alinhada ao próprio tamanho, a64rt_thread_t na base
  * (o tratador de sinal do host acha a thread com rsp & ~(A64RT_HSTACK-1)) */
 #define A64RT_HSTACK      0x100000ULL
+/* sigaltstack do tratador de sinal do host (SA_ONSTACK): no mesmo bloco, logo depois do a64rt_thread_t (início
+ * em 4 KiB), para o rsp & ~(A64RT_HSTACK-1) valer também nela. Com o rsp do host ruim (estouro, rsp errado
+ * deixado pelo JIT), o kernel ainda tem onde montar o quadro do sinal. */
+#define A64RT_ALTSTACK    0x10000ULL      /* 64 KiB; o MINSIGSTKSZ do kernel é 32 KiB */
+static inline unsigned long long a64rt_altstack_lo(unsigned long long block, unsigned long long tsize) {
+    return (block + tsize + 0xFFFULL) & ~0xFFFULL;
+}
 
 typedef struct {
     unsigned long long magic, version;      /* A64RT_BOOT_MAGIC, 1 */

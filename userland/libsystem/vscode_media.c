@@ -936,50 +936,8 @@ int cupsLastError(void) { return 0x0400; /* IPP_STATUS_ERROR_NOT_FOUND */ }
 const char *cupsLastErrorString(void) { return "Nenhuma impressora configurada"; }
 const char *cupsServer(void) { return "/private/var/run/cupsd"; }
 const char *cupsUser(void) { return "visitante"; }
-const char *cupsUserAgent(void) { return "CUPS/2.3"; }
-int ippPort(void) { return 631; }
-void *httpConnect2(const char *host, int port, void *addr, int fam, int enc, int blocking, int msec, int *cancel) { (void)host; (void)port; (void)addr; (void)fam; (void)enc; (void)blocking; (void)msec; (void)cancel; return 0; }
-void httpClose(void *h) { (void)h; }
-void *cupsDoRequest(void *http, void *req, const char *res) { (void)http; (void)res; (void)req; return 0; }
-int cupsSendRequest(void *http, void *req, const char *res, size_t len) { (void)http; (void)req; (void)res; (void)len; return 0x0400; }
-int cupsWriteRequestData(void *http, const char *b, size_t n) { (void)http; (void)b; (void)n; return 0x0400; }
-void *cupsGetResponse(void *http, const char *res) { (void)http; (void)res; return 0; }
-int cupsCancelJob2(void *http, const char *name, int job, int purge) { (void)http; (void)name; (void)job; (void)purge; return 0x0400; }
-/* IPP: as requisições nunca saem; criar/apagar funcionam, leituras não acham nada */
-void *ippNew(void) { return calloc(1, 64); }
-void *ippNewRequest(int op) { (void)op; return calloc(1, 64); }
-void ippDelete(void *ipp) { free(ipp); }
-int ippSetVersion(void *ipp, int maj, int min) { (void)ipp; (void)maj; (void)min; return 1; }
-int ippGetStatusCode(void *ipp) { (void)ipp; return 0x0400; }
-int ippValidateAttributes(void *ipp) { (void)ipp; return 1; }
-void *ippFindAttribute(void *ipp, const char *n, int t) { (void)ipp; (void)n; (void)t; return 0; }
-void *ippFirstAttribute(void *ipp) { (void)ipp; return 0; }
-void *ippNextAttribute(void *ipp) { (void)ipp; return 0; }
-void ippDeleteAttribute(void *ipp, void *a) { (void)ipp; (void)a; }
-void *ippCopyAttribute(void *dst, void *a, int quick) { (void)dst; (void)a; (void)quick; return 0; }
-static u8 ipp_attr_dummy[64];
-void *ippAddInteger(void *ipp, int g, int t, const char *n, int v) { (void)ipp; (void)g; (void)t; (void)n; (void)v; return ipp_attr_dummy; }
-void *ippAddBoolean(void *ipp, int g, const char *n, char v) { (void)ipp; (void)g; (void)n; (void)v; return ipp_attr_dummy; }
-void *ippAddString(void *ipp, int g, int t, const char *n, const char *lang, const char *v) { (void)ipp; (void)g; (void)t; (void)n; (void)lang; (void)v; return ipp_attr_dummy; }
-void *ippAddStrings(void *ipp, int g, int t, const char *n, int c, const char *lang, const char *const *v) { (void)ipp; (void)g; (void)t; (void)n; (void)c; (void)lang; (void)v; return ipp_attr_dummy; }
-void *ippAddRange(void *ipp, int g, const char *n, int lo, int hi) { (void)ipp; (void)g; (void)n; (void)lo; (void)hi; return ipp_attr_dummy; }
-void *ippAddCollection(void *ipp, int g, const char *n, void *v) { (void)ipp; (void)g; (void)n; (void)v; return ipp_attr_dummy; }
-void *ippAddCollections(void *ipp, int g, const char *n, int c, const void **v) { (void)ipp; (void)g; (void)n; (void)c; (void)v; return ipp_attr_dummy; }
-int ippGetCount(void *a) { (void)a; return 0; }
-const char *ippGetName(void *a) { (void)a; return ""; }
-int ippGetGroupTag(void *a) { (void)a; return 0; }
-int ippGetInteger(void *a, int i) { (void)a; (void)i; return 0; }
-const char *ippGetString(void *a, int i, const char **lang) { (void)a; (void)i; if (lang) *lang = 0; return 0; }
-int ippGetRange(void *a, int i, int *hi) { (void)a; (void)i; if (hi) *hi = 0; return 0; }
-int ippGetResolution(void *a, int i, int *y, int *units) { (void)a; (void)i; if (y) *y = 0; if (units) *units = 0; return 0; }
-void *ippGetCollection(void *a, int i) { (void)a; (void)i; return 0; }
-/* pwgMediaForSize: tamanho em centésimos de mm -> tamanho PWG conhecido (só A4 e Carta) */
-typedef struct { const char *pwg, *legacy, *ppd; int width, length; } pwg_media_t;
-pwg_media_t *pwgMediaForSize(int w, int l) {
-    static pwg_media_t a4 = {"iso_a4_210x297mm", "a4", "A4", 21000, 29700}, letter = {"na_letter_8.5x11in", "na-letter", "Letter", 21590, 27940};
-    if (w > 21300 || l > 28800) return &a4;
-    return w >= 21300 ? &letter : (l > 28000 ? &a4 : &letter);
-}
+/* cupsUserAgent, ippPort, httpConnect2/httpClose, cupsDoRequest e as outras requisições: cups_onda13_*.c */
+/* IPP de verdade: cups_onda13_ipp.c; pwgMediaForSize com a tabela PWG 5101.1: cups_onda13_pwg.c */
 
 /* ================================================================ GSS-API / Kerberos: sem credenciais */
 typedef struct { u32 length; void *elements; } gss_oid_desc;

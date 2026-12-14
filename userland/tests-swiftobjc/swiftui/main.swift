@@ -512,6 +512,19 @@ if #available(macOS 26.0, *) {
           "_TaskModifier2 pelo nome do SDK roda a tarefa: \(_tarefaRodou) \(desc(m["tk"]))")
 }
 
+// fittingSize do NSHostingView: o tamanho ideal do conteúdo, não o quadro do host
+do {
+    let host = NSHostingView(rootView: Color.red.frame(width: 30, height: 20))
+    host.setFrameSize(NSSize(width: 200, height: 100))
+    host.layout()
+    let f = host.fittingSize
+    let hv = NSHostingView(rootView: VStack(spacing: 0) { Color.red.frame(width: 40, height: 10); Color.blue.frame(width: 20, height: 15) })
+    hv.setFrameSize(NSSize(width: 300, height: 300))
+    let g = hv.fittingSize
+    check(f.width == 30 && f.height == 20 && g.width == 40 && g.height == 25,
+          "NSHostingView.fittingSize mede o conteúdo: \(f.width)x\(f.height) \(g.width)x\(g.height)")
+}
+
 // Text tem tamanho de texto, não da proposta (por último: depende do CoreText do libSystem)
 m = medir(200, 100) { Text("Olá, mOS").background(Sonda(id: "t")) }
 if let t = m["t"] {

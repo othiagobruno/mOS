@@ -214,16 +214,13 @@ void cupsSetPasswordCB(void *cb) { (void)cb; }
 void cupsSetPasswordCB2(void *cb, void *ud) { (void)cb; (void)ud; }
 int cupsDoAuthentication(void *http, const char *method, const char *res) { (void)http; (void)method; (void)res; return -1; }
 const char *cupsGetPassword(const char *prompt) { (void)prompt; return 0; }
-typedef struct { void *next; int used; char language[16]; int encoding; } cups_lang_t;
-static cups_lang_t g_lang = {0, 1, "pt_BR", 0};     /* CUPS_UTF8 */
+typedef struct { void *next; int used; int encoding; char language[16]; void *strings; } cups_lang_t;   /* ordem do SDK */
+static cups_lang_t g_lang = {0, 1, 11, "pt_BR", 0};  /* CUPS_UTF8 */
 cups_lang_t *cupsLangDefault(void) { return &g_lang; }
 cups_lang_t *cupsLangGet(const char *l) { (void)l; return &g_lang; }
 void cupsLangFree(cups_lang_t *l) { (void)l; }
 const char *cupsLangString(cups_lang_t *l, const char *msg) { (void)l; return msg; }
-/* cups_array_t de outra biblioteca: nenhum array chega aqui com elementos */
-void *cupsArrayFirst(void *a) { (void)a; return 0; }
-void *cupsArrayNext(void *a) { (void)a; return 0; }
-int cupsArrayCount(void *a) { (void)a; return 0; }
+/* cups_array_t: cups_onda13_arr.c */
 
 /* ---- PPD: nenhum arquivo PPD existe sem impressora */
 void *ppdOpenFile(const char *f) { (void)f; g_ppd_err = PPD_FILE_OPEN_ERROR; return 0; }
@@ -261,22 +258,7 @@ void *ppdFindCustomParam(void *o, const char *n) { (void)o; (void)n; return 0; }
 void *ppdFirstOption(void *ppd) { (void)ppd; return 0; }
 void *ppdNextOption(void *ppd) { (void)ppd; return 0; }
 
-/* ---- HTTP: sem servidor */
-static int g_http_err = 61;                         /* ECONNREFUSED */
-void *httpConnectEncrypt(const char *host, int port, int enc) { (void)host; (void)port; (void)enc; g_http_err = 61; return 0; }
-void *httpConnect(const char *host, int port) { return httpConnectEncrypt(host, port, 0); }
-int httpError(void *http) { (void)http; return g_http_err; }
-void httpBlocking(void *http, int b) { (void)http; (void)b; }
-int httpReconnect2(void *http, int msec, int *cancel) { (void)http; (void)msec; (void)cancel; return -1; }
-int httpReconnect(void *http) { (void)http; return -1; }
-char *httpGetHostname(void *http, char *s, int len) {
-    (void)http;
-    if (!s || len <= 0) return 0;
-    if (gethostname(s, (size_t)len)) { snprintf(s, (size_t)len, "localhost"); }
-    s[len - 1] = 0;
-    return s;
-}
-void *httpGetAddress(void *http) { (void)http; return 0; }
+/* ---- HTTP: conexões, campos e E/S em cups_onda13_http.c */
 int httpAddrPort(void *addr) {
     if (!addr) return -1;
     const u8 *a = addr;
@@ -289,24 +271,6 @@ int httpAddrLength(const void *addr) {
     const u8 *a = addr;
     return a[1] == 2 ? 16 : a[1] == 30 ? 28 : a[1] == 1 ? 106 : 0;
 }
-void *httpAddrGetList(const char *host, int fam, const char *svc) { (void)host; (void)fam; (void)svc; return 0; }
-void httpAddrFreeList(void *l) { (void)l; }
-int httpGetFd(void *http) { (void)http; return -1; }
-void httpFlush(void *http) { (void)http; }
-int httpUpdate(void *http) { (void)http; return 0x0500; }     /* HTTP_STATUS_ERROR */
-int httpWait(void *http, int msec) { (void)http; (void)msec; return 0; }
-int httpCheck(void *http) { (void)http; return 0; }
-long httpRead2(void *http, char *b, size_t n) { (void)http; (void)b; (void)n; return -1; }
-long httpWrite2(void *http, const char *b, size_t n) { (void)http; (void)b; (void)n; return -1; }
-int httpGet(void *http, const char *uri) { (void)http; (void)uri; return -1; }
-int httpPost(void *http, const char *uri) { (void)http; (void)uri; return -1; }
-long httpGetLength2(void *http) { (void)http; return -1; }
-const char *httpGetField(void *http, int f) { (void)http; (void)f; return ""; }
-void httpSetField(void *http, int f, const char *v) { (void)http; (void)f; (void)v; }
-void httpClearFields(void *http) { (void)http; }
-const char *httpGetAuthString(void *http) { (void)http; return 0; }
-void httpSetAuthString(void *http, const char *scheme, const char *data) { (void)http; (void)scheme; (void)data; }
-int httpEncryption(void *http, int e) { (void)http; (void)e; return -1; }
 /* httpSeparateURI(decode, uri, scheme, slen, user, ulen, host, hlen, &port, res, rlen) */
 int httpSeparateURI(int decode, const char *uri, char *scheme, int sl, char *user, int ul, char *host, int hl, int *port,
                     char *res, int rl) {
@@ -356,24 +320,4 @@ int httpAssembleURI(int enc, char *uri, int len, const char *scheme, const char 
     return httpAssembleURIf(enc, uri, len, scheme, user, host, port, "%s", res ? res : "");
 }
 
-/* ---- IPP: a mensagem é montada (ipp.c do vscode_media), mas nunca sai */
-long ippLength(void *ipp) { (void)ipp; return 0; }
-int ippRead(void *http, void *ipp) { (void)http; (void)ipp; return -1; }              /* IPP_STATE_ERROR */
-int ippWrite(void *http, void *ipp) { (void)http; (void)ipp; return -1; }
-int ippSetState(void *ipp, int st) { (void)ipp; (void)st; return 1; }
-int ippSetRequestId(void *ipp, int id) { (void)ipp; (void)id; return 1; }
-int ippSetOperation(void *ipp, int op) { (void)ipp; (void)op; return 1; }
-int ippGetOperation(void *ipp) { (void)ipp; return 0; }
-int ippGetValueTag(void *attr) { (void)attr; return 0; }
-int ippGetBoolean(void *attr, int i) { (void)attr; (void)i; return 0; }
-const char *ippErrorString(int e) {
-    switch (e) {
-    case 0: return "successful-ok";
-    case 0x0406: return "client-error-not-found";
-    case 0x0503: return "server-error-service-unavailable";
-    default: return "unknown";
-    }
-}
-void *ippAddResolution(void *ipp, int group, const char *name, int units, int x, int y) {
-    (void)ipp; (void)group; (void)name; (void)units; (void)x; (void)y; return 0;
-}
+/* ---- IPP: cups_onda13_ipp.c e cups_onda13_ippstr.c */

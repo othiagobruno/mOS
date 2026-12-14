@@ -326,6 +326,68 @@ static void rt_jit_add_alias(u64 dst, u64 src, u64 len) {
         if (!a64_host_jit_wprotect(src + p, 2)) a64_host_jit_wprotect(dst + p, 1);
 }
 
+/* ---------------------------------------------------------------- diagnóstico do fim do processo */
+/* Todo fim de processo arm64 deixa uma linha no serial (stderr do runtime): exit() do guest com o código, o pc,
+ * o lr e a pilha de chamadas; kill() do guest com sinal que encerra; morte por sinal (sig.c), com quem mandou. */
+void rt_guest_site(u64 a, char *out, unsigned cap) {
+    if (g_boot && a >= g_boot->ls_base && a < g_boot->ls_base + g_boot->ls_size) {
+        rt_fmt(out, cap, "libSystem.mos+0x%lx", a - g_boot->ls_base);
+        return;
+    }
+    long i = RS2(SYS_DYLD, MOS_DYLD_FIND, a);
+    if (i >= 0) {
+        char path[512];
+        path[0] = 0;
+        u64 h = (u64)RS4(SYS_DYLD, MOS_DYLD_IMAGE, i, path, sizeof path);
+        if (h && h <= a && (i64)h > 0) {
+            const char *b = path;
+            for (const char *q = path; *q; q++) if (*q == '/') b = q + 1;
+            rt_fmt(out, cap, "%s+0x%lx", b, a - h);
+            return;
+        }
+    }
+    rt_fmt(out, cap, "0x%lx", a);
+}
+
+/* lê 16 bytes do guest sem morrer se a página não existir (rt_host_signal volta ao pjb) */
+static __attribute__((noinline)) int guest_peek16(rt_thread_t *T, u64 va, u64 *out) {
+    rt_thread_t *volatile TT = T;
+    u64 *volatile o = out;
+    if (!va || (va & 7) || va + 16 < va) return 0;
+    TT->probe = 1;
+    if (rt_setjmp(&TT->pjb)) { TT->probe = 0; return 0; }
+    o[0] = ((volatile const u64 *)va)[0];
+    o[1] = ((volatile const u64 *)va)[1];
+    TT->probe = 0;
+    return 1;
+}
+
+void rt_log_guest_chain(rt_thread_t *T) {
+    u64 fp = T->cpu.x[29], fr[2];
+    char site[128];
+    for (int i = 0; i < 8 && guest_peek16(T, fp, fr) && fr[1]; i++) {
+        rt_guest_site(fr[1] & 0x0000FFFFFFFFFFFFULL, site, sizeof site);   /* sem o PAC, se houver */
+        rt_log("a64rt:   #%d %s\n", i, site);
+        if (fr[0] <= fp) break;
+        fp = fr[0];
+    }
+}
+
+static void log_exit(rt_thread_t *T, long code, const char *via) {
+    char pc[128], lr[128];
+    rt_guest_site(T->cpu.pc - 4, pc, sizeof pc);
+    rt_guest_site(T->cpu.x[30], lr, sizeof lr);
+    rt_log("a64rt: pid %ld tid %ld: exit(%ld) pedido pelo guest (%s) em %s, lr %s\n", RS0(SYS_GETPID), T->tid, code, via, pc, lr);
+    rt_log_guest_chain(T);
+}
+
+static void log_kill(rt_thread_t *T, long pid, int sig) {
+    if (sig <= 0 || sig >= MOS_NSIG || !rt_sig_fatal_default(sig)) return;
+    char pc[128];
+    rt_guest_site(T->cpu.pc - 4, pc, sizeof pc);
+    rt_log("a64rt: pid %ld tid %ld: kill(%ld, %d) pedido pelo guest em %s\n", RS0(SYS_GETPID), T->tid, pid, sig, pc);
+}
+
 /* ---------------------------------------------------------------- syscalls */
 /* a lista de syscalls refazíveis mora em rt_sig_should_restart (sig.c): o sinal que interrompeu
  * (não o de menor número pendente) decide o SA_RESTART */
@@ -345,6 +407,7 @@ static long thread_create(u64 entry, u64 sp, u64 arg) {
 
 void rt_thread_main(rt_thread_t *T) {
     T->tid = RS0(SYS_GETTID);
+    rt_sig_altstack_on(T);
     rt_run_thread(T);
 }
 
@@ -526,6 +589,7 @@ static void mos_svc(rt_thread_t *T) {
     case SYS_THREAD_CREATE: c->x[0] = (u64)thread_create(a, b, d); return;
     case SYS_THREAD_EXIT: thread_exit(T, (long)a);
     case SYS_EXIT:
+        log_exit(T, (long)a, "svc do mOS");
 #ifdef A64_HAVE_JIT
         if (rt_debug) {                                /* diagnóstico: traduções, esvaziamentos e cache em uso */
             a64_u64 nt = 0, nf = 0, cb = 0;
@@ -556,6 +620,7 @@ static void mos_svc(rt_thread_t *T) {
         return;
     }
     if (rt_debug > 1) rt_log("a64rt[%d]: svc %ld (%lx, %lx, %lx, %lx) pc=%lx\n", (int)T->tid, n, a, b, d, e, c->pc - 4);
+    if (n == SYS_SIGKILL) log_kill(T, (long)a, (int)b);
     T->syscall_nr = n;
     T->in_svc = 1;
     r = guest_sys(n, (long)a, (long)b, (long)d, (long)e, (long)f, (long)g);
@@ -749,7 +814,7 @@ static void darwin_svc(rt_thread_t *T) {
         return;
     }
     switch (n) {
-    case 1: RS1(SYS_EXIT, c->x[0]); for (;;) {}
+    case 1: log_exit(T, (long)c->x[0], "svc do Darwin"); RS1(SYS_EXIT, c->x[0]); for (;;) {}
     case 3: case 4: case 396: case 397: {             /* read/write (e _nocancel): EINTR e SA_RESTART iguais ao svc do mOS */
         int rd = n == 3 || n == 396;
         T->in_svc = 1;
@@ -931,7 +996,7 @@ static void darwin_svc(rt_thread_t *T) {
         break;
     }
     case 20: r = RS0(SYS_GETPID); break;
-    case 37: r = RS2(SYS_SIGKILL, c->x[0], sig_darwin_to_mos((int)c->x[1])); break;
+    case 37: log_kill(T, (long)c->x[0], sig_darwin_to_mos((int)c->x[1])); r = RS2(SYS_SIGKILL, c->x[0], sig_darwin_to_mos((int)c->x[1])); break;
     case 372: r = RS0(SYS_GETTID); break;              /* thread_selfid */
     default:
         rt_sig_raise_sync(T, MOS_SIGSYS, 0, c->pc - 4, A64_ESR_IL | (A64_ESR_EC_SVC << 26) | 0x80);
@@ -1027,6 +1092,7 @@ void rt_main(const a64rt_boot_t *b) {
     thread_init(T);
     T->tid = RS0(SYS_GETTID);
     g_threads[0] = T;
+    rt_sig_altstack_on(T);
     if (b->flags & A64RT_BOOT_DEBUG) rt_debug = b->flags & A64RT_BOOT_TRACE ? 2 : 1;
     if (b->flags & A64RT_BOOT_INTERP) rt_engine = A64_ENGINE_INTERP;
 #ifdef A64_HAVE_JIT

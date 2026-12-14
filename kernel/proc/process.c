@@ -4073,6 +4073,9 @@ static u64 proc_syscall_(int_frame_t *f) {
         if (!v) { r = -MOS_ENOENT; break; }
         mos_stat_t st;
         fill_stat(v, &st);
+        /* o bind cria um arquivo comum no VFS: o stat do caminho de um socket nomeado diz S_IFSOCK, como no macOS
+         * (o Electron confere lstat(sock).isSocket() e o dono antes de usar o socket de IPC) */
+        if (!v->dir && unix_path_is_sock(sp)) st.is_dir = 6;
         r = uvm_copy_out(p, b, &st, sizeof st) ? 0 : -MOS_EFAULT;
         break;
     }

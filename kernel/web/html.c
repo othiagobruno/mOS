@@ -277,6 +277,58 @@ static void add_attr(parser_t *P, node_t *n, const char *name, int nl, const cha
     n->nattrs++;
 }
 
+node_t *node_new_doctype(doc_t *d, const char *name, int nl, const char *pub, int pl, const char *sys, int sl) {
+    node_t *n = arena_alloc(&d->arena, sizeof(node_t));
+    if (!n) return NULL;
+    n->type = N_DOCTYPE;
+    n->ay = -1;
+    n->index = d->node_count++;
+    if (nl < 0) nl = (int)strlen(name);
+    if (pl < 0) pl = (int)strlen(pub);
+    if (sl < 0) sl = (int)strlen(sys);
+    n->name = arena_strndup(&d->arena, name, nl);
+    n->attrs = arena_alloc(&d->arena, sizeof(attr_t) * 2);
+    if (!n->name || !n->attrs) return NULL;
+    n->attrs[0].name = "publicId"; n->attrs[0].value = arena_strndup(&d->arena, pub, pl);
+    n->attrs[1].name = "systemId"; n->attrs[1].value = arena_strndup(&d->arena, sys, sl);
+    n->nattrs = n->acap = 2;
+    return n;
+}
+
+const char *node_doctype_id(node_t *n, bool sys) {
+    return n && n->type == N_DOCTYPE && n->nattrs == 2 && n->attrs[sys].value ? n->attrs[sys].value : "";
+}
+
+node_t *node_parse_doctype(doc_t *d, const char *s, const char *e, bool lower) {
+    while (s < e && isspace((u8)*s)) s++;
+    char name[128];
+    int nl = 0;
+    while (s < e && !isspace((u8)*s) && *s != '>' && *s != '[') {
+        if (nl < (int)sizeof(name) - 1) name[nl++] = lower ? (char)tolower((u8)*s) : *s;
+        s++;
+    }
+    name[nl] = 0;
+    while (s < e && isspace((u8)*s)) s++;
+    const char *id[2] = {"", ""};
+    int il[2] = {0, 0};
+    int first = -1;
+    if (e - s >= 6 && !strncasecmp(s, "PUBLIC", 6)) first = 0;
+    else if (e - s >= 6 && !strncasecmp(s, "SYSTEM", 6)) first = 1;
+    if (first >= 0) {
+        s += 6;
+        for (int k = first; k < 2; k++) {
+            while (s < e && isspace((u8)*s)) s++;
+            if (s >= e || (*s != '"' && *s != '\'')) break;
+            char q = *s++;
+            const char *b = s;
+            while (s < e && *s != q && *s != '>') s++;
+            id[k] = b; il[k] = (int)(s - b);
+            if (s < e && *s == q) s++;
+        }
+    }
+    return node_new_doctype(d, name, nl, id[0], il[0], id[1], il[1]);
+}
+
 static void pop_to(parser_t *P, int idx) { if (idx >= 2) P->sp = idx; }
 
 static int find_in_scope(parser_t *P, int tag, const char *name) {
@@ -507,7 +559,22 @@ static void parse(parser_t *P) {
                 while (c + 2 < P->e && !(c[0] == ']' && c[1] == ']' && c[2] == '>')) c++;
                 p = c + 2 < P->e ? c + 3 : P->e;
             } else {
+                const char *b = q + 1;
                 while (q < P->e && *q != '>') q++;
+                /* <!DOCTYPE> do documento (não de fragmento): vira o nó DocumentType antes do <html> */
+                if (!P->frag && q - b >= 7 && !strncasecmp(b, "DOCTYPE", 7) && P->d->root) {
+                    bool tem = false;
+                    for (node_t *c = P->d->root->first; c; c = c->next) if (c->type == N_DOCTYPE) tem = true;
+                    node_t *dt = tem ? NULL : node_parse_doctype(P->d, b + 7, q, true);
+                    if (dt) {
+                        node_t *r = P->d->root;
+                        dt->parent = r;
+                        dt->next = r->first;
+                        if (r->first) r->first->prev = dt; else r->last = dt;
+                        r->first = dt;
+                        P->count++;
+                    }
+                }
                 p = q < P->e ? q + 1 : q;
             }
             continue;
@@ -1004,6 +1071,15 @@ static void xml_esc(sbuf_t *o, const char *s, int n, bool attr) {
 
 void node_xml(node_t *n, sbuf_t *o) {
     if (n->type == N_TEXT) { if (n->text) xml_esc(o, n->text, n->len, false); return; }
+    if (n->type == N_DOCTYPE) {
+        const char *pu = node_doctype_id(n, false), *sy = node_doctype_id(n, true);
+        sb_puts(o, "<!DOCTYPE "); sb_puts(o, n->name);
+        if (pu && *pu) { sb_puts(o, " PUBLIC \""); sb_puts(o, pu); sb_putc(o, '"'); }
+        else if (sy && *sy) sb_puts(o, " SYSTEM");
+        if (sy && *sy) { sb_puts(o, " \""); sb_puts(o, sy); sb_putc(o, '"'); }
+        sb_putc(o, '>');
+        return;
+    }
     if (n->type == N_COMMENT && n->name) { sb_puts(o, "<?"); sb_puts(o, n->name); sb_putc(o, ' '); if (n->text) sb_putn(o, n->text, n->len); sb_puts(o, "?>"); return; }
     if (n->type == N_COMMENT) { sb_puts(o, "<!--"); if (n->text) sb_putn(o, n->text, n->len); sb_puts(o, "-->"); return; }
     if (n->type != N_ELEM || !n->name) { for (node_t *c = n->first; c; c = c->next) node_xml(c, o); return; }
@@ -1227,6 +1303,10 @@ static bool xbody(xp_t *X, node_t *parent, int depth, const char *end_name, int 
                 else if (*q == '>' && br <= 0) break;
             }
             if (q >= X->e) return xerr(X, "DOCTYPE sem fim");
+            node_t *dt = node_parse_doctype(X->d, p + 9, q, false);
+            if (dt) { dt->parent = X->d->root; dt->prev = X->d->root->last;
+                      if (X->d->root->last) X->d->root->last->next = dt; else X->d->root->first = dt;
+                      X->d->root->last = dt; }
             X->p = q + 1;
             continue;
         }

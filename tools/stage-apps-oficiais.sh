@@ -107,10 +107,21 @@ unzip_app() {
     rm -rf "$dest"
     mkdir -p "$dest"
     python3 - "$zip" "$dest" <<'PY'
-import sys, zipfile
+import sys, zipfile, os
 z, dest = sys.argv[1], sys.argv[2]
 with zipfile.ZipFile(z) as zf:
     zf.extractall(dest)
+    # links simbólicos do zip: o extractall grava o alvo como texto. Dentro de .framework o VFS do mOS já lê esse texto
+    # como link (e o stage-image.sh conta com isso); fora dele (Resources/codex-cli/bin/codex -> ../CodexCLI.app/...)
+    # o arquivo vira um link do mOS, "#mOS-link:<alvo>", que o walk do VFS e o execve seguem em qualquer pasta
+    for info in zf.infolist():
+        if (info.external_attr >> 16) & 0o170000 != 0o120000 or '.framework/' in info.filename:
+            continue
+        p = os.path.join(dest, info.filename)
+        if os.path.isfile(p) and not os.path.islink(p):
+            alvo = open(p, 'rb').read()
+            if len(alvo) < 1024 and not alvo.startswith(b'#mOS-link:'):
+                open(p, 'wb').write(b'#mOS-link:' + alvo)
 PY
     local app
     app=$(find "$dest" -name '*.app' -type d | head -1)

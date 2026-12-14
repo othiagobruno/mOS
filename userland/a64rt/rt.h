@@ -61,7 +61,13 @@ typedef struct rt_thread {
     int jit_dirty_n;
     int jit_dirty_all;
     u64 jit_dirty[RT_JIT_DIRTY];
+    /* leitura protegida da memória do guest pelo runtime (pilha de chamadas no registro de saída): uma falta com
+     * probe ligado volta ao rt_setjmp(&pjb) com 1, em vez de matar o processo */
+    volatile int probe;
+    rt_jmp_t pjb;
 } rt_thread_t;
+_Static_assert(((sizeof(rt_thread_t) + 0xFFF) & ~0xFFFULL) + A64RT_ALTSTACK <= A64RT_HSTACK / 2,
+               "sigaltstack do host e rt_thread_t na metade de baixo do bloco");
 
 static inline rt_thread_t *rt_self(void) {
     u64 sp;
@@ -76,6 +82,10 @@ void rt_run_thread(rt_thread_t *T) __attribute__((noreturn));
 rt_thread_t *rt_thread_find(long tid);
 void rt_log(const char *fmt, ...);
 void rt_die(const char *fmt, ...) __attribute__((noreturn));
+unsigned rt_fmt(char *buf, unsigned cap, const char *fmt, ...);
+/* diagnóstico do fim do processo (rt.c): endereço do guest como "imagem+0xdesl", e a pilha de chamadas do guest */
+void rt_guest_site(u64 a, char *out, unsigned cap);
+void rt_log_guest_chain(rt_thread_t *T);
 void *rt_alloc(u64 len);
 void rt_free(void *p, u64 len);
 int rt_jit_contains(u64 addr);          /* sig.c: a falta é numa faixa MAP_JIT (ou no apelido dela) */
@@ -101,6 +111,10 @@ u32 rt_sig_esr_host(int sig, u32 err, u64 addr, u64 guest_pc);
 bool rt_sig_should_restart(rt_thread_t *T, long nr);
 void rt_host_signal(int sig, mos_siginfo_t *si, mos_ucontext_t *uc);
 void rt_sig_fork_child(void);
+/* sinal cuja ação padrão encerra o processo (não ignora nem para); SYNC e KILL inclusos */
+bool rt_sig_fatal_default(int sig);
+/* sigaltstack do host desta thread (A64RT_ALTSTACK no bloco da pilha do host); chamada pela própria thread */
+void rt_sig_altstack_on(rt_thread_t *T);
 void rt_fbstat_final(const char *quando);
 
 /* libc mínima */

@@ -40,6 +40,11 @@ _Static_assert(__builtin_offsetof(gframe_t, mc) % 16 == 0, "mcontext alinhado");
 #define SYNC_SET (BIT(MOS_SIGSEGV) | BIT(MOS_SIGBUS) | BIT(MOS_SIGILL) | BIT(MOS_SIGTRAP) | BIT(MOS_SIGFPE))
 /* ação padrão "ignorar" */
 #define DFL_IGN_SET (BIT(MOS_SIGCHLD) | BIT(MOS_SIGURG) | BIT(MOS_SIGWINCH) | BIT(MOS_SIGINFO) | BIT(MOS_SIGCONT) | BIT(MOS_SIGIO))
+#define STOP_SET (BIT(MOS_SIGSTOP) | BIT(MOS_SIGTSTP) | BIT(MOS_SIGTTIN) | BIT(MOS_SIGTTOU))
+/* ação padrão "encerrar" e capturável: com o guest em SIG_DFL, o tratador do host registra quem mandou e reenvia */
+#define FATAL_SET (~(DFL_IGN_SET | STOP_SET | SYNC_SET | BIT(MOS_SIGKILL) | 1u))
+
+bool rt_sig_fatal_default(int sig) { return sig > 0 && sig < MOS_NSIG && !((DFL_IGN_SET | STOP_SET) & BIT(sig)); }
 
 static void alock(void) { u32 n = 0; while (__atomic_exchange_n(&g_alock, 1, __ATOMIC_ACQUIRE)) a64_host_spin(n++); }
 static void aunlock(void) { __atomic_store_n(&g_alock, 0, __ATOMIC_RELEASE); }
@@ -49,12 +54,12 @@ static long sigop(long op, long a, long b, long c) { return RS4(SYS_SIG, op, a, 
 static void host_install(int sig) {
     gact_t a = g_act[sig];
     mos_sigaction_t h = {0, 0, 0, 0};
-    bool ours = (SYNC_SET & BIT(sig)) || a.handler > MOS_SIG_IGN;
+    bool ours = (SYNC_SET & BIT(sig)) || a.handler > MOS_SIG_IGN || (a.handler == MOS_SIG_DFL && (FATAL_SET & BIT(sig)));
     if (ours) {
         h.handler = (u64)rt_host_signal;
         h.tramp = (u64)rt_host_tramp;
         h.mask = ~0u;                                   /* o tratador do host roda curto e sem ser interrompido */
-        h.flags = MOS_SA_SIGINFO;
+        h.flags = MOS_SA_SIGINFO | MOS_SA_ONSTACK;      /* na sigaltstack do host: o rsp do host pode estar ruim */
     } else h.handler = a.handler;                       /* DFL ou IGN */
     h.flags |= a.flags & (MOS_SA_NOCLDSTOP | MOS_SA_NOCLDWAIT);
     sigop(MOS_SIGOP_ACTION, sig, (long)&h, 0);
@@ -65,8 +70,16 @@ void rt_sig_init(void) {
         mos_sigaction_t o;
         memset(&o, 0, sizeof o);
         if (sigop(MOS_SIGOP_ACTION, s, 0, (long)&o) == 0 && o.handler == MOS_SIG_IGN) g_act[s].handler = MOS_SIG_IGN;   /* herdado do exec */
-        if (SYNC_SET & BIT(s)) host_install(s);
+        if ((SYNC_SET | FATAL_SET) & BIT(s)) host_install(s);
     }
+}
+
+void rt_sig_altstack_on(rt_thread_t *T) {
+    static int avisou;
+    mos_sigstack_t ss = {a64rt_altstack_lo((u64)T, sizeof *T), A64RT_ALTSTACK, 0, 0};
+    long r = sigop(MOS_SIGOP_ALTSTACK, (long)&ss, 0, 0);
+    if (r < 0 && !__atomic_exchange_n(&avisou, 1, __ATOMIC_RELAXED))
+        rt_log("a64rt: sigaltstack do host recusada (%ld): sinais com o rsp do host ruim não serão entregues\n", r);
 }
 
 void rt_sig_fork_child(void) { g_alock = 0; }
@@ -78,6 +91,11 @@ static void set_mask(u32 m) { sigop(MOS_SIGOP_MASK, MOS_SIG_SETMASK, (long)&m, 0
 
 /* morre (ou para) pelo sinal com a ação padrão do kernel: disposição DFL, desbloqueia e manda para si mesma */
 static __attribute__((noreturn)) void reraise_default(rt_thread_t *T, int sig) {
+    if (!(DFL_IGN_SET & BIT(sig))) {
+        char pc[128];
+        rt_guest_site(T->cpu.pc, pc, sizeof pc);
+        rt_log("a64rt: pid %ld tid %ld: fim pelo sinal %d (ação padrão), pc do guest %s\n", RS0(SYS_GETPID), T->tid, sig, pc);
+    }
     if (rt_debug && !(DFL_IGN_SET & BIT(sig))) rt_fbstat_final("morte por sinal");
     mos_sigaction_t d = {0, 0, 0, 0};
     sigop(MOS_SIGOP_ACTION, sig, (long)&d, 0);
@@ -169,6 +187,8 @@ void rt_sig_deliver_pending(rt_thread_t *T, int unused) {
 void rt_sig_raise_sync(rt_thread_t *T, int sig, int code, u64 addr, u32 esr) {
     u32 m = cur_mask();
     if ((m & BIT(sig)) || g_act[sig].handler <= MOS_SIG_IGN) {
+        rt_log("a64rt: sinal %d (código %d) %s em pc=%lx endereço %lx\n", sig, code,
+               (m & BIT(sig)) ? "bloqueado" : "sem tratador do guest", T->cpu.pc, addr);
         if (rt_debug) {
             rt_log("a64rt: sinal %d (código %d) em pc=%lx endereço %lx sem tratador: encerrando\n", sig, code, T->cpu.pc, addr);
             rt_log("  lr=%lx sp=%lx x0=%lx x1=%lx x2=%lx\n", T->cpu.x[30], T->cpu.x[31], T->cpu.x[0], T->cpu.x[1], T->cpu.x[2]);
@@ -359,8 +379,13 @@ static void hostctx_from(a64_hostctx *h, const mos_mcontext_t *mc) {
 
 void rt_host_signal(int sig, mos_siginfo_t *si, mos_ucontext_t *uc) {
     rt_thread_t *T = rt_self();
-    if (T->magic != RT_THREAD_MAGIC || T->self != T) return;   /* fora de uma pilha do runtime: impossível */
     mos_mcontext_t *mc = (mos_mcontext_t *)uc->uc_mcontext;
+    if (T->magic != RT_THREAD_MAGIC || T->self != T) {          /* fora de uma pilha do runtime: não devia */
+        rt_log("a64rt: sinal %d fora de uma pilha do runtime (rip %lx rsp %lx do host, endereço %lx)\n", sig,
+               mc->ss.rip, mc->ss.rsp, si->si_addr);
+        if (SYNC_SET & BIT(sig)) { mos_sigaction_t d = {0, 0, 0, 0}; sigop(MOS_SIGOP_ACTION, sig, (long)&d, 0); }
+        return;
+    }
     bool sync = (SYNC_SET & BIT(sig)) && si->si_code != MOS_SI_USER && si->si_code != MOS_SI_QUEUE;
     if (sync) {
         a64_cpu *c = &T->cpu;
@@ -399,6 +424,14 @@ void rt_host_signal(int sig, mos_siginfo_t *si, mos_ucontext_t *uc) {
         /* SEGV/BUS: qualquer falta com in_guest (o interpretador desreferencia ponteiro do guest).
          * ILL/FPE/TRAP do host: só se o RIP está no código gerado — UDF/BRK do guest saem pelo motor, e um
          * ud2 no meio do runtime não é instrução do guest. */
+        if (mem && T->probe && !T->in_guest) {          /* guest_peek16 (rt.c): leitura que podia falhar */
+            mos_thread_state_t *s = &mc->ss;
+            T->probe = 0;
+            s->rbx = T->pjb.rbx; s->rbp = T->pjb.rbp; s->r12 = T->pjb.r12; s->r13 = T->pjb.r13;
+            s->r14 = T->pjb.r14; s->r15 = T->pjb.r15; s->rsp = T->pjb.rsp; s->rip = T->pjb.rip; s->rax = 1;
+            s->rflags &= ~0x400ULL;
+            return;
+        }
         if ((mem && !in_translated) || (!mem && !jit_pc)) {
             rt_log("a64rt: %s %d no próprio runtime: rip=%lx endereço=%lx (pc do guest %lx, tid %d%s)\n",
                    T->sig_depth ? "sem pilha do guest para o sinal; falta" : "falta", sig, mc->ss.rip, si->si_addr,
@@ -433,6 +466,13 @@ void rt_host_signal(int sig, mos_siginfo_t *si, mos_ucontext_t *uc) {
     /* assíncrono: anota e para o motor; a máscara do tratador do guest já vale na volta deste */
     gact_t a = g_act[sig];
     if (a.handler == MOS_SIG_IGN) return;
+    if (a.handler == MOS_SIG_DFL && (FATAL_SET & BIT(sig))) {   /* encerra já, pelo kernel, depois de dizer quem mandou */
+        char pc[128];
+        rt_guest_site(T->cpu.pc, pc, sizeof pc);
+        rt_log("a64rt: pid %ld tid %ld: sinal %d (código 0x%x) de pid %d; ação padrão encerra (pc do guest %s)\n",
+               RS0(SYS_GETPID), T->tid, sig, (unsigned)si->si_code, si->si_pid, pc);
+        reraise_default(T, sig);
+    }
     if (!(T->pend & BIT(sig))) {
         T->pinfo[sig] = *si;
         T->pend_oldmask[sig] = uc->uc_sigmask;

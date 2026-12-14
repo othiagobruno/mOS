@@ -72,8 +72,10 @@ __attribute__((noreturn)) void exit(int code) {
 
 __attribute__((noreturn)) void cx_die_sigabrt(void);   /* abaixo, junto do sigaction */
 
+void cx_pilha_stderr(const char *rotulo);
 __attribute__((noreturn)) void abort(void) {
     cx_fdprintf(2, "Abort trap: 6 (chamado de %p)\n", __builtin_return_address(0));
+    cx_pilha_stderr("abort");
     cx_stdio_flush_all();
     cx_die_sigabrt();
 }
@@ -891,15 +893,12 @@ int cx_sock_get_nonblock(int fd) __attribute__((weak));
 typedef struct { const char *dli_fname; void *dli_fbase; const char *dli_sname; void *dli_saddr; } cx_dlinfo_t;
 int dladdr(const void *addr, cx_dlinfo_t *info);
 int snprintf(char *b, size_t n, const char *fmt, ...);
-static void diag_mojo_backtrace(const void *b, size_t n) {
-    static const char pat[] = "Invalid message:";
-    const char *s = b;
-    int hit = 0;
-    for (size_t i = 0; i + sizeof pat - 1 <= n && !hit; i++) if (s[i] == 'I' && !memcmp(s + i, pat, sizeof pat - 1)) hit = 1;
-    if (!hit) return;
+/* cadeia de frames (rbp) para o stderr, como imagem+deslocamento e o símbolo exportado mais próximo, quando há:
+ * o abort e o diagnóstico do Mojo usam, e o log da morte do processo só tem endereços absolutos */
+void cx_pilha_stderr(const char *rotulo) {
     u64 *fp = (u64 *)__builtin_frame_address(0);
-    char line[1400];
-    int o = snprintf(line, sizeof line, "diag[mojo]: pilha:");
+    char line[1800];
+    int o = snprintf(line, sizeof line, "%s: pilha:", rotulo);
     for (int i = 0; i < 24 && fp; i++) {
         u64 next = fp[0], ret = fp[1];
         if (!ret) break;
@@ -913,12 +912,22 @@ static void diag_mojo_backtrace(const void *b, size_t n) {
             off = ret - (u64)di.dli_fbase;
         }
         o += snprintf(line + o, sizeof line - (size_t)o, " %s+0x%llx", img, (unsigned long long)off);
-        if (o > (int)sizeof line - 80) break;
+        if (di.dli_sname && di.dli_saddr && ret - (u64)di.dli_saddr < 0x10000)
+            o += snprintf(line + o, sizeof line - (size_t)o, "(%.60s+%llu)", di.dli_sname, (unsigned long long)(ret - (u64)di.dli_saddr));
+        if (o > (int)sizeof line - 160) break;
         if (next <= (u64)fp || next - (u64)fp > (8u << 20) || (next & 7)) break;
         fp = (u64 *)next;
     }
     line[o++] = '\n';
     SYS3(SYS_WRITE, 2, line, o);
+}
+static void diag_mojo_backtrace(const void *b, size_t n) {
+    static const char pat[] = "Invalid message:";
+    const char *s = b;
+    int hit = 0;
+    for (size_t i = 0; i + sizeof pat - 1 <= n && !hit; i++) if (s[i] == 'I' && !memcmp(s + i, pat, sizeof pat - 1)) hit = 1;
+    if (!hit) return;
+    cx_pilha_stderr("diag[mojo]");
 }
 /* O_NONBLOCK nos fds do kernel (pipes): o kernel só bloqueia; aqui a leitura de pipe vazio e a escrita em pipe
  * cheio viram EAGAIN quando o fd está marcado. O curl (par de "despertar" num socketpair = pipe) drena o pipe

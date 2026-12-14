@@ -86,7 +86,26 @@ static void pop_removed(node_t *n, int depth) {
     if (n->popopen) { n->popopen = 0; if (open_popovers > 0) open_popovers--; }
     for (node_t *c = n->first; c && depth < 256 && open_popovers; c = c->next) if (c->type == N_ELEM) pop_removed(c, depth + 1);
 }
-void js_dom2_removed(node_t *n) { if (open_popovers && n->type == N_ELEM) pop_removed(n, 0); }
+static int watchers;   /* Range vivos e NodeIterator criados: sem nenhum, remoção e inserção não chamam o pacote */
+static jsv bundle(void);
+static void dom_hook(const char *key, node_t *n) {
+    jsv b = bundle();
+    if (b == JS_EXC) { js_report_exception(); return; }
+    jsv f = js_getn(js_getn(b, "m"), key);
+    if (!js_iscallable(f)) return;
+    jsv a[1] = { js_dom_wrap(n) };
+    if (a[0] == JS_NULL) return;
+    if (js_call(f, JS_UNDEF, 1, a) == JS_EXC) js_report_exception();
+}
+
+void js_dom2_removed(node_t *n) {
+    if (open_popovers && n->type == N_ELEM) pop_removed(n, 0);
+    if (watchers) dom_hook("_removing", n);
+}
+
+void js_dom2_inserted(node_t *n) { if (watchers) dom_hook("_inserted", n); }
+
+NATIVE(n_watch) { UNUSED_ARGS; watchers += (int)js_tonum(ARG(0)); if (watchers < 0) watchers = 0; return JS_UNDEF; }
 
 static jsv bundle(void) {
     jsobj *g = J.realm->global;
@@ -102,6 +121,7 @@ static jsv bundle(void) {
     js_push_root(jv_obj(nat));
     js_defnative(nat, "setPopover", n_popover, 2, 0);
     js_defnative(nat, "popoverOpen", n_popover, 1, 1);
+    js_defnative(nat, "watch", n_watch, 1, 0);
     jsv a[2] = { jv_obj(g), jv_obj(nat) };
     jsv b = js_call(fn, JS_UNDEF, 2, a);
     js_pop_roots(1);

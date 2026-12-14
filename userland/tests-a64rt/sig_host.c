@@ -109,6 +109,7 @@ void rt_die(const char *fmt, ...) {
     _exit(97);
 }
 void rt_fbstat_final(const char *quando) { (void)quando; }
+void rt_guest_site(u64 a, char *out, unsigned cap) { snprintf(out, cap, "0x%llx", a); }
 void rt_host_tramp(void) {}
 /* rt.c não entra neste link: nenhuma página é MAP_JIT, então a falta segue o caminho normal */
 int rt_jit_contains(u64 addr) { (void)addr; return 0; }

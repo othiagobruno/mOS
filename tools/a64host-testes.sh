@@ -64,6 +64,22 @@ if [ $# -eq 0 ] || [[ " $* " == *" a64rt_mem "* ]]; then
     [ $# -gt 0 ] && names=("${names[@]/a64rt_mem}")
 fi
 
+# sigaltstack do tratador de sinal do runtime (userland/a64rt/sig.c): falta com o rsp do host inválido ainda chega
+# a um tratador SA_ONSTACK, que acha a thread pelo rt_self() a partir da sigaltstack no bloco da pilha do host
+if [ $# -eq 0 ] || [[ " $* " == *" a64rt_altstack "* ]]; then
+    ALTT=$OUT/a64rt_altstack_test
+    if [ "$(uname -s)" = Darwin ]; then cc_alt=(clang -arch x86_64); else cc_alt=("$ZIG" cc -target x86_64-linux-gnu); fi
+    if ! "${cc_alt[@]}" -O2 -g -mcx16 -Wall -Wno-unused-function -fno-strict-aliasing \
+        "$ROOT/tools/a64rt_altstack_test.c" -o "$ALTT" -pthread 2>"$OUT/a64rt_altstack.cc.txt"; then
+        echo "FALHA a64rt_altstack: não compilou ($(head -1 "$OUT/a64rt_altstack.cc.txt"))"; fail=$((fail + 1))
+    else
+        oa=$(timeout 60 "$ALTT" 2>&1); ca=$?
+        if [ $ca -ne 0 ]; then echo "FALHA a64rt_altstack: saída $ca"; echo "$oa" | grep -v '^ok ' | tail -6; fail=$((fail + 1))
+        else echo "ok   a64rt_altstack ($(echo "$oa" | grep -c '^ok ') verificações; falta com rsp do host inválido chega ao tratador)"; pass=$((pass + 1)); fi
+    fi
+    [ $# -gt 0 ] && names=("${names[@]/a64rt_altstack}")
+fi
+
 for n in "${names[@]}"; do
     [ -n "$n" ] || continue
     src=$(ls "$ROOT/tools/a64tests/$n".[cS] 2>/dev/null | head -1)
