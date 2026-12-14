@@ -164,6 +164,9 @@ typedef struct jsblock {      /* declarações léxicas de um bloco */
     int n, cap;
     struct jsnode **funcs;
     int nfuncs, cfuncs;
+    struct jsblock *parent;   /* só no parser: bloco em volta (erros antecipados de let x var) */
+    jsstr **vseen;            /* só no parser: var declaradas dentro deste bloco */
+    int nvs, cvs;
 } jsblock;
 
 typedef struct jsfunc {

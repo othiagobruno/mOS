@@ -252,6 +252,18 @@ FOUNDATION_EXPORT NSErrorUserInfoKey const NSURLErrorFailingURLStringErrorKey;
 @property (readonly) double timeIntervalSince1970;
 @end
 
+/* NSDateInterval (NSDateInterval.h): a classe é a do fdn_formatters.c do libSystem. O DateInterval do Swift faz a
+ * ponte com ela (DateIntervalBridging.swift). MOS_FOUNDATION_NSDATEINTERVAL avisa os headers de outros frameworks que
+ * a declaravam por conta própria (HealthKit_mos.h). */
+#define MOS_FOUNDATION_NSDATEINTERVAL 1
+@interface NSDateInterval : NSObject <NSCopying, NSSecureCoding>
+- (instancetype)initWithStartDate:(NSDate *)startDate duration:(double)duration NS_SWIFT_NAME(init(start:duration:));
+- (instancetype)initWithStartDate:(NSDate *)startDate endDate:(NSDate *)endDate NS_SWIFT_NAME(init(start:end:));
+@property (readonly, copy) NSDate *startDate;
+@property (readonly, copy) NSDate *endDate;
+@property (readonly) double duration;
+@end
+
 @interface NSUUID : NSObject <NSCopying, NSSecureCoding>
 - (nullable instancetype)initWithUUIDString:(NSString *)string;
 @property (readonly, copy) NSString *UUIDString;

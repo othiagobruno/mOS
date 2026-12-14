@@ -201,6 +201,22 @@ jsv js_call_function(jsobj *f, jsv thisv, int argc, jsv *argv, jsv newtarget) {
     return js_call_body(f, thisv, argc, argv, newtarget);
 }
 
+
+static bool pattern_binds(jsnode *n, jsstr *name) {
+    if (!n) return false;
+    switch (n->type) {
+    case N_IDENT: return n->str == name;
+    case N_ASSIGN: case N_SPREAD: return pattern_binds(n->a, name);
+    case N_ARRAY: for (int i = 0; i < n->n; i++) if (n->list[i]->type != N_ELISION && pattern_binds(n->list[i], name)) return true; return false;
+    case N_OBJECT: for (int i = 0; i < n->n; i++) if (pattern_binds(n->list[i]->type == N_SPREAD ? n->list[i]->a : n->list[i]->b, name)) return true; return false;
+    }
+    return false;
+}
+static bool params_bind_name(jsfunc *fi, jsstr *name) {
+    for (int i = 0; i < fi->nparams; i++) if (pattern_binds(fi->params[i], name)) return true;
+    return false;
+}
+
 jsv js_call_body(jsobj *f, jsv thisv, int argc, jsv *argv, jsv newtarget) {
     jsfunc *fi = f->u.f.fi;
     if (!js_check_stack()) return JS_EXC;
@@ -248,7 +264,10 @@ jsv js_call_body(jsobj *f, jsv thisv, int argc, jsv *argv, jsv newtarget) {
         result = JS_UNDEF;
         goto done;
     }
-    /* parâmetros */
+    /* parâmetros; com parâmetros não simples o objeto arguments já existe enquanto os padrões são avaliados
+       (ECMA-262 10.2.11, FunctionDeclarationInstantiation passos 22-26) */
+    if (!fi->simple_params && fi->uses_args && !params_bind_name(fi, A[A_arguments]))
+        js_env_decl(env, A[A_arguments], jv_obj(make_arguments(argc, argv, f)), 0);
     if (fi->simple_params) {
         for (int i = 0; i < fi->nparams; i++) js_env_decl(env, fi->params[i]->str, i < argc ? argv[i] : JS_UNDEF, 0);
     } else {

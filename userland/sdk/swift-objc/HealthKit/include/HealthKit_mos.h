@@ -39,11 +39,13 @@ typedef NS_ENUM(NSUInteger, NSPredicateOperatorType) {
     NSBetweenPredicateOperatorType
 } NS_SWIFT_NAME(NSComparisonPredicate.Operator);
 
+#ifndef MOS_FOUNDATION_NSDATEINTERVAL   /* o Foundation.h do SDK do mOS já declara */
 @interface NSDateInterval : NSObject <NSCopying, NSSecureCoding>
 - (instancetype)initWithStartDate:(NSDate *)startDate endDate:(NSDate *)endDate;
 @property (readonly, copy) NSDate *startDate;
 @property (readonly, copy) NSDate *endDate;
 @end
+#endif
 
 @interface CLLocation : NSObject <NSCopying, NSSecureCoding>
 @end

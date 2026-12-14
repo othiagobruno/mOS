@@ -54,6 +54,11 @@ typedef struct {
     jsblock *fnblk;        /* bloco do corpo da função atual */
     bool noin;
     bool no_params;   /* parse_function sem lista de parâmetros (bloco static de classe) */
+    bool next_sblock; /* a próxima função criada é um bloco static de classe */
+    /* rótulos e laços da função atual (erros antecipados de break/continue/rótulo duplicado) */
+    jsstr *labels[64];
+    u8 label_loop[64];
+    int nlabels, lab_chain, loop_depth, switch_depth;
     bool in_class_ctor;
     bool next_gen, next_async;   /* a próxima função criada é geradora / async */
     bool module, anon_default;   /* analisando um módulo; export default function sem nome */
@@ -152,7 +157,28 @@ static void *grow_arena_array(parser *P, void *old, int n, int *cap, usize elem)
     return na;
 }
 
+static jsblock *blk_in(parser *P, jsblock *b) {
+    if (b && b != P->blk && !b->parent) b->parent = P->blk;
+    return b;
+}
+
+static bool blk_has_lex(jsblock *b, jsstr *name) {
+    for (int i = 0; i < b->n; i++) if (b->names[i] == name) return true;
+    return false;
+}
+
 static void add_var(parser *P, jsstr *name) {
+    /* var não pode repetir um let/const/class de nenhum bloco entre aqui e o corpo da função (ES 14.2.1, 16.1.1) */
+    for (jsblock *b = P->blk; b; b = b->parent) {
+        if (blk_has_lex(b, name)) { error_at(P, P->t.line, "Identificador '%s' já foi declarado", name->d); return; }
+        bool seen = false;
+        for (int i = 0; i < b->nvs; i++) if (b->vseen[i] == name) { seen = true; break; }
+        if (!seen) {
+            b->vseen = grow_arena_array(P, b->vseen, b->nvs, &b->cvs, sizeof(jsstr *));
+            if (b->nvs < b->cvs) b->vseen[b->nvs++] = name;
+        }
+        if (b == P->fnblk) break;
+    }
     jsfunc *f = P->fn;
     for (int i = 0; i < f->nvars; i++) if (f->vars[i] == name) return;
     f->vars = grow_arena_array(P, f->vars, f->nvars, &f->cvars, sizeof(jsstr *));
@@ -162,6 +188,7 @@ static void add_var(parser *P, jsstr *name) {
 static void add_lex(parser *P, jsstr *name, bool isconst) {
     jsblock *b = P->blk;
     for (int i = 0; i < b->n; i++) if (b->names[i] == name) { error_at(P, P->t.line, "Identificador '%s' já foi declarado", name->d); return; }
+    for (int i = 0; i < b->nvs; i++) if (b->vseen[i] == name) { error_at(P, P->t.line, "Identificador '%s' já foi declarado", name->d); return; }
     if (b->n == b->cap) {
         int nc = b->cap ? b->cap * 2 : 4;
         jsstr **nn = palloc(P, sizeof(jsstr *) * (usize)nc);
@@ -175,6 +202,17 @@ static void add_lex(parser *P, jsstr *name, bool isconst) {
     b->names[b->n] = name;
     b->isconst[b->n] = isconst;
     b->n++;
+}
+
+/* rótulos e laços são por função: guarda ao entrar num corpo de função e devolve ao sair */
+typedef struct { int nlabels, lab_chain, loop_depth, switch_depth; } fnctl_t;
+static fnctl_t fnctl_enter(parser *P) {
+    fnctl_t s = { P->nlabels, P->lab_chain, P->loop_depth, P->switch_depth };
+    P->nlabels = 0; P->lab_chain = -1; P->loop_depth = 0; P->switch_depth = 0;
+    return s;
+}
+static void fnctl_leave(parser *P, fnctl_t s) {
+    P->nlabels = s.nlabels; P->lab_chain = s.lab_chain; P->loop_depth = s.loop_depth; P->switch_depth = s.switch_depth;
 }
 
 static void add_block_func(parser *P, jsnode *fd) {
@@ -596,10 +634,32 @@ static jsnode *to_pattern(parser *P, jsnode *n, bool binding) {
 }
 
 /* coleta os nomes declarados por um padrão */
+/* função não-arrow mais interna (as arrows herdam o contexto de fora) */
+static jsfunc *nonarrow_fn(parser *P) {
+    for (int i = P->nf - 1; i >= 0; i--) if (!P->fstack[i]->is_arrow) return P->fstack[i];
+    return NULL;
+}
+
+/* ES 15.7.1: dentro de um bloco static (sem cruzar fronteira de função) 'await' não é identificador;
+   'yield' também não, porque o corpo da classe é estrito */
+static bool sblock_badname_k(parser *P, jsstr *name, int line, bool ref) {
+    if (name != A[A_await] && name != A[A_yield]) return false;
+    /* vale no contexto direto do bloco e nos parâmetros de arrows dele (ArrowParameters[?Await]); o corpo de
+       uma arrow (ConciseBody) e funções aninhadas não herdam a restrição */
+    (void)ref;
+    jsfunc *f = P->fn;
+    if (!f || !f->is_sblock) return false;
+    error_at(P, line, "'%s' não pode ser identificador num bloco static de classe", name->d);
+    return true;
+}
+#define sblock_badname(P, name, line) sblock_badname_k(P, name, line, false)
+#define sblock_badref(P, name, line) sblock_badname_k(P, name, line, true)
+
 static void pattern_names(parser *P, jsnode *n, int kind) {
     if (!n || P->failed) return;
     switch (n->type) {
     case N_IDENT:
+        if (sblock_badname(P, n->str, n->line)) return;
         if (kind == VK_VAR) add_var(P, n->str);
         else add_lex(P, n->str, kind == VK_CONST);
         break;
@@ -808,6 +868,7 @@ static jsnode *parse_object_lit(parser *P) {
                 p->b = parse_assign(P);
                 if (!comp) set_fn_name(p->b, p->a->str);
             } else if (is_ident && !comp) {
+                if (sblock_badref(P, idname, kline)) break;
                 jsnode *id = mk(P, N_IDENT);
                 id->str = idname;
                 id->line = kline;
@@ -870,14 +931,16 @@ static jsnode *make_arrow(parser *P, nlist *params, int line) {
         jsnode *body = mk(P, N_BLOCK);
         jsblock *b = palloc(P, sizeof(jsblock));
         body->x = b;
-        P->blk = b;
+        P->blk = blk_in(P, b);
         P->fnblk = b;
         P->noin = false;
+        fnctl_t fc = fnctl_enter(P);
         parse_block_body(P, body, true);
+        fnctl_leave(P, fc);
         f->body = body;
     } else {
         jsblock *b = palloc(P, sizeof(jsblock));
-        P->blk = b;
+        P->blk = blk_in(P, b);
         P->fnblk = b;
         f->expr_body = 1;
         f->body = parse_assign(P);
@@ -1004,6 +1067,7 @@ static jsnode *parse_primary(parser *P) {
         }
         next(P);
         if (is_p(P, P_ARROW) && !P->t.nl) {
+            if (sblock_badref(P, name, line)) return mk(P, N_EMPTY);
             next(P);
             nlist ps = {0};
             jsnode *id = mk(P, N_IDENT);
@@ -1012,6 +1076,7 @@ static jsnode *parse_primary(parser *P) {
             nl_push(P, &ps, id);
             return make_arrow(P, &ps, line);
         }
+        if (sblock_badref(P, name, line)) return mk(P, N_EMPTY);
         n = mk(P, N_IDENT);
         n->str = name;
         n->line = line;
@@ -1038,7 +1103,14 @@ static jsnode *parse_primary(parser *P) {
             return parse_function(P, name, FK_NORMAL, line);
         }
         case KW_CLASS: return parse_class(P, false);
-        case KW_SUPER: n = mk(P, N_SUPER); next(P); return n;
+        case KW_SUPER: {
+            n = mk(P, N_SUPER);
+            next(P);
+            /* super(...) só em construtor derivado: nunca em bloco static, inicializador de campo ou método */
+            jsfunc *sf = is_p(P, P_LPAREN) ? nonarrow_fn(P) : NULL;
+            if (sf && (sf->is_sblock || sf->is_finit || (sf->is_method && !sf->is_ctor))) error_at(P, P->t.line, "'super()' só é permitido em construtor de classe derivada");
+            return n;
+        }
         case KW_NEW: return parse_lhs(P);
         case KW_IMPORT: {
             int line = P->t.line;
@@ -1382,6 +1454,8 @@ static jsnode *parse_function(parser *P, jsstr *name, int kind, int line) {
     f->is_getter = kind == FK_GETTER;
     f->is_ctor = kind == FK_CTOR || kind == FK_DERIVED_CTOR;
     f->is_derived = kind == FK_DERIVED_CTOR;
+    f->is_sblock = P->next_sblock;
+    P->next_sblock = false;
     if (P->nf >= 255) { error_at(P, line, "Funções aninhadas demais"); return fnode; }
     jsfunc *savef = P->fn;
     jsblock *saveb = P->blk, *savefb = P->fnblk;
@@ -1392,7 +1466,7 @@ static jsnode *parse_function(parser *P, jsstr *name, int kind, int line) {
     jsnode *body = mk(P, N_BLOCK);
     jsblock *b = palloc(P, sizeof(jsblock));
     body->x = b;
-    P->blk = b;
+    P->blk = blk_in(P, b);
     P->fnblk = b;
     /* parâmetros */
     nlist ps = {0};
@@ -1428,7 +1502,7 @@ static jsnode *parse_function(parser *P, jsstr *name, int kind, int line) {
     kfree(ps.v);
     for (int i = 0; i < f->nparams && f->params; i++) pattern_names(P, f->params[i]->type == N_SPREAD ? f->params[i]->a : f->params[i], VK_VAR);
     if (!is_p(P, P_LBRACE)) unexpected(P);
-    else parse_block_body(P, body, true);
+    else { fnctl_t fc = fnctl_enter(P); parse_block_body(P, body, true); fnctl_leave(P, fc); }
     f->body = body;
     P->noin = sv;
     P->nf--;
@@ -1441,7 +1515,7 @@ static jsnode *parse_function(parser *P, jsstr *name, int kind, int line) {
 static jsnode *parse_class(parser *P, bool is_decl) {
     jsnode *c = mk(P, N_CLASS);
     next(P);   /* class */
-    if (P->t.type == TK_IDENT) { c->str = P->t.str; next(P); }
+    if (P->t.type == TK_IDENT) { if (sblock_badname(P, P->t.str, P->t.line)) return c; c->str = P->t.str; next(P); }
     else if (is_decl) { unexpected(P); return c; }
     if (is_kw(P, KW_EXTENDS)) {
         next(P);
@@ -1460,6 +1534,7 @@ static jsnode *parse_class(parser *P, bool is_decl) {
                 next(P);
                 m->flags |= NF_STATIC | NF_STATICBLOCK;
                 P->no_params = true;
+                P->next_sblock = true;
                 m->b = parse_function(P, NULL, FK_METHOD, line);
                 jsfunc *bf = m->b->x;
                 if (bf) { bf->is_sblock = 1; bf->is_static = 1; }
@@ -1520,7 +1595,7 @@ static jsnode *parse_class(parser *P, bool is_decl) {
                     P->fstack[P->nf++] = ff;
                     P->fn = ff;
                     jsblock *saveb = P->blk;
-                    P->blk = palloc(P, sizeof(jsblock));
+                    P->blk = blk_in(P, palloc(P, sizeof(jsblock)));
                     jsnode *init = parse_assign(P);
                     P->blk = saveb;
                     P->nf--;
@@ -1588,7 +1663,7 @@ static jsnode *parse_block(parser *P) {
     jsnode *b = mk(P, N_BLOCK);
     jsblock *jb = palloc(P, sizeof(jsblock));
     jsblock *save = P->blk;
-    P->blk = jb;
+    P->blk = blk_in(P, jb);
     parse_block_body(P, b, false);
     P->blk = save;
     if (jb && (jb->n || jb->nfuncs)) b->x = jb;
@@ -1599,7 +1674,7 @@ static jsnode *parse_block(parser *P) {
 static jsnode *parse_sub(parser *P) {
     jsblock *jb = palloc(P, sizeof(jsblock));
     jsblock *save = P->blk;
-    P->blk = jb;
+    P->blk = blk_in(P, jb);
     jsnode *s = parse_statement(P);
     P->blk = save;
     if (jb && (jb->n || jb->nfuncs)) {
@@ -1633,7 +1708,7 @@ static jsnode *parse_for(parser *P) {
     if (!expect(P, P_LPAREN)) return mk(P, N_EMPTY);
     jsblock *jb = palloc(P, sizeof(jsblock));
     jsblock *save = P->blk;
-    P->blk = jb;
+    P->blk = blk_in(P, jb);
     jsnode *init = NULL;
     int kind = -1;
     P->noin = true;
@@ -1893,10 +1968,16 @@ static jsnode *parse_export_decl(parser *P) {
     return d;
 }
 
+static void mark_loop_labels(parser *P, int chain) {
+    if (chain >= 0) for (int i = chain; i < P->nlabels; i++) P->label_loop[i] = 1;
+}
+
 static jsnode *parse_statement(parser *P) {
     jsnode *n;
     if (!stack_ok(P)) return mk(P, N_EMPTY);
     int line = P->t.line;
+    int chain = P->lab_chain;   /* rótulos que rotulam diretamente esta instrução */
+    P->lab_chain = -1;
     if (P->t.type == TK_PUNCT) {
         switch (P->t.op) {
         case P_LBRACE: return parse_block(P);
@@ -1922,6 +2003,7 @@ static jsnode *parse_statement(parser *P) {
                 anon = true;
             } else {
                 name = P->t.str;
+                if (sblock_badname(P, name, line)) return mk(P, N_EMPTY);
                 next(P);
             }
             jsnode *f = parse_function(P, name, FK_NORMAL, line);
@@ -1952,19 +2034,30 @@ static jsnode *parse_statement(parser *P) {
             n->b = parse_sub(P);
             if (is_kw(P, KW_ELSE)) { next(P); n->c = parse_sub(P); }
             return n;
-        case KW_FOR: return parse_for(P);
+        case KW_FOR:
+            mark_loop_labels(P, chain);
+            P->loop_depth++;
+            n = parse_for(P);
+            P->loop_depth--;
+            return n;
         case KW_WHILE:
+            mark_loop_labels(P, chain);
             n = mk(P, N_WHILE);
             next(P);
             expect(P, P_LPAREN);
             n->a = parse_expr(P);
             expect(P, P_RPAREN);
+            P->loop_depth++;
             n->d = parse_sub(P);
+            P->loop_depth--;
             return n;
         case KW_DO:
+            mark_loop_labels(P, chain);
             n = mk(P, N_DOWHILE);
             next(P);
+            P->loop_depth++;
             n->d = parse_sub(P);
+            P->loop_depth--;
             if (!is_kw(P, KW_WHILE)) { unexpected(P); return n; }
             next(P);
             expect(P, P_LPAREN);
@@ -1980,12 +2073,24 @@ static jsnode *parse_statement(parser *P) {
             if (!is_p(P, P_SEMI) && !is_p(P, P_RBRACE) && P->t.type != TK_EOF && !P->t.nl) n->a = parse_expr(P);
             consume_semi(P);
             return n;
-        case KW_BREAK: case KW_CONTINUE:
-            n = mk(P, P->t.op == KW_BREAK ? N_BREAK : N_CONTINUE);
+        case KW_BREAK: case KW_CONTINUE: {
+            bool is_break = P->t.op == KW_BREAK;
+            n = mk(P, is_break ? N_BREAK : N_CONTINUE);
             next(P);
             if (P->t.type == TK_IDENT && !P->t.nl) { n->str = P->t.str; next(P); }
+            /* destino precisa existir na própria função (ES 14.8.1, 14.9.1, 14.13.1) */
+            if (n->str) {
+                int k = -1;
+                for (int i = P->nlabels - 1; i >= 0; i--) if (P->labels[i] == n->str) { k = i; break; }
+                if (k < 0) { error_at(P, line, "Rótulo '%s' não existe", n->str->d); return n; }
+                if (!is_break && !P->label_loop[k]) { error_at(P, line, "'continue %s' não rotula um laço", n->str->d); return n; }
+            } else if (is_break ? (P->loop_depth + P->switch_depth == 0) : P->loop_depth == 0) {
+                error_at(P, line, is_break ? "'break' fora de laço ou switch" : "'continue' fora de laço");
+                return n;
+            }
             consume_semi(P);
             return n;
+        }
         case KW_THROW:
             n = mk(P, N_THROW);
             next(P);
@@ -2002,10 +2107,10 @@ static jsnode *parse_statement(parser *P) {
                 next(P);
                 jsblock *jb = palloc(P, sizeof(jsblock));
                 jsblock *save = P->blk;
-                P->blk = jb;
+                P->blk = blk_in(P, jb);
                 if (is_p(P, P_LPAREN)) {
                     next(P);
-                    if (P->t.type == TK_IDENT) { n->b = mk(P, N_IDENT); n->b->str = P->t.str; next(P); }
+                    if (P->t.type == TK_IDENT) { if (sblock_badname(P, P->t.str, P->t.line)) return n; n->b = mk(P, N_IDENT); n->b->str = P->t.str; next(P); }
                     else if (is_p(P, P_LBRACK)) n->b = to_pattern(P, parse_array_lit(P), true);
                     else if (is_p(P, P_LBRACE)) n->b = to_pattern(P, parse_object_lit(P), true);
                     else unexpected(P);
@@ -2032,7 +2137,8 @@ static jsnode *parse_statement(parser *P) {
             if (!expect(P, P_LBRACE)) return n;
             jsblock *jb = palloc(P, sizeof(jsblock));
             jsblock *save = P->blk;
-            P->blk = jb;
+            P->blk = blk_in(P, jb);
+            P->switch_depth++;
             nlist cases = {0};
             bool has_default = false;
             while (!is_p(P, P_RBRACE) && !P->failed) {
@@ -2051,6 +2157,7 @@ static jsnode *parse_statement(parser *P) {
                 nl_push(P, &cases, c);
             }
             next(P);
+            P->switch_depth--;
             P->blk = save;
             nl_finish(P, &cases, n);
             if (jb && (jb->n || jb->nfuncs)) n->x = jb;
@@ -2085,9 +2192,16 @@ static jsnode *parse_statement(parser *P) {
         if (nx.type == TK_PUNCT && nx.op == P_COLON) {
             n = mk(P, N_LABELED);
             n->str = P->t.str;
+            if (sblock_badname(P, n->str, line)) return n;
+            for (int i = 0; i < P->nlabels; i++) if (P->labels[i] == n->str) { error_at(P, line, "Rótulo '%s' repetido", n->str->d); return n; }
             next(P);
             next(P);
+            int idx = P->nlabels;
+            if (idx < (int)ARRAY_LEN(P->labels)) { P->labels[idx] = n->str; P->label_loop[idx] = 0; P->nlabels++; }
+            P->lab_chain = chain >= 0 ? chain : idx;
             n->a = parse_statement(P);
+            P->lab_chain = -1;
+            if (P->nlabels > idx) P->nlabels = idx;
             return n;
         }
     }
@@ -2113,6 +2227,7 @@ jsscript *js_parse_ex(const char *src, int len, const char *name, int line0, boo
     P->line = line0 > 0 ? line0 : 1;
     P->sc = sc;
     P->module = module;
+    P->lab_chain = -1;
     sc->name = js_strz(name ? name : "script");
     jsfunc *top = palloc(P, sizeof(jsfunc));
     jsblock *tb = palloc(P, sizeof(jsblock));
@@ -2120,7 +2235,7 @@ jsscript *js_parse_ex(const char *src, int len, const char *name, int line0, boo
     sc->top = top;
     P->fn = top;
     P->fstack[P->nf++] = top;
-    P->blk = tb;
+    P->blk = blk_in(P, tb);
     P->fnblk = tb;
     jsnode *prog = mk(P, N_PROGRAM);
     prog->x = tb;
