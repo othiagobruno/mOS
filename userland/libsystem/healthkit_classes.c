@@ -1006,7 +1006,6 @@ static id pred_args(const char *fmt, id *args, u64 n) {
 }
 static id pred1(const char *fmt, id a) { id v[1] = {a}; return pred_args(fmt, v, a ? 1 : 0); }
 static id pred2(const char *fmt, id a, id b) { id v[2] = {a, b}; return pred_args(fmt, v, 2); }
-static id pred3(const char *fmt, id a, id b, id c) { id v[3] = {a, b, c}; return pred_args(fmt, v, 3); }
 static id and2(id a, id b) {
     if (!a) return b;
     if (!b) return a;

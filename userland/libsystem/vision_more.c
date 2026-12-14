@@ -302,7 +302,10 @@ static void run_track(id q, const u8 *y, int w, int h, id results) {
     id o = cx_vision_obs_new(rect ? &VNRectangleObservation_c : &VNDetectedObjectObservation_c, nb);
     if (rect) {                                                     /* os cantos andam com a caixa */
         pt2_t c[4];
-        for (int k = 0; k < 4; k++) { c[k].x = x->cr[2 * k] + ddx; c[k].y = x->cr[2 * k + 1] + ddy; }
+        for (int k = 0; k < 4; k++) {
+            x->cr[2 * k] += ddx; x->cr[2 * k + 1] += ddy;
+            c[k].x = x->cr[2 * k]; c[k].y = x->cr[2 * k + 1];
+        }
         cx_vision_obs_set_corners(o, c);
     }
     *(float *)((u8 *)o + 8 + sizeof(rc_t)) = score < 0 ? 0 : score;   /* confidence: logo depois de box no vnobs_t */

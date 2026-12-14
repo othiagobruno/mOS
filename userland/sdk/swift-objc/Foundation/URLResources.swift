@@ -294,6 +294,8 @@ extension URL {
                 v._set("NSURLVolumeAvailableCapacityForImportantUsageKey", Int64(clamping: free))
             }
         }
+        // os valores temporários de setTemporaryResourceValue(_:forKey:) valem por cima dos lidos do disco
+        for (k, val) in _MOSTemporaryResourceValues.values(for: self) { v._keys.insert(k); v._values[k] = val }
         return v
     }
 

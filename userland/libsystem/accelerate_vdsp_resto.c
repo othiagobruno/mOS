@@ -155,10 +155,10 @@ void vDSP_normalize##S(const T *a, vstride ia, T *c, vstride ic, T *mean, T *sd,
     double mu = n ? s / (double)n : 0; for (vlen i = 0; i < n; i++) q += dsq(a[i * ia] - mu); \
     double sig = n ? sqrt(q / (double)n) : 0; if (mean) *mean = (T)mu; if (sd) *sd = (T)sig; \
     if (c) for (vlen i = 0; i < n; i++) c[i * ic] = (T)((a[i * ia] - mu) / sig); } \
-/* cruzamentos por zero: para no B-ésimo; C recebe o índice (n*IA) do elemento depois da troca de sinal */ \
+/* cruzamentos por zero: para no B-ésimo; *C = índice (n*IA) do último elemento que trocou de sinal, *D = quantos */ \
 void vDSP_nzcros##S(const T *a, vstride ia, vlen b, vlen *c, vlen *d, vlen n) { \
-    vlen k = 0; for (vlen i = 1; i < n && k < b; i++) if (__builtin_signbit((double)a[i * ia]) != __builtin_signbit((double)a[(i - 1) * ia])) c[k++] = i * ia; \
-    *d = k; }
+    vlen k = 0, last = 0; for (vlen i = 1; i < n && k < b; i++) if (__builtin_signbit((double)a[i * ia]) != __builtin_signbit((double)a[(i - 1) * ia])) { k++; last = i * ia; } \
+    *c = last; *d = k; }
 V_FD(VRED)
 void vDSP_maxmgvD(const double *a, vstride ia, double *c, vlen n) { double m = 0; for (vlen i = 0; i < n; i++) { double v = dabs(a[i * ia]); if (v > m) m = v; } *c = m; }
 void vDSP_minmgvD(const double *a, vstride ia, double *c, vlen n) { double m = __builtin_inf(); for (vlen i = 0; i < n; i++) { double v = dabs(a[i * ia]); if (v < m) m = v; } *c = m; }
@@ -178,12 +178,12 @@ void vDSP_dotpr2D(const double *a0, vstride i0, const double *a1, vstride i1, co
 /* ---------------------------------------------------------------- ponto fixo: s1_15 (Q1.15 em short) e s8_24 (Q8.24 em int) */
 static short sat16(long long v) { return v > 32767 ? 32767 : v < -32768 ? -32768 : (short)v; }
 static int sat32(long long v) { return v > 2147483647LL ? 2147483647 : v < -2147483648LL ? (int)-2147483648LL : (int)v; }
-static long long qmul(long long a, long long b, int sh) { return (a * b + (1LL << (sh - 1))) >> sh; }
+static long long qmul(long long a, long long b, int sh) { return (a * b) >> sh; }   /* trunca, como o vDSP */
 void vDSP_dotpr_s1_15(const short *a, vstride ia, const short *b, vstride ib, short *c, vlen n) {
-    long long s = 0; for (vlen i = 0; i < n; i++) s += (long long)a[i * ia] * b[i * ib]; *c = sat16((s + (1 << 14)) >> 15);
+    long long s = 0; for (vlen i = 0; i < n; i++) s += (long long)a[i * ia] * b[i * ib]; *c = sat16(s >> 15);
 }
 void vDSP_dotpr_s8_24(const int *a, vstride ia, const int *b, vstride ib, int *c, vlen n) {
-    __int128 s = 0; for (vlen i = 0; i < n; i++) s += (__int128)a[i * ia] * b[i * ib]; *c = sat32((long long)((s + (1 << 23)) >> 24));
+    __int128 s = 0; for (vlen i = 0; i < n; i++) s += (__int128)a[i * ia] * b[i * ib]; *c = sat32((long long)(s >> 24));
 }
 void vDSP_dotpr2_s1_15(const short *a0, vstride i0, const short *a1, vstride i1, const short *b, vstride ib, short *c0, short *c1, vlen n) {
     vDSP_dotpr_s1_15(a0, i0, b, ib, c0, n); vDSP_dotpr_s1_15(a1, i1, b, ib, c1, n);
@@ -227,7 +227,12 @@ void vDSP_veqvi(const int *a, vstride ia, const int *b, vstride ib, int *c, vstr
 void vDSP_vfilli(const int *a, int *c, vstride ic, vlen n) { int v = *a; for (vlen i = 0; i < n; i++) c[i * ic] = v; }
 
 /* ---------------------------------------------------------------- conversões (vfix trunca, vfixr arredonda; saturam) */
-static double rnd(double x) { return x < 0 ? -floor(-x + 0.5) : floor(x + 0.5); }
+/* arredonda para o mais próximo, empate para o par (o modo padrão do FPU, que o vDSP usa) */
+static double rnd(double x) {
+    double r = floor(x + 0.5);
+    if (r - x == 0.5 && r != 2.0 * floor(r / 2.0)) r -= 1.0;
+    return r;
+}
 static double trc(double x) { return x < 0 ? -floor(-x) : floor(x); }
 static double clampd(double x, double lo, double hi) { return x != x ? 0 : x < lo ? lo : x > hi ? hi : x; }
 #define VFIX(NAME, ST, DT, LO, HI, OP) \
@@ -282,7 +287,7 @@ void vDSP_vlint##S(const T *a, const T *b, vstride ib, T *c, vstride ic, vlen n,
         if (m && k >= m - 1) { k = m - 1; c[i * ic] = a[k]; continue; } c[i * ic] = (T)(a[k] + f * (a[k + 1] - a[k])); } } \
 void vDSP_vqint##S(const T *a, const T *b, vstride ib, T *c, vstride ic, vlen n, vlen m) { \
     for (vlen i = 0; i < n; i++) { double x = b[i * ib]; long k = (long)trc(x); double f = x - (double)k; \
-        if (k < 1) k = 1; if (m >= 3 && k > (long)m - 2) k = (long)m - 2; \
+        if (k < 1) k = 1; if (m >= 3 && k > (long)m - 2) k = (long)m - 2; f = x - (double)k; \
         c[i * ic] = (T)(a[k - 1] * (f * f - f) / 2 + a[k] * (1 - f * f) + a[k + 1] * (f * f + f) / 2); } } \
 /* tabela: p = S1*A + S2, limitado a [0, M-1], interpolação linear em C */ \
 void vDSP_vtabi##S(const T *a, vstride ia, const T *s1, const T *s2, const T *c, vlen m, T *d, vstride id, vlen n) { \
@@ -333,7 +338,7 @@ void vDSP_blkman_windowD(double *c, vlen n, int flag) { vlen m = win_n(n, flag);
 void vDSP_hamm_window(float *c, vlen n, int flag) { vlen m = win_n(n, flag); for (vlen i = 0; i < m; i++) c[i] = (float)(0.54 - 0.46 * cos(2 * PI * (double)i / (double)n)); }
 void vDSP_hamm_windowD(double *c, vlen n, int flag) { vlen m = win_n(n, flag); for (vlen i = 0; i < m; i++) c[i] = 0.54 - 0.46 * cos(2 * PI * (double)i / (double)n); }
 void vDSP_hann_windowD(double *c, vlen n, int flag) {
-    vlen m = win_n(n, flag); double k = (flag & 2) ? 0.8165 : 0.5;
+    vlen m = win_n(n, flag); double k = (flag & 2) ? sqrt(2.0 / 3.0) : 0.5;
     for (vlen i = 0; i < m; i++) c[i] = k * (1.0 - cos(2 * PI * (double)i / (double)n));
 }
 

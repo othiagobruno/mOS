@@ -5,7 +5,8 @@
  * HealthKit: "kcal/hr·kg" = kcal¹·hr⁻¹·kg⁻¹. Cada unidade base tem uma dimensão e uma escala; duas unidades são
  * compatíveis quando a soma das dimensões dos fatores bate, e a conversão é a razão das escalas. As escalas, os textos e
  * as regras de compatibilidade foram medidos no HealthKit do macOS (unidades e conversões, não código):
- *  - o litro é comprimento³ (1 L = 0,001 m³); o Hz é tempo⁻¹ (count/min converte para Hz); count e % não têm dimensão
+ *  - massa, comprimento e tempo são as do SI: o J é kg·m²/s², o Pa é kg/m·s², o litro é comprimento³ (1 L = 0,001 m³),
+ *    o Hz é tempo⁻¹ (count/min converte para Hz); count e % não têm dimensão
  *    (1 % = 1 count: o HealthKit guarda porcentagem de 0 a 1);
  *  - W, V, S, D, pD, lx, rad/deg, IU, dBASPL, dBHL e appleEffortScore são dimensões próprias (W não converte para J/s);
  *  - o mol leva a massa molar (mol<180.156> = 180,156 g) e é massa;
@@ -31,28 +32,38 @@ static void raise_arg(const char *fmt, const char *a, const char *b) {
 }
 
 /* ---------------------------------------------------------------- unidades base */
-enum { D_MASS, D_LEN, D_TIME, D_PRES, D_ENER, D_TEMP, D_COND, D_IU, D_DBASPL, D_DBHL, D_VOLT, D_WATT, D_DIOP, D_PDIOP,
-       D_ANG, D_LUX, D_EFFORT, D_N };
-typedef struct { const char *name; signed char dim, dpow, prefixable; double scale, offset; } hk_base_t;
+/* dimensões: massa, comprimento e tempo são as do SI (J = kg·m²/s², Pa = kg/m·s², Hz = 1/s, L = dm³, como no
+ * HealthKit); as outras são dimensões à parte, uma por unidade de base */
+enum { D_MASS, D_LEN, D_TIME, D_TEMP, D_COND, D_IU, D_DBASPL, D_DBHL, D_VOLT, D_WATT, D_DIOP, D_PDIOP, D_ANG, D_LUX,
+       D_EFFORT, D_N };
+enum { D_NONE = -1 };
+/* escala em unidades de base g, m, s (o kg vale 1000) */
+typedef struct { const char *name; signed char mass, len, time, other, prefixable; double scale, offset; } hk_base_t;
+#define KG 1000.0
 #define VOL(x) ((x) * 0.001)
 static const hk_base_t BASES[] = {
-    {"g", D_MASS, 1, 1, 1, 0}, {"oz", D_MASS, 1, 0, 28.349523125, 0}, {"lb", D_MASS, 1, 0, 453.59237, 0},
-    {"st", D_MASS, 1, 0, 6350.29318, 0}, {"mol", D_MASS, 1, 1, 1, 0},
-    {"m", D_LEN, 1, 1, 1, 0}, {"in", D_LEN, 1, 0, 0.0254, 0}, {"ft", D_LEN, 1, 0, 0.3048, 0}, {"yd", D_LEN, 1, 0, 0.9144, 0},
-    {"mi", D_LEN, 1, 0, 1609.344, 0},
-    {"L", D_LEN, 3, 1, VOL(1), 0}, {"fl_oz_us", D_LEN, 3, 0, VOL(0.0295735295625), 0}, {"fl_oz_imp", D_LEN, 3, 0, VOL(0.0284130625), 0},
-    {"pt_us", D_LEN, 3, 0, VOL(0.473176473), 0}, {"pt_imp", D_LEN, 3, 0, VOL(0.56826125), 0},
-    {"cup_us", D_LEN, 3, 0, VOL(0.2365882365), 0}, {"cup_imp", D_LEN, 3, 0, VOL(0.284130625), 0},
-    {"Pa", D_PRES, 1, 1, 1, 0}, {"mmHg", D_PRES, 1, 0, 133.32236842105263, 0}, {"cmAq", D_PRES, 1, 0, 98.06649606299213, 0},
-    {"atm", D_PRES, 1, 0, 101325, 0}, {"inHg", D_PRES, 1, 0, 3386.38816, 0},
-    {"s", D_TIME, 1, 1, 1, 0}, {"min", D_TIME, 1, 0, 60, 0}, {"hr", D_TIME, 1, 0, 3600, 0}, {"d", D_TIME, 1, 0, 86400, 0},
-    {"Hz", D_TIME, -1, 1, 1, 0},
-    {"J", D_ENER, 1, 1, 1, 0}, {"kcal", D_ENER, 1, 0, 4184, 0}, {"cal", D_ENER, 1, 0, 4.184, 0}, {"Cal", D_ENER, 1, 0, 4184, 0},
-    {"K", D_TEMP, 1, 0, 1, 0}, {"degC", D_TEMP, 1, 0, 1, 273.15}, {"degF", D_TEMP, 1, 0, 5.0 / 9.0, 459.67 * 5.0 / 9.0},
-    {"S", D_COND, 1, 1, 1, 0}, {"IU", D_IU, 1, 0, 1, 0}, {"count", D_N, 0, 0, 1, 0}, {"%", D_N, 0, 0, 1, 0},
-    {"dBASPL", D_DBASPL, 1, 0, 1, 0}, {"dBHL", D_DBHL, 1, 0, 1, 0}, {"V", D_VOLT, 1, 1, 1, 0}, {"W", D_WATT, 1, 1, 1, 0},
-    {"D", D_DIOP, 1, 0, 1, 0}, {"pD", D_PDIOP, 1, 0, 1, 0}, {"rad", D_ANG, 1, 1, 1, 0},
-    {"deg", D_ANG, 1, 0, 0.017453292519943295, 0}, {"lx", D_LUX, 1, 1, 1, 0}, {"appleEffortScore", D_EFFORT, 1, 0, 1, 0},
+    {"g", 1, 0, 0, D_NONE, 1, 1, 0}, {"oz", 1, 0, 0, D_NONE, 0, 28.349523125, 0}, {"lb", 1, 0, 0, D_NONE, 0, 453.59237, 0},
+    {"st", 1, 0, 0, D_NONE, 0, 6350.29318, 0}, {"mol", 1, 0, 0, D_NONE, 1, 1, 0},
+    {"m", 0, 1, 0, D_NONE, 1, 1, 0}, {"in", 0, 1, 0, D_NONE, 0, 0.0254, 0}, {"ft", 0, 1, 0, D_NONE, 0, 0.3048, 0},
+    {"yd", 0, 1, 0, D_NONE, 0, 0.9144, 0}, {"mi", 0, 1, 0, D_NONE, 0, 1609.344, 0},
+    {"L", 0, 3, 0, D_NONE, 1, VOL(1), 0}, {"fl_oz_us", 0, 3, 0, D_NONE, 0, VOL(0.0295735295625), 0},
+    {"fl_oz_imp", 0, 3, 0, D_NONE, 0, VOL(0.0284130625), 0}, {"pt_us", 0, 3, 0, D_NONE, 0, VOL(0.473176473), 0},
+    {"pt_imp", 0, 3, 0, D_NONE, 0, VOL(0.56826125), 0}, {"cup_us", 0, 3, 0, D_NONE, 0, VOL(0.2365882365), 0},
+    {"cup_imp", 0, 3, 0, D_NONE, 0, VOL(0.284130625), 0},
+    {"Pa", 1, -1, -2, D_NONE, 1, KG, 0}, {"mmHg", 1, -1, -2, D_NONE, 0, KG * 133.32236842105263, 0},
+    {"cmAq", 1, -1, -2, D_NONE, 0, KG * 98.06649606299213, 0}, {"atm", 1, -1, -2, D_NONE, 0, KG * 101325, 0},
+    {"inHg", 1, -1, -2, D_NONE, 0, KG * 3386.38816, 0},
+    {"s", 0, 0, 1, D_NONE, 1, 1, 0}, {"min", 0, 0, 1, D_NONE, 0, 60, 0}, {"hr", 0, 0, 1, D_NONE, 0, 3600, 0},
+    {"d", 0, 0, 1, D_NONE, 0, 86400, 0}, {"Hz", 0, 0, -1, D_NONE, 1, 1, 0},
+    {"J", 1, 2, -2, D_NONE, 1, KG, 0}, {"kcal", 1, 2, -2, D_NONE, 0, KG * 4184, 0}, {"cal", 1, 2, -2, D_NONE, 0, KG * 4.184, 0},
+    {"Cal", 1, 2, -2, D_NONE, 0, KG * 4184, 0},
+    {"K", 0, 0, 0, D_TEMP, 0, 1, 0}, {"degC", 0, 0, 0, D_TEMP, 0, 1, 273.15},
+    {"degF", 0, 0, 0, D_TEMP, 0, 5.0 / 9.0, 459.67 * 5.0 / 9.0},
+    {"S", 0, 0, 0, D_COND, 1, 1, 0}, {"IU", 0, 0, 0, D_IU, 0, 1, 0}, {"count", 0, 0, 0, D_NONE, 0, 1, 0},
+    {"%", 0, 0, 0, D_NONE, 0, 1, 0}, {"dBASPL", 0, 0, 0, D_DBASPL, 0, 1, 0}, {"dBHL", 0, 0, 0, D_DBHL, 0, 1, 0},
+    {"V", 0, 0, 0, D_VOLT, 1, 1, 0}, {"W", 0, 0, 0, D_WATT, 1, 1, 0}, {"D", 0, 0, 0, D_DIOP, 0, 1, 0},
+    {"pD", 0, 0, 0, D_PDIOP, 0, 1, 0}, {"rad", 0, 0, 0, D_ANG, 1, 1, 0}, {"deg", 0, 0, 0, D_ANG, 0, 0.017453292519943295, 0},
+    {"lx", 0, 0, 0, D_LUX, 1, 1, 0}, {"appleEffortScore", 0, 0, 0, D_EFFORT, 0, 1, 0},
 };
 #define NBASES (int)(sizeof BASES / sizeof BASES[0])
 /* HKMetricPrefix: None 0, Pico 1, Nano 2, Micro 3, Milli 4, Centi 5, Deci 6, Deca 7, Hecto 8, Kilo 9, Mega 10, Giga 11,
@@ -66,8 +77,12 @@ static const struct { const char *s; double f; } PREFIX[] = {
 typedef struct { short base, prefix, power; double molar; } hk_fac_t;
 #define MAXFAC 12
 typedef struct { int n; hk_fac_t f[MAXFAC]; } hk_ufac_t;
-typedef struct { cx_class_t *isa; hk_ufac_t *u; } hk_unit_o;               /* HKUnit: extra de 8 bytes */
-typedef struct { cx_class_t *isa; id unit; double value; } hk_qty_o;      /* HKQuantity: extra de 16 bytes */
+/* o estado fica logo depois do NSObject (cx_define_class com extra de 8 bytes no HKUnit e 16 no HKQuantity) */
+typedef struct { hk_ufac_t *u; } hk_unit_x;
+typedef struct { id unit; double value; } hk_qty_x;
+static u32 g_off = 8;
+#define UX(o) ((hk_unit_x *)((char *)(o) + g_off))
+#define QX(o) ((hk_qty_x *)((char *)(o) + g_off))
 
 static int base_named(const char *s, size_t n) {
     for (int i = 0; i < NBASES; i++) if (strlen(BASES[i].name) == n && !strncmp(BASES[i].name, s, n)) return i;
@@ -210,7 +225,11 @@ static void unit_dims(const hk_ufac_t *u, int *dims) {
     memset(dims, 0, sizeof(int) * D_N);
     for (int i = 0; i < u->n; i++) {
         const hk_base_t *b = &BASES[u->f[i].base];
-        if (b->dim < D_N) dims[b->dim] += b->dpow * u->f[i].power;
+        int p = u->f[i].power;
+        dims[D_MASS] += b->mass * p;
+        dims[D_LEN] += b->len * p;
+        dims[D_TIME] += b->time * p;
+        if (b->other != D_NONE) dims[b->other] += p;
     }
 }
 static int compatible(const hk_ufac_t *a, const hk_ufac_t *b) {
@@ -223,7 +242,7 @@ static int compatible(const hk_ufac_t *a, const hk_ufac_t *b) {
 static const hk_base_t *temp_base(const hk_ufac_t *u) {
     if (u->n != 1 || u->f[0].power != 1 || u->f[0].prefix) return 0;
     const hk_base_t *b = &BASES[u->f[0].base];
-    return b->dim == D_TEMP ? b : 0;
+    return b->other == D_TEMP ? b : 0;
 }
 static double convert(double v, const hk_ufac_t *from, const hk_ufac_t *to) {
     const hk_base_t *ta = temp_base(from), *tb = temp_base(to);
@@ -248,7 +267,7 @@ static int unit_same(const hk_ufac_t *a, const hk_ufac_t *b) {
 /* ---------------------------------------------------------------- HKUnit */
 static cx_class_t *g_unit, *g_qty;
 static id g_units;                                               /* texto -> HKUnit: as unidades são imutáveis e únicas */
-static hk_ufac_t *ufac(id u) { return u ? ((hk_unit_o *)u)->u : 0; }
+static hk_ufac_t *ufac(id u) { return u ? UX(u)->u : 0; }
 static id unit_from(const hk_ufac_t *u) {
     char s[256];
     unit_string(u, s, sizeof s);
@@ -259,7 +278,7 @@ static id unit_from(const hk_ufac_t *u) {
     o = MSG0(id, (id)g_unit, "alloc");
     hk_ufac_t *c = malloc(sizeof *c);
     *c = *u;
-    ((hk_unit_o *)o)->u = c;
+    UX(o)->u = c;
     MSG(void, g_units, "setObject:forKey:", o, key);
     objc_release(o);
     return o;
@@ -302,11 +321,11 @@ static id u_decode(id s, SEL c, id coder) {
     if (str && cx_is_str(str) && !parse_unit(cx_cstr(str), &u)) u.n = 0;
     hk_ufac_t *cp = malloc(sizeof *cp);
     *cp = u;
-    ((hk_unit_o *)s)->u = cp;
+    UX(s)->u = cp;
     return s;
 }
 static BOOL u_secure(id k, SEL c) { (void)k; (void)c; return YES; }
-static id u_init(id s, SEL c) { (void)c; if (s && !ufac(s)) { hk_ufac_t *cp = calloc(1, sizeof *cp); ((hk_unit_o *)s)->u = cp; } return s; }
+static id u_init(id s, SEL c) { (void)c; if (s && !ufac(s)) { hk_ufac_t *cp = calloc(1, sizeof *cp); UX(s)->u = cp; } return s; }
 
 static id u_mul(id s, SEL c, id o) {
     (void)c;
@@ -360,16 +379,18 @@ FMT_TO(u_to_en, FMT_EN, "NSEnergyFormatterUnit")
 /* ---------------------------------------------------------------- HKQuantity */
 static id q_new(id k, SEL c, id unit, double v) {
     (void)c;
-    hk_qty_o *o = (hk_qty_o *)MSG0(id, k ? k : (id)g_qty, "alloc");
-    o->unit = unit ? objc_retain(unit) : objc_retain(unit_simple("count", 0, 0));
-    o->value = v;
-    return objc_autorelease((id)o);
+    id o = MSG0(id, k ? k : (id)g_qty, "alloc");
+    QX(o)->unit = unit ? objc_retain(unit) : objc_retain(unit_simple("count", 0, 0));
+    QX(o)->value = v;
+    return objc_autorelease(o);
 }
 id cx_hk_quantity(id unit, double v) { return q_new((id)g_qty, 0, unit, v); }
-static BOOL q_compat(id s, SEL c, id u) { (void)c; return u && ufac(u) && compatible(ufac(((hk_qty_o *)s)->unit), ufac(u)); }
+static id q_unit(id s, SEL c) { (void)c; return QX(s)->unit; }
+static double q_rawvalue(id s, SEL c) { (void)c; return QX(s)->value; }
+static BOOL q_compat(id s, SEL c, id u) { (void)c; return u && ufac(u) && compatible(ufac(QX(s)->unit), ufac(u)); }
 static double q_value(id s, SEL c, id u) {
     (void)c;
-    hk_qty_o *q = (hk_qty_o *)s;
+    hk_qty_x *q = QX(s);
     if (!u || !compatible(ufac(q->unit), ufac(u))) {
         char a[128], b[128];
         unit_string(ufac(q->unit), a, sizeof a);
@@ -382,27 +403,27 @@ static double q_value(id s, SEL c, id u) {
 double cx_hk_quantity_value(id q, id unit) { return q_value(q, 0, unit); }
 static long q_compare(id s, SEL c, id o) {
     (void)c;
-    double a = ((hk_qty_o *)s)->value, b = q_value(o, 0, ((hk_qty_o *)s)->unit);
+    double a = QX(s)->value, b = q_value(o, 0, QX(s)->unit);
     return a < b ? -1 : a > b ? 1 : 0;
 }
 static BOOL q_equal(id s, SEL c, id o) {
     (void)c;
     if (s == o) return YES;
     if (!o || !cx_is_subclass(object_getClass(o), g_qty)) return NO;
-    if (!q_compat(o, 0, ((hk_qty_o *)s)->unit)) return NO;
+    if (!q_compat(o, 0, QX(s)->unit)) return NO;
     return q_compare(s, 0, o) == 0;
 }
 static u64 q_hash(id s, SEL c) {
     (void)c;
     int d[D_N];
-    unit_dims(ufac(((hk_qty_o *)s)->unit), d);
+    unit_dims(ufac(QX(s)->unit), d);
     u64 h = 0;
     for (int i = 0; i < D_N; i++) h = h * 31 + (u64)(d[i] + 64);
     return h;
 }
 static id q_desc(id s, SEL c) {
     (void)c;
-    hk_qty_o *q = (hk_qty_o *)s;
+    hk_qty_x *q = QX(s);
     char u[200], b[256];
     unit_string(ufac(q->unit), u, sizeof u);
     snprintf(b, sizeof b, "%g %s", q->value, u);
@@ -412,21 +433,21 @@ static id q_copy(id s, SEL c, void *z) { (void)c; (void)z; return objc_retain(s)
 static void q_encode(id s, SEL c, id coder) {
     (void)c;
     if (!coder) return;
-    MSG(void, coder, "encodeObject:forKey:", ((hk_qty_o *)s)->unit, cx_str("HKQuantityUnit"));
-    MSG(void, coder, "encodeDouble:forKey:", ((hk_qty_o *)s)->value, cx_str("HKQuantityValue"));
+    MSG(void, coder, "encodeObject:forKey:", QX(s)->unit, cx_str("HKQuantityUnit"));
+    MSG(void, coder, "encodeDouble:forKey:", QX(s)->value, cx_str("HKQuantityValue"));
 }
 static id q_decode(id s, SEL c, id coder) {
     (void)c;
     if (!s || !coder) return s;
     id u = MSG(id, coder, "decodeObjectForKey:", cx_str("HKQuantityUnit"));
-    ((hk_qty_o *)s)->unit = objc_retain(u ? u : unit_simple("count", 0, 0));
-    ((hk_qty_o *)s)->value = MSG(double, coder, "decodeDoubleForKey:", cx_str("HKQuantityValue"));
+    QX(s)->unit = objc_retain(u ? u : unit_simple("count", 0, 0));
+    QX(s)->value = MSG(double, coder, "decodeDoubleForKey:", cx_str("HKQuantityValue"));
     return s;
 }
 static void q_dealloc(id s, SEL c) {
     (void)c;
-    if (((hk_qty_o *)s)->unit) objc_release(((hk_qty_o *)s)->unit);
-    ((hk_qty_o *)s)->unit = 0;
+    if (QX(s)->unit) objc_release(QX(s)->unit);
+    QX(s)->unit = 0;
     IMP d = cx_lookup(cx_class_named("NSObject"), sel_registerName("dealloc"));   /* [super dealloc] */
     if (d) ((void (*)(id, SEL))d)(s, sel_registerName("dealloc"));
 }
@@ -435,6 +456,7 @@ void cx_healthkit_unit_init(void) {
     g_unit = cx_class_named("HKUnit");
     g_qty = cx_class_named("HKQuantity");
     if (!g_unit || !g_qty) return;
+    g_off = cx_instance_size(cx_class_named("NSObject"));
     cx_class_t *k = g_unit;
     cx_add_cmethod(k, "unitFromString:", (void *)u_from_string);
     cx_add_method(k, "unitString", (void *)u_string);
@@ -480,6 +502,8 @@ void cx_healthkit_unit_init(void) {
     k = g_qty;
     cx_add_cmethod(k, "quantityWithUnit:doubleValue:", (void *)q_new);
     cx_add_method(k, "isCompatibleWithUnit:", (void *)q_compat);
+    cx_add_method(k, "_unit", (void *)q_unit);
+    cx_add_method(k, "_value", (void *)q_rawvalue);
     cx_add_method(k, "doubleValueForUnit:", (void *)q_value);
     cx_add_method(k, "compare:", (void *)q_compare);
     cx_add_method(k, "isEqual:", (void *)q_equal);

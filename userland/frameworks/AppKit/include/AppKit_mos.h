@@ -219,6 +219,12 @@ typedef NS_OPTIONS(unsigned long, NSTableViewAnimationOptions) {
 @end
 @interface NSPanel : NSWindow
 @end
+@interface NSWindowController (MOSTipos)
+@property (nullable, strong) NSWindow *window;
+@end
+@interface NSColor (MOSTipos)
++ (nonnull NSColor *)colorWithWhite:(CGFloat)white alpha:(CGFloat)alpha;
+@end
 @interface NSColorPanel : NSPanel
 @end
 @interface NSApplication : NSResponder

@@ -1108,9 +1108,15 @@ struct _MOSOutlineLevel<Data, ID, Leaf>: View where Data: RandomAccessCollection
     var childrenOf: (Data.Element) -> Data?
     var leaf: (Data.Element) -> Leaf
 
+    /// cada elemento com o seu id, para o ForEach (e a seleção da List) usar o id do dado
+    struct Node: Identifiable {
+        var id: ID
+        var element: Data.Element
+    }
+
     var body: some View {
-        ForEach(elements.indices, id: \.self) { i in
-            let e = elements[i]
+        ForEach(elements.map { Node(id: idOf($0), element: $0) }) { node in
+            let e = node.element
             if let kids = childrenOf(e) {
                 let level = _MOSOutlineLevel(elements: Array(kids), idOf: idOf, childrenOf: childrenOf, leaf: leaf)
                 DisclosureGroup(content: { OutlineSubgroupChildren(base: AnyView(level)) }, label: { leaf(e) })

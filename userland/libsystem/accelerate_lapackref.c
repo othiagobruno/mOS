@@ -239,6 +239,7 @@ static void ztrmm_r(int up, int md, int unit, long m, long n, const cd *T, long 
 #include "accelerate_lapackref_ent.h"
 #include "accelerate_lapackref_w.h"
 #include "accelerate_lapackref_x1.h"
+#include "accelerate_lapackref_x2.h"
 #include "accelerate_lapackref_w2.h"
 
 /* ---------------------------------------------------------------- nomes da Apple */
