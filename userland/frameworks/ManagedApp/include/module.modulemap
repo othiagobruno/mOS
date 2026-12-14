@@ -1,0 +1,6 @@
+// mOS — módulo clang subjacente do ManagedApp: o framework da Apple é só Swift (ManagedAppOnda14*.swift); o cabeçalho
+// só traz os tipos C do Security que a ABI dele cita. tools/build-frameworks-objc.sh compila com -import-underlying-module
+module ManagedApp [system] {
+    header "ManagedApp_mos.h"
+    export *
+}
