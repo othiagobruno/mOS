@@ -254,19 +254,35 @@ static menu_item_t status_sub_items[SB_MENU_MAX][16];
 static menu_t status_sub_menu[SB_MENU_MAX];
 void glyph_focus_moon(surface_t *s, int x, int y, int sz, u32 c);
 #include "power.h"
-/* bateria da barra: contorno arredondado, carga proporcional (vermelha abaixo de 20%, verde carregando),
- * polo à direita e raio quando ligada na tomada */
+/* bateria da barra como a do macOS 26: cápsula com a carga cheia na cor do texto, o resto
+ * do corpo num tom mais claro e a porcentagem escrita dentro, na cor do fundo (vermelha
+ * abaixo de 20%, verde carregando); polo à direita e raio quando ligada na tomada */
 static void glyph_battery(surface_t *s, int x, int y, const battery_status_t *b, u32 c) {
     float w = 24, h = 12;
-    gfx_round_rect_stroke(s, x + 0.5f, y + 0.5f, w - 1, h - 1, 3.5f, 1.1f, WITH_ALPHA(c, 150));
-    gfx_round_rect(s, x + w + 1, y + 4, 2, 4, 1, WITH_ALPHA(c, 150));
-    u32 fill = b->charging ? RGB(52, 199, 89) : b->percent < 20 ? RGB(255, 59, 48) : c;
-    float fw = (w - 4) * CLAMP(b->percent, 0, 100) / 100.0f;
-    if (fw > 0.5f) gfx_round_rect(s, x + 2, y + 2, MAX(2.0f, fw), h - 4, 2, fill);
-    if (b->on_ac) {
+    int pc = CLAMP(b->percent, 0, 100);
+    u32 fill = b->charging ? RGB(52, 199, 89) : pc < 20 ? RGB(255, 59, 48) : c;
+    u32 fundo = (C_R(c) + C_G(c) + C_B(c)) > 3 * 128 ? RGB(28, 28, 30) : RGB(255, 255, 255);   /* contraste com o texto da barra */
+    gpath_t g;
+    gp_begin(&g, s, x, y, 16, WITH_ALPHA(c, C_A(c) * 40 / 100));        /* corpo e polo (grade de 16 = 16 px) */
+    gp_rrect_fill(&g, 0, 0, w, h, 4.0f);
+    gp_rrect_fill(&g, w + 1, 4, 1.8f, 4, 0.9f);
+    gp_end(&g);
+    float fw = w * pc / 100.0f;
+    if (fw > 0.5f) {
+        rect_t prev = surface_push_clip(s, rect_make(x, y, (int)(fw + 0.999f), (int)h));
+        gp_begin(&g, s, x, y, 16, fill);
+        gp_rrect_fill(&g, 0, 0, w, h, 4.0f);
+        gp_end(&g);
+        surface_pop_clip(s, prev);
+    }
+    if (b->on_ac && !b->charging) {
         float cx = x + w / 2.0f, cy = y + h / 2.0f;
-        float bolt[] = {cx + 1.5f, cy - 6, cx - 3.5f, cy + 1, cx - 0.2f, cy + 1, cx - 1.5f, cy + 6, cx + 3.5f, cy - 1, cx + 0.2f, cy - 1};
-        gfx_polygon(s, bolt, 6, c);
+        float bolt[] = {cx + 1.5f, cy - 5, cx - 3.0f, cy + 1, cx - 0.2f, cy + 1, cx - 1.5f, cy + 5, cx + 3.0f, cy - 1, cx + 0.2f, cy - 1};
+        gfx_polygon(s, bolt, 6, fundo);
+    } else {
+        char t[8];
+        snprintf(t, sizeof t, "%d", pc);
+        text_draw_center(s, font_get(FONT_BOLD), 9.5f, rect_make(x, y, (int)w, (int)h), fundo, t);
     }
 }
 static char batt_l1[64], batt_l2[64], batt_l3[64];
