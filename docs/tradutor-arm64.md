@@ -892,7 +892,9 @@ Rodada de 2026-12-14, noite (frente vscode-spin; o VS Code arm64 parado sem jane
     `Code` apareceu às 11:03 (~37 min). As capturas de 11:05 e 11:08 mostram a janela toda branca, só com os
     botões da barra; antes o fundo era escuro. O primeiro renderer (pid 12) nasceu às 11:06, fez o rendezvous e
     não saiu por `no connection` até a VM parar, ~2,5 min depois. O conteúdo não foi pintado até aí.
-  - **Smoke do mosctl** com o kernel final: SMOKE_PLACAR.
+  - **Smoke do mosctl** com o kernel final (sem o diagnóstico; mesma VM, depois do rzv): 53 apps, 49 `ok`, 3
+    `ok-sem-janela` (Captura de Tela e os dois `Rzv`, que não abrem janela) e 1 `sem-janela`: o Instalar mOS, que só
+    funciona no live (`kernel/apps/instalador.c`). Nenhuma linha de `appguard` nem de pânico no serial.
   - **Não executado:** o que a thread principal do `Code` faz nesses minutos (pc do guest ou despejo de threads com
     `rip`). Também não rodaram: o `Code` depois das 11:08, a pintura do renderer, WHPX/KVM, o build completo e o
     teste de host no Linux (o `tools/build.sh` usa `--unresolved-symbols=ignore-all`, sem rodar aqui). Logs:
