@@ -13,9 +13,13 @@ extension OSLogType {
     public static var fault: OSLogType { OSLogType(rawValue: 0x11) }
 }
 
+// Calculadas, com o valor guardado à parte: o SILGen não emite descritor de propriedade (MV) para um static
+// armazenado numa extensão, e o .tbd do SDK exporta os dois.
+private let _mosOSLogDefault: OSLog = unsafeBitCast(_mos_os_log_default(), to: OSLog.self)
+private let _mosOSLogDisabled: OSLog = unsafeBitCast(_mos_os_log_disabled(), to: OSLog.self)
 extension OSLog {
-    public static let `default`: OSLog = unsafeBitCast(_mos_os_log_default(), to: OSLog.self)
-    public static let disabled: OSLog = unsafeBitCast(_mos_os_log_disabled(), to: OSLog.self)
+    public static var `default`: OSLog { _mosOSLogDefault }
+    public static var disabled: OSLog { _mosOSLogDisabled }
 }
 
 /// OSLog(subsystem:category:) do SDK; aqui uma função, porque a classe só existe para o runtime
@@ -216,6 +220,11 @@ public func os_signpost(_ type: os_signpost_type_t, dso: UnsafeRawPointer = #dso
 public enum OSSignpostError: Error {
     case doubleEnd
     case none
+    /// a mensagem de fechar um intervalo duas vezes; inline no chamador, como no SDK (que exporta o descritor)
+    @_transparent @_alwaysEmitIntoClient
+    public static var doubleEndErrorString: String {
+        @_transparent get { return "[Erro] intervalo já encerrado" }
+    }
 }
 
 /// os_signpost(.animationBegin, ...): o começo de um intervalo de animação (o Instruments mostra no trilho de
@@ -392,17 +401,17 @@ public struct OSSignposter: @unchecked Sendable {
 // MARK: - OSAllocatedUnfairLock (macOS 13): o estado e o os_unfair_lock num ManagedBuffer, com o layout da Apple
 // (@frozen, um campo de referência), porque os apps inlinam lock/unlock/withLock e só pedem o descritor do tipo
 
-@_silgen_name("os_unfair_lock_lock") @usableFromInline internal func _mos_unfair_lock(_ l: UnsafeMutablePointer<UInt32>)
-@_silgen_name("os_unfair_lock_unlock") @usableFromInline internal func _mos_unfair_unlock(_ l: UnsafeMutablePointer<UInt32>)
-@_silgen_name("os_unfair_lock_trylock") @usableFromInline internal func _mos_unfair_trylock(_ l: UnsafeMutablePointer<UInt32>) -> Bool
+@_silgen_name("os_unfair_lock_lock") @usableFromInline internal func _mos_unfair_lock(_ l: UnsafeMutablePointer<os_unfair_lock>)
+@_silgen_name("os_unfair_lock_unlock") @usableFromInline internal func _mos_unfair_unlock(_ l: UnsafeMutablePointer<os_unfair_lock>)
+@_silgen_name("os_unfair_lock_trylock") @usableFromInline internal func _mos_unfair_trylock(_ l: UnsafeMutablePointer<os_unfair_lock>) -> Bool
 
 @frozen
 public struct OSAllocatedUnfairLock<State>: @unchecked Sendable {
-    @usableFromInline let __lock: ManagedBuffer<State, UInt32>
+    @usableFromInline let __lock: ManagedBuffer<State, os_unfair_lock>
 
     public init(uncheckedState initialState: State) {
-        __lock = ManagedBuffer<State, UInt32>.create(minimumCapacity: 1) { b in
-            b.withUnsafeMutablePointerToElements { $0.initialize(to: 0) }
+        __lock = ManagedBuffer<State, os_unfair_lock>.create(minimumCapacity: 1) { b in
+            b.withUnsafeMutablePointerToElements { $0.initialize(to: os_unfair_lock()) }
             return initialState
         }
     }
@@ -467,11 +476,11 @@ public struct OSAllocatedUnfairLock<State>: @unchecked Sendable {
 }
 
 @_silgen_name("os_unfair_lock_lock_with_flags") @usableFromInline
-internal func _mos_unfair_lock_with_flags(_ l: UnsafeMutablePointer<UInt32>, _ flags: UInt32)
+internal func _mos_unfair_lock_with_flags(_ l: UnsafeMutablePointer<os_unfair_lock>, _ flags: UInt32)
 @_silgen_name("os_unfair_lock_assert_owner") @usableFromInline
-internal func _mos_unfair_assert_owner(_ l: UnsafeMutablePointer<UInt32>)
+internal func _mos_unfair_assert_owner(_ l: UnsafeMutablePointer<os_unfair_lock>)
 @_silgen_name("os_unfair_lock_assert_not_owner") @usableFromInline
-internal func _mos_unfair_assert_not_owner(_ l: UnsafeMutablePointer<UInt32>)
+internal func _mos_unfair_assert_not_owner(_ l: UnsafeMutablePointer<os_unfair_lock>)
 
 /// opções do OSAllocatedUnfairLock (macOS 15): adaptiveSpin vira OS_UNFAIR_LOCK_FLAG_ADAPTIVE_SPIN (0x40000)
 public struct OSAllocatedUnfairLockFlags: OptionSet, Sendable {
