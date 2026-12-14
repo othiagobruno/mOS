@@ -8,7 +8,7 @@
 # (o Foundation; só os módulos que o importam esperam por ele).
 # Saída, como no SDK da Apple (o dono do símbolo no .tbd):
 #   /usr/lib/swift/libswift{CoreAudio,CoreLocation,AVFoundation,Network}.dylib
-#   /System/Library/Frameworks/{CoreMedia,Network,VideoToolbox,ScreenCaptureKit,StoreKit}.framework/Versions/A/<Fw>
+#   /System/Library/Frameworks/{CoreMedia,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit}.framework/Versions/A/<Fw>
 # Um binário de framework no disco só entra na árvore se o carregador (kernel/compat/macho.c,
 # framework_has_libsystem_fallback) completa com o libSystem os símbolos C/ObjC que ele não tem; sem isso o app
 # perderia toda a API C do framework, então o script avisa e deixa o framework para o libSystem.
@@ -186,6 +186,13 @@ if tem_foundation && [ -f "$dest/libswiftFoundation.dylib" ]; then
         mapfile -t f < <(swift_of ScreenCaptureKit)
         build_mod ScreenCaptureKit -- -import-underlying-module -- "${f[@]}" &&
             link_fw ScreenCaptureKit "$out/ScreenCaptureKit.o" "$dest/libswiftFoundation.dylib"
+    fi
+    # HealthKit: descritores de consulta async, HKSamplePredicate, zonas de treino e anexos sobre as classes ObjC
+    # do libSystem (healthkit_*.c). Usa UTType: liga também o libswiftUniformTypeIdentifiers do Foundation Swift
+    if want HealthKit; then
+        mapfile -t f < <(swift_of HealthKit)
+        build_mod HealthKit -- -import-underlying-module -- "${f[@]}" &&
+            link_fw HealthKit "$out/HealthKit.o" "$dest/libswiftFoundation.dylib" "$dest/libswiftUniformTypeIdentifiers.dylib"
     fi
     # Network: NWConnection, NWListener, NWEndpoint, NWParameters, NWPathMonitor... sobre a API C nw_* do libSystem
     # (nwnet.c), no binário do framework. Os apps feitos com SDK antigo importam os mesmos símbolos de
