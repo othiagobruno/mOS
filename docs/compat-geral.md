@@ -246,7 +246,9 @@ O que falta no Swift:
   - O SwiftUI.framework, o SwiftUICore.framework e o TipKit ligam.
   - Do `os`, o SwiftUI só importa o `os_log_create`, que é C.
 
-  Não rodaram o overlay arm64 nem a VM.
+  A fatia arm64 (`MOS_ARCH=arm64`, `build-libswift-real.sh` e `build-swift-combine.sh`) também compila e liga, com o
+  mesmo placar: no `libswiftos` faltam 146, os mesmos de SPI e descritores, e no `libswiftDispatch` não falta nenhum.
+  Nada disso rodou na VM.
 - **Overlays dos frameworks de mídia e de sistema**: ficam com `tools/build-swift-overlays-sdk.sh`.
 
 #### Rodado na VM em 13 dez. 2026 (QEMU/TCG no Mac)
