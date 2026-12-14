@@ -3188,7 +3188,7 @@ static bool macho_load_locked(process_t *p, const u8 *img, usize len, const char
     if (full) argc = p->spawn_argc;
     else { av[0] = p->path; argc += split_args(arg, av + 1, 62, argstore, 4096); }
     u64 *uargv = kmalloc(sizeof(u64) * (usize)(argc > 0 ? argc : 1));
-    int envc = p->spawn_envc > 0 && p->spawn_env ? p->spawn_envc : 9; /* DIAG agentes (era 8) */
+    int envc = p->spawn_envc > 0 && p->spawn_env ? p->spawn_envc : 8;
     u64 *uenv = kmalloc(sizeof(u64) * (usize)envc);
     u64 uapple[2];
     bool args_ok = uargv && uenv;
@@ -3224,7 +3224,7 @@ static bool macho_load_locked(process_t *p, const u8 *img, usize len, const char
 #else
                           "LANG=pt_BR.UTF-8",
 #endif
-                          pwd, shell_env, "ELECTRON_ENABLE_LOGGING=1" /* DIAG agentes */};
+                          pwd, shell_env};
     bool own_env = p->spawn_envc > 0 && p->spawn_env;
     int nenv = own_env ? envc : (int)ARRAY_LEN(envs);
     for (int i = 0; args_ok && i < nenv; i++) {
