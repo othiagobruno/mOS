@@ -373,6 +373,7 @@ public struct NavigationSplitView<Sidebar, Content, Detail>: View where Sidebar:
     var content: Content?
     var detail: Detail
     var visibility: Binding<NavigationSplitViewVisibility>?
+    @Environment(\._mosSidebarSearch) private var sidebarSearch
     @State private var detailContext = _MOSNavContext(replacesDetail: true)
     @State private var contentContext = _MOSNavContext(replacesDetail: true)
     @Environment(\._mosSplitProminentDetail) private var prominentDetail
@@ -397,19 +398,30 @@ public struct NavigationSplitView<Sidebar, Content, Detail>: View where Sidebar:
         let showContent = content != nil && v != .detailOnly
         HStack(spacing: 0) {
             if showSidebar {
-                sidebar
-                    .environment(\._mosNavContext, content != nil ? contentContext : detailContext)
-                    .frame(minWidth: 180, idealWidth: 220, maxWidth: 260, maxHeight: .infinity, alignment: .topLeading)
-                    .background(Color.gray.opacity(0.08))
+                // searchable(placement: .sidebar/.automatic) de fora: o campo fica no topo da barra lateral, como no macOS
+                VStack(spacing: 0) {
+                    if let busca = sidebarSearch { busca }
+                    sidebar
+                        .environment(\._mosNavContext, content != nil ? contentContext : detailContext)
+                }
+                .preference(key: _MOSSidebarSearchHostKey.self, value: sidebarSearch != nil)
+                .frame(minWidth: 180, idealWidth: 220, maxWidth: 260, maxHeight: .infinity, alignment: .topLeading)
+                .background(Color.gray.opacity(0.08))
+                .layoutPriority(1)   // a barra lateral recebe a largura dela antes do detalhe
                 Rectangle().fill(Color.gray.opacity(0.3)).frame(width: 1)
             }
             if showContent, let content {
                 _MOSNavStackBody(context: contentContext, root: content.environment(\._mosNavContext, detailContext))
                     .frame(minWidth: 200, idealWidth: 260, maxWidth: 320, maxHeight: .infinity, alignment: .topLeading)
+                    .clipped()
+                    .layoutPriority(1)
                 Rectangle().fill(Color.gray.opacity(0.3)).frame(width: 1)
             }
+            // minWidth 0: o detalhe fica com a largura proposta mesmo se o conteúdo pedir mais (sem isso o HStack passava
+            // da janela, era centralizado e a barra lateral saía cortada pela esquerda)
             _MOSNavStackBody(context: detailContext, root: detail)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .frame(minWidth: 0, maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
         }
     }
 }

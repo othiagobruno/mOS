@@ -310,13 +310,17 @@ public struct SearchFieldPlacement: Sendable {
 /// O campo de busca do mOS: um TextField com a lupa, acima do conteúdo.
 struct _MOSSearchable: ViewModifier {
     var text: Binding<String>
+    var placement: SearchFieldPlacement = .automatic
     var prompt: Text?
     /// sugestões (searchable(text:suggestions:)): aparecem embaixo do campo enquanto há texto
     var sugestoes: AnyView? = nil
     @Environment(\._mosSearchFocus) private var foco
+    /// uma NavigationSplitView de dentro mostrou o campo na barra lateral (preferência _MOSSidebarSearchHostKey)
+    @State private var naBarraLateral = false
 
-    func body(content: Content) -> some View {
-        VStack(spacing: 0) {
+    /// o campo com a lupa (e as sugestões), da altura do texto
+    private var barra: AnyView {
+        AnyView(VStack(spacing: 0) {
             HStack(spacing: 4) {
                 Text("⌕").foregroundColor(.secondary)
                 let campo = AnyView(TextField(text: text, prompt: prompt) { prompt ?? Text("Buscar") }
@@ -331,9 +335,38 @@ struct _MOSSearchable: ViewModifier {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.horizontal, 12).padding(.bottom, 6)
             }
+        }
+        .fixedSize(horizontal: false, vertical: true))   // sem isso o TextField crescia na vertical e virava uma faixa
+    }
+
+    func body(content: Content) -> some View {
+        // .sidebar, e .automatic (no macOS, com NavigationSplitView o campo vai para a barra lateral)
+        let lateral = placement.raw == SearchFieldPlacement.sidebar.raw || placement.raw == SearchFieldPlacement.automatic.raw
+        VStack(spacing: 0) {
+            if !(lateral && naBarraLateral) { barra }
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
                 .environment(\._mosIsSearching, !text.wrappedValue.isEmpty)   // EnvironmentValues.isSearching
+                .environment(\._mosSidebarSearch, lateral ? barra : nil)
         }
+        .onPreferenceChange(_MOSSidebarSearchHostKey.self) { naBarraLateral = $0 }
+    }
+}
+
+/// O campo de busca que a NavigationSplitView de dentro põe no topo da barra lateral.
+private struct _MOSSidebarSearchKey: EnvironmentKey {
+    static var defaultValue: AnyView? { nil }
+}
+
+/// true quando uma NavigationSplitView mostrou o campo do searchable de fora na barra lateral.
+struct _MOSSidebarSearchHostKey: PreferenceKey {
+    static var defaultValue: Bool { false }
+    static func reduce(value: inout Bool, nextValue: () -> Bool) { value = value || nextValue() }
+}
+
+extension EnvironmentValues {
+    var _mosSidebarSearch: AnyView? {
+        get { self[_MOSSidebarSearchKey.self] }
+        set { self[_MOSSidebarSearchKey.self] = newValue }
     }
 }
 
@@ -356,40 +389,40 @@ extension EnvironmentValues {
 @available(macOS 12.0, *)
 extension View {
     public func searchable(text: Binding<String>, placement: SearchFieldPlacement = .automatic, prompt: Text? = nil) -> some View {
-        modifier(_MOSSearchable(text: text, prompt: prompt))
+        modifier(_MOSSearchable(text: text, placement: placement, prompt: prompt))
     }
     public func searchable(text: Binding<String>, placement: SearchFieldPlacement = .automatic, prompt: LocalizedStringKey) -> some View {
-        modifier(_MOSSearchable(text: text, prompt: Text(prompt)))
+        modifier(_MOSSearchable(text: text, placement: placement, prompt: Text(prompt)))
     }
     @_disfavoredOverload
     public func searchable<S>(text: Binding<String>, placement: SearchFieldPlacement = .automatic, prompt: S) -> some View
         where S: StringProtocol {
-        modifier(_MOSSearchable(text: text, prompt: Text(prompt)))
+        modifier(_MOSSearchable(text: text, placement: placement, prompt: Text(prompt)))
     }
     @available(macOS 14.0, *)
     public func searchable(text: Binding<String>, isPresented: Binding<Bool>, placement: SearchFieldPlacement = .automatic,
                            prompt: LocalizedStringKey) -> some View {
-        modifier(_MOSSearchable(text: text, prompt: Text(prompt)))
+        modifier(_MOSSearchable(text: text, placement: placement, prompt: Text(prompt)))
     }
     @available(macOS 14.0, *)
     @_disfavoredOverload
     public func searchable<S>(text: Binding<String>, isPresented: Binding<Bool>, placement: SearchFieldPlacement = .automatic,
                               prompt: S) -> some View where S: StringProtocol {
-        modifier(_MOSSearchable(text: text, prompt: Text(prompt)))
+        modifier(_MOSSearchable(text: text, placement: placement, prompt: Text(prompt)))
     }
     // com sugestões
     public func searchable<S>(text: Binding<String>, placement: SearchFieldPlacement = .automatic, prompt: Text? = nil,
                               @ViewBuilder suggestions: () -> S) -> some View where S: View {
-        modifier(_MOSSearchable(text: text, prompt: prompt, sugestoes: AnyView(suggestions())))
+        modifier(_MOSSearchable(text: text, placement: placement, prompt: prompt, sugestoes: AnyView(suggestions())))
     }
     public func searchable<S>(text: Binding<String>, placement: SearchFieldPlacement = .automatic, prompt: LocalizedStringKey,
                               @ViewBuilder suggestions: () -> S) -> some View where S: View {
-        modifier(_MOSSearchable(text: text, prompt: Text(prompt), sugestoes: AnyView(suggestions())))
+        modifier(_MOSSearchable(text: text, placement: placement, prompt: Text(prompt), sugestoes: AnyView(suggestions())))
     }
     @_disfavoredOverload
     public func searchable<V, S>(text: Binding<String>, placement: SearchFieldPlacement = .automatic, prompt: S,
                                  @ViewBuilder suggestions: () -> V) -> some View where V: View, S: StringProtocol {
-        modifier(_MOSSearchable(text: text, prompt: Text(prompt), sugestoes: AnyView(suggestions())))
+        modifier(_MOSSearchable(text: text, placement: placement, prompt: Text(prompt), sugestoes: AnyView(suggestions())))
     }
 }
 
