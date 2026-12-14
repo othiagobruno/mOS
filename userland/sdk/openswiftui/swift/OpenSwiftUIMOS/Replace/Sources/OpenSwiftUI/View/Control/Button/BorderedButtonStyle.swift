@@ -95,9 +95,13 @@ extension BorderedButtonStyle: Sendable {}
 #if !canImport(Darwin)
 // MARK: - MOSBorderedButtonStyleBase
 
-/// mOS: botão com borda no visual do macOS Tahoe, só com formas: cápsula translúcida (ou cor de acento
-/// quando proeminente), texto em cor de rótulo, papel destrutivo em vermelho, mais escuro ao pressionar e
-/// esmaecido quando desabilitado. Usado por `.bordered`, `.borderedProminent` e pelo estilo padrão.
+/// mOS: botão com borda no visual do macOS 27, só com formas, com as medidas do tamanho regular: 24 pt de altura,
+/// 16 pt de margem lateral e cantos de raio 6.
+/// - padrão: fundo do rótulo primário a 8% (16% pressionado, 4% desabilitado), texto primário;
+/// - tingido (`.tint` ou papel destrutivo, sem proeminência): fundo na cor a 20%, texto na cor;
+/// - proeminente: fundo na cor de destaque (vermelho no papel destrutivo), texto branco; desabilitado, fundo a 40% e
+///   texto a 50%.
+/// Usado por `.bordered`, `.borderedProminent` e pelo estilo padrão.
 struct MOSBorderedButtonStyleBase: ButtonStyle {
     var tint: Color?
     var isProminent: Bool
@@ -108,27 +112,37 @@ struct MOSBorderedButtonStyleBase: ButtonStyle {
     @Environment(\.tintColor)
     private var controlTint: Color?
 
+    static let azul = Color(red: 0, green: 0x88 / 255.0, blue: 1)
+    static let vermelho = Color(red: 1, green: 0x38 / 255.0, blue: 0x3C / 255.0)
+
     func makeBody(configuration: Configuration) -> some View {
-        let accent = tint ?? controlTint ?? .accentColor
         let isDestructive = configuration.role == .destructive
-        let fill: Color = if isProminent {
-            isDestructive ? .red : accent
+        let cor: Color? = isDestructive ? Self.vermelho : (tint ?? controlTint)
+        let pressionado = configuration.isPressed
+        let fundo: Color
+        let texto: Color
+        if isProminent {
+            let base = cor ?? Self.azul
+            fundo = isEnabled ? base : base.opacity(0.4)
+            texto = isEnabled ? .white : Color.white.opacity(0.5)
+        } else if let cor {
+            fundo = cor.opacity(isEnabled ? (pressionado ? 0.3 : 0.2) : 0.1)
+            texto = isEnabled ? cor : cor.opacity(0.4)
         } else {
-            Color.gray.opacity(configuration.isPressed ? 0.32 : 0.18)
+            fundo = Color.primary.opacity(isEnabled ? (pressionado ? 0.16 : 0.08) : 0.04)
+            texto = isEnabled ? Color.primary.opacity(0.85) : Color.primary.opacity(0.25)
         }
-        let foreground: Color = if isProminent {
-            .white
-        } else {
-            isDestructive ? .red : .primary
-        }
+        let forma = RoundedRectangle(cornerRadius: 6, style: .continuous)
+        // como o NSButton do macOS, o botão tem a largura do rótulo e não encolhe numa pilha (sem isso o HStack
+        // repartia a largura em partes iguais e cortava os rótulos dos primeiros botões)
         return configuration.label
-            .foregroundColor(isEnabled ? foreground : foreground.opacity(0.4))
-            .padding(.horizontal, 12)
+            .fixedSize(horizontal: true, vertical: false)
+            .foregroundColor(texto)
+            .padding(.horizontal, 16)
             .padding(.vertical, 4)
-            .frame(minHeight: 22)
-            .background(Capsule().fill(isEnabled ? fill : fill.opacity(0.5)))
-            .opacity(isProminent && configuration.isPressed ? 0.75 : 1)
-            .contentShape(Capsule())
+            .background(forma.fill(fundo))
+            .overlay(forma.fill(Color.black.opacity(isProminent && pressionado ? 0.15 : 0)))
+            .contentShape(forma)
     }
 }
 #endif

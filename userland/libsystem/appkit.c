@@ -1860,6 +1860,11 @@ static void draw_view_tree_inner(id v, absr_t *a) {
     if (s->kind == K_IMAGE && s->image) draw_image_ctl(s->image, a->tlx, a->tly, a->w, a->h, s->img_scaling, s->tint ? argb(s->tint) : 0xD9000000);
     if (s->kind == K_SCROLL && s->draws_bg) g_fill(a->tlx, a->tly, a->w, a->h, s->bg_color ? argb(s->bg_color) : (cx_appearance_dark() ? 0xFF1E1E1E : 0xFFFFFFFF));
     if (s->kind != K_VIEW && s->kind != K_STACK && s->kind != K_IMAGE && s->kind != K_SCROLL) draw_builtin(v, a);
+    /* NSVisualEffectView: o material (vibrancy). No macOS ele desfoca o que está atrás da janela; aqui, sem desfoque
+     * no compositor, vai o material opaco da aparência (translúcido sem desfoque deixava contornos nítidos atrás). Sem isso a janela transparente que só tem o material
+     * por fundo (setOpaque:NO + clearColor + vibrancy) mostrava a área de trabalho nítida através do conteúdo */
+    for (cx_class_t *k = v->isa; k; k = k->super)
+        if (k == &NSVisualEffectView_c) { g_fill(a->tlx, a->tly, a->w, a->h, cx_appearance_dark() ? 0xFF262628u : 0xFFECECEEu); break; }
     set_clip(a->tlx, a->tly, a->w, a->h);
     ctx.tlx = a->tlx; ctx.tly = a->tly; ctx.w = a->w; ctx.h = a->h; ctx.flipped = a->flipped;
     ctx.fill = ctx.stroke = 0xFF000000;

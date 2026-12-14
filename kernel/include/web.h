@@ -79,6 +79,7 @@ typedef struct node {
     const char *nsuri;     /* documento XML: namespace do elemento ("" = nenhum; NULL = o padrão de ns) */
     u8 svgdirty;           /* <svg> inline mudado pelo JS: re-serializar e redesenhar */
     u8 noprefix;           /* createElement num documento XML: o nome inteiro é o localName (sem prefixo) */
+    const char *pfx;       /* createElementNS com prefixo: o prefixo (name é o localName); NULL = sem */
     int index;             /* ordem no documento */
     struct node *pse[2];   /* ::before e ::after: nós sintéticos (fora da árvore do DOM), refeitos a cada estilização */
     u8 focus;              /* 1: o nó tem o foco (:focus); 2: ele ou um descendente tem (:focus-within) */

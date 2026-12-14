@@ -107,10 +107,18 @@ cx_class_t *cx_class_named(const char *name) {
 const char *cx_class_name(cx_class_t *c) { cx_rw_t *rw = rw_of(c); return rw ? rw->name : "?"; }
 u32 cx_instance_size(cx_class_t *c) { cx_rw_t *rw = rw_of(c); return rw ? rw->size : 8; }
 
+/* o vetor de métodos cresce sem liberar o anterior: Method (class_copyMethodList, class_getInstanceMethod) é ponteiro
+ * para dentro dele, e o app guarda e usa depois (method_setImplementation, method_exchangeImplementations, swizzling).
+ * Com realloc, o Method velho apontava para o bloco liberado; a escrita nele caía na alocação de outra classe que
+ * recebeu o bloco (o WhatsApp via os 74 métodos do WAPropertiesStore virarem lixo). Como no libobjc, Method fica
+ * estável: o vetor velho continua vivo (no máximo dobra a memória das listas). */
 static void add_meth(cx_rw_t *rw, SEL sel, IMP imp, const char *types) {
     if (rw->nm == rw->capm) {
-        rw->capm = rw->capm ? rw->capm * 2 : 16;
-        rw->m = realloc(rw->m, rw->capm * sizeof *rw->m);
+        u32 cap = rw->capm ? rw->capm * 2 : 16;
+        cx_meth_t *n = malloc(cap * sizeof *n);
+        if (rw->nm) memcpy(n, rw->m, rw->nm * sizeof *n);
+        __atomic_store_n(&rw->m, n, __ATOMIC_RELEASE);
+        rw->capm = cap;
     }
     rw->m[rw->nm].sel = sel;
     rw->m[rw->nm].imp = imp;
@@ -278,6 +286,35 @@ static u32 nswift_init_busy;
  * carga puxaria tipos de bibliotecas que o app talvez nem use. As categorias delas esperam a realização. */
 static cx_class_t **swift_lazy;
 static u32 nswift_lazy, capswift_lazy;
+/* trava do runtime (runtimeLock do libobjc), recursiva: realização de classe, anexo de categoria, class_addMethod e a
+ * busca lenta de método. Sem ela, duas threads que usavam uma classe Swift pela primeira vez anexavam as categorias
+ * ao mesmo tempo (dois realloc do mesmo rw->m: a lista ficava no bloco liberado, seletores lixo) e o leitor via o rw
+ * publicado antes dos métodos (realize_ro põe c->vtable antes de carregá-los): "ainda não implementado" falso.
+ * Como no libobjc, a chamada ao inicializador Swift sai da trava (ele espera a metadata de outras threads). */
+int cx_futex_wait(volatile int *w, int expected, long ms);
+int cx_futex_wake(volatile int *w, int n);
+void *pthread_self(void);
+static volatile int rt_trava;
+static void *volatile rt_dono;
+static u32 rt_prof;
+static void rtl(void) {
+    void *eu = pthread_self();
+    if (rt_dono == eu) { rt_prof++; return; }
+    int c = __sync_val_compare_and_swap(&rt_trava, 0, 1);
+    if (c) {
+        if (c != 2) c = __sync_lock_test_and_set(&rt_trava, 2);
+        while (c) { cx_futex_wait(&rt_trava, 2, -1); c = __sync_lock_test_and_set(&rt_trava, 2); }
+    }
+    rt_dono = eu; rt_prof = 1;
+}
+static void rtu(void) {
+    if (--rt_prof) return;
+    rt_dono = 0;
+    if (__sync_fetch_and_sub(&rt_trava, 1) != 1) { rt_trava = 0; cx_futex_wake(&rt_trava, 1); }
+}
+/* solta a trava inteira (todas as voltas) e devolve a profundidade, para rt_volta */
+static u32 rt_solta(void) { u32 d = (rt_dono == pthread_self()) ? rt_prof : 0; if (d) { rt_prof = 1; rtu(); } return d; }
+static void rt_volta(u32 d) { if (d) { rtl(); rt_prof = d; } }
 static const u8 **lazy_cats;
 static u32 nlazy_cats, caplazy_cats;
 static void attach_category(const u8 *cat);
@@ -299,6 +336,8 @@ static void attach_lazy_cats_from(cx_class_t *c, cx_class_t *was) {
 static void attach_lazy_cats(cx_class_t *c) { attach_lazy_cats_from(c, c); }
 static void realize(cx_class_t *c) {
     if (!c || rw_of(c)) return;
+    rtl();
+    if (rw_of(c)) { rtu(); return; }                      /* outra thread acabou de realizar */
     if (needs_swift_init(c) && nswift_init_busy < 16) {
         const u8 *ro = (const u8 *)(c->data & ~7ULL);
         int busy = 0;
@@ -306,13 +345,16 @@ static void realize(cx_class_t *c) {
         cx_class_t *(*init)(cx_class_t *, void *) = *(cx_class_t *(*const *)(cx_class_t *, void *))(ro + 72);
         if (!busy) {
             swift_init_busy[nswift_init_busy++] = c;
+            u32 d = rt_solta();                           /* o Swift volta por _objc_realizeClassFromSwift */
             init(c, 0);
-            nswift_init_busy--;
-            if (rw_of(c)) { attach_lazy_cats(c); return; }
+            rt_volta(d);
+            for (u32 i = nswift_init_busy; i-- > 0;) if (swift_init_busy[i] == c) { swift_init_busy[i] = swift_init_busy[--nswift_init_busy]; break; }
+            if (rw_of(c)) { attach_lazy_cats(c); rtu(); return; }
         }
     }
     realize_ro(c);
     if (nlazy_cats && rw_of(c)) attach_lazy_cats(c);
+    rtu();
 }
 static int nswift_lazy_any(void) { return nswift_lazy != 0; }
 /* classe ainda não realizada por nome (objc_getClass/NSClassFromString de uma classe Swift pendente) */
@@ -438,7 +480,9 @@ IMP cx_lookup(cx_class_t *c, SEL sel) {
             if (s2 == sel) { IMP r = t[i].imp; if (r) return r; break; }
         }
     }
+    rtl();                                                /* espera realização/anexo em andamento */
     IMP imp = find_method(c, sel);
+    rtu();
     if (!imp) return 0;
     cache_put(rw, sel, imp);
     return imp;
@@ -618,6 +662,10 @@ static void warn_missing(id self, SEL sel) {
                     (void *)c, (void *)c->data, ro ? *(const u32 *)ro : 0, (void *)ml, ml ? *(const u32 *)(ml + 4) : 0, rw->nm, (void *)rw->cls, (void *)c->super,
                     needs_swift_init(c), iguais, rw->nm > 0 && DIAG_PTR_OK(rw->m[0].sel) ? rw->m[0].sel : "", rw->nm > 1 && DIAG_PTR_OK(rw->m[1].sel) ? rw->m[1].sel : "",
                     rw->nm > 2 && DIAG_PTR_OK(rw->m[2].sel) ? rw->m[2].sel : "");
+        if (DIAG_PTR_OK(rw->m))
+            cx_fdprintf(2, "objc[mOS]:   rw %p magic %x m %p cap %u: [0] %p %p %p [7] %p %p [24] %p %p\n", (void *)rw, rw->magic, (void *)rw->m, rw->capm,
+                        (void *)rw->m[0].sel, (void *)rw->m[0].imp, (void *)rw->m[0].types, rw->nm > 7 ? (void *)rw->m[7].sel : 0, rw->nm > 7 ? (void *)rw->m[7].imp : 0,
+                        rw->nm > 24 ? (void *)rw->m[24].sel : 0, rw->nm > 24 ? (void *)rw->m[24].imp : 0);
     }
 }
 static id missing_imp(id self, SEL sel) { warn_missing(self, sel); return 0; }
@@ -685,28 +733,64 @@ cx_mdesc_t *method_getDescription(cx_meth_t *m) {
     return &mdesc_tab[h].d;
 }
 extern uintptr_t objc_debug_methodSetImplementationCallCount __attribute__((weak));   /* objc_depura.c */
+/* Method de um vetor que já cresceu (add_meth guarda o velho): a entrada viva é a da lista atual da classe dona,
+ * com o mesmo seletor e o mesmo types. Procura só quando m não está numa lista atual (raro: swizzling cedo). */
+static cx_meth_t *meth_live(cx_meth_t *m) {
+    if (!m) return 0;
+    cx_meth_t *achado = 0;
+    rtl();
+    for (u32 k = 0; k < nclasses && !achado; k++)
+        for (int meta = 0; meta < 2 && !achado; meta++) {
+            cx_class_t *c = meta ? all_classes[k]->isa : all_classes[k];
+            cx_rw_t *rw = c ? rw_of(c) : 0;
+            if (!rw || !rw->m) continue;
+            if (m >= rw->m && m < rw->m + rw->nm) { achado = m; break; }
+        }
+    for (u32 k = 0; k < nclasses && !achado; k++)
+        for (int meta = 0; meta < 2 && !achado; meta++) {
+            cx_class_t *c = meta ? all_classes[k]->isa : all_classes[k];
+            cx_rw_t *rw = c ? rw_of(c) : 0;
+            if (!rw || !rw->m || rw->capm <= 16) continue;      /* lista que nunca cresceu não tem cópia velha */
+            for (u32 i = 0; i < rw->nm; i++)
+                if (rw->m[i].sel == m->sel && rw->m[i].types == m->types && rw->m[i].imp == m->imp) { achado = &rw->m[i]; break; }
+        }
+    rtu();
+    return achado ? achado : m;
+}
 IMP method_setImplementation(cx_meth_t *m, IMP imp) {
     if (!m) return 0;
-    IMP o = m->imp;
+    cx_meth_t *v = meth_live(m);
+    IMP o = v->imp;
+    v->imp = imp;
     m->imp = imp;
     if (&objc_debug_methodSetImplementationCallCount) __sync_fetch_and_add(&objc_debug_methodSetImplementationCallCount, 1);
     flush_caches();
     return o;
 }
-void method_exchangeImplementations(cx_meth_t *a, cx_meth_t *b) { IMP t = a->imp; a->imp = b->imp; b->imp = t; flush_caches(); }
+void method_exchangeImplementations(cx_meth_t *a, cx_meth_t *b) {
+    if (!a || !b) return;
+    cx_meth_t *va = meth_live(a), *vb = meth_live(b);
+    IMP t = va->imp; va->imp = vb->imp; vb->imp = t;
+    a->imp = va->imp; b->imp = vb->imp;
+    flush_caches();
+}
 BOOL class_addMethod(cx_class_t *c, SEL s, IMP imp, const char *types) {
     cx_rw_t *rw = rw_of(c);
     if (!rw) return NO;
-    for (u32 i = 0; i < rw->nm; i++) if (rw->m[i].sel == s) return NO;
+    rtl();
+    for (u32 i = 0; i < rw->nm; i++) if (rw->m[i].sel == s) { rtu(); return NO; }
     add_meth(rw, s, imp, types);
+    rtu();
     flush_caches();
     return YES;
 }
 IMP class_replaceMethod(cx_class_t *c, SEL s, IMP imp, const char *types) {
     cx_rw_t *rw = rw_of(c);
     if (!rw) return 0;
-    for (u32 i = 0; i < rw->nm; i++) if (rw->m[i].sel == s) { IMP o = rw->m[i].imp; rw->m[i].imp = imp; flush_caches(); return o; }
+    rtl();
+    for (u32 i = 0; i < rw->nm; i++) if (rw->m[i].sel == s) { IMP o = rw->m[i].imp; rw->m[i].imp = imp; rtu(); flush_caches(); return o; }
     add_meth(rw, s, imp, types);
+    rtu();
     flush_caches();
     return 0;
 }
@@ -784,6 +868,7 @@ const u8 *class_getWeakIvarLayout(cx_class_t *c) { const u8 *ro = class_ro_of(c)
  * a realização desliza as variáveis de offset dos campos (as mesmas que a lista de ivars aponta) */
 cx_class_t *_objc_realizeClassFromSwift(cx_class_t *c, const void *previously) {
     if (!c) return 0;
+    rtl();
     /* o Swift já calculou o layout (é ele que chama, de dentro do inicializador): realiza direto; passar por
      * realize() chamaria o inicializador de novo e o Swift esperaria por ele mesmo */
     if (!rw_of(c)) { realize_ro(c); if (nlazy_cats) attach_lazy_cats(c); flush_caches(); }
@@ -793,6 +878,7 @@ cx_class_t *_objc_realizeClassFromSwift(cx_class_t *c, const void *previously) {
         attach_lazy_cats_from(c, (cx_class_t *)previously);
         flush_caches();
     }
+    rtu();
     return c;
 }
 cx_class_t *objc_readClassPair(cx_class_t *c, const void *image_info) { (void)image_info; return _objc_realizeClassFromSwift(c, 0); }
@@ -1486,8 +1572,9 @@ static void fix_cfstrings(u8 *a, u64 size) {
 static void attach_category_to(const u8 *cat, cx_class_t *c);
 static void attach_category(const u8 *cat) { attach_category_to(cat, *(cx_class_t *const *)(cat + 8)); }
 /* c: a classe da categoria, ou a metadata nova quando o runtime Swift recolocou a classe (_objc_realizeClassFromSwift) */
-static void attach_category_to(const u8 *cat, cx_class_t *c) {
-    if (!c) return;
+static void attach_category_to_nl(const u8 *cat, cx_class_t *c);
+static void attach_category_to(const u8 *cat, cx_class_t *c) { if (!c) return; rtl(); attach_category_to_nl(cat, c); rtu(); }
+static void attach_category_to_nl(const u8 *cat, cx_class_t *c) {
     if (!rw_of(c) && needs_swift_init(c)) { push_ptr((void ***)&lazy_cats, &nlazy_cats, &caplazy_cats, (void *)cat); return; }   /* espera a classe */
     realize(c);
     cx_rw_t *rw = rw_of(c), *mrw = rw_of(c->isa);

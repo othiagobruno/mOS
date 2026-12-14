@@ -208,7 +208,7 @@ static u32 sys_blue(void) {
 /* checkbox: quadrado arredondado sem borda; marcado = azul com ✓ branco; misto = traço; desmarcado = cinza.
  * Em janela sem foco, o marcado vira cinza com o símbolo escuro (como no sistema). */
 bool ui_checkbox_ex(ui_t *u, int id, int x, int y, const char *label, int *state, bool enabled) {
-    int lw = label ? text_width(F_UI, FONT_UI, label) + 8 : 0;
+    int lw = label ? text_width(F_UI, FONT_UI, label) + 4 : 0;
     rect_t hit = rect_make(x, y, 18 + lw, 18);
     bool held = false;
     bool c = enabled ? behave_f(u, id, hit, &held) : false;
@@ -217,7 +217,7 @@ bool ui_checkbox_ex(ui_t *u, int id, int x, int y, const char *label, int *state
     int st = !enabled ? 2 : held ? 1 : 0;
     if (ui_force_state >= 0) st = ui_force_state;
     if (st == 2) enabled = false;
-    float sz = 16, rad = 4.5f, bx = x, by = y + 1;
+    float sz = 16, rad = 4.0f, bx = x, by = y + 1;
     u32 bg, fg;
     if (*state && key) {
         u32 b = sys_blue();
@@ -227,13 +227,14 @@ bool ui_checkbox_ex(ui_t *u, int id, int x, int y, const char *label, int *state
         bg = d ? (st == 0 ? RGB(52, 52, 54) : st == 1 ? RGB(74, 74, 78) : RGB(40, 40, 42)) : (st == 0 ? RGB(226, 226, 228) : st == 1 ? RGB(206, 206, 210) : RGB(243, 243, 244));
         fg = st == 2 ? (d ? RGB(90, 90, 94) : RGB(184, 184, 188)) : (d ? RGB(240, 240, 242) : RGB(34, 34, 36));
     } else {
-        bg = d ? (st == 0 ? RGB(52, 52, 54) : st == 1 ? RGB(74, 74, 78) : RGB(40, 40, 42)) : (st == 0 ? RGB(229, 229, 231) : st == 1 ? RGB(208, 208, 212) : RGB(243, 243, 244));
+        /* kit: desmarcado = Fills/Primary (preto 10% no claro, branco 10% no escuro) */
+        bg = d ? RGBA(255, 255, 255, st == 0 ? 26 : st == 1 ? 46 : 13) : RGBA(0, 0, 0, st == 0 ? 26 : st == 1 ? 46 : 13);
         fg = 0;
     }
     /* ao marcar, a cor e o símbolo entram com um fade curto (~140 ms) sobre a base cinza */
     float ta = ui_force_state >= 0 ? 1.0f : ui_anim(u, id, *state ? 1.0f : 0.0f, 140);
     if (*state && ta < 1.0f) {
-        gfx_round_rect(u->s, bx, by, sz, sz, rad, d ? RGB(52, 52, 54) : RGB(229, 229, 231));
+        gfx_round_rect(u->s, bx, by, sz, sz, rad, d ? RGBA(255, 255, 255, 26) : RGBA(0, 0, 0, 26));
         bg = color_alpha(bg, (int)(ta * 255));
         fg = color_alpha(fg, (int)(ta * 255));
     }
@@ -243,7 +244,7 @@ bool ui_checkbox_ex(ui_t *u, int id, int x, int y, const char *label, int *state
     } else if (*state == 2) {
         gfx_round_rect(u->s, bx + 4.5f, by + sz / 2 - 1.3f, sz - 9, 2.6f, 1.3f, fg);
     }
-    if (label) ui_label(u, x + 24, y + 1, label, FONT_REGULAR, FONT_UI, enabled ? T.text : T.text3);
+    if (label) ui_label(u, x + 20, y + 1, label, FONT_REGULAR, FONT_UI, enabled ? T.text : T.text3);
     return c;
 }
 
@@ -255,18 +256,18 @@ bool ui_checkbox(ui_t *u, int id, int x, int y, const char *label, bool *v) {
 }
 
 bool ui_radio(ui_t *u, int id, int x, int y, const char *label, bool on) {
-    int lw = label ? text_width(F_UI, FONT_UI, label) + 8 : 0;
+    int lw = label ? text_width(F_UI, FONT_UI, label) + 4 : 0;
     bool held;
     bool c = behave_f(u, id, rect_make(x, y, 18 + lw, 18), &held);
     float cx = x + 8, cy = y + 9;
     if (on) {
         u32 b = win_key(u) ? sys_blue() : (T.dark ? RGB(74, 74, 78) : RGB(150, 150, 154));
         gfx_circle(u->s, cx, cy, 8, held ? color_lighten(b, T.dark ? 22 : -26) : b);
-        gfx_circle(u->s, cx, cy, 3, RGB(255, 255, 255));
+        gfx_circle(u->s, cx, cy, 2.5f, RGB(255, 255, 255)); /* kit: ponto de ~5 pt */
     } else {
-        gfx_circle(u->s, cx, cy, 8, T.dark ? (held ? RGB(74, 74, 78) : RGB(52, 52, 54)) : (held ? RGB(208, 208, 212) : RGB(229, 229, 231)));
+        gfx_circle(u->s, cx, cy, 8, T.dark ? RGBA(255, 255, 255, held ? 46 : 26) : RGBA(0, 0, 0, held ? 46 : 26));
     }
-    if (label) ui_label(u, x + 24, y + 1, label, FONT_REGULAR, FONT_UI, T.text);
+    if (label) ui_label(u, x + 20, y + 1, label, FONT_REGULAR, FONT_UI, T.text);
     return c;
 }
 
@@ -287,7 +288,8 @@ static void white_pill(surface_t *s, float x, float y, float w, float h, bool ha
     gfx_round_rect(s, x, y, w, h, h / 2, RGB(255, 255, 255));
 }
 
-/* switch em 5 tamanhos (h = altura do trilho; largura = 2,25 h). Pressionado: o knob vira lente de vidro. */
+/* switch em 5 tamanhos, medidos no kit do macOS 27: 36x16, 44x20, 54x24 (padrão), 64x28, 80x36;
+ * knob em pílula com ~59% da largura, afastado 1,5 / 2 / 2 / 2 / 3 pt. Pressionado: o knob vira lente de vidro. */
 bool ui_switch_ex(ui_t *u, int id, int x, int y, int h, bool *v, bool enabled) {
     int W = (int)(h * 2.25f + 0.5f);
     rect_t r = rect_make(x, y, W, h);
@@ -304,7 +306,7 @@ bool ui_switch_ex(ui_t *u, int id, int x, int y, int h, bool *v, bool enabled) {
     u32 track = color_mix(t_off, t_on, (int)(t * 255));
     float rad = h / 2.0f;
     gfx_round_rect(u->s, r.x, r.y, r.w, r.h, rad, track);
-    float inset = MAX(2.0f, h * 0.09f), kh = h - 2 * inset, kw = W * 0.6f;
+    float inset = h <= 16 ? 1.5f : h >= 34 ? 3.0f : 2.0f, kh = h - 2 * inset, kw = W * 0.59f;
     float kx = x + inset + (W - 2 * inset - kw) * t, ky = y + inset;
     on = t > 0.5f;
     if (held) {
@@ -319,7 +321,7 @@ bool ui_switch_ex(ui_t *u, int id, int x, int y, int h, bool *v, bool enabled) {
     return c;
 }
 
-bool ui_switch(ui_t *u, int id, int x, int y, bool *v) { return ui_switch_ex(u, id, x, y, 22, v, true); }
+bool ui_switch(ui_t *u, int id, int x, int y, bool *v) { return ui_switch_ex(u, id, x, y, 24, v, true); }
 
 /* knob de slider: pílula branca; ao arrastar, vira lente de vidro */
 static void glass_knob(surface_t *s, float cx, float cy, bool held) {
@@ -565,11 +567,11 @@ static bool field_common(ui_t *u, int id, rect_t r, char *buf, int cap, const ch
     } else if (!u->down && drag_id == id) drag_id = 0;
     bool focused = u->focus == id;
     bool enter = focused ? edit_text(u, buf, cap) : false;
-    float rad = round ? r.h / 2.0f : MAX(CTRL_RADIUS, r.h * 0.26f);
+    /* kit (Text Fields / formulário): 26 pt de altura com a borda, raio 6, borda de 1 pt (#E4E4E4 sobre branco), fundo liso */
+    float rad = round ? r.h / 2.0f : MAX(5.0f, r.h * 0.23f);
     if (focused) ui_focus_ring(u, r, rad);
-    gfx_round_rect(u->s, r.x, r.y, r.w, r.h, rad, T.dark ? RGBA(255, 255, 255, 30) : RGBA(0, 0, 0, 36));
+    gfx_round_rect(u->s, r.x, r.y, r.w, r.h, rad, T.dark ? RGBA(255, 255, 255, 30) : RGBA(0, 0, 0, 27));
     gfx_round_rect(u->s, r.x + 1, r.y + 1, r.w - 2, r.h - 2, rad - 1, T.field_bg);
-    gfx_round_rect(u->s, r.x + 1, r.y + 1, r.w - 2, 4, 2, T.dark ? RGBA(0, 0, 0, 40) : RGBA(0, 0, 0, 8)); /* sombra interna */
     rect_t prev = surface_push_clip(u->s, rect_make(r.x + 2, r.y + 1, r.w - 4 - fl_pad_r, r.h - 2));
     font_t *f = F_UI;
     int base = r.y + (r.h - (text_ascent(f, fl_fs) + text_descent(f, fl_fs))) / 2 + text_ascent(f, fl_fs);
@@ -933,8 +935,8 @@ bool ui_combobox(ui_t *u, int id, rect_t r, char *buf, int cap, const char **ite
         changed = true;
         u->clicked_any = true;
     }
-    int bs = r.h - 8;                      /* botão de lista quadrado, embutido à direita */
-    rect_t br = rect_make(r.x + r.w - bs - 4, r.y + 4, bs, bs);
+    int bs = r.h - 6;                      /* kit: botão de lista de 20 pt num campo de 26, afastado 3 pt */
+    rect_t br = rect_make(r.x + r.w - bs - 3, r.y + 3, bs, bs);
     float fs = CLAMP(r.h * 0.5f, 11.0f, 18.0f);
     if (enabled) {
         fl_pad_r = bs + 6;
@@ -948,7 +950,7 @@ bool ui_combobox(ui_t *u, int id, rect_t r, char *buf, int cap, const char **ite
         fl_pad_r = 0;
         fl_fs = FONT_UI;
     } else {
-        float rad = MAX(CTRL_RADIUS, r.h * 0.26f);
+        float rad = MAX(5.0f, r.h * 0.23f);
         gfx_round_rect(u->s, r.x, r.y, r.w, r.h, rad, T.dark ? RGBA(255, 255, 255, 20) : RGBA(0, 0, 0, 22));
         gfx_round_rect(u->s, r.x + 1, r.y + 1, r.w - 2, r.h - 2, rad - 1, T.field_bg);
         int bl = r.y + (r.h - (text_ascent(F_UI, fs) + text_descent(F_UI, fs))) / 2 + text_ascent(F_UI, fs);
@@ -958,7 +960,7 @@ bool ui_combobox(ui_t *u, int id, rect_t r, char *buf, int cap, const char **ite
     bool click = enabled ? behave_f(u, id + 0x40000, br, &held) : false;
     int state = !enabled ? 2 : held ? 1 : 0;
     u32 bg = T.dark ? (state == 0 ? RGB(52, 52, 56) : state == 1 ? RGB(80, 80, 84) : RGBA(255, 255, 255, 8))
-                    : (state == 0 ? RGB(232, 232, 235) : state == 1 ? RGB(210, 210, 214) : RGB(246, 246, 247));
+                    : (state == 0 ? RGBA(0, 0, 0, 20) : state == 1 ? RGBA(0, 0, 0, 41) : RGBA(0, 0, 0, 8));
     u32 fg = state == 2 ? (T.dark ? RGB(90, 90, 94) : RGB(186, 186, 190)) : (T.dark ? RGB(226, 226, 230) : RGB(36, 36, 40));
     gfx_round_rect(u->s, br.x, br.y, br.w, br.h, MAX(4.0f, bs * 0.24f), bg);
     int gs = MAX(12, (int)(bs * 0.72f));
@@ -988,23 +990,24 @@ void ui_draw_button(surface_t *s, rect_t r, const char *label, int style, int st
 }
 
 void ui_group_box(ui_t *u, rect_t r) {
-    gfx_round_rect(u->s, r.x, r.y, r.w, r.h, 12, T.dark ? RGB(38, 38, 40) : RGB(246, 246, 247));
+    gfx_round_rect(u->s, r.x, r.y, r.w, r.h, 12, T.dark ? RGB(38, 38, 40) : RGB(247, 247, 247)); /* kit: #F7F7F7, raio 12 */
 }
 
 rect_t ui_form_row(ui_t *u, rect_t g, int i, int rh, int nrows, const char *label) {
     int y = g.y + 6 + i * rh;
-    if (i > 0) gfx_fill(u->s, g.x + 20, y, g.w - 40, 1, T.separator);
+    /* kit: separador de 1 pt recuado 10 pt dos dois lados, rótulo de 13 pt a 10 pt da borda */
+    if (i > 0) gfx_fill(u->s, g.x + 10, y, g.w - 20, 1, T.separator);
     font_t *f = F_UI;
-    float fs = 14;
+    float fs = FONT_UI;
     int bl = y + (rh - (text_ascent(f, fs) + text_descent(f, fs))) / 2 + text_ascent(f, fs);
-    if (label) text_draw_ellipsis(u->s, f, fs, g.x + 20, bl, g.w / 2 - 24, T.text, label);
+    if (label) text_draw_ellipsis(u->s, f, fs, g.x + 10, bl, g.w / 2 - 14, T.text, label);
     (void)nrows;
-    return rect_make(g.x + g.w / 2, y, g.w / 2 - 20, rh);
+    return rect_make(g.x + g.w / 2, y, g.w / 2 - 10, rh);
 }
 
 bool ui_detail(ui_t *u, int id, rect_t row, const char *value, int accessory) {
     font_t *f = F_UI;
-    float fs = 14;
+    float fs = FONT_UI;
     int acc_w = accessory == DETAIL_NONE ? 0 : accessory == DETAIL_DISCLOSURE ? 16 : 26;
     int tw = value ? text_width(f, fs, value) : 0;
     int right = row.x + row.w;
@@ -1025,9 +1028,9 @@ int ui_popup_inline(ui_t *u, int id, rect_t row, const char **items, int n, int 
     int v;
     if (popup_take_result(u->win, id, &v)) { sel = v; u->clicked_any = true; }
     font_t *f = F_UI;
-    float fs = 14;
+    float fs = FONT_UI;
     const char *lab = sel >= 0 && sel < n ? items[sel] : "";
-    int tw = text_width(f, fs, lab), d = 22;
+    int tw = text_width(f, fs, lab), d = 16; /* kit: círculo de 16 pt (preto ~10%) com ⌃⌄ */
     int right = row.x + row.w;
     rect_t hit = rect_make(right - d - 8 - tw, row.y + (row.h - d) / 2, d + 8 + tw, d);
     bool held;
@@ -1039,18 +1042,19 @@ int ui_popup_inline(ui_t *u, int id, rect_t row, const char **items, int n, int 
     int bl = row.y + (row.h - (text_ascent(f, fs) + text_descent(f, fs))) / 2 + text_ascent(f, fs);
     text_draw(u->s, f, fs, right - d - 8 - tw, bl, T.text, lab);
     float cx = right - d / 2.0f, cy = row.y + row.h / 2.0f;
-    gfx_circle(u->s, cx, cy, d / 2.0f, T.dark ? (held ? RGB(84, 84, 88) : RGB(58, 58, 62)) : (held ? RGB(210, 210, 214) : RGB(230, 230, 233)));
-    glyph_updown(u->s, (int)cx - 6, (int)cy - 6, 12, T.text);
+    gfx_circle(u->s, cx, cy, d / 2.0f, T.dark ? RGBA(255, 255, 255, held ? 46 : 26) : RGBA(0, 0, 0, held ? 46 : 27));
+    glyph_updown(u->s, (int)cx - 5, (int)cy - 5, 10, T.text);
     return sel;
 }
 
 bool ui_stepper(ui_t *u, int id, rect_t r, int *v, int lo, int hi) {
     int aw = 26;
     rect_t fr = rect_make(r.x, r.y, r.w - aw + 6, r.h), ar = rect_make(r.x + r.w - aw, r.y, aw, r.h);
-    float rad = MAX(CTRL_RADIUS, r.h * 0.26f);
-    /* setas num bloco cinza arredondado; o campo branco fica por cima, à esquerda */
-    gfx_round_rect(u->s, r.x, r.y, r.w, r.h, rad, T.dark ? RGB(52, 52, 56) : RGB(236, 236, 238));
-    gfx_round_rect(u->s, fr.x, fr.y, fr.w, fr.h, rad, T.dark ? RGBA(255, 255, 255, 30) : RGBA(0, 0, 0, 30));
+    float rad = MAX(5.0f, r.h * 0.23f);
+    /* kit: setas num bloco cinza (#EBEBEB) com borda de 1 pt; o campo branco fica por cima, à esquerda */
+    gfx_round_rect(u->s, r.x, r.y, r.w, r.h, rad, T.dark ? RGBA(255, 255, 255, 30) : RGBA(0, 0, 0, 27));
+    gfx_round_rect(u->s, r.x + 1, r.y + 1, r.w - 2, r.h - 2, rad - 1, T.dark ? RGB(52, 52, 56) : RGB(235, 235, 235));
+    gfx_round_rect(u->s, fr.x, fr.y, fr.w, fr.h, rad, T.dark ? RGBA(255, 255, 255, 30) : RGBA(0, 0, 0, 27));
     gfx_round_rect(u->s, fr.x + 1, fr.y + 1, fr.w - 2, fr.h - 2, rad - 1, T.dark ? RGB(24, 24, 26) : RGB(255, 255, 255));
     char num[16];
     snprintf(num, sizeof num, "%d", *v);

@@ -3236,6 +3236,7 @@ static jsv node_get(jsobj *o, jsstr *k, bool *found) {
     node_t *n = o->u.host.node;
     doc_t *d = doc_for(p, n);
     *found = true;
+    if (keyis(k, "nodeValue") && (n->type == N_ELEM || n->type == N_DOC)) return JS_NULL;   /* DOM 4.4: só Attr e CharacterData têm */
     if (keyis(k, "nodeType")) return jv_int(n->type == N_DOC ? 9 : n->type == N_TEXT ? 3 : n->type == N_COMMENT ? (n->name ? 7 : 8) : n->type == N_DOCTYPE ? 10 : n->tag == T_UNKNOWN && n->name && !strcmp(n->name, "#fragment") ? 11 : 1);
     if (n->type == N_ELEM && n->tag == T_UNKNOWN && n->name && !strcmp(n->name, "#fragment")) {   /* DocumentFragment e ShadowRoot */
         if (keyis(k, "nodeName")) return jv_str(js_strz("#document-fragment"));
@@ -3391,6 +3392,16 @@ static jsv node_get(jsobj *o, jsstr *k, bool *found) {
         return JS_UNDEF;
     }
     /* elementos */
+    if (n->pfx && (keyis(k, "tagName") || keyis(k, "nodeName") || keyis(k, "prefix") || keyis(k, "localName"))) {
+        if (keyis(k, "prefix")) return jv_str(js_strz(n->pfx));
+        if (keyis(k, "localName")) return jv_str(js_strz(n->name));
+        char q[256];
+        int ql = snprintf(q, sizeof q, "%s:%s", n->pfx, n->name);
+        if (ql >= (int)sizeof q) ql = (int)sizeof q - 1;
+        bool up = n->ns == 0 && !(n->odoc && n->odoc->ctype[0] && js_mime_is_xml(n->odoc->ctype));
+        if (up) for (int i = 0; i < ql; i++) q[i] = (char)toupper((u8)q[i]);
+        return jv_str(js_strn(q, ql));
+    }
     if ((keyis(k, "tagName") || keyis(k, "nodeName")) && n->ns) return jv_str(js_strz(n->name));   /* SVG e XML: caixa original */
     if (keyis(k, "namespaceURI")) {
         if (n->nsuri) return *n->nsuri ? jv_str(js_strz(n->nsuri)) : JS_NULL;
@@ -3404,12 +3415,14 @@ static jsv node_get(jsobj *o, jsstr *k, bool *found) {
     if (keyis(k, "prefix")) return JS_NULL;
     if ((keyis(k, "tagName") || keyis(k, "nodeName")) && n->odoc && n->odoc->ctype[0] && js_mime_is_xml(n->odoc->ctype))
         return jv_str(js_strz(n->name));   /* "HTML-uppercased qualified name" só num documento HTML */
-    if (keyis(k, "tagName") || keyis(k, "nodeName")) {
-        char up[64];
-        int i = 0;
-        for (; n->name[i] && i < 63; i++) up[i] = (char)toupper((u8)n->name[i]);
-        up[i] = 0;
-        return jv_str(js_strz(up));
+    if (keyis(k, "tagName") || keyis(k, "nodeName")) {   /* "HTML-uppercased": só ASCII, o nome inteiro */
+        int nl = (int)strlen(n->name);
+        char sb[64], *up = nl < (int)sizeof sb ? sb : kmalloc((usize)nl + 1);
+        if (!up) return js_throw_err(E_RANGE, "sem memória");
+        for (int i = 0; i < nl; i++) up[i] = (char)toupper((u8)n->name[i]);
+        jsv r = jv_str(js_strn(up, nl));
+        if (up != sb) kfree(up);
+        return r;
     }
     if (keyis(k, "localName")) return jv_str(js_strz(n->name));
     if (keyis(k, "className")) return str_or_empty(node_attr(n, "class"));
@@ -5087,24 +5100,71 @@ NATIVE(img_decode) {
     return jv_obj(pr);
 }
 
-/* createElementNS: SVG guarda nome e atributos com a caixa original */
+/* createElementNS (DOM 4.5): "validate and extract" (DOM 4.9) e o elemento no namespace pedido */
+#define NS_HTML "http://www.w3.org/1999/xhtml"
+#define NS_SVG "http://www.w3.org/2000/svg"
+#define NS_XML "http://www.w3.org/XML/1998/namespace"
+#define NS_XMLNS "http://www.w3.org/2000/xmlns/"
+static bool valid_ns_prefix(const char *s, u32 n) {
+    if (!n) return false;
+    for (u32 i = 0; i < n; i++) {
+        u8 c = (u8)s[i];
+        if (c == 0 || c == '/' || c == '>' || c == ' ' || c == '\t' || c == '\n' || c == '\f' || c == '\r') return false;
+    }
+    return true;
+}
+
+/* devolve false com a exceção já lançada; *pl = tamanho do prefixo (-1 = sem prefixo) */
+static bool validate_extract(const char *ns, const char *q, u32 ql, int *pl) {
+    const char *c = NULL;
+    for (u32 i = 0; i < ql && !c; i++) if (q[i] == ':') c = q + i;
+    *pl = c ? (int)(c - q) : -1;
+    const char *loc = c ? c + 1 : q;
+    u32 ll = c ? ql - (u32)(c - q) - 1 : ql;
+    if (*pl >= 0 && !valid_ns_prefix(q, (u32)*pl)) { js_throw_dom("InvalidCharacterError", "createElementNS: prefixo inválido"); return false; }
+    if (!valid_elem_local(loc, ll)) { js_throw_dom("InvalidCharacterError", "createElementNS: nome local inválido"); return false; }
+    bool pxml = *pl == 3 && !memcmp(q, "xml", 3), pxmlns = *pl == 5 && !memcmp(q, "xmlns", 5);
+    bool qxmlns = ql == 5 && !memcmp(q, "xmlns", 5);
+    const char *err = NULL;
+    if (*pl >= 0 && !ns) err = "prefixo sem namespace";
+    else if (pxml && strcmp(ns, NS_XML)) err = "o prefixo xml exige o namespace XML";
+    else if ((qxmlns || pxmlns) && (!ns || strcmp(ns, NS_XMLNS))) err = "xmlns exige o namespace XMLNS";
+    else if (ns && !strcmp(ns, NS_XMLNS) && !qxmlns && !pxmlns) err = "o namespace XMLNS exige xmlns";
+    if (err) { js_throw_dom("NamespaceError", err); return false; }
+    return true;
+}
+
 NATIVE(doc_create_ns) {
     UNUSED_ARGS;
     js_page_t *p = page_of(thisv);
     if (!p) return JS_NULL;
-    jsstr *ns = jv_isnullish(ARG(0)) ? NULL : js_tostr(ARG(0));
+    node_t *dn = node_of(thisv);
+    doc_t *dd = dn ? doc_for(p, dn) : p->doc;
+    jsstr *nss = jv_isnullish(ARG(0)) ? NULL : js_tostr(ARG(0));
+    if (!jv_isnullish(ARG(0)) && !nss) return JS_EXC;
+    const char *ns = nss && nss->len ? nss->d : NULL;   /* "" vira null */
     jsstr *q = js_tostr(ARG(1));
     if (!q) return JS_EXC;
-    if (ns && !strcmp(ns->d, "http://www.w3.org/2000/svg")) {
-        node_t *n = new_node(p->doc, N_ELEM);
-        if (!n) return JS_NULL;
-        const char *nm = strchr(q->d, ':') ? strchr(q->d, ':') + 1 : q->d;
-        n->name = arena_strndup(&p->doc->arena, nm, (int)strlen(nm));
-        n->tag = (u16)(!strcasecmp(nm, "svg") ? T_SVG : T_UNKNOWN);
+    int pl;
+    if (!validate_extract(ns, q->d, q->len, &pl)) return JS_EXC;
+    const char *loc = pl >= 0 ? q->d + pl + 1 : q->d;
+    int ll = pl >= 0 ? (int)q->len - pl - 1 : (int)q->len;
+    node_t *n = new_node(dd, N_ELEM);
+    if (!n) return js_throw_err(E_RANGE, "sem memória");
+    n->name = arena_strndup(&dd->arena, loc, ll);
+    n->pfx = pl >= 0 ? arena_strndup(&dd->arena, q->d, pl) : NULL;
+    n->noprefix = 1;
+    if (ns && !strcmp(ns, NS_HTML)) {
+        n->tag = (u16)tag_lookup(n->name);   /* sensível à caixa: createElementNS(html, "DIV") é HTMLUnknownElement */
+        if (pl < 0 && html_tag_name(n->tag)) n->name = html_tag_name(n->tag);
+    } else if (ns && !strcmp(ns, NS_SVG)) {
         n->ns = 1;
-        return wrapv(p, n);
+        n->tag = (u16)(!strcmp(n->name, "svg") ? T_SVG : T_UNKNOWN);
+    } else {
+        n->ns = 2;
+        n->tag = T_UNKNOWN;
+        n->nsuri = ns ? arena_strndup(&dd->arena, ns, (int)strlen(ns)) : "";
     }
-    node_t *n = new_elem(p->doc, q->d, (int)q->len);
     return wrapv(p, n);
 }
 

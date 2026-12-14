@@ -957,7 +957,9 @@ jsv js_regexp_replace(jsobj *re, jsstr *s, jsv rep) {
             jsstr *x = js_expand_replacement(reps, s, ms, me, caps, ng, groups);
             sb_putn(&sb, x->d, (int)x->len);
         } else {
+            int nr0 = J.nroots;   /* args só fica na pilha do C (como args->arr na chamada): raiz até o fim */
             jsobj *args = js_newarr(0);
+            js_push_root(jv_obj(args));
             for (int g = 0; g < ng; g++)
                 js_arr_push(args, caps[g * 2] < 0 ? JS_UNDEF : jv_str(js_strn(s->d + caps[g * 2], caps[g * 2 + 1] - caps[g * 2])));
             js_arr_push(args, jv_int(js_str_uidx(s, ms)));
@@ -966,6 +968,7 @@ jsv js_regexp_replace(jsobj *re, jsstr *s, jsv rep) {
             for (int g = 1; g < ng; g++) if (rx_group_name(re->u.re.prog, g)) named = true;
             if (named) { jsv mr = match_result(re, s, caps); js_arr_push(args, js_getk(mr, A[A_groups])); }
             jsv rv = js_call(rep, JS_UNDEF, (int)args->alen, args->arr);
+            J.nroots = nr0;
             if (rv == JS_EXC) { res = JS_EXC; goto out; }
             jsstr *rs = js_tostr(rv);
             if (!rs) { res = JS_EXC; goto out; }

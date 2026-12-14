@@ -6,8 +6,7 @@
 //  - ScrollViewProxy.setContentOffset e scrollTo(rect:anchor:): o leitor de rolagem do mOS só rola por id, então os
 //    dois não rolam;
 //  - Solarium.isEnabled é falso: o mOS desenha sem o vidro do macOS 26;
-//  - NavigationLinkButtonStyle (.navigationLink): o botão com o rótulo da configuração;
-//  - runTest dos hosts (testes de desempenho do XCTest): sem efeito.
+//  - NavigationLinkButtonStyle (.navigationLink): o botão com o rótulo da configuração.
 public import Foundation
 public import CoreGraphics
 public import OpenSwiftUICore
@@ -90,14 +89,4 @@ public struct _GridCellRangeModifier {}
 public struct _BackdropEffectPlaceholder {}
 public struct _BackdropGroupEffect: ViewModifier {
     public func body(content: Content) -> some View { content }
-}
-
-// MARK: - testes de desempenho
-
-extension NSHostingView {
-    public func runTest(_ name: String, options: [AnyHashable: Any]) {}
-}
-
-extension NSHostingController {
-    public func runTest(_ name: String, options: [AnyHashable: Any]) {}
 }

@@ -847,6 +847,56 @@ Rodada de 2026-12-14, noite (frente vscode-spin; o VS Code arm64 parado sem jane
     threads faziam com a janela sem pintura. Também não rodaram: o rsp do host ruim de verdade no mOS (o caminho
     `SA_ONSTACK` só foi exercitado no host), a causa do "no connection" do helper de rede, WHPX/KVM e o build
     completo. Logs: `scratchpad/sinalpilha/serial-r3.log` e `code-janela2.png`, fora do repositório.
+- **Rendezvous Mach e canal Mojo: o "no connection" do helper de rede (2026-12-14, frente rendezvous).**
+  - **O rendezvous não falha.** No serial da rodada `sinalpilha` e na desta, cada helper faz o `look_up` de
+    `com.microsoft.VSCode.MachPortRendezvousServer.3`, manda o pedido `'mrzv'` (24 bytes) e recebe a resposta
+    `'MRZV'` do pid 3 com 3 portas (84 bytes). O helper de rede roda código do serviço de rede depois disso
+    (`address_sorter_posix.cc`), então o canal Mojo também funciona nos dois sentidos.
+  - **A causa é o tempo da thread principal do `Code`.** O `child_thread_impl.cc` desarma o prazo de 15 s só em
+    `OnChannelConnected`, que roda quando chega a resposta do `ChildProcessHost::Ping`. Quem responde é a thread de
+    UI do processo principal, e ela estava ocupada. Medido com um diagnóstico temporário no `machipc_exit` (estado
+    das threads do pai quando um filho sai; já tirado, `5db62adf`). Na saída do pid 8, aos 599 s de boot, a thread
+    principal (tid 5) estava pronta para rodar, com 410 s de CPU. Na saída do pid 10, aos 1198 s, tinha 726 s: usou
+    317 s de CPU em 599 s de relógio, com 2 núcleos divididos com outras threads ocupadas (tids 25, 26 e 27). Não
+    estava esperando em mach_msg, futex nem kevent. O mesmo processo registra o fim do helper de rede
+    (`Network service crashed or was terminated`) 8 min 39 s depois de ele sair (10:35:28 → 10:44:07). Na `sinalpilha`
+    foram 6 min 28 s. No macOS, uma thread de UI presa por mais de 15 s também derruba o helper; aqui é a lentidão
+    do TCG com o tradutor. Se a thread principal está fazendo trabalho útil ou girando em algum laço, não foi medido.
+  - **Bug achado no caminho: a referência do aviso de nome morto.** No XNU, o `MACH_NOTIFY_DEAD_NAME` carrega uma
+    uref do nome: quem tinha 1 envio fica com 2 referências de nome morto. O `ChannelMac` solta a do aviso
+    (`mach_port_deallocate` do `not_port`) e o `ScopedMachSendRight` a outra. O mOS dava 1, e o segundo
+    `mach_port_deallocate` voltava `KERN_INVALID_NAME`. Era o `ScopedMachSendRight mach_port_deallocate: (os/kern)
+    ... (15)` que o `Code` registrava 2 s depois de cada helper sair. Correção em `kernel/proc/machipc.c`
+    (`dead_name_notify` e o pedido feito sobre um nome já morto), no `b16fd5c3`. Esse commit também levou o
+    diagnóstico temporário, tirado no `5db62adf`. Nesta rodada a linha do erro 15 não apareceu. A correção não muda
+    o prazo de 15 s.
+  - **Caso mínimo** (`userland/tests-swiftobjc/rendezvous/rzv.c` e `monta.sh`, Mach-O arm64 e x86_64). O pai faz
+    `bootstrap_check_in` com o nome do pid, cria o par do canal como o `CreateMachPort` (recepção e envio no mesmo
+    nome, `qlimit` LARGE), uma entrada de memória e uma porta extra, e chama `posix_spawn`. O filho faz `look_up`
+    com o `getppid()` e pede com `MAKE_SEND_ONCE` da `mig_get_reply_port`. O pai confere `audit_token_to_pid` e
+    responde com `MOVE_RECEIVE`, `COPY_SEND` e `MOVE_SEND`, mais chaves e dados extras (84 bytes, como o Code). Depois
+    vêm o handshake `'mjhs'` do `ChannelMac` (`COPY_SEND`/`MAKE_SEND`, só o header, trailer de auditoria),
+    sem-remetentes e nome morto pedidos, `kevent64(EVFILT_MACHPORT)` por porta como o `MessagePumpKqueue`, e
+    ping/pong. No fim, o aviso de nome morto quando o filho sai, com as 2 referências. `RZV_ORDEM=antes` manda o
+    handshake antes do rendezvous, e a mensagem viaja na fila da porta. Placar:
+    - macOS do host (arm64 nativo e x86_64 no Rosetta 2): **4/4 PASS** (2 arquiteturas × 2 ordens).
+    - mOS (QEMU/TCG, `--smp 2 --mem 4096`, kernel do `build-rapido.sh` sobre a ESP da `pend`; o arm64 pelo a64rt) sem
+      a correção: rendezvous, handshake e ping/pong passam; reprova em `referências do nome morto (esperado 2)` (kr 1).
+    - Com a correção: **4/4 PASS**, antes e depois de tirar o diagnóstico.
+  - **Teste de host:** `tools/machipc_deadname_host.c` (no `tools/build.sh`) inclui o `machipc.c` e confere as
+    referências do nome morto: 2 com aviso, 3 com um pedido sobre o nome já morto, 1 sem pedido, e
+    `KERN_INVALID_NAME` só depois da última. Deu **21/21** no Mac. Com o `machipc.c` de antes da correção dá 4 falhas.
+  - **Code na VM** (mesma configuração; `apps.img` de `build/frentes/compat`; `a64rt.mos` de `build/frentes/sinalpilha`
+    mandado por `mosctl enviar`; `ELECTRON_ENABLE_LOGGING=1`; com o diagnóstico), uma rodada, das 10:25 às 11:08.
+    Os helpers de rede 8, 10 e 11 ainda saíram com `no connection`, cada um 15 s depois de nascer. A janela do
+    `Code` apareceu às 11:03 (~37 min). As capturas de 11:05 e 11:08 mostram a janela toda branca, só com os
+    botões da barra; antes o fundo era escuro. O primeiro renderer (pid 12) nasceu às 11:06, fez o rendezvous e
+    não saiu por `no connection` até a VM parar, ~2,5 min depois. O conteúdo não foi pintado até aí.
+  - **Smoke do mosctl** com o kernel final: SMOKE_PLACAR.
+  - **Não executado:** o que a thread principal do `Code` faz nesses minutos (pc do guest ou despejo de threads com
+    `rip`). Também não rodaram: o `Code` depois das 11:08, a pintura do renderer, WHPX/KVM, o build completo e o
+    teste de host no Linux (o `tools/build.sh` usa `--unresolved-symbols=ignore-all`, sem rodar aqui). Logs:
+    `scratchpad/rzv/serial-code.log`, `code-1.png` e `code-2.png`, fora do repositório.
 - **Não executado:** teste de host que reproduza a inversão (os harnesses do host têm escalonador justo; o caso só
   aparece no escalonador do mOS); comparação com o interpretador (motor 0) nesta situação, porque o laço não é de código
   do guest; WHPX/KVM; a leitura do QoS da thread que segurava a trava (o despejo não imprime); `a64csuite` e os testes

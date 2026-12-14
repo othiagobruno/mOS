@@ -9,7 +9,10 @@ bool js_exc_pending;
 static gch_t **gc_objs;
 static u32 gc_n, gc_cap;
 static usize gc_bytes, gc_since;
-static usize gc_threshold = 6u << 20;
+#ifndef JS_GC_MIN_KB   /* o host de testes pode compilar com um limite pequeno para estressar o coletor (raízes esquecidas) */
+#define JS_GC_MIN_KB 6144
+#endif
+static usize gc_threshold = (usize)JS_GC_MIN_KB << 10;
 static gch_t **gc_work;
 static u32 gc_wn, gc_wcap;
 static jsstr *small_ints[256];
@@ -303,7 +306,7 @@ void gc_collect(void) {
     usize since = gc_since, since_ext = gc_since_ext;
     gc_since = 0;
     gc_since_ext = 0;
-    gc_threshold = MAX((usize)6 << 20, gc_bytes);
+    gc_threshold = MAX((usize)JS_GC_MIN_KB << 10, JS_GC_MIN_KB < 6144 ? (usize)JS_GC_MIN_KB << 10 : gc_bytes);
     J.gc_count++;
     J.gc_running = false;
     u64 dt = timer_ticks() - t0;

@@ -573,9 +573,16 @@ NATIVE(fnp_apply) {
     jsobj *a = as_array(arr, &copied);
     if (!a) return JS_EXC;
     if (a->alen > 65536) return js_throw_err(E_RANGE, "Argumentos demais");
+    /* a cópia só aparece na pilha do C como copy->arr (outro bloco): sem a raiz, uma coleta dentro da chamada
+       a libera antes de o chamado copiar os parâmetros, e os argumentos viram lixo */
+    int nr0 = J.nroots;
+    js_push_root(jv_obj(a));
     jsobj *copy = js_arr_from(a->arr, (int)a->alen);
+    js_push_root(jv_obj(copy));
     for (u32 i = 0; i < copy->alen; i++) if (copy->arr[i] == JS_HOLE) copy->arr[i] = JS_UNDEF;
-    return js_call(thisv, ARG(0), (int)copy->alen, copy->arr);
+    jsv r = js_call(thisv, ARG(0), (int)copy->alen, copy->arr);
+    J.nroots = nr0;
+    return r;
 }
 
 NATIVE(fnp_bind) {
@@ -2732,6 +2739,7 @@ static int list_from_arraylike(jsv arr, jsv **out) {
     if (js_pending()) return -1;
     if (n > 65536) { js_throw_err(E_RANGE, "Argumentos demais"); return -1; }
     jsobj *copy = js_newarr(0);
+    js_push_root(jv_obj(copy));   /* quem chama restaura J.nroots depois da chamada */
     for (u32 i = 0; i < n; i++) { jsv v = js_getidx(arr, i); if (v == JS_EXC) return -1; js_arr_push(copy, v); }
     *out = copy->arr;
     return (int)copy->alen;
@@ -2741,9 +2749,12 @@ NATIVE(refl_apply) {
     UNUSED_ARGS;
     if (!js_iscallable(ARG(0))) return js_throw_err(E_TYPE, "Reflect.apply: o alvo não é uma função");
     jsv *a = NULL;
+    int nr0 = J.nroots;
     int n = list_from_arraylike(ARG(2), &a);
-    if (n < 0) return JS_EXC;
-    return js_call(ARG(0), ARG(1), n, a);
+    if (n < 0) { J.nroots = nr0; return JS_EXC; }
+    jsv r = js_call(ARG(0), ARG(1), n, a);
+    J.nroots = nr0;
+    return r;
 }
 
 NATIVE(refl_construct) {
@@ -2752,9 +2763,12 @@ NATIVE(refl_construct) {
     jsv nt = argc > 2 ? argv[2] : ARG(0);
     if (!js_isctor(nt)) return js_throw_err(E_TYPE, "Reflect.construct: newTarget não é um construtor");
     jsv *a = NULL;
+    int nr0 = J.nroots;
     int n = list_from_arraylike(ARG(1), &a);
-    if (n < 0) return JS_EXC;
-    return js_construct(ARG(0), n, a, nt);
+    if (n < 0) { J.nroots = nr0; return JS_EXC; }
+    jsv r = js_construct(ARG(0), n, a, nt);
+    J.nroots = nr0;
+    return r;
 }
 
 NATIVE(refl_defprop) {

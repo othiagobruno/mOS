@@ -958,18 +958,27 @@ static NOINL jsv eval_tagged(jsnode *n, jsenv *env) {
         thisv = obj;
     } else f = eval(n->a, env);
     if (f == JS_EXC) return JS_EXC;
-    jsobj *strs = js_newarr(0), *raw = js_newarr(0);
+    int nr0 = J.nroots;   /* os vetores só ficam na pilha do C: raízes até a chamada terminar */
+    js_push_root(f);
+    js_push_root(thisv);
+    jsobj *strs = js_newarr(0);
+    js_push_root(jv_obj(strs));
+    jsobj *raw = js_newarr(0);
+    js_push_root(jv_obj(raw));
     jsobj *args = js_newarr(0);
+    js_push_root(jv_obj(args));
     js_arr_push(args, jv_obj(strs));
     for (int i = 0; i < t->n; i++) {
         jsnode *e = t->list[i];
         if (i % 2 == 0) { js_arr_push(strs, jv_str(e->str)); js_arr_push(raw, jv_str(e->str)); continue; }
         jsv v = eval(e, env);
-        if (v == JS_EXC) return JS_EXC;
+        if (v == JS_EXC) { J.nroots = nr0; return JS_EXC; }
         js_arr_push(args, v);
     }
     js_defprop(strs, A[A_raw], jv_obj(raw), PF_NOENUM);
-    return js_call(f, thisv, (int)args->alen, args->arr);
+    jsv r = js_call(f, thisv, (int)args->alen, args->arr);
+    J.nroots = nr0;
+    return r;
 }
 
 static NOINL jsv eval_class(jsnode *n, jsenv *env) {
