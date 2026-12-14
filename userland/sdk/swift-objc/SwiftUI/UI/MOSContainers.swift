@@ -275,18 +275,23 @@ private struct MOSScrollBody<Content: View>: View {
 @available(macOS 10.15, *)
 public struct List<SelectionValue, Content>: View where SelectionValue: Hashable, Content: View {
     var content: Content
-    /// seleção de várias linhas (Set) ou de uma (valor): cada linha é selecionada pela tag ou pelo id do ForEach
-    var multiple: Binding<Set<SelectionValue>>?
-    var single: Binding<SelectionValue?>?
+    /// seleção de várias linhas (Set) ou de uma (valor): cada linha é selecionada pela tag ou pelo id do ForEach.
+    /// As Bindings ficam não opcionais: só assim entram como DynamicProperty e a List vê a troca da seleção feita por
+    /// ela mesma (o clique) mesmo quando ninguém acima lê o valor; `modo` diz qual vale (0 nenhuma, 1 Set, 2 valor).
+    var multipleB: Binding<Set<SelectionValue>> = .constant([])
+    var singleB: Binding<SelectionValue?> = .constant(nil)
+    var modo = 0
     @Environment(\._mosListStyle) private var style
 
     public var body: some View {
         ScrollView {
-            if multiple == nil && single == nil {
+            if modo == 0 {
                 VStack(alignment: .leading, spacing: 0) { content }
                     .padding(style.inset ? 8 : 0)
             } else {
-                _VariadicView.Tree(_MOSListSelectionRoot(multiple: multiple, single: single, style: style)) { content }
+                _VariadicView.Tree(_MOSListSelectionRoot(multiple: modo == 1 ? multipleB : nil, single: modo == 2 ? singleB : nil,
+                                                         atual: modo == 1 ? multipleB.wrappedValue : Set(singleB.wrappedValue.map { [$0] } ?? []),
+                                                         style: style)) { content }
                     .padding(style.inset ? 8 : 0)
             }
         }
@@ -298,32 +303,35 @@ public struct List<SelectionValue, Content>: View where SelectionValue: Hashable
 extension List {
     public init(selection: Binding<Set<SelectionValue>>?, @ViewBuilder content: () -> Content) {
         self.content = content()
-        multiple = selection
+        if let selection { multipleB = selection; modo = 1 }
     }
 
     @available(macOS 13.0, *)
     public init(selection: Binding<SelectionValue>, @ViewBuilder content: () -> Content) {
         self.content = content()
-        single = Binding(get: { selection.wrappedValue }, set: { if let v = $0 { selection.wrappedValue = v } })
+        singleB = Binding(get: { selection.wrappedValue }, set: { if let v = $0 { selection.wrappedValue = v } })
+        modo = 2
     }
 
     public init(selection: Binding<SelectionValue?>?, @ViewBuilder content: () -> Content) {
         self.content = content()
-        single = selection
+        if let selection { singleB = selection; modo = 2 }
     }
 }
 
 /// Linhas selecionáveis: o toque seleciona (⌘ alterna na seleção múltipla) e a linha selecionada ganha o realce.
+/// `atual` é o valor da seleção no corpo da List: a raiz muda junto com ele e o realce acompanha.
 struct _MOSListSelectionRoot<SelectionValue: Hashable>: _VariadicView_MultiViewRoot {
     var multiple: Binding<Set<SelectionValue>>?
     var single: Binding<SelectionValue?>?
+    var atual: Set<SelectionValue>
     var style: _MOSListStyleInfo
 
     func body(children: _VariadicView.Children) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(children.enumerated()), id: \.offset) { i, child in
                 let tag = child.traits.tag(for: SelectionValue.self) ?? (child.id.base as? SelectionValue)
-                let selected = tag.map { t in multiple?.wrappedValue.contains(t) ?? (single?.wrappedValue == t) } ?? false
+                let selected = tag.map { atual.contains($0) } ?? false
                 child
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.vertical, 3).padding(.horizontal, 6)
