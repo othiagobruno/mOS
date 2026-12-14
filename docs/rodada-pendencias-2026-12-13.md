@@ -146,3 +146,34 @@ O que foi medido na `main` (`19a48cc0`, `build/frentes/pend`):
   o overlay arm64 com o `#Predicate`.
 - **Commits de outras sessões:** de novo, a maior parte do código entrou por commits amplos do Cursor (`926efd6e`,
   `2ba7e777`, `db20356c`, `e0d487f3`), com mensagens de outras áreas. O estado final está certo na `main`.
+
+## Rodada 4 (14 dez. 2026): mais 8 frentes na `main`
+
+| Frente | Doc | Entrou | Teste (host macOS 27.2) |
+|---|---|---|---|
+| KVO em C | [foundation-plano](foundation-plano.md) | will/didChange com índices e com mutação de conjunto, chaves dependentes, `automaticallyNotifiesObserversForKey:`; saíram 13 vazios do `sys_zerados.c` | `kvo_hosttest` 62/62 iguais à Foundation do macOS |
+| tradutor | [tradutor-arm64](tradutor-arm64.md) | suíte C com o arm64 nativo como oráculo; CLZ sem `lzcnt` quando o host não tem; `rbit`, ponto fixo, `frinta` e `fma` de S nativos no JIT | `a64host-testes` 67/67, também com `A64JIT_CPU=nehalem`; `a64csuite` 7/7 |
+| FS | [fs-plano](fs-plano.md) | drivers conferidos com o macOS como oráculo; nomes do HFS+ gravado pelo mOS | `fs_macos_oracle_test` 33 ok; 496/496 entradas iguais |
+| Bluetooth | [rede-hardware](rede-hardware.md) | vários canais ATT crus no CoreBluetooth | `ble_host` 55 ok |
+| áudio do kernel | [midia-plano](midia-plano.md) | consulta dos jacks e volume por porta no HDA | `hda_host` 102 verificações |
+| Core Data | [foundation-plano](foundation-plano.md) | mudanças pendentes até o save | `coredata_dylib_hosttest` 44/44 (ObjC) e 20/20 (Swift) |
+| mídia 2 | [midia-plano](midia-plano.md) | AVAudioMix e parâmetros de verdade, AVAssetReader | `avaudiomix_test` 191026/191026 |
+| gráficos 2 | [graficos-texto-imagens](graficos-texto-imagens.md) | junção do árabe, substituição múltipla e marcas (GPOS mark/mkmk) | `ct_shape_host` 74 ok |
+
+**Bug do JIT no VS Code arm64.** O caso veio da compat geral: `brk #0` no CHECK do PartitionAlloc. A causa era um
+`a64rt.mos` antigo na imagem, de antes do `30106988`, que emitia `lzcnt` sem checar o CPUID; no Nehalem do TCG, ele
+roda como `bsr`. Os commits `3ffd4176` e `9b93845f` trouxeram o teste `jit_bucket_prelude` e a rodada Nehalem no
+`a64host-testes`. A compat confirmou no QEMU/TCG: com a ESP `7d963cba`, o VS Code passa do PartitionAlloc pelo JIT.
+
+O que foi medido na `main` (`build/frentes/pend`):
+- **Símbolos repetidos:** 807 objetos do libSystem, nenhum símbolo repetido. O `cf_onda6_xml.c` e o
+  `hitoolbox_onda6_views.c`, da cobertura e em edição, não compilaram no momento.
+- **Linha de diagnóstico:** a linha "DIAG agentes" do `oslog.c`, de dono desconhecido, foi desfeita.
+- **Build completo:** terminou com `exit=1`. Os testes de host passaram, com os desta rodada, e o libSystem e o
+  `verificar-imagem-apps` também. O `verificar-imagem-arm64` deu 109 bibliotecas e 3 problemas: AppIntents,
+  FoundationModels e Network sem fatia arm64. As causas:
+  - AppIntents: `AppIntentsOnda6Sistema.swift:223`, `Progress?`, pelo `init()` IUO do NSObject no SDK do mOS;
+  - FoundationModels: `FoundationModelsOnda7Prompt.swift` redeclara o `PromptRepresentable`;
+  - Network: o compilador caiu com saída 139.
+  Nenhum dos três é desta rodada; eles foram passados à cobertura e à coordenação. A VM não foi testada com este
+  build.
