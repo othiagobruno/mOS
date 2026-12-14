@@ -113,12 +113,6 @@ static queue_t *ioq(nvme_ctrl_t *c) {
     return &c->io[i];
 }
 
-static int irqs_enabled(void) {
-    u64 f;
-    __asm__ volatile("pushfq; popq %0" : "=r"(f));
-    return (f & 0x200) != 0;
-}
-
 static void reap_q(nvme_ctrl_t *c, queue_t *q) {
     for (;;) {
         volatile cqe_t *e = &q->cq[q->head];
@@ -133,10 +127,15 @@ static void reap_q(nvme_ctrl_t *c, queue_t *q) {
     }
 }
 
+/* Uma trava entre núcleos para as filas de E/S e a janela de comandos: a interrupção (num núcleo) e o wait_slots (no
+ * outro) colhiam o mesmo CQE, o head andava duas vezes, a fila parecia cheia para sempre (tail + 1 == head) e toda
+ * leitura seguinte voltava falsa sem chegar ao disco. O irq_save só protegia o núcleo local. */
+static spinlock_t io_lock;
+
 static void reap_io(nvme_ctrl_t *c) {
-    u64 f = irq_save();
+    u64 f = spin_lock_irqsave(&io_lock);
     for (int i = 0; i < c->nio; i++) reap_q(c, &c->io[i]);
-    irq_restore(f);
+    spin_unlock_irqrestore(&io_lock, f);
 }
 
 static void nvme_on_irq(void) {
@@ -148,13 +147,16 @@ static void nvme_on_irq(void) {
 }
 
 static int post_io(nvme_ctrl_t *c, queue_t *q, sqe_t *cmd) {
-    if (!q || ((q->tail + 1) % q->depth) == q->head) return -1;
-    int s = nvme_flight_claim(&c->flight, q->qid);
-    if (s < 0) return -1;
-    u16 cid = c->flight.slot[s].cid;
-    cmd->cdw[0] = (cmd->cdw[0] & 0xFFFF) | ((u32)cid << 16);
-    q->sq[q->tail] = *cmd;
-    q->tail = (u16)((q->tail + 1) % q->depth);
+    if (!q) return -1;
+    u64 f = spin_lock_irqsave(&io_lock);
+    int s = -1;
+    if (((q->tail + 1) % q->depth) != q->head && (s = nvme_flight_claim(&c->flight, q->qid)) >= 0) {
+        u16 cid = c->flight.slot[s].cid;
+        cmd->cdw[0] = (cmd->cdw[0] & 0xFFFF) | ((u32)cid << 16);
+        q->sq[q->tail] = *cmd;
+        q->tail = (u16)((q->tail + 1) % q->depth);
+    }
+    spin_unlock_irqrestore(&io_lock, f);
     return s;
 }
 
@@ -170,7 +172,9 @@ static int wait_slots(nvme_ctrl_t *c, int *slots, int n) {
             else if (s->status) bad = 1;
         }
         if (!left) {
+            u64 fl = spin_lock_irqsave(&io_lock);
             for (int i = 0; i < n; i++) nvme_flight_release(&c->flight, slots[i]);
+            spin_unlock_irqrestore(&io_lock, fl);
             return bad ? -1 : 0;
         }
         if (rr(c, R_CSTS) & CSTS_CFS) { kprintf("nvme%d: falha fatal do controlador\n", c->idx); return -1; }
@@ -179,13 +183,12 @@ static int wait_slots(nvme_ctrl_t *c, int *slots, int n) {
             kprintf("nvme%d: %d comando(s) expiraram\n", c->idx, left);
             return -1;
         }
-        if (c->intr) {
-            int on = irqs_enabled();
-            if (!on) sti();
-            if (!c->irq_pending) hlt_raw();
-            c->irq_pending = 0;
-            if (!on) cli();
-        } else __asm__ volatile("pause");
+        /* espera lendo a fase (reap_io acima, com a trava): sem sti nem hlt. Com sti + hlt, a interrupção do timer pegava
+         * quem chamou num hlt e o escalonador cedia o núcleo (a thread do desktop cede exatamente num hlt) a outra
+         * thread, que já tem a trava grande deste núcleo e entrava no FAT e no page cache no meio desta leitura: o
+         * bloco da FAT em carga aparecia zerado e a cadeia do arquivo "acabava" no meio (leituras de -1 no app.asar). */
+        c->irq_pending = 0;
+        __asm__ volatile("pause");
     }
 }
 
