@@ -1,0 +1,7 @@
+// mOS — módulo clang NowPlaying: o NowPlaying da Apple é só Swift. O cabeçalho declara só a parte do MediaPlayer do
+// libSystem (userland/libsystem/mediaplayer.c) que o overlay usa; tools/build-frameworks-objc.sh compila com
+// -import-underlying-module
+module NowPlaying [system] {
+    header "NowPlaying_mos.h"
+    export *
+}

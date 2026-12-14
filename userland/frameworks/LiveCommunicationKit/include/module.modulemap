@@ -1,0 +1,6 @@
+// mOS — módulo clang LiveCommunicationKit vazio: o LiveCommunicationKit da Apple é só Swift, e o
+// tools/build-frameworks-objc.sh compila com -import-underlying-module
+module LiveCommunicationKit [system] {
+    header "LiveCommunicationKit_mos.h"
+    export *
+}
