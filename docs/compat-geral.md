@@ -599,6 +599,26 @@ no mesmo `rip` do código traduzido (o que elas executam não foi medido). Ainda
 está num laço; o próximo passo é medir onde está essa thread (amostrar o `rip` no despejo) e repetir no WHPX/KVM,
 onde a VM não é emulada.
 
+**Fatias de compatibilidade do SwiftUI rodadas na VM** (14 dez. 2026). `userland/tests-swiftobjc/swiftui-compat` é
+ligado no macOS por `tools/test-swiftui-compat.sh` contra o SwiftUI.framework de um build. Cobre:
+- `AttributedTextSelection`: `replaceSelection`, `indices`, `transform(updating:)`;
+- `AttributedTextFormatting`: `ValueConstraint`, a tupla e o `if` do `DefinitionBuilder`, e o `constrain` em
+  AttributedString e em AttributeContainer;
+- `NewDocumentButton`, `DocumentLaunchView` e `searchable` com tokens num `NSHostingView`;
+- `DocumentGroup` e `AlertScene` montados.
+
+Execução no QEMU/TCG, na VM do harness (2 núcleos, 512 MiB, boot do snapshot). Antes de abrir o `.app`, foram mandados
+com `mosctl.py enviar` o SwiftUI, os frameworks Swift de que ele depende e as 52 dylibs de `/usr/lib/swift` desse
+build. O placar foi **`swiftui-compat: 18/18 ok`**, com 25 imagens carregadas. A primeira rodada deu 17/18: o
+`transform(updating:)` guardava a faixa pelo deslocamento antigo. Corrigido no `aa332326`, que passou a usar o
+rastreio de índices do Foundation.
+
+Um segundo lançamento na mesma VM, depois de reenviar o SwiftUI de 35 MB por cima do que já estava lá, caiu com
+SIGSEGV. O carregador registrou 109 símbolos ausentes e só 20 imagens: o SwiftUI não chegou a carregar. A causa não
+foi medida. A mensagem do `aa332326` atribui a falha a "70 MiB livres", e isso está errado: os 70 MiB são do boot
+novo, o que passou 18/18, e a VM que falhou tinha 140 MiB livres. Num boot novo, com o mesmo envio, o teste passou.
+O arm64 compila e não foi executado.
+
 ### A. AppKit, Foundation e os frameworks ObjC
 
 1. **A1. Métrica de métodos** (ver C2) antes de mais código, para saber o que falta dentro de cada classe.
