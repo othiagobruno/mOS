@@ -1,4 +1,4 @@
-/* mOS — Pré-Visualização: abre PNG, JPEG, GIF, BMP e PPM; miniaturas das imagens da mesma pasta, zoom
+/* mOS — Pré-Visualização: abre PDF (pdfview.c), PNG, JPEG, GIF, BMP e PPM; miniaturas das imagens da mesma pasta, zoom
  * (ajustar, tamanho real, roda/⌘+/⌘−), girar, espelhar, marcação (caneta, retângulo, elipse, seta, texto,
  * com cor e espessura), ajustar tamanho, inspetor de informações e exportar como BMP. */
 #include "kit.h"
@@ -344,7 +344,11 @@ static void on_close(window_t *w) {
     kfree(v);
 }
 
+bool pdfview_is_pdf(const char *path);
+void pdfview_open_file(const char *path);
+
 void viewer_open_file(const char *path) {
+    if (pdfview_is_pdf(path)) { pdfview_open_file(path); return; }   /* PDF: pdfview.c */
     pv_t *v = kcalloc(1, sizeof(pv_t));
     if (!v) return;
     v->st = kcalloc(MAXSTROKE, sizeof(stroke_t));

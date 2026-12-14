@@ -508,6 +508,7 @@ static void register_builtins(void) {
     bclaim(a, "com.compuserve.gif", LS_ROLE_VIEWER, RANK_DEFAULT);
     bclaim(a, "com.microsoft.bmp", LS_ROLE_VIEWER, RANK_DEFAULT);
     bclaim(a, "public.pbm", LS_ROLE_VIEWER, RANK_DEFAULT);
+    bclaim(a, "com.adobe.pdf", LS_ROLE_VIEWER, RANK_DEFAULT);
     a = builtin(&app_quicktime, "com.apple.QuickTimePlayerX", quicktime_open_file, NULL);
     bclaim(a, "com.microsoft.waveform-audio", LS_ROLE_VIEWER, RANK_DEFAULT);
     bclaim(a, "com.compuserve.gif", LS_ROLE_VIEWER, RANK_ALTERNATE);
