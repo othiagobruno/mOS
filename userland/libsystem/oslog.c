@@ -96,6 +96,7 @@ static void send_log(unsigned level, unsigned source, const char *subsys, const 
 }
 
 /* ---------------------------------------------------------------- formatação do buffer do os_log */
+#include "oslog_fmt.inc"   /* as tags de valor: bool, darwin.errno, bytes, time_t, uuid_t... */
 typedef struct { const unsigned char *p, *end; } oarg_t;
 static int next_arg(oarg_t *a, unsigned *type, const unsigned char **data, unsigned *size) {
     if (a->p + 2 > a->end) return 0;
@@ -157,7 +158,8 @@ static size_t format_oslog(char *out, size_t cap, const char *fmt, const unsigne
         unsigned t = 0, n = 0;
         const unsigned char *d = 0;
         if (!next_arg(&args, &t, &d, &n)) { OUT(start, (size_t)(f - start + 1)); continue; }
-        char tmp[512];
+        char tmp[512], tagb[32];
+        const char *tag = oslog_tag_of(annot, tagb, sizeof tagb);
         int tn = 0;
         if (conv == 's' || conv == 'S') {
             const char *s = 0;
@@ -172,7 +174,10 @@ static size_t format_oslog(char *out, size_t cap, const char *fmt, const unsigne
             if (obj) { id desc = MSG0(id, obj, "description"); const char *c = desc ? cx_cstr(desc) : 0; if (c) s = c; }
             tn = snprintf(tmp, sizeof tmp, "%s", s);
         } else if (conv == 'P') {
-            tn = snprintf(tmp, sizeof tmp, "<%u bytes>", have_p && prec > 0 ? (unsigned)prec : 0);
+            /* o buffer leva o endereço; o formatador roda no próprio processo e lê os bytes de lá */
+            const unsigned char *pp = 0;
+            if (n == 8) memcpy(&pp, d, 8);
+            tn = oslog_fmt_ptr_tag(tmp, sizeof tmp, tag, pp, have_p && prec > 0 ? (unsigned)prec : 0);
         } else if (conv == 'f' || conv == 'e' || conv == 'g' || conv == 'a' || conv == 'F' || conv == 'E' || conv == 'G') {
             double v = 0;
             if (n == 8) memcpy(&v, d, 8); else if (n == 4) { float fv; memcpy(&fv, d, 4); v = fv; }
@@ -184,8 +189,8 @@ static size_t format_oslog(char *out, size_t cap, const char *fmt, const unsigne
         } else if (strchr("diouxXcCm", conv)) {
             int sg = conv == 'd' || conv == 'i';
             long long v = rd_int(d, n, sg);
-            if (!strcmp(annot, "bool") || !strcmp(annot, "BOOL")) tn = snprintf(tmp, sizeof tmp, "%s", v ? (annot[0] == 'B' ? "YES" : "true") : (annot[0] == 'B' ? "NO" : "false"));
-            else if (!strcmp(annot, "errno") || conv == 'm') tn = snprintf(tmp, sizeof tmp, "[%lld: %s]", v, strerror((int)v));
+            if (conv == 'm') tn = snprintf(tmp, sizeof tmp, "[%lld: %s]", v, strerror((int)v));
+            else if (tag[0] && (tn = oslog_fmt_int_tag(tmp, sizeof tmp, tag, v, sg)) >= 0) {}
             else if (conv == 'c' || conv == 'C') { tmp[0] = (char)v; tn = 1; }
             else {
                 spec[sn++] = 'l'; spec[sn++] = 'l'; spec[sn++] = conv; spec[sn] = 0;
