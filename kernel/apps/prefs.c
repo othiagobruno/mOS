@@ -1792,7 +1792,6 @@ static void paint_sidebar(window_t *w, ui_t *u) {
         for (u32 gi = 0; gi < ARRAY_LEN(sb_groups); gi++) {
             for (int k = 0; sb_groups[gi][k] >= 0; k++) {
                 int p = sb_groups[gi][k];
-                if (p == P_USERS) continue;   /* já está no cartão da conta */
                 if (sb_item(u, 7100 + p, rect_make(ix, y, iw, 28), p, pane_parent(pane) == p)) go(p, true);
                 y += 28;
             }
