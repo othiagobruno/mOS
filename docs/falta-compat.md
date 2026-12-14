@@ -7,15 +7,11 @@ As seções numeradas mais abaixo são o registro de cada frente da ordem antiga
 
 ## Estado em 13 dez. 2026
 
-**O `main` não compila.** No `c4691fc7` (merge do `claude/pend-integracao`, 132 commits das frentes), o
-`tools/build-mac.sh` para no link do `libSystem.mos` com 1.113 `duplicate symbol`. A mesma API foi feita no main
-(arquivos `*_sdk.c`/`*_keys.c`) e numa frente. Os pares maiores são `imageio_chaves.c` × `imageio_keys.c` (565),
-`colorsync` (114), `accelerate_blasref` (99), `imagekit` (86) e `pdfkit` (83). A lista inteira está em
-[compat-geral.md](compat-geral.md#o-main-não-liga-o-libsystem-depois-do-merge-das-frentes). Por isso, nada do merge
-foi medido no placar nem rodou na VM.
+**Build.** O merge do `claude/pend-integracao` (`c4691fc7`, 132 commits das frentes) tinha 1.113 `duplicate symbol` no
+link do `libSystem.mos`: a mesma API estava no main e numa frente. O `ca29dc14` e o `edc1b4ef` tiraram as duplicatas.
+O placar abaixo ainda não inclui o merge.
 
-**Placar** (presença de nome exportado, não execução). Medido no build de `98f4c5bf`, o último que ligou: o main antes
-do merge.
+**Placar** (presença de nome exportado, não execução). Medido no build de `98f4c5bf`, o main antes do merge das frentes.
 
 | Medida | Presentes / total |
 |---|---:|
@@ -37,13 +33,14 @@ do merge.
 
 ## O que falta, em ordem
 
-0. **Fazer o `main` ligar de novo** (as duplicatas acima). Depois, gerar o placar com o merge e rodar o autoteste
-   da VM. Quase tudo das frentes de 13 dez. foi só compilado ou testado no host.
+0. **Medir de novo com o merge**: gerar o placar num build do HEAD e rodar o autoteste da VM. Quase tudo das frentes de
+   13 dez. foi só compilado ou testado no host.
 1. **SwiftUI**, a maior lacuna em nomes: faltam 22,7 mil do SwiftUICore e 17 mil do SwiftUI. Dos nomes SwiftUI que
    os apps do corpus de 17 nov. pedem, faltam 673 (eram 1.256), contados só no compilado
    ([frente-swiftui-uikit.md](frente-swiftui-uikit.md)). Os maiores:
    - `.task(id:)`, `Text(LocalizedStringResource)`, `symbolEffect`, `ShareLink`/`draggable`, keyframes,
-     `refreshable`, `FileDocument` e `TabViewStyle`.
+     `refreshable`, `FileDocument` e `TabViewStyle`. O `ShareLink` e o `draggable` dependiam do CoreTransferable, que entrou em Swift no `176753d0`
+     (fora do placar).
    - Vários modificadores são stubs que só guardam o valor: `swipeActions`, `MenuBarExtra`, `ColorPicker`,
      `onDrop`/`onDrag` e `fileImporter`.
    - Defeitos vistos na VM: `List` sem o estilo do macOS e janela fixa em 640×480. O double free com muitas views tem
@@ -63,7 +60,7 @@ do merge.
 6. **Corpus amplo como peso** (C1): os 3 pacotes Electron já estão em 100% e não dizem mais o que priorizar. Os 300
    apps do `tools/corpus/manifest.json` precisam entrar no `sdk-cobertura.py`.
 7. **Tirar o código por app** (R): continuam 34 arquivos com nome de app no `userland/libsystem` (14.474 linhas) e 21
-   linhas no `kernel/compat/macho.c`. Duas das duplicatas do item 0 envolvem `openbot_vt.c` e `openbot_cm.c`.
+   linhas no `kernel/compat/macho.c`.
 8. **Mídia e gráficos**: vídeo no AVPlayer, HEVC e `.metallib` real de app. Também WebKit com `<video>`, WebGL e iframes
    ([seções 1, 3 e 4](#1-webkit--completo)).
 9. **Fora do escopo**: FairPlay/DRM, iCloud/CloudKit de servidor, APNs, Sign in with Apple e App Store.

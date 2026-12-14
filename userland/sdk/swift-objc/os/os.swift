@@ -127,28 +127,6 @@ public func os_log(_ message: StaticString, dso: UnsafeRawPointer? = #dsohandle,
 
 // MARK: - Logger (o que o swift-foundation e os apps usam; como o MOSos do caminho sem ObjC: erro/falha no stderr)
 
-public struct OSLogPrivacy: Sendable, Equatable {
-    let _raw: Int
-    public static var `public`: OSLogPrivacy { OSLogPrivacy(_raw: 0) }
-    public static var `private`: OSLogPrivacy { OSLogPrivacy(_raw: 1) }
-    public static var sensitive: OSLogPrivacy { OSLogPrivacy(_raw: 2) }
-    public static var auto: OSLogPrivacy { OSLogPrivacy(_raw: 3) }
-}
-
-public struct OSLogInterpolation: StringInterpolationProtocol, Sendable {
-    public var _text = ""
-    public init(literalCapacity: Int, interpolationCount: Int) {}
-    public mutating func appendLiteral(_ s: String) { _text += s }
-    public mutating func appendInterpolation<T>(_ value: @autoclosure () -> T, privacy: OSLogPrivacy = .auto) { _text += String(describing: value()) }
-    public mutating func appendInterpolation(_ value: @autoclosure () -> String, privacy: OSLogPrivacy = .auto) { _text += value() }
-}
-
-public struct OSLogMessage: ExpressibleByStringInterpolation, ExpressibleByStringLiteral, Sendable {
-    public let _text: String
-    public init(stringLiteral value: String) { _text = value }
-    public init(stringInterpolation: OSLogInterpolation) { _text = stringInterpolation._text }
-}
-
 /// Uma linha no log unificado (oslog.c -> logd), pelo mesmo _os_log_impl que o código inlinado dos apps chama:
 /// formato "%{public}s" e um buffer com um argumento string (descritor 0x22: tipo 2 << 4 | público).
 @usableFromInline internal func _mosEmit(_ log: OSLog, _ type: OSLogType, _ text: String) {
@@ -168,21 +146,35 @@ public struct OSLogMessage: ExpressibleByStringInterpolation, ExpressibleByStrin
 
 /// Logger (macOS 11): o OSLog do subsistema e da categoria; cada nível vai ao log unificado com o tipo do os_log.
 public struct Logger: @unchecked Sendable {
-    public let logObject: OSLog
+    @usableFromInline internal let logObject: OSLog
     public init(subsystem: String, category: String) { logObject = os_log_create(subsystem, category) }
     public init(_ logObj: OSLog) { logObject = logObj }
     public init() { logObject = .default }
 
-    public func log(level: OSLogType, _ message: OSLogMessage) { _mosEmit(logObject, level, message._text) }
-    public func log(_ message: OSLogMessage) { _mosEmit(logObject, .default, message._text) }
-    public func trace(_ message: OSLogMessage) { _mosEmit(logObject, .debug, message._text) }
-    public func debug(_ message: OSLogMessage) { _mosEmit(logObject, .debug, message._text) }
-    public func info(_ message: OSLogMessage) { _mosEmit(logObject, .info, message._text) }
-    public func notice(_ message: OSLogMessage) { _mosEmit(logObject, .default, message._text) }
-    public func warning(_ message: OSLogMessage) { _mosEmit(logObject, .error, message._text) }
-    public func error(_ message: OSLogMessage) { _mosEmit(logObject, .error, message._text) }
-    public func critical(_ message: OSLogMessage) { _mosEmit(logObject, .fault, message._text) }
-    public func fault(_ message: OSLogMessage) { _mosEmit(logObject, .fault, message._text) }
+    public func isEnabled(type: OSLogType) -> Bool { os_log_type_enabled(logObject, type) != 0 }
+    public static var disabled: Logger { Logger(OSLog.disabled) }
+
+    // como no SDK: inline no chamador, que monta o buffer de argumentos (OSLogMessage do third_party/swift-oslog)
+    @_transparent @_optimize(none) @_semantics("oslog.requires_constant_arguments")
+    public func log(_ message: OSLogMessage) { osLogInternal(message, log: logObject, type: .default) }
+    @_transparent @_optimize(none) @_semantics("oslog.log_with_level")
+    public func log(level: OSLogType, _ message: OSLogMessage) { osLogInternal(message, log: logObject, type: level) }
+    @_transparent @_optimize(none) @_semantics("oslog.requires_constant_arguments")
+    public func trace(_ message: OSLogMessage) { osLogInternal(message, log: logObject, type: .debug) }
+    @_transparent @_optimize(none) @_semantics("oslog.requires_constant_arguments")
+    public func debug(_ message: OSLogMessage) { osLogInternal(message, log: logObject, type: .debug) }
+    @_transparent @_optimize(none) @_semantics("oslog.requires_constant_arguments")
+    public func info(_ message: OSLogMessage) { osLogInternal(message, log: logObject, type: .info) }
+    @_transparent @_optimize(none) @_semantics("oslog.requires_constant_arguments")
+    public func notice(_ message: OSLogMessage) { osLogInternal(message, log: logObject, type: .default) }
+    @_transparent @_optimize(none) @_semantics("oslog.requires_constant_arguments")
+    public func warning(_ message: OSLogMessage) { osLogInternal(message, log: logObject, type: .error) }
+    @_transparent @_optimize(none) @_semantics("oslog.requires_constant_arguments")
+    public func error(_ message: OSLogMessage) { osLogInternal(message, log: logObject, type: .error) }
+    @_transparent @_optimize(none) @_semantics("oslog.requires_constant_arguments")
+    public func critical(_ message: OSLogMessage) { osLogInternal(message, log: logObject, type: .fault) }
+    @_transparent @_optimize(none) @_semantics("oslog.requires_constant_arguments")
+    public func fault(_ message: OSLogMessage) { osLogInternal(message, log: logObject, type: .fault) }
 }
 
 // MARK: - Signposts (os/signpost.h e OSSignposter do macOS 12)

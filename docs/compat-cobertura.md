@@ -7,7 +7,7 @@ Gerado por `tools/sdk-cobertura.py` (ver [compat-geral.md](compat-geral.md)). N�
 - **Presente** = o nome está exportado no mOS. Não quer dizer que a implementação está certa nem completa.
 - **Vazio** = exportado só como corpo vazio em `sys_zerados.c`/`swiftui_imports.c`: conta como ausente.
 - Classes ObjC contam a classe, não os métodos.
-- medido em 2026-12-13 22h no build de `98f4c5bf` (worktree mOS-build-onda1, tools/build.sh, libSystem das 22:22); o merge das frentes (`c4691fc7`) não entra: o libSystem dele não liga (duplicate symbol); presença de nome exportado, não execução
+- medido em 2026-12-13 22h no build de `98f4c5bf` (worktree mOS-build-onda1, tools/build.sh, libSystem das 22:22); o merge das frentes (`c4691fc7`) e o que veio depois não entram; presença de nome exportado, não execução
 
 ## Total
 

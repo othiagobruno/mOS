@@ -43,36 +43,15 @@ certa, e os símbolos privados que os apps não deveriam usar (mas usam, por iss
 
 ## Onde estamos (revisto em 13 dez. 2026, 22h)
 
-### O `main` não liga o libSystem depois do merge das frentes
+### Build depois do merge das frentes
 
-O `main` em `c4691fc7` (merge do `claude/pend-integracao`, 132 commits das frentes) **não fecha o build**. O
-`tools/build-mac.sh --jobs 12` rodado nesse commit, numa árvore limpa, terminou com `rc=1` no link do `libSystem.mos`:
-1.113 `ld.lld: error: duplicate symbol`. A mesma API foi feita duas vezes, uma no `main` (as "ondas" de constantes e
-classes do SDK, arquivos `*_sdk.c`/`*_keys.c`) e outra numa frente. O `c4bddf23` ("uma definição só de cada api...")
-tirou parte das duplicatas, mas não estas:
+O merge do `claude/pend-integracao` (`c4691fc7`, 132 commits das frentes) tinha 1.113 `ld.lld: error: duplicate
+symbol` no link do `libSystem.mos`. A mesma API tinha sido feita no `main` (as "ondas" do SDK, arquivos
+`*_sdk.c`/`*_keys.c`) e numa frente. O `ca29dc14` (tira o `accelerate_blas_ref.c`) e o `edc1b4ef` tiraram as
+duplicatas. Para não repetir: antes de uma onda nova de API do SDK, procurar o nome no libSystem inteiro, e não só no
+arquivo do framework.
 
-| Pares de arquivos (`userland/libsystem`) | Símbolos duplicados |
-|---|---:|
-| `imageio_chaves.c` × `imageio_keys.c` (+4 com `imageio.c`) | 565 |
-| `colorsync.c` × `colorsync_consts_sdk.c` | 114 |
-| `accelerate_blas_ref.c` × `accelerate_blasref.c` | 99 |
-| `imagekit.c` × `imagekit_chaves_sdk.c` | 86 |
-| `pdfkit.c` × `pdfkit_chaves_sdk.c` | 83 |
-| `corevideo.c` × `corevideo_chaves_sdk.c` | 25 |
-| `scenekit.c` × `scenekit_consts_sdk.c` | 23 |
-| `iousbhost.c` × `iousbhost_consts_sdk.c` | 21 |
-| `ca_api_extra.c` × `ca_spi_consts.c` | 19 |
-| `modelio.c` × `modelio_consts_sdk.c` | 15 |
-| `ax_chart.c` × `classes_sdk_tab.c` | 12 |
-| `openbot_vt.c` × `vt_chaves.c`, `openbot_cm.c` × `cm_constantes.c` | 11 + 9 |
-| `corewlan.c` × `corewlan_chaves_sdk.c` | 11 |
-| `diskarb.c`, `accelerate_mais.c`/`accelerate_vdsp_resto.c`, `coreml.c`, `paravirtgfx.c`, `avmetadata.c`, `mediaplayer.c`, `iosurface.c` com o par `*_sdk.c` | 20 |
-
-Isso vem antes de qualquer frente nova: enquanto não liga, nada do merge foi medido no placar nem na VM. Ao tirar a
-duplicata, fica a versão com comportamento (o arquivo da frente, em geral) e sai a constante solta. Nos dois casos de
-`openbot_*`, a definição vai para o arquivo do framework (frente R1). Essa é a regra do R1 aplicada ao conserto.
-
-### Placar (último build que ligou: `98f4c5bf`, o `main` antes do merge)
+### Placar (`98f4c5bf`, o `main` antes do merge das frentes)
 
 Fonte: [compat-cobertura.md](compat-cobertura.md), gerado pelo `tools/sdk-cobertura.py` às 22h de 13 dez. no build de
 `98f4c5bf` (worktree `mOS-build-onda1`, `tools/build.sh`): `libSystem.mos` com 70.550 nomes e 100 dylibs reais (a
@@ -88,7 +67,7 @@ exportado, não se a função funciona.
 | O que o corpus importa da API do SDK | 4.433 / 6.802 (65,2%) | 6.802 / 6.802 (100%) |
 
 O salto do Swift vem da cadeia real dentro do build (S1) e dos overlays ligados (S2). O de C/ObjC vem das três ondas de
-API do SDK (`66e18a51`, `3520f846` e as seguintes). Os 132 commits das frentes não estão nessa medida.
+API do SDK (`66e18a51`, `3520f846` e as seguintes). Os 132 commits das frentes e os seguintes não estão nessa medida.
 
 Leitura:
 
@@ -505,8 +484,7 @@ No libSystem há 34 arquivos com nome de app (14.474 linhas medidas com `wc -l` 
 
 ## Ordem
 
-0. Fazer o `main` ligar de novo (as duplicatas da tabela em "Onde estamos"). Depois, um placar novo com os 132 commits
-   das frentes e o autoteste da VM.
+0. Placar novo num build do HEAD, com os 132 commits das frentes, e o autoteste da VM.
 1. S1 (sem o runtime Swift real nada Swift roda de verdade) e C3 (o placar em todo build).
 2. R1 em paralelo, arquivo por arquivo: é mecânico e para o crescimento do código por app.
 3. S2 + S3, depois S4.
