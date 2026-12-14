@@ -2180,9 +2180,17 @@ NATIVE(w_idle) {
 NATIVE(dom_illegal) { UNUSED_ARGS; return js_throw_err(E_TYPE, "Construtor ilegal"); }
 
 /* new Text(data) / new Comment(data) (DOM 4.11 e 4.14): nó no documento associado à janela */
+/* a janela do construtor ("current global" do WebIDL): a do protótipo do new.target, que tem o CharacterData dela */
+static js_page_t *page_of_proto(jsv thisv, js_page_t *dflt) {
+    if (!jv_isobj(thisv)) return dflt;
+    for (jsobj *o = jv_o(thisv)->proto; o; o = o->proto)
+        for (js_page_t *q = pages; q; q = q->next) if (q->realm && q->realm->p_chardata == o) return q;
+    return dflt;
+}
+
 NATIVE(chardata_ctor) {
     UNUSED_ARGS;
-    js_page_t *p = cur_page();
+    js_page_t *p = page_of_proto(thisv, cur_page());
     if (!p || !(flags & NF_NEW)) return js_throw_err(E_TYPE, "O construtor precisa de 'new'");
     jsstr *d = argc > 0 && ARG(0) != JS_UNDEF ? js_tostr(ARG(0)) : A[A_empty];
     if (!d) return JS_EXC;
@@ -3499,7 +3507,9 @@ static int node_set(jsobj *o, jsstr *k, jsv v) {
     }
     if (keyis(k, "textContent") || keyis(k, "innerText") || ((n->type == N_TEXT || n->type == N_COMMENT) && (keyis(k, "data") || keyis(k, "nodeValue")))) {
         if (n->type == N_DOC) return 1;
-        jsstr *s = jv_isnullish(v) ? A[A_empty] : js_tostr(v);
+        /* data e innerText: [LegacyNullToEmptyString] (só null vira ""); textContent e nodeValue: DOMString? */
+        bool lnull = keyis(k, "data") || keyis(k, "innerText");
+        jsstr *s = (lnull ? v == JS_NULL : jv_isnullish(v)) ? A[A_empty] : js_tostr(v);
         if (!s) return -1;
         set_text(p, n, s);
         return 1;
@@ -4535,14 +4545,36 @@ NATIVE(nd_multi) {
     int op = self->u.nat.magic;
     node_t *par = op <= 1 ? n : n->parent;
     if (!par) return JS_UNDEF;
-    node_t *ref = op == 0 ? NULL : op == 1 ? n->first : op == 2 ? n : n->next;
-    for (int i = 0; i < argc; i++) {
-        node_t *c = to_insertable(p, argv[i]);
-        if (!c) return JS_EXC;
-        if (c == ref) { ref = ref->next; }
-        TRYV(do_insert(p, par, c, ref));
+    /* DOM 4.2.6 (ParentNode/ChildNode): o irmão "viável" é procurado fora dos argumentos, antes de mexer na árvore */
+    #define IN_ARGS(x) ({ bool _in = false; for (int _i = 0; _i < argc && !_in; _i++) if (node_of(argv[_i]) == (x)) _in = true; _in; })
+    node_t *vprev = NULL, *vnext = NULL;
+    if (op == 2) { vprev = n->prev; while (vprev && IN_ARGS(vprev)) vprev = vprev->prev; }
+    if (op >= 3) { vnext = n->next; while (vnext && IN_ARGS(vnext)) vnext = vnext->next; }
+    #undef IN_ARGS
+    /* "convert nodes into a node": um só argumento vai direto; vários vão para um DocumentFragment novo */
+    node_t *node;
+    if (argc == 1) {
+        node = to_insertable(p, argv[0]);
+        if (!node) return JS_EXC;
+    } else {
+        node = new_node(doc_for(p, par), N_ELEM);
+        if (!node) return js_throw_err(E_RANGE, "sem memória");
+        node->name = "#fragment"; node->tag = T_UNKNOWN;
+        for (int i = 0; i < argc; i++) {
+            node_t *c = to_insertable(p, argv[i]);
+            if (!c) return JS_EXC;
+            TRYV(do_insert(p, node, c, NULL));
+        }
     }
-    if (op == 4) { detach(n); page_dirty(p, par); }
+    if (argc == 0) return op == 4 && n->parent ? (detach(n), page_dirty(p, par), JS_UNDEF) : JS_UNDEF;
+    node_t *ref = op == 0 ? NULL : op == 1 ? n->first : op == 2 ? (vprev ? vprev->next : par->first) : vnext;
+    if (op == 4 && n->parent == par) {   /* replaceWith: troca o filho; se ele foi para o fragmento, só insere */
+        TRYV(do_insert(p, par, node, n));
+        detach(n);
+        page_dirty(p, par);
+        return JS_UNDEF;
+    }
+    TRYV(do_insert(p, par, node, ref));
     return JS_UNDEF;
 }
 
