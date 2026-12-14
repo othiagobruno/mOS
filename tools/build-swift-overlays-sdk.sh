@@ -8,7 +8,7 @@
 # (o Foundation; só os módulos que o importam esperam por ele).
 # Saída, como no SDK da Apple (o dono do símbolo no .tbd):
 #   /usr/lib/swift/libswift{CoreAudio,CoreLocation,AVFoundation,Network,Accelerate,Spatial}.dylib
-#   /System/Library/Frameworks/{CoreMedia,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation,RealityKit,Vision,GroupActivities,ActivityKit,CoreHID,ManagedSettings,MetricKit,Speech,SoundAnalysis,TabularData,CreateML}.framework/Versions/A/<Fw>
+#   /System/Library/Frameworks/{CoreMedia,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation,RealityKit,Vision,GroupActivities,ActivityKit,CoreHID,ManagedSettings,MetricKit,Speech,SoundAnalysis,TabularData,CreateML,CoreTelephony,TelephonyMessagingKit}.framework/Versions/A/<Fw>
 # Um binário de framework no disco só entra na árvore se o carregador (kernel/compat/macho.c,
 # framework_has_libsystem_fallback) completa com o libSystem os símbolos C/ObjC que ele não tem; sem isso o app
 # perderia toda a API C do framework, então o script avisa e deixa o framework para o libSystem.
@@ -209,6 +209,19 @@ if tem_foundation && [ -f "$dest/libswiftFoundation.dylib" ]; then
         mapfile -t f < <(swift_of HealthKit)
         build_mod HealthKit -- -import-underlying-module -- "${f[@]}" &&
             link_fw HealthKit "$out/HealthKit.o" "$dest/libswiftFoundation.dylib" "$dest/libswiftUniformTypeIdentifiers.dylib"
+    fi
+    # TelephonyMessagingKit: tipos de valor, sessão e serviços SMS/MMS/RCS, como num Mac sem o serviço da operadora
+    if want TelephonyMessagingKit; then
+        mapfile -t f < <(swift_of TelephonyMessagingKit)
+        build_mod TelephonyMessagingKit -- -import-underlying-module -- "${f[@]}" &&
+            link_fw TelephonyMessagingKit "$out/TelephonyMessagingKit.o" "$dest/libswiftFoundation.dylib" "$dest/libswiftUniformTypeIdentifiers.dylib"
+    fi
+    # CoreTelephony: o CTSlicingManager em Swift; sem rede celular, as operações lançam POSIXError.ENOTSUP (o resto
+    # da API C/ObjC é do libSystem)
+    if want CoreTelephony; then
+        mapfile -t f < <(swift_of CoreTelephony)
+        build_mod CoreTelephony -- -- "${f[@]}" &&
+            link_fw CoreTelephony "$out/CoreTelephony.o" "$dest/libswiftFoundation.dylib"
     fi
     # TabularData: DataFrame, colunas, agrupamento, joins, CSV e JSON (leitura e escrita); Combine pelo
     # TopLevelDecoder/TopLevelEncoder
