@@ -619,6 +619,14 @@ static void inline_node(lay_t *L, node_t *c, lst_t *ls) {
         it->st = st;
         it->node = c;
         it->bg = L->cur_bg;
+        /* sem oportunidade de quebra antes dele quando o pai não quebra linha (white-space: nowrap/pre) */
+        {
+            style_t *ps = c->parent && c->parent->st ? c->parent->st : st;
+            int k = L->ni - 2;
+            while (k >= lines_start_idx && L->it[k].kind == IT_ANCHOR) k--;
+            int pl = k >= lines_start_idx ? L->it[k].kind : -1;
+            it->glue = (ps->ws == WS_NOWRAP || ps->ws == WS_PRE) && pl != -1 && pl != IT_BREAK;
+        }
         return;
     }
     if (is_block_level(d)) {
@@ -1001,7 +1009,7 @@ static void lines_minmax(lay_t *L, box_t *b) {
                 umax += a->maxw + ml;
             } else { uw += x->w; umax += x->w; }
             j++;
-        } while (j < b->nitems && b->items[j].glue && b->items[j].kind != IT_ATOM && b->items[j].kind != IT_BREAK && b->items[j].kind != IT_ANCHOR);
+        } while (j < b->nitems && (b->items[j].glue || b->items[j].kind == IT_ANCHOR) && b->items[j].kind != IT_BREAK && b->items[j].kind != IT_ANCHOR);
         mn = MAX(mn, uw);
         cur += pend + umax;
         pend = 0;
@@ -1435,7 +1443,7 @@ static void layout_lines(lay_t *L, box_t *lb, int x, int y, int W, style_t *cst)
             if (x2->kind == IT_ATOM) uw += atom_layout(L, x2->atom, W);
             else uw += x2->w;
             j++;
-        } while (j < n && its[j].glue && its[j].kind != IT_ATOM && its[j].kind != IT_BREAK && its[j].kind != IT_ANCHOR);
+        } while (j < n && (its[j].glue || its[j].kind == IT_ANCHOR) && its[j].kind != IT_BREAK && its[j].kind != IT_ANCHOR);
         if (C.has && C.lx + pend + uw > C.W) { finish_line(&C); pend = 0; }
         /* linha vazia estreitada por floats onde a unidade não cabe: desce até o fim do float mais próximo */
         for (int g = 0; !C.has && uw > C.W && C.W < C.bW && C.ny > C.y && g < 64; g++) { C.y = C.ny; line_band(&C); }
@@ -1474,6 +1482,8 @@ static void layout_lines(lay_t *L, box_t *lb, int x, int y, int W, style_t *cst)
             } else if (x2->kind == IT_SPACE) {
                 if (L->nf > C.lf) L->fr[L->nf - 1].sp = x2->w;
                 C.lx += x2->w;
+            } else if (x2->kind == IT_ANCHOR) {
+                if (x2->node) x2->node->ay = C.y;
             } else place_frag(&C, x2, x2->kind == IT_WORD ? x2->t : NULL, x2->kind == IT_WORD ? x2->len : 0, x2->w);
         }
         i = j;
