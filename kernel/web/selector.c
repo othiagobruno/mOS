@@ -255,7 +255,7 @@ enum {   /* pseudo-classes */
     P_FIRST_CHILD, P_LAST_CHILD, P_ONLY_CHILD, P_FIRST_OF_TYPE, P_LAST_OF_TYPE, P_ONLY_OF_TYPE, P_ROOT, P_SCOPE,
     P_EMPTY, P_LINK, P_CHECKED, P_DISABLED, P_ENABLED, P_REQUIRED, P_OPTIONAL, P_READ_ONLY, P_READ_WRITE,
     P_PLACEHOLDER_SHOWN, P_DEFAULT, P_INDETERMINATE, P_FOCUS, P_FOCUS_WITHIN, P_DEFINED, P_POPOVER_OPEN, P_OPEN,
-    P_LANG, P_DIR, P_TARGET, P_HOST, P_MODAL, P_VALID, P_INVALID
+    P_LANG, P_DIR, P_TARGET, P_HOST, P_MODAL, P_VALID, P_INVALID, P_HEADING
 };
 
 typedef struct sel_cx sel_cx;
@@ -412,7 +412,7 @@ static const struct { const char *n; u8 pc; } pclass[] = {
     {"indeterminate", P_INDETERMINATE}, {"focus", P_FOCUS}, {"focus-visible", P_FOCUS},
     {"focus-within", P_FOCUS_WITHIN}, {"defined", P_DEFINED}, {"popover-open", P_POPOVER_OPEN}, {"open", P_OPEN},
     {"target", P_TARGET}, {"target-within", P_NEVER}, {"host", P_HOST}, {"modal", P_MODAL},
-    {"hover", P_NEVER}, {"active", P_NEVER}, {"fullscreen", P_NEVER}, {"picture-in-picture", P_NEVER},
+    {"heading", P_HEADING}, {"hover", P_NEVER}, {"active", P_NEVER}, {"fullscreen", P_NEVER}, {"picture-in-picture", P_NEVER},
     {"valid", P_VALID}, {"invalid", P_INVALID}, {"user-valid", P_NEVER}, {"user-invalid", P_NEVER},
     {"in-range", P_NEVER}, {"out-of-range", P_NEVER}, {"autofill", P_NEVER}, {"-webkit-autofill", P_NEVER},
     {"playing", P_NEVER}, {"paused", P_NEVER}, {"seeking", P_NEVER}, {"buffering", P_NEVER}, {"stalled", P_NEVER},
@@ -537,6 +537,22 @@ static bool parse_pseudo(parser_t *P, svec_t *sv, bool *pelem) {
         s->pc = P_LANG;
         s->name = sb8_str(&b);
         return true;
+    }
+    if (ascii_ieq(nm, "heading")) {
+        /* :heading(inteiros): os níveis aceitos viram bits em a (Selectors 5, 14.1) */
+        s->pc = P_HEADING;
+        s->a = 1;   /* bit 0: tem lista (mesmo que nenhum nível exista, como :heading(7)) */
+        for (;;) {
+            skip_ws(P);
+            tok_t *u = pk(P);
+            if (u->t != T_NUM || !u->isint || u->sign) return false;
+            if (u->num >= 1 && u->num <= 6) s->a |= 1 << (int)u->num;
+            P->i++;
+            skip_ws(P);
+            if (pk(P)->t == T_COMMA) { P->i++; continue; }
+            break;
+        }
+        return closes(P, T_RPAR);
     }
     if (ascii_ieq(nm, "dir")) {
         skip_ws(P);
@@ -1077,13 +1093,71 @@ static bool lang_match(node_t *n, const char *list) {
     return false;
 }
 
+static const char *ctrl_value(node_t *n);
+/* classe bidi forte de um ponto de código: 1 R/AL, -1 L, 0 fraco/neutro (aproximação dos blocos do Unicode) */
+static int bidi_strong(u32 c) {
+    if ((c >= 0x0590 && c <= 0x08FF) || (c >= 0xFB1D && c <= 0xFDFF) || (c >= 0xFE70 && c <= 0xFEFF) ||
+        (c >= 0x10800 && c <= 0x10FFF) || (c >= 0x1E800 && c <= 0x1EFFF)) return 1;
+    if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) return -1;
+    if (c < 0xC0 || c == 0xD7 || c == 0xF7) return 0;
+    if ((c >= 0x2000 && c <= 0x2BFF) || (c >= 0x3000 && c <= 0x303F) || (c >= 0xFE00 && c <= 0xFE6F) ||
+        (c >= 0xFF00 && c <= 0xFF20) || (c >= 0x0300 && c <= 0x036F) || (c >= 0x1F000 && c <= 0x1FAFF)) return 0;
+    return -1;
+}
+/* a primeira letra forte de um texto UTF-8: 1 rtl, -1 ltr, 0 nenhuma */
+static int text_dir(const char *t) {
+    const u8 *p = (const u8 *)t;
+    while (p && *p) {
+        u32 c = *p++;
+        if (c >= 0xC0) {
+            int k = c >= 0xF0 ? 3 : c >= 0xE0 ? 2 : 1;
+            c &= 0x3F >> k;
+            while (k-- && (*p & 0xC0) == 0x80) c = (c << 6) | (*p++ & 0x3F);
+        }
+        int d = bidi_strong(c);
+        if (d) return d;
+    }
+    return 0;
+}
+/* direcionalidade automática (HTML 3.2.6.4): o primeiro caractere forte dos textos descendentes, pulando bdi,
+   script, style, textarea e os elementos com dir próprio */
+static int auto_dir(node_t *n) {
+    if (!n->ns && n->tag == T_TEXTAREA) return text_dir(ctrl_value(n));
+    if (!n->ns && n->tag == T_INPUT) {
+        /* só os tipos cujo valor é texto usam o valor; os outros (date, number, radio...) ficam ltr */
+        static const char *const vt[] = { "text", "search", "tel", "url", "email", "password", "submit", "reset", "button", "hidden" };
+        const char *t = node_attr(n, "type");
+        bool txt = !t || !*t;
+        for (u32 i = 0; !txt && i < ARRAY_LEN(vt); i++) txt = ascii_ieq(t, vt[i]);
+        if (!txt) { bool known = false; static const char *const ot[] = { "date", "time", "number", "range", "color", "checkbox",
+            "radio", "image", "file", "month", "week", "datetime-local" };
+            for (u32 i = 0; i < ARRAY_LEN(ot); i++) known |= ascii_ieq(t, ot[i]);
+            txt = !known;   /* tipo inválido vale text */ }
+        return txt ? text_dir(ctrl_value(n)) : -1;
+    }
+    for (node_t *q = n->first; q;) {
+        bool skip = false;
+        if (q->type == N_TEXT) { int d = text_dir(q->text); if (d) return d; }
+        else if (q->type == N_ELEM)
+            skip = (!q->ns && (q->tag == T_SCRIPT || q->tag == T_STYLE || q->tag == T_TEXTAREA || !strcmp(q->name, "bdi"))) ||
+                   node_attr(q, "dir");
+        if (q->type == N_ELEM && !skip && q->first) { q = q->first; continue; }
+        while (q && q != n && !q->next) q = q->parent;
+        if (!q || q == n) break;
+        q = q->next;
+    }
+    return 0;
+}
 static bool is_rtl(node_t *n) {
     for (node_t *a = n; a; a = a->parent) {
-        if (a->type != N_ELEM) continue;
+        if (a->type != N_ELEM) return false;
         const char *d = node_attr(a, "dir");
-        if (!d) continue;
-        if (ascii_ieq(d, "rtl")) return true;
-        if (ascii_ieq(d, "ltr")) return false;
+        if (d && ascii_ieq(d, "rtl")) return true;
+        if (d && ascii_ieq(d, "ltr")) return false;
+        bool bdi = !a->ns && a->name && !strcmp(a->name, "bdi");
+        if ((d && ascii_ieq(d, "auto")) || (!d && bdi) || (d && bdi && !ascii_ieq(d, "ltr") && !ascii_ieq(d, "rtl")))
+            return auto_dir(a) > 0;
+        if (!d && !a->ns && a->tag == T_INPUT) { const char *t = node_attr(a, "type"); if (t && ascii_ieq(t, "tel")) return false; }
     }
     return false;
 }
@@ -1248,6 +1322,10 @@ static bool match_simple(const simple_t *s, node_t *n, const sel_ctx *c) {
     case P_OPEN: return !n->ns && (n->tag == T_DETAILS || n->tag == T_DIALOG) && node_attr(n, "open");
     case P_MODAL: return false;
     case P_LANG: return lang_match(n, s->name);
+    case P_HEADING: {
+        if (n->ns || !n->name || (n->name[0] != 'h' && n->name[0] != 'H') || n->name[1] < '1' || n->name[1] > '6' || n->name[2]) return false;
+        return !s->a || (s->a & (1 << (n->name[1] - '0')));
+    }
     case P_DIR: return !strcmp(s->name, "rtl") ? is_rtl(n) : !strcmp(s->name, "ltr") ? !is_rtl(n) : false;
     case P_TARGET: return c->target && n == c->target;
     case P_VALID: case P_INVALID: {
