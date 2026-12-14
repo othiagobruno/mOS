@@ -50,18 +50,17 @@ final public class USDPlayer {
     internal var _imagens: [TextureID: CGImage] = [:]
     internal var _cores: [MaterialID: _USDSuperficie] = [:]
 
-    internal init(_palco: USDStage, familia: MTLGPUFamily) {
-        self._palco = _palco
-        self._familia = familia
-    }
-
-    convenience public init(stage: USDStage) {
-        self.init(_palco: stage, familia: .apple1)
+    // no SDK os dois são convenience; aqui são designados (o mesmo nome de ABI), para emitir também o ponto de entrada
+    // de inicialização que o SDK exporta
+    public init(stage: USDStage) {
+        self._palco = stage
+        self._familia = .apple1
     }
 
     /// a família da GPU só escolhe formatos no macOS; o mOS entrega sempre RGBA8 e índices uint32
-    convenience public init(stage: USDStage, gpuFamily: MTLGPUFamily) {
-        self.init(_palco: stage, familia: gpuFamily)
+    public init(stage: USDStage, gpuFamily: MTLGPUFamily) {
+        self._palco = stage
+        self._familia = gpuFamily
     }
 
     deinit {}
@@ -597,6 +596,7 @@ internal struct _USDSuperficie {
     var opacidade: Float = 1
 }
 
+@available(macOS 27.0, macCatalyst 27.0, iOS 27.0, visionOS 27.0, tvOS 27.0, *)
 internal struct _USDExtrator {
     let palco: USDStage
     let tempo: USDStage.TimeCode
@@ -1018,14 +1018,14 @@ internal struct _USDExtrator {
         let a = ap.authoredPath
         if a.hasPrefix("/") { return a }
         guard let raiz = palco.rootLayer.resolvedPath?.string else { return a }
-        let dir = (raiz as NSString).deletingLastPathComponent
         let rel = a.hasPrefix("./") ? String(a.dropFirst(2)) : a
-        return (dir as NSString).appendingPathComponent(rel)
+        return URL(fileURLWithPath: raiz).deletingLastPathComponent().appendingPathComponent(rel).path
     }
 }
 
 // MARK: - imagens
 
+@available(macOS 27.0, macCatalyst 27.0, iOS 27.0, visionOS 27.0, tvOS 27.0, *)
 internal enum _USDImagem {
     static func decodificar(_ dados: Data) -> CGImage? {
         guard let fonte = CGImageSourceCreateWithData(dados as CFData, nil) else { return nil }
@@ -1043,17 +1043,16 @@ internal enum _USDImagem {
     }
 
     /// RGBA8 sRGB, linhas de cima para baixo, um nível de mipmap
-    @available(macOS 27.0, macCatalyst 27.0, iOS 27.0, visionOS 27.0, tvOS 27.0, *)
     static func dados(id: USDPlayer.TextureID, caminho: String, imagem: CGImage) -> USDPlayer.TextureData {
         let w = imagem.width, h = imagem.height
         var bytes = Data(count: w * h * 4)
         bytes.withUnsafeMutableBytes { (b: UnsafeMutableRawBufferPointer) in
-            guard let ctx = CGContext(data: b.baseAddress, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-                                      space: CGColorSpaceCreateDeviceRGB(),
-                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
-            ctx.draw(imagem, in: CGRect(x: 0, y: 0, width: w, height: h))
+            // 1 = kCGImageAlphaPremultipliedLast, ordem de bytes padrão: R, G, B, A na memória
+            guard let ctx = USDRKMOSCGBitmapContextCreate(b.baseAddress, w, h, 8, w * 4,
+                                                          USDRKMOSCGColorSpaceCreateDeviceRGB(), 1) else { return }
+            ctx.draw(imagem, in: CGRect(x: 0, y: 0, width: Double(w), height: Double(h)))
         }
-        let descritor = LowLevelTexture.Descriptor(textureType: .type2D, pixelFormat: .rgba8Unorm_srgb, width: w,
+        let descritor = LowLevelTexture.Descriptor(textureType: .type2D, pixelFormat: .rgba8Unorm_sRGB, width: w,
                                                    height: h, depth: 1, mipmapLevelCount: 1, arrayLength: 1,
                                                    textureUsage: .shaderRead)
         return USDPlayer.TextureData(id: id, assetPath: caminho, descriptor: descritor,

@@ -8,7 +8,7 @@
 # (o Foundation; só os módulos que o importam esperam por ele).
 # Saída, como no SDK da Apple (o dono do símbolo no .tbd):
 #   /usr/lib/swift/libswift{CoreAudio,CoreLocation,AVFoundation,Network,Accelerate,Spatial,ARKit,AppleArchive}.dylib
-#   /System/Library/Frameworks/{CoreMedia,CoreVideo,ImageIO,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation,RealityKit,Vision,GroupActivities,ActivityKit,CoreHID,ManagedSettings,MetricKit,Speech,SoundAnalysis,TabularData,CreateML,CreateMLComponents,CoreTelephony,TelephonyMessagingKit,DeviceActivity,ImmersiveMediaSupport,SensitiveContentAnalysis,ManagedAppDistribution,CoreML,AVFAudio,MusicUnderstanding,USDKit,WorkoutKit,WiFiAware,GameController,SensorKit,CoreSpotlight,DataDetection,NetworkExtension,DockKit,Cinematic,MatterSupport,PermissionKit,BackgroundAssets,ColorSync,VideoSubscriberAccount}.framework/Versions/A/<Fw>
+#   /System/Library/Frameworks/{CoreMedia,CoreVideo,ImageIO,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation,RealityKit,Vision,GroupActivities,ActivityKit,CoreHID,ManagedSettings,MetricKit,Speech,SoundAnalysis,TabularData,CreateML,CreateMLComponents,CoreTelephony,TelephonyMessagingKit,DeviceActivity,ImmersiveMediaSupport,SensitiveContentAnalysis,ManagedAppDistribution,CoreML,AVFAudio,MusicUnderstanding,USDKit,WorkoutKit,WiFiAware,GameController,SensorKit,CoreSpotlight,DataDetection,NetworkExtension,DockKit,Cinematic,MatterSupport,PermissionKit,BackgroundAssets,ColorSync,VideoSubscriberAccount,_USDKit_RealityKit}.framework/Versions/A/<Fw>
 # Um binário de framework no disco só entra na árvore se o carregador (kernel/compat/macho.c,
 # framework_has_libsystem_fallback) completa com o libSystem os símbolos C/ObjC que ele não tem; sem isso o app
 # perderia toda a API C do framework, então o script avisa e deixa o framework para o libSystem.
@@ -392,9 +392,11 @@ if tem_foundation && [ -f "$dest/libswiftFoundation.dylib" ]; then
     # devolve false. Usa o Combine (ObservableObject/@Published) e o CoreGraphics (CGImage)
     if want GroupActivities; then
         mapfile -t f < <(swift_of GroupActivities)
-        ga_libs=("$dest/libswiftFoundation.dylib")
+        # o SpatialTemplate importa o Spatial (e o simd: -D__CLANG_TGMATH_H, como o Vision abaixo)
+        ga_libs=("$dest/libswiftFoundation.dylib" "$dest/libswiftSpatial.dylib" "$dest/libswiftsimd.dylib")
         [ -e "$out/Combine.dylib" ] && ga_libs+=("$out/Combine.dylib")
-        build_mod GroupActivities -- -import-underlying-module -- "${f[@]}" &&
+        [ -f "$dest/libswiftObservation.dylib" ] && ga_libs+=("$dest/libswiftObservation.dylib")
+        build_mod GroupActivities -- -import-underlying-module -Xcc -D__CLANG_TGMATH_H -- "${f[@]}" &&
             link_fw GroupActivities "$out/GroupActivities.o" "${ga_libs[@]}"
     fi
     # -D__CLANG_TGMATH_H (Vision, RealityFoundation): quem importa o simd traria o <tgmath.h> do clang (resource-dir)
@@ -566,6 +568,15 @@ if tem_foundation && [ -f "$dest/libswiftFoundation.dylib" ]; then
         build_mod USDKit -- -Xcc -D__CLANG_TGMATH_H -- "${f[@]}" &&
             link_fw USDKit "$out/USDKit.o" "$dest/libswiftFoundation.dylib" "$dest/libswiftSystem.dylib" \
                 "$dest/libswiftUniformTypeIdentifiers.dylib" "$dest/libswiftSpatial.dylib" "$dest/libswiftsimd.dylib"
+    fi
+    # _USDKit_RealityKit: USDPlayer (malhas, materiais, texturas e skinning do palco do USDKit prontos para o
+    # LowLevelMesh/LowLevelTexture) e USDStageComponent; depois do USDKit, do RealityKit e do ImageIO
+    if want _USDKit_RealityKit; then
+        mapfile -t f < <(swift_of _USDKit_RealityKit)
+        build_mod _USDKit_RealityKit -- -import-underlying-module -Xcc -D__CLANG_TGMATH_H -- "${f[@]}" &&
+            link_fw _USDKit_RealityKit "$out/_USDKit_RealityKit.o" "$out/RealityFoundation.dylib" "$out/RealityKit.dylib" \
+                "$out/USDKit.dylib" "$out/ImageIO.dylib" "$dest/libswiftFoundation.dylib" \
+                "$dest/libswiftSpatial.dylib" "$dest/libswiftsimd.dylib"
     fi
     # AVFAudio: AVReadOnlyAudioPCMBuffer, os ChannelData com Span e as extensões Swift de arquivo, tap e nós
     if want AVFAudio; then

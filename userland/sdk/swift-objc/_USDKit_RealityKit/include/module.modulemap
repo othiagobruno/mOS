@@ -1,0 +1,4 @@
+module _USDKit_RealityKit [system] [extern_c] {
+    header "_USDKit_RealityKit_mos.h"
+    export *
+}

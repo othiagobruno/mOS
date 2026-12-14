@@ -10,7 +10,7 @@ public import Foundation
 public import RealityKit
 @_spi(RealityKit) public import RealityFoundation
 public import Spatial
-public import USDKit
+@_exported public import USDKit
 public import simd
 import CoreGraphics
 
@@ -259,7 +259,9 @@ internal struct _USDEspacoDoPrim: CoordinateSpace3DFloat {
             raiz.addChild(filho)
             est.filhos.append(filho)
         }
-        let resultado = USDStageComponent.RenderResult(status: erros.isEmpty ? .completed : .failed, errors: erros)
+        // falha quando havia malhas e nenhuma virou entidade; erros parciais (uma textura, um prim) vêm junto com completed
+        let falhou = !erros.isEmpty && est.filhos.isEmpty
+        let resultado = USDStageComponent.RenderResult(status: falhou ? .failed : .completed, errors: erros)
         est.tempo = tempo
         est.resultado = resultado
         var c = componente
