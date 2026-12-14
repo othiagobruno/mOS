@@ -156,7 +156,7 @@ class Mos:
             return True
         fim = time.time() + timeout
         while True:
-            ws = [w for w in self.janelas() if bate(w) and not w.get("aba_oculta")]
+            ws = [w for w in self.janelas() if bate(w) and not w.get("aba_oculta") and not w.get("fechando")]
             if sumir and not ws:
                 return {"ok": True}
             if not sumir and ws:
@@ -596,7 +596,7 @@ def smoke(mos, nome, argv):
             w = None
             while time.time() < fim and not w:
                 w = next((j for j in mos.janelas() if j["id"] not in antes and j["exec"] == a["exec"]
-                          and not j.get("aba_oculta")), None)
+                          and not j.get("aba_oculta") and not j.get("fechando")), None)
                 if not w:
                     time.sleep(0.05)
             if not w:
@@ -620,7 +620,7 @@ def smoke(mos, nome, argv):
                 item["forcado"] = True
                 if not sumiu.get("ok"):
                     item["nao_fechou"] = True
-        time.sleep(0.1)                        # o serial do QEMU chega ao arquivo um pouco depois
+        time.sleep(0.05)                       # o serial do QEMU chega ao arquivo um pouco depois
         if os.path.exists(log):
             with open(log, "rb") as f:
                 f.seek(pos)

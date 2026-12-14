@@ -136,9 +136,9 @@ static void o_window(window_t *w, window_t *foc) {
     o_rect("quadro", rect_make(w->x, w->y, w->w, w->h));
     o_raw(",");
     o_rect("conteudo", wm_content_rect(w));
-    o_fmt(",\"foco\":%s,\"visivel\":%s,\"minimizada\":%s,\"tela_cheia\":%s,\"nivel\":%d,\"aba_oculta\":%s}",
-          w == foc ? "true" : "false", w->visible ? "true" : "false", w->minimized ? "true" : "false",
-          w->fullscreen ? "true" : "false", w->level, w->tab_hidden ? "true" : "false");
+    o_fmt(",\"foco\":%s,\"visivel\":%s,\"minimizada\":%s,\"tela_cheia\":%s,\"nivel\":%d,\"aba_oculta\":%s,"
+          "\"fechando\":%s}", w == foc ? "true" : "false", w->visible ? "true" : "false", w->minimized ? "true" : "false",
+          w->fullscreen ? "true" : "false", w->level, w->tab_hidden ? "true" : "false", w->closing ? "true" : "false");
 }
 
 /* (x, y) do comando → tela: id 0 = coordenadas de tela; senão, relativas ao conteúdo da janela */

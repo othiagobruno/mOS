@@ -36,6 +36,8 @@ def rodar(argv, nome):
         code = e.code if isinstance(e.code, int) else (0 if e.code is None else 1)
     finally:
         sys.argv = velho
+    if code != 0:                              # a conexão pode ter morrido com a VM: a próxima chamada reconecta
+        mosctl.soltar(nome)
     saida = buf.getvalue().strip()
     linhas = [l for l in saida.splitlines() if l.strip()]
     try:
@@ -110,6 +112,20 @@ FERRAMENTAS = [
                "tela. Devolve a imagem PNG e o caminho do arquivo.",
                {"janela": {"type": "integer", "description": "id da janela para recortar (omitido: tela inteira)"},
                 "arquivo": {"type": "string", "description": "onde gravar (padrão: build/harness/capturas/)"}}),
+    ferramenta("mos_ax",
+               "Árvore de controles de uma janela, lida na pintura: cada controle clicável (id, x, y, w, h no "
+               "CONTEÚDO, como em mos_clicar, e o texto dentro dele) e os textos soltos com a posição. Use para achar "
+               "botões e conferir o que a janela mostra sem precisar de captura.",
+               {"janela": {"type": "integer", "description": "id da janela (de mos_janelas)"}}, ["janela"]),
+    ferramenta("mos_tocar", "Clica no controle (ou texto) da janela cujo rótulo é o texto dado: igual primeiro, "
+               "depois contendo, sem diferenciar maiúsculas. Faz o ax e o clique numa chamada.",
+               {"janela": {"type": "integer"}, "texto": {"type": "string"},
+                "modo": {"type": "string", "enum": ["simples", "direito", "duplo"]}}, ["janela", "texto"]),
+    ferramenta("mos_smoke", "Smoke test dos apps do sistema: abre cada um, espera a janela, lê a árvore de controles, "
+               "procura falhas no serial (appguard, pânico, SIGSEGV) e fecha. Devolve o placar e os problemas.",
+               {"apps": {"type": "string", "description": "só estes (exec ou nome, separados por vírgula)"},
+                "pular": {"type": "string"}, "timeout": {"type": "number", "description": "s para a janela (8)"},
+                "capturas": {"type": "string", "description": "pasta para um PNG por app"}}),
     ferramenta("mos_serial", "O fim do log serial da VM (procure appguard, pânico, SIGSEGV, dyld).",
                {"linhas": {"type": "integer", "description": "padrão 40"}, "grep": {"type": "string"}}),
     ferramenta("mos_roteiro", "Roda vários passos do mosctl, um por linha (abrir, esperar, clicar, tecla, texto, "
@@ -150,6 +166,17 @@ def chamar(nome_ferr, a):
         argv = ["arrastar"] + [str(a[k]) for k in ("janela", "x1", "y1", "x2", "y2")]
     elif nome_ferr == "mos_rolar":
         argv = ["rolar"] + [str(a[k]) for k in ("janela", "x", "y", "n")]
+    elif nome_ferr == "mos_ax":
+        argv = ["ax", str(a["janela"])]
+    elif nome_ferr == "mos_tocar":
+        argv = ["tocar", str(a["janela"]), a["texto"]] + ({"direito": ["--direito"], "duplo": ["--duplo"]}.get(a.get("modo"), []))
+    elif nome_ferr == "mos_smoke":
+        argv = ["smoke"]
+        for k in ("apps", "pular", "capturas"):
+            if a.get(k):
+                argv += [f"--{k}", a[k]]
+        if a.get("timeout"):
+            argv += ["--timeout", str(a["timeout"])]
     elif nome_ferr == "mos_tecla":
         argv = ["tecla", a["combo"]]
     elif nome_ferr == "mos_texto":

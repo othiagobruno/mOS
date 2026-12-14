@@ -159,7 +159,12 @@ open class NSHostingView<Content>: NSView where Content: View {
         register(forDraggedTypes: _MOSPasteboardArrasto.tiposRegistrados)
     }
 
-    open override var isFlipped: Bool { true }
+    /// Invertida como no SwiftUI da Apple (origem no topo). O setter existe porque o SDK o declara; o mOS guarda o valor.
+    private var _mosInvertida = true
+    open override var isFlipped: Bool {
+        get { _mosInvertida }
+        set { _mosInvertida = newValue }
+    }
 
     // destino de arrasto (NSDraggingDestination): os alvos são as views com onDrop/dropDestination
     // (MOSDragDrop.swift); o ponto vai para as coordenadas desta view, que são as `.global` do grafo

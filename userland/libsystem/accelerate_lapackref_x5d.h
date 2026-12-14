@@ -58,27 +58,6 @@ static double x5_fro(long m, long n, const cd *A, long lda, int cplx) {
     for (long j = 0; j < n; j++) x5_lassq(m, &A[j * lda], 1, cplx, &s, &q);
     return s * sqrt(q);
 }
-/* xLASCL: tipo 'G' cheia, 'U' triangular superior, 'H' Hessenberg superior */
-static void x5_lascl(int tipo, double cfrom, double cto, long m, long n, cd *A, long lda) {
-    double smlnum = SFMIN, bignum = 1 / smlnum, cfromc = cfrom, ctoc = cto, mul;
-    int done;
-    if (m <= 0 || n <= 0) return;
-    do {
-        double cfrom1 = cfromc * smlnum, cto1;
-        if (cfrom1 == cfromc) { mul = ctoc / cfromc; done = 1; }
-        else {
-            cto1 = ctoc / bignum;
-            if (cto1 == ctoc) { mul = ctoc; done = 1; cfromc = 1; }
-            else if (fabs(cfrom1) > fabs(ctoc) && ctoc != 0) { mul = smlnum; done = 0; cfromc = cfrom1; }
-            else if (fabs(cto1) > fabs(cfromc)) { mul = bignum; done = 0; ctoc = cto1; }
-            else { mul = ctoc / cfromc; done = 1; if (mul == 1) return; }
-        }
-        for (long j = 0; j < n; j++) {
-            long i1 = tipo == 'U' ? MIN(j + 1, m) : tipo == 'H' ? MIN(j + 2, m) : m;
-            for (long i = 0; i < i1; i++) A[i + j * lda] = csc(mul, A[i + j * lda]);
-        }
-    } while (!done);
-}
 static cd x5_cj(int cplx, cd a) { return cplx ? ccj(a) : a; }
 
 /* ---------------------------------------------------------------- xGETC2 / xGESC2 (pivôs base 0) */
