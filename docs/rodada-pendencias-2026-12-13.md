@@ -136,7 +136,11 @@ O que foi medido na `main` (`19a48cc0`, `build/frentes/pend`):
   completo seguinte terminou com `exit=0`. O `verificar-imagem-apps` deu ok, e o `verificar-imagem-arm64` deu 106
   bibliotecas e 0 problemas.
 - **VM pelo harness** (`tools/mosctl.py`, QEMU/TCG, snapshot): `smoke` com 51 apps do sistema, 48 abriram janela.
-  Pré-Visualização, Instalar mOS e Captura de Tela não abriram janela no prazo; a causa não foi investigada. O serial
+  Pré-Visualização, Instalar mOS e Captura de Tela não abriram janela no prazo. Depois, abri os três um a um
+  na VM do harness, e nenhum é falha do app; o `smoke` é que espera uma janela própria. A Pré-Visualização sem
+  documento abre o Arquivos na pasta Imagens, que está vazia na imagem de teste (`kernel/apps/preview.c:391`). O
+  Instalar mOS fora da mídia Live só mostra uma notificação (`kernel/ui/setup.c:1320`). A Captura de Tela mostra a
+  barra de captura e sai, sem janela (`kernel/apps/utilitarios.c:8`). O serial
   não teve linha de appguard, pânico nem SIGSEGV.
 - **Não rodou:** o KVO Swift, o libedit, o locale e os requisitos de assinatura dentro da VM ou num app de terceiros;
   o overlay arm64 com o `#Predicate`.
