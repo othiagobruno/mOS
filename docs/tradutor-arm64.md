@@ -737,6 +737,50 @@ Rodada de 2026-12-14, noite (frente vscode-spin; o VS Code arm64 parado sem jane
 - **Não executado:** uma entrada de 4 KiB vinda de um processo x86_64 para um arm64 (o resto zerado da página guest
   só tem teste de host); a OOL de `mach_msg` recebida por um processo arm64 com conferência de endereço (só passou
   pelo boot do VS Code); a queda com `rsp` ímpar e a saída com código 1 acima; WHPX/KVM; o build completo.
+- **A queda com `rsp` ímpar (2026-12-14, frente sinal64).** O `rsp` 0x400041304869 fica 0x4869 bytes **acima** do
+  topo da pilha do host da thread principal: `A64RT_BASE` + 1372 KiB, arredondado a `A64RT_HSTACK`, dá a pilha
+  0x400041200000-0x400041300000, e acima dela não há página. O kernel (`sig_deliver`, `kernel/proc/process.c`) põe o
+  quadro em `rsp - 128`, porque o tratador do host não tem `SA_ONSTACK`, e a cópia falha. Então o `rsp` já estava
+  errado antes da falta, e o tratador nunca rodou. O serial não diz o `rip`. Achei o caminho que deixa o `rsp`
+  assim lendo o código: o `a64_jit_unwind` (o `rt_host_signal`, `userland/a64rt/sig.c`) volta ao `g_exit` pelo
+  `t->saved_rsp`, e esse campo só era zerado no abort e no fork. Depois que o `J.enter` devolvia, o `jit_loop` seguia
+  na mesma pilha: sonda do pc, tradução, invalidação, `process_pending` e interpretador. Uma falta ali, com
+  `in_guest`, como um desvio para página ausente, desenrolava para um quadro já reusado. O `g_exit` tirava da pilha
+  registradores salvos e um endereço de retorno de outras chamadas, e a thread seguia com lixo em `rbx`, `rbp`,
+  `r12`-`r15` e no `rip`. Não houve repetição com diagnóstico do `rip` da falta original, então essa ligação com o
+  serial do caso é inferida, não medida.
+- **Correção (`1aff33db`, `userland/a64/jit_core.c`):** `t->saved_rsp = 0` logo depois do `J.enter`. Fora do código
+  gerado, a falta sai pelo `a64_jit_abort` e pelo longjmp do laço (`rt_run_thread`). O guest recebe SIGSEGV com
+  pc = alvo, como no interpretador. Uma falta no código gerado ou num helper chamado por ele continua desenrolando.
+- **Teste de host:** o `tools/a64host.c` ganhou `A64HOST_UNWIND=1`. Nesse modo, a falta é tratada como no a64rt
+  (`a64_jit_unwind`, contexto alterado, `a64_jit_run` devolve STOP), com os 128 bytes abaixo do `rsp` da falta
+  sobrescritos. Um desenrolar para baixo do `rsp` da falta sai com 6. O `a64host-testes.sh` roda os testes de FAULT
+  (139) uma quarta vez nesse modo e exige a mesma saída do interpretador. Há um teste novo, `jit_pc_ausente`
+  (`br` para 0x1000): com o `jit_core.c` anterior, sai 6; com a correção, sai 139, igual ao interpretador.
+  `a64host-testes.sh` deu **73/73** no Mac (harness x86_64 no Rosetta 2).
+- **Na VM** (QEMU/TCG, `--smp 2 --mem 4096`, a frio; kernel do `build-rapido.sh` sobre a ESP da frente `pend`; o
+  `apps.img` de `build/frentes/compat/out/vm-vscode`; o `a64rt.mos` novo mandado por `mosctl.py enviar`), em duas
+  rodadas, `sem pilha para entregar` **não apareceu**, e nenhuma linha `a64rt:` saiu no serial. O caminho foi o
+  mesmo das rodadas de antes: JavaScript (`ERR_MODULE_NOT_FOUND` de `@vscode/policy-watcher`), GPU e o serviço de
+  rede reiniciado. Rodada 1: quatro `Network service crashed` (o quarto aos ~18 min, depois do ponto da queda
+  antiga) e os avisos do Dawn (`GetDeviceIORegistryPCIInfo failed`, `Failed to find vendor id`). Aos ~18,5 min, o
+  `Code` terminou **sem linha de sinal nem de falta** no serial, e o último helper de rede saiu com `No rendezvous
+  client, terminating process (parent died?)`. Rodada 2: kernel com o `3ca24c3f` (abrir `--env`), aberto com
+  `VSCODE_ASAR_TRACE=1` e `ELECTRON_ENABLE_LOGGING=1`. Houve três `Network service crashed`, e aos ~19 min o
+  `Code Helper (pid 7) encerrado pelo sinal 15` (GPU), depois dos avisos do Dawn. Em seguida o `Code` sumiu, também
+  sem linha. Nas duas rodadas nenhuma janela do Code apareceu. Com duas rodadas de cada lado, o fim de agora é o
+  mesmo da rodada 2 de antes da correção. Que a queda com `rsp` ímpar acabou, só um número maior de rodadas diria.
+  O rastreio do asar, rodada 2:
+  `[asar-resolve] tracing enabled (node 24.22.1); resourcesPath=/Volumes/MOS-APPS/Aplicativos/Visual Studio
+  Code.app/Contents/Resources/app`, `[asar-resolve] resolve "@vscode/policy-watcher" from "file:///.../Resources/app/out/mainImpl.js"`,
+  `[asar-resolve]   default -> <none> (Cannot find package '@vscode/policy-watcher' ...)` e
+  `[asar-resolve]   archive: package "@vscode/policy-watcher" NOT in archive -> throw`. Repare que o `resourcesPath`
+  termina em `/app`; no macOS ele é `Contents/Resources`. Não investigado. Logs: `scratchpad/sinal64/serial-r1.log` e
+  `serial-r2.log`, fora do repositório.
+- **Não executado:** a comparação em x86_64 do mesmo `require`, porque o bundle do `apps.img` só tem arm64 (o
+  carregador escolheu o tradutor sem `arm64 pedido`); a causa da saída silenciosa do `Code` aos ~18-19 min e do
+  sinal 15 no processo de GPU; `SA_ONSTACK` com uma pilha de sinal do host no a64rt, que daria o `rip` de uma queda
+  como esta; WHPX/KVM; o build completo.
 - **Não executado:** teste de host que reproduza a inversão (os harnesses do host têm escalonador justo; o caso só
   aparece no escalonador do mOS); comparação com o interpretador (motor 0) nesta situação, porque o laço não é de código
   do guest; WHPX/KVM; a leitura do QoS da thread que segurava a trava (o despejo não imprime); `a64csuite` e os testes
