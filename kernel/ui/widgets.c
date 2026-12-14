@@ -133,7 +133,8 @@ void ui_tool_group(ui_t *u, rect_t r) {
 static void draw_tool(ui_t *u, rect_t r, bool held, bool enabled) {
     ui_tool_group(u, r);
     bool hover = enabled && ui_hit(u, r);
-    if (held || hover) gfx_round_rect(u->s, r.x + 2, r.y + 2, r.w - 4, r.h - 4, (r.h - 4) / 2.0f, T.dark ? RGBA(255, 255, 255, held ? 40 : 20) : RGBA(0, 0, 0, held ? 30 : 12));
+    /* kit do macOS 27 (Toolbars): grupo de 36 pt em cápsula com botões de 28 pt afastados 4 pt */
+    if (held || hover) gfx_round_rect(u->s, r.x + 4, r.y + 4, r.w - 8, r.h - 8, (r.h - 8) / 2.0f, T.dark ? RGBA(255, 255, 255, held ? 40 : 20) : RGBA(0, 0, 0, held ? 30 : 12));
 }
 
 void ui_title(ui_t *u, int x, int y, int h, int maxw, const char *title, const char *subtitle) {
@@ -371,9 +372,13 @@ int ui_segmented(ui_t *u, int id, rect_t r, const char **labels, int n, int sel)
      * raio de 1/4 da altura até 24 pt e cápsula acima; o segmento escolhido ocupa a altura toda, na cor de destaque
      * com o rótulo branco (em janela sem foco, cinza com o rótulo primário); separadores só entre segmentos não escolhidos */
     bool d = T.dark, key = win_key(u);
-    float rad = r.h <= 24 ? r.h * 0.25f : r.h / 2.0f;
-    gfx_round_rect(u->s, r.x, r.y, r.w, r.h, rad, d ? RGBA(255, 255, 255, 26) : RGBA(0, 0, 0, 26));
-    float fs = CLAMP(r.h * 0.54f, 10.0f, 17.0f);
+    /* na faixa da barra de ferramentas unificada o kit usa outro componente (Toolbars > Segmented Control):
+     * grupo de vidro em cápsula e seleção cinza recuada, sem a cor de destaque */
+    bool tool = u->win && u->win->toolbar_h > 0 && r.y >= 0 && r.y + r.h <= 40;
+    float rad = tool || r.h > 24 ? r.h / 2.0f : r.h * 0.25f;
+    if (tool) ui_tool_group(u, r);
+    else gfx_round_rect(u->s, r.x, r.y, r.w, r.h, rad, d ? RGBA(255, 255, 255, 26) : RGBA(0, 0, 0, 26));
+    float fs = tool ? FONT_UI : CLAMP(r.h * 0.54f, 10.0f, 17.0f);
     int res = sel;
     for (int i = 0; i < n; i++) {
         int x0 = r.x + r.w * i / n, x1 = r.x + r.w * (i + 1) / n;
@@ -389,6 +394,16 @@ int ui_segmented(ui_t *u, int id, rect_t r, const char **labels, int n, int sel)
             u->clicked_any = true;
         }
         u32 fg = T.control_text;
+        if (tool) {
+            float ki = 2, kh = r.h - 2 * ki;
+            if (i == sel) gfx_round_rect(u->s, sr.x + ki, r.y + ki, sr.w - 2 * ki, kh, kh / 2, d ? RGBA(255, 255, 255, 40) : RGBA(0, 0, 0, 20));
+            else {
+                if (held) gfx_round_rect(u->s, sr.x + ki, r.y + ki, sr.w - 2 * ki, kh, kh / 2, d ? RGBA(255, 255, 255, 20) : RGBA(0, 0, 0, 12));
+                if (i > 0 && i - 1 != sel) gfx_fill(u->s, x0, r.y + 7, 1, r.h - 14, d ? RGBA(255, 255, 255, 34) : RGBA(0, 0, 0, 30));
+            }
+            text_draw_center(u->s, i == sel ? F_MED : F_UI, fs, rect_make(sr.x, sr.y - 1, sr.w, sr.h), fg, labels[i]);
+            continue;
+        }
         if (i == sel) {
             u32 b = key ? sys_blue() : (d ? RGBA(255, 255, 255, 46) : RGBA(0, 0, 0, 46));
             if (held && key) b = color_lighten(b, d ? 22 : -26);
@@ -855,8 +870,9 @@ static void style_colors(int style, int state, bool key, u32 *bg, u32 *fg) {
     case BTN_TINTED:
     case BTN_TINTED_RED: {
         u32 c = style == BTN_TINTED ? acc : red;
-        static const int al[3] = {49, 69, 31}, veu[3] = {5, 8, 3};
-        *bg = WITH_ALPHA(c, d ? al[state] + 20 : al[state]);
+        /* escuro (kit, Examples - Dark, Content Area): 24%, 29% e 10% da cor sobre o fundo */
+        static const int al[3] = {49, 69, 31}, al_d[3] = {60, 74, 25}, veu[3] = {5, 8, 3};
+        *bg = WITH_ALPHA(c, d ? al_d[state] : al[state]);
         if (!d) st_under = RGBA(0, 0, 0, veu[state]);
         *fg = state == 2 ? WITH_ALPHA(c, 128) : c;
         break;
@@ -864,7 +880,7 @@ static void style_colors(int style, int state, bool key, u32 *bg, u32 *fg) {
     case BTN_FILLED:
     case BTN_FILLED_RED: {
         u32 c = style == BTN_FILLED ? acc : red;
-        *bg = state == 0 ? c : state == 1 ? color_lighten(c, d ? 25 : -25) : WITH_ALPHA(c, 102);
+        *bg = state == 0 ? c : state == 1 ? color_lighten(c, d ? 12 : -25) : WITH_ALPHA(c, 102); /* escuro: pressionado só um pouco mais claro */
         *fg = state == 2 ? RGBA(255, 255, 255, d ? 140 : 255) : RGB(255, 255, 255);
         break;
     }
@@ -873,8 +889,8 @@ static void style_colors(int style, int state, bool key, u32 *bg, u32 *fg) {
         *fg = state == 0 ? acc : state == 1 ? color_lighten(acc, d ? 40 : -46) : WITH_ALPHA(acc, 128);
         break;
     case BTN_SUBTLE: {
-        static const int al[3] = {15, 41, 5};
-        *bg = WITH_ALPHA(acc, d ? al[state] * 2 : al[state]);
+        static const int al[3] = {15, 41, 5}, al_d[3] = {26, 54, 12};   /* escuro (kit): 10%, 21% e 5% */
+        *bg = WITH_ALPHA(acc, d ? al_d[state] : al[state]);
         *fg = state == 2 ? WITH_ALPHA(acc, 80) : acc;
         break;
     }
