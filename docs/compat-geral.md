@@ -659,6 +659,20 @@ Medido:
     `LazyLayout_V1` e o `ImageRenderer`.
   - O `swiftui-rolagem` ganhou 5 verificações (o picker em roda, a lista agrupada e as abas em páginas montadas numa
     janela) e deu 25/25 na VM x86_64.
+  - **Depois (14 dez., frentes compat e SwiftUI):** faltam **269** dos 390. A conta é feita na export trie do
+    SwiftUI (o `nm -gU` não vê os apelidos do `macho-alias`).
+    - A frente compat cobriu a sua parte. Ficam de fora só 4 símbolos, que são de iOS: `uiImage`, `_uiImage`,
+      `uiSceneOpenURLOptions` e `originatingProcess`.
+      - `ImageRenderer(_content:)` e `_scale`/`_isOpaque`/`_colorMode`/`_proposedSize` (f023ced7).
+      - `OpenURLOptions` e `onOpenURL` com opções (f023ced7). O `onOpenURL` delega ao de um argumento, que ainda é stub.
+      - `InterfaceIdiom` e `EnvironmentValues.interfaceIdiom` (2149a25d). Dá `.mac`.
+      - `LazyLayout_V1` com os 13 tipos `_LazyLayout_*_V1` e a raiz `_LazyLayoutRoot_V1` (d3290d27). Eles passam por
+        um `Layout` comum, que monta todas as subviews e não é preguiçoso.
+    - Nos meus testes do `swiftui-rolagem` (VM, TCG, 2 núcleos, 512 MiB), deu 39/39:
+      - uma imagem de 20x10 sai com 40x20 em `_scale` 2;
+      - uma pilha `LazyLayout_V1` mede 30x30 e põe as subviews em y 0 e 10.
+    - Medido de passagem: no mOS, o `fittingSize` do `NSHostingView` devolve o quadro do host para qualquer view.
+      Ele não mede o conteúdo, e um check que confia nele passa sem medir.
 - VM (QEMU/TCG, harness, boot novo): `userland/tests-swiftobjc/swiftui-rolagem` (montado por
   `tools/test-swiftui-rolagem.sh`) deu `swiftui-rolagem: 20/20 ok`. Cobre a configuração, a transação, `_scrollable`,
   o layout (100 itens, 15 montados no viewport de 300 pt), as páginas e os limites (nil fora, o viewport dentro).
