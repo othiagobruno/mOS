@@ -1065,11 +1065,22 @@ static surface_t *make_cursor(int kind) {
     case CURSOR_GRABBING: cur_hand_shape(c, 2); break;
     case CURSOR_ZOOM_IN: cur_magnifier(c, 1); break;
     case CURSOR_ZOOM_OUT: cur_magnifier(c, -1); break;
-    case CURSOR_MOVE:
-        cur_bar(c, m - 7, m - 1.2f, 14, 2.4f); cur_bar(c, m - 1.2f, m - 7, 2.4f, 14);
-        cur_tri(c, m, m - 8, 0, -1, 4.5f); cur_tri(c, m, m + 8, 0, 1, 4.5f);
-        cur_tri(c, m - 8, m, -1, 0, 4.5f); cur_tri(c, m + 8, m, 1, 0, 4.5f);
+    case CURSOR_MOVE: {
+        /* kit do macOS 27 (Pointers): losango preto de contorno branco com a cruz de quatro setas vazada em branco */
+        float dw[] = {m, m - 12.5f, m + 12.5f, m, m, m + 12.5f, m - 12.5f, m};
+        gfx_polygon(c, dw, 4, RGB(255, 255, 255));
+        float db[] = {m, m - 10.5f, m + 10.5f, m, m, m + 10.5f, m - 10.5f, m};
+        gfx_polygon(c, db, 4, RGB(0, 0, 0));
+        u32 W = RGB(255, 255, 255);
+        gfx_fill(c, m - 5, m - 0.75f, 10, 1.5f, W);
+        gfx_fill(c, m - 0.75f, m - 5, 1.5f, 10, W);
+        float up[] = {m, m - 8, m + 2.8f, m - 4.6f, m - 2.8f, m - 4.6f};
+        float dn[] = {m, m + 8, m - 2.8f, m + 4.6f, m + 2.8f, m + 4.6f};
+        float lf[] = {m - 8, m, m - 4.6f, m - 2.8f, m - 4.6f, m + 2.8f};
+        float rt[] = {m + 8, m, m + 4.6f, m + 2.8f, m + 4.6f, m - 2.8f};
+        gfx_polygon(c, up, 3, W); gfx_polygon(c, dn, 3, W); gfx_polygon(c, lf, 3, W); gfx_polygon(c, rt, 3, W);
         break;
+    }
     case CURSOR_RESIZE_LEFT: cur_bar(c, m + 2, m - 7, 2.6f, 14); cur_tri(c, m - 4, m, -1, 0, 4.5f); break;
     case CURSOR_RESIZE_RIGHT: cur_bar(c, m - 4.6f, m - 7, 2.6f, 14); cur_tri(c, m + 4, m, 1, 0, 4.5f); break;
     case CURSOR_RESIZE_UP: cur_bar(c, m - 7, m + 2, 14, 2.6f); cur_tri(c, m, m - 4, 0, -1, 4.5f); break;

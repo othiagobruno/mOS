@@ -221,6 +221,11 @@ static void paint_form(ui_t *u, int y0) {
         attn_at = timer_ticks() + 3000;   /* dá tempo de trocar de app: o ícone pula até você voltar */
     if (ui_button_style(u, 3205, rect_make(x, y0 + 216, 200, 28), "Notificação", BTN_GRAY, true, NULL))
         notify("Componentes", "Aviso de exemplo com as medidas do kit.");
+    /* caixa com título (kit: Group Boxes); com o mouse em cima o cursor vira o de mover (kit: Pointers) */
+    rect_t bx = rect_make(x, y0 + 262, 200, 96);
+    ui_box(u, bx, "Caixa");
+    ui_label(u, x + 12, y0 + 296, "Passe o mouse: mover", FONT_REGULAR, 12, T.text2);
+    if (ui_hit(u, bx)) u->cursor = CURSOR_MOVE;
 }
 
 /* barra lateral em três tamanhos + busca + progresso */
