@@ -66,6 +66,10 @@ Pontos que pedem leitura de vários arquivos para entender:
 
 O inventário dos apps do sistema está em [docs/apps-sistema.md](docs/apps-sistema.md). Os planos e as pendências de cada área ficam em `docs/` (por exemplo `nucleo-plano.md`, `compat-apps.md`, `falta-compat.md`, `lacunas-*.md`).
 
+## Várias sessões ao mesmo tempo
+
+Várias sessões do Claude trabalham juntas neste repositório. Antes de mexer em qualquer coisa, leia [docs/coordenacao-sessoes.md](docs/coordenacao-sessoes.md) e pegue a sua frente em [docs/coordenacao-quadro.md](docs/coordenacao-quadro.md). Em resumo: sempre na `main`, no checkout principal, sem worktree e sem branch. Commite só os seus arquivos, com caminhos explícitos no `git add`. Nunca use `stash`, `reset --hard` nem `clean`. Compile com `--out build/frentes/<frente>`.
+
 ## Convenções
 
 - **Afirme só o que foi medido.** README e docs separam sempre o que um teste registrou (onde, como, com que placar), o que é stub e o que não foi executado. Em doc, PR ou commit, não diga que um app "abre" ou que um teste "passa" sem ter rodado. Diga onde rodou (host, QEMU/TCG, WHPX) e o que ficou de fora.
