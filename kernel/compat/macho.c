@@ -692,7 +692,8 @@ static bool syslib_provided_by_libsystem(const char *n) {
      * imagem ganham (link_abs_dep e usrlib_alias); sem eles o LC_LOAD_DYLIB não recusa o processo.
      * ncurses/panel: curses_mos.c; libedit (API readline): readline_mos.c; libarchive: libarchive_mos.c;
      * libffi: ffi_mos.c; libpcap: corpus2.c e services_corpus.c; liblzma: xz em tools/build.sh; libxslt,
-     * libsasl2 e libpam sem processador/mecanismo: corpus2.c; IOReport sem canais: corpus2.c */
+     * libsasl2 e libpam sem processador/mecanismo: corpus2.c; IOReport sem canais: corpus2.c;
+     * net-snmp (biblioteca, agente e helpers): netsnmp_onda13_*.c */
     static const char *const usrlib[] = {
         "/usr/lib/libncurses.5.4.dylib", "/usr/lib/libncurses.dylib", "/usr/lib/libcurses.dylib",
         "/usr/lib/libpanel.5.4.dylib", "/usr/lib/libpanel.dylib",
@@ -700,6 +701,8 @@ static bool syslib_provided_by_libsystem(const char *n) {
         "/usr/lib/libarchive.2.dylib", "/usr/lib/libffi.dylib", "/usr/lib/libpcap.A.dylib", "/usr/lib/libpcap.dylib",
         "/usr/lib/liblzma.5.dylib", "/usr/lib/liblzma.dylib", "/usr/lib/libxslt.1.dylib",
         "/usr/lib/libsasl2.2.dylib", "/usr/lib/libpam.2.dylib", "/usr/lib/libpam.1.dylib", "/usr/lib/libIOReport.dylib",
+        "/usr/lib/libnetsnmp.25.dylib", "/usr/lib/libnetsnmp.dylib", "/usr/lib/libnetsnmpagent.25.dylib",
+        "/usr/lib/libnetsnmpagent.dylib", "/usr/lib/libnetsnmphelpers.25.dylib",
     };
     for (u32 i = 0; i < ARRAY_LEN(usrlib); i++) if (!strcmp(n, usrlib[i])) return true;
     return false;
