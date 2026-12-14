@@ -630,7 +630,12 @@ static void cmd_ax(int id) {
 static void ax_poll(void) {
     if (!ax_win) return;
     window_t *w = win_by_id(ax_win);
-    bool pronto = w && !w->needs_paint && (ax_nt || ax_nc || timer_ticks() - ax_t0 > 100);
+    /* o ax_poll roda no mesmo laço do desktop que pinta: se já há texto ou controle capturado, uma pintura
+     * inteira terminou. Uma janela que repinta o tempo todo (vídeo, câmera ao vivo, animação) quase sempre tem
+     * needs_paint ligado no instante do poll: depois de 150 ms com captura, ela também conta como pronta */
+    bool capturou = ax_nt || ax_nc;
+    bool pronto = w && ((!w->needs_paint && (capturou || timer_ticks() - ax_t0 > 100))
+                        || (capturou && timer_ticks() - ax_t0 > 150));
     if (w && !pronto && timer_ticks() - ax_t0 < 1000) return;
     long keep = req_id;
     req_id = ax_req;
