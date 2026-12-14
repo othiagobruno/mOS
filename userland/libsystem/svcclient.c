@@ -333,6 +333,9 @@ u32 notify_set_state(int token, unsigned long long state) {
     return nt_call(NT_SET_STATE, t->name, 0, 0, state, 0, 0, 0, 0);
 }
 int notify_is_valid_token(int token) { return ntok_get(token) != 0; }
+/* libkern/OSThermalNotification.h: o nome do notify com o nível de pressão térmica (OSThermalPressureLevel) no estado
+ * de 64 bits. Ninguém publica esse estado no mOS, então notify_get_state devolve 0, kOSThermalPressureLevelNominal. */
+const char *const kOSThermalNotificationPressureLevelName = "com.apple.system.thermalpressurelevel";
 u32 notify_suspend(int token) { return ntok_get(token) ? NOTIFY_STATUS_OK : NOTIFY_STATUS_INVALID_TOKEN; }
 u32 notify_resume(int token) { return ntok_get(token) ? NOTIFY_STATUS_OK : NOTIFY_STATUS_INVALID_TOKEN; }
 
