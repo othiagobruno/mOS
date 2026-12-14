@@ -1484,6 +1484,13 @@ static int detect_format(archive *a) {
         a->fmt = !memcmp(p + 257, "ustar  ", 8) ? FMT_GNUTAR : !memcmp(p + 257, "ustar", 5) ? FMT_USTAR : FMT_TAR;
         return ARCHIVE_OK;
     }
+    {                                               /* ISO 9660: "CD001" no setor 16 (antes do teste de bloco zerado do tar) */
+        const u8 *q;
+        size_t k = rpeek(a, 16 * 2048 + 6, &q);
+        if (k != (size_t)-1 && k >= 16 * 2048 + 6 && !memcmp(q + 16 * 2048 + 1, "CD001", 5)) { a->fmt = FMT_ISO; return ARCHIVE_OK; }
+        if (k == (size_t)-1) return ARCHIVE_FATAL;
+        n = rpeek(a, 512, &p);
+    }
     if (n >= 512) { int z = 1; for (int i = 0; i < 512; i++) if (p[i]) { z = 0; break; } if (z) { a->fmt = FMT_TAR; return ARCHIVE_OK; } }
     const char *nm = 0;
     if (n >= 6 && !memcmp(p, "7z\xbc\xaf\x27\x1c", 6)) { a->fmt = FMT_7ZIP; return ARCHIVE_OK; }
@@ -2247,6 +2254,8 @@ static int rd_next(archive *a, archive_entry *e);
 /* formatos de libarchive_xar.inc (incluído na parte de escrita) */
 static int read_xar(archive *a, archive_entry *e);
 static void xr_free(archive *a);
+static int read_iso(archive *a, archive_entry *e);
+static void is_free(archive *a);
 int archive_read_next_header2(archive *a, archive_entry *e) {
     if (!a || !e) return ARCHIVE_FATAL;
     if (a->kind == K_RDISK) return rd_next(a, e);
@@ -2267,6 +2276,7 @@ int archive_read_next_header2(archive *a, archive_entry *e) {
         case FMT_RAW: r = read_raw(a, e); break;
         case FMT_7ZIP: r = read_7z(a, e); break;
         case FMT_XAR: r = read_xar(a, e); break;
+        case FMT_ISO: case FMT_ISO + 1: r = read_iso(a, e); break;
         default: r = read_tar(a, e);
         }
         break;
@@ -2345,7 +2355,8 @@ int archive_read_close(archive *a) {
     for (zcd *z = a->zl, *n; z; z = n) { n = z->next; free(z->name); free(z->extra); free(z); }
     a->zl = a->zit = 0; a->zseek = 0;
     s7_free(a);
-    xr_free(a);
+    if (a->fmt == FMT_XAR) xr_free(a);
+    else if ((a->fmt & 0xff0000) == FMT_ISO) is_free(a);
     a->state = ST_CLOSED;
     return ARCHIVE_OK;
 }
@@ -2412,6 +2423,8 @@ const char *archive_format_name(archive *a) {
     case FMT_RAW: return "raw";
     case FMT_7ZIP: return "7-Zip";
     case FMT_XAR: return "xar";
+    case FMT_ISO: return "ISO9660";
+    case FMT_ISO + 1: return "ISO9660 with Rockridge extensions";
     case FMT_EMPTY: return "Empty file";
     }
     return 0;
@@ -3124,6 +3137,7 @@ static int zip_close(archive *a) {
 
 /* ---------------------------------------------------------------- escrita: entradas */
 #include "libarchive_xar.inc"
+#include "libarchive_iso.inc"
 
 static int wd_header(archive *a, archive_entry *e);
 static int wd_finish(archive *a);

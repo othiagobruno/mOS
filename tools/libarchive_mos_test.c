@@ -505,8 +505,61 @@ static void testes_rodada5(const char *dir) {
              " && cmp -s bout/x/hl arv/x/a.txt && [ \"$(stat -f %%i bout/x/a.txt)\" = \"$(stat -f %%i bout/x/hl)\" ]", dir);
     CK(run(cmd) == 0, "xar do mOS: o bsdtar -x do host extrai (dados e hard link)");
 #endif
+    /* ---- ISO 9660: o bsdtar do host escreve (Rock Ridge + Joliet, só Joliet), o mOS lê pelo nome e por callback */
+#ifdef __APPLE__
+    {
+        static const struct { const char *nome, *opt; int rr; } I9[] = {
+            {"rock ridge", "", 1}, {"joliet", "--options iso9660:!rockridge", 0}};
+        for (int i = 0; i < 2; i++) {
+            snprintf(cmd, sizeof cmd, "cd '%s/arv' && /usr/bin/bsdtar --format iso9660 %s -cf ../host%d.iso x", dir, I9[i].opt, i);
+            if (run(cmd)) { skipped++; printf("  pulado: o bsdtar do host não escreve iso9660 %s\n", I9[i].nome); continue; }
+            snprintf(p, sizeof p, "%s/host%d.iso", dir, i);
+            for (int st = 0; st < 2; st++) {
+                err[0] = 0;
+                int n = read_tree(p, st, t, 64, err);
+                if (I9[i].rr) CK(n > 0 && !tree_ok(t, n, 1, 0, err), "iso9660 %s%s: o mOS lê: %s", I9[i].nome, st ? " (callback)" : "", err);
+                else {
+                    tent *a = n > 0 ? tfind(t, n, "x/a.txt") : 0, *b = n > 0 ? tfind(t, n, "x/sub/b.bin") : 0;
+                    CK(a && b && a->crc == cksum("conteudo do a\n", 14) && b->size == (long long)sizeof tree_big && b->crc == cksum(tree_big, sizeof tree_big),
+                       "iso9660 %s%s: o mOS lê (%d entradas): %s", I9[i].nome, st ? " (callback)" : "", n, err);
+                }
+            }
+            if (I9[i].rr) {                         /* modo e link simbólico do Rock Ridge */
+                int n = read_tree(p, 0, t, 64, err);
+                tent *s2 = n > 0 ? tfind(t, n, "x/sub") : 0, *l = n > 0 ? tfind(t, n, "x/ln") : 0;
+                /* o bsdtar grava com rockridge=useful: pastas r-x, como o libarchive do sistema também lê */
+                CK(s2 && s2->perm == 0555 && l && l->type == 0120000, "iso9660 rock ridge: modo da pasta %o, link %o", s2 ? s2->perm : 0, l ? l->type : 0);
+            }
+        }
+        /* nome de 240 caracteres: o NM do Rock Ridge passa para a área de continuação (CE) */
+        char nm[300];
+        memset(nm, 'n', 240); nm[240] = 0;
+        snprintf(cmd, sizeof cmd, "cd '%s' && rm -rf arvce && mkdir -p arvce/d && printf ce > arvce/d/%s && cd arvce && /usr/bin/bsdtar --format iso9660 -cf ../ce.iso d", dir, nm);
+        if (run(cmd) == 0) {
+            snprintf(p, sizeof p, "%s/ce.iso", dir);
+            int n = read_tree(p, 1, t, 64, err);
+            char full[320];
+            snprintf(full, sizeof full, "d/%s", nm);
+            tent *x = n > 0 ? tfind(t, n, full) : 0;
+            CK(x && x->size == 2 && x->crc == cksum("ce", 2), "iso9660 com nome de 240 caracteres (CE): %d entradas %s", n, err);
+        }
+        if (have("hdiutil")) {                      /* ISO + Joliet do hdiutil (outro gravador) */
+            snprintf(cmd, sizeof cmd, "cd '%s' && rm -f hd.iso && hdiutil makehybrid -quiet -iso -joliet -o hd.iso arv >/dev/null 2>&1", dir);
+            if (run(cmd) == 0) {
+                /* o hdiutil grava o link simbólico sem SL (o libarchive do sistema também lê sem destino) */
+                snprintf(p, sizeof p, "%s/hd.iso", dir);
+                int n = read_tree(p, 0, t, 64, err);
+                tent *b = n > 0 ? tfind(t, n, "x/sub/b.bin") : 0;
+                tent *s2 = n > 0 ? tfind(t, n, "x/sub") : 0, *l = n > 0 ? tfind(t, n, "x/ln") : 0;
+                CK(b && b->size == (long long)sizeof tree_big && b->crc == cksum(tree_big, sizeof tree_big) && s2 && s2->perm == 0750 && l &&
+                   l->type == 0120000, "iso do hdiutil makehybrid (Joliet com Rock Ridge): o mOS lê (%d entradas): %s", n, err);
+            } else { skipped++; printf("  pulado: hdiutil makehybrid falhou\n"); }
+        }
+    }
+#endif
     /* TOC adulterado: o checksum acusa */
     {
+        snprintf(p, sizeof p, "%s/mos.xar", dir);
         size_t n = 0;
         unsigned char *b = read_file(p, &n);
         if (b && n > 40) {
