@@ -71,6 +71,10 @@ FW_INCS = [os.path.join(ROOT, 'userland', 'frameworks', n, 'include') for n in F
 # remendos de AccessibilityChartDescriptor.swift e AccessibilityShims.swift em CORE_PATCHES)
 if os.path.exists(os.path.join(OV, 'Accessibility.swiftmodule')):
     FW_INCS.append(os.path.join(ROOT, 'userland', 'frameworks', 'Accessibility', 'include'))
+# ImageIO (módulo clang + overlay do build-swift-overlays-sdk.sh): com o ImageIO.swiftmodule na árvore, o AsyncImage do
+# OpenSwiftUI entra no #if canImport(ImageIO), e o importador precisa achar o módulo C por baixo do overlay
+if os.path.exists(os.path.join(OV, 'ImageIO.swiftmodule')):
+    FW_INCS.append(os.path.join(ROOT, 'userland', 'sdk', 'swift-objc', 'ImageIO', 'include'))
 CTINC = os.path.join(ROOT, 'userland', 'sdk', 'swift-objc', 'SwiftUI', 'CoreText', 'include')
 SDKSWIFT = os.path.join(NSDK, 'swift')
 IMPORTER = os.path.join(NSDK, 'importer')
