@@ -5,6 +5,8 @@
 # endereço e as mesmas flags do símbolo existente, como o -alias do ld64. O linker do zig 0.17.1 não tem -alias_list
 # e resolve errado um N_INDR, então o apelido entra aqui, na trie que o dyld e o carregador do mOS
 # (kernel/compat/macho.c, trie_find) leem. Pares cujo símbolo não existe ou cujo apelido já existe são ignorados.
+# O símbolo existente pode também ser um definido e oculto da tabela de símbolos (um override de membro ObjC de outro
+# módulo sai "private external" com library evolution, e a Apple o exporta): o par "<nome> <nome>" o exporta.
 # A trie nova vai no fim do arquivo, dentro do __LINKEDIT (que cresce). A tabela de símbolos não muda: o nm não mostra
 # os apelidos; o `dyld_info -exports` (ou o `xcrun dyldinfo -export`) mostra.
 import struct
@@ -15,6 +17,8 @@ LC_SEGMENT_64 = 0x19
 LC_DYLD_INFO = 0x22
 LC_DYLD_INFO_ONLY = 0x80000022
 LC_DYLD_EXPORTS_TRIE = 0x80000033
+LC_SYMTAB = 0x2
+N_TYPE, N_SECT, N_STAB = 0x0E, 0x0E, 0xE0
 
 
 def uleb(b, i):
@@ -144,6 +148,30 @@ def montar(exports):
     return bytes(out)
 
 
+def ocultos(m):
+    """Os símbolos definidos (N_SECT) da tabela de símbolos: nome -> endereço relativo à base da imagem (o __TEXT)."""
+    ncmds = struct.unpack_from('<I', m, 16)[0]
+    off, base, st = 32, None, None
+    for _ in range(ncmds):
+        cmd, csz = struct.unpack_from('<II', m, off)
+        if cmd == LC_SEGMENT_64 and m[off + 8:off + 24].rstrip(b'\0') == b'__TEXT':
+            base = struct.unpack_from('<Q', m, off + 24)[0]
+        elif cmd == LC_SYMTAB:
+            st = struct.unpack_from('<IIII', m, off + 8)
+        off += csz
+    r = {}
+    if st is None or base is None:
+        return r
+    symoff, nsyms, stroff, strsize = st
+    for i in range(nsyms):
+        strx, ntype, _sect, _desc, valor = struct.unpack_from('<IBBHQ', m, symoff + 16 * i)
+        if ntype & N_STAB or (ntype & N_TYPE) != N_SECT:
+            continue
+        fim = m.index(b'\0', stroff + strx)
+        r[bytes(m[stroff + strx:fim])] = valor - base
+    return r
+
+
 def main():
     path, pares_path = sys.argv[1], sys.argv[2]
     m = bytearray(open(path, 'rb').read())
@@ -167,13 +195,22 @@ def main():
     eo, es = struct.unpack_from('<II', m, trie_cmd)
     exports = ler_trie(m[eo:eo + es])
     novos = 0
+    tabela = None
     for linha in open(pares_path):
         linha = linha.split('#', 1)[0].split()
         if len(linha) != 2:
             continue
         alvo, apelido = (s.encode() for s in linha)
-        if alvo in exports and apelido not in exports:
+        if apelido in exports:
+            continue
+        if alvo in exports:
             exports[apelido] = exports[alvo]
+            novos += 1
+            continue
+        if tabela is None:
+            tabela = ocultos(m)
+        if alvo in tabela:
+            exports[apelido] = (0, tabela[alvo])
             novos += 1
     if not novos:
         print('%s: nenhum apelido novo' % path)
