@@ -37,6 +37,44 @@ O caminho que importa é o do **Linux** (`tools/build.sh`, o que o `build-final.
 - [ ] 6 UIKit Catalyst completo
 - [ ] 7 Apps e build final
 
+## SwiftUI: lote 13 e o que falta do SDK inteiro (14 dez., na main)
+
+Medido na export trie contra os `.tbd` do MacOSX.sdk. O build foi no macOS, com rc=0 em x86_64 (`--from UI`) e em
+arm64 (`--from Core`). Nada disso rodou na VM.
+
+| Framework | Nomes do SDK presentes | Pedidos pelo corpus que faltam |
+|---|---:|---:|
+| SwiftUI | 9814 / 21337 (46,0%, eram 45,0%) | 0 de 4394 |
+| SwiftUICore | 26799 / 46072 (58,2%) | (contados no SwiftUI) |
+
+**Lote 13** (`UI/MOSLote13.swift`): modificadores públicos de `View` com as assinaturas do `.swiftinterface`.
+- Repassam para o modificador que o mOS já tem:
+  - `task(name:executorPreference:...)`. O executor e o nome não mudam onde a tarefa roda no mOS.
+  - `onLongPressGesture` e `onTapGesture` com `inputKinds`.
+  - `onPasteCommand(of: [String])`: as strings viram UTType.
+  - `fileMover` com `onCancellation`. O `onCancellation` ainda não é chamado.
+  - `scrollTransition`: a view fica na fase `.identity`, porque o mOS ainda não calcula a fase pela posição na
+    rolagem.
+- Devolvem a view sem mudança, como no Mac quando a API é de outra plataforma ou de uma barra que o mOS não desenha:
+  - teclado virtual e ditado;
+  - barras do iOS e minimização das barras;
+  - os comportamentos de janela por `WindowInteractionBehavior`;
+  - `textContentType`.
+- `SearchSuggestionsPlacement` virou público (`UI_PATCHES`), com o `Set` do SDK.
+
+**O que falta do SDK** (31018 nomes, nas contas de antes do lote 13):
+- Só cerca de 10 mil são de tipos públicos sem `_`. Os outros cerca de 21 mil são a implementação interna do
+  SwiftUI da Apple: `_Glass`, `Solarium`, `FlexInteraction`, `PlatformItem`, `ViewGraphHost`, `DisplayList`... O
+  OpenSwiftUI organiza a implementação de outro jeito.
+  - Chegar a 100% do `.tbd` exigiria copiar a estrutura interna da Apple. A meta útil é a API pública.
+- Na API pública de `View`, 145 modificadores faltavam antes deste lote: 105 do SwiftUI e 40 do SwiftUICore. O lote
+  13 cobriu boa parte dos 105.
+  - Ficaram os que precisam de tipos que ainda não existem: `HoverEffect`, `ReferenceFileDocument`,
+    `WritableDocument`, `TouchBar`, `NavigationTransition`, `MenuButtonStyle`, `IndexViewStyle`...
+  - Também ficaram os 40 do Core: `hoverEffect`, `containerShape`, `splitArrangement*`, `writingDirection`...
+- A sessão de compatibilidade fica com a família de FetchRequest, NavigationPath, MeshGradient e ImageRenderer
+  (`UI/MOSFrenteCompat.swift`). O `CoreData` entrou em `FW_SWIFT` para isso.
+
 ## SwiftUI: oitavo lote, os nomes de UIKit (14 dez., na main)
 
 Medido na export trie, com os pedidos de `docs/lacunas/ricardo.md`. Os builds foram no macOS (`--from Core` e
