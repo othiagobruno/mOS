@@ -77,6 +77,21 @@ $HT_TMP/futexq_host
 gcc -O2 -Wall -Wextra -fno-builtin -DMOS_HOST_TEST -I kernel/include -I kernel/ui tools/wmlevel_host.c -o $HT_TMP/wmlevel_host
 $HT_TMP/wmlevel_host
 $HT_TMP/vmcomp_host
+# PMM e heap do kernel (kernel/mm/memory.c): tamanho que estoura, pmm_free fora da RAM, carga. x86_64 (cli/sti):
+# no Mac arm64 roda pelo Rosetta
+KH_T=x86_64-macos; [ "$(uname -s)" = Linux ] && KH_T=x86_64-linux-gnu
+KH_ZIG=${ZIG:-${MOS_ZIG:-$(command -v zig || true)}}   # o $ZIG do build só é escolhido mais abaixo
+if [ -n "$KH_ZIG" ] && { { [ "$(uname -s)" = Darwin ] && arch -x86_64 /usr/bin/true 2>/dev/null; } || [ "$(uname -m)" = x86_64 ]; }; then
+for kh in "kernel/mm/memory.c:memory" "tools/kheap_host.c -DKH_KERNEL:kglue"; do
+    "$KH_ZIG" cc -target $KH_T -O1 -ffreestanding -fno-builtin -mno-red-zone -I kernel/include -std=gnu11 -w \
+        -c ${kh%%:*} -o $HT_TMP/kh_${kh##*:}.o
+done
+"$KH_ZIG" cc -target $KH_T -O1 tools/kheap_host.c $HT_TMP/kh_memory.o $HT_TMP/kh_kglue.o -o $HT_TMP/kheap_host
+$HT_TMP/kheap_host > $HT_TMP/kheap_host.log || { cat $HT_TMP/kheap_host.log; exit 1; }
+tail -1 $HT_TMP/kheap_host.log
+else
+    echo "kheap_host: pulado (host $(uname -m) sem x86_64 ou sem zig)"
+fi
 # arquivo de swap no FAT: clusters reservados sem gravar, faixas sem cruzar com outros arquivos (mm/swapfile.c)
 gcc -O1 -DMOS_HOST_TEST -I kernel/include -I tools tools/swapfile_fat_test.c kernel/fs/fat.c kernel/fs/blkdev.c \
     kernel/fs/dfs.c kernel/fs/inflate.c kernel/fs/lzfse.c kernel/fs/bzip2.c kernel/fs/xz.c kernel/fs/dmg.c kernel/fs/apfs.c \

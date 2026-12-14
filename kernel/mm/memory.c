@@ -144,8 +144,14 @@ bool pmm_is_device_range(u64 phys, u64 len) {
 
 void pmm_free(u64 addr, u64 pages) {
     if (ndevr && pmm_is_device(addr)) { kprintf("pmm_free: 0x%llx é memória de dispositivo; ignorado\n", addr); return; }
+    u64 first = addr / 4096, end = first + pages;
+    if (end < first || end > max_pages) {   /* fora do bitmap: escrever ali corromperia a memória depois dele */
+        kprintf("pmm_free: 0x%llx + %llu páginas fora da RAM (topo 0x%llx); ignorado\n", addr, pages, max_pages * 4096);
+        if (first >= max_pages || end < first) return;
+        end = max_pages;
+    }
     u64 f = spin_lock_irqsave(&pmm_lock);
-    for (u64 p = addr / 4096; p < addr / 4096 + pages; p++) {
+    for (u64 p = first; p < end; p++) {
         if (bm_test(p)) { bm_clear(p); free_count++; }
     }
     if (addr / 4096 < hint) hint = addr / 4096;
@@ -386,8 +392,19 @@ static bool grow(usize need) {
 
 void heap_init(void) { grow(ARENA_BYTES * 4); }
 
+/* Pedido maior que isto não cabe em RAM nenhuma: é conta que estourou (n * tamanho vindo do ring 3, ou um tamanho
+ * negativo). Sem o teto, n + cabeçalho dá a volta em 64 bits e o kmalloc devolvia um bloco de 32 bytes. */
+#define HEAP_MAX_REQ (1ULL << 40)
+static bool heap_req_bad(usize n, const char *who, void *ret) {
+    if (n <= HEAP_MAX_REQ) return false;
+    extern char __ImageBase;
+    kprintf("%s: pedido de %llu bytes recusado (chamado de base+0x%llx)\n", who, (u64)n, (u64)ret - (u64)&__ImageBase);
+    return true;
+}
+
 void *kmalloc(usize n) {
     if (!n) n = 1;
+    if (heap_req_bad(n, "kmalloc", __builtin_return_address(0))) return NULL;
     usize need = ALIGN_UP(n + sizeof(blk_t), 32);
     if (need >= BIG_MIN) {
         usize pages = ALIGN_UP(need, 4096) / 4096;
@@ -482,6 +499,7 @@ bool kheap_check(const char *where) {
 #define MAGIC_PAGES 0x9A6E5B1Cull
 void *kmalloc_pages(usize n) {
     if (!n) n = 1;
+    if (heap_req_bad(n, "kmalloc_pages", __builtin_return_address(0))) return NULL;
     usize pages = ALIGN_UP(n, 4096) / 4096 + 1;
     u64 p = pmm_alloc(pages);
     if (!p) { kprintf("kmalloc: sem memória para %llu bytes (alinhados à página)\n", (u64)n); return NULL; }
@@ -552,14 +570,27 @@ void kfree(void *p) {
     spin_unlock_irqrestore(&heap_lock, f);
 }
 
+/* n * sz que estoura 64 bits é NULL, como o calloc: antes o produto truncado alocava pouco e quem chamou escrevia
+ * n * sz bytes por cima do heap */
 void *kcalloc(usize n, usize sz) {
-    void *p = kmalloc(n * sz);
-    if (p) memset(p, 0, n * sz);
+    usize t;
+    if (__builtin_mul_overflow(n, sz, &t)) { heap_req_bad(~(usize)0, "kcalloc", __builtin_return_address(0)); return NULL; }
+    void *p = kmalloc(t);
+    if (p) memset(p, 0, t);
     return p;
 }
 
+/* falha (NULL) deixa o bloco antigo intacto, como o realloc. Ponteiro que não é um bloco vivo (já liberado, ou do meio
+ * de um bloco) é recusado: o tamanho no cabeçalho seria lixo e a cópia sairia do heap. */
 void *krealloc(void *p, usize n) {
     if (!p) return kmalloc(n);
+    if (!kheap_live(p)) {
+        extern char __ImageBase;
+        kprintf("krealloc: ponteiro inválido %p (chamado de base+0x%llx)\n", p,
+                (u64)__builtin_return_address(0) - (u64)&__ImageBase);
+        return NULL;
+    }
+    if (heap_req_bad(n, "krealloc", __builtin_return_address(0))) return NULL;
     blk_t *b = (blk_t *)p - 1;
     usize have = b->magic == MAGIC_PAGES ? b->size - 4096 : b->size - sizeof(blk_t);
     if (have >= n) return p;
