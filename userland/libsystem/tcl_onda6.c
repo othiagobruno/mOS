@@ -11,8 +11,8 @@
  *     TclFreeObj (a macro Tcl_DecrRefCount chama ela), Tcl_RegisterObjType / Tcl_ConvertToType;
  *   - conversões (Tcl_GetInt, Tcl_GetDouble, Tcl_GetBoolean, Tcl_PrintDouble), Tcl_GetIndexFromObj;
  *   - mutex, condição, dados por thread e threads (pthread), tempo, errno / sinais, ambiente, caminhos, saída.
- * O interpretador (Tcl_CreateInterp, Tcl_Eval, variáveis, comandos, canais) não está aqui. Sem ele não há Tcl_Interp
- * no processo: as rotinas que recebem um interp aceitam NULL, como no Tcl, e só não têm onde deixar a mensagem de erro.
+ * O interpretador (Tcl_CreateInterp, Tcl_Eval, variáveis, comandos, canais) está nos arquivos tcl_onda12_*.c. As
+ * rotinas daqui que recebem um interp aceitam NULL, como no Tcl; com um interp, deixam nele a mensagem de erro do 8.5.
  */
 #include "sys.h"
 #include <stdarg.h>
@@ -157,7 +157,7 @@ struct Tcl_HashTable {
 };
 typedef struct Tcl_HashSearch { Tcl_HashTable *tablePtr; int nextIndex; Tcl_HashEntry *nextEntryPtr; } Tcl_HashSearch;
 typedef struct Tcl_Time { long sec; long usec; } Tcl_Time;
-#define KEY_OFF ((size_t)&((Tcl_HashEntry *)0)->key)
+#define KEY_OFF __builtin_offsetof(Tcl_HashEntry, key)
 
 /* ================================================================ pânico e memória */
 typedef void (*tcl_panic_proc)(const char *fmt, ...);
@@ -693,9 +693,48 @@ static int casa_uni(const Tcl_UniChar *s, const Tcl_UniChar *p, int nocase) {
 }
 int Tcl_UniCharCaseMatch(const Tcl_UniChar *s, const Tcl_UniChar *p, int nocase) { return s && p && casa_uni(s, p, nocase); }
 
+/* ---------------------------------------------------------------- mensagens de erro no interp (tcl_onda12_interp.c) */
+void Tcl_SetObjResult(Tcl_Interp *interp, Tcl_Obj *o);
+Tcl_Obj *Tcl_ObjPrintf(const char *fmt, ...);
+static void erro_msg(Tcl_Interp *interp, const char *fmt, const char *arg) {
+    if (interp) Tcl_SetObjResult(interp, Tcl_ObjPrintf(fmt, arg ? arg : ""));
+}
+/* inteiro bem formado (sinal, 0x/0o/0b, dígitos) que só não coube: "integer value too large to represent" */
+static int parece_inteiro(const char *s) {
+    while (tcl_branco((unsigned char)*s)) s++;
+    if (*s == '-' || *s == '+') s++;
+    int base = 10;
+    if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) { base = 16; s += 2; }
+    else if (s[0] == '0' && (s[1] == 'o' || s[1] == 'O')) { base = 8; s += 2; }
+    else if (s[0] == '0' && (s[1] == 'b' || s[1] == 'B')) { base = 2; s += 2; }
+    int n = 0;
+    for (; *s; s++, n++) {
+        int c = (unsigned char)*s, d = c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : c >= 'A' && c <= 'F' ? c - 'A' + 10 : 99;
+        if (d >= base) break;
+    }
+    while (tcl_branco((unsigned char)*s)) s++;
+    return n > 0 && !*s;
+}
+static void erro_inteiro(Tcl_Interp *interp, const char *s) {
+    if (s && parece_inteiro(s)) erro_msg(interp, "integer value too large to represent", 0);
+    else erro_msg(interp, "expected integer but got \"%s\"", s);
+}
+
 /* ================================================================ listas em texto */
-/* acha o próximo elemento: devolve TCL_OK com o início, o tamanho e se veio entre chaves (cópia literal) */
-static int acha_elem(const char *lista, const char *lim, const char **elem, const char **prox, int *tam, int *chaves) {
+/* acha o próximo elemento: devolve TCL_OK com o início, o tamanho e se veio entre chaves (cópia literal); no erro,
+ * devolve um LST_E* (diferente de TCL_OK) e deixa em g_lst_onde o ponto do texto para a mensagem */
+enum { LST_E_CHAVE_SEGUIDA = 2, LST_E_ASPAS_SEGUIDA, LST_E_CHAVE_ABERTA, LST_E_ASPAS_ABERTA };
+static void erro_lista(Tcl_Interp *interp, int cod, const char *onde, const char *lim) {
+    if (!interp) return;
+    if (cod == LST_E_CHAVE_ABERTA) { erro_msg(interp, "unmatched open brace in list", 0); return; }
+    if (cod == LST_E_ASPAS_ABERTA) { erro_msg(interp, "unmatched open quote in list", 0); return; }
+    const char *f = onde;                             /* até 20 bytes do que veio colado no elemento */
+    while (f < lim && f < onde + 20 && !tcl_branco((unsigned char)*f)) f++;
+    Tcl_SetObjResult(interp, Tcl_ObjPrintf("list element in %s followed by \"%.*s\" instead of space",
+                                           cod == LST_E_CHAVE_SEGUIDA ? "braces" : "quotes", (int)(f - onde), onde));
+}
+static int acha_elem(const char *lista, const char *lim, const char **elem, const char **prox, int *tam, int *chaves,
+                     const char **onde) {
     const char *p = lista;
     int abre = 0, aspas = 0;
     while (p < lim && tcl_branco((unsigned char)*p)) p++;
@@ -712,7 +751,7 @@ static int acha_elem(const char *lista, const char *lim, const char **elem, cons
             else if (abre == 1) {
                 *tam = (int)(p - ini);
                 p++;
-                if (p < lim && !tcl_branco((unsigned char)*p)) return TCL_ERROR;   /* "list element in braces followed by..." */
+                if (p < lim && !tcl_branco((unsigned char)*p)) { *onde = p; return LST_E_CHAVE_SEGUIDA; }
                 fechou = 1;
                 break;
             }
@@ -726,14 +765,14 @@ static int acha_elem(const char *lista, const char *lim, const char **elem, cons
             if (aspas) {
                 *tam = (int)(p - ini);
                 p++;
-                if (p < lim && !tcl_branco((unsigned char)*p)) return TCL_ERROR;   /* "list element in quotes followed by..." */
+                if (p < lim && !tcl_branco((unsigned char)*p)) { *onde = p; return LST_E_ASPAS_SEGUIDA; }
                 fechou = 1;
                 break;
             }
         }
     }
     if (!fechou) {
-        if (abre || aspas) return TCL_ERROR;              /* chave ou aspas sem fechar */
+        if (abre || aspas) { *onde = p; return abre ? LST_E_CHAVE_ABERTA : LST_E_ASPAS_ABERTA; }
         *tam = (int)(p - ini);
     }
     while (p < lim && tcl_branco((unsigned char)*p)) p++;
@@ -753,7 +792,6 @@ static int copia_elem(const char *s, int n, char *dst, int literal) {
     return k;
 }
 int Tcl_SplitList(Tcl_Interp *interp, const char *lista, int *argc, const char ***argv) {
-    (void)interp;
     if (!lista) lista = "";
     size_t L = strlen(lista);
     const char *lim = lista + L;
@@ -768,7 +806,9 @@ int Tcl_SplitList(Tcl_Interp *interp, const char *lista, int *argc, const char *
     while (p < lim) {
         const char *e, *prox;
         int t, ch;
-        if (acha_elem(p, lim, &e, &prox, &t, &ch) != TCL_OK) { Tcl_Free((char *)v); return TCL_ERROR; }
+        const char *onde;
+        int r = acha_elem(p, lim, &e, &prox, &t, &ch, &onde);
+        if (r != TCL_OK) { erro_lista(interp, r, onde, lim); Tcl_Free((char *)v); return TCL_ERROR; }
         if (e == lim && t == 0 && prox == lim && (p == lim || tcl_branco((unsigned char)*(lim - 1)) || e == prox)) {
             /* só espaço até o fim */
             const char *q = p;
@@ -1255,28 +1295,62 @@ static int le_bool(const char *s, int *v) {
     return TCL_ERROR;
 }
 int Tcl_GetInt(Tcl_Interp *interp, const char *s, int *v) {
-    (void)interp;
     long l;
-    if (!s || le_long(s, &l) != TCL_OK) return TCL_ERROR;          /* "expected integer but got ..." */
-    if (l < -(long)0x80000000L || l > (long)0xFFFFFFFFL) return TCL_ERROR;    /* "integer value too large to represent" */
+    if (!s || le_long(s, &l) != TCL_OK) { erro_inteiro(interp, s); return TCL_ERROR; }
+    if (l < -(long)0x80000000L || l > (long)0xFFFFFFFFL) { erro_msg(interp, "integer value too large to represent", 0); return TCL_ERROR; }
     *v = (int)l;
     return TCL_OK;
 }
-int Tcl_GetDouble(Tcl_Interp *interp, const char *s, double *v) { (void)interp; return s ? le_double(s, v) : TCL_ERROR; }
-int Tcl_GetBoolean(Tcl_Interp *interp, const char *s, int *v) { (void)interp; return s ? le_bool(s, v) : TCL_ERROR; }
-/* a menor forma que volta ao mesmo double (tcl_precision 0), sempre com cara de número de ponto flutuante */
+int Tcl_GetDouble(Tcl_Interp *interp, const char *s, double *v) {
+    if (s && le_double(s, v) == TCL_OK) return TCL_OK;
+    erro_msg(interp, "expected floating-point number but got \"%s\"", s);
+    return TCL_ERROR;
+}
+int Tcl_GetBoolean(Tcl_Interp *interp, const char *s, int *v) {
+    if (s && le_bool(s, v) == TCL_OK) return TCL_OK;
+    erro_msg(interp, "expected boolean value but got \"%s\"", s);
+    return TCL_ERROR;
+}
+/* a menor forma que volta ao mesmo double (tcl_precision 0), como o 8.5 escreve: notação fixa para expoentes de -5 a
+ * 16 (1000.0, 0.0001, 10000000000000000.0) e científica fora disso, com o expoente sem zeros à esquerda (1e-5, 1e+17) */
 void Tcl_PrintDouble(Tcl_Interp *interp, double v, char *dst) {
     (void)interp;
     if (v != v) { memcpy(dst, "NaN", 4); return; }
     if (v > 1.7976931348623157e308) { memcpy(dst, "Inf", 4); return; }
     if (v < -1.7976931348623157e308) { memcpy(dst, "-Inf", 5); return; }
-    for (int p = 1; p <= 17; p++) {
-        snprintf(dst, 27, "%.*g", p, v);     /* TCL_DOUBLE_SPACE */
-        if (strtod(dst, 0) == v) break;
+    char b[40];
+    int p;
+    for (p = 1; p <= 17; p++) {
+        snprintf(b, sizeof b, "%.*e", p - 1, v);
+        if (strtod(b, 0) == v) break;
     }
-    for (const char *c = dst; *c; c++) if (*c == '.' || *c == 'e' || *c == 'n' || *c == 'i') return;
-    size_t n = strlen(dst);
-    dst[n] = '.'; dst[n + 1] = '0'; dst[n + 2] = 0;
+    if (p > 17) p = 17;
+    /* b = [-]d[.ddd]e±XX: separa os algarismos e o expoente */
+    char dig[24];
+    int nd = 0, neg = 0;
+    const char *c = b;
+    if (*c == '-') { neg = 1; c++; }
+    for (; *c && *c != 'e'; c++) if (*c >= '0' && *c <= '9' && nd < 20) dig[nd++] = *c;
+    int ex = *c == 'e' ? (int)strtol(c + 1, 0, 10) : 0;
+    while (nd > 1 && dig[nd - 1] == '0') nd--;
+    char *o = dst;
+    if (neg) *o++ = '-';
+    if (ex < -5 + 1 || ex > 16) {                     /* científica */
+        *o++ = dig[0];
+        if (nd > 1) { *o++ = '.'; for (int i = 1; i < nd; i++) *o++ = dig[i]; }
+        o += snprintf(o, 8, "e%c%d", ex < 0 ? '-' : '+', ex < 0 ? -ex : ex);
+    } else if (ex >= 0) {                             /* fixa: parte inteira com zeros, depois os decimais ou .0 */
+        for (int i = 0; i <= ex; i++) *o++ = i < nd ? dig[i] : '0';
+        *o++ = '.';
+        if (nd > ex + 1) for (int i = ex + 1; i < nd; i++) *o++ = dig[i];
+        else *o++ = '0';
+        *o = 0;
+    } else {                                          /* 0.000ddd */
+        *o++ = '0'; *o++ = '.';
+        for (int i = 0; i < -ex - 1; i++) *o++ = '0';
+        for (int i = 0; i < nd; i++) *o++ = dig[i];
+        *o = 0;
+    }
 }
 
 /* ---------------------------------------------------------------- tipo "int" (long; no LP64 o wide é o mesmo) */
@@ -1284,10 +1358,9 @@ static void int_str(Tcl_Obj *o) { char b[32]; int n = snprintf(b, sizeof b, "%ld
 static int int_de(Tcl_Interp *interp, Tcl_Obj *o);
 static Tcl_ObjType g_tipo_int = {"int", 0, 0, int_str, int_de};
 static int int_de(Tcl_Interp *interp, Tcl_Obj *o) {
-    (void)interp;
     long v;
     if (o->typePtr == &g_tipo_int) return TCL_OK;
-    if (le_long(Tcl_GetString(o), &v) != TCL_OK) return TCL_ERROR;
+    if (le_long(Tcl_GetString(o), &v) != TCL_OK) { erro_inteiro(interp, Tcl_GetString(o)); return TCL_ERROR; }
     livra_rep(o);
     o->internalRep.longValue = v;
     o->typePtr = &g_tipo_int;
@@ -1314,7 +1387,7 @@ int Tcl_GetWideIntFromObj(Tcl_Interp *interp, Tcl_Obj *o, Tcl_WideInt *v) { long
 int Tcl_GetIntFromObj(Tcl_Interp *interp, Tcl_Obj *o, int *v) {
     long l;
     if (Tcl_GetLongFromObj(interp, o, &l) != TCL_OK) return TCL_ERROR;
-    if (l < -(long)0x80000000L || l > (long)0xFFFFFFFFL) return TCL_ERROR;   /* "integer value too large to represent" */
+    if (l < -(long)0x80000000L || l > (long)0xFFFFFFFFL) { erro_msg(interp, "integer value too large to represent", 0); return TCL_ERROR; }
     *v = (int)l;
     return TCL_OK;
 }
@@ -1324,11 +1397,13 @@ static void dbl_str(Tcl_Obj *o) { char b[40]; Tcl_PrintDouble(0, o->internalRep.
 static int dbl_de(Tcl_Interp *interp, Tcl_Obj *o);
 static Tcl_ObjType g_tipo_dbl = {"double", 0, 0, dbl_str, dbl_de};
 static int dbl_de(Tcl_Interp *interp, Tcl_Obj *o) {
-    (void)interp;
     double d;
     if (o->typePtr == &g_tipo_dbl) return TCL_OK;
     if (o->typePtr == &g_tipo_int) d = (double)o->internalRep.longValue;
-    else if (le_double(Tcl_GetString(o), &d) != TCL_OK) return TCL_ERROR;
+    else if (le_double(Tcl_GetString(o), &d) != TCL_OK) {
+        erro_msg(interp, "expected floating-point number but got \"%s\"", Tcl_GetString(o));
+        return TCL_ERROR;
+    }
     Tcl_GetString(o);
     livra_rep(o);
     o->internalRep.doubleValue = d;
@@ -1349,10 +1424,11 @@ int Tcl_GetDoubleFromObj(Tcl_Interp *interp, Tcl_Obj *o, double *v) {
     return TCL_OK;
 }
 int Tcl_GetBooleanFromObj(Tcl_Interp *interp, Tcl_Obj *o, int *v) {
-    (void)interp;
     if (o->typePtr == &g_tipo_int) { *v = o->internalRep.longValue != 0; return TCL_OK; }
     if (o->typePtr == &g_tipo_dbl) { *v = o->internalRep.doubleValue != 0; return TCL_OK; }
-    return le_bool(Tcl_GetString(o), v);              /* "expected boolean value but got ..." */
+    if (le_bool(Tcl_GetString(o), v) == TCL_OK) return TCL_OK;
+    erro_msg(interp, "expected boolean value but got \"%s\"", Tcl_GetString(o));
+    return TCL_ERROR;
 }
 
 /* ---------------------------------------------------------------- tipo "list" */
@@ -1409,7 +1485,6 @@ static void lst_str(Tcl_Obj *o) {
     o->length = (int)(p - b);
 }
 static int lst_de(Tcl_Interp *interp, Tcl_Obj *o) {
-    (void)interp;
     if (o->typePtr == &g_tipo_lista) return TCL_OK;
     int n;
     const char *s = Tcl_GetStringFromObj(o, &n), *lim = s + n;
@@ -1417,7 +1492,10 @@ static int lst_de(Tcl_Interp *interp, Tcl_Obj *o) {
     while (s < lim) {
         const char *e, *prox;
         int t, ch;
-        if (acha_elem(s, lim, &e, &prox, &t, &ch) != TCL_OK) {          /* "unmatched open brace in list"... */
+        const char *onde;
+        int r = acha_elem(s, lim, &e, &prox, &t, &ch, &onde);
+        if (r != TCL_OK) {
+            erro_lista(interp, r, onde, lim);
             for (int i = 0; i < l->n; i++) if (--l->v[i]->refCount <= 0) TclFreeObj(l->v[i]);
             free(l->v); free(l);
             return TCL_ERROR;
@@ -1709,7 +1787,6 @@ void Tcl_InitObjHashTable(Tcl_HashTable *t) { Tcl_InitCustomHashTable(t, TCL_CUS
 
 /* ---------------------------------------------------------------- Tcl_GetIndexFromObj */
 int Tcl_GetIndexFromObjStruct(Tcl_Interp *interp, Tcl_Obj *o, const void *tabela, int passo, const char *msg, int flags, int *idx) {
-    (void)interp; (void)msg;
     if (!o || !tabela || passo <= 0) return TCL_ERROR;
     const char *chave = Tcl_GetString(o);
     int achou = -1, n = (int)strlen(chave);
@@ -1722,7 +1799,18 @@ int Tcl_GetIndexFromObjStruct(Tcl_Interp *interp, Tcl_Obj *o, const void *tabela
         }
     }
     if (achou >= 0) { *idx = achou; return TCL_OK; }
-    return TCL_ERROR;                                 /* "bad option ...: must be ..." */
+    if (interp) {                                     /* bad|ambiguous option "x": must be a, b, or c */
+        Tcl_Obj *m = Tcl_ObjPrintf("%s %s \"%s\": must be ", achou == -2 ? "ambiguous" : "bad", msg ? msg : "option", chave);
+        int total = 0;
+        for (e = tabela; *e; e = (const char *const *)((const char *)e + passo)) total++;
+        int i = 0;
+        for (e = tabela; *e; e = (const char *const *)((const char *)e + passo), i++) {
+            if (i > 0) Tcl_AppendToObj(m, i == total - 1 ? (total > 2 ? ", or " : " or ") : ", ", -1);
+            Tcl_AppendToObj(m, *e, -1);
+        }
+        Tcl_SetObjResult(interp, m);
+    }
+    return TCL_ERROR;
 }
 int Tcl_GetIndexFromObj(Tcl_Interp *interp, Tcl_Obj *o, const char *const *tabela, const char *msg, int flags, int *idx) {
     return Tcl_GetIndexFromObjStruct(interp, o, tabela, (int)sizeof(char *), msg, flags, idx);

@@ -318,7 +318,8 @@ static bool map_libsystem(process_t *p, char *err, usize errlen) {
 #define MAX_DYLIBS 160
 #define MAX_RPATHS 8
 #define MAX_IMAGES 256         /* executável + dylibs/frameworks do bundle + as carregadas com dlopen (o Setapp passa de 96) */
-#define MAX_OBJC   128         /* seções ObjC somando todas as imagens */
+#define MAX_OBJC   1024        /* seções ObjC somando todas as imagens (um app Swift com dezenas de dylibs passava de 128
+                                * e as do executável, que vêm por último, sumiam: seletores dele sem registro) */
 
 typedef struct {
     char name[17];
@@ -380,6 +381,7 @@ bool libsystem_dylib_ok(const char *n) {
         "/usr/lib/libSystem.B.dylib", "/usr/lib/libSystem.dylib", "/usr/lib/libc.dylib",
         "/usr/lib/libAppleArchive.dylib",   /* applearchive_onda11.c: AAR, pbz e os fluxos de entradas */
         "/usr/lib/libhvf.dylib",            /* hvf_onda12.c: HVF_*; o Swift no libswifthvf (abaixo) */
+        "/usr/lib/libapr-1.0.dylib", "/usr/lib/libapr-1.dylib",   /* apr_onda12_*.c: pools, tabelas, arquivos, rede, threads */
         "/usr/lib/libm.dylib", "/usr/lib/libdl.dylib", "/usr/lib/libpthread.dylib",
         "/usr/lib/libinfo.dylib", "/usr/lib/libgcc_s.1.dylib", "/usr/lib/libiconv.2.dylib", "/usr/lib/libiconv.dylib",
         /* git e curl do Homebrew: res_9_* (darwin.c) e uidna_* (posixmore.c, só nomes ASCII) */
@@ -496,6 +498,7 @@ bool libsystem_dylib_ok(const char *n) {
                                "/System/Library/Frameworks/LiveCommunicationKit.framework/",
                                "/System/Library/Frameworks/Charts.framework/",
                                "/System/Library/Frameworks/USDKit.framework/",
+                               "/System/Library/Frameworks/Tcl.framework/",
                                "/System/Library/Frameworks/MusicUnderstanding.framework/",
                                "/System/Library/Frameworks/ManagedAppDistribution.framework/",
                                "/System/Library/Frameworks/DriverKit.framework/",
@@ -762,6 +765,7 @@ static bool framework_has_libsystem_fallback(const char *n) {
         "/System/Library/Frameworks/LiveCommunicationKit.framework/",
         "/System/Library/Frameworks/Charts.framework/",
         "/System/Library/Frameworks/USDKit.framework/",
+        "/System/Library/Frameworks/Tcl.framework/",
         "/System/Library/Frameworks/CoreML.framework/",
         "/System/Library/Frameworks/AVFAudio.framework/",
         "/System/Library/Frameworks/MusicUnderstanding.framework/",
@@ -1766,7 +1770,8 @@ static bool image_fix(link_t *K, image_t *I, u8 *buf) {
         if (a < mo->vmin || a + 4 > mo->vmax) break;
         push_init(K, I->hdr + rd32(buf + (a - mo->vmin)));
     }
-    for (int i = 0; i < mo->nobjc && K->nobjc < MAX_OBJC; i++) {
+    for (int i = 0; i < mo->nobjc; i++) {
+        if (K->nobjc == MAX_OBJC) { kprintf("macho: seções ObjC demais (> %d); %s fica sem parte delas\n", MAX_OBJC, I->path); break; }
         K->objc[K->nobjc].addr = mo->objc[i].addr + (u64)I->slide;
         K->objc[K->nobjc].size = mo->objc[i].size;
         K->objc[K->nobjc++].kind = mo->objc[i].kind;
