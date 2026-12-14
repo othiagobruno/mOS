@@ -8,7 +8,7 @@
 # (o Foundation; só os módulos que o importam esperam por ele).
 # Saída, como no SDK da Apple (o dono do símbolo no .tbd):
 #   /usr/lib/swift/libswift{CoreAudio,CoreLocation,AVFoundation,Network}.dylib
-#   /System/Library/Frameworks/{CoreMedia,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit}.framework/Versions/A/<Fw>
+#   /System/Library/Frameworks/{CoreMedia,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit}.framework/Versions/A/<Fw>
 # Um binário de framework no disco só entra na árvore se o carregador (kernel/compat/macho.c,
 # framework_has_libsystem_fallback) completa com o libSystem os símbolos C/ObjC que ele não tem; sem isso o app
 # perderia toda a API C do framework, então o script avisa e deixa o framework para o libSystem.
@@ -193,6 +193,12 @@ if tem_foundation && [ -f "$dest/libswiftFoundation.dylib" ]; then
         mapfile -t f < <(swift_of HealthKit)
         build_mod HealthKit -- -import-underlying-module -- "${f[@]}" &&
             link_fw HealthKit "$out/HealthKit.o" "$dest/libswiftFoundation.dylib" "$dest/libswiftUniformTypeIdentifiers.dylib"
+    fi
+    # FinanceKit: só Swift (tipos de valor, FinanceStore, consultas, FinanceError), como num Mac sem dados financeiros
+    if want FinanceKit; then
+        mapfile -t f < <(swift_of FinanceKit)
+        build_mod FinanceKit -- -- "${f[@]}" &&
+            link_fw FinanceKit "$out/FinanceKit.o" "$dest/libswiftFoundation.dylib"
     fi
     # Network: NWConnection, NWListener, NWEndpoint, NWParameters, NWPathMonitor... sobre a API C nw_* do libSystem
     # (nwnet.c), no binário do framework. Os apps feitos com SDK antigo importam os mesmos símbolos de
