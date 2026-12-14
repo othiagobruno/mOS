@@ -69,6 +69,19 @@ typedef CGPoint NSPoint;
 @class NSBundle;
 /* margens com leading/trailing (macOS 10.15); o SwiftUI tem EdgeInsets(_: NSDirectionalEdgeInsets) */
 typedef struct NSDirectionalEdgeInsets { CGFloat top; CGFloat leading; CGFloat bottom; CGFloat trailing; } NSDirectionalEdgeInsets;
+/* tipos do UIKit (Mac Catalyst) que aparecem nas assinaturas do SwiftUI de iOSSupport, que o mOS serve com o mesmo
+ * binário: Color(uiColor:), Image(uiImage:), View.keyboardType(_:). Só nomes: o SwiftUI fala com eles pela ponte ObjC
+ * (MOSBridge), sem ligar com o UIKit; weak_import para nenhuma referência de classe virar dependência. */
+__attribute__((weak_import)) @interface UIColor : NSObject
+@end
+__attribute__((weak_import)) @interface UIImage : NSObject
+@end
+typedef NS_ENUM(NSInteger, UIKeyboardType) {
+    UIKeyboardTypeDefault, UIKeyboardTypeASCIICapable, UIKeyboardTypeNumbersAndPunctuation, UIKeyboardTypeURL,
+    UIKeyboardTypeNumberPad, UIKeyboardTypePhonePad, UIKeyboardTypeNamePhonePad, UIKeyboardTypeEmailAddress,
+    UIKeyboardTypeDecimalPad, UIKeyboardTypeTwitter, UIKeyboardTypeWebSearch, UIKeyboardTypeASCIICapableNumberPad,
+    UIKeyboardTypeAlphabet = UIKeyboardTypeASCIICapable,
+};
 
 @interface NSColor : NSObject
 + (NSColor *)colorWithSRGBRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha;
