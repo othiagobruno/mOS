@@ -187,20 +187,195 @@ static float hue2rgb(float p, float q, float t) {
     return p;
 }
 
+/* ------------------------------------------------ espaços de cor do CSS Color 4/5 (fórmulas e matrizes da especificação) */
+static float srgb_lin(float c) { float a = c < 0 ? -c : c; float r = a <= 0.04045f ? a / 12.92f : fpow((a + 0.055f) / 1.055f, 2.4f); return c < 0 ? -r : r; }
+static float srgb_gam(float c) { float a = c < 0 ? -c : c; float r = a <= 0.0031308f ? 12.92f * a : 1.055f * fpow(a, 1.0f / 2.4f) - 0.055f; return c < 0 ? -r : r; }
+static float cbrt_f(float x) { return x < 0 ? -fpow(-x, 1.0f / 3) : x == 0 ? 0 : fpow(x, 1.0f / 3); }
+
+static void oklab_to_srgb(float L, float a, float b, float *rgb) {
+    float l = L + 0.3963377774f * a + 0.2158037573f * b, m = L - 0.1055613458f * a - 0.0638541728f * b,
+          s = L - 0.0894841775f * a - 1.2914855480f * b;
+    l = l * l * l; m = m * m * m; s = s * s * s;
+    rgb[0] = srgb_gam(4.0767416621f * l - 3.3077115913f * m + 0.2309699292f * s);
+    rgb[1] = srgb_gam(-1.2684380046f * l + 2.6097574011f * m - 0.3413193965f * s);
+    rgb[2] = srgb_gam(-0.0041960863f * l - 0.7034186147f * m + 1.7076147010f * s);
+}
+
+static void srgb_to_oklab(const float *rgb, float *lab) {
+    float r = srgb_lin(rgb[0]), g = srgb_lin(rgb[1]), b = srgb_lin(rgb[2]);
+    float l = cbrt_f(0.4122214708f * r + 0.5363325363f * g + 0.0514459929f * b);
+    float m = cbrt_f(0.2119034982f * r + 0.6806995451f * g + 0.1073969566f * b);
+    float s = cbrt_f(0.0883024619f * r + 0.2817188376f * g + 0.6299787005f * b);
+    lab[0] = 0.2104542553f * l + 0.7936177850f * m - 0.0040720468f * s;
+    lab[1] = 1.9779984951f * l - 2.4285922050f * m + 0.4505937099f * s;
+    lab[2] = 0.0259040371f * l + 0.7827717662f * m - 0.8086757660f * s;
+}
+
+static void cielab_to_srgb(float L, float a, float b, float *rgb) {   /* Lab (D50) -> XYZ -> sRGB (Bradford para D65) */
+    const float k = 24389.0f / 27, e = 216.0f / 24389;
+    float fy = (L + 16) / 116, fx = a / 500 + fy, fz = fy - b / 200;
+    float x = fx * fx * fx > e ? fx * fx * fx : (116 * fx - 16) / k;
+    float y = L > k * e ? fy * fy * fy : L / k;
+    float z = fz * fz * fz > e ? fz * fz * fz : (116 * fz - 16) / k;
+    x *= 0.96422f; z *= 0.82521f;
+    rgb[0] = srgb_gam(3.1341358529f * x - 1.6173859980f * y - 0.4906622179f * z);
+    rgb[1] = srgb_gam(-0.9787954766f * x + 1.9162543774f * y + 0.0334428734f * z);
+    rgb[2] = srgb_gam(0.0719553926f * x - 0.2289767598f * y + 1.4053860351f * z);
+}
+
+/* lê até 4 componentes de uma função de cor: número, porcentagem (pct[i]), ângulo (deg/rad/grad/turn) ou none */
+static int color_args(const char *p, float *v, bool *pct) {
+    int k = 0;
+    v[3] = 1; pct[3] = false;
+    while (*p && k < 4) {
+        while (*p == ' ' || *p == ',') p++;
+        if (*p == '/') { p++; while (*p == ' ') p++; k = 3; }
+        if (*p == ')' || !*p) break;
+        if (!strncmp(p, "none", 4)) { v[k] = 0; pct[k] = false; p += 4; k++; continue; }
+        bool ok;
+        float x = parse_num(&p, &ok);
+        if (!ok) return -1;
+        pct[k] = false;
+        if (*p == '%') { p++; pct[k] = true; }
+        else if (!strncmp(p, "deg", 3)) p += 3;
+        else if (!strncmp(p, "grad", 4)) { p += 4; x *= 0.9f; }
+        else if (!strncmp(p, "rad", 3)) { p += 3; x *= 180.0f / PI_F; }
+        else if (!strncmp(p, "turn", 4)) { p += 4; x *= 360.0f; }
+        v[k++] = x;
+        if (k == 3 && *p != '/' && !(p[0] == ' ' && p[1] == '/')) { while (*p == ' ') p++; if (*p != '/') break; }
+    }
+    if (pct[3]) v[3] /= 100.0f;
+    return k;
+}
+
+static u32 rgbf_pack(const float *c, float alpha) {
+    int r = (int)(CLAMP(c[0], 0.0f, 1.0f) * 255 + 0.5f), g = (int)(CLAMP(c[1], 0.0f, 1.0f) * 255 + 0.5f);
+    int b = (int)(CLAMP(c[2], 0.0f, 1.0f) * 255 + 0.5f), a = (int)(CLAMP(alpha, 0.0f, 1.0f) * 255 + 0.5f);
+    return RGBA(r, g, b, a);
+}
+
+/* oklab(), oklch(), lab(), lch(), hwb() e color(); buf em minúsculas, terminado em 0 */
+static bool css_color_fn4(const char *buf, u32 *out) {
+    const char *par = strchr(buf, '(');
+    if (!par) return false;
+    int fl = (int)(par - buf);
+    float v[4] = {0, 0, 0, 1}, rgb[3];
+    bool pct[4] = {0};
+    if (fl == 5 && !strncmp(buf, "color", 5)) {
+        const char *p = par + 1;
+        while (*p == ' ') p++;
+        bool lin = !strncmp(p, "srgb-linear", 11);
+        if (strncmp(p, "srgb", 4) && strncmp(p, "display-p3", 10) && strncmp(p, "rec2020", 7) && strncmp(p, "a98-rgb", 7) &&
+            strncmp(p, "prophoto-rgb", 12)) return false;   /* os espaços largos ficam como sRGB (aproximação) */
+        while (*p && *p != ' ') p++;
+        if (color_args(p, v, pct) < 3) return false;
+        for (int i = 0; i < 3; i++) { rgb[i] = pct[i] ? v[i] / 100 : v[i]; if (lin) rgb[i] = srgb_gam(rgb[i]); }
+        *out = rgbf_pack(rgb, v[3]);
+        return true;
+    }
+    if (color_args(par + 1, v, pct) < 3) return false;
+    if (fl == 5 && !strncmp(buf, "oklab", 5)) {
+        oklab_to_srgb(pct[0] ? v[0] / 100 : v[0], pct[1] ? v[1] * 0.004f : v[1], pct[2] ? v[2] * 0.004f : v[2], rgb);
+    } else if (fl == 5 && !strncmp(buf, "oklch", 5)) {
+        float L = pct[0] ? v[0] / 100 : v[0], C = pct[1] ? v[1] * 0.004f : v[1], h = v[2] * PI_F / 180;
+        oklab_to_srgb(L, C * fcos(h), C * fsin(h), rgb);
+    } else if (fl == 3 && !strncmp(buf, "lab", 3)) {
+        cielab_to_srgb(v[0], pct[1] ? v[1] * 1.25f : v[1], pct[2] ? v[2] * 1.25f : v[2], rgb);
+    } else if (fl == 3 && !strncmp(buf, "lch", 3)) {
+        float C = pct[1] ? v[1] * 1.5f : v[1], h = v[2] * PI_F / 180;
+        cielab_to_srgb(v[0], C * fcos(h), C * fsin(h), rgb);
+    } else if (fl == 3 && !strncmp(buf, "hwb", 3)) {
+        float w = v[1] / 100, bk = v[2] / 100, hh = v[0] / 360;
+        hh -= ffloor(hh);
+        if (w + bk >= 1) { float g = w / (w + bk); rgb[0] = rgb[1] = rgb[2] = g; }
+        else for (int i = 0; i < 3; i++) rgb[i] = hue2rgb(0, 1, hh + (1 - i) / 3.0f) * (1 - w - bk) + w;
+    } else return false;
+    *out = rgbf_pack(rgb, v[3]);
+    return true;
+}
+
+bool css_color(const char *s, u32 *out);
+
+/* color-mix(in <espaço>, c1 [p1], c2 [p2]) (CSS Color 5, 3.1): mistura pré-multiplicada pelo alfa; sRGB e
+ * srgb-linear no próprio espaço, o resto (oklab, oklch, lab, lch, hsl...) em Oklab */
+static bool css_color_mix(const char *buf, u32 *out) {
+    const char *p = buf + 10;
+    while (*p == ' ') p++;
+    if (strncmp(p, "in ", 3)) return false;
+    p += 3;
+    while (*p == ' ') p++;
+    int space = !strncmp(p, "srgb-linear", 11) ? 1 : !strncmp(p, "srgb", 4) ? 0 : 2;
+    /* separa os três itens de primeiro nível */
+    const char *it[3];
+    int il[3], ni = 0, depth = 0;
+    const char *st = p;
+    for (const char *q = p;; q++) {
+        if (*q == '(') depth++;
+        else if (*q == ')') { if (!depth) { if (ni < 3) { it[ni] = st; il[ni++] = (int)(q - st); } break; } depth--; }
+        else if (!*q) return false;
+        else if (*q == ',' && !depth) { if (ni < 3) { it[ni] = st; il[ni++] = (int)(q - st); } st = q + 1; }
+    }
+    if (ni != 3) return false;
+    float pc[2] = {-1, -1}, c[2][4];
+    for (int i = 0; i < 2; i++) {
+        char tmp[200];
+        int n = il[i + 1] < 199 ? il[i + 1] : 199;
+        memcpy(tmp, it[i + 1], (usize)n);
+        tmp[n] = 0;
+        while (n && tmp[n - 1] == ' ') tmp[--n] = 0;
+        /* porcentagem no fim ou no começo do item */
+        char *sp = strrchr(tmp, ' ');
+        if (n && tmp[n - 1] == '%' && sp) { pc[i] = (float)atoi(sp + 1); const char *q = sp + 1; bool ok; pc[i] = parse_num(&q, &ok); *sp = 0; }
+        else {
+            char *a = tmp;
+            while (*a == ' ') a++;
+            if (isdigit((u8)*a) || *a == '.') {
+                const char *q = a; bool ok;
+                float x = parse_num(&q, &ok);
+                if (ok && *q == '%') { pc[i] = x; memmove(tmp, q + 1, strlen(q + 1) + 1); }
+            }
+        }
+        u32 col;
+        if (!css_color(tmp, &col)) return false;
+        c[i][0] = ((col >> 16) & 255) / 255.0f; c[i][1] = ((col >> 8) & 255) / 255.0f; c[i][2] = (col & 255) / 255.0f;
+        c[i][3] = (col >> 24) / 255.0f;
+    }
+    if (pc[0] < 0 && pc[1] < 0) pc[0] = pc[1] = 50;
+    else if (pc[0] < 0) pc[0] = 100 - pc[1];
+    else if (pc[1] < 0) pc[1] = 100 - pc[0];
+    float sum = pc[0] + pc[1];
+    if (sum <= 0) return false;
+    float amul = sum < 100 ? sum / 100 : 1;
+    float w0 = pc[0] / sum, w1 = pc[1] / sum;
+    float v[2][3];
+    for (int i = 0; i < 2; i++) {
+        if (space == 0) for (int k = 0; k < 3; k++) v[i][k] = c[i][k];
+        else if (space == 1) for (int k = 0; k < 3; k++) v[i][k] = srgb_lin(c[i][k]);
+        else srgb_to_oklab(c[i], v[i]);
+    }
+    float A = c[0][3] * w0 + c[1][3] * w1, m[3], rgb[3];
+    for (int k = 0; k < 3; k++) m[k] = A > 0 ? (v[0][k] * c[0][3] * w0 + v[1][k] * c[1][3] * w1) / A : 0;
+    if (space == 0) for (int k = 0; k < 3; k++) rgb[k] = m[k];
+    else if (space == 1) for (int k = 0; k < 3; k++) rgb[k] = srgb_gam(m[k]);
+    else oklab_to_srgb(m[0], m[1], m[2], rgb);
+    *out = rgbf_pack(rgb, A * amul);
+    return true;
+}
+
 /* interpreta uma cor CSS (s pode conter espaços nas pontas) */
 bool css_color(const char *s, u32 *out) {
     while (isspace(*s)) s++;
-    char buf[64];
+    char buf[256];
     int n = 0;
-    while (s[n] && n < 63) { buf[n] = (char)tolower(s[n]); n++; }
+    while (s[n] && n < 255) { buf[n] = (char)tolower(s[n]); n++; }
     while (n && isspace(buf[n - 1])) n--;
     buf[n] = 0;
     if (!n) return false;
     if (!strncmp(buf, "light-dark(", 11)) {
         /* páginas são exibidas em aparência clara: usa o primeiro valor */
-        char inner[64];
+        char inner[256];
         int k = 0, depth = 0;
-        for (const char *p = buf + 11; *p && k < 63; p++) {
+        for (const char *p = buf + 11; *p && k < 255; p++) {
             if (*p == '(') depth++;
             if (*p == ')') { if (!depth) break; depth--; }
             if (*p == ',' && !depth) break;
@@ -249,6 +424,9 @@ bool css_color(const char *s, u32 *out) {
         *out = RGBA(CLAMP(r, 0, 255), CLAMP(g, 0, 255), CLAMP(b, 0, 255), CLAMP(a, 0, 255));
         return true;
     }
+    if (!strncmp(buf, "color-mix(", 10)) return css_color_mix(buf, out);
+    if (!strncmp(buf, "oklab(", 6) || !strncmp(buf, "oklch(", 6) || !strncmp(buf, "lab(", 4) || !strncmp(buf, "lch(", 4) ||
+        !strncmp(buf, "hwb(", 4) || !strncmp(buf, "color(", 6)) return css_color_fn4(buf, out);
     if (!strcmp(buf, "transparent")) { *out = 0; return true; }
     for (u32 i = 0; i < ARRAY_LEN(named_colors); i++)
         if (!strcmp(named_colors[i].n, buf)) { *out = 0xFF000000u | named_colors[i].c; return true; }
@@ -3087,12 +3265,27 @@ static void style_rec(sctx_t *S, node_t *n, const style_t *ps, cvar_t *pv, int d
         S->vars = mine;
     }
     bloom_node(S->bloom, n, 1);
+    /* <details> fechado: só o primeiro <summary> é mostrado; o resto fica num slot oculto que o CSS do autor não abre */
+    bool closed_details = n->ns == 0 && n->name && !strcmp(n->name, "details") && !node_attr(n, "open");
+    node_t *summary = NULL;
+    if (closed_details)
+        for (node_t *c = n->first; c && !summary; c = c->next) if (c->type == N_ELEM && c->name && !strcmp(c->name, "summary")) summary = c;
     for (node_t *c = n->first; c; c = c->next) {
-        if (c->type == N_TEXT) { c->link = n->link; c->st = n->st; continue; }
+        if (c->type == N_TEXT) {
+            c->link = n->link;
+            c->st = n->st;
+            if (closed_details && c->len) {   /* texto solto dentro de <details> fechado também some */
+                bool blank = true;
+                for (int i = 0; i < c->len && blank; i++) blank = isspace((u8)c->text[i]);
+                if (!blank) { style_t *ts = arena_alloc(S->a, sizeof(style_t)); if (ts) { *ts = *n->st; ts->display = D_NONE; c->st = ts; } }
+            }
+            continue;
+        }
         if (c->type != N_ELEM) continue;
         c->link = NULL;
         if (depth > 400) { c->st = NULL; continue; }
         style_rec(S, c, n->st, mine, depth + 1);
+        if (closed_details && c != summary && c->st) { c->st->display = D_NONE; continue; }
         if (c->st && (is_blockish(c->st->display) || c->has_block)) hb = true;
     }
     bloom_node(S->bloom, n, -1);

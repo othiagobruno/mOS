@@ -655,6 +655,7 @@ static void gen_children(lay_t *L, box_t *cont, node_t *n, lst_t *ls) {
     if (++L->depth > 300) { L->depth--; return; }
     for (node_t *c = vfirst(n); c; c = vnext(n, c)) {
         if (c->type == N_TEXT) {
+            if (c->st && c->st->display == D_NONE) continue;   /* texto solto de <details> fechado */
             /* espaço puro antes de qualquer conteúdo não abre linhas */
             if (!ls->lines) {
                 bool ws = true;

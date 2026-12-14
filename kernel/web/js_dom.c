@@ -2429,7 +2429,16 @@ static jsv style_obj_get(jsobj *o, jsstr *k, bool *found) {
         if (keyis(k, "color") || keyis(k, "backgroundColor")) {
             u32 c = st ? (keyis(k, "color") ? st->color : st->bg) : 0;
             if (C_A(c) == 0) return jv_str(js_strz("rgba(0, 0, 0, 0)"));
-            snprintf(b, sizeof b, "rgb(%u, %u, %u)", (c >> 16) & 255, (c >> 8) & 255, c & 255);
+            if (C_A(c) == 255) snprintf(b, sizeof b, "rgb(%u, %u, %u)", (c >> 16) & 255, (c >> 8) & 255, c & 255);
+            else {   /* alfa com até 3 casas, sem zeros à direita (como os navegadores) */
+                u32 m = (C_A(c) * 1000 + 127) / 255, m2 = (C_A(c) * 100 + 127) / 255;
+                char a[8];
+                if ((m2 * 255 + 50) / 100 == C_A(c)) snprintf(a, sizeof a, "0.%02u", m2);   /* 2 casas quando bastam */
+                else snprintf(a, sizeof a, "0.%03u", m);
+                int l = (int)strlen(a);
+                while (l > 2 && a[l - 1] == '0') a[--l] = 0;
+                snprintf(b, sizeof b, "rgba(%u, %u, %u, %s)", (c >> 16) & 255, (c >> 8) & 255, c & 255, a);
+            }
             return jv_str(js_strz(b));
         }
         if (keyis(k, "fontSize")) { snprintf(b, sizeof b, "%dpx", st ? (int)(st->size + 0.5f) : 16); return jv_str(js_strz(b)); }
