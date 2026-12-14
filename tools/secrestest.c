@@ -3,6 +3,7 @@
  *   cc -O2 -DMOS_HOST_TEST -Itools -Ikernel/include tools/secrestest.c tools/secrestest_oraculo.c kernel/net/crypto.c \
  *      -framework Security -framework CoreFoundation -o /tmp/secrestest
  *   /tmp/secrestest <bundle|binário>...       (sem o oráculo: -DSEM_ORACULO, imprime só o resultado do mOS)
+ *   /tmp/secrestest --task <exe> <status-hex> <ident>   (rs_task_status contra o SecTask do macOS)
  * Para cada caminho, confere o resultado do mOS com o do macOS em três modos: padrão, kSecCSDoNotValidateResources e
  * kSecCSStrictValidate|kSecCSCheckNestedCode. A validação do teste repete a de security.c: páginas e slots internos
  * do executável principal, Info.plist, o hash do CodeResources (-67023) e depois rs_verify. */
@@ -214,7 +215,34 @@ static void unidade(void) {
     rp_free(n);
 }
 
+/* --task <exe> <status-hex> <ident>: o status e o identificador que o SecTask do macOS deu ao próprio processo */
+static int modo_task(char **argv) {
+    u64 n;
+    u8 *b = h_slurp(0, argv[2], &n);
+    if (!b) { printf("FALHA: não li %s\n", argv[2]); return 1; }
+    u64 sl;
+#if defined(__aarch64__)
+    const u8 *m = sc_fat_slice(b, n, 0x0100000cu, &sl);
+#else
+    const u8 *m = sc_fat_slice(b, n, 0x01000007u, &sl);
+#endif
+    if (!m) m = sc_fat_slice(b, n, 0, &sl);
+    sc_info o;
+    int r = m ? sc_parse(m, sl, &o) : SC_BAD;
+    u32 mac = (u32)strtoul(argv[3], 0, 16), meu = 0;
+    if (r == SC_OK) meu = rs_task_status(&o, sc_check_pages(m, sl, &o) == -1 && sc_check_internal(&o));
+    if ((meu & RS_CS_MASK) == (mac & RS_CS_MASK)) ok++;
+    else { falhas++; printf("FALHA: %s: status mOS 0x%x, macOS 0x%x (máscara 0x%x)\n", argv[2], meu, mac, RS_CS_MASK); }
+    const char *id = r == SC_OK ? o.ident : "(null)";
+    if (!strcmp(id, argv[4])) ok++;
+    else { falhas++; printf("FALHA: %s: identificador mOS %s, macOS %s\n", argv[2], id, argv[4]); }
+    free(b);
+    printf("secres sectask %s: %d ok, %d falha(s)\n", argv[2], ok, falhas);
+    return falhas != 0;
+}
+
 int main(int argc, char **argv) {
+    if (argc == 5 && !strcmp(argv[1], "--task")) return modo_task(argv);
     unidade();
     printf("secres unidade: %d ok, %d falha(s)\n", ok, falhas);
     int ok0 = ok, f0 = falhas;

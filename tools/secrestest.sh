@@ -6,7 +6,8 @@
 # aninhado trocado ou sem assinatura, CodeResources mexido, dados depois da assinatura, arquivo na raiz do .app) e
 # compara o resultado do mOS com o do macOS em três modos (padrão, kSecCSDoNotValidateResources e
 # kSecCSStrictValidate|kSecCSCheckNestedCode). Depois faz o mesmo nos apps de /Applications que couberem no tempo
-# (MOS_SECRES_APPS=0 desliga). Fora do macOS: só os casos de unidade (regex e plist).
+# (MOS_SECRES_APPS=0 desliga), e compara o SecTaskGetCodeSignStatus/SecTaskCopySigningIdentifier de um programa
+# assinado de cinco jeitos. Fora do macOS: só os casos de unidade (regex e plist).
 set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 OUT=${1:-$(mktemp -d)}
@@ -95,6 +96,39 @@ c=$(v principal);    printf '\x90' | dd of="$c/MacOS/T" bs=1 seek=20000 conv=not
 c=$(v masreceipt);   mkdir -p "$c/_MASReceipt"; echo r > "$c/_MASReceipt/receipt"
 
 "$OUT/secrestest" "$A" "$F"/*.app "$FW" "$A/Contents/MacOS/helper" /bin/ls /usr/bin/true
+
+# SecTask do próprio processo: um programa que se pergunta o status e o identificador, assinado de vários jeitos
+cat > "$F/task.c" <<'C'
+#include <Security/Security.h>
+#include <dlfcn.h>
+#include <stdio.h>
+int main(void) {
+    uint32_t (*st)(SecTaskRef) = (uint32_t (*)(SecTaskRef))dlsym(RTLD_DEFAULT, "SecTaskGetCodeSignStatus");
+    SecTaskRef t = SecTaskCreateFromSelf(0);
+    CFStringRef id = SecTaskCopySigningIdentifier(t, 0);
+    char b[256] = "(null)";
+    if (id) CFStringGetCString(id, b, sizeof b, kCFStringEncodingUTF8);
+    printf("%x %s\n", st ? st(t) : 0, b);
+    return 0;
+}
+C
+cat > "$F/gta.plist" <<'P'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>com.apple.security.get-task-allow</key><true/></dict></plist>
+P
+clang -o "$F/task" "$F/task.c" -framework Security -framework CoreFoundation
+for v in linker adhoc runtime gta lv; do
+    cp "$F/task" "$F/task_$v"
+    case $v in
+    adhoc) codesign -f -s - -i mos.t.adhoc "$F/task_$v" 2>/dev/null ;;
+    runtime) codesign -f -s - -o runtime -i mos.t.runtime "$F/task_$v" 2>/dev/null ;;
+    gta) codesign -f -s - -o runtime --entitlements "$F/gta.plist" -i mos.t.gta "$F/task_$v" 2>/dev/null ;;
+    lv) codesign -f -s - -o library,kill,hard -i mos.t.lv "$F/task_$v" 2>/dev/null ;;
+    esac
+    read -r st id < <("$F/task_$v")
+    "$OUT/secrestest" --task "$F/task_$v" "$st" "$id"
+done
 if [ "${MOS_SECRES_APPS:-1}" = 0 ]; then exit 0; fi
 # apps instalados (até 8, os menores primeiro; os do sistema que são links também valem)
 APPS=()

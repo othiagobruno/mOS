@@ -780,3 +780,36 @@ static int rs_strict_root(const char *base, const rs_io *io) {
     free(names);
     return r;
 }
+
+/* ================================================================ SecTaskGetCodeSignStatus
+ * O status que o kernel do macOS dá ao processo (csops CS_OPS_STATUS), montado a partir da assinatura do executável:
+ * CS_SIGNED, CS_VALID (as páginas e os slots batem), os flags do CodeDirectory que o kernel repassa (hard, kill,
+ * restrict, library-validation, runtime, linker-signed), CS_GET_TASK_ALLOW pelo entitlement e, com o runtime
+ * endurecido, hard + kill + enforcement + forced-lv, como medido no macOS 26. Não entram os bits que dependem da
+ * política do kernel (CS_DYLD_PLATFORM, o CS_KILL que o arm64 põe em todo processo, CS_DEBUGGED, CS_PLATFORM_*). */
+#define RS_CS_VALID 0x1u
+#define RS_CS_GET_TASK_ALLOW 0x4u
+#define RS_CS_FORCED_LV 0x10u
+#define RS_CS_HARD 0x100u
+#define RS_CS_KILL 0x200u
+#define RS_CS_RESTRICT 0x800u
+#define RS_CS_ENFORCEMENT 0x1000u
+#define RS_CS_REQUIRE_LV 0x2000u
+#define RS_CS_RUNTIME 0x10000u
+#define RS_CS_LINKER_SIGNED 0x20000u
+#define RS_CS_SIGNED 0x20000000u
+/* os bits que rs_task_status decide (para comparar com o macOS) */
+#define RS_CS_MASK (RS_CS_VALID | RS_CS_GET_TASK_ALLOW | RS_CS_FORCED_LV | RS_CS_HARD | RS_CS_RESTRICT | RS_CS_ENFORCEMENT | \
+                    RS_CS_REQUIRE_LV | RS_CS_RUNTIME | RS_CS_LINKER_SIGNED | RS_CS_SIGNED)
+static u32 rs_task_status(const sc_info *o, int valid) {
+    u32 f = o->flags & (RS_CS_HARD | RS_CS_KILL | RS_CS_RESTRICT | RS_CS_REQUIRE_LV | RS_CS_RUNTIME | RS_CS_LINKER_SIGNED);
+    f |= RS_CS_SIGNED;
+    if (valid) f |= RS_CS_VALID;
+    if (f & RS_CS_RUNTIME) f |= RS_CS_HARD | RS_CS_KILL | RS_CS_ENFORCEMENT | RS_CS_FORCED_LV;
+    if (o->ents && o->entslen > 8) {
+        rp_node *e = rp_parse(o->ents + 8, o->entslen - 8);
+        if (rp_true(e, "com.apple.security.get-task-allow")) f |= RS_CS_GET_TASK_ALLOW;
+        rp_free(e);
+    }
+    return f;
+}

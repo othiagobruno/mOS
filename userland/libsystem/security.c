@@ -1815,8 +1815,40 @@ OSStatus SecRequirementCopyData(id_ req, u32 flags, id_ *data) {
     free(b);
     return n ? errSecSuccess : errSecCSReqInvalid;
 }
-id_ SecTaskCopySigningIdentifier(id_ task, id_ *err) { (void)task; if (err) *err = 0; return 0; }
-u32 SecTaskGetCodeSignStatus(id_ task) { (void)task; return 0; }   /* sem CS_VALID */
+/* ---- SecTask: o SecTask do mOS é o CFString "mOS-sectask" (o próprio processo, mach.c) ou "mOS-sectask:<pid>"
+ * (security_onda5.c). A assinatura é a do executável no disco (o próprio, ou o de proc_pidpath), lida como em
+ * SecStaticCode; o kernel do mOS não impõe nada, então CS_VALID quer dizer "as páginas no disco batem". */
+int proc_pidpath(int pid, void *buf, u32 size);
+int atoi(const char *s);
+int getpid(void);
+static id_ sc_task_code(id_ task) {
+    const char *t = task && CFGetTypeID(task) == CFStringGetTypeID() ? utf8(task) : 0;
+    if (!t || memcmp(t, "mOS-sectask", 11)) return 0;
+    int pid = t[11] == ':' ? atoi(t + 12) : getpid();
+    if (pid == getpid()) return str_n("mOS-code:self", 13);
+    char p[1024];
+    if (pid <= 0 || proc_pidpath(pid, p, sizeof p) <= 0) return 0;
+    return str_n(p, strlen(p));
+}
+id_ SecTaskCopySigningIdentifier(id_ task, id_ *err) {
+    if (err) *err = 0;
+    id_ code = sc_task_code(task), r = 0;
+    sc_obj c;
+    if (code && sc_open(code, &c) == errSecSuccess && c.o.ident) r = str_n(c.o.ident, strlen(c.o.ident));
+    if (code) { sc_close(&c); CFRelease(code); }
+    return r;                                      /* sem assinatura: NULL sem erro, como no macOS */
+}
+u32 SecTaskGetCodeSignStatus(id_ task) {
+    id_ code = sc_task_code(task);
+    if (!code) return 0;
+    sc_obj c;
+    u32 f = 0;
+    if (sc_open(code, &c) == errSecSuccess)
+        f = rs_task_status(&c.o, sc_check_pages(c.m, c.mlen, &c.o) == -1 && sc_check_internal(&c.o));
+    sc_close(&c);
+    CFRelease(code);
+    return f;
+}
 OSStatus SecTrustedApplicationCreateFromPath(const char *path, id_ *app) {
     if (!app) return errSecParam;
     *app = str_n(path ? path : "", path ? strlen(path) : 0);
@@ -3063,8 +3095,15 @@ OSStatus SecCodeCreateWithXPCMessage(id_ msg, u32 flags, id_ *code) {
     *code = str_n("mOS-code:guest", 14);
     return errSecSuccess;
 }
-/* o mOS não assina código: nenhum processo satisfaz um requisito (mesma resposta de SecCodeCheckValidity) */
-OSStatus SecTaskValidateForRequirement(id_ task, id_ req) { (void)task; (void)req; return errSecCSUnsigned; }
+/* o requisito contra a assinatura do processo (sem os recursos, como a validação dinâmica do macOS): satisfeito = 0,
+ * não satisfeito = errSecCSReqFailed, texto ruim = errSecCSReqInvalid, sem assinatura = errSecCSUnsigned */
+OSStatus SecTaskValidateForRequirement(id_ task, id_ req) {
+    id_ code = sc_task_code(task);
+    if (!code) return errSecCSUnsigned;
+    OSStatus r = sc_validate(code, req, kSecCSDoNotValidateResources, 0);
+    CFRelease(code);
+    return r;
+}
 
 /* ---- objetos sec_* do Network.framework: são os próprios SecIdentity/SecCertificate retidos */
 void *sec_identity_create(id_ ident) { return ident ? (void *)CFRetain(ident) : 0; }
