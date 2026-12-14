@@ -3,5 +3,6 @@
 module Network [system] [extern_c] {
     header "Network_mos.h"
     header "Network_mos_onda6.h"
+    header "Network_mos_onda9.h"
     export *
 }

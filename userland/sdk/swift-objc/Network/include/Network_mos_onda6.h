@@ -4,7 +4,8 @@
  * libSystem (userland/libsystem/nwnet.c e security_secprotocol.c), com os nomes e as assinaturas do SDK.
  * Os tipos têm a forma do SDK para os nomes mangled saírem iguais: sec_identity_t é NSObject<OS_sec_identity> *
  * ($s...So15OS_sec_identity_p) e tls_ciphersuite_t, tls_ciphersuite_group_t e tls_protocol_version_t são enums C sem
- * extensibilidade, que o Swift importa como struct ($s...So17tls_ciphersuite_tV). Com o Security do SDK da Apple
+ * extensibilidade e com etiqueta (sem ela o Swift os importa como typealias, ...So17tls_ciphersuite_ta), que o Swift
+ * importa como struct ($s...So17tls_ciphersuite_tV). Com o Security do SDK da Apple
  * presente, tudo vem de lá.
  */
 #pragma once
@@ -16,7 +17,7 @@
 MOS_NW_DECL(sec_identity)
 
 /* os valores são os do SecProtocolTypes.h */
-typedef enum : uint16_t {
+typedef enum tls_protocol_version_t : uint16_t {
     tls_protocol_version_TLSv10 = 0x0301,
     tls_protocol_version_TLSv11 = 0x0302,
     tls_protocol_version_TLSv12 = 0x0303,
@@ -25,7 +26,7 @@ typedef enum : uint16_t {
     tls_protocol_version_DTLSv12 = 0xfefd,
 } tls_protocol_version_t;
 
-typedef enum : uint16_t {
+typedef enum tls_ciphersuite_t : uint16_t {
     tls_ciphersuite_RSA_WITH_3DES_EDE_CBC_SHA = 0x000A,
     tls_ciphersuite_RSA_WITH_AES_128_CBC_SHA = 0x002F,
     tls_ciphersuite_RSA_WITH_AES_256_CBC_SHA = 0x0035,
@@ -54,7 +55,7 @@ typedef enum : uint16_t {
     tls_ciphersuite_CHACHA20_POLY1305_SHA256 = 0x1303,
 } tls_ciphersuite_t;
 
-typedef enum : uint16_t {
+typedef enum tls_ciphersuite_group_t : uint16_t {
     tls_ciphersuite_group_default = 0,
     tls_ciphersuite_group_compatibility = 1,
     tls_ciphersuite_group_legacy = 2,

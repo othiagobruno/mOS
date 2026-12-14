@@ -446,6 +446,10 @@ extension NWParameters.Attribution: Hashable {}
 public struct ProxyConfiguration: CustomDebugStringConvertible, Sendable {
     internal let _proxy: nw_proxy_config_t
     internal let _kind: String
+    /// o tipo (1 SOCKSv5, 2 HTTP CONNECT) e o endpoint do proxy, que o URLSessionConfiguration.proxyConfigurations
+    /// passa para o dicionário de proxy do URLSession (NetworkOnda9URLSession.swift)
+    internal var _tipo: Int = 0
+    internal var _endpoint: NWEndpoint? = nil
 
     public var debugDescription: String { "ProxyConfiguration(\(_kind))" }
 
@@ -492,11 +496,15 @@ public struct ProxyConfiguration: CustomDebugStringConvertible, Sendable {
     public init(socksv5Proxy: NWEndpoint) {
         _proxy = nw_proxy_config_create_socksv5(socksv5Proxy._nwRequired)
         _kind = "SOCKSv5 \(socksv5Proxy.debugDescription)"
+        _tipo = 1
+        _endpoint = socksv5Proxy
     }
 
     public init(httpCONNECTProxy: NWEndpoint, tlsOptions: NWProtocolTLS.Options? = nil) {
         _proxy = nw_proxy_config_create_http_connect(httpCONNECTProxy._nwRequired, tlsOptions?._nw)
         _kind = "HTTP CONNECT \(httpCONNECTProxy.debugDescription)"
+        _tipo = 2
+        _endpoint = httpCONNECTProxy
     }
 
     public struct RelayHop: CustomDebugStringConvertible, Sendable {
