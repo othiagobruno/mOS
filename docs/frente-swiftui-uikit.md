@@ -157,6 +157,20 @@ Medido no host: **SwiftUI 9944 → 10009 (92,8%)**, total **93,8%** (20382/21719
 | — | `d8b214b5` | `DropProposal(withinApplication:outsideApplication:)`, `operationOutsideApplication` e `debugDescription` |
 | 44 | `cde64c7f` | `TableRowContent.itemProvider(_:)` (onDrag em cada linha), `_TypeSelectEquivalentTableRowModifier` (a tabela não tem busca por digitação: o texto fica guardado) e `_DraggingModifier` |
 
+### Lotes 45 e 46 do Core e os format styles do FI (14 dez.)
+
+Medido no host: **SwiftUICore 10373 → 10478 (95,9%)**, total **94,3%** (20487/21719). x86_64 e arm64 compilam.
+**QEMU/TCG (harness, nome `swiftui`): swiftui 50/50 ok**, com três casos novos (`ArrangementView` no estilo
+automático, `.arrangementViewStyle(.overlay)` e `onGeometryChange`). Na última rodada foi enviado também o
+`libswiftFoundation` recompilado na frente.
+
+| Lote | Commit | O que entrou |
+|---|---|---|
+| 45 | `14a24d1a` | `ArrangementView` (`init(primary:secondary:)` e `init(_ configuration:)`), `ArrangementViewStyle`, a configuração com `Primary`/`Secondary` e `arrangementViewStyle(_:)`. `.split` põe as duas lado a lado com um divisor, ou uma sobre a outra só no eixo vertical. `.overlay` empilha, e `.automatic` é o split |
+| — | `e26ee94b` | `_GeometryActionModifier2` com os nomes do SDK: o `GeometryActionModifier.swift` vai para o Replace, os `@_silgen_name` passam do módulo `OpenSwiftUI` para o `SwiftUI`, e o init ganha `@preconcurrency`. O `Primary`/`Secondary` do arrangement ganha `_makeViewList`: sem ele, dentro de um HStack o processo parava com SIGILL (achado na VM) |
+| 46 | `797ebe54` | `IsLeafTraitKey` e `_OnChangeValuesPack<each V>` |
+| — | `2c5648e0` | Com o `Date.ComponentsFormatStyle` completo da compat (`87a77f6d`), seis blocos saem do `FI_FICA_DE_FORA`: `SystemFormatStyle.DateOffset`, os dois do `SafelySerializableDiscreteFormatStyle`, os dois do `SizeAdaptiveFormatStyle` e o do `CalendarDependentFormatStyle`. Os dois do `SystemFormatStyle+Timer` ficam de fora, porque pedem a interpolação com `options:` do `LocalizedStringResource` |
+
 Lacunas conhecidas:
 - O `task(name:executorPreference:)` não casa, porque o nosso swift-frontend tira o `@isolated(any)` do nome.
 - Faltam as witness tables das conformidades a protocolos do Core.
