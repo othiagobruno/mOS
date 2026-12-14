@@ -139,4 +139,15 @@ NS_SWIFT_NAME(Thread) @interface NSThread : NSObject
 
 /* NSProgress (Progress) mora no Foundation.h do SDK */
 
+/* NSUserActivity do libSystem (foundation_more.c): o que o userActivity(_:) do SwiftUI usa */
+@interface NSUserActivity : NSObject
+- (instancetype)initWithActivityType:(NSString *)activityType NS_DESIGNATED_INITIALIZER;
+@property (readonly, copy) NSString *activityType;
+@property (copy, nullable) NSString *title;
+@property (copy, nullable) NSDictionary *userInfo;
+- (void)becomeCurrent;
+- (void)resignCurrent;
+- (void)invalidate;
+@end
+
 NS_ASSUME_NONNULL_END
