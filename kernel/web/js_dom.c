@@ -126,6 +126,22 @@ void js_report_exception(void) {
     }
     if (!line) line = J.line;
     snprintf(buf, sizeof buf, "Uncaught %s (%s:%d)", s ? s->d : "?", J.srcname ? J.srcname->d : "script", line);
+    /* as primeiras linhas "at" da pilha dizem onde foi (callbacks não têm nome de script) */
+    if (jv_isobj(e)) {
+        jsprop *sp = js_ownprop(jv_o(e), A[A_stack]);
+        const char *st = sp && jv_isstr(sp->v) ? jv_s(sp->v)->d : NULL;
+        const char *at = st ? strstr(st, "\n    at ") : NULL;
+        int bl = (int)strlen(buf);
+        for (int k = 0; at && k < 3 && bl < (int)sizeof buf - 8; k++) {
+            const char *nx = strstr(at + 1, "\n    at ");
+            int l = nx ? (int)(nx - at) : (int)strlen(at);
+            if (l > (int)sizeof buf - 2 - bl) l = (int)sizeof buf - 2 - bl;
+            memcpy(buf + bl, at, (usize)l);
+            bl += l;
+            buf[bl] = 0;
+            at = nx;
+        }
+    }
     js_console_log(3, buf);
     js_page_t *p = cur_page();
     if (p) p->errors++;

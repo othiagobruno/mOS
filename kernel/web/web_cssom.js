@@ -432,8 +432,8 @@
     this._disabled = !!opts.disabled;
     this._href = null;
     this._title = null;
-    this._rules = [];
-    this._list = ruleList(this._rules);
+    this._ra = [];
+    this._la = ruleList(this._ra);
     this._media = mediaList(typeof opts.media === 'string' ? opts.media : opts.media && opts.media.mediaText || '', this);
   }
   CSSStyleSheet.prototype = Object.create(StyleSheet.prototype);
@@ -447,6 +447,14 @@
     title: { get: function () { return this._title; } },
     media: { get: function () { return this._media; }, set: function (v) { this._media.mediaText = v; } },
     disabled: { get: function () { return this._disabled; }, set: function (v) { v = !!v; if (v !== this._disabled) { this._disabled = v; this._commit(); } } },
+    /* regras: analisadas na primeira leitura (ler elemento.sheet não custa nada) */
+    _rules: { get: function () { this._ensure(); return this._ra; } },
+    _list: { get: function () { this._ensure(); return this._la; } },
+    _ensure: { value: function () {
+      if (this._ra) return;
+      this._ra = []; this._la = ruleList(this._ra);
+      this._load(N.textOf(this._node) || '');
+    } },
     cssRules: { get: function () { return this._list; } },
     rules: { get: function () { return this._list; } },
     insertRule: { value: function (text, index) { return insertInto(this, this._rules, String(text), index === undefined ? 0 : index >>> 0, false); } },
@@ -469,16 +477,17 @@
     } },
     _load: { value: function (text) {
       var self = this, body = false;
-      this._rules.length = 0;
+      if (!this._ra) { this._ra = []; this._la = ruleList(this._ra); }
+      this._ra.length = 0;
       splitRules(text).forEach(function (p) {
         var r = mkRule(p, self, false);
         if (!r) return;
         /* @import e @namespace só valem antes das outras regras (CSS Cascade 6, CSS Namespaces 3): depois, são ignoradas */
         if (r instanceof CSSImportRule || r instanceof CSSNamespaceRule) { if (body) return; }
         else if (!(r instanceof CSSLayerStatementRule)) body = true;
-        self._rules.push(r);
+        self._ra.push(r);
       });
-      syncIndex(this._list, this._rules);
+      syncIndex(this._la, this._ra);
     } },
     _text: { value: function () { return this._rules.map(function (r) { return r.cssText; }).join('\n'); } },
     _mediaChanged: { value: function () { if (this._node) this._node.setAttribute('media', this._media.mediaText); } },
@@ -486,7 +495,7 @@
       if (!this._node) return;
       var t = this._disabled ? '' : this._text();
       N.setText(this._node, t);
-      this._src = N.textOf(this._node);
+      this._src = N.hashOf(this._node);
     } }
   });
   function StyleSheetList() { illegal(); }
@@ -505,7 +514,7 @@
       if (rel.indexOf('stylesheet') < 0) return null;
     } else if (tag !== 'style') return null;
     if (!node.isConnected) return null;
-    var src = N.textOf(node);
+    var src = N.hashOf(node);
     if (src === null || src === undefined) return null;
     var s = cache && cache.get(node);
     if (s && s._src === src) return s;
@@ -513,9 +522,8 @@
     s._node = node; s._constructed = false; s._disabled = false;
     s._href = tag === 'link' ? node.href || null : null;
     s._title = node.getAttribute('title');
-    s._rules = []; s._list = ruleList(s._rules);
+    s._ra = null;
     s._media = mediaList(node.getAttribute('media') || '', s);
-    s._load(src);
     s._src = src;
     if (cache) cache.set(node, s);
     return s;

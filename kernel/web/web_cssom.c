@@ -100,6 +100,19 @@ NATIVE(n_text) {
     return r;
 }
 
+/* N.hashOf(nó): hash do CSS atual da folha (para reaproveitar o objeto sem copiar o texto) */
+NATIVE(n_hash) {
+    UNUSED_ARGS;
+    node_t *n = host_node(ARG(0), NULL);
+    if (!n) return JS_NULL;
+    int l;
+    const char *o = web_cssom_text(n, &l);
+    u32 h = 2166136261u;
+    if (o) { for (int i = 0; i < l; i++) h = (h ^ (u8)o[i]) * 16777619u; h ^= 0x5bd1e995u; }
+    else h = dom_css_hash(n);
+    return jv_num((double)h);
+}
+
 NATIVE(n_set) {
     UNUSED_ARGS;
     struct js_page *pg = NULL;
@@ -216,6 +229,7 @@ static jsv bundle(void) {
     js_defnative(nat, "textOf", n_text, 1, 0);
     js_defnative(nat, "setText", n_set, 2, 0);
     js_defnative(nat, "split", n_split, 1, 0);
+    js_defnative(nat, "hashOf", n_hash, 1, 0);
     jsv a[2] = { jv_obj(g), jv_obj(nat) };
     jsv b = js_call(fn, JS_UNDEF, 2, a);
     if (b == JS_EXC) return JS_EXC;
