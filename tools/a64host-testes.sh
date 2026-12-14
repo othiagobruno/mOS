@@ -42,7 +42,28 @@ declare -A ESPERA=(
     [regress_br_reg_503c5df0]=132 [regress_dp_csel_33e9fc55]=132
 )
 pass=0; fail=0
+
+# memória do runtime na arena de mmap do guest (userland/a64rt/rtmem.c) com o JIT de verdade: com a correção passa,
+# e com a alocação antiga (A64RT_MEM_ANTIGO=1) tem de cair no a64_jit_invalidate, como o VS Code arm64 caiu (saída 3)
+if [ $# -eq 0 ] || [[ " $* " == *" a64rt_mem "* ]]; then
+    MEMT=$OUT/a64rt_mem_test
+    if [ "$(uname -s)" = Darwin ]; then cc_mem=(clang -arch x86_64); else cc_mem=("$ZIG" cc -target x86_64-linux-gnu); fi
+    if ! "${cc_mem[@]}" -O2 -g -mcx16 -Wall -Wno-unused-function -fno-strict-aliasing -DA64_HAVE_JIT -DA64_HOST_TOOL \
+        "$ROOT/tools/a64rt_mem_test.c" "$ROOT/userland/a64rt/rtmem.c" "$ROOT"/userland/a64/*.c -o "$MEMT" -pthread -lm \
+        2>"$OUT/a64rt_mem.cc.txt"; then
+        echo "FALHA a64rt_mem: não compilou ($(head -1 "$OUT/a64rt_mem.cc.txt"))"; fail=$((fail + 1))
+    else
+        om=$(timeout 120 "$MEMT" 2>&1); cm=$?
+        oa=$(A64RT_MEM_ANTIGO=1 timeout 120 "$MEMT" 2>&1); ca=$?
+        if [ $cm -ne 0 ]; then echo "FALHA a64rt_mem: saída $cm"; echo "$om" | grep -v '^ok ' | tail -5; fail=$((fail + 1))
+        elif [ $ca -ne 3 ]; then echo "FALHA a64rt_mem: o modo antigo não reproduziu a queda (saída $ca)"; echo "$oa" | tail -3; fail=$((fail + 1))
+        else echo "ok   a64rt_mem ($(echo "$om" | grep -c '^ok ') verificações; modo antigo cai no a64_invalidate)"; pass=$((pass + 1)); fi
+    fi
+    [ $# -gt 0 ] && names=("${names[@]/a64rt_mem}")
+fi
+
 for n in "${names[@]}"; do
+    [ -n "$n" ] || continue
     src=$(ls "$ROOT/tools/a64tests/$n".[cS] 2>/dev/null | head -1)
     [ -n "$src" ] || { echo "FALHA $n: fonte ausente"; fail=$((fail + 1)); continue; }
     if [[ $n == regress_* ]]; then lay=(-Wl,-T,"$ROOT/tools/a64oracle/regress.ld" -Wl,-e,_start)

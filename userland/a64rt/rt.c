@@ -6,6 +6,7 @@
 #include "writes.h"
 #include "a64_xmon.h"
 #include "jit_share.h"
+#include "rtmem.h"
 
 _Static_assert(SYS_THREAD_EXIT == 35 && SYS_SIG == 58 && MOS_SIGOP_RETURN == 6, "números literais em start.S");
 _Static_assert(sizeof(rt_thread_t) < 64 * 1024, "rt_thread_t na base da pilha do host");
@@ -24,16 +25,13 @@ void rt_thread_exit_now(volatile int *state, long code) __attribute__((noreturn)
 
 /* ---------------------------------------------------------------- memória do host */
 /* memória do runtime (estado do JIT, cache de código, pilhas do host): sob demanda (SYS_MMAP modo 3, kernel/mm/lazy.c),
- * cada página vira RAM só no primeiro toque; o kernel alinha faixas de 2 MiB ou mais à maior potência de 2. Sem o modo
+ * cada página vira RAM só no primeiro toque. A arena de mmap é a mesma do guest: rtmem.c dá faixas com limites de
+ * 16 KiB (pedidos pequenos num pool de 2 MiB) e recorta o munmap do guest contra elas (rtmem.h). Sem o modo 3
  * (harness antigo), cai para o mmap comum. */
-void *rt_alloc(u64 len) {
-    len = (len + 0xFFF) & ~0xFFFULL;
-    long r = RS3(SYS_MMAP, len, 3, 0);
-    if (r < 0 && r > -4096) r = RS1(SYS_MMAP, len);
-    if (r < 0 && r > -4096) return 0;
-    return (void *)r;
-}
-void rt_free(void *p, u64 len) { if (p) RS2(SYS_MUNMAP, p, (len + 0xFFF) & ~0xFFFULL); }
+static a64rt_mem g_mem;
+static long mem_sys(long n, long a, long b, long c, void *ctx) { (void)ctx; return rt_sys(n, a, b, c, 0, 0, 0); }
+void *rt_alloc(u64 len) { return a64rt_mem_alloc(&g_mem, len, mem_sys, 0); }
+void rt_free(void *p, u64 len) { a64rt_mem_free(&g_mem, p, len, mem_sys, 0); }
 
 /* pilha do host alinhada ao próprio tamanho (rt_self). 2 MiB sob demanda já vêm alinhados a 2 MiB: usa a
  * primeira metade e, no caminho feliz, não devolve a sobra (munmap no meio da faixa deixa um buraco e o
@@ -410,6 +408,7 @@ static void fork_child(rt_thread_t *T) {
     T->fault_pending = 0;
     T->in_guest = 0;
     a64_xmon_fork_child(&T->cpu);      /* a cópia trouxe gates e travas das threads que morreram */
+    a64rt_mem_fork_child(&g_mem);      /* a trava da memória do runtime pode ter vindo tomada */
     rt_sig_fork_child();               /* disposição e sigaltstack já vieram na cópia; solta a trava */
 #ifdef A64_HAVE_JIT
     /* cache JIT copiado (COW). O kernel mantém PTE_JWP e entrega SIGBUS na primeira escrita de cada lado,
@@ -469,6 +468,34 @@ static void touch_writes(long nr, u64 x0, u64 x1, u64 x2, u64 x3, u64 x4, long r
     a64rt_span sp[16];
     int n = a64rt_guest_writes(nr, x0, x1, x2, x3, x4, ret, peek_guest, 0, sp, 16);
     a64rt_invalidate_spans(sp, n);
+}
+
+/* munmap e mmap/mprotect com endereço fixo do guest não tocam a memória do runtime (rtmem.h). O VS Code arm64 soltou o
+ * fim de um jthr do JIT (mach_vm_deallocate arredondado para 16 KiB) e o a64_jit_invalidate seguinte caiu. */
+static int g_mem_avisos;
+static void mem_aviso(const char *o_que, u64 a, u64 len, u64 kept) {
+    if (__atomic_fetch_add(&g_mem_avisos, 1, __ATOMIC_RELAXED) >= 16) return;
+    if (kept) rt_log("a64rt: %s do guest em 0x%lx + 0x%lx cobria 0x%lx bytes do runtime: recortado\n", o_que, a, len, kept);
+    else rt_log("a64rt: %s do guest em 0x%lx + 0x%lx cai na memória do runtime: recusado (ENOMEM)\n", o_que, a, len);
+}
+static long guest_sys(long n, long a, long b, long c, long d, long e, long f) {
+    if (n == SYS_MUNMAP && (u64)c != MOS_MUNMAP_SYNC) {
+        a64rt_u64 kept = 0;
+        long r = a64rt_mem_guest_munmap(&g_mem, (u64)a, (u64)b, c, mem_sys, 0, &kept);
+        if (kept) mem_aviso("munmap", (u64)a, (u64)b, kept);
+        return r;
+    }
+    a64rt_u64 lo, hi;
+    if (n == SYS_MMAP && a64rt_mem_fixed_span(b, (u64)a, (u64)c, &lo, &hi)) {
+        long r;
+        a64rt_mem_lock(&g_mem);
+        int hit = a64rt_mem_hits_locked(&g_mem, lo, hi - lo);
+        r = hit ? -MOS_ENOMEM : rt_sys(n, a, b, c, d, e, f);
+        a64rt_mem_unlock(&g_mem);
+        if (hit) mem_aviso(b == 7 ? "mprotect" : "mmap fixo", lo, hi - lo, 0);
+        return r;
+    }
+    return rt_sys(n, a, b, c, d, e, f);
 }
 
 static void mos_svc(rt_thread_t *T) {
@@ -531,7 +558,7 @@ static void mos_svc(rt_thread_t *T) {
     if (rt_debug > 1) rt_log("a64rt[%d]: svc %ld (%lx, %lx, %lx, %lx) pc=%lx\n", (int)T->tid, n, a, b, d, e, c->pc - 4);
     T->syscall_nr = n;
     T->in_svc = 1;
-    r = rt_sys(n, (long)a, (long)b, (long)d, (long)e, (long)f, (long)g);
+    r = guest_sys(n, (long)a, (long)b, (long)d, (long)e, (long)f, (long)g);
     T->in_svc = 0;
     /* munmap (também KEEP e DISCARD) tira ou zera a faixa: a tradução dela não vale mais */
     if (n == SYS_MUNMAP && r == 0) a64_invalidate(a, b);
