@@ -191,45 +191,6 @@ typedef NSUInteger NSStringEncoding;
 - (void)setObject:(ObjectType)anObject forKey:(KeyType <NSCopying>)aKey;
 @end
 
-/* ---- NSAttributedString (NSAttributedString.h do SDK): a classe e as chaves, para a conversão
- * AttributedString ↔ NSAttributedString do overlay Swift (userland/sdk/swift-objc/Foundation/AttributedStringNS.swift).
- * Outros headers que declaravam a classe antes ficam atrás de MOS_NSATTRIBUTEDSTRING_DECLARED. */
-#define MOS_NSATTRIBUTEDSTRING_DECLARED 1
-typedef NSString *NSAttributedStringKey NS_TYPED_EXTENSIBLE_ENUM NS_SWIFT_NAME(NSAttributedString.Key);
-typedef NS_OPTIONS(NSUInteger, NSAttributedStringEnumerationOptions) {
-    NSAttributedStringEnumerationReverse = (1UL << 1),
-    NSAttributedStringEnumerationLongestEffectiveRangeNotRequired = (1UL << 20)
-} NS_SWIFT_NAME(NSAttributedString.EnumerationOptions);
-@interface NSAttributedString : NSObject <NSCopying, NSMutableCopying, NSSecureCoding>
-@property (readonly, copy) NSString *string;
-@property (readonly) NSUInteger length;
-- (instancetype)initWithString:(NSString *)str;
-- (instancetype)initWithString:(NSString *)str attributes:(nullable NSDictionary<NSAttributedStringKey, id> *)attrs;
-- (instancetype)initWithAttributedString:(NSAttributedString *)attrStr;
-- (NSDictionary<NSAttributedStringKey, id> *)attributesAtIndex:(NSUInteger)location effectiveRange:(nullable NSRangePointer)range;
-- (nullable id)attribute:(NSAttributedStringKey)attrName atIndex:(NSUInteger)location effectiveRange:(nullable NSRangePointer)range;
-- (NSAttributedString *)attributedSubstringFromRange:(NSRange)range;
-- (BOOL)isEqualToAttributedString:(NSAttributedString *)other;
-- (void)enumerateAttributesInRange:(NSRange)enumerationRange options:(NSAttributedStringEnumerationOptions)opts
-    usingBlock:(void (__attribute__((noescape)) ^)(NSDictionary<NSAttributedStringKey, id> *attrs, NSRange range, BOOL *stop))block;
-- (void)enumerateAttribute:(NSAttributedStringKey)attrName inRange:(NSRange)enumerationRange options:(NSAttributedStringEnumerationOptions)opts
-    usingBlock:(void (__attribute__((noescape)) ^)(id _Nullable value, NSRange range, BOOL *stop))block;
-@end
-@interface NSMutableAttributedString : NSAttributedString
-@property (readonly, retain) NSMutableString *mutableString;
-- (void)replaceCharactersInRange:(NSRange)range withString:(NSString *)str;
-- (void)setAttributes:(nullable NSDictionary<NSAttributedStringKey, id> *)attrs range:(NSRange)range;
-- (void)addAttribute:(NSAttributedStringKey)name value:(id)value range:(NSRange)range;
-- (void)addAttributes:(NSDictionary<NSAttributedStringKey, id> *)attrs range:(NSRange)range;
-- (void)removeAttribute:(NSAttributedStringKey)name range:(NSRange)range;
-- (void)replaceCharactersInRange:(NSRange)range withAttributedString:(NSAttributedString *)attrString;
-- (void)insertAttributedString:(NSAttributedString *)attrString atIndex:(NSUInteger)loc;
-- (void)appendAttributedString:(NSAttributedString *)attrString;
-- (void)deleteCharactersInRange:(NSRange)range;
-- (void)setAttributedString:(NSAttributedString *)attrString;
-- (void)beginEditing;
-- (void)endEditing;
-@end
 
 @interface NSSet<__covariant ObjectType> : NSObject <NSCopying, NSMutableCopying, NSSecureCoding, NSFastEnumeration>
 @property (readonly) NSUInteger count;

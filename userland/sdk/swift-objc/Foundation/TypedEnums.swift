@@ -4,4 +4,3 @@
 
 extension URLResourceKey: Hashable {}
 extension NSNotificationName: Hashable {}
-extension NSAttributedString.Key: Hashable {}

@@ -16,7 +16,7 @@
 # (…YaYAc… no nome) que o nosso swift-frontend compila sem o @isolated(any) (…Yac…). O valor da função é o mesmo, com
 # duas palavras e o isolamento guardado no contexto (deslocamento 16, medido no IR do swiftc do Xcode), e a função async
 # pula sozinha para o próprio ator ao começar, então o nome do SDK aponta para a nossa entrada. O quinto: um tipo aninhado que o SDK
-# declara numa extensão vinda de outro módulo (…AcAE…) e o mOS no próprio módulo do tipo pai (…AC…). Só nomes do .tbd, das tabelas de lacunas do corpus (docs/lacunas) ou dos imports dos apps (docs/swiftui-imports-faltam.tsv) entram.
+# declara numa extensão vinda de outro módulo (…AcAE…) e o mOS no próprio módulo do tipo pai (…AC…), às vezes junto com o primeiro caso. Só nomes do .tbd, das tabelas de lacunas do corpus (docs/lacunas) ou dos imports dos apps (docs/swiftui-imports-faltam.tsv) entram.
 import os
 import re
 import subprocess
@@ -150,8 +150,10 @@ def main():
     for f in sorted(falta - set(pares)):
         for mt in re.finditer(r'A([a-z]*)([a-z])AE', f):
             c = f[:mt.start()] + 'A' + mt.group(1) + mt.group(2).upper() + f[mt.end():]
-            if c in nossos:
-                pares[f] = c
+            # o membro também pode vir de uma extensão no SDK (Font.resolve(in:) -> Font.Resolved: …4FontVAAE7resolve…)
+            k = next((k for k in (c, c.replace('AAE', '', 1)) if k in nossos), None)
+            if k:
+                pares[f] = k
                 break
     # @isolated(any) que o nosso swift-frontend tira do tipo (…yyYaYAcn… no SDK, …yyYacn… aqui; ver o cabeçalho)
     for f in sorted(falta - set(pares)):

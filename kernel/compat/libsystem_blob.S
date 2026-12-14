@@ -1,4 +1,4 @@
-/* libSystem.mos sha256: 90efc9cad3553307 */
+/* libSystem.mos sha256: 9be31666f0a8e5c2 */
 /* mOS - libSystem.mos (userland/libsystem, compilado por tools/build-libsystem.ps1) embutido no kernel */
     .section .rdata, "dr"
     .p2align 4

@@ -1179,6 +1179,26 @@ int posix_spawnp(int *pid, const char *f, const void *fa, const void *at, char *
     if (acts && acts->n) { v.acts = (u64)acts->op; v.nacts = (unsigned)acts->n; }
     if (attr && attr->magic == AT_MAGIC) v.flags = attr->flags;
     const char *use = (f && (f[0] == '/' || strchr(f, '/'))) ? path : f;
+    /* nome sem barra: como no macOS, procura nas pastas do PATH do processo (ou no _CS_PATH, /usr/bin:/bin:/usr/sbin:/sbin)
+     * o primeiro executável. Sem achar, vai o nome puro, que o kernel ainda procura em /Sistema/Programas. Antes o kernel
+     * só olhava /Sistema/Programas e um "sw_vers" ou "git" de /usr/bin dava ENOENT */
+    char found[1024];
+    if (use == f && f && *f) {
+        extern char *getenv(const char *);
+        extern int access(const char *, int);
+        const char *dirs = getenv("PATH");
+        if (!dirs || !*dirs) dirs = "/usr/bin:/bin:/usr/sbin:/sbin";
+        for (const char *d = dirs; *d; ) {
+            const char *e = strchr(d, ':');
+            size_t n = e ? (size_t)(e - d) : strlen(d);
+            if (n && n + strlen(f) + 2 < sizeof found) {
+                memcpy(found, d, n); found[n] = '/'; strcpy(found + n + 1, f);
+                if (access(found, 1) == 0) { use = found; break; }
+            }
+            if (!e) break;
+            d = e + 1;
+        }
+    }
     long r = cx_syscall(SYS_SPAWNVEC, (long)use, (long)&v, 0, 0, 0);
     if (r < 0) return CX_ENOENT;
     if (pid) *pid = (int)r;
