@@ -117,36 +117,166 @@
     this._dd = null;
     this._owner = owner || null;
   }
+  /* abreviações que o CSSOM guarda como nomes longos (CSSOM 6.7): de 1 a 4 valores nos 4 lados, ou pares */
+  function sides(p, suf) { return ['top', 'right', 'bottom', 'left'].map(function (x) { return p + '-' + x + (suf || ''); }); }
+  var SHORT = {
+    margin: sides('margin'), padding: sides('padding'),
+    inset: ['top', 'right', 'bottom', 'left'], 'scroll-margin': sides('scroll-margin'), 'scroll-padding': sides('scroll-padding'),
+    'border-width': sides('border', '-width'), 'border-style': sides('border', '-style'), 'border-color': sides('border', '-color'),
+    'border-radius': ['border-top-left-radius', 'border-top-right-radius', 'border-bottom-right-radius', 'border-bottom-left-radius'],
+    gap: ['row-gap', 'column-gap'], 'grid-gap': ['row-gap', 'column-gap'], overflow: ['overflow-x', 'overflow-y'],
+    'overscroll-behavior': ['overscroll-behavior-x', 'overscroll-behavior-y'], 'place-items': ['align-items', 'justify-items'],
+    'place-content': ['align-content', 'justify-content'], 'place-self': ['align-self', 'justify-self']
+  };
+  var LONG_OF = {};
+  Object.keys(SHORT).forEach(function (k) { if (k !== 'grid-gap') SHORT[k].forEach(function (l) { (LONG_OF[l] = LONG_OF[l] || []).push(k); }); });
+  /* termos de um valor (espaços fora de parênteses); null com var(), vírgula ou barra: não dá para separar */
+  function terms(v) {
+    if (/var\(|env\(|attr\(|[,\/]/i.test(v)) return null;
+    var out = [], d = 0, cur = '';
+    for (var i = 0; i < v.length; i++) {
+      var c = v[i];
+      if (c === '(') d++; else if (c === ')') d--;
+      if (c === ' ' && d <= 0) { if (cur) out.push(cur); cur = ''; } else cur += c;
+    }
+    if (cur) out.push(cur);
+    return out;
+  }
+  /* valor da abreviação -> valores dos nomes longos (null se não cabe) */
+  function expand(sh, v) {
+    var L = SHORT[sh];
+    /* var() numa abreviação: os nomes longos ficam "à espera da substituição" (CSS Variables 1, 3.2): sem valor
+       próprio, e a abreviação se serializa como veio */
+    if (/var\(|env\(/i.test(v)) return L.map(function () { return { pend: v }; });
+    var t = /^(inherit|initial|unset|revert|revert-layer)$/i.test(v) ? null : terms(v);
+    if (/^(inherit|initial|unset|revert|revert-layer)$/i.test(v)) return L.map(function () { return v.toLowerCase(); });
+    if (!t || !t.length) return null;
+    if (L.length === 4) {
+      if (t.length > 4) return null;
+      var a = t[0], b = t[1] || a, c = t[2] || a, d = t[3] || b;
+      return [a, b, c, d];
+    }
+    if (t.length > 2) return null;
+    return [t[0], t[1] || t[0]];
+  }
+  /* nomes longos -> menor forma da abreviação */
+  function compose(sh, vals) {
+    if (vals.length === 4) {
+      var t = vals[0], r = vals[1], b = vals[2], l = vals[3];
+      if (l === r) { if (b === t) return r === t ? t : t + ' ' + r; return t + ' ' + r + ' ' + b; }
+      return vals.join(' ');
+    }
+    if (sh === 'place-items' || sh === 'place-content' || sh === 'place-self') return vals[0] === vals[1] ? vals[0] : vals.join(' ');
+    return vals[0] === vals[1] ? vals[0] : vals.join(' ');
+  }
+  function css_kw(v) { return /^(inherit|initial|unset|revert|revert-layer)$/.test(v); }
+  /* declarações com as abreviações conhecidas desdobradas (a última vence, no lugar da primeira) */
+  function normalize(list) {
+    var out = [];
+    function put(n, v, p) {
+      var pend;
+      if (v && typeof v === 'object') { pend = v.pend; v = ''; }
+      for (var i = 0; i < out.length; i++) if (out[i][0] === n) {
+        if (out[i][2] && !p) return;   /* !important antes não perde para uma normal depois */
+        out.splice(i, 1); break;
+      }
+      out.push(pend === undefined ? [n, v, p] : [n, v, p, pend]);
+    }
+    list.forEach(function (d) {
+      var sh = d[0];
+      if (SHORT[sh]) {
+        var ex = expand(sh, d[1]);
+        if (ex) { SHORT[sh].forEach(function (l, k) { put(l, ex[k], d[2]); }); return; }
+      }
+      put(d[0], d[1], d[2]);
+    });
+    /* como o Blink: as declarações !important depois das normais, cada grupo na ordem do texto */
+    return out.filter(function (d) { return !d[2]; }).concat(out.filter(function (d) { return d[2]; }));
+  }
   Decl.prototype = {
-    get _d() { if (!this._dd) { this._dd = splitDecls(this._raw); this._raw = ''; } return this._dd; },
+    get _d() { if (!this._dd) { this._dd = normalize(splitDecls(this._raw)); this._raw = ''; } return this._dd; },
     set _d(v) { this._dd = v; },
     _find: function (n) { for (var i = 0; i < this._d.length; i++) if (this._d[i][0] === n) return i; return -1; },
     _changed: function () { if (this._owner) this._owner._commit(); },
     get length() { return this._d.length; },
     item: function (i) { i = i >>> 0; return i < this._d.length ? this._d[i][0] : ''; },
-    getPropertyValue: function (n) { n = String(n); if (n.slice(0, 2) !== '--') n = n.toLowerCase(); var i = this._find(n); return i < 0 ? '' : this._d[i][1]; },
-    getPropertyPriority: function (n) { var i = this._find(String(n).toLowerCase()); return i < 0 ? '' : this._d[i][2]; },
+    /* abreviação: só se todos os nomes longos estão lá, com a mesma prioridade */
+    _short: function (sh) {
+      var self = this, vals = [], pends = [], pri = null, ok = true;
+      SHORT[sh].forEach(function (l) {
+        var i = self._find(l);
+        if (i < 0) { ok = false; return; }
+        var d = self._d[i];
+        if (pri === null) pri = d[2]; else if (pri !== d[2]) ok = false;
+        vals.push(d[1]);
+        pends.push(d[3]);
+      });
+      if (!ok) return null;
+      if (pends.some(function (x) { return x !== undefined; }))
+        return pends.every(function (x) { return x === pends[0]; }) ? { v: pends[0], p: pri } : null;
+      var kw = vals.filter(css_kw);
+      if (kw.length) { if (kw.length !== vals.length || vals.some(function (x) { return x !== vals[0]; })) return null; return { v: vals[0], p: pri }; }
+      return { v: compose(sh, vals), p: pri };
+    },
+    getPropertyValue: function (n) {
+      n = String(n); if (n.slice(0, 2) !== '--') n = n.toLowerCase();
+      var i = this._find(n);
+      if (i >= 0) return this._d[i][1];
+      if (SHORT[n]) { var r = this._short(n); return r ? r.v : ''; }
+      return '';
+    },
+    getPropertyPriority: function (n) {
+      n = String(n).toLowerCase();
+      var i = this._find(n);
+      if (i >= 0) return this._d[i][2];
+      if (SHORT[n]) { var r = this._short(n); return r ? r.p : ''; }
+      return '';
+    },
     setProperty: function (n, v, pri) {
       n = String(n); if (n.slice(0, 2) !== '--') n = n.toLowerCase();
       v = v == null ? '' : String(v).trim();
       if (v === '') return this.removeProperty(n);
       pri = pri ? String(pri).toLowerCase() : '';
       if (pri && pri !== 'important') return;
-      var i = this._find(n);
-      if (i < 0) this._d.push([n, v, pri]); else { this._d[i][1] = v; this._d[i][2] = pri; }
+      var self = this;
+      function set1(name, val) {
+        var e = val && typeof val === 'object' ? [name, '', pri, val.pend] : [name, val, pri];
+        var i = self._find(name);
+        if (i < 0) self._d.push(e); else self._d[i] = e;
+      }
+      if (SHORT[n]) {
+        var ex = expand(n, v);
+        if (!ex) return;   /* valor que não se desdobra: o navegador recusa a declaração */
+        SHORT[n].forEach(function (l, k) { set1(l, ex[k]); });
+      } else set1(n, v);
       this._changed();
     },
     removeProperty: function (n) {
       n = String(n); if (n.slice(0, 2) !== '--') n = n.toLowerCase();
-      var i = this._find(n);
-      if (i < 0) return '';
-      var old = this._d[i][1];
-      this._d.splice(i, 1);
-      this._changed();
+      var old = this.getPropertyValue(n), self = this, hit = false;
+      (SHORT[n] || [n]).forEach(function (l) { var i = self._find(l); if (i >= 0) { self._d.splice(i, 1); hit = true; } });
+      if (hit) this._changed();
       return old;
     },
-    get cssText() { return this._d.map(function (d) { return d[0] + ': ' + d[1] + (d[2] ? ' !important' : '') + ';'; }).join(' '); },
-    set cssText(t) { this._d = splitDecls(String(t)); this._changed(); },
+    /* serialização (CSSOM 6.7.2): uma abreviação no lugar do seu primeiro nome longo quando todos estão lá */
+    get cssText() {
+      var self = this, done = {}, out = [];
+      this._d.forEach(function (d) {
+        if (done[d[0]]) return;
+        var shs = LONG_OF[d[0]] || [];
+        for (var k = 0; k < shs.length; k++) {
+          var r = self._short(shs[k]);
+          if (r) {
+            SHORT[shs[k]].forEach(function (l) { done[l] = 1; });
+            out.push(shs[k] + ': ' + r.v + (r.p ? ' !important' : '') + ';');
+            return;
+          }
+        }
+        out.push(d[0] + ': ' + (d[3] !== undefined ? d[3] : d[1]) + (d[2] ? ' !important' : '') + ';');
+      });
+      return out.join(' ');
+    },
+    set cssText(t) { this._d = normalize(splitDecls(String(t))); this._changed(); },
     get parentRule() { return this._owner && this._owner instanceof CSSRule ? this._owner : null; },
     get cssFloat() { return this.getPropertyValue('float'); },
     set cssFloat(v) { this.setProperty('float', v); }
