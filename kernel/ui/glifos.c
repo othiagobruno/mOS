@@ -216,19 +216,33 @@ GLYPH(list) {
 }
 
 void glyph_wifi(surface_t *s, int x, int y, int sz, u32 c, int bars) {
-    /* três arcos de 90° em volta de um ponto; as barras que faltam ficam apagadas */
+    /* três barras: uma cunha cheia embaixo e dois arcos de 90° em volta dela;
+     * as barras que faltam ficam apagadas */
+    const float cx = 8, cy = 14.0f;
     for (int pass = 0; pass < 2; pass++) {
         gpath_t g;
         gp_begin(&g, s, x, y, sz, pass ? WITH_ALPHA(c, C_A(c) * 70 / 255) : c);
-        gp_weight(&g, 1.2f);
+        gp_weight(&g, 1.1f);
         bool drew = false;
         for (int i = 0; i < 3; i++) {
             bool lit = bars == 0 || i < bars;
             if (lit == (pass == 1)) continue;
-            gp_arc(&g, 8, 13.0f, 3.4f + i * 3.6f, 225, 315);
+            if (i == 0) {
+                /* cunha: setor de 90° com a ponta arredondada pelo traço */
+                float r = 4.6f, k = 0.7071f, w[10];
+                int n = 0;
+                w[n++] = cx; w[n++] = cy - 0.4f;
+                for (int j = 0; j <= 3; j++) {
+                    float t = -k + j * (2 * k / 3);          /* sen do ângulo, de -45° a 45° */
+                    float co = fsqrt(1 - t * t);
+                    w[n++] = cx + r * t; w[n++] = cy - r * co;
+                }
+                gp_poly(&g, w, n / 2);
+            } else {
+                gp_arc(&g, cx, cy, 4.6f + i * 3.1f, 225, 315);
+            }
             drew = true;
         }
-        if (pass == 0) { gp_disc(&g, 8, 13.0f, 1.45f); drew = true; }
         if (drew) gp_end(&g);
     }
 }
@@ -651,11 +665,11 @@ GLYPH(padlock) {
 GLYPH(switches) {
     /* dois interruptores empilhados: botão à direita no de cima, à esquerda no de baixo */
     BEGIN;
-    gp_weight(&g, 0.9f);
-    gp_rrect(&g, 0.8f, 1.6f, 14.4f, 5.6f, 2.8f);
-    gp_disc(&g, 12.4f, 4.4f, 1.7f);
-    gp_rrect(&g, 0.8f, 8.8f, 14.4f, 5.6f, 2.8f);
-    gp_disc(&g, 3.6f, 11.6f, 1.7f);
+    gp_weight(&g, 0.8f);
+    gp_rrect(&g, 1.2f, 2.4f, 13.6f, 5.0f, 2.5f);
+    gp_disc(&g, 12.2f, 4.9f, 1.15f);
+    gp_rrect(&g, 1.2f, 8.6f, 13.6f, 5.0f, 2.5f);
+    gp_disc(&g, 3.8f, 11.1f, 1.15f);
     END;
 }
 

@@ -108,6 +108,7 @@ int msl_fn_out(msl_fn_t *f, const msl_field_t **fields, int *size);
 int msl_fn_stagein(msl_fn_t *f, const msl_field_t **fields, int *size);
 u32 msl_fn_tgstatic(msl_fn_t *f);          /* memória threadgroup estática do kernel */
 int msl_fn_barrier(msl_fn_t *f);            /* usa threadgroup_barrier */
+int msl_fn_deriv(msl_fn_t *f);              /* 1: dfdx/dfdy/fwidth; 2: sample com lod implícita (contando as auxiliares) */
 int msl_fn_discards(msl_fn_t *f);           /* pode chamar discard_fragment */
 int msl_fn_has_param(msl_fn_t *f, int attr); /* tem um parâmetro com o atributo (A_SAMPLE_ID...) */
 /* SPIR-V da função, se a tradução coube. words aponta para o módulo; nwords é a contagem.

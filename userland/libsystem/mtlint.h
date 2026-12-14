@@ -83,6 +83,7 @@ struct msl_fn {
     int frame;                /* tamanho do quadro (variáveis locais) */
     int retoff;
     int barrier, discard;
+    int deriv;                /* 1: dfdx/dfdy/fwidth; 2: sample sem level()/gradient (lod implícita) */
     u32 tgstatic;
     msl_field_t *out, *in;
     int nout, outsize, nin, insize;

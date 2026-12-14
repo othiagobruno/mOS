@@ -147,44 +147,44 @@ public protocol HKAsyncSequenceQuery {
 
 @available(iOS 15.4, watchOS 8.5, macCatalyst 15.4, macOS 13.0, *)
 public struct HKSamplePredicate<Sample>: Equatable, Hashable, Sendable where Sample: HKSample {
-    public let sampleType: HKSampleType
+    nonisolated(unsafe) public let sampleType: HKSampleType
     nonisolated(unsafe) public let nsPredicate: NSPredicate?
 
-    internal init(sampleType: HKSampleType, nsPredicate: NSPredicate?) {
-        self.sampleType = sampleType
-        self.nsPredicate = nsPredicate
+    @usableFromInline internal init(_sampleType: HKSampleType, predicate: NSPredicate?) {
+        self.sampleType = _sampleType
+        self.nsPredicate = predicate
     }
 
     public static func audiogram(_ predicate: NSPredicate? = nil) -> HKSamplePredicate<HKAudiogramSample> {
-        .init(sampleType: HKObjectType.audiogramSampleType(), nsPredicate: predicate)
+        .init(_sampleType: HKObjectType.audiogramSampleType(), predicate: predicate)
     }
     public static func categorySample(type categoryType: HKCategoryType, predicate: NSPredicate? = nil) -> HKSamplePredicate<HKCategorySample> {
-        .init(sampleType: categoryType, nsPredicate: predicate)
+        .init(_sampleType: categoryType, predicate: predicate)
     }
     @available(watchOS, unavailable)
     public static func clinicalRecord(type clinicalType: HKClinicalType, predicate: NSPredicate? = nil) -> HKSamplePredicate<HKClinicalRecord> {
-        .init(sampleType: clinicalType, nsPredicate: predicate)
+        .init(_sampleType: clinicalType, predicate: predicate)
     }
     public static func correlation(type correlationType: HKCorrelationType, predicate: NSPredicate? = nil) -> HKSamplePredicate<HKCorrelation> {
-        .init(sampleType: correlationType, nsPredicate: predicate)
+        .init(_sampleType: correlationType, predicate: predicate)
     }
     public static func electrocardiogram(_ predicate: NSPredicate? = nil) -> HKSamplePredicate<HKElectrocardiogram> {
-        .init(sampleType: HKObjectType.electrocardiogramType(), nsPredicate: predicate)
+        .init(_sampleType: HKObjectType.electrocardiogramType(), predicate: predicate)
     }
     public static func heartbeatSeries(_ predicate: NSPredicate? = nil) -> HKSamplePredicate<HKHeartbeatSeriesSample> {
-        .init(sampleType: HKSeriesType.heartbeatSeriesType(), nsPredicate: predicate)
+        .init(_sampleType: HKSeriesType.heartbeat(), predicate: predicate)
     }
     public static func quantitySample(type quantityType: HKQuantityType, predicate: NSPredicate? = nil) -> HKSamplePredicate<HKQuantitySample> {
-        .init(sampleType: quantityType, nsPredicate: predicate)
+        .init(_sampleType: quantityType, predicate: predicate)
     }
     public static func sample(type sampleType: HKSampleType, predicate: NSPredicate? = nil) -> HKSamplePredicate<HKSample> {
-        .init(sampleType: sampleType, nsPredicate: predicate)
+        .init(_sampleType: sampleType, predicate: predicate)
     }
     public static func workout(_ predicate: NSPredicate? = nil) -> HKSamplePredicate<HKWorkout> {
-        .init(sampleType: HKObjectType.workoutType(), nsPredicate: predicate)
+        .init(_sampleType: HKObjectType.workoutType(), predicate: predicate)
     }
     public static func workoutRoute(_ predicate: NSPredicate? = nil) -> HKSamplePredicate<HKWorkoutRoute> {
-        .init(sampleType: HKSeriesType.workoutRouteType(), nsPredicate: predicate)
+        .init(_sampleType: HKSeriesType.workoutRoute(), predicate: predicate)
     }
 
     public static func == (a: HKSamplePredicate<Sample>, b: HKSamplePredicate<Sample>) -> Bool {
@@ -204,25 +204,25 @@ public struct HKSamplePredicate<Sample>: Equatable, Hashable, Sendable where Sam
 @available(iOS 16.0, watchOS 9.0, macCatalyst 16.0, macOS 13.0, *)
 extension HKSamplePredicate {
     public static func visionPrescription(_ predicate: NSPredicate? = nil) -> HKSamplePredicate<HKVisionPrescription> {
-        .init(sampleType: HKObjectType.visionPrescriptionType(), nsPredicate: predicate)
+        .init(_sampleType: HKObjectType.visionPrescriptionType(), predicate: predicate)
     }
 }
 @available(iOS 18.0, watchOS 11.0, macCatalyst 18.0, macOS 15.0, visionOS 2.0, *)
 extension HKSamplePredicate {
     public static func gad7Assessment(_ predicate: NSPredicate? = nil) -> HKSamplePredicate<HKGAD7Assessment> {
-        .init(sampleType: HKScoredAssessmentType(.GAD7), nsPredicate: predicate)
+        .init(_sampleType: HKScoredAssessmentType(.GAD7), predicate: predicate)
     }
 }
 @available(iOS 18.0, watchOS 11.0, macCatalyst 18.0, macOS 15.0, visionOS 2.0, *)
 extension HKSamplePredicate {
     public static func phq9Assessment(_ predicate: NSPredicate? = nil) -> HKSamplePredicate<HKPHQ9Assessment> {
-        .init(sampleType: HKScoredAssessmentType(.PHQ9), nsPredicate: predicate)
+        .init(_sampleType: HKScoredAssessmentType(.PHQ9), predicate: predicate)
     }
 }
 @available(iOS 18.0, watchOS 11.0, macCatalyst 18.0, macOS 15.0, visionOS 2.0, *)
 extension HKSamplePredicate {
     public static func stateOfMind(_ predicate: NSPredicate? = nil) -> HKSamplePredicate<HKStateOfMind> {
-        .init(sampleType: HKObjectType.stateOfMindType(), nsPredicate: predicate)
+        .init(_sampleType: HKObjectType.stateOfMindType(), predicate: predicate)
     }
 }
 
@@ -446,7 +446,7 @@ extension HKHeartbeatSeriesQueryDescriptor: HKAsyncSequenceQuery {
     public struct Heartbeat: Equatable, Hashable {
         public let timeIntervalSinceStart: TimeInterval
         public let precededByGap: Bool
-        internal init(timeIntervalSinceStart: TimeInterval, precededByGap: Bool) {
+        @usableFromInline internal init(timeIntervalSinceStart: TimeInterval, precededByGap: Bool) {
             self.timeIntervalSinceStart = timeIntervalSinceStart
             self.precededByGap = precededByGap
         }
@@ -535,7 +535,7 @@ extension HKQuantitySeriesSampleQueryDescriptor: HKAsyncSequenceQuery {
         public let quantity: HKQuantity
         public let dateInterval: DateInterval
         public let sample: HKQuantitySample?
-        internal init(quantity: HKQuantity, dateInterval: DateInterval, sample: HKQuantitySample?) {
+        @usableFromInline internal init(quantity: HKQuantity, dateInterval: DateInterval, sample: HKQuantitySample?) {
             self.quantity = quantity
             self.dateInterval = dateInterval
             self.sample = sample
@@ -775,7 +775,7 @@ extension HKStatisticsQueryDescriptor: HKAsyncQuery {
             let qy = HKStatisticsQuery(quantityType: p.sampleType as! HKQuantityType, quantitySamplePredicate: p.nsPredicate,
                                        options: o) { _, s, error in
                 if let s = s { k.resume(returning: s); return }
-                if let e = error, e.domain == _hkErrorDomain, e.code == 11 { k.resume(returning: nil); return }
+                if let e = error, _hkString(e.domain) == _hkErrorDomain, e.code == 11 { k.resume(returning: nil); return }
                 k.resume(throwing: _hkThrowing(error))
             }
             healthStore.execute(qy)
@@ -800,7 +800,7 @@ public struct HKUserAnnotatedMedicationQueryDescriptor {
 extension HKUserAnnotatedMedicationQueryDescriptor: HKAsyncQuery {
     /// o HKUserAnnotatedMedicationQuery entrega um medicamento por chamada, até done
     public func result(for healthStore: HKHealthStore) async throws -> [HKUserAnnotatedMedication] {
-        let p = predicate, lim = UInt(max(0, limit ?? _hkNoLimit))
+        let p = predicate, lim = max(0, limit ?? _hkNoLimit)
         let ch = _HKChannel<HKUserAnnotatedMedication>()
         let qy = HKUserAnnotatedMedicationQuery(predicate: p, limit: lim) { _, m, done, error in
             if let error = error { ch.finish(error); return }
@@ -835,8 +835,8 @@ public struct HKVerifiableClinicalRecordQueryDescriptor {
 @available(watchOS, unavailable)
 extension HKVerifiableClinicalRecordQueryDescriptor: HKAsyncQuery {
     public func result(for healthStore: HKHealthStore) async throws -> [HKVerifiableClinicalRecord] {
-        let rt = _hkNSArray(recordTypes.map { $0.rawValue._bridgeToObjectiveC() })
-        let st = _hkNSArray(sourceTypes.map { $0.rawValue._bridgeToObjectiveC() })
+        let rt = _hkNSArray(recordTypes.map { $0.rawValue })
+        let st = _hkNSArray(sourceTypes.map { $0.rawValue })
         let p = predicate
         return try await withCheckedThrowingContinuation { (k: CheckedContinuation<[HKVerifiableClinicalRecord], any Error>) in
             let qy = HKVerifiableClinicalRecordQuery(recordTypes: rt, sourceTypes: st, predicate: p) { _, list, error in

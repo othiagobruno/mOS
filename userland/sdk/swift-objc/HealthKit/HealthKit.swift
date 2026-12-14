@@ -19,15 +19,15 @@ internal let _hkErrorDomain = "com.apple.healthkit"
 /// erro do domínio com.apple.healthkit (HKErrorCode): 1 = errorHealthDataUnavailable, 3 = errorInvalidArgument
 internal func _hkError(_ code: Int, _ message: String) -> any Error {
     let info: [String: Any] = ["NSLocalizedDescription": message]
-    return NSError(domain: _hkErrorDomain, code: code, userInfo: info)
+    return NSError(domain: _hkErrorDomain._bridgeToObjectiveC(), code: code, userInfo: info._bridgeToObjectiveC())
 }
 internal func _hkUnavailable() -> any Error { _hkError(1, "Health data is unavailable on this device") }
 
 @inline(__always) internal func _hkArray<T>(_ a: NSArray?, as: T.Type = T.self) -> [T] {
     guard let a = a else { return [] }
     var r: [T] = []
-    r.reserveCapacity(Int(a.count))
-    for i in 0..<Int(a.count) { r.append(a.object(at: UInt(i)) as! T) }
+    r.reserveCapacity(a.count)
+    for i in 0..<a.count { r.append(a.object(at: i) as! T) }
     return r
 }
 @inline(__always) internal func _hkSet<T>(_ s: NSSet?, as: T.Type = T.self) -> [T] {
@@ -36,12 +36,12 @@ internal func _hkUnavailable() -> any Error { _hkError(1, "Health data is unavai
 }
 @inline(__always) internal func _hkNSArray(_ items: [AnyObject]) -> NSArray {
     items.withUnsafeBufferPointer { b in
-        NSArray(objects: UnsafePointer<AnyObject>(b.baseAddress ?? UnsafePointer(bitPattern: 8)!), count: UInt(b.count))
+        NSArray(objects: UnsafePointer<AnyObject>(b.baseAddress ?? UnsafePointer(bitPattern: 8)!), count: b.count)
     }
 }
 @inline(__always) internal func _hkNSSet(_ items: [AnyObject]) -> NSSet {
     items.withUnsafeBufferPointer { b in
-        NSSet(objects: UnsafePointer<AnyObject>(b.baseAddress ?? UnsafePointer(bitPattern: 8)!), count: UInt(b.count))
+        NSSet(objects: UnsafePointer<AnyObject>(b.baseAddress ?? UnsafePointer(bitPattern: 8)!), count: b.count)
     }
 }
 @inline(__always) internal func _hkNumbers(_ values: [Int]) -> NSArray { _hkNSArray(values.map { NSNumber(value: $0) }) }
@@ -248,7 +248,7 @@ extension HKHealthStore {
     public func requestAuthorization(toShare typesToShare: Set<HKSampleType>, read typesToRead: Set<HKObjectType>) async throws {
         let share = _hkNSSet(Array(typesToShare)), read = _hkNSSet(Array(typesToRead))
         try await withCheckedThrowingContinuation { (k: CheckedContinuation<Void, any Error>) in
-            self.__requestAuthorization(toShare: share, readTypes: read) { ok, error in
+            self.__requestAuthorization(toShareTypes: share, readTypes: read) { ok, error in
                 if ok { k.resume() } else { k.resume(throwing: error.map { $0 as any Error } ?? _hkUnavailable()) }
             }
         }
@@ -261,7 +261,7 @@ extension HKHealthStore {
     public func earliestAuthorizedSampleDate(for types: Set<HKObjectType>) async throws -> [HKObjectType: Date] {
         let set = _hkNSSet(Array(types))
         return try await withCheckedThrowingContinuation { (k: CheckedContinuation<[HKObjectType: Date], any Error>) in
-            self.__getEarliestAuthorizedSampleDate(for: set) { dates, error in
+            self.__getEarliestAuthorizedSampleDate(forTypes: set) { dates, error in
                 guard let dates = dates else {
                     k.resume(throwing: error.map { $0 as any Error } ?? _hkUnavailable())
                     return

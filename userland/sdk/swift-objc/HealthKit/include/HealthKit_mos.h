@@ -392,6 +392,7 @@ FOUNDATION_EXPORT NSNumber *_Nullable HKStateOfMindValenceClassificationForValen
 @interface HKWorkoutEffortRelationship : NSObject <NSSecureCoding, NSCopying>
 @end
 
+NS_SWIFT_NAME(HKElectrocardiogram.VoltageMeasurement)
 @interface HKElectrocardiogramVoltageMeasurement : NSObject <NSCopying>
 @end
 

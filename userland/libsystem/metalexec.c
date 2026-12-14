@@ -179,6 +179,9 @@ typedef struct {
     double dzx, dzy;          /* gradiente da profundidade do triângulo (z em cada amostra) */
     int cen_ok;               /* centro fora do triângulo: entradas centroid usam cen_l */
     double cen_l[3];
+    /* derivadas (dfdx/dfdy/fwidth e lod implícita): o fragmento roda antes nos vizinhos x+1 e y+1 */
+    int deriv, has_dl;
+    double dlx[3], dly[3];    /* variação das baricêntricas por pixel em x e em y (triângulo corrente) */
 } rctx_t;
 
 static int cmpf(int f, double a, double b) {
@@ -241,6 +244,61 @@ static void st_op(rctx_t *R, int px, int py, int k, stencil_t *sd, int op, u32 s
     u32 nv = stencil_op(op, scur, sref);
     st_set(R->stt, px, py, SSL(R, R->ss, k), R->sl, (scur & ~sd->wmask) | (nv & sd->wmask));
 }
+/* preenche o stage_in do fragmento em (px, py) com as baricêntricas l[]; cen: usa o centroid quando o centro está fora */
+static void frag_stage_in(rctx_t *R, int px, int py, const double l[3], sv_t *const v[3], double z, double iw, int smp, int cen) {
+    mrpipe_t *pp = R->pp;
+    {
+        double w[3];
+        double pw = iw != 0 ? 1 / iw : 0;
+        for (int i = 0; i < 3; i++) w[i] = l[i] * v[i]->iw * pw;
+        for (int i = 0; i < pp->nfin; i++) {
+            const msl_field_t *fi = &pp->fin[i];
+            if (!fi->n) continue;
+            int m = pp->fmap[i];
+            u8 *dst = R->fin + fi->off;
+            double out[16] = {0};
+            if (m == -2) {
+                out[0] = smp ? px + R->spos[smp - 1][0] : px + 0.5; out[1] = smp ? py + R->spos[smp - 1][1] : py + 0.5; out[2] = z; out[3] = iw;
+            } else if (m >= 0) {
+                const msl_field_t *vo = &pp->vout[m];
+                int n = vo->n < fi->n ? vo->n : fi->n;
+                if (n > 16) n = 16;
+                int vs = fstride(vo);
+                double a[16], b[16], c[16];
+                if (vo->n > 4) {          /* matriz: por coluna */
+                    get_field(v[0]->blob + vo->off, vo->scal, vo->size / (vo->scal == MSL_HALF ? 2 : 4), a);
+                    get_field(v[1]->blob + vo->off, vo->scal, vo->size / (vo->scal == MSL_HALF ? 2 : 4), b);
+                    get_field(v[2]->blob + vo->off, vo->scal, vo->size / (vo->scal == MSL_HALF ? 2 : 4), c);
+                } else {
+                    get_field(v[0]->blob + vo->off, vo->scal, vs, a);
+                    get_field(v[1]->blob + vo->off, vo->scal, vs, b);
+                    get_field(v[2]->blob + vo->off, vo->scal, vs, c);
+                }
+                int interp = pp->finterp[i];
+                int isint = vo->scal != MSL_FLOAT && vo->scal != MSL_HALF;
+                int cnt = vo->n > 4 ? vo->size / (vo->scal == MSL_HALF ? 2 : 4) : n;
+                const double *ll = l, *ww = w;
+                double lc[3], wc[3];
+                if (cen && R->cen_ok && (pp->centroid >> i & 1)) {
+                    /* centroid_*: o centro está fora do primitivo; usa a primeira amostra coberta */
+                    for (int q = 0; q < 3; q++) lc[q] = R->cen_l[q];
+                    double ic = lc[0] * v[0]->iw + lc[1] * v[1]->iw + lc[2] * v[2]->iw, pc = ic != 0 ? 1 / ic : 0;
+                    for (int q = 0; q < 3; q++) wc[q] = lc[q] * v[q]->iw * pc;
+                    ll = lc; ww = wc;
+                }
+                for (int k = 0; k < cnt && k < 16; k++) {
+                    if (interp == MSL_INTERP_FLAT || isint) out[k] = a[k];
+                    else if (interp == MSL_INTERP_NOPERSP) out[k] = ll[0] * a[k] + ll[1] * b[k] + ll[2] * c[k];
+                    else out[k] = ww[0] * a[k] + ww[1] * b[k] + ww[2] * c[k];
+                }
+                if (vo->n > 4) { put_field(dst, fi->scal, cnt < fi->size / 4 ? cnt : fi->size / (fi->scal == MSL_HALF ? 2 : 4), out); continue; }
+                put_field(dst, fi->scal, n, out);
+                continue;
+            }
+            put_field(dst, fi->scal, fi->n > 16 ? 16 : fi->n, out);
+        }
+    }
+}
 /* um fragmento: l[] = baricêntricas no ponto avaliado, v[] = vértices. cov: amostras cobertas (bit por amostra);
  * smp: 0 = avaliado no centro do pixel, k+1 = avaliado na amostra k (sombreamento por amostra) */
 static void fragment(rctx_t *R, int px, int py, const double l[3], sv_t *const v[3], int front, const float *pcoord, u32 cov, int smp) {
@@ -281,56 +339,39 @@ static void fragment(rctx_t *R, int px, int py, const double l[3], sv_t *const v
     /* stage_in do fragmento */
     msl_fn_t *ff = pp->ffn;
     if (ff) {
-        double w[3];
-        double pw = iw != 0 ? 1 / iw : 0;
-        for (int i = 0; i < 3; i++) w[i] = l[i] * v[i]->iw * pw;
-        for (int i = 0; i < pp->nfin; i++) {
-            const msl_field_t *fi = &pp->fin[i];
-            if (!fi->n) continue;
-            int m = pp->fmap[i];
-            u8 *dst = R->fin + fi->off;
-            double out[16] = {0};
-            if (m == -2) {
-                out[0] = smp ? px + R->spos[smp - 1][0] : px + 0.5; out[1] = smp ? py + R->spos[smp - 1][1] : py + 0.5; out[2] = z; out[3] = iw;
-            } else if (m >= 0) {
-                const msl_field_t *vo = &pp->vout[m];
-                int n = vo->n < fi->n ? vo->n : fi->n;
-                if (n > 16) n = 16;
-                int vs = fstride(vo);
-                double a[16], b[16], c[16];
-                if (vo->n > 4) {          /* matriz: por coluna */
-                    get_field(v[0]->blob + vo->off, vo->scal, vo->size / (vo->scal == MSL_HALF ? 2 : 4), a);
-                    get_field(v[1]->blob + vo->off, vo->scal, vo->size / (vo->scal == MSL_HALF ? 2 : 4), b);
-                    get_field(v[2]->blob + vo->off, vo->scal, vo->size / (vo->scal == MSL_HALF ? 2 : 4), c);
-                } else {
-                    get_field(v[0]->blob + vo->off, vo->scal, vs, a);
-                    get_field(v[1]->blob + vo->off, vo->scal, vs, b);
-                    get_field(v[2]->blob + vo->off, vo->scal, vs, c);
-                }
-                int interp = pp->finterp[i];
-                int isint = vo->scal != MSL_FLOAT && vo->scal != MSL_HALF;
-                int cnt = vo->n > 4 ? vo->size / (vo->scal == MSL_HALF ? 2 : 4) : n;
-                const double *ll = l, *ww = w;
-                double lc[3], wc[3];
-                if (R->cen_ok && (pp->centroid >> i & 1)) {
-                    /* centroid_*: o centro está fora do primitivo; usa a primeira amostra coberta */
-                    for (int q = 0; q < 3; q++) lc[q] = R->cen_l[q];
-                    double ic = lc[0] * v[0]->iw + lc[1] * v[1]->iw + lc[2] * v[2]->iw, pc = ic != 0 ? 1 / ic : 0;
-                    for (int q = 0; q < 3; q++) wc[q] = lc[q] * v[q]->iw * pc;
-                    ll = lc; ww = wc;
-                }
-                for (int k = 0; k < cnt && k < 16; k++) {
-                    if (interp == MSL_INTERP_FLAT || isint) out[k] = a[k];
-                    else if (interp == MSL_INTERP_NOPERSP) out[k] = ll[0] * a[k] + ll[1] * b[k] + ll[2] * c[k];
-                    else out[k] = ww[0] * a[k] + ww[1] * b[k] + ww[2] * c[k];
-                }
-                if (vo->n > 4) { put_field(dst, fi->scal, cnt < fi->size / 4 ? cnt : fi->size / (fi->scal == MSL_HALF ? 2 : 4), out); continue; }
-                put_field(dst, fi->scal, n, out);
-                continue;
-            }
-            put_field(dst, fi->scal, fi->n > 16 ? 16 : fi->n, out);
-        }
         msl_ctx_t *c = &R->fc;
+        msl_deriv_t D;
+        if (R->deriv && R->has_dl) {
+            /* vizinhos x+1 e y+1 primeiro, gravando os argumentos das derivadas e as coordenadas das amostragens */
+            D.n[0] = D.n[1] = 0;
+            for (int nb = 1; nb <= 2; nb++) {
+                const double *dl = nb == 1 ? R->dlx : R->dly;
+                double ln[3] = {l[0] + dl[0], l[1] + dl[1], l[2] + dl[2]};
+                double zn = ln[0] * v[0]->z + ln[1] * v[1]->z + ln[2] * v[2]->z + st->dbias;
+                double iwn = ln[0] * v[0]->iw + ln[1] * v[1]->iw + ln[2] * v[2]->iw;
+                frag_stage_in(R, px + (nb == 1), py + (nb == 2), ln, v, zn, iwn, smp, 0);
+                c->stage_in = R->fin;
+                c->fragpos[0] = (float)(smp ? px + (nb == 1) + R->spos[smp - 1][0] : px + (nb == 1) + 0.5);
+                c->fragpos[1] = (float)(smp ? py + (nb == 2) + R->spos[smp - 1][1] : py + (nb == 2) + 0.5);
+                c->fragpos[2] = (float)zn;
+                c->fragpos[3] = (float)iwn;
+                c->front_facing = front;
+                c->discarded = 0;
+                c->primitive_id = R->prim_id;
+                c->sample_id = smp ? (u32)(smp - 1) : 0;
+                c->sample_mask = cov;
+                if (pcoord) { c->point_coord[0] = pcoord[0]; c->point_coord[1] = pcoord[1]; }
+                D.mode = nb;
+                D.k = 0;
+                c->deriv = &D;
+                memset(R->fout, 0, pp->fout_size + 16);
+                msl_run(ff, c, R->fout);
+            }
+            D.mode = 3;
+            D.k = 0;
+            c->deriv = &D;
+        } else c->deriv = 0;
+        frag_stage_in(R, px, py, l, v, z, iw, smp, 1);
         c->stage_in = R->fin;
         c->fragpos[0] = (float)(smp ? px + R->spos[smp - 1][0] : px + 0.5);
         c->fragpos[1] = (float)(smp ? py + R->spos[smp - 1][1] : py + 0.5);
@@ -423,6 +464,7 @@ static void raster_line(rctx_t *R, sv_t *a, sv_t *b) {
     int steps = (int)(len + 0.5);
     if (steps < 1) steps = 1;
     sv_t *vv[3] = {a, b, b};
+    R->has_dl = 0;   /* linha: derivadas 0 */
     for (int i = 0; i <= steps; i++) {
         double t = (double)i / steps;
         int px = (int)floor(a->x + dx * t), py = (int)floor(a->y + dy * t);
@@ -482,6 +524,14 @@ static void raster_tri(rctx_t *R, sv_t *v0, sv_t *v1, sv_t *v2) {
         double z0 = a0[0] * v0->z + a0[1] * v1->z + a0[2] * v2->z;
         R->dzx = a1[0] * v0->z + a1[1] * v1->z + a1[2] * v2->z - z0;
         R->dzy = a2[0] * v0->z + a2[1] * v1->z + a2[2] * v2->z - z0;
+    }
+    R->has_dl = 0;
+    if (R->deriv) {
+        /* as baricêntricas são afins na tela: a variação por pixel é a mesma em todo o triângulo */
+        double a0[3], a1[3], a2[3];
+        BARY(0.0, 0.0, a0); BARY(1.0, 0.0, a1); BARY(0.0, 1.0, a2);
+        for (int i = 0; i < 3; i++) { R->dlx[i] = a1[i] - a0[i]; R->dly[i] = a2[i] - a0[i]; }
+        R->has_dl = 1;
     }
     for (int py = y0; py < y1; py++) {
         double cy = py + 0.5;
@@ -753,6 +803,12 @@ static void draw(cmd_t *c) {
     for (int i = 0; i < 16; i++) R.fc.samp[i] = st->fs[i] ? &st->fs[i]->s : 0;
     R.fin = calloc(1, pp->fin_size + 64);
     R.fout = calloc(1, pp->fout_size + 64);
+    /* derivadas: dfdx/dfdy/fwidth sempre; amostragem com lod implícita só muda o resultado com mipmaps */
+    {
+        int dv = msl_fn_deriv(pp->ffn);
+        R.deriv = (dv & 1) != 0;
+        for (int i = 0; i < 32 && !R.deriv && (dv & 2); i++) if (st->ft[i] && st->ft[i]->t.levels > 1) R.deriv = 1;
+    }
     /* contexto do vértice */
     msl_ctx_t vc;
     memset(&vc, 0, sizeof vc);

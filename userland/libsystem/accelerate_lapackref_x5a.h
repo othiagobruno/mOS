@@ -235,8 +235,9 @@ static double x5_rcond(int k, int fam, int tr, int up, long n, long kl, long ku,
                 long r0 = tr ? j : i, c0 = tr ? i : j;
                 cd v;
                 if (fam == 1) {
-                    if (r0 - c0 > kl || c0 - r0 > ku) continue;
-                    v = gel(k, pa, ku + r0 - c0 + c0 * lda);
+                    if (i - j > kl || j - i > ku) continue;
+                    /* como a referência: sem transposição AB(KU+1+I-J, J); transposta AB(KL+1-I+J, I) */
+                    v = tr ? gel(k, pa, kl - i + j + i * lda) : gel(k, pa, ku + i - j + j * lda);
                 } else if (fam >= 2) {
                     long rr = r0, cc = c0;
                     if (up ? rr > cc : rr < cc) { rr = c0; cc = r0; }
@@ -691,7 +692,7 @@ static void g_laic1(int k, int w, void **a) {
                 sestpr = sqrt(1 + t + 4 * eps * eps * norma) * absest;
             }
             double tmp = sqrt(CR(sine) * CR(sine) + CI(sine) * CI(sine) + CR(cosine) * CR(cosine) + CI(cosine) * CI(cosine));
-            s = csc(1 / tmp, ccj(sine)); c = csc(1 / tmp, ccj(cosine));
+            s = csc(1 / tmp, sine); c = csc(1 / tmp, cosine);
         }
     }
     srl(k, a[6], 0, sestpr);
@@ -716,9 +717,8 @@ static void g_labrd(int k, int w, void **a) {
         for (long i = 0; i < nb; i++) {
             if (cp) lz_lacgv(i, &Y_(i, 0), n);
             x5_gemv(0, m - i, i, -1, &A_(i, 0), m, &Y_(i, 0), n, 1, &A_(i, i), 1);
-            if (cp) { lz_lacgv(i, &Y_(i, 0), n); lz_lacgv(i, &X_(i, 0), m); }
+            if (cp) lz_lacgv(i, &Y_(i, 0), n);
             x5_gemv(0, m - i, i, -1, &X_(i, 0), m, &A_(0, i), 1, 1, &A_(i, i), 1);
-            if (cp) lz_lacgv(i, &X_(i, 0), m);
             cd al = A_(i, i);
             tq[i] = z_larfg(m - i, &al, &A_(MIN(i + 1, m - 1), i), 1);
             d[i] = CR(al);
@@ -1093,9 +1093,8 @@ static void g_latrs3(int k, int w, void **a) {
     INF(14);
     int up, md, unit, nrm, e = x5_trs_args(k, w, a, &up, &md, &unit, &nrm);
     long n = NI(4), nr = NI(5), lda = NI(7), ldx = NI(9), lw = NI(13);
-    long nb = MAX(8, 64), nba = MAX(1, (n + nb - 1) / nb), nbx = MAX(1, (nr + 31) / 32);
-    double lwmin = MAX(1, 2 * nba * MAX(nba, MIN(nr, 32)));
-    (void)nbx;
+    long nb = 32, nba = MAX(1, (n + nb - 1) / nb);
+    double lwmin = nba * MAX(nba, MIN(nr, 32)) + nba * nba;   /* LSCALE + LANRM da referência */
     CK(e, "LATRS3", e); CK(n < 0, "LATRS3", 5); CK(nr < 0, "LATRS3", 6); CK(lda < MAX(1, n), "LATRS3", 8);
     CK(ldx < MAX(1, n), "LATRS3", 10);
     if (lw == -1) { srl(k, a[12], 0, lwmin); return; }

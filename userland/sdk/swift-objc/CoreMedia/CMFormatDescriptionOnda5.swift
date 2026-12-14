@@ -12,11 +12,13 @@ import CoreGraphics
 
 // ---------------------------------------------------------------- utilitários CF sem o Foundation
 
+internal let _cmUTF8 = CFStringEncoding(0x0800_0100) // kCFStringEncodingUTF8
+
 @usableFromInline
 internal func _cmCFString(_ s: String) -> CFString {
     var s = s
     return s.withUTF8 { b in
-        CFStringCreateWithBytes(nil, b.baseAddress, b.count, CFStringEncoding(kCFStringEncodingUTF8), 0)!
+        CFStringCreateWithBytes(nil, b.baseAddress, b.count, _cmUTF8, false)!
     }
 }
 
@@ -52,12 +54,12 @@ internal func _cmAsData(_ o: AnyObject?) -> CFData? {
 
 internal func _cmNumberInt64(_ v: Int64) -> CFNumber {
     var v = v
-    return CFNumberCreate(nil, CFNumberType(kCFNumberSInt64Type), &v)!
+    return CFNumberCreate(nil, CFNumberType.sInt64Type, &v)!
 }
 
 internal func _cmNumberDouble(_ v: Double) -> CFNumber {
     var v = v
-    return CFNumberCreate(nil, CFNumberType(kCFNumberFloat64Type), &v)!
+    return CFNumberCreate(nil, CFNumberType.float64Type, &v)!
 }
 
 /// o número CF de um Numeric qualquer: inteiro vira SInt64, ponto flutuante vira Float64
@@ -71,18 +73,18 @@ internal func _cmNumber<T: Numeric>(_ value: T) -> CFNumber {
 internal func _cmInt64(_ o: AnyObject?) -> Int64? {
     guard let o = o else { return nil }
     if _cmIsType(o, CFBooleanGetTypeID()) {
-        return CFBooleanGetValue(unsafeBitCast(o, to: CFBoolean.self)) != 0 ? 1 : 0
+        return CFBooleanGetValue(unsafeBitCast(o, to: CFBoolean.self)) ? 1 : 0
     }
     guard _cmIsType(o, CFNumberGetTypeID()) else { return nil }
     var v: Int64 = 0
-    _ = CFNumberGetValue(unsafeBitCast(o, to: CFNumber.self), CFNumberType(kCFNumberSInt64Type), &v)
+    _ = CFNumberGetValue(unsafeBitCast(o, to: CFNumber.self), CFNumberType.sInt64Type, &v)
     return v
 }
 
 internal func _cmDouble(_ o: AnyObject?) -> Double? {
     guard let o = o, _cmIsType(o, CFNumberGetTypeID()) else { return nil }
     var v: Double = 0
-    _ = CFNumberGetValue(unsafeBitCast(o, to: CFNumber.self), CFNumberType(kCFNumberFloat64Type), &v)
+    _ = CFNumberGetValue(unsafeBitCast(o, to: CFNumber.self), CFNumberType.float64Type, &v)
     return v
 }
 
@@ -166,6 +168,11 @@ internal func _cmCheck(_ status: Int32) throws {
 public protocol _CMInitTrampoline<T> {
     associatedtype T: AnyObject
     init(referencing: Self.T)
+}
+
+// a testemunha de init(referencing:) dos tipos CF que são o próprio T (CMFormatDescription, CMClock...)
+extension _CMInitTrampoline where Self.T == Self {
+    public init(referencing value: Self.T) { self = value }
 }
 
 public protocol _CMObjectiveCBridgeableWithRawValue: Hashable, RawRepresentable, _ObjectiveCBridgeable {}
@@ -451,44 +458,44 @@ extension CMFormatDescription {
                 public var rawValue: FourCharCode
                 public init(rawValue: FourCharCode) { self.rawValue = rawValue }
                 public init(rawValue: Int32) { self.rawValue = UInt32(bitPattern: rawValue) }
-    public static let hdv_720p30 = MPEG2VideoProfile(rawValue: 1751414321)
-    public static let hdv_1080i60 = MPEG2VideoProfile(rawValue: 1751414322)
-    public static let hdv_1080i50 = MPEG2VideoProfile(rawValue: 1751414323)
-    public static let hdv_720p24 = MPEG2VideoProfile(rawValue: 1751414324)
-    public static let hdv_720p25 = MPEG2VideoProfile(rawValue: 1751414325)
-    public static let hdv_1080p24 = MPEG2VideoProfile(rawValue: 1751414326)
-    public static let hdv_1080p25 = MPEG2VideoProfile(rawValue: 1751414327)
-    public static let hdv_1080p30 = MPEG2VideoProfile(rawValue: 1751414328)
-    public static let hdv_720p60 = MPEG2VideoProfile(rawValue: 1751414329)
-    public static let hdv_720p50 = MPEG2VideoProfile(rawValue: 1751414369)
-    public static let xdcam_HD_1080i60_VBR35 = MPEG2VideoProfile(rawValue: 2019849778)
-    public static let xdcam_HD_1080i50_VBR35 = MPEG2VideoProfile(rawValue: 2019849779)
-    public static let xdcam_HD_1080p24_VBR35 = MPEG2VideoProfile(rawValue: 2019849782)
-    public static let xdcam_HD_1080p25_VBR35 = MPEG2VideoProfile(rawValue: 2019849783)
-    public static let xdcam_HD_1080p30_VBR35 = MPEG2VideoProfile(rawValue: 2019849784)
-    public static let xdcam_EX_720p24_VBR35 = MPEG2VideoProfile(rawValue: 2019849780)
-    public static let xdcam_EX_720p25_VBR35 = MPEG2VideoProfile(rawValue: 2019849781)
-    public static let xdcam_EX_720p30_VBR35 = MPEG2VideoProfile(rawValue: 2019849777)
-    public static let xdcam_EX_720p50_VBR35 = MPEG2VideoProfile(rawValue: 2019849825)
-    public static let xdcam_EX_720p60_VBR35 = MPEG2VideoProfile(rawValue: 2019849785)
-    public static let xdcam_EX_1080i60_VBR35 = MPEG2VideoProfile(rawValue: 2019849826)
-    public static let xdcam_EX_1080i50_VBR35 = MPEG2VideoProfile(rawValue: 2019849827)
-    public static let xdcam_EX_1080p24_VBR35 = MPEG2VideoProfile(rawValue: 2019849828)
-    public static let xdcam_EX_1080p25_VBR35 = MPEG2VideoProfile(rawValue: 2019849829)
-    public static let xdcam_EX_1080p30_VBR35 = MPEG2VideoProfile(rawValue: 2019849830)
-    public static let xdcam_HD422_720p50_CBR50 = MPEG2VideoProfile(rawValue: 2019833185)
-    public static let xdcam_HD422_720p60_CBR50 = MPEG2VideoProfile(rawValue: 2019833145)
-    public static let xdcam_HD422_1080i60_CBR50 = MPEG2VideoProfile(rawValue: 2019833186)
-    public static let xdcam_HD422_1080i50_CBR50 = MPEG2VideoProfile(rawValue: 2019833187)
-    public static let xdcam_HD422_1080p24_CBR50 = MPEG2VideoProfile(rawValue: 2019833188)
-    public static let xdcam_HD422_1080p25_CBR50 = MPEG2VideoProfile(rawValue: 2019833189)
-    public static let xdcam_HD422_1080p30_CBR50 = MPEG2VideoProfile(rawValue: 2019833190)
-    public static let xdcam_HD_540p = MPEG2VideoProfile(rawValue: 2019846244)
-    public static let xdcam_HD422_540p = MPEG2VideoProfile(rawValue: 2019846194)
-    public static let xdcam_HD422_720p24_CBR50 = MPEG2VideoProfile(rawValue: 2019833140)
-    public static let xdcam_HD422_720p25_CBR50 = MPEG2VideoProfile(rawValue: 2019833141)
-    public static let xdcam_HD422_720p30_CBR50 = MPEG2VideoProfile(rawValue: 2019833137)
-    public static let xf = MPEG2VideoProfile(rawValue: 2019981873)
+    public static let hdv_720p30 = MPEG2VideoProfile(rawValue: FourCharCode(1751414321))
+    public static let hdv_1080i60 = MPEG2VideoProfile(rawValue: FourCharCode(1751414322))
+    public static let hdv_1080i50 = MPEG2VideoProfile(rawValue: FourCharCode(1751414323))
+    public static let hdv_720p24 = MPEG2VideoProfile(rawValue: FourCharCode(1751414324))
+    public static let hdv_720p25 = MPEG2VideoProfile(rawValue: FourCharCode(1751414325))
+    public static let hdv_1080p24 = MPEG2VideoProfile(rawValue: FourCharCode(1751414326))
+    public static let hdv_1080p25 = MPEG2VideoProfile(rawValue: FourCharCode(1751414327))
+    public static let hdv_1080p30 = MPEG2VideoProfile(rawValue: FourCharCode(1751414328))
+    public static let hdv_720p60 = MPEG2VideoProfile(rawValue: FourCharCode(1751414329))
+    public static let hdv_720p50 = MPEG2VideoProfile(rawValue: FourCharCode(1751414369))
+    public static let xdcam_HD_1080i60_VBR35 = MPEG2VideoProfile(rawValue: FourCharCode(2019849778))
+    public static let xdcam_HD_1080i50_VBR35 = MPEG2VideoProfile(rawValue: FourCharCode(2019849779))
+    public static let xdcam_HD_1080p24_VBR35 = MPEG2VideoProfile(rawValue: FourCharCode(2019849782))
+    public static let xdcam_HD_1080p25_VBR35 = MPEG2VideoProfile(rawValue: FourCharCode(2019849783))
+    public static let xdcam_HD_1080p30_VBR35 = MPEG2VideoProfile(rawValue: FourCharCode(2019849784))
+    public static let xdcam_EX_720p24_VBR35 = MPEG2VideoProfile(rawValue: FourCharCode(2019849780))
+    public static let xdcam_EX_720p25_VBR35 = MPEG2VideoProfile(rawValue: FourCharCode(2019849781))
+    public static let xdcam_EX_720p30_VBR35 = MPEG2VideoProfile(rawValue: FourCharCode(2019849777))
+    public static let xdcam_EX_720p50_VBR35 = MPEG2VideoProfile(rawValue: FourCharCode(2019849825))
+    public static let xdcam_EX_720p60_VBR35 = MPEG2VideoProfile(rawValue: FourCharCode(2019849785))
+    public static let xdcam_EX_1080i60_VBR35 = MPEG2VideoProfile(rawValue: FourCharCode(2019849826))
+    public static let xdcam_EX_1080i50_VBR35 = MPEG2VideoProfile(rawValue: FourCharCode(2019849827))
+    public static let xdcam_EX_1080p24_VBR35 = MPEG2VideoProfile(rawValue: FourCharCode(2019849828))
+    public static let xdcam_EX_1080p25_VBR35 = MPEG2VideoProfile(rawValue: FourCharCode(2019849829))
+    public static let xdcam_EX_1080p30_VBR35 = MPEG2VideoProfile(rawValue: FourCharCode(2019849830))
+    public static let xdcam_HD422_720p50_CBR50 = MPEG2VideoProfile(rawValue: FourCharCode(2019833185))
+    public static let xdcam_HD422_720p60_CBR50 = MPEG2VideoProfile(rawValue: FourCharCode(2019833145))
+    public static let xdcam_HD422_1080i60_CBR50 = MPEG2VideoProfile(rawValue: FourCharCode(2019833186))
+    public static let xdcam_HD422_1080i50_CBR50 = MPEG2VideoProfile(rawValue: FourCharCode(2019833187))
+    public static let xdcam_HD422_1080p24_CBR50 = MPEG2VideoProfile(rawValue: FourCharCode(2019833188))
+    public static let xdcam_HD422_1080p25_CBR50 = MPEG2VideoProfile(rawValue: FourCharCode(2019833189))
+    public static let xdcam_HD422_1080p30_CBR50 = MPEG2VideoProfile(rawValue: FourCharCode(2019833190))
+    public static let xdcam_HD_540p = MPEG2VideoProfile(rawValue: FourCharCode(2019846244))
+    public static let xdcam_HD422_540p = MPEG2VideoProfile(rawValue: FourCharCode(2019846194))
+    public static let xdcam_HD422_720p24_CBR50 = MPEG2VideoProfile(rawValue: FourCharCode(2019833140))
+    public static let xdcam_HD422_720p25_CBR50 = MPEG2VideoProfile(rawValue: FourCharCode(2019833141))
+    public static let xdcam_HD422_720p30_CBR50 = MPEG2VideoProfile(rawValue: FourCharCode(2019833137))
+    public static let xf = MPEG2VideoProfile(rawValue: FourCharCode(2019981873))
             }
             /// kCMFormatDescriptionExtension_ConformsToMPEG2VideoProfile é um CFNumber (SInt32 com o FourCC)
             public static func mpeg2VideoProfile(_ mpeg2VideoProfile: MPEG2VideoProfile)
@@ -804,7 +811,7 @@ extension CMFormatDescription {
 
 extension CMFormatDescription.Extensions.Value: Hashable {
     public static func == (lhs: CMFormatDescription.Extensions.Value, rhs: CMFormatDescription.Extensions.Value) -> Bool {
-        CFEqual(lhs.propertyListRepresentation, rhs.propertyListRepresentation) != 0
+        CFEqual(lhs.propertyListRepresentation, rhs.propertyListRepresentation)
     }
     public func hash(into hasher: inout Hasher) { hasher.combine(CFHash(propertyListRepresentation)) }
     public var hashValue: Int {
@@ -856,7 +863,7 @@ extension CMFormatDescription.Extensions.Index: Hashable {
 
 extension CMFormatDescription.Extensions: Equatable {
     public static func == (lhs: CMFormatDescription.Extensions, rhs: CMFormatDescription.Extensions) -> Bool {
-        CFEqual(lhs._dictionary, rhs._dictionary) != 0
+        CFEqual(lhs._dictionary, rhs._dictionary)
     }
 }
 
@@ -1113,12 +1120,12 @@ extension CMFormatDescription {
                         extensionKeysToIgnore: [CMFormatDescription.Extensions.Key] = [],
                         sampleDescriptionExtensionAtomKeysToIgnore: [String] = []) -> Bool {
         if extensionKeysToIgnore.isEmpty && sampleDescriptionExtensionAtomKeysToIgnore.isEmpty {
-            return CMFormatDescriptionEqual(self, otherFormatDescription) != 0
+            return CMFormatDescriptionEqual(self, otherFormatDescription)
         }
         let k: CFTypeRef? = extensionKeysToIgnore.isEmpty ? nil : _cmArray(extensionKeysToIgnore.map { $0.rawValue })
         let a: CFTypeRef? = sampleDescriptionExtensionAtomKeysToIgnore.isEmpty
             ? nil : _cmArray(sampleDescriptionExtensionAtomKeysToIgnore.map { _cmCFString($0) })
-        return CMFormatDescriptionEqualIgnoringExtensionKeys(self, otherFormatDescription, k, a) != 0
+        return CMFormatDescriptionEqualIgnoringExtensionKeys(self, otherFormatDescription, k, a)
     }
     public var mediaType: CMFormatDescription.MediaType { MediaType(rawValue: CMFormatDescriptionGetMediaType(self)) }
     public var mediaSubType: CMFormatDescription.MediaSubType {
@@ -1129,7 +1136,7 @@ extension CMFormatDescription {
 
 extension CMFormatDescription {
     public static func == (lhs: CMFormatDescription, rhs: CMFormatDescription) -> Bool {
-        CMFormatDescriptionEqual(lhs, rhs) != 0
+        CMFormatDescriptionEqual(lhs, rhs)
     }
 }
 
@@ -1151,7 +1158,7 @@ extension CMFormatDescription {
                         equalityMask: CMFormatDescription.EqualityMask = .all)
         -> (Bool, equalityMask: CMFormatDescription.EqualityMask) {
         var m: CMAudioFormatDescriptionMask = 0
-        let r = CMAudioFormatDescriptionEqual(self, otherFormatDescription, equalityMask.rawValue, &m) != 0
+        let r = CMAudioFormatDescriptionEqual(self, otherFormatDescription, equalityMask.rawValue, &m)
         return (r, equalityMask: EqualityMask(rawValue: m))
     }
 }
@@ -1159,10 +1166,10 @@ extension CMFormatDescription {
 extension CMFormatDescription {
     public var dimensions: CMVideoDimensions { CMVideoFormatDescriptionGetDimensions(self) }
     public func presentationDimensions(usePixelAspectRatio: Bool = true, useCleanAperture: Bool = true) -> CGSize {
-        CMVideoFormatDescriptionGetPresentationDimensions(self, usePixelAspectRatio ? 1 : 0, useCleanAperture ? 1 : 0)
+        CMVideoFormatDescriptionGetPresentationDimensions(self, usePixelAspectRatio, useCleanAperture)
     }
     public func cleanAperture(originIsAtTopLeft: Bool) -> CGRect {
-        CMVideoFormatDescriptionGetCleanAperture(self, originIsAtTopLeft ? 1 : 0)
+        CMVideoFormatDescriptionGetCleanAperture(self, originIsAtTopLeft)
     }
     public static var extensionKeysCommonWithImageBuffers: [CMFormatDescription.Extensions.Key] {
         _cmElements(CMVideoFormatDescriptionGetExtensionKeysCommonWithImageBuffers()).compactMap {
@@ -1186,31 +1193,29 @@ extension CMFormatDescription {
     }
     public func defaultTextBox(originIsAtTopLeft: Bool, heightOfTextTrack: CGFloat) throws -> CGRect {
         var r = CGRect()
-        try _cmCheck(CMTextFormatDescriptionGetDefaultTextBox(self, originIsAtTopLeft ? 1 : 0, heightOfTextTrack, &r))
+        try _cmCheck(CMTextFormatDescriptionGetDefaultTextBox(self, originIsAtTopLeft, heightOfTextTrack, &r))
         return r
     }
     public func defaultStyle() throws -> (localFontID: Int, bold: Bool, italic: Bool, underline: Bool, fontSize: CGFloat,
                                           colorComponents: [CGFloat]) {
         var id: UInt16 = 0
-        var b: Boolean = 0
-        var i: Boolean = 0
-        var u: Boolean = 0
+        var b = DarwinBoolean(false)
+        var i = DarwinBoolean(false)
+        var u = DarwinBoolean(false)
         var tam: CGFloat = 0
         var cor = [CGFloat](repeating: 0, count: 4)
         let st = cor.withUnsafeMutableBufferPointer {
             CMTextFormatDescriptionGetDefaultStyle(self, &id, &b, &i, &u, &tam, $0.baseAddress)
         }
         try _cmCheck(st)
-        return (localFontID: Int(id), bold: b != 0, italic: i != 0, underline: u != 0, fontSize: tam, colorComponents: cor)
+        return (localFontID: Int(id), bold: b.boolValue, italic: i.boolValue, underline: u.boolValue, fontSize: tam, colorComponents: cor)
     }
     public func fontName(localFontID: Int) throws -> String {
         guard let id = UInt16(exactly: localFontID) else {
             throw _CMOSStatusError(status: _cmFormatDescriptionErrorInvalidParameter)
         }
         var nome: Unmanaged<CFString>?
-        let st = withUnsafeMutablePointer(to: &nome) { p in
-            p.withMemoryRebound(to: CFString?.self, capacity: 1) { CMTextFormatDescriptionGetFontName(self, id, $0) }
-        }
+        let st = CMTextFormatDescriptionGetFontName(self, id, &nome)
         try _cmCheck(st)
         guard let n = nome else { throw _CMOSStatusError(status: _cmFormatDescriptionErrorValueNotAvailable) }
         return _cmString(n.takeUnretainedValue())

@@ -400,7 +400,7 @@ static int fuzz_main(int engine, a64_u64 budget, const char *inpath, const char 
     return 0;
 }
 
-int main(int argc, char **argv) {
+static int host_main(int argc, char **argv) {
     int engine = A64_ENGINE_INTERP, ai = 1;
     a64_u64 budget = 0;
     const char *argv0 = NULL, *fuzz_in = NULL, *fuzz_out = NULL;
@@ -516,3 +516,58 @@ int main(int argc, char **argv) {
     if (g_tempo) fprintf(stderr, "tempo_ns %llu\n", (unsigned long long)acc_ns);
     return status;
 }
+
+#ifdef __APPLE__
+/* No Rosetta 2 a pilha da thread principal fica em algum ponto de [0x300000000, 0x310000000), com 56 MiB de guarda
+ * logo abaixo: a menos de 1 GiB do rascunho dos lotes (FZ_SCR_VA), ao alcance de um load/store com registrador de
+ * deslocamento (UXTW/SXTW de 32 bits aleatórios). Na guarda o processo morre sem SIGSEGV (o XNU, e o Rosetta mesmo
+ * depois de a guarda virar um mapeamento PROT_NONE comum); na pilha o store dava certo e corrompia o harness. Com o
+ * ASLR, a saída 139 aparecia em ~30% das rodadas do simd.ls_regoff e o mesmo endereço podia falhar num processo
+ * (interpretador) e não no outro (JIT). Aqui o trabalho roda numa thread com pilha longe (0x5000_0000_0000) e a
+ * janela inteira vira memória anônima zerada e gravável, igual nos dois processos: um acesso ali não falha (no QEMU
+ * falharia; o a64fuzz_host só compara interpretador × JIT). Sobram os 128 KiB do topo da pilha principal, que ela
+ * usa para pthread_join/exit. */
+#include <pthread.h>
+typedef struct { int argc; char **argv; int rc; } host_args;
+static void *host_thread(void *p) { host_args *a = p; a->rc = host_main(a->argc, a->argv); return NULL; }
+/* [lo, hi) vira anônimo zerado: os buracos livres e, das regiões que já existem, só a guarda (sem acesso) e a parte
+ * da pilha principal abaixo de 'vivo' (o topo [vivo, topo) continua sendo a pilha da thread principal) */
+static void janela_zerada(uintptr_t lo, uintptr_t hi, uintptr_t vivo, uintptr_t topo) {
+    for (uintptr_t a = lo; a < hi;) {
+        mach_vm_address_t r = a;
+        mach_vm_size_t rsz = 0;
+        vm_region_basic_info_data_64_t inf;
+        mach_msg_type_number_t n = VM_REGION_BASIC_INFO_COUNT_64;
+        mach_port_t o = MACH_PORT_NULL;
+        uintptr_t fim, ate;
+        int ok = mach_vm_region(mach_task_self(), &r, &rsz, VM_REGION_BASIC_INFO_64, (vm_region_info_t)&inf, &n, &o) == KERN_SUCCESS;
+        if (!ok || r >= hi) fim = ate = hi;                       /* livre até o fim da janela */
+        else if (r > a) fim = ate = (uintptr_t)r;                 /* livre até a próxima região */
+        else {
+            fim = (uintptr_t)(r + rsz) < hi ? (uintptr_t)(r + rsz) : hi;
+            int pilha = vivo >= a && vivo < (uintptr_t)(r + rsz) && topo <= (uintptr_t)(r + rsz);
+            ate = inf.protection == VM_PROT_NONE ? fim : pilha ? vivo : a;
+        }
+        if (ate > a) mmap((void *)a, ate - a, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED, -1, 0);
+        a = fim;
+    }
+}
+int main(int argc, char **argv) {
+    const size_t pilha = 64u << 20;
+    void *base = mmap((void *)(uintptr_t)0x500000000000ull, pilha, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (base == MAP_FAILED || (uintptr_t)base < 0x100000000000ull) return host_main(argc, argv);
+    uintptr_t topo = (uintptr_t)pthread_get_stackaddr_np(pthread_self());
+    uintptr_t vivo = ((uintptr_t)&base - (128u << 10)) & ~(uintptr_t)0xFFF;
+    if (topo > 0x300000000ull && topo <= 0x310000000ull) janela_zerada(0x300000000ull, 0x310000000ull, vivo, topo);
+    pthread_attr_t at;
+    pthread_attr_init(&at);
+    pthread_attr_setstack(&at, base, pilha);
+    host_args a = { argc, argv, 2 };
+    pthread_t t;
+    if (pthread_create(&t, &at, host_thread, &a)) return 2;
+    pthread_join(t, NULL);
+    exit(a.rc);
+}
+#else
+int main(int argc, char **argv) { return host_main(argc, argv); }
+#endif

@@ -1097,6 +1097,7 @@ static node_t *postfix(P_t *P, node_t *n) {
                         c->nv--;
                         i--;
                     }
+                if ((m == T_SAMPLE || m == T_SAMPLE_CMP) && P->cur && !(c->d && (c->d->bi == B_LEVEL || c->d->bi == B_GRAD))) P->cur->deriv |= 2;
                 n = c;
                 continue;
             }
@@ -1256,6 +1257,7 @@ static node_t *primary(P_t *P) {
     c->bi = b;
     if (b == B_BARRIER && P->cur) P->cur->barrier = 1;
     if (b == B_DISCARD && P->cur) P->cur->discard = 1;
+    if ((b == B_DFDX || b == B_DFDY || b == B_FWIDTH) && P->cur) P->cur->deriv |= 1;
     for (int i = 0; i < c->nv; i++) if (!c->v[i]->t) perr(P, "argumento sem tipo");
     ty_t *a0 = c->nv ? num_of(c->v[0]->t) : 0;
     switch (rule) {
@@ -2061,12 +2063,13 @@ msl_lib_t *msl_compile2(const char *src, u64 n, const char *defines, char *err, 
         if (!L->fns[i]->defined) {
             /* protótipo sem corpo só é erro se for chamado: o interpretador avisa */
         }
-    /* threadgroup_barrier em qualquer função conta para todos os kernels (pode vir de uma auxiliar) */
-    int anybar = 0, anydisc = 0;
-    for (int i = 0; i < L->nfn; i++) { anybar |= L->fns[i]->barrier; anydisc |= L->fns[i]->discard; }
+    /* threadgroup_barrier em qualquer função conta para todos os kernels (pode vir de uma auxiliar); derivada numa
+     * auxiliar conta para todos os fragmentos (não há grafo de chamadas) */
+    int anybar = 0, anydisc = 0, anyderiv = 0;
+    for (int i = 0; i < L->nfn; i++) { anybar |= L->fns[i]->barrier; anydisc |= L->fns[i]->discard; if (L->fns[i]->stage == MSL_HELPER) anyderiv |= L->fns[i]->deriv; }
     for (int i = 0; i < L->nfn; i++) {
         if (L->fns[i]->stage == MSL_KERNEL || L->fns[i]->stage == MSL_HELPER) L->fns[i]->barrier |= anybar;   /* MSL_HELPER: o main do GLSL (TCS) */
-        if (L->fns[i]->stage == MSL_FRAGMENT) L->fns[i]->discard |= anydisc;
+        if (L->fns[i]->stage == MSL_FRAGMENT) { L->fns[i]->discard |= anydisc; L->fns[i]->deriv |= anyderiv; }
     }
     for (int i = 0; i < L->nfn; i++) msl_spirv_attach(L->fns[i]);
     free(raw.v);
@@ -2161,6 +2164,7 @@ int msl_fn_stagein(msl_fn_t *f, const msl_field_t **fields, int *size) { *fields
 u32 msl_fn_tgstatic(msl_fn_t *f) { return f->tgstatic; }
 int msl_fn_barrier(msl_fn_t *f) { return f->barrier; }
 int msl_fn_discards(msl_fn_t *f) { return f->discard; }
+int msl_fn_deriv(msl_fn_t *f) { return f ? f->deriv : 0; }
 int msl_fn_has_param(msl_fn_t *f, int attr) {
     if (!f) return 0;
     for (int i = 0; i < f->np; i++) if (f->params[i]->attr == attr) return 1;

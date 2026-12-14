@@ -151,7 +151,7 @@ public class HKAttachmentDataReader {
     internal init(store: HKAttachmentStore, attachment: HKAttachment) {
         self.store = store
         self._attachment = attachment
-        self._progress = Progress.progress(withTotalUnitCount: Int64(Swift.max(0, attachment.size)))
+        self._progress = Progress(totalUnitCount: Int64(Swift.max(0, attachment.size)))
     }
 
     public var attachment: HKAttachment { _attachment }

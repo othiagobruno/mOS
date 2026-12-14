@@ -216,6 +216,22 @@ static void controls(const char *path) {
     surface_free(s);
 }
 
+/* área de status da barra de menus, nos mesmos tamanhos e posições do desktop.c (barra de 28 px) */
+static void menubar(const char *path) {
+    const int W = 200, H = 28, cy = H / 2;
+    surface_t *s = surface_new(W, H);
+    gfx_fill(s, 0, 0, W, H, RGBA(178, 170, 160, 255));
+    u32 tc = RGBA(20, 20, 20, 255);
+    int x = 6, w = 30;
+    glyph_bluetooth(s, x + (w - 15) / 2, cy - 8, 15, WITH_ALPHA(tc, 120)); x += w;
+    glyph_wifi(s, x + (w - 16) / 2, cy - 9, 16, tc, 3); x += w;
+    glyph_search(s, x + (w - 15) / 2, cy - 8, 15, tc); x += w;
+    glyph_switches(s, x + (w - 16) / 2, cy - 8, 16, tc); x += w;
+    glyph_moon(s, x + (w - 15) / 2, cy - 8, 15, tc); x += w;
+    png_write_zoom(path, s, rect_make(0, 0, W, H), 5);
+    surface_free(s);
+}
+
 int main(int argc, char **argv) {
     if (argc < 2) { printf("uso: glifos_host <dir>\n"); return 2; }
     font_init();
@@ -225,6 +241,8 @@ int main(int argc, char **argv) {
     sheet_glyphs(p);
     snprintf(p, sizeof p, "%s/controles.png", argv[1]);
     controls(p);
+    snprintf(p, sizeof p, "%s/barra.png", argv[1]);
+    menubar(p);
     printf("glifos_host: ok (%d glifos)\n", (int)ARRAY_LEN(glyphs));
     return 0;
 }

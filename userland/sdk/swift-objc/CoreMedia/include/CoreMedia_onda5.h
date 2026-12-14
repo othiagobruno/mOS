@@ -12,6 +12,7 @@
 #include "CoreMedia_mos.h"
 
 #pragma clang assume_nonnull begin
+#pragma clang arc_cf_code_audited begin
 
 /* os tipos do MacTypes.h (redefinição idêntica de typedef é válida em C11) */
 typedef uint32_t FourCharCode;
@@ -128,4 +129,5 @@ CMTime CMTimeMapDurationFromRangeToRange(CMTime dur, CMTimeRange fromRange, CMTi
 CMTime CMTimeClampToRange(CMTime time, CMTimeRange range);
 CMTime CMTimeMultiplyByFloat64(CMTime time, double multiplier);
 
+#pragma clang arc_cf_code_audited end
 #pragma clang assume_nonnull end
