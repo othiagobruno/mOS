@@ -2043,6 +2043,12 @@ static int layout_flex(lay_t *L, box_t *b, int cx, int cy, int cw, int *obp) {
             }
             /* linha única com altura definida: a linha ocupa o container todo */
             if (!fst->flex_wrap && defh >= 0) cross = defh;
+            /* linha única: a altura do container (com min-height/max-height) é o tamanho cruzado da linha (Flexbox 9.4,
+             * passo 15), então o alinhamento já conta com o min-height */
+            else if (!fst->flex_wrap) {
+                if (fst->min_h.u == U_PX) { int mh = rl(fst->min_h, 0) - (fst->border_box ? vt(b) : 0); if (mh > cross) cross = mh; }
+                if (fst->max_h.u == U_PX) { int xh = rl(fst->max_h, 0) - (fst->border_box ? vt(b) : 0); if (xh >= 0 && xh < cross) cross = xh; }
+            }
             for (int i = s; i < e; i++) {
                 fitem_t *it = &v[i];
                 box_t *c = it->b;
