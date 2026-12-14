@@ -53,22 +53,29 @@ def preparar(out, dest):
         p = os.path.join(ovl, "mOS", rel)
         os.makedirs(os.path.dirname(p), exist_ok=True)
         open(p, "w").close()
+    # medido como o mkimg grava: ele segue os links (os Versions/Current -> A dos frameworks viram cópias), arredonda
+    # cada arquivo para o cluster de 1 KiB e dá a cada pasta ao menos um cluster com as entradas (32 B, mais as LFN)
     total = 0
-    for dp, _, fs in os.walk(esp):
+    for dp, ds, fs in os.walk(esp, followlinks=True):
+        total += 1024 + (len(ds) + len(fs) + 2) * 32 * 4
         for f in fs:
             try:
-                total += os.lstat(os.path.join(dp, f)).st_size
+                total += (os.stat(os.path.join(dp, f)).st_size + 1023) // 1024 * 1024
             except OSError:
                 pass
-    mib = max(128, (total * 5 // 4 + 1048575) // 1048576)
-    mib = (mib + 15) // 16 * 16
+    mib = max(128, (total * 9 // 8 + (16 << 20) + 1048575) // 1048576)   # + FAT, GPT e o manifesto
     os.makedirs(os.path.dirname(dest), exist_ok=True)
-    for f in (dest, dest[:-4] + ".vars.fd"):
-        if os.path.exists(f):
-            os.remove(f)
     key = os.environ.get("MOS_CHAVE_ATUALIZACAO", os.path.join(ROOT, "tools", "chave-atualizacao.semente"))
-    r = subprocess.run([mkimg, dest, esp, str(mib), "--test-overlay", ovl, "--key", key],
-                       stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+    for tentativa in range(4):                # se ainda faltar espaço, cresce 50% e tenta de novo
+        mib = (mib + 15) // 16 * 16
+        for f in (dest, dest[:-4] + ".vars.fd"):
+            if os.path.exists(f):
+                os.remove(f)
+        r = subprocess.run([mkimg, dest, esp, str(mib), "--test-overlay", ovl, "--key", key],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True)
+        if not (r.returncode and "pequena demais" in r.stderr):
+            break
+        mib = mib * 3 // 2
     subprocess.run(["rm", "-rf", ovl])
     if r.returncode:
         die("preparar: mkimg falhou: " + r.stderr.strip()[-400:])
