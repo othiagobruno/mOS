@@ -5,7 +5,8 @@
 //    inline de binários antigos chama com um va_list. Aqui o formato é expandido (sem os {public}/{private} do os_log,
 //    que o vsnprintf não conhece) e vai ao log unificado como uma string pública, pelo _os_log_impl e pelo
 //    _os_signpost_emit_with_name_impl do libSystem (userland/libsystem/oslog.c).
-// 2) A entrada "inicializadora" (fc) dos dois OSLog.init(subsystem:category:) de conveniência: o swiftc 6 só emite a
+// 2) A entrada "inicializadora" (fc) dos inits de conveniência OSLog.init(subsystem:category:), WorkGroup.init?(port:name:)
+//    e WorkGroupParallel.init?(name:): o swiftc 6 só emite a
 //    alocadora (fC); a fc solta o objeto recebido em r13 (x20 no arm64) e segue para a fC (mesmo esquema do
 //    Dispatch/mos_dispatch_compat.c).
 //
@@ -106,7 +107,7 @@ void _swift_os_signpost(const void *dso, const void *ra, void *h, uint8_t spty, 
     _os_signpost_emit_with_name_impl((void *)dso, h, spty, spid, spnm, "%{public}s", buf, sizeof buf);
 }
 
-/* ---- entradas fc do OSLog.init(subsystem:category:) */
+/* ---- entradas fc dos inits de conveniência (OSLog, WorkGroup, WorkGroupParallel) */
 #if defined(__x86_64__)
 #define FC(nome) \
     __asm__(".text\n.globl \"_" nome "c\"\n.p2align 4\n\"_" nome "c\":\n" \
@@ -129,3 +130,5 @@ void _swift_os_signpost(const void *dso, const void *ra, void *h, uint8_t spty, 
 
 FC("$sSo9OS_os_logC0B0E9subsystem8categoryABSS_SStcf")
 FC("$sSo9OS_os_logC0B0E9subsystem8categoryABSS_AbCE8CategoryVtcf")
+FC("$sSo15OS_os_workgroupC0B0E4port4nameABSgs6UInt32V_SSSgtcf")
+FC("$sSo24OS_os_workgroup_parallelC0B0E4nameABSgSSSg_tcf")

@@ -451,7 +451,7 @@ public struct OSAllocatedUnfairLock<State>: @unchecked Sendable {
     @inlinable
     public func withLockUnchecked<R>(flags: OSAllocatedUnfairLockFlags, _ body: (inout State) throws -> R) rethrows -> R {
         try __lock.withUnsafeMutablePointers { st, l in
-            _mos_unfair_lock_with_flags(l, flags._translatedValue)
+            _mos_unfair_lock_with_flags(l, flags._translatedValue.rawValue)
             defer { _mos_unfair_unlock(l) }
             return try body(&st.pointee)
         }
@@ -462,7 +462,7 @@ public struct OSAllocatedUnfairLock<State>: @unchecked Sendable {
     }
     @inlinable
     public func lock(flags: OSAllocatedUnfairLockFlags) {
-        __lock.withUnsafeMutablePointerToElements { _mos_unfair_lock_with_flags($0, flags._translatedValue) }
+        __lock.withUnsafeMutablePointerToElements { _mos_unfair_lock_with_flags($0, flags._translatedValue.rawValue) }
     }
 }
 
@@ -479,8 +479,9 @@ public struct OSAllocatedUnfairLockFlags: OptionSet, Sendable {
     public init(rawValue: UInt32) { self.rawValue = rawValue }
     public static let adaptiveSpin = OSAllocatedUnfairLockFlags(rawValue: 1 << 0)
 
-    @usableFromInline internal var _translatedValue: UInt32 {
-        contains(.adaptiveSpin) ? 0x0004_0000 : 0
+    /// o os_unfair_lock_flags_t do C (OS_REFINED_FOR_SWIFT, por isso o __ no nome Swift)
+    @usableFromInline internal var _translatedValue: __os_unfair_lock_flags_t {
+        __os_unfair_lock_flags_t(rawValue: contains(.adaptiveSpin) ? 0x0004_0000 : 0)
     }
 }
 
