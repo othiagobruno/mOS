@@ -64,7 +64,11 @@ static void evict(dnode_t *d) {
 
 static void enforce_budget(void) {
     if (lru_bytes <= CACHE_BUDGET || vfs_evict_held()) return;   /* o carregador Mach-O segura ponteiros: depois */
-    for (dnode_t *d = lru_head, *nx; d && lru_bytes > CACHE_BUDGET && lru_count > KEEP_RECENT; d = nx) {
+    /* os KEEP_RECENT do fim ficam pela posição, não pela conta: com arquivos abertos (pulados abaixo) na frente, a conta
+     * não baixava e o laço chegava ao recém-carregado. Um exec de 290 MB saía do vfs_ensure já sem os dados. */
+    dnode_t *keep = lru_tail;
+    for (int k = 1; keep && k < KEEP_RECENT; k++) keep = keep->lru_prev;
+    for (dnode_t *d = lru_head, *nx; d && d != keep && lru_bytes > CACHE_BUDGET && lru_count > KEEP_RECENT; d = nx) {
         nx = d->lru_next;
         if (d->vn && ((vnode_t *)d->vn)->refs > 0) continue;          /* aberto por um fd: fica (volta ao fim quando fechar e for usado) */
         evict(d);
@@ -135,6 +139,17 @@ bool vfs_ensure(vnode_t *n) {
     }
     u64 len = 0;
     u8 *b = d->size <= MAX_FILE_LOAD ? dfs_read_all(d, MAX_FILE_LOAD, &len) : NULL;
+    if (!b && d->size <= MAX_FILE_LOAD && lru_count && !vfs_evict_held()) {
+        /* faltou memória para o arquivo inteiro: solta todo o cache dos volumes que ninguém tem aberto (os
+         * KEEP_RECENT também) e tenta uma vez. Um exec de 290 MB guardado no fim da LRU barrava a releitura do
+         * framework de 304 MB que cada processo auxiliar do Electron liga. */
+        for (dnode_t *e = lru_head, *nx; e; e = nx) {
+            nx = e->lru_next;
+            if (e != d && !(e->vn && ((vnode_t *)e->vn)->refs > 0)) evict(e);
+        }
+        dfs_trim();
+        b = dfs_read_all(d, MAX_FILE_LOAD, &len);
+    }
     if (!b) {
         kprintf("dfs: não foi possível ler %s inteiro (%llu bytes)\n", d->name, (u64)d->size);
         /* grande: continua paginado (vfs_read_at lê aos pedaços); pequeno: size 0, como antes, para quem só olha data */

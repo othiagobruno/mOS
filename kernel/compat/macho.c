@@ -3336,10 +3336,11 @@ static bool macho_load_locked(process_t *p, const u8 *img, usize len, const char
     snprintf(pwd, sizeof pwd, "PWD=%s", next_cwd);
     macho_set_cwd(NULL);
     /* SHELL: o bash do Homebrew quando está na imagem (o VS Code roda "$SHELL -i -l -c" para ler o ambiente de
-     * login e abre o terminal integrado com ele). O msh do Terminal não é um arquivo, então sem bash não há um
-     * shell que aceite -c: o caminho antigo continua e o spawn falha logo (ENOENT) em vez de esperar o prazo. */
+     * login e abre o terminal integrado com ele); senão o /bin/sh POSIX (userland/cli-macos/sh.c), que aceita -c.
+     * O msh do Terminal não é um arquivo: só sem os dois o caminho antigo fica, e o spawn falha logo (ENOENT). */
     usize bash_len;                                      /* dep_read: vfs_lookup no kernel, arquivo no harness do host */
-    const char *shell_env = dep_read("/usr/local/bin/bash", &bash_len) ? "SHELL=/usr/local/bin/bash" : "SHELL=/bin/msh";
+    const char *shell_env = dep_read("/usr/local/bin/bash", &bash_len) ? "SHELL=/usr/local/bin/bash"
+                          : dep_read("/bin/sh", &bash_len) ? "SHELL=/bin/sh" : "SHELL=/bin/msh";
 #ifndef MOS_HOST_TEST
     extern int g_lang;   /* 0 = pt-BR, 1 = inglês; kernel/lib/i18n.c */
 #endif

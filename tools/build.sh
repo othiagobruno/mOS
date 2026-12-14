@@ -849,6 +849,8 @@ if [ -d "$ROOT/userland/cli-macos" ]; then
             echo "aviso: /$bindir/$name não compilou" >&2
         fi
     done
+    # /bin/sh: os lançadores "#!/bin/sh" dos bundles e o "sh -c" do Node/Electron (userland/cli-macos/sh.c)
+    if [ -f "$ESP/mOS/usr/bin/sh" ]; then mkdir -p "$ESP/mOS/bin"; cp -f "$ESP/mOS/usr/bin/sh" "$ESP/mOS/bin/sh"; fi
 fi
 
 echo "==> a64rt (tradutor dos binários darwin-arm64)"

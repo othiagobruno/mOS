@@ -1234,6 +1234,13 @@ static void log_exit_stack(process_t *p, int_frame_t *f, int code) {
     thread_t *t = thread_current();
     kprintf("proc: %s (pid %d) exit(%d) thread %d rip 0x%llx rsp 0x%llx\n", p->name, p->pid, code,
             t ? t->id : -1, (unsigned long long)f->rip, (unsigned long long)f->rsp);
+    if (f->rip < 0x10000) {   /* salto para um ponteiro nulo: o topo da pilha é o retorno de quem chamou, e os argumentos */
+        u64 top = 0;
+        uvm_copy_in(p, &top, f->rsp, sizeof top);
+        kprintf("proc:   [rsp] %llx rdi %llx rsi %llx rdx %llx rcx %llx r8 %llx rax %llx r13 %llx\n",
+                (unsigned long long)top, (unsigned long long)f->rdi, (unsigned long long)f->rsi, (unsigned long long)f->rdx,
+                (unsigned long long)f->rcx, (unsigned long long)f->r8, (unsigned long long)f->rax, (unsigned long long)f->r13);
+    }
     u64 fp = f->rbp;
     char line[200];
     usize o = 0;
@@ -1910,6 +1917,7 @@ static void sig_interrupt(thread_t *t) {
     ((int_frame_t *)t->frame)->rax = (u64)-MOS_EINTR;
     t->sig_intr = true;
     t->sig_intr_rip = ((int_frame_t *)t->frame)->rip;
+    t->sig_intr_nr = t->sys_nr;
     sched_wake(t);
 }
 
@@ -2090,10 +2098,13 @@ static bool sys_restartable(u64 nr) {
  * thread acordada pode voltar ao ring 3 por uma troca que não passa pelo proc_signal_check (tique sem a trava grande,
  * sched_switch de outra thread) e só chegar aqui num tique qualquer depois. Recuar 2 bytes nesse rip caía no meio de
  * uma instrução (SIGILL no pthread_cond_wait do Electron). Nesse caso o EINTR já foi visto e fica como está. */
+/* O número vem da interrupção (sig_intr_nr), e só uma syscall da lista é refeita: com o sys_nr da hora, um quadro
+ * no mesmo rip (todas as threads esperam no mesmo int 0x80 do cx_futex_wait) podia voltar com o número de outra
+ * syscall, até SYS_EXIT/SYS_THREAD_EXIT, e o processo inteiro saía com o endereço do futex como código. */
 static void sys_restart(int_frame_t *f, thread_t *t) {
-    if (f->rip != t->sig_intr_rip || f->rax != (u64)-MOS_EINTR) return;
+    if (f->rip != t->sig_intr_rip || f->rax != (u64)-MOS_EINTR || !sys_restartable(t->sig_intr_nr)) return;
     f->rip -= 2;
-    f->rax = t->sys_nr;
+    f->rax = t->sig_intr_nr;
 }
 
 static u64 sig_deliver(int_frame_t *f, thread_t *t, process_t *p, int sig, const siginfo_k *k) {
@@ -2103,7 +2114,7 @@ static u64 sig_deliver(int_frame_t *f, thread_t *t, process_t *p, int sig, const
                             p->name, p->pid, t->id, f->rip, fl, t->sig_intr, (unsigned long long)t->sys_nr);
     if (t->sig_intr) {                                   /* syscall interrompida: EINTR, ou refeita com SA_RESTART */
         t->sig_intr = false;
-        if ((fl & MOS_SA_RESTART) && sys_restartable(t->sys_nr)) sys_restart(f, t);
+        if (fl & MOS_SA_RESTART) sys_restart(f, t);
     }
     u32 oldmask = t->sig_suspended ? t->sig_saved_mask : t->sig_mask;   /* sigsuspend: a volta restaura a máscara antiga */
     t->sig_suspended = false;
@@ -3656,14 +3667,17 @@ static u64 proc_syscall_(int_frame_t *f) {
             }
             for (int i = 0; i < nacts; i++) acts[i].path[sizeof acts[i].path - 1] = 0;   /* veio do ring 3 */
         }
-        if (!exec_resolve(path, sizeof path, &argv, &argc)) { kfree(acts); free_vec(argv, argc); free_vec(env, envc); r = -MOS_ENOENT; break; }
+        if (!exec_resolve(path, sizeof path, &argv, &argc)) {
+            kprintf("proc: %s (pid %d) spawn de %s: não achou a imagem\n", p->name, p->pid, path);
+            kfree(acts); free_vec(argv, argc); free_vec(env, envc); r = -MOS_ENOENT; break;
+        }
         p->spawn_sigdef = v.sigdef; p->spawn_sigmask = v.sigmask; p->spawn_extra = v.extra;
         r = proc_spawn_in(path, NULL, p->tty, argv, argc, env, envc, nacts ? acts : NULL, nacts, v.flags);
         p->spawn_extra = 0;
         kfree(acts);
         free_vec(argv, argc);
         free_vec(env, envc);
-        if (r < 0) r = -MOS_ENOENT;
+        if (r < 0) { kprintf("proc: %s (pid %d) spawn de %s: erro %d ao carregar\n", p->name, p->pid, path, (int)r); r = -MOS_ENOENT; }
         break;
     }
     case SYS_EXECVE: {
