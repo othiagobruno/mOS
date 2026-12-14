@@ -1223,7 +1223,8 @@ static int xp_msg_send(unsigned dest, int dest_disp, unsigned local, int local_d
     xp_collect_ports(obj, ports, &np, 0, &tmp);
     xpbuf_t b = { 0, 0, 0, 0 };
     xp_enc(&b, obj, 0);
-    u32 total = 24u + (np ? 4u + (u32)np * 12u : 0) + 12u + b.n;
+    /* msgh_size múltiplo de 4, como o XNU exige (MACH_SEND_MSG_TOO_SMALL); o xp_unpack lê o tamanho do corpo */
+    u32 total = (24u + (np ? 4u + (u32)np * 12u : 0) + 12u + b.n + 3u) & ~3u;
     u8 *buf = b.err || !b.p ? 0 : calloc(1, total);
     if (!buf) {
         for (int i = 0; i < np; i++) if (tmp & (1u << i)) mach_port_deallocate(mach_task_self_, ports[i]);

@@ -350,8 +350,6 @@ int main(void) {
     pgsz = (size_t)getpagesize();
     test_shmem_local();
     test_wire();
-    int before = nobjs;
-    (void)before;
     printf("xpc_host: %d/%d ok%s\n", ok, ok + bad, bad ? " — FALHOU" : "");
     return bad ? 1 : 0;
 }
