@@ -11,10 +11,11 @@ As regras estão em [coordenacao-sessoes.md](coordenacao-sessoes.md). Pegue a su
 | Compatibilidade geral com aplicativos macOS | compat geral: Swift completo (overlays), Postico | `userland/sdk/swift-objc/{os,Dispatch,sdk/module.modulemap,sdk/os}`, `userland/third_party/swift-oslog`, `tools/build-libswift-real.sh`, `tools/build-swift-combine.sh`, `userland/libsystem/appkit{,_controls,_nib}.*`, `nsurl.c`, `docs/compat-geral.md` | ativa |
 | SwiftUI implementation completion | SwiftUI, CoreTransferable, Symbols | `userland/sdk/swift-objc/SwiftUI/**`, `userland/sdk/openswiftui/**`, `userland/frameworks/{CoreTransferable,Symbols}`, `tools/build-swiftui-objc.py`, `docs/frente-swiftui-uikit.md` | ativa (último: `238af039`; faltam 611 nomes pedidos ao SwiftUI) |
 | Tela de settings completa | Ajustes do Sistema | `kernel/apps/prefs.c`, `kernel/apps/prefs_mais.inc`, `kernel/apps/prefs_glifos.inc`, `kernel/ui/ajustes.c`, `kernel/include/ajustes.h`; ganchos pequenos em `kernel/dev/input.c` (input_pop), `kernel/ui/wm.c` (step_animations), `kernel/ui/theme.c` (contraste), `kernel/ui/login.c` (relógio/mensagem), `kernel/ui/desktop.c` (barra de menus, Busca, desktop_tick) | ativa (código já na main: 45c39557, 694e3c03, eaf9e18e; build/QEMU em andamento) |
-| 20 agentes implementação pendências | pendências (`claude/pend-*`) | *a preencher pela sessão* | ativa |
+| 20 agentes implementação pendências | pendências (`claude/pend-*`) e o conserto do merge | `userland/sdk/swift-objc/Foundation/{StringExtras,Sorting}.swift`, `docs/rodada-pendencias-2026-12-13.md`; duplicatas do libSystem já resolvidas (na main desde `12fad1ef`) | ativa (build em `build/frentes/pend`) |
 | Cobertura compatibility gaps | lacunas da cobertura do SDK (ondas de API do SDK, placar) | `userland/libsystem/*_sdk.c`, `*_chaves_sdk.c`, `classes_sdk_tab.*`, `accelerate_{lapackref,blasref,vforce,vdsp_resto,linearalgebra}*`, `healthkit_*`, `vision_{geom,req2,core3}*`, `userland/sdk/swift-objc/{Foundation,Network}/**`, `userland/frameworks/AppKit/*.swift`, `userland/sdk/swift-objc/SwiftUI/{Core/MOS{ColorEffects,ShapeTransforms,PreferenceReading},UI/MOS{Table,TableRender,Gauge,ListOutline}}.swift`, lista `libsystem_dylib_ok` em `kernel/compat/macho.c`, `docs/compat-cobertura.md` | ativa (onda 4 na main; build em `build/frentes/cobertura`) |
 | Performance, conectividade, usabilidade, compatibilidade | rede e desempenho | *a preencher pela sessão* | ativa |
 | Documentação do mOS pendente | docs | *a preencher pela sessão* | ativa |
+| Análise do que falta e placar | o que falta (visão geral) e placar do SDK | `docs/falta-compat.md` (topo "Estado" e "O que falta"), `docs/compat-cobertura.md` (gerado pelo `tools/sdk-cobertura.py`); em `docs/compat-geral.md`, só "Onde estamos" e o número do placar (o resto é da frente compat geral). Não mexe em código nem em build | pausada (último: `eaf9e18e`, placar de `45c39557` às 23h13, sem o SwiftUI novo e sem `userland/frameworks`) |
 
 ## Trabalho fora da main (a migrar)
 
@@ -25,7 +26,6 @@ Em 2026-12-13, todos os branches `claude/*` já estavam na main. O `claude/pend-
 | `../mOS-openbot` | `claude/openbot-100` | 11 (kernel/proc, macho.c, syscall.h, libsystem) |
 | `../mOS-compat` | `claude/compat-apps-terceiros` | 4 (macho.c, process.c, `tools/kernel-rapido.sh`) |
 | `../mOS-vsc` | `claude/vscode-claude` | 2 (`kernel/fs/dfs.c`, `pcache.c`) |
-| `../mOS-integracao` | `claude/pend-integracao` | `docs/rodada-pendencias-2026-12-13.md` |
 | `../mOS-build-onda1` | (detached) | só cópias para build da frente cobertura; nada a migrar, a frente passou a compilar no checkout principal |
 | `scratchpad/hzwt` | (detached) | `kernel/apps/horizonte.c` |
 
