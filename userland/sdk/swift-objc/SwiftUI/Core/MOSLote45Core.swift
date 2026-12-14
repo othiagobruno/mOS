@@ -21,6 +21,10 @@ public struct ArrangementViewStyleConfiguration {
         public static func _makeView(view: _GraphValue<Primary>, inputs: _ViewInputs) -> _ViewOutputs {
             AnyView._makeView(view: view[\._mosVista], inputs: inputs)
         }
+        // sem este, a lista de views (um HStack, um VStack) cai no corpo Never e o processo para
+        public static func _makeViewList(view: _GraphValue<Primary>, inputs: _ViewListInputs) -> _ViewListOutputs {
+            AnyView._makeViewList(view: view[\._mosVista], inputs: inputs)
+        }
         public typealias Body = Never
     }
 
@@ -29,6 +33,10 @@ public struct ArrangementViewStyleConfiguration {
         var _mosVista: AnyView { vista }
         public static func _makeView(view: _GraphValue<Secondary>, inputs: _ViewInputs) -> _ViewOutputs {
             AnyView._makeView(view: view[\._mosVista], inputs: inputs)
+        }
+        // sem este, a lista de views (um HStack, um VStack) cai no corpo Never e o processo para
+        public static func _makeViewList(view: _GraphValue<Secondary>, inputs: _ViewListInputs) -> _ViewListOutputs {
+            AnyView._makeViewList(view: view[\._mosVista], inputs: inputs)
         }
         public typealias Body = Never
     }

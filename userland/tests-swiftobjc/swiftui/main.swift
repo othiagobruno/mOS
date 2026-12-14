@@ -413,6 +413,16 @@ if #available(macOS 26.0, *) {
           "arrangementViewStyle(.overlay) põe uma sobre a outra: \(desc(m["ao1"])) \(desc(m["ao2"]))")
 }
 
+// onGeometryChange (o _GeometryActionModifier2): a ação recebe a largura da view
+nonisolated(unsafe) var geoLargura: CGFloat = -1
+if #available(macOS 15.0, *) {
+    _ = medir(200, 100) {
+        Color.red.frame(width: 30, height: 10)
+            .onGeometryChange(for: CGFloat.self, of: { $0.size.width }) { w in geoLargura = w }
+    }
+    check(abs(geoLargura - 30) < 0.5, "onGeometryChange entrega a largura da view: \(geoLargura)")
+}
+
 // NavigationSplitView: barra lateral à esquerda, detalhe ocupando o resto
 m = medir(600, 300) {
     NavigationSplitView { Color.clear.background(Sonda(id: "lateral")) } detail: { Color.clear.background(Sonda(id: "detalhe")) }
