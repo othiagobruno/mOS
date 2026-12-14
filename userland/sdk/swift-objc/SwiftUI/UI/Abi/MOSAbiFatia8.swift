@@ -82,7 +82,7 @@ internal struct IsSelectionEnabledTraitKey: _ViewTraitKey {
     internal typealias Value = Bool
 }
 
-// MARK: - DefaultButtonLabel / DefaultTabLabel
+// MARK: - DefaultButtonLabel
 
 /// Rótulo padrão de um botão criado só com título. Sem init público na Apple: só a metadata e o `body` saem na ABI.
 @available(macOS 12.0, *)
@@ -95,25 +95,6 @@ public struct DefaultButtonLabel: View {
 
     public var body: some View {
         mosTitulo
-    }
-}
-
-/// Rótulo padrão de uma aba (`Tab(_:image:value:content:)` e família): título com ícone.
-@available(macOS 15.0, *)
-public struct DefaultTabLabel: View {
-    var mosTitulo: Text?
-    var mosIcone: Image?
-
-    init(mosTitulo: Text?, mosIcone: Image?) {
-        self.mosTitulo = mosTitulo
-        self.mosIcone = mosIcone
-    }
-
-    public var body: some View {
-        HStack(spacing: 4) {
-            mosIcone
-            mosTitulo
-        }
     }
 }
 
