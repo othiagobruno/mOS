@@ -642,6 +642,10 @@ echo "==> libc do corpus (wide wcs*/pthread attr/getsect*fromheader_64/swap_fat;
 ht "$MOS_TOOLS/libc_corpus_hosttest.sh" ht_bash "$OUT/libc-corpus-hosttest"
 # codesign ad-hoc do mOS (userland/cli-macos/codesign.c) contra o codesign do macOS, byte a byte; só no macOS
 ht "$MOS_TOOLS/codesign_test.sh" env TMPDIR="$HT_TMP" sh
+# lsbom/mkbom (userland/pkg/bom.c) contra o lsbom e o mkbom do macOS nos recibos do sistema; só no macOS
+ht "$MOS_TOOLS/bom_test.sh" env TMPDIR="$HT_TMP" sh
+# ditto (cópia, --bom, -c -k e -x -k) contra o ditto do macOS; só no macOS
+ht "$MOS_TOOLS/ditto_test.sh" env TMPDIR="$HT_TMP" sh
 echo "==> libc do corpus 2 (complex cexp/clog/cpow/catanh/OSAtomicEnqueue/tmpnam; teste de host)"
 ht "$MOS_TOOLS/libc_corpus2_hosttest.sh" ht_bash "$OUT/libc-corpus2-hosttest"
 echo "==> funopen (fluxo stdio por callbacks de cookie; teste de host)"
