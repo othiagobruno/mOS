@@ -26,6 +26,14 @@ struct Conteudo: View {
             Linha(desabilitado: false)
             Linha(desabilitado: true)
             Button("Cliques: \(cliques)") { cliques += 1 }
+            // as mesmas linhas no esquema escuro, sobre o fundo escuro de janela
+            VStack(alignment: .leading, spacing: 12) {
+                Linha(desabilitado: false)
+                Linha(desabilitado: true)
+            }
+            .padding(12)
+            .background(Color(white: 0.12))
+            .environment(\.colorScheme, .dark)
         }
         .padding(20)
     }

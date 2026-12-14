@@ -295,4 +295,11 @@ typedef NSInteger NSModalResponse;
 - (void)openHelpAnchor:(NSString *)anchor inBook:(nullable NSString *)book;
 @end
 
+
+// para View.sharingServices(_:) e View.accessibilitySubrole(_:) do SwiftUI: o mOS não tem serviços de compartilhar,
+// a classe só dá o nome ao tipo; o subrole é a string do atributo de acessibilidade, como no AppKit.
+@interface NSSharingService : NSObject
+@end
+typedef NSString *NSAccessibilitySubrole NS_TYPED_EXTENSIBLE_ENUM;
+
 NS_ASSUME_NONNULL_END

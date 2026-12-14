@@ -112,17 +112,24 @@ struct MOSBorderedButtonStyleBase: ButtonStyle {
     @Environment(\.tintColor)
     private var controlTint: Color?
 
+    @Environment(\.colorScheme)
+    private var esquema: ColorScheme
+
+    // azul e vermelho do sistema no macOS 27: claro #0088FF e #FF383C, escuro #0091FF e #FF4245
     static let azul = Color(red: 0, green: 0x88 / 255.0, blue: 1)
     static let vermelho = Color(red: 1, green: 0x38 / 255.0, blue: 0x3C / 255.0)
+    static let azulEscuro = Color(red: 0, green: 0x91 / 255.0, blue: 1)
+    static let vermelhoEscuro = Color(red: 1, green: 0x42 / 255.0, blue: 0x45 / 255.0)
 
     func makeBody(configuration: Configuration) -> some View {
         let isDestructive = configuration.role == .destructive
-        let cor: Color? = isDestructive ? Self.vermelho : (tint ?? controlTint)
+        let escuro = esquema == .dark
+        let cor: Color? = isDestructive ? (escuro ? Self.vermelhoEscuro : Self.vermelho) : (tint ?? controlTint)
         let pressionado = configuration.isPressed
         let fundo: Color
         let texto: Color
         if isProminent {
-            let base = cor ?? Self.azul
+            let base = cor ?? (escuro ? Self.azulEscuro : Self.azul)
             fundo = isEnabled ? base : base.opacity(0.4)
             texto = isEnabled ? .white : Color.white.opacity(0.5)
         } else if let cor {
