@@ -348,7 +348,7 @@ typedef struct blk { usize size; usize magic; struct blk *next; usize pad; } blk
 #define ARENA_BYTES (16ULL << 20)
 #define SMALL_MAX   4096u
 #define NCLASS      (SMALL_MAX / 32)
-#define CACHE_MAX   (8u << 20)              /* teto de bytes guardados nas classes; o excesso volta à lista geral */
+#define CACHE_MAX   (64u << 20)             /* teto de bytes guardados nas classes; o excesso volta à lista geral */
 #define BIG_MIN     (256u << 10)
 
 static blk_t *free_list;
@@ -358,26 +358,69 @@ static spinlock_t heap_lock;
 
 static void add_free(blk_t *b);
 
-/* devolve todos os blocos das classes à lista geral (funde vizinhos); antes de crescer o heap */
-static bool flush_classes(void) {
-    if (!cached_bytes) return false;
-    for (u32 c = 0; c < NCLASS; c++) {
-        blk_t *b = class_list[c];
-        class_list[c] = NULL;
-        while (b) { blk_t *nx = b->next; add_free(b); b = nx; }
-    }
-    cached_bytes = 0;
-    return true;
-}
+/* cursor da inserção: NULL ou um nó que está na lista livre agora. A varredura do coletor do JS (e quem libera em
+ * ordem de endereço) insere logo depois do último, sem andar a lista do começo: sem ele, liberar n blocos com a lista
+ * comprida era O(n²) e uma coleta de 60 mil objetos levava segundos */
+static blk_t *fl_hint;
 
 static void add_free(blk_t *b) {
     b->magic = MAGIC_FREE;
     blk_t **pp = &free_list, *prev = NULL;
+    if (fl_hint && fl_hint < b) { prev = fl_hint; pp = &fl_hint->next; }
     while (*pp && *pp < b) { prev = *pp; pp = &(*pp)->next; }
     b->next = *pp;
     *pp = b;
-    if (b->next && (u8 *)b + b->size == (u8 *)b->next) { b->size += b->next->size; b->next = b->next->next; }
-    if (prev && (u8 *)prev + prev->size == (u8 *)b) { prev->size += b->size; prev->next = b->next; }
+    if (b->next && (u8 *)b + b->size == (u8 *)b->next) {
+        if (fl_hint == b->next) fl_hint = b;
+        b->size += b->next->size;
+        b->next = b->next->next;
+    }
+    if (prev && (u8 *)prev + prev->size == (u8 *)b) { prev->size += b->size; prev->next = b->next; fl_hint = prev; }
+    else fl_hint = b;
+}
+
+/* ordena uma lista de blocos por endereço (merge sort de lista ligada, sem memória extra) */
+static blk_t *sort_blocks(blk_t *h) {
+    if (!h || !h->next) return h;
+    blk_t *slow = h, *fast = h->next;
+    while (fast && fast->next) { slow = slow->next; fast = fast->next->next; }
+    blk_t *b = slow->next;
+    slow->next = NULL;
+    blk_t *a = sort_blocks(h);
+    b = sort_blocks(b);
+    blk_t head, *t = &head;
+    while (a && b) {
+        if (a < b) { t->next = a; a = a->next; } else { t->next = b; b = b->next; }
+        t = t->next;
+    }
+    t->next = a ? a : b;
+    return head.next;
+}
+
+/* devolve todos os blocos das classes à lista geral (funde vizinhos); antes de crescer o heap. Junta tudo, ordena e
+ * intercala com a lista livre numa passada: O(n log n), não n inserções de O(tamanho da lista) cada */
+static bool flush_classes(void) {
+    if (!cached_bytes) return false;
+    blk_t *all = NULL;
+    for (u32 c = 0; c < NCLASS; c++) {
+        blk_t *b = class_list[c];
+        class_list[c] = NULL;
+        while (b) { blk_t *nx = b->next; b->magic = MAGIC_FREE; b->next = all; all = b; b = nx; }
+    }
+    cached_bytes = 0;
+    all = sort_blocks(all);
+    blk_t *a = free_list, head, *t = &head;
+    head.next = NULL;
+    while (a || all) {
+        blk_t *x;
+        if (!all || (a && a < all)) { x = a; a = a->next; } else { x = all; all = all->next; }
+        if (t != &head && (u8 *)t + t->size == (u8 *)x) t->size += x->size;
+        else { t->next = x; t = x; }
+    }
+    t->next = NULL;
+    free_list = head.next;
+    fl_hint = NULL;
+    return true;
 }
 
 static bool grow(usize need) {
@@ -438,6 +481,7 @@ void *kmalloc(usize n) {
         while (*pp) {
             blk_t *b = *pp;
             if (b->size >= need) {
+                if (fl_hint == b) fl_hint = NULL;
                 if (b->size - need >= 128) {
                     blk_t *rest = (blk_t *)((u8 *)b + need);
                     rest->size = b->size - need;

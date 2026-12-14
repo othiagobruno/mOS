@@ -4,6 +4,7 @@
 public import Foundation
 public import OpenSwiftUICore
 import Observation
+import OpenAttributeGraphShims
 
 /// Conversões entre o valor Swift e o que o UserDefaults guarda.
 struct _MOSDefaultsCodec<Value> {
@@ -78,17 +79,18 @@ extension View {
     }
 }
 
-/// Um property wrapper que lê e grava um valor no UserDefaults e redesenha a view quando ele muda.
-@available(macOS 11.0, *)
-@propertyWrapper
-public struct AppStorage<Value>: DynamicProperty {
-    /// guarda a caixa da chave entre as atualizações da view (referência: resolvê-la não escreve estado)
-    @State private var holder = _MOSAppStorageHolder<Value>()
-    @Environment(\._mosDefaultAppStorage) private var environmentStore
+/// A chave de uma AppStorage: o campo único do `AppStorage` `@frozen` da Apple (`location: UserDefaultLocation<Value>`,
+/// uma referência Swift). O app compila esse leiaute para dentro do binário e copia o campo direto (initializeWithCopy
+/// do struct que o contém); por isso o resto do estado mora aqui, não no struct.
+@usableFromInline
+final class UserDefaultLocation<Value> {
     let key: String
     let explicitStore: UserDefaults?
     let defaultValue: Value
     let codec: _MOSDefaultsCodec<Value>
+    /// o `defaultAppStorage(_:)` da hierarquia, posto pela caixa do grafo (_MOSAppStorageEnvBox)
+    var environmentStore: UserDefaults?
+    private var box: _MOSAppStorageBox<Value>?
 
     init(key: String, store: UserDefaults?, defaultValue: Value, codec: _MOSDefaultsCodec<Value>) {
         self.key = key
@@ -98,24 +100,61 @@ public struct AppStorage<Value>: DynamicProperty {
     }
 
     /// a caixa da chave (criada na primeira leitura, com o store explícito, o do ambiente ou o padrão)
-    private var resolved: _MOSAppStorageBox<Value> {
-        if let b = holder.box, b.key == key { return b }
-        let b = _MOSAppStorageBox(key: key, store: explicitStore ?? environmentStore ?? UserDefaults.standard,
-                                  defaultValue: defaultValue, codec: codec)
-        holder.box = b
+    var resolved: _MOSAppStorageBox<Value> {
+        let store = explicitStore ?? environmentStore ?? UserDefaults.standard
+        if let b = box, b.store === store { return b }
+        let b = _MOSAppStorageBox(key: key, store: store, defaultValue: defaultValue, codec: codec)
+        box = b
         return b
+    }
+}
+
+/// Um property wrapper que lê e grava um valor no UserDefaults e redesenha a view quando ele muda.
+@available(macOS 11.0, *)
+@frozen @propertyWrapper
+public struct AppStorage<Value>: DynamicProperty {
+    @usableFromInline
+    internal var location: UserDefaultLocation<Value>
+
+    init(key: String, store: UserDefaults?, defaultValue: Value, codec: _MOSDefaultsCodec<Value>) {
+        location = UserDefaultLocation(key: key, store: store, defaultValue: defaultValue, codec: codec)
     }
 
     public var wrappedValue: Value {
-        get { resolved.value }
-        nonmutating set { resolved.value = newValue }
+        get { location.resolved.value }
+        nonmutating set { location.resolved.value = newValue }
     }
 
     public var projectedValue: Binding<Value> {
-        let b = resolved
+        let b = location.resolved
         return Binding(get: { b.value }, set: { b.value = $0 })
     }
+
+    /// Registra a caixa que entrega à chave o store do `defaultAppStorage(_:)` do ambiente.
+    public static func _makeProperty<V>(in buffer: inout _DynamicPropertyBuffer, container: _GraphValue<V>,
+                                        fieldOffset: Int, inputs: inout _GraphInputs) {
+        buffer.append(_MOSAppStorageEnvBox<Value>(environment: inputs.environment), fieldOffset: fieldOffset)
+    }
 }
+
+/// Caixa do grafo de uma AppStorage: a cada atualização, passa o store do ambiente para a chave.
+private struct _MOSAppStorageEnvBox<Value>: DynamicPropertyBox {
+    @Attribute var environment: EnvironmentValues
+
+    typealias Property = AppStorage<Value>
+
+    mutating func update(property: inout Property, phase _: ViewPhase) -> Bool {
+        let store = environment._mosDefaultAppStorage
+        if property.location.environmentStore !== store {
+            property.location.environmentStore = store
+            return true
+        }
+        return false
+    }
+}
+
+@available(macOS 11.0, *)
+extension AppStorage: @unchecked Sendable where Value: Sendable {}
 
 func _mosCodec<V>(_ read: @escaping (Any) -> V?, _ write: @escaping (V) -> Any?) -> _MOSDefaultsCodec<V> { .init(read: read, write: write) }
 func _mosNumber(_ o: Any) -> NSNumber? { o as? NSNumber }

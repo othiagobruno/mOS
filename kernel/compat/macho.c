@@ -1233,6 +1233,7 @@ static u64 resolve(load_t *L, int ord, const char *name, bool weak) {
     image_t *I = L->I;
     u64 a = 0;
     exp_from_stub = 0;
+    ls_cur = K->arch;                                    /* o libSystem da arquitetura deste link (ver link_add) */
     if (K->tlv_per_thread && !strcmp(name, "__tlv_bootstrap")) return ls_lookup("_cx_tlv_bootstrap");
     if (ord == -3) a = coalesced_export(K, name);
     else if (ord > 0 && ord <= I->mo.ndylibs && I->dep[ord - 1] >= 0) a = image_export(K, I->dep[ord - 1], name, 0);
@@ -1894,6 +1895,9 @@ static int link_add(link_t *K, const char *path, const u8 *file, usize flen, boo
     char nm[96];
     dylib_short(path, nm, sizeof nm);
     if (K->n >= MAX_IMAGES) { snprintf(K->err, K->errlen, "bibliotecas demais no bundle (máximo %d)", MAX_IMAGES); return -1; }
+    /* ler um arquivo grande do disco pode soltar a trava grande (hlt no BSP) e a SYS_DYLD de outro processo troca o
+     * ls_cur no meio: o pick_slice e o parse usam a arquitetura deste link, não a do último que passou */
+    ls_cur = K->arch;
     image_t *I = kcalloc(1, sizeof *I);
     if (!I) { snprintf(K->err, K->errlen, "sem memória"); return -1; }
     const u8 *m;
@@ -2507,9 +2511,11 @@ static bool ustr(process_t *p, u64 va, char *out, usize cap) {
  * devolvem memória enquanto ele roda (vfs_evict_hold) */
 static i64 macho_dyld_syscall_locked(process_t *p, u64 op, u64 a, u64 b, u64 c);
 i64 macho_dyld_syscall(process_t *p, u64 op, u64 a, u64 b, u64 c) {
+    int sv = ls_cur;                                     /* um link em andamento noutra thread (relatório, exec) */
     vfs_evict_hold(+1);
     i64 r = macho_dyld_syscall_locked(p, op, a, b, c);
     vfs_evict_hold(-1);
+    ls_cur = sv;
     return r;
 }
 static i64 macho_dyld_syscall_locked(process_t *p, u64 op, u64 a, u64 b, u64 c) {

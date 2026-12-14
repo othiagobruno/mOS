@@ -19,11 +19,12 @@
 #include "gfx.h"
 #include "vfs.h"
 #include "launchsvc.h"
+#include "storage.h"
 
 #define FLAG_PATH "/Sistema/Biblioteca/Preferencias/com.mos.teste.mosctl"   /* só no overlay de teste do mkimg */
 
 static bool on;
-static char line[1024];
+static char line[4096];
 static int nline;
 
 /* ------------------------------------------------------------ saída */
@@ -338,7 +339,7 @@ static void cmd_ajuda(void) {
     o_raw(",\"comandos\":[\"ping\",\"estado\",\"janelas\",\"apps\",\"abrir <exec|nome|caminho|url>\",\"sair <exec|nome|id da janela>\","
           "\"forcar-sair <exec|nome|id da janela>\",\"fechar <id>\",\"focar <id>\",\"mover <id> <x> <y>\","
           "\"clicar <id> <x> <y> [direito|duplo]\",\"arrastar <id> <x1> <y1> <x2> <y2>\",\"rolar <id> <x> <y> <n>\","
-          "\"tecla <combo>\",\"texto <utf-8>\",\"ocioso\",\"ax <id>\",\"listar <pasta>\"],"
+          "\"tecla <combo>\",\"texto <utf-8>\",\"ocioso\",\"ax <id>\",\"listar <pasta>\",\"env <bytes> <caminho>\",\"env-fim\",\"env-disco <seq> <caminho>\"],"
           "\"nota\":\"id 0 = coordenadas de tela; senao, relativas ao conteudo da janela\"}");
     o_send();
 }
@@ -346,7 +347,91 @@ static void cmd_ajuda(void) {
 static void cmd_ax(int id);
 static void ax_poll(void);
 
+/* envio de arquivo do host sem reboot (hot reload): "env <bytes> <caminho>", depois linhas "=<base64>" sem resposta,
+   e "env-fim" grava de uma vez (cria as pastas) e responde com o tamanho e a soma FNV-1a. O app que usa o arquivo é
+   fechado e aberto de novo pelo host. */
+static struct { u8 *buf; usize cap, n; char path[512]; } env;
+static int b64v(char c) {
+    return c >= 'A' && c <= 'Z' ? c - 'A' : c >= 'a' && c <= 'z' ? c - 'a' + 26 : c >= '0' && c <= '9' ? c - '0' + 52 :
+           c == '+' ? 62 : c == '/' ? 63 : -1;
+}
+static void env_dados(const char *s) {
+    if (!env.buf) return;
+    u32 acc = 0;
+    int bits = 0;
+    for (; *s; s++) {
+        int v = b64v(*s);
+        if (v < 0) continue;
+        acc = acc << 6 | (u32)v;
+        bits += 6;
+        if (bits >= 8) { bits -= 8; if (env.n < env.cap) env.buf[env.n++] = (u8)(acc >> bits); }
+    }
+}
+static void env_ini(char *q) {
+    char *e;
+    long n = strtol(q, &e, 10);
+    while (*e == ' ') e++;
+    if (n < 0 || *e != '/') { reply_err("env: use env <bytes> </caminho>"); return; }
+    if (env.buf) kfree(env.buf);
+    env.buf = kmalloc((usize)n + 1);
+    if (!env.buf) { reply_err("env: sem memória"); return; }
+    env.cap = (usize)n; env.n = 0;
+    snprintf(env.path, sizeof env.path, "%s", e);
+    reply_ok();
+}
+static void env_fim(void) {
+    if (!env.buf) { reply_err("env-fim sem env"); return; }
+    if (env.n != env.cap) { reply_err("env-fim: chegou menos que o anunciado"); kfree(env.buf); env.buf = NULL; return; }
+    char dir[512];
+    snprintf(dir, sizeof dir, "%s", env.path);
+    char *barra = strrchr(dir, '/');
+    if (barra && barra != dir) { *barra = 0; vfs_mkdir(dir); }
+    u32 h = 2166136261u;
+    for (usize i = 0; i < env.n; i++) h = (h ^ env.buf[i]) * 16777619u;
+    vnode_t *f = vfs_write_file(env.path, env.buf, env.n);
+    kfree(env.buf); env.buf = NULL;
+    if (!f) { reply_err("env-fim: não gravou"); return; }
+    o_begin(true); o_fmt(",\"bytes\":%llu,\"fnv\":\"%08x\"}", (unsigned long long)env.n, h); o_send();
+}
+
+/* o mesmo envio, rápido: o host grava o arquivo num disco NVMe só de leitura que o harness liga em toda VM
+   (cabeçalho "MOSDROP1", seq, bytes, fnv; dados a partir de 4096) e manda "env-disco <seq> <caminho>". A leitura vai
+   direto ao driver, sem o page cache: o disco muda por fora a cada envio. */
+static void env_disco(char *q) {
+    char *e;
+    u64 seq = (u64)strtol(q, &e, 10);
+    while (*e == ' ') e++;
+    if (*e != '/') { reply_err("env-disco: use env-disco <seq> </caminho>"); return; }
+    static u8 cab[512] __attribute__((aligned(16)));
+    blkdev_t *d = NULL;
+    for (int i = 0; i < storage_disk_count() && !d; i++) {
+        blkdev_t *x = storage_disk(i);
+        if (x && x->read && x->size > 8192 && x->read(x, 0, cab, 512) && !memcmp(cab, "MOSDROP1", 8)) d = x;
+    }
+    if (!d) { reply_err("env-disco: sem disco de troca (VM sem --drop?)"); return; }
+    u64 s2, n; u32 h0;
+    memcpy(&s2, cab + 8, 8); memcpy(&n, cab + 16, 8); memcpy(&h0, cab + 24, 4);
+    if (s2 != seq) { reply_err("env-disco: o disco tem outro envio (seq diferente)"); return; }
+    if (4096 + n > d->size) { reply_err("env-disco: tamanho maior que o disco"); return; }
+    u64 nb = (n + 4095) & ~4095ull;
+    u8 *buf = kmalloc(nb ? nb : 4096);
+    if (!buf) { reply_err("env-disco: sem memória"); return; }
+    if (nb && !d->read(d, 4096, buf, nb)) { kfree(buf); reply_err("env-disco: leitura falhou"); return; }
+    u32 h = 2166136261u;
+    for (u64 i = 0; i < n; i++) h = (h ^ buf[i]) * 16777619u;
+    if (h != h0) { kfree(buf); reply_err("env-disco: soma diferente"); return; }
+    char dir[512];
+    snprintf(dir, sizeof dir, "%s", e);
+    char *barra = strrchr(dir, '/');
+    if (barra && barra != dir) { *barra = 0; vfs_mkdir(dir); }
+    vnode_t *f = vfs_write_file(e, buf, n);
+    kfree(buf);
+    if (!f) { reply_err("env-disco: não gravou"); return; }
+    o_begin(true); o_fmt(",\"bytes\":%llu,\"fnv\":\"%08x\"}", (unsigned long long)n, h); o_send();
+}
+
 static void run_line(char *s) {
+    if (*s == '=') { env_dados(s + 1); return; }     /* dados do env: sem resposta, para não esperar ida e volta */
     req_id = -1;
     while (*s == ' ') s++;
     if (*s == '#') {
@@ -461,6 +546,9 @@ static void run_line(char *s) {
         while ((c = mc_utf8_next(&t))) { enq_key(c == '\n' ? KEY_ENTER : c, 0, n ? 10 : 40); n++; }
         o_begin(true); o_fmt(",\"caracteres\":%d}", n); o_send();
     }
+    else if (!strcmp(cmd, "env")) env_ini(rest(p));
+    else if (!strcmp(cmd, "env-fim")) env_fim();
+    else if (!strcmp(cmd, "env-disco")) env_disco(rest(p));
     else if (!strcmp(cmd, "listar")) {               /* entradas de uma pasta (os volumes de /Volumes são lidos sob demanda) */
         const char *q = rest(p);
         vnode_t *d = *q ? vfs_lookup(q) : NULL;
@@ -593,7 +681,15 @@ void mosctl_init(void) {
 void mosctl_poll(void) {
     if (!on) return;
     pend_flush();
-    for (int i = 0, c; i < 512 && (c = serial2_getc()) >= 0; i++) {
+    /* num envio, a FIFO da COM2 (16 bytes) esvazia mais rápido do que o QEMU enche: espera até 3 ms por mais bytes em
+       vez de sair no primeiro vazio, senão o envio anda a 16 bytes por volta do laço do desktop */
+    u64 prazo = env.buf ? timer_ticks() + 3 : 0;
+    for (int i = 0, c; i < (env.buf ? 1 << 20 : 512); i++) {
+        if ((c = serial2_getc()) < 0) {
+            if (env.buf && timer_ticks() < prazo) { i--; continue; }
+            break;
+        }
+        if (env.buf) prazo = timer_ticks() + 3;
         if (c == '\r') continue;
         if (c == '\n') {
             line[nline] = 0;

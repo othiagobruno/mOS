@@ -122,6 +122,44 @@ class Mos:
         l, self.buf = self.buf.split(b"\n", 1)
         return l.decode("utf-8", "replace")
 
+    def enviar(self, local, remoto):
+        """copia um arquivo do host para a VM rodando, sem reboot: pelo disco de troca (centenas de MB/s); sem ele, pela
+        COM2 (env / linhas =base64 / env-fim, ~110 KiB/s)"""
+        import base64, struct
+        dados = open(local, "rb").read()
+        t0 = time.time()
+        h = 2166136261
+        for x in dados:
+            h = ((h ^ x) * 16777619) & 0xFFFFFFFF
+        drop = os.path.join(self.dir, "drop.raw")
+        if os.path.exists(drop) and 4096 + len(dados) <= os.path.getsize(drop):
+            seq = int(time.time() * 1000)
+            with open(drop, "r+b") as f:
+                f.seek(4096)
+                f.write(dados)
+                f.seek(0)
+                f.write(b"MOSDROP1" + struct.pack("<QQI", seq, len(dados), h))
+                f.flush()
+                os.fsync(f.fileno())
+            r = self.cmd(f"env-disco {seq} {remoto}", timeout=max(30, len(dados) / 5e6))
+            if r.get("ok") or "sem disco de troca" not in str(r.get("erro", "")):
+                s = time.time() - t0
+                r.update(s=round(s, 2), via="disco", kib_s=round(len(dados) / 1024 / max(s, 1e-3)))
+                return r
+        r = self.cmd(f"env {len(dados)} {remoto}")
+        if not r.get("ok"):
+            return r
+        b = base64.b64encode(dados)
+        PED = 3000                                   # cabe na linha de 4096 bytes do canal
+        self.s.settimeout(None)
+        self.s.sendall(b"".join(b"=" + b[i:i + PED] + b"\n" for i in range(0, len(b), PED)))
+        r = self.cmd("env-fim", timeout=max(30, len(dados) / 20000))
+        if r.get("ok") and r.get("fnv") != f"{h:08x}":
+            r = {"ok": False, "erro": f"soma diferente na VM ({r.get('fnv')} != {h:08x})"}
+        s = time.time() - t0
+        r.update(s=round(s, 2), via="com2", kib_s=round(len(dados) / 1024 / max(s, 1e-3)))
+        return r
+
     def cmd(self, texto, timeout=None):
         if not self.s:
             self.conectar()
@@ -345,6 +383,19 @@ def esperar_canal(nome, p, t0, timeout, log):
     die(f"o canal não respondeu em {timeout} s (imagem sem mosctl? kernel antigo?). Fim do serial: {tail}")
 
 
+DROP_MIB = 512
+
+
+def drop_de(nome):
+    """disco de troca da VM <nome> (arquivo esparso; o envio grava nele e a VM lê pelo NVMe)"""
+    f = os.path.join(run_dir(nome), "drop.raw")
+    if not os.path.exists(f) or os.path.getsize(f) != DROP_MIB << 20:
+        os.makedirs(os.path.dirname(f), exist_ok=True)
+        with open(f, "wb") as h:
+            h.truncate(DROP_MIB << 20)
+    return f
+
+
 def iniciar_vm(nome, img, apps, janela=False, smp=None, mem=None, vars_=None, loadvm=None, efemera=True):
     """sobe o QEMU (qemu-mac.sh) em segundo plano para a VM <nome>; devolve (Popen, t0, log)"""
     d = run_dir(nome)
@@ -372,7 +423,7 @@ def iniciar_vm(nome, img, apps, janela=False, smp=None, mem=None, vars_=None, lo
         cmd += ["--smp", str(smp)]
     if mem:
         cmd += ["--mem", str(mem)]
-    cmd += ["--tb", str(TB)]
+    cmd += ["--tb", str(TB), "--drop", drop_de(nome)]
     t0 = time.time()
     p = subprocess.Popen(cmd, stdout=open(os.path.join(d, "qemu.log"), "w"), stderr=subprocess.STDOUT,
                          start_new_session=True)
@@ -781,6 +832,10 @@ def passo(mos, nome, argv):
         return {"ok": True}
     if c == "ocioso":
         return {"ok": mos.ocioso()}
+    if c == "enviar":
+        if len(argv) != 3:
+            die("uso: enviar <arquivo do host> </caminho/na/vm>")
+        return mos.enviar(argv[1], argv[2])
     # o abrir de um .app grande segura o laço do desktop (Launch Services registra o bundle) por bem mais de 15 s no TCG
     return mos.cmd(" ".join(argv), timeout=300 if c == "abrir" else None)
 

@@ -66,6 +66,10 @@ FW_SWIFT = ['DeveloperToolsSupport', 'Symbols', 'CoreTransferable']
 # upstream (Never+View.swift) dar certo sem o Never.Body do CoreTransferable Swift, e o Never deixa de ser View
 FW_INCS = [os.path.join(ROOT, 'userland', 'frameworks', n, 'include') for n in FW_SWIFT
            if os.path.exists(os.path.join(OV, n + '.swiftmodule'))]
+# Accessibility (módulo clang + overlay): o AXChartDescriptor do SwiftUI é a classe ObjC dele, como na Apple (ver os
+# remendos de AccessibilityChartDescriptor.swift e AccessibilityShims.swift em CORE_PATCHES)
+if os.path.exists(os.path.join(OV, 'Accessibility.swiftmodule')):
+    FW_INCS.append(os.path.join(ROOT, 'userland', 'frameworks', 'Accessibility', 'include'))
 CTINC = os.path.join(ROOT, 'userland', 'sdk', 'swift-objc', 'SwiftUI', 'CoreText', 'include')
 SDKSWIFT = os.path.join(NSDK, 'swift')
 IMPORTER = os.path.join(NSDK, 'importer')
@@ -476,6 +480,46 @@ CORE_PATCHES = [
     ('Util/AccessibilityShims.swift', 'coder.decodeObject(of: NSAttributedString.self, forKey: "attributedValue")?.copy() as? NSAttributedString', 'nil'),
     ('Util/AccessibilityShims.swift', 'coder.encode(attributedLabel, forKey: "attributedLabel")', '_ = attributedLabel'),
     ('Util/AccessibilityShims.swift', 'coder.encode(attributedValue, forKey: "attributedValue")', '_ = attributedValue'),
+    # AXChartDescriptor: o protocolo AXChartDescriptorRepresentable usa a classe ObjC do Accessibility (nome mangled
+    # So17AXChartDescriptorC, como na Apple), não uma classe Swift do SwiftUI. O shim do upstream vira uma extensão dela
+    # com o init(dictionary:) e o dictionaryRepresentation() que o arquivamento do upstream usa (título e resumo).
+    ('Accessibility/AccessibilityChartDescriptor.swift', '#if false\npublic import Accessibility\n#endif', 'public import Accessibility'),
+    ('Util/AccessibilityShims.swift', """public final class AXChartDescriptor: NSObject {
+    private let dictionary: [AnyHashable: Any]
+
+    init(dictionary: [AnyHashable: Any]) {
+        self.dictionary = dictionary
+        super.init()
+    }
+
+    func dictionaryRepresentation() -> [AnyHashable: Any] {
+        dictionary
+    }
+}""", """extension Accessibility.AXChartDescriptor {
+    convenience init(dictionary: [AnyHashable: Any]) {
+        self.init(title: dictionary["title"] as? String, summary: dictionary["summary"] as? String,
+                  xAxis: AXCategoricalDataAxisDescriptor(title: "", categoryOrder: []), series: [])
+    }
+
+    func dictionaryRepresentation() -> [AnyHashable: Any] {
+        var d: [AnyHashable: Any] = [:]
+        if let title { d["title"] = title }
+        if let summary { d["summary"] = summary }
+        return d
+    }
+}"""),
+    ('Util/AccessibilityShims.swift', 'public import MOSFoundationExtras\n', 'public import MOSFoundationExtras\npublic import Accessibility\n'),
+    # AXCustomContent.Importance é o NS_ENUM AXCustomContentImportance do Accessibility (Accessibility_mos.h), como na
+    # Apple: os nomes que levam a importância saem __C.AXCustomContentImportance. A classe AXCustomContent continua a do
+    # shim (o libSystem não tem a classe ObjC com os métodos).
+    ('Util/AccessibilityShims.swift', """extension AXCustomContent {
+    public enum Importance: UInt, @unchecked Sendable {
+        case `default` = 0
+        case high = 1
+    }
+}""", """extension AXCustomContent {
+    public typealias Importance = AXCustomContentImportance
+}"""),
     ('Accessibility/AccessibilityValue.swift', ').map { $0 as NSNumber }', ').map { NSNumber(value: Double("\\($0)") ?? 0) }'),
     ('View/Image/GraphicsImage.swift', 'case ioSurface(IOSurfaceRef)', 'case ioSurface(IOSurface)'),
     ('Log/Logging.swift', '@usableFromInline\npackage enum Log {', 'public enum Log {'),

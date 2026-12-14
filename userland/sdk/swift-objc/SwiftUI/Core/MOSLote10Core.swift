@@ -9,6 +9,7 @@
 //    para baixo; o que o bloco desenha vira uma imagem gravada no contexto.
 //  - Image(size:label:opaque:colorMode:renderer:): o renderer grava num GraphicsContext e as views do Canvas
 //    (pelo gancho _mosVistaDaGravacao) desenham a gravação num ImageRenderer.
+//  - EdgeInsets(_: NSDirectionalEdgeInsets).
 #if !OPENSWIFTUI_SWIFTUI_RENDERER
 public import AppKit
 public import CoreGraphics
@@ -119,4 +120,14 @@ extension Image {
 /// função delas (_mosVistaGravada em SwiftUI/UI/MOSCanvas.swift).
 nonisolated(unsafe) package var _mosVistaDaGravacao: (([_MOSGraphicsItem], CGSize) -> AnyView)?
 
+// MARK: - EdgeInsets
+
+@available(macOS 10.15, *)
+extension EdgeInsets {
+    /// Margens a partir de um NSDirectionalEdgeInsets (leading e trailing seguem a direção do layout).
+    public init(_ nsEdgeInsets: NSDirectionalEdgeInsets) {
+        self.init(top: nsEdgeInsets.top, leading: nsEdgeInsets.leading, bottom: nsEdgeInsets.bottom,
+                  trailing: nsEdgeInsets.trailing)
+    }
+}
 #endif

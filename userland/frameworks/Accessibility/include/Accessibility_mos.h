@@ -8,6 +8,13 @@
 void cx_ax_announce(const char *text, long priority);
 void cx_ax_post_named(const char *note);
 
+/* a importância de um conteúdo personalizado de acessibilidade (no SDK, AXCustomContent.h). O SwiftUI do mOS usa este
+ * enum como AXCustomContent.Importance, para o nome mangled sair __C.AXCustomContentImportance, como na Apple. */
+typedef NS_ENUM(NSUInteger, AXCustomContentImportance) {
+    AXCustomContentImportanceDefault = 0,
+    AXCustomContentImportanceHigh = 1,
+};
+
 @protocol AXDataAxisDescriptor <NSObject>
 @property (copy, nonnull) NSString *title;
 @end

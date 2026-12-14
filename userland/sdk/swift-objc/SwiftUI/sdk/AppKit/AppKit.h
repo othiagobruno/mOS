@@ -67,6 +67,9 @@ typedef CGPoint NSPoint;
 @end
 
 @class NSBundle;
+/* margens com leading/trailing (macOS 10.15); o SwiftUI tem EdgeInsets(_: NSDirectionalEdgeInsets) */
+typedef struct NSDirectionalEdgeInsets { CGFloat top; CGFloat leading; CGFloat bottom; CGFloat trailing; } NSDirectionalEdgeInsets;
+
 @interface NSColor : NSObject
 + (NSColor *)colorWithSRGBRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha;
 + (NSColor *)colorWithCalibratedRed:(CGFloat)red green:(CGFloat)green blue:(CGFloat)blue alpha:(CGFloat)alpha;
