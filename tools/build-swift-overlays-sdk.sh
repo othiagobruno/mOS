@@ -8,7 +8,7 @@
 # (o Foundation; só os módulos que o importam esperam por ele).
 # Saída, como no SDK da Apple (o dono do símbolo no .tbd):
 #   /usr/lib/swift/libswift{CoreAudio,CoreLocation,AVFoundation,Network,Accelerate,Spatial,ARKit,AppleArchive}.dylib
-#   /System/Library/Frameworks/{CoreMedia,CoreVideo,ImageIO,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation,RealityKit,Vision,GroupActivities,ActivityKit,CoreHID,ManagedSettings,MetricKit,Speech,SoundAnalysis,TabularData,CreateML,CreateMLComponents,CoreTelephony,TelephonyMessagingKit,DeviceActivity,ImmersiveMediaSupport,SensitiveContentAnalysis,ManagedAppDistribution,CoreML,AVFAudio,MusicUnderstanding,USDKit,WorkoutKit,WiFiAware,GameController,SensorKit,CoreSpotlight,DataDetection,NetworkExtension,DockKit,Cinematic}.framework/Versions/A/<Fw>
+#   /System/Library/Frameworks/{CoreMedia,CoreVideo,ImageIO,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation,RealityKit,Vision,GroupActivities,ActivityKit,CoreHID,ManagedSettings,MetricKit,Speech,SoundAnalysis,TabularData,CreateML,CreateMLComponents,CoreTelephony,TelephonyMessagingKit,DeviceActivity,ImmersiveMediaSupport,SensitiveContentAnalysis,ManagedAppDistribution,CoreML,AVFAudio,MusicUnderstanding,USDKit,WorkoutKit,WiFiAware,GameController,SensorKit,CoreSpotlight,DataDetection,NetworkExtension,DockKit,Cinematic,MatterSupport,PermissionKit,BackgroundAssets}.framework/Versions/A/<Fw>
 # Um binário de framework no disco só entra na árvore se o carregador (kernel/compat/macho.c,
 # framework_has_libsystem_fallback) completa com o libSystem os símbolos C/ObjC que ele não tem; sem isso o app
 # perderia toda a API C do framework, então o script avisa e deixa o framework para o libSystem.
@@ -481,6 +481,24 @@ if tem_foundation && [ -f "$dest/libswiftFoundation.dylib" ]; then
     fi
     # NetworkExtension: filtro de URL, hotspot e as extensões Swift das classes NE* (as preferências de VPN são do
     # libSystem, networkextension_onda13.c); os protocolos AppExtension vêm do ExtensionFoundation
+    # MatterSupport, PermissionKit e BackgroundAssets: como num Mac sem HomeKit, sem Conta Apple e sem o daemon de
+    # pacotes (os erros medidos no Mac); o BackgroundAssets usa FilePath/FileDescriptor do System e os protocolos do
+    # ExtensionFoundation
+    if want MatterSupport; then
+        mapfile -t f < <(swift_of MatterSupport)
+        build_mod MatterSupport -- -import-underlying-module -- "${f[@]}" &&
+            link_fw MatterSupport "$out/MatterSupport.o" "$dest/libswiftFoundation.dylib"
+    fi
+    if want PermissionKit; then
+        mapfile -t f < <(swift_of PermissionKit)
+        build_mod PermissionKit -- -import-underlying-module -- "${f[@]}" &&
+            link_fw PermissionKit "$out/PermissionKit.o" "$dest/libswiftFoundation.dylib"
+    fi
+    if want BackgroundAssets; then
+        mapfile -t f < <(swift_of BackgroundAssets)
+        build_mod BackgroundAssets -- -import-underlying-module -I "$root/userland/frameworks/ExtensionFoundation/include" -- "${f[@]}" &&
+            link_fw BackgroundAssets "$out/BackgroundAssets.o" "$dest/libswiftFoundation.dylib" "$dest/libswiftSystem.dylib"
+    fi
     if want NetworkExtension; then
         mapfile -t f < <(swift_of NetworkExtension)
         build_mod NetworkExtension -- -import-underlying-module -I "$root/userland/frameworks/ExtensionFoundation/include" -- "${f[@]}" &&

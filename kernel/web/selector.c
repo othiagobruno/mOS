@@ -475,6 +475,7 @@ static bool parse_pseudo(parser_t *P, svec_t *sv, bool *pelem) {
         bool os = P->in_sub;
         P->in_sub = true;
         s->pc = P_IS;
+        s->a = ascii_ieq(nm, "where");   /* :where: especificidade zero */
         s->sub = parse_list(P, T_RPAR, false, true);
         P->in_sub = os;
         if (!s->sub) return false;
@@ -783,6 +784,47 @@ sel_list *sel_parse(const char *src, int len) {
     if (!l || P.oom) { arena_free(a); kfree(a); return NULL; }
     l->a = a;
     return l;
+}
+
+/* especificidade (Selectors 4, 17) na escala da cascata do css.c: id 10000, classe/atributo/pseudo-classe 100,
+   tipo/pseudo-elemento 1. :is/:not/:has valem o maior argumento, :where zero, :nth-child(... of S) uma classe + S */
+static int spec_list(const sel_list *l);
+static int spec_cx(const sel_cx *x) {
+    int sp = 0;
+    for (int i = 0; i < x->n; i++)
+        for (int j = 0; j < x->v[i].n; j++) {
+            const simple_t *s = &x->v[i].v[j];
+            switch (s->kind) {
+            case K_ID: sp += 10000; break;
+            case K_CLASS: case K_ATTR: sp += 100; break;
+            case K_TYPE: case K_PELEM: sp += 1; break;
+            case K_PSEUDO:
+                if (s->pc == P_IS) sp += s->a ? 0 : spec_list(s->sub);
+                else if (s->pc == P_NOT || s->pc == P_HAS) sp += spec_list(s->sub);
+                else sp += 100 + (s->sub ? spec_list(s->sub) : 0);
+                break;
+            default: break;
+            }
+        }
+    return sp;
+}
+static int spec_list(const sel_list *l) {
+    int m = 0;
+    for (int i = 0; l && i < l->n; i++) { int v = spec_cx(l->v[i]); if (v > m) m = v; }
+    return m;
+}
+
+void sel_info(const sel_list *l, int *spec, const char **id, const char **cls, bool *pelem) {
+    *spec = spec_list(l);
+    *id = *cls = NULL;
+    *pelem = false;
+    for (int i = 0; l && i < l->n; i++) if (l->v[i]->pelem) *pelem = true;
+    if (!l || l->n != 1 || !l->v[0]->n) return;
+    const cpd_t *c = &l->v[0]->v[l->v[0]->n - 1];   /* o composto mais à direita: a chave do índice da cascata */
+    for (int j = 0; j < c->n; j++) {
+        if (c->v[j].kind == K_ID && !*id) *id = c->v[j].name;
+        if (c->v[j].kind == K_CLASS && !*cls) *cls = c->v[j].name;
+    }
 }
 
 void sel_free(sel_list *l) {

@@ -738,7 +738,7 @@ internal struct _USDExtrator {
 
         // um vértice por canto
         let nc = cantos.count
-        var posicoes = cantos.map { pontos[$0] }
+        let posicoes = cantos.map { pontos[$0] }
         var normais = [SIMD3<Float>](repeating: .zero, count: nc)
         var uvs: [SIMD2<Float>]? = uvFonte == nil ? nil : [SIMD2<Float>](repeating: .zero, count: nc)
         var faceDoCanto = [Int](repeating: 0, count: nc)
@@ -824,8 +824,6 @@ internal struct _USDExtrator {
         }
 
         let deformacao = self.deformacao(p, cantos: cantos, pontos: pontos.count, triangulos: indices, &erros)
-        // os deslocamentos das formas entram nas posições de repouso só quando a deformação não é entregue à parte
-        if deformacao == nil { _ = posicoes }
 
         var vertices = Data(count: nc * 32)
         vertices.withUnsafeMutableBytes { (b: UnsafeMutableRawBufferPointer) in
@@ -843,7 +841,6 @@ internal struct _USDExtrator {
             }
         }
         let dadosIndices = indices.withUnsafeBufferPointer { Data(buffer: $0) }
-        posicoes.reserveCapacity(0)
         return _USDMalhaExtraida(caminho: caminho, vertices: vertices, indices: dadosIndices, contagemVertices: nc,
                                  contagemIndices: indices.count, partesBrutas: partes, mundo: mundo(p),
                                  materiais: materiais, deformacao: deformacao, posicoes: posicoes, normais: normais,

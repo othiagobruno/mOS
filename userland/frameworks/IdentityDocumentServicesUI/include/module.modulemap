@@ -1,0 +1,6 @@
+// mOS — módulo clang IdentityDocumentServicesUI vazio: o framework da Apple é só Swift, e o build-frameworks-objc.sh
+// compila com -import-underlying-module
+module IdentityDocumentServicesUI [system] {
+    header "IdentityDocumentServicesUI_mos.h"
+    export *
+}
