@@ -119,3 +119,91 @@ extension View {
         }, concluiu: onCompletion, cancelou: onCancellation))
     }
 }
+
+// MARK: - fileExporter de ReferenceFileDocument e de vários documentos
+
+private func _mosGravaReferencia<D: ReferenceFileDocument>(_ doc: D, tipo: UTType, em url: URL) throws {
+    let s = try doc.snapshot(contentType: tipo)
+    let w = try doc.fileWrapper(snapshot: s, configuration: FileDocumentWriteConfiguration(contentType: tipo, existingFile: nil))
+    try w.write(to: url, options: .atomic, originalContentsURL: nil)
+}
+
+/// A URL do documento `i` de uma exportação de vários: o primeiro vai onde o usuário escolheu, os outros ao lado,
+/// com o número no nome.
+private func _mosUrlDoDocumento(_ base: URL, _ i: Int) -> URL {
+    if i == 0 { return base }
+    let ext = base.pathExtension
+    let nome = base.deletingPathExtension().lastPathComponent + " \(i + 1)"
+    let u = base.deletingLastPathComponent().appendingPathComponent(nome)
+    return ext.isEmpty ? u : u.appendingPathExtension(ext)
+}
+
+/// Pergunta uma vez onde salvar e grava cada documento pelo `grava` (índice, URL).
+private struct _MOSFileExporterVariosModifier: ViewModifier {
+    var isPresented: Binding<Bool>
+    var tipo: UTType?
+    var quantos: Int
+    var grava: (Int, URL) throws -> Void
+    var concluiu: (Result<[URL], Error>) -> Void
+    var cancelou: () -> Void
+
+    func body(content: Content) -> some View {
+        content.onChange(of: isPresented.wrappedValue) { presented in
+            guard presented else { return }
+            isPresented.wrappedValue = false
+            guard let base = _mosPerguntaOndeSalvar(nome: nil, tipo: tipo) else { cancelou(); return }
+            do {
+                var urls: [URL] = []
+                for i in 0..<quantos {
+                    let u = _mosUrlDoDocumento(base, i)
+                    try grava(i, u)
+                    urls.append(u)
+                }
+                concluiu(.success(urls))
+            } catch { concluiu(.failure(error)) }
+        }
+    }
+}
+
+@available(macOS 11.0, *)
+extension View {
+    public func fileExporter<D>(isPresented: Binding<Bool>, document: D?, contentType: UTType, defaultFilename: String? = nil,
+                                onCompletion: @escaping (_ result: Result<URL, Error>) -> Void) -> some View
+    where D: ReferenceFileDocument {
+        modifier(_MOSFileExporterModifier(isPresented: isPresented, nome: defaultFilename, tipo: contentType, grava: { url in
+            if let d = document { try _mosGravaReferencia(d, tipo: contentType, em: url) }
+        }, concluiu: onCompletion, cancelou: {}))
+    }
+
+    public func fileExporter<C>(isPresented: Binding<Bool>, documents: C, contentType: UTType,
+                                onCompletion: @escaping (_ result: Result<[URL], Error>) -> Void) -> some View
+    where C: Collection, C.Element: ReferenceFileDocument {
+        let docs = Array(documents)
+        return modifier(_MOSFileExporterVariosModifier(isPresented: isPresented, tipo: contentType, quantos: docs.count,
+                                                       grava: { i, url in try _mosGravaReferencia(docs[i], tipo: contentType, em: url) },
+                                                       concluiu: onCompletion, cancelou: {}))
+    }
+}
+
+@available(macOS 14.0, *)
+extension View {
+    public func fileExporter<D>(isPresented: Binding<Bool>, document: D?, contentTypes: [UTType] = [],
+                                defaultFilename: String? = nil, onCompletion: @escaping (Result<URL, Error>) -> Void,
+                                onCancellation: @escaping () -> Void = {}) -> some View where D: ReferenceFileDocument {
+        let tipo = contentTypes.first ?? D.writableContentTypes.first ?? .data
+        return modifier(_MOSFileExporterModifier(isPresented: isPresented, nome: defaultFilename, tipo: tipo, grava: { url in
+            if let d = document { try _mosGravaReferencia(d, tipo: tipo, em: url) }
+        }, concluiu: onCompletion, cancelou: onCancellation))
+    }
+
+    public func fileExporter<C>(isPresented: Binding<Bool>, documents: C, contentTypes: [UTType] = [],
+                                onCompletion: @escaping (Result<[URL], Error>) -> Void,
+                                onCancellation: @escaping () -> Void = {}) -> some View
+    where C: Collection, C.Element: ReferenceFileDocument {
+        let docs = Array(documents)
+        let tipo = contentTypes.first ?? C.Element.writableContentTypes.first ?? .data
+        return modifier(_MOSFileExporterVariosModifier(isPresented: isPresented, tipo: tipo, quantos: docs.count,
+                                                       grava: { i, url in try _mosGravaReferencia(docs[i], tipo: tipo, em: url) },
+                                                       concluiu: onCompletion, cancelou: onCancellation))
+    }
+}
