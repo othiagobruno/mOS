@@ -408,20 +408,24 @@ id IOCopySystemLoadAdvisoryDetailed(void) {
 
 /* ================================================================ fontes de energia */
 /* O instantâneo (IOPSCopyPowerSourcesInfo) é um dicionário com a fonte que alimenta a máquina e a lista de
- * fontes, vazia: um Mac de mesa sem UPS responde assim. IOPSGetProvidingPowerSourceType (cg_corpus.c) aceita
- * qualquer instantâneo e diz "AC Power". */
+ * fontes: as que o próprio processo publicou com IOPSCreatePowerSource (iokit_onda5.c), e nenhuma outra, como um
+ * Mac de mesa sem UPS. IOPSGetProvidingPowerSourceType (cg_corpus.c) aceita qualquer instantâneo e diz "AC Power". */
+id cx_iops_lista(void);
+id cx_iops_descricao(id ps);
 id IOPSCopyPowerSourcesInfo(void) {
     id d = iok_dict();
     dset(d, "Providing Power Source", iok_str("AC Power"));
-    dset(d, "List", cx_arr_new(0));
+    id l = cx_iops_lista();
+    dset(d, "List", l);
+    objc_release(l);
     return d;
 }
 id IOPSCopyPowerSourcesList(id blob) {
     (void)blob;
-    return cx_arr_new(0);
+    return cx_iops_lista();
 }
-/* a lista é vazia: nenhuma fonte tem descrição */
-id IOPSGetPowerSourceDescription(id blob, id ps) { (void)blob; (void)ps; return 0; }
+/* cada item da lista é a própria descrição da fonte */
+id IOPSGetPowerSourceDescription(id blob, id ps) { (void)blob; return cx_iops_descricao(ps); }
 /* a fonte nunca muda (sem bateria nem UPS), então o callback não é chamado; a fonte é real para o app poder
  * pôr e tirar do run loop */
 typedef struct {
