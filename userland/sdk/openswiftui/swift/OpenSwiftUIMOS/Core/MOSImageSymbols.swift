@@ -36,7 +36,39 @@ package enum MOSSymbols {
     /// Nomes conhecidos (na ordem em que foram definidos).
     package static var names: [String] { table.keys.sorted() }
 
-    package static func has(_ name: String) -> Bool { table[aliases[name] ?? name] != nil }
+    /// Todo nome de símbolo não vazio é aceito. O que não tem glifo aqui (nem por `glyphName`) vira uma imagem vazia
+    /// do tamanho do símbolo, como no NSImage(systemSymbolName:) do mOS (appkit_icons.c): o Cocoa não devolve nil
+    /// para um nome válido, e uma imagem de tamanho zero desmontava o leiaute (botões só com ícone sem área de clique).
+    package static func has(_ name: String) -> Bool { !name.isEmpty }
+
+    /// tem glifo desenhado (direto, por apelido ou pelo nome reduzido)
+    package static func hasGlyph(_ name: String) -> Bool { glyphName(name) != nil }
+
+    /// modificadores que não mudam o desenho básico do símbolo
+    private static let modifiers: Set<String> = ["fill", "circle", "square", "compact", "slash", "inverse", "rtl", "ltr"]
+
+    /// Nome da tabela que desenha `name`: ele mesmo, o apelido, o nome sem modificadores (chevron.compact.left →
+    /// chevron.left, star.circle.fill → star) e, por fim, o nome sem os últimos componentes (gearshape.2 → gearshape).
+    package static func glyphName(_ name: String) -> String? {
+        func direct(_ n: String) -> String? {
+            let k = aliases[n] ?? n
+            return table[k] != nil ? k : nil
+        }
+        if let k = direct(name) { return k }
+        var parts = name.split(separator: ".").map(String.init)
+        if let b = parts.firstIndex(of: "badge") { parts = Array(parts[..<b]) }   // folder.badge.plus → folder
+        // mantém o .fill se a forma cheia existir (heart.circle.fill → heart.fill)
+        if parts.contains("fill") {
+            let semMod = parts.filter { !modifiers.contains($0) }
+            if !semMod.isEmpty, let k = direct((semMod + ["fill"]).joined(separator: ".")) { return k }
+        }
+        parts = parts.filter { !modifiers.contains($0) }
+        while !parts.isEmpty {
+            if let k = direct(parts.joined(separator: ".")) { return k }
+            parts.removeLast()
+        }
+        return nil
+    }
 
     /// nome sem preenchimento → nome com preenchimento (usado pelo SymbolVariants.fill)
     package static var fillMapping: [String: String] {
@@ -52,10 +84,14 @@ package enum MOSSymbols {
         "gear": "gearshape", "gear.fill": "gearshape.fill", "multiply": "xmark", "plus.app": "plus.square",
         "magnifyingglass.circle": "magnifyingglass", "trash.circle": "trash", "line.horizontal.3": "line.3.horizontal",
         "ellipsis.circle": "ellipsis", "square.and.pencil": "pencil", "photo.fill": "photo", "globe.americas": "globe",
-        "cart.fill": "cart", "list.dash": "list.bullet",
+        "cart.fill": "cart", "list.dash": "list.bullet", "network": "globe",
     ]
 
-    package static func prims(_ name: String) -> [Prim]? { table[aliases[name] ?? name] }
+    /// primitivas do símbolo; nome sem glifo: lista vazia (imagem vazia do tamanho do símbolo)
+    package static func prims(_ name: String) -> [Prim]? {
+        guard !name.isEmpty else { return nil }
+        return glyphName(name).flatMap { table[$0] } ?? []
+    }
 
     // MARK: desenho
 
