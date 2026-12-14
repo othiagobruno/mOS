@@ -1,0 +1,7 @@
+// mOS — módulo clang subjacente do overlay Swift do RealityKit (../*.swift): as classes do AppKit que as extensões do
+// RealityKit recebem (NSColor, NSFont, NSImage) e o NSEdgeInsets, que o Foundation.h do SDK do mOS não declara.
+// tools/build-swift-overlays-sdk.sh passa esta pasta com -I e o overlay compila com -import-underlying-module.
+module RealityKit [system] [extern_c] {
+    header "RealityKit_mos.h"
+    export *
+}

@@ -297,7 +297,7 @@ public struct PhysicsMassProperties: Equatable {
         // faixas aceitas pelo motor: atrito >= 0, restituição em [0, 1]
         _rkAtritoEstatico = Swift.max(0, _estatico)
         _rkAtritoDinamico = Swift.max(0, _dinamico)
-        _rkRestituicao = _restituicao.clamped(lowerBound: 0, upperBound: 1)
+        _rkRestituicao = Swift.min(1, Swift.max(0, _restituicao))
     }
 
     public static let `default`: PhysicsMaterialResource = _rkMaterialFisicoPadrao

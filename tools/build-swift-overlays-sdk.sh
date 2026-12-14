@@ -8,7 +8,7 @@
 # (o Foundation; só os módulos que o importam esperam por ele).
 # Saída, como no SDK da Apple (o dono do símbolo no .tbd):
 #   /usr/lib/swift/libswift{CoreAudio,CoreLocation,AVFoundation,Network}.dylib
-#   /System/Library/Frameworks/{CoreMedia,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation,Vision,GroupActivities,ActivityKit}.framework/Versions/A/<Fw>
+#   /System/Library/Frameworks/{CoreMedia,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation,RealityKit,Vision,GroupActivities,ActivityKit}.framework/Versions/A/<Fw>
 # Um binário de framework no disco só entra na árvore se o carregador (kernel/compat/macho.c,
 # framework_has_libsystem_fallback) completa com o libSystem os símbolos C/ObjC que ele não tem; sem isso o app
 # perderia toda a API C do framework, então o script avisa e deixa o framework para o libSystem.
@@ -223,8 +223,20 @@ if tem_foundation && [ -f "$dest/libswiftFoundation.dylib" ]; then
     # RealityFoundation (base do RealityKit): cena em memória, malhas, materiais, colisão e física, sem GPU nem motor
     if want RealityFoundation; then
         mapfile -t f < <(swift_of RealityFoundation)
+        rf_libs=("$dest/libswiftFoundation.dylib")
+        [ -e "$out/Combine.dylib" ] && rf_libs+=("$out/Combine.dylib")
+        [ -f "$dest/libswiftObservation.dylib" ] && rf_libs+=("$dest/libswiftObservation.dylib")
         build_mod RealityFoundation -- -Xcc -D__CLANG_TGMATH_H -- "${f[@]}" &&
-            link_fw RealityFoundation "$out/RealityFoundation.o" "$dest/libswiftFoundation.dylib"
+            link_fw RealityFoundation "$out/RealityFoundation.o" "${rf_libs[@]}"
+    fi
+    # RealityKit: reexporta o RealityFoundation e põe as variantes com NSColor/NSImage (luzes, materiais, partículas);
+    # depois do RealityFoundation, que ele importa e liga
+    if want RealityKit; then
+        mapfile -t f < <(swift_of RealityKit)
+        rk_libs=("$out/RealityFoundation.dylib" "$dest/libswiftFoundation.dylib")
+        [ -e "$out/Combine.dylib" ] && rk_libs+=("$out/Combine.dylib")
+        build_mod RealityKit -- -import-underlying-module -Xcc -D__CLANG_TGMATH_H -- "${f[@]}" &&
+            link_fw RealityKit "$out/RealityKit.o" "${rk_libs[@]}"
     fi
     # MusicKit: itens do catálogo, pedidos, biblioteca e players; sem conta nem serviço, a autorização vai a .denied e
     # os pedidos lançam MusicTokenRequestError. Combine (objectWillChange) e Observation entram no link

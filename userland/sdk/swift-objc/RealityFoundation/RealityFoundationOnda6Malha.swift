@@ -446,107 +446,107 @@ public protocol MeshBufferContainer {
 @available(macOS 12.0, *)
 extension MeshBufferContainer {
     public var positions: MeshBuffers.Positions {
-        get { self[semantic: MeshBuffers.positions] ?? MeshBuffer<SIMD3<Float>>([SIMD3<Float>]()) }
-        set { self[semantic: MeshBuffers.positions] = newValue }
+        get { self[MeshBuffers.positions] ?? MeshBuffer<SIMD3<Float>>([SIMD3<Float>]()) }
+        set { self[MeshBuffers.positions] = newValue }
     }
 
     public var normals: MeshBuffers.Normals? {
-        get { self[semantic: MeshBuffers.normals] }
-        set { self[semantic: MeshBuffers.normals] = newValue }
+        get { self[MeshBuffers.normals] }
+        set { self[MeshBuffers.normals] = newValue }
     }
 
     public var tangents: MeshBuffers.Tangents? {
-        get { self[semantic: MeshBuffers.tangents] }
-        set { self[semantic: MeshBuffers.tangents] = newValue }
+        get { self[MeshBuffers.tangents] }
+        set { self[MeshBuffers.tangents] = newValue }
     }
 
     public var bitangents: MeshBuffers.Tangents? {
-        get { self[semantic: MeshBuffers.bitangents] }
-        set { self[semantic: MeshBuffers.bitangents] = newValue }
+        get { self[MeshBuffers.bitangents] }
+        set { self[MeshBuffers.bitangents] = newValue }
     }
 
     public var textureCoordinates: MeshBuffers.TextureCoordinates? {
-        get { self[semantic: MeshBuffers.textureCoordinates] }
-        set { self[semantic: MeshBuffers.textureCoordinates] = newValue }
+        get { self[MeshBuffers.textureCoordinates] }
+        set { self[MeshBuffers.textureCoordinates] = newValue }
     }
 }
 
 @available(macOS 12.0, *)
 extension MeshBufferContainer {
     public var textureCoordinates1: MeshBuffers.TextureCoordinates? {
-        get { self[semantic: MeshBuffers.textureCoordinates1] }
-        set { self[semantic: MeshBuffers.textureCoordinates1] = newValue }
+        get { self[MeshBuffers.textureCoordinates1] }
+        set { self[MeshBuffers.textureCoordinates1] = newValue }
     }
 
     public var textureCoordinates2: MeshBuffers.TextureCoordinates? {
-        get { self[semantic: MeshBuffers.textureCoordinates2] }
-        set { self[semantic: MeshBuffers.textureCoordinates2] = newValue }
+        get { self[MeshBuffers.textureCoordinates2] }
+        set { self[MeshBuffers.textureCoordinates2] = newValue }
     }
 
     public var textureCoordinates3: MeshBuffers.TextureCoordinates? {
-        get { self[semantic: MeshBuffers.textureCoordinates3] }
-        set { self[semantic: MeshBuffers.textureCoordinates3] = newValue }
+        get { self[MeshBuffers.textureCoordinates3] }
+        set { self[MeshBuffers.textureCoordinates3] = newValue }
     }
 
     public var textureCoordinates4: MeshBuffers.TextureCoordinates? {
-        get { self[semantic: MeshBuffers.textureCoordinates4] }
-        set { self[semantic: MeshBuffers.textureCoordinates4] = newValue }
+        get { self[MeshBuffers.textureCoordinates4] }
+        set { self[MeshBuffers.textureCoordinates4] = newValue }
     }
 
     public var textureCoordinates5: MeshBuffers.TextureCoordinates? {
-        get { self[semantic: MeshBuffers.textureCoordinates5] }
-        set { self[semantic: MeshBuffers.textureCoordinates5] = newValue }
+        get { self[MeshBuffers.textureCoordinates5] }
+        set { self[MeshBuffers.textureCoordinates5] = newValue }
     }
 
     public var textureCoordinates6: MeshBuffers.TextureCoordinates? {
-        get { self[semantic: MeshBuffers.textureCoordinates6] }
-        set { self[semantic: MeshBuffers.textureCoordinates6] = newValue }
+        get { self[MeshBuffers.textureCoordinates6] }
+        set { self[MeshBuffers.textureCoordinates6] = newValue }
     }
 
     public var textureCoordinates7: MeshBuffers.TextureCoordinates? {
-        get { self[semantic: MeshBuffers.textureCoordinates7] }
-        set { self[semantic: MeshBuffers.textureCoordinates7] = newValue }
+        get { self[MeshBuffers.textureCoordinates7] }
+        set { self[MeshBuffers.textureCoordinates7] = newValue }
     }
 
     public var uv2: MeshBuffers.UVs? {
-        get { self[semantic: MeshBuffers.uv2] }
-        set { self[semantic: MeshBuffers.uv2] = newValue }
+        get { self[MeshBuffers.uv2] }
+        set { self[MeshBuffers.uv2] = newValue }
     }
 
     public var uv3: MeshBuffers.UVs? {
-        get { self[semantic: MeshBuffers.uv3] }
-        set { self[semantic: MeshBuffers.uv3] = newValue }
+        get { self[MeshBuffers.uv3] }
+        set { self[MeshBuffers.uv3] = newValue }
     }
 
     public var uv4: MeshBuffers.UVs? {
-        get { self[semantic: MeshBuffers.uv4] }
-        set { self[semantic: MeshBuffers.uv4] = newValue }
+        get { self[MeshBuffers.uv4] }
+        set { self[MeshBuffers.uv4] = newValue }
     }
 
     public var uv5: MeshBuffers.UVs? {
-        get { self[semantic: MeshBuffers.uv5] }
-        set { self[semantic: MeshBuffers.uv5] = newValue }
+        get { self[MeshBuffers.uv5] }
+        set { self[MeshBuffers.uv5] = newValue }
     }
 
     public var uv6: MeshBuffers.UVs? {
-        get { self[semantic: MeshBuffers.uv6] }
-        set { self[semantic: MeshBuffers.uv6] = newValue }
+        get { self[MeshBuffers.uv6] }
+        set { self[MeshBuffers.uv6] = newValue }
     }
 
     public var uv7: MeshBuffers.UVs? {
-        get { self[semantic: MeshBuffers.uv7] }
-        set { self[semantic: MeshBuffers.uv7] = newValue }
+        get { self[MeshBuffers.uv7] }
+        set { self[MeshBuffers.uv7] = newValue }
     }
 }
 
 @available(macOS 15.0, *)
 extension MeshBufferContainer {
     public func blendShapeOffsets(named: String) -> MeshBuffers.BlendShapeOffsets? {
-        self[semantic: MeshBuffers.blendShapeOffsets(named: named)]
+        self[MeshBuffers.blendShapeOffsets(named: named)]
     }
 
     public mutating func setBlendShapeOffsets(named: String, buffer: MeshBuffers.BlendShapeOffsets?) {
-        self[semantic: MeshBuffers.blendShapeOffsets(named: named)] = buffer
+        self[MeshBuffers.blendShapeOffsets(named: named)] = buffer
     }
 
     public var blendShapeNames: [String] {
@@ -1025,8 +1025,8 @@ extension MeshResource {
         }
 
         public var triangleIndices: MeshBuffers.TriangleIndices? {
-            get { self[semantic: MeshBuffers.triangleIndices] }
-            set { self[semantic: MeshBuffers.triangleIndices] = newValue }
+            get { self[MeshBuffers.triangleIndices] }
+            set { self[MeshBuffers.triangleIndices] = newValue }
         }
 
         public var buffers: [MeshBuffers.Identifier: AnyMeshBuffer] { _buffers }
