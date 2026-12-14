@@ -210,8 +210,17 @@ typedef NS_ENUM(NSInteger, NSDraggingContext) {
 @protocol NSDraggingSource <NSObject>
 - (NSDragOperation)draggingSession:(NSDraggingSession *)session sourceOperationMaskForDraggingContext:(NSDraggingContext)context;
 @optional
+- (void)draggingSession:(NSDraggingSession *)session willBeginAtPoint:(NSPoint)screenPoint;
 - (void)draggingSession:(NSDraggingSession *)session movedToPoint:(NSPoint)screenPoint;
 - (void)draggingSession:(NSDraggingSession *)session endedAtPoint:(NSPoint)screenPoint operation:(NSDragOperation)operation;
+@end
+/* validação de menus e botões (NSHostingView: NSUserInterfaceValidations) */
+@protocol NSValidatedUserInterfaceItem
+@property (readonly, nullable) SEL action;
+@property (readonly) NSInteger tag;
+@end
+@protocol NSUserInterfaceValidations
+- (BOOL)validateUserInterfaceItem:(id <NSValidatedUserInterfaceItem>)item __attribute__((swift_name("validateUserInterfaceItem(_:)")));
 @end
 @interface NSDraggingItem : NSObject
 - (instancetype)initWithPasteboardWriter:(id<NSPasteboardWriting>)pasteboardWriter;

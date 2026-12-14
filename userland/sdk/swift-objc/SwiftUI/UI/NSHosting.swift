@@ -105,7 +105,7 @@ final class _MOSHostingState {
 
 /// Uma view do AppKit que mostra uma hierarquia de views do SwiftUI.
 @available(macOS 10.15, *)
-open class NSHostingView<Content>: NSView where Content: View {
+open class NSHostingView<Content>: NSView, NSUserInterfaceValidations, NSDraggingSource where Content: View {
     private let _mosState = _MOSHostingState()
     private var _rootView: Content
     /// atualiza o host já criado: tamanho novo e raiz nova, sem recriar o grafo
@@ -159,6 +159,42 @@ open class NSHostingView<Content>: NSView where Content: View {
         _mosState.attach(to: self)
         register(forDraggedTypes: _MOSPasteboardArrasto.tiposRegistrados)
     }
+
+    // MARK: membros públicos do NSHostingView do SDK
+
+    /// A configuração do renderizador. O mOS desenha sempre pelo mesmo caminho; o valor fica guardado para quem o ler.
+    @available(macOS 11.0, *)
+    public final var _rendererConfiguration = _RendererConfiguration()
+    /// O objeto do renderizador da Apple (a camada do RenderBox); o mOS não tem um.
+    @available(macOS 11.0, *)
+    public final var _rendererObject: AnyObject? { nil }
+
+    /// O centro vertical da primeira linha de texto, para alinhar com outras views; nil enquanto o mOS não o mede.
+    open var firstTextLineCenter: CGFloat? { nil }
+
+    /// Habilita os itens de menu e da barra (NSUserInterfaceValidations): o mOS não liga os Commands do SwiftUI à
+    /// validação, então um item que chega até aqui fica habilitado se a view responde à ação.
+    @objc public func validateUserInterfaceItem(_ item: any NSValidatedUserInterfaceItem) -> Bool {
+        guard let acao = item.action else { return true }
+        return responds(to: acao)
+    }
+
+    // fonte de arrasto (NSDraggingSource), como a _MOSFonteArrasto de MOSDragDrop.swift: tudo dentro do app,
+    // copiar e mover para fora
+    @objc public func draggingSession(_ session: NSDraggingSession, sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
+        context == .withinApplication ? .every : [.copy, .move]
+    }
+    @objc public func draggingSession(_ session: NSDraggingSession, willBeginAt screenPoint: NSPoint) {}
+    @objc public func draggingSession(_ session: NSDraggingSession, movedTo screenPoint: NSPoint) {}
+    @objc public func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint, operation: NSDragOperation) {
+        _MOSHostingState.renderAll()
+    }
+
+    /// Desenha de novo agora (os testes de desempenho da Apple chamam com o intervalo de um quadro).
+    public func _renderForTest(interval: Double) { _mosState.renderNow() }
+    public func _renderAsyncForTest(interval: Double) -> Bool { _mosState.renderNow(); return true }
+    /// Os dados de depuração da árvore de views; o mOS não os coleta.
+    public final func _viewDebugData() -> [_ViewDebug.Data] { [] }
 
     /// Invertida como no SwiftUI da Apple (origem no topo). O setter existe porque o SDK o declara; o mOS guarda o valor.
     private var _mosInvertida = true
