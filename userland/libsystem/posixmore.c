@@ -76,9 +76,6 @@ size_t wcsxfrm(wchar_t_ *d, const wchar_t_ *s, size_t n) {
     return len;
 }
 /* wcsxfrm_l fica em vscode_libc.c (chama este wcsxfrm) */
-/* duplocale: o mOS tem um locale "C" único; devolve o mesmo objeto */
-void *newlocale(int mask, const char *name, void *base);
-void *duplocale(void *l) { (void)l; return newlocale(0, "C", 0); }
 wchar_t_ *wcsdup(const wchar_t_ *s) {
     size_t n = 0;
     while (s[n]) n++;
@@ -132,45 +129,7 @@ size_t wcstombs(char *dst, const wchar_t_ *src, size_t len) { const wchar_t_ *s 
 
 /* classes de wctype: só ASCII é classificado; acima de 0x7F letras contam como alpha/print */
 
-/* ------------------------------------------------------------ locale (só "C" com UTF-8) */
-typedef struct {
-    char *decimal_point, *thousands_sep, *grouping, *int_curr_symbol, *currency_symbol, *mon_decimal_point,
-         *mon_thousands_sep, *mon_grouping, *positive_sign, *negative_sign;
-    char int_frac_digits, frac_digits, p_cs_precedes, p_sep_by_space, n_cs_precedes, n_sep_by_space,
-         p_sign_posn, n_sign_posn, int_p_cs_precedes, int_n_cs_precedes, int_p_sep_by_space,
-         int_n_sep_by_space, int_p_sign_posn, int_n_sign_posn;
-} mac_lconv_t;
-mac_lconv_t *localeconv(void) {
-    static mac_lconv_t c = {".", "", "", "", "", "", "", "", "", "",
-                            127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127, 127};
-    static mac_lconv_t en = {".", ",", "\3", "", "$", ".", ",", "\3", "", "-",
-                             2, 2, 1, 0, 1, 0, 1, 1, 1, 1, 1, 0, 1, 1};
-    static mac_lconv_t pt = {",", ".", "\3", "", "R$", ",", ".", "\3", "", "-",
-                             2, 2, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1};
-    const char *id = cx_locale_id();
-    if (id[0] == 'e') return &en;
-    if (id[0] == 'p') return &pt;
-    return &c;
-}
-static int cx_locale_obj;
-void *newlocale(int mask, const char *name, void *base) { (void)mask; (void)name; (void)base; return &cx_locale_obj; }
-void freelocale(void *l) { (void)l; }
-void *uselocale(void *l) { (void)l; return (void *)-1; }               /* LC_GLOBAL_LOCALE */
-const char *querylocale(int mask, void *l) { (void)mask; (void)l; return cx_locale_id(); }
-/* nl_item do macOS: CODESET 0, D_T_FMT 1, D_FMT 2, T_FMT 3, RADIXCHAR 50, THOUSEP 51, YESEXPR 52, NOEXPR 53 */
-char *nl_langinfo(int item) {
-    switch (item) {
-    case 0: return "UTF-8";
-    case 1: return "%a %b %e %H:%M:%S %Y";
-    case 2: return "%m/%d/%y";
-    case 3: return "%H:%M:%S";
-    case 50: return cx_locale_id()[0] == 'p' ? "," : ".";
-    case 51: return cx_locale_id()[0] == 'e' ? "," : cx_locale_id()[0] == 'p' ? "." : "";
-    case 52: return "^[yY]";
-    case 53: return "^[nN]";
-    }
-    return "";
-}
+/* ------------------------------------------------------------ locale: libc_locale.c */
 
 /* ------------------------------------------------------------ matemática */
 typedef struct { long long quot, rem; } cx_imaxdiv_t;

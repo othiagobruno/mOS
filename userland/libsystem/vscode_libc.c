@@ -893,7 +893,7 @@ int wctob(wchar_t_ c);
 void *localeconv(void);
 wchar_t_ btowc_l(int c, void *loc) { (void)loc; return btowc(c); }
 int wctob_l(wchar_t_ c, void *loc) { (void)loc; return wctob(c); }
-void *localeconv_l(void *loc) { (void)loc; return localeconv(); }
+/* localeconv_l: libc_locale.c */
 int strcoll_l(const char *a, const char *b, void *loc) { (void)loc; return strcoll(a, b); }
 size_t strxfrm_l(char *d, const char *s, size_t n, void *loc) { (void)loc; return strxfrm(d, s, n); }
 int wcscoll_l(const wchar_t_ *a, const wchar_t_ *b, void *loc) { (void)loc; return wcscoll(a, b); }

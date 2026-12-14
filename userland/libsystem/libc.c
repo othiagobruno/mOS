@@ -1485,27 +1485,7 @@ const char *cx_locale_id(void) {
     memcpy(id, en ? "en_US" : "pt_BR", 6);
     return id;
 }
-static char locale_full[24] = "pt_BR.UTF-8";
-static void locale_store(const char *tag) {
-    size_t n = strlen(tag);
-    if (n > 12) n = 12;
-    memcpy(locale_full, tag, n);
-    if (strcmp(tag, "C") == 0) locale_full[n] = 0;
-    else memcpy(locale_full + n, ".UTF-8", 7);
-}
-static const char *locale_tag_of(const char *loc) {
-    if (!loc || !loc[0]) return cx_locale_id();
-    if (!strcmp(loc, "C") || !strcmp(loc, "POSIX")) return "C";
-    if (loc[0] == 'e' || loc[0] == 'E') return "en_US";
-    if (loc[0] == 'p' || loc[0] == 'P') return "pt_BR";
-    return cx_locale_id();
-}
-char *setlocale(int cat, const char *loc) {
-    (void)cat;
-    if (loc) locale_store(locale_tag_of(loc));
-    else locale_store(cx_locale_id());
-    return locale_full;
-}
+/* setlocale/localeconv/nl_langinfo e o xlocale: libc_locale.c (o processo começa em "C", como no macOS) */
 
 /* stat do macOS ($INODE64): 144 bytes */
 typedef struct {

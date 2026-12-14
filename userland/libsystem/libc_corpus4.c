@@ -347,7 +347,7 @@ int printf_l(void *l, const char *fmt, ...) { (void)l; va_list ap; va_start(ap, 
 /* sprintf: o destino não tem tamanho; o macOS também escreve sem limite */
 int vsprintf_l(char *b, void *l, const char *fmt, va_list ap) { (void)l; return vsnprintf(b, (size_t)1 << 30, fmt, ap); }
 int sprintf_l(char *b, void *l, const char *fmt, ...) { (void)l; va_list ap; va_start(ap, fmt); int r = vsnprintf(b, (size_t)1 << 30, fmt, ap); va_end(ap); return r; }
-char *nl_langinfo_l(int item, void *l) { (void)l; return nl_langinfo(item); }
+/* nl_langinfo_l: libc_locale.c */
 /* strfmon: locale C (sem símbolo de moeda, ponto decimal, sem agrupamento). %n e %i com largura, .precisão, '-' e
  * '!' (sem símbolo, que no locale C já não há) e %%. */
 static long fmon(char *s, size_t max, const char *fmt, va_list ap) {
