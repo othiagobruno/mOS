@@ -884,7 +884,9 @@ static void box_rect(box_t *b, node_t *n, rect_acc *r, int depth, int ox, int oy
 
 static void ensure_layout(js_page_t *p) {
     doc_t *d = p->doc;
-    if ((d->need_layout || d->need_style) && d->layout_w > 0) doc_layout(d, d->layout_w, d->vh, d->zoom);
+    /* antes do primeiro layout (script durante a carga) vale a largura da página: o navegador calcula o estilo na hora */
+    int w = d->layout_w > 0 ? d->layout_w : p->vw;
+    if ((d->need_layout || d->need_style || !d->rootbox) && w > 0) doc_layout(d, w, d->vh ? d->vh : p->vh, d->zoom > 0 ? d->zoom : 1.0f);
 }
 
 static rect_acc node_rect(js_page_t *p, node_t *n) {
@@ -2425,6 +2427,193 @@ static int node_set(jsobj *o, jsstr *k, jsv v) {
     return 0;
 }
 
+/* ---------------------------------------------------------------- getComputedStyle (CSSOM 9: valor resolvido) */
+static box_t *find_box(box_t *b, node_t *n, int depth);
+static void fmt_px(char *b, int cap, float v) {
+    char t[32];
+    snprintf(t, sizeof t, "%.3f", (double)v);
+    int l = (int)strlen(t);
+    while (l > 0 && t[l - 1] == '0') t[--l] = 0;
+    if (l > 0 && t[l - 1] == '.') t[--l] = 0;
+    if (!strcmp(t, "-0")) strcpy(t, "0");
+    snprintf(b, (usize)cap, "%spx", t);
+}
+
+static void fmt_color(char *b, int cap, u32 c) {
+    if (C_A(c) == 255) { snprintf(b, (usize)cap, "rgb(%u, %u, %u)", (c >> 16) & 255, (c >> 8) & 255, c & 255); return; }
+    if (C_A(c) == 0) { snprintf(b, (usize)cap, "rgba(0, 0, 0, 0)"); return; }
+    u32 m = (C_A(c) * 1000 + 127) / 255, m2 = (C_A(c) * 100 + 127) / 255;
+    char a[8];
+    if ((m2 * 255 + 50) / 100 == C_A(c)) snprintf(a, sizeof a, "0.%02u", m2);
+    else snprintf(a, sizeof a, "0.%03u", m);
+    int l = (int)strlen(a);
+    while (l > 2 && a[l - 1] == '0') a[--l] = 0;
+    snprintf(b, (usize)cap, "rgba(%u, %u, %u, %s)", (c >> 16) & 255, (c >> 8) & 255, c & 255, a);
+}
+
+static float root_fs(js_page_t *p) {
+    for (node_t *c = p->doc->root->first; c; c = c->next) if (c->type == N_ELEM && c->st) return c->st->size;
+    return 16;
+}
+
+/* valor em cascata com os comprimentos de cada termo em px e a cor em rgb() (o que os navegadores devolvem) */
+static jsv computed_cascade(js_page_t *p, node_t *n, const char *prop) {
+    char v[1024];
+    float vw = (float)(p->vw ? p->vw : 1024), vh = (float)(p->vh ? p->vh : 640);
+    css_cascaded(n, p->doc->sheet, prop, v, sizeof v, vw, vh);
+    if (prop[0] == '-' && prop[1] == '-') {   /* personalizada: o texto como está, sem espaços nas pontas */
+        const char *s = v;
+        while (isspace((u8)*s)) s++;
+        int l = (int)strlen(s);
+        while (l > 0 && isspace((u8)s[l - 1])) l--;
+        return jv_str(js_strn(s, l));
+    }
+    u32 col;
+    if (v[0] && strcasecmp(v, "transparent") && css_color(v, &col)) { char b[48]; fmt_color(b, sizeof b, col); return jv_str(js_strz(b)); }
+    if (!strcasecmp(v, "currentcolor") && n->st) { char b[48]; fmt_color(b, sizeof b, n->st->color); return jv_str(js_strz(b)); }
+    if (!strcasecmp(v, "transparent")) return jv_str(js_strz("rgba(0, 0, 0, 0)"));
+    float fs = n->st ? n->st->size : 16, rfs = root_fs(p);
+    sbuf_t sb = {0};
+    const char *q = v;
+    while (*q) {
+        if (isspace((u8)*q) || *q == ',' || *q == '/') { sb_putc(&sb, *q++); continue; }
+        const char *s = q;
+        int lvl = 0;
+        while (*q && (lvl || !(isspace((u8)*q) || *q == ',' || *q == '/'))) { if (*q == '(') lvl++; else if (*q == ')') lvl--; q++; }
+        char t[96];
+        int tl = (int)(q - s);
+        float px;
+        bool unit = tl > 0 && tl < (int)sizeof t && isalpha((u8)s[tl - 1]) && (isdigit((u8)s[0]) || s[0] == '.' || s[0] == '-');
+        if (unit) { memcpy(t, s, (usize)tl); t[tl] = 0; }
+        if (unit && css_len_px(t, fs, rfs, vw, vh, &px)) { fmt_px(t, sizeof t, px); sb_puts(&sb, t); }
+        else if (tl > 1 && (s[0] == '.' || (s[0] == '-' && s[1] == '.'))) {   /* .5 -> 0.5 (serialização de <number>) */
+            if (s[0] == '-') { sb_puts(&sb, "-0"); sb_putn(&sb, s + 1, tl - 1); }
+            else { sb_putc(&sb, '0'); sb_putn(&sb, s, tl); }
+        } else sb_putn(&sb, s, tl);
+    }
+    /* sombras: a cor de cada sombra vai para a frente, em rgb() (ordem canônica de box-shadow/text-shadow) */
+    if ((!strcmp(prop, "text-shadow") || !strcmp(prop, "box-shadow")) && sb.p && strcasecmp(sb.p, "none")) {
+        sbuf_t o = {0};
+        const char *q2 = sb.p;
+        while (*q2) {
+            const char *ie = q2;
+            int lvl = 0;
+            while (*ie && (lvl || *ie != ',')) { if (*ie == '(') lvl++; else if (*ie == ')') lvl--; ie++; }
+            char colb[48] = "";
+            sbuf_t rest = {0};
+            for (const char *a = q2; a < ie;) {
+                while (a < ie && isspace((u8)*a)) a++;
+                if (a >= ie) break;
+                const char *s = a;
+                int l2 = 0;
+                while (a < ie && (l2 || !isspace((u8)*a))) { if (*a == '(') l2++; else if (*a == ')') l2--; a++; }
+                char t[96];
+                int tl = (int)(a - s);
+                snprintf(t, sizeof t, "%.*s", tl < 95 ? tl : 95, s);
+                u32 cc;
+                if (!colb[0] && !isdigit((u8)t[0]) && t[0] != '-' && t[0] != '.' && strcasecmp(t, "inset") && css_color(t, &cc)) fmt_color(colb, sizeof colb, cc);
+                else { if (rest.len) sb_putc(&rest, ' '); sb_puts(&rest, t); }
+            }
+            if (!colb[0]) fmt_color(colb, sizeof colb, n->st ? n->st->color : 0xFF000000u);
+            if (o.len) sb_puts(&o, ", ");
+            sb_puts(&o, colb);
+            if (rest.len) { sb_putc(&o, ' '); sb_putn(&o, rest.p, rest.len); }
+            sb_free(&rest);
+            q2 = *ie ? ie + 1 : ie;
+        }
+        sb_free(&sb);
+        sb = o;
+    }
+    jsv r = jv_str(js_strn(sb.p ? sb.p : "", sb.len));
+    sb_free(&sb);
+    return r;
+}
+
+static jsv computed_get(js_page_t *p, node_t *n, const char *prop) {
+    style_t *st = n->st;
+    char b[64];
+    if (!strcmp(prop, "display")) {
+        static const char *dn[] = {"inline", "block", "inline-block", "list-item", "none", "table", "inline-table", "table-row-group", "table-row", "table-cell", "table-caption", "table-column"};
+        if (st && st->display != D_NONE && st->contents) return jv_str(js_strz("contents"));
+        if (st && (st->grid || st->flex) && (st->display == D_BLOCK || st->display == D_INLINE_BLOCK))
+            return jv_str(js_strz(st->display == D_INLINE_BLOCK ? (st->grid ? "inline-grid" : "inline-flex") : (st->grid ? "grid" : "flex")));
+        return jv_str(js_strz(st && st->display < ARRAY_LEN(dn) ? dn[st->display] : "inline"));
+    }
+    if (!st) return computed_cascade(p, n, prop);
+    if (!strcmp(prop, "color")) { fmt_color(b, sizeof b, st->color); return jv_str(js_strz(b)); }
+    if (!strcmp(prop, "background-color")) { fmt_color(b, sizeof b, st->bg); return jv_str(js_strz(b)); }
+    if (!strcmp(prop, "font-size")) { fmt_px(b, sizeof b, st->size); return jv_str(js_strz(b)); }
+    if (!strcmp(prop, "font-weight")) {   /* número (CSS Fonts 4, 2.2): normal 400, bold 700; bolder/lighter pela tabela */
+        char v[64];
+        css_cascaded(n, p->doc->sheet, prop, v, sizeof v, 0, 0);
+        static const int wv[] = {400, 500, 600, 700};
+        if (!v[0] || !strcasecmp(v, "normal")) strcpy(v, "400");
+        else if (!strcasecmp(v, "bold")) strcpy(v, "700");
+        else if (!isdigit((u8)v[0])) snprintf(v, sizeof v, "%d", wv[st->weight < 4 ? st->weight : 0]);
+        return jv_str(js_strz(v));
+    }
+    if (!strcmp(prop, "font-style")) return jv_str(js_strz(st->italic ? "italic" : "normal"));
+    if (!strcmp(prop, "position")) {
+        static const char *pn[] = {"static", "relative", "absolute", "fixed", "sticky"};
+        return jv_str(js_strz(st->position < 5 ? pn[st->position] : "static"));
+    }
+    if (!strcmp(prop, "line-height")) {
+        if (st->lh_mode == 0) return jv_str(js_strz("normal"));
+        fmt_px(b, sizeof b, st->lh_mode == 1 ? st->lh * st->size : st->lh);
+        return jv_str(js_strz(b));
+    }
+    if (!strcmp(prop, "box-sizing")) return jv_str(js_strz(st->border_box ? "border-box" : "content-box"));
+    if (!strcmp(prop, "row-gap") || !strcmp(prop, "column-gap")) {
+        float g = prop[0] == 'r' ? st->gap_row : st->gap_col;
+        if (g <= 0 && !st->flex && !st->grid) return jv_str(js_strz("normal"));
+        fmt_px(b, sizeof b, g);
+        return jv_str(js_strz(b));
+    }
+    if (!strncmp(prop, "border-", 7) && strstr(prop, "-color")) {
+        static const char *sd[] = {"top", "right", "bottom", "left"};
+        for (int i = 0; i < 4; i++) if (!strncmp(prop + 7, sd[i], strlen(sd[i])) && !strcmp(prop + 7 + strlen(sd[i]), "-color")) {
+            fmt_color(b, sizeof b, st->bc[i]); return jv_str(js_strz(b));
+        }
+    }
+    /* caixa: margens, paddings, bordas e tamanho são os valores usados do layout */
+    box_t *bx = p->doc->rootbox && st->display != D_NONE ? find_box(p->doc->rootbox, n, 0) : NULL;
+    if (bx) {
+        static const char *sd[] = {"top", "right", "bottom", "left"};
+        for (int i = 0; i < 4; i++) {
+            char nm[40];
+            snprintf(nm, sizeof nm, "margin-%s", sd[i]);
+            if (!strcmp(prop, nm)) { fmt_px(b, sizeof b, bx->m[i]); return jv_str(js_strz(b)); }
+            snprintf(nm, sizeof nm, "padding-%s", sd[i]);
+            if (!strcmp(prop, nm)) { fmt_px(b, sizeof b, bx->p[i]); return jv_str(js_strz(b)); }
+            snprintf(nm, sizeof nm, "border-%s-width", sd[i]);
+            if (!strcmp(prop, nm)) { fmt_px(b, sizeof b, bx->b[i]); return jv_str(js_strz(b)); }
+        }
+        /* left/top de caixa posicionada: o deslocamento usado até o bloco de contenção (CSSOM 9, valor resolvido) */
+        if ((st->position == 2 || st->position == 3) && (!strcmp(prop, "left") || !strcmp(prop, "top"))) {
+            bool l = prop[0] == 'l';
+            float cb = 0;
+            if (st->position == 2)
+                for (node_t *a = n->parent; a && a->type == N_ELEM; a = a->parent)
+                    if (a->st && a->st->position) {
+                        box_t *ab = find_box(p->doc->rootbox, a, 0);
+                        if (ab) cb = l ? ab->x + ab->b[3] : ab->y + ab->b[0];
+                        break;
+                    }
+            if (st->position == 3) cb = l ? 0 : (float)p->scroll;
+            fmt_px(b, sizeof b, (l ? bx->x - bx->m[3] : bx->y - bx->m[0]) - cb);
+            return jv_str(js_strz(b));
+        }
+        if (!strcmp(prop, "width") || !strcmp(prop, "height")) {
+            bool w = prop[0] == 'w';
+            float v = w ? (float)bx->w : (float)bx->h;
+            if (!st->border_box) v -= w ? bx->p[1] + bx->p[3] + bx->b[1] + bx->b[3] : bx->p[0] + bx->p[2] + bx->b[0] + bx->b[2];
+            fmt_px(b, sizeof b, v < 0 ? 0 : v);
+            return jv_str(js_strz(b));
+        }
+    }
+    return computed_cascade(p, n, prop);
+}
+
 static jsv style_obj_get(jsobj *o, jsstr *k, bool *found) {
     node_t *n = o->u.host.node;
     *found = true;
@@ -2437,36 +2626,10 @@ static jsv style_obj_get(jsobj *o, jsstr *k, bool *found) {
     }
     if (js_findprop(o->proto, k, NULL)) { *found = false; return JS_UNDEF; }
     if (o->u.host.extra == JS_TRUE) {
-        /* getComputedStyle: valores mínimos do estilo calculado */
-        style_t *st = n->st;
-        char b[64];
-        if (keyis(k, "display")) {
-            static const char *dn[] = {"inline", "block", "inline-block", "list-item", "none", "table", "inline-table", "table-row-group", "table-row", "table-cell", "table-caption", "table-column"};
-            if (st && st->display != D_NONE && st->contents) return jv_str(js_strz("contents"));
-            /* flex e grid guardam o lado externo em display (block ou inline-block) */
-            if (st && (st->grid || st->flex) && (st->display == D_BLOCK || st->display == D_INLINE_BLOCK))
-                return jv_str(js_strz(st->display == D_INLINE_BLOCK ? (st->grid ? "inline-grid" : "inline-flex") : (st->grid ? "grid" : "flex")));
-            return jv_str(js_strz(st && st->display < ARRAY_LEN(dn) ? dn[st->display] : "inline"));
-        }
-        if (keyis(k, "color") || keyis(k, "backgroundColor")) {
-            u32 c = st ? (keyis(k, "color") ? st->color : st->bg) : 0;
-            if (C_A(c) == 0) return jv_str(js_strz("rgba(0, 0, 0, 0)"));
-            if (C_A(c) == 255) snprintf(b, sizeof b, "rgb(%u, %u, %u)", (c >> 16) & 255, (c >> 8) & 255, c & 255);
-            else {   /* alfa com até 3 casas, sem zeros à direita (como os navegadores) */
-                u32 m = (C_A(c) * 1000 + 127) / 255, m2 = (C_A(c) * 100 + 127) / 255;
-                char a[8];
-                if ((m2 * 255 + 50) / 100 == C_A(c)) snprintf(a, sizeof a, "0.%02u", m2);   /* 2 casas quando bastam */
-                else snprintf(a, sizeof a, "0.%03u", m);
-                int l = (int)strlen(a);
-                while (l > 2 && a[l - 1] == '0') a[--l] = 0;
-                snprintf(b, sizeof b, "rgba(%u, %u, %u, %s)", (c >> 16) & 255, (c >> 8) & 255, c & 255, a);
-            }
-            return jv_str(js_strz(b));
-        }
-        if (keyis(k, "fontSize")) { snprintf(b, sizeof b, "%dpx", st ? (int)(st->size + 0.5f) : 16); return jv_str(js_strz(b)); }
-        if (keyis(k, "visibility")) return jv_str(js_strz("visible"));
-        jsv inl = style_get(n, "");
-        (void)inl;
+        if (keyis(k, "cssFloat")) return computed_get(o->u.host.page, n, "float");
+        char prop[96];
+        camel_to_kebab(k, prop, sizeof prop);
+        return computed_get(o->u.host.page, n, prop);
     }
     char prop[96];
     camel_to_kebab(k, prop, sizeof prop);
@@ -2494,7 +2657,15 @@ NATIVE(style_method) {
     if (!prop) return JS_EXC;
     switch (self->u.nat.magic) {
     case 0: { jsstr *v = js_tostr(ARG(1)); if (!v) return JS_EXC; style_set(o->u.host.page, o->u.host.node, prop->d, v); return JS_UNDEF; }
-    case 1: return style_get(o->u.host.node, prop->d);
+    case 1:
+        if (o->u.host.extra == JS_TRUE) {   /* estilo calculado: o nome vem em kebab-case (ou --nome) */
+            char pn[96];
+            int l = 0;
+            for (const char *q = prop->d; *q && l < 95; q++) pn[l++] = (prop->d[0] == '-' && prop->d[1] == '-') ? *q : (char)tolower((u8)*q);
+            pn[l] = 0;
+            return computed_get(o->u.host.page, o->u.host.node, pn);
+        }
+        return style_get(o->u.host.node, prop->d);
     case 2: { jsv old = style_get(o->u.host.node, prop->d); style_set(o->u.host.page, o->u.host.node, prop->d, A[A_empty]); return old; }
     }
     return JS_UNDEF;

@@ -92,6 +92,9 @@ typedef struct sgroup { spart_t *v; int n; bool neg; struct sgroup *next; } sgro
 
 /* P_CUSTOM: propriedade personalizada (--nome); cname guarda o nome com a caixa original */
 #define P_CUSTOM P_COUNT
+/* P_OTHER: propriedade que o layout não usa (z-index, cursor, transition...): guardada para o CSSOM
+   (getComputedStyle, cssText); cname guarda o nome em minúsculas */
+#define P_OTHER (P_COUNT + 1)
 typedef struct { u16 prop; u8 important; const char *val; const char *cname; } decl_t;
 typedef struct {
     spart_t *parts;
@@ -826,6 +829,7 @@ static int parse_decls(arena_t *a, const char *p, const char *e, decl_t **out) {
             else if (!strcmp(name, "grid-gap")) prop = P_GAP;
             else if (!strcmp(name, "grid-row-gap")) prop = P_ROW_GAP;
             else if (!strcmp(name, "grid-column-gap")) prop = P_COLUMN_GAP;
+            else if (nl > 0 && nl < 39) prop = P_OTHER;
             else continue;
         }
         bool imp = false;
@@ -847,7 +851,7 @@ static int parse_decls(arena_t *a, const char *p, const char *e, decl_t **out) {
         tmp[n].prop = (u16)prop;
         tmp[n].important = imp;
         tmp[n].val = arena_strndup(a, vs, (int)(ve - vs));
-        tmp[n].cname = custom ? arena_strndup(a, ns, (int)(ne - ns)) : NULL;
+        tmp[n].cname = custom ? arena_strndup(a, ns, (int)(ne - ns)) : prop == P_OTHER ? arena_strndup(a, name, nl) : NULL;
         n++;
     }
     if (!n) { *out = NULL; if (tmp != stk) kfree(tmp); return 0; }
@@ -3232,7 +3236,7 @@ static void apply_phase(sctx_t *S, node_t *n, style_t *st, const style_t *ps, ru
         rule_t *r = m[i];
         for (int k = 0; k < r->ndecls; k++) {
             decl_t *d = &r->decls[k];
-            if (d->important != important || d->prop == P_CUSTOM) continue;
+            if (d->important != important || d->prop >= P_CUSTOM) continue;
             bool is_font = d->prop == P_FONT || d->prop == P_FONT_SIZE;
             if (is_font != font_pass) continue;
             const char *v = decl_value(S, d->prop, d->val);
@@ -3244,7 +3248,7 @@ static void apply_phase(sctx_t *S, node_t *n, style_t *st, const style_t *ps, ru
 
 static void apply_inline(sctx_t *S, decl_t *d, int nd, style_t *st, const style_t *ps, bool important, bool font_pass, extra_t *x) {
     for (int k = 0; k < nd; k++) {
-        if (d[k].important != important || d[k].prop == P_CUSTOM) continue;
+        if (d[k].important != important || d[k].prop >= P_CUSTOM) continue;
         bool is_font = d[k].prop == P_FONT || d[k].prop == P_FONT_SIZE;
         if (is_font != font_pass) continue;
         const char *v = decl_value(S, d[k].prop, d[k].val);
@@ -3807,4 +3811,245 @@ void css_style_tree(node_t *root, sheet_t *ua, sheet_t *author, arena_t *a, floa
     kfree(S.bloom);
     kfree(S.match);
     arena_free(&S.scratch);
+}
+
+/* ============================================================ CSSOM: valor em cascata de uma propriedade */
+static const char *const INHERITED[] = {
+    "color", "font", "font-family", "font-size", "font-style", "font-weight", "font-variant", "font-stretch", "line-height",
+    "letter-spacing", "word-spacing", "text-align", "text-align-last", "text-indent", "text-transform", "text-shadow",
+    "white-space", "visibility", "cursor", "direction", "writing-mode", "list-style", "list-style-type",
+    "list-style-position", "list-style-image", "quotes", "word-break", "overflow-wrap", "word-wrap", "hyphens",
+    "tab-size", "caret-color", "fill", "stroke", "stroke-width", "fill-opacity", "stroke-opacity", "text-rendering",
+    "-webkit-font-smoothing", "font-feature-settings", "font-variation-settings", "font-kerning", "orphans", "widows",
+    "border-collapse", "border-spacing", "empty-cells", "caption-side", "pointer-events", "color-scheme",
+    "accent-color", "text-wrap", "-webkit-text-fill-color", "-webkit-text-stroke", "font-size-adjust",
+};
+static bool prop_inherited(const char *n) {
+    if (n[0] == '-' && n[1] == '-') return true;   /* propriedades personalizadas herdam (CSS Variables 1, 2) */
+    for (u32 i = 0; i < ARRAY_LEN(INHERITED); i++) if (!strcmp(INHERITED[i], n)) return true;
+    return false;
+}
+
+/* valores iniciais das propriedades que o layout não usa (CSS de cada módulo) */
+static const char *initial_other(const char *n) {
+    static const struct { const char *n, *v; } T[] = {
+        {"z-index", "auto"}, {"cursor", "auto"}, {"pointer-events", "auto"}, {"user-select", "auto"},
+        {"transition", "all 0s ease 0s"}, {"transition-property", "all"}, {"transition-duration", "0s"},
+        {"transition-delay", "0s"}, {"transition-timing-function", "ease"}, {"animation-name", "none"},
+        {"animation-duration", "0s"}, {"animation-delay", "0s"}, {"animation-iteration-count", "1"},
+        {"animation-direction", "normal"}, {"animation-fill-mode", "none"}, {"animation-play-state", "running"},
+        {"animation-timing-function", "ease"}, {"letter-spacing", "normal"}, {"word-spacing", "0px"},
+        {"text-shadow", "none"}, {"filter", "none"}, {"backdrop-filter", "none"}, {"mix-blend-mode", "normal"},
+        {"isolation", "auto"}, {"will-change", "auto"}, {"outline-style", "none"}, {"outline-width", "3px"},
+        {"outline-offset", "0px"}, {"resize", "none"}, {"object-fit", "fill"}, {"object-position", "50% 50%"},
+        {"word-break", "normal"}, {"overflow-wrap", "normal"}, {"hyphens", "manual"}, {"tab-size", "8"},
+        {"font-variant", "normal"}, {"font-stretch", "100%"}, {"text-overflow", "clip"}, {"appearance", "none"},
+        {"aspect-ratio", "auto"}, {"contain", "none"}, {"scroll-behavior", "auto"}, {"touch-action", "auto"},
+        {"list-style-position", "outside"}, {"list-style-image", "none"}, {"writing-mode", "horizontal-tb"},
+        {"table-layout", "auto"}, {"empty-cells", "show"}, {"caption-side", "top"}, {"quotes", "auto"},
+        {"color-scheme", "normal"}, {"accent-color", "auto"}, {"caret-color", "auto"}, {"text-rendering", "auto"},
+        {"right", "auto"}, {"bottom", "auto"}, {"clip-path", "none"}, {"rotate", "none"}, {"scale", "none"},
+        {"perspective", "none"}, {"transform-origin", "50% 50%"}, {"columns", "auto"}, {"column-count", "auto"},
+        {"visibility", "visible"}, {"direction", "ltr"}, {"unicode-bidi", "normal"}, {"text-indent", "0px"},
+        {"float", "none"}, {"clear", "none"}, {"content", "normal"}, {"overflow", "visible"},
+    };
+    for (u32 i = 0; i < ARRAY_LEN(T); i++) if (!strcmp(T[i].n, n)) return T[i].v;
+    return NULL;
+}
+
+/* abreviação de 4 lados (margin, padding, border-width/-style/-color, inset) que cobre o nome longo; *side = 0..3 */
+static int side_shorthand(const char *n, int *side) {
+    static const char *sides[] = {"top", "right", "bottom", "left"};
+    static const struct { const char *pre, *suf; int sh; } T[] = {
+        {"margin-", "", P_MARGIN}, {"padding-", "", P_PADDING}, {"border-", "-width", P_BORDER_WIDTH},
+        {"border-", "-style", P_BORDER_STYLE}, {"border-", "-color", P_BORDER_COLOR},
+    };
+    for (u32 t = 0; t < ARRAY_LEN(T); t++) {
+        usize pl = strlen(T[t].pre);
+        if (strncmp(n, T[t].pre, pl)) continue;
+        for (int s = 0; s < 4; s++) {
+            usize sl = strlen(sides[s]);
+            if (!strncmp(n + pl, sides[s], sl) && !strcmp(n + pl + sl, T[t].suf)) { *side = s; return T[t].sh; }
+        }
+    }
+    for (int s = 0; s < 4; s++) if (!strcmp(n, sides[s])) { *side = s; return P_INSET; }
+    return 0;
+}
+
+/* componente "side" de uma abreviação de 1 a 4 valores (CSS Box 4, 2) */
+static bool side_value(const char *v, int side, char *out, int cap) {
+    const char *t[4][2];
+    int k = 0;
+    const char *p = v;
+    while (*p && k < 5) {
+        while (isspace((u8)*p)) p++;
+        if (!*p) break;
+        const char *s = p;
+        int lvl = 0;
+        while (*p && (lvl || !isspace((u8)*p))) { if (*p == '(') lvl++; else if (*p == ')') lvl--; p++; }
+        if (k == 4) return false;
+        t[k][0] = s; t[k][1] = p; k++;
+    }
+    if (!k) return false;
+    static const int pick[5][4] = {{0}, {0, 0, 0, 0}, {0, 1, 0, 1}, {0, 1, 2, 1}, {0, 1, 2, 3}};
+    int i = pick[k][side];
+    snprintf(out, (usize)cap, "%.*s", (int)(t[i][1] - t[i][0]), t[i][0]);
+    return true;
+}
+
+/* variáveis em vigor no nó: as declarações personalizadas da raiz até ele, na ordem da cascata */
+static cvar_t *vars_for(sctx_t *S, node_t *n, int depth) {
+    if (!n || n->type != N_ELEM || depth > 200) return NULL;
+    cvar_t *vl = vars_for(S, n->parent, depth + 1);
+    int nu = collect(S->ua, n, S->match, S->maxmatch / 4, NULL, 0);
+    int na = collect(S->author, n, S->match + nu, S->maxmatch - nu, NULL, 0);
+    decl_t *sd = NULL;
+    int nsd = 0;
+    const char *sattr = node_attr(n, "style");
+    if (sattr && *sattr) nsd = parse_decls(&S->scratch, sattr, sattr + strlen(sattr), &sd);
+    vl = cvar_rules(S, vl, S->match, nu, false);
+    vl = cvar_rules(S, vl, S->match + nu, na, false);
+    vl = cvar_push(S, vl, sd, nsd, false);
+    vl = cvar_rules(S, vl, S->match + nu, na, true);
+    vl = cvar_push(S, vl, sd, nsd, true);
+    return vl;
+}
+
+/* a declaração que vence para "name" no nó (sem herança); NULL se nenhuma */
+static const char *winning_decl(sctx_t *S, node_t *n, const char *name, int pid, int shp, int *won_sh, const char *shname) {
+    int nu = collect(S->ua, n, S->match, S->maxmatch / 4, NULL, 0);
+    int na = collect(S->author, n, S->match + nu, S->maxmatch - nu, NULL, 0);
+    decl_t *sd = NULL;
+    int nsd = 0;
+    const char *sattr = node_attr(n, "style");
+    if (sattr && *sattr) nsd = parse_decls(&S->scratch, sattr, sattr + strlen(sattr), &sd);
+    const char *win = NULL;
+    bool custom = name[0] == '-' && name[1] == '-';
+    for (int imp = 0; imp < 2; imp++) {
+        /* ordem: agente normal, autor, inline; depois !important de autor e inline (o do agente fica de fora) */
+        for (int src = 0; src < 3; src++) {
+            if (imp && src == 0) continue;
+            int cnt = src == 2 ? 1 : src == 0 ? nu : na;
+            for (int i = 0; i < cnt; i++) {
+                decl_t *d = src == 2 ? sd : (src == 0 ? S->match[i] : S->match[nu + i])->decls;
+                int nd = src == 2 ? nsd : (src == 0 ? S->match[i] : S->match[nu + i])->ndecls;
+                for (int k = 0; k < nd; k++) {
+                    if (d[k].important != imp) continue;
+                    bool hit;
+                    if (custom) hit = d[k].prop == P_CUSTOM && !strcmp(d[k].cname, name);
+                    else if (pid) hit = d[k].prop == pid || (shp && d[k].prop == shp);
+                    else hit = d[k].prop == P_OTHER && (!strcmp(d[k].cname, name) || (shname && !strcmp(d[k].cname, shname)));
+                    if (hit) { win = d[k].val; *won_sh = (shp && d[k].prop == shp) || (shname && d[k].prop == P_OTHER && !strcmp(d[k].cname, shname)); }
+                }
+            }
+        }
+    }
+    return win;
+}
+
+static bool strchr_n(const char *s, int n, char c) { for (int i = 0; i < n; i++) if (s[i] == c) return true; return false; }
+
+/* transition: lista de "propriedade duração função atraso" (CSS Transitions 1, 2.5); devolve o componente pedido de
+   cada item, separados por vírgula */
+static bool transition_part(const char *v, const char *which, char *out, int cap) {
+    sbuf_t b = {0};
+    const char *p = v;
+    while (*p) {
+        const char *ie = p;
+        int lvl = 0;
+        while (*ie && (lvl || *ie != ',')) { if (*ie == '(') lvl++; else if (*ie == ')') lvl--; ie++; }
+        char prop[64] = "all", dur[24] = "0s", del[24] = "0s", fn[96] = "ease";
+        int ntime = 0;
+        for (const char *q = p; q < ie;) {
+            while (q < ie && isspace((u8)*q)) q++;
+            if (q >= ie) break;
+            const char *s = q;
+            int l2 = 0;
+            while (q < ie && (l2 || !isspace((u8)*q))) { if (*q == '(') l2++; else if (*q == ')') l2--; q++; }
+            int tl = (int)(q - s);
+            bool time = tl > 1 && (isdigit((u8)s[0]) || s[0] == '.') && (s[tl - 1] == 's');
+            if (time) { snprintf(ntime++ ? del : dur, 24, "%.*s", tl, s); continue; }
+            if (strchr_n(s, tl, '(') || !strncasecmp(s, "ease", 4) || !strncasecmp(s, "linear", 6) || !strncasecmp(s, "step-", 5))
+                snprintf(fn, sizeof fn, "%.*s", tl, s);
+            else snprintf(prop, sizeof prop, "%.*s", tl, s);
+        }
+        /* tempo: "200ms" vira "0.2s", como os navegadores serializam */
+        char *t = !strcmp(which, "transition-duration") ? dur : !strcmp(which, "transition-delay") ? del : NULL;
+        if (t && strlen(t) > 2 && !strcmp(t + strlen(t) - 2, "ms")) {
+            const char *q = t;
+            bool ok;
+            float ms = parse_num(&q, &ok);
+            char z[32];
+            snprintf(z, sizeof z, "%.3f", (double)(ms / 1000));
+            int zl = (int)strlen(z);
+            while (zl > 0 && z[zl - 1] == '0') z[--zl] = 0;
+            if (zl > 0 && z[zl - 1] == '.') z[--zl] = 0;
+            snprintf(t, 24, "%ss", z);
+        } else if (t && t[0] == '.') { char z[24]; snprintf(z, sizeof z, "0%s", t); strcpy(t, z); }
+        if (b.len) sb_puts(&b, ", ");
+        sb_puts(&b, !strcmp(which, "transition-property") ? prop : !strcmp(which, "transition-timing-function") ? fn : t ? t : "");
+        p = *ie ? ie + 1 : ie;
+    }
+    snprintf(out, (usize)cap, "%s", b.p ? b.p : "");
+    sb_free(&b);
+    return true;
+}
+
+static bool cascaded_rec(sctx_t *S, node_t *n, const char *name, char *out, int cap, int depth) {
+    if (!n || n->type != N_ELEM || depth > 200) return false;
+    int side = 0, shp = side_shorthand(name, &side), sh = 0;
+    int pid = name[0] == '-' && name[1] == '-' ? 0 : prop_lookup(name);
+    const char *shname = !strncmp(name, "transition-", 11) ? "transition" : NULL;
+    const char *v = winning_decl(S, n, name, pid, shp, &sh, shname);
+    bool inh = prop_inherited(name);
+    if (v) {
+        S->vars = vars_for(S, n, 0);
+        const char *r = var_subst(S, S->vars, v, 0);
+        if (!r || !strcasecmp(r, "unset") || !strcasecmp(r, "revert") || !strcasecmp(r, "revert-layer")) {
+            if (!inh) return false;
+            return cascaded_rec(S, n->parent, name, out, cap, depth + 1);
+        }
+        if (!strcasecmp(r, "initial")) return false;
+        if (!strcasecmp(r, "inherit")) return cascaded_rec(S, n->parent, name, out, cap, depth + 1);
+        if (sh && shname) return transition_part(r, name, out, cap);
+        if (sh) return side_value(r, side, out, cap);
+        snprintf(out, (usize)cap, "%s", r);
+        return true;
+    }
+    if (inh) return cascaded_rec(S, n->parent, name, out, cap, depth + 1);
+    return false;
+}
+
+int css_cascaded(node_t *n, sheet_t *author, const char *name, char *out, int cap, float vw, float vh) {
+    out[0] = 0;
+    if (!n || n->type != N_ELEM) return 0;
+    sctx_t S = {0};
+    S.ua = css_ua_sheet();
+    S.author = author;
+    S.c.zoom = 1;
+    S.c.vw = (int)vw;
+    S.c.vh = (int)vh;
+    S.maxmatch = 512;
+    S.match = kmalloc(sizeof(rule_t *) * (usize)S.maxmatch);
+    if (!S.match) return 0;
+    bool ok = cascaded_rec(&S, n, name, out, cap, 0);
+    if (!ok) {
+        const char *iv = name[0] == '-' && name[1] == '-' ? "" : initial_other(name);
+        if (!iv) { int pid = prop_lookup(name); iv = pid ? unset_value(pid) : ""; if (!strcmp(iv, "inherit")) iv = ""; }
+        snprintf(out, (usize)cap, "%s", iv);
+    }
+    kfree(S.match);
+    arena_free(&S.scratch);
+    return ok ? 1 : 0;
+}
+
+/* comprimento simples (número + unidade absoluta ou relativa à fonte/janela) em px; false se não é um */
+bool css_len_px(const char *v, float fs, float rootfs, float vw, float vh, float *px) {
+    lctx_t c = {0};
+    c.fs = fs; c.rootfs = rootfs; c.zoom = 1; c.vw = (int)vw; c.vh = (int)vh;
+    len_t L;
+    if (!strcmp(v, "0")) { *px = 0; return true; }
+    if (!parse_len(v, &c, &L, true) || L.u != U_PX) return false;
+    *px = L.v;
+    return true;
 }

@@ -191,6 +191,9 @@ void     css_style_tree(node_t *root, sheet_t *ua, sheet_t *author, arena_t *a, 
 sheet_t *css_ua_sheet(void);
 bool     css_color(const char *s, u32 *out);
 bool     css_media_ok(const char *query, int viewport_w);          /* NULL ou vazio = vale */
+/* CSSOM: valor em cascata (regras, inline, !important, var(), herança; senão o inicial) de uma propriedade */
+int      css_cascaded(node_t *n, sheet_t *author, const char *name, char *out, int cap, float vw, float vh);
+bool     css_len_px(const char *v, float fs, float rootfs, float vw, float vh, float *px);
 /* imagem a carregar para um <img>: <picture><source type/media/srcset>, srcset (x e w) e src; NULL se nenhuma */
 const char *img_pick_src(node_t *img, int viewport_w, float dpr, char *buf, int cap);
 
