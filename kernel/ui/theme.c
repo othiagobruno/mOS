@@ -153,11 +153,13 @@ void theme_set(bool dark, int accent) {
      * nenhuma na barra lateral (quase opaca; a franja só sujaria o texto) */
     /* vidro líquido (macOS 26/27): menos fosco que antes, lente convexa na borda (refract/bezel), brilho especular
      * fino e vidro adaptativo (último campo) puxando o fundo para o lado da tinta, para o texto continuar legível */
+    /* tintas pelos materiais do kit do macOS 27 (Materials): regular = Medium (#F6F6F6 60% / preto 29%), espesso =
+     * Thick (#F6F6F6 72% / preto 40%), barra lateral = Ultrathick (#ECECEC 88% / preto 50%) */
     /*                    blur sat   tint                                   refr bezel rim sheen op chroma adapt */
-    G[GLASS_REGULAR] = (glass_t){14, 330, dark ? RGBA(30, 30, 34, 128) : RGBA(250, 250, 252, 150), 10, 16, 190, 18, 0, 0.8f, 0.5f};
+    G[GLASS_REGULAR] = (glass_t){14, 330, dark ? RGBA(0, 0, 0, 74) : RGBA(246, 246, 246, 153), 10, 16, 190, 18, 0, 0.8f, 0.5f};
     G[GLASS_CLEAR]   = (glass_t){6, 340, dark ? RGBA(255, 255, 255, 26) : RGBA(255, 255, 255, 70), 12, 18, 200, 20, 0, 1.0f, 0.5f};
-    G[GLASS_THICK]   = (glass_t){20, 300, dark ? RGBA(40, 40, 44, 190) : RGBA(250, 250, 252, 208), 8, 14, 180, 22, 0, 0.5f, 0.4f};
-    G[GLASS_SIDEBAR] = (glass_t){20, 300, dark ? RGBA(38, 38, 40, 236) : RGBA(246, 246, 248, 236), 3, 10, 70, 6, 0, 0};
+    G[GLASS_THICK]   = (glass_t){20, 300, dark ? RGBA(0, 0, 0, 102) : RGBA(246, 246, 246, 184), 8, 14, 180, 22, 0, 0.5f, 0.4f};
+    G[GLASS_SIDEBAR] = (glass_t){20, 300, dark ? RGBA(0, 0, 0, 128) : RGBA(236, 236, 236, 224), 3, 10, 70, 6, 0, 0};
     G[GLASS_CONTROL] = (glass_t){6, 350, dark ? RGBA(60, 60, 66, 80) : RGBA(255, 255, 255, 100), 10, 14, 220, 26, 0, 1.0f, 0.5f};
     /* widgets da mesa (como no macOS): vidro fosco plano nos dois temas, sem lente, sem borda acesa, sem brilho
      * e sem aberração; só um véu cinza bem desfocado (mais escuro no tema escuro). Texto branco nos dois. */
