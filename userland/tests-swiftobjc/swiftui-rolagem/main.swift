@@ -158,5 +158,43 @@ check(InterfaceIdiom.phone != .pad && InterfaceIdiom.mac != .macCatalyst, "Inter
 check(idioma == .mac, "InterfaceIdiom: o ambiente de um app AppKit é .mac")
 check(idioma != .pad, "InterfaceIdiom: o ambiente não é .pad")
 
+// LazyLayout_V1: uma pilha vertical preguiçosa. A raiz mede pelo sizeThatFits e põe pelo place do layout. A subview
+// de índice 2 não é posicionada e fica fora da área.
+nonisolated(unsafe) var colocadasPilha: [Int] = []
+nonisolated(unsafe) var medidasPilha: [CGSize] = []
+nonisolated(unsafe) var yPilha: [Int: CGFloat] = [:]
+struct PilhaPreguicosa: LazyLayout_V1 {
+    typealias Cache = Int
+    static var initialCache: Int { 0 }
+    func sizeThatFits(proposedSize: ProposedViewSize, subviews: _LazyLayout_Subviews_V1,
+                      context: _LazyLayout_SizeAndSpacingContext_V1, cache: Int) -> CGSize {
+        var w: CGFloat = 0, h: CGFloat = 0
+        for s in subviews.views(from: 0) { let t = s.sizeThatFits(.unspecified); w = max(w, t.width); h += t.height }
+        medidasPilha.append(CGSize(width: w, height: h))
+        return CGSize(width: w, height: h)
+    }
+    func place(subviews: _LazyLayout_Subviews_V1, context: _LazyLayout_PlacementContext_V1, cache: inout Int,
+               in placements: inout _LazyLayout_Placements_V1) {
+        var y: CGFloat = 0
+        for s in subviews.views(from: 0) where s.index != 2 {
+            if let p = s.place_v2(at: CGPoint(x: 0, y: y), anchor: .topLeading, proposal: .unspecified).value {
+                placements.subviews.append(p); colocadasPilha.append(p.index); yPilha[p.index] = p.position.y
+            }
+            y += s.sizeThatFits(.unspecified).height
+        }
+        cache += 1
+    }
+}
+_ = hospedar("LazyLayout_V1 numa _LazyLayoutRoot_V1",
+                        _VariadicView.Tree(_LazyLayoutRoot_V1(PilhaPreguicosa())) {
+                            Color.red.frame(width: 30, height: 10); Color.blue.frame(width: 20, height: 15)
+                            Color.green.frame(width: 10, height: 5)
+                        })
+check(medidasPilha.contains(CGSize(width: 30, height: 30)), "LazyLayout_V1: a raiz mede pelo sizeThatFits do layout, 30x30 (\(medidasPilha))")
+check(yPilha[0] == 0 && yPilha[1] == 10, "LazyLayout_V1: posições da pilha, y 0 e 10 (\(yPilha))")
+check(colocadasPilha.contains(0) && colocadasPilha.contains(1) && !colocadasPilha.contains(2), "LazyLayout_V1: place põe 0 e 1 (\(colocadasPilha))")
+check(_LazyLayout_Subview_V1.SubviewResult<Int>.cancelled.value == nil && _LazyLayout_Subview_V1.SubviewResult.value(3).value == 3,
+      "LazyLayout_V1: SubviewResult.value")
+
 print("swiftui-rolagem: \(passou)/\(total) ok")
 exit(passou == total ? 0 : 1)

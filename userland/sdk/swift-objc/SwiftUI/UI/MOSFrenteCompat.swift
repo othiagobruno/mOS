@@ -2702,3 +2702,64 @@ extension EnvironmentValues {
     /// esse padrão sai `.nokit`.
     public var interfaceIdiom: InterfaceIdiom { .mac }
 }
+
+// MARK: LazyLayout_V1: a raiz e a medida da subview
+
+/// Os tipos do layout preguiçoso estão em Core/MOSFrenteCompatCore.swift. O `sizeThatFits` da subview fica aqui, numa
+/// extensão do módulo de UI, como no SDK.
+extension _LazyLayout_Subview_V1 {
+    public func sizeThatFits(_ proposal: ProposedViewSize) -> CGSize { _base.sizeThatFits(proposal) }
+}
+
+/// A raiz variádica que põe as views de um `_VariadicView.Tree` sob um `LazyLayout_V1`. As views passam por um `Layout`
+/// comum, que chama o `sizeThatFits` e o `place` do layout preguiçoso e aplica as posições devolvidas.
+public struct _LazyLayoutRoot_V1<L: LazyLayout_V1>: _VariadicView_ViewRoot {
+    public var layout: L
+    public init(_ layout: L) { self.layout = layout }
+
+    public func body(children: _VariadicView.Children) -> some View {
+        _MOSAdaptadorLazyLayout(lazy: layout) { children }
+    }
+}
+
+/// O `Layout` que hospeda um `LazyLayout_V1`. As subviews que o `place` não posiciona ficam fora da área visível, com
+/// proposta zero.
+struct _MOSAdaptadorLazyLayout<L: LazyLayout_V1>: Layout {
+    var lazy: L
+    typealias Cache = L.Cache
+
+    var animatableData: L.AnimatableData {
+        get { lazy.animatableData }
+        set { lazy.animatableData = newValue }
+    }
+
+    func makeCache(subviews: Subviews) -> L.Cache { L.initialCache }
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout L.Cache) -> CGSize {
+        lazy.sizeThatFits(proposedSize: proposal, subviews: _LazyLayout_Subviews_V1(subviews),
+                          context: _LazyLayout_SizeAndSpacingContext_V1(), cache: cache)
+    }
+
+    func spacing(subviews: Subviews, cache: inout L.Cache) -> ViewSpacing {
+        lazy.spacing(subviews: _LazyLayout_Subviews_V1(subviews), context: _LazyLayout_SizeAndSpacingContext_V1(), cache: cache)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout L.Cache) {
+        let area = CGRect(origin: .zero, size: bounds.size)
+        var colocadas = _LazyLayout_Placements_V1(validRect: area)
+        lazy.place(subviews: _LazyLayout_Subviews_V1(subviews),
+                   context: _LazyLayout_PlacementContext_V1(size: bounds.size, visibleRect: area),
+                   cache: &cache, in: &colocadas)
+        var feitas = Set<Int>()
+        for p in colocadas.subviews where p._index >= 0 && p._index < subviews.count && !feitas.contains(p._index) {
+            feitas.insert(p._index)
+            subviews[subviews.startIndex + p._index].place(
+                at: CGPoint(x: bounds.minX + p._position.x, y: bounds.minY + p._position.y),
+                anchor: p._anchor, proposal: p._proposal)
+        }
+        for i in 0..<subviews.count where !feitas.contains(i) {
+            subviews[subviews.startIndex + i].place(at: CGPoint(x: bounds.minX - 100_000, y: bounds.minY - 100_000),
+                                                    anchor: .topLeading, proposal: .zero)
+        }
+    }
+}

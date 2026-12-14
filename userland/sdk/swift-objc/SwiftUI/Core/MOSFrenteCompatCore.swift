@@ -440,3 +440,213 @@ extension ImageRenderer {
         self.init(content: view)
     }
 }
+
+// MARK: LazyLayout_V1
+
+/// O protocolo de layout preguiçoso do SwiftUI (SPI, fora do .tbd do SDK; os apps do sistema o usam por
+/// `_VariadicView.Tree(_LazyLayoutRoot_V1(layout)) { ... }`). O layout mede (`sizeThatFits`) e põe as subviews
+/// (`place`), que se posicionam por `place_v2(at:anchor:proposal:)`. No mOS, o `_LazyLayoutRoot_V1` (em
+/// UI/MOSFrenteCompat.swift) liga o protocolo a um `Layout` comum. Todas as subviews são montadas, e as que o `place` não
+/// posiciona ficam fora da área visível. O layout sai certo, mas a montagem não é preguiçosa. As posições são locais à
+/// área do layout. Os tipos ficam neste módulo porque no SDK o `sizeThatFits` da subview é de uma extensão do módulo
+/// SwiftUI sobre um tipo do SwiftUICore (`$s7SwiftUI22_LazyLayout_Subview_V1VAAE12sizeThatFits...`).
+public protocol LazyLayout_V1: Animatable {
+    associatedtype Cache
+    static var initialCache: Cache { get }
+    static var layoutProperties: _LazyLayout_Properties_V1 { get }
+    func sizeThatFits(proposedSize: ProposedViewSize, subviews: _LazyLayout_Subviews_V1,
+                      context: _LazyLayout_SizeAndSpacingContext_V1, cache: Cache) -> CGSize
+    func spacing(subviews: _LazyLayout_Subviews_V1, context: _LazyLayout_SizeAndSpacingContext_V1, cache: Cache) -> ViewSpacing
+    func place(subviews: _LazyLayout_Subviews_V1, context: _LazyLayout_PlacementContext_V1, cache: inout Cache,
+               in placements: inout _LazyLayout_Placements_V1)
+    func estimatedPlacement(subviews: _LazyLayout_Subviews_V1, context: _LazyLayout_EstimatedPlacementContext_V1,
+                            cache: Cache, in placements: inout _LazyLayout_EstimatedPlacements_V1)
+    func proposeSizes(at index: Int, subviews: _LazyLayout_Subviews_V1, context: _LazyLayout_PlacementContext_V1,
+                      cache: Cache, in sizes: inout _LazyLayout_ProposedSizes_V1)
+    func boundingRect(at index: Int, subviews: _LazyLayout_Subviews_V1, context: _LazyLayout_PlacementContext_V1,
+                      cache: Cache) -> CGRect?
+    func initialPlacement(newIndex: Int, newPlacedSubviews: [_LazyLayout_PlacedSubview_V1],
+                          oldPlacedSubviews: [_LazyLayout_PlacedSubview_V1], wasInsertedToSubviews: Bool,
+                          context: _LazyLayout_PlacementContext_V1, subviews: _LazyLayout_Subviews_V1,
+                          cache: Cache) -> _LazyLayout_Placement_V1
+    func finalPlacement(oldIndex: Int, oldPlacedSubviews: [_LazyLayout_PlacedSubview_V1],
+                        newPlacedSubviews: [_LazyLayout_PlacedSubview_V1], wasRemovedFromSubviews: Bool,
+                        context: _LazyLayout_PlacementContext_V1, subviews: _LazyLayout_Subviews_V1,
+                        cache: Cache) -> _LazyLayout_Placement_V1
+}
+
+/// Propriedades do layout preguiçoso. O mOS não lê nenhuma: monta tudo, sem cabeçalhos fixos.
+public struct _LazyLayout_Properties_V1 {
+    public init() {}
+}
+
+public struct _LazyLayout_SizeAndSpacingContext_V1 {
+    package init() {}
+}
+
+public struct _LazyLayout_PlacementContext_V1 {
+    package var _size: CGSize
+    package var _visibleRect: CGRect
+    package init(size: CGSize, visibleRect: CGRect) { _size = size; _visibleRect = visibleRect }
+    /// O tamanho dado ao layout.
+    public var size: CGSize { _size }
+    /// A parte visível, nas coordenadas do layout (no mOS, a área inteira).
+    public var visibleRect: CGRect { _visibleRect }
+}
+
+public struct _LazyLayout_EstimatedPlacementContext_V1 {
+    package var _visibleRect: CGRect
+    package init(visibleRect: CGRect) { _visibleRect = visibleRect }
+    public var visibleRect: CGRect { _visibleRect }
+}
+
+/// Uma subview posicionada: o índice dela e onde ficou.
+public struct _LazyLayout_PlacedSubview_V1 {
+    package var _index: Int
+    package var _position: CGPoint
+    package var _anchor: UnitPoint
+    package var _proposal: ProposedViewSize
+    package init(index: Int, position: CGPoint, anchor: UnitPoint, proposal: ProposedViewSize) {
+        _index = index; _position = position; _anchor = anchor; _proposal = proposal
+    }
+    public var index: Int { _index }
+    public var position: CGPoint { _position }
+    public var anchor: UnitPoint { _anchor }
+    public var proposal: ProposedViewSize { _proposal }
+}
+
+/// Onde uma subview entra (`initialPlacement`) ou de onde sai (`finalPlacement`) numa transição.
+public struct _LazyLayout_Placement_V1 {
+    public var position: CGPoint
+    public var anchor: UnitPoint
+    public var proposal: ProposedViewSize
+    public init(position: CGPoint, anchor: UnitPoint = .topLeading, proposal: ProposedViewSize = .unspecified) {
+        self.position = position; self.anchor = anchor; self.proposal = proposal
+    }
+    package init(_ placed: _LazyLayout_PlacedSubview_V1) {
+        self.init(position: placed._position, anchor: placed._anchor, proposal: placed._proposal)
+    }
+}
+
+/// O tamanho proposto a uma subview (`_LazyLayout_Subview_V1.proposeSize`).
+public struct _LazyLayout_ProposedSubview_V1 {
+    package var _index: Int
+    package var _proposal: ProposedViewSize
+    package init(index: Int, proposal: ProposedViewSize) { _index = index; _proposal = proposal }
+    public var index: Int { _index }
+    public var proposal: ProposedViewSize { _proposal }
+}
+
+public struct _LazyLayout_ProposedSizes_V1 {
+    public var subviews: [_LazyLayout_ProposedSubview_V1]
+    package init(subviews: [_LazyLayout_ProposedSubview_V1] = []) { self.subviews = subviews }
+}
+
+/// O que o `place` devolve: as subviews posicionadas e o retângulo em que elas valem.
+public struct _LazyLayout_Placements_V1 {
+    public var subviews: [_LazyLayout_PlacedSubview_V1]
+    public var validRect: CGRect
+    package init(subviews: [_LazyLayout_PlacedSubview_V1] = [], validRect: CGRect) {
+        self.subviews = subviews; self.validRect = validRect
+    }
+}
+
+public struct _LazyLayout_EstimatedPlacements_V1 {
+    public var subviews: [_LazyLayout_PlacedSubview_V1]
+    package init(subviews: [_LazyLayout_PlacedSubview_V1] = []) { self.subviews = subviews }
+}
+
+/// Uma subview do layout preguiçoso, sobre a `LayoutSubview` do `Layout` que a hospeda.
+public struct _LazyLayout_Subview_V1 {
+    package var _base: LayoutSubview
+    package var _index: Int
+    package init(base: LayoutSubview, index: Int) { _base = base; _index = index }
+
+    /// O resultado de uma operação sobre a subview: o valor, ou `cancelled` quando a subview já não está no layout.
+    public enum SubviewResult<A> {
+        case value(A)
+        case cancelled
+        public var value: A? {
+            if case .value(let v) = self { return v }
+            return nil
+        }
+    }
+
+    public var index: Int { _index }
+
+    public func proposeSize(_ proposal: ProposedViewSize) -> _LazyLayout_ProposedSubview_V1 {
+        _LazyLayout_ProposedSubview_V1(index: _index, proposal: proposal)
+    }
+
+    /// Posiciona a subview: o ponto é local ao layout, e a âncora diz que ponto da subview fica nele.
+    public func place_v2(at position: CGPoint, anchor: UnitPoint, proposal: ProposedViewSize)
+        -> SubviewResult<_LazyLayout_PlacedSubview_V1> {
+        .value(_LazyLayout_PlacedSubview_V1(index: _index, position: position, anchor: anchor, proposal: proposal))
+    }
+}
+
+/// As subviews do layout preguiçoso, em ordem.
+public struct _LazyLayout_Subviews_V1 {
+    package var _base: LayoutSubviews
+    package init(_ base: LayoutSubviews) { _base = base }
+
+    public var count: Int { _base.count }
+    public subscript(index: Int) -> _LazyLayout_Subview_V1 {
+        _LazyLayout_Subview_V1(base: _base[_base.startIndex + index], index: index)
+    }
+
+    /// As subviews a partir de `index`, até o fim.
+    public func views(from index: Int) -> SubviewsSequence { SubviewsSequence(_subviews: self, _start: index) }
+
+    public struct SubviewsSequence: Sequence {
+        package var _subviews: _LazyLayout_Subviews_V1
+        package var _start: Int
+        public func makeIterator() -> SubviewsIterator { SubviewsIterator(_subviews: _subviews, _next: _start) }
+    }
+
+    public struct SubviewsIterator: IteratorProtocol {
+        package var _subviews: _LazyLayout_Subviews_V1
+        package var _next: Int
+        public mutating func next() -> _LazyLayout_Subview_V1? {
+            guard _next >= 0, _next < _subviews.count else { return nil }
+            defer { _next += 1 }
+            return _subviews[_next]
+        }
+    }
+}
+
+extension LazyLayout_V1 {
+    public static var layoutProperties: _LazyLayout_Properties_V1 { _LazyLayout_Properties_V1() }
+
+    public func spacing(subviews: _LazyLayout_Subviews_V1, context: _LazyLayout_SizeAndSpacingContext_V1,
+                        cache: Cache) -> ViewSpacing {
+        ViewSpacing()
+    }
+
+    public func estimatedPlacement(subviews: _LazyLayout_Subviews_V1, context: _LazyLayout_EstimatedPlacementContext_V1,
+                                   cache: Cache, in placements: inout _LazyLayout_EstimatedPlacements_V1) {}
+
+    public func proposeSizes(at index: Int, subviews: _LazyLayout_Subviews_V1, context: _LazyLayout_PlacementContext_V1,
+                             cache: Cache, in sizes: inout _LazyLayout_ProposedSizes_V1) {}
+
+    public func boundingRect(at index: Int, subviews: _LazyLayout_Subviews_V1, context: _LazyLayout_PlacementContext_V1,
+                             cache: Cache) -> CGRect? { nil }
+
+    /// Sem transição própria: a subview nova entra já no lugar dela.
+    public func initialPlacement(newIndex: Int, newPlacedSubviews: [_LazyLayout_PlacedSubview_V1],
+                                 oldPlacedSubviews: [_LazyLayout_PlacedSubview_V1], wasInsertedToSubviews: Bool,
+                                 context: _LazyLayout_PlacementContext_V1, subviews: _LazyLayout_Subviews_V1,
+                                 cache: Cache) -> _LazyLayout_Placement_V1 {
+        if let p = newPlacedSubviews.first(where: { $0._index == newIndex }) { return _LazyLayout_Placement_V1(p) }
+        return _LazyLayout_Placement_V1(position: .zero)
+    }
+
+    /// Sem transição própria: a subview que sai fica onde estava.
+    public func finalPlacement(oldIndex: Int, oldPlacedSubviews: [_LazyLayout_PlacedSubview_V1],
+                               newPlacedSubviews: [_LazyLayout_PlacedSubview_V1], wasRemovedFromSubviews: Bool,
+                               context: _LazyLayout_PlacementContext_V1, subviews: _LazyLayout_Subviews_V1,
+                               cache: Cache) -> _LazyLayout_Placement_V1 {
+        if let p = oldPlacedSubviews.first(where: { $0._index == oldIndex }) { return _LazyLayout_Placement_V1(p) }
+        return _LazyLayout_Placement_V1(position: .zero)
+    }
+}
