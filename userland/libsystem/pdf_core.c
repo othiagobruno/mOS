@@ -6,7 +6,10 @@
  * (R2..R6: RC4 40–128 bits, AES-128 e AES-256 com MD5/SHA-256/384/512). Árvore de páginas com herança.
  * Teste de host: tools/pdf_host.c (-DPDF_HOST, com -lz).
  */
-#ifdef PDF_HOST
+#if defined(PDF_KERNEL)
+/* modo kernel (kernel/apps/pdf_kernel.c, a Pré-Visualização): quem inclui já deu malloc/free/... e
+ * pdf_kernel_inflate (o inflate do kernel no lugar do zlib) */
+#elif defined(PDF_HOST)
 #include <stdlib.h>
 #include <string.h>
 #else
@@ -14,8 +17,10 @@
 #include "libc.h"
 #endif
 #include <stdint.h>
+#ifndef PDF_KERNEL
 #define Z_SOLO 1
 #include "../third_party/zlib/zlib.h"
+#endif
 #include "pdf_core.h"
 
 typedef uint8_t u8_t;
@@ -532,6 +537,9 @@ static pdf_obj *load_object(pdf_doc *doc, uint32_t num) {
 
 /* ---------------------------------------------------------------- filtros */
 static int inflate_all(const uint8_t *in, size_t n, uint8_t **out, size_t *on) {
+#ifdef PDF_KERNEL
+    return pdf_kernel_inflate(in, n, out, on);
+#else
     z_stream z;
     memset(&z, 0, sizeof z);
     int raw = !(n >= 2 && (in[0] & 0x0F) == 8 && ((in[0] << 8 | in[1]) % 31) == 0);
@@ -561,6 +569,7 @@ static int inflate_all(const uint8_t *in, size_t n, uint8_t **out, size_t *on) {
     *out = b;
     *on = len;
     return 0;
+#endif
 }
 static int lzw_decode(const uint8_t *in, size_t n, int early, uint8_t **out, size_t *on) {
     uint16_t prefix[4096];

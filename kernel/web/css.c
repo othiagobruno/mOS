@@ -13,6 +13,8 @@ enum {
     P_WIDTH, P_HEIGHT, P_MIN_WIDTH, P_MAX_WIDTH, P_MIN_HEIGHT, P_MAX_HEIGHT, P_VISIBILITY, P_VERTICAL_ALIGN,
     P_BORDER_RADIUS, P_BOX_SHADOW, P_BORDER_SPACING, P_BORDER_COLLAPSE, P_POSITION, P_LEFT, P_TOP, P_OVERFLOW, P_OPACITY,
     P_FLOAT, P_FLEX_DIRECTION, P_CLIP, P_TEXT_DECORATION_LINE, P_BOX_SIZING, P_CONTENT_VIS,
+    P_FLEX, P_FLEX_GROW, P_FLEX_SHRINK, P_FLEX_BASIS, P_FLEX_WRAP, P_FLEX_FLOW, P_JUSTIFY_CONTENT, P_ALIGN_ITEMS,
+    P_ALIGN_SELF, P_ALIGN_CONTENT, P_GAP, P_ROW_GAP, P_COLUMN_GAP, P_ORDER,
     P_COUNT
 };
 static const char *prop_names[P_COUNT] = {
@@ -26,6 +28,8 @@ static const char *prop_names[P_COUNT] = {
     "width", "height", "min-width", "max-width", "min-height", "max-height", "visibility", "vertical-align",
     "border-radius", "box-shadow", "border-spacing", "border-collapse", "position", "left", "top", "overflow", "opacity",
     "float", "flex-direction", "clip", "text-decoration-line", "box-sizing", "content-visibility",
+    "flex", "flex-grow", "flex-shrink", "flex-basis", "flex-wrap", "flex-flow", "justify-content", "align-items",
+    "align-self", "align-content", "gap", "row-gap", "column-gap", "order",
 };
 
 static int prop_lookup(const char *n) {
@@ -437,6 +441,9 @@ static int parse_decls(arena_t *a, const char *p, const char *e, decl_t **out) {
         int prop = custom ? P_CUSTOM : prop_lookup(name);
         if (!prop) {
             if (!strcmp(name, "-webkit-box-shadow")) prop = P_BOX_SHADOW;
+            else if (!strcmp(name, "grid-gap")) prop = P_GAP;
+            else if (!strcmp(name, "grid-row-gap")) prop = P_ROW_GAP;
+            else if (!strcmp(name, "grid-column-gap")) prop = P_COLUMN_GAP;
             else continue;
         }
         bool imp = false;
@@ -1039,6 +1046,68 @@ static void bg_value(style_t *st, const char *v) {
     if (!strcasecmp(v, "none") || !strcasecmp(v, "transparent")) { st->bg = 0; st->grad_bot = 0; }
 }
 
+/* ------------------------------------------------------------ flexbox */
+static bool flex_dir(style_t *st, const char *v) {
+    if (!strcasecmp(v, "row")) { st->flex_col = 0; st->flex_rev = 0; }
+    else if (!strcasecmp(v, "row-reverse")) { st->flex_col = 0; st->flex_rev = 1; }
+    else if (!strcasecmp(v, "column")) { st->flex_col = 1; st->flex_rev = 0; }
+    else if (!strcasecmp(v, "column-reverse")) { st->flex_col = 1; st->flex_rev = 1; }
+    else return false;
+    return true;
+}
+static void flex_wrap(style_t *st, const char *v) {
+    st->flex_wrap = !strcasecmp(v, "wrap") ? 1 : !strcasecmp(v, "wrap-reverse") ? 2 : 0;
+}
+static u8 justify_of(const char *v) {
+    while (!strncasecmp(v, "safe ", 5) || !strncasecmp(v, "unsafe ", 7)) v = strchr(v, ' ') + 1;
+    if (!strcasecmp(v, "flex-end") || !strcasecmp(v, "end") || !strcasecmp(v, "right")) return FJ_END;
+    if (!strcasecmp(v, "center")) return FJ_CENTER;
+    if (!strcasecmp(v, "space-between")) return FJ_BETWEEN;
+    if (!strcasecmp(v, "space-around")) return FJ_AROUND;
+    if (!strcasecmp(v, "space-evenly")) return FJ_EVENLY;
+    return FJ_START;
+}
+/* -1 = valor desconhecido; FA_AUTO só para align-self */
+static int align_of(const char *v) {
+    while (!strncasecmp(v, "safe ", 5) || !strncasecmp(v, "unsafe ", 7)) v = strchr(v, ' ') + 1;
+    if (!strcasecmp(v, "auto")) return FA_AUTO;
+    if (!strcasecmp(v, "stretch") || !strcasecmp(v, "normal")) return FA_STRETCH;
+    if (!strcasecmp(v, "flex-start") || !strcasecmp(v, "start") || !strcasecmp(v, "self-start")) return FA_START;
+    if (!strcasecmp(v, "flex-end") || !strcasecmp(v, "end") || !strcasecmp(v, "self-end")) return FA_END;
+    if (!strcasecmp(v, "center")) return FA_CENTER;
+    if (strstr(v, "baseline")) return FA_BASELINE;
+    return -1;
+}
+static bool is_number(const char *s) {
+    const char *p = s;
+    bool ok;
+    parse_num(&p, &ok);
+    return ok && !*p;
+}
+/* flex: none | auto | initial | <grow> [<shrink>] [<basis>] */
+static void flex_short(style_t *st, const char *v, lctx_t *c) {
+    if (!strcasecmp(v, "none")) { st->grow = 0; st->shrink = 0; st->basis = (len_t){0, U_AUTO}; return; }
+    if (!strcasecmp(v, "auto")) { st->grow = 1; st->shrink = 1; st->basis = (len_t){0, U_AUTO}; return; }
+    if (!strcasecmp(v, "initial")) { st->grow = 0; st->shrink = 1; st->basis = (len_t){0, U_AUTO}; return; }
+    char tok[3][64];
+    int n = split_tokens(v, tok, 3);
+    float g = 1, s = 1;
+    len_t b = {0, U_PX};
+    int nums = 0;
+    for (int i = 0; i < n; i++) {
+        if (is_number(tok[i]) && nums < 2) {
+            const char *p = tok[i];
+            bool ok;
+            float x = parse_num(&p, &ok);
+            if (nums++ == 0) g = x; else s = x;
+        } else if (!strcasecmp(tok[i], "auto") || !strcasecmp(tok[i], "content")) b = (len_t){0, U_AUTO};
+        else { len_t l; if (parse_len(tok[i], c, &l, false)) b = l; }
+    }
+    st->grow = g < 0 ? 0 : g;
+    st->shrink = s < 0 ? 0 : s;
+    st->basis = b;
+}
+
 static void apply_decl(style_t *st, const style_t *ps, int prop, const char *v, lctx_t *c, extra_t *x) {
     bool inherit = !strcasecmp(v, "inherit");
     bool initial = !strcasecmp(v, "initial") || !strcasecmp(v, "unset") || !strcasecmp(v, "revert");
@@ -1184,7 +1253,38 @@ static void apply_decl(style_t *st, const style_t *ps, int prop, const char *v, 
         break;
     case P_OPACITY: { const char *p = v; bool ok; float o = parse_num(&p, &ok); x->opacity0 = ok && o < 0.05f; break; }
     case P_FLOAT: x->flt = !strcasecmp(v, "left") || !strcasecmp(v, "right"); break;
-    case P_FLEX_DIRECTION: x->column = !strncasecmp(v, "column", 6); break;
+    case P_FLEX_DIRECTION: flex_dir(st, v); break;
+    case P_FLEX_WRAP: flex_wrap(st, v); break;
+    case P_FLEX_FLOW: {
+        char tok[2][64];
+        int n = split_tokens(v, tok, 2);
+        for (int i = 0; i < n; i++) { if (!flex_dir(st, tok[i])) flex_wrap(st, tok[i]); }
+        break;
+    }
+    case P_FLEX: flex_short(st, v, c); break;
+    case P_FLEX_GROW: { const char *p = v; bool ok; float g = parse_num(&p, &ok); if (ok && g >= 0) st->grow = g; break; }
+    case P_FLEX_SHRINK: { const char *p = v; bool ok; float g = parse_num(&p, &ok); if (ok && g >= 0) st->shrink = g; break; }
+    case P_FLEX_BASIS:
+        if (!strcasecmp(v, "auto") || !strcasecmp(v, "content")) st->basis = (len_t){0, U_AUTO};
+        else if (parse_len(v, c, &l, false)) st->basis = l;
+        break;
+    case P_JUSTIFY_CONTENT: st->justify = justify_of(v); break;
+    case P_ALIGN_ITEMS: { int a = align_of(v); if (a > 0) st->align_items = (u8)a; break; }
+    case P_ALIGN_SELF: { int a = align_of(v); if (a >= 0) st->align_self = (u8)a; break; }
+    case P_ALIGN_CONTENT: { int a = align_of(v); st->align_content = (u8)(a > 0 ? a : FA_STRETCH);
+        if (!strcasecmp(v, "space-between") || !strcasecmp(v, "space-around") || !strcasecmp(v, "space-evenly")) st->align_content = FA_START;
+        break; }
+    case P_GAP: {
+        char tok[2][64];
+        int n = split_tokens(v, tok, 2);
+        if (n >= 1 && parse_len(tok[0], c, &l, false) && l.u == U_PX) st->gap_row = st->gap_col = l.v;
+        if (n >= 2 && parse_len(tok[1], c, &l, false) && l.u == U_PX) st->gap_col = l.v;
+        if (!strcasecmp(v, "normal")) st->gap_row = st->gap_col = 0;
+        break;
+    }
+    case P_ROW_GAP: if (parse_len(v, c, &l, false) && l.u == U_PX) st->gap_row = l.v; else if (!strcasecmp(v, "normal")) st->gap_row = 0; break;
+    case P_COLUMN_GAP: if (parse_len(v, c, &l, false) && l.u == U_PX) st->gap_col = l.v; else if (!strcasecmp(v, "normal")) st->gap_col = 0; break;
+    case P_ORDER: st->order = atoi(v); break;
     case P_CLIP: break;
     case P_BOX_SIZING: st->border_box = !strcasecmp(v, "border-box"); break;
     case P_CONTENT_VIS: break;
@@ -1552,6 +1652,16 @@ static void reset_noninherited(style_t *st) {
     st->indent = (len_t){0, U_PX};
     st->flexrow = 0;
     st->border_box = 0;
+    st->flex = st->flex_col = st->flex_rev = st->flex_wrap = 0;
+    st->justify = FJ_START;
+    st->align_items = FA_STRETCH;
+    st->align_self = FA_AUTO;
+    st->align_content = FA_STRETCH;
+    st->grow = 0;
+    st->shrink = 1;
+    st->basis = (len_t){0, U_AUTO};
+    st->gap_row = st->gap_col = 0;
+    st->order = 0;
 }
 
 static void apply_phase(sctx_t *S, node_t *n, style_t *st, const style_t *ps, rule_t **m, int nm, bool important, bool font_pass, extra_t *x) {
@@ -1636,12 +1746,12 @@ static void style_node(sctx_t *S, node_t *n, const style_t *ps, cvar_t *pv) {
         /* barras fixas (cookies, avisos) ficam no fluxo normal */
     }
     if (x.flt && (st->display == D_BLOCK || st->display == D_LIST_ITEM || st->display == D_TABLE)) st->display = D_INLINE_BLOCK;
-    st->flexrow = x.flex && !x.column && st->display != D_NONE;
-    /* filhos de flex em linha viram inline-block (aproximação do flexbox) */
-    if (ps->flexrow && (st->display == D_BLOCK || st->display == D_LIST_ITEM || st->display == D_TABLE)) {
-        st->display = D_INLINE_BLOCK;
-        st->valign = VA_MIDDLE;
+    /* itens de um container flex são sempre de bloco (blockification); float não vale dentro dele */
+    if (ps->flex && st->display != D_NONE) {
+        if (st->display == D_INLINE || st->display == D_INLINE_BLOCK) st->display = D_BLOCK;
+        else if (st->display == D_INLINE_TABLE) st->display = D_TABLE;
     }
+    st->flex = x.flex && st->display != D_NONE && st->display != D_TABLE && st->display != D_INLINE_TABLE;
     if (n->tag == T_TD || n->tag == T_TH) st->collapse = ps->collapse;
 }
 

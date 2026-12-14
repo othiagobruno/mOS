@@ -86,4 +86,28 @@ static void g_compart(surface_t *s, int x, int y, int z, u32 c) {
     gfx_fill(s, (int)(cx - z * 0.04f), y + (int)(z * 0.55f), MAX(2, (int)(z * 0.08f)), (int)(z * 0.18f), RGB(142, 142, 147));
 }
 static void g_reset(surface_t *s, int x, int y, int z, u32 c) { glyph_reload(s, x + z / 10, y + z / 10, z - z / 5, c); }
+/* orbe de cores sobrepostas (Siri) */
+static void g_orbe(surface_t *s, int x, int y, int z, u32 c) {
+    float cx = x + z / 2.0f, cy = y + z / 2.0f;
+    gfx_circle(s, cx - z * 0.1f, cy - z * 0.06f, z * 0.26f, WITH_ALPHA(RGB(255, 55, 140), 200));
+    gfx_circle(s, cx + z * 0.1f, cy - z * 0.04f, z * 0.24f, WITH_ALPHA(RGB(40, 150, 255), 200));
+    gfx_circle(s, cx, cy + z * 0.1f, z * 0.22f, WITH_ALPHA(RGB(120, 230, 210), 190));
+    gfx_circle(s, cx, cy, z * 0.1f, WITH_ALPHA(c, 220));
+}
+/* três cartões empilhados (Carteira) */
+static void g_carteira(surface_t *s, int x, int y, int z, u32 c) {
+    static const u32 cores[] = {RGB(255, 159, 10), RGB(52, 199, 89), RGB(10, 132, 255)};
+    for (int i = 0; i < 3; i++)
+        gfx_round_rect(s, x + z * 0.12f, y + z * (0.2f + i * 0.13f), z * 0.76f, z * 0.34f, z * 0.06f, cores[i]);
+    gfx_round_rect(s, x + z * 0.12f, y + z * 0.6f, z * 0.76f, z * 0.22f, z * 0.06f, c);
+}
+/* bolhas coloridas (Game Center) */
+static void g_bolhas(surface_t *s, int x, int y, int z, u32 c) {
+    gfx_circle(s, x + z * 0.36f, y + z * 0.36f, z * 0.2f, WITH_ALPHA(RGB(255, 45, 85), 220));
+    gfx_circle(s, x + z * 0.66f, y + z * 0.4f, z * 0.16f, WITH_ALPHA(RGB(255, 204, 0), 220));
+    gfx_circle(s, x + z * 0.44f, y + z * 0.68f, z * 0.17f, WITH_ALPHA(RGB(52, 199, 89), 220));
+    gfx_circle(s, x + z * 0.7f, y + z * 0.7f, z * 0.11f, WITH_ALPHA(RGB(10, 132, 255), 220));
+}
+static void g_nuvem(surface_t *s, int x, int y, int z, u32 c) { glyph_sb_cloud(s, x + z / 10, y + z / 10, z - z / 5, c); }
+static void g_coracao(surface_t *s, int x, int y, int z, u32 c) { glyph_heart(s, x + z / 6, y + z / 6, z - z / 3, c); }
 #undef LW

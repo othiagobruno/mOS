@@ -67,3 +67,82 @@ WEB_HOST_CASE(css_var_muitas) {
     pg_free(&p);
     sb_free(&b);
 }
+
+/* ------------------------------------------------------------ flexbox */
+#define FLEXPG(body) pg("<html><head><style>body{margin:0} .r{background:#ff0000} .g{background:#00ff00} .b{background:#0000ff}" \
+                        "</style></head><body>" body "</body></html>", 300, 200)
+
+WEB_HOST_CASE(flex_linha) {
+    pg_t p = FLEXPG("<div style='display:flex'><div class=r style='width:50px;height:10px'></div>"
+                    "<div class=g style='width:50px;height:10px'></div><div class=b style='width:50px;height:10px'></div></div>");
+    CHECK(px(&p, 25, 5) == 0xFF0000 && px(&p, 75, 5) == 0x00FF00 && px(&p, 125, 5) == 0x0000FF && px(&p, 175, 5) == 0xFFFFFF,
+          "lado a lado: %06x %06x %06x %06x", px(&p, 25, 5), px(&p, 75, 5), px(&p, 125, 5), px(&p, 175, 5));
+    CHECK(px(&p, 25, 15) == 0xFFFFFF, "container com a altura dos itens: %06x", px(&p, 25, 15));
+    pg_free(&p);
+}
+
+WEB_HOST_CASE(flex_grow_shrink) {
+    pg_t p = FLEXPG("<div style='display:flex;height:10px'><div class=r style='flex:1'></div><div class=g style='flex:2'></div></div>"
+                    "<div style='display:flex;height:10px'><div class=r style='width:200px'></div><div class=b style='width:200px'></div></div>"
+                    "<div style='display:flex;height:10px'><div class=g style='width:100px;flex-shrink:0'></div><div class=b style='flex:1'></div></div>");
+    CHECK(px(&p, 95, 5) == 0xFF0000 && px(&p, 105, 5) == 0x00FF00 && px(&p, 295, 5) == 0x00FF00, "flex 1:2: %06x %06x %06x",
+          px(&p, 95, 5), px(&p, 105, 5), px(&p, 295, 5));
+    CHECK(px(&p, 145, 15) == 0xFF0000 && px(&p, 155, 15) == 0x0000FF && px(&p, 295, 15) == 0x0000FF, "encolhe por igual: %06x %06x",
+          px(&p, 145, 15), px(&p, 155, 15));
+    CHECK(px(&p, 95, 25) == 0x00FF00 && px(&p, 105, 25) == 0x0000FF && px(&p, 295, 25) == 0x0000FF, "resto para o flex:1: %06x %06x",
+          px(&p, 95, 25), px(&p, 105, 25));
+    pg_free(&p);
+}
+
+WEB_HOST_CASE(flex_justify_align) {
+    pg_t p = FLEXPG("<div style='display:flex;justify-content:space-between;height:10px'><div class=r style='width:50px'></div>"
+                    "<div class=g style='width:50px'></div><div class=b style='width:50px'></div></div>"
+                    "<div style='display:flex;justify-content:center;align-items:center;height:60px'>"
+                    "<div class=r style='width:20px;height:20px'></div></div>"
+                    "<div style='display:flex;height:10px'><div class=r style='width:20px'></div>"
+                    "<div class=b style='width:20px;margin-left:auto'></div></div>");
+    CHECK(px(&p, 25, 5) == 0xFF0000 && px(&p, 150, 5) == 0x00FF00 && px(&p, 275, 5) == 0x0000FF && px(&p, 100, 5) == 0xFFFFFF,
+          "space-between: %06x %06x %06x", px(&p, 25, 5), px(&p, 150, 5), px(&p, 275, 5));
+    CHECK(px(&p, 150, 40) == 0xFF0000 && px(&p, 150, 22) == 0xFFFFFF && px(&p, 135, 40) == 0xFFFFFF,
+          "centro nos dois eixos: %06x %06x %06x", px(&p, 150, 40), px(&p, 150, 22), px(&p, 135, 40));
+    CHECK(px(&p, 10, 75) == 0xFF0000 && px(&p, 290, 75) == 0x0000FF && px(&p, 150, 75) == 0xFFFFFF,
+          "margin-left auto: %06x %06x", px(&p, 10, 75), px(&p, 290, 75));
+    pg_free(&p);
+}
+
+WEB_HOST_CASE(flex_stretch_coluna) {
+    pg_t p = FLEXPG("<div style='display:flex;height:40px'><div class=r style='width:20px'></div>"
+                    "<div class=g style='width:20px;height:10px'></div></div>"
+                    "<div style='display:flex;flex-direction:column;gap:10px'><div class=r style='height:10px'></div>"
+                    "<div class=b style='height:10px;width:30px'></div></div>");
+    CHECK(px(&p, 10, 35) == 0xFF0000, "stretch na altura do container: %06x", px(&p, 10, 35));
+    CHECK(px(&p, 30, 5) == 0x00FF00 && px(&p, 30, 15) == 0xFFFFFF, "altura própria não estica: %06x", px(&p, 30, 15));
+    CHECK(px(&p, 250, 45) == 0xFF0000 && px(&p, 10, 55) == 0xFFFFFF && px(&p, 10, 65) == 0x0000FF && px(&p, 40, 65) == 0xFFFFFF,
+          "coluna com gap: %06x %06x %06x %06x", px(&p, 250, 45), px(&p, 10, 55), px(&p, 10, 65), px(&p, 40, 65));
+    pg_free(&p);
+}
+
+WEB_HOST_CASE(flex_wrap_ordem) {
+    pg_t p = FLEXPG("<div style='display:flex;flex-wrap:wrap;column-gap:10px'>"
+                    "<div class=r style='width:120px;height:10px'></div><div class=g style='width:120px;height:10px'></div>"
+                    "<div class=b style='width:120px;height:10px'></div></div>"
+                    "<div style='display:flex;height:10px'><div class=r style='width:30px;order:2'></div>"
+                    "<div class=b style='width:30px;order:1'></div></div>"
+                    "<div style='display:flex;flex-direction:row-reverse;height:10px'><div class=g style='width:30px'></div></div>");
+    CHECK(px(&p, 60, 5) == 0xFF0000 && px(&p, 125, 5) == 0xFFFFFF && px(&p, 190, 5) == 0x00FF00 && px(&p, 60, 15) == 0x0000FF,
+          "quebra de linha: %06x %06x %06x %06x", px(&p, 60, 5), px(&p, 125, 5), px(&p, 190, 5), px(&p, 60, 15));
+    CHECK(px(&p, 15, 25) == 0x0000FF && px(&p, 45, 25) == 0xFF0000, "order: %06x %06x", px(&p, 15, 25), px(&p, 45, 25));
+    CHECK(px(&p, 285, 35) == 0x00FF00 && px(&p, 15, 35) == 0xFFFFFF, "row-reverse: %06x %06x", px(&p, 285, 35), px(&p, 15, 35));
+    pg_free(&p);
+}
+
+WEB_HOST_CASE(flex_texto_e_inline) {
+    /* links e texto solto viram itens; inline-flex encolhe no conteúdo */
+    pg_t p = FLEXPG("<nav style='display:flex;gap:20px;height:20px'><a class=r style='width:40px'>a</a><span class=g style='width:40px'>b</span></nav>"
+                    "<div><span style='display:inline-flex;background:#0000ff;height:10px'><span style='width:30px'></span></span>"
+                    "<span style='display:inline-block;width:10px;height:10px;background:#ff0000'></span></div>");
+    CHECK(px(&p, 20, 15) == 0xFF0000 && px(&p, 50, 15) == 0xFFFFFF && px(&p, 80, 15) == 0x00FF00,
+          "inline vira item com largura: %06x %06x %06x", px(&p, 20, 15), px(&p, 50, 15), px(&p, 80, 15));
+    CHECK(px(&p, 15, 25) == 0x0000FF && px(&p, 50, 25) != 0x0000FF, "inline-flex encolhe: %06x %06x", px(&p, 15, 25), px(&p, 50, 25));
+    pg_free(&p);
+}

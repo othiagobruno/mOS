@@ -124,7 +124,17 @@ typedef struct style {
     u8 border_attr;                /* <table border> (bordas nas células) */
     float cellpad;                 /* cellpadding (-1 = não definido) */
     u8 clip_overflow;              /* overflow diferente de visible (IntersectionObserver recorta por ele) */
+    /* flexbox (kernel/web/layout.c, layout_flex) */
+    u8 flex;                       /* container: display flex ou inline-flex */
+    u8 flex_col, flex_rev, flex_wrap;   /* direção coluna; reversa; wrap 1, wrap-reverse 2 */
+    u8 justify, align_items, align_self, align_content;   /* FJ_*, FA_* (align_self FA_AUTO = herda do container) */
+    float grow, shrink;
+    len_t basis;                   /* U_AUTO = auto (usa width/height ou o conteúdo) */
+    float gap_row, gap_col;        /* px */
+    int order;
 } style_t;
+enum { FJ_START, FJ_END, FJ_CENTER, FJ_BETWEEN, FJ_AROUND, FJ_EVENLY };
+enum { FA_AUTO, FA_STRETCH, FA_START, FA_END, FA_CENTER, FA_BASELINE };
 
 typedef struct sheet sheet_t;
 sheet_t *css_parse(const char *src, int len, int viewport_w, sheet_t *append);

@@ -997,10 +997,19 @@ static void minmax(lay_t *L, box_t *b) {
         return;
     }
     int mn = 0, mx = 0;
+    bool frow = st->flex && !st->flex_col && b->kind == B_BLOCK;
+    int nk = 0;
     for (box_t *c = b->first; c; c = c->next) {
         minmax(L, c);
         int m = 0;
         if (c->kind != B_LINES) m = pxo(c->st->margin[1]) + pxo(c->st->margin[3]);
+        if (frow) {
+            /* flex em linha: os itens ficam lado a lado (sem wrap, nem o mínimo cabe em menos) */
+            int g = nk++ ? (int)st->gap_col : 0;
+            mn = st->flex_wrap ? MAX(mn, c->minw + m) : mn + c->minw + m + g;
+            mx += c->maxw + m + g;
+            continue;
+        }
         mn = MAX(mn, c->minw + m);
         mx = MAX(mx, c->maxw + m);
     }
@@ -1320,6 +1329,288 @@ static int layout_children(lay_t *L, box_t *b, int cx, int cy, int cw, int *obp)
     return y - cy;
 }
 
+
+/* ============================================================ flexbox (CSS Flexible Box Layout, seção 9)
+ * Cada filho do container é um item: elementos viram caixas de bloco no estilo (blockification) e o texto solto vira
+ * uma caixa de linhas anônima. As medidas de um item são da caixa de borda; as margens ficam à parte. */
+typedef struct {
+    box_t *b;
+    style_t *st;            /* NULL: linhas anônimas (valores iniciais de item) */
+    int idx;
+    float base, hyp, minm, maxm, target, grow, shrink;
+    bool frozen;
+    float mm0, mm1;         /* margens no eixo principal (início, fim) */
+    bool am0, am1;          /* margens auto no eixo principal */
+} fitem_t;
+
+#define FBIG 1e7f
+
+static int fitem_align(box_t *fc, fitem_t *it) {
+    int a = it->st ? it->st->align_self : FA_AUTO;
+    return a == FA_AUTO ? fc->st->align_items : a;
+}
+
+/* resolve os tamanhos flexíveis de uma linha (9.7): avail = espaço do eixo principal menos margens e gaps */
+static void flex_resolve(fitem_t *v, int n, float avail) {
+    float sum = 0;
+    for (int i = 0; i < n; i++) sum += v[i].hyp;
+    bool growing = sum < avail;
+    for (int i = 0; i < n; i++) {
+        fitem_t *it = &v[i];
+        it->target = it->hyp;
+        it->frozen = (growing ? it->grow == 0 : it->shrink == 0) || (growing && it->base > it->hyp) ||
+                     (!growing && it->base < it->hyp);
+    }
+    float initial = avail;
+    for (int i = 0; i < n; i++) initial -= v[i].frozen ? v[i].target : v[i].base;
+    for (int iter = 0; iter < 16; iter++) {
+        float rem = avail, fsum = 0;
+        int open = 0;
+        for (int i = 0; i < n; i++) {
+            if (v[i].frozen) { rem -= v[i].target; continue; }
+            rem -= v[i].base;
+            fsum += growing ? v[i].grow : v[i].shrink;
+            open++;
+        }
+        if (!open) break;
+        if (fsum < 1) { float f = initial * fsum; if ((f < 0 ? -f : f) < (rem < 0 ? -rem : rem)) rem = f; }
+        float ssum = 0;
+        if (!growing) for (int i = 0; i < n; i++) if (!v[i].frozen) ssum += v[i].shrink * v[i].base;
+        float viol = 0;
+        for (int i = 0; i < n; i++) {
+            fitem_t *it = &v[i];
+            if (it->frozen) continue;
+            float t = it->base;
+            if (growing) { if (fsum > 0) t += rem * it->grow / fsum; }
+            else if (ssum > 0) t += rem * (it->shrink * it->base) / ssum;
+            float c = t;
+            if (c > it->maxm) c = it->maxm;
+            if (c < it->minm) c = it->minm;
+            if (c < 0) c = 0;
+            viol += c - t;
+            it->target = c;
+        }
+        if (viol == 0) { for (int i = 0; i < n; i++) v[i].frozen = true; break; }
+        for (int i = 0; i < n; i++) {
+            fitem_t *it = &v[i];
+            if (it->frozen) continue;
+            if (viol > 0 && it->target == it->minm) it->frozen = true;
+            if (viol < 0 && it->target == it->maxm) it->frozen = true;
+        }
+    }
+}
+
+/* distribui o espaço livre do eixo principal: margens auto primeiro, depois justify-content.
+ * pos recebe o deslocamento de cada item a partir do início do eixo (já com a margem inicial). */
+static void flex_main_pos(style_t *fst, fitem_t *v, int n, float space, float gap, float *pos) {
+    float used = 0;
+    int autos = 0;
+    for (int i = 0; i < n; i++) { used += v[i].target + v[i].mm0 + v[i].mm1; autos += v[i].am0 + v[i].am1; }
+    used += gap * (float)(n > 0 ? n - 1 : 0);
+    float freesp = space - used;
+    float lead = 0, between = 0, am = 0;
+    if (autos && freesp > 0) { am = freesp / (float)autos; freesp = 0; }
+    switch (fst->justify) {
+    case FJ_END: lead = freesp; break;
+    case FJ_CENTER: lead = freesp / 2; break;
+    case FJ_BETWEEN: if (freesp > 0 && n > 1) between = freesp / (float)(n - 1); break;
+    case FJ_AROUND: if (freesp > 0) { between = freesp / (float)n; lead = between / 2; } else lead = freesp / 2; break;
+    case FJ_EVENLY: if (freesp > 0) { between = freesp / (float)(n + 1); lead = between; } else lead = freesp / 2; break;
+    default: break;
+    }
+    float p = lead;
+    for (int i = 0; i < n; i++) {
+        p += v[i].mm0 + (v[i].am0 ? am : 0);
+        pos[i] = p;
+        p += v[i].target + v[i].mm1 + (v[i].am1 ? am : 0) + gap + between;
+    }
+}
+
+static void flex_place(lay_t *L, box_t *fc, box_t *c, int x, int y, int w) {
+    if (c->kind == B_LINES) layout_lines(L, c, x, y, w, fc->st);
+    else layout_block(L, c, x, y, w);
+}
+
+/* altura do conteúdo do container; *obp recebe o limite inferior do transbordo */
+static int layout_flex(lay_t *L, box_t *b, int cx, int cy, int cw, int *obp) {
+    style_t *fst = b->st;
+    int n = 0;
+    for (box_t *c = b->first; c; c = c->next) n++;
+    *obp = cy;
+    if (!n) return 0;
+    fitem_t *v = kcalloc((usize)n, sizeof(fitem_t));
+    float *pos = kcalloc((usize)n, sizeof(float));
+    if (!v || !pos) { kfree(v); kfree(pos); return layout_children(L, b, cx, cy, cw, obp); }
+    int k = 0;
+    for (box_t *c = b->first; c; c = c->next, k++) {
+        v[k].b = c;
+        v[k].st = c->kind == B_LINES ? NULL : c->st;
+        v[k].idx = k;
+    }
+    /* order (estável) */
+    for (int i = 1; i < n; i++) {
+        fitem_t t = v[i];
+        int o = t.st ? t.st->order : 0, j = i - 1;
+        while (j >= 0 && (v[j].st ? v[j].st->order : 0) > o) { v[j + 1] = v[j]; j--; }
+        v[j + 1] = t;
+    }
+    bool col = fst->flex_col;
+    float gmain = col ? fst->gap_row : fst->gap_col, gcross = col ? fst->gap_col : fst->gap_row;
+    int defh = -1;   /* altura definida do conteúdo do container */
+    if (fst->height.u == U_PX) { defh = rl(fst->height, 0); if (fst->border_box) defh -= vt(b); if (defh < 0) defh = 0; }
+    int ob = cy;
+    int total;
+
+    if (!col) {
+        /* ---- linha: tamanho base e hipotético de cada item */
+        for (int i = 0; i < n; i++) {
+            fitem_t *it = &v[i];
+            box_t *c = it->b;
+            style_t *st = it->st;
+            metrics(c, cw);
+            int h = hz(c);
+            it->mm0 = c->m[3]; it->mm1 = c->m[1];
+            it->am0 = st && st->margin[3].u == U_AUTO;
+            it->am1 = st && st->margin[1].u == U_AUTO;
+            it->grow = st ? st->grow : 0;
+            it->shrink = st ? st->shrink : 1;
+            bool wdef = st && (st->width.u == U_PX || st->width.u == U_PCT);
+            if (st && (st->basis.u == U_PX || st->basis.u == U_PCT) && c->kind != B_REPLACED)
+                it->base = (float)(rl(st->basis, cw) + (st->border_box ? 0 : h));
+            else if (wdef || c->kind == B_REPLACED) it->base = (float)used_width(L, c, cw, true);
+            else { minmax(L, c); it->base = (float)c->maxw; }
+            if (st && (st->min_w.u == U_PX || st->min_w.u == U_PCT) && rl(st->min_w, cw) > 0)
+                it->minm = (float)(rl(st->min_w, cw) + (st->border_box ? 0 : h));
+            else if (st && st->clip_overflow) it->minm = 0;
+            else {
+                minmax(L, c);
+                it->minm = (float)c->minw;
+                if (wdef && it->base < it->minm) it->minm = it->base;
+            }
+            it->maxm = st && (st->max_w.u == U_PX || st->max_w.u == U_PCT) ? (float)(rl(st->max_w, cw) + (st->border_box ? 0 : h)) : FBIG;
+            if (it->maxm < it->minm) it->maxm = it->minm;
+            it->hyp = it->base < it->minm ? it->minm : it->base > it->maxm ? it->maxm : it->base;
+        }
+        /* ---- linhas (wrap) e layout de cada uma */
+        int y = cy, s = 0;
+        int nlines = 0;
+        while (s < n) {
+            int e = s + 1;
+            if (fst->flex_wrap) {
+                float acc = v[s].hyp + v[s].mm0 + v[s].mm1;
+                while (e < n) {
+                    float nx = acc + gmain + v[e].hyp + v[e].mm0 + v[e].mm1;
+                    if (nx > (float)cw + 0.5f) break;
+                    acc = nx;
+                    e++;
+                }
+            } else e = n;
+            int cnt = e - s;
+            float avail = (float)cw - gmain * (float)(cnt - 1);
+            for (int i = s; i < e; i++) avail -= v[i].mm0 + v[i].mm1;
+            flex_resolve(v + s, cnt, avail);
+            flex_main_pos(fst, v + s, cnt, (float)cw, gmain, pos + s);
+            if (nlines) y += (int)gcross;
+            int cross = 0;
+            for (int i = s; i < e; i++) {
+                fitem_t *it = &v[i];
+                box_t *c = it->b;
+                int w = (int)(it->target + 0.5f);
+                int x = fst->flex_rev ? cx + cw - (int)(pos[i] + 0.5f) - w : cx + (int)(pos[i] + 0.5f);
+                flex_place(L, b, c, x, y + (int)c->m[0], w);
+                cross = MAX(cross, c->h + (int)c->m[0] + (int)c->m[2]);
+            }
+            /* linha única com altura definida: a linha ocupa o container todo */
+            if (!fst->flex_wrap && defh >= 0) cross = defh;
+            for (int i = s; i < e; i++) {
+                fitem_t *it = &v[i];
+                box_t *c = it->b;
+                int outer = c->h + (int)c->m[0] + (int)c->m[2];
+                int extra = cross - outer;
+                bool amt = it->st && it->st->margin[0].u == U_AUTO, amb = it->st && it->st->margin[2].u == U_AUTO;
+                int a = fitem_align(b, it);
+                int dy = 0;
+                if (amt || amb) dy = extra <= 0 ? 0 : amt && amb ? extra / 2 : amt ? extra : 0;
+                else if (a == FA_STRETCH) {
+                    if ((!it->st || it->st->height.u == U_AUTO) && extra > 0 && c->kind != B_REPLACED) { c->h += extra; c->ob = MAX(c->ob, c->y + c->h); }
+                } else if (a == FA_END) dy = extra;
+                else if (a == FA_CENTER) dy = extra / 2;
+                if (dy) translate(c, 0, dy);
+                ob = MAX(ob, c->ob);
+            }
+            y += cross;
+            nlines++;
+            s = e;
+        }
+        total = y - cy;
+    } else {
+        /* ---- coluna: a largura vem do eixo cruzado; a altura natural é o tamanho base */
+        for (int i = 0; i < n; i++) {
+            fitem_t *it = &v[i];
+            box_t *c = it->b;
+            style_t *st = it->st;
+            metrics(c, cw);
+            it->mm0 = c->m[0]; it->mm1 = c->m[2];
+            it->am0 = st && st->margin[0].u == U_AUTO;
+            it->am1 = st && st->margin[2].u == U_AUTO;
+            it->grow = st ? st->grow : 0;
+            it->shrink = st ? st->shrink : 1;
+            int a = fitem_align(b, it);
+            bool amh = st && (st->margin[1].u == U_AUTO || st->margin[3].u == U_AUTO);
+            int w;
+            if (c->kind == B_LINES) w = cw;
+            else if (a == FA_STRETCH && !amh && st->width.u == U_AUTO && c->kind != B_REPLACED) w = used_width(L, c, cw, false);
+            else w = used_width(L, c, cw, true);
+            flex_place(L, b, c, 0, 0, w);
+            float nat = (float)c->h;
+            if (st && st->basis.u == U_PX) it->base = st->basis.v + (st->border_box ? 0 : (float)vt(c));
+            else if (st && st->basis.u == U_PCT && defh >= 0) it->base = (float)rl(st->basis, defh) + (st->border_box ? 0 : (float)vt(c));
+            else it->base = nat;
+            if (st && st->min_h.u == U_PX && st->min_h.v > 0) it->minm = st->min_h.v + (st->border_box ? 0 : (float)vt(c));
+            else if (st && st->clip_overflow) it->minm = 0;
+            else it->minm = st && st->height.u == U_PX ? MIN(nat, it->base) : nat;
+            it->maxm = FBIG;
+            it->hyp = it->base < it->minm ? it->minm : it->base;
+        }
+        float space;
+        if (defh >= 0) {
+            float avail = (float)defh - gmain * (float)(n - 1);
+            for (int i = 0; i < n; i++) avail -= v[i].mm0 + v[i].mm1;
+            flex_resolve(v, n, avail);
+            space = (float)defh;
+        } else {
+            space = 0;
+            for (int i = 0; i < n; i++) { v[i].target = v[i].hyp; space += v[i].hyp + v[i].mm0 + v[i].mm1; }
+            space += gmain * (float)(n - 1);
+        }
+        flex_main_pos(fst, v, n, space, gmain, pos);
+        for (int i = 0; i < n; i++) {
+            fitem_t *it = &v[i];
+            box_t *c = it->b;
+            int t = (int)(it->target + 0.5f);
+            if (c->kind != B_REPLACED) { c->h = t; c->ob = MAX(c->ob, c->y + c->h); }
+            int yy = fst->flex_rev ? (int)(space - pos[i] + 0.5f) - t : (int)(pos[i] + 0.5f);
+            int ow = c->w + (int)c->m[1] + (int)c->m[3];
+            int extra = cw - ow;
+            int a = fitem_align(b, it);
+            bool aml = it->st && it->st->margin[3].u == U_AUTO, amr = it->st && it->st->margin[1].u == U_AUTO;
+            int dx = (int)c->m[3];
+            if (extra > 0) {
+                if (aml || amr) dx += aml && amr ? extra / 2 : aml ? extra : 0;
+                else if (a == FA_END) dx += extra;
+                else if (a == FA_CENTER) dx += extra / 2;
+            }
+            translate(c, cx + dx - c->x, cy + yy - c->y);
+            ob = MAX(ob, c->ob);
+        }
+        total = (int)(space + 0.5f);
+    }
+    kfree(v);
+    kfree(pos);
+    *obp = MAX(ob, cy + total);
+    return total;
+}
+
 static void layout_block(lay_t *L, box_t *b, int x, int y, int w) {
     style_t *st = b->st;
     b->x = x;
@@ -1332,6 +1623,7 @@ static void layout_block(lay_t *L, box_t *b, int x, int y, int w) {
     int h = 0, ob = y;
     if (b->kind == B_TABLE) { h = layout_table(L, b, cx, cy, cw); ob = cy + h; }
     else if (b->kind == B_REPLACED) { h = b->ih; ob = cy + h; }
+    else if (st->flex && b->kind == B_BLOCK) h = layout_flex(L, b, cx, cy, cw, &ob);
     else h = layout_children(L, b, cx, cy, cw, &ob);
     if (st->height.u == U_PX && b->kind != B_REPLACED) {
         int eh = rl(st->height, 0);

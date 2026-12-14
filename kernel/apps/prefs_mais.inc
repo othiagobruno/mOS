@@ -537,3 +537,60 @@ static void paint_preench(void) {
 }
 
 #undef ID
+
+/* ================================================================== serviços da Apple que o mOS não tem.
+ * Os painéis existem para a barra lateral ficar na ordem do macOS, e dizem com clareza o que falta: o mOS não
+ * entra em conta Apple nenhuma nem fala com os servidores da Apple. */
+static void indisponivel(const char *rotulo) {
+    rect_t g = group(1);
+    rect_t r = row(g, 0, rotulo);
+    static bool off = false;
+    row_switch(ID, r, &off, false);
+}
+
+static void paint_siri(void) {
+    hero(P_SIRI, "Fale com um assistente para fazer tarefas, abrir apps e encontrar informações.", NULL, 0);
+    indisponivel("Siri");
+    rect_t g = group(2);
+    row_value(row(g, 0, "Idioma"), "Português (Brasil)");
+    row_value(row(g, 1, "Voz"), "Nenhuma");
+    footnote("O mOS não tem assistente de voz nem reconhecimento de fala. Para encontrar apps, arquivos e fazer contas, "
+             "use o Spotlight (Comando-Espaço).", 0);
+}
+
+static void paint_carteira(void) {
+    hero(P_CARTEIRA, "Guarde cartões e pague com segurança em apps e na web.", NULL, 0);
+    rect_t g = group(1);
+    rect_t r = row(g, 0, "Cartões");
+    ui_button_style(U, ID, rect_make(r.x + r.w - 150, r.y + 7, 150, 26), "Adicionar Cartão…", BTN_GRAY, false, NULL);
+    footnote("O mOS não guarda cartões nem processa pagamentos: não há elemento seguro nem serviço de pagamento por trás. "
+             "Nenhum dado de cartão é pedido aqui.", 0);
+}
+
+static void paint_gamecenter(void) {
+    hero(P_GAMECENTER, "Jogue com amigos, acompanhe conquistas e placares.", NULL, 0);
+    indisponivel("Game Center");
+    footnote("O mOS não se conecta ao Game Center: não há placares, conquistas nem partidas online por aqui.", 0);
+}
+
+static void paint_icloud(void) {
+    hero(P_ICLOUD, "Mantenha fotos, arquivos e senhas em dia entre seus dispositivos.", NULL, 0);
+    rect_t g = group(1);
+    rect_t r = row(g, 0, "Conta");
+    ui_button_style(U, ID, rect_make(r.x + r.w - 130, r.y + 7, 130, 26), "Iniciar Sessão…", BTN_GRAY, false, NULL);
+    rect_t g2 = group(3);
+    row_value(row(g2, 0, "Fotos"), "Desativado");
+    row_value(row(g2, 1, "Drive"), "Desativado");
+    row_value(row(g2, 2, "Senhas e Chaves"), "Desativado");
+    footnote("O mOS não entra em conta Apple nem sincroniza com o iCloud. Seus arquivos ficam neste computador; "
+             "para levá-los a outro lugar, use um disco externo ou a rede.", 0);
+}
+
+/* ================================================================== Geral > AppleCare e Garantia */
+static void paint_applecare(void) {
+    rect_t g = group(2);
+    row_value(row(g, 0, "Este computador"), g_aj.nome_pc[0] ? g_aj.nome_pc : "mOS");
+    row_value(row(g, 1, "Cobertura"), "Nenhuma registrada");
+    footnote("O mOS roda em hardware de outros fabricantes. A garantia e o suporte do equipamento são do fabricante dele; "
+             "o mOS não consulta cobertura em servidor nenhum.", 0);
+}

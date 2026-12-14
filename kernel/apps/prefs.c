@@ -52,9 +52,10 @@ enum {
     P_USERS, P_WIFI, P_BT, P_REDE, P_NOTIF, P_SOM, P_GERAL, P_APAR, P_MESA, P_MONITOR, P_WALL, P_PRIV, P_TECLADO,
     /* painéis de primeiro nível acrescentados depois (prefs_mais.inc) */
     P_VPN, P_FOCO, P_TEMPOUSO, P_ACESS, P_CC, P_BUSCA, P_BATERIA, P_BLOQ, P_SENHA, P_CONTAS, P_MOUSE, P_TRACKPAD, P_IMPRESSORAS,
+    P_SIRI, P_CARTEIRA, P_GAMECENTER, P_ICLOUD,
     /* subpáginas de Geral (tudo daqui para baixo tem Geral como pai) */
     P_SOBRE, P_UPDATE, P_STORAGE, P_DATA, P_IDIOMA, P_STARTUP, P_LOGIN,
-    P_AIRDROP, P_COMPART, P_TIMEMACHINE, P_GERENC, P_REDEFINIR, P_PREENCH,
+    P_AIRDROP, P_COMPART, P_TIMEMACHINE, P_GERENC, P_REDEFINIR, P_PREENCH, P_APPLECARE,
     P_COUNT
 };
 static const char *pane_names[P_COUNT] = {
@@ -65,6 +66,8 @@ static const char *pane_names[P_COUNT] = {
     [P_CC] = "Barra de Menus", [P_BUSCA] = "Spotlight", [P_BATERIA] = "Bateria", [P_BLOQ] = "Bloquear Tela",
     [P_SENHA] = "Touch ID e Senha", [P_CONTAS] = "Contas de Internet", [P_MOUSE] = "Mouse", [P_TRACKPAD] = "Trackpad",
     [P_IMPRESSORAS] = "Impressoras e Scanners",
+    [P_SIRI] = "Siri", [P_CARTEIRA] = "Carteira e Apple Pay", [P_GAMECENTER] = "Game Center", [P_ICLOUD] = "iCloud",
+    [P_APPLECARE] = "AppleCare e Garantia",
     [P_SOBRE] = "Sobre", [P_UPDATE] = "Atualização de Software", [P_STORAGE] = "Armazenamento", [P_DATA] = "Data e Hora",
     [P_IDIOMA] = "Idioma e Região", [P_STARTUP] = "Disco de Inicialização", [P_LOGIN] = "Itens de Início de Sessão e Extensões",
     [P_AIRDROP] = "AirDrop e Continuidade", [P_COMPART] = "Compartilhamento", [P_TIMEMACHINE] = "Time Machine",
@@ -92,6 +95,9 @@ static const char *pane_kw[P_COUNT] = {
     [P_TIMEMACHINE] = "time machine backup copia de seguranca", [P_GERENC] = "gerenciamento de dispositivos perfis mdm",
     [P_REDEFINIR] = "transferir redefinir apagar restaurar padrao",
     [P_PREENCH] = "preenchimento automatico senhas chaves cartoes",
+    [P_SIRI] = "siri assistente voz fala ditado", [P_CARTEIRA] = "carteira apple pay cartoes pagamento",
+    [P_GAMECENTER] = "game center jogos amigos conquistas", [P_ICLOUD] = "icloud nuvem sincronizar fotos drive conta apple",
+    [P_APPLECARE] = "applecare garantia cobertura suporte reparo",
 };
 #define CINZA RGB(142, 142, 147)
 #define AZUL RGB(10, 132, 255)
@@ -105,6 +111,8 @@ static const u32 pane_colors[P_COUNT] = {
     [P_SOBRE] = CINZA, [P_UPDATE] = CINZA, [P_STORAGE] = CINZA, [P_DATA] = AZUL, [P_IDIOMA] = AZUL, [P_STARTUP] = CINZA,
     [P_LOGIN] = CINZA, [P_AIRDROP] = AZUL, [P_COMPART] = CINZA, [P_TIMEMACHINE] = RGB(48, 176, 120), [P_GERENC] = CINZA,
     [P_REDEFINIR] = CINZA, [P_PREENCH] = CINZA,
+    [P_SIRI] = RGB(28, 28, 30), [P_CARTEIRA] = RGB(28, 28, 30), [P_GAMECENTER] = RGB(229, 229, 234), [P_ICLOUD] = AZUL,
+    [P_APPLECARE] = RGB(255, 59, 48),
 };
 static int pane_parent(int p) { return p >= P_SOBRE ? P_GERAL : p; }
 
@@ -201,6 +209,7 @@ static const glyph_fn pane_glyph[P_COUNT] = {
     [P_SOBRE] = g_info, [P_UPDATE] = g_update, [P_STORAGE] = g_disk, [P_DATA] = g_clock, [P_IDIOMA] = g_globe,
     [P_STARTUP] = g_disk, [P_LOGIN] = g_dock, [P_AIRDROP] = g_airdrop, [P_COMPART] = g_compart, [P_TIMEMACHINE] = g_clock,
     [P_GERENC] = g_gear, [P_REDEFINIR] = g_reset, [P_PREENCH] = g_chave,
+    [P_SIRI] = g_orbe, [P_CARTEIRA] = g_carteira, [P_GAMECENTER] = g_bolhas, [P_ICLOUD] = g_nuvem, [P_APPLECARE] = g_coracao,
 };
 
 /* quadrado arredondado colorido com o símbolo em branco (como os ícones dos Ajustes) */
@@ -689,6 +698,7 @@ static void paint_geral(void) {
     /* grupos na ordem do Geral do Mac */
     static const int grupos[][8] = {
         {P_SOBRE, P_UPDATE, P_STORAGE, -1},
+        {P_APPLECARE, -1},
         {P_AIRDROP, -1},
         {P_COMPART, P_DATA, P_STARTUP, P_IDIOMA, P_LOGIN, P_PREENCH, P_TIMEMACHINE, -1},
         {P_GERENC, -1},
@@ -1754,10 +1764,10 @@ static void paint_users(void) {
 /* ================================================================== barra lateral (na ordem do Mac) */
 static const int sb_groups[][10] = {
     {P_WIFI, P_BT, P_REDE, P_VPN, P_BATERIA, -1},
-    {P_GERAL, P_ACESS, P_APAR, P_CC, P_WALL, P_MESA, P_BUSCA, P_MONITOR, -1},
+    {P_GERAL, P_ACESS, P_APAR, P_CC, P_WALL, P_MESA, P_SIRI, P_BUSCA, P_MONITOR, -1},
     {P_NOTIF, P_SOM, P_FOCO, P_TEMPOUSO, -1},
     {P_BLOQ, P_PRIV, P_SENHA, P_USERS, -1},
-    {P_CONTAS, -1},
+    {P_CARTEIRA, P_CONTAS, P_GAMECENTER, P_ICLOUD, -1},
     {P_TECLADO, P_MOUSE, P_TRACKPAD, P_IMPRESSORAS, -1},
 };
 
@@ -1882,6 +1892,11 @@ static void paint(window_t *w, ui_t *u) {
     case P_GERENC: paint_gerenc(); break;
     case P_REDEFINIR: paint_redefinir(); break;
     case P_PREENCH: paint_preench(); break;
+    case P_SIRI: paint_siri(); break;
+    case P_CARTEIRA: paint_carteira(); break;
+    case P_GAMECENTER: paint_gamecenter(); break;
+    case P_ICLOUD: paint_icloud(); break;
+    case P_APPLECARE: paint_applecare(); break;
     }
     content_h[p] = Y - y0 + 12;
     u->mx = saved_mx;
