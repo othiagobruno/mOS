@@ -1175,6 +1175,15 @@ if [ -f "$A64FW/usr/lib/swift/libswiftCore.dylib" ]; then
     MOS_ZIG="$ZIG" MOS_ARCH=arm64 python3 "$MOS_TOOLS/build-swiftui-objc.py" || echo "aviso: SwiftUI.framework arm64 não compilou" >&2
 fi
 MOS_ZIG="$ZIG" MOS_ARCH=arm64 bash "$MOS_TOOLS/build-frameworks-objc.sh" "$A64FW" || echo "aviso: algum framework arm64 não compilou" >&2
+# a passada acima segue a ordem alfabética: um overlay cujo swift-needs pede outro framework desta árvore que vem
+# depois dele (o _StoreKit_SwiftUI e o StoreKit 2 de userland/frameworks/StoreKit) não acha o módulo e fica sem a
+# fatia arm64 (o x86_64 refaz na passada do SwiftUI). Refaz só os que ficaram sem binário, agora com a dependência pronta
+tarde=$(cd "$ROOT/userland/frameworks" && for d in */swift-needs; do
+    n=${d%%/*}; [ -f "$n/overlay-only" ] && continue   # overlay-only (AppKit): nunca há binário de framework
+    [ -e "$A64FW/System/Library/Frameworks/$n.framework/Versions/A/$n" ] && continue
+    for m in $(grep -v '^#' "$d" | tr -d '\r'); do [ -d "$m" ] && { echo "$n"; break; }; done
+done | paste -sd, -)
+[ -n "$tarde" ] && { MOS_ZIG="$ZIG" MOS_ARCH=arm64 bash "$MOS_TOOLS/build-frameworks-objc.sh" "$A64FW" "$tarde" || echo "aviso: $tarde arm64 não compilou" >&2; }
 # overlays Swift do UIKit/PhotosUI do Catalyst (/System/iOSSupport/usr/lib/swift) e o JavaScriptCore, fatia arm64
 if [ -e "$MOS_SWIFT_BUILD/objc-arm64/overlays/Foundation.swiftmodule" ]; then
     MOS_ZIG="$ZIG" MOS_ARCH=arm64 bash "$MOS_TOOLS/build-swift-uikit-objc.sh" || echo "aviso: libswiftUIKit arm64 não compilou" >&2
