@@ -1782,6 +1782,10 @@ void js_mark_realm(jsrealm *r) {
     gc_mark_ptr(r->p_chardata); gc_mark_ptr(r->p_comment); gc_mark_ptr(r->p_pi); gc_mark_ptr(r->p_doctype); gc_mark_ptr(r->p_htmldoc); gc_mark_ptr(r->p_xmldoc); gc_mark_ptr(r->p_attr); gc_mark_ptr(r->p_nodelist); gc_mark_ptr(r->p_hcoll);
     gc_mark_ptr(r->p_window); gc_mark_ptr(r->p_domrectw); gc_mark_ptr(r->p_dompoint);
     for (int i = 0; i < r->ntag; i++) gc_mark_ptr(r->tagproto[i]);
+    /* o resto dos protótipos e objetos do reino (p_progress, p_blob, p_url, p_domexc...): varredura conservadora da
+       struct inteira. Sem ela, um protótipo criado na inicialização do reino e ainda sem construtor no global (só o
+       campo o segura) é coletado se o GC roda no meio da inicialização (iframe criado fora da execução de JS) */
+    scan_range((uptr)r, (uptr)r + sizeof *r);
 }
 
 void js_core_init(void) {
