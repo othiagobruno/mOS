@@ -62,6 +62,7 @@ typedef struct tab {
     bool req_viewsrc;        /* a carga em andamento é de um view-source: */
     char note[200];          /* aviso passageiro na barra de estado (download concluído...) */
     u64 note_t;
+    bool pw_filled;     /* o Senhas já tentou preencher este documento (zera a cada doc novo) */
 } tab_t;
 
 static void css_cancel(tab_t *t) {
@@ -177,7 +178,6 @@ typedef struct bwin {
     bool pw_on;
     int pw_kind;             /* SENHAS_NOVO ou SENHAS_MUDOU */
     char pw_host[128], pw_user[96], pw_pass[96];
-    doc_t *pw_fill_doc;
     struct bwin *next;
 } bwin_t;
 
@@ -783,6 +783,7 @@ static void tab_set_doc(tab_t *t, doc_t *d) {
     if (t->js) { js_page_free(t->js); t->js = NULL; }
     if (t->doc) doc_free(t->doc);
     t->doc = d;
+    t->pw_filled = false;
     t->img_dirty = false;
     if (d) {
         d->zoom = t->zoom;
@@ -1463,9 +1464,9 @@ static void paint_control_real(ui_t *u, doc_t *d, ctrl_t *c, rect_t r) {
     case C_TEXT: case C_PASSWORD: {
         const char *ph = node_attr(c->node, "placeholder");
         char masked[512];
-        if (u->focus == (u32)c->id && b && b->pw_fill_doc != d) {
+        if (u->focus == (u32)c->id && b) {
             tab_t *ft = cur_tab(b);
-            if (ft && ft->doc == d) pw_autofill(b, ft, c);
+            if (ft && ft->doc == d && !ft->pw_filled) pw_autofill(b, ft, c);
         }
         if (c->kind == C_PASSWORD && u->focus != (u32)c->id) {
             int n = 0;
@@ -1954,11 +1955,11 @@ static void pw_capture(bwin_t *b, tab_t *t, node_t *form) {
 static void pw_autofill(bwin_t *b, tab_t *t, ctrl_t *c) {
     doc_t *d = t ? t->doc : NULL;
     char host[128], user[96], pass[96];
-    if (!d || !c->form || b->pw_fill_doc == d || strncasecmp(t->url, "http", 4) || !url_host(t->url, host, sizeof host)) return;
+    if (!d || !c->form || t->pw_filled || strncasecmp(t->url, "http", 4) || !url_host(t->url, host, sizeof host)) return;
     ctrl_t *uc, *pc;
     pw_fields(d, c->form, &uc, &pc, false);
     if (!pc || (c != pc && c != uc)) return;
-    b->pw_fill_doc = d;
+    t->pw_filled = true;
     if (pc->buf[0]) return;
     int n = senhas_buscar(host, 0, user, sizeof user, pass, sizeof pass);
     if (n <= 0) return;

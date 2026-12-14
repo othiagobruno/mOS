@@ -95,8 +95,17 @@ A Captura de Tela (`kernel/ui/captura.c`) foi vista na VM (QEMU/TCG, `tools/mosc
 seleção (600×400); clicar na miniatura abriu a imagem na Pré-Visualização; ⇧⌘4 + Espaço + clique capturou a janela
 inteira (640×528, o quadro dela); gravar a seleção mostrou a pílula "Parar" e, parada, gravou o GIF em Filmes; sem
 `appguard` no serial. O compositor desenha o cursor no `g_screen`; a captura o esconde enquanto compõe, e uma seleção
-⇧⌘4 solta com o cursor dentro dela saiu sem ele (kernel do build rápido sobre a árvore de 02:00). Não vistos na VM:
-temporizador, alças da seleção, destinos fora da Mesa, a opção "Mostrar Ponteiro do Mouse".
+⇧⌘4 solta com o cursor dentro dela saiu sem ele (kernel do build rápido sobre a árvore de 02:00). Na mesma VM foram vistos
+ainda: as alças (240×160 virou 272×176 puxando o canto, e arrastar por dentro moveu a seleção), o temporizador de 5 s
+(contagem no centro, PNG salvo no fim), o destino Imagens (`/Users/Visitante/Imagens/…`), o destino Pré-Visualização
+(abre o PNG direto) e "Mostrar Ponteiro do Mouse" (a seta aparece no PNG). Documentos não foi testado.
+
+Senhas no Horizonte, na mesma VM, com uma página de login servida pelo host (`http://10.0.2.2:8765`): enviar o
+formulário mostra a barra "Salvar a senha…", "Salvar Senha" grava no cofre (o app Senhas lista 10.0.2.2 · maria) e, ao
+voltar à página, focar o campo preenche usuário e senha. Esse preenchimento falhava antes: a marca "já preenchido" era o
+ponteiro do documento, e o documento novo reaproveitava o mesmo endereço; agora é um campo da aba, zerado a cada
+documento. Photo Booth abre na VM e mostra "Nenhuma câmera conectada" (o QEMU não tem câmera USB); a captura pela câmera
+não foi vista.
 O leitor de PDF segue no `tools/pdf_host.py`; o interpretador de páginas do `pdfview.c` não tem teste de host.
 
 ## Fora do escopo ou com limitação
