@@ -76,6 +76,16 @@ __attribute__((weak_import)) @interface UIColor : NSObject
 @end
 __attribute__((weak_import)) @interface UIImage : NSObject
 @end
+__attribute__((weak_import)) @interface UIView : NSObject
+@end
+/* base do UIHostingController do SwiftUI de iOSSupport */
+__attribute__((weak_import)) @interface UIViewController : NSObject
+- (instancetype)initWithNibName:(nullable NSString *)nibNameOrNil bundle:(nullable NSBundle *)nibBundleOrNil
+    __attribute__((objc_designated_initializer));
+- (nullable instancetype)initWithCoder:(NSCoder *)coder __attribute__((objc_designated_initializer));
+@property (null_resettable, nonatomic, strong) UIView *view;
+- (void)loadView;
+@end
 typedef NS_ENUM(NSInteger, UIKeyboardType) {
     UIKeyboardTypeDefault, UIKeyboardTypeASCIICapable, UIKeyboardTypeNumbersAndPunctuation, UIKeyboardTypeURL,
     UIKeyboardTypeNumberPad, UIKeyboardTypePhonePad, UIKeyboardTypeNamePhonePad, UIKeyboardTypeEmailAddress,

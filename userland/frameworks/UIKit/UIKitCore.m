@@ -416,7 +416,12 @@ static int g_t3_sync;
 - (CGAffineTransform)transform { return CATransform3DGetAffineTransform(_t3); }
 - (void)setTransform:(CGAffineTransform)t { [self setTransform3D:CATransform3DMakeAffineTransform(t)]; }
 - (id)traitCollection { return [UITraitCollection currentTraitCollection]; }
-- (void)setNeedsDisplay { UIWindow *w = [self window]; if (w && w->_nsWindow) [w->_nsWindow.contentView setNeedsDisplay:YES]; }
+static char g_mos_hospedeira;   /* UIWindow de uma UIView levada ao SwiftUI -> NSView que a desenha (sem NSWindow) */
+- (void)setNeedsDisplay {
+    UIWindow *w = [self window];
+    if (w && w->_nsWindow) [w->_nsWindow.contentView setNeedsDisplay:YES];
+    else if (w) [(NSView *)objc_getAssociatedObject(w, &g_mos_hospedeira) setNeedsDisplay:YES];
+}
 - (void)setNeedsDisplayInRect:(CGRect)r { (void)r; [self setNeedsDisplay]; }
 - (void)setNeedsLayout {}
 - (void)layoutIfNeeded {
@@ -646,6 +651,81 @@ void mos_anim_restore(void);
     CGContextRestoreGState(c);
 }
 @end
+
+/* ================================================================ UIView dentro do SwiftUI
+ * UIViewRepresentable (SwiftUI de iOSSupport, MOSUIKitPonte.swift): o SwiftUI do mOS hospeda NSViews, então a UIView
+ * vai numa UIWindow própria, sem NSWindow, desenhada por uma _UIHostingView (o mesmo desenho e os mesmos eventos da
+ * janela de um app UIKit). A NSView acompanha o quadro que o SwiftUI dá: a janela e a UIView ficam do tamanho dela.
+ * O SwiftUI acha mos_uikit_vista_hospedeira por dlsym, sem ligar com o UIKit. */
+@interface _UIRepresentableHostView : _UIHostingView {
+@public
+    UIView *_mosVista;
+}
+@end
+@implementation _UIRepresentableHostView
+- (void)setFrameSize:(NSSize)s {
+    [super setFrameSize:s];
+    CGRect r = CGRectMake(0, 0, s.width, s.height);
+    [_uiWindow setFrame:r];
+    [_mosVista setFrame:r];
+    [self setNeedsDisplay:YES];
+}
+- (void)dealloc { [_mosVista release]; [_uiWindow release]; [super dealloc]; }
+@end
+
+/* O caminho inverso: uma NSView (a NSHostingView do UIHostingController do SwiftUI) dentro de uma árvore de UIViews.
+ * A UIView não desenha nada; a cada desenho da árvore ela põe a NSView na NSView que desenha a janela, no quadro
+ * dela em coordenadas da janela (a _UIHostingView é flipped, como a UIView), e a tira quando sai da árvore. */
+@interface _UINSViewHostView : UIView {
+@public
+    NSView *_mosNSView;
+}
+@end
+@implementation _UINSViewHostView
+- (NSView *)_mosHospedeiraDaJanela {
+    UIWindow *w = [self window];
+    if (!w) return nil;
+    if (w->_nsWindow) return w->_nsWindow.contentView;
+    return objc_getAssociatedObject(w, &g_mos_hospedeira);
+}
+- (void)_mosRender:(CGContextRef)c {
+    (void)c;
+    NSView *h = [self _mosHospedeiraDaJanela];
+    if (!h || !_mosNSView) return;
+    if ([_mosNSView superview] != h) { [_mosNSView removeFromSuperview]; [h addSubview:_mosNSView]; }
+    CGRect r = [self convertRect:[self bounds] toView:nil];
+    NSRect atual = [_mosNSView frame];
+    if (atual.origin.x != r.origin.x || atual.origin.y != r.origin.y || atual.size.width != r.size.width ||
+        atual.size.height != r.size.height)
+        [_mosNSView setFrame:NSMakeRect(r.origin.x, r.origin.y, r.size.width, r.size.height)];
+    [_mosNSView setHidden:[self isHidden]];
+}
+- (void)removeFromSuperview { [_mosNSView removeFromSuperview]; [super removeFromSuperview]; }
+- (void)dealloc { [_mosNSView removeFromSuperview]; [_mosNSView release]; [super dealloc]; }
+@end
+
+__attribute__((visibility("default"))) UIView *mos_uikit_vista_com_nsview(NSView *ns) {
+    NSRect f = ns ? [ns frame] : NSMakeRect(0, 0, 0, 0);
+    _UINSViewHostView *v = [[_UINSViewHostView alloc] initWithFrame:CGRectMake(0, 0, f.size.width, f.size.height)];
+    v->_mosNSView = [ns retain];
+    return [v autorelease];
+}
+
+__attribute__((visibility("default"))) NSView *mos_uikit_vista_hospedeira(UIView *v) {
+    if (!v) return nil;
+    UIWindow *w = [v window];
+    NSView *h = w ? objc_getAssociatedObject(w, &g_mos_hospedeira) : nil;
+    if (h) return h;
+    CGRect f = [v frame];
+    w = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, f.size.width, f.size.height)];
+    [w setBackgroundColor:[UIColor clearColor]];
+    [w addSubview:v];
+    _UIRepresentableHostView *rh = [[_UIRepresentableHostView alloc] initWithFrame:NSMakeRect(0, 0, f.size.width, f.size.height)];
+    rh->_uiWindow = w;                 /* a hospedeira guarda a janela (solta no dealloc) */
+    rh->_mosVista = [v retain];
+    objc_setAssociatedObject(w, &g_mos_hospedeira, rh, OBJC_ASSOCIATION_ASSIGN);
+    return [rh autorelease];
+}
 
 /* ================================================================ UIWindow */
 @implementation UIWindow
