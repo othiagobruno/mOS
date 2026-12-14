@@ -63,7 +63,8 @@ login items, CloudKit/iCloud sem crash. Cada item só vira ✅ com teste de host
 | 6 UserNotifications | ✅ (16 nov.); não executado em VM | `userland/tests-appkit/un_host.c` **49/49** sob ASan (gatilhos, calendário em hora local, Central, ações, persistência) |
 | 10 Login items | ✅ (16 nov.); painel Ajustes > Itens de Início da Camila (PR #437) | `tools/loginitemtest.c` 25/25, `tools/smlogintest.c` 16/16, `tools/smjobtest.c` 26/0; `init.c` com `zig -fsyntax-only` |
 | 12 Launch Services: lsregister e quarentena | ✅ (16 nov.); não executado em VM | `tools/lsregistertest.sh` **11/11**, `tools/gatekeepertest.c` **11/11** |
-| 4, 9 | a fazer | — |
+| 4 Assinatura de código | 🟡 leitura e conferência (14 dez.); falta a cadeia do CMS, os recursos selados, a linguagem de requisitos e `SecTask*`; não executado em VM | `tools/seccodetest.sh` **108/108** em 5 binários contra o `codesign` do macOS |
+| 9 Sparkle | a fazer | — |
 
 ## Fase 1 — o que entrou (15 nov.)
 
@@ -286,3 +287,122 @@ O que falta:
   `EntityQueryComparator`, `IntentParameterDependency` e as variantes com `optionsProvider`/`query`/`resolvers`.
 - StoreKit 2 em Swift (`Product`, `Transaction`, `AppStore`; ~269 símbolos, até 12 apps).
 - `CKSyncEngine` (81 símbolos) e o Swift do AuthenticationServices (20).
+
+## Lacunas do corpus, segunda leva (14 dez.)
+
+O que entrou:
+
+- **StoreKit 2 em Swift** (`userland/frameworks/StoreKit/StoreKit.swift`, novo overlay da segunda passada, com
+  `include/module.modulemap` e `swift-needs`):
+  - Os tipos e as funções: `Product` (com `ProductType`, `PurchaseOption`, `PurchaseResult`, `SubscriptionPeriod`,
+    `SubscriptionOffer`, `SubscriptionInfo` e `RenewalInfo`/`RenewalState`/`Status`), `Transaction` (todas as
+    propriedades lidas das chaves do payload JWS, `updates`/`all`/`currentEntitlements`/`unfinished`, `latest(for:)`,
+    `currentEntitlement(for:)`, `finish()`), `VerificationResult` (`@frozen`, `unverified` antes de `verified`, como o
+    da Apple), `AppStore`, `AppTransaction`, `Storefront`, `PurchaseIntent`, `StoreKitError`.
+  - O payload fica num `BackingValue` próprio (com leitor e escritor de JSON), porque o Foundation Swift do mOS não tem
+    `JSONSerialization`.
+  - **Stub honesto**: não há loja. `Product.products(for:)`, `purchase(options:)`, `AppStore.sync()` e
+    `AppTransaction.shared` lançam `StoreKitError.networkError(URLError(.notConnectedToInternet))`, o mesmo que o
+    StoreKit 1 do mOS dá. As sequências de transações terminam vazias, `canMakePayments` é `true` (como no StoreKit 1)
+    e `Storefront.current` é `nil`.
+  - Ficou de fora: `Product.price`, `SubscriptionOffer.price` e `priceFormatStyle`, porque o `Decimal` do Foundation
+    Swift do mOS é uma struct Swift e não o `__C.NSDecimal` do nome mangled da Apple. Também ficou de fora
+    `beginRefundRequest(for:in:)`, que pede o `UIWindowScene`.
+  - Os stubs em assembly de `storekit_fw.c` continuam como reserva. O carregador resolve antes pelo framework.
+- **AppIntents**:
+  - `LocalizedStringResource` e `CustomLocalizedStringResourceConvertible` agora vêm do Foundation Swift
+    (`Localization.swift`). A cópia que havia aqui tinha outro layout e deixava o nome ambíguo. O `init(title:)` de
+    `EntityProperty` chamava a si mesmo (recursão infinita) e foi corrigido.
+  - O que entrou de novo:
+    - `TransientAppEntity` com a consulta padrão vazia e um `id` estável.
+    - `SetFocusFilterIntent` com `FocusFilterSuggestionContext`/`FocusFilterAppContext`.
+    - `AssistantEntity`/`AssistantIntent`/`AssistantSchemaEntity`/`AssistantSchemaIntent`.
+    - `ParameterSummaryBuilder`.
+    - Os inits de `@Property` para `String`, `Date`, `URL`, `Bool`, `Int`, `AppEnum`, `AppEntity` e `IntentFile`.
+    - O `perform()` padrão de `WidgetConfigurationIntent`.
+- **CloudKit**:
+  - `CKSyncEngine` com `Configuration`, `State`/`State.Serialization` (`Codable`), as mudanças pendentes de registro e
+    de zona, `FetchChangesOptions`/`SendChangesOptions` com `Scope`, os contextos, `RecordZoneChangeBatch` (também o
+    `init(pendingChanges:recordProvider:)`), todos os `Event` e o `CKSyncEngineDelegate` com o padrão de
+    `nextFetchChangesOptions`.
+  - O estado pendente é real: as mudanças repetidas não entram de novo, a lista vai e volta pela `Serialization`, e
+    cada mudança chega ao delegate como `.stateUpdate`.
+  - Também entrou `CKQuery(recordType:predicate:)`.
+  - **Stub**: sem conta do iCloud, `fetchChanges`/`sendChanges` lançam `CKError(.notAuthenticated)` e nada sincroniza
+    sozinho.
+- **Assinatura de código** (fase 4, parcial; `userland/libsystem/seccode_core.inc`, novo, usado por `security.c`):
+  - O leitor entende Mach-O fino e universal (inclusive fatias de mesmo cputype), `LC_CODE_SIGNATURE`, o SuperBlob,
+    os CodeDirectories (o de hash mais forte dá o cdhash; SHA-1, SHA-256, SHA-256 truncado e SHA-384) e os campos até
+    a versão 0x20400 (time, codeLimit64, segmento executável). Também lê os requisitos, os entitlements em XML e DER
+    e os certificados do CMS.
+  - `SecStaticCodeCheckValidity`/`SecCodeCheckValidity` (inclusive o próprio processo, pelo `_NSGetExecutablePath`)
+    conferem:
+    - cada página do código;
+    - os slots internos;
+    - o Info.plist e o `_CodeSignature/CodeResources` do bundle contra os slots 1 e 3.
+  - Os erros são os do macOS: `errSecCSUnsigned`, `errSecCSSignatureFailed`, `errSecCSSignatureInvalid`,
+    `errSecCSInfoPlistFailed`, `errSecCSBadResource` e `errSecCSReqFailed`.
+  - `SecCodeCopySigningInformation` dá:
+    - identificador, time, `unique`/`cdhashes`, flags, algoritmo, formato e executável;
+    - com `kSecCSSigningInformation`, os certificados (`SecCertificate`) e o CMS;
+    - com `kSecCSRequirementInformation`, os entitlements e o dicionário deles.
+  - `SecCodeCopyPath` devolve o caminho. `SecCodeCopyDesignatedRequirement` monta o requisito implícito
+    (identificador e cdhash) quando há assinatura.
+  - O que não é conferido:
+    - a assinatura do CMS e a cadeia até uma âncora;
+    - cada arquivo listado em CodeResources (só o hash do próprio CodeResources);
+    - a linguagem de requisitos além de `identifier "x"` e `cdhash H"..."` ligados por `and`. Qualquer outra
+      cláusula (`anchor apple`, `certificate leaf[...]`) reprova com `errSecCSReqFailed`.
+  - O convidado do rendezvous do Chromium, que não tem caminho, continua "não assinado". `SecTask*` não mudou.
+
+Onde foi verificado (macOS, host; nada rodou na VM nem no QEMU):
+
+- `tools/storekit2test.sh` (novo, no `tools/build.sh`): **91/91** com o overlay compilado junto do teste contra o
+  Foundation do host. Os casos cobrem:
+  - a falta de loja;
+  - `Product` e `Transaction` lidos de JSON;
+  - `VerificationResult`;
+  - os escapes e as entradas inválidas do JSON;
+  - os períodos, as opções e os erros.
+  - Uma mutação (código do `URLError` trocado) deu 85 ok e 6 falhas.
+- `tools/seccodetest.sh` (novo, no `tools/build.sh`): **108/108** em 5 binários. São um universal x86_64+arm64
+  assinado ad hoc com entitlements, um x86_64 com página de 4 KiB, e `/bin/ls`, `/usr/bin/true` e `/usr/bin/xattr`
+  (assinatura da Apple, 3 fatias). O teste confere contra o `codesign -dvvv --arch x86_64`:
+  - o cdhash e o identificador;
+  - o número de certificados;
+  - todas as páginas e os slots internos;
+  - o byte adulterado achado na página certa;
+  - a mudança do cdhash com o CodeDirectory adulterado;
+  - as entradas ruins.
+  - Duas mutações (hash de página com um byte a menos, cdhash deslocado) foram pegas.
+  - A integração em `security.c` só foi compilada (zig cc freestanding, x86_64 e arm64). Os símbolos novos que ela
+    importa existem no `build/libSystem.mos`. Ela não foi executada.
+- Os nomes exportados, comparados com `docs/lacunas/natalia.md`, a partir do framework linkado por
+  `tools/build-frameworks-objc.sh` num diretório temporário:
+  - StoreKit: **275/281** símbolos (1224/1257 ocorrências). Faltam o `price` e o `Decimal` (ver acima).
+  - CloudKit: **212/212** (280/280 ocorrências).
+  - AppIntents: **314/432** (2700/2830 ocorrências).
+  - A fatia arm64 do StoreKit também linka.
+- Clientes de teste passam no typecheck contra os módulos:
+  - AppIntents: `TransientAppEntity` com `@Property`, `SetFocusFilterIntent`, `WidgetConfigurationIntent`,
+    `AssistantSchemaIntent`, `ParameterSummaryBuilder`.
+  - CloudKit: um delegate de `CKSyncEngine` com todos os eventos, `RecordZoneChangeBatch`, a ida e volta da
+    `Serialization` em JSON e `CKQuery(recordType:predicate:)`.
+- Não rodou: o build completo, a imagem e o QEMU. Nenhum app do corpus foi aberto com estas mudanças.
+
+O que falta:
+
+- AppIntents:
+  - `AppIntentsExtension` (3 apps). Puxaria os símbolos do ExtensionFoundation para todo app que usa AppIntents.
+  - `IndexedEntity` (2 apps). Não há módulo do CoreSpotlight com `CSSearchableItemAttributeSet`.
+  - Cerca de 110 símbolos de 1 app cada: `ShowInAppSearchResultsIntent`, `AppDependency`, `IntentItem`,
+    `EntityQuerySort`, `EntityPropertyQuery` e os comparadores, as variantes de `@Parameter` com `optionsProvider`,
+    a interpolação de `IntentDialog`, `EntityIdentifier` e `IntentProjection`.
+- StoreKit 2: o `price` (precisa do `Decimal` como `NSDecimal` no Foundation Swift) e o reembolso com `UIWindowScene`.
+- Fase 4:
+  - a verificação do CMS e da cadeia;
+  - os recursos selados um a um;
+  - a linguagem de requisitos compilada (os blobs 0xfade0c00);
+  - `SecTask*` com o status real;
+  - o Gatekeeper do kernel usar o leitor.
+- O Swift do AuthenticationServices (20 símbolos, 1 a 2 apps cada).
