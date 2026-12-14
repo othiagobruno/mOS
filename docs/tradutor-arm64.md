@@ -903,6 +903,78 @@ Rodada de 2026-12-14, noite (frente vscode-spin; o VS Code arm64 parado sem jane
   aparece no escalonador do mOS); comparação com o interpretador (motor 0) nesta situação, porque o laço não é de código
   do guest; WHPX/KVM; a leitura do QoS da thread que segurava a trava (o despejo não imprime); `a64csuite` e os testes
   na VM (`teste`). O escalonador sem envelhecimento continua valendo para qualquer espera ativa de userland.
+- **Perfil por amostragem da thread principal e o cache de código do JIT (2026-12-14, frente perfil64).**
+  - **Ferramenta** (`userland/a64rt/perfil.c`). Desligada por padrão. Liga com `MOS_A64_PERFIL=<ms>` (período) e
+    `MOS_A64_PERFIL_DUMP=<s>` (relatório periódico), por exemplo `mosctl abrir --env MOS_A64_PERFIL=20 --env
+    MOS_A64_PERFIL_DUMP=120 <app>`. Desligada, custa um teste de flag nos helpers do JIT e no `JIT_WP`. Uma thread
+    do host (`rt_host_thread`, sem sinais) suspende cada thread do guest (`SYS_THREADCTL`: SUSPEND, STOPPED,
+    GETSTATE, RESUME), lê o `rip`/`rsp` do host e classifica com `a64_jit_where`: `jit` (bloco), `despacho`
+    (stub), `traducao`, `runtime`, `syscall`, `fora` (fora do guest: espera ou syscall), `nao_parou`. Os
+    histogramas guardam o pc do guest (achado pelo último ponto de falha do bloco, ou pela pilha do host quando a
+    thread está fora do bloco), o `rip` do runtime e, no `rt_sys`, os dois primeiros chamadores. As amostras de
+    tradução não entram no histograma do guest. O relatório sai no serial com o prefixo `a64rt-perfil pid N`:
+    contadores do JIT (`a64_jit_counters_get`: blocos, esvaziamentos, invalidações, chamadas ao interpretador,
+    ligações), W^X, categorias por thread (total e delta), imagens, pcs, `rip` do runtime e syscalls. O fork
+    desliga o perfil no filho.
+  - **Medido** (QEMU/TCG no Mac, `--smp 2 --mem 4096`, VM `perfil64` com o kernel do `build-rapido.sh` sobre a ESP
+    da `pend`, `apps.img` de `build/frentes/compat`, `ELECTRON_ENABLE_LOGGING=1`, período de 20 ms; máquina com
+    load ~22 e outras VMs, uma rodada por configuração). O tempo da janela conta do `mosctl abrir` até a janela do
+    `Code` aparecer no `mosctl janelas`:
+
+    | cache de código | janela | esvaziamentos | tradução / JIT / runtime / fora (thread principal) |
+    |---|---|---|---|
+    | 8 MiB (antes) | **2218 s** | 198 até 2160 s (~1 a cada 10 s) | 56 % / 10 % / 33 % / 0,5 % (90 598 amostras) |
+    | 64 MiB | **588 s** | 1 aos 120 s, 5 aos 480 s, 7 aos 720 s | 55 % / 27 % / 16 % / 1,5 % aos 120 s |
+    | 256 MiB (fica) | **299 s** | 0 até 480 s | 39 % / 31 % / 28 % / 1,3 % aos 240 s (9105 amostras) |
+
+    Antes, a thread principal estava fora do guest só em 0,5 % das amostras até a janela: ela não esperava, rodava.
+    Com 256 MiB, nos 120 s depois da janela, 62 % das amostras são `fora` (a thread passa a esperar). O CPU da
+    thread não foi lido do kernel nesta rodada. A medida é a fração de amostras em que ela não estava bloqueada.
+    O interpretador quase não aparece: `interp_run=0`, e nenhuma função dele está entre os 30 `rip` mais quentes
+    do runtime. As instruções sem emissão nativa vão por `jit_h_interp` (3,5 M chamadas até 2160 s, antes) e
+    contam como `jit`. Invalidações antes, até 2160 s: 15 395 chamadas, 1189 blocos invalidados, 55 falhas de
+    escrita, 4074 trocas de W^X. `rip` do runtime antes: `rt_sys` 33 167, `xmodrm` 19 065, `x_mov_ri` 5202,
+    `emit_exit` 1498, `a64_jit_run` 529 (o codificador x86 e as syscalls por página refeitas a cada esvaziamento).
+    Com 256 MiB, aos 120 s, o `rt_sys` vem de `a64_host_spin` em `a64_jit_run` (espera da `J.lock`, 638 de 4824
+    amostras, 13 %), de `a64_host_jit_wprotect` em `get_block` (268, 5,5 %) e de `a64_host_ro_file` (4).
+  - **Top 20 do guest** (thread principal, 256 MiB, último relatório, sem as amostras de tradução, símbolo
+    exportado mais próximo pelo `nm`; o Electron Framework não tem símbolos locais, então a distância ao export é
+    grande e a atribuição é aproximada): região sem símbolo em Electron Framework+0x2972d9c (788 de 1364, o
+    código dos builtins embutidos do V8, reconhecido pelo padrão `ldr x1,[x26,#...]` com x26 = raiz, x27 = contexto
+    e Smi), `cx_class_named` (89), `strcmp` (51), `uv_prepare_start` (46), Electron Framework+0x61ac (39),
+    `v8::Object::SetLazyDataProperty` (22), `v8::ValueSerializer::~ValueSerializer` (21), `cx_tlv_bootstrap` (19),
+    `llg_validate_grammar` (18), `node::PerIsolatePlatformData::RunForegroundTask` (17), código anônimo do JIT do
+    V8 em 0x417801046940 (15), `CFStringCreateWithBytesNoCopy` (13), Electron Framework+0x5fd8 (13), `memset` (11),
+    `node::AsyncWrap::EmitTraceEventDestroy` (11), `v8::ScriptCompiler::CompileUnboundInternal` (10),
+    `node::inspector::Agent::RequestIoThreadStart` (10), `node::WorkerThreadsTaskRunner::PostTask` (10),
+    `v8::CodeEvent::GetScriptColumn` (9) e `render_due` (9). Imagens: Electron Framework 6621, libSystem.mos 757,
+    anônima 540, vscode-sqlite3.node 10. Na rodada de 8 MiB, o primeiro lugar era a mesma região dos builtins.
+  - **Classificação: custo do tradutor, não laço sem progresso.** O pc do guest anda por milhares de funções do V8,
+    do Node e do libSystem. A contagem de blocos cresce sem repetir (3,6 M traduções até 2160 s com 8 MiB; 473 mil
+    blocos distintos com 256 MiB e nenhum esvaziamento). Com 8 MiB (`MAX_BLKS` = 64 K), o cache enchia a cada ~10 s
+    e o JIT retraduzia tudo, refazendo a proteção de página e a consulta de arquivo somente leitura de cada página.
+  - **Correção** (`userland/a64/jit_core.c`): `A64_JIT_CODE_MIB` passa de 8 para 256 MiB em todas as plataformas,
+    com dados de 128 MiB e tabela de blocos de 2 M entradas. `HASH_BITS` vai de 16 para 18. No mOS, a reserva é sob
+    demanda (`rt_alloc`, SYS_MMAP modo 3), e o `flush_all` não zera as arenas. Assim, um processo só usa a RAM do
+    que traduz: o `Code` chegou a 229,5 MiB de código aos 480 s, e os helpers a 24–33 MiB. O processo arm64 que
+    traduz muito código agora usa até ~400 MiB a mais que antes. Uma VM pequena (a do harness, 512 MiB) com um
+    app desse tamanho não foi testada. O espaço de endereço cabe na arena de mmap (de `USER_MMAP_BASE` até `USER_END`).
+  - **Teste de host:** `tools/a64tests/jit_cache_grande.S` roda 120 000 blocos duas vezes e confere x0 = 240 000. O
+    `a64host-testes.sh` exige `esvaziamentos=0` no `A64JIT_STATS`. Com o harness compilado com 8 MiB, dá
+    `blocos=240478 esvaziamentos=7`, e o teste reprova. Com a correção, dá `blocos=120244 esvaziamentos=0`. O modelo
+    do kernel no `tools/a64rt_mem_test.c` subiu de 512 MiB para 2 GiB, porque a reserva do cache (384 MiB) não
+    cabia na arena de 512 MiB: o modo antigo não caía mais onde o teste espera. Suíte completa no Mac (harness
+    x86_64, Rosetta 2): **75/75** com 64 MiB e com 256 MiB.
+  - **O que continua:** os helpers de rede ainda saem por `no connection`. Com 64 MiB, os pids 8, 10 e 11 saíram;
+    com 256 MiB, o pid 8 saiu aos ~260 s, antes da janela. A janela abre branca (capturas de 64 MiB aos 588 s e
+    aos 720 s). A tradução ainda é 39 % da thread principal sem esvaziamento nenhum: o custo por bloco do
+    codificador e a `J.lock` global (13 % das amostras em espera) são os próximos alvos. Não foram mexidos aqui.
+  - **Não executado:** WHPX/KVM; o build completo; os testes de host no Linux; a leitura do CPU da thread pelo
+    kernel; mais de uma rodada por configuração (a máquina estava carregada, então os tempos têm ruído); captura da
+    janela na rodada de 256 MiB; o `Code` depois de 480 s com 256 MiB (o cache pode encher e esvaziar mais tarde);
+    um valor intermediário (128 MiB); uma VM de 512 MiB com o cache novo; símbolos por função dos builtins do V8.
+    Logs fora do repositório: `scratchpad/perfil64/serial-antes.log`, `serial-depois64.log`, `serial-depois256.log`,
+    `antes-janela.png`, `depois64-janela.png` e `depois64-720.png`.
 
 Rodada de 2026-12-14, manhã (frente locale64; o `Locale(identifier: "fr_FR")` arm64 preso, suspeita de regressão
 do d7c5adfd, 8ff4f369, 1aff33db ou 11308109):
