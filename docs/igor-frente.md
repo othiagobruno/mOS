@@ -63,12 +63,26 @@ lacunas do mOS.
 
 Nenhum item acima rodou na VM, e o build completo não foi feito.
 
+### libedit nativo (14 dez. 2026, commit `a4c145bd`)
+
+| Entrega | Onde | Teste | Resultado |
+|---|---|---|---|
+| API nativa do libedit: `history*` (todas as operações `H_*` menos `H_FUNC`, com `H_LOAD`/`H_SAVE` no formato `_HiStOrY_V2_` com `vis`), `tok_*` (aspas, barra e `cc`/`co` no cursor), `el_*` (`el_init`, `el_gets`, `el_getc`, `el_push`, `el_set`, `el_get`, `el_parse`, `el_source`, `el_line`, `el_insertstr`, `el_deletestr`, `el_resize`, `el_end`...), as variantes largas (`*_w*`) e `_el_fn_complete` | `userland/libsystem/libedit_mos.c` | `tools/libedit_hosttest.sh` (no `tools/build.sh`): o mesmo programa roda contra o `-ledit` do macOS 26 (oráculo) e contra o arquivo do mOS com `-DMOS_HOST_TEST` | as duas saídas são iguais, 223/223 linhas (`tools/libedit_hosttest.esperado`), também com `-fsanitize=address,undefined` e com `CC=gcc`. Compila freestanding x86_64 e arm64 com `-Wall -Wextra` |
+| Cobertura de imports | — | `nm` dos binários de `/usr/bin` e `/usr/sbin` do host que ligam `libedit.3.dylib` (bc, dc, sqlite3, dscl, tftp, units, scutil, nslookup, nsupdate, klist, kadmin, osascript e outros) e do `readline.cpython-39/314-darwin.so` do Python | todos os símbolos que eles importam existem em `libedit_mos.o` + `readline_mos.o` |
+
+O que não é igual ao macOS, de propósito ou por falta: o editor é de linha simples. Não há teclas de edição (setas,
+`^R`, `bind` só devolve 0), nem `H_FUNC`. Fora de um tty, ou em `EL_UNBUFFERED`, o `el_gets` lê com `read(2)` sem
+prompt, como o libedit faz. O `history size N` do `el_parse` aplica o tamanho; o libedit do macOS 26 devolve 1 e não
+muda nada, por isso o caso saiu do teste. Faltam 24 exports do readline do `.tbd` (`history_expand`,
+`history_tokenize`, `tilde_expand`, `rl_getc_function`, `rl_read_key`...), que nenhum dos binários medidos importa.
+**Não executado**: VM, build completo e `machocheck` contra um `libSystem.mos` novo.
+
 ## Falta
 
 - Terminar a varredura dos 300 (a trava pesada é compartilhada; um app por vez) e refazer as que falharam.
 - Mandar a cada dono a lista dele (`docs/lacunas/<dono>.md`).
 - Build final pela fila, uma vez, com a frente pronta; depois a simulação do instalador contra o `build/mOS.img` real e,
   só com a confirmação do Thiago, a gravação na ESP.
-- libSystem: API nativa do `libedit` (`el_init`, `el_gets`, `el_set`, `el_end`, `el_source`, `history_init`, `history`,
-  `history_end`). O `less`, o `bc` e o `python3` do macOS importam essa API. A API do readline já existe.
+- libSystem: edição de linha interativa no `el_gets` (teclas, `bind`, `H_FUNC`) e os 24 exports do readline que
+  ainda faltam (`history_expand`, `tilde_expand`...). A API nativa do libedit entrou em 14 dez. (acima).
 - libSystem: `sync()` continua vazio. O kernel não tem um flush global exposto ao processo.
