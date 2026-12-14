@@ -543,6 +543,8 @@ extension CoreMLRequest: _VNExecutavel {
             if let x = o as? VNRecognizedObjectObservation { r.append(RecognizedObjectObservation(x, descritor: descriptor)) }
             else if let x = o as? VNClassificationObservation { r.append(ClassificationObservation(x, descritor: descriptor)) }
             else if let x = o as? VNPixelBufferObservation { r.append(PixelBufferObservation(x, descritor: descriptor)) }
+            else if let x = o as? VNCoreMLFeatureValueObservation,
+                    let f = CoreMLFeatureValueObservation(x, descritor: descriptor) { r.append(f) }
         }
         return r
     }

@@ -45,7 +45,10 @@ typedef CF_CLOSED_ENUM(uint32_t, CGImagePropertyOrientation) {
 };
 
 @interface CIImage : NSObject
-/* do CoreImage.framework do mOS (userland/frameworks/CoreImage/CoreImage.m); o overlay só manda mensagens à instância */
+@end
+/* do CoreImage.framework do mOS (userland/frameworks/CoreImage/CoreImage.m), numa categoria para a interface acima
+ * continuar igual à do AVFoundation_onda11.h (os módulos clang a fundem); o overlay só manda mensagens */
+@interface CIImage (VNMOSOnda14)
 @property (readonly) CGRect extent;
 - (CIImage *)imageByApplyingTransform:(CGAffineTransform)matrix NS_SWIFT_NAME(transformed(by:));
 + (nullable CIImage *)imageWithBitmapData:(NSData *)data bytesPerRow:(long)bytesPerRow size:(CGSize)size

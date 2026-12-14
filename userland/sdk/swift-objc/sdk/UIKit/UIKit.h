@@ -190,8 +190,10 @@ typedef NS_ENUM(NSInteger, UITableViewRowAnimation) {
     UITableViewRowAnimationAutomatic = 100,
 };
 
+#ifndef MOS_NSATTRIBUTEDSTRING_DECLARED  /* o Foundation.h do overlay pode declará-lo por inteiro */
 @interface NSAttributedString : NSObject
 @end
+#endif
 @interface UIFont : NSObject
 + (UIFont *)systemFontOfSize:(CGFloat)size;
 @end

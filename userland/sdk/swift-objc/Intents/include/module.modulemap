@@ -1,0 +1,5 @@
+/* mOS — o módulo clang que o overlay Swift do Intents (../IntentsOnda14*.swift) importa por baixo */
+module Intents [system] [extern_c] {
+    header "Intents_mos.h"
+    export *
+}

@@ -1,5 +1,6 @@
 /* mOS — Horizonte: CSS (parser, seletores, cascata, estilo computado) */
 #include "web.h"
+#include "selector.h"
 
 /* ============================================================ propriedades */
 enum {
@@ -104,6 +105,9 @@ typedef struct {
     /* chaves (tag, id, classe) que algum ancestral tem de ter: filtro de Bloom do caminho até a raiz */
     u16 anc[6];
     u8 nanc;
+    /* seletor que o casador desta folha não representa bem: casado pelo kernel/web/selector.c (Selectors 4).
+       parts tem então um composto só, com a chave de índice (id ou classe mais à direita) */
+    sel_list *xs;
 } rule_t;
 
 typedef struct { u8 type; int tag; const char *name; int rule; int next; } ientry_t;
@@ -466,6 +470,7 @@ static void sheet_add(sheet_t *s, rule_t *r) {
         s->rules = nr;
         s->cap = nc;
     }
+    if (s->n == s->cap) { sel_free(r->xs); return; }
     r->order = s->n;
     s->rules[s->n++] = *r;
     s->indexed = false;
@@ -484,6 +489,10 @@ static const char *read_ident(const char *p, const char *e, char *out, int cap) 
     out[n] = 0;
     return p;
 }
+
+/* o seletor usou algo que este casador aproxima (pseudo-classe desconhecida ou tratada como nunca/sempre, item de
+   :is/:not descartado, flag de atributo, "of S"): a regra passa ao selector.c */
+static bool g_lossy;
 
 static bool parse_compound(sheet_t *s, const char **pp, const char *e, spart_t *sp, int *spec) {
     const char *p = *pp;
@@ -531,7 +540,7 @@ static bool parse_compound(sheet_t *s, const char **pp, const char *e, spart_t *
                 else { while (p < e && *p != ']' && !isspace(*p)) p++; ve = p; }
                 a.val = dupn(s, vs, (int)(ve - vs));
                 p = skip_ws(p, e);
-                while (p < e && *p != ']') p++; /* flags " i" */
+                while (p < e && *p != ']') { if (!isspace(*p)) g_lossy = true; p++; } /* flags " i"/" s" */
             }
             if (p < e && *p == ']') p++;
             if (nat < 8) at[nat++] = a;
@@ -592,15 +601,19 @@ static bool parse_compound(sheet_t *s, const char **pp, const char *e, spart_t *
             else if (!strcmp(id, "disabled")) sp->pseudo |= PS_DISABLED;
             else if (!strcmp(id, "required")) sp->pseudo |= PS_REQUIRED;
             else if (!strcmp(id, "optional")) sp->pseudo |= PS_OPTIONAL;
-            else if (!strcmp(id, "read-write") || !strcmp(id, "read-only") || !strcmp(id, "placeholder-shown") ||
-                     !strcmp(id, "hover") || !strcmp(id, "active") || !strcmp(id, "target") || !strcmp(id, "indeterminate") || !strcmp(id, "invalid") ||
-                     !strcmp(id, "-moz-focusring") || !strcmp(id, "fullscreen") || !strcmp(id, "modal"))
+            else if (!strcmp(id, "hover") || !strcmp(id, "active") || !strcmp(id, "-moz-focusring") || !strcmp(id, "fullscreen"))
                 sp->pseudo |= PS_NEVER;   /* estados de interação: o layout estático não os tem */
+            else if (!strcmp(id, "read-write") || !strcmp(id, "read-only") || !strcmp(id, "placeholder-shown") ||
+                     !strcmp(id, "target") || !strcmp(id, "indeterminate") || !strcmp(id, "invalid") || !strcmp(id, "modal")) {
+                sp->pseudo |= PS_NEVER;   /* estado de formulário/documento: o selector.c sabe */
+                g_lossy = true;
+            }
             else if (!strcmp(id, "defined")) sp->pseudo |= PS_DEFINED;
             else if (!strcmp(id, "popover-open")) sp->pseudo |= PS_POPOPEN;
-            else if (!strcmp(id, "valid") || !strcmp(id, "scope")) {}
+            else if (!strcmp(id, "valid") || !strcmp(id, "scope")) g_lossy = true;
             else if ((!strcmp(id, "nth-child") || !strcmp(id, "nth-last-child") || !strcmp(id, "nth-of-type") ||
                       !strcmp(id, "nth-last-of-type")) && args) {
+                for (const char *q = args; q + 1 < args_e; q++) if ((q[0] == 'o' || q[0] == 'O') && (q[1] == 'f' || q[1] == 'F')) g_lossy = true;
                 if (strstr(id, "last")) sp->pseudo |= PS_NTH_LAST;
                 if (strstr(id, "type")) sp->pseudo |= PS_OF_TYPE;
                 char a[24];
@@ -636,7 +649,7 @@ static bool parse_compound(sheet_t *s, const char **pp, const char *e, spart_t *
                         memset(&tmp[n], 0, sizeof tmp[n]);
                         /* um item que não se entende (combinador, pseudo-elemento) nunca casa: some da lista */
                         if (parse_compound(s, &r, ie, &tmp[n], &dummy) && skip_ws(r, ie) == ie) n++;
-                        else if (neg) ok = false;
+                        else { g_lossy = true; if (neg) ok = false; }
                     }
                     q = ie < args_e ? ie + 1 : ie;
                 }
@@ -663,7 +676,7 @@ static bool parse_compound(sheet_t *s, const char **pp, const char *e, spart_t *
                 while (qe > q && (isspace(qe[-1]) || qe[-1] == '"' || qe[-1] == '\'')) qe--;
                 while (q < qe && (*q == '"' || *q == '\'')) q++;
                 sp->lang = arena_strndup(&s->a, q, (int)(qe - q));
-            } else sp->pseudo |= PS_NEVER; /* before, after e o que não se conhece */
+            } else { sp->pseudo |= PS_NEVER; g_lossy = true; } /* o que não se conhece */
         } else break;
         any = true;
     }
@@ -995,6 +1008,35 @@ static const char *match_brace(const char *p, const char *e) {
 static bool supports_cond(const char *p, const char *e);
 static void property_rule(sheet_t *s, const char *name_s, const char *name_e, const char *b, const char *e);
 
+/* :host e ::slotted casam através da fronteira da sombra: ficam com este casador */
+static bool shadow_sel(const char *p, const char *e) {
+    for (; p + 4 <= e; p++) if (!strncasecmp(p, "host", 4) || (p + 7 <= e && !strncasecmp(p, "slotted", 7))) return true;
+    return false;
+}
+
+/* troca a regra pela forma casada pelo selector.c; false: o seletor é inválido também lá (a regra cai) */
+static bool add_xsel(sheet_t *s, rule_t *r, const char *p, const char *e) {
+    sel_list *xl = sel_parse(p, (int)(e - p));
+    if (!xl) return false;
+    int spec;
+    const char *id, *cls;
+    bool pelem;
+    sel_info(xl, &spec, &id, &cls, &pelem);
+    spart_t *sp = arena_alloc(&s->a, sizeof(spart_t));
+    if (pelem || !sp) { sel_free(xl); return false; }   /* pseudo-elemento: o selector.c nunca casa */
+    memset(sp, 0, sizeof *sp);
+    if (id) sp->id = dupn(s, id, (int)strlen(id));
+    else if (cls) {
+        sp->cls = arena_alloc(&s->a, sizeof(char *));
+        if (sp->cls) { sp->cls[0] = dupn(s, cls, (int)strlen(cls)); sp->ncls = 1; }
+    }
+    r->parts = sp;
+    r->nparts = 1;
+    r->spec = spec;
+    r->xs = xl;
+    return true;
+}
+
 static void parse_rules(sheet_t *s, const char *p, const char *e) {
     while (p < e) {
         p = skip_ws(p, e);
@@ -1038,7 +1080,10 @@ static void parse_rules(sheet_t *s, const char *p, const char *e) {
                 else if (q < brace && (*q == ')' || *q == ']')) depth--;
                 if (q == brace || (*q == ',' && depth == 0)) {
                     rule_t r = base;
-                    if (parse_selector(s, ss, q, &r)) sheet_add(s, &r);
+                    g_lossy = false;
+                    bool ok = parse_selector(s, ss, q, &r);
+                    if ((!ok || g_lossy) && !(ok && r.parts[r.nparts - 1].pel) && !shadow_sel(ss, q)) ok = add_xsel(s, &r, ss, q) || ok;
+                    if (ok) sheet_add(s, &r);
                     ss = q + 1;
                 }
             }
@@ -1104,6 +1149,7 @@ bool css_sel_match(sheet_t *s, node_t *n) {
 void css_free(sheet_t *s) {
     if (!s) return;
     kfree(s->preg);
+    for (int i = 0; i < s->n; i++) sel_free(s->rules[i].xs);
     kfree(s->rules);
     kfree(s->ix);
     arena_free(&s->a);
@@ -1350,6 +1396,7 @@ static bool match_part(spart_t *p, node_t *n) {
 }
 
 static bool match_from(rule_t *r, int i, node_t *n) {
+    if (r->xs) return sel_match(r->xs, n, NULL);
     if (!match_part(&r->parts[i], n)) return false;
     if (i == 0) return true;
     if (r->parts[i].slotted) n = n->aslot;   /* os combinadores antes de ::slotted partem do <slot> */

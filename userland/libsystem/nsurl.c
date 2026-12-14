@@ -230,7 +230,7 @@ int pthread_create(unsigned long *t, const void *attr, void *(*fn)(void *), void
 int pthread_detach(unsigned long t);
 static volatile int multithreaded;
 #define TSD_THREAD_OBJ_EARLY 101   /* o mesmo slot de TSD_THREAD_OBJ, abaixo */
-typedef struct th_job { id self, block, target, arg; SEL sel; int started, done; struct th_job *next; } th_job_t;
+typedef struct th_job { id self, block, target, arg; SEL sel; int started, done, cancelled; long qos; u64 stack; double prio; struct th_job *next; } th_job_t;
 static th_job_t *th_jobs;
 static volatile int th_jobs_lock;
 static void tj_lock(void) { while (__sync_lock_test_and_set(&th_jobs_lock, 1)) SYS0(SYS_YIELD); }
@@ -293,6 +293,15 @@ static void th_start(id self, SEL c) {
 }
 static BOOL th_executing(id self, SEL c) { (void)c; th_job_t *j = tj_find(self, 0); return j && j->started && !j->done; }
 static BOOL th_finished(id self, SEL c) { (void)c; th_job_t *j = tj_find(self, 0); return j && j->done; }
+/* QoS, pilha e prioridade ficam guardadas (o escalonador do mOS não tem classes de QoS); -cancel só marca, como no macOS */
+static long th_qos(id self, SEL c) { (void)c; th_job_t *j = tj_find(self, 0); return j && j->qos ? j->qos : -1; }
+static void th_set_qos(id self, SEL c, long q) { (void)c; th_job_t *j = tj_find(self, 1); if (j) j->qos = q; }
+static u64 th_stack(id self, SEL c) { (void)c; th_job_t *j = tj_find(self, 0); return j && j->stack ? j->stack : 512 * 1024; }
+static void th_set_stack(id self, SEL c, u64 n) { (void)c; th_job_t *j = tj_find(self, 1); if (j) j->stack = n; }
+static double th_prio(id self, SEL c) { (void)c; th_job_t *j = tj_find(self, 0); return j && j->prio ? j->prio : 0.5; }
+static void th_set_prio(id self, SEL c, double p) { (void)c; th_job_t *j = tj_find(self, 1); if (j) j->prio = p; }
+static void th_cancel(id self, SEL c) { (void)c; th_job_t *j = tj_find(self, 1); if (j) j->cancelled = 1; }
+static BOOL th_cancelled(id self, SEL c) { (void)c; th_job_t *j = tj_find(self, 0); return j && j->cancelled; }
 static void th_detach_block(id cls, SEL c, id blk) {
     (void)c;
     id t = th_init_block(cx_alloc_instance((cx_class_t *)cls), 0, blk);
@@ -722,6 +731,10 @@ void cx_darwin_init(void) {
         cx_add_method(th, "isExecuting", (void *)th_executing);
         cx_add_method(th, "isFinished", (void *)th_finished);
         cx_add_cmethod(th, "detachNewThreadWithBlock:", (void *)th_detach_block);
+        cx_add_method(th, "qualityOfService", (void *)th_qos); cx_add_method(th, "setQualityOfService:", (void *)th_set_qos);
+        cx_add_method(th, "stackSize", (void *)th_stack); cx_add_method(th, "setStackSize:", (void *)th_set_stack);
+        cx_add_method(th, "threadPriority", (void *)th_prio); cx_add_method(th, "setThreadPriority:", (void *)th_set_prio);
+        cx_add_method(th, "cancel", (void *)th_cancel); cx_add_method(th, "isCancelled", (void *)th_cancelled);
     }
     if (ob) {
         cx_add_method(ob, "performSelectorOnMainThread:withObject:waitUntilDone:", (void *)o_perform_on_main);

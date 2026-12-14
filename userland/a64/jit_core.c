@@ -69,7 +69,7 @@ static inline void ulk(jlock *l) { __atomic_store_n(l, 0, __ATOMIC_RELEASE); }
  * traduzindo (perfil por amostragem, docs/tradutor-arm64.md). A64_JIT_CODE_MIB na build muda o tamanho do código
  * (dados = metade, blocos = código/128 B). */
 #ifndef A64_JIT_CODE_MIB
-#define A64_JIT_CODE_MIB 64
+#define A64_JIT_CODE_MIB 256
 #endif
 #ifdef A64_JIT_CODE_KIB                 /* só para testar o esvaziamento */
 #define CODE_SIZE   ((a64_u64)A64_JIT_CODE_KIB << 10)

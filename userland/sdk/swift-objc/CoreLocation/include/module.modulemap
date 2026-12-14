@@ -1,0 +1,5 @@
+/* mOS — o módulo clang que o overlay Swift do CoreLocation (../CoreLocationOnda14*.swift) importa por baixo */
+module CoreLocation [system] [extern_c] {
+    header "CoreLocation_mos.h"
+    export *
+}

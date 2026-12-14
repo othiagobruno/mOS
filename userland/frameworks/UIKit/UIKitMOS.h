@@ -28,12 +28,14 @@ typedef NS_ENUM(NSInteger, NSComparisonResult) { NSOrderedAscending = -1L, NSOrd
 @class NSURL;
 @interface NSUUID : NSObject
 @end
+#ifndef MOS_NSATTRIBUTEDSTRING_DECLARED  /* o Foundation.h do overlay pode declará-lo por inteiro */
 @interface NSAttributedString : NSObject
 - (instancetype)initWithString:(NSString *)s;
 - (NSString *)string;
 @end
 @interface NSMutableAttributedString : NSAttributedString
 @end
+#endif
 
 typedef struct { CGFloat top, left, bottom, right; } UIEdgeInsets;
 
