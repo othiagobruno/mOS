@@ -638,6 +638,8 @@ echo "==> libc de apps (swab/putenv/getproto/getloadavg...; teste de host)"
 ht "$MOS_TOOLS/libc_apps_hosttest.sh" ht_bash "$OUT/libc-apps-hosttest"
 echo "==> libc do corpus (wide wcs*/pthread attr/getsect*fromheader_64/swap_fat; teste de host)"
 ht "$MOS_TOOLS/libc_corpus_hosttest.sh" ht_bash "$OUT/libc-corpus-hosttest"
+# codesign ad-hoc do mOS (userland/cli-macos/codesign.c) contra o codesign do macOS, byte a byte; só no macOS
+ht "$MOS_TOOLS/codesign_test.sh" env TMPDIR="$HT_TMP" sh
 echo "==> libc do corpus 2 (complex cexp/clog/cpow/catanh/OSAtomicEnqueue/tmpnam; teste de host)"
 ht "$MOS_TOOLS/libc_corpus2_hosttest.sh" ht_bash "$OUT/libc-corpus2-hosttest"
 echo "==> funopen (fluxo stdio por callbacks de cookie; teste de host)"
