@@ -1127,12 +1127,12 @@
   var IMPL = new WeakMap(), impls = new WeakMap();
   function DOMImplementation() { illegal(); }
   tag(DOMImplementation, 'DOMImplementation');
-  function escAttr(s) { return String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;'); }
   defs(DOMImplementation.prototype, {
     createHTMLDocument: function (title) {
       slot(IMPL, this, 'DOMImplementation');
       var d = new G.DOMParser().parseFromString('<!DOCTYPE html><html><head></head><body></body></html>', 'text/html');
-      if (title !== undefined) { var t = d.createElement('title'); t.textContent = String(title); d.head.appendChild(t); }
+      if (title !== undefined) { var t = d.createElement('title'); t.appendChild(d.createTextNode(String(title))); d.head.appendChild(t); }   /* o Text mesmo vazio */
+      d['\x01seturl']('about:blank');
       return d;
     },
     createDocument: function (ns, qname, doctype) {
@@ -1140,14 +1140,14 @@
       slot(IMPL, this, 'DOMImplementation');
       qname = qname === null ? '' : String(qname);
       ns = optStr(ns);
-      var c = qname.indexOf(':'), src;
-      if (qname) {
-        if (!/^[A-Za-z_][\w.\-]*(:[A-Za-z_][\w.\-]*)?$/.test(qname)) throw domErr("createDocument: '" + qname + "' não é um nome válido", 'InvalidCharacterError');
-        if (c >= 0 && ns === null) throw domErr('createDocument: prefixo sem namespace', 'NamespaceError');
-        src = '<' + qname + (ns !== null ? ' xmlns' + (c >= 0 ? ':' + qname.slice(0, c) : '') + '="' + escAttr(ns) + '"' : '') + '/>';
-      } else src = '<x/>';
-      var d = new G.DOMParser().parseFromString(src, 'application/xml');
-      if (!qname && d.documentElement) d.removeChild(d.documentElement);
+      if (doctype !== undefined && doctype !== null && !(doctype instanceof G.DocumentType)) throw new TypeError('createDocument: o terceiro argumento não é um DocumentType');
+      /* DOM 4.5.1: documento XML vazio; o elemento vem de createElementNS (que valida o nome e o namespace) */
+      var d = new G.DOMParser().parseFromString('<x/>', 'application/xml');
+      d.removeChild(d.documentElement);
+      var el = qname ? d.createElementNS(ns, qname) : null;
+      if (doctype) d.appendChild(doctype);
+      if (el) d.appendChild(el);
+      d['\x01seturl']('about:blank', ns === 'http://www.w3.org/1999/xhtml' ? 'application/xhtml+xml' : ns === 'http://www.w3.org/2000/svg' ? 'image/svg+xml' : 'application/xml');
       return d;
     },
     createDocumentType: function (name, pub, sys) {

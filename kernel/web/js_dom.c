@@ -3382,13 +3382,20 @@ static jsv node_get(jsobj *o, jsstr *k, bool *found) {
             sb_free(&o);
             return r;
         }
-        if (keyis(k, "URL") || keyis(k, "documentURI")) return jv_str(js_strz(p->url));
-        if (keyis(k, "location")) return jv_obj(p->location);
+        /* documentos sem contexto de navegação (DOMParser, createDocument...): URL próprio, sem location nem janela */
+        if (keyis(k, "URL") || keyis(k, "documentURI")) return jv_str(js_strz(d == p->doc || !d->url[0] ? p->url : d->url));
+        if (keyis(k, "location")) return d == p->doc ? jv_obj(p->location) : JS_NULL;
+        if (keyis(k, "inputEncoding")) return jv_str(js_strz("UTF-8"));
+        if (keyis(k, "compatMode")) {   /* HTML 13.2.6.4.1: sem <!DOCTYPE html> o documento HTML fica em quirks */
+            bool std = d->xml;
+            for (node_t *c = n->first; c && !std; c = c->next) if (c->type == N_DOCTYPE) std = true;
+            return jv_str(js_strz(std || d != p->doc ? "CSS1Compat" : "BackCompat"));
+        }
         if (keyis(k, "readyState")) return jv_str(js_strz(p->loaded || d->xml ? "complete" : p->dcl ? "interactive" : "loading"));
         if (keyis(k, "contentType")) return jv_str(js_strz(d->ctype[0] ? d->ctype : "text/html"));
         if (keyis(k, "xmlVersion")) return d->xml ? jv_str(js_strz("1.0")) : JS_NULL;
         if (keyis(k, "nodeName")) return jv_str(js_strz("#document"));
-        if (keyis(k, "defaultView")) return jv_obj(p->realm->global);
+        if (keyis(k, "defaultView")) return d == p->doc ? jv_obj(p->realm->global) : JS_NULL;
         if (keyis(k, "cookie")) return jv_str(js_strz(p->cookie));
         if (keyis(k, "characterSet") || keyis(k, "charset")) return jv_str(js_strz("UTF-8"));
         if (keyis(k, "referrer")) return jv_str(A[A_empty]);
@@ -5089,6 +5096,20 @@ static bool valid_elem_local(const char *s, u32 n) {
     return true;
 }
 
+/* uso interno de createDocument/createHTMLDocument (DOM 4.5.1): URL "about:blank" e o tipo do conteúdo */
+NATIVE(doc_seturl) {
+    UNUSED_ARGS;
+    js_page_t *p = page_of(thisv);
+    node_t *n = node_of(thisv);
+    doc_t *d = p && n ? doc_for(p, n) : NULL;
+    if (!d || d == p->doc) return JS_UNDEF;
+    jsstr *u = js_tostr(ARG(0));
+    if (!u) return JS_EXC;
+    snprintf(d->url, sizeof d->url, "%s", u->d);
+    if (argc > 1 && jv_isstr(argv[1])) snprintf(d->ctype, sizeof d->ctype, "%s", jv_s(argv[1])->d);
+    return JS_UNDEF;
+}
+
 NATIVE(doc_create) {
     UNUSED_ARGS;
     js_page_t *p = page_of(thisv);
@@ -5899,6 +5920,7 @@ void js_dom_init(jsrealm *r) {
     js_defnative(dp, "createComment", doc_create, 1, 3);
     js_defnative(dp, "createProcessingInstruction", doc_create, 2, 4);
     js_defprop(dp, js_intern("\x01" "doctype", -1), jv_obj(js_newnative(doc_create, "createDocumentType", 3, 5)), PF_NOENUM);
+    js_defprop(dp, js_intern("\x01" "seturl", -1), jv_obj(js_newnative(doc_seturl, "seturl", 2, 0)), PF_NOENUM);
     js_defnative(dp, "createElementNS", doc_create_ns, 2, 0);
     js_defnative(dp, "getElementsByName", el_bytag, 1, 2);
     js_defnative(dp, "write", doc_write, 1, 0);
