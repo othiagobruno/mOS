@@ -25,6 +25,10 @@ while [ $# -gt 0 ]; do
         *) echo "uso: tools/build.sh [--out DIR] [--jobs N]" >&2; exit 2 ;;
     esac
 done
+# OUT absoluto (relativo à pasta de onde se chamou): os testes de host que fazem chdir perdiam o --out relativo
+# (build/frentes/<frente>), como o libarchive_mos_test, que não achava mais o ditto.zip
+mkdir -p "$OUT"
+OUT=$(cd "$OUT" && pwd)
 # binários e logs dos testes de host: numa pasta do próprio build, não no /tmp compartilhado (sessões diferentes
 # rodando o build ao mesmo tempo sobrescreviam os mesmos /tmp/<teste> umas das outras)
 mkdir -p "$OUT/host-tmp"
