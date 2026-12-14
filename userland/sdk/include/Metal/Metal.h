@@ -63,6 +63,23 @@ typedef NS_ENUM(NSUInteger, MTLVertexFormat) {
     MTLVertexFormatUCharNormalized, MTLVertexFormatCharNormalized, MTLVertexFormatUShort, MTLVertexFormatShort,
     MTLVertexFormatUShortNormalized, MTLVertexFormatShortNormalized, MTLVertexFormatHalf,
 };
+/* mesmos valores do MTLVertexFormat (formatos de atributo do stage-in e dos buffers do RealityKit) */
+typedef NS_ENUM(NSUInteger, MTLAttributeFormat) {
+    MTLAttributeFormatInvalid = 0, MTLAttributeFormatUChar2 = 1, MTLAttributeFormatUChar3, MTLAttributeFormatUChar4,
+    MTLAttributeFormatChar2, MTLAttributeFormatChar3, MTLAttributeFormatChar4, MTLAttributeFormatUChar2Normalized,
+    MTLAttributeFormatUChar3Normalized, MTLAttributeFormatUChar4Normalized, MTLAttributeFormatChar2Normalized,
+    MTLAttributeFormatChar3Normalized, MTLAttributeFormatChar4Normalized, MTLAttributeFormatUShort2, MTLAttributeFormatUShort3,
+    MTLAttributeFormatUShort4, MTLAttributeFormatShort2, MTLAttributeFormatShort3, MTLAttributeFormatShort4,
+    MTLAttributeFormatUShort2Normalized, MTLAttributeFormatUShort3Normalized, MTLAttributeFormatUShort4Normalized,
+    MTLAttributeFormatShort2Normalized, MTLAttributeFormatShort3Normalized, MTLAttributeFormatShort4Normalized,
+    MTLAttributeFormatHalf2, MTLAttributeFormatHalf3, MTLAttributeFormatHalf4, MTLAttributeFormatFloat, MTLAttributeFormatFloat2,
+    MTLAttributeFormatFloat3, MTLAttributeFormatFloat4, MTLAttributeFormatInt, MTLAttributeFormatInt2, MTLAttributeFormatInt3,
+    MTLAttributeFormatInt4, MTLAttributeFormatUInt, MTLAttributeFormatUInt2, MTLAttributeFormatUInt3, MTLAttributeFormatUInt4,
+    MTLAttributeFormatInt1010102Normalized, MTLAttributeFormatUInt1010102Normalized, MTLAttributeFormatUChar4Normalized_BGRA = 42,
+    MTLAttributeFormatUChar = 45, MTLAttributeFormatChar, MTLAttributeFormatUCharNormalized, MTLAttributeFormatCharNormalized,
+    MTLAttributeFormatUShort, MTLAttributeFormatShort, MTLAttributeFormatUShortNormalized, MTLAttributeFormatShortNormalized,
+    MTLAttributeFormatHalf, MTLAttributeFormatFloatRG11B10 = 54, MTLAttributeFormatFloatRGB9E5 = 55,
+};
 typedef NS_ENUM(NSUInteger, MTLVertexStepFunction) { MTLVertexStepFunctionConstant = 0, MTLVertexStepFunctionPerVertex, MTLVertexStepFunctionPerInstance };
 typedef NS_ENUM(NSUInteger, MTLCompareFunction) {
     MTLCompareFunctionNever = 0, MTLCompareFunctionLess, MTLCompareFunctionEqual, MTLCompareFunctionLessEqual,

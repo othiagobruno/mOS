@@ -841,6 +841,7 @@ extension Entity {
     /// o ganho total em dB: o do controlador mais o do componente de áudio da entidade e, com ouvinte, a atenuação
     internal func _rkGanhoTotal() -> Double {
         var db = _ganho
+        db += _rkGanhoGrupoMixagem(self)
         guard let e = entity else { return db }
         if let s = e.spatialAudio {
             db += s.gain + s.directLevel
@@ -859,6 +860,7 @@ extension Entity {
     internal func _rkAplicarVolume() {
         guard let p = _tocador else { return }
         _RKObjC.setFloat(p, "setVolume:", Swift.min(1, _rkLinear(_rkGanhoTotal())))
+        if let g = _rkGrupoMixagem(self) { _RKObjC.setFloat(p, "setRate:", Float(_velocidade * Swift.max(0, g.speed))) }
     }
 
     internal func _rkLigar() {

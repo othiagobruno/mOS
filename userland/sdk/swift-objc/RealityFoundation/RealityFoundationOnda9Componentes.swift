@@ -854,6 +854,7 @@ public struct Reverb: Hashable, Sendable {
     internal enum _Tipo: Hashable, Sendable {
         case anecoico
         case predefinido(Reverb.Preset)
+        case simulado(_RKReverbSimulada)
     }
     internal let _rkTipo: _Tipo
     public static let anechoic: Reverb = Reverb(_rkTipo: .anecoico)
