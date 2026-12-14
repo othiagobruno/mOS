@@ -7,10 +7,9 @@
 //   - CKRecord.SystemFieldKey e CKShare.SystemFieldKey sobre as constantes de CloudKit_mos.h;
 //   - Equatable/Hashable/CustomStringConvertible das mudanças de CKDatabase e dos tipos do CKSyncEngine;
 //   - CKSyncEngine.SendChangesOptions.Scope.contains(_: CKRecord.ID).
-// Fora daqui (pedem mexer nos tipos de CloudKit.swift, que são de outra onda): Configuration.subscriptionID (precisa
-// de armazenamento novo), Configuration.delegate e os operationGroup das opções (o tipo declarado lá é outro:
-// `weak var ... ?` e `CKOperationGroup?`, o mangled não bate), os setters/modify das mudanças (lá são `let`),
-// DatabaseChange.Deletion.reason e Event.WillFetchChanges/DidFetchChanges.context (sem campo para guardar).
+// Configuration.subscriptionID/delegate, os operationGroup das opções, os setters das mudanças,
+// DatabaseChange.Deletion.reason e Event.WillFetchChanges/DidFetchChanges.context entraram na onda 9 (CloudKit.swift
+// e CloudKitOnda9.swift).
 
 import Foundation
 
@@ -49,10 +48,10 @@ extension CKDatabase.DatabaseChange.Modification: Hashable, CustomStringConverti
 
 extension CKDatabase.DatabaseChange.Deletion: Hashable, CustomStringConvertible {
     public static func == (a: CKDatabase.DatabaseChange.Deletion, b: CKDatabase.DatabaseChange.Deletion) -> Bool {
-        a.zoneID == b.zoneID
+        a.zoneID == b.zoneID && a.reason == b.reason
     }
-    public func hash(into hasher: inout Hasher) { hasher.combine(zoneID) }
-    public var description: String { "<DatabaseChange.Deletion zoneID=\(_ckZoneText(zoneID))>" }
+    public func hash(into hasher: inout Hasher) { hasher.combine(zoneID); hasher.combine(reason) }
+    public var description: String { "<DatabaseChange.Deletion zoneID=\(_ckZoneText(zoneID)) reason=\(reason)>" }
 }
 
 extension CKDatabase.RecordZoneChange.Modification: Hashable, CustomStringConvertible {

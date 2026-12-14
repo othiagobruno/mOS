@@ -236,7 +236,7 @@ extension CKFetchRecordZoneChangesConfiguration {
         self.init()
         self.previousServerChangeToken = previousServerChangeToken
         if let l = resultsLimit { self.resultsLimit = l }
-        self.desiredKeys = desiredKeys.map { $0._bridgeToObjectiveC() }
+        self.__desiredKeys = desiredKeys.map { $0._bridgeToObjectiveC() }
     }
 }
 
@@ -332,21 +332,23 @@ extension CKFetchShareMetadataOperation {
 
 // ---------------------------------------------------------------- async
 extension CKDatabase {
+    // campos var (get/set), como no SDK; Deletion.Reason e purged ficam em CloudKitOnda9.swift
     public enum DatabaseChange {
         public struct Modification: Sendable {
-            public let zoneID: CKRecordZoneID
+            public var zoneID: CKRecordZoneID
         }
         public struct Deletion: Sendable {
-            public let zoneID: CKRecordZoneID
+            public var zoneID: CKRecordZoneID
+            public var reason: Reason = .deleted
         }
     }
     public enum RecordZoneChange {
         public struct Modification: Sendable {
-            public let record: CKRecord
+            public var record: CKRecord
         }
         public struct Deletion: Sendable {
-            public let recordID: CKRecordID
-            public let recordType: String
+            public var recordID: CKRecordID
+            public var recordType: String
         }
     }
 
@@ -530,8 +532,10 @@ public final class CKSyncEngine: @unchecked Sendable {
     public struct Configuration: @unchecked Sendable {
         public var database: CKDatabase
         public var stateSerialization: CKSyncEngine.State.Serialization?
-        public weak var delegate: (any CKSyncEngineDelegate)?
+        /// a configuração guarda o delegate; o motor fica só com uma referência fraca a ele (init abaixo), como no macOS
+        public var delegate: any CKSyncEngineDelegate
         public var automaticallySync: Bool = true
+        public var subscriptionID: String?
         public init(database: CKDatabase, stateSerialization: CKSyncEngine.State.Serialization?, delegate: any CKSyncEngineDelegate) {
             self.database = database
             self.stateSerialization = stateSerialization
@@ -694,11 +698,12 @@ public final class CKSyncEngine: @unchecked Sendable {
             }
         }
         public var scope: Scope
-        public var operationGroup: CKOperationGroup?
+        /// sem grupo pedido, a busca ganha um grupo próprio (o macOS cria um CKOperationGroup por chamada)
+        public var operationGroup: CKOperationGroup
         public var prioritizedZoneIDs: [CKRecordZoneID] = []
         public init(scope: Scope = .all, operationGroup: CKOperationGroup? = nil) {
             self.scope = scope
-            self.operationGroup = operationGroup
+            self.operationGroup = operationGroup ?? CKOperationGroup()
         }
     }
 
@@ -722,10 +727,10 @@ public final class CKSyncEngine: @unchecked Sendable {
             }
         }
         public var scope: Scope
-        public var operationGroup: CKOperationGroup?
+        public var operationGroup: CKOperationGroup
         public init(scope: Scope = .all, operationGroup: CKOperationGroup? = nil) {
             self.scope = scope
-            self.operationGroup = operationGroup
+            self.operationGroup = operationGroup ?? CKOperationGroup()
         }
     }
 
@@ -819,13 +824,13 @@ public final class CKSyncEngine: @unchecked Sendable {
             public let deletedRecordIDs: [CKRecordID]
             public let failedRecordDeletes: [CKRecordID: CKError]
         }
-        public struct WillFetchChanges: Sendable {}
+        public struct WillFetchChanges: Sendable { public let context: FetchChangesContext }
         public struct WillFetchRecordZoneChanges: Sendable { public let zoneID: CKRecordZoneID }
         public struct DidFetchRecordZoneChanges: Sendable {
             public let zoneID: CKRecordZoneID
             public let error: CKError?
         }
-        public struct DidFetchChanges: Sendable {}
+        public struct DidFetchChanges: Sendable { public let context: FetchChangesContext }
         public struct WillSendChanges: Sendable { public let context: SendChangesContext }
         public struct DidSendChanges: Sendable { public let context: SendChangesContext }
 

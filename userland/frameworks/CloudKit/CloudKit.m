@@ -325,6 +325,14 @@ CK_DEALLOC(CKRecord)
 @end
 
 @implementation CKShareParticipant
+@synthesize participantID = _participantID;
+/* identificador do participante dentro do compartilhamento: fixo para o objeto, criado na primeira leitura */
+- (NSString *)participantID {
+    @synchronized(self) {
+        if (!_participantID) _participantID = [[[NSUUID UUID] UUIDString] copy];
+    }
+    return _participantID;
+}
 - (id)copyWithZone:(void *)z { (void)z; return [self retain]; }
 CK_DEALLOC(NSObject)
 @end
@@ -374,6 +382,10 @@ CK_DEALLOC(NSObject)
     (void)z;
     CKNotificationInfo *n = [[CKNotificationInfo alloc] init];
     [n setAlertBody:_alertBody]; [n setAlertLocalizationKey:_alertLocalizationKey]; [n setTitle:_title];
+    [n setAlertLocalizationArgs:_alertLocalizationArgs]; [n setTitleLocalizationKey:_titleLocalizationKey];
+    [n setTitleLocalizationArgs:_titleLocalizationArgs]; [n setSubtitleLocalizationKey:_subtitleLocalizationKey];
+    [n setSubtitleLocalizationArgs:_subtitleLocalizationArgs]; [n setAlertActionLocalizationKey:_alertActionLocalizationKey];
+    [n setAlertLaunchImage:_alertLaunchImage];
     [n setSubtitle:_subtitle]; [n setSoundName:_soundName]; [n setDesiredKeys:_desiredKeys]; [n setShouldBadge:_shouldBadge];
     [n setShouldSendContentAvailable:_shouldSendContentAvailable]; [n setShouldSendMutableContent:_shouldSendMutableContent];
     [n setCategory:_category]; [n setCollapseIDKey:_collapseIDKey];

@@ -201,16 +201,14 @@ final public class GroupSessionJournal: @unchecked Sendable {
     internal let _diario: _GADiario
     internal let _ligacao: _GALigacao
 
-    internal init(_ligacao: _GALigacao) {
+    /// init designado (não de conveniência) para sair também o ponto de entrada de inicialização (fc) do SDK
+    public init<Activity>(session: GroupSession<Activity>) where Activity: GroupActivity {
+        let ligacao = _GALigacao(session)
         let diario = _GADiario()
         self._diario = diario
-        self._ligacao = _ligacao
+        self._ligacao = ligacao
         self.attachments = GroupSessionJournal.Attachments(_diario: diario)
-        _ligacao.quandoInvalidar { [diario] in diario.canal.fechar() }
-    }
-
-    convenience public init<Activity>(session: GroupSession<Activity>) where Activity: GroupActivity {
-        self.init(_ligacao: _GALigacao(session))
+        ligacao.quandoInvalidar { [diario] in diario.canal.fechar() }
     }
 
     /// tira o anexo do journal da sessão unida

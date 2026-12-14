@@ -60,23 +60,23 @@ enum __attribute__((ns_error_domain(CKErrorDomain))) CKErrorCode : NSInteger {
 };
 
 /* ---------------------------------------------------------------- constantes */
-CK_EXTERN NSString *const CKRecordZoneDefaultName;
+CK_EXTERN NSString *const CKRecordZoneDefaultName CK_REFINED;
 CK_EXTERN NSString *const CKCurrentUserDefaultName;
 CK_EXTERN NSString *const CKOwnerDefaultName;
 CK_EXTERN NSString *const CKAccountChangedNotification;
-CK_EXTERN NSString *const CKRecordTypeUserRecord;
-CK_EXTERN NSString *const CKRecordTypeShare;
+CK_EXTERN NSString *const CKRecordTypeUserRecord CK_REFINED;
+CK_EXTERN NSString *const CKRecordTypeShare CK_REFINED;
 CK_EXTERN NSString *const CKRecordNameZoneWideShare;
-CK_EXTERN NSString *const CKShareTitleKey;
-CK_EXTERN NSString *const CKShareThumbnailImageDataKey;
-CK_EXTERN NSString *const CKShareTypeKey;
+CK_EXTERN NSString *const CKShareTitleKey CK_REFINED;
+CK_EXTERN NSString *const CKShareThumbnailImageDataKey CK_REFINED;
+CK_EXTERN NSString *const CKShareTypeKey CK_REFINED;
 CK_EXTERN NSString *const CKRecordCreationDateKey;
 CK_EXTERN NSString *const CKRecordCreatorUserRecordIDKey;
 CK_EXTERN NSString *const CKRecordLastModifiedUserRecordIDKey;
 CK_EXTERN NSString *const CKRecordModificationDateKey;
-CK_EXTERN NSString *const CKRecordParentKey;
+CK_EXTERN NSString *const CKRecordParentKey CK_REFINED;
 CK_EXTERN NSString *const CKRecordRecordIDKey;
-CK_EXTERN NSString *const CKRecordShareKey;
+CK_EXTERN NSString *const CKRecordShareKey CK_REFINED;
 CK_EXTERN const NSUInteger CKQueryOperationMaximumResults;
 
 typedef NS_ENUM(NSInteger, CKAccountStatus) {
@@ -120,7 +120,7 @@ CK_SWIFT_NAME(__CKRecordObjCValue)
 - (nullable id)objectForKeyedSubscript:(NSString *)key CK_REFINED;
 - (void)setObject:(nullable id)object forKeyedSubscript:(NSString *)key CK_REFINED;
 - (NSArray<NSString *> *)allKeys CK_REFINED;
-- (NSArray<NSString *> *)changedKeys;
+- (NSArray<NSString *> *)changedKeys CK_REFINED;
 @end
 
 @interface CKRecordZoneID : NSObject <NSCopying>
@@ -193,6 +193,7 @@ CK_SWIFT_NAME(__CKRecordObjCValue)
 
 @interface CKShareParticipant : NSObject <NSCopying>
 @property (readonly, copy) CKUserIdentity *userIdentity;
+@property (readonly, copy) NSString *participantID CK_REFINED;
 @property CKShareParticipantPermission permission;
 @end
 @interface CKUserIdentity : NSObject <NSCopying>
@@ -216,7 +217,7 @@ CK_SWIFT_NAME(__CKRecordObjCValue)
 
 @interface CKQuery : NSObject <NSCopying>
 - (instancetype)initWithRecordType:(NSString *)recordType predicate:(NSPredicate *)predicate CK_REFINED;
-@property (readonly, copy) NSString *recordType;
+@property (readonly, copy) NSString *recordType CK_REFINED;
 @property (readonly, copy) NSPredicate *predicate;
 @property (nullable, copy) NSArray<NSSortDescriptor *> *sortDescriptors;
 @end
@@ -229,10 +230,17 @@ CK_SWIFT_NAME(__CKRecordObjCValue)
 @interface CKNotificationInfo : NSObject <NSCopying>
 @property (nullable, copy) NSString *alertBody;
 @property (nullable, copy) NSString *alertLocalizationKey;
+@property (nullable, copy) NSArray<NSString *> *alertLocalizationArgs CK_REFINED;
 @property (nullable, copy) NSString *title;
+@property (nullable, copy) NSString *titleLocalizationKey;
+@property (nullable, copy) NSArray<NSString *> *titleLocalizationArgs CK_REFINED;
 @property (nullable, copy) NSString *subtitle;
+@property (nullable, copy) NSString *subtitleLocalizationKey;
+@property (nullable, copy) NSArray<NSString *> *subtitleLocalizationArgs CK_REFINED;
+@property (nullable, copy) NSString *alertActionLocalizationKey;
+@property (nullable, copy) NSString *alertLaunchImage;
 @property (nullable, copy) NSString *soundName;
-@property (nullable, copy) NSArray<NSString *> *desiredKeys;
+@property (nullable, copy) NSArray<NSString *> *desiredKeys CK_REFINED;
 @property BOOL shouldBadge;
 @property BOOL shouldSendContentAvailable;
 @property BOOL shouldSendMutableContent;
@@ -240,7 +248,7 @@ CK_SWIFT_NAME(__CKRecordObjCValue)
 @property (nullable, copy) NSString *collapseIDKey;
 @end
 @interface CKSubscription : NSObject <NSCopying>
-@property (readonly, copy) NSString *subscriptionID;
+@property (readonly, copy) NSString *subscriptionID CK_REFINED;
 @property (readonly) CKSubscriptionType subscriptionType;
 @property (nullable, copy) CKNotificationInfo *notificationInfo;
 @end
@@ -248,7 +256,7 @@ CK_SWIFT_NAME(__CKRecordObjCValue)
 - (instancetype)initWithRecordType:(NSString *)recordType predicate:(NSPredicate *)predicate options:(CKQuerySubscriptionOptions)options;
 - (instancetype)initWithRecordType:(NSString *)recordType predicate:(NSPredicate *)predicate subscriptionID:(NSString *)subscriptionID
                            options:(CKQuerySubscriptionOptions)options;
-@property (readonly, copy) NSString *recordType;
+@property (readonly, copy) NSString *recordType CK_REFINED;
 @property (readonly, copy) NSPredicate *predicate;
 @property (nullable, copy) CKRecordZoneID *zoneID;
 @property (readonly) CKQuerySubscriptionOptions querySubscriptionOptions;
@@ -257,7 +265,7 @@ CK_SWIFT_NAME(__CKRecordObjCValue)
 - (instancetype)initWithZoneID:(CKRecordZoneID *)zoneID;
 - (instancetype)initWithZoneID:(CKRecordZoneID *)zoneID subscriptionID:(NSString *)subscriptionID CK_REFINED;
 @property (readonly, copy) CKRecordZoneID *zoneID;
-@property (nullable, copy) NSString *recordType;
+@property (nullable, copy) NSString *recordType CK_REFINED;
 @end
 @interface CKDatabaseSubscription : CKSubscription
 - (instancetype)init;
@@ -331,8 +339,8 @@ typedef NS_ENUM(NSInteger, CKQueryNotificationReason) {
 - (void)fetchShareParticipantWithUserRecordID:(CKRecordID *)userRecordID completionHandler:(void (^)(CKShareParticipant *_Nullable shareParticipant, NSError *_Nullable error))completionHandler;
 - (void)fetchShareMetadataWithURL:(NSURL *)url completionHandler:(void (^)(CKShareMetadata *_Nullable metadata, NSError *_Nullable error))completionHandler;
 - (void)acceptShareMetadata:(CKShareMetadata *)metadata completionHandler:(void (^)(CKShare *_Nullable acceptedShare, NSError *_Nullable error))completionHandler;
-- (void)fetchAllLongLivedOperationIDsWithCompletionHandler:(void (^)(NSArray<NSString *> *_Nullable outstandingOperationIDs, NSError *_Nullable error))completionHandler;
-- (void)fetchLongLivedOperationWithID:(NSString *)operationID completionHandler:(void (^)(CKOperation *_Nullable outstandingOperation, NSError *_Nullable error))completionHandler;
+- (void)fetchAllLongLivedOperationIDsWithCompletionHandler:(void (^)(NSArray<NSString *> *_Nullable outstandingOperationIDs, NSError *_Nullable error))completionHandler CK_REFINED;
+- (void)fetchLongLivedOperationWithID:(NSString *)operationID completionHandler:(void (^)(CKOperation *_Nullable outstandingOperation, NSError *_Nullable error))completionHandler CK_REFINED;
 @end
 
 @interface CKDatabase : NSObject
@@ -357,7 +365,7 @@ typedef NS_ENUM(NSInteger, CKQueryNotificationReason) {
 @interface CKOperation : NSOperation
 @property (nonatomic, null_resettable, copy) CKOperationConfiguration *configuration;
 @property (nullable, strong) CKOperationGroup *group;
-@property (readonly, copy) NSString *operationID;
+@property (readonly, copy) NSString *operationID CK_REFINED;
 @property (nullable, copy) void (^longLivedOperationWasPersistedBlock)(void);
 /* armazenamento dos blocos do overlay Swift (CloudKit.swift) */
 - (nullable id)__mosSwiftValueForKey:(NSString *)key;
@@ -398,7 +406,7 @@ typedef NS_ENUM(NSInteger, CKQueryNotificationReason) {
 @property (nullable, copy) CKQueryCursor *cursor;
 @property (nullable, copy) CKRecordZoneID *zoneID;
 @property NSUInteger resultsLimit;
-@property (nullable, copy) NSArray<NSString *> *desiredKeys;
+@property (nullable, copy) NSArray<NSString *> *desiredKeys CK_REFINED;
 @property (nullable, copy) void (^recordFetchedBlock)(CKRecord *record);
 @property (nullable, copy) void (^recordMatchedBlock)(CKRecordID *recordID, CKRecord *_Nullable record, NSError *_Nullable error) CK_REFINED;
 @property (nullable, copy) void (^queryCompletionBlock)(CKQueryCursor *_Nullable cursor, NSError *_Nullable operationError);
@@ -425,7 +433,7 @@ typedef NS_ENUM(NSInteger, CKQueryNotificationReason) {
 @interface CKFetchRecordZoneChangesConfiguration : NSObject <NSCopying>
 @property (nullable, copy) CKServerChangeToken *previousServerChangeToken;
 @property NSUInteger resultsLimit;
-@property (nullable, copy) NSArray<NSString *> *desiredKeys;
+@property (nullable, copy) NSArray<NSString *> *desiredKeys CK_REFINED;
 @end
 
 @interface CKFetchRecordZoneChangesOperation : CKDatabaseOperation
@@ -471,21 +479,22 @@ typedef NS_ENUM(NSInteger, CKQueryNotificationReason) {
 - (instancetype)initWithSubscriptionsToSave:(nullable NSArray<CKSubscription *> *)subscriptionsToSave
                     subscriptionIDsToDelete:(nullable NSArray<NSString *> *)subscriptionIDsToDelete;
 @property (nullable, copy) NSArray<CKSubscription *> *subscriptionsToSave;
-@property (nullable, copy) NSArray<NSString *> *subscriptionIDsToDelete;
-@property (nullable, copy) void (^modifySubscriptionsCompletionBlock)(NSArray<CKSubscription *> *_Nullable savedSubscriptions, NSArray<NSString *> *_Nullable deletedSubscriptionIDs, NSError *_Nullable operationError);
+@property (nullable, copy) NSArray<NSString *> *subscriptionIDsToDelete CK_REFINED;
+@property (nullable, copy) void (^modifySubscriptionsCompletionBlock)(NSArray<CKSubscription *> *_Nullable savedSubscriptions, NSArray<NSString *> *_Nullable deletedSubscriptionIDs, NSError *_Nullable operationError) CK_REFINED;
 @end
 
 @interface CKFetchSubscriptionsOperation : CKDatabaseOperation
 + (instancetype)fetchAllSubscriptionsOperation;
 - (instancetype)initWithSubscriptionIDs:(NSArray<NSString *> *)subscriptionIDs;
-@property (nullable, copy) NSArray<NSString *> *subscriptionIDs;
-@property (nullable, copy) void (^fetchSubscriptionCompletionBlock)(NSDictionary<NSString *, CKSubscription *> *_Nullable subscriptionsBySubscriptionID, NSError *_Nullable operationError);
+@property (nullable, copy) NSArray<NSString *> *subscriptionIDs CK_REFINED;
+@property (nullable, copy) void (^fetchSubscriptionCompletionBlock)(NSDictionary<NSString *, CKSubscription *> *_Nullable subscriptionsBySubscriptionID, NSError *_Nullable operationError) CK_REFINED;
 @end
 
 @interface CKFetchShareMetadataOperation : CKOperation
 - (instancetype)initWithShareURLs:(NSArray<NSURL *> *)shareURLs;
 @property (nullable, copy) NSArray<NSURL *> *shareURLs;
 @property BOOL shouldFetchRootRecord;
+@property (nullable, copy) NSArray<NSString *> *rootRecordDesiredKeys CK_REFINED;
 @property (nullable, copy) void (^perShareMetadataBlock)(NSURL *shareURL, CKShareMetadata *_Nullable shareMetadata, NSError *_Nullable error);
 @property (nullable, copy) void (^fetchShareMetadataCompletionBlock)(NSError *_Nullable operationError);
 @end
@@ -514,6 +523,21 @@ typedef NS_ENUM(NSInteger, CKQueryNotificationReason) {
 @property (nullable, copy) NSArray<CKUserIdentityLookupInfo *> *userIdentityLookupInfos;
 @property (nullable, copy) void (^userIdentityDiscoveredBlock)(CKUserIdentity *identity, CKUserIdentityLookupInfo *lookupInfo);
 @property (nullable, copy) void (^discoverUserIdentitiesCompletionBlock)(NSError *_Nullable operationError);
+@end
+
+/* CKShareRequestAccessOperation e CKSystemSharingUIObserver: as classes vêm do libSystem (classes_sdk_tab.inc, só
+ * recipientes de propriedades); aqui só a interface, para o overlay Swift (CloudKitOnda9.swift) */
+@interface CKShareRequestAccessOperation : CKOperation
+- (instancetype)initWithShareURLs:(NSArray<NSURL *> *)shareURLs;
+@property (nullable, copy) NSArray<NSURL *> *shareURLs;
+@property (nullable, copy) void (^perShareAccessRequestCompletionBlock)(NSURL *shareURL, NSError *_Nullable shareError);
+@property (nullable, copy) void (^shareRequestAccessCompletionBlock)(NSError *_Nullable operationError);
+@end
+
+@interface CKSystemSharingUIObserver : NSObject
+- (instancetype)initWithContainer:(CKContainer *)container;
+@property (nullable, copy) void (^systemSharingUIDidSaveShareBlock)(CKRecordID *recordID, CKShare *_Nullable share, NSError *_Nullable error) CK_REFINED;
+@property (nullable, copy) void (^systemSharingUIDidStopSharingBlock)(CKRecordID *recordID, NSError *_Nullable error) CK_REFINED;
 @end
 
 @interface CKFetchWebAuthTokenOperation : CKDatabaseOperation

@@ -185,6 +185,8 @@ extension GroupSessionEvent {
         public static let play = GroupSessionEvent.Action(_tipo: .tocar)
         public static let pause = GroupSessionEvent.Action(_tipo: .pausar)
         public static let seek = GroupSessionEvent.Action(_tipo: .buscar)
+        /// no corpo do tipo (não numa extensão) para sair o descritor de propriedade, como no SDK
+        public static let updatedQueue = GroupSessionEvent.Action(_tipo: .fila(nil))
 
         public static func skip(item: String) -> GroupSessionEvent.Action {
             GroupSessionEvent.Action(_tipo: .pular(item))
@@ -234,8 +236,6 @@ extension GroupSessionEvent.Action {
             GroupSessionEvent.Action.QueueChange(_tipo: .adicionado(item))
         }
     }
-
-    public static let updatedQueue = GroupSessionEvent.Action(_tipo: .fila(nil))
 
     public static func updatedQueue(_ change: GroupSessionEvent.Action.QueueChange) -> GroupSessionEvent.Action {
         GroupSessionEvent.Action(_tipo: .fila(change))
@@ -289,8 +289,9 @@ final public class GroupStateObserver: Combine.ObservableObject {
         isEligibleForGroupSession = _elegivel
     }
 
-    /// sem FaceTime não há conversa, então nunca é elegível
-    convenience public init() {
-        self.init(_elegivel: _gaConversaAtiva())
+    /// sem FaceTime não há conversa, então nunca é elegível; init designado para sair também o ponto de entrada de
+    /// inicialização (fc) que o SDK exporta
+    public init() {
+        isEligibleForGroupSession = _gaConversaAtiva()
     }
 }

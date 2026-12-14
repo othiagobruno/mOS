@@ -268,11 +268,8 @@ extension HourlyWeatherStatisticsQuery: Sendable {}
 final public class WeatherService: @unchecked Sendable {
     public static let shared: WeatherService = WeatherService()
 
-    internal init(_mosInterno: ()) {}
-
-    convenience public init() {
-        self.init(_mosInterno: ())
-    }
+    /// init designado para sair também o ponto de entrada de inicialização (fc) que o SDK exporta
+    public init() {}
 
     /// a atribuição também vem do servidor de clima
     final public var attribution: WeatherAttribution {

@@ -136,6 +136,10 @@ public struct SceneAssociationBehavior: Equatable, Sendable {
         self._tipo = _tipo
     }
 
+    /// no corpo do tipo (não numa extensão) para sair o descritor de propriedade, como no SDK
+    public static let `default` = SceneAssociationBehavior(_tipo: .padrao)
+    public static let none = SceneAssociationBehavior(_tipo: .nenhuma)
+
     /// a forma textual do Codable do GroupActivityMetadata
     internal var _texto: String {
         switch _tipo {
@@ -159,13 +163,9 @@ public struct SceneAssociationBehavior: Equatable, Sendable {
 }
 
 extension SceneAssociationBehavior {
-    public static let `default` = SceneAssociationBehavior(_tipo: .padrao)
-
     public static func content(_ contentIdentifier: String) -> SceneAssociationBehavior {
         SceneAssociationBehavior(_tipo: .conteudo(contentIdentifier))
     }
-
-    public static let none = SceneAssociationBehavior(_tipo: .nenhuma)
 }
 
 // MARK: - GroupActivityMetadata
