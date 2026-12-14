@@ -130,6 +130,79 @@ static void thread_dois(Morador *m) {
     dispatch_semaphore_signal(s1);
 }
 
+/* proxies de coleção: A = métodos de mutação, B = só o setter, C = só a variável de instância */
+@interface Lista : NSObject {
+@public
+    NSMutableArray *_itensA, *itensC;
+    NSMutableSet *_marcasA, *marcasC;
+    NSMutableOrderedSet *_ordA;
+}
+@property (strong) NSArray *itensB;
+@property (strong) NSSet *marcasB;
+@property (strong) NSOrderedSet *ordB;
+@end
+@implementation Lista
+- (NSArray *)itensA { return _itensA; }
+- (void)insertObject:(id)o inItensAAtIndex:(NSUInteger)i { [_itensA insertObject:o atIndex:i]; }
+- (void)removeObjectFromItensAAtIndex:(NSUInteger)i { [_itensA removeObjectAtIndex:i]; }
+- (void)replaceObjectInItensAAtIndex:(NSUInteger)i withObject:(id)o { [_itensA replaceObjectAtIndex:i withObject:o]; }
+- (NSSet *)marcasA { return _marcasA; }
+- (void)addMarcasAObject:(id)o { [_marcasA addObject:o]; }
+- (void)removeMarcasAObject:(id)o { [_marcasA removeObject:o]; }
+- (void)addMarcasA:(NSSet *)s { [_marcasA unionSet:s]; }
+- (NSOrderedSet *)ordA { return _ordA; }
+- (void)insertOrdA:(NSArray *)a atIndexes:(NSIndexSet *)ix { [_ordA insertObjects:a atIndexes:ix]; }
+- (void)removeOrdAAtIndexes:(NSIndexSet *)ix { [_ordA removeObjectsAtIndexes:ix]; }
+@end
+
+static void lista_ops(NSMutableArray *pa) {
+    [pa addObject:@"a2"];
+    [pa insertObject:@"a0" atIndex:0];
+    [pa removeObjectAtIndex:1];
+    [pa replaceObjectAtIndex:0 withObject:@"r"];
+    [pa addObjectsFromArray:@[@"x", @"y"]];
+    [pa removeLastObject];
+    [pa removeObject:@"r"];
+    pa[0] = @"s";
+    pa[pa.count] = @"t";
+    [pa insertObjects:@[@"m", @"n"] atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(1, 2)]];
+    [pa replaceObjectsAtIndexes:[NSIndexSet indexSetWithIndex:0] withObjects:@[@"q"]];
+    [pa removeObjectsAtIndexes:[NSIndexSet indexSetWithIndex:2]];
+    [pa addObjectsFromArray:@[@"u", @"v", @"u"]];
+    [pa removeObjectsInArray:@[@"u"]];
+    [pa removeObject:@"zz"];
+    [pa removeObjectsInRange:NSMakeRange(1, 2)];
+    [pa setArray:@[@"q", @"m", @"x", @"t"]];
+    printf("  lido: count=%lu [0]=%s tudo=%s array=%d mutavel=%d\n", (unsigned long)pa.count, [pa[0] description].UTF8String,
+           fmt([pa copy]).UTF8String, [pa isKindOfClass:[NSArray class]], [pa isKindOfClass:[NSMutableArray class]]);
+    [pa removeAllObjects];
+}
+static void conj_ops(NSMutableSet *ps) {
+    [ps addObject:@"a"];
+    [ps addObject:@"a"];
+    [ps addObjectsFromArray:@[@"b", @"c"]];
+    [ps removeObject:@"b"];
+    [ps unionSet:[NSSet setWithObjects:@"c", @"d", nil]];
+    [ps minusSet:[NSSet setWithObjects:@"a", @"z", nil]];
+    [ps addObject:@"e"];
+    [ps intersectSet:[NSSet setWithObjects:@"c", @"e", @"f", nil]];
+    [ps setSet:[NSSet setWithObjects:@"e", @"g", nil]];
+    printf("  lido: count=%lu membro=%s tudo=%s set=%d\n", (unsigned long)ps.count, [[ps member:@"g"] description].UTF8String,
+           fmt([ps copy]).UTF8String, [ps isKindOfClass:[NSSet class]]);
+    [ps removeAllObjects];
+}
+static void ord_ops(NSMutableOrderedSet *po) {
+    [po addObject:@"a"];
+    [po addObject:@"a"];
+    [po insertObject:@"b" atIndex:0];
+    [po addObjectsFromArray:@[@"b", @"c", @"d"]];
+    [po removeObjectAtIndex:1];
+    [po replaceObjectAtIndex:0 withObject:@"z"];
+    [po removeObject:@"d"];
+    printf("  lido: count=%lu [0]=%s tudo=%s oset=%d\n", (unsigned long)po.count, [[po objectAtIndex:0] description].UTF8String,
+           fmt([[po copy] array]).UTF8String, [po isKindOfClass:[NSOrderedSet class]]);
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         if (argc > 1 && !strcmp(argv[1], "mos")) cx_kvo_init([NSObject class]);
@@ -362,6 +435,50 @@ int main(int argc, char **argv) {
         dispatch_semaphore_signal(s2);
         dispatch_semaphore_wait(s1, DISPATCH_TIME_FOREVER);
         [m removeObserver:a forKeyPath:@"valor"];
+        printf("21 mutableArrayValueForKey: com métodos de mutação\n");
+        Lista *l = [Lista new];
+        l->_itensA = [NSMutableArray arrayWithObject:@"a1"];
+        l.itensB = @[@"a1"];
+        l->itensC = [NSMutableArray arrayWithObject:@"a1"];
+        l->_marcasA = [NSMutableSet set]; l.marcasB = [NSSet set]; l->marcasC = [NSMutableSet set];
+        l->_ordA = [NSMutableOrderedSet orderedSet]; l.ordB = [NSOrderedSet orderedSet];
+        [l addObserver:a forKeyPath:@"itensA" options:NSKeyValueObservingOptionNew | NSKeyValueObservingOptionOld | NSKeyValueObservingOptionPrior context:0];
+        lista_ops([l mutableArrayValueForKey:@"itensA"]);
+        [l insertObject:@"d" inItensAAtIndex:0];
+        [l removeObserver:a forKeyPath:@"itensA"];
+        printf("22 mutableArrayValueForKey: só com o setter\n");
+        [l addObserver:a forKeyPath:@"itensB" options:NSKeyValueObservingOptionNew | NSKeyValueObservingOptionOld context:0];
+        lista_ops([l mutableArrayValueForKey:@"itensB"]);
+        [l removeObserver:a forKeyPath:@"itensB"];
+        printf("23 mutableArrayValueForKey: só com a variável\n");
+        [l addObserver:a forKeyPath:@"itensC" options:NSKeyValueObservingOptionNew | NSKeyValueObservingOptionOld context:0];
+        lista_ops([l mutableArrayValueForKey:@"itensC"]);
+        [l removeObserver:a forKeyPath:@"itensC"];
+        printf("24 mutableSetValueForKey: (métodos, setter, variável)\n");
+        [l addObserver:a forKeyPath:@"marcasA" options:NSKeyValueObservingOptionNew | NSKeyValueObservingOptionOld context:(void *)1];
+        [l addObserver:a forKeyPath:@"marcasB" options:NSKeyValueObservingOptionNew | NSKeyValueObservingOptionOld context:(void *)2];
+        [l addObserver:a forKeyPath:@"marcasC" options:NSKeyValueObservingOptionNew | NSKeyValueObservingOptionOld context:(void *)3];
+        conj_ops([l mutableSetValueForKey:@"marcasA"]);
+        [l addMarcasAObject:@"k"];
+        [l removeMarcasAObject:@"k"];
+        conj_ops([l mutableSetValueForKey:@"marcasB"]);
+        conj_ops([l mutableSetValueForKey:@"marcasC"]);
+        [l removeObserver:a forKeyPath:@"marcasA"];
+        [l removeObserver:a forKeyPath:@"marcasB"];
+        [l removeObserver:a forKeyPath:@"marcasC"];
+        printf("25 mutableOrderedSetValueForKey: (métodos, setter)\n");
+        [l addObserver:a forKeyPath:@"ordA" options:NSKeyValueObservingOptionNew | NSKeyValueObservingOptionOld context:(void *)1];
+        [l addObserver:a forKeyPath:@"ordB" options:NSKeyValueObservingOptionNew | NSKeyValueObservingOptionOld context:(void *)2];
+        ord_ops([l mutableOrderedSetValueForKey:@"ordA"]);
+        ord_ops([l mutableOrderedSetValueForKey:@"ordB"]);
+        [l removeObserver:a forKeyPath:@"ordA"];
+        [l removeObserver:a forKeyPath:@"ordB"];
+        printf("26 mutableArrayValueForKeyPath: num caminho observado\n");
+        m.endereco = novo_end(@"R", @"C", @"P");
+        [m addObserver:b forKeyPath:@"endereco.linhas" options:NSKeyValueObservingOptionNew | NSKeyValueObservingOptionOld context:0];
+        [[m mutableArrayValueForKeyPath:@"endereco.linhas"] addObject:@"l9"];
+        [m removeObserver:b forKeyPath:@"endereco.linhas"];
+        printf("  lido: %s\n", fmt(m.endereco.linhas).UTF8String);
         printf("fim\n");
     }
     return 0;

@@ -71,8 +71,10 @@ static kvo_reg_t *regs;                 /* na ordem de registro */
 static int nregs, capregs;
 static u32 next_id;
 
-typedef struct { cx_class_t *cls; SEL sel; IMP orig; id key; } kvo_hook_t;
-static kvo_hook_t hooks[256];
+/* método interceptado: o setter ou um dos métodos de mutação de coleção da chave (kind H_*) */
+enum { H_SET, H_INS1, H_INSN, H_REM1, H_REMN, H_REP1, H_REPN, H_ADD1, H_ADDN, H_DEL1, H_DELN, H_ISECT };
+typedef struct { cx_class_t *cls; SEL sel; IMP orig; id key; int kind; } kvo_hook_t;
+static kvo_hook_t hooks[1024];
 static int nhooks;
 
 static volatile int kvo_lk;
@@ -512,8 +514,53 @@ KVO_BIG(3) KVO_BIG(4) KVO_BIG(5) KVO_BIG(6) KVO_BIG(7) KVO_BIG(8)
 static const IMP big_setters[] = { (IMP)kvo_setter_b3, (IMP)kvo_setter_b4, (IMP)kvo_setter_b5,
                                    (IMP)kvo_setter_b6, (IMP)kvo_setter_b7, (IMP)kvo_setter_b8 };
 
+/* métodos de mutação de coleção (insertObject:in<Chave>AtIndex:, add<Chave>Object:...): mandam
+ * will/didChange:valuesAtIndexes:forKey: ou will/didChangeValueForKey:withSetMutation:usingObjects: em volta do
+ * original, como o NSKVONotifying_* do Cocoa. Os argumentos são objetos e inteiros (rdx, rcx / x2, x3). */
+static id idx_set(u64 i) { return MSG(id, cls_named("NSIndexSet"), "indexSetWithIndex:", i); }
+static id one_set(id o) { return MSG(id, cls_named("NSSet"), "setWithObject:", o); }
+
+static void kvo_mut(id self, SEL s, u64 a, u64 b, u64 c, u64 d, double x, double y, double z, double w) {
+    kvo_hook_t *h = hook_for(object_getClass(self), s);
+    if (!h) return;
+    IMP o = h->orig;
+    id key = h->key;
+    int kind = h->kind;
+    int obs = 0;
+    lock();
+    for (int i = 0; i < nregs && !obs; i++) obs = regs[i].obj == self && affected(&regs[i], key);
+    unlock();
+    if (obs && !auto_notifies(self, key)) obs = 0;
+    int ck = 0, mut = 0;
+    id arg = 0;
+    if (obs) {
+        switch (kind) {
+        case H_INS1: ck = K_INSERTION; arg = idx_set(b); break;
+        case H_INSN: ck = K_INSERTION; arg = (id)b; break;
+        case H_REM1: ck = K_REMOVAL; arg = idx_set(a); break;
+        case H_REMN: ck = K_REMOVAL; arg = (id)a; break;
+        case H_REP1: ck = K_REPLACEMENT; arg = idx_set(a); break;
+        case H_REPN: ck = K_REPLACEMENT; arg = (id)a; break;
+        case H_ADD1: mut = M_UNION; arg = (id)a ? one_set((id)a) : 0; break;
+        case H_ADDN: mut = M_UNION; arg = (id)a; break;
+        case H_DEL1: mut = M_MINUS; arg = (id)a ? one_set((id)a) : 0; break;
+        case H_DELN: mut = M_MINUS; arg = (id)a; break;
+        case H_ISECT: mut = M_INTERSECT; arg = (id)a; break;
+        }
+        if (arg) objc_retain(arg);
+        if (ck) kvo_will_idx(self, 0, (u64)ck, arg, key);
+        else if (mut) kvo_will_set(self, 0, key, (u64)mut, arg);
+    }
+    ((setter_t)o)(self, s, a, b, c, d, x, y, z, w);
+    if (obs) {
+        if (ck) kvo_did_idx(self, 0, (u64)ck, arg, key);
+        else if (mut) kvo_did_set(self, 0, key, (u64)mut, arg);
+        if (arg) objc_release(arg);
+    }
+}
+
 static int is_tramp(IMP imp) {
-    if (imp == (IMP)kvo_setter) return 1;
+    if (imp == (IMP)kvo_setter || imp == (IMP)kvo_mut) return 1;
     for (u64 i = 0; i < sizeof big_setters / sizeof big_setters[0]; i++) if (imp == big_setters[i]) return 1;
     return 0;
 }
@@ -578,29 +625,11 @@ static IMP tramp_for(const char *p) {
     return k >= 3 && k <= 8 ? big_setters[k - 3] : 0;
 }
 
-static void hook_setter(cx_class_t *isa, id key) {
-    const char *k = cx_cstr(key);
-    if (!k || !*k) return;
-    char nm[170];
-    snprintf(nm, sizeof nm, "set%c%s:", toupper((u8)k[0]), k + 1);
-    SEL s = sel_registerName(nm);
-    void *m = class_getInstanceMethod(isa, s);
-    if (!m) return;
+/* troca o IMP do método `m` (seletor `s`) por `tr`, na classe que o define */
+static void install_hook(cx_class_t *isa, SEL s, void *m, IMP tr, id key, int kind) {
     IMP imp = method_getImplementation(m);
     if (is_tramp(imp)) return;
     const char *t = method_getTypeEncoding(m);
-    if (!t) return;
-    /* argumento: depois de "v<n>@<n>:<n>" */
-    const char *p = t;
-    for (int i = 0; *p && i < 3; i++) {
-        while (*p && strchr("rnNoORV", *p)) p++;
-        if (*p == '{' || *p == '(') return;
-        p++;
-        while (*p >= '0' && *p <= '9') p++;
-    }
-    IMP tr = tramp_for(p);
-    if (!tr) return;
-    /* a classe que define o método */
     cx_class_t *def = isa;
     for (cx_class_t *c = isa; c; c = class_getSuperclass(c)) {
         void *mc = class_getInstanceMethod(c, s);
@@ -608,11 +637,55 @@ static void hook_setter(cx_class_t *isa, id key) {
         def = c;
     }
     lock();
+    for (int i = 0; i < nhooks; i++) if (hooks[i].cls == def && hooks[i].sel == s) { unlock(); return; }
     if (nhooks >= (int)(sizeof hooks / sizeof hooks[0])) { unlock(); return; }
     hooks[nhooks].cls = def; hooks[nhooks].sel = s; hooks[nhooks].orig = imp; hooks[nhooks].key = objc_retain(key);
+    hooks[nhooks].kind = kind;
     nhooks++;
     unlock();
     class_replaceMethod(def, s, tr, t);
+}
+
+/* os métodos de mutação de coleção da chave que a classe tiver */
+static void hook_mutators(cx_class_t *isa, id key, const char *k) {
+    static const struct { const char *fmt; int kind; } tab[] = {
+        { "insertObject:in%sAtIndex:", H_INS1 }, { "insert%s:atIndexes:", H_INSN },
+        { "removeObjectFrom%sAtIndex:", H_REM1 }, { "remove%sAtIndexes:", H_REMN },
+        { "replaceObjectIn%sAtIndex:withObject:", H_REP1 }, { "replace%sAtIndexes:with%s:", H_REPN },
+        { "add%sObject:", H_ADD1 }, { "add%s:", H_ADDN }, { "remove%sObject:", H_DEL1 }, { "remove%s:", H_DELN },
+        { "intersect%s:", H_ISECT },
+    };
+    char cap[160], nm[400];
+    snprintf(cap, sizeof cap, "%c%s", toupper((u8)k[0]), k + 1);
+    for (u64 i = 0; i < sizeof tab / sizeof tab[0]; i++) {
+        snprintf(nm, sizeof nm, tab[i].fmt, cap, cap);
+        SEL s = sel_registerName(nm);
+        void *m = class_getInstanceMethod(isa, s);
+        if (m) install_hook(isa, s, m, (IMP)kvo_mut, key, tab[i].kind);
+    }
+}
+
+static void hook_setter(cx_class_t *isa, id key) {
+    const char *k = cx_cstr(key);
+    if (!k || !*k) return;
+    char nm[170];
+    snprintf(nm, sizeof nm, "set%c%s:", toupper((u8)k[0]), k + 1);
+    SEL s = sel_registerName(nm);
+    void *m = class_getInstanceMethod(isa, s);
+    const char *t = m ? method_getTypeEncoding(m) : 0;
+    if (!m || !t || is_tramp(method_getImplementation(m))) { hook_mutators(isa, key, k); return; }
+    /* argumento: depois de "v<n>@<n>:<n>" */
+    const char *p = t;
+    int ok = 1;
+    for (int i = 0; *p && i < 3 && ok; i++) {
+        while (*p && strchr("rnNoORV", *p)) p++;
+        if (*p == '{' || *p == '(') ok = 0;
+        p++;
+        while (*p >= '0' && *p <= '9') p++;
+    }
+    IMP tr = ok ? tramp_for(p) : 0;
+    if (tr) install_hook(isa, s, m, tr, key, H_SET);
+    hook_mutators(isa, key, k);
 }
 
 void cx_kvo_add(id self, SEL c, id obs, id path, u64 opts, void *ctx) {
@@ -670,7 +743,26 @@ static id kvo_affecting(id cls, SEL c, id key) {
     return r ? r : MSG0(id, cls_named("NSSet"), "set");
 }
 
+/* o IMP sem a interceptação do KVO (os proxies de coleção chamam o acessor original dentro do will/did deles,
+ * como o Cocoa chama o da classe original e não o do NSKVONotifying_*) */
+IMP cx_kvo_original_imp(id obj, SEL s) {
+    if (!obj || !s) return 0;
+    cx_class_t *isa = object_getClass(obj);
+    void *m = class_getInstanceMethod(isa, s);
+    if (!m) return 0;
+    IMP imp = method_getImplementation(m);
+    if (!is_tramp(imp)) return imp;
+    lock();
+    kvo_hook_t *h = hook_for(isa, s);
+    IMP o = h ? h->orig : 0;
+    unlock();
+    return o;
+}
+
+void cx_kvo_colecao_init(cx_class_t *ob);
+
 void cx_kvo_init(cx_class_t *ob) {
+    cx_kvo_colecao_init(ob);
     cx_add_method(ob, "addObserver:forKeyPath:options:context:", (void *)cx_kvo_add);
     cx_add_method(ob, "removeObserver:forKeyPath:", (void *)cx_kvo_remove);
     cx_add_method(ob, "removeObserver:forKeyPath:context:", (void *)cx_kvo_remove_ctx);

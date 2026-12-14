@@ -18,7 +18,8 @@ for z in "${ZIG:-}" "${MOS_ZIG:-}" "$(command -v zig 2>/dev/null || true)"; do
 done
 if [ -z "$ZIG_INC" ]; then echo "kvo_hosttest: pulado (sem o include do zig)"; exit 0; fi
 clang -O1 -w -fno-builtin -nostdinc -isystem "$ZIG_INC" -I"$L" -I"$L/kshim" -I"$ROOT/kernel/include" -c "$L/kvo.c" -o "$OUT/kvo.o"
-clang -O1 -fobjc-arc -framework Foundation "$ROOT/tools/kvo_hosttest.m" "$ROOT/tools/kvo_hosttest_shims.m" "$OUT/kvo.o" -o "$OUT/kvo_hosttest"
+clang -O1 -w -fno-builtin -nostdinc -isystem "$ZIG_INC" -I"$L" -I"$L/kshim" -I"$ROOT/kernel/include" -c "$L/kvo_colecao.c" -o "$OUT/kvo_colecao.o"
+clang -O1 -fobjc-arc -framework Foundation "$ROOT/tools/kvo_hosttest.m" "$ROOT/tools/kvo_hosttest_shims.m" "$OUT/kvo.o" "$OUT/kvo_colecao.o" -o "$OUT/kvo_hosttest"
 "$OUT/kvo_hosttest" apple > "$OUT/apple.txt"
 "$OUT/kvo_hosttest" mos > "$OUT/mos.txt"
 total=$(grep -c '^  ' "$OUT/apple.txt" || true)
@@ -32,7 +33,8 @@ fi
 # a outra arquitetura (x86_64 pelo Rosetta num Mac arm64): os trampolins de setter com struct mudam com a ABI
 if [ "$(uname -m)" = "arm64" ] && arch -x86_64 /usr/bin/true 2>/dev/null; then
     clang -arch x86_64 -O1 -w -fno-builtin -nostdinc -isystem "$ZIG_INC" -I"$L" -I"$L/kshim" -I"$ROOT/kernel/include" -c "$L/kvo.c" -o "$OUT/kvo_x86_64.o"
-    clang -arch x86_64 -O1 -fobjc-arc -framework Foundation "$ROOT/tools/kvo_hosttest.m" "$ROOT/tools/kvo_hosttest_shims.m" "$OUT/kvo_x86_64.o" -o "$OUT/kvo_hosttest_x86_64"
+    clang -arch x86_64 -O1 -w -fno-builtin -nostdinc -isystem "$ZIG_INC" -I"$L" -I"$L/kshim" -I"$ROOT/kernel/include" -c "$L/kvo_colecao.c" -o "$OUT/kvo_colecao_x86_64.o"
+    clang -arch x86_64 -O1 -fobjc-arc -framework Foundation "$ROOT/tools/kvo_hosttest.m" "$ROOT/tools/kvo_hosttest_shims.m" "$OUT/kvo_x86_64.o" "$OUT/kvo_colecao_x86_64.o" -o "$OUT/kvo_hosttest_x86_64"
     arch -x86_64 "$OUT/kvo_hosttest_x86_64" apple > "$OUT/apple_x86_64.txt"
     arch -x86_64 "$OUT/kvo_hosttest_x86_64" mos > "$OUT/mos_x86_64.txt"
     total=$(grep -c '^  ' "$OUT/apple_x86_64.txt" || true)
