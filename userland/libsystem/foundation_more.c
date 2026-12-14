@@ -1088,43 +1088,236 @@ static id pipe_new(id cls, SEL c) {
     o->b = fh_make(fds[1]);
     return ar((id)o);
 }
+/* -[NSPipe init] (o Pipe() do Swift): cria o par de fds como o +pipe */
+static id pipe_init(id s, SEL c) {
+    (void)c;
+    if (!BOX(s)->a) {
+        int fds[2] = {-1, -1};
+        if (pipe(fds) != 0) return s;
+        BOX(s)->a = fh_make(fds[0]);
+        BOX(s)->b = fh_make(fds[1]);
+    }
+    return s;
+}
 static id pipe_rd(id s, SEL c) { (void)c; return BOX(s)->a; }
 static id pipe_wr(id s, SEL c) { (void)c; return BOX(s)->b; }
 
-static id task_alloc(id cls, SEL c) { (void)c; box_t *o = (box_t *)cx_alloc_instance((cx_class_t *)cls); o->i = -1; return (id)o; }
-static void task_set_path(id s, SEL c, id p) { (void)c; rel(BOX(s)->a); BOX(s)->a = retain(p); }
-static id task_path(id s, SEL c) { (void)c; return BOX(s)->a; }
-static void task_set_args(id s, SEL c, id a) { (void)c; rel(BOX(s)->b); BOX(s)->b = retain(a); }
-static id task_args(id s, SEL c) { (void)c; return BOX(s)->b; }
-static void task_set_out(id s, SEL c, id h) { (void)c; rel(BOX(s)->c); BOX(s)->c = retain(h); }
-static void task_set_in(id s, SEL c, id h) { (void)c; rel(BOX(s)->e); BOX(s)->e = retain(h); }
-static id task_launch_err(id s, SEL c, id *err) {
+/* ---- NSTask (Process no Swift) sobre o posix_spawn: argv e envp inteiros, stdin/stdout/stderr por dup2 (NSFileHandle
+ * ou NSPipe; do NSPipe o pai fecha a ponta do filho depois de lançar, para a leitura ver o fim), diretório de trabalho,
+ * terminationHandler chamado numa thread quando o processo acaba, status e motivo no formato do Foundation.
+ * Executável inexistente: launchAndReturnError: devolve NO com NSCocoaErrorDomain 4 (NSFileNoSuchFileError), como no
+ * macOS, e o app trata o erro em vez de cair. O estado fica em task_x_t (BOX(s)->p). */
+int posix_spawn(int *pid, const char *f, const void *fa, const void *at, char *const *av, char *const *ev);
+int posix_spawn_file_actions_init(void *a);
+int posix_spawn_file_actions_destroy(void *a);
+int posix_spawn_file_actions_adddup2(void *a, int x, int y);
+int posix_spawn_file_actions_addchdir_np(void *a, const char *p);
+int waitpid(int pid, int *st, int opt);
+int kill(int pid, int sig);
+int access(const char *p, int m);
+int poll(void *fds, unsigned n, int timeout);
+int pthread_create(unsigned long *t, const void *attr, void *(*fn)(void *), void *arg);
+int pthread_detach(unsigned long t);
+int usleep(unsigned us);
+extern char **environ;
+void *_Block_copy(const void *b);
+void _Block_release(const void *b);
+typedef struct { void *isa; int flags, reserved; void (*invoke)(void *, id); } task_blk_t;
+
+typedef struct {
+    id url;            /* executableURL (ou o NSURL montado do launchPath) */
+    id args, env, cwd; /* NSArray, NSDictionary, NSURL */
+    id in, out, err;   /* NSFileHandle ou NSPipe */
+    void *handler;     /* terminationHandler (bloco copiado) */
+    int pid, status, reason;   /* reason: 1 exit, 2 uncaughtSignal */
+    volatile int state;        /* 0 novo, 1 rodando, 2 acabou */
+} task_x_t;
+static task_x_t *TX(id s) { if (!BOX(s)->p) BOX(s)->p = calloc(1, sizeof(task_x_t)); return (task_x_t *)BOX(s)->p; }
+static void tx_set(id *slot, id v) { id o = *slot; *slot = retain(v); rel(o); }
+
+static id task_alloc(id cls, SEL c) { (void)c; box_t *o = (box_t *)cx_alloc_instance((cx_class_t *)cls); TX((id)o); return (id)o; }
+static id task_init(id s, SEL c) { (void)c; return s; }
+static void task_set_url(id s, SEL c, id u) { (void)c; tx_set(&TX(s)->url, u); }
+static id task_url(id s, SEL c) { (void)c; return TX(s)->url; }
+static void task_set_path(id s, SEL c, id p) {
     (void)c;
+    tx_set(&TX(s)->url, p ? MSG(id, (id)cx_class_named("NSURL"), "fileURLWithPath:", p) : 0);
+}
+static id task_path(id s, SEL c) { (void)c; return TX(s)->url ? MSG0(id, TX(s)->url, "path") : 0; }
+static void task_set_args(id s, SEL c, id a) { (void)c; tx_set(&TX(s)->args, a ? MSG0(id, a, "copy") : 0); rel(TX(s)->args); }
+static id task_args(id s, SEL c) { (void)c; return TX(s)->args; }
+static void task_set_env(id s, SEL c, id e) { (void)c; tx_set(&TX(s)->env, e ? MSG0(id, e, "copy") : 0); rel(TX(s)->env); }
+static id task_env(id s, SEL c) { (void)c; return TX(s)->env; }
+static void task_set_cwd_url(id s, SEL c, id u) { (void)c; tx_set(&TX(s)->cwd, u); }
+static id task_cwd_url(id s, SEL c) { (void)c; return TX(s)->cwd; }
+static void task_set_cwd(id s, SEL c, id p) { task_set_cwd_url(s, c, p ? MSG(id, (id)cx_class_named("NSURL"), "fileURLWithPath:", p) : 0); }
+static id task_cwd(id s, SEL c) { (void)c; return TX(s)->cwd ? MSG0(id, TX(s)->cwd, "path") : 0; }
+static void task_set_in(id s, SEL c, id h) { (void)c; tx_set(&TX(s)->in, h); }
+static id task_in(id s, SEL c) { (void)c; return TX(s)->in; }
+static void task_set_out(id s, SEL c, id h) { (void)c; tx_set(&TX(s)->out, h); }
+static id task_out(id s, SEL c) { (void)c; return TX(s)->out; }
+static void task_set_err(id s, SEL c, id h) { (void)c; tx_set(&TX(s)->err, h); }
+static id task_err(id s, SEL c) { (void)c; return TX(s)->err; }
+static void task_set_handler(id s, SEL c, void *b) {
+    (void)c;
+    task_x_t *t = TX(s);
+    void *o = t->handler;
+    t->handler = b ? _Block_copy(b) : 0;
+    if (o) _Block_release(o);
+}
+static void *task_handler(id s, SEL c) { (void)c; return TX(s)->handler; }
+
+/* fd do processo filho para um NSFileHandle/NSPipe (leitura = stdin); -1: herda */
+static int task_fd(id h, int leitura) {
+    if (!h) return -1;
+    if (is_cls(h, &NSPipe_c)) h = leitura ? pipe_rd(h, 0) : pipe_wr(h, 0);
+    if (h && is_cls(h, &NSFileHandle_c)) return (int)BOX(h)->i;
+    return -1;
+}
+/* o pai fecha a ponta do NSPipe que ficou com o filho (o NSTask do macOS faz o mesmo) */
+static void task_close_child_end(id h, int leitura) {
+    if (h && is_cls(h, &NSPipe_c)) { id fh = leitura ? pipe_rd(h, 0) : pipe_wr(h, 0); if (fh) fh_close(fh, 0); }
+}
+
+static void *task_watch(void *arg) {
+    id s = (id)arg;
+    task_x_t *t = TX(s);
+    int st = 0;
+    while (waitpid(t->pid, &st, 0) < 0) usleep(1000);
+    if ((st & 0x7F) == 0) { t->status = (st >> 8) & 0xFF; t->reason = 1; }
+    else { t->status = st & 0x7F; t->reason = 2; }
+    t->state = 2;
+    void *h = t->handler ? _Block_copy(t->handler) : 0;
+    if (h) { ((task_blk_t *)h)->invoke(h, s); _Block_release(h); }
+    rel(s);
+    return 0;
+}
+
+static BOOL task_launch_err(id s, SEL c, id *err) {
+    (void)c;
+    task_x_t *t = TX(s);
     if (err) *err = 0;
-    const char *path = cs(BOX(s)->a);
-    char args[2048] = "";
-    id arr = BOX(s)->b;
-    u64 n = arr ? MSG0(u64, arr, "count") : 0;
-    for (u64 i = 0; i < n; i++) {
-        strlcat(args, i ? " \"" : "\"", sizeof args);
-        strlcat(args, cs(MSG(id, arr, "objectAtIndex:", i)), sizeof args);
-        strlcat(args, "\"", sizeof args);
+    if (t->state != 0) {   /* o macOS lança NSInvalidArgumentException; aqui devolve erro */
+        if (err) *err = ar(make_err("NSCocoaErrorDomain", 3587, "task already launched"));
+        return NO;
     }
-    int io[3] = {-1, -1, -1};
-    if (BOX(s)->e && is_cls(BOX(s)->e, &NSFileHandle_c)) io[0] = (int)BOX(BOX(s)->e)->i;
-    if (BOX(s)->c && is_cls(BOX(s)->c, &NSFileHandle_c)) io[1] = (int)BOX(BOX(s)->c)->i;
-    if (BOX(s)->c && is_cls(BOX(s)->c, &NSPipe_c)) io[1] = (int)BOX(pipe_wr(BOX(s)->c, c))->i;
-    long pid = SYS3(SYS_SPAWNIO, path, args, io);
-    if (pid < 0) { if (err) *err = ar(make_err("NSPOSIXErrorDomain", 2, "não foi possível lançar")); return 0; }
-    BOX(s)->i = pid;
-    BOX(s)->fl = 1;
-    return s;
+    const char *path = t->url ? cs(MSG0(id, t->url, "path")) : 0;
+    if (!path || !*path || access(path, 0) != 0) {   /* existência: a FAT do mOS não tem bit de execução */
+        char m[600];
+        snprintf(m, sizeof m, "The file “%s” doesn’t exist.", path && *path ? path : "(null)");
+        if (err) *err = ar(make_err("NSCocoaErrorDomain", 4, m));
+        return NO;
+    }
+    u64 na = t->args ? MSG0(u64, t->args, "count") : 0;
+    char **av = calloc(na + 2, sizeof *av);
+    av[0] = (char *)path;
+    for (u64 i = 0; i < na; i++) av[i + 1] = (char *)cs(MSG(id, t->args, "objectAtIndex:", i));
+    char **ev = environ, **evm = 0;
+    if (t->env) {
+        id keys = MSG0(id, t->env, "allKeys");
+        u64 ne = MSG0(u64, keys, "count");
+        evm = calloc(ne + 1, sizeof *evm);
+        for (u64 i = 0; i < ne; i++) {
+            id k = MSG(id, keys, "objectAtIndex:", i), v = MSG(id, t->env, "objectForKey:", k);
+            const char *ks = cs(k), *vs = cs(v);
+            size_t l = strlen(ks ? ks : "") + strlen(vs ? vs : "") + 2;
+            evm[i] = malloc(l);
+            snprintf(evm[i], l, "%s=%s", ks ? ks : "", vs ? vs : "");
+        }
+        ev = evm;
+    }
+    void *fa = 0;
+    posix_spawn_file_actions_init(&fa);
+    int fd0 = task_fd(t->in, 1), fd1 = task_fd(t->out, 0), fd2 = task_fd(t->err, 0);
+    if (fd0 >= 0) posix_spawn_file_actions_adddup2(&fa, fd0, 0);
+    if (fd1 >= 0) posix_spawn_file_actions_adddup2(&fa, fd1, 1);
+    if (fd2 >= 0) posix_spawn_file_actions_adddup2(&fa, fd2, 2);
+    if (t->cwd) { const char *d = cs(MSG0(id, t->cwd, "path")); if (d && *d) posix_spawn_file_actions_addchdir_np(&fa, d); }
+    int pid = 0;
+    int r = posix_spawn(&pid, path, &fa, 0, av, ev);
+    posix_spawn_file_actions_destroy(&fa);
+    free(av);
+    if (evm) { for (char **e = evm; *e; e++) free(*e); free(evm); }
+    if (r != 0 || pid <= 0) {
+        if (err) *err = ar(make_err("NSPOSIXErrorDomain", r ? r : 2, "launch failed"));
+        return NO;
+    }
+    t->pid = pid;
+    t->state = 1;
+    BOX(s)->i = pid; BOX(s)->fl = 1;   /* compatível com quem lê o box direto */
+    task_close_child_end(t->in, 1);
+    task_close_child_end(t->out, 0);
+    if (t->err != t->out) task_close_child_end(t->err, 0);
+    retain(s);   /* a thread de espera segura a task até o fim */
+    unsigned long th = 0;
+    if (pthread_create(&th, 0, task_watch, (void *)s) == 0) pthread_detach(th);
+    else rel(s);
+    return YES;
 }
 static void task_launch(id s, SEL c) { task_launch_err(s, c, 0); }
-static void task_wait(id s, SEL c) { (void)c; if (BOX(s)->i > 0) { long st = SYS1(SYS_WAIT, BOX(s)->i); BOX(s)->j = st & 0xFF; BOX(s)->fl = 0; } }
-static int task_status(id s, SEL c) { (void)c; return (int)BOX(s)->j; }
-static BOOL task_running(id s, SEL c) { (void)c; return BOX(s)->fl ? YES : NO; }
-static void task_term(id s, SEL c) { (void)c; if (BOX(s)->i > 0) SYS2(SYS_KILL, BOX(s)->i, 15); BOX(s)->fl = 0; }
+static void task_wait(id s, SEL c) { (void)c; task_x_t *t = TX(s); while (t->state == 1) usleep(1000); }
+static int task_status(id s, SEL c) { (void)c; return TX(s)->status; }
+static long task_reason(id s, SEL c) { (void)c; return TX(s)->reason ? TX(s)->reason : 1; }
+static int task_pid(id s, SEL c) { (void)c; return TX(s)->pid; }
+static BOOL task_running(id s, SEL c) { (void)c; return TX(s)->state == 1 ? YES : NO; }
+static void task_sig(id s, int sig) { task_x_t *t = TX(s); if (t->state == 1 && t->pid > 0) kill(t->pid, sig); }
+static void task_term(id s, SEL c) { (void)c; task_sig(s, 15); }
+static void task_intr(id s, SEL c) { (void)c; task_sig(s, 2); }
+static BOOL task_suspend(id s, SEL c) { (void)c; task_sig(s, 17); return YES; }   /* SIGSTOP do macOS */
+static BOOL task_resume(id s, SEL c) { (void)c; task_sig(s, 19); return YES; }    /* SIGCONT do macOS */
+static id task_launched(id cls, SEL c, id path, id args) {
+    (void)c;
+    id t = MSG0(id, MSG0(id, cls, "alloc"), "init");
+    task_set_path(t, 0, path); task_set_args(t, 0, args);
+    task_launch(t, 0);
+    return ar(t);
+}
+static id task_launched_url(id cls, SEL c, id url, id args, id *err, void *handler) {
+    (void)c;
+    id t = MSG0(id, MSG0(id, cls, "alloc"), "init");
+    task_set_url(t, 0, url); task_set_args(t, 0, args); task_set_handler(t, 0, handler);
+    if (!task_launch_err(t, 0, err)) { rel(t); return 0; }
+    return ar(t);
+}
+
+/* ---- NSFileHandle.readabilityHandler: uma thread espera o fd ficar legível (ou no fim) e chama o bloco com o handle,
+ * que lê com availableData. Para quando o bloco vira nil ou o handle fecha. No fim do arquivo o bloco é chamado
+ * (availableData vazio), como no macOS; daí em diante a thread cochila entre as chamadas. */
+typedef struct { int fd; short events, revents; } fh_pollfd_t;
+typedef struct { void *blk; unsigned gen; } fh_rh_t;
+static void *fh_rh_loop(void *arg) {
+    id h = (id)arg;
+    fh_rh_t *r = (fh_rh_t *)BOX(h)->p;
+    unsigned gen = r->gen;
+    while (r->blk && r->gen == gen && BOX(h)->fl) {
+        fh_pollfd_t p = {(int)BOX(h)->i, 1, 0};
+        int n = poll(&p, 1, 50);
+        if (n <= 0) continue;
+        void *b = r->blk ? _Block_copy(r->blk) : 0;
+        if (!b) break;
+        ((task_blk_t *)b)->invoke(b, h);
+        _Block_release(b);
+        if (p.revents & 0x10) usleep(20000);   /* POLLHUP: no fim, sem girar */
+    }
+    rel(h);
+    return 0;
+}
+static void fh_set_rh(id s, SEL c, void *b) {
+    (void)c;
+    fh_rh_t *r = (fh_rh_t *)BOX(s)->p;
+    if (!r) { r = calloc(1, sizeof *r); BOX(s)->p = r; }
+    void *o = r->blk;
+    r->blk = b ? _Block_copy(b) : 0;
+    r->gen++;
+    if (o) _Block_release(o);
+    if (r->blk) {
+        retain(s);
+        unsigned long th = 0;
+        if (pthread_create(&th, 0, fh_rh_loop, (void *)s) == 0) pthread_detach(th);
+        else rel(s);
+    }
+}
+static void *fh_rh(id s, SEL c) { (void)c; fh_rh_t *r = (fh_rh_t *)BOX(s)->p; return r ? r->blk : 0; }
 
 /* ---------------------------------------------------------------- URL e sessão */
 static int url_split(const char *s, char *scheme, char *host, int *port, const char **path) {
@@ -2366,17 +2559,27 @@ void cx_foundation_more_init(void) {
     M(NSFileHandle, "seekToEndOfFile", fh_seek_end); M(NSFileHandle, "offsetInFile", fh_offset);
     M(NSFileHandle, "seekToFileOffset:", fh_seek); M(NSFileHandle, "fileDescriptor", fh_fd);
     DEF(&NSPipe_c, &NSPipe_m, "NSPipe", ob, BEX);
-    CM(NSPipe, "pipe", pipe_new); M(NSPipe, "fileHandleForReading", pipe_rd); M(NSPipe, "fileHandleForWriting", pipe_wr);
+    CM(NSPipe, "pipe", pipe_new); M(NSPipe, "init", pipe_init); M(NSPipe, "fileHandleForReading", pipe_rd); M(NSPipe, "fileHandleForWriting", pipe_wr);
     DEF(&NSTask_c, &NSTask_m, "NSTask", ob, BEX);
-    CM(NSTask, "alloc", task_alloc);
+    CM(NSTask, "alloc", task_alloc); M(NSTask, "init", task_init);
+    CM(NSTask, "launchedTaskWithLaunchPath:arguments:", task_launched);
+    CM(NSTask, "launchedTaskWithExecutableURL:arguments:error:terminationHandler:", task_launched_url);
     M(NSTask, "setLaunchPath:", task_set_path); M(NSTask, "launchPath", task_path);
-    M(NSTask, "setExecutableURL:", task_set_path); M(NSTask, "executableURL", task_path);
+    M(NSTask, "setExecutableURL:", task_set_url); M(NSTask, "executableURL", task_url);
     M(NSTask, "setArguments:", task_set_args); M(NSTask, "arguments", task_args);
-    M(NSTask, "setStandardOutput:", task_set_out); M(NSTask, "setStandardError:", task_set_out);
-    M(NSTask, "setStandardInput:", task_set_in);
+    M(NSTask, "setEnvironment:", task_set_env); M(NSTask, "environment", task_env);
+    M(NSTask, "setCurrentDirectoryURL:", task_set_cwd_url); M(NSTask, "currentDirectoryURL", task_cwd_url);
+    M(NSTask, "setCurrentDirectoryPath:", task_set_cwd); M(NSTask, "currentDirectoryPath", task_cwd);
+    M(NSTask, "setStandardInput:", task_set_in); M(NSTask, "standardInput", task_in);
+    M(NSTask, "setStandardOutput:", task_set_out); M(NSTask, "standardOutput", task_out);
+    M(NSTask, "setStandardError:", task_set_err); M(NSTask, "standardError", task_err);
+    M(NSTask, "setTerminationHandler:", task_set_handler); M(NSTask, "terminationHandler", task_handler);
     M(NSTask, "launch", task_launch); M(NSTask, "launchAndReturnError:", task_launch_err);
     M(NSTask, "waitUntilExit", task_wait); M(NSTask, "terminationStatus", task_status);
-    M(NSTask, "isRunning", task_running); M(NSTask, "terminate", task_term);
+    M(NSTask, "terminationReason", task_reason); M(NSTask, "processIdentifier", task_pid);
+    M(NSTask, "isRunning", task_running); M(NSTask, "terminate", task_term); M(NSTask, "interrupt", task_intr);
+    M(NSTask, "suspend", task_suspend); M(NSTask, "resume", task_resume);
+    M(NSFileHandle, "setReadabilityHandler:", fh_set_rh); M(NSFileHandle, "readabilityHandler", fh_rh);
 
     DEF(&NSURLRequest_c, &NSURLRequest_m, "NSURLRequest", ob, BEX);
     CM(NSURLRequest, "requestWithURL:", req_with); CM(NSURLRequest, "alloc", lock_alloc);
