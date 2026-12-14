@@ -11,7 +11,8 @@
 # nome real do módulo do protocolo: na Apple Swift.Hashable vem antes de SwiftUICore.ShapeStyle; aqui o módulo real
 # é OpenSwiftUICore, que vem antes de Swift (…ColorVyACxcSHRzAA10ShapeStyleRz… contra …ColorVyACxcAA10ShapeStyleRzSHRz…).
 # O par só entra se os dois nomes têm os mesmos caracteres, o candidato é único e o swift-demangle dá o mesmo texto
-# com as cláusulas where ordenadas. Só nomes do .tbd ou das tabelas de lacunas do corpus (docs/lacunas) entram.
+# com as cláusulas where ordenadas. O terceiro: um nome do SDK que temos definido mas oculto na tabela de símbolos
+# (override de membro ObjC de outro módulo, como NSHostingView.isFlipped) entra como "<nome> <nome>". Só nomes do .tbd ou das tabelas de lacunas do corpus (docs/lacunas) entram.
 import os
 import re
 import subprocess
@@ -133,6 +134,11 @@ def main():
                 a, b = dm[2 * n], dm[2 * n + 1]
                 if a != b and _where_ordenado(a) == _where_ordenado(b):
                     pares[f] = o
+    # nomes do SDK que temos definidos e ocultos (override de membro ObjC de outro módulo): exportados com o próprio nome
+    oc = ma.ocultos(m)
+    for f in sorted(falta - set(pares)):
+        if f.encode() in oc:
+            pares[f] = f
     with open(dest, 'w') as fp:
         fp.write('# gerado por tools/swiftui-apelidos.py: <export do SwiftUI do mOS> <nome do SDK>, mesma declaração com\n'
                  '# e sem o contexto de extensão, ou com as restrições genéricas em outra ordem. Aplicado por\n'

@@ -210,7 +210,7 @@ def main():
         if tabela is None:
             tabela = ocultos(m)
         if alvo in tabela:
-            exports[apelido] = (0, tabela[alvo])
+            exports[apelido] = enc_uleb(0) + enc_uleb(tabela[alvo])   # flags 0 (regular), endereço
             novos += 1
     if not novos:
         print('%s: nenhum apelido novo' % path)
