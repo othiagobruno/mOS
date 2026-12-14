@@ -264,6 +264,8 @@ static void flush_text(parser_t *P) {
     P->text.len = 0;
 }
 
+static void adjust_foreign_attr(attr_t *a);
+
 static void add_attr(parser_t *P, node_t *n, const char *name, int nl, const char *val) {
     for (int i = 0; i < n->nattrs; i++) if ((int)strlen(n->attrs[i].name) == nl && !strncmp(n->attrs[i].name, name, (usize)nl)) return;
     if (n->nattrs == n->acap) {
@@ -273,8 +275,7 @@ static void add_attr(parser_t *P, node_t *n, const char *name, int nl, const cha
         n->attrs = na;
         n->acap = nc;
     }
-    n->attrs[n->nattrs].name = arena_strndup(&P->d->arena, name, nl);
-    n->attrs[n->nattrs].value = val;
+    n->attrs[n->nattrs] = (attr_t){ .name = arena_strndup(&P->d->arena, name, nl), .value = val };
     n->nattrs++;
 }
 
@@ -726,6 +727,7 @@ static void parse(parser_t *P) {
             n->text = arena_strndup(&P->d->arena, tag_start, (int)(after - tag_start));
             n->len = (int)(after - tag_start);
             n->ns = 1;
+            for (int i = 0; i < n->nattrs; i++) adjust_foreign_attr(&n->attrs[i]);
             handle_start(P, n, false);
             /* os filhos viram nós do DOM (XML: nomes e atributos com a caixa original) */
             if (!selfclose) {
@@ -959,6 +961,17 @@ void html_parse_fragment(doc_t *d, node_t *parent, const char *html, int len) {
 const char *html_tag_name(int tag) { return tag > 0 && tag < T_COUNT ? tag_names[tag] : NULL; }
 
 /* ============================================================ SVG inline como XML */
+/* "adjust foreign attributes" (HTML 13.2.6.3): xlink:*, xml:lang/space e xmlns ganham namespace e prefixo */
+static void adjust_foreign_attr(attr_t *a) {
+    static const char *xl[] = { "actuate", "arcrole", "href", "role", "show", "title", "type", NULL };
+    const char *n = a->name;
+    if (!strncmp(n, "xlink:", 6)) {
+        for (int i = 0; xl[i]; i++) if (!strcmp(n + 6, xl[i])) { a->ns = "http://www.w3.org/1999/xlink"; a->pfx = "xlink"; }
+    } else if (!strcmp(n, "xml:lang") || !strcmp(n, "xml:space")) { a->ns = "http://www.w3.org/XML/1998/namespace"; a->pfx = "xml"; }
+    else if (!strcmp(n, "xmlns")) a->ns = "http://www.w3.org/2000/xmlns/";
+    else if (!strcmp(n, "xmlns:xlink")) { a->ns = "http://www.w3.org/2000/xmlns/"; a->pfx = "xmlns"; }
+}
+
 static node_t *xnode(doc_t *d, int type, int *counter) {
     node_t *n = arena_alloc(&d->arena, sizeof(node_t));
     if (!n) return NULL;
@@ -979,8 +992,8 @@ static void xattr_add(doc_t *d, node_t *n, const char *name, int nl, const char 
         n->attrs = na;
         n->acap = nc;
     }
-    n->attrs[n->nattrs].name = arena_strndup(&d->arena, name, nl);
-    n->attrs[n->nattrs].value = arena_strndup(&d->arena, val, vl);
+    n->attrs[n->nattrs] = (attr_t){ .name = arena_strndup(&d->arena, name, nl), .value = arena_strndup(&d->arena, val, vl) };
+    adjust_foreign_attr(&n->attrs[n->nattrs]);
     n->nattrs++;
 }
 
@@ -1227,9 +1240,15 @@ static bool xelement(xp_t *X, node_t *parent, int depth) {
     for (int i = 0; i < nl && !colon; i++) if (ns[i] == ':') colon = ns + i;
     const char *uri = xlookup(X, ns, colon ? (int)(colon - ns) : 0);
     if (!uri) return xerr(X, "prefixo de namespace não declarado");
-    for (int i = 0; i < n->nattrs; i++) {
-        const char *an = n->attrs[i].name, *c = strchr(an, ':');
-        if (c && strncmp(an, "xmlns:", 6) && !xlookup(X, an, (int)(c - an))) return xerr(X, "prefixo de atributo não declarado");
+    for (int i = 0; i < n->nattrs; i++) {   /* namespace e prefixo de cada atributo (Namespaces in XML 6.2) */
+        attr_t *a = &n->attrs[i];
+        const char *an = a->name, *c = strchr(an, ':');
+        if (!strcmp(an, "xmlns")) { a->ns = XNS_XMLNS; continue; }
+        if (!c) continue;
+        const char *auri = xlookup(X, an, (int)(c - an));
+        if (!auri) return xerr(X, "prefixo de atributo não declarado");
+        a->ns = auri;
+        a->pfx = arena_strndup(&X->d->arena, an, (int)(c - an));
     }
     n->nsuri = uri;
     bool svg = !strcmp(uri, XNS_SVG);

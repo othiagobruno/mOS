@@ -224,8 +224,8 @@ static void paint_form(ui_t *u, int y0) {
     /* caixa com título (kit: Group Boxes); com o mouse em cima o cursor vira o de mover (kit: Pointers) */
     rect_t bx = rect_make(x, y0 + 262, 200, 96);
     ui_box(u, bx, "Caixa");
-    ui_label(u, x + 12, y0 + 296, "Passe o mouse: mover", FONT_REGULAR, 12, T.text2);
-    if (ui_hit(u, bx)) u->cursor = CURSOR_MOVE;
+    ui_label(u, x + 12, y0 + 296, "Mouse: mover | espera", FONT_REGULAR, 12, T.text2);
+    if (ui_hit(u, bx)) u->cursor = u->mx < bx.x + bx.w / 2 ? CURSOR_MOVE : CURSOR_WAIT;
 }
 
 /* barra lateral em três tamanhos + busca + progresso */

@@ -645,6 +645,7 @@ static void warn_missing(id self, SEL sel) {
     cx_rw_t *rw = rw_of(c);
     cx_fdprintf(2, "objc[mOS]: %c[%s %s] ainda não implementado no mOS (devolvendo nil)\n",
                 rw && rw->meta ? '+' : '-', rw ? rw->name : "?", sel ? sel : "?");
+    { extern void cx_pilha_stderr(const char *); cx_pilha_stderr("objc[mOS]: faltando"); }
     /* o estado da classe que recebeu a mensagem (class_ro_t, métodos, homônimas, seletor canônico): uma linha por
      * seletor que falta, para separar método que o app não tem de método que a realização perdeu */
     const u8 *ro = c ? (const u8 *)(c->data & ~7ULL) : 0;

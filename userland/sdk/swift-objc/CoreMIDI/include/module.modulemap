@@ -1,0 +1,7 @@
+// mOS — módulo clang subjacente do overlay Swift do CoreMIDI (../*.swift): os tipos e as funções C do CoreMIDI que o
+// libSystem exporta (userland/libsystem/coremidi.c e coremidi_onda14.c). tools/build-swift-overlays-sdk.sh passa esta
+// pasta com -I.
+module CoreMIDI [system] [extern_c] {
+    header "CoreMIDI_mos.h"
+    export *
+}

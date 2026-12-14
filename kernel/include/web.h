@@ -33,7 +33,7 @@ char *charset_to_utf8(const u8 *data, usize n, const char *hint, usize *outlen);
 bool  utf8_valid(const u8 *d, usize n);
 
 /* ============================================================ DOM */
-enum { N_DOC, N_ELEM, N_TEXT, N_COMMENT, N_DOCTYPE };   /* N_DOCTYPE: name, e os atributos publicId/systemId */   /* N_COMMENT: text/len com o conteúdo de <!-- -->; com name, é uma
+enum { N_DOC, N_ELEM, N_TEXT, N_COMMENT, N_DOCTYPE, N_ATTR };   /* N_DOCTYPE: name, e os atributos publicId/systemId */   /* N_COMMENT: text/len com o conteúdo de <!-- -->; com name, é uma
                                                 ProcessingInstruction (name = target, text = data) */
 
 enum {
@@ -50,7 +50,9 @@ enum {
     T_COUNT
 };
 
-typedef struct { const char *name, *value; } attr_t;
+/* atributo (DOM 4.9): name é o nome qualificado (prefixo:local); ns o namespace (NULL = nenhum) e pfx o prefixo
+   (NULL = sem; o localName é name + strlen(pfx) + 1). an: o nó Attr vivo do JS, criado só quando o script pede */
+typedef struct { const char *name, *value; const char *ns, *pfx; struct node *an; } attr_t;
 
 struct style;
 struct box;
@@ -95,6 +97,7 @@ typedef struct node {
     u8 started;            /* <script>: "already started" (HTML 4.12.1.1): não roda de novo nem se vier do innerHTML */
     struct node *tcontent; /* <template>: o DocumentFragment do conteúdo (HTML 4.12.3), fora da árvore do documento */
     struct doc *odoc;      /* "node document" (DOM 4.4): o Document dono; a inserção em outra árvore adota a subárvore */
+    struct node *owner;    /* N_ATTR: o elemento dono (NULL = solto; aí name/nsuri/pfx/text guardam o atributo) */
 } node_t;
 
 const char *node_attr(node_t *n, const char *name);

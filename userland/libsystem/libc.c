@@ -1354,6 +1354,22 @@ __attribute__((noreturn)) void cx_sigtramp(void *h, int style, int mossig, mos_s
             const mos_mcontext_t *mc = (const mos_mcontext_t *)(uintptr_t)uc->uc_mcontext;
             cx_fdprintf(2, "diag[sinal]: %d code %d addr %p rip %p tratador %p\n", s, si->si_code, (void *)si->si_addr,
                         mc ? (void *)mc->ss.rip : 0, h);
+            if (s == 11 || s == 10) {
+                cx_pilha_stderr("diag[sinal] tratador");
+                if (mc) {   /* a pilha interrompida: rip e a cadeia de rbp */
+                    cx_dlinfo_t di;
+                    u64 pc = mc->ss.rip, bp = mc->ss.rbp;
+                    for (int k = 0; k < 16 && pc; k++) {
+                        memset(&di, 0, sizeof di);
+                        dladdr((void *)pc, &di);
+                        const char *b = di.dli_fname ? strrchr(di.dli_fname, '/') : 0;
+                        cx_fdprintf(2, "diag[sinal]:   #%d %s+0x%lx (%s)\n", k, b ? b + 1 : (di.dli_fname ? di.dli_fname : "?"),
+                                    (unsigned long)(pc - (u64)di.dli_fbase), di.dli_sname ? di.dli_sname : "");
+                        if (bp < 0x1000 || (bp & 7)) break;
+                        pc = ((u64 *)bp)[1]; bp = ((u64 *)bp)[0];
+                    }
+                }
+            }
         }
     }
     ((void (*)(int, void *, void *))h)(s, si, uc);     /* o macOS passa (sinal, siginfo, ucontext) nos dois estilos */

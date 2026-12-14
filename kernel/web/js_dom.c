@@ -477,62 +477,144 @@ static void img_refresh(js_page_t *p, node_t *n) {
     im->state = im->surf ? IMG_OK : IMG_ERROR;
 }
 
-static void set_attr0(js_page_t *p, node_t *n, const char *name, const char *val, int vlen) {
-    doc_t *d = p->doc;
-    if (n->tag == T_IFRAME && (!strcmp(name, "src") || !strcmp(name, "srcdoc"))) frame_navigate(n, NULL);
-    for (int i = 0; i < n->nattrs; i++) {
-        if (!strcmp(n->attrs[i].name, name)) {
-            if ((int)strlen(n->attrs[i].value) == vlen && !memcmp(n->attrs[i].value, val, (usize)vlen)) {
-                js_mo_attr(n, name, n->attrs[i].value);
-                if (n->ce_state == 1) ce_attr_changed(n, name, n->attrs[i].value, val, vlen);
-                return;
-            }
-            js_mo_attr(n, name, n->attrs[i].value);
-            const char *oldv = n->attrs[i].value;
-            n->attrs[i].value = arena_strndup(&d->arena, val, vlen);
-            if (n->ce_state == 1) ce_attr_changed(n, name, oldv, val, vlen);
-            page_dirty(p, n);
-            return;
-        }
+/* ============================================================ atributos (DOM 4.9) */
+static doc_t *doc_for(js_page_t *p, node_t *n);
+
+static const char *attr_local(const attr_t *a) { return a->pfx ? a->name + strlen(a->pfx) + 1 : a->name; }
+static bool ns_eq(const char *a, const char *b) { return a ? b && !strcmp(a, b) : !b; }
+/* elemento HTML num documento HTML: "get an attribute by name" compara com o nome em minúsculas ASCII */
+static bool attr_html_case(node_t *n) { return n->type == N_ELEM && n->ns == 0 && !(n->odoc && n->odoc->xml); }
+
+static bool qname_eq(const char *a, const char *q, bool lower) {
+    for (; *a && *q; a++, q++) {
+        char c = *q;
+        if (lower && c >= 'A' && c <= 'Z') c = (char)(c + 32);
+        if (*a != c) return false;
     }
+    return *a == *q;
+}
+
+static int attr_by_qname(node_t *n, const char *q) {
+    bool lc = attr_html_case(n);
+    for (int i = 0; i < n->nattrs; i++) if (qname_eq(n->attrs[i].name, q, lc)) return i;
+    return -1;
+}
+
+static int attr_by_ns(node_t *n, const char *ns, const char *local) {
+    for (int i = 0; i < n->nattrs; i++)
+        if (ns_eq(n->attrs[i].ns, ns) && !strcmp(attr_local(&n->attrs[i]), local)) return i;
+    return -1;
+}
+
+/* o Attr vivo do i-ésimo atributo (DOM 4.9.2): um nó N_ATTR com o elemento como dono, criado na primeira vez */
+static node_t *attr_live(js_page_t *p, node_t *el, int i) {
+    attr_t *a = &el->attrs[i];
+    if (a->an) return a->an;
+    doc_t *d = el->odoc ? el->odoc : doc_for(p, el);
+    node_t *an = new_node(d, N_ATTR);
+    if (!an) return NULL;
+    an->name = a->name;
+    an->nsuri = a->ns;
+    an->pfx = a->pfx;
+    an->owner = el;
+    a->an = an;
+    return an;
+}
+
+static int attr_index_of(node_t *an) {
+    node_t *el = an->owner;
+    if (el) for (int i = 0; i < el->nattrs; i++) if (el->attrs[i].an == an) return i;
+    return -1;
+}
+
+static const char *attr_value_of(node_t *an) {
+    int i = attr_index_of(an);
+    if (i >= 0) return an->owner->attrs[i].value;
+    return an->text ? an->text : "";
+}
+
+/* o atributo sai do elemento: o Attr vivo fica solto e guarda o valor */
+static void attr_detach(attr_t *a) {
+    node_t *an = a->an;
+    if (!an) return;
+    doc_t *d = an->odoc;
+    int l = (int)strlen(a->value ? a->value : "");
+    an->text = d ? arena_strndup(&d->arena, a->value ? a->value : "", l) : (char *)"";
+    an->len = l;
+    an->owner = NULL;
+}
+
+/* efeitos de um atributo mudado: <canvas> recria o bitmap (mesmo com o mesmo valor), <img> pede a imagem */
+static void attr_hooks(js_page_t *p, node_t *n, const char *name, bool removed) {
+    if (n->tag == T_CANVAS && !n->ns && (!strcmp(name, "width") || !strcmp(name, "height"))) js_canvas_attr_changed(p, n);
+    if (n->tag == T_IMG && !n->ns && (!strcmp(name, "src") || !strcmp(name, "srcset") || (!removed && !strcmp(name, "sizes"))))
+        img_refresh(p, n);
+}
+
+/* "change an attribute" (DOM 4.9) */
+static void attr_change_at(js_page_t *p, node_t *n, int i, const char *val, int vlen) {
+    doc_t *d = n->odoc ? n->odoc : p->doc;
+    attr_t *a = &n->attrs[i];
+    const char *name = a->name;
+    if (n->tag == T_IFRAME && !n->ns && (!strcmp(name, "src") || !strcmp(name, "srcdoc"))) frame_navigate(n, NULL);
+    js_mo_attr(n, name, a->value);
+    const char *oldv = a->value;
+    if ((int)strlen(oldv) == vlen && !memcmp(oldv, val, (usize)vlen)) {
+        if (n->ce_state == 1) ce_attr_changed(n, name, oldv, val, vlen);
+        attr_hooks(p, n, name, false);
+        return;
+    }
+    a->value = arena_strndup(&d->arena, val, vlen);
+    if (n->ce_state == 1) ce_attr_changed(n, name, oldv, val, vlen);
+    page_dirty(p, n);
+    attr_hooks(p, n, name, false);
+}
+
+/* "append an attribute": qname é o nome qualificado; an, o Attr que entra (setAttributeNode) ou NULL */
+static int attr_append(js_page_t *p, node_t *n, const char *qname, const char *ns, const char *pfx,
+                       const char *val, int vlen, node_t *an) {
+    doc_t *d = n->odoc ? n->odoc : p->doc;
+    if (n->tag == T_IFRAME && !n->ns && !ns && (!strcmp(qname, "src") || !strcmp(qname, "srcdoc"))) frame_navigate(n, NULL);
     if (n->nattrs == n->acap) {
         int nc = n->acap ? n->acap * 2 : 4;
         attr_t *na = arena_alloc(&d->arena, sizeof(attr_t) * (usize)nc);
-        if (!na) return;
+        if (!na) return -1;
         if (n->attrs) memcpy(na, n->attrs, sizeof(attr_t) * (usize)n->nattrs);
         n->attrs = na;
         n->acap = nc;
     }
-    js_mo_attr(n, name, NULL);
-    n->attrs[n->nattrs].name = arena_strndup(&d->arena, name, (int)strlen(name));
-    n->attrs[n->nattrs].value = arena_strndup(&d->arena, val, vlen);
-    n->nattrs++;
-    if (n->ce_state == 1) ce_attr_changed(n, n->attrs[n->nattrs - 1].name, NULL, val, vlen);
+    js_mo_attr(n, qname, NULL);
+    int i = n->nattrs++;
+    n->attrs[i] = (attr_t){ .name = arena_strndup(&d->arena, qname, (int)strlen(qname)), .value = arena_strndup(&d->arena, val, vlen),
+                            .ns = ns ? arena_strndup(&d->arena, ns, (int)strlen(ns)) : NULL,
+                            .pfx = pfx ? arena_strndup(&d->arena, pfx, (int)strlen(pfx)) : NULL, .an = an };
+    if (an) an->owner = n;
+    if (n->ce_state == 1) ce_attr_changed(n, n->attrs[i].name, NULL, val, vlen);
     page_dirty(p, n);
+    attr_hooks(p, n, n->attrs[i].name, false);
+    return i;
 }
 
+/* "remove an attribute" */
+static void attr_remove_at(js_page_t *p, node_t *n, int i) {
+    attr_t a = n->attrs[i];
+    js_mo_attr(n, a.name, a.value);
+    attr_detach(&n->attrs[i]);
+    memmove(&n->attrs[i], &n->attrs[i + 1], sizeof(attr_t) * (usize)(n->nattrs - i - 1));
+    n->nattrs--;
+    if (n->ce_state == 1) ce_attr_changed(n, a.name, a.value, NULL, 0);
+    page_dirty(p, n);
+    attr_hooks(p, n, a.name, true);
+}
+
+/* setAttribute interno: nome exato, sem namespace */
 static void set_attr(js_page_t *p, node_t *n, const char *name, const char *val, int vlen) {
-    set_attr0(p, n, name, val, vlen);
-    /* <canvas>: width/height recriam o bitmap (mesmo com o mesmo valor) */
-    if (n->tag == T_CANVAS && (!strcmp(name, "width") || !strcmp(name, "height"))) js_canvas_attr_changed(p, n);
-    /* <img>: src/srcset trocados pedem a imagem já, mesmo fora do documento */
-    if (n->tag == T_IMG && (!strcmp(name, "src") || !strcmp(name, "srcset") || !strcmp(name, "sizes"))) img_refresh(p, n);
+    for (int i = 0; i < n->nattrs; i++) if (!strcmp(n->attrs[i].name, name)) { attr_change_at(p, n, i, val, vlen); return; }
+    attr_append(p, n, name, NULL, NULL, val, vlen, NULL);
 }
 
 static void remove_attr(js_page_t *p, node_t *n, const char *name) {
-    for (int i = 0; i < n->nattrs; i++) {
-        if (!strcmp(n->attrs[i].name, name)) {
-            js_mo_attr(n, name, n->attrs[i].value);
-            const char *oldv = n->attrs[i].value;
-            memmove(&n->attrs[i], &n->attrs[i + 1], sizeof(attr_t) * (usize)(n->nattrs - i - 1));
-            n->nattrs--;
-            if (n->ce_state == 1) ce_attr_changed(n, name, oldv, NULL, 0);
-            page_dirty(p, n);
-            if (n->tag == T_CANVAS && (!strcmp(name, "width") || !strcmp(name, "height"))) js_canvas_attr_changed(p, n);
-            if (n->tag == T_IMG && (!strcmp(name, "src") || !strcmp(name, "srcset"))) img_refresh(p, n);
-            return;
-        }
-    }
+    for (int i = 0; i < n->nattrs; i++) if (!strcmp(n->attrs[i].name, name)) { attr_remove_at(p, n, i); return; }
 }
 
 static void remove_children(js_page_t *p, node_t *n) {
@@ -846,7 +928,7 @@ NATIVE(html_ctor) {
         jsv ln = js_getn(def, "localName"), nm = js_getn(def, "name");
         node_t *n = new_elem(p->doc, jv_s(ln)->d, (int)jv_s(ln)->len);
         if (!n) return js_throw_err(E_RANGE, "sem memória");
-        if (strcmp(jv_s(ln)->d, jv_s(nm)->d)) set_attr0(p, n, "is", jv_s(nm)->d, (int)jv_s(nm)->len);
+        if (strcmp(jv_s(ln)->d, jv_s(nm)->d)) set_attr(p, n, "is", jv_s(nm)->d, (int)jv_s(nm)->len);
         jsobj *w = wrap(p, n);
         if (!w) return js_throw_err(E_RANGE, "sem memória");
         if (proto) w->proto = proto;
@@ -4926,7 +5008,7 @@ NATIVE(doc_create) {
             if (jv_isobj(ARG(1))) {
                 jsv is = js_getn(ARG(1), "is");
                 TRYV(is);
-                if (jv_isstr(is)) set_attr0(p, n, "is", jv_s(is)->d, (int)jv_s(is)->len);
+                if (jv_isstr(is)) set_attr(p, n, "is", jv_s(is)->d, (int)jv_s(is)->len);
             }
             jsv def = ce_def_for(p, n);
             if (jv_isobj(def)) { ce_upgrade(p, n, def); if (js_pending()) return JS_EXC; }
@@ -6123,7 +6205,7 @@ void js_page_post_message(js_page_t *dst, jsv val, const char *origin) {
 void js_page_add_module_source(js_page_t *p, const char *src, int len) {
     node_t *s = new_elem(p->doc, "script", 6);
     if (!s) return;
-    set_attr0(p, s, "type", "module", 6);
+    set_attr(p, s, "type", "module", 6);
     node_t *t = new_text(p->doc, src, len);
     if (t) insert_before(s, t, NULL);
     insert_before(p->doc->root, s, NULL);

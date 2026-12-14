@@ -1023,15 +1023,22 @@ static void cur_magnifier(surface_t *c, int sign) {
     gfx_line(c, cx - 3.5f, cy, cx + 3.5f, cy, 2.2f, RGB(0, 0, 0));
     if (sign > 0) gfx_line(c, cx, cy - 3.5f, cx, cy + 3.5f, 2.2f, RGB(0, 0, 0));
 }
-/* ocupado: anel de progresso girando (cinza + arco na cor de destaque), original */
+/* ocupado: anel de seis cores girando (o kit do macOS 27 usa um indicador colorido; este desenho é original:
+ * anel vazado em segmentos de cor da paleta do sistema, com contorno branco e fino traço escuro) */
 static void cur_wait_shape(surface_t *c, float phase) {
-    float cx = 14, cy = 14, r = 10;
-    gfx_circle(c, cx, cy, r + 1.5f, RGB(255, 255, 255));
-    gfx_ring_arc(c, cx, cy, r, 4.5f, 0, 2 * PI_F, RGB(210, 210, 214));
-    float a0 = phase, a1 = phase + 2.2f;
-    if (a1 > 2 * PI_F) { gfx_ring_arc(c, cx, cy, r, 4.5f, a0, 2 * PI_F, T.accent); gfx_ring_arc(c, cx, cy, r, 4.5f, 0, a1 - 2 * PI_F, T.accent); }
-    else gfx_ring_arc(c, cx, cy, r, 4.5f, a0, a1, T.accent);
-    gfx_circle_stroke(c, cx, cy, r + 0.8f, 0.8f, RGBA(0, 0, 0, 60));
+    static const u32 hue[6] = {RGB(255, 59, 48), RGB(255, 149, 0), RGB(255, 204, 0), RGB(52, 199, 89), RGB(0, 136, 255), RGB(175, 82, 222)};
+    float cx = 14, cy = 14, r = 9.5f;
+    memset(c->px, 0, CUR_SZ * CUR_SZ * 4);
+    gfx_circle(c, cx, cy, r + 3.6f, RGB(255, 255, 255));
+    for (int i = 0; i < 6; i++) {
+        float a0 = phase + i * (2 * PI_F / 6), a1 = a0 + 2 * PI_F / 6 + 0.02f;
+        if (a1 > 2 * PI_F) {
+            if (a0 >= 2 * PI_F) { a0 -= 2 * PI_F; a1 -= 2 * PI_F; gfx_ring_arc(c, cx, cy, r, 5, a0, a1, hue[i]); }
+            else { gfx_ring_arc(c, cx, cy, r, 5, a0, 2 * PI_F, hue[i]); gfx_ring_arc(c, cx, cy, r, 5, 0, a1 - 2 * PI_F, hue[i]); }
+        } else gfx_ring_arc(c, cx, cy, r, 5, a0, a1, hue[i]);
+    }
+    gfx_circle(c, cx, cy, r - 2.6f, RGB(255, 255, 255));
+    gfx_circle_stroke(c, cx, cy, r + 2.9f, 0.8f, RGBA(0, 0, 0, 70));
 }
 
 static surface_t *make_cursor(int kind) {

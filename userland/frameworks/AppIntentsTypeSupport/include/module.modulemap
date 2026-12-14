@@ -1,0 +1,5 @@
+// mOS — módulo clang subjacente do AppIntentsTypeSupport (a parte Swift; o CLPlacemark vem do libSystem.mos)
+module AppIntentsTypeSupport [system] {
+    header "AppIntentsTypeSupport_mos.h"
+    export *
+}

@@ -280,7 +280,7 @@ void canvas_set_dims(doc_t *d, node_t *n, int w, int h) {
                 n->acap = nc;
             }
             k = n->nattrs++;
-            n->attrs[k].name = (char *)names[i];
+            n->attrs[k] = (attr_t){ .name = (char *)names[i] };
         }
         n->attrs[k].value = arena_strndup(&d->arena, buf, l);
     }
