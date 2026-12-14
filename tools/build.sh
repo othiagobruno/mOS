@@ -140,6 +140,14 @@ $HT_TMP/rtw88_chip firmware/rtw88/rtw8821c_fw.bin 2>/dev/null | tail -1
 # Bluetooth: servidor SDP e AVRCP (botões do fone)
 gcc -O1 -Wall -Wextra -DMOS_HOST_TEST -I tools -I kernel/include tools/avrcp_host.c kernel/bt/avrcp.c -o $HT_TMP/avrcp_host
 $HT_TMP/avrcp_host | tail -1
+# Bluetooth LE: pareamento SMP, HOGP, RPA e os canais ATT crus do CoreBluetooth contra um controlador simulado
+gcc -O1 -Wall -Wextra -Wno-unused-parameter -Wno-incompatible-library-redeclaration -I kernel/include tools/ble_host.c \
+    kernel/bt/ble.c kernel/bt/smp_crypto.c kernel/bt/p256.c kernel/bt/hid_parse.c kernel/wifi/wpa.c -o $HT_TMP/ble_host
+$HT_TMP/ble_host | tail -1
+# Bluetooth Realtek: patch do rtl8821c montado e enviado pelo 0xFC20 (docs/bluetooth-realtek.md)
+gcc -O2 -Wall -Wextra -Wno-incompatible-library-redeclaration -I kernel/include tools/btrtl_host.c kernel/bt/btrtl.c \
+    kernel/bt/vendor.c kernel/bt/btintel.c -o $HT_TMP/btrtl_host
+$HT_TMP/btrtl_host firmware | tail -1
 # WPA3-SAE: vetores do IEEE 802.11-2020 anexo J.10 (caçar-e-bicar e H2E)
 gcc -O1 -Wall -Wextra -DMOS_HOST_TEST -I tools -I kernel/include tools/sae_host.c kernel/wifi/sae.c \
     kernel/bt/p256.c kernel/net/crypto.c kernel/bt/smp_crypto.c kernel/wifi/wpa.c -o $HT_TMP/sae_host
