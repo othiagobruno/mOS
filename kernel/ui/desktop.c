@@ -433,11 +433,11 @@ void desktop_measure_bar(void) { measure_bar_luminance(); }
 
 static int status_text_w(const char *t, int n, void *ctx) {
     (void)ctx;
-    return text_width_n(font_get(FONT_MEDIUM), 13.5f, t, n);
+    return text_width_n(font_get(FONT_MEDIUM), 13.0f, t, n);
 }
 
 #define BAR_PAD 20     /* margem esquerda/direita */
-#define BAR_GAP 9      /* metade do espaço entre títulos */
+#define BAR_GAP 10     /* metade do espaço entre títulos (kit: 20 pt de texto a texto) */
 
 /* a faixa dos apps usa a mesma borda esquerda dos ícones do sistema que o último desenho gravou */
 static void status_relayout(void) {
@@ -452,7 +452,7 @@ static void draw_menubar(surface_t *s) {
     bool light = bar_on_light && !lp_open;
     u32 tc = light ? RGB(0, 0, 0) : RGB(255, 255, 255);
     font_t *fr = font_get(FONT_MEDIUM), *fb = font_get(FONT_BOLD);
-    float fs = 13.5f;
+    float fs = 13.0f;   /* kit do macOS 27 (Menu Bar): títulos de 13 pt, 20 pt entre um título e o outro */
     int base = (h - (text_ascent(fr, fs) + text_descent(fr, fs))) / 2 + text_ascent(fr, fs);
     /* item aberto: cápsula translúcida */
 #define BAR_HL(xx, ww) gfx_round_rect(s, (xx), 3, (ww), h - 6, (h - 6) / 2.0f, light ? RGBA(0, 0, 0, 30) : RGBA(255, 255, 255, 46))
