@@ -369,6 +369,33 @@ m = medir(200, 100) {
 }
 check(m["raiz"] != nil, "NavigationStack vazia mostra a raiz: \(desc(m["raiz"]))")
 
+// layoutDirectionBehavior(.fixed): num ambiente da direita para a esquerda, o HStack fica da esquerda para a direita
+m = medir(200, 100) {
+    HStack(spacing: 0) {
+        Color.red.frame(width: 10, height: 10).background(Sonda(id: "ld1"))
+        Color.blue.frame(width: 10, height: 10).background(Sonda(id: "ld2"))
+    }
+    .layoutDirectionBehavior(.fixed)
+    .environment(\.layoutDirection, .rightToLeft)
+}
+check((m["ld1"]?.minX ?? 0) < (m["ld2"]?.minX ?? 0),
+      "layoutDirectionBehavior(.fixed) mantém a ordem da esquerda para a direita: \(desc(m["ld1"])) \(desc(m["ld2"]))")
+
+// _detached: o transform recebe o conteúdo como placeholder e o põe dentro do que devolve
+m = medir(200, 100) {
+    Color.red.frame(width: 10, height: 10).background(Sonda(id: "dt"))
+        ._detached { p in p.padding(7).background(Sonda(id: "dtfora")) }
+}
+check(abs((m["dt"]?.width ?? 0) - 10) < 0.5 && abs((m["dtfora"]?.width ?? 0) - 24) < 0.5,
+      "_detached mostra o conteúdo dentro do transform: \(desc(m["dt"])) \(desc(m["dtfora"]))")
+
+// ignoresSafeArea com alinhamento: sem área insegura, o quadro é o mesmo do modificador sem alinhamento
+let isa0 = medir(200, 100) { Color.red.frame(width: 10, height: 10).background(Sonda(id: "isa")).ignoresSafeArea() }["isa"]
+let isa1 = medir(200, 100) {
+    Color.red.frame(width: 10, height: 10).background(Sonda(id: "isa")).ignoresSafeArea(alignment: .center)
+}["isa"]
+check(isa0 != nil && isa0 == isa1, "ignoresSafeArea(alignment:) põe o conteúdo no mesmo quadro: \(desc(isa0)) \(desc(isa1))")
+
 // NavigationSplitView: barra lateral à esquerda, detalhe ocupando o resto
 m = medir(600, 300) {
     NavigationSplitView { Color.clear.background(Sonda(id: "lateral")) } detail: { Color.clear.background(Sonda(id: "detalhe")) }

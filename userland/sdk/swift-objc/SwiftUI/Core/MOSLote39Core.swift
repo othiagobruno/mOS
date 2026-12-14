@@ -76,9 +76,12 @@ extension _AligningSafeAreaRegionsIgnoringLayout2: UnaryLayout {
         guard let alinhamento = explicitAlignment else {
             return _Placement(proposedSize: size, anchoring: .topLeading, at: origem)
         }
+        // a área é o quadro do próprio layout expandido pelas margens ignoradas (a proposta pode ser maior que ele)
+        let area = CGSize(width: context.size.width + insets.leading + insets.trailing,
+                          height: context.size.height + insets.top + insets.bottom)
         let ponto = _mosPonto(alinhamento)
         return _Placement(proposedSize: size, anchoring: ponto,
-                          at: CGPoint(x: origem.x + ponto.x * (size.width ?? 0), y: origem.y + ponto.y * (size.height ?? 0)))
+                          at: CGPoint(x: origem.x + ponto.x * area.width, y: origem.y + ponto.y * area.height))
     }
 
     package func sizeThatFits(in proposedSize: _ProposedSize, context: SizeAndSpacingContext,
