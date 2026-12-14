@@ -275,7 +275,7 @@ typedef struct jsrealm {
     jsobj *p_mutobs, *p_mutrec, *p_resizeobs, *p_interobs, *p_domrect;   /* web_obs.c */
     jsobj *p_nnm;                                                         /* NamedNodeMap (js_dom.c) */
     jsobj *p_evi[29];                     /* Event e as interfaces derivadas (tabela ev_ifaces em js_dom.c) */
-    jsobj *p_chardata, *p_comment, *p_htmldoc, *p_nodelist, *p_hcoll, *p_window, *p_domrectw, *p_dompoint;   /* js_dom.c */
+    jsobj *p_chardata, *p_comment, *p_pi, *p_htmldoc, *p_nodelist, *p_hcoll, *p_window, *p_domrectw, *p_dompoint;   /* js_dom.c */
     jsobj *p_frag, *p_shadowroot;                                         /* DocumentFragment e ShadowRoot (js_dom.c) */
     jsobj *p_msgport, *p_msgchannel, *p_msgevent, *p_cryptokey;   /* web_plat.c, web_crypto.c */
     jsobj *p_headers, *p_formdata, *p_request, *p_abortsig, *p_abortctl, *p_xhrup;   /* web_fetch.c */
@@ -691,6 +691,7 @@ void   js_dom2_after_dispatch(jsv target, struct node *n, jsstr *type, jsobj *ev
 node_t *js_dom_node(jsv v);          /* js_dom.c: o nó por trás de um embrulho (NULL se não for nó) */
 void   js_dom_dirty(node_t *n);      /* js_dom.c: marca o nó para novo estilo e layout */
 void   js_dom2_removed(node_t *n);   /* web_dom2.c: fecha os popovers abertos de uma subárvore removida */
+jsv    js_dom2_call(const char *key, jsv thisv, int argc, jsv *argv);   /* web_dom2.c: M[key] do pacote */
 void   js_dom2_init(jsrealm *r);      /* web_dom2.c: Range, Selection, TreeWalker e o resto do DOM escrito em JS */
 void   js_cssom_init(jsrealm *r);     /* web_cssom.c: document.styleSheets, elemento.sheet, CSSStyleSheet... */
 void   js_dom_restyle(struct js_page *p);   /* a folha do documento mudou: refaz a cascata e redesenha */

@@ -162,6 +162,15 @@ void js_dom2_after_dispatch(jsv target, node_t *n, jsstr *type, jsobj *ev) {
     if (js_call(f, JS_UNDEF, 3, a) == JS_EXC) js_report_exception();
 }
 
+/* chama M[key] do pacote (para os nativos do js_dom.c que delegam a ele) */
+jsv js_dom2_call(const char *key, jsv thisv, int argc, jsv *argv) {
+    jsv b = bundle();
+    if (b == JS_EXC) return JS_EXC;
+    jsv f = js_getn(js_getn(b, "m"), key);
+    if (!js_iscallable(f)) return js_throw_err(E_TYPE, "dom2: falta %s", key);
+    return js_call(f, thisv, argc, argv);
+}
+
 NATIVE(lazy_get) {
     UNUSED_ARGS;
     jsv b = bundle();

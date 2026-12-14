@@ -1115,6 +1115,13 @@
     },
     hasFeature: function () { return true; }
   });
+  M['Document.constructor'] = function () {
+    var d = new G.DOMParser().parseFromString('<x/>', 'application/xml');
+    if (d.documentElement) d.removeChild(d.documentElement);
+    /* o protótipo é o do new.target (Document ou uma subclasse), não o de XMLDocument */
+    Object.setPrototypeOf(d, this && Object.getPrototypeOf(this) || G.Document.prototype);
+    return d;
+  };
   M['Document.implementation'] = function () {
     var i = impls.get(this);
     if (!i) { i = Object.create(DOMImplementation.prototype); IMPL.set(i, { doc: this }); impls.set(this, i); }

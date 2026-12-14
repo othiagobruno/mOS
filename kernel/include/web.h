@@ -33,7 +33,8 @@ char *charset_to_utf8(const u8 *data, usize n, const char *hint, usize *outlen);
 bool  utf8_valid(const u8 *d, usize n);
 
 /* ============================================================ DOM */
-enum { N_DOC, N_ELEM, N_TEXT, N_COMMENT };   /* N_COMMENT: text/len com o conteúdo de <!-- --> */
+enum { N_DOC, N_ELEM, N_TEXT, N_COMMENT };   /* N_COMMENT: text/len com o conteúdo de <!-- -->; com name, é uma
+                                                ProcessingInstruction (name = target, text = data) */
 
 enum {
     T_UNKNOWN, T_HTML, T_HEAD, T_BODY, T_TITLE, T_META, T_LINK, T_STYLE, T_SCRIPT, T_BASE, T_NOSCRIPT,

@@ -1004,6 +1004,7 @@ static void xml_esc(sbuf_t *o, const char *s, int n, bool attr) {
 
 void node_xml(node_t *n, sbuf_t *o) {
     if (n->type == N_TEXT) { if (n->text) xml_esc(o, n->text, n->len, false); return; }
+    if (n->type == N_COMMENT && n->name) { sb_puts(o, "<?"); sb_puts(o, n->name); sb_putc(o, ' '); if (n->text) sb_putn(o, n->text, n->len); sb_puts(o, "?>"); return; }
     if (n->type == N_COMMENT) { sb_puts(o, "<!--"); if (n->text) sb_putn(o, n->text, n->len); sb_puts(o, "-->"); return; }
     if (n->type != N_ELEM || !n->name) { for (node_t *c = n->first; c; c = c->next) node_xml(c, o); return; }
     sb_putc(o, '<');

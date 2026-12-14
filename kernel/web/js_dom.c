@@ -237,6 +237,7 @@ static jsobj *wrap(js_page_t *p, node_t *n) {
     }
     jsrealm *r = p->realm;
     jsobj *o = js_newobj_cls(CL_NODE, n->type == N_DOC ? (r->p_htmldoc ? r->p_htmldoc : r->p_doc) :
+                                      n->type == N_COMMENT && n->name && r->p_pi ? r->p_pi :
                                       n->type == N_COMMENT && r->p_comment ? r->p_comment :
                                       n->type == N_TEXT || n->type == N_COMMENT ? r->p_text :
                                       n->type != N_ELEM ? r->p_elem :
@@ -972,6 +973,7 @@ static void serialize(sbuf_t *sb, node_t *n, bool outer) {
         if (raw) sb_putn(sb, n->text, n->len); else esc(sb, n->text, n->len, false);
         return;
     }
+    if (n->type == N_COMMENT && n->name) { sb_puts(sb, "<?"); sb_puts(sb, n->name); sb_putc(sb, ' '); sb_putn(sb, n->text, n->len); sb_puts(sb, "?>"); return; }
     if (n->type == N_COMMENT) { sb_puts(sb, "<!--"); sb_putn(sb, n->text, n->len); sb_puts(sb, "-->"); return; }
     if (outer && n->type == N_ELEM) {
         sb_printf(sb, "<%s", n->name);
@@ -2186,6 +2188,13 @@ NATIVE(chardata_ctor) {
 }
 
 /* interface de fachada: constructor ilegal (ou o dado), protótipo com toStringTag e herança estática do pai */
+/* new Document() (DOM 4.5): um documento XML vazio, feito pelo pacote dom2 */
+NATIVE(doc_ctor) {
+    UNUSED_ARGS;
+    if (!(flags & NF_NEW)) return js_throw_err(E_TYPE, "O construtor Document precisa de 'new'");
+    return js_dom2_call("Document.constructor", thisv, argc, argv);
+}
+
 static jsobj *iface(jsrealm *r, const char *name, jsobj *proto, jsobj *parent_ctor, jsnative ctor, int nargs, int magic) {
     jsobj *c = js_newctor(ctor ? ctor : dom_illegal, name, nargs, proto);
     c->u.nat.magic = magic;
@@ -2228,8 +2237,9 @@ static void dom_ifaces(jsrealm *r, js_page_t *p) {
     jsobj *textc = iface(r, "Text", r->p_text, cdc, chardata_ctor, 0, 0);
     iface(r, "CDATASection", js_newobj(r->p_text), textc, NULL, 0, 0);
     iface(r, "Comment", r->p_comment, cdc, chardata_ctor, 0, 1);
-    iface(r, "ProcessingInstruction", js_newobj(r->p_chardata), cdc, NULL, 0, 0);
-    jsobj *docc = iface(r, "Document", r->p_doc, nodec, NULL, 0, 0);
+    r->p_pi = js_newobj(r->p_chardata);
+    iface(r, "ProcessingInstruction", r->p_pi, cdc, NULL, 0, 0);
+    jsobj *docc = iface(r, "Document", r->p_doc, nodec, doc_ctor, 0, 0);
     r->p_htmldoc = js_newobj(r->p_doc);
     iface(r, "HTMLDocument", r->p_htmldoc, docc, NULL, 0, 0);
     iface(r, "XMLDocument", js_newobj(r->p_doc), docc, NULL, 0, 0);
@@ -3183,7 +3193,7 @@ static jsv node_get(jsobj *o, jsstr *k, bool *found) {
     node_t *n = o->u.host.node;
     doc_t *d = doc_for(p, n);
     *found = true;
-    if (keyis(k, "nodeType")) return jv_int(n->type == N_DOC ? 9 : n->type == N_TEXT ? 3 : n->type == N_COMMENT ? 8 : n->tag == T_UNKNOWN && n->name && !strcmp(n->name, "#fragment") ? 11 : 1);
+    if (keyis(k, "nodeType")) return jv_int(n->type == N_DOC ? 9 : n->type == N_TEXT ? 3 : n->type == N_COMMENT ? (n->name ? 7 : 8) : n->tag == T_UNKNOWN && n->name && !strcmp(n->name, "#fragment") ? 11 : 1);
     if (n->type == N_ELEM && n->tag == T_UNKNOWN && n->name && !strcmp(n->name, "#fragment")) {   /* DocumentFragment e ShadowRoot */
         if (keyis(k, "nodeName")) return jv_str(js_strz("#document-fragment"));
         if (keyis(k, "tagName") || keyis(k, "localName") || keyis(k, "namespaceURI") || keyis(k, "prefix")) return JS_UNDEF;
@@ -3263,7 +3273,8 @@ static jsv node_get(jsobj *o, jsstr *k, bool *found) {
     }
     if (n->type == N_TEXT || n->type == N_COMMENT) {
         if (keyis(k, "data") || keyis(k, "nodeValue") || (n->type == N_TEXT && keyis(k, "wholeText"))) return jv_str(js_strn(n->text, n->len));
-        if (keyis(k, "nodeName")) return jv_str(js_strz(n->type == N_COMMENT ? "#comment" : "#text"));
+        if (keyis(k, "nodeName") || (n->name && keyis(k, "target")))
+            return jv_str(js_strz(n->type == N_COMMENT ? (n->name ? n->name : "#comment") : "#text"));
         if (keyis(k, "length")) return jv_int((int)js_strn(n->text, n->len)->ulen);
         *found = false;
         return JS_UNDEF;
@@ -4863,6 +4874,25 @@ NATIVE(doc_create) {
         break;
     case 1: n = new_text(p->doc, s->d, (int)s->len); break;
     case 2: n = new_node(p->doc, N_ELEM); if (n) { n->name = "#fragment"; n->tag = T_UNKNOWN; } break;
+    case 4: {   /* createProcessingInstruction(target, data) (DOM 4.5) */
+        jsstr *dt = js_tostr(ARG(1));
+        if (!dt) return JS_EXC;
+        bool okname = s->len > 0;
+        for (u32 i = 0; i < s->len && okname; i++) {
+            u8 c = (u8)s->d[i];
+            bool start = isalpha(c) || c == '_' || c == ':' || c >= 0x80;
+            if (!(start || (i && (isdigit(c) || c == '-' || c == '.')))) okname = false;
+        }
+        if (!okname) return js_throw_dom("InvalidCharacterError", "createProcessingInstruction: o target não é um nome válido");
+        if (strstr(dt->d, "?>")) return js_throw_dom("InvalidCharacterError", "createProcessingInstruction: os dados contêm '?>'");
+        n = new_node(p->doc, N_COMMENT);
+        if (n) {
+            n->name = arena_strndup(&p->doc->arena, s->d, (int)s->len);
+            n->text = arena_strndup(&p->doc->arena, dt->d, (int)dt->len);
+            n->len = (int)dt->len;
+        }
+        break;
+    }
     default: n = new_node(p->doc, N_COMMENT); if (n) { n->text = arena_strndup(&p->doc->arena, s->d, (int)s->len); n->len = (int)s->len; } break;
     }
     return wrapv(p, n);
@@ -5574,6 +5604,7 @@ void js_dom_init(jsrealm *r) {
     js_defnative(dp, "createTextNode", doc_create, 1, 1);
     js_defnative(dp, "createDocumentFragment", doc_create, 0, 2);
     js_defnative(dp, "createComment", doc_create, 1, 3);
+    js_defnative(dp, "createProcessingInstruction", doc_create, 2, 4);
     js_defnative(dp, "createElementNS", doc_create_ns, 2, 0);
     js_defnative(dp, "getElementsByName", el_bytag, 1, 2);
     js_defnative(dp, "write", doc_write, 1, 0);

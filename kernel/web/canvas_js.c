@@ -16,17 +16,29 @@ static bool has_proto(jsobj *o, jsobj *p) {
 /* chave oculta do contexto 2D no invólucro do <canvas> (string internada: o coletor pode liberá-la, então não fica em cache) */
 #define K_CTX js_intern("\x01" "canvas2d", -1)
 
+/* WebIDL 2.8.1: os nomes com código legado, e a constante de cada um (INDEX_SIZE_ERR...) */
+static const struct { const char *n, *k; int c; } dom_codes[] = {
+    { "IndexSizeError", "INDEX_SIZE_ERR", 1 }, { NULL, "DOMSTRING_SIZE_ERR", 2 },
+    { "HierarchyRequestError", "HIERARCHY_REQUEST_ERR", 3 }, { "WrongDocumentError", "WRONG_DOCUMENT_ERR", 4 },
+    { "InvalidCharacterError", "INVALID_CHARACTER_ERR", 5 }, { NULL, "NO_DATA_ALLOWED_ERR", 6 },
+    { "NoModificationAllowedError", "NO_MODIFICATION_ALLOWED_ERR", 7 }, { "NotFoundError", "NOT_FOUND_ERR", 8 },
+    { "NotSupportedError", "NOT_SUPPORTED_ERR", 9 }, { "InUseAttributeError", "INUSE_ATTRIBUTE_ERR", 10 },
+    { "InvalidStateError", "INVALID_STATE_ERR", 11 }, { "SyntaxError", "SYNTAX_ERR", 12 },
+    { "InvalidModificationError", "INVALID_MODIFICATION_ERR", 13 }, { "NamespaceError", "NAMESPACE_ERR", 14 },
+    { "InvalidAccessError", "INVALID_ACCESS_ERR", 15 }, { NULL, "VALIDATION_ERR", 16 },
+    { "TypeMismatchError", "TYPE_MISMATCH_ERR", 17 }, { "SecurityError", "SECURITY_ERR", 18 },
+    { "NetworkError", "NETWORK_ERR", 19 }, { "AbortError", "ABORT_ERR", 20 }, { "URLMismatchError", "URL_MISMATCH_ERR", 21 },
+    { "QuotaExceededError", "QUOTA_EXCEEDED_ERR", 22 }, { "TimeoutError", "TIMEOUT_ERR", 23 },
+    { "InvalidNodeTypeError", "INVALID_NODE_TYPE_ERR", 24 }, { "DataCloneError", "DATA_CLONE_ERR", 25 } };
+
+static int dom_code(const char *name) {
+    for (u32 i = 0; i < ARRAY_LEN(dom_codes); i++) if (dom_codes[i].n && !strcmp(dom_codes[i].n, name)) return dom_codes[i].c;
+    return 0;
+}
+
 jsv js_throw_dom(const char *name, const char *msg) {
-    static const struct { const char *n; int c; } codes[] = {
-        { "IndexSizeError", 1 }, { "HierarchyRequestError", 3 }, { "WrongDocumentError", 4 }, { "InvalidCharacterError", 5 },
-        { "NoModificationAllowedError", 7 }, { "NotFoundError", 8 }, { "NotSupportedError", 9 }, { "InvalidStateError", 11 },
-        { "SyntaxError", 12 }, { "InvalidModificationError", 13 }, { "NamespaceError", 14 }, { "InvalidAccessError", 15 },
-        { "TypeMismatchError", 17 }, { "SecurityError", 18 }, { "NetworkError", 19 }, { "AbortError", 20 },
-        { "URLMismatchError", 21 }, { "QuotaExceededError", 22 }, { "TimeoutError", 23 }, { "InvalidNodeTypeError", 24 },
-        { "DataCloneError", 25 } };
     jsobj *e = js_newobj(J.realm->p_domexc ? J.realm->p_domexc : J.realm->p_err[E_ERROR]);
-    int code = 0;
-    for (u32 i = 0; i < ARRAY_LEN(codes); i++) if (!strcmp(codes[i].n, name)) code = codes[i].c;
+    int code = dom_code(name);
     js_defn(e, "name", jv_str(js_strz(name)), PF_NOENUM);
     js_defn(e, "message", jv_str(js_strz(msg)), PF_NOENUM);
     js_defn(e, "code", jv_int(code), PF_NOENUM);
@@ -38,14 +50,15 @@ static jsv js_catch_dom(const char *name, const char *msg) { js_throw_dom(name, 
 
 NATIVE(domexc_ctor) {
     UNUSED_ARGS;
-    jsobj *e = js_newobj(J.realm->p_domexc);
-    jsstr *m = jv_isnullish(ARG(0)) ? A[A_empty] : js_tostr(ARG(0));
+    /* subclasses (class X extends DOMException) ficam com o protótipo delas */
+    jsobj *e = js_newobj(jv_isobj(thisv) && jv_o(thisv)->proto ? jv_o(thisv)->proto : J.realm->p_domexc);
+    jsstr *m = ARG(0) == JS_UNDEF ? A[A_empty] : js_tostr(ARG(0));
     if (!m) return JS_EXC;
     jsstr *n = argc > 1 && ARG(1) != JS_UNDEF ? js_tostr(ARG(1)) : js_strz("Error");
     if (!n) return JS_EXC;
     js_defn(e, "message", jv_str(m), PF_NOENUM);
     js_defn(e, "name", jv_str(n), PF_NOENUM);
-    js_defn(e, "code", jv_int(0), PF_NOENUM);
+    js_defn(e, "code", jv_int(dom_code(n->d)), PF_NOENUM);
     return jv_obj(e);
 }
 
@@ -1474,7 +1487,12 @@ void js_canvas_init(jsrealm *r) {
     jsobj *g = r->global, *op = r->p_object;
     /* DOMException */
     r->p_domexc = js_newobj(r->p_err[E_ERROR]);
-    iface(g, "DOMException", r->p_domexc, domexc_ctor, 2);
+    jsobj *dxc = iface(g, "DOMException", r->p_domexc, domexc_ctor, 2);
+    for (u32 i = 0; i < ARRAY_LEN(dom_codes); i++) {
+        jsstr *k = js_intern(dom_codes[i].k, -1);
+        if (dxc) js_defprop(dxc, k, jv_int(dom_codes[i].c), PF_RO | PF_NOCONF);
+        js_defprop(r->p_domexc, k, jv_int(dom_codes[i].c), PF_RO | PF_NOCONF);
+    }
     /* HTMLCanvasElement */
     r->p_canvas = js_newobj(r->p_html ? r->p_html : r->p_elem);
     jsobj *cp = r->p_canvas;
