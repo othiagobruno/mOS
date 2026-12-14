@@ -71,7 +71,7 @@ static bool is_sel(fstate_t *s, int i);
 static void paint(window_t *w, ui_t *u);   /* janelas de navegação (as de "Obter Informações" pintam com outra) */
 
 static void glyph_eject(surface_t *sf, int x, int y, int sz, u32 c) {
-    gp_t g;
+    gpath_t g;
     gp_begin(&g, sf, x, y, sz, c);
     float tri[] = {8, 2.0f, 14.2f, 9.2f, 1.8f, 9.2f};
     gp_poly(&g, tri, 3);
@@ -84,7 +84,7 @@ static void glyph_eject(surface_t *sf, int x, int y, int sz, u32 c) {
 /* cadeado do volume: fechado = somente leitura (padrão), aberto = gravação permitida pelo usuário */
 static void glyph_vol_lock(surface_t *sf, int x, int y, int sz, u32 c, bool open) {
     if (!open) { glyph_padlock(sf, x, y, sz, c); return; }
-    gp_t g;
+    gpath_t g;
     gp_begin(&g, sf, x, y, sz, c);
     gp_rrect_fill(&g, 1.2f, 7.0f, 10.0f, 8.0f, 1.8f);
     gp_weight(&g, 1.15f);

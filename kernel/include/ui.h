@@ -478,7 +478,7 @@ void glyph_heart_slash(surface_t *s, int x, int y, int sz, u32 c);
  * alfa, os furos são de verdade (o fundo aparece) e a espessura do traço acompanha o tamanho. */
 #define GP_MAXPRIM 48
 #define GP_MAXPTS  160
-typedef struct { u8 kind, fill, hole; float p[6], w; short at, n; } gp_prim_t;
+typedef struct { u8 kind, fill, hole; float p[6], w; short at, n; } gpath_prim_t;
 typedef struct {
     surface_t *s;
     float ox, oy, k;        /* origem e escala (px por unidade) */
@@ -486,22 +486,22 @@ typedef struct {
     float w;                /* espessura do traço, em px */
     bool hole;              /* as próximas primitivas furam */
     int n, npts;
-    gp_prim_t pr[GP_MAXPRIM];
+    gpath_prim_t pr[GP_MAXPRIM];
     float pts[GP_MAXPTS];
-} gp_t;
+} gpath_t;
 float gp_stroke_px(int sz);                                            /* espessura padrão para o tamanho */
-void gp_begin(gp_t *g, surface_t *s, float x, float y, float sz, u32 c);
-void gp_weight(gp_t *g, float mul);                                    /* multiplica a espessura padrão */
-void gp_hole(gp_t *g, bool on);
-void gp_line(gp_t *g, float x0, float y0, float x1, float y1);
-void gp_path(gp_t *g, const float *xy, int n, bool closed);            /* polilinha com junções redondas */
-void gp_arc(gp_t *g, float cx, float cy, float r, float a0, float a1); /* graus, 0 = direita, sentido horário */
-void gp_circle(gp_t *g, float cx, float cy, float r);
-void gp_disc(gp_t *g, float cx, float cy, float r);
-void gp_rrect(gp_t *g, float x, float y, float w, float h, float r);
-void gp_rrect_fill(gp_t *g, float x, float y, float w, float h, float r);
-void gp_poly(gp_t *g, const float *xy, int n);                         /* preenchido (par-ímpar) */
-void gp_end(gp_t *g);
+void gp_begin(gpath_t *g, surface_t *s, float x, float y, float sz, u32 c);
+void gp_weight(gpath_t *g, float mul);                                    /* multiplica a espessura padrão */
+void gp_hole(gpath_t *g, bool on);
+void gp_line(gpath_t *g, float x0, float y0, float x1, float y1);
+void gp_path(gpath_t *g, const float *xy, int n, bool closed);            /* polilinha com junções redondas */
+void gp_arc(gpath_t *g, float cx, float cy, float r, float a0, float a1); /* graus, 0 = direita, sentido horário */
+void gp_circle(gpath_t *g, float cx, float cy, float r);
+void gp_disc(gpath_t *g, float cx, float cy, float r);
+void gp_rrect(gpath_t *g, float x, float y, float w, float h, float r);
+void gp_rrect_fill(gpath_t *g, float x, float y, float w, float h, float r);
+void gp_poly(gpath_t *g, const float *xy, int n);                         /* preenchido (par-ímpar) */
+void gp_end(gpath_t *g);
 
 /* glifos do UI kit (todos na grade de 16) */
 void glyph_cross(surface_t *s, int x, int y, int sz, u32 c);

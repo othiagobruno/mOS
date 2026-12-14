@@ -13,68 +13,68 @@ enum { GP_SEG, GP_PATH, GP_ARC, GP_CIRCLE, GP_RRECT, GP_POLY };
 
 float gp_stroke_px(int sz) { return MAX(1.2f, sz * 0.09f); }
 
-void gp_begin(gp_t *g, surface_t *s, float x, float y, float sz, u32 c) {
+void gp_begin(gpath_t *g, surface_t *s, float x, float y, float sz, u32 c) {
     g->s = s; g->ox = x; g->oy = y; g->k = sz / 16.0f; g->c = c;
     g->w = gp_stroke_px((int)(sz + 0.5f));
     g->hole = false; g->n = 0; g->npts = 0;
 }
-void gp_weight(gp_t *g, float mul) { g->w = gp_stroke_px((int)(g->k * 16 + 0.5f)) * mul; }
-void gp_hole(gp_t *g, bool on) { g->hole = on; }
+void gp_weight(gpath_t *g, float mul) { g->w = gp_stroke_px((int)(g->k * 16 + 0.5f)) * mul; }
+void gp_hole(gpath_t *g, bool on) { g->hole = on; }
 
-static gp_prim_t *gp_add(gp_t *g, int kind, bool fill) {
+static gpath_prim_t *gp_add(gpath_t *g, int kind, bool fill) {
     if (g->n >= GP_MAXPRIM) return NULL;
-    gp_prim_t *p = &g->pr[g->n++];
+    gpath_prim_t *p = &g->pr[g->n++];
     p->kind = (u8)kind; p->fill = fill; p->hole = g->hole; p->w = g->w; p->at = 0; p->n = 0;
     return p;
 }
-static float GX(gp_t *g, float u) { return g->ox + u * g->k; }
-static float GY(gp_t *g, float u) { return g->oy + u * g->k; }
+static float GX(gpath_t *g, float u) { return g->ox + u * g->k; }
+static float GY(gpath_t *g, float u) { return g->oy + u * g->k; }
 
-void gp_line(gp_t *g, float x0, float y0, float x1, float y1) {
-    gp_prim_t *p = gp_add(g, GP_SEG, false);
+void gp_line(gpath_t *g, float x0, float y0, float x1, float y1) {
+    gpath_prim_t *p = gp_add(g, GP_SEG, false);
     if (!p) return;
     p->p[0] = GX(g, x0); p->p[1] = GY(g, y0); p->p[2] = GX(g, x1); p->p[3] = GY(g, y1);
 }
-static bool gp_points(gp_t *g, gp_prim_t *p, const float *xy, int n) {
+static bool gp_points(gpath_t *g, gpath_prim_t *p, const float *xy, int n) {
     if (g->npts + 2 * n > GP_MAXPTS) { g->n--; return false; }
     p->at = (short)g->npts; p->n = (short)n;
     for (int i = 0; i < n; i++) { g->pts[g->npts++] = GX(g, xy[2 * i]); g->pts[g->npts++] = GY(g, xy[2 * i + 1]); }
     return true;
 }
-void gp_path(gp_t *g, const float *xy, int n, bool closed) {
+void gp_path(gpath_t *g, const float *xy, int n, bool closed) {
     if (n < 2) return;
-    gp_prim_t *p = gp_add(g, GP_PATH, false);
+    gpath_prim_t *p = gp_add(g, GP_PATH, false);
     if (!p || !gp_points(g, p, xy, n)) return;
     p->p[0] = closed;
 }
-void gp_poly(gp_t *g, const float *xy, int n) {
+void gp_poly(gpath_t *g, const float *xy, int n) {
     if (n < 3) return;
-    gp_prim_t *p = gp_add(g, GP_POLY, true);
+    gpath_prim_t *p = gp_add(g, GP_POLY, true);
     if (p) gp_points(g, p, xy, n);
 }
-void gp_arc(gp_t *g, float cx, float cy, float r, float a0, float a1) {
-    gp_prim_t *p = gp_add(g, GP_ARC, false);
+void gp_arc(gpath_t *g, float cx, float cy, float r, float a0, float a1) {
+    gpath_prim_t *p = gp_add(g, GP_ARC, false);
     if (!p) return;
     float r0 = a0 * PI_F / 180, sw = (a1 - a0) * PI_F / 180;
     if (sw < 0) sw = -sw, r0 = a1 * PI_F / 180;
     p->p[0] = GX(g, cx); p->p[1] = GY(g, cy); p->p[2] = r * g->k; p->p[3] = r0; p->p[4] = sw;
 }
-void gp_circle(gp_t *g, float cx, float cy, float r) {
-    gp_prim_t *p = gp_add(g, GP_CIRCLE, false);
+void gp_circle(gpath_t *g, float cx, float cy, float r) {
+    gpath_prim_t *p = gp_add(g, GP_CIRCLE, false);
     if (p) { p->p[0] = GX(g, cx); p->p[1] = GY(g, cy); p->p[2] = r * g->k; }
 }
-void gp_disc(gp_t *g, float cx, float cy, float r) {
-    gp_prim_t *p = gp_add(g, GP_CIRCLE, true);
+void gp_disc(gpath_t *g, float cx, float cy, float r) {
+    gpath_prim_t *p = gp_add(g, GP_CIRCLE, true);
     if (p) { p->p[0] = GX(g, cx); p->p[1] = GY(g, cy); p->p[2] = r * g->k; }
 }
-static void gp_rr(gp_t *g, float x, float y, float w, float h, float r, bool fill) {
-    gp_prim_t *p = gp_add(g, GP_RRECT, fill);
+static void gp_rr(gpath_t *g, float x, float y, float w, float h, float r, bool fill) {
+    gpath_prim_t *p = gp_add(g, GP_RRECT, fill);
     if (!p) return;
     p->p[0] = GX(g, x + w / 2); p->p[1] = GY(g, y + h / 2);
     p->p[2] = w * g->k / 2; p->p[3] = h * g->k / 2; p->p[4] = MIN(r, MIN(w, h) / 2) * g->k;
 }
-void gp_rrect(gp_t *g, float x, float y, float w, float h, float r) { gp_rr(g, x, y, w, h, r, false); }
-void gp_rrect_fill(gp_t *g, float x, float y, float w, float h, float r) { gp_rr(g, x, y, w, h, r, true); }
+void gp_rrect(gpath_t *g, float x, float y, float w, float h, float r) { gp_rr(g, x, y, w, h, r, false); }
+void gp_rrect_fill(gpath_t *g, float x, float y, float w, float h, float r) { gp_rr(g, x, y, w, h, r, true); }
 
 /* atan2 polinomial (erro < 0,01 rad: sobra para decidir se o pixel está no arco) */
 static float gp_atan2(float y, float x) {
@@ -94,7 +94,7 @@ static float seg_d(float px, float py, float x0, float y0, float x1, float y1) {
     return fsqrt(ex * ex + ey * ey);
 }
 /* distância (traço: sem sinal; preenchimento: negativa dentro) de um ponto em px a uma primitiva */
-static float prim_d(const gp_t *g, const gp_prim_t *p, float px, float py) {
+static float prim_d(const gpath_t *g, const gpath_prim_t *p, float px, float py) {
     switch (p->kind) {
     case GP_SEG: return seg_d(px, py, p->p[0], p->p[1], p->p[2], p->p[3]);
     case GP_PATH: {
@@ -144,12 +144,12 @@ static float prim_d(const gp_t *g, const gp_prim_t *p, float px, float py) {
     }
     return 1e9f;
 }
-static float prim_cov(const gp_t *g, const gp_prim_t *p, float px, float py) {
+static float prim_cov(const gpath_t *g, const gpath_prim_t *p, float px, float py) {
     float d = prim_d(g, p, px, py);
     float c = p->fill ? 0.5f - d : p->w / 2 - d + 0.5f;
     return CLAMP(c, 0.0f, 1.0f);
 }
-static void prim_box(const gp_t *g, const gp_prim_t *p, float *x0, float *y0, float *x1, float *y1) {
+static void prim_box(const gpath_t *g, const gpath_prim_t *p, float *x0, float *y0, float *x1, float *y1) {
     float m = (p->fill ? 0 : p->w / 2) + 1;
     float a, b, c, d;
     switch (p->kind) {
@@ -166,7 +166,7 @@ static void prim_box(const gp_t *g, const gp_prim_t *p, float *x0, float *y0, fl
     *x0 = MIN(*x0, a - m); *y0 = MIN(*y0, b - m); *x1 = MAX(*x1, c + m); *y1 = MAX(*y1, d + m);
 }
 
-void gp_end(gp_t *g) {
+void gp_end(gpath_t *g) {
     if (!g->n || !C_A(g->c)) { g->n = g->npts = 0; return; }
     float fx0 = 1e9f, fy0 = 1e9f, fx1 = -1e9f, fy1 = -1e9f;
     bool any_hole = false;
@@ -194,7 +194,7 @@ void gp_end(gp_t *g) {
 /* ============================================================ glifos
  * Convenção: grade de 16; o traço padrão é gp_stroke_px(sz); setas e chevrons usam traço 1,25x. */
 #define GLYPH(name) void glyph_##name(surface_t *s, int x, int y, int sz, u32 c)
-#define BEGIN gp_t g; gp_begin(&g, s, x, y, sz, c)
+#define BEGIN gpath_t g; gp_begin(&g, s, x, y, sz, c)
 #define END gp_end(&g)
 
 GLYPH(search) {
@@ -218,7 +218,7 @@ GLYPH(list) {
 void glyph_wifi(surface_t *s, int x, int y, int sz, u32 c, int bars) {
     /* três arcos de 90° em volta de um ponto; as barras que faltam ficam apagadas */
     for (int pass = 0; pass < 2; pass++) {
-        gp_t g;
+        gpath_t g;
         gp_begin(&g, s, x, y, sz, pass ? WITH_ALPHA(c, C_A(c) * 70 / 255) : c);
         gp_weight(&g, 1.2f);
         bool drew = false;
@@ -253,7 +253,7 @@ GLYPH(bluetooth) {
 }
 
 void glyph_speaker(surface_t *s, int x, int y, int sz, u32 c, int level) {
-    gp_t g;
+    gpath_t g;
     gp_begin(&g, s, x, y, sz, c);
     float body[] = {1.2f, 5.8f, 4.4f, 5.8f, 8.2f, 2.4f, 8.2f, 13.6f, 4.4f, 10.2f, 1.2f, 10.2f};
     gp_poly(&g, body, 6);
@@ -274,7 +274,7 @@ void glyph_speaker(surface_t *s, int x, int y, int sz, u32 c, int level) {
 }
 
 void glyph_chevron(surface_t *s, int x, int y, int sz, u32 c, int dir) {
-    gp_t g;
+    gpath_t g;
     gp_begin(&g, s, x, y, sz, c);
     gp_weight(&g, 1.3f);
     float p[6];
@@ -299,7 +299,7 @@ void glyph_disclosure(surface_t *s, int x, int y, int sz, u32 c, float t) {
         p[2 * i] = 8 + base[i][0] * ca - base[i][1] * sa;
         p[2 * i + 1] = 8 + base[i][0] * sa + base[i][1] * ca;
     }
-    gp_t g;
+    gpath_t g;
     gp_begin(&g, s, x, y, sz, c);
     gp_weight(&g, 1.35f);
     gp_path(&g, p, 3, false);
@@ -369,7 +369,7 @@ GLYPH(check) {
 
 GLYPH(checkmark) {
     /* versão encorpada para caixas de seleção */
-    gp_t g;
+    gpath_t g;
     gp_begin(&g, s, x, y, sz, c);
     g.w = MAX(1.8f, sz * 0.14f);
     float p[] = {3.4f, 8.4f, 6.6f, 11.6f, 12.8f, 4.4f};
@@ -380,7 +380,7 @@ GLYPH(checkmark) {
 void glyph_gear(surface_t *s, float cx, float cy, float r, u32 c, u32 hole) {
     /* engrenagem de 8 dentes trapezoidais com furo central de verdade; se `hole` for opaca,
      * o furo é preenchido com essa cor (ícone colorido com miolo) */
-    gp_t g;
+    gpath_t g;
     gp_begin(&g, s, cx - r, cy - r, 2 * r, c);
     float pts[8 * 4 * 2];
     int n = 0;
@@ -425,7 +425,7 @@ GLYPH(clock) {
 
 GLYPH(copy) {
     /* duas folhas: a de trás é recortada onde a da frente passa (sem misturar contornos) */
-    gp_t g;
+    gpath_t g;
     gp_begin(&g, s, x, y, sz, c);
     gp_rrect(&g, 5.4f, 1.4f, 9.2f, 10.4f, 2.2f);
     gp_hole(&g, true);
@@ -465,7 +465,7 @@ GLYPH(folder) {
 
 GLYPH(sb_shared) {
     /* pasta com selo de pessoa no canto: a pasta é vazada em volta do selo */
-    gp_t g;
+    gpath_t g;
     gp_begin(&g, s, x, y, sz, c);
     float p[] = {1.0f, 4.4f, 2.0f, 3.4f, 4.8f, 3.4f, 6.2f, 5.0f, 13.6f, 5.0f, 14.6f, 6.0f, 14.6f, 12.8f,
                  13.6f, 13.8f, 2.0f, 13.8f, 1.0f, 12.8f};
@@ -586,7 +586,7 @@ GLYPH(sidebar_toggle) {
 }
 
 /* coração em contorno (curva paramétrica clássica) */
-static void heart_path(gp_t *g, float k) {
+static void heart_path(gpath_t *g, float k) {
     float p[2 * 40];
     for (int i = 0; i < 40; i++) {
         float a = i * 2 * PI_F / 40, sa = fsin(a);
