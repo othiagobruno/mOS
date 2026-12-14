@@ -799,7 +799,7 @@ kern_return_t vm_purgable_control(mach_port_t t, uintptr_t a, int c, int *s) { r
 kern_return_t _kernelrpc_vm_purgable_control(mach_port_t t, uintptr_t a, int c, int *s) { return mach_vm_purgable_control(t, a, c, s); }
 /* consulta de páginas: residente se a região existe (o mOS não pagina para disco, as páginas ficam ou comprimidas ou em RAM) */
 #define VM_PAGE_QUERY_PAGE_PRESENT 0x1
-#define VM_PAGE_QUERY_PAGE_REF     0x8
+#define VM_PAGE_QUERY_PAGE_REF     0x4   /* mach/vm_statistics.h (0x8 é DIRTY) */
 kern_return_t vm_map_page_query(mach_port_t t, uintptr_t off, int *disp, int *ref) {
     kern_return_t r = region_ok(t, off, 1);
     if (disp) *disp = r ? 0 : VM_PAGE_QUERY_PAGE_PRESENT | VM_PAGE_QUERY_PAGE_REF;

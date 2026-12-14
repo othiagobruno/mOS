@@ -425,7 +425,9 @@ int aio_cancel(int fd, void *cb) { (void)fd; (void)cb; return 2; }    /* AIO_ALL
 int lio_listio(int mode, void *const *list, int n, void *sig) { (void)mode; (void)list; (void)n; (void)sig; cx_errno = 78; return -1; }
 /* coalizões e consultas de página: sem dados */
 int coalition_info_resource_usage(u64 cid, void *buf, size_t sz) { (void)cid; (void)buf; (void)sz; cx_errno = 78; return -1; }
-int mach_vm_page_query(u32 task, u64 addr, int *disp, int *ref) { (void)task; (void)addr; if (disp) *disp = 1; if (ref) *ref = 0; return 0; }   /* VM_PAGE_QUERY_PAGE_PRESENT */
+/* mach_vm_page_query = vm_map_page_query (kern_mach_spi.c): presente se a região existe, KERN_INVALID_ADDRESS fora dela */
+int vm_map_page_query(u32 task, unsigned long off, int *disp, int *ref);
+int mach_vm_page_query(u32 task, u64 addr, int *disp, int *ref) { return vm_map_page_query(task, (unsigned long)addr, disp, ref); }
 void *sbrk(intptr_t inc) { if (!inc) return (void *)0x1000; cx_errno = 12; return (void *)-1; }   /* ENOMEM: o malloc do mOS não usa brk */
 void mig_strncpy(char *d, const char *s, int n) {
     if (n <= 0) return;
