@@ -43,8 +43,8 @@ void theme_set(bool dark, int accent);
 
 /* métricas (pontos = pixels; mOS usa escala 1x) */
 #define MENUBAR_H   26
-#define TITLEBAR_H  28
-#define WIN_RADIUS  10.0f   /* cantos mais fechados (padrão atual) */
+#define TITLEBAR_H  31   /* kit macOS 27 (Windows > Title Bar): 840 × 31, padding 8, gap 16 */
+#define WIN_RADIUS  16.0f   /* kit macOS 27 (Windows - Component): raio 16 */
 #define MENU_RADIUS 12.0f
 /* janelas unificadas: cabeçalho de 52 px; o app usa toolbar_h = TOOLBAR_H e centraliza seus controles
  * de altura h na faixa de 36 px do topo do conteúdo com y = TOOLBAR_Y(h) */

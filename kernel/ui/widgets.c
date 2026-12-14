@@ -821,52 +821,60 @@ void ui_disclosure(ui_t *u, int x, int y, bool open) {
 /* ============================================================ UI kit: botões com estilo, circulares e combo box */
 #define RED_SYS RGB(255, 56, 60)
 
-/* paleta por estilo e estado (0 normal, 1 pressionado, 2 desativado), nos dois temas */
+/* paleta por estilo e estado (0 normal, 1 pressionado, 2 desativado), nos dois temas.
+ * Modo claro medido no kit macOS 27 (Figma "macOS 27 (Community)", Buttons > "Examples - Light, Content Area",
+ * amostras de pixel sobre branco): cinza = preto 8%/16%/4%; tingido = destaque 20%/28%/12%; cheio = destaque,
+ * clicado = destaque −25 por canal, desativado = destaque 40%; simples = texto no destaque (clicado −46,
+ * desativado 50%); sutil ("Favorite") = destaque 6%/16%/2%. Rótulo: primário (preto 85%), desativado 25%.
+ * Janela fora de foco: tingido e cheio viram cinza com texto primário. O escuro não foi medido (cota do
+ * Figma MCP): usa os mesmos alfas em branco, como os "Fills" do kit (preto ↔ branco). */
+static u32 st_under;   /* véu sob o fundo (tingido do kit: preto 2%/3%/1% sob o destaque), 0 = nenhum */
 static void style_colors(int style, int state, bool key, u32 *bg, u32 *fg) {
-    u32 acc = T.accent, red = RED_SYS;
-    if (T.dark) { acc = color_lighten(acc, 26); red = RGB(255, 96, 96); }
-    /* janela fora de foco: estilos coloridos passam a cinza (o texto simples e o sutil mantêm a cor) */
+    st_under = 0;
+    u32 acc = T.accent, red = T.dark ? RGB(255, 66, 69) : RGB(255, 56, 60);
     if (!key && (style == BTN_TINTED || style == BTN_TINTED_RED || style == BTN_FILLED || style == BTN_FILLED_RED)) style = BTN_GRAY;
     bool d = T.dark;
+    u32 ink = d ? RGB(255, 255, 255) : RGB(0, 0, 0);
     switch (style) {
     case BTN_TINTED:
     case BTN_TINTED_RED: {
         u32 c = style == BTN_TINTED ? acc : red;
-        int a[3] = {d ? 70 : 50, d ? 90 : 74, d ? 34 : 26};
-        *bg = WITH_ALPHA(c, a[state]);
-        *fg = state == 2 ? WITH_ALPHA(c, d ? 110 : 120) : state == 1 && !d ? color_lighten(c, -16) : c;
+        static const int al[3] = {49, 69, 31}, veu[3] = {5, 8, 3};
+        *bg = WITH_ALPHA(c, d ? al[state] + 20 : al[state]);
+        if (!d) st_under = RGBA(0, 0, 0, veu[state]);
+        *fg = state == 2 ? WITH_ALPHA(c, 128) : c;
         break;
     }
     case BTN_FILLED:
     case BTN_FILLED_RED: {
-        u32 c = style == BTN_FILLED ? (d ? RGB(26, 170, 255) : RGB(0, 136, 255)) : (d ? RGB(255, 96, 96) : red);
-        if (style == BTN_FILLED && g_accent_index != 0) c = d ? color_lighten(T.accent, 26) : T.accent;
-        *bg = state == 0 ? c : state == 1 ? (d ? color_lighten(c, 30) : color_lighten(c, -26)) : (d ? color_mix(c, RGB(30, 30, 32), 120) : color_mix(c, RGB(255, 255, 255), 100));
-        *fg = state == 2 ? (d ? RGBA(255, 255, 255, 140) : RGBA(255, 255, 255, 230)) : RGB(255, 255, 255);
+        u32 c = style == BTN_FILLED ? acc : red;
+        *bg = state == 0 ? c : state == 1 ? color_lighten(c, d ? 25 : -25) : WITH_ALPHA(c, 102);
+        *fg = state == 2 ? RGBA(255, 255, 255, d ? 140 : 255) : RGB(255, 255, 255);
         break;
     }
     case BTN_PLAIN:
         *bg = 0;
-        *fg = state == 0 ? acc : state == 1 ? (d ? color_lighten(acc, 30) : color_lighten(acc, -50)) : WITH_ALPHA(acc, d ? 110 : 130);
+        *fg = state == 0 ? acc : state == 1 ? color_lighten(acc, d ? 40 : -46) : WITH_ALPHA(acc, 128);
         break;
     case BTN_SUBTLE: {
-        int a[3] = {d ? 34 : 18, d ? 60 : 40, d ? 18 : 12};
-        *bg = WITH_ALPHA(acc, a[state]);
-        *fg = state == 2 ? WITH_ALPHA(acc, d ? 100 : 110) : acc;
+        static const int al[3] = {15, 41, 5};
+        *bg = WITH_ALPHA(acc, d ? al[state] * 2 : al[state]);
+        *fg = state == 2 ? WITH_ALPHA(acc, 80) : acc;
         break;
     }
     case BTN_PLAIN_GRAY:
         *bg = 0;
         *fg = state == 2 ? T.text3 : state == 1 ? T.text : T.text2;
         break;
-    case BTN_GRAY_ACCENT:
+    case BTN_GRAY_ACCENT:   /* botão de alternância desligado (kit: "Buttons - Toggle", On=False): cinza, texto primário */
         style_colors(BTN_GRAY, state, key, bg, fg);
-        *fg = state == 2 ? WITH_ALPHA(acc, d ? 100 : 110) : acc;
         break;
-    default: /* cinza */
-        *bg = state == 0 ? (d ? RGB(52, 52, 54) : RGB(236, 236, 238)) : state == 1 ? (d ? RGB(76, 76, 80) : RGB(220, 220, 224)) : (d ? RGB(40, 40, 42) : RGB(246, 246, 247));
-        *fg = state == 2 ? (d ? RGB(96, 96, 100) : RGB(176, 176, 180)) : (d ? RGB(228, 228, 232) : RGB(24, 24, 26));
+    default: { /* cinza */
+        static const int al[3] = {20, 41, 10};
+        *bg = WITH_ALPHA(ink, al[state]);
+        *fg = state == 2 ? WITH_ALPHA(ink, 64) : WITH_ALPHA(ink, 217);
         break;
+    }
     }
 }
 
@@ -875,18 +883,19 @@ bool ui_button_style(ui_t *u, int id, rect_t r, const char *label, int style, bo
     bool c = enabled ? behave_f(u, id, r, &held) : false;
     /* botão principal (BTN_DEFAULT): Enter aciona quando nenhum campo de texto está em foco */
     if (!c && enabled && (style & BTN_DEFAULT) && u->key == KEY_ENTER && !u->key_used && !u->focus) { c = true; u->key_used = true; u->clicked_any = true; }
-    bool key = !u->win || wm_focused() == u->win;
+    bool key = win_key(u);
     int base = style & BTN_STYLE_MASK;
     int state = !enabled ? 2 : (held || (style & BTN_SHOW_PRESSED)) ? 1 : 0;
     u32 bg, fg;
     style_colors(base, state, key, &bg, &fg);
-    float rad = (style & BTN_CAPSULE) ? r.h / 2.0f : MAX(5.0f, r.h * 0.26f);
+    float rad = (style & BTN_CAPSULE) ? r.h / 2.0f : MAX(4.0f, r.h * 0.25f);   /* kit: 24 px → raio 6 */
+    if (st_under) gfx_round_rect(u->s, r.x, r.y, r.w, r.h, rad, st_under);
     if (C_A(bg)) gfx_round_rect(u->s, r.x, r.y, r.w, r.h, rad, bg);
     if (state == 0 && enabled && ui_hit(u, r) && base != BTN_PLAIN)
         gfx_round_rect(u->s, r.x, r.y, r.w, r.h, rad, T.dark ? RGBA(255, 255, 255, 10) : RGBA(0, 0, 0, 8));
     /* conteúdo centralizado: ícone + rótulo */
-    float fs = CLAMP(r.h * 0.48f, 11.0f, 16.0f); /* 28 px → ~13,5 */
-    font_t *f = F_UI;
+    float fs = CLAMP(r.h * 0.54f, 10.0f, 17.0f); /* kit: 24 px → 13 px, Medium */
+    font_t *f = F_MED;
     int isz = (int)(fs * 1.15f);
     int tw = label ? text_width(f, fs, label) : 0;
     int gap = icon && label ? 6 : 0;
@@ -971,10 +980,11 @@ void ui_draw_button(surface_t *s, rect_t r, const char *label, int style, int st
     u32 bg, fg;
     int base = style & BTN_STYLE_MASK;
     style_colors(base, state, key, &bg, &fg);
-    float rad = (style & BTN_CAPSULE) ? r.h / 2.0f : MAX(5.0f, r.h * 0.26f);
+    float rad = (style & BTN_CAPSULE) ? r.h / 2.0f : MAX(4.0f, r.h * 0.25f);
+    if (st_under) gfx_round_rect(s, r.x, r.y, r.w, r.h, rad, st_under);
     if (C_A(bg)) gfx_round_rect(s, r.x, r.y, r.w, r.h, rad, bg);
-    float fs = CLAMP(r.h * 0.48f, 11.0f, 16.0f);
-    if (label) text_draw_center(s, F_UI, fs, rect_make(r.x, r.y - 1, r.w, r.h), fg, label);
+    float fs = CLAMP(r.h * 0.54f, 10.0f, 17.0f);
+    if (label) text_draw_center(s, F_MED, fs, rect_make(r.x, r.y - 1, r.w, r.h), fg, label);
 }
 
 void ui_group_box(ui_t *u, rect_t r) {

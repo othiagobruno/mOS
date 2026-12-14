@@ -5,21 +5,27 @@
 theme_t T;
 int g_accent_index = 0;
 
+/* cores de destaque do kit macOS 27 (Figma "macOS 27 (Community)", página Colors, "Opaque Tint Colors", modo claro);
+ * as variantes do escuro ficam em g_accent_dark */
 const u32 g_accent_colors[8] = {
-    RGB(0, 122, 255),   /* azul */
-    RGB(149, 61, 150),  /* roxo */
-    RGB(247, 79, 158),  /* rosa */
-    RGB(224, 56, 62),   /* vermelho */
-    RGB(247, 130, 27),  /* laranja */
-    RGB(255, 198, 0),   /* amarelo */
-    RGB(98, 186, 70),   /* verde */
-    RGB(140, 140, 145), /* grafite */
+    RGB(0, 136, 255),   /* azul    #0088FF */
+    RGB(203, 48, 224),  /* roxo    #CB30E0 */
+    RGB(255, 45, 85),   /* rosa    #FF2D55 */
+    RGB(255, 56, 60),   /* vermelho #FF383C */
+    RGB(255, 141, 40),  /* laranja #FF8D28 */
+    RGB(255, 204, 0),   /* amarelo #FFCC00 */
+    RGB(52, 199, 89),   /* verde   #34C759 */
+    RGB(142, 142, 147), /* grafite #8E8E93 */
+};
+const u32 g_accent_dark[8] = {
+    RGB(0, 145, 255), RGB(219, 52, 242), RGB(255, 55, 95), RGB(255, 66, 69),
+    RGB(255, 146, 48), RGB(255, 214, 0), RGB(48, 209, 88), RGB(152, 152, 159),
 };
 const char *g_accent_names[8] = {"Azul", "Roxo", "Rosa", "Vermelho", "Laranja", "Amarelo", "Verde", "Grafite"};
 
 void theme_set(bool dark, int accent) {
     g_accent_index = CLAMP(accent, 0, 7);
-    u32 a = g_accent_colors[g_accent_index];
+    u32 a = dark ? g_accent_dark[g_accent_index] : g_accent_colors[g_accent_index];
     T.dark = dark;
     T.accent = a;
     T.accent_hi = color_lighten(a, 30);
@@ -98,8 +104,10 @@ void theme_set(bool dark, int accent) {
         T.glass_sel = WITH_ALPHA(a, 225);
         T.knob = RGB(255, 255, 255);
         /* janelas brancas, controles planos cinza-claro (padrão das referências) */
-        T.text = RGB(28, 28, 30);
-        T.text2 = RGB(134, 134, 139);
+        /* rótulos do kit macOS 27 (Colors > Text): primário preto 85%, secundário preto 50%, sobre branco */
+        T.text = RGB(38, 38, 38);
+        T.text2 = RGB(128, 128, 128);
+        T.text3 = RGB(191, 191, 191);    /* terciário: preto 25% */
         T.text3 = RGB(186, 186, 190);
         T.window_bg = RGB(255, 255, 255);
         T.content_bg = RGB(255, 255, 255);
@@ -108,7 +116,7 @@ void theme_set(bool dark, int accent) {
         T.alt_row = RGB(244, 244, 246);
         T.separator = RGB(229, 229, 232);
         T.control_top = T.control_bot = RGB(228, 228, 232);
-        T.control_text = RGB(28, 28, 30);
+        T.control_text = RGB(38, 38, 38);
         T.field_bg = RGB(255, 255, 255);
         T.field_border = RGB(216, 216, 220);
         T.sidebar_bg = RGB(230, 230, 232);
@@ -125,6 +133,10 @@ void theme_set(bool dark, int accent) {
         T.glass_fill_hi = RGBA(255, 255, 255, 60);
         T.glass_sel = WITH_ALPHA(a, 215);
         T.knob = RGB(236, 236, 238);
+        /* rótulos do kit macOS 27: primário branco 85%, secundário branco 55%, sobre o fundo da janela (30) */
+        T.text = RGB(221, 221, 222);
+        T.text2 = RGB(154, 154, 155);
+        T.text3 = RGB(86, 86, 88);       /* terciário: branco 25% */
         T.window_bg = RGB(30, 30, 32);
         T.title_top = T.title_bot = RGB(30, 30, 32);
         T.title_inactive = RGB(30, 30, 32);

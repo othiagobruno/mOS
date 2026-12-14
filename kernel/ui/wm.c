@@ -22,7 +22,7 @@ static struct window *green_w;   /* mouse parado no botão verde: abre o menu de
 static u64 green_t;
 static bool green_fired;
 
-#define SHADOW_M 58
+#define SHADOW_M 64   /* cobre a sombra da janela ativa do kit: (0, 18) desfoque 54 */
 
 /* faixa da barra de menus (no monitor principal, que pode estar em qualquer lugar do arranjo) */
 static rect_t menubar_rect(void) { rect_t p = display_rect(0); return rect_make(p.x, p.y, p.w, MENUBAR_H); }
@@ -81,8 +81,9 @@ static void traffic_center(window_t *w, int i, float *cx, float *cy) {
         *cy = w->tab_group ? TAB_H / 2.0f : HEADER_CY;
         *cx = 26 + i * 23;
     } else {
+        /* kit macOS 27: círculos de 14 px, padding 8 da barra de título, passo de 23 px */
         *cy = TITLEBAR_H / 2.0f;
-        *cx = 18 + i * 20;
+        *cx = 15 + i * 23;
     }
 }
 
@@ -637,23 +638,27 @@ static void punch_rrect(surface_t *s, rect_t rc, float rad) {
 }
 
 static void draw_traffic(surface_t *s, window_t *w, bool focused) {
-    static const u32 fill[3] = {RGB(255, 95, 87), RGB(255, 189, 46), RGB(40, 201, 64)};
-    static const u32 edge[3] = {RGB(226, 70, 64), RGB(223, 161, 36), RGB(30, 171, 41)};
+    /* kit macOS 27 (Windows > Window Controls, captura do canvas): 14 px, degradê vertical claro embaixo,
+     * anel escuro finíssimo nas bordas e sombra suave abaixo */
+    static const u32 top[3] = {RGB(249, 107, 96), RGB(255, 189, 18), RGB(112, 206, 63)};
+    static const u32 bot[3] = {RGB(250, 150, 142), RGB(255, 214, 97), RGB(170, 225, 143)};
+    static const u32 edge[3] = {RGB(203, 17, 16), RGB(180, 110, 10), RGB(4, 88, 3)};
     bool hover = traffic_hover && wm_focused() == w;
     for (int i = 0; i < 3; i++) {
         float cx, cy;
         traffic_center(w, i, &cx, &cy);
         bool disabled = (i == 1 && (w->flags & WIN_NO_MINIMIZE)) || (i == 2 && (w->flags & (WIN_NO_ZOOM)));
         if (!(w->flags & WIN_RESIZABLE) && i == 2) disabled = true;
-        u32 f = fill[i], e = edge[i];
+        u32 t = top[i], b = bot[i], e = WITH_ALPHA(edge[i], 110);
         if (!focused || disabled) {
-            f = T.dark ? RGB(88, 88, 88) : RGB(206, 206, 206);
-            e = T.dark ? RGB(72, 72, 72) : RGB(188, 188, 188);
+            t = b = T.dark ? RGB(88, 88, 88) : RGB(214, 214, 214);
+            e = T.dark ? RGBA(0, 0, 0, 90) : RGBA(0, 0, 0, 40);
         }
-        if (drag_mode == DRAG_TRAFFIC && drag_win == w && traffic_btn == i) { f = color_lighten(f, -40); }
-        gfx_circle(s, cx, cy, 6.5f, e);
-        gfx_circle(s, cx, cy, 5.8f, f);
-        if (focused && !disabled) gfx_circle(s, cx, cy - 2.2f, 3.0f, RGBA(255, 255, 255, 46)); /* reflexo */
+        if (drag_mode == DRAG_TRAFFIC && drag_win == w && traffic_btn == i) { t = color_lighten(t, -40); b = color_lighten(b, -40); }
+        float r = 7.0f;
+        gfx_circle(s, cx, cy + 0.6f, r + 0.4f, T.dark ? RGBA(0, 0, 0, 50) : RGBA(0, 0, 0, 16));
+        gfx_round_rect_grad(s, cx - r, cy - r, 2 * r, 2 * r, r, t, b);
+        gfx_circle_stroke(s, cx, cy, r - 0.25f, 0.5f, e);
         if (hover && !disabled) {
             u32 g = RGBA(0, 0, 0, 150);
             if (i == 0) {
@@ -869,12 +874,11 @@ static void paint_window(window_t *w) {
     if (th && !unified(w)) {
         draw_traffic(s, w, focused);
         if (tab_h(w)) gfx_fill(s, 0, TITLEBAR_H, w->w, 1, T.separator);
-        font_t *f = font_get(FONT_MEDIUM);
-        int tw = text_width(f, FONT_UI, w->title);
-        int tx = (w->w - tw) / 2;
-        if (tx < 84) tx = 84;
+        /* kit macOS 27: título SF Pro Bold 13 (entrelinha 15), Labels/Primary, à esquerda depois do semáforo */
+        font_t *f = font_get(FONT_BOLD);
+        int tx = 8 + 60 + 16;
         int base = (TITLEBAR_H - (text_ascent(f, FONT_UI) + text_descent(f, FONT_UI))) / 2 + text_ascent(f, FONT_UI);
-        text_draw_ellipsis(s, font_get(FONT_SEMIBOLD), FONT_UI, tx, base, w->w - tx - 10, w->title_bg ? RGBA(40, 40, 30, focused ? 230 : 140) : focused ? T.text : T.text3, w->title);
+        text_draw_ellipsis(s, f, FONT_UI, tx, base, w->w - tx - 10, w->title_bg ? RGBA(40, 40, 30, focused ? 230 : 140) : focused ? T.text : T.text3, w->title);
     }
     /* conteúdo */
     ui_t *u = &w->ui;
@@ -1496,10 +1500,10 @@ void wm_compose(void) {
             anim_rect(w, &r, &alpha);
             if (rect_empty(rect_intersect(rect_make(r.x - SHADOW_M, r.y - SHADOW_M + 10, r.w + 2 * SHADOW_M, r.h + 2 * SHADOW_M), D))) continue;
             bool f = w == focused;
-            int sh_a = (f ? (T.dark ? 170 : 85) : (T.dark ? 120 : 46)) * alpha / 255;
+            int sh_a = (f ? (T.dark ? 170 : 77) : (T.dark ? 120 : 46)) * alpha / 255;   /* kit (claro, ativa): preto 30% */
             /* parada: a máscara da sombra vem do cache; em fade o alfa muda a cada quadro e o cache só giraria */
             void (*shadow)(surface_t *, int, int, int, int, float, float, int, int) = alpha == 255 ? gfx_shadow_cached : gfx_shadow;
-            if (!(w->flags & WIN_TRANSPARENT)) shadow(s, r.x, r.y, r.w, r.h, WIN_RADIUS, f ? 40 : 22, sh_a, f ? 16 : 7);
+            if (!(w->flags & WIN_TRANSPARENT)) shadow(s, r.x, r.y, r.w, r.h, WIN_RADIUS, f ? 54 : 22, sh_a, f ? 18 : 7);
             if (!f && !(w->flags & WIN_TRANSPARENT)) shadow(s, r.x, r.y, r.w, r.h, WIN_RADIUS, 3, T.dark ? 60 : 24, 1);
             rect_t sp;
             if (!unified(w) && sidebar_panel(w, &sp)) {
