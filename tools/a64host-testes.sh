@@ -3,7 +3,8 @@
 #   tools/a64host-testes.sh [nome-do-teste...]
 # Compila build/a64host (com JIT) e build/a64tests/*.elf com as mesmas flags do build-a64test.ps1. Para cada teste,
 # roda no interpretador, no JIT com a CPU do host e no JIT com A64JIT_CPU=nehalem (os recursos da VM padrão) e exige
-# a mesma saída e o mesmo código de saída nos três. As outras variáveis A64JIT_* passam direto (A64_HOST_TOOL). O código esperado é 0
+# a mesma saída e o mesmo código de saída nos três. Os de FAULT (139) rodam uma quarta vez no JIT com A64HOST_UNWIND=1,
+# a falta tratada como no a64rt (a64_jit_unwind). As outras variáveis A64JIT_* passam direto (A64_HOST_TOOL). O código esperado é 0
 # (autoverificação), salvo os testes de FAULT (139) e UDF (132) listados em ESPERA abaixo; um teste com a marca
 # "a64cmp: nao-comparavel" só precisa bater entre os motores. Os jit_bench_* só rodam com BENCH=1.
 # Não é o oráculo QEMU (a64cmp.ps1 no Windows): aqui não há comparação com o ARM de referência.
@@ -37,6 +38,7 @@ fi
 declare -A ESPERA=(
     [jit_fault_ld1]=139 [jit_fault_ldp]=139 [jit_fault_mid]=139 [jit_fault_pair]=139 [jit_fault_q]=139
     [jit_fault_sub]=139 [jit_ldar]=139 [jit_rcpc2_fault]=139 [jit_sa0]=139 [jit_badpc]=139 [jit_sb_fault]=139
+    [jit_pc_ausente]=139
     [regress_br_reg_d65f0160]=139
     [jit_udf_first]=132 [jit_3same_extra_udf]=132 [jit_udf_escalar_shift]=132 [jit_udf_escalar_elem]=132 [jit_udf_flags]=132
     [regress_br_reg_503c5df0]=132 [regress_dp_csel_33e9fc55]=132
@@ -78,6 +80,9 @@ for n in "${names[@]}"; do
     on=$(A64JIT_CPU=nehalem timeout 120 "$HOST" --jit --argv0 prog "$OUT/$n.elf" 2>&1); cn=$?
     selfchk=1; grep -q 'a64cmp: nao-comparavel' "$src" && selfchk=0
     esp=${ESPERA[$n]:-0}
+    # testes de FAULT: também pelo caminho de falta do a64rt (a64_jit_unwind em vez do longjmp; ver tools/a64host.c)
+    ou=$oi; cu=$ci
+    if [ "$esp" = 139 ]; then ou=$(A64HOST_UNWIND=1 timeout 120 "$HOST" --jit --argv0 prog "$OUT/$n.elf" 2>&1); cu=$?; fi
     if [ "$oi" != "$oj" ] || [ $ci -ne $cj ]; then
         echo "FALHA $n: JIT ≠ interpretador (saída $ci × $cj)"
         diff <(echo "$oi") <(echo "$oj") | head -8
@@ -85,6 +90,10 @@ for n in "${names[@]}"; do
     elif [ "$oi" != "$on" ] || [ $ci -ne $cn ]; then
         echo "FALHA $n: JIT com A64JIT_CPU=nehalem ≠ interpretador (saída $ci × $cn)"
         diff <(echo "$oi") <(echo "$on") | head -8
+        fail=$((fail + 1))
+    elif [ "$oi" != "$ou" ] || [ $ci -ne $cu ]; then
+        echo "FALHA $n: JIT com A64HOST_UNWIND=1 ≠ interpretador (saída $ci × $cu)"
+        diff <(echo "$oi") <(echo "$ou") | head -8
         fail=$((fail + 1))
     elif [ $selfchk = 1 ] && [ $ci -ne "$esp" ]; then
         echo "FALHA $n: saída $ci, esperada $esp"; echo "$oi" | tail -5; fail=$((fail + 1))

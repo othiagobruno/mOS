@@ -10,6 +10,9 @@
  *
  * --tempo grava em stderr "tempo_ns <n>" só do a64_run (sem carga do ELF).
  * --count executa no interpretador e grava "insns <n>" (instruções guest arquiteturais).
+ * A64HOST_UNWIND=1 (com --jit): a falta do host sai como no rt_host_signal do a64rt (a64_jit_unwind para o g_exit, e
+ * o a64_jit_run devolve STOP), não pelo longjmp. A pilha abaixo do rsp da falta é sobrescrita antes da volta (as
+ * chamadas do runtime entre a saída de um bloco e a falta já a teriam reusado), e um desenrolar para baixo dela sai 6.
  * Não é flag de produto: o JIT no binário continua o de sempre.
  */
 #define _GNU_SOURCE
@@ -45,6 +48,8 @@ static volatile sig_atomic_t g_in_guest;
 static volatile sig_atomic_t g_faulted;
 static volatile a64_u64 g_fault_addr;
 static volatile int g_fault_sig;
+static int g_unwind_mode;                   /* A64HOST_UNWIND=1 */
+static volatile sig_atomic_t g_unwound;     /* a falta saiu por a64_jit_unwind: o a64_jit_run devolveu STOP */
 
 a64_u64 a64_host_cntvct(void) {
     struct timespec ts;
@@ -134,6 +139,11 @@ static void hostctx_from(a64_hostctx *h, ucontext_t *uc) {
     memset(h->xmm, 0, sizeof h->xmm);
 }
 #define HOST_FAULT_ERR(uc) ((unsigned long)(uc)->uc_mcontext->__es.__err)
+static void hostctx_set_exit(ucontext_t *uc, const a64_hostctx *h) {   /* o que o rt_host_signal muda no contexto */
+    _STRUCT_X86_THREAD_STATE64 *ss = &uc->uc_mcontext->__ss;
+    ss->__rsp = h->gpr[4]; ss->__rax = h->gpr[0]; ss->__rip = h->rip;
+}
+#define HOST_FAULT_RSP(uc) ((a64_u64)(uc)->uc_mcontext->__ss.__rsp)
 #elif defined(A64_HAVE_JIT)
 static void hostctx_from(a64_hostctx *h, ucontext_t *uc) {
     mcontext_t *mc = &uc->uc_mcontext;
@@ -158,6 +168,11 @@ static void hostctx_from(a64_hostctx *h, ucontext_t *uc) {
     memset(h->xmm, 0, sizeof h->xmm);
 }
 #define HOST_FAULT_ERR(uc) ((unsigned long)(uc)->uc_mcontext.gregs[REG_ERR])
+static void hostctx_set_exit(ucontext_t *uc, const a64_hostctx *h) {
+    mcontext_t *mc = &uc->uc_mcontext;
+    mc->gregs[REG_RSP] = (greg_t)h->gpr[4]; mc->gregs[REG_RAX] = (greg_t)h->gpr[0]; mc->gregs[REG_RIP] = (greg_t)h->rip;
+}
+#define HOST_FAULT_RSP(uc) ((a64_u64)(uc)->uc_mcontext.gregs[REG_RSP])
 #endif
 
 static void on_fault(int sig, siginfo_t *si, void *ud) {
@@ -181,6 +196,27 @@ static void on_fault(int sig, siginfo_t *si, void *ud) {
         memset(&h, 0, sizeof h);
         hostctx_from(&h, uc);
         a64_jit_recover(g_cpu, &h);
+        if (g_unwind_mode) {
+            static int n;
+            a64_u64 frsp = HOST_FAULT_RSP(uc);
+            if (a64_jit_unwind(g_cpu, &h, A64_EXIT_STOP)) {
+                /* o g_exit lê o quadro em h.gpr[4]: só vale acima (ou no) rsp da falta, senão é pilha já reusada */
+                if (h.gpr[4] < frsp) {
+                    static const char m[] = "a64host: a64_jit_unwind para baixo do rsp da falta (quadro do g_exit já reusado)\n";
+                    write(2, m, sizeof m - 1);
+                    _exit(6);
+                }
+                if (++n > 1000) { static const char m[] = "a64host: desenrolar em laço\n"; write(2, m, sizeof m - 1); _exit(5); }
+                volatile a64_u8 *z = (volatile a64_u8 *)(uintptr_t)(frsp - 128);
+                for (int i = 0; i < 128; i++) z[i] = 0x5A;
+                hostctx_set_exit(uc, &h);
+                g_fault_sig = sig;
+                g_fault_addr = addr;
+                g_unwound = 1;
+                g_in_guest = 0;
+                return;
+            }
+        }
         a64_jit_abort(g_cpu);
     }
 #else
@@ -414,6 +450,7 @@ static int host_main(int argc, char **argv) {
         else if (!strcmp(argv[ai], "--fuzz") && ai + 2 < argc) { fuzz_in = argv[++ai]; fuzz_out = argv[++ai]; }
         else { fprintf(stderr, "a64host: opção desconhecida %s\n", argv[ai]); return 2; }
     }
+    { const char *u = getenv("A64HOST_UNWIND"); g_unwind_mode = u && *u == '1'; }
     struct sigaction sa;
     memset(&sa, 0, sizeof sa);
     sa.sa_sigaction = on_fault;
@@ -490,6 +527,7 @@ static int host_main(int argc, char **argv) {
             r = a64_run(c, engine);
             acc_ns += nsec_now() - t0;
             g_in_guest = 0;
+            if (g_unwound) siglongjmp(g_jb, 1);    /* A64HOST_UNWIND: a falta é relatada como no longjmp */
         }
         if (r != A64_EXIT_SVC) fflush(stdout);
         switch (r) {

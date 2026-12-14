@@ -781,6 +781,10 @@ static int jit_loop(a64_cpu *c, jthr *t) {
             continue;                           /* volta ao topo: in_jit e pedidos conferidos de novo */
         }
         int r = J.enter(c, code);
+        /* fora do código gerado o rsp guardado não vale: as chamadas daqui em diante (sonda, tradução, invalidação,
+         * interpretador) reusam essa pilha, e um a64_jit_unwind para lá voltaria a um g_exit com lixo nos registradores
+         * salvos e no endereço de retorno. Com 0, uma falta no despachante sai pelo a64_jit_abort (longjmp do runtime). */
+        t->saved_rsp = 0;
         J.nret[r & 127]++;
         __atomic_store_n(&t->in_jit, 0, __ATOMIC_SEQ_CST);
         switch (r) {
