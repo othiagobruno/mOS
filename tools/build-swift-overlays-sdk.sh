@@ -8,7 +8,7 @@
 # (o Foundation; só os módulos que o importam esperam por ele).
 # Saída, como no SDK da Apple (o dono do símbolo no .tbd):
 #   /usr/lib/swift/libswift{CoreAudio,CoreLocation,AVFoundation,Network,Accelerate,Spatial,ARKit,AppleArchive}.dylib
-#   /System/Library/Frameworks/{CoreMedia,CoreVideo,ImageIO,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation,RealityKit,Vision,GroupActivities,ActivityKit,CoreHID,ManagedSettings,MetricKit,Speech,SoundAnalysis,TabularData,CreateML,CreateMLComponents,CoreTelephony,TelephonyMessagingKit,DeviceActivity,ImmersiveMediaSupport,SensitiveContentAnalysis,ManagedAppDistribution,CoreML,AVFAudio,MusicUnderstanding,USDKit,WorkoutKit,WiFiAware,GameController,SensorKit,CoreSpotlight,DataDetection,NetworkExtension,DockKit,Cinematic,MatterSupport,PermissionKit,BackgroundAssets,ColorSync,VideoSubscriberAccount,_USDKit_RealityKit,CarKey,IdentityDocumentServices,BrowserEngineKit}.framework/Versions/A/<Fw>
+#   /System/Library/Frameworks/{CoreMedia,CoreVideo,ImageIO,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation,RealityKit,Vision,GroupActivities,ActivityKit,CoreHID,ManagedSettings,MetricKit,Speech,SoundAnalysis,TabularData,CreateML,CreateMLComponents,CoreTelephony,TelephonyMessagingKit,DeviceActivity,ImmersiveMediaSupport,SensitiveContentAnalysis,ManagedAppDistribution,CoreML,AVFAudio,MusicUnderstanding,USDKit,WorkoutKit,WiFiAware,GameController,SensorKit,CoreSpotlight,DataDetection,NetworkExtension,DockKit,Cinematic,MatterSupport,PermissionKit,BackgroundAssets,ColorSync,VideoSubscriberAccount,_USDKit_RealityKit,CarKey,IdentityDocumentServices,BrowserEngineKit,CompositorServices,MediaIntelligence}.framework/Versions/A/<Fw>
 # Um binário de framework no disco só entra na árvore se o carregador (kernel/compat/macho.c,
 # framework_has_libsystem_fallback) completa com o libSystem os símbolos C/ObjC que ele não tem; sem isso o app
 # perderia toda a API C do framework, então o script avisa e deixa o framework para o libSystem.
@@ -284,6 +284,14 @@ if tem_foundation && [ -f "$dest/libswiftFoundation.dylib" ]; then
         build_mod ARKit -- -import-underlying-module -Xcc -D__CLANG_TGMATH_H -- "${f[@]}" &&
             link_lib libswiftARKit "$out/ARKit.o" "$dest/libswiftFoundation.dylib" "$dest/libswiftMetal.dylib" "$dest/libswiftsimd.dylib"
     fi
+    # CompositorServices: LayerRenderer, configuração, capacidades e propriedades (cp_* em compositor_onda14.c); sem
+    # Vision Pro pareado o renderer fica invalidado
+    if want CompositorServices; then
+        mapfile -t f < <(swift_of CompositorServices)
+        build_mod CompositorServices -- -import-underlying-module -Xcc -D__CLANG_TGMATH_H -- "${f[@]}" &&
+            link_fw CompositorServices "$out/CompositorServices.o" "$dest/libswiftFoundation.dylib" "$dest/libswiftMetal.dylib" \
+                "$dest/libswiftsimd.dylib" "$dest/libswiftARKit.dylib"
+    fi
     # TelephonyMessagingKit: tipos de valor, sessão e serviços SMS/MMS/RCS, como num Mac sem o serviço da operadora
     if want TelephonyMessagingKit; then
         mapfile -t f < <(swift_of TelephonyMessagingKit)
@@ -407,8 +415,21 @@ if tem_foundation && [ -f "$dest/libswiftFoundation.dylib" ]; then
         vi_libs=()
         [ -e "$out/CoreMedia.dylib" ] && vi_libs+=("$out/CoreMedia.dylib")
         [ -e "$out/CoreVideo.dylib" ] && vi_libs+=("$out/CoreVideo.dylib")
+        # o CoreMLRequest e o detectedData importam o CoreML e o DataDetection (os dois blocos vêm antes)
+        [ -e "$out/CoreML.dylib" ] && vi_libs+=("$out/CoreML.dylib")
+        [ -e "$out/DataDetection.dylib" ] && vi_libs+=("$out/DataDetection.dylib")
         build_mod Vision -- -import-underlying-module -Xcc -D__CLANG_TGMATH_H -- "${f[@]}" &&
             link_fw Vision "$out/Vision.o" "${vi_libs[@]}" "$dest/libswiftFoundation.dylib"
+    fi
+    # MediaIntelligence: FaceGroupAnalyzer (rostos pelo Vision, índice na pasta de trabalho) e VideoAnalyzer (quadro-chave
+    # e destaques pelo AVAssetReader); Swift puro, sem módulo clang por baixo
+    if want MediaIntelligence; then
+        mapfile -t f < <(swift_of MediaIntelligence)
+        mi_libs=("$out/Vision.dylib")
+        [ -e "$out/CoreMedia.dylib" ] && mi_libs+=("$out/CoreMedia.dylib")
+        [ -e "$out/CoreVideo.dylib" ] && mi_libs+=("$out/CoreVideo.dylib")
+        build_mod MediaIntelligence -- -Xcc -D__CLANG_TGMATH_H -- "${f[@]}" &&
+            link_fw MediaIntelligence "$out/MediaIntelligence.o" "${mi_libs[@]}" "$dest/libswiftFoundation.dylib"
     fi
     # RealityFoundation (base do RealityKit): cena em memória, malhas, materiais, colisão e física, sem GPU nem motor
     if want RealityFoundation; then
