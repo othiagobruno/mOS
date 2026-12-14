@@ -31,8 +31,8 @@ LIPO=$(command -v llvm-lipo || ls /usr/bin/llvm-lipo-* 2>/dev/null | head -1 || 
 CXX=$ESP/mOS/usr/lib/libc++.1.dylib
 if [ -f "$CXX" ] && python3 -I "$ROOT/tools/lipo-mos.py" --info "$CXX" 2>/dev/null | grep -qw arm64; then
     :
-elif [ -n "$LIPO" ] && [ -f "$ROOT/build/libcxx-arm64/libc++.1.dylib" ] && [ -f "$CXX" ]; then
-    "$LIPO" -create "$CXX" "$ROOT/build/libcxx-arm64/libc++.1.dylib" -output "$OUT/libc++.universal.dylib" &&
+elif [ -n "$LIPO" ] && [ -f "${MOS_LIBCXX_BUILD:-$ROOT/build}/libcxx-arm64/libc++.1.dylib" ] && [ -f "$CXX" ]; then
+    "$LIPO" -create "$CXX" "${MOS_LIBCXX_BUILD:-$ROOT/build}/libcxx-arm64/libc++.1.dylib" -output "$OUT/libc++.universal.dylib" &&
         rm -f "$CXX" && cp "$OUT/libc++.universal.dylib" "$CXX"      # rm antes: o arquivo é hardlink da ESP do build.sh
 else echo "aviso: sem libc++ universal (llvm-lipo e build/libcxx-arm64); o abi.mm aborta no @try/@catch"; fi
 

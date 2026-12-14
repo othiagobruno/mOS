@@ -5,6 +5,9 @@
 # No Linux também liga as mesmas fontes no host e roda tools/libcxx-host-test.cpp.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
+# pasta de saída: MOS_LIBCXX_BUILD (o tools/build.sh passa o --out dele), senão build/. Builds com --out diferente
+# não gravam mais os mesmos .o em build/libcxx
+B=${MOS_LIBCXX_BUILD:-$ROOT/build}
 ZIG=${ZIG:-${MOS_ZIG:-}}
 if [ -z "$ZIG" ]; then
     ZIG=$(command -v zig || true)
@@ -96,26 +99,26 @@ compile_arch() {
 }
 
 echo "==> libc++.1.dylib x86_64"
-compile_arch macos x86_64-macos.12.0 "$ROOT/build/libcxx"
+compile_arch macos x86_64-macos.12.0 "$B/libcxx"
 "$ZIG" c++ -target x86_64-macos.12.0 -shared -nostdlib++ \
-    -o "$ROOT/build/libcxx/libc++.1.dylib" "$ROOT/build/libcxx"/*.o \
+    -o "$B/libcxx/libc++.1.dylib" "$B/libcxx"/*.o \
     -Wl,-install_name,/usr/lib/libc++.1.dylib
 
 echo "==> libc++.1.dylib arm64"
-compile_arch macos aarch64-macos.12.0 "$ROOT/build/libcxx-arm64"
+compile_arch macos aarch64-macos.12.0 "$B/libcxx-arm64"
 "$ZIG" c++ -target aarch64-macos.12.0 -shared -nostdlib++ \
-    -o "$ROOT/build/libcxx-arm64/libc++.1.dylib" "$ROOT/build/libcxx-arm64"/*.o \
+    -o "$B/libcxx-arm64/libc++.1.dylib" "$B/libcxx-arm64"/*.o \
     -Wl,-install_name,/usr/lib/libc++.1.dylib
 
 if [ "$(uname -s)" = Linux ]; then
     echo "==> teste de host da libc++"
-    compile_arch host x86_64-linux-gnu "$ROOT/build/libcxx-host"
+    compile_arch host x86_64-linux-gnu "$B/libcxx-host"
     "$ZIG" c++ -target x86_64-linux-gnu -std=c++23 -O2 -nostdinc++ -nostdlib++ \
         -I"$L/include" -I"$A/include" \
         "${defs[@]}" \
-        "$ROOT/tools/libcxx-host-test.cpp" "$ROOT/build/libcxx-host"/*.o \
-        -o "$ROOT/build/libcxx-host/libcxx-host-test" \
+        "$ROOT/tools/libcxx-host-test.cpp" "$B/libcxx-host"/*.o \
+        -o "$B/libcxx-host/libcxx-host-test" \
         -lc -lpthread -ldl -lgcc_s
-    "$ROOT/build/libcxx-host/libcxx-host-test"
+    "$B/libcxx-host/libcxx-host-test"
 fi
 echo "OK: libc++.1.dylib"

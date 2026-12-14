@@ -18,7 +18,7 @@ trap 'rm -rf "$T"' EXIT
 V=$T/vfs
 mkdir -p "$V/Aplicativos" "$V/usr/lib" "$V/tmp" "$V/Users/Visitante"
 cp -a "$APP" "$V/Aplicativos/$NAME"
-cp -f "$ROOT/build/libcxx/libc++.1.dylib" "$ROOT/build/zlib-x86_64/libz.1.dylib" "$V/usr/lib/"
+cp -f "${MOS_LIBCXX_BUILD:-$ROOT/build}/libcxx/libc++.1.dylib" "$ROOT/build/zlib-x86_64/libz.1.dylib" "$V/usr/lib/"
 if [ -n "${MOS_CRYPTOKIT:-}" ]; then
     mkdir -p "$V/System/Library/Frameworks/CryptoKit.framework/Versions/A"
     cp -f "$MOS_CRYPTOKIT" "$V/System/Library/Frameworks/CryptoKit.framework/Versions/A/CryptoKit"

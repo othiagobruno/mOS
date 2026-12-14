@@ -29,7 +29,7 @@ mapfile -t A64SRC < <(find "$ROOT/userland/a64" "$ROOT/userland/a64rt" -type f \
 "$ROOT/tools/build-libsystem-arm64.sh" ${MOS_JOBS:-2} > "$W/libsystem-arm64.log" 2>&1 || { tail -20 "$W/libsystem-arm64.log"; echo "libSystem-arm64: build FALHOU"; exit 1; }
 cp -f "$ROOT/build/libSystem-arm64.mos" "$A64/libSystem.mos"
 # @try/@catch: o __objc_personality_v0 do libSystem é o da libc++abi do disco (userland/libsystem/objc_exc.c)
-if [ -f "$ROOT/build/libcxx-arm64/libc++.1.dylib" ]; then mkdir -p "$VFS/usr/lib"; cp -f "$ROOT/build/libcxx-arm64/libc++.1.dylib" "$VFS/usr/lib/"
+if [ -f "${MOS_LIBCXX_BUILD:-$ROOT/build}/libcxx-arm64/libc++.1.dylib" ]; then mkdir -p "$VFS/usr/lib"; cp -f "${MOS_LIBCXX_BUILD:-$ROOT/build}/libcxx-arm64/libc++.1.dylib" "$VFS/usr/lib/"
 else echo "aviso: sem build/libcxx-arm64/libc++.1.dylib (tools/build-libcxx.sh): os casos de @try/@catch abortam"; fi
 
 printf '#include <stdio.h>\nint main(int c, char **v) { printf("hello %%s: argc=%%d\\n", v[0], c); return 7; }\n' > "$W/hello.c"

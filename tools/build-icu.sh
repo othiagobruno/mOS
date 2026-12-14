@@ -23,8 +23,8 @@ if [ -z "$zig" ]; then for z in "$root"/.tools/zig-*/zig; do [ -x "$z" ] && { zi
 [ -z "$zig" ] && zig=$(command -v zig || true)
 [ -x "${zig:-/}" ] || { echo "build-icu: falta o zig" >&2; exit 1; }
 case "${MOS_ARCH:-x86_64}" in
-    x86_64) tgt=x86_64-macos.12.0; out="$root/build/icu"; cxx="$root/build/libcxx/libc++.1.dylib" ;;
-    arm64) tgt=aarch64-macos.12.0; out="$root/build/icu-arm64"; cxx="$root/build/libcxx-arm64/libc++.1.dylib" ;;
+    x86_64) tgt=x86_64-macos.12.0; out="$root/build/icu"; cxx="${MOS_LIBCXX_BUILD:-$root/build}/libcxx/libc++.1.dylib" ;;
+    arm64) tgt=aarch64-macos.12.0; out="$root/build/icu-arm64"; cxx="${MOS_LIBCXX_BUILD:-$root/build}/libcxx-arm64/libc++.1.dylib" ;;
     *) echo "MOS_ARCH=$MOS_ARCH: use x86_64 ou arm64" >&2; exit 1 ;;
 esac
 dylib="$out/libicucore.A.dylib"
@@ -45,7 +45,7 @@ if [ ! -f "$src/common/uloc.cpp" ]; then
     fi
     tar xzf "$tgz" -C "$dl" || exit 1
 fi
-if [ ! -f "$cxx" ]; then MOS_ZIG="$zig" bash "$root/tools/build-libcxx.sh" "$root/build/libcxx" || exit 1; fi
+if [ ! -f "$cxx" ]; then MOS_ZIG="$zig" bash "$root/tools/build-libcxx.sh" || exit 1; fi
 mkdir -p "$out/obj" "$out/inc"
 cfg="$out/icu_mos_config.h"
 cat > "$cfg" <<'H'
