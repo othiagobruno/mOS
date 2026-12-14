@@ -279,11 +279,25 @@ static const struct { const char *id, *args; } default_args[] = {
     {"org.chromium.Chromium", "--no-sandbox --in-process-gpu --disable-gpu --no-first-run --no-default-browser-check --disable-component-update "
                               "--disable-features=SpareRendererForSitePerProcess"},
 };
+/* Runtime Chromium/Electron (por framework, como userland/libsystem/metal_gate.c, nunca por app): o compositor da GPU
+ * do Chromium (viz sobre Graphite/Metal) só publicava a camada de fundo e a página nunca aparecia; com --disable-gpu a
+ * janela compõe por software e desenha inteira. O Metal do mOS roda na CPU, então a GPU não traz ganho aqui. */
+static bool bundle_has_chromium(const char *bundle) {
+    static const char *const fw[] = {"Electron Framework", "Chromium Framework", "Chromium Embedded Framework",
+                                     "Google Chrome Framework", "Microsoft Edge Framework"};
+    char p[512];
+    for (u32 i = 0; i < ARRAY_LEN(fw); i++) {
+        snprintf(p, sizeof p, "%s/Contents/Frameworks/%s.framework", bundle, fw[i]);
+        if (vfs_lookup(p)) return true;
+    }
+    return false;
+}
 static void app_default_args(const char *bundle, char *out, usize cap) {
     out[0] = 0;
     bundle_info_t bi;
     memset(&bi, 0, sizeof bi);
     if (!macho_bundle_info(bundle, &bi) || !bi.identifier[0]) return;
+    if (bundle_has_chromium(bundle)) snprintf(out, cap, "--disable-gpu");
     for (u32 i = 0; i < ARRAY_LEN(default_args); i++)
         if (!strcasecmp(bi.identifier, default_args[i].id)) snprintf(out, cap, "%s", default_args[i].args);
     vnode_t *f = vfs_lookup(ARGS_CFG);
