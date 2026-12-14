@@ -1345,6 +1345,19 @@ typedef struct {
 
 #define FBIG 1e7f
 
+/* mínimo de conteúdo de um item (min-content), sem a largura declarada que o minmax considera */
+static int content_minw(lay_t *L, box_t *c) {
+    minmax(L, c);
+    if (c->kind != B_BLOCK || (c->st->width.u != U_PX && c->st->width.u != U_PCT)) return c->minw;
+    int mn = 0;
+    for (box_t *k = c->first; k; k = k->next) {
+        minmax(L, k);
+        int m = k->kind != B_LINES ? pxo(k->st->margin[1]) + pxo(k->st->margin[3]) : 0;
+        mn = MAX(mn, k->minw + m);
+    }
+    return mn + hz(c);
+}
+
 static int fitem_align(box_t *fc, fitem_t *it) {
     int a = it->st ? it->st->align_self : FA_AUTO;
     return a == FA_AUTO ? fc->st->align_items : a;
@@ -1483,8 +1496,7 @@ static int layout_flex(lay_t *L, box_t *b, int cx, int cy, int cw, int *obp) {
                 it->minm = (float)(rl(st->min_w, cw) + (st->border_box ? 0 : h));
             else if (st && st->clip_overflow) it->minm = 0;
             else {
-                minmax(L, c);
-                it->minm = (float)c->minw;
+                it->minm = (float)content_minw(L, c);
                 if (wdef && it->base < it->minm) it->minm = it->base;
             }
             it->maxm = st && (st->max_w.u == U_PX || st->max_w.u == U_PCT) ? (float)(rl(st->max_w, cw) + (st->border_box ? 0 : h)) : FBIG;

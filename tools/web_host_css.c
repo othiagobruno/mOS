@@ -143,6 +143,8 @@ WEB_HOST_CASE(flex_texto_e_inline) {
                     "<span style='display:inline-block;width:10px;height:10px;background:#ff0000'></span></div>");
     CHECK(px(&p, 20, 15) == 0xFF0000 && px(&p, 50, 15) == 0xFFFFFF && px(&p, 80, 15) == 0x00FF00,
           "inline vira item com largura: %06x %06x %06x", px(&p, 20, 15), px(&p, 50, 15), px(&p, 80, 15));
-    CHECK(px(&p, 15, 25) == 0x0000FF && px(&p, 50, 25) != 0x0000FF, "inline-flex encolhe: %06x %06x", px(&p, 15, 25), px(&p, 50, 25));
+    bool azul15 = false, azul50 = false;
+    for (int y = 20; y < 50; y++) { azul15 |= px(&p, 15, y) == 0x0000FF; azul50 |= px(&p, 50, y) == 0x0000FF; }
+    CHECK(azul15 && !azul50, "inline-flex encolhe: %d %d", azul15, azul50);
     pg_free(&p);
 }
