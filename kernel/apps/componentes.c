@@ -114,7 +114,7 @@ static void paint_fields(ui_t *u, int y0) {
     section(u, 24, y0, "Controles");
     y0 += 30;
     ui_switch(u, 2300, x0, y0, &sw1);
-    ui_switch(u, 2301, x0 + 56, y0, &sw2);
+    ui_switch(u, 2301, x0 + 62, y0, &sw2);
     ui_checkbox(u, 2302, x0 + 120, y0 + 3, "Marcado", &cb1);
     ui_checkbox(u, 2303, x0 + 220, y0 + 3, "Desmarcado", &cb2);
     if (ui_radio(u, 2304, x0 + 340, y0 + 3, "Opção 1", rad_sel == 0)) rad_sel = 0;
@@ -177,7 +177,7 @@ static void paint_form(ui_t *u, int y0) {
             ui_label(u, right - lw, cy - 7, "Rótulo", FONT_REGULAR, 11, T.text2);
             break;
         }
-        case 10: ui_switch(u, 3100, right - 40, cy - 11, &sw); break;
+        case 10: ui_switch_ex(u, 3100, right - 36, cy - 8, 16, &sw, true); break; /* kit: switch mini 36x16 no formulário */
         case 11: ui_textfield(u, 3110, rect_make(right - 150, cy - 14, 150, 28), txt, sizeof txt, NULL); break;
         }
     }
@@ -252,7 +252,7 @@ static void paint_more(ui_t *u, int y0) {
 
 /* switches (5 tamanhos × normal/pressionado/desativado, desligado e ligado) e checkboxes */
 static void paint_toggles(ui_t *u, int y0) {
-    static const int hs[] = {14, 18, 22, 26, 32};
+    static const int hs[] = {16, 20, 24, 28, 36}; /* os cinco tamanhos do kit do macOS 27 */
     section(u, 24, y0, "Interruptores");
     int y = y0 + 30;
     for (int on = 0; on < 2; on++)

@@ -108,13 +108,12 @@ void theme_set(bool dark, int accent) {
         T.text = RGB(38, 38, 38);
         T.text2 = RGB(128, 128, 128);
         T.text3 = RGB(191, 191, 191);    /* terciário: preto 25% */
-        T.text3 = RGB(186, 186, 190);
         T.window_bg = RGB(255, 255, 255);
         T.content_bg = RGB(255, 255, 255);
         T.title_top = T.title_bot = T.title_inactive = RGB(255, 255, 255);
         T.title_text = RGB(28, 28, 30);
-        T.alt_row = RGB(244, 244, 246);
-        T.separator = RGB(229, 229, 232);
+        T.alt_row = RGB(242, 242, 242);   /* kit: linhas alternadas #F2F2F2 */
+        T.separator = RGB(235, 235, 235); /* kit: separador #EBEBEB */
         T.control_top = T.control_bot = RGB(228, 228, 232);
         T.control_text = RGB(38, 38, 38);
         T.field_bg = RGB(255, 255, 255);

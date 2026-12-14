@@ -713,9 +713,11 @@ void ui_spinner(ui_t *u, int cx, int cy, int r) {
 /* ------------------------------------------------------------ listas, rolagem, sidebar */
 bool ui_list_row(ui_t *u, int id, rect_t r, bool selected, bool alt) {
     bool c = behave(u, id, r, NULL);
-    /* linhas em "pílula": alternadas em cinza-claro, seleção em azul arredondado */
-    if (alt && !selected) gfx_round_rect(u->s, r.x + 8, r.y, r.w - 16, r.h, 6, T.alt_row);
-    if (selected) gfx_round_rect(u->s, r.x + 8, r.y, r.w - 16, r.h, 6, T.accent);
+    /* linhas em "pílula": alternadas em cinza-claro (#F2F2F2), seleção em azul arredondado.
+     * Kit do macOS 27 (Lists and Tables): recuo de 10 pt, raio de 6, seleção #0165E2 com o destaque azul */
+    u32 sel = (g_accent_index == 0 && !T.dark) ? RGB(1, 101, 226) : T.accent;
+    if (alt && !selected) gfx_round_rect(u->s, r.x + 10, r.y, r.w - 20, r.h, 6, T.alt_row);
+    if (selected) gfx_round_rect(u->s, r.x + 10, r.y, r.w - 20, r.h, 6, sel);
     return c;
 }
 

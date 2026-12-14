@@ -2271,20 +2271,22 @@ void alert_show(const char *title, const char *msg, const char **buttons, int nb
 }
 
 /* alerta no padrão atual: compacto, centralizado, título e texto à esquerda e botões em cápsula
- * de mesma largura ocupando a linha inteira (cancelar cinza, confirmar na cor de destaque) */
-static rect_t alert_rect(void) { int w = MIN(320, SW - 32); return rect_make((SW - w) / 2, 0, w, 0); }
+ * de mesma largura ocupando a linha inteira (cancelar cinza, confirmar na cor de destaque).
+ * Medidas do kit do macOS 27 (Alerts): 260 pt de largura, margens de 16, título de 13 pt em negrito,
+ * texto de 11 pt em linhas de 14, botões de 28 pt com 8 pt entre eles, cinza #D2D2D2 sobre #EBEBEB. */
+static rect_t alert_rect(void) { int w = MIN(260, SW - 32); return rect_make((SW - w) / 2, 0, w, 0); }
 
 static rect_t alert_button(int i, rect_t r) {
-    int gap = 10, pad = 20, bw = (r.w - 2 * pad - gap * (A.nb - 1)) / MAX(1, A.nb);
-    return rect_make(r.x + pad + i * (bw + gap), r.y + r.h - pad - 30, bw, 30);
+    int gap = 8, pad = 16, bw = (r.w - 2 * pad - gap * (A.nb - 1)) / MAX(1, A.nb);
+    return rect_make(r.x + pad + i * (bw + gap), r.y + r.h - pad - 28, bw, 28);
 }
 
 static rect_t alert_layout(void) {
     rect_t r = alert_rect();
     /* o título quebra em várias linhas, como no macOS ("Deseja alterar o navegador padrão para …?") */
-    int tt = text_wrap(NULL, font_get(FONT_BOLD), 14, rect_make(0, 0, r.w - 40, 0), 19, 0, A.title, false);
-    int th = A.msg[0] ? text_wrap(NULL, font_get(FONT_REGULAR), 12.5f, rect_make(0, 0, r.w - 40, 0), 17, 0, A.msg, false) : 0;
-    r.h = 20 + 3 + MAX(tt, 19) + th + 18 + 30 + 20;
+    int tt = text_wrap(NULL, font_get(FONT_BOLD), 13, rect_make(0, 0, r.w - 32, 0), 16, 0, A.title, false);
+    int th = A.msg[0] ? text_wrap(NULL, font_get(FONT_REGULAR), 11, rect_make(0, 0, r.w - 32, 0), 14, 0, A.msg, false) : 0;
+    r.h = 20 + 6 + MAX(tt, 16) + th + 18 + 28 + 16;
     r.y = (SH - r.h) / 2 - SH / 20;
     return r;
 }
@@ -2296,16 +2298,16 @@ static void draw_alert(surface_t *s) {
     gfx_glass(s, r.x, r.y, r.w, r.h, 26, &G[GLASS_THICK]);
     gfx_round_rect_stroke(s, r.x - 0.5f, r.y - 0.5f, r.w + 1, r.h + 1, 26.5f, 1, T.glass_hairline);
     font_t *fb = font_get(FONT_BOLD), *fr = font_get(FONT_REGULAR);
-    int tt = text_wrap(s, fb, 14, rect_make(r.x + 20, r.y + 22, r.w - 40, 120), 19, T.glass_text, A.title, true);
-    text_wrap(s, fr, 12.5f, rect_make(r.x + 20, r.y + 25 + MAX(tt, 19), r.w - 40, 200), 17, T.glass_text, A.msg, true);
+    int tt = text_wrap(s, fb, 13, rect_make(r.x + 16, r.y + 20, r.w - 32, 120), 16, T.glass_text, A.title, true);
+    text_wrap(s, fr, 11, rect_make(r.x + 16, r.y + 26 + MAX(tt, 16), r.w - 32, 200), 14, T.glass_text, A.msg, true);
     for (int i = 0; i < A.nb; i++) {
         rect_t b = alert_button(i, r);
         bool primary = i == A.nb - 1;
         bool down = A.pressed == i;
         u32 fill = primary ? (down ? color_lighten(T.accent, -25) : T.accent)
-                           : (T.dark ? RGBA(255, 255, 255, down ? 60 : 36) : (down ? RGB(206, 206, 212) : RGB(226, 226, 230)));
+                           : (T.dark ? RGBA(255, 255, 255, down ? 60 : 36) : RGBA(0, 0, 0, down ? 66 : 46));
         gfx_round_rect(s, b.x, b.y, b.w, b.h, b.h / 2.0f, fill);
-        text_draw_center(s, fr, 14, rect_make(b.x, b.y - 1, b.w, b.h), primary ? RGB(255, 255, 255) : T.glass_text, A.buttons[i]);
+        text_draw_center(s, fr, 13, rect_make(b.x, b.y - 1, b.w, b.h), primary ? RGB(255, 255, 255) : T.glass_text, A.buttons[i]);
     }
 }
 
