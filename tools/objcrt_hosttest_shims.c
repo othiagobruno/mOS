@@ -49,3 +49,9 @@ char shim_OBJC_CLASS___OS_dispatch_queue_serial[64] __asm__("OBJC_CLASS_$_OS_dis
 char shim_OBJC_CLASS___OS_dispatch_semaphore[64] __asm__("OBJC_CLASS_$_OS_dispatch_semaphore");
 char shim_OBJC_CLASS___OS_dispatch_source[64] __asm__("OBJC_CLASS_$_OS_dispatch_source");
 char shim_OBJC_CLASS___OS_dispatch_workloop[64] __asm__("OBJC_CLASS_$_OS_dispatch_workloop");
+
+/* futex do libSystem (extra.c), que a trava dos weaks do objc.c usa: no host o teste espera cedendo a vez, e o wake não
+ * tem quem acordar (quem espera relê a palavra) */
+#include <sched.h>
+int cx_futex_wait(volatile int *w, int expected, long ms) { (void)ms; if (*w == expected) sched_yield(); return 0; }
+int cx_futex_wake(volatile int *w, int n) { (void)w; (void)n; return 0; }
