@@ -71,7 +71,7 @@ de host passando (o build do projeto fica para o fim, pela fila `build-final.sh`
 | 8 Instalador .pkg | ✅ `/usr/sbin/installer`, `/usr/sbin/pkgutil`, motor `userland/pkg/pkgengine.c` (`docs/pkg-instalador.md`); teste 30 + pacote real. |
 | 7 .dmg e hdiutil | 🟡 `/usr/bin/hdiutil` Mach-O + `userland/pkg/udif.c` (leitor e escritor UDIF) + `volfmt.c` (HFS+/HFSX/FAT32); teste 52 (`tools/hdiutil_test.sh`). Falta UDRW gravável no kernel (`create -srcfolder`), UDSP/sparsebundle, AES, compact. |
 | 5, 6, 10, 11 | a fazer (desenho abaixo) |
-| Bibliotecas de arquivo | ✅ libarchive, libcompression, DiskArbitration, NetFS e FSEventStreamShow (13/dez/2026, seção abaixo). |
+| Bibliotecas de arquivo | ✅ libarchive, libcompression, DiskArbitration, NetFS e FSEventStreamShow (13/dez/2026); filtros zstd/compress/lzip/uu e leitor 7-Zip no libarchive (14/dez/2026). Seção abaixo. |
 
 ## Bibliotecas de arquivo (13/dez/2026)
 
@@ -80,14 +80,34 @@ testes de host no macOS arm64.
 
 | Biblioteca | Arquivo | O que faz | Medido |
 |---|---|---|---|
-| libarchive.2.dylib | `userland/libsystem/libarchive_mos.c` | os 427 símbolos do `.tbd` do SDK. Leitura em fluxo de tar (ustar/pax/GNU), zip (diretório central ou cabeçalhos locais sem seek), cpio newc/odc, ar e raw, com filtros gzip/bzip2/xz/lzma/lz4 em pilha. Escrita dos mesmos formatos e filtros. `archive_write_disk` (modo, datas, dono, flags, xattr, quarentena, AppleDouble, SECURE_*), `archive_read_disk`, `archive_match` | `tools/libarchive_mos_test.sh`: **420/420** no macOS, com a matriz formato × filtro nos quatro sentidos contra o `/usr/lib/libarchive.2.dylib` e com tar/zip/unzip/ditto/cpio/ar do host. No Linux só compilou (não ligou nem rodou) |
+| libarchive.2.dylib | `userland/libsystem/libarchive_mos.c` | os 427 símbolos do `.tbd` do SDK. Leitura em fluxo de tar (ustar/pax/GNU), zip (diretório central ou cabeçalhos locais sem seek), cpio newc/odc, ar e raw, com filtros gzip/bzip2/xz/lzma/lz4/zstd/compress (.Z)/lzip/uu (uuencode e begin-base64) em pilha. Leitura de 7-Zip (`libarchive_7z.inc`). Escrita dos mesmos formatos (menos 7-Zip) e filtros, mais b64encode. `archive_write_disk` (modo, datas, dono, flags, xattr, quarentena, AppleDouble, SECURE_*), `archive_read_disk`, `archive_match` | `tools/libarchive_mos_test.sh`: **677/677** no macOS arm64 (14/dez/2026), com a matriz formato × filtro nos quatro sentidos contra o `/usr/lib/libarchive.2.dylib` e com tar/zip/unzip/ditto/cpio/ar/compress/uuencode/zstd/bsdtar do host; 13 combinações puladas porque o libarchive do sistema não escreve lz4/b64encode/zstd. No Linux só compilou (não ligou nem rodou) |
 | libcompression | `userland/frameworks/libcompression/compression.c` | LZ4 no quadro `bv41` da Apple, stream em pedaços, retorno com dst pequeno igual ao do macOS | `tools/compression_mac_test.sh`: **208/208** contra o `/usr/lib/libcompression.dylib` |
 | DiskArbitration | `userland/libsystem/diskarb.c` | todos os símbolos do `.tbd`: variantes com bloco, Idle/DiskListComplete, `DACopyAllDiskDescriptions`, `DADissenterGetProcessID`, as constantes novas com os textos do macOS (lidos no DiskArbitration do host) | `tools/diskarb_test.sh`: **32/32** no host (CF e volumes falsos) |
 | NetFS | `userland/libsystem/netfs.c` | stub honesto: sem SMB/AFP/NFS/WebDAV no mOS, `NetFSMountURLSync/Async` devolvem ENOTSUP e não chamam o bloco; `NetFSGetSupportedSchemes` é a lista vazia | só compilação; o carregador passou a aceitar `NetFS.framework` (`kernel/compat/macho.c`) |
-| FSEvents | `userland/libsystem/fsevents_core.inc` | `FSEventStreamShow` (o estado do stream no stderr) | só compilação. O `tools/fseventstest.c` não compila no macOS (`st_mtim`), roda só no Linux |
+| FSEvents | `userland/libsystem/fsevents_core.inc` | `FSEventStreamShow` (o estado do stream no stderr) | `tools/fseventstest.c` **42** verificações, `tools/fsevents_kernel_test.sh` **23/23**, no macOS arm64 (14/dez/2026). Os três testes (com o do DiskArbitration) entraram no `tools/build.sh` |
 
-Ficam de fora, com falha explícita: os formatos 7z/rar/xar/iso9660/cab/lha/warc/mtree e os filtros
-zstd/compress/lzip/lzop/uu no libarchive, zip criptografado e `archive_seek_data`; os callbacks de aprovação,
+### Rodada de 14/dez/2026 no libarchive
+
+- **zstd** (`libarchive_zstd.inc`, RFC 8878 próprio, sem biblioteca de terceiros): leitura com FSE, Huffman,
+  offsets repetidos, quadros pulados (skippable), vários quadros seguidos e checksum XXH64; janela até 128 MiB,
+  sem dicionário. Escrita com um LZ77 simples (literais crus e tabelas FSE predefinidas): comprime, mas pouco
+  (texto de 2 097 138 bytes vira 702 165; o `zstd -1` do host dá 385 656). Medido: o mOS lê o que o `zstd` do host
+  escreve em `-1`, `-3`, `-9`, `-19`, `--fast=3`, `--no-check -5`, `-3 --long=24` e `-19 -B65536` sobre três
+  entradas, e o `zstd -d` do host lê o que o mOS escreve.
+- **compress (.Z)**, **uu/begin-base64** e **lzip** (`libarchive_filtros.inc`): leitura e escrita. O .Z foi
+  conferido com o `compress`/`uncompress` do host, inclusive um arquivo de 4 MB com 21 CLEARs; o uu com
+  `uuencode`/`uudecode` (os dois modos); o lzip só contra o libarchive do sistema (o host não tem `lzip`).
+- **7-Zip, só leitura** (`libarchive_7z.inc`): cabeçalho normal e comprimido, pastas sólidas com CRC por
+  subfluxo, nomes UTF-16, tempos, atributos com o modo Unix no alto, pastas, arquivos vazios e links simbólicos.
+  Métodos Copy, LZMA, LZMA2, Deflate e BZip2; os filtros BCJ (x86, PPC, IA64, ARM, ARMT, SPARC, ARM64) e Delta
+  vão pelo liblzma cru. Fonte buscável lê o cabeçalho com seek; pipe ou .7z dentro de outro filtro junta o fluxo
+  na memória. Medido: arquivos do `bsdtar` do host em store/deflate/bzip2/lzma1/lzma2, abertos pelo caminho e
+  por callback sem seek, e um byte trocado acusado pelo CRC. **Não exercitados**: BCJ e Delta (o `bsdtar` não os
+  escreve), cabeçalho não comprimido além do modo store, arquivos do 7-Zip/p7zip. PPMd, BCJ2 e AES falham com
+  mensagem.
+
+Ficam de fora, com falha explícita: os formatos rar/rar5/xar/iso9660/cab/lha/warc/mtree/shar e a escrita de
+7-Zip, os filtros lzop/lrzip/grzip/rpm/program no libarchive, zip criptografado e `archive_seek_data`; os callbacks de aprovação,
 peek e saída do DiskArbitration (não há `diskarbitrationd`, então ninguém pede aprovação); o probe e o FSKit
 (`DADiskProbeWithBlock`/`DADiskSetFSKitAdditions` devolvem `kDAReturnUnsupported`). As classes e o protocolo
 Swift do FSKit.framework (`FSUnaryFileSystem`, `FSVolume`...) não existem: um módulo FSKit precisa do

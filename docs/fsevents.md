@@ -41,5 +41,7 @@ O kernel registra cada mudança do VFS num journal (`kernel/lib/vfsevents.c`): i
 
 - `sh tools/fsevents_kernel_test.sh`: o ramo do mOS sobre o VFS e o journal reais do kernel (23 verificações:
   FileEvents, rename, xattr, exclusão, IgnoreSelf, MarkSelf, histórico, lacuna, modo pasta, latência, WatchRoot).
-- `gcc -std=c11 -O1 -DFSE_HOST tools/fseventstest.c -pthread`: o modo varredura no Linux (42).
+- `gcc -std=c11 -O1 -DFSE_HOST tools/fseventstest.c -pthread`: o modo varredura (42). Roda no Linux e, desde
+  14/dez/2026, no macOS (`_DARWIN_C_SOURCE` e `st_mtimespec`); 42 verificações no macOS arm64. Ele e o
+  `fsevents_kernel_test.sh` (23/23 no macOS arm64) rodam no `tools/build.sh`.
 - `tools/vfsmeta_test.c` cobre o journal no kernel (juntar, rename, árvore, mudo, lacuna, id no `.vfsmeta`).
