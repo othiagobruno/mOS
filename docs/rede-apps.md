@@ -275,5 +275,10 @@ página pagava DNS, TCP e (no https) o handshake TLS de novo. Agora:
   a requisição sai de novo, uma vez, numa conexão nova.
 
 Teste: `tools/http_keepalive_host.c` (37/37, no `tools/build.sh`), o `http.c` real contra um servidor falso que atende
-várias respostas por conexão. O `tools/http_url_longa_host.c` continua em 12/12. Não rodou no QEMU contra um servidor
-de verdade.
+várias respostas por conexão. O `tools/http_url_longa_host.c` continua em 12/12.
+
+No QEMU/TCG do Mac (build completo em `build/frentes/rede`, modo Live, rede do usuário do QEMU), dois `curl
+https://example.com/` seguidos no Terminal trazem a página inteira e o serial registra um handshake TLS só: o segundo
+pedido usou a conexão do pool. Depois de 25 s parado, o próximo `curl` abre conexão nova (TLS retomado por ticket) e o
+seguinte volta a reaproveitar. Não foi medido o ganho de tempo numa página com muitos recursos no Horizonte, nem o caso
+de o servidor fechar a conexão ociosa antes dos 20 s (esse caminho só tem o teste de host).
