@@ -203,9 +203,16 @@ static long p_get_q(id s, SEL c) { const prop_t *p = prop_of(s, c, 0); return p 
 static void p_set_q(id s, SEL c, long v) { const prop_t *p = prop_of(s, c, 1); if (p) st_put(s, p->key, cx_num_i(v)); }
 static int p_get_i(id s, SEL c) { return (int)p_get_q(s, c); }
 static void p_set_i(id s, SEL c, int v) { const prop_t *p = prop_of(s, c, 1); if (p) st_put(s, p->key, cx_num_i(v)); }
+/* as classes que este arquivo definiu (se outra parte do mOS já tinha a classe, vale a dela e nada é acrescentado) */
+static cx_class_t *g_mine[32];
+static int g_nmine;
+static int mine(cx_class_t *k) { for (int i = 0; i < g_nmine; i++) if (g_mine[i] == k) return 1; return 0; }
+static void add_i(cx_class_t *k, const char *sel, void *imp) { if (mine(k)) cx_add_method(k, sel, imp); }
+static void add_c(cx_class_t *k, const char *sel, void *imp) { if (mine(k)) cx_add_cmethod(k, sel, imp); }
 static void reg_props(void) {
     for (size_t i = 0; i < NPROPS; i++) {
         const prop_t *p = &PROPS[i];
+        if (!mine(p->k)) continue;
         char set[128];
         snprintf(set, sizeof set, "set%c%s:", p->key[0] >= 'a' && p->key[0] <= 'z' ? p->key[0] - 32 : p->key[0], p->key + 1);
         switch (p->type) {
@@ -441,84 +448,85 @@ void cx_netext_onda5_init(void) {
     };
     for (size_t i = 0; i < sizeof T / sizeof T[0]; i++) {
         if (cx_pb_def(T[i].c, T[i].m, T[i].name, T[i].super) != T[i].c) continue;   /* outra parte do mOS já tem */
+        g_mine[g_nmine++] = T[i].c;
         if (T[i].data) data_class(T[i].c, T[i].data == 2);
     }
     reg_props();
 
     /* NEAppRule */
-    cx_add_method(&NEAppRule_c, "initWithSigningIdentifier:", (void *)apprule_init1);
-    cx_add_method(&NEAppRule_c, "initWithSigningIdentifier:designatedRequirement:", (void *)apprule_init2);
-    cx_add_method(&NEAppRule_c, "matchSigningIdentifier", (void *)ro_obj);
-    cx_add_method(&NEAppRule_c, "matchDesignatedRequirement", (void *)ro_obj);
+    add_i(&NEAppRule_c, "initWithSigningIdentifier:", (void *)apprule_init1);
+    add_i(&NEAppRule_c, "initWithSigningIdentifier:designatedRequirement:", (void *)apprule_init2);
+    add_i(&NEAppRule_c, "matchSigningIdentifier", (void *)ro_obj);
+    add_i(&NEAppRule_c, "matchDesignatedRequirement", (void *)ro_obj);
     /* NEHotspotHS20Settings, NEHotspotEAPSettings */
-    cx_add_method(&NEHotspotHS20Settings_c, "initWithDomainName:roamingEnabled:", (void *)hs20_init);
-    cx_add_method(&NEHotspotHS20Settings_c, "domainName", (void *)ro_obj);
-    cx_add_method(&NEHotspotEAPSettings_c, "setIdentity:", (void *)eap_set_identity);
-    cx_add_method(&NEHotspotEAPSettings_c, "setTrustedServerCertificates:", (void *)eap_set_certs);
+    add_i(&NEHotspotHS20Settings_c, "initWithDomainName:roamingEnabled:", (void *)hs20_init);
+    add_i(&NEHotspotHS20Settings_c, "domainName", (void *)ro_obj);
+    add_i(&NEHotspotEAPSettings_c, "setIdentity:", (void *)eap_set_identity);
+    add_i(&NEHotspotEAPSettings_c, "setTrustedServerCertificates:", (void *)eap_set_certs);
     /* NEVPNIKEv2PPKConfiguration */
-    cx_add_method(&NEVPNIKEv2PPKConfiguration_c, "initWithIdentifier:keychainReference:", (void *)ppk_init);
-    cx_add_method(&NEVPNIKEv2PPKConfiguration_c, "identifier", (void *)ro_obj);
-    cx_add_method(&NEVPNIKEv2PPKConfiguration_c, "keychainReference", (void *)ro_obj);
+    add_i(&NEVPNIKEv2PPKConfiguration_c, "initWithIdentifier:keychainReference:", (void *)ppk_init);
+    add_i(&NEVPNIKEv2PPKConfiguration_c, "identifier", (void *)ro_obj);
+    add_i(&NEVPNIKEv2PPKConfiguration_c, "keychainReference", (void *)ro_obj);
     /* NEEthernetTunnelNetworkSettings: o endereço do túnel e o MTU são das superclasses, que no mOS não os guardam */
-    cx_add_method(&NEEthernetTunnelNetworkSettings_c, "initWithTunnelRemoteAddress:ethernetAddress:mtu:", (void *)eth_init);
-    cx_add_method(&NEEthernetTunnelNetworkSettings_c, "ethernetAddress", (void *)ro_obj);
+    add_i(&NEEthernetTunnelNetworkSettings_c, "initWithTunnelRemoteAddress:ethernetAddress:mtu:", (void *)eth_init);
+    add_i(&NEEthernetTunnelNetworkSettings_c, "ethernetAddress", (void *)ro_obj);
     if (!cx_lookup(NEEthernetTunnelNetworkSettings_c.super, sel_registerName("tunnelRemoteAddress")))
-        cx_add_method(&NEEthernetTunnelNetworkSettings_c, "tunnelRemoteAddress", (void *)ro_obj);
+        add_i(&NEEthernetTunnelNetworkSettings_c, "tunnelRemoteAddress", (void *)ro_obj);
     if (!cx_lookup(NEEthernetTunnelNetworkSettings_c.super, sel_registerName("MTU"))) {
-        cx_add_method(&NEEthernetTunnelNetworkSettings_c, "MTU", (void *)ro_obj);
-        cx_add_method(&NEEthernetTunnelNetworkSettings_c, "setMTU:", (void *)set_mtu);
+        add_i(&NEEthernetTunnelNetworkSettings_c, "MTU", (void *)ro_obj);
+        add_i(&NEEthernetTunnelNetworkSettings_c, "setMTU:", (void *)set_mtu);
     }
     /* fluxos, metadados, relatório: só leitura, preenchidos pelo sistema no macOS */
     static const char *const flow_props[] = {"request", "response", "parentURL", 0};
-    for (int i = 0; flow_props[i]; i++) cx_add_method(&NEFilterBrowserFlow_c, flow_props[i], (void *)ro_obj);
+    for (int i = 0; flow_props[i]; i++) add_i(&NEFilterBrowserFlow_c, flow_props[i], (void *)ro_obj);
     static const char *const meta_props[] = {"sourceAppUniqueIdentifier", "sourceAppSigningIdentifier", "sourceAppAuditToken",
                                              "filterFlowIdentifier", 0};
-    for (int i = 0; meta_props[i]; i++) cx_add_method(&NEFlowMetaData_c, meta_props[i], (void *)ro_obj);
-    cx_add_method(&NEFilterReport_c, "flow", (void *)ro_obj);
+    for (int i = 0; meta_props[i]; i++) add_i(&NEFlowMetaData_c, meta_props[i], (void *)ro_obj);
+    add_i(&NEFilterReport_c, "flow", (void *)ro_obj);
     static const char *const rep_props[] = {"action", "event", "bytesInboundCount", "bytesOutboundCount", 0};
-    for (int i = 0; rep_props[i]; i++) cx_add_method(&NEFilterReport_c, rep_props[i], (void *)ro_long);
-    cx_add_method(&NEAppPushProvider_c, "providerConfiguration", (void *)ro_obj);
+    for (int i = 0; rep_props[i]; i++) add_i(&NEFilterReport_c, rep_props[i], (void *)ro_long);
+    add_i(&NEAppPushProvider_c, "providerConfiguration", (void *)ro_obj);
     /* veredictos */
-    cx_add_cmethod(&NEFilterControlVerdict_c, "allowVerdictWithUpdateRules:", (void *)ctl_allow);
-    cx_add_cmethod(&NEFilterControlVerdict_c, "dropVerdictWithUpdateRules:", (void *)ctl_drop);
-    cx_add_cmethod(&NEFilterControlVerdict_c, "updateRules", (void *)ctl_update);
-    cx_add_cmethod(&NEFilterRemediationVerdict_c, "allowVerdict", (void *)rem_allow);
-    cx_add_cmethod(&NEFilterRemediationVerdict_c, "dropVerdict", (void *)rem_drop);
-    cx_add_cmethod(&NEFilterRemediationVerdict_c, "needRulesVerdict", (void *)rem_need);
+    add_c(&NEFilterControlVerdict_c, "allowVerdictWithUpdateRules:", (void *)ctl_allow);
+    add_c(&NEFilterControlVerdict_c, "dropVerdictWithUpdateRules:", (void *)ctl_drop);
+    add_c(&NEFilterControlVerdict_c, "updateRules", (void *)ctl_update);
+    add_c(&NEFilterRemediationVerdict_c, "allowVerdict", (void *)rem_allow);
+    add_c(&NEFilterRemediationVerdict_c, "dropVerdict", (void *)rem_drop);
+    add_c(&NEFilterRemediationVerdict_c, "needRulesVerdict", (void *)rem_need);
     cx_class_t *verdicts[] = {&NEFilterControlVerdict_c, &NEFilterRemediationVerdict_c};
     for (int i = 0; i < 2; i++) {
-        cx_add_method(verdicts[i], "description", (void *)v_description);
+        add_i(verdicts[i], "description", (void *)v_description);
         if (!cx_lookup(verdicts[i]->super, sel_registerName("shouldReport"))) {
-            cx_add_method(verdicts[i], "shouldReport", (void *)v_should_report);
-            cx_add_method(verdicts[i], "setShouldReport:", (void *)v_set_should_report);
+            add_i(verdicts[i], "shouldReport", (void *)v_should_report);
+            add_i(verdicts[i], "setShouldReport:", (void *)v_set_should_report);
         }
     }
     /* provedores de filtro */
-    cx_add_method(&NEFilterPacketProvider_c, "packetHandler", (void *)pkt_handler);
-    cx_add_method(&NEFilterPacketProvider_c, "setPacketHandler:", (void *)pkt_set_handler);
+    add_i(&NEFilterPacketProvider_c, "packetHandler", (void *)pkt_handler);
+    add_i(&NEFilterPacketProvider_c, "setPacketHandler:", (void *)pkt_set_handler);
     /* NERelayManager */
-    cx_add_cmethod(&NERelayManager_c, "sharedManager", (void *)relay_shared);
-    cx_add_cmethod(&NERelayManager_c, "loadAllManagersFromPreferencesWithCompletionHandler:", (void *)relay_load_all);
-    cx_add_method(&NERelayManager_c, "loadFromPreferencesWithCompletionHandler:", (void *)relay_load);
-    cx_add_method(&NERelayManager_c, "saveToPreferencesWithCompletionHandler:", (void *)relay_save);
-    cx_add_method(&NERelayManager_c, "removeFromPreferencesWithCompletionHandler:", (void *)relay_remove);
-    cx_add_method(&NERelayManager_c, "getLastClientErrors:completionHandler:", (void *)relay_last_errors);
+    add_c(&NERelayManager_c, "sharedManager", (void *)relay_shared);
+    add_c(&NERelayManager_c, "loadAllManagersFromPreferencesWithCompletionHandler:", (void *)relay_load_all);
+    add_i(&NERelayManager_c, "loadFromPreferencesWithCompletionHandler:", (void *)relay_load);
+    add_i(&NERelayManager_c, "saveToPreferencesWithCompletionHandler:", (void *)relay_save);
+    add_i(&NERelayManager_c, "removeFromPreferencesWithCompletionHandler:", (void *)relay_remove);
+    add_i(&NERelayManager_c, "getLastClientErrors:completionHandler:", (void *)relay_last_errors);
     /* NEAppPushManager */
-    cx_add_cmethod(&NEAppPushManager_c, "loadAllFromPreferencesWithCompletionHandler:", (void *)push_load_all);
-    cx_add_method(&NEAppPushManager_c, "loadFromPreferencesWithCompletionHandler:", (void *)push_load);
-    cx_add_method(&NEAppPushManager_c, "saveToPreferencesWithCompletionHandler:", (void *)push_save);
-    cx_add_method(&NEAppPushManager_c, "removeFromPreferencesWithCompletionHandler:", (void *)push_remove);
-    cx_add_method(&NEAppPushManager_c, "isActive", (void *)push_active);
+    add_c(&NEAppPushManager_c, "loadAllFromPreferencesWithCompletionHandler:", (void *)push_load_all);
+    add_i(&NEAppPushManager_c, "loadFromPreferencesWithCompletionHandler:", (void *)push_load);
+    add_i(&NEAppPushManager_c, "saveToPreferencesWithCompletionHandler:", (void *)push_save);
+    add_i(&NEAppPushManager_c, "removeFromPreferencesWithCompletionHandler:", (void *)push_remove);
+    add_i(&NEAppPushManager_c, "isActive", (void *)push_active);
     /* NEHotspotHelper */
-    cx_add_cmethod(&NEHotspotHelper_c, "registerWithOptions:queue:handler:", (void *)hh_register);
-    cx_add_cmethod(&NEHotspotHelper_c, "logoff:", (void *)hh_logoff);
-    cx_add_cmethod(&NEHotspotHelper_c, "supportedNetworkInterfaces", (void *)hh_interfaces);
-    cx_add_method(&NEHotspotHelperCommand_c, "commandType", (void *)ro_long);
-    cx_add_method(&NEHotspotHelperCommand_c, "network", (void *)ro_obj);
-    cx_add_method(&NEHotspotHelperCommand_c, "networkList", (void *)ro_obj);
-    cx_add_method(&NEHotspotHelperCommand_c, "createResponse:", (void *)cmd_response);
-    cx_add_method(&NEHotspotHelperResponse_c, "setNetwork:", (void *)resp_set_network);
-    cx_add_method(&NEHotspotHelperResponse_c, "setNetworkList:", (void *)resp_set_list);
+    add_c(&NEHotspotHelper_c, "registerWithOptions:queue:handler:", (void *)hh_register);
+    add_c(&NEHotspotHelper_c, "logoff:", (void *)hh_logoff);
+    add_c(&NEHotspotHelper_c, "supportedNetworkInterfaces", (void *)hh_interfaces);
+    add_i(&NEHotspotHelperCommand_c, "commandType", (void *)ro_long);
+    add_i(&NEHotspotHelperCommand_c, "network", (void *)ro_obj);
+    add_i(&NEHotspotHelperCommand_c, "networkList", (void *)ro_obj);
+    add_i(&NEHotspotHelperCommand_c, "createResponse:", (void *)cmd_response);
+    add_i(&NEHotspotHelperResponse_c, "setNetwork:", (void *)resp_set_network);
+    add_i(&NEHotspotHelperResponse_c, "setNetworkList:", (void *)resp_set_list);
     /* NEURLFilter */
-    cx_add_cmethod(&NEURLFilter_c, "verdictForURL:completionHandler:", (void *)urlf_verdict);
+    add_c(&NEURLFilter_c, "verdictForURL:completionHandler:", (void *)urlf_verdict);
 }

@@ -238,4 +238,5 @@ void cx_corpus_classes_init(void) {
     cx_add_method(&MLArrayBatchProvider_c, "count", (void *)vpn_status);
     /* classes_sdk_tab.c: as classes públicas do SDK da cauda dos frameworks pequenos (algumas herdam das daqui) */
     { extern void cx_sdk_tab_classes_init(void); cx_sdk_tab_classes_init(); }
+    { extern void cx_netext_onda5_init(void); cx_netext_onda5_init(); }   /* herdam por nome das classes NE acima */
 }
