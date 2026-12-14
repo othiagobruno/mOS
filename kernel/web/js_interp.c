@@ -1376,9 +1376,11 @@ static NOINL int exec_forin(jsnode *n, jsenv *env) {
     for (u32 i = 0; i < keys->alen; i++) {
         if (!js_tick_budget()) return -1;
         jsv k = keys->arr[i];
-        int has = js_has(obj, k);
-        if (has < 0) return -1;
-        if (!has) continue;
+        if (!jv_iscls(obj, CL_PROXY)) {   /* chave apagada durante o laço; no proxy, a lista do ownKeys vale (EnumerateObjectProperties) */
+            int has = js_has(obj, k);
+            if (has < 0) return -1;
+            if (!has) continue;
+        }
         int err;
         jsenv *be = iter_bind(n, env, k, &err);
         if (err) return -1;

@@ -77,7 +77,7 @@ enum {
     CL_OBJECT, CL_ARRAY, CL_FUNCTION, CL_NATIVE, CL_BOUND, CL_ERROR, CL_DATE, CL_REGEXP, CL_BOOLEAN, CL_NUMBER,
     CL_STRING, CL_SYMBOL, CL_ARGUMENTS, CL_PROMISE, CL_MAP, CL_SET, CL_ITER, CL_GEN, CL_BIGINT, CL_MODULE,
     CL_ARRAYBUFFER, CL_TYPED, CL_DATAVIEW, CL_NODE, CL_STYLE, CL_CLASSLIST,
-    CL_EVENT, CL_STORAGE, CL_LOCATION, CL_DATASET, CL_HOST, CL_INTL, CL_COUNT
+    CL_EVENT, CL_STORAGE, CL_LOCATION, CL_DATASET, CL_HOST, CL_INTL, CL_PROXY, CL_COUNT
 };
 enum { PF_ACCESSOR = 1, PF_NOENUM = 2, PF_RO = 4, PF_NOCONF = 8 };
 
@@ -114,6 +114,7 @@ typedef struct jsobj {
         struct { struct jsfunc *fi; struct jsenv *env; struct jsscript *script; struct jsobj *home; struct jsnode *cls; struct jsenv *cenv; } f;
         struct { jsnative fn; int magic; jsv data; jsv data2; } nat;
         struct { jsv target, bthis; struct jsobj *args; } bound;
+        struct { jsv target, handler; bool call, ctor; } px;   /* Proxy (js_proxy.c); revogado: ambos JS_NULL */
         struct { rxprog *prog; jsstr *src; jsstr *flags; } re;
         struct { int state; jsv value; struct jsobj *reactions; bool handled; } prom;
         struct { struct jsobj *keys, *vals; u32 n, live; } map;   /* Map/Set: vetores paralelos */
@@ -497,6 +498,29 @@ jsv    js_big_from_u64(u64 m, bool neg);           /* magnitude m com sinal */
 u64    js_big_to_u64(jsbig *b);                    /* módulo 2^64, complemento de dois */
 void   js_bigint_init(jsrealm *r);
 void   js_intl_init(jsrealm *r, jsobj *g);         /* Intl e os toLocale*String (js_intl.c) */
+/* Proxy (js_proxy.c): os métodos internos do objeto exótico; -1 = exceção, 0 = false, 1 = true */
+void   js_proxy_init(jsrealm *r, jsobj *g);
+jsv    js_proxy_get(jsobj *p, jsstr *k, jsv recv);
+int    js_proxy_set(jsobj *p, jsstr *k, jsv v, jsv recv);
+int    js_proxy_has(jsobj *p, jsstr *k);
+int    js_proxy_delete(jsobj *p, jsstr *k);
+jsobj *js_proxy_ownkeys(jsobj *p);                  /* NULL em exceção */
+jsv    js_proxy_getdesc(jsobj *p, jsstr *k);        /* descritor, undefined ou JS_EXC */
+int    js_proxy_defprop(jsobj *p, jsstr *k, jsv desc);
+jsv    js_proxy_getproto(jsobj *p);                 /* objeto, JS_NULL ou JS_EXC */
+int    js_proxy_setproto(jsobj *p, jsv proto);
+int    js_proxy_isext(jsobj *p);
+int    js_proxy_prevext(jsobj *p);
+jsv    js_proxy_call(jsobj *p, jsv thisv, int argc, jsv *argv);
+jsv    js_proxy_construct(jsobj *p, int argc, jsv *argv, jsv newtarget);
+/* operações genéricas que respeitam proxies (js_core.c e js_lib.c) */
+int    js_set_recv(jsv o, jsstr *k, jsv v, jsv recv);   /* [[Set]] com receptor: -1, 0 false, 1 true */
+jsobj *js_ownkeys_all(jsv o);                        /* [[OwnPropertyKeys]]: strings e depois símbolos; NULL em exceção */
+jsv    js_getowndesc(jsv o, jsstr *k);               /* [[GetOwnProperty]] como descritor JS */
+int    js_defown(jsv o, jsstr *k, jsv desc);         /* [[DefineOwnProperty]] a partir de um descritor JS */
+jsv    js_getproto_full(jsv o);                      /* [[GetPrototypeOf]] */
+int    js_setproto_full(jsv o, jsv proto);           /* [[SetPrototypeOf]] */
+int    js_prevext_full(jsv o);                       /* [[PreventExtensions]] */
 
 /* ============================================================ módulos ES (js_module.c) */
 jsv    js_dynamic_import(jsv spec);                 /* import(): Promise do namespace */

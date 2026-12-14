@@ -97,6 +97,7 @@ NATIVE(obj_keys) {
     jsobj *o = to_obj_arg(ARG(0));
     if (!o) return JS_EXC;
     jsobj *k = js_keylist(o, true, false);
+    if (js_pending()) return JS_EXC;
     int mode = self->u.nat.magic;
     if (mode == 0) return jv_obj(k);
     jsobj *out = js_newarr(0);
@@ -114,6 +115,7 @@ NATIVE(obj_getownnames) {
     jsobj *o = to_obj_arg(ARG(0));
     if (!o) return JS_EXC;
     jsobj *k = js_keylist(o, false, false);
+    if (js_pending()) return JS_EXC;
     if (o->cls == CL_ARRAY || o->cls == CL_ARGUMENTS) js_arr_push(k, jv_str(A[A_length]));
     return jv_obj(k);
 }
@@ -127,6 +129,7 @@ NATIVE(obj_assign) {
         jsv s = js_toobj(argv[i]);
         TRYV(s);
         jsobj *k = js_keylist(jv_o(s), true, false);
+        if (js_pending()) return JS_EXC;
         for (u32 j = 0; j < k->alen; j++) {
             jsv v = js_getk(s, jv_s(k->arr[j]));
             TRYV(v);
@@ -142,6 +145,31 @@ NATIVE(obj_freeze) {
     if (!jv_isobj(v)) return v;
     jsobj *o = jv_o(v);
     int mode = self->u.nat.magic;   /* 0 freeze, 1 seal, 2 preventExtensions */
+    if (o->cls == CL_PROXY) {   /* SetIntegrityLevel pelos métodos internos do proxy */
+        int r = js_proxy_prevext(o);
+        if (r < 0) return JS_EXC;
+        if (!r) return js_throw_err(E_TYPE, "Não foi possível impedir extensões do proxy");
+        if (mode == 2) return v;
+        jsobj *ks = js_proxy_ownkeys(o);
+        if (!ks) return JS_EXC;
+        for (u32 i = 0; i < ks->alen; i++) {
+            jsstr *k = jv_s(ks->arr[i]);
+            jsobj *nd = js_newobj(J.realm->p_object);
+            js_defprop(nd, A[A_configurable], JS_FALSE, 0);
+            if (mode == 0) {
+                jsv d = js_proxy_getdesc(o, k);
+                if (d == JS_EXC) return JS_EXC;
+                if (d == JS_UNDEF) continue;
+                int ha = js_has(d, jv_str(A[A_get])), hs = js_has(d, jv_str(A[A_set]));
+                if (ha < 0 || hs < 0) return JS_EXC;
+                if (!ha && !hs) js_defprop(nd, A[A_writable], JS_FALSE, 0);
+            }
+            int r2 = js_proxy_defprop(o, k, jv_obj(nd));
+            if (r2 < 0) return JS_EXC;
+            if (!r2) return js_throw_err(E_TYPE, "Não foi possível redefinir '%s' do proxy", k->d);
+        }
+        return v;
+    }
     o->noext = 1;
     if (mode == 0) o->frozen = 1;
     for (u32 i = 0; i < o->nprops; i++) {
@@ -157,6 +185,28 @@ NATIVE(obj_isfrozen) {
     int mode = self->u.nat.magic;
     if (!jv_isobj(v)) return mode == 2 ? JS_FALSE : JS_TRUE;
     jsobj *o = jv_o(v);
+    if (o->cls == CL_PROXY) {   /* TestIntegrityLevel */
+        int e = js_proxy_isext(o);
+        if (e < 0) return JS_EXC;
+        if (mode == 2) return jv_bool(e);
+        if (e) return JS_FALSE;
+        jsobj *ks = js_proxy_ownkeys(o);
+        if (!ks) return JS_EXC;
+        for (u32 i = 0; i < ks->alen; i++) {
+            jsv d = js_proxy_getdesc(o, jv_s(ks->arr[i]));
+            if (d == JS_EXC) return JS_EXC;
+            if (d == JS_UNDEF) continue;
+            jsv c = js_getk(d, A[A_configurable]);
+            if (c == JS_EXC) return JS_EXC;
+            if (js_truthy(c)) return JS_FALSE;
+            if (mode == 0) {
+                jsv w = js_getk(d, A[A_writable]);
+                if (w == JS_EXC) return JS_EXC;
+                if (js_truthy(w)) return JS_FALSE;
+            }
+        }
+        return JS_TRUE;
+    }
     if (mode == 2) return jv_bool(!o->noext);
     if (!o->noext) return JS_FALSE;
     if (mode == 0 && (o->cls == CL_ARRAY && o->alen && !o->frozen)) return JS_FALSE;
@@ -184,6 +234,7 @@ NATIVE(obj_getproto) {
     UNUSED_ARGS;
     jsv v = ARG(0);
     if (jv_isnullish(v)) return js_throw_err(E_TYPE, "Não é possível converter undefined ou null em objeto");
+    if (jv_iscls(v, CL_PROXY)) return js_proxy_getproto(jv_o(v));
     jsobj *p = js_getproto(v);
     return p ? jv_obj(p) : JS_NULL;
 }
@@ -193,9 +244,9 @@ NATIVE(obj_setproto) {
     jsv v = ARG(0), p = ARG(1);
     if (!jv_isobj(v)) return v;
     if (!jv_isobj(p) && p != JS_NULL) return js_throw_err(E_TYPE, "O protótipo deve ser um objeto ou null");
-    jsobj *np = p == JS_NULL ? NULL : jv_o(p);
-    for (jsobj *q = np; q; q = q->proto) if (q == jv_o(v)) return js_throw_err(E_TYPE, "Cadeia de protótipos cíclica");
-    jv_o(v)->proto = np;
+    int r = js_setproto_full(v, p);
+    if (r < 0) return JS_EXC;
+    if (!r) return js_throw_err(E_TYPE, "Não foi possível trocar o protótipo (objeto inextensível ou cadeia cíclica)");
     return v;
 }
 
@@ -245,6 +296,12 @@ NATIVE(obj_defprop) {
     if (!jv_isobj(o)) return js_throw_err(E_TYPE, "Object.defineProperty chamado em algo que não é objeto");
     jsstr *k = js_tokey(ARG(1));
     if (!k) return JS_EXC;
+    if (jv_iscls(o, CL_PROXY)) {
+        int r = js_proxy_defprop(jv_o(o), k, ARG(2));
+        if (r < 0) return JS_EXC;
+        if (!r) return js_throw_err(E_TYPE, "Não foi possível definir a propriedade '%s' do proxy", k->d);
+        return o;
+    }
     if (define_from_desc(jv_o(o), k, ARG(2)) < 0) return JS_EXC;
     return o;
 }
@@ -256,6 +313,12 @@ jsv obj_defprops_impl(jsv o, jsv props) {
     for (u32 i = 0; i < k->alen; i++) {
         jsv d = js_getk(ps, jv_s(k->arr[i]));
         TRYV(d);
+        if (jv_iscls(o, CL_PROXY)) {
+            int r = js_proxy_defprop(jv_o(o), jv_s(k->arr[i]), d);
+            if (r < 0) return JS_EXC;
+            if (!r) return js_throw_err(E_TYPE, "Não foi possível definir a propriedade '%s' do proxy", jv_s(k->arr[i])->d);
+            continue;
+        }
         if (define_from_desc(jv_o(o), jv_s(k->arr[i]), d) < 0) return JS_EXC;
     }
     return o;
@@ -274,6 +337,10 @@ NATIVE(obj_getdesc) {
     if (!o) return JS_EXC;
     jsstr *k = js_tokey(ARG(1));
     if (!k) return JS_EXC;
+    return js_getowndesc(jv_obj(o), k);
+}
+
+static jsv ordinary_desc(jsobj *o, jsstr *k) {
     jsobj *d = js_newobj(J.realm->p_object);
     u32 idx;
     if ((o->cls == CL_ARRAY || o->cls == CL_ARGUMENTS) && js_str_isindex(k, &idx)) {
@@ -353,6 +420,7 @@ NATIVE(obj_hasown) {
     if (!o) return JS_EXC;
     jsstr *k = js_tokey(ARG(1));
     if (!k) return JS_EXC;
+    if (o->cls == CL_PROXY) { jsv d = js_proxy_getdesc(o, k); TRYV(d); return jv_bool(d != JS_UNDEF); }
     return jv_bool(own_has(o, k));
 }
 
@@ -362,6 +430,7 @@ NATIVE(objp_hasown) {
     if (!k) return JS_EXC;
     jsobj *o = to_obj_arg(thisv);
     if (!o) return JS_EXC;
+    if (o->cls == CL_PROXY) { jsv d = js_proxy_getdesc(o, k); TRYV(d); return jv_bool(d != JS_UNDEF); }
     return jv_bool(own_has(o, k));
 }
 
@@ -379,6 +448,14 @@ NATIVE(objp_propenum) {
     if (!k) return JS_EXC;
     jsobj *o = to_obj_arg(thisv);
     if (!o) return JS_EXC;
+    if (o->cls == CL_PROXY) {
+        jsv d = js_proxy_getdesc(o, k);
+        TRYV(d);
+        if (d == JS_UNDEF) return JS_FALSE;
+        jsv e = js_getk(d, A[A_enumerable]);
+        TRYV(e);
+        return jv_bool(js_truthy(e));
+    }
     jsprop *p = js_ownprop(o, k);
     if (p) return jv_bool(!(p->flags & PF_NOENUM));
     return jv_bool(own_has(o, k) && !js_str_eq(k, A[A_length]));
@@ -394,6 +471,7 @@ NATIVE(objp_tostring) {
     TRYV(tag);
     if (jv_isstr(tag)) return jv_str(js_str_fmt("[object %s]", jv_s(tag)->d));
     const char *t = "Object";
+    if (jv_iscls(o, CL_PROXY)) t = js_isarray(o) ? "Array" : jv_o(o)->u.px.call ? "Function" : "Object";
     switch (jv_o(o)->cls) {
     case CL_ARRAY: t = "Array"; break;
     case CL_FUNCTION: case CL_NATIVE: case CL_BOUND: t = "Function"; break;
@@ -2025,6 +2103,11 @@ static jsobj *mkproto(jsobj *proto) { return js_newobj(proto); }
 
 static jsobj *own_symbols(jsobj *o) {
     jsobj *out = js_newarr(0);
+    if (o->cls == CL_PROXY) {
+        jsobj *ks = js_proxy_ownkeys(o);
+        if (ks) for (u32 i = 0; i < ks->alen; i++) if (jv_s(ks->arr[i])->sym) js_arr_push(out, ks->arr[i]);
+        return out;
+    }
     for (u32 i = 0; i < o->nprops; i++) if (o->props[i].k->sym) js_arr_push(out, jv_str(o->props[i].k));
     return out;
 }
@@ -2033,7 +2116,9 @@ NATIVE(obj_getownsyms) {
     UNUSED_ARGS;
     jsobj *o = to_obj_arg(ARG(0));
     if (!o) return JS_EXC;
-    return jv_obj(own_symbols(o));
+    jsobj *r = own_symbols(o);
+    if (js_pending()) return JS_EXC;
+    return jv_obj(r);
 }
 
 static jsobj *refl_target(jsv v, const char *fn) {
@@ -2078,11 +2163,9 @@ NATIVE(refl_defprop) {
     if (!o) return JS_EXC;
     jsstr *k = js_tokey(ARG(1));
     if (!k) return JS_EXC;
-    if (o->noext && !js_ownprop(o, k)) return JS_FALSE;
-    jsprop *p = js_ownprop(o, k);
-    if (p && (p->flags & PF_NOCONF) && (p->flags & PF_RO)) return JS_FALSE;
-    if (define_from_desc(o, k, ARG(2)) < 0) return JS_EXC;
-    return JS_TRUE;
+    int r = js_defown(ARG(0), k, ARG(2));
+    if (r < 0) return JS_EXC;
+    return jv_bool(r);
 }
 
 NATIVE(refl_delete) {
@@ -2109,9 +2192,8 @@ NATIVE(refl_getdesc) {
 
 NATIVE(refl_getproto) {
     UNUSED_ARGS;
-    jsobj *o = refl_target(ARG(0), "getPrototypeOf");
-    if (!o) return JS_EXC;
-    return o->proto ? jv_obj(o->proto) : JS_NULL;
+    if (!refl_target(ARG(0), "getPrototypeOf")) return JS_EXC;
+    return js_getproto_full(ARG(0));
 }
 
 NATIVE(refl_has) {
@@ -2126,27 +2208,24 @@ NATIVE(refl_isext) {
     UNUSED_ARGS;
     jsobj *o = refl_target(ARG(0), "isExtensible");
     if (!o) return JS_EXC;
+    if (o->cls == CL_PROXY) { int r = js_proxy_isext(o); if (r < 0) return JS_EXC; return jv_bool(r); }
     return jv_bool(!o->noext);
 }
 
 /* [[OwnPropertyKeys]]: índices, depois nomes em ordem de criação, depois símbolos (ECMA-262 10.1.11.1) */
 NATIVE(refl_ownkeys) {
     UNUSED_ARGS;
-    jsobj *o = refl_target(ARG(0), "ownKeys");
-    if (!o) return JS_EXC;
-    jsobj *k = js_keylist(o, false, false);
-    if (o->cls == CL_ARRAY || o->cls == CL_ARGUMENTS) js_arr_push(k, jv_str(A[A_length]));
-    jsobj *s = own_symbols(o);
-    for (u32 i = 0; i < s->alen; i++) js_arr_push(k, s->arr[i]);
-    return jv_obj(k);
+    if (!refl_target(ARG(0), "ownKeys")) return JS_EXC;
+    jsobj *k = js_ownkeys_all(ARG(0));
+    return k ? jv_obj(k) : JS_EXC;
 }
 
 NATIVE(refl_prevext) {
     UNUSED_ARGS;
-    jsobj *o = refl_target(ARG(0), "preventExtensions");
-    if (!o) return JS_EXC;
-    o->noext = 1;
-    return JS_TRUE;
+    if (!refl_target(ARG(0), "preventExtensions")) return JS_EXC;
+    int r = js_prevext_full(ARG(0));
+    if (r < 0) return JS_EXC;
+    return jv_bool(r);
 }
 
 NATIVE(refl_set) {
@@ -2156,40 +2235,81 @@ NATIVE(refl_set) {
     jsstr *k = js_tokey(ARG(1));
     if (!k) return JS_EXC;
     jsv recv = argc > 3 ? argv[3] : ARG(0);
-    /* propriedade de dados só de leitura na cadeia, ou objeto congelado/inextensível: false, sem exceção */
-    for (jsobj *q = o; q; q = q->proto) {
-        jsprop *p = js_ownprop(q, k);
-        if (!p) continue;
-        if (p->flags & PF_ACCESSOR) {
-            if (p->set == JS_HOLE || p->set == JS_UNDEF) return JS_FALSE;
-            jsv a[1] = {ARG(2)};
-            if (js_call(p->set, recv, 1, a) == JS_EXC) return JS_EXC;
-            return JS_TRUE;
-        }
-        if ((p->flags & PF_RO) || q->frozen) return JS_FALSE;
-        break;
-    }
-    if (!jv_isobj(recv)) return JS_FALSE;
-    jsobj *ro = jv_o(recv);
-    if (ro->frozen || (ro->noext && !js_ownprop(ro, k))) return JS_FALSE;
-    jsprop *rp = js_ownprop(ro, k);
-    if (rp && ((rp->flags & PF_ACCESSOR) || (rp->flags & PF_RO))) return JS_FALSE;
-    if (js_setk(recv, k, ARG(2)) < 0) return JS_EXC;
-    return JS_TRUE;
+    int r = js_set_recv(ARG(0), k, ARG(2), recv);
+    if (r < 0) return JS_EXC;
+    return jv_bool(r);
 }
 
 NATIVE(refl_setproto) {
     UNUSED_ARGS;
-    jsobj *o = refl_target(ARG(0), "setPrototypeOf");
-    if (!o) return JS_EXC;
+    if (!refl_target(ARG(0), "setPrototypeOf")) return JS_EXC;
     jsv p = ARG(1);
     if (!jv_isobj(p) && p != JS_NULL) return js_throw_err(E_TYPE, "O protótipo deve ser um objeto ou null");
+    int r = js_setproto_full(ARG(0), p);
+    if (r < 0) return JS_EXC;
+    return jv_bool(r);
+}
+
+/* ---- operações genéricas que respeitam proxies (declaradas em js_int.h) ---- */
+jsv js_getowndesc(jsv o, jsstr *k) {
+    if (!jv_isobj(o)) return JS_UNDEF;
+    if (jv_o(o)->cls == CL_PROXY) return js_proxy_getdesc(jv_o(o), k);
+    return ordinary_desc(jv_o(o), k);
+}
+
+int js_defown(jsv ov, jsstr *k, jsv desc) {
+    if (!jv_isobj(ov)) return 0;
+    jsobj *o = jv_o(ov);
+    if (o->cls == CL_PROXY) return js_proxy_defprop(o, k, desc);
+    jsprop *p = js_ownprop(o, k);
+    if (o->noext && !p) {
+        u32 idx;
+        if (!((o->cls == CL_ARRAY || o->cls == CL_ARGUMENTS) && js_str_isindex(k, &idx) && idx < o->alen)) return 0;
+    }
+    if (p && (p->flags & PF_NOCONF) && (p->flags & PF_RO)) return 0;
+    return define_from_desc(o, k, desc) < 0 ? -1 : 1;
+}
+
+jsobj *js_ownkeys_all(jsv ov) {
+    if (!jv_isobj(ov)) return js_newarr(0);
+    jsobj *o = jv_o(ov);
+    if (o->cls == CL_PROXY) return js_proxy_ownkeys(o);
+    jsobj *k = js_keylist(o, false, false);
+    if (js_pending()) return NULL;
+    if (o->cls == CL_ARRAY || o->cls == CL_ARGUMENTS) js_arr_push(k, jv_str(A[A_length]));
+    jsobj *s = own_symbols(o);
+    for (u32 i = 0; i < s->alen; i++) js_arr_push(k, s->arr[i]);
+    return k;
+}
+
+jsv js_getproto_full(jsv ov) {
+    if (!jv_isobj(ov)) return JS_NULL;
+    jsobj *o = jv_o(ov);
+    if (o->cls == CL_PROXY) return js_proxy_getproto(o);
+    return o->proto ? jv_obj(o->proto) : JS_NULL;
+}
+
+int js_setproto_full(jsv ov, jsv p) {
+    if (!jv_isobj(ov)) return 0;
+    jsobj *o = jv_o(ov);
+    if (o->cls == CL_PROXY) return js_proxy_setproto(o, p);
     jsobj *np = p == JS_NULL ? NULL : jv_o(p);
-    if (np == o->proto) return JS_TRUE;
-    if (o->noext) return JS_FALSE;
-    for (jsobj *q = np; q; q = q->proto) if (q == o) return JS_FALSE;
+    if (np == o->proto) return 1;
+    if (o->noext) return 0;
+    for (jsobj *q = np; q; q = q->proto) {
+        if (q == o) return 0;
+        if (q->cls == CL_PROXY) break;   /* a cadeia segue pelo [[GetPrototypeOf]] do proxy (10.1.2.1, passo 8.c.i) */
+    }
     o->proto = np;
-    return JS_TRUE;
+    return 1;
+}
+
+int js_prevext_full(jsv ov) {
+    if (!jv_isobj(ov)) return 0;
+    jsobj *o = jv_o(ov);
+    if (o->cls == CL_PROXY) return js_proxy_prevext(o);
+    o->noext = 1;
+    return 1;
 }
 
 static void reflect_init(jsrealm *r, jsobj *g) {
@@ -2514,6 +2634,7 @@ void js_lib_init(jsrealm *r) {
     js_lib2_init(r);
     js_typed_init(r);
     reflect_init(r, g);
+    js_proxy_init(r, g);
     js_intl_init(r, g);
     js_bigint_init(r);
 }
