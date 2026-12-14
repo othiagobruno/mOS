@@ -3193,7 +3193,12 @@ static bool macho_load_locked(process_t *p, const u8 *img, usize len, const char
     if (full) argc = p->spawn_argc;
     else { av[0] = p->path; argc += split_args(arg, av + 1, 62, argstore, 4096); }
     u64 *uargv = kmalloc(sizeof(u64) * (usize)(argc > 0 ? argc : 1));
-    int envc = p->spawn_envc > 0 && p->spawn_env ? p->spawn_envc : 8;
+    /* MACHO_ENV_PADRAO = número de entradas do envs[] abaixo (o _Static_assert confere). O uenv e o soff são
+     * medidos por ele antes de o envs existir; com uma variável a mais no envs e o número velho, o laço do uenv
+     * escrevia uma entrada depois do bloco e sobrescrevia o cabeçalho do bloco vizinho do heap (pânico no kfree
+     * do link_keep ao abrir o VS Code arm64, 3d2b9ad1). */
+    enum { MACHO_ENV_PADRAO = 8 };
+    int envc = p->spawn_envc > 0 && p->spawn_env ? p->spawn_envc : MACHO_ENV_PADRAO;
     u64 *uenv = kmalloc(sizeof(u64) * (usize)envc);
     u64 uapple[2];
     bool args_ok = uargv && uenv;
@@ -3230,6 +3235,7 @@ static bool macho_load_locked(process_t *p, const u8 *img, usize len, const char
                           "LANG=pt_BR.UTF-8",
 #endif
                           pwd, shell_env};
+    _Static_assert(ARRAY_LEN(envs) == MACHO_ENV_PADRAO, "envs[] e MACHO_ENV_PADRAO divergem: o uenv sai pequeno");
     bool own_env = p->spawn_envc > 0 && p->spawn_env;
     int nenv = own_env ? envc : (int)ARRAY_LEN(envs);
     for (int i = 0; args_ok && i < nenv; i++) {

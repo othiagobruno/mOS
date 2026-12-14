@@ -669,6 +669,19 @@ Rodada 4 (14 dez. 2026, noite, frente vscode-spin; QEMU/TCG, harness `--nome vsc
   base+0x151530)` e depois falta de proteção geral e falta de página no `kmalloc` da tela de pânico. Base+0x151530 é o
   laço do `link_keep` (`kernel/compat/macho.c`) que solta os nomes de `K->missing` (os seis `DeveloperToolsSupport`
   ausentes). É corrupção do heap do kernel, não isolada (anotada no quadro, linha vscode-spin). Por isso a rodada 4 usou a imagem da rodada 3.
+- Causa do pânico (frente linkkeep, 14 dez. 2026): o `3d2b9ad1` pôs `"ELECTRON_ENABLE_LOGGING=1"` no `envs[]` do
+  `macho_load_locked` (`kernel/compat/macho.c`), que ficou com 9 entradas, mas o `envc` padrão continuou 8. O
+  `uenv = kmalloc(8 * envc)` sai com 64 bytes e o laço `uenv[i]` (até `nenv = ARRAY_LEN(envs)`) grava a 9ª entrada em
+  cima do cabeçalho do bloco vizinho do heap; o `kfree` seguinte desse vizinho (o `link_keep`) pega o lixo. O `a61faa18`
+  já tinha tirado a variável, mas não estava no `357b8921`. O kernel agora mede o `envc` por `MACHO_ENV_PADRAO`, com um
+  `_Static_assert` contra o `ARRAY_LEN(envs)`; uma cópia com uma variável a mais não compila (conferido).
+  Medido no QEMU/TCG, harness `--nome linkkeep`, `--smp 2 --mem 4096`, ESP do build de `357b8921` com o kernel do
+  `build-rapido` e o `apps.img` de `build/frentes/compat/out/vm-vscode`: com a correção, o VS Code passou de "processo
+  arm64 pelo tradutor", fez os dois `dlopen` do `libicucore` e subiu o `notifyd`, sem exceção, nas 2 de 2 tentativas
+  (~2,5 min cada; o app não abriu janela nesse tempo, nem era o alvo). Controle: o mesmo kernel com o `envs[]` de 9
+  entradas e o `envc` 8 deu `kfree: ponteiro inválido ... magic 4474666977736269` (texto "ibswiftD") e pânico por
+  proteção geral, 1 de 1. Smoke do `mosctl` na mesma VM: 49 ok, 1 ok-sem-janela (`captura`) e 1 sem janela
+  (`instalador`), não investigado. Não rodado: o build completo e o VS Code até a janela.
 
 **Fatias de compatibilidade do SwiftUI rodadas na VM** (14 dez. 2026). `userland/tests-swiftobjc/swiftui-compat` é
 ligado no macOS por `tools/test-swiftui-compat.sh` contra o SwiftUI.framework de um build. Cobre:
