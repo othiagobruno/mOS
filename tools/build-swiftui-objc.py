@@ -459,6 +459,17 @@ COMPUTE_PATCHES = [
 ]
 
 CORE_PATCHES = [
+    # A observação (@Observable) de um body avaliado no grafo do App (AppGraph, não ViewGraph) caía no
+    # `GraphHost.currentHost as! ViewGraph` do ViewGraph.current ("Could not cast ... AppGraph to ViewGraph").
+    # A mutação só precisa de um GraphHost para o asyncTransaction, que é do GraphHost.
+    ('Data/Observation/ObservationUtils.swift',
+     '    let weakViewGraph = WeakUncheckedSendable(ViewGraph.current)\n',
+     '    let weakViewGraph = WeakUncheckedSendable(GraphHost.currentHost)   // mOS: o body de um App (AppGraph) também observa\n'),
+    # Binding é @frozen no SwiftUICore da Apple: o app compila o leiaute (transaction, location, _value) e copia o
+    # valor direto (initializeWithCopy inline). Sem @frozen, o leiaute do mOS é resiliente e a cópia lê lixo.
+    ('Data/Binding/Binding.swift',
+     '@dynamicMemberLookup\npublic struct Binding<Value> {\n',
+     '@dynamicMemberLookup\n@frozen // mOS: @frozen como no SDK\npublic struct Binding<Value> {\n'),
     # IDView: substituído por inteiro em SwiftUI/Replace/OpenSwiftUICore/View/DynamicView/IDView.swift (o conteúdo de
     # um `.id(...)` ganha por trás a sonda _MOSScrollIDProbe, Core/MOSScrollTargets.swift, que anota o quadro no
     # registro do ScrollViewReader e no global MOSIDFrames, Core/MOSIDFrames.swift); por isso não há remendo dele aqui
