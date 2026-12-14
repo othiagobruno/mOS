@@ -2619,6 +2619,76 @@ static int s_sha1h(T *t, a64_u32 w) {
     s_wsc_rax(t, d);
     return 1;
 }
+/* SHA1SU1: T = {Vd0^Vn1, Vd1^Vn2, Vd2^Vn3, Vd3}; r[e] = rol(T[e], 1), r[3] ^= rol(T[0], 2) */
+static int s_sha1su1(T *t, a64_u32 w) {
+    if ((w & 0xFFFFFC00) != 0x5E281800) return 0;
+    int n = (int)BITS(w, 9, 5), d = (int)(w & 31);
+    sha_spill(t);
+    int r[4] = { X8, X9, X10, X11 };
+    for (int e = 0; e < 4; e++) {
+        x_mov_rm(B, 0, r[e], VOE(d, e * 4));
+        if (e < 3) x_alu_rm(B, 0, A_XOR, r[e], VOE(n, (e + 1) * 4));
+    }
+    x_mov_rr(B, 0, XAX, X8);
+    x_shift_ri(B, 0, S_ROL, XAX, 2);
+    for (int e = 0; e < 4; e++) x_shift_ri(B, 0, S_ROL, r[e], 1);
+    x_alu_rr(B, 0, A_XOR, X11, XAX);
+    for (int e = 0; e < 4; e++) x_mov_mr(B, 0, VOE(d, e * 4), r[e]);
+    return 1;
+}
+/* SHA1C / SHA1P / SHA1M (X = Qd, Y = Sn, W = Vm) e SHA1SU0. Nas quatro rodadas o ROL(Y:X, 32) é só
+ * troca de nomes: os cinco valores ficam em r8..r11 e rsi e o papel de cada um gira na tradução. */
+static int s_sha1_3(T *t, a64_u32 w) {
+    a64_u32 top = w & 0xFFE0FC00;
+    if (top != 0x5E000000 && top != 0x5E001000 && top != 0x5E002000 && top != 0x5E003000) return 0;
+    int op = (int)BITS(w, 14, 12), n = (int)BITS(w, 9, 5), m = (int)BITS(w, 20, 16), d = (int)(w & 31);
+    if (op == 3) {                                /* SHA1SU0: {Xd1 ^ Xd0 ^ W0, Yn0 ^ Xd1 ^ W1} */
+        fl_clobber(t);
+        x_mov_rm(B, 1, XAX, VOE(d, 8));
+        x_mov_rr(B, 1, XDX, XAX);
+        x_alu_rm(B, 1, A_XOR, XAX, VO(d));
+        x_alu_rm(B, 1, A_XOR, XAX, VO(m));
+        x_alu_rm(B, 1, A_XOR, XDX, VO(n));
+        x_alu_rm(B, 1, A_XOR, XDX, VOE(m, 8));
+        x_mov_mr(B, 1, VO(d), XAX);
+        x_mov_mr(B, 1, VOE(d, 8), XDX);
+        return 1;
+    }
+    sha_spill(t);
+    int r[5] = { X8, X9, X10, X11, XSI };         /* X0 X1 X2 X3 Y */
+    for (int e = 0; e < 4; e++) x_mov_rm(B, 0, r[e], VOE(d, e * 4));
+    x_mov_rm(B, 0, XSI, VO(n));
+    for (int e = 0; e < 4; e++) {
+        int x0 = r[0], x1 = r[1], x2 = r[2], x3 = r[3], y = r[4];
+        if (op == 0) {                            /* choose(x1, x2, x3) = ((x2 ^ x3) & x1) ^ x3 */
+            x_mov_rr(B, 0, XDX, x2);
+            x_alu_rr(B, 0, A_XOR, XDX, x3);
+            x_alu_rr(B, 0, A_AND, XDX, x1);
+            x_alu_rr(B, 0, A_XOR, XDX, x3);
+        } else if (op == 1) {                     /* parity */
+            x_mov_rr(B, 0, XDX, x1);
+            x_alu_rr(B, 0, A_XOR, XDX, x2);
+            x_alu_rr(B, 0, A_XOR, XDX, x3);
+        } else {                                  /* majority(x1, x2, x3) = (x1 & x2) | ((x1 | x2) & x3) */
+            x_mov_rr(B, 0, XDX, x1);
+            x_alu_rr(B, 0, A_AND, XDX, x2);
+            x_mov_rr(B, 0, XCX, x1);
+            x_alu_rr(B, 0, A_OR, XCX, x2);
+            x_alu_rr(B, 0, A_AND, XCX, x3);
+            x_alu_rr(B, 0, A_OR, XDX, XCX);
+        }
+        x_alu_rr(B, 0, A_ADD, y, XDX);
+        x_mov_rr(B, 0, XAX, x0);
+        x_shift_ri(B, 0, S_ROL, XAX, 5);
+        x_alu_rr(B, 0, A_ADD, y, XAX);
+        x_alu_rm(B, 0, A_ADD, y, VOE(m, e * 4));
+        x_shift_ri(B, 0, S_ROL, x1, 30);
+        /* <Y, X> = ROL(Y : X, 32): X = {Y, X0, X1, X2}, Y = X3 */
+        r[0] = y; r[1] = x0; r[2] = x1; r[3] = x2; r[4] = x3;
+    }
+    for (int e = 0; e < 4; e++) x_mov_mr(B, 0, VOE(d, e * 4), r[e]);
+    return 1;
+}
 static int s_aes(T *t, a64_u32 w) {
     int op = (int)BITS(w, 16, 12), n = (int)BITS(w, 9, 5), d = (int)(w & 31);
     if (!jit_g.aes || op < 4 || op > 7) return 0;
@@ -3392,6 +3462,9 @@ static int tr_simd(T *t, a64_u32 w) {
         return 1;
     }
     if (op0 == 0xC) return s_crypto_c(t, w);
+    if ((w & 0xFF000000) == 0x5E000000 &&            /* SHA1/SHA256 de 3 e de 2 registradores (op0 = 0101) */
+        (s_sha1_3(t, w) || s_sha256h(t, w) || s_sha1h(t, w) || s_sha1su1(t, w) || s_sha256su0(t, w)))
+        return 1;
     if ((op0 & 1) && !(op0 & 8)) return (op0 & 4) ? s_scalar_simd(t, w) : 0; /* escalar AdvSIMD */
     if (op0 & 8) return 0;
     if (BIT(w, 24)) {
