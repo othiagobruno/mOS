@@ -473,7 +473,7 @@ Medido, no macOS (host arm64, Apple clang):
   **37 ok, 0 falhas**, com 4 casos novos (`CGPathIntersectsRect`, `CreateCopyWithOrientation`, as 8 matrizes de
   orientação, `Set/Get/CopyProperty`).
 - `coregraphics.c`, `cg_pathbool.c`, `coretext.c` e `ct_shape.c` compilados com as flags x86_64 freestanding e com as
-  arm64 do `tools/build-libsystem-arm64.sh`, sem erro; `nm` mostra os 13 nomes novos.
+  arm64 do `tools/build-libsystem-arm64.sh`, sem erro; `nm` mostra os 11 nomes novos (8 do CGImage, `CGPathIntersectsRect` e as 2 SPI de Core Text).
 
 **Não rodados**: o build completo, o QEMU, o `machocheck` e o `coretext_host` (que só liga em Linux ELF). As duas SPI de
 Core Text foram testadas pelo motor (`ct_shape.c`), não pela cola com o CTFont do kernel.
