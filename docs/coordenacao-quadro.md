@@ -19,15 +19,16 @@ As regras estão em [coordenacao-sessoes.md](coordenacao-sessoes.md). Pegue a su
 
 ## Trabalho fora da main (a migrar)
 
-Em 2026-12-13, todos os branches `claude/*` já estavam na main. O `claude/pend-integracao` entrou no `12fad1ef`. Estes worktrees antigos ainda têm mudanças **sem commit**. O dono commita no branch dele e avisa a coordenadora, que leva para a main:
+Em 2026-12-13, todos os branches `claude/*` já estavam na main. O `claude/pend-integracao` entrou no `12fad1ef`. A coordenadora removeu, depois de cada dono confirmar, os worktrees `wf_1513732a-*` (com os branches `claude/pend-*` e `worktree-wf_*`), `mOS-integracao`, `mOS-build-onda1`, `mOS-swiftui`, `mOS-rede` e `mOS-dns`.
+
+Sobram estes worktrees, com mudanças **sem commit** e sem dono identificado. Se for seu, commite no branch dele e avise a coordenadora:
 
 | Worktree | Branch | Arquivos sujos |
 |---|---|---|
 | `../mOS-openbot` | `claude/openbot-100` | 11 (kernel/proc, macho.c, syscall.h, libsystem) |
 | `../mOS-compat` | `claude/compat-apps-terceiros` | 4 (macho.c, process.c, `tools/kernel-rapido.sh`) |
 | `../mOS-vsc` | `claude/vscode-claude` | 2 (`kernel/fs/dfs.c`, `pcache.c`) |
-| `../mOS-build-onda1` | (detached) | só cópias para build da frente cobertura; nada a migrar, a frente passou a compilar no checkout principal |
-| `scratchpad/hzwt` | (detached) | `kernel/apps/horizonte.c` |
+| `scratchpad/hzwt` | (detached) | `kernel/apps/horizonte.c` (navegador?) |
 
 ## Pedidos
 
