@@ -19,21 +19,41 @@ cada script diz), sem o kernel.
 
 ## O que falta (ordem de trabalho)
 
-1. **Locale de verdade.** Hoje `newlocale` ignora o nome e devolve sempre o "C"/UTF-8 (`posixmore.c`); todos os `*_l`
-   (`strtod_l`, `strftime_l`, `strcoll_l`, `localeconv_l`, `__maskrune_l`…) jogam o locale fora. A libc++ do disco usa
-   esses `*_l` para `std::locale("pt_BR.UTF-8")`, `num_put`, `money_put`, `time_put`, `collate`. Plano: tabelas
-   LC_NUMERIC/LC_MONETARY/LC_TIME/LC_COLLATE/LC_MESSAGES por locale (dados do CLDR, licença Unicode), `setlocale`/
-   `newlocale`/`uselocale` por thread, `querylocale`, `localeconv` com os dados certos, `nl_langinfo`.
+1. **Locale de verdade.** **Parte feita** (14 dez. 2026): `userland/libsystem/libc_locale.c` com `setlocale` por
+   categoria, `localeconv`, `nl_langinfo`, `newlocale`/`duplocale`/`freelocale`/`uselocale` (por thread, no slot 10
+   do TSD como o `__PTK_LIBC_LOCALE_KEY` do macOS)/`querylocale`, `localeconv_l` e `nl_langinfo_l`. Os dados
+   (LC_NUMERIC, LC_MONETARY, LC_TIME, LC_MESSAGES) dos 82 locales UTF-8 do macOS ficam em `libc_locale_tab.inc`,
+   gerado por `tools/gen-locale-tab.c` no Mac. O processo começa em "C" (antes começava em "pt_BR.UTF-8", com a vírgula
+   decimal no `localeconv` sem ninguém chamar `setlocale`). Segue o macOS em: `setlocale(cat, "")` (LC_ALL, depois
+   LC_<cat>, depois LANG), nome composto `a/b/c/d/e/f` de ida e volta, nome desconhecido devolve NULL sem mudar nada,
+   nome sem caixa (`pt_br.utf-8`), `CODESET` como foi escrito no nome, base NULL de `newlocale`/`duplocale` = locale da
+   thread. `tools/locale_hosttest.sh` (no `build.sh`, só macOS): **149912/149912** no Mac arm64 contra a libc do
+   macOS (387 nomes, todos os campos do `localeconv` e `nl_langinfo(0..57)`, compostos, ambiente, xlocale, outra
+   thread e 30 mil `setlocale` sorteados). Diferenças assumidas: só UTF-8 (outra codificação, como
+   `pt_BR.ISO8859-1`, é recusada; `pt_BR` sem sufixo decodifica UTF-8 e dá CODESET "UTF-8", no macOS é ISO8859-1).
+   **Falta**: ligar o LC_NUMERIC no `printf`/`strtod`/`scanf` (ainda usam o '.' em qualquer locale; o
+   `cx_locale_radix()` já existe para isso), nomes localizados no `strftime`/`strptime`, LC_COLLATE (`strcoll`/
+   `strxfrm` continuam byte a byte), e os outros `*_l` (`strtod_l`, `strftime_l`, `strcoll_l`, `__maskrune_l`…) que
+   ainda jogam o locale fora; a libc++ do disco usa esses `*_l` para `std::locale("pt_BR.UTF-8")`, `num_put`,
+   `money_put`, `time_put`, `collate`. Não rodou: link do `libSystem.mos` completo, x86_64/Rosetta, QEMU.
 2. **Caracteres largos e multibyte.** Núcleo UTF-8 **feito** (`userland/libsystem/multibyte.c`,
    `tools/multibyte_hosttest.sh` 2074/2074): `mbrtowc`/`mbtowc`/`mblen`/`mbrlen`/`wctomb`/`wcrtomb`/`mbsinit`
    restartáveis e estritos (rejeitam codificação longa demais, substitutos e > U+10FFFF; guardam a sequência pela
    metade no `mbstate_t`). Classes/caixa de caractere largo **feitas** (`userland/libsystem/wctype_wide.c` com as
    tabelas Unicode do musl, `tools/wctype_hosttest.sh` 35/35): `iswalpha`/…/`towupper`/`towlower`/`wcwidth`/`wctype`/
    `iswctype` e os nomes extendidos da Apple `___runetype`/`___tolower`/`___toupper` (e `_l`), antes só ASCII.
-   `wcstod`/`wcstof`/`wcstold` **feitos** (item 3). Falta: `getwc`/`ungetwc`/`fputwc` acima de ASCII
-   (`vscode_libc.c`; o `ungetc` de `stdio.c` guarda um byte só, então `ungetwc` de um caractere de vários bytes pede
-   um buffer de devolução maior no `FILE`), `swprintf`/`vfwprintf` (hoje passam pelo `vsnprintf` estreito,
-   `libc_corpus3.c`).
+   `wcstod`/`wcstof`/`wcstold` **feitos** (item 3). Printf largo **feito** (14 dez. 2026): `userland/libsystem/libc_wprintf.c`
+   (`swprintf`/`vswprintf`/`fwprintf`/`vfwprintf`/`wprintf`/`vwprintf`) lê o formato em largo, com argumentos
+   posicionais, `%s`/`%ls`/`%c`/`%lc` contados em caracteres, e as regras do macOS (estouro do `swprintf` copia n-1 +
+   NUL e dá -1/EOVERFLOW; sequência inválida EILSEQ, incompleta -1 sem mexer no errno; o `vfwprintf` não escreve nada
+   quando um argumento falha). `getwc`/`fgetwc`/`ungetwc`/`fputwc`/`fputws` acima de ASCII em
+   `userland/libsystem/libc_wstdio.c` (EILSEQ com `ferror` e sem consumir os bytes, como o macOS); o `FILE` de
+   `stdio.c` ganhou uma pilha de devolução de 32 bytes, então `ungetwc` de caractere de vários bytes e vários
+   `ungetwc` seguidos funcionam. O `mbrtowc` do `multibyte.c` passou a recusar cedo como o macOS (byte inicial C0, C1,
+   F5..FF e segundo byte fora da faixa de E0/ED/F0/F4). Testes de host contra o macOS (no `build.sh`):
+   `tools/wprintf_hosttest.sh` **200078/200078** e `tools/wstdio_hosttest.sh` **400047/400047**, os dois só no Mac
+   arm64 (x86_64/Rosetta não rodou). Falta: `swscanf`/`fwscanf` em largo (hoje convertem para estreito,
+   `libc_corpus4.c`), `fgetws`/`getwchar`/`putwchar` revisados contra o macOS.
 3. **Conversão de ponto flutuante.** **Feito** (13 dez. 2026). `strtod`/`strtof`/`strtold`/`atof`/`wcstod`/`wcstof`/
    `wcstold` em `userland/libsystem/strtod_musl.c`, com o `__floatscan` do musl
    (`userland/third_party/musl/src/internal/floatscan.c`, MIT): arredondamento correto, hexadecimal, `nan(...)`,
@@ -112,6 +132,7 @@ tools/build-libm-musl.sh "$(command -v zig)" aarch64 /tmp/libm-a64 2   # confere
 tools/strtod_hosttest.sh; tools/printf_fp_hosttest.sh   # x86_64 pelo Rosetta e arm64 (MOS_HT_ARCHS escolhe)
 tools/getopt_hosttest.sh; tools/macho_swap_hosttest.sh; tools/blocks_spi_hosttest.sh
 tools/int128_fp_hosttest.sh   # Linux (cc) ou macOS (clang -arch x86_64 pelo Rosetta)
+tools/wprintf_hosttest.sh; tools/wstdio_hosttest.sh; tools/locale_hosttest.sh   # só macOS (Mac arm64 nativo)
 ```
 
 Todos entram no `tools/build.sh` (helper `ht`).
