@@ -121,12 +121,19 @@ static void get_string(usb_dev_t *d, u16 lang, u8 idx, char *out, int max) {
     int n = usb_get_descriptor(d, USB_DT_STRING, idx, lang, b, 255);
     if (n < 2) return;
     int len = MIN(b[0], n), o = 0;
-    for (int i = 2; i + 1 < len && o < max - 4; i += 2) {
-        u16 c = b[i] | b[i + 1] << 8;
+    /* UTF-16LE → UTF-8; par substituto vira um caractere de 4 bytes, substituto solto vira U+FFFD */
+    for (int i = 2; i + 1 < len && o < max - 5; i += 2) {
+        u32 c = b[i] | b[i + 1] << 8;
+        if (c >= 0xD800 && c < 0xDC00 && i + 3 < len) {
+            u32 lo = b[i + 2] | b[i + 3] << 8;
+            if (lo >= 0xDC00 && lo < 0xE000) { c = 0x10000 + ((c - 0xD800) << 10) + (lo - 0xDC00); i += 2; }
+        }
+        if (c >= 0xD800 && c < 0xE000) c = 0xFFFD;
         if (c < 0x20) continue;
         if (c < 0x80) out[o++] = (char)c;
         else if (c < 0x800) { out[o++] = 0xC0 | (c >> 6); out[o++] = 0x80 | (c & 0x3F); }
-        else { out[o++] = 0xE0 | (c >> 12); out[o++] = 0x80 | ((c >> 6) & 0x3F); out[o++] = 0x80 | (c & 0x3F); }
+        else if (c < 0x10000) { out[o++] = 0xE0 | (c >> 12); out[o++] = 0x80 | ((c >> 6) & 0x3F); out[o++] = 0x80 | (c & 0x3F); }
+        else { out[o++] = 0xF0 | (c >> 18); out[o++] = 0x80 | ((c >> 12) & 0x3F); out[o++] = 0x80 | ((c >> 6) & 0x3F); out[o++] = 0x80 | (c & 0x3F); }
     }
     while (o > 0 && out[o - 1] == ' ') o--;
     out[o] = 0;

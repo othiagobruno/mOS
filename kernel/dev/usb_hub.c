@@ -25,6 +25,7 @@ typedef struct {
     bool used, ok, has_intr, ss;
     usb_dev_t *d;
     u8  ep, nports;
+    u32 pwr_ms;                    /* bPwrOn2PwrGood × 2 ms */
     volatile u32 change;
     usb_dev_t *child[HUB_PORTS + 1];
     u8  fail[HUB_PORTS + 1];
@@ -109,7 +110,18 @@ static void hub_service(hub_t *h, u32 mask) {
             if (ch & 2) clr_feat(h, p, C_PORT_ENABLE);
             if (ch & 4) clr_feat(h, p, C_PORT_SUSPEND);
         }
-        if (ch & 8) { clr_feat(h, p, C_PORT_OVER_CURRENT); kprintf("USB hub [%s]: sobrecorrente na porta %d\n", h->d->path, p); }
+        if (ch & 8) {
+            clr_feat(h, p, C_PORT_OVER_CURRENT);
+            kprintf("USB hub [%s]: sobrecorrente na porta %d\n", h->d->path, p);
+            /* o hub corta a energia da porta; passada a sobrecorrente (bit 3 limpo), religa (USB 2.0 §11.12.5).
+             * Energia: bit 8 no USB 2, bit 9 no SuperSpeed. Hub sem chaveamento por porta deixa o bit ligado. */
+            u16 pbit = h->ss ? (1 << 9) : (1 << 8);
+            if (!(st & (1 << 3)) && !(st & pbit)) {
+                set_feat(h, p, PORT_POWER);
+                sleep_ms(MAX(h->pwr_ms, 100u));
+                kprintf("USB hub [%s]: porta %d religada\n", h->d->path, p);
+            }
+        }
         if (ch & 16) clr_feat(h, p, C_PORT_RESET);
         bool conn = st & 1;
         if (h->child[p] && (!conn || (ch & 1))) {
@@ -160,6 +172,7 @@ static void hub_start(usb_dev_t *d, usb_iface_t *it) {
     h->nports = MIN(b[2], HUB_PORTS);
     u16 chars = b[3] | b[4] << 8;
     u32 pwr = b[5] * 2u;
+    h->pwr_ms = pwr;
     int ttt = (chars >> 5) & 3;
     if (usb_hub_configure(d, h->nports, false, ttt) < 0) kprintf("USB hub [%s]: contexto de hub não atualizado\n", d->path);
     kprintf("USB hub [%s]: %s, %u portas, TT think time %d, energia em %u ms\n", d->path, h->ss ? "SuperSpeed" : "USB 2", h->nports, ttt, pwr);

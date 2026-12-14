@@ -105,6 +105,11 @@ tail -1 $HT_TMP/agentes_host.log
 gcc -O2 -Wall -Wextra -DMOS_HOST_TEST -I kernel/include -I tools tools/r8169_host.c kernel/dev/r8169.c \
     -o $HT_TMP/r8169_host
 $HT_TMP/r8169_host
+# pilha USB com o xHCI emulado (usb.c, hubs, armazenamento em massa) e o RTC CMOS emulado
+gcc -O1 -w -I kernel/include tools/usb_host.c kernel/dev/usb.c kernel/dev/usb_hub.c kernel/dev/usb_msc.c -o $HT_TMP/usb_host
+$HT_TMP/usb_host
+gcc -O1 -w -Itools/rtc_host tools/rtc_host.c -o $HT_TMP/rtc_host
+$HT_TMP/rtc_host
 # DisplayServices: brilho por DDC/CI, avisos de mudança e luz ambiente (docs/gpu-amd.md, F4b-1)
 gcc -O1 -Wall -Wno-incompatible-library-redeclaration -I userland/libsystem tools/displayservices_host.c \
     userland/libsystem/displayservices.c -o $HT_TMP/displayservices_host
