@@ -1,5 +1,10 @@
 # O runtime Swift
 
+**14 dez. 2026** — A imagem incremental x86_64 cobre todos os nomes do [SDK macOS 27.2](../../compat-cobertura.md)
+para `libswiftCore` (15.017), `libswiftRuntime` (1.940), `libswift_Concurrency` (1.343) e `libswiftDispatch` (749).
+Esses totais medem exportações. Os [120 testes de SwiftUI na VM](../../frente-swiftui-uikit.md#estado) exercitam
+parte do runtime. A validação de cada API continua pendente.
+
 Um binário Swift de macOS importa símbolos de `/usr/lib/swift/libswiftCore.dylib`, `libswift_Concurrency.dylib`, `libswiftFoundation.dylib` e dos overlays (`libswiftDarwin`, `libswiftDispatch`, `libswiftObjectiveC`...). No mOS há quatro caminhos para atender esses imports, e qual deles vale depende de como a imagem foi gerada.
 
 ```mermaid

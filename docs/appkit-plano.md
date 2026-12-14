@@ -4,8 +4,13 @@ Dona: Beatriz (`beatriz/*`). Escopo do `TIME.md`, linha 11: todos os controles e
 drag & drop, pasteboard, NSTextView/TextKit 1 e 2, NSTableView/NSOutlineView/NSCollectionView, acessibilidade,
 impressão, sheets/painéis, NSOpenPanel/NSSavePanel e Services.
 
-Regra deste doc: cada linha diz o que está pronto **com teste**, o que existe sem teste e o que falta. Nada aqui foi
-executado numa VM; o build do projeto só roda no fim (`build-final.sh`).
+Regra deste doc: cada linha diz o que está pronto **com teste**, o que existe sem teste e o que falta. O levantamento de novembro usou testes de host.
+
+## Atualização de 14 dez. 2026
+
+O [placar](compat-cobertura.md) registra 5.051/10.566 nomes de AppKit, com 289/701 classes Objective-C.
+Na [suíte SwiftUI](frente-swiftui-uikit.md#estado), três testes diretos de `colorUsingColorSpaceName:`
+passaram na VM x86_64. Cobrem RGB, cinza com alfa e o retorno nulo para um nome desconhecido.
 
 ## Estado em 16 nov. 2026
 

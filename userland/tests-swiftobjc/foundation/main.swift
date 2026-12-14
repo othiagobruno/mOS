@@ -19,6 +19,8 @@ let s = "olá, mOS ✓"
 let ns: NSString = s as NSString
 check(ns.length == 10, "String -> NSString (length \(ns.length))")
 check((ns as String) == s, "NSString -> String")
+func interpolar<T: CustomStringConvertible>(_ objeto: T) -> String { "\(objeto)" }
+check(interpolar(ns as NSObject) == s, "interpolação genérica chama a descrição de NSString")
 check(ns.isEqual(to: "olá, mOS ✓"), "NSString.isEqual(to:) com literal")
 let lit: NSString = "literal"
 check(lit.length == 7 && (lit as String) == "literal", "NSString(stringLiteral:)")

@@ -57,8 +57,12 @@ func runMOSApp<Application>(_ app: Application) -> Never where Application: App 
             guard let item = graph.rootSceneList?.items.first else { return }
             var options = _RendererConfiguration.StdoutOptions()
             options.surface = size
+            var ambiente = item.environment
+            #if OPENSWIFTUI_MOS_OBJC
+            ambiente._mosContainerSize = size
+            #endif
             let host = StdoutRendererHost(rootView: item.value.view.frame(width: size.width, height: size.height),
-                                          environment: item.environment, options: options)
+                                          environment: ambiente, options: options)
             _mosApp.host = host
             _mosApp.render = { host.renderOnce() }
             mosInstallEvents(on: host)

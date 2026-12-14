@@ -2,6 +2,7 @@
 // mOS (OpenSwiftUI com -module-abi-name SwiftUI) e roda no build/machotest. As sondas medem com GeometryReader onde cada
 // view caiu no layout; os valores esperados são os do SwiftUI da Apple para o mesmo código.
 import AppKit
+import Foundation
 import OpenSwiftUI
 import Observation
 
@@ -330,6 +331,14 @@ m = medir(200, 100) {
 }
 check(perto(m["fa"], 80, 36, 40, 10) && perto(m["fb"], 80, 54, 20, 10), "Form columns: \(desc(m["fa"])) \(desc(m["fb"]))")
 
+let amostra = NSColor(srgbRed: 1, green: 0, blue: 0, alpha: 0.5)
+let rgb = amostra.usingColorSpaceName("NSCalibratedRGBColorSpace")
+check(rgb?.redComponent == 1 && rgb?.alphaComponent == 0.5, "NSColor em RGB calibrado")
+let cinza = amostra.usingColorSpaceName("NSDeviceWhiteColorSpace")
+check(cinza != nil && cinza?.redComponent == cinza?.greenComponent && cinza?.greenComponent == cinza?.blueComponent
+      && cinza?.alphaComponent == 0.5, "NSColor em cinza preserva o alfa")
+check(amostra.usingColorSpaceName("Inexistente") == nil, "NSColor recusa espaço desconhecido")
+
 // NSColor(Color) e Color(nsColor:): ida e volta em sRGB
 let ns = NSColor(Color(nsColor: NSColor(srgbRed: 0.2, green: 0.4, blue: 0.6, alpha: 0.5)))
 check(abs(ns.redComponent - 0.2) < 0.01 && abs(ns.greenComponent - 0.4) < 0.01 && abs(ns.blueComponent - 0.6) < 0.01 && abs(ns.alphaComponent - 0.5) < 0.01,
@@ -531,6 +540,47 @@ if let t = m["t"] {
     check(t.width > 10 && t.width < 200 && t.height > 5 && t.height < 100 && abs(t.midX - 100) < 1 && abs(t.midY - 50) < 1,
           "Text com tamanho próprio e centralizado: \(desc(t))")
 } else { check(false, "Text: sonda não apareceu") }
+
+// O contêiner ignora a proposta menor do pai e muda ao entrar numa ScrollView.
+if #available(macOS 14.0, *) {
+    let colunas = medir(230, 100) {
+        Sonda(id: "colunas").containerRelativeFrame(.horizontal, count: 4, span: 2, spacing: 10)
+            .frame(width: 160, height: 30)
+    }
+    check(perto(colunas["colunas"], 60, 35, 110, 30), "containerRelativeFrame com duas de quatro colunas")
+    let eixos = medir(240, 120) {
+        Sonda(id: "eixos").containerRelativeFrame([.horizontal, .vertical]) { tamanho, eixo in
+            tamanho / (eixo == .horizontal ? 2 : 3)
+        }
+    }
+    check(perto(eixos["eixos"], 60, 40, 120, 40), "containerRelativeFrame calcula os dois eixos")
+    let rolagem = medir(300, 200) {
+        ScrollView(.horizontal) {
+            Sonda(id: "pagina").containerRelativeFrame(.horizontal, count: 2, spacing: 8).frame(height: 20)
+        }.frame(width: 168, height: 60)
+    }
+    check(rolagem["pagina"]?.width == 80, "containerRelativeFrame usa a área de rolagem")
+
+    let mola = Spring(response: 0.5, dampingRatio: 0.8)
+    let inicio = UnitPoint(x: 2, y: -3), fim = UnitPoint(x: 7, y: 1), v = UnitPoint(x: 1, y: -2)
+    check(mola.value(fromValue: inicio, toValue: fim, initialVelocity: v, time: 0) == inicio,
+          "Spring.value preserva a posição inicial")
+    let velocidade = mola.velocity(fromValue: inicio, toValue: fim, initialVelocity: v, time: 0)
+    check(abs(velocidade.x - 1) < 0.001 && abs(velocidade.y + 2) < 0.001, "Spring.velocity inicial")
+    check(mola.force(fromValue: inicio, toValue: fim, position: fim, velocity: .zero) == .zero,
+          "Spring.force em equilíbrio")
+    let t = mola.settlingDuration(fromValue: inicio, toValue: fim, initialVelocity: v, epsilon: 0.001)
+    let ponto = mola.value(fromValue: inicio, toValue: fim, initialVelocity: v, time: t)
+    check(t > 0 && t.isFinite && abs(ponto.x - 7) < 0.001 && abs(ponto.y - 1) < 0.001, "Spring chega ao destino")
+}
+
+do {
+    let ponto = UnitPoint(x: -0.25, y: 1.5)
+    let dados = try JSONEncoder().encode(ponto)
+    let volta = try JSONDecoder().decode(UnitPoint.self, from: dados)
+    let valores = try JSONDecoder().decode([Double].self, from: dados)
+    check(volta == ponto && valores == [-0.25, 1.5], "UnitPoint codifica e lê as coordenadas em ordem")
+} catch { check(false, "UnitPoint Codable: \(error)") }
 
 print("swiftui: \(passou)/\(total) ok")
 

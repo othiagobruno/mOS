@@ -1,5 +1,10 @@
 # AppKit e janelas
 
+Em 14 dez. 2026, a [suíte SwiftUI no mOS x86_64](../../frente-swiftui-uikit.md#estado) passou a chamar
+`-[NSColor colorUsingColorSpaceName:]` diretamente. O AppKit mantém os componentes em RGB calibrado ou de
+dispositivo e calcula um cinza aproximado para os espaços de branco calibrado ou de dispositivo. Preserva o
+alfa e devolve `nil` para nomes desconhecidos. Esse caminho não faz gerenciamento de perfis ICC.
+
 Este arquivo descreve o AppKit do mOS: como um app Cocoa sobe (`NSApplication`, run loop), como uma `NSWindow` vira
 pixels na tela e como o mouse e o teclado voltam ao app como `NSEvent`. Também cobre menus, `NSStatusItem`, Dock,
 nib, `Assets.car`, tabelas, barra de ferramentas, aparência clara e escura, cursor, `NSColorSpace` e a parte de

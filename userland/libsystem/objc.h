@@ -51,6 +51,8 @@ cx_class_t *cx_class_named(const char *name);
 const char *cx_class_name(cx_class_t *cls);
 u32 cx_instance_size(cx_class_t *cls);
 id cx_alloc_instance(cx_class_t *cls);
+u64 class_getInstanceSize(cx_class_t *cls);
+id class_createInstance(cx_class_t *cls, u64 extra);
 BOOL cx_responds(cx_class_t *cls, SEL sel);
 BOOL cx_is_subclass(cx_class_t *cls, cx_class_t *of);
 cx_class_t *object_getClass(id o);

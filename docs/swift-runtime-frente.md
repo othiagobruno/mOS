@@ -1,5 +1,10 @@
 # Frente Swift runtime, stdlib, Concurrency e Dispatch (Fernanda)
 
+**14 dez. 2026** — A imagem incremental x86_64 cobre todos os nomes do [SDK macOS 27.2](compat-cobertura.md)
+para `libswiftCore` (15.017), `libswiftRuntime` (1.940), `libswift_Concurrency` (1.343) e `libswiftDispatch` (749).
+Esses totais medem exportações. Os [120 testes de SwiftUI na VM](frente-swiftui-uikit.md#estado) exercitam
+parte do runtime. A validação de cada API continua pendente.
+
 Dona: Fernanda (`fernanda/*`). Líder de Swift: Rodrigo. Este arquivo diz o que está pronto, com qual teste, e o que falta.
 
 ## Levantamento (main `97c611b`, 2026-11-15)

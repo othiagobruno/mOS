@@ -6,8 +6,6 @@
 // Stubs honestos (registrados em docs/frente-swiftui-uikit.md):
 // - MenuBarExtra: o mOS não tem item de status na barra de menus para apps; a cena não cria nada.
 // - Gesture.modifiers(_:): não confere as teclas modificadoras (o gesto dispara com ou sem elas).
-// - containerRelativeFrame: ocupa todo o espaço proposto nos eixos pedidos (não divide por count/span nem chama o
-//   closure de comprimento).
 // - badge: o mOS não desenha a contagem nas linhas de lista.
 // - acessibilidade: o mOS não tem leitor de tela; os modificadores devolvem a view como está.
 #if !OPENSWIFTUI_SWIFTUI_RENDERER
@@ -218,22 +216,55 @@ extension Gesture {
 
 // MARK: - layout, navegação, popover e alerta
 
+// A proposta do pai imediato pode ser indefinida (ScrollView) ou já
+// dividida (HStack). A medida vem do contêiner mais próximo pelo ambiente.
+private struct MOSContainerSizeKey: EnvironmentKey {
+    static var defaultValue: CGSize? { nil }
+}
+
+extension EnvironmentValues {
+    var _mosContainerSize: CGSize? {
+        get { self[MOSContainerSizeKey.self] }
+        set { self[MOSContainerSizeKey.self] = newValue }
+    }
+}
+
+private struct MOSRelativeFrame: ViewModifier {
+    var axes: Axis.Set
+    var alignment: Alignment
+    var length: (CGFloat, Axis) -> CGFloat
+    @Environment(\._mosContainerSize) private var size
+
+    func body(content: Content) -> some View {
+        if let size {
+            content.frame(width: axes.contains(.horizontal) ? max(0, length(size.width, .horizontal)) : nil,
+                          height: axes.contains(.vertical) ? max(0, length(size.height, .vertical)) : nil,
+                          alignment: alignment)
+        } else {
+            content.frame(maxWidth: axes.contains(.horizontal) ? .infinity : nil,
+                          maxHeight: axes.contains(.vertical) ? .infinity : nil, alignment: alignment)
+        }
+    }
+}
+
 @available(macOS 14.0, *)
 extension View {
-    /// Tamanho relativo ao contêiner (rolagem ou janela) mais próximo. No mOS ocupa o espaço proposto nos eixos.
     public func containerRelativeFrame(_ axes: Axis.Set, alignment: Alignment = .center) -> some View {
-        frame(maxWidth: axes.contains(.horizontal) ? .infinity : nil,
-              maxHeight: axes.contains(.vertical) ? .infinity : nil, alignment: alignment)
+        containerRelativeFrame(axes, alignment: alignment) { tamanho, _ in tamanho }
     }
 
     public func containerRelativeFrame(_ axes: Axis.Set, count: Int, span: Int = 1, spacing: CGFloat,
                                        alignment: Alignment = .center) -> some View {
-        containerRelativeFrame(axes, alignment: alignment)
+        containerRelativeFrame(axes, alignment: alignment) { tamanho, _ in
+            guard count > 0, span > 0 else { return 0 }
+            let coluna = (tamanho - CGFloat(count - 1) * spacing) / CGFloat(count)
+            return CGFloat(span) * coluna + CGFloat(span - 1) * spacing
+        }
     }
 
     public func containerRelativeFrame(_ axes: Axis.Set, alignment: Alignment = .center,
                                        _ length: @escaping (CGFloat, Axis) -> CGFloat) -> some View {
-        containerRelativeFrame(axes, alignment: alignment)
+        modifier(MOSRelativeFrame(axes: axes, alignment: alignment, length: length))
     }
 }
 

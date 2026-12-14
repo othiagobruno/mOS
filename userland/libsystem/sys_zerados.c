@@ -158,7 +158,6 @@ void $sSo6NSDataCST10FoundationMc(void) {}
 void $sSo6NSDataCSl10FoundationMc(void) {}
 void $sSo7NSCoderC10FoundationE12decodeObject2of6forKeyypSgSayyXlXpGSg_SStF(void) {}
 void $sSo7NSCoderC10FoundationE20decodeArrayOfObjects7ofClass6forKeySayxGSgxm_SStSo8NSObjectCRbzSo14NSSecureCodingRzlF(void) {}
-void $sSo8NSObjectCs23CustomStringConvertible10FoundationMc(void) {}
 void $sSo9OS_os_logC0B0E16signpostsEnabledSbvg(void) {}
 void $sSo9VNContourC6VisionE16normalizedPointsSays5SIMD2VySfGGvg(void) {}
 void $sSo9WKWebViewC6WebKitE18evaluateJavaScript_2inAE17completionHandlerySS_So11WKFrameInfoCSgSo14WKContentWorldCys6ResultOyyps5Error_pGcSgtF(void) {}

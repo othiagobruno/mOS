@@ -516,7 +516,7 @@ id objc_constructInstance(cx_class_t *c, void *bytes) {
     extern id cx_cxx_construct(id o);            /* ivars C++ (objc.c), como no runtime da Apple */
     return cx_cxx_construct((id)bytes);
 }
-void *object_getIndexedIvars(id o) { return o ? (u8 *)o + cx_instance_size(o->isa) : 0; }
+void *object_getIndexedIvars(id o) { return o ? (u8 *)o + class_getInstanceSize(o->isa) : 0; }
 
 /* ================================================================ codificação de tipos */
 static const char *skip_type(const char *t) {

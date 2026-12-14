@@ -147,11 +147,11 @@ open class NSHostingView<Content>: NSView, NSUserInterfaceValidations, NSDraggin
                 if let update = self._mosUpdateHost { update(size); return }
                 var options = _RendererConfiguration.StdoutOptions()
                 options.surface = size
-                let host = StdoutRendererHost(rootView: self._rootView.frame(width: size.width, height: size.height),
+                let host = StdoutRendererHost(rootView: self._rootView.environment(\._mosContainerSize, size).frame(width: size.width, height: size.height),
                                               environment: EnvironmentValues(), options: options)
                 self._mosUpdateHost = { [unowned self, unowned host] s in
                     host.mosSetSurface(s)
-                    host.mosSetRootView(self._rootView.frame(width: s.width, height: s.height))
+                    host.mosSetRootView(self._rootView.environment(\._mosContainerSize, s).frame(width: s.width, height: s.height))
                 }
                 self._mosState.install(host: host)
             }

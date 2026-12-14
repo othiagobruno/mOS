@@ -224,6 +224,18 @@ static double cl_r(id self, SEL c) { (void)c; return col(self)->r; }
 static double cl_g(id self, SEL c) { (void)c; return col(self)->g; }
 static double cl_b(id self, SEL c) { (void)c; return col(self)->b; }
 static double cl_a(id self, SEL c) { (void)c; return col(self)->a; }
+/* O armazenamento do NSColor do mOS já é RGBA. Para cinza, preserva o
+ * alfa e usa a luminância relativa aproximada dos componentes RGB. */
+static id cl_space_name(id self, SEL c, id name) {
+    if (!name) return 0;
+    const char *n = cx_cstr(name);
+    if (!strcmp(n, "NSCalibratedRGBColorSpace") || !strcmp(n, "NSDeviceRGBColorSpace")) return self;
+    if (!strcmp(n, "NSCalibratedWhiteColorSpace") || !strcmp(n, "NSDeviceWhiteColorSpace")) {
+        rgba_t *p = col(self);
+        return cl_white_alpha(0, c, 0.2126 * p->r + 0.7152 * p->g + 0.0722 * p->b, p->a);
+    }
+    return 0;
+}
 static id cl_blend(id self, SEL c, double f, id o) {
     (void)c;
     rgba_t *a = col(self), *b = col(o);
@@ -7214,6 +7226,7 @@ void cx_appkit_init(void) {
     M(NSColor, "set", cl_set); M(NSColor, "setFill", cl_set_fill); M(NSColor, "setStroke", cl_set_stroke);
     M(NSColor, "colorWithAlphaComponent:", cl_with_alpha); M(NSColor, "redComponent", cl_r); M(NSColor, "greenComponent", cl_g);
     M(NSColor, "blueComponent", cl_b); M(NSColor, "alphaComponent", cl_a); M(NSColor, "CGColor", self_m);
+    M(NSColor, "colorUsingColorSpaceName:", cl_space_name);
     M(NSColor, "colorUsingColorSpace:", self_m); M(NSColor, "blendedColorWithFraction:ofColor:", cl_blend);
 
     cx_define_class(&NSFont_c, &NSFont_m, "NSFont", &NSObject_c, 16);

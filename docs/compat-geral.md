@@ -26,9 +26,10 @@ como testes de regressão (N0–N4 seguem valendo para eles), mas não decidem m
 ## Como medir
 
 ```bash
-python3 tools/sdk-cobertura.py --disco build/libcxx \
-    --apps build/apps-dl/Claude.zip --apps build/apps-dl/VSCode.zip ... \
-    --saida docs/compat-cobertura.md --nota "onde e com o quê mediu"
+OUT=build/meta-core
+python3 tools/sdk-cobertura.py --libsystem "$OUT/libSystem.mos" --disco "$OUT/atual/esp/mOS" \
+    --apps build/apps-dl/Claude.zip --apps build/apps-dl/OpenBot.zip --apps build/apps-dl/VSCode.zip \
+    --saida "$OUT/placar.md" --nota "Imagem incremental x86_64 de 14 dez. 2026"
 ```
 
 - O SDK vem do `xcrun` (ou de `--sdk` / `MOS_SDK` no Linux, apontando para uma pasta MacOSX.sdk).
@@ -41,7 +42,28 @@ python3 tools/sdk-cobertura.py --disco build/libcxx \
 O que o placar **não** mede: os métodos ObjC (o `.tbd` lista classes, não seletores), se a implementação está
 certa, e os símbolos privados que os apps não deveriam usar (mas usam, por isso o corpus).
 
-## Onde estamos (revisto em 13 dez. 2026, 23h40)
+## Onde estamos
+
+Em 14 dez. 2026, o [placar do SDK 27.2](compat-cobertura.md) foi recalculado com o kernel, o libSystem e o
+SwiftUI recompilados sobre a ESP de `build/frentes/compat`. A árvore de trabalho partiu de `cf6a3aff` e incluía
+mudanças locais. A imagem reaproveitou as demais bibliotecas. Em outra saída, ajuste os caminhos do comando acima.
+
+| Medida | Presentes | Total | Cobertura |
+|---|---:|---:|---:|
+| SDK x86_64 | 252.452 | 671.995 | 37,6% |
+| C e Objective-C | 91.829 | 245.001 | 37,5% |
+| Swift | 160.623 | 426.994 | 37,6% |
+| Imports do SDK nos 94 binários de Claude, OpenBot e VS Code | 6.802 | 6.802 | 100% |
+
+O carregador do mOS procura os símbolos na árvore de exportação Mach-O. O placar agora lê essa mesma árvore.
+Em uma comparação com os mesmos binários, a leitura incluiu 1.680 apelidos que a tabela de símbolos omitia.
+O restante da diferença com 13 dez. também reflete a troca de build e de bibliotecas.
+
+A imagem expõe os 15.017 símbolos de `libswiftCore` listados no SDK. No recorte público de SwiftUICore e SwiftUI,
+faltam 1.073 símbolos. Na VM x86_64, os apps de teste passaram em 65/65 e 55/55. A versão arm64 do framework
+compilou e ligou. Consulte [a metodologia e os casos exercitados](frente-swiftui-uikit.md#estado).
+
+## Histórico de 13 dez. 2026
 
 ### Build depois do merge das frentes
 
@@ -70,7 +92,7 @@ código. O isolamento (`MOS_SWIFT_BUILD`) está com a frente SwiftUI.
 
 ### Placar (`45c39557`, com o merge das frentes)
 
-Fonte: [compat-cobertura.md](compat-cobertura.md), gerado pelo `tools/sdk-cobertura.py` às 22h de 13 dez. no build de
+Registro da época, gerado pelo `tools/sdk-cobertura.py` às 22h de 13 dez. no build de
 `98f4c5bf` (worktree `mOS-build-onda1`, `tools/build.sh`): `libSystem.mos` com 70.550 nomes e 100 dylibs reais (a
 cadeia Swift, libc++, ICU, libxml2, sqlite, expat, zlib). A ESP desse build não tinha os frameworks de
 `userland/frameworks`, então os nomes que só eles exportam não entram. Corpus de peso: os mesmos 3 pacotes Electron (94 binários). O placar conta presença de nome

@@ -1,11 +1,13 @@
 # O que ainda falta para rodar todos os apps de macOS nativamente
 
-Revisto em 14 dez. 2026, 12h50 (main em `6e317ff1`, 566 commits depois da revisão de `bc339cbe`). Desde 13 dez., o
-alvo é a API do macOS inteira, não uma lista de apps ([compat-geral.md](compat-geral.md)). A medida é o placar por
-framework de [compat-cobertura.md](compat-cobertura.md), que é da frente de cobertura. As seções numeradas mais abaixo
-são o registro de cada frente da ordem antiga (SwiftUI → WebKit → UDP + AVFoundation → `.metallib` → arm64).
+Atualizado em 14 dez. 2026. O alvo é a [API do macOS inteira](compat-geral.md). As seções numeradas preservam
+o histórico de cada frente. Os resultados abaixo separam cobertura de símbolos e execução.
 
-## Estado em 14 dez. 2026, 12h50
+## Estado em 14 dez. 2026
+
+**Imagem incremental x86_64.** Sobre a ESP de `build/frentes/compat`, foram recompilados o kernel, o libSystem e o
+SwiftUI na árvore de trabalho de `cf6a3aff`. No QEMU/TCG, SwiftUI passou em 65/65 e rolagem em 55/55. A fatia arm64
+do SwiftUI compilou e ligou, sem execução nesta rodada.
 
 **Build.** O build completo da main fecha. Na cópia congelada de `357b8921` (rodada 5 das pendências): `exit=0`,
 `verificar-imagem-apps` ok, `verificar-imagem-arm64` com 123 bibliotecas e 0 problemas, e o runtime Swift x86_64 real
@@ -14,18 +16,17 @@ fatia arm64 ao `_StoreKit_SwiftUI`): `verificar-imagem-arm64` com 157 biblioteca
 runtime Swift do cache. O mOS agora informa o macOS 27.2 (Darwin 27.2.0, build 26B118: `d25278aa`). Ficou para trás o
 "build Swift da main não fecha" da revisão anterior.
 
-**Placar.** Não foi regerado. O último continua o do `a4c7731a` (13 dez., 23h40), em que a parte Swift não tinha
-compilado. Conta presença de nome exportado, não execução:
+**[Placar atualizado](compat-cobertura.md)** para macOS 27.2. A cobertura mede nomes exportados.
 
-| Medida | Presentes / total |
-|---|---:|
-| API x86_64 do SDK inteira | 150.305 / 671.995 (22,4%) |
-| ... C e ObjC | 74.675 / 245.001 (30,5%) |
-| ... Swift | 75.630 / 426.994 (17,7%) |
-| O que os 94 binários do corpus importam | 6.802 / 6.802 (100%) |
+| Medida | Presentes | Total | Cobertura |
+|---|---:|---:|---:|
+| SDK x86_64 | 252.452 | 671.995 | 37,6% |
+| C e Objective-C | 91.829 | 245.001 | 37,5% |
+| Swift | 160.623 | 426.994 | 37,6% |
+| Imports do SDK nos 94 binários de Claude, OpenBot e VS Code | 6.802 | 6.802 | 100% |
 
-Esses números não contam as ondas 6 a 14 da cobertura, os lotes 13 a 55 do SwiftUI nem os overlays novos de hoje. Com
-os builds de hoje fechando, regerar o placar é o primeiro passo (da frente de cobertura).
+Restam 419.543 nomes do SDK, entre eles 266.371 de Swift. Os 154 nomes classificados como corpos vazios
+já entram na conta dos ausentes. O levantamento de apps instalados abaixo usa outro conjunto de binários.
 
 **Ausentes reais nos apps deste Mac** (`f7ef1417`, `machocheck --disco-todo` em 84 bundles, contra o SDK 27.2): 64.828
 imports ausentes somados. 56.180 são de frameworks privados, fora do SDK. 8.648 são públicos, em 6.237 símbolos
@@ -36,9 +37,10 @@ ChatGPT e Cursor. A lista está em [ausentes-27-por-app.tsv](ausentes-27-por-app
 
 - **Apps do sistema:** com o build 27.2, `smoke` de 50 ok e 1 ok sem janela, de 51, sem appguard, pânico nem SIGSEGV
   (`d25278aa`).
-- **SwiftUI:** `swiftui-rolagem` 50/50, `swiftui-compat` 18/18 e os apps de teste Desenho e Abas abrem e respondem a
-  clique (`d25278aa`, `cf6ac2be`). A frente SwiftUI mede a API pública só do macOS em ~95% no host e 0 dos 4.394 nomes
-  que o corpus pede faltando ([frente-swiftui-uikit.md](frente-swiftui-uikit.md)). Os lotes depois do 47 só compilaram.
+- **SwiftUI** passou em 120 testes nas duas suítes x86_64. A [API pública](frente-swiftui-uikit.md#estado)
+  chegou a 95,1%. Em rodadas anteriores, `swiftui-compat` passou em 18/18 e Desenho e Abas responderam a cliques
+  (`d25278aa`, `cf6ac2be`).
+
 - **Foundation Swift:** o FoundationInternationalization sobre o `libicucore` (`b25da48c`, atrás de `MOS_FI=1`), 23/23
   na VM em arm64 pelo tradutor (`10f821cb`) e 44/44 depois (`e0147e15`).
 - **Applite x86_64** (`--smp 1`, 2 GiB): a janela abre em 15 s, "Installed" responde em 6–9 s e "Updates" abre. Depois
@@ -59,7 +61,7 @@ ChatGPT e Cursor. A lista está em [ausentes-27-por-app.tsv](ausentes-27-por-app
 - **Ondas 6 a 14 da cobertura:** Carbon/HIToolbox, ncurses, Tcl, Tk, Ruby, GLUT, APR, net-snmp, libedit em C;
   overlays Swift de Charts, SwiftData, TabularData, CreateML, AppIntents, WidgetKit, MusicKit, WeatherKit, FinanceKit,
   RealityKit, CoreML, CoreMedia, CoreVideo, Vision, Network, CloudKit, StoreKit, CoreMIDI, CoreLocation, Intents e
-  outros. Só compilação de arquivo único ou de módulo; nada no placar nem na VM.
+  outros. O placar inclui os módulos presentes na imagem. Falta testar o comportamento de cada overlay na VM.
 - **Foundation em C:** KVO completo (caminhos de vários níveis, proxies de coleção, 290/290 no host), `#Predicate` com
   conversão para `NSPredicate` (33/33 contra o macOS), `NSTask` sobre o `posix_spawn`.
 - **Runtime C:** locale de verdade, `LC_NUMERIC` no printf/scanf/strtod (937.155/937.155 nos 83 locales), printf largo.
@@ -74,9 +76,9 @@ ChatGPT e Cursor. A lista está em [ausentes-27-por-app.tsv](ausentes-27-por-app
 | Frente | Estado | Verificação |
 |---|---|---|
 | Runtime Swift real (Core, Concurrency, Darwin, Dispatch, simd, Runtime, os) | ✅ no build | `libswiftCore` 16.204 exports no build de `357b8921`; `swiftrtteste` na VM |
-| Foundation Swift | 🟡 69% no placar velho | `FDN-OK 34/34` e FI 44/44 (arm64) na VM; `#Predicate` e KVO só no host |
-| SwiftUI (OpenSwiftUI) | 🟡 ~95% da API pública do macOS no host | rolagem 50/50, compat 18/18, Desenho e Abas na VM; lotes 48–55 só compilados |
-| AppKit | 🟡 74% do C/ObjC, 289/701 classes no placar velho | Applite e Postico na VM com defeitos de desenho e de seleção |
+| Foundation Swift | 🟡 80,6% dos símbolos Swift de Foundation | `FDN-OK 34/34` e FI 44/44 (arm64) na VM; `#Predicate` e KVO só no host |
+| SwiftUI (OpenSwiftUI) | 🟡 95,1% da API pública conjunta | SwiftUI 65/65 e rolagem 55/55 na VM x86_64 |
+| AppKit | 🟡 73,8% do C/ObjC, 289/701 classes | Applite e Postico na VM com defeitos de desenho e de seleção |
 | WebKit / motor web | ✅ | 55/55 e 34/34 no QEMU (antigos); WPT 1.940/3.107 no host |
 | Áudio / vídeo | 🟡 | LPCM, MP3, ALAC, AAC e Opus no host; H.264 em software; HEVC é stub; o AVPlayer não produz quadro |
 | `.metallib` (AIR) | 🟡 | módulo por função traduzido no host; nenhum `.metallib` de app conferido na VM |
@@ -85,8 +87,9 @@ ChatGPT e Cursor. A lista está em [ausentes-27-por-app.tsv](ausentes-27-por-app
 
 ## O que falta, em ordem
 
-0. **Regerar o placar e repetir o autoteste num build de hoje.** O build fecha, mas o placar ainda é do `a4c7731a`, e
-   quase tudo o que entrou em 14 dez. só compilou ou rodou no host. Placar é da frente de cobertura.
+0. **Repetir o autoteste geral num build completo** e comparar com a imagem incremental. Rodar também as duas
+   suítes SwiftUI em arm64 e ampliar o corpus do SDK além dos três pacotes Electron.
+
 1. **Comportamento do SwiftUI e do AppKit em apps reais**, não nomes:
    - O Applite trava a seleção da barra lateral depois de "Updates", com a thread principal redesenhando sem parar
      (~330 ms por quadro em `mos_path_fill`/`mos_canvas`).
@@ -197,7 +200,9 @@ QEMU), [[libsystem-arm64-triplo-elf]] (triplo `arm64-apple-macos11-elf`, darwinp
 (ordenação arm64 vs x86), código gerado em tempo de execução (JIT dos apps), e amarrar tudo ao carregador Mach-O e ao
 libSystem arm64. Não se conclui numa sessão.
 
-## 6. SwiftUI — OpenSwiftUI rodando na VM (revisto em 13 dez. 2026)
+## 6. SwiftUI — OpenSwiftUI rodando na VM
+
+A [rodada de 14 dez.](frente-swiftui-uikit.md#estado) usou dois núcleos. Os resultados com quatro núcleos abaixo são de 13 dez.
 
 O `SwiftUI.framework` agora é o OpenSwiftUI compilado com interop ObjC (`tools/build-swiftui-objc.py`), com o
 AttributeGraph do Compute, sobre o runtime Swift real e o Foundation Swift. O detalhe e os logs estão em
@@ -211,9 +216,10 @@ Mac, `--smp 4`:
   três botões do pé da coluna (sobrepostos) e um texto truncado. A conexão com um servidor não foi testada.
 
 **Falta:**
-- Nomes: no placar de `98f4c5bf`, 4.299 de 21.337 do `SwiftUI.tbd` (20,1%) e 23.338 de 46.072 do `SwiftUICore.tbd`
-  (50,7%). É a maior lacuna da pilha Swift. Os dois lotes da frente (`claude/pend-ricardo`) não entram nesse placar. Em apps reais faltam 85 nomes ao Usage for Claude e 82 ao
-  Tailscale (que também pede AppIntents e Charts, que o mOS não tem).
+- No conjunto público faltam 363 símbolos de SwiftUICore e 710 de SwiftUI. Os arquivos `.tbd` também listam
+  APIs internas e dão outra medida, com 27.837/46.072 e 12.519/21.337 presentes, respectivamente.
+- Na lista separada de 390 imports de apps, 33 continuam ausentes. Parte depende de UIKit e de outros módulos.
+
 - O caso de `@Published` assíncrono com muitas views derrubava o app (double free de
   `_ContiguousArrayStorage<DisplayList.Item>`). A causa achada é o `util::vector` do Compute, que destruía duas vezes
   as entradas do buffer inline. A correção está no `COMPUTE_PATCHES` do `tools/build-swiftui-objc.py` (`fd242b2d`). O

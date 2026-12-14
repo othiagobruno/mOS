@@ -609,6 +609,11 @@ static fp_node *postfix(px_t *p) {
 
 static fp_node *unary(px_t *p) {
     char c = peek(p);
+    if (c == '~') {
+        p->i++;
+        fp_node *x = unary(p);
+        return x ? fp_func("onesComplement:", 0, &x, 1) : 0;
+    }
     if (c == '-') {
         const char *s = p->s + p->i + 1;
         if ((s[0] >= '0' && s[0] <= '9') || (s[0] == '.' && s[1] >= '0' && s[1] <= '9')) {
@@ -673,13 +678,35 @@ static fp_node *additive(px_t *p) {
     return l;
 }
 
+/* Na Foundation os operadores de bits têm a mesma precedência, abaixo da soma.
+ * && e || pertencem à expressão lógica que envolve a comparação. */
+static fp_node *bitwise(px_t *p) {
+    fp_node *l = additive(p);
+    while (l) {
+        ws(p);
+        const char *s = p->s + p->i;
+        const char *fn;
+        if (*s == '&' && s[1] != '&') fn = "bitwiseAnd:with:";
+        else if (*s == '|' && s[1] != '|') fn = "bitwiseOr:with:";
+        else if (*s == '^') fn = "bitwiseXor:with:";
+        else if (*s == '<' && s[1] == '<') fn = "leftshift:by:";
+        else if (*s == '>' && s[1] == '>') fn = "rightshift:by:";
+        else break;
+        p->i += (*s == '<' || *s == '>') ? 2 : 1;
+        fp_node *r = additive(p);
+        if (!r) { fp_release(p->o, l); return 0; }
+        l = func2(fn, l, r);
+    }
+    return l;
+}
+
 /* {..} UNION/INTERSECT/MINUS {..}: o mais fraco das expressões */
 static fp_node *expr(px_t *p) {
-    fp_node *l = additive(p);
+    fp_node *l = bitwise(p);
     while (l) {
         int k = kw(p, "UNION") ? FX_UNION : kw(p, "INTERSECT") ? FX_INTERSECT : kw(p, "MINUS") ? FX_MINUS : -1;
         if (k < 0) break;
-        fp_node *r = additive(p);
+        fp_node *r = bitwise(p);
         if (!r) { fp_release(p->o, l); return 0; }
         fp_node *n = fp_new(k);
         n->a = l; n->b = r;

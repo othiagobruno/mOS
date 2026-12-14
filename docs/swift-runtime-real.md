@@ -1,5 +1,10 @@
 # Runtime Swift real (STOR-SWIFT-REAL)
 
+**14 dez. 2026** — A imagem incremental x86_64 cobre todos os nomes do [SDK macOS 27.2](compat-cobertura.md)
+para `libswiftCore` (15.017), `libswiftRuntime` (1.940), `libswift_Concurrency` (1.343) e `libswiftDispatch` (749).
+Esses totais medem exportações. Os [120 testes de SwiftUI na VM](frente-swiftui-uikit.md#estado) exercitam
+parte do runtime. A validação de cada API continua pendente.
+
 As `libswift*` de `tools/gen-libswift-stubs.c` continuam existindo só para o nome de
 dylib que esta cadeia não chegou a compilar. O que está em
 `build/swift/objc/dylib/usr/lib/swift/` e entra na imagem por `tools/build.sh` e

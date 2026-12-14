@@ -228,7 +228,7 @@ void NSHashRemove(void *table, const void *pointer) {
     m->magic = mag;
 }
 
-id NSAllocateObject(cx_class_t *cls, u64 extra, void *zone) { (void)extra; (void)zone; return cls ? cx_alloc_instance(cls) : 0; }
+id NSAllocateObject(cx_class_t *cls, u64 extra, void *zone) { (void)zone; return class_createInstance(cls, extra); }
 static int g_zone;
 void *NSZoneFromPointer(const void *p) { (void)p; return &g_zone; }
 id NSHomeDirectoryForUser(id user) {

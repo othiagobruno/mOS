@@ -447,3 +447,20 @@ E ¦ bitwiseAnd:with:(6.9, 3)
 E ¦ leftshift:by:(1, 62)
 E ¦ abs:(-9)
 E ¦ modulus:by:(7, 0)
+O ¦ {"removed":false,"sessionType":4,"flags":2}
+P ¦ (removed == FALSE) AND (sessionType == %d OR sessionType == %d) AND ((flags & %d) == 0) ¦ [1,4,131072]
+P ¦ flags & 2 == 2 && flags & 1 == 0
+E ¦ 1 + 2 & 2
+E ¦ 2 & 2 + 1
+E ¦ 1 | 2 & 2
+E ¦ 2 ^ 3
+E ¦ 1 << 2
+E ¦ 9 >> 1
+E ¦ 3 & 2 * 3
+E ¦ 8 | 2 ^ 9
+E ¦ 1 | 2 << 2
+E ¦ 8 >> 1 + 1
+E ¦ 1 + 2 << 1
+E ¦ 4 >> 1 & 1
+E ¦ ~2
+P ¦ (flags & 2) == 0 || (flags & 1) != 0

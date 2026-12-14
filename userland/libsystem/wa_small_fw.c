@@ -185,7 +185,7 @@ static id cx_cfg_init(id self, SEL c, id name) {
     slot_t *s = slot_new(self);
     (void)c;
     if (s) {
-        memcpy(s->name, cstr(name), sizeof s->name - 1);
+        strlcpy(s->name, cstr(name), sizeof s->name);
         s->max_groups = 2;
         s->max_per = 5;
         s->mask = 1u << CX_HANDLE_PHONE;
@@ -273,7 +273,7 @@ static id act_init(id self, SEL c, id uuid) {
     slot_t *s = slot_new(self);
     (void)c;
     if (!s) return self;
-    memcpy(s->uuid, cstr(uuid), sizeof s->uuid - 1);
+    strlcpy(s->uuid, cstr(uuid), sizeof s->uuid);
     if (self->isa == &CXStartCallAction_c) s->kind = CX_START;
     else if (self->isa == &CXAnswerCallAction_c) s->kind = CX_ANSWER;
     else if (self->isa == &CXEndCallAction_c) s->kind = CX_END;
@@ -383,7 +383,7 @@ static id bg_req_init(id self, SEL c, id ident) {
     slot_t *s = slot_new(self);
     (void)c;
     if (s) {
-        memcpy(s->uuid, cstr(ident), sizeof s->uuid - 1);
+        strlcpy(s->uuid, cstr(ident), sizeof s->uuid);
         s->kind = (self->isa == &BGProcessingTaskRequest_c) ? BG_PROCESSING : BG_REFRESH;
     }
     return self;
@@ -394,7 +394,7 @@ static id h_init(id self, SEL c, long type, id value) {
     (void)c;
     if (s) {
         s->handle_type = (int)type;
-        memcpy(s->handle, cstr(value), sizeof s->handle - 1);
+        strlcpy(s->handle, cstr(value), sizeof s->handle);
     }
     return self;
 }
@@ -464,7 +464,7 @@ static id upd_init(id self, SEL c) {
 }
 static void upd_handle(id self, SEL c, id h) { slot_t *s = slot_of(self); (void)c; if (s) s->href = h; }
 static id upd_handle_get(id self, SEL c) { slot_t *s = slot_of(self); (void)c; return s ? s->href : 0; }
-static void upd_name(id self, SEL c, id n) { slot_t *s = slot_of(self); (void)c; if (s) memcpy(s->name, cstr(n), sizeof s->name - 1); }
+static void upd_name(id self, SEL c, id n) { slot_t *s = slot_of(self); (void)c; if (s) strlcpy(s->name, cstr(n), sizeof s->name); }
 static id upd_name_get(id self, SEL c) { slot_t *s = slot_of(self); (void)c; return cx_str(s ? s->name : ""); }
 static void upd_video(id self, SEL c, BOOL v) { slot_t *s = slot_of(self); (void)c; if (s) s->video = v ? 1 : 0; }
 static BOOL upd_video_get(id self, SEL c) { slot_t *s = slot_of(self); (void)c; return s && s->video == 1; }
@@ -526,6 +526,15 @@ static long cfg_per_get(id self, SEL c) { slot_t *s = slot_of(self); (void)c; re
 static void cfg_video(id self, SEL c, BOOL v) { slot_t *s = slot_of(self); (void)c; if (s) s->video = v ? 1 : 0; push_cfg(self); }
 static BOOL cfg_video_get(id self, SEL c) { slot_t *s = slot_of(self); (void)c; return s && s->video ? YES : NO; }
 static id cfg_name(id self, SEL c) { slot_t *s = slot_of(self); (void)c; return cx_str(s ? s->name : ""); }
+static char ringtone_key;
+static void cfg_ringtone(id self, SEL c, id name) {
+    (void)c;
+    objc_setAssociatedObject(self, &ringtone_key, name, 3); /* OBJC_ASSOCIATION_COPY_NONATOMIC */
+}
+static id cfg_ringtone_get(id self, SEL c) {
+    (void)c;
+    return objc_getAssociatedObject(self, &ringtone_key);
+}
 static void cfg_types(id self, SEL c, id set) {
     slot_t *s = slot_of(self);
     id arr;
@@ -586,6 +595,8 @@ void cx_wa_frameworks_init(void) {
     cx_add_method(&CXProviderConfiguration_c, "maximumCallsPerCallGroup", (void *)cfg_per_get);
     cx_add_method(&CXProviderConfiguration_c, "setSupportsVideo:", (void *)cfg_video);
     cx_add_method(&CXProviderConfiguration_c, "supportsVideo", (void *)cfg_video_get);
+    cx_add_method(&CXProviderConfiguration_c, "setRingtoneSound:", (void *)cfg_ringtone);
+    cx_add_method(&CXProviderConfiguration_c, "ringtoneSound", (void *)cfg_ringtone_get);
     cx_add_method(&CXProviderConfiguration_c, "setSupportedHandleTypes:", (void *)cfg_types);
     cx_add_method(&CXHandle_c, "initWithType:value:", (void *)h_init);
     cx_add_method(&CXHandle_c, "type", (void *)h_type);

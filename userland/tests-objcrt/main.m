@@ -118,8 +118,39 @@ static int deallocs;
 
 static char k1, k2, k3;
 
+/* O clang usa objc_allocWithZone quando a zona é nula. */
+@interface NSObject (ZonaTeste)
++ (instancetype)allocWithZone:(void *)zona;
+@end
+static int alocs, zonas;
+@interface ComZona : NSObject { char marca; }
+@end
+@implementation ComZona
++ (instancetype)alloc {
+    if (++alocs > 1) return nil; /* evita recursão infinita se o atalho voltar a +alloc */
+    return [self allocWithZone:0];
+}
++ (instancetype)allocWithZone:(void *)zona {
+    if (!zona) zonas++;
+    return [super allocWithZone:zona];
+}
+@end
+void *object_getIndexedIvars(id);
+size_t class_getInstanceSize(Class);
+id alocarExtra(Class, size_t, void *) __asm__("_NSAllocateObject") __attribute__((ns_returns_retained));
+
 int main(void) {
     @autoreleasepool {
+        ComZona *obj = [[ComZona alloc] init];
+        check(obj && alocs == 1 && zonas == 1, "alloc delega uma vez a allocWithZone:nil");
+        id extra = alocarExtra([ComZona class], 256, 0);
+        unsigned char *p = object_getIndexedIvars(extra);
+        size_t base = class_getInstanceSize([ComZona class]);
+        check(p && !(base & 7) && p == (unsigned char *)(__bridge void *)extra + base,
+              "área extra alinhada após os ivars");
+        unsigned char zeros[256] = {0};
+        check(p && !memcmp(p, zeros, sizeof zeros), "NSAllocateObject zera os bytes extras");
+
         /* protocolos */
         Protocol *pd = @protocol(Desenhavel);
         check(pd && !strcmp(protocol_getName(pd), "Desenhavel"), "@protocol + protocol_getName");

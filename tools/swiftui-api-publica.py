@@ -19,7 +19,7 @@ uso: tools/swiftui-api-publica.py [--dylib SwiftUI] [--faltando PASTA]
   --dylib     o binário do SwiftUI do mOS (padrão: o de build/frentes/swiftui)
   --faltando  escreve em PASTA/faltando-<framework>.txt os nomes que faltam, já demangled
 """
-import argparse, importlib.util, os, re, struct, subprocess, sys
+import argparse, importlib.util, os, re, subprocess, sys
 
 RAIZ = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 FWS = ['SwiftUICore', 'SwiftUI']   # nesta ordem: o SwiftUI importa o SwiftUICore
@@ -38,18 +38,9 @@ def sh(*a):
 
 def exports(binario):
     """Nomes da export trie (LC_DYLD_INFO ou LC_DYLD_EXPORTS_TRIE) de um Mach-O de 64 bits."""
-    ma = modulo('macho_alias', 'macho-alias.py')
-    b = open(binario, 'rb').read()
-    n = struct.unpack_from('<I', b, 16)[0]
-    off, eo, es = 32, 0, 0
-    for _ in range(n):
-        c, s = struct.unpack_from('<II', b, off)
-        if c in (ma.LC_DYLD_INFO, ma.LC_DYLD_INFO_ONLY):
-            eo, es = struct.unpack_from('<II', b, off + 40)
-        elif c == ma.LC_DYLD_EXPORTS_TRIE:
-            eo, es = struct.unpack_from('<II', b, off + 8)
-        off += s
-    return {x.decode() for x in ma.ler_trie(b[eo:eo + es])}
+    cob = modulo('sdk_cobertura', 'sdk-cobertura.py')
+    with open(binario, 'rb') as f:
+        return cob.macho_exports(f.read())
 
 
 def simbolos_publicos(sdk, cache):

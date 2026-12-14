@@ -435,7 +435,7 @@ def _estaticas_publicas(lines):
     privado ao lado. O swift-frontend 6.4.2 não emite o property descriptor (…vpZMV) de uma propriedade estática
     guardada declarada numa extensão (Color.black, Font.body...), e o SDK exporta, para essas propriedades, só o
     getter e o descriptor: a forma computada dá os mesmos dois nomes. O valor continua criado uma vez só. Só entram
-    declarações de uma linha com o tipo explícito; os @available logo acima valem também para o valor guardado."""
+    declarações de uma linha com tipo explícito ou construtor de tipo conhecido; os @available logo acima valem também para o valor guardado."""
     out = []
     estendido = ''
     for i, l in enumerate(lines):
@@ -444,6 +444,12 @@ def _estaticas_publicas(lines):
             estendido = e.group(1)
         elif re.match(r'^\S', l) and not l.startswith('}') and not l.startswith('@') and not l.startswith('//'):
             estendido = ''
+        # Nos guias de alinhamento e materiais o upstream deixa o tipo implícito.
+        # Limita a inferência aos construtores diretos que também existem no SDK.
+        construtor = re.match(r'^(\s*public static let \w+)\s*=\s*((?:HorizontalAlignment|VerticalAlignment|Alignment|Material)\(.*\))\s*$', l)
+        if construtor:
+            prefixo, chamada = construtor.groups()
+            l = f"{prefixo}: {chamada.split('(', 1)[0]} = {chamada}"
         m = _ESTATICA.match(l)
         # extensões de tipos do Foundation, do AppKit e do CoreGraphics ficam como estão: o nome é do outro módulo
         # (não entra no .tbd do SwiftUI) e trocar a forma mexe na busca de nomes do Foundation (TextNonDarwinShims)

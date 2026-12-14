@@ -12,7 +12,7 @@ projeto usa como teste. O caminho anterior a isso fica em outras áreas:
 
 O levantamento foi feito em 13 dez. 2026 sobre o `main` (`fed955d2` a `33b5ec6e`). Os placares marcados como
 "13 dez." foram rodados nesse dia em testes de host, num Mac arm64, durante a escrita destas páginas. Os outros vêm
-do doc ou do commit citado ao lado. Nenhuma página desta área subiu a VM.
+do doc ou do commit citado ao lado. A revisão de 14 dez. inclui a execução de SwiftUI no QEMU x86_64.
 
 "Mac" e "macOS" são marcas da Apple Inc. O mOS não é afiliado nem endossado pela Apple. O projeto não inclui
 ícones, fontes ou imagens da Apple; quanto a código, veja a divergência 1 no fim desta página. Não há descriptografia
@@ -157,7 +157,7 @@ detalhe e a fonte de cada número.
 | JavaScriptCore | [userland/frameworks/JavaScriptCore](../../../userland/frameworks/JavaScriptCore) | O mesmo motor JS, dentro do processo do app, com API C e ObjC. 34/34 no host; 14/14 na VM pelo tradutor arm64 (16 nov.) |
 | SafariServices | [userland/frameworks/SafariServices](../../../userland/frameworks/SafariServices) | Responde como um Mac sem Safari. Sem teste |
 | Runtime para Electron/Chromium | [electron_compat.c](../../../userland/libsystem/electron_compat.c), [chrome.c](../../../userland/libsystem/chrome.c), `vscode_*.c`, [iosurface.c](../../../userland/libsystem/iosurface.c) | Não há Electron próprio: o mOS dá IPC Mach, IOSurface/CA, Keychain e o Seatbelt aceito sem restringir. Estado por app em [estado-dos-apps.md](estado-dos-apps.md) |
-| SwiftUI | [userland/sdk/swift-objc/SwiftUI](../../../userland/sdk/swift-objc/SwiftUI), [userland/sdk/openswiftui](../../../userland/sdk/openswiftui) | OpenSwiftUI fixado, com `NSHostingView` subclasse real de `NSView`. 17/18 no host (16 nov.) |
+| SwiftUI | [userland/sdk/swift-objc/SwiftUI](../../../userland/sdk/swift-objc/SwiftUI), [userland/sdk/openswiftui](../../../userland/sdk/openswiftui) | OpenSwiftUI fixado, com `NSHostingView` subclasse real de `NSView`. 65/65 e rolagem 55/55 na VM x86_64 (14 dez.) |
 | UIKit / Mac Catalyst | [userland/frameworks/UIKit](../../../userland/frameworks/UIKit) | Cena, eventos, controles, Auto Layout e modais. Host: catalyst 55/55 (10 nov.), uikit 28/28 (15 nov.) |
 | Combine | OpenCombine 0.14.0 ([tools/build-swift-combine.sh](../../../tools/build-swift-combine.sh)), `combine_*.c` de reserva | Ponte com o Foundation 17/17 no host (16 nov.) |
 | TipKit | [userland/frameworks/TipKit](../../../userland/frameworks/TipKit) | Estado das dicas num JSON em disco. 14/14 no host (18 nov.) |
@@ -197,19 +197,18 @@ apps. Os apps servem de teste. A métrica é o [tools/sdk-cobertura.py](../../..
 exports do mOS com os `.tbd` do MacOSX.sdk, e o placar fica em [compat-cobertura.md](../../compat-cobertura.md). O
 plano está em [compat-geral.md](../../compat-geral.md).
 
-O placar gerado em 13 dez. (no Mac, `main` `ac9eda02`, SDK do macOS 27.2, alvo `x86_64-macos`):
+O placar de 14 dez. 2026 usa a imagem incremental x86_64 e o SDK macOS 27.2.
 
-| Medida | Presentes | Total | % |
+| Medida | Presentes | Total | Cobertura |
 |---|---:|---:|---:|
-| Toda a API x86_64 do SDK | 19625 | 671995 | 2,9% |
-| Só C e ObjC | 19353 | 245001 | 7,9% |
-| Só Swift | 272 | 426994 | 0,1% |
-| Só o que os 94 binários do corpus importam | 4433 | 6802 | 65,2% |
+| SDK x86_64 | 252.452 | 671.995 | 37,6% |
+| C e Objective-C | 91.829 | 245.001 | 37,5% |
+| Swift | 160.623 | 426.994 | 37,6% |
+| Imports do SDK nos 94 binários de Claude, OpenBot e VS Code | 6.802 | 6.802 | 100% |
 
-O próprio placar lista os limites: aquele build não tinha o `libswiftCore` real nem os frameworks de
-`userland/frameworks` no disco, então Swift, SwiftUI e CoreImage saem mais baixos do que num build completo. O corpus
-de peso eram só 3 pacotes Electron. "Presente" quer dizer que o nome existe, não que a função está certa. Classes ObjC
-contam a classe, não os métodos.
+A cobertura conta nomes na árvore de exportação das bibliotecas e no ELF do libSystem. A presença de uma classe
+Objective-C não garante seus métodos. A [medição pública do SwiftUI](../../frente-swiftui-uikit.md#estado)
+usa o conjunto menor de declarações disponíveis no Mac.
 
 ## Testes da área
 

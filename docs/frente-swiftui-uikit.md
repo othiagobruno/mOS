@@ -28,11 +28,56 @@ O caminho que importa é o do **Linux** (`tools/build.sh`, o que o `build-final.
 
 ## Estado
 
+### Validação de 14 dez. 2026
+
+O framework compilou e ligou em x86_64 e arm64 com Swift 6.4.2. Cada fatia tem 54.852 nomes na árvore de
+exportação. A medição abaixo usa a interface pública x86_64 do SDK macOS 27.2, filtrada pela disponibilidade no Mac.
+
+| Módulo | Presentes | Total | Faltam | Cobertura |
+|---|---:|---:|---:|---:|
+| SwiftUICore | 10.568 | 10.931 | 363 | 96,7% |
+| SwiftUI | 10.078 | 10.788 | 710 | 93,4% |
+| Conjunto | 20.646 | 21.719 | 1.073 | 95,1% |
+
+O Core ganhou 31 símbolos desde o lote 55. São 23 descritores de propriedades de alinhamentos e materiais,
+quatro operações de `Spring` para valores `Animatable` e quatro símbolos de `UnitPoint: Codable`.
+Dois destes últimos usam apelidos para a grafia do SDK. Nos [390 imports de apps](swiftui-imports-faltam.tsv),
+357 estão presentes em cada arquitetura. Dos 33 restantes, cerca de 25 dependem do overlay UIKit.
+O [placar geral](compat-cobertura.md) usa os arquivos `.tbd` inteiros, inclusive nomes internos.
+
+**QEMU/TCG x86_64, dois núcleos e 1.536 MiB.** A imagem incremental reuniu a ESP da frente de compatibilidade,
+o kernel, o libSystem e o SwiftUI recompilados. `SwiftUITeste` passou em **65/65** e `SwiftUIRolagemTest` em
+**55/55**. Os 11 casos novos da primeira suíte verificam os seguintes comportamentos.
+
+- `containerRelativeFrame` usa o tamanho da janela ou da área de rolagem mais próxima. Os testes cobrem
+  colunas com espaçamento, cálculo por eixo e uma página dentro de uma rolagem horizontal.
+- `Spring` preserva posição e velocidade iniciais, chega ao destino e tem força zero em equilíbrio.
+- `UnitPoint` conserva as duas coordenadas em JSON, inclusive fora do intervalo de zero a um.
+- `NSColor` aceita RGB calibrado, preserva o alfa ao converter para cinza e recusa um espaço desconhecido.
+  Antes, a ida e volta por `Color` passava mesmo quando faltava o seletor, pois usava a cor de entrada.
+
+Para medir uma saída já compilada no Mac, ajuste `MOS_SWIFT_OBJC` para a pasta da arquitetura.
+
+```bash
+export MOS_SWIFT_OBJC="$PWD/build/meta-core/swift/objc"
+FW="$MOS_SWIFT_OBJC/dylib/System/Library/Frameworks/SwiftUI.framework/Versions/A/SwiftUI"
+python3 tools/swiftui-api-publica.py --dylib "$FW" --faltando build/meta-core/depois
+MOS_TESTE_OUT="$PWD/build/meta-core/test" bash tools/test-swiftui-mac.sh
+MOS_TESTE_OUT="$PWD/build/meta-core/rol" bash tools/test-swiftui-rolagem.sh
+```
+
+Os scripts montam os aplicativos. Para validar o comportamento, instale os dois `.app` em `/Aplicativos`
+na imagem com o mesmo framework e abra cada um pelo [harness](harness-ia.md). Confira no serial os totais
+`swiftui: 65/65 ok` e `swiftui-rolagem: 55/55 ok`. Ainda faltam a execução dessas suítes em arm64,
+a validação em apps Catalyst e os casos de layout sem janela ou área de rolagem no ambiente.
+
+### Histórico das etapas
+
 - [x] 1 libswiftUIKit no Linux (15 nov.): `tools/build-swift-uikit-objc.sh` no `build.sh`; ligação em dois níveis (0 `_swift_*` em busca plana); `tools/test-uikit-swift.sh` **28/28** no `build/machotest`; os 278 `$s5UIKit…` saíram de `sys_zerados.c` (o overlay exporta os 278 com o mesmo nome)
 - [x] 2 PhotosUI do Catalyst (15 nov.): framework ObjC + `libswiftPhotosUI`, `tools/test-photosui.sh` **18/18**, 27 stubs fora; detalhes em `docs/photosui.md`. Falta o PhotosUI do macOS (AppKit)
 - [x] 3 Combine × Foundation (16 nov.): `userland/sdk/swift-objc/Foundation/CombinePublishers.swift` (Timer.publish/TimerPublisher, NotificationCenter.Publisher, URLSession.DataTaskPublisher, KeyValueObservingPublisher, RunLoop e OperationQueue como Scheduler; JSONDecoder: TopLevelDecoder já vinha do swift-foundation); `tools/test-combine-foundation.sh` **17/17**; os 6 stubs `…7Combine…` restantes saíram. O DataTaskPublisher só foi provado no caminho de erro: o fetch real depende do NSURLSession (frente da Patricia)
 - [x] 4 SwiftUI.framework no build: `tools/build-swiftui-objc.py` (Deps, Core, UI, Link), chamado pelo `tools/build.sh` (x86_64 e arm64). No macOS o link do zig cai e o script repete com o `clang++` do Xcode
-- [ ] 5 SwiftUI completo — em andamento (13 dez., branch `claude/pend-ricardo`), ver a seção abaixo
+- [ ] 5 SwiftUI completo — em andamento, com 1.073 símbolos públicos pendentes
 
 - [ ] 6 UIKit Catalyst completo
 - [ ] 7 Apps e build final
@@ -788,8 +833,7 @@ Segundo lote (889 -> 673, mesma medida, mesmo limite: só compilado):
   `NSHostingView`/`Controller.safeAreaRegions` e `sceneBridgingOptions` (guardam o valor), `PresentationDetent`.
 
 Stubs do segundo lote: `swipeActions`, `presentationDetents`, `MenuBarExtra`/`MenuBarExtraStyle` (a cena não cria item
-de status), `Gesture.modifiers` (não confere as teclas), `containerRelativeFrame` (ocupa o espaço proposto; não divide
-por `count`/`span`), `badge`, `navigationBarBackButtonHidden`, `accessibilityInputLabels`/`RespondsToUserInteraction`/
+de status), `Gesture.modifiers` (não confere as teclas), `badge`, `navigationBarBackButtonHidden`, `accessibilityInputLabels`/`RespondsToUserInteraction`/
 `ScrollAction`; no `DatePicker`, `.graphical`/`.compact`/`.field` desenham o mesmo campo (sem calendário); `Table` sem
 `KeyPathComparator` (o Foundation do mOS não tem), sem personalização de colunas, linhas com filhos nem largura
 ajustável com o mouse.

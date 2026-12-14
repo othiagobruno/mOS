@@ -22,6 +22,7 @@ Uso:
 import argparse
 import collections
 import io
+import importlib.util
 import json
 import os
 import re
@@ -31,6 +32,9 @@ import sys
 import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_spec = importlib.util.spec_from_file_location("macho_alias", os.path.join(ROOT, "tools", "macho-alias.py"))
+_ma = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_ma)
 STUB_MARK = b"STUB mOS libswift"
 STUB_FONTES = ("userland/libsystem/sys_zerados.c", "userland/libsystem/swiftui_imports.c")
 ALVO = "x86_64-macos"
@@ -191,6 +195,22 @@ def fatia_preferida(dados):
     return fs.get(CPU_A64)
 
 
+def macho_exports(m):
+    """Nomes que image_export do kernel consulta, inclusive apelidos ausentes de LC_SYMTAB."""
+    ncmds, = struct.unpack_from("<I", m, 16)
+    p = 32
+    for _ in range(ncmds):
+        cmd, csz = struct.unpack_from("<II", m, p)
+        if cmd in (_ma.LC_DYLD_INFO, _ma.LC_DYLD_INFO_ONLY, _ma.LC_DYLD_EXPORTS_TRIE):
+            campo = 8 if cmd == _ma.LC_DYLD_EXPORTS_TRIE else 40
+            inicio, tamanho = struct.unpack_from("<II", m, p + campo)
+            if tamanho:
+                trie = _ma.ler_trie(m[inicio:inicio + tamanho])
+                return {nome.decode("utf-8", "replace") for nome in trie}
+        p += csz
+    return set()
+
+
 def exports_disco(pastas):
     out, usados, pulados = set(), [], []
     for raiz in pastas:
@@ -209,8 +229,7 @@ def exports_disco(pastas):
                 m = fatia_preferida(dados)
                 if m is None or struct.unpack_from("<I", m, 12)[0] not in (6, 8):   # MH_DYLIB, MH_BUNDLE
                     continue
-                d, _u = macho_simbolos(m)
-                out |= d
+                out |= macho_exports(m)
                 usados.append(p)
     return out, usados, pulados
 

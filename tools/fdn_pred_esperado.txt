@@ -435,3 +435,19 @@ E ¦ bitwiseAnd:with:(6.9, 3) ¦ 6.9 & 3 (4) | 2
 E ¦ leftshift:by:(1, 62) ¦ 1 << 62 (4) | 4.6116860184273879e+18
 E ¦ abs:(-9) ¦ abs:(-9) (4) | 9
 E ¦ modulus:by:(7, 0) ¦ modulus:by:(7, 0) (4) | 0
+P ¦ (removed == FALSE) AND (sessionType == %d OR sessionType == %d) AND ((flags & %d) == 0) ¦ removed == 0 AND (sessionType == 1 OR sessionType == 4) AND flags & 131072 == 0 | YES
+P ¦ flags & 2 == 2 && flags & 1 == 0 ¦ flags & 2 == 2 AND flags & 1 == 0 | YES
+E ¦ 1 + 2 & 2 ¦ (1 + 2) & 2 (4) | 2
+E ¦ 2 & 2 + 1 ¦ 2 & (2 + 1) (4) | 2
+E ¦ 1 | 2 & 2 ¦ (1 | 2) & 2 (4) | 2
+E ¦ 2 ^ 3 ¦ 2 ^ 3 (4) | 1
+E ¦ 1 << 2 ¦ 1 << 2 (4) | 4
+E ¦ 9 >> 1 ¦ 9 >> 1 (4) | 4
+E ¦ 3 & 2 * 3 ¦ 3 & (2 * 3) (4) | 2
+E ¦ 8 | 2 ^ 9 ¦ (8 | 2) ^ 9 (4) | 3
+E ¦ 1 | 2 << 2 ¦ (1 | 2) << 2 (4) | 12
+E ¦ 8 >> 1 + 1 ¦ 8 >> (1 + 1) (4) | 2
+E ¦ 1 + 2 << 1 ¦ (1 + 2) << 1 (4) | 6
+E ¦ 4 >> 1 & 1 ¦ (4 >> 1) & 1 (4) | 0
+E ¦ ~2 ¦ ~2 (4) | -3
+P ¦ (flags & 2) == 0 || (flags & 1) != 0 ¦ flags & 2 == 0 OR flags & 1 != 0 | NO

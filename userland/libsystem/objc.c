@@ -684,7 +684,7 @@ cx_class_t *object_setClass(id o, cx_class_t *c) { cx_class_t *old = o ? o->isa 
 const char *object_getClassName(id o) { return o ? cx_class_name(o->isa) : "nil"; }
 const char *class_getName(cx_class_t *c) { return c ? cx_class_name(c) : "nil"; }
 cx_class_t *class_getSuperclass(cx_class_t *c) { return c ? c->super : 0; }
-u64 class_getInstanceSize(cx_class_t *c) { return cx_instance_size(c); }
+u64 class_getInstanceSize(cx_class_t *c) { return c ? (cx_instance_size(c) + 7ULL) & ~7ULL : 0; }
 BOOL class_isMetaClass(cx_class_t *c) { cx_rw_t *rw = rw_of(c); return rw && (rw->meta & 1); }
 BOOL class_respondsToSelector(cx_class_t *c, SEL s) { return c && cx_lookup(c, s) != 0; }
 static cx_class_t *class_by_hook(const char *name);
@@ -1091,8 +1091,14 @@ static id new_obj(cx_class_t *cls, u64 size) {
     o->isa = cls;
     return cx_cxx_construct(o);
 }
-id cx_alloc_instance(cx_class_t *cls) { u32 sz = cx_instance_size(cls); return new_obj(cls, sz < 16 ? 16 : sz); }
-id class_createInstance(cx_class_t *c, u64 extra) { return new_obj(c, cx_instance_size(c) + extra); }
+id cx_alloc_instance(cx_class_t *cls) { return class_createInstance(cls, 0); }
+id class_createInstance(cx_class_t *c, u64 extra) {
+    u64 base = class_getInstanceSize(c);
+    /* A instância e o cabeçalho devem caber numa diferença de ponteiros. */
+    if (!c || extra > __PTRDIFF_MAX__ - base - sizeof(objhdr_t)) return 0;
+    u64 size = base + extra;
+    return new_obj(c, size < 16 ? 16 : size);
+}
 
 /* referências weak que zeram no dealloc. Duas tabelas de hash sobre um vetor de entradas: por endereço da referência
  * (storeWeak troca o alvo de uma referência) e por objeto (o dealloc zera as do objeto). Antes era um vetor varrido
@@ -1426,7 +1432,8 @@ void objc_enumerationMutation(id o) {
 
 /* atalhos que o clang moderno emite no lugar de mensagens */
 id objc_alloc(cx_class_t *c) { return c ? MSG0(id, c, "alloc") : 0; }
-id objc_allocWithZone(cx_class_t *c) { return c ? MSG0(id, c, "alloc") : 0; }
+/* +alloc pode delegar a +allocWithZone:nil pelo próprio atalho do clang. */
+id objc_allocWithZone(cx_class_t *c) { return c ? MSG(id, c, "allocWithZone:", (void *)0) : 0; }
 id objc_alloc_init(cx_class_t *c) { return c ? MSG0(id, MSG0(id, c, "alloc"), "init") : 0; }
 id objc_opt_new(cx_class_t *c) { return c ? MSG0(id, c, "new") : 0; }
 id objc_opt_self(id o) { return o; }

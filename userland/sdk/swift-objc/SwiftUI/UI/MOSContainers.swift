@@ -248,6 +248,9 @@ private struct MOSScrollBody<Content: View>: View {
         return GeometryReader { proxy in
             ZStack(alignment: .topLeading) {
                 content
+                    .environment(\._mosContainerSize, CGSize(
+                        width: max(0, proxy.size.width - contentMargins.leading - contentMargins.trailing),
+                        height: max(0, proxy.size.height - contentMargins.top - contentMargins.bottom)))
                     .padding(contentMargins)
                     .fixedSize(horizontal: horizontal, vertical: vertical)
                     // no eixo que não rola o conteúdo ocupa ao menos o viewport e fica centralizado, como na Apple

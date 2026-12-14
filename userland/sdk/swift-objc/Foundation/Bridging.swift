@@ -13,6 +13,15 @@
 // tools\build-swift-foundation-objc.ps1), como o Foundation da Apple reexporta o seu
 import Darwin
 
+// A interpolação genérica usa a conformidade de NSObject e chama -description.
+extension NSObject: CustomStringConvertible {
+    @_implements(CustomStringConvertible, description)
+    public var _mosDescription: String {
+        guard let text = (self as NSObjectProtocol).description else { return "" }
+        return _mosString(text)
+    }
+}
+
 // MARK: - ajudantes
 
 @_silgen_name("swift_unknownObjectRetain") internal func _mosRetain(_ o: UnsafeRawPointer) -> UnsafeRawPointer

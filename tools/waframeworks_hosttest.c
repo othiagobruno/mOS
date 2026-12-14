@@ -1,5 +1,5 @@
 /* gcc -DWA_HOST -I userland/libsystem tools/waframeworks_hosttest.c \
- *   userland/libsystem/wa_small_core.c -o /tmp/waframeworks && /tmp/waframeworks
+ *   userland/libsystem/wa_small_core.c userland/libsystem/wa_small_deliver.c -o /tmp/waframeworks && /tmp/waframeworks
  * Estado local. Não sobe a VM e não fala com rádio, GPS nem rede. */
 #include "wa_small_core.h"
 #include <stdio.h>

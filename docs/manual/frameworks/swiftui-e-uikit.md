@@ -17,7 +17,7 @@ importam.
 
 | Framework | Código | Teste registrado (onde, placar, data) |
 |---|---|---|
-| SwiftUI.framework (para binários da Apple) | [userland/sdk/swift-objc/SwiftUI](../../../userland/sdk/swift-objc/SwiftUI) + OpenSwiftUI fixado por commit, montado por [tools/build-swiftui-objc.py](../../../tools/build-swiftui-objc.py) | `tools/test-swiftui.sh`, host Linux (`machotest`): 17/18 em 16 nov. (`d4593f2a`); casos acrescentados depois, sem placar |
+| SwiftUI.framework (para binários da Apple) | [userland/sdk/swift-objc/SwiftUI](../../../userland/sdk/swift-objc/SwiftUI) + OpenSwiftUI fixado por commit, montado por [tools/build-swiftui-objc.py](../../../tools/build-swiftui-objc.py) | QEMU/TCG x86_64 em 14 dez. 2026, SwiftUI 65/65 e rolagem 55/55 |
 | UIKit do Catalyst | [userland/frameworks/UIKit](../../../userland/frameworks/UIKit) (ObjC, 4.390 linhas) | `tools/test-catalyst.sh`, host Linux: 55/55 em 10 nov. (branch do PR #21) |
 | libswiftUIKit | [userland/sdk/swift-objc/UIKit](../../../userland/sdk/swift-objc/UIKit) | `tools/test-uikit-swift.sh`, host Linux: 28/28 em 15 nov. |
 | Combine.framework | OpenCombine 0.14.0 + [userland/sdk/swift-objc/Combine](../../../userland/sdk/swift-objc/Combine) | publishers do Foundation: `tools/test-combine-foundation.sh` 17/17 em 16 nov. |
@@ -31,11 +31,10 @@ importam.
 | DeveloperToolsSupport | [userland/frameworks/DeveloperToolsSupport](../../../userland/frameworks/DeveloperToolsSupport) | só typecheck, x86_64 e arm64 (`3a346568`, 17 nov.) |
 | Accessibility (Swift) | [userland/frameworks/Accessibility](../../../userland/frameworks/Accessibility) | só typecheck (`3a346568`) |
 
-Todos os placares acima são de **host**: o binário é ligado como um app da Apple e roda no `build/machotest`, o
-carregador Mach-O sem o kernel ([testes-linux.md](../../testes-linux.md)). Nenhum desses scripts é chamado pelo
-`tools/build.sh`, e não achei registro de nenhum deles rodando dentro da VM em x86_64. A única rodada na VM é a do
-`SwiftUITest` arm64 pelo tradutor, em 16 nov. (`60963c13`): saiu com código 127 por faltar `mos_sui_indicator` no
-libSystem arm64, e não há registro de uma segunda rodada.
+A [rodada de 14 dez.](../../frente-swiftui-uikit.md#estado) exercitou o SwiftUI dentro do mOS x86_64.
+Os resultados marcados como host usam o carregador sem o kernel. O framework arm64 foi compilado e ligado,
+mas as duas suítes ainda precisam rodar pelo tradutor. Em 16 nov. o `SwiftUITest` arm64 saiu com código 127
+por faltar `mos_sui_indicator` (`60963c13`).
 
 ## Três SwiftUIs no repositório
 
@@ -115,6 +114,10 @@ representables, `@AppStorage`, preferências e `NavigationStack`. As sondas comp
 Apple dá para o mesmo código.
 
 ### Testar
+
+No Mac, [monte os dois aplicativos e valide o serial na VM](../../frente-swiftui-uikit.md#estado).
+A suíte cobre o tamanho relativo à janela e à rolagem, animações de mola, codificação de `UnitPoint` e cores.
+A medição da interface pública alcançou 20.646/21.719 nomes. Para os testes de host no Linux, use os comandos abaixo.
 
 ```bash
 python3 tools/build-swiftui-objc.py        # depois de build-libswift-real.sh, build-swift-combine.sh e build-swift-foundation-objc.sh

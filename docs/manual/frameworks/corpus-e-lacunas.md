@@ -198,6 +198,10 @@ fonte. Uma lacuna só fecha de verdade quando a próxima varredura não a acusa 
 
 ## Números mais recentes
 
+Em 14 dez. 2026, o [placar do SDK](../../compat-cobertura.md) encontrou 6.802/6.802 símbolos importados por
+94 binários de três pacotes Electron. O [recorte SwiftUI](../../frente-swiftui-uikit.md#estado) mede outra lista,
+com 357/390 nomes presentes. Os dois conjuntos diferem do catálogo de 300 apps do `machocheck`.
+
 ### Varredura de 21 nov. 2026 (`4da247a6`)
 
 Fonte: [lacunas-por-dono.md](../../lacunas-por-dono.md) e [compat-gaps.md](../../compat-gaps.md).
