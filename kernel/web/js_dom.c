@@ -407,6 +407,12 @@ static void after_insert(js_page_t *p, node_t *n) {
     page_dirty(p, n);
 }
 
+/* nós vindos de innerHTML, outerHTML e insertAdjacentHTML: os <script> deles nunca executam (HTML, "already started") */
+static void after_insert_html(js_page_t *p, node_t *n) {
+    if (contains_style(n) && p->doc->sheet) { css_free(p->doc->sheet); p->doc->sheet = NULL; }
+    page_dirty(p, n);
+}
+
 static bool is_connected(js_page_t *p, node_t *n) {
     while (n->parent) n = n->parent;
     return n == p->doc->root;
@@ -2173,7 +2179,7 @@ static int node_set(jsobj *o, jsstr *k, jsv v) {
             for (node_t *c = n->first; c; c = c->next) js_mo_child(n, c, NULL, c->prev, c->next);   /* o parser liga direto */
         }
         js_mo_batch(-1);
-        for (node_t *c = n->first; c; c = c->next) after_insert(p, c);
+        for (node_t *c = n->first; c; c = c->next) after_insert_html(p, c);
         page_dirty(p, n);
         return 1;
     }
@@ -2186,7 +2192,7 @@ static int node_set(jsobj *o, jsstr *k, jsv v) {
         html_parse_fragment(d, tmp, s->d, (int)s->len);
         node_t *par = n->parent;
         js_mo_batch(1);
-        while (tmp->first) { node_t *c = tmp->first; insert_before(par, c, n); after_insert(p, c); }
+        while (tmp->first) { node_t *c = tmp->first; insert_before(par, c, n); after_insert_html(p, c); }
         detach(n);
         js_mo_batch(-1);
         page_dirty(p, par);
@@ -3088,7 +3094,7 @@ NATIVE(el_adjacent) {
     else if (!strcasecmp(pos->d, "afterend")) { par = n->parent; ref = n->next; }
     else return js_throw_err(E_SYNTAX, "Posição inválida: '%s'", pos->d);
     if (!par) return JS_UNDEF;
-    while (tmp->first) { node_t *c = tmp->first; insert_before(par, c, ref); after_insert(p, c); }
+    while (tmp->first) { node_t *c = tmp->first; insert_before(par, c, ref); if (op == 0) after_insert_html(p, c); else after_insert(p, c); }
     page_dirty(p, par);
     return op == 1 ? what : JS_UNDEF;
 }
