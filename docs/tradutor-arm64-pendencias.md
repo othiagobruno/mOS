@@ -61,11 +61,19 @@ A correção está completa: toda instrução executa, nativa ou pelo interpreta
 - estimativas FP (FRECPE/FRSQRTE: tabelas do ARM que o `rcpps` não reproduz);
 - SQSHL/SQRSHL/UQSHL e afins;
 - FCVT D→H;
+- FMADD/FMSUB/FNMADD/FNMSUB de D, e FMLA/FMLS vetoriais, quando o host não tem FMA3 (o perfil padrão do
+  `qemu-mac.sh`, Nehalem, não tem). Os de S já são nativos sem FMA3 desde 2026-12-14 (arredondamento para ímpar);
 - o resto do SIMD/FP sem forma nativa.
+
+Viraram nativos em 2026-12-14 (testes `jit_fixgpr`, `jit_frinta`, `jit_fmas`, com o hash do Apple M5): RBIT,
+SCVTF/UCVTF/FCVTZS/FCVTZU de ponto fixo com registrador geral, FRINTA escalar e FMA de S sem FMA3. No mesmo dia o
+CLZ/CLS do JIT deixou de supor LZCNT: no `-cpu Nehalem-v2` do `qemu-mac.sh` o TCG executa o `lzcnt` como `bsr`
+(medido), então a VM padrão calculava CLZ errado em código traduzido. Detalhes em `tradutor-arm64.md`, seção JIT.
 
 Falta:
 - priorizar pelo que os apps realmente usam. As listas `jit-fbstat-<app>.txt` foram geradas pela RUNTIME
-  e enviadas ao JIT, mas o JIT ainda não trabalhou nelas;
+  e enviadas ao JIT, mas não estão no repositório. A rodada de 2026-12-14 priorizou pelo `FBSTAT=1` do
+  `tools/a64csuite-host.sh` (código C compilado, não apps);
 - medir de novo com a máquina livre. Os números atuais (inteiros 1595 MIPS, memória 670, chamadas 432)
   foram medidos com o host carregado.
 

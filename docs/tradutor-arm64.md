@@ -487,6 +487,38 @@ Harness macOS (2026-12-13, rodado em 2026-12-14). Dois caminhos:
   este chip dá UDF. Comando: `clang -O2 -o /tmp/a64hw tools/a64hw_host.c userland/a64/a64_fp.c
   userland/a64/a64_xmon.c userland/a64/engine.c userland/a64/interp*.c && /tmp/a64hw --casos 20000`.
 
+Rodada de 2026-12-14 no macOS (Apple M5 Max, macOS 27.2, harness x86_64 no Rosetta 2):
+- **Suíte C com o processador como oráculo.** `tools/a64csuite-host.sh` compila cada `tools/a64oracle/csuite/c_*.c`
+  em arm64 nativo do macOS (o oráculo), em x86_64 (Rosetta) e em ELF aarch64 -O0/-O2/-O3 para o `a64host`, e exige
+  saída igual nos dez (o `rt.h` ganhou os ramos do macOS). `FBSTAT=1` grava o que o JIT ainda manda ao
+  interpretador. Resultado: **7/7** programas iguais, com a CPU padrão do Rosetta e com `ROSETTA_ADVERTISE_AVX=1`.
+- **CLZ/CLS sem LZCNT.** O JIT emitia `lzcnt` sem olhar o CPUID. Sem o recurso (ABM, CPUID 80000001h ECX bit 5),
+  `F3 0F BD` executa como `bsr`. Medido no QEMU 11 do Mac com um kernel multiboot de 30 linhas: `lzcnt` de 1 e de
+  0x80000000 dá 0 e 31 (os valores do `bsr`) no `-cpu Nehalem-v2,+fsgsbase,+rdrand`, o perfil padrão do
+  `tools/qemu-mac.sh`, e 31 e 0 no `-cpu max`. Ou seja, na VM padrão todo CLZ/CLS traduzido pelo JIT saía errado.
+  Agora o JIT lê o CPUID (`jit_g.lzcnt`) e, sem LZCNT, usa `bsr` + `cmovz` (`emit_clz` em `jit_tr.c`). O Rosetta
+  executa LZCNT mas não o anuncia; `A64JIT_LZCNT=0|1` força um dos caminhos no harness (só com `A64_HOST_TOOL`).
+  Não rodou na VM do mOS: o que foi medido é o `bsr` do TCG e os dois caminhos do JIT no Rosetta.
+- **Nativos novos:** RBIT W/X (`bswap` e três trocas com máscara; era 100% das quedas de `c_int`),
+  SCVTF/UCVTF/FCVTZS/FCVTZU de ponto fixo com registrador geral (a conversão do inteiro, ou o `cvtt`, com o fator
+  2^±fbits exato; só RN e FZ = 0, como o resto do FP), FRINTA escalar S/D (o mesmo `s_fround` do vetor, que trata
+  empate e zero com sinal) e FMADD/FMSUB/FNMADD/FNMSUB de S **sem FMA3 no host** (o Nehalem do `qemu-mac.sh` e o
+  Rosetta padrão não têm): o produto em double é exato, a soma vai com arredondamento para ímpar (RZ e o bit baixo
+  ligado se inexata) e só então para float em RN, o que dá o mesmo resultado de um arredondamento só porque
+  53 >= 24 + 2 (Boldo e Melquiond, 2008). O FMADD de D sem FMA3 continua no interpretador.
+- **Testes com o hash do processador.** `jit_fixgpr` (ponto fixo, RBIT, CLZ, CLS), `jit_frinta` (FRINT escalar) e
+  `jit_fmas` (FMA de S, com vetores em que a soma fica a 2^-70 do meio de dois floats) compilam também nativos no
+  macOS; o hash do M5 está no fonte e os dois motores têm que chegar nele. Cada caminho novo foi sabotado numa cópia
+  (constante de 2^fbits, máscara do RBIT, `63 - bsr`, o modo do FRINTA, o RZ e o bit de ímpar do FMA) e o hash do
+  JIT mudou em todos; o interpretador continuou no do hardware. Sem o bit de ímpar o `jit_fmas` só falha nos
+  vetores construídos, não nos aleatórios.
+- Placar: `a64host-testes.sh` **66/66** nos dois modos de CPU do Rosetta (inclui os testes de outras sessões que
+  entraram no meio); `a64fuzz_host` interp × JIT sem divergência em `dp.1src` e `fp.fixed` (40 mil casos, com
+  `A64JIT_LZCNT` 0 e 1), `fp.1src`/`fp.2src`/`fp.3src` (40 mil), `simds.2misc`/`simdv.2misc` (30 mil), `todos`
+  (1000 casos K=1 e 300 K=8). O fuzzer acerta poucas palavras válidas desses grupos (1,4 mil de 40 mil no
+  `fp.fixed`), por isso os testes dirigidos. O `a64rt.mos` compila com o comando do `tools/build.sh` sem aviso.
+  Fora: VM do mOS, apps reais e medição de tempo (o benefício em MIPS não foi medido).
+
 Testes: `jit_fault_{mid,sub,pair,ldp,q,ld1}` (falha no meio do bloco, STP/LDP/LDP Q/ST1
 parciais), `jit_sa0`, `jit_ldar`, `jit_pairs`, `jit_smc` (IC IVAU e só rede de segurança),
 `jit_smc_wp`, `jit_v8` (duas funções na mesma página; reescrita parcial), `jit_badpc`, `jit_udf_first`, `jit_atomics`, `jit_xpair`, `jit_fp`, `jit_fcmp`, `jit_cvt`, `jit_fpv`, `jit_fpsr`, `jit_neon`, `jit_neon2`, `jit_neon3`, `jit_neon4`, `jit_ldn`, `jit_crypto`, `jit_sha`, `jit_f16`, `jit_fpv_fma`, `jit_xpair_tam`, `jit_bench_int`, `jit_bench_mem`, `jit_bench_call`.
