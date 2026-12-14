@@ -582,8 +582,14 @@ Medido:
   nomes de idioma e região, `maximalIdentifier`, meses e dia da semana. O mesmo `main.swift`, compilado com o swiftc do
   Xcode e rodado no macOS, deu 23/23 com as mesmas respostas.
 
-Não feito: o arm64 compilou e ligou, mas não rodou na VM. O `SystemFormatStyle.DateOffset`/`DateReference` do SwiftUI
-espera a frente SwiftUI tirar as duplicatas das Extras e ligar o `MOS_FI` por padrão.
+- VM arm64 (QEMU/TCG, tradutor a64rt, VM com 1,5 GiB): o mesmo teste montado com `MOS_ARCH=arm64
+  tools/test-foundation-fi.sh`, sobre o `libswiftFoundation` e a libicucore universais (`lipo-mos.py`), deu
+  `foundation-fi: 23/23 ok` e saída 0 (79775 blocos traduzidos pelo JIT). Com os 512 MiB padrão do harness, o app
+  arm64 é recusado ("sem memória para o libSystem arm64").
+
+Não feito: o `SystemFormatStyle.DateOffset`/`DateReference` do SwiftUI espera a frente SwiftUI tirar as duplicatas das
+Extras (ela pegou o serviço: `-D MOS_FI` a partir da marca `overlays/Foundation.fi`). Depois disso, o `MOS_FI` passa a
+ser ligado por padrão.
 
 ### E. Electron/Chromium: a superfície Darwin inteira
 
