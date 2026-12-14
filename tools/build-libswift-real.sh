@@ -743,12 +743,22 @@ if ! grep -a -q '_objc_addLoadImageFunc' "$dest/libswiftCore.dylib"; then
     exit 1
 fi
 
-# guarda a árvore no cache (cópia por clone; o mv deixa a entrada inteira ou nenhuma, com builds em paralelo)
+# guarda a árvore no cache. Builds em paralelo: só quem cria a trava (mkdir é atômico) grava; a cópia vai para uma
+# pasta temporária com o "ok" dentro e o mv publica tudo de uma vez. Quem lê só usa uma entrada que tem "ok", então
+# nunca vê uma árvore pela metade. Uma trava de mais de 30 min (build morto) é descartada.
 if [ -n "$chave" ] && [ ! -f "$cache/ok" ]; then
-    tmpc="$cache.tmp.$$"
-    rm -rf "$tmpc"; mkdir -p "$tmpc"
-    if { [ "$(uname -s)" = Darwin ] && /bin/cp -c -R "$objc" "$tmpc/objc"; } || cp -a --reflink=auto "$objc" "$tmpc/objc"; then
-        touch "$tmpc/ok"
-        mv "$tmpc" "$cache" 2>/dev/null && echo "libswift real: guardada no cache $cache" || rm -rf "$tmpc"
-    else rm -rf "$tmpc"; fi
+    mkdir -p "$cache_raiz"
+    trava="$cache.trava"
+    find "$trava" -maxdepth 0 -mmin +30 -exec rm -rf {} + 2>/dev/null || true
+    if mkdir "$trava" 2>/dev/null; then
+        if [ ! -e "$cache" ]; then
+            tmpc="$cache.tmp.$$"
+            rm -rf "$tmpc"; mkdir -p "$tmpc"
+            if { [ "$(uname -s)" = Darwin ] && /bin/cp -c -R "$objc" "$tmpc/objc"; } || cp -a --reflink=auto "$objc" "$tmpc/objc"; then
+                touch "$tmpc/ok"
+                mv "$tmpc" "$cache" && echo "libswift real: guardada no cache $cache" || rm -rf "$tmpc"
+            else rm -rf "$tmpc"; fi
+        fi
+        rmdir "$trava" 2>/dev/null || true
+    fi
 fi
