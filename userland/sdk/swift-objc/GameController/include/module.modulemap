@@ -1,0 +1,4 @@
+module GameController [system] [extern_c] {
+    header "GameController_mos.h"
+    export *
+}

@@ -1,0 +1,4 @@
+module SensorKit [system] [extern_c] {
+    header "SensorKit_mos.h"
+    export *
+}
