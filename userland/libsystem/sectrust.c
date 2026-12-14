@@ -9,6 +9,7 @@ extern long cx_syscall(long n, long a, long b, long c, long d, long e);
 extern void *malloc(size_t n);
 extern void free(void *p);
 extern long time(long *t);
+#include "sectrust_cms.inc"
 
 static int roots_loaded;
 
@@ -75,7 +76,7 @@ int cx_sectrust_eval(const u8 *const *ders, const u32 *lens, unsigned n, const u
     if (n > MAX_CHAIN) n = MAX_CHAIN;
     const trust_t *sys = 0;
     if (use_system && ensure_roots()) sys = trust_get();
-    u32 total = na + (sys ? sys->n : 0);
+    u32 total = na + (sys ? sys->n : 0) + (use_system ? n : 0);
     trust_t t;
     t.n = 0;
     t.der = 0;
@@ -92,6 +93,15 @@ int cx_sectrust_eval(const u8 *const *ders, const u32 *lens, unsigned n, const u
         t.n++;
     }
     for (u32 i = 0; sys && i < sys->n; i++) t.a[t.n++] = sys->a[i];
+    /* as raízes da Apple não estão na lista da Mozilla: quando vêm na própria cadeia (assinatura de código), valem
+     * como âncora do sistema, reconhecidas pelo SHA-1 do certificado */
+    for (unsigned i = 0; use_system && i < n; i++) {
+        if (!cms_is_apple_root(ders[i], lens[i])) continue;
+        anchor_t *a = &t.a[t.n];
+        if (x509_parse(&a->c, ders[i], lens[i]) != X509_OK) continue;
+        a->h = fnv(a->c.subject, a->c.subject_len);
+        t.n++;
+    }
     v.n = n;
     e = x509_parse(&v.c[0], ders[0], lens[0]);
     if (e) { if (err) snprintf(err, errlen, "certificado malformado (DER/X.509 inválido)"); goto out; }
@@ -121,4 +131,21 @@ out:
     free(v.c);
     free(t.a);
     return e;
+}
+
+/* ---- assinatura de código (security.c): o CMS da assinatura conferido contra o CodeDirectory, e a cadeia montada
+ * (folha primeiro). Devolve um CMS_E_* (0 = assinatura e cadeia conferidas). */
+int cx_seccms_verify(const u8 *cms, unsigned len, const u8 *content, unsigned clen, const u8 **chain, unsigned *lens,
+                     unsigned max, unsigned *n) {
+    return cms_verify(cms, len, content, clen, chain, lens, max, n);
+}
+
+/* certificado de confiança do sistema: uma raiz da Apple (pelo SHA-1) ou uma raiz da lista do sistema (byte a byte) */
+int cx_sectrust_is_root(const u8 *der, unsigned n) {
+    if (cms_is_apple_root(der, n)) return 1;
+    if (!ensure_roots()) return 0;
+    const trust_t *t = trust_get();
+    for (u32 i = 0; t && i < t->n; i++)
+        if (t->a[i].c.raw_len == n && !memcmp(t->a[i].c.raw, der, n)) return 1;
+    return 0;
 }

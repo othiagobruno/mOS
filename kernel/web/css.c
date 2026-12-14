@@ -21,7 +21,7 @@ enum {
     P_GRID, P_GRID_TEMPLATE, P_GRID_TCOLS, P_GRID_TROWS, P_GRID_TAREAS, P_GRID_AUTO_ROWS, P_GRID_AUTO_COLS, P_GRID_AUTO_FLOW,
     P_GRID_AREA, P_GRID_COLUMN, P_GRID_ROW, P_GRID_CS, P_GRID_CE, P_GRID_RS, P_GRID_RE,
     P_JUSTIFY_ITEMS, P_JUSTIFY_SELF, P_PLACE_ITEMS, P_PLACE_SELF, P_PLACE_CONTENT, P_CONTENT,
-    P_COUNTER_RESET, P_COUNTER_INCREMENT, P_COUNTER_SET,
+    P_COUNTER_RESET, P_COUNTER_INCREMENT, P_COUNTER_SET, P_DIRECTION,
     P_COUNT
 };
 static const char *prop_names[P_COUNT] = {
@@ -43,7 +43,7 @@ static const char *prop_names[P_COUNT] = {
     "grid", "grid-template", "grid-template-columns", "grid-template-rows", "grid-template-areas", "grid-auto-rows", "grid-auto-columns",
     "grid-auto-flow", "grid-area", "grid-column", "grid-row", "grid-column-start", "grid-column-end", "grid-row-start", "grid-row-end",
     "justify-items", "justify-self", "place-items", "place-self", "place-content", "content",
-    "counter-reset", "counter-increment", "counter-set",
+    "counter-reset", "counter-increment", "counter-set", "direction",
 };
 
 static int prop_lookup(const char *n) {
@@ -54,7 +54,7 @@ static int prop_lookup(const char *n) {
 /* ============================================================ estruturas */
 enum { PS_LINK = 1, PS_FIRST = 2, PS_LAST = 4, PS_ROOT = 8, PS_NEVER = 16, PS_EMPTY = 32, PS_NTH = 64, PS_ONLY = 128,
        PS_CHECKED = 256, PS_ENABLED = 512, PS_DISABLED = 1024, PS_NTH_LAST = 2048, PS_OF_TYPE = 4096, PS_REQUIRED = 8192,
-       PS_OPTIONAL = 16384, PS_FOCUS = 32768, PS_FOCUS_WITHIN = 65536 };
+       PS_OPTIONAL = 16384, PS_FOCUS = 32768, PS_FOCUS_WITHIN = 65536, PS_DIR_LTR = 131072, PS_DIR_RTL = 262144 };
 enum { AOP_EXISTS, AOP_EQ, AOP_WORD, AOP_PREFIX, AOP_SUFFIX, AOP_SUBSTR, AOP_DASH };
 
 typedef struct { const char *name, *val; u8 op; } aselt_t;
@@ -434,7 +434,9 @@ static bool parse_compound(sheet_t *s, const char **pp, const char *e, spart_t *
                 }
             } else if (!strcmp(id, "dir") && args) {
                 const char *q = skip_ws(args, args_e);
-                if (strncasecmp(q, "ltr", 3)) sp->pseudo |= PS_NEVER;
+                if (!strncasecmp(q, "ltr", 3)) sp->pseudo |= PS_DIR_LTR;
+                else if (!strncasecmp(q, "rtl", 3)) sp->pseudo |= PS_DIR_RTL;
+                else sp->pseudo |= PS_NEVER;
             } else if (!strcmp(id, "lang") && args) {
                 const char *q = skip_ws(args, args_e), *qe = args_e;
                 while (qe > q && (isspace(qe[-1]) || qe[-1] == '"' || qe[-1] == '\'')) qe--;
@@ -899,11 +901,42 @@ static bool attr_match(node_t *n, aselt_t *a) {
     return false;
 }
 
+/* direcionalidade do elemento (HTML, "the directionality"): o dir mais próximo; dir=auto pelo primeiro caractere forte */
+static int text_dir(node_t *n) {
+    for (node_t *c = n->first; c; c = c->next) {
+        if (c->type == N_TEXT && c->text) {
+            const u8 *t = (const u8 *)c->text;
+            for (int i = 0; i < c->len; i++) {
+                u8 b = t[i];
+                if ((b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')) return 0;
+                if (b == 0xD6 || b == 0xD7 || (b >= 0xD8 && b <= 0xDB) || b == 0xDC || b == 0xDD) return 1;   /* hebraico e árabe */
+            }
+        } else if (c->type == N_ELEM && !node_attr(c, "dir") && c->tag != T_SCRIPT && c->tag != T_STYLE) {
+            int r = text_dir(c);
+            if (r >= 0) return r;
+        }
+    }
+    return -1;
+}
+
+static bool node_rtl(node_t *n) {
+    for (node_t *a = n; a; a = a->parent) {
+        if (a->type != N_ELEM) continue;
+        const char *d = node_attr(a, "dir");
+        if (!d) continue;
+        if (!strcasecmp(d, "rtl")) return true;
+        if (!strcasecmp(d, "ltr")) return false;
+        if (!strcasecmp(d, "auto")) return text_dir(a) == 1;
+    }
+    return false;
+}
+
 static bool match_part(spart_t *p, node_t *n) {
     if (n->type != N_ELEM) return false;
     if (p->pseudo & PS_NEVER) return false;
     if ((p->pseudo & PS_FOCUS) && n->focus != 1) return false;
     if ((p->pseudo & PS_FOCUS_WITHIN) && !n->focus) return false;
+    if ((p->pseudo & (PS_DIR_LTR | PS_DIR_RTL)) && node_rtl(n) != !!(p->pseudo & PS_DIR_RTL)) return false;
     if (p->tag > 0 && n->tag != p->tag) return false;
     if (p->tag < 0 && (n->tag != T_UNKNOWN || strcmp(n->name, p->tagname))) return false;
     if (p->id) { const char *v = node_attr(n, "id"); if (!v || strcmp(v, p->id)) return false; }
@@ -1975,10 +2008,12 @@ static void apply_decl(style_t *st, const style_t *ps, int prop, const char *v, 
     case P_TEXT_ALIGN:
         x->set_align = true;
         if (!strcasecmp(v, "center") || !strcasecmp(v, "-webkit-center") || !strcasecmp(v, "-moz-center")) st->align = TA_CENTER;
-        else if (!strcasecmp(v, "right") || !strcasecmp(v, "end") || !strcasecmp(v, "-webkit-right")) st->align = TA_RIGHT;
+        else if (!strcasecmp(v, "right") || !strcasecmp(v, "-webkit-right")) st->align = TA_RIGHT;
+        else if (!strcasecmp(v, "left") || !strcasecmp(v, "-webkit-left")) st->align = TA_LEFT;
+        else if (!strcasecmp(v, "end")) st->align = TA_END;
         else if (!strcasecmp(v, "justify")) st->align = TA_JUSTIFY;
         else if (inherit) st->align = ps->align;
-        else st->align = TA_LEFT;
+        else st->align = TA_START;
         st->center_block = !strcasecmp(v, "-webkit-center") || !strcasecmp(v, "-moz-center");
         break;
     case P_TEXT_DECORATION: case P_TEXT_DECORATION_LINE:
@@ -2006,13 +2041,23 @@ static void apply_decl(style_t *st, const style_t *ps, int prop, const char *v, 
         for (int i = 0; i < n; i++) { int ls = list_of(tok[i]); if (ls >= 0) st->list = (u8)ls; }
         break;
     }
-    case P_MARGIN: if (initial) { for (int i = 0; i < 4; i++) st->margin[i] = (len_t){0, U_PX}; } else four(v, c, st->margin, true); break;
-    case P_MARGIN_TOP: case P_MARGIN_RIGHT: case P_MARGIN_BOTTOM: case P_MARGIN_LEFT:
-        if (parse_len(v, c, &l, true)) st->margin[prop - P_MARGIN_TOP] = l;
+    case P_MARGIN:
+        if (inherit) { for (int i = 0; i < 4; i++) st->margin[i] = ps->margin[i]; }
+        else if (initial) { for (int i = 0; i < 4; i++) st->margin[i] = (len_t){0, U_PX}; } else four(v, c, st->margin, true);
         break;
-    case P_PADDING: four(v, c, st->pad, false); break;
+    case P_MARGIN_TOP: case P_MARGIN_RIGHT: case P_MARGIN_BOTTOM: case P_MARGIN_LEFT:
+        if (inherit) st->margin[prop - P_MARGIN_TOP] = ps->margin[prop - P_MARGIN_TOP];
+        else if (initial) st->margin[prop - P_MARGIN_TOP] = (len_t){0, U_PX};
+        else if (parse_len(v, c, &l, true)) st->margin[prop - P_MARGIN_TOP] = l;
+        break;
+    case P_PADDING:
+        if (inherit) { for (int i = 0; i < 4; i++) st->pad[i] = ps->pad[i]; }
+        else if (initial) { for (int i = 0; i < 4; i++) st->pad[i] = (len_t){0, U_PX}; } else four(v, c, st->pad, false);
+        break;
     case P_PADDING_TOP: case P_PADDING_RIGHT: case P_PADDING_BOTTOM: case P_PADDING_LEFT:
-        if (parse_len(v, c, &l, false)) st->pad[prop - P_PADDING_TOP] = l;
+        if (inherit) st->pad[prop - P_PADDING_TOP] = ps->pad[prop - P_PADDING_TOP];
+        else if (initial) st->pad[prop - P_PADDING_TOP] = (len_t){0, U_PX};
+        else if (parse_len(v, c, &l, false)) st->pad[prop - P_PADDING_TOP] = l;
         break;
     case P_BORDER: apply_border(st, v, c, 0, 3); break;
     case P_BORDER_TOP: case P_BORDER_RIGHT: case P_BORDER_BOTTOM: case P_BORDER_LEFT:
@@ -2086,6 +2131,11 @@ static void apply_decl(style_t *st, const style_t *ps, int prop, const char *v, 
     case P_BOX_SHADOW: box_shadow(st, v, c); break;
     case P_CONTENT: x->content = v; break;
     case P_COUNTER_RESET: case P_COUNTER_INCREMENT: case P_COUNTER_SET: x->cnt[prop - P_COUNTER_RESET] = v; break;
+    case P_DIRECTION:
+        if (!strcasecmp(v, "rtl")) st->rtl = 1;
+        else if (!strcasecmp(v, "ltr") || initial) st->rtl = 0;
+        else if (inherit) st->rtl = ps->rtl;
+        break;
     case P_BORDER_SPACING: {
         /* um valor: os dois eixos; dois: horizontal e vertical */
         char a[64];
@@ -2270,6 +2320,7 @@ static const char ua_css[] =
     "dir,hr,menu,pre,article,aside,footer,header,main,nav,section,figure,figcaption,details,summary,hgroup,legend,"
     "listing,xmp,plaintext,dialog,search,optgroup{display:block}"
     "li{display:list-item}"
+    
     "iframe{border:2px inset #767676}"
     "head,script,style,title,meta,link,base,template,noembed,noframes,math,object,embed,video,audio,"
     "param,source,track,datalist,area,map,frameset,frame,option,col,colgroup,[hidden],input[type=hidden]{display:none}"
@@ -2385,7 +2436,7 @@ static const char *var_subst(sctx_t *S, cvar_t *vars, const char *v, int depth) 
 static const char *unset_value(int prop) {
     switch (prop) {
     case P_COLOR: case P_FONT: case P_FONT_SIZE: case P_FONT_WEIGHT: case P_FONT_STYLE: case P_FONT_FAMILY:
-    case P_TEXT_ALIGN: case P_TEXT_TRANSFORM: case P_TEXT_INDENT: case P_WHITE_SPACE: case P_LINE_HEIGHT:
+    case P_TEXT_ALIGN: case P_TEXT_TRANSFORM: case P_TEXT_INDENT: case P_WHITE_SPACE: case P_LINE_HEIGHT: case P_DIRECTION:
     case P_LIST_STYLE: case P_LIST_STYLE_TYPE: case P_VISIBILITY: case P_BORDER_SPACING: case P_BORDER_COLLAPSE:
         return "inherit";
     case P_DISPLAY: return "inline";
@@ -2472,6 +2523,7 @@ static void presentational(sctx_t *S, node_t *n, style_t *st, const style_t *ps,
         }
         return;
     }
+    if (node_attr(n, "dir")) st->rtl = node_rtl(n);   /* atributo dir (auto pelo texto); o css do autor vence */
     switch (n->tag) {
     case T_BODY:
         if ((v = node_attr(n, "bgcolor")) && css_color(v, &col)) st->bg = col;
@@ -3045,7 +3097,8 @@ void css_style_tree(node_t *root, sheet_t *ua, sheet_t *author, arena_t *a, floa
     init.weight = FONT_REGULAR;
     init.list = LS_DISC;
     init.cellpad = -1;
-    init.spacing = init.spacing_v = 0;          /* valor inicial do css; o 2px de <table> vem da folha do agente */
+    init.spacing = init.spacing_v = 0;
+    init.align = TA_START;          /* valor inicial do css; o 2px de <table> vem da folha do agente */
     reset_noninherited(&init);
     init.display = D_BLOCK;
     for (node_t *c = root->first; c; c = c->next) if (c->type == N_ELEM) style_rec(&S, c, &init, NULL, 0);

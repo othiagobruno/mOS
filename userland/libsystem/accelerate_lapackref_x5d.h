@@ -12,18 +12,48 @@
  */
 
 /* ---------------------------------------------------------------- auxiliares */
-static void x5_lassq(long n, const cd *x, long inc, int cplx, double *scale, double *ssq) {
+/* xLASSQ como o da Apple (algoritmo de Blue, LAPACK 3.10): três acumuladores e escala 1 na faixa média */
+static void x5_lassqf(long n, const cd *x, long inc, int cplx, double *scale, double *sumsq, int flt) {
+    double tsml = flt ? 0x1p-63 : 0x1p-511, tbig = flt ? 0x1p52 : 0x1p486, ssml = flt ? 0x1p75 : 0x1p537, sbig = flt ? 0x1p-76 : 0x1p-538;
+    if (*scale != *scale || *sumsq != *sumsq) return;
+    if (*sumsq == 0) *scale = 1;
+    if (*scale == 0) { *scale = 1; *sumsq = 0; }
+    if (n <= 0) return;
+    int notbig = 1;
+    double asml = 0, amed = 0, abig = 0;
     for (long i = 0; i < n; i++) {
         double p[2] = {CR(x[i * inc]), CI(x[i * inc])};
         for (int t = 0; t < (cplx ? 2 : 1); t++) {
-            double v = fabs(p[t]);
-            if (v != 0 || v != v) {
-                if (*scale < v) { *ssq = 1 + *ssq * (*scale / v) * (*scale / v); *scale = v; }
-                else *ssq += (v / *scale) * (v / *scale);
-            }
+            double ax = fabs(p[t]);
+            if (ax > tbig) { abig += (ax * sbig) * (ax * sbig); notbig = 0; }
+            else if (ax < tsml) { if (notbig) asml += (ax * ssml) * (ax * ssml); }
+            else amed += ax * ax;
         }
     }
+    if (*sumsq > 0) {
+        double ax = *scale * sqrt(*sumsq);
+        if (ax > tbig) {
+            if (*scale > 1) { *scale *= sbig; abig += *scale * (*scale * *sumsq); }
+            else abig += *scale * (*scale * (sbig * (sbig * *sumsq)));
+        } else if (ax < tsml) {
+            if (notbig) {
+                if (*scale < 1) { *scale *= ssml; asml += *scale * (*scale * *sumsq); }
+                else asml += *scale * (*scale * (ssml * (ssml * *sumsq)));
+            }
+        } else amed += *scale * (*scale * *sumsq);
+    }
+    if (abig > 0) {
+        if (amed > 0 || amed != amed) abig += (amed * sbig) * sbig;
+        *scale = 1 / sbig; *sumsq = abig;
+    } else if (asml > 0) {
+        if (amed > 0 || amed != amed) {
+            amed = sqrt(amed); asml = sqrt(asml) / ssml;
+            double ymin = asml > amed ? amed : asml, ymax = asml > amed ? asml : amed;
+            *scale = 1; *sumsq = ymax * ymax * (1 + (ymin / ymax) * (ymin / ymax));
+        } else { *scale = 1 / ssml; *sumsq = asml; }
+    } else { *scale = 1; *sumsq = amed; }
 }
+static void x5_lassq(long n, const cd *x, long inc, int cplx, double *scale, double *ssq) { x5_lassqf(n, x, inc, cplx, scale, ssq, 0); }
 static double x5_fro(long m, long n, const cd *A, long lda, int cplx) {
     double s = 0, q = 1;
     for (long j = 0; j < n; j++) x5_lassq(m, &A[j * lda], 1, cplx, &s, &q);
@@ -174,7 +204,7 @@ static void x5_latdf(int cplx, int ijob, long n, const cd *Z, long ldz, cd *rhs,
         for (long i = 0; i < n; i++) { a1 += cplx ? cab1(xp[i]) : fabs(CR(xp[i])); a2 += cplx ? cab1(rhs[i]) : fabs(CR(rhs[i])); }
         if (a1 > a2) for (long i = 0; i < n; i++) rhs[i] = xp[i];
     }
-    x5_lassq(n, rhs, 1, cplx, rdscal, rdsum);
+    x5_lassqf(n, rhs, 1, cplx, rdscal, rdsum, flt);
     free(xp); free(xm);
 }
 /* (ijob, n, z, ldz, rhs, rdsum, rdscal, ipiv, jpiv) */
@@ -798,7 +828,7 @@ static long x5_tgsen(int cplx, int ijob, int wq_, int wz, const int *sel, long n
         if (wantp) { *pl = 1; *pr = 1; }
         if (wantd) {
             double s = 0, q = 1;
-            for (long j = 0; j < n; j++) { x5_lassq(n, &A[j * n], 1, cplx, &s, &q); x5_lassq(n, &B[j * n], 1, cplx, &s, &q); }
+            for (long j = 0; j < n; j++) { x5_lassqf(n, &A[j * n], 1, cplx, &s, &q, flt); x5_lassqf(n, &B[j * n], 1, cplx, &s, &q, flt); }
             dif[0] = dif[1] = s * sqrt(q);
         }
         x5_tgsen_eig(cplx, wq_, n, A, B, Q, alpha, beta, flt);
@@ -838,7 +868,7 @@ static long x5_tgsen(int cplx, int ijob, int wq_, int wz, const int *sel, long n
         x5_tgsyl(cplx, 0, 0, n1, n2, A, n, A22, n, W, n1, B, n, B22, n, W + mn, n1, &dscale, &dtmp, flt);
         for (int t = 0; t < 2; t++) {
             double rs = 0, ds = 1, p;
-            x5_lassq(mn, W + t * mn, 1, cplx, &rs, &ds);
+            x5_lassqf(mn, W + t * mn, 1, cplx, &rs, &ds, flt);
             p = rs * sqrt(ds);
             p = p == 0 ? 1 : dscale / (sqrt(dscale * dscale / p + p) * sqrt(p));
             if (t) *pr = p; else *pl = p;

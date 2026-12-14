@@ -1259,15 +1259,31 @@ u64 SecTrustedApplicationGetTypeID(void) { return 0x5EC0C; }
  * Os objetos SecCode/SecStaticCode são NSString (caminho, ou "mOS-code:self"/"mOS-code:guest") ou o CFURL que o app
  * passou; SecRequirement é o texto do requisito. A assinatura embutida (LC_CODE_SIGNATURE) é lida de verdade por
  * seccode_core.inc: o CodeDirectory mais forte dá o identificador, o time, as flags e o cdhash; as páginas do código e
- * os slots dos requisitos, entitlements, Info.plist e CodeResources são conferidos contra os hashes. O que não é
- * conferido: a cadeia do CMS (os certificados são lidos e devolvidos, a assinatura deles não é verificada) e cada
- * arquivo listado em CodeResources (só o hash do próprio CodeResources). Requisitos: só `identifier "x"` e
- * `cdhash H"..."` (com "and"/"designated =>"); qualquer outro (anchor apple, certificate...) reprova com
- * errSecCSReqFailed, como reprovaria no macOS para código ad hoc. */
+ * os slots dos requisitos, entitlements, Info.plist e CodeResources são conferidos contra os hashes. O CMS é conferido
+ * (sectrust.c/sectrust_cms.inc: messageDigest = hash do CodeDirectory, assinatura do SignerInfo, cada certificado
+ * assinado pelo seguinte) e a cadeia que vem nele é a usada pelos requisitos. Requisitos: a linguagem inteira, compilada
+ * e avaliada por secreq_core.inc (anchor apple [generic], anchor trusted, certificate N[...], info[...],
+ * entitlement[...], identifier, cdhash, platform); as datas, "notarized" e "legacy" dão não satisfeito. O que não é
+ * conferido: cada arquivo listado em CodeResources (só o hash do próprio CodeResources) e as datas da cadeia. */
 #include "kshim/crypto.h"
 void *memset(void *d, int c, size_t n);
 void *memchr(const void *s, int c, size_t n);
 #include "seccode_core.inc"
+void *memmove(void *d, const void *s, size_t n);
+#include "secreq_core.inc"
+int cx_seccms_verify(const u8 *cms, unsigned len, const u8 *content, unsigned clen, const u8 **chain, unsigned *lens,
+                     unsigned max, unsigned *n);
+int cx_sectrust_is_root(const u8 *der, unsigned n);
+#define errSecCSReqInvalid (-67052)
+#define SC_CMS_UNSUPPORTED 6   /* CMS_E_UNSUPPORTED de sectrust_cms.inc: digest SHA-1, sid por SKI */
+extern const void *kSecCodeInfoDesignatedRequirement, *kSecCodeInfoImplicitDesignatedRequirement,
+    *kSecCodeInfoRequirementData, *kSecCodeInfoRequirements, *kSecCodeInfoTrust;
+OSStatus SecTrustCreateWithCertificates(id_ certs, id_ policies, id_ *trust);
+id_ SecPolicyCreateBasicX509(void);
+u64 CFDictionaryGetTypeID(void);
+u64 CFArrayGetTypeID(void);
+id_ CFErrorCreate(void *alloc, id_ domain, long code, id_ info);
+extern const void *kCFErrorDomainOSStatus;
 #define errSecCSSignatureFailed (-67061)
 #define errSecCSSignatureInvalid (-67045)
 #define errSecCSBadObjectFormat (-67049)
@@ -1346,13 +1362,34 @@ typedef struct {
     u64 mlen;
     u32 nslices;
     sc_info o;
+    int cms;                        /* -1 = ainda não conferido; senão o CMS_E_* (0 = ok) */
+    const u8 *chain[16];            /* a cadeia do CMS, folha primeiro */
+    unsigned clens[16], nchain;
+    id_ info, ents;                 /* Info.plist do bundle e entitlements, lidos sob demanda */
 } sc_obj;
 
-static void sc_close(sc_obj *c) { free(c->file); c->file = 0; }
+static void sc_close(sc_obj *c) {
+    free(c->file);
+    c->file = 0;
+    if (c->info) CFRelease(c->info);
+    if (c->ents) CFRelease(c->ents);
+    c->info = c->ents = 0;
+}
+
+/* confere o CMS uma vez e guarda a cadeia */
+static int sc_chain(sc_obj *c) {
+    if (c->cms >= 0) return c->cms;
+    c->nchain = 0;
+    c->cms = c->o.cms && c->o.cmslen
+        ? cx_seccms_verify(c->o.cms, c->o.cmslen, c->o.cd0, c->o.cd0len, c->chain, c->clens, 16, &c->nchain) : 0;
+    if (c->cms) c->nchain = 0;
+    return c->cms;
+}
 
 /* abre e lê a assinatura da fatia desta arquitetura (ou da única) */
 static OSStatus sc_open(id_ code, sc_obj *c) {
     memset(c, 0, sizeof *c);
+    c->cms = -1;
     if (!sc_code_path(code, c->path, sizeof c->path)) return errSecCSStaticCodeNotFound;
     sc_resolve(c->path, sizeof c->path, c->bundle, sizeof c->bundle);
     c->file = sc_slurp(c->path, &c->flen);
@@ -1377,62 +1414,94 @@ static int sc_bundle_slot(const sc_obj *c, u32 k, const char *rel) {
     return r != 0;
 }
 
-/* requisito: "identifier \"x\"", "cdhash H\"...\"", ligados por "and", com "designated =>" opcional */
-static int sc_req_ok(const sc_info *o, id_ req) {
-    char t[1024];
-    const char *s = 0;
-    u64 n = 0;
-    if (CFGetTypeID(req) == CFStringGetTypeID()) { s = utf8(req); n = s ? strlen(s) : 0; }
-    else if (CFGetTypeID(req) == CFDataGetTypeID()) { s = (const char *)CFDataGetBytePtr(req); n = (u64)CFDataGetLength(req); }
-    if (!s || n >= sizeof t) return 0;
-    memcpy(t, s, n);
-    t[n] = 0;
-    char *p = t;
-    int clauses = 0;
-    for (;;) {
-        while (*p == ' ' || *p == '\t' || *p == '\n') p++;
-        if (!memcmp(p, "designated", 10)) { p += 10; while (*p == ' ') p++; if (memcmp(p, "=>", 2)) return 0; p += 2; continue; }
-        if (!*p) break;
-        if (clauses && !memcmp(p, "and", 3)) { p += 3; continue; }
-        if (!memcmp(p, "identifier", 10)) {
-            p += 10;
-            while (*p == ' ') p++;
-            if (*p != '"') return 0;
-            char *q = memchr(p + 1, '"', strlen(p + 1));
-            if (!q) return 0;
-            *q = 0;
-            if (strcmp(p + 1, o->ident)) return 0;
-            p = q + 1;
-        } else if (!memcmp(p, "cdhash", 6)) {
-            p += 6;
-            while (*p == ' ') p++;
-            if (p[0] != 'H' || p[1] != '"') return 0;
-            p += 2;
-            for (int k = 0; k < 20; k++) {
-                int v = 0;
-                for (int j = 0; j < 2; j++) {
-                    char ch = *p++;
-                    int d = ch >= '0' && ch <= '9' ? ch - '0' : ch >= 'a' && ch <= 'f' ? ch - 'a' + 10 : ch >= 'A' && ch <= 'F' ? ch - 'A' + 10 : -1;
-                    if (d < 0) return 0;
-                    v = v * 16 + d;
-                }
-                if (v != o->cdhash[k]) return 0;
-            }
-            if (*p++ != '"') return 0;
-        } else return 0;
-        clauses++;
+/* ---- contexto da avaliação de requisitos: Info.plist do bundle, entitlements, cadeia conferida */
+static id_ sc_plist(const u8 *b, u64 n) {
+    id_ x = cx_data_new(b, n);
+    long f = 0;
+    id_ pl = x ? CFPropertyListCreateWithData(0, x, 0, &f, 0) : 0;
+    if (x) CFRelease(x);
+    if (pl && CFGetTypeID(pl) != CFDictionaryGetTypeID()) { CFRelease(pl); pl = 0; }
+    return pl;
+}
+static int sc_match_cf(id_ v, const sr_match *m) {
+    if (!v) return 0;
+    if (CFGetTypeID(v) == CFStringGetTypeID()) {
+        const char *t = utf8(v);
+        return t && sr_match_str(m, (const u8 *)t, (u32)strlen(t));
     }
-    return clauses > 0;
+    if (CFGetTypeID(v) == CFArrayGetTypeID())
+        for (long i = 0; i < CFArrayGetCount(v); i++) if (sc_match_cf((id_)CFArrayGetValueAtIndex(v, i), m)) return 1;
+    return 0;                         /* booleanos e números: só exists/absent, como no macOS */
+}
+static int sc_lookup(void *u, int which, const char *key, const sr_match *m) {
+    sc_obj *c = u;
+    if (!which && !c->info && c->bundle[0]) {
+        char p[1200];
+        cx_snprintf(p, sizeof p, "%s/Contents/Info.plist", c->bundle);
+        u64 n = 0;
+        u8 *b = sc_slurp(p, &n);
+        if (b) { c->info = sc_plist(b, n); free(b); }
+    }
+    if (which && !c->ents && c->o.ents && c->o.entslen > 8) c->ents = sc_plist(c->o.ents + 8, c->o.entslen - 8);
+    id_ d = which ? c->ents : c->info;
+    if (!d) return -1;
+    id_ k = str_n(key, strlen(key));
+    id_ v = k ? (id_)CFDictionaryGetValue(d, k) : 0;
+    if (k) CFRelease(k);
+    return v ? sc_match_cf(v, m) : -1;
+}
+static int sc_trusted(void *u, const u8 *der, u32 n) { (void)u; return cx_sectrust_is_root(der, n); }
+static void sc_ctx(sc_obj *c, sr_ctx *x) {
+    memset(x, 0, sizeof *x);
+    x->ident = c->o.ident;
+    x->cdhashes = c->o.cdhashes[0];
+    x->ncdhash = c->o.ncdhash;
+    x->platform = c->o.platform;
+    if (sc_chain(c) == 0 && c->nchain) { x->certs = c->chain; x->certlens = c->clens; x->ncerts = c->nchain; }
+    x->lookup = sc_lookup;
+    x->trusted = sc_trusted;
+    x->u = c;
+}
+
+/* SecRequirement -> blob: o texto (CFString) é compilado; um CFData com o blob vale como está. 0 = inválido */
+static u32 sc_req_blob(id_ req, u8 *out, u32 cap) {
+    if (!req) return 0;
+    if (CFGetTypeID(req) == CFDataGetTypeID()) {
+        u32 n = (u32)CFDataGetLength(req);
+        const u8 *b = CFDataGetBytePtr(req);
+        if (n < 12 || n > cap || sr_be32(b) != SR_MAGIC_REQ) return 0;
+        memcpy(out, b, n);
+        return n;
+    }
+    if (CFGetTypeID(req) != CFStringGetTypeID()) return 0;
+    const char *t = utf8(req);
+    const char *e = 0;
+    u32 n = t ? sr_compile(t, (u32)strlen(t), out, cap, &e) : 0;
+    return n && sr_be32(out) == SR_MAGIC_REQ ? n : 0;
 }
 
 static OSStatus sc_validate(id_ code, id_ req) {
     sc_obj c;
     OSStatus r = sc_open(code, &c);
     if (r == errSecSuccess) {
+        int e;
         if (sc_check_pages(c.m, c.mlen, &c.o) != -1 || !sc_check_internal(&c.o)) r = errSecCSSignatureFailed;
         else if (!sc_bundle_slot(&c, SC_SLOT_INFO, "Contents/Info.plist")) r = errSecCSInfoPlistFailed;
         else if (!sc_bundle_slot(&c, SC_SLOT_RES, "Contents/_CodeSignature/CodeResources")) r = errSecCSBadResource;
-        else if (req && !sc_req_ok(&c.o, req)) r = errSecCSReqFailed;
+        /* CMS adulterado ou cadeia quebrada reprova; formato que o leitor não entende (SHA-1) só deixa a cadeia
+         * de fora (os requisitos de certificado não são satisfeitos) */
+        else if ((e = sc_chain(&c)) != 0 && e != SC_CMS_UNSUPPORTED) r = errSecCSSignatureFailed;
+        else if (req) {
+            u8 *b = malloc(SR_MAX);
+            u32 n = b ? sc_req_blob(req, b, SR_MAX) : 0;
+            if (!n) r = errSecCSReqInvalid;
+            else {
+                sr_ctx x;
+                sc_ctx(&c, &x);
+                if (sr_eval(b, n, &x) != 1) r = errSecCSReqFailed;
+            }
+            free(b);
+        }
     }
     sc_close(&c);
     return r;
@@ -1463,21 +1532,32 @@ OSStatus SecCodeCheckValidity(id_ code, u32 flags, id_ req) {
 OSStatus SecCodeCheckValidityWithErrors(id_ code, u32 flags, id_ req, id_ *err) { if (err) *err = 0; return SecCodeCheckValidity(code, flags, req); }
 OSStatus SecStaticCodeCheckValidity(id_ code, u32 flags, id_ req) { (void)flags; return sc_validate(code, req); }
 OSStatus SecStaticCodeCheckValidityWithErrors(id_ code, u32 flags, id_ req, id_ *err) { if (err) *err = 0; return sc_validate(code, req); }
-/* requisito designado: o explícito da assinatura não é decompilado; o implícito do macOS para código sem cadeia
- * conhecida é o identificador mais o cdhash. Sem assinatura, o texto antigo: devolver "não assinado" aqui fazia o
- * Squirrel (autoUpdater do Electron) lançar NSException ao criar o SQRLUpdater (SQRLCodeSignature), e o mOS ainda
- * não desenrola exceções. */
+/* requisito designado (texto, em c->o já aberto): o explícito da assinatura, descompilado; sem ele, o implícito do
+ * macOS (ad hoc = o cdhash; Apple = identificador e "anchor apple"; Developer ID = identificador, os OIDs e o time) */
+static id_ sc_dr_text(sc_obj *c, int implicit_only) {
+    char *t = malloc(SR_MAX);
+    if (!t) return 0;
+    u32 n = 0, rn = 0;
+    const u8 *dr = !implicit_only && c->o.reqs ? sr_set_find(c->o.reqs, c->o.reqslen, 3, &rn) : 0;
+    if (dr) n = sr_decompile(dr, rn, t, SR_MAX);
+    if (!n) {
+        sr_ctx x;
+        sc_ctx(c, &x);
+        n = sr_implicit_dr(&x, c->o.team, t, SR_MAX);
+    }
+    id_ r = n ? str_n(t, n) : 0;
+    free(t);
+    return r;
+}
+/* Sem assinatura, o texto antigo: devolver "não assinado" aqui fazia o Squirrel (autoUpdater do Electron) lançar
+ * NSException ao criar o SQRLUpdater (SQRLCodeSignature), e o mOS ainda não desenrola exceções. */
 OSStatus SecCodeCopyDesignatedRequirement(id_ code, u32 flags, id_ *req) {
     (void)flags;
     if (!req) return errSecParam;
     sc_obj c;
-    char t[400];
-    if (sc_open(code, &c) == errSecSuccess) {
-        int k = cx_snprintf(t, sizeof t, "identifier \"%s\" and cdhash H\"", c.o.ident);
-        for (int i = 0; i < 20 && k + 3 < (int)sizeof t; i++) k += cx_snprintf(t + k, sizeof t - k, "%02x", c.o.cdhash[i]);
-        cx_snprintf(t + k, sizeof t - k, "\"");
-        *req = str_n(t, strlen(t));
-    } else *req = str_n("designated => identifier \"mOS.unsigned\"", 39);
+    *req = 0;
+    if (sc_open(code, &c) == errSecSuccess) *req = sc_dr_text(&c, 0);
+    if (!*req) *req = str_n("identifier \"mOS.unsigned\"", 26);
     sc_close(&c);
     return errSecSuccess;
 }
@@ -1528,11 +1608,29 @@ OSStatus SecCodeCopySigningInformation(id_ code, u32 flags, id_ *info) {
         const char *fmt = c.nslices > 1 ? "Mach-O universal" : "Mach-O thin";
         sc_set(d, kSecCodeInfoFormat, str_n(fmt, strlen(fmt)));
         if (flags & kSecCSSigningInformation) {
+            /* a cadeia conferida, folha primeiro (como o macOS); se o CMS não foi entendido, na ordem do CMS */
             id_ certs = CFArrayCreateMutable(0, 0, &kCFTypeArrayCallBacks);
-            if (o->cms && certs) sc_cms_certs(o->cms, o->cmslen, sc_put_cert, certs);
-            if (certs && CFArrayGetCount(certs)) sc_set(d, kSecCodeInfoCertificates, certs);
-            else if (certs) CFRelease(certs);
+            if (certs && sc_chain(&c) == 0 && c.nchain)
+                for (unsigned i = 0; i < c.nchain; i++) sc_put_cert(certs, c.chain[i], c.clens[i]);
+            else if (o->cms && certs) sc_cms_certs(o->cms, o->cmslen, sc_put_cert, certs);
+            if (certs && CFArrayGetCount(certs)) {
+                id_ pol = SecPolicyCreateBasicX509(), tr = 0;
+                if (pol && SecTrustCreateWithCertificates(certs, pol, &tr) == errSecSuccess && tr) sc_set(d, kSecCodeInfoTrust, tr);
+                if (pol) CFRelease(pol);
+                sc_set(d, kSecCodeInfoCertificates, certs);
+            } else if (certs) CFRelease(certs);
             if (o->cms) sc_set(d, kSecCodeInfoCMS, cx_data_new(o->cms, o->cmslen));
+        }
+        if (flags & kSecCSRequirementInformation) {
+            if (o->reqs) {
+                sc_set(d, kSecCodeInfoRequirementData, cx_data_new(o->reqs, o->reqslen));
+                char *t = malloc(SR_MAX);
+                u32 n = t ? sr_decompile(o->reqs, o->reqslen, t, SR_MAX) : 0;
+                if (n) sc_set(d, kSecCodeInfoRequirements, str_n(t, n));
+                free(t);
+            }
+            sc_set(d, kSecCodeInfoDesignatedRequirement, sc_dr_text(&c, 0));
+            sc_set(d, kSecCodeInfoImplicitDesignatedRequirement, sc_dr_text(&c, 1));
         }
         if ((flags & kSecCSRequirementInformation) && o->ents && o->entslen > 8) {
             sc_set(d, kSecCodeInfoEntitlements, cx_data_new(o->ents, o->entslen));
@@ -1546,19 +1644,50 @@ OSStatus SecCodeCopySigningInformation(id_ code, u32 flags, id_ *info) {
     sc_close(&c);
     return errSecSuccess;
 }
-OSStatus SecRequirementCreateWithString(id_ text, u32 flags, id_ *req) { (void)flags; if (!req) return errSecParam; *req = text ? CFRetain(text) : 0; return text ? errSecSuccess : errSecParam; }
-OSStatus SecRequirementCreateWithStringAndErrors(id_ text, u32 flags, id_ *errors, id_ *req) {
-    if (errors) *errors = 0;
-    return SecRequirementCreateWithString(text, flags, req);
+/* SecRequirement é o texto canônico (o mesmo do `csreq -t`) num CFString; o blob compilado sai de
+ * SecRequirementCopyData com os mesmos bytes do `csreq -b`. Texto com erro de sintaxe ou conjunto
+ * ("designated => ...") = errSecCSReqInvalid. */
+static OSStatus sc_req_from_blob(const u8 *b, u32 n, id_ *req) {
+    char *t = malloc(SR_MAX);
+    u32 dl = t && n >= 12 && sr_be32(b) == SR_MAGIC_REQ ? sr_decompile(b, n, t, SR_MAX) : 0;
+    *req = dl ? str_n(t, dl) : 0;
+    free(t);
+    return *req ? errSecSuccess : errSecCSReqInvalid;
 }
-OSStatus SecRequirementCreateWithData(id_ data, u32 flags, id_ *req) { (void)flags; if (!req) return errSecParam; *req = data ? CFRetain(data) : 0; return data ? errSecSuccess : errSecParam; }
+OSStatus SecRequirementCreateWithStringAndErrors(id_ text, u32 flags, id_ *errors, id_ *req) {
+    (void)flags;
+    if (errors) *errors = 0;
+    if (!req) return errSecParam;
+    *req = 0;
+    if (!text || CFGetTypeID(text) != CFStringGetTypeID()) return errSecParam;
+    u8 *b = malloc(SR_MAX);
+    const char *t = utf8(text), *e = 0;
+    u32 n = b && t ? sr_compile(t, (u32)strlen(t), b, SR_MAX, &e) : 0;
+    OSStatus r = n ? sc_req_from_blob(b, n, req) : errSecCSReqInvalid;
+    free(b);
+    if (r && errors) *errors = CFErrorCreate(0, K_(kCFErrorDomainOSStatus), r, 0);
+    return r;
+}
+OSStatus SecRequirementCreateWithString(id_ text, u32 flags, id_ *req) { return SecRequirementCreateWithStringAndErrors(text, flags, 0, req); }
+OSStatus SecRequirementCreateWithData(id_ data, u32 flags, id_ *req) {
+    (void)flags;
+    if (!req) return errSecParam;
+    *req = 0;
+    if (!data || CFGetTypeID(data) != CFDataGetTypeID()) return errSecParam;
+    u32 n = (u32)CFDataGetLength(data);
+    const u8 *b = CFDataGetBytePtr(data);
+    if (n < 12 || sr_be32(b + 4) != n) return errSecCSReqInvalid;
+    return sc_req_from_blob(b, n, req);
+}
 OSStatus SecRequirementCopyData(id_ req, u32 flags, id_ *data) {
     (void)flags;
     if (!data) return errSecParam;
-    u32 n;
-    const u8 *b = val_bytes(req, &n);
-    *data = cx_data_new(b, n);
-    return errSecSuccess;
+    *data = 0;
+    u8 *b = malloc(SR_MAX);
+    u32 n = b ? sc_req_blob(req, b, SR_MAX) : 0;
+    if (n) *data = cx_data_new(b, n);
+    free(b);
+    return n ? errSecSuccess : errSecCSReqInvalid;
 }
 id_ SecTaskCopySigningIdentifier(id_ task, id_ *err) { (void)task; if (err) *err = 0; return 0; }
 u32 SecTaskGetCodeSignStatus(id_ task) { (void)task; return 0; }   /* sem CS_VALID */

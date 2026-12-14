@@ -1392,6 +1392,13 @@ static int atom_ascent(box_t *a) {
     return v - a->y + (int)a->m[0];
 }
 
+/* text-align efetivo: start/end viram left/right conforme direction */
+static int ta_eff(const style_t *s) {
+    if (s->align == TA_START) return s->rtl ? TA_RIGHT : TA_LEFT;
+    if (s->align == TA_END) return s->rtl ? TA_LEFT : TA_RIGHT;
+    return s->align;
+}
+
 static void finish_line(lctx2_t *C) {
     lay_t *L = C->L;
     int above = 0, below = 0, tbmax = 0;
@@ -1430,8 +1437,9 @@ static void finish_line(lctx2_t *C) {
     /* alinhamento */
     int dx = 0;
     int lw = C->lx;
-    if (C->cst->align == TA_CENTER) dx = (C->W - lw) / 2;
-    else if (C->cst->align == TA_RIGHT) dx = C->W - lw;
+    int ta = ta_eff(C->cst);
+    if (ta == TA_CENTER) dx = (C->W - lw) / 2;
+    else if (ta == TA_RIGHT) dx = C->W - lw;
     if (dx < 0) dx = 0;
     for (int i = C->lf; i < L->nf; i++) {
         frag_t *f = &L->fr[i];
@@ -1739,9 +1747,10 @@ static int layout_children(lay_t *L, box_t *b, int cx, int cy, int cw, int *obp)
             if (al && ar) ml += freew / 2;
             else if (al) ml += freew;
             else if (b->st->center_block && (c->kind == B_TABLE || c->st->width.u != U_AUTO || c->kind == B_REPLACED)) ml += freew / 2;
-            else if (b->st->align == TA_CENTER && c->kind == B_REPLACED) ml += freew / 2;
-            else if (b->st->align == TA_RIGHT && c->kind == B_REPLACED) ml += freew;
-        }
+            else if (ta_eff(b->st) == TA_CENTER && c->kind == B_REPLACED) ml += freew / 2;
+            else if (ta_eff(b->st) == TA_RIGHT && c->kind == B_REPLACED) ml += freew;
+            else if (b->st->rtl) ml += freew;   /* superdeterminado (10.3.3): em rtl a margem esquerda absorve */
+        } else if (freew < 0 && b->st->rtl) ml += freew;
         layout_block(L, c, cx + ml, y, w);
         y += c->h;
         pend = m_bottom(c, cw, 0);
@@ -2393,7 +2402,13 @@ static void layout_abs(lay_t *L, box_t *c, int cbx, int cby, int cbw, int cbh) {
         int avail = cbw - (hl ? l : 0) - (hr ? r : 0);
         w = used_width(L, c, avail < 0 ? 0 : avail, true);
     }
-    int x = hl ? cbx + l + (int)c->m[3] : hr ? cbx + cbw - r - (int)c->m[1] - w : sx + (int)c->m[3];
+    int x = hl && !(hr && st->rtl && st->width.u != U_AUTO) ? cbx + l + (int)c->m[3] : hr ? cbx + cbw - r - (int)c->m[1] - w : sx + (int)c->m[3];
+    if (!hl && !hr && p && p->st && p->st->rtl) {
+        /* posição estática em rtl: a borda direita na borda direita do conteúdo do bloco que a contém */
+        int pr = p->x + p->w - (int)(p->b[1] + p->p[1]);
+        if (p->kind == B_LINES && p->parent) pr = p->parent->x + p->parent->w - (int)(p->parent->b[1] + p->parent->p[1]);
+        x = pr - (int)c->m[1] - w;
+    }
     int y = ht ? cby + t + (int)c->m[0] : sy + (int)c->m[0];
     layout_block(L, c, x, y, w);
     if (ht && hb && st->height.u == U_AUTO && c->kind != B_REPLACED) {

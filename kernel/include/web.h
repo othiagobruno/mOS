@@ -107,7 +107,7 @@ typedef struct { short s, e, span; const char *name; } gline_t;                 
 enum { D_INLINE, D_BLOCK, D_INLINE_BLOCK, D_LIST_ITEM, D_NONE, D_TABLE, D_INLINE_TABLE, D_ROW_GROUP, D_ROW,
        D_CELL, D_CAPTION, D_COLUMN };
 enum { WS_NORMAL, WS_PRE, WS_NOWRAP, WS_PRE_WRAP, WS_PRE_LINE };
-enum { TA_LEFT, TA_CENTER, TA_RIGHT, TA_JUSTIFY };
+enum { TA_LEFT, TA_CENTER, TA_RIGHT, TA_JUSTIFY, TA_START, TA_END };   /* start/end seguem direction */
 enum { LS_DISC, LS_CIRCLE, LS_SQUARE, LS_DECIMAL, LS_LALPHA, LS_UALPHA, LS_LROMAN, LS_UROMAN, LS_NONE };
 enum { VA_BASELINE, VA_MIDDLE, VA_TOP, VA_BOTTOM, VA_SUB, VA_SUPER, VA_TEXT_TOP, VA_TEXT_BOTTOM };
 enum { TT_NONE, TT_UPPER, TT_LOWER, TT_CAPITALIZE };
@@ -115,6 +115,7 @@ enum { TT_NONE, TT_UPPER, TT_LOWER, TT_CAPITALIZE };
 typedef struct style {
     u8 display, ws, align, weight, list, valign, transform;
     u8 italic, underline, strike, mono, hidden, collapse, nowrap_cell, center_block, flexrow, border_box;
+    u8 rtl;                /* direction: rtl (herdada) */
     u8 ahem;                       /* font-family Ahem: a fonte de teste do WPT (glifos quadrados de 1em, desenhada pelo motor) */
     float size;            /* px (já com zoom) */
     float lh;              /* altura de linha: lh_mode 0 normal, 1 fator, 2 px */

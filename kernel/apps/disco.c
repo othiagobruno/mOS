@@ -688,9 +688,28 @@ static void dk_paint(window_t *w, ui_t *u) {
 
     /* ---- barra de ferramentas */
     gfx_fill(s, sb, 0, u->cw - sb, TB_H, T.dark ? RGB(36, 36, 40) : RGB(255, 255, 255));
-    gfx_fill(s, sb, TB_H - 1, u->cw - sb, 1, T.separator);
-    /* o botão da barra lateral é do window server (canto da barra); o título vem logo depois */
-    text_draw(s, font_get(FONT_BOLD), 17, sb ? sb + 20 : 150, 33, T.text, "Utilitário de Disco");
+    /* a faixa de cima (do WM) acompanha a barra; com uma folha aberta, escurece junto com o resto da janela */
+    w->title_bg = D.sheet != SH_NONE ? (T.dark ? RGB(23, 23, 26) : RGB(215, 215, 215)) : (T.dark ? RGB(36, 36, 40) : RGB(255, 255, 255));
+    /* Vista: mostra/oculta a barra lateral (o botão é do app; a janela pede ao WM para não desenhar o dele) */
+    int vx = sb ? sb + 16 : 96;
+    {
+        rect_t r = rect_make(vx, 8, 58, 36);
+        bool hov = ui_hit(u, r);
+        gfx_shadow(s, r.x, r.y, r.w, r.h, 18, 4, T.dark ? 60 : 22, 1);
+        gfx_round_rect(s, r.x, r.y, r.w, r.h, 18, hov ? (T.dark ? RGB(70, 70, 76) : RGB(244, 244, 246)) : (T.dark ? RGB(58, 58, 64) : RGB(255, 255, 255)));
+        gfx_round_rect_stroke(s, r.x, r.y, r.w, r.h, 18, 1, T.dark ? RGBA(255, 255, 255, 30) : RGBA(0, 0, 0, 22));
+        glyph_sidebar_toggle(s, r.x + 12, r.y + 10, 16, T.text);
+        glyph_chevron(s, r.x + 36, r.y + 14, 9, T.text2, 2);
+        text_draw_center(s, font_get(FONT_REGULAR), 11.5f, rect_make(r.x - 20, 47, r.w + 40, 16), T.text2, "Vista");
+        if (ui_clicked(u, UI_ID, r)) {
+            if (w->sidebar_w) { w->sidebar_saved = w->sidebar_w; w->sidebar_w = 0; }
+            else { w->sidebar_w = w->sidebar_saved ? w->sidebar_saved : SB_W; w->sidebar_saved = 0; }
+            wm_damage(rect_make(w->x - 60, w->y - 60, w->w + 120, w->h + 120));
+            u->repaint = true;
+            return;
+        }
+    }
+    text_draw(s, font_get(FONT_BOLD), 17, vx + 74, 33, T.text, "Utilitário de Disco");
     bool phys = d >= 0, lockd = phys && why_locked(d);
     bool gpt = t && t->kind == PT_GPT;
     int cx = u->cw - 50;
@@ -868,11 +887,11 @@ static void dk_close(window_t *w) {
 }
 static void dk_open(void) {
     if (D.w) { wm_focus(D.w); return; }
-    D.w = wm_create(&app_disco, "Utilitário de Disco", -1, -1, 1000, 640, WIN_RESIZABLE);
+    D.w = wm_create(&app_disco, "Utilitário de Disco", -1, -1, 1000, 640, WIN_RESIZABLE | WIN_OWN_SIDEBAR_BTN);
     if (!D.w) return;
     D.w->paint = dk_paint;
     D.w->on_close = dk_close;
-    D.w->toolbar_h = TB_H - 8;
+    D.w->toolbar_h = TB_H;   /* o separador do WM cai na base da barra desenhada aqui, sem cortar os rótulos */
     D.w->sidebar_w = SB_W;
     D.w->title_x = -1;
     D.w->min_w = 760; D.w->min_h = 520;

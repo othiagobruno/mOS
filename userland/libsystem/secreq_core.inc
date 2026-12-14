@@ -28,7 +28,7 @@ enum {
 };
 #define SR_MAGIC_REQ 0xfade0c00u
 #define SR_MAGIC_SET 0xfade0c01u
-#define SR_MAX 8192
+#define SR_MAX 4096
 
 static u32 sr_be32(const u8 *p) { return ((u32)p[0] << 24) | ((u32)p[1] << 16) | ((u32)p[2] << 8) | p[3]; }
 static void sr_wbe32(u8 *p, u32 v) { p[0] = (u8)(v >> 24); p[1] = (u8)(v >> 16); p[2] = (u8)(v >> 8); p[3] = (u8)v; }
