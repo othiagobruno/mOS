@@ -2281,8 +2281,17 @@ void alert_show(const char *title, const char *msg, const char **buttons, int nb
  * texto de 11 pt em linhas de 14, botões de 28 pt com 8 pt entre eles, cinza #D2D2D2 sobre #EBEBEB. */
 static rect_t alert_rect(void) { int w = MIN(260, SW - 32); return rect_make((SW - w) / 2, 0, w, 0); }
 
+/* kit do macOS 27 (Alerts): até dois botões lado a lado; com três ou mais, empilhados na largura toda, 28 de altura e
+ * 6 entre eles, o principal (o último) no alto */
+static int alert_buttons_h(void) { return A.nb >= 3 ? A.nb * 28 + (A.nb - 1) * 6 : 28; }
+
 static rect_t alert_button(int i, rect_t r) {
-    int gap = 8, pad = 16, bw = (r.w - 2 * pad - gap * (A.nb - 1)) / MAX(1, A.nb);
+    int pad = 16;
+    if (A.nb >= 3) {
+        int row = A.nb - 1 - i;
+        return rect_make(r.x + pad, r.y + r.h - pad - alert_buttons_h() + row * 34, r.w - 2 * pad, 28);
+    }
+    int gap = 8, bw = (r.w - 2 * pad - gap * (A.nb - 1)) / MAX(1, A.nb);
     return rect_make(r.x + pad + i * (bw + gap), r.y + r.h - pad - 28, bw, 28);
 }
 
@@ -2291,7 +2300,7 @@ static rect_t alert_layout(void) {
     /* o título quebra em várias linhas, como no macOS ("Deseja alterar o navegador padrão para …?") */
     int tt = text_wrap(NULL, font_get(FONT_BOLD), 13, rect_make(0, 0, r.w - 32, 0), 16, 0, A.title, false);
     int th = A.msg[0] ? text_wrap(NULL, font_get(FONT_REGULAR), 11, rect_make(0, 0, r.w - 32, 0), 14, 0, A.msg, false) : 0;
-    r.h = 20 + 6 + MAX(tt, 16) + th + 18 + 28 + 16;
+    r.h = 20 + 6 + MAX(tt, 16) + th + 18 + alert_buttons_h() + 16;
     r.y = (SH - r.h) / 2 - SH / 20;
     return r;
 }

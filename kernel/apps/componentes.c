@@ -209,8 +209,8 @@ static void paint_form(ui_t *u, int y0) {
                          "Sem título", f, 3, true, save_done, NULL);
     }
     if (ui_button_style(u, 3201, rect_make(x, y0 + 66, 200, 28), "Mostrar alerta…", BTN_GRAY, true, NULL)) {
-        static const char *b[] = {"Cancelar", "OK"};
-        alert_show("Salvar esta mensagem como rascunho?", "Esta mensagem não foi enviada e tem alterações não salvas.", b, 2, alert_done, NULL);
+        static const char *b[] = {"Cancelar", "Apagar", "Salvar"};   /* três botões: empilhados, como no kit */
+        alert_show("Salvar esta mensagem como rascunho?", "Esta mensagem não foi enviada e tem alterações não salvas.", b, 3, alert_done, NULL);
     }
     section(u, x, y0 + 116, "Dock");
     if (ui_button_style(u, 3202, rect_make(x, y0 + 144, 96, 28), "Selo +1", BTN_GRAY, true, NULL))
