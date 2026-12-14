@@ -3,8 +3,9 @@
  * A grade guarda o conteúdo cru de cada célula (o que o usuário digitou) e o valor calculado. Entrada em pt-BR:
  * vírgula decimal (o ponto também vale), "R$", "50%", datas dd/mm/aaaa, VERDADEIRO/FALSO. Fórmulas começam com "=",
  * têm os operadores + - * / ^ & = <> < > <= >= e % pós-fixo, referências A1, $A$1, intervalos A1:B10 e funções com
- * nomes em português e em inglês. O separador de argumentos é ";". Uma fórmula sem nenhum ";" também aceita "," como
- * separador dentro de uma função (estilo inglês); fora de função, e sempre que a fórmula tem ";", "," é decimal.
+ * nomes em português e em inglês. O separador de argumentos é ";". A "," também separa argumentos quando não há
+ * ambiguidade: numa fórmula sem nenhum ";", dentro de uma função, e fora de um número ("=SOMA(A1,B2)"). Entre dois
+ * dígitos ("=INT(-2,5)") a vírgula é sempre decimal, como no Excel e no Numbers em pt-BR.
  *
  * O recálculo é completo: lê as referências de cada fórmula, ordena por dependência numa busca em profundidade
  * iterativa (sem recursão, então uma cadeia de 500 células não estoura a pilha do kernel) e marca #CIRC! nas
@@ -549,7 +550,7 @@ static void pl_fmt_general(double v, char *out, int n) {
         snprintf(out, n, "%sE%c%02d", mt, e < 0 ? '-' : '+', e < 0 ? -e : e);
         return;
     }
-    int k = 1;
+    int k = a < 1 ? 0 : 1;
     for (double t = pl_floor(a); t >= 10; t /= 10) k++;
     int dec = 10 - k;
     if (dec < 0) dec = 0;
@@ -1045,7 +1046,7 @@ static pl_val_t pl_primary(pl_ps_t *ps) {
         pl_i64 mant = 0;
         int nd = 0, scale = 0;
         while (pl_isdig(*p)) { if (nd < 18) { mant = mant * 10 + (*p - '0'); nd++; } else scale++; p++; }
-        if ((*p == '.' || (*p == ',' && comma_dec)) && pl_isdig(p[1])) {
+        if ((*p == '.' || *p == ',') && pl_isdig(p[1])) {     /* "1,5": vírgula entre dígitos é sempre decimal */
             p++;
             while (pl_isdig(*p)) { if (nd < 18) { mant = mant * 10 + (*p - '0'); nd++; scale--; } p++; }
         }
@@ -1490,6 +1491,7 @@ static char *pl_shift_refs(const char *src, int dr, int dc, int nr, int nc) {
 typedef struct { int axis, at, cnt; } pl_struct_t;
 static int pl_xstruct(void *ctx, int *r0, int *c0, int *r1, int *c1, const int *a, int range) {
     pl_struct_t *t = ctx;
+    (void)a;
     int *p0 = t->axis ? c0 : r0, *p1 = t->axis ? c1 : r1;
     if (!range) {
         if (t->cnt > 0) { if (*p0 >= t->at) *p0 += t->cnt; }
