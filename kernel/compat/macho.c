@@ -379,6 +379,7 @@ bool libsystem_dylib_ok(const char *n) {
     static const char *ok[] = {
         "/usr/lib/libSystem.B.dylib", "/usr/lib/libSystem.dylib", "/usr/lib/libc.dylib",
         "/usr/lib/libAppleArchive.dylib",   /* applearchive_onda11.c: AAR, pbz e os fluxos de entradas */
+        "/usr/lib/libhvf.dylib",            /* hvf_onda12.c: HVF_*; o Swift no libswifthvf (abaixo) */
         "/usr/lib/libm.dylib", "/usr/lib/libdl.dylib", "/usr/lib/libpthread.dylib",
         "/usr/lib/libinfo.dylib", "/usr/lib/libgcc_s.1.dylib", "/usr/lib/libiconv.2.dylib", "/usr/lib/libiconv.dylib",
         /* git e curl do Homebrew: res_9_* (darwin.c) e uidna_* (posixmore.c, só nomes ASCII) */
@@ -2075,6 +2076,14 @@ static int link_add(link_t *K, const char *path, const u8 *file, usize flen, boo
                 for (const char *q = nm; q < ponto; q++) sw[k++] = *q;
                 for (const char *q = ".dylib"; *q; q++) sw[k++] = *q;
                 sw[k] = 0;
+                const u8 *data; usize len;
+                int d = locate(K, sw, sizeof sw, &data, &len);
+                if (d < 0 && data) d = link_add(K, sw, data, len, true);
+                if (d >= 0) I->dep[i] = (i16)d;
+            } else if (!strcmp(dn, "/usr/lib/libhvf.dylib")) {
+                /* a libhvf do macOS traz o C (HVF_*, no libSystem: hvf_onda12.c) e o Swift (módulo hvf) no mesmo
+                 * binário; a parte Swift é o overlay /usr/lib/swift/libswifthvf.dylib */
+                char sw[] = "/usr/lib/swift/libswifthvf.dylib";
                 const u8 *data; usize len;
                 int d = locate(K, sw, sizeof sw, &data, &len);
                 if (d < 0 && data) d = link_add(K, sw, data, len, true);

@@ -1,0 +1,7 @@
+// mOS — módulo clang subjacente do overlay Swift do CoreSpotlight (../*.swift): as classes ObjC do Core Spotlight do
+// libSystem (slack_frameworks.c, corespotlight_classes.c, fw_small2.c e corespotlight_onda12.c).
+// tools/build-swift-overlays-sdk.sh passa esta pasta com -I.
+module CoreSpotlight [system] [extern_c] {
+    header "CoreSpotlight_mos.h"
+    export *
+}
