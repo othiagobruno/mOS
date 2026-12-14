@@ -44,6 +44,10 @@ static const struct { const char *iface, *name; int nargs; char kind; } members[
     {"Document", "pictureInPictureEnabled", 0, 'g'}, {"Document", "pictureInPictureElement", 0, 'g'},
     {"HTMLElement", "showPopover", 0, 'm'}, {"HTMLElement", "hidePopover", 0, 'm'}, {"HTMLElement", "togglePopover", 0, 'm'},
     {"HTMLElement", "popover", 0, 'a'},
+    {"%Iterator%", "map", 1, 'm'}, {"%Iterator%", "filter", 1, 'm'}, {"%Iterator%", "take", 1, 'm'},
+    {"%Iterator%", "drop", 1, 'm'}, {"%Iterator%", "flatMap", 1, 'm'}, {"%Iterator%", "reduce", 1, 'm'},
+    {"%Iterator%", "toArray", 0, 'm'}, {"%Iterator%", "forEach", 1, 'm'}, {"%Iterator%", "some", 1, 'm'},
+    {"%Iterator%", "every", 1, 'm'}, {"%Iterator%", "find", 1, 'm'},
     {"Window", "getSelection", 0, 'm'}, {"Window", "stop", 0, 'm'}, {"Window", "close", 0, 'm'}, {"Window", "blur", 0, 'm'},
     {"Window", "find", 0, 'm'},
     {"Navigator", "permissions", 0, 'g'}, {"Navigator", "locks", 0, 'g'}, {"Navigator", "geolocation", 0, 'g'},
@@ -56,7 +60,7 @@ static const char *globals[] = {
     "Option", "Audio", "CaretPosition", "AnimationTimeline", "DocumentTimeline", "AnimationEffect", "KeyframeEffect",
     "Animation", "AnimationPlaybackEvent", "MediaQueryList", "VisualViewport", "visualViewport", "Scheduler", "scheduler",
     "TaskController", "TaskSignal", "Permissions", "PermissionStatus", "LockManager", "Lock", "Geolocation",
-    "GeolocationPosition", "GeolocationCoordinates", "GeolocationPositionError", "StorageManager", "Notification", "ServiceWorkerContainer",
+    "GeolocationPosition", "GeolocationCoordinates", "GeolocationPositionError", "StorageManager", "Notification", "ServiceWorkerContainer", "Iterator",
 };
 
 static int open_popovers;   /* quantos popovers abertos: sem nenhum, o despacho não carrega o pacote */
@@ -182,6 +186,7 @@ static bool has_member(jsobj *o, jsstr *k) {
 
 static jsobj *iface_proto(jsrealm *r, const char *iface) {
     if (!strcmp(iface, "Window")) return r->global;
+    if (!strcmp(iface, "%Iterator%")) return r->p_iter;   /* %IteratorPrototype% */
     if (!strcmp(iface, "Navigator")) {
         jsprop *np = js_ownprop(r->global, js_intern("navigator", -1));
         if (!np || !jv_isobj(np->v)) return NULL;

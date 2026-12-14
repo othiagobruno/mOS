@@ -1065,8 +1065,13 @@ NATIVE(arrp_at) {
     return js_arr_get(a, (u32)i);
 }
 
+enum { IT_ARR_VALUES, IT_ARR_KEYS, IT_ARR_ENTRIES, IT_STRING, IT_MAP_ENTRIES, IT_MAP_KEYS, IT_MAP_VALUES, IT_SET_VALUES, IT_SET_ENTRIES };
+
 static jsobj *new_iter(jsv target, int kind) {
-    jsobj *it = js_newobj_cls(CL_ITER, J.realm->p_iter);
+    /* cada família tem o seu protótipo (ECMA-262 23.1.5.2, 22.1.5.1, 24.1.5.2, 24.2.6.2), com next e toStringTag */
+    int k = kind == IT_STRING ? 1 : kind >= IT_MAP_ENTRIES && kind <= IT_MAP_VALUES ? 2 : kind >= IT_SET_VALUES ? 3 : 0;
+    jsobj *pr = J.realm->p_iterk[k] ? J.realm->p_iterk[k] : J.realm->p_iter;
+    jsobj *it = js_newobj_cls(CL_ITER, pr);
     it->u.it.target = target;
     it->u.it.kind = kind;
     it->u.it.pos = 0;
@@ -1091,7 +1096,6 @@ bool js_array_iter_pristine(jsv v) {
 }
 
 /* ============================================================ iteradores */
-enum { IT_ARR_VALUES, IT_ARR_KEYS, IT_ARR_ENTRIES, IT_STRING, IT_MAP_ENTRIES, IT_MAP_KEYS, IT_MAP_VALUES, IT_SET_VALUES, IT_SET_ENTRIES };
 
 static int builtin_step(jsobj *it, jsv *out) {
     jsv t = it->u.it.target;
@@ -3047,8 +3051,16 @@ void js_lib_init(jsrealm *r) {
     orig_array_iter = jv_obj(values);
 
     /* iteradores */
-    js_defnative(r->p_iter, "next", iter_next, 0, 0);
     js_defprop(r->p_iter, A[A_sym_iterator], jv_obj(js_newnative(iter_self, "[Symbol.iterator]", 0, 0)), PF_NOENUM);
+    {
+        static const char *const tags[] = {"Array Iterator", "String Iterator", "Map Iterator", "Set Iterator"};
+        jsobj *next = js_newnative(iter_next, "next", 0, 0);
+        for (int i = 0; i < 4; i++) {
+            r->p_iterk[i] = mkproto(r->p_iter);
+            js_defprop(r->p_iterk[i], js_intern("next", -1), jv_obj(next), PF_NOENUM);
+            js_defprop(r->p_iterk[i], A[A_sym_toStringTag], jv_str(js_intern(tags[i], -1)), PF_NOENUM | PF_RO);
+        }
+    }
     js_gen_init(r);
     /* %GeneratorFunction%, %AsyncFunction%, %AsyncGeneratorFunction% (ECMA-262 27.3, 27.7, 27.4): construtores
        que herdam de Function, com protótipos entre Function.prototype e as funções desses tipos */

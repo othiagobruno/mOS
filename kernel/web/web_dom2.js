@@ -1837,6 +1837,208 @@
     }
   };
 
+  /* ---------------------------------------------------------------- Iterator helpers (ECMA-262 27.1.2-4, ES2025) */
+  /* %IteratorPrototype%: o último da cadeia de um iterador de Array antes de Object.prototype */
+  var IP = (function () {
+    var p = Object.getPrototypeOf([][Symbol.iterator]());
+    while (Object.getPrototypeOf(p) && Object.getPrototypeOf(p) !== Object.prototype) p = Object.getPrototypeOf(p);
+    return p;
+  })();
+  var DONE = {};
+  function callable(f) { return typeof f === 'function'; }
+  function isObj(o) { return o !== null && (typeof o === 'object' || typeof o === 'function'); }
+  function iterDirect(o) {
+    if (!isObj(o)) throw new TypeError('O iterador não é um objeto');
+    return { iter: o, next: o.next };
+  }
+  function stepNext(rec) {
+    var r = rec.next.call(rec.iter);
+    if (!isObj(r)) throw new TypeError('O resultado do iterador não é um objeto');
+    return r.done ? DONE : r.value;
+  }
+  function iterClose(it) {
+    var ret = it.return;
+    if (ret === undefined || ret === null) return;
+    var r = ret.call(it);
+    if (!isObj(r)) throw new TypeError('O resultado de return() não é um objeto');
+  }
+  function closeThrow(it, e) {
+    try { var ret = it.return; if (ret !== undefined && ret !== null) ret.call(it); } catch (_) {}
+    throw e;
+  }
+  function flattenable(o, iterStrings) {
+    if (!isObj(o) && !(iterStrings && typeof o === 'string')) throw new TypeError('O valor não é iterável nem iterador');
+    var m = o[Symbol.iterator], it = (m === undefined || m === null) ? o : m.call(o);
+    if (!isObj(it)) throw new TypeError('O iterador não é um objeto');
+    return iterDirect(it);
+  }
+  function toLimit(it, v) {
+    var n = Number(v);
+    if (n !== n) closeThrow(it, new RangeError('O limite tem de ser um número'));
+    n = n === Infinity || n === -Infinity ? n : Math.trunc(n) || 0;
+    if (n < 0) closeThrow(it, new RangeError('O limite não pode ser negativo'));
+    return n;
+  }
+  /* %IteratorHelperPrototype% (27.1.2.1): estado 0 início, 1 parado, 2 rodando, 3 terminado */
+  var HS = new WeakMap();
+  var IHP = Object.create(IP);
+  defs(IHP, {
+    next: function () {
+      var st = HS.get(this);
+      if (!st) throw new TypeError('next() chamado em algo que não é um Iterator Helper');
+      if (st.s === 2) throw new TypeError('O gerador já está rodando');
+      if (st.s === 3) return { value: undefined, done: true };
+      st.s = 2;
+      var v;
+      try { v = st.step(st); } catch (e) { st.s = 3; throw e; }
+      if (v === DONE) { st.s = 3; return { value: undefined, done: true }; }
+      st.s = 1;
+      return { value: v, done: false };
+    },
+    return: function () {
+      var st = HS.get(this);
+      if (!st) throw new TypeError('return() chamado em algo que não é um Iterator Helper');
+      if (st.s === 2) throw new TypeError('O gerador já está rodando');
+      if (st.s === 3) return { value: undefined, done: true };
+      st.s = 3;
+      if (st.inner) { var inn = st.inner; st.inner = null; try { iterClose(inn.iter); } catch (e) { closeThrow(st.rec.iter, e); } }
+      iterClose(st.rec.iter);
+      return { value: undefined, done: true };
+    }
+  });
+  Object.defineProperty(IHP, Symbol.toStringTag, { value: 'Iterator Helper', configurable: true });
+  function helper(rec, step, extra) {
+    var h = Object.create(IHP), st = { rec: rec, step: step, s: 0, n: 0, inner: null };
+    if (extra) for (var k in extra) st[k] = extra[k];
+    HS.set(h, st);
+    return h;
+  }
+  function thisIter(o, what) {
+    if (!isObj(o)) throw new TypeError('Iterator.prototype.' + what + ' chamado em algo que não é objeto');
+    return o;
+  }
+  function needFn(o, f, what) {
+    if (!callable(f)) closeThrow(o, new TypeError('Iterator.prototype.' + what + ': o argumento não é uma função'));
+  }
+  M['%Iterator%.map'] = function (fn) {
+    var o = thisIter(this, 'map'); needFn(o, fn, 'map');
+    return helper(iterDirect(o), function (st) {
+      var v = stepNext(st.rec);
+      if (v === DONE) return DONE;
+      try { return fn(v, st.n++); } catch (e) { closeThrow(st.rec.iter, e); }
+    });
+  };
+  M['%Iterator%.filter'] = function (fn) {
+    var o = thisIter(this, 'filter'); needFn(o, fn, 'filter');
+    return helper(iterDirect(o), function (st) {
+      for (;;) {
+        var v = stepNext(st.rec);
+        if (v === DONE) return DONE;
+        var ok;
+        try { ok = fn(v, st.n++); } catch (e) { closeThrow(st.rec.iter, e); }
+        if (ok) return v;
+      }
+    });
+  };
+  M['%Iterator%.take'] = function (limit) {
+    var o = thisIter(this, 'take'), n = toLimit(o, limit);
+    return helper(iterDirect(o), function (st) {
+      if (st.left === 0) { iterClose(st.rec.iter); return DONE; }
+      if (st.left !== Infinity) st.left--;
+      return stepNext(st.rec);
+    }, { left: n });
+  };
+  M['%Iterator%.drop'] = function (limit) {
+    var o = thisIter(this, 'drop'), n = toLimit(o, limit);
+    return helper(iterDirect(o), function (st) {
+      while (st.left > 0) {
+        if (st.left !== Infinity) st.left--;
+        if (stepNext(st.rec) === DONE) return DONE;
+      }
+      return stepNext(st.rec);
+    }, { left: n });
+  };
+  M['%Iterator%.flatMap'] = function (fn) {
+    var o = thisIter(this, 'flatMap'); needFn(o, fn, 'flatMap');
+    return helper(iterDirect(o), function (st) {
+      for (;;) {
+        if (!st.inner) {
+          var v = stepNext(st.rec);
+          if (v === DONE) return DONE;
+          try { st.inner = flattenable(fn(v, st.n++), false); } catch (e) { closeThrow(st.rec.iter, e); }
+        }
+        var w;
+        try { w = stepNext(st.inner); } catch (e) { st.inner = null; closeThrow(st.rec.iter, e); }
+        if (w === DONE) { st.inner = null; continue; }
+        return w;
+      }
+    });
+  };
+  M['%Iterator%.reduce'] = function (fn) {
+    var o = thisIter(this, 'reduce'); needFn(o, fn, 'reduce');
+    var rec = iterDirect(o), acc, n = 0, v;
+    if (arguments.length < 2) {
+      acc = stepNext(rec);
+      if (acc === DONE) throw new TypeError('reduce de um iterador vazio sem valor inicial');
+      n = 1;
+    } else acc = arguments[1];
+    for (;;) {
+      v = stepNext(rec);
+      if (v === DONE) return acc;
+      try { acc = fn(acc, v, n++); } catch (e) { closeThrow(o, e); }
+    }
+  };
+  M['%Iterator%.toArray'] = function () {
+    var rec = iterDirect(thisIter(this, 'toArray')), a = [], v;
+    while ((v = stepNext(rec)) !== DONE) a.push(v);
+    return a;
+  };
+  M['%Iterator%.forEach'] = function (fn) {
+    var o = thisIter(this, 'forEach'); needFn(o, fn, 'forEach');
+    var rec = iterDirect(o), n = 0, v;
+    while ((v = stepNext(rec)) !== DONE) { try { fn(v, n++); } catch (e) { closeThrow(o, e); } }
+  };
+  function seek(name, want, ret) {
+    M['%Iterator%.' + name] = function (fn) {
+      var o = thisIter(this, name); needFn(o, fn, name);
+      var rec = iterDirect(o), n = 0, v, r;
+      for (;;) {
+        v = stepNext(rec);
+        if (v === DONE) return ret === 'value' ? undefined : !want;
+        try { r = !!fn(v, n++); } catch (e) { closeThrow(o, e); }
+        if (r === want) { iterClose(o); return ret === 'value' ? v : want; }
+      }
+    };
+  }
+  seek('some', true, 'bool');
+  seek('every', false, 'bool');
+  seek('find', true, 'value');
+  /* %WrapForValidIteratorPrototype% (27.1.3.2.1.1) e o construtor abstrato %Iterator% (27.1.3.1) */
+  var WS = new WeakMap();
+  var WVP = Object.create(IP);
+  defs(WVP, {
+    next: function () { var r = WS.get(this); if (!r) throw new TypeError('next() inválido'); return r.next.call(r.iter); },
+    return: function () {
+      var r = WS.get(this); if (!r) throw new TypeError('return() inválido');
+      var ret = r.iter.return;
+      if (ret === undefined || ret === null) return { value: undefined, done: true };
+      return ret.call(r.iter);
+    }
+  });
+  function Iterator() {
+    if (new.target === undefined || new.target === Iterator) throw new TypeError('Iterator é abstrato: crie uma subclasse');
+  }
+  Object.defineProperty(Iterator, 'prototype', { value: IP, writable: false, enumerable: false, configurable: false });
+  defs(Iterator, {
+    from: function (o) {
+      var rec = flattenable(o, true);
+      if (IP.isPrototypeOf(rec.iter)) return rec.iter;
+      var w = Object.create(WVP);
+      WS.set(w, rec);
+      return w;
+    }
+  });
+
   /* ---------------------------------------------------------------- Window */
   M['Window.stop'] = function () {};
   M['Window.close'] = function () {};
@@ -1855,7 +2057,7 @@
       TaskController: TaskController, TaskSignal: TaskSignal, Permissions: Permissions, PermissionStatus: PermissionStatus,
       LockManager: LockManager, Lock: Lock, Geolocation: Geolocation, GeolocationPosition: GeolocationPosition,
       GeolocationCoordinates: GeolocationCoordinates, GeolocationPositionError: GeolocationPositionError,
-      StorageManager: StorageManager, Notification: Notification, ServiceWorkerContainer: ServiceWorkerContainer
+      StorageManager: StorageManager, Notification: Notification, ServiceWorkerContainer: ServiceWorkerContainer, Iterator: Iterator
     }
   };
 })

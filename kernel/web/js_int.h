@@ -256,6 +256,7 @@ typedef struct jsrealm {
     jsenv *glex;
     jsobj *p_object, *p_function, *p_array, *p_string, *p_number, *p_boolean, *p_symbol, *p_regexp, *p_date,
           *p_promise, *p_map, *p_set, *p_iter, *p_arguments, *p_error, *p_gen, *p_asyncgen, *p_bigint;
+    jsobj *p_iterk[4];                    /* %Array/String/Map/SetIteratorPrototype%, herdam de p_iter (%IteratorPrototype%) */
     jsobj *p_genfn, *p_asyncfn, *p_agenfn;   /* %GeneratorFunction.prototype%, %AsyncFunction.prototype%, %AsyncGeneratorFunction.prototype% */
     jsobj *modules;           /* mapa URL -> registro de módulo (CL_MODULE) */
     jsobj *modjobs;           /* carregamentos de módulo pendentes */
