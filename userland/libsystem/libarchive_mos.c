@@ -17,7 +17,8 @@
  *        archive_read_disk (percorre a árvore com descend, stat, links lógico/físico/híbrido, xattrs, flags, nomes).
  * Entradas: todos os campos, variantes _w (UTF-32) e _utf8, xattrs, esparsos, ACL (POSIX.1e e NFSv4 em texto),
  *           linkresolver, strmode, fflags em texto. archive_match: padrões, datas, donos.
- * NÃO implementado (falha com mensagem, como um libarchive sem o módulo): 7zip, rar, rar5, xar, iso9660, cab, lha,
+ * 7-Zip: leitura (libarchive_7z.inc), sem AES, BCJ2 e PPMd.
+ * NÃO implementado (falha com mensagem, como um libarchive sem o módulo): escrita de 7zip, rar, rar5, xar, iso9660, cab, lha,
  * warc, mtree e shar; filtros lrzip, lzop, grzip, rpm e programa externo; criptografia
  * de zip; archive_seek_data.
  * Teste: tools/libarchive_mos_test.sh (contra o bsdtar/libarchive do host).
@@ -952,6 +953,7 @@ typedef struct archive {
     i64 *uids; int nuids; i64 *gids; int ngids; char **unames; int nun; char **gnames; int ngn;
     mexent *mex;
     char *pass;
+    void *s7;                                       /* leitor 7-Zip (libarchive_7z.inc) */
 } archive;
 
 static void a_err(archive *a, int e, const char *f, ...) {
@@ -1482,8 +1484,8 @@ static int detect_format(archive *a) {
     }
     if (n >= 512) { int z = 1; for (int i = 0; i < 512; i++) if (p[i]) { z = 0; break; } if (z) { a->fmt = FMT_TAR; return ARCHIVE_OK; } }
     const char *nm = 0;
-    if (n >= 6 && !memcmp(p, "7z\xbc\xaf\x27\x1c", 6)) nm = "7-Zip";
-    else if (n >= 8 && !memcmp(p, "Rar!\x1a\x07\x01\x00", 8)) nm = "RAR5";
+    if (n >= 6 && !memcmp(p, "7z\xbc\xaf\x27\x1c", 6)) { a->fmt = FMT_7ZIP; return ARCHIVE_OK; }
+    if (n >= 8 && !memcmp(p, "Rar!\x1a\x07\x01\x00", 8)) nm = "RAR5";
     else if (n >= 7 && !memcmp(p, "Rar!\x1a\x07", 6)) nm = "RAR";
     else if (n >= 4 && !memcmp(p, "xar!", 4)) nm = "xar";
     else if (n >= 4 && !memcmp(p, "MSCF", 4)) nm = "CAB";
@@ -2127,6 +2129,8 @@ static int read_raw(archive *a, archive_entry *e) {
     return ARCHIVE_OK;
 }
 
+#include "libarchive_7z.inc"
+
 /* ================================================================ leitura: dados */
 static la_ssize data_read(archive *a, void *buf, size_t n) {
     u8 *out = buf;
@@ -2200,6 +2204,11 @@ static la_ssize data_read(archive *a, void *buf, size_t n) {
                 break;
             }
             if (!used && !made) { a_err(a, E_FTYPE, "zip truncado"); return ARCHIVE_FATAL; }
+        } else if (a->dmode == 7) {                 /* 7-Zip: subfluxo da pasta atual */
+            la_ssize k = s7_read(a, out + done, n - done);
+            if (k < 0) return k;
+            done += (size_t)k;
+            if (!k) break;
         } else if (a->dmode == 5) {                 /* já em memória (read_disk) */
             size_t k = a->dbufn - a->dbufpos;
             if (k > n - done) k = n - done;
@@ -2251,6 +2260,7 @@ int archive_read_next_header2(archive *a, archive_entry *e) {
         case FMT_CPIO_NEWC: case FMT_CPIO_CRC: case FMT_CPIO_ODC: r = read_cpio(a, e); break;
         case FMT_AR: case FMT_AR_GNU: case FMT_AR_BSD: r = read_ar(a, e); break;
         case FMT_RAW: r = read_raw(a, e); break;
+        case FMT_7ZIP: r = read_7z(a, e); break;
         default: r = read_tar(a, e);
         }
         break;
@@ -2328,6 +2338,7 @@ int archive_read_close(archive *a) {
     a->fd = -1; a->own_fd = 0;
     for (zcd *z = a->zl, *n; z; z = n) { n = z->next; free(z->name); free(z->extra); free(z); }
     a->zl = a->zit = 0; a->zseek = 0;
+    s7_free(a);
     a->state = ST_CLOSED;
     return ARCHIVE_OK;
 }
@@ -2392,6 +2403,7 @@ const char *archive_format_name(archive *a) {
     case FMT_AR: case FMT_AR_GNU: return "ar (GNU/SVR4)";
     case FMT_AR_BSD: return "ar (BSD)";
     case FMT_RAW: return "raw";
+    case FMT_7ZIP: return "7-Zip";
     case FMT_EMPTY: return "Empty file";
     }
     return 0;

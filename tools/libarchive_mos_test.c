@@ -439,13 +439,13 @@ int main(int argc, char **argv) {
     }
     /* formatos não suportados: erro com mensagem, sem travar */
     {
-        static const unsigned char sevenz[32] = {'7', 'z', 0xbc, 0xaf, 0x27, 0x1c, 0, 4};
+        static const unsigned char sevenz[32] = {'R', 'a', 'r', '!', 0x1a, 0x07, 0, 0};   /* RAR: sem leitor no mOS */
         archive *a = mos_archive_read_new();
         mos_archive_read_support_filter_all(a); mos_archive_read_support_format_all(a);
         archive_entry *e;
         mos_archive_read_open_memory(a, sevenz, sizeof sevenz);
         int r = mos_archive_read_next_header(a, &e);
-        CK(r == -30 && mos_archive_error_string(a) && strstr(mos_archive_error_string(a), "7-Zip"), "7z: %d %s", r, mos_archive_error_string(a));
+        CK(r == -30 && mos_archive_error_string(a) && strstr(mos_archive_error_string(a), "RAR"), "rar: %d %s", r, mos_archive_error_string(a));
         mos_archive_read_free(a);
     }
     /* raw: um .gz de um arquivo só */
@@ -606,6 +606,77 @@ int main(int argc, char **argv) {
         CK(run(cmd) == 0, "zstd texto: o host lê o que o mOS comprime");
         CK(zn < tn / 2, "zstd texto: %zu -> %zu bytes", tn, zn);
         printf("  zstd do mOS: texto %zu -> %zu bytes\n", tn, zn);
+    }
+    /* 7-Zip escrito pelo bsdtar do host em cada compressão: o mOS lê pelo arquivo (seek) e por callback sem seek */
+    if (have("bsdtar") && have("zstd")) {
+        snprintf(cmd, sizeof cmd, "cd '%s' && rm -rf s7 && mkdir -p s7/sub s7/vaziap && cp plano.bin texto.bin s7/ && printf 'conteudo' > s7/sub/f.txt && "
+                 ": > s7/vazio && ln -s sub/f.txt s7/ln", dir);
+        CK(run(cmd) == 0, "árvore do 7z");
+        static const char *C[] = {"store", "deflate", "bzip2", "lzma1", "lzma2", "ppmd"};
+        static unsigned char g4[(2 << 20) + 16];
+        for (unsigned ci = 0; ci < sizeof C / sizeof C[0]; ci++) {
+            snprintf(cmd, sizeof cmd, "cd '%s/s7' && rm -f ../t.7z && bsdtar --format 7zip --options 7zip:compression=%s -cf ../t.7z plano.bin texto.bin sub vazio vaziap ln", dir, C[ci]);
+            if (run(cmd)) { skipped++; printf("  pulado: o bsdtar não escreve 7z %s\n", C[ci]); continue; }
+            snprintf(p, sizeof p, "%s/t.7z", dir);
+            size_t zn = 0;
+            unsigned char *z7 = read_file(p, &zn);
+            for (int modo = 0; modo < 2; modo++) {
+                archive *a = mos_archive_read_new();
+                mos_archive_read_support_filter_all(a); mos_archive_read_support_format_all(a);
+                memsrc ms = {z7, zn, 0};
+                int r = modo ? mos_archive_read_open(a, &ms, 0, mem_read, 0) : mos_archive_read_open_filename(a, p, 10240);
+                archive_entry *e;
+                int n = 0, ok = 1, sawlink = 0, sawdir = 0, sawempty = 0;
+                char why[300] = "";
+                while (!r && (r = mos_archive_read_next_header(a, &e)) == 0) {
+                    n++;
+                    const char *nm = mos_archive_entry_pathname(e);
+                    size_t k = 0; long x;
+                    while ((x = mos_archive_read_data(a, g4 + k, sizeof g4 - k)) > 0) k += (size_t)x;
+                    if (x < 0) { ok = 0; snprintf(why, sizeof why, "%s: %s", nm, mos_archive_error_string(a)); break; }
+                    if (mos_archive_entry_mtime(e) < 1500000000) { ok = 0; snprintf(why, sizeof why, "%s: mtime %lld", nm, mos_archive_entry_mtime(e)); }
+                    if (!strcmp(nm, "ln")) { sawlink = mos_archive_entry_filetype(e) == 0120000 && mos_archive_entry_symlink(e) && !strcmp(mos_archive_entry_symlink(e), "sub/f.txt"); continue; }
+                    if (!strcmp(nm, "vaziap") || !strcmp(nm, "vaziap/") || !strcmp(nm, "sub") || !strcmp(nm, "sub/")) { sawdir += mos_archive_entry_filetype(e) == 0040000; continue; }
+                    if (!strcmp(nm, "vazio")) { sawempty = mos_archive_entry_filetype(e) == 0100000 && k == 0; continue; }
+                    char fp[1200];
+                    snprintf(fp, sizeof fp, "%s/s7/%s", dir, nm);
+                    size_t on = 0;
+                    unsigned char *orig = read_file(fp, &on);
+                    if (!orig || on != k || memcmp(orig, g4, k) || (long long)k != mos_archive_entry_size(e) || mos_archive_entry_perm(e) != 0644) {
+                        ok = 0; snprintf(why, sizeof why, "%s: %zu de %zu bytes, perm %o", nm, k, on, mos_archive_entry_perm(e));
+                    }
+                    free(orig);
+                }
+                if (!strcmp(C[ci], "ppmd")) {                /* PPMd não tem decodificador no mOS: erro com mensagem, sem travar */
+                    CK(r == -30 && strstr(mos_archive_error_string(a), "PPMd"), "7z ppmd: r=%d %s", r, mos_archive_error_string(a));
+                    mos_archive_read_free(a);
+                    continue;
+                }
+                CK(ok && r == 1 && n == 7 && sawlink && sawdir == 2 && sawempty && mos_archive_format(a) == 0xE0000,
+                   "7z %s (%s): r=%d n=%d link=%d pastas=%d vazio=%d %s %s", C[ci], modo ? "callback sem seek" : "arquivo", r, n, sawlink, sawdir, sawempty, why,
+                   mos_archive_error_string(a));
+                mos_archive_read_free(a);
+            }
+            free(z7);
+        }
+        /* CRC errado num byte do dado: o mOS acusa */
+        snprintf(cmd, sizeof cmd, "cd '%s/s7' && rm -f ../c.7z && bsdtar --format 7zip --options 7zip:compression=store -cf ../c.7z plano.bin", dir);
+        if (!run(cmd)) {
+            snprintf(p, sizeof p, "%s/c.7z", dir);
+            size_t zn = 0;
+            unsigned char *z7 = read_file(p, &zn);
+            z7[32 + 1000] ^= 0x55;
+            archive *a = mos_archive_read_new();
+            mos_archive_read_support_filter_all(a); mos_archive_read_support_format_all(a);
+            archive_entry *e;
+            int r = mos_archive_read_open_memory(a, z7, zn);
+            if (!r) r = mos_archive_read_next_header(a, &e);
+            long x = 0;
+            while (!r && (x = mos_archive_read_data(a, g4, sizeof g4)) > 0) {}
+            CK(!r && x < 0 && strstr(mos_archive_error_string(a), "CRC"), "7z com byte trocado: r=%d x=%ld %s", r, x, mos_archive_error_string(a));
+            mos_archive_read_free(a);
+            free(z7);
+        }
     }
     /* entrada: strmode, ACL e flags em texto */
     {
