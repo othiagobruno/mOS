@@ -671,7 +671,10 @@ static void gen_children(lay_t *L, box_t *cont, node_t *n, lst_t *ls) {
         int d = c->st->display;
         if (c->tag != T_IMG && c->tag != T_SVG && c->tag != T_IFRAME && c->tag != T_CANVAS && !is_ctrl_tag(c->tag) && is_block_level(d)) {
             lines_end(L, ls);
+            u32 obg = L->cur_bg;
+            L->cur_bg = 0;   /* o bloco pinta o próprio fundo: o do inline em volta não desce */
             box_t *b = gen_block(L, c);
+            L->cur_bg = obg;
             if (b) addc(cont, b);
             continue;
         }
@@ -682,9 +685,12 @@ static void gen_children(lay_t *L, box_t *cont, node_t *n, lst_t *ls) {
             continue;
         }
         if (d == D_INLINE && c->has_block) {
-            /* inline com blocos dentro: transparente */
+            /* inline com blocos dentro: transparente; as partes em linha mantêm o fundo dele (CSS 2.1, 9.2.1.1) */
             push_anchor(L, c);
+            u32 oldbg = L->cur_bg;
+            if (C_A(c->st->bg)) L->cur_bg = c->st->bg;
             gen_children(L, cont, c, ls);
+            L->cur_bg = oldbg;
             continue;
         }
         lines_begin(L, ls);
