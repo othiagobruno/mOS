@@ -17,8 +17,9 @@
  *        archive_read_disk (percorre a árvore com descend, stat, links lógico/físico/híbrido, xattrs, flags, nomes).
  * Entradas: todos os campos, variantes _w (UTF-32) e _utf8, xattrs, esparsos, ACL (POSIX.1e e NFSv4 em texto),
  *           linkresolver, strmode, fflags em texto. archive_match: padrões, datas, donos.
- * 7-Zip: leitura (libarchive_7z.inc), sem AES, BCJ2 e PPMd.
- * NÃO implementado (falha com mensagem, como um libarchive sem o módulo): escrita de 7zip, rar, rar5, xar, iso9660, cab, lha,
+ * 7-Zip: leitura (libarchive_7z.inc), sem AES, BCJ2 e PPMd. xar: leitura e escrita (libarchive_xar.inc). ISO 9660:
+ * leitura com Rock Ridge e Joliet (libarchive_iso.inc), sem zisofs.
+ * NÃO implementado (falha com mensagem, como um libarchive sem o módulo): escrita de 7zip e iso9660, rar, rar5, cab, lha,
  * warc, mtree e shar; filtros lrzip, lzop, grzip, rpm e programa externo; criptografia
  * de zip; archive_seek_data.
  * Teste: tools/libarchive_mos_test.sh (contra o bsdtar/libarchive do host).
