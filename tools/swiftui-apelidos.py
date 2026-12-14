@@ -7,7 +7,7 @@
 # outro módulo, que também tem o nome ABI SwiftUI (…EnvironmentValuesVAAE7dismiss…). E o contrário (ForEach.create).
 # A entidade é a mesma, então o apelido é o comportamento certo. Só entram pares em que um nome do .tbd do SDK que nos
 # falta fica igual a um export nosso ao tirar ou pôr um "AAE" (extensão no módulo de substituição 0). Só nomes do
-# .tbd entram no arquivo.
+# .tbd ou das tabelas de lacunas do corpus (docs/lacunas) entram no arquivo.
 import os
 import re
 import subprocess
@@ -26,6 +26,15 @@ def main():
     sdk_nomes = set()
     for fw in ('SwiftUI', 'SwiftUICore'):
         sdk_nomes |= tbd('%s/System/Library/Frameworks/%s.framework/Versions/A/%s.tbd' % (sdk, fw, fw))
+    # os nomes que os apps do corpus pedem (docs/lacunas/*.md): binários feitos com SDKs antigos usam a forma antiga do
+    # nome (o EnvironmentValues ainda no SwiftUI, sem o contexto de extensão), que o .tbd atual não lista
+    lac = os.path.join(ROOT, 'docs', 'lacunas')
+    if os.path.isdir(lac):
+        for f in sorted(os.listdir(lac)):
+            if f.endswith('.md'):
+                for linha in open(os.path.join(lac, f), encoding='utf-8'):
+                    if '| SwiftUI.framework |' in linha or '| SwiftUICore.framework |' in linha:
+                        sdk_nomes |= set(re.findall(r'`(_\$s[^`]+)`', linha))
     sys.path.insert(0, os.path.join(ROOT, 'tools'))
     import importlib.util
     spec = importlib.util.spec_from_file_location('macho_alias', os.path.join(ROOT, 'tools', 'macho-alias.py'))
