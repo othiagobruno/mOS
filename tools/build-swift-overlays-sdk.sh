@@ -8,7 +8,7 @@
 # (o Foundation; só os módulos que o importam esperam por ele).
 # Saída, como no SDK da Apple (o dono do símbolo no .tbd):
 #   /usr/lib/swift/libswift{CoreAudio,CoreLocation,AVFoundation,Network,Accelerate,Spatial}.dylib
-#   /System/Library/Frameworks/{CoreMedia,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation,RealityKit,Vision,GroupActivities,ActivityKit,CoreHID,ManagedSettings,MetricKit,Speech,SoundAnalysis}.framework/Versions/A/<Fw>
+#   /System/Library/Frameworks/{CoreMedia,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation,RealityKit,Vision,GroupActivities,ActivityKit,CoreHID,ManagedSettings,MetricKit,Speech,SoundAnalysis,TabularData,CreateML}.framework/Versions/A/<Fw>
 # Um binário de framework no disco só entra na árvore se o carregador (kernel/compat/macho.c,
 # framework_has_libsystem_fallback) completa com o libSystem os símbolos C/ObjC que ele não tem; sem isso o app
 # perderia toda a API C do framework, então o script avisa e deixa o framework para o libSystem.
@@ -209,6 +209,22 @@ if tem_foundation && [ -f "$dest/libswiftFoundation.dylib" ]; then
         mapfile -t f < <(swift_of HealthKit)
         build_mod HealthKit -- -import-underlying-module -- "${f[@]}" &&
             link_fw HealthKit "$out/HealthKit.o" "$dest/libswiftFoundation.dylib" "$dest/libswiftUniformTypeIdentifiers.dylib"
+    fi
+    # TabularData: DataFrame, colunas, agrupamento, joins, CSV e JSON (leitura e escrita); Combine pelo
+    # TopLevelDecoder/TopLevelEncoder
+    if want TabularData; then
+        mapfile -t f < <(swift_of TabularData)
+        td_libs=("$dest/libswiftFoundation.dylib")
+        [ -e "$out/Combine.dylib" ] && td_libs+=("$out/Combine.dylib")
+        build_mod TabularData -- -- "${f[@]}" &&
+            link_fw TabularData "$out/TabularData.o" "${td_libs[@]}"
+    fi
+    # CreateML: os modelos tabulares treinados na CPU (linear, logística, SVM linear, árvore, floresta, reforço de
+    # gradiente) sobre o TabularData; depois dele
+    if want CreateML && [ -e "$out/TabularData.dylib" ]; then
+        mapfile -t f < <(swift_of CreateML)
+        build_mod CreateML -- -- "${f[@]}" &&
+            link_fw CreateML "$out/CreateML.o" "$out/TabularData.dylib" "$dest/libswiftFoundation.dylib"
     fi
     # SoundAnalysis: SNTimeDurationConstraint
     if want SoundAnalysis; then
