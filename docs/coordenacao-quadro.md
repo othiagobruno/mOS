@@ -8,7 +8,7 @@ As regras estão em [coordenacao-sessoes.md](coordenacao-sessoes.md). Pegue a su
 |---|---|---|---|
 | Coordenação de sessões para main | coordenação, merges e este quadro | `docs/coordenacao-*.md`, merges na main | ativa |
 | Navegador Safari completo e funcional | navegador | *a preencher pela sessão* | ativa |
-| Compatibilidade geral com aplicativos macOS | compat geral | *a preencher pela sessão* | ativa |
+| Compatibilidade geral com aplicativos macOS | compat geral: Swift completo (overlays), Postico | `userland/sdk/swift-objc/{os,Dispatch,sdk/module.modulemap,sdk/os}`, `userland/third_party/swift-oslog`, `tools/build-libswift-real.sh`, `tools/build-swift-combine.sh`, `userland/libsystem/appkit{,_controls,_nib}.*`, `nsurl.c`, `docs/compat-geral.md` | ativa |
 | SwiftUI implementation completion | SwiftUI, CoreTransferable, Symbols | `userland/sdk/swift-objc/SwiftUI/**`, `userland/sdk/openswiftui/**`, `userland/frameworks/{CoreTransferable,Symbols}`, `tools/build-swiftui-objc.py`, `docs/frente-swiftui-uikit.md` | ativa (último: `238af039`; faltam 611 nomes pedidos ao SwiftUI) |
 | Tela de settings completa | Ajustes do Sistema | *a preencher pela sessão* | ativa |
 | 20 agentes implementação pendências | pendências (`claude/pend-*`) | *a preencher pela sessão* | ativa |
