@@ -185,6 +185,33 @@ Medido no host: SwiftUICore 10526 (96,3%), SwiftUI 10076 (93,4%), total 94,9%. D
   - com os 512 MiB padrão do harness, o jetsam encerra os apps.
 - Harness `swiftui`: swiftui 54/54 e swiftui-rolagem 52/52.
 
+### Lotes 52 a 55, botões no escuro e o link do UIKit (14 dez.)
+
+Placar no host: faltam 33 dos 390 imports dos apps (trie; eram 72 no lote 51). API pública só do macOS: SwiftUICore
+96,4%, SwiftUI 93,4%, total 94,9%. Build x86_64 e arm64 rc=0. Na VM (QEMU/TCG, harness `swiftui`): swiftui 54/54 e
+swiftui-rolagem 55/55, os dois num processo sem o UIKit. Nenhum app exercitou na VM as APIs novas destes lotes.
+
+- Lote 52: `SceneStorage` com Codable, `FocusedValue.init(_:)` para `Observable`, `Text.Measurements` com o `size(of:in:context:)`
+  medido por um StdoutRendererHost.
+- Lote 53: `DynamicTableRowContent.onInsert(of:perform:)`, `SharePreview(metadata:)` e o `ShareLink(items:subject:message:preview:onPresentationChanged:)`.
+- Lote 54, tipos do UIKit: `ImageRenderer.uiImage`, `DynamicTypeSize`, `LayoutDirection`, `LegibilityWeight` e
+  `UserInterfaceSizeClass` com `init(UI…)`, `OpenURLOptions.uiSceneOpenURLOptions` e `originatingProcess`. As classes
+  do UIKit ficam com referência fraca (`weak_import` no `AppKit.h` do SDK do SwiftUI; `nm -m`: weak external).
+- Lote 55: `StaticIf` e `ViewInputPredicate` públicos por remendos (a restrição do predicado em cada extensão, como no
+  SDK), `View.staticIf`, `AttributedString.LineHeight` no CoreText do SwiftUI e `View.lineHeight` (como `lineSpacing`),
+  e `Font.resolve(in:)` pelo nome do SDK (o `swiftui-apelidos.py` combina o caso `AcAE` com o `AAE`).
+- Botões no modo escuro: proeminente `#0091FF`, destrutivo `#FF4245`, pelo `colorScheme`. O exemplo Botoes tem as
+  linhas no escuro e desenhou certo na VM.
+- CFSTR do OpenRenderBox: compilado com `-DDEPLOYMENT_RUNTIME_SWIFT=0`; o SwiftUI só pede o
+  `___CFConstantStringClassReference` (nm, x86_64 e arm64).
+- O UIKit não ligava desde o `6ea982b7` (classe `UISceneOpenURLOptions` duplicada); corrigido no `ea78af0b`. O
+  `tools/zig-link.sh` devolvia 0 nesse caso; a coordenação corrigiu no `000acc43`.
+
+Os 33 que faltam: perto de 25 pedem um overlay Swift do UIKit (`_UIHostingView`, `UIHostingConfiguration`,
+`UITraitBridgedEnvironmentKey`, `UIHostingSceneDelegate`, `UIGestureRecognizerRepresentable`, `UIHostingController.sizingOptions`);
+quatro são conformidades que o Charts e o WeatherAppSupport exportam, não o SwiftUI; e `PathToken`, que não aparece em
+nenhum swiftinterface do SDK (macOS nem iOS 27.2), fica de fora até se saber o que é.
+
 ### Lote 49 e o reset de eventos no fim do gesto (14 dez.)
 
 Medido no host: SwiftUICore 10523 (96,3%), **SwiftUI 10072 (93,4%)**, total 94,8%. Dos 390 imports dos apps faltam
