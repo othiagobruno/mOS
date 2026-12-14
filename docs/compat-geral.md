@@ -41,7 +41,7 @@ python3 tools/sdk-cobertura.py --disco build/libcxx \
 O que o placar **não** mede: os métodos ObjC (o `.tbd` lista classes, não seletores), se a implementação está
 certa, e os símbolos privados que os apps não deveriam usar (mas usam, por isso o corpus).
 
-## Onde estamos (revisto em 13 dez. 2026, 22h)
+## Onde estamos (revisto em 13 dez. 2026, 23h40)
 
 ### Build depois do merge das frentes
 
@@ -51,6 +51,23 @@ symbol` no link do `libSystem.mos`. A mesma API tinha sido feita no `main` (as "
 duplicatas. Para não repetir: antes de uma onda nova de API do SDK, procurar o nome no libSystem inteiro, e não só no
 arquivo do framework.
 
+Depois disso, o build completo no checkout principal (`tools/build-mac.sh --out build/frentes/cobertura`, no
+`a4c7731a`) passou pelos testes de host, pelo `libSystem.mos` x86_64 e arm64, pelo kernel e pelo `verificar-imagem-apps`.
+Para chegar lá foi preciso consertar:
+
+- os apelidos Fortran do vForce (`VVSIN`, `vvsin_`), que eram `alias` e o clang não aceita no Mach-O arm64. Viraram
+  funções de repasse;
+- cinco constantes que ficaram sem declaração no `corewlan.c` e no `colorsync_more.inc` depois do corte das duplicatas;
+- no overlay Foundation, `String.StandardComparator`/`Comparator`, `ReferenceConvertible` e `IndexSet.integerLessThan`
+  definidos duas vezes (overlay e `SwiftUI/Extras`);
+- os testes de host, que gravavam em `/tmp/<teste>` fixo e se pisavam entre sessões (`dd922a52`, agora em
+  `<out>/host-tmp`), e o do libarchive, que perdia a pasta de saída relativa depois do `chdir` (`f4f26b2b`).
+
+A parte Swift desse build **não fechou**. O SwiftUI x86_64 e os overlays de AppKit, CloudKit, TipKit e outros pararam
+em `cannot load underlying module for 'CoreTransferable'`, e o Foundation/SwiftUI arm64 em `Combine.dylib: file not found`.
+O build Swift ainda escreve no `build/swift` compartilhado, e não se sabe o que é concorrência entre sessões e o que é
+código. O isolamento (`MOS_SWIFT_BUILD`) está com a frente SwiftUI.
+
 ### Placar (`45c39557`, com o merge das frentes)
 
 Fonte: [compat-cobertura.md](compat-cobertura.md), gerado pelo `tools/sdk-cobertura.py` às 22h de 13 dez. no build de
@@ -59,17 +76,39 @@ cadeia Swift, libc++, ICU, libxml2, sqlite, expat, zlib). A ESP desse build não
 `userland/frameworks`, então os nomes que só eles exportam não entram. Corpus de peso: os mesmos 3 pacotes Electron (94 binários). O placar conta presença de nome
 exportado, não se a função funciona.
 
-| Medida | `ac9eda02` (manhã) | `98f4c5bf` (22h, antes do merge) | `45c39557` (23h13) |
-|---|---:|---:|
-| API x86_64 do SDK inteira | 19.625 / 671.995 (2,9%) | 141.257 / 671.995 (21,0%) | 149.565 (22,3%) |
-| ... C e ObjC | 19.353 / 245.001 (7,9%) | 73.707 / 245.001 (30,1%) | 74.796 (30,5%) |
-| ... Swift | 272 / 426.994 (0,1%) | 67.550 / 426.994 (15,8%) | 74.769 (17,5%) |
-| O que o corpus importa da API do SDK | 4.433 / 6.802 (65,2%) | 6.802 / 6.802 (100%) | 100% |
+| Medida | `ac9eda02` (manhã) | `98f4c5bf` (22h, antes do merge) | `45c39557` (23h13) | `a4c7731a` (23h40) |
+|---|---:|---:|---:|---:|
+| API x86_64 do SDK inteira | 19.625 / 671.995 (2,9%) | 141.257 / 671.995 (21,0%) | 149.565 (22,3%) | 150.305 (22,4%) |
+| ... C e ObjC | 19.353 / 245.001 (7,9%) | 73.707 / 245.001 (30,1%) | 74.796 (30,5%) | 74.675 (30,5%) |
+| ... Swift | 272 / 426.994 (0,1%) | 67.550 / 426.994 (15,8%) | 74.769 (17,5%) | 75.630 (17,7%) |
+| O que o corpus importa da API do SDK | 4.433 / 6.802 (65,2%) | 6.802 / 6.802 (100%) | 100% | 100% |
 
 O salto do Swift vem da cadeia real dentro do build (S1) e dos overlays ligados (S2). O de C/ObjC vem das três ondas de
 API do SDK (`66e18a51`, `3520f846` e as seguintes). A coluna de `45c39557` (23h13, mesmo worktree, 96 dylibs) já tem o merge das frentes. Lá o `SwiftUI.framework` ainda era o
 de 21h, sem os dois lotes da frente SwiftUI. Entre as duas medidas sobem Foundation (58% → 69%), AppKit (26,6% → 47,7%,
 o Swift de 6% para 36%), Network (3,3% → 15,2%) e AppIntents (0 → 4,6%).
+
+A coluna `a4c7731a` é do build de `build/frentes/cobertura` (`libSystem.mos` com 71.791 nomes, 190 dylibs reais). O C/ObjC
+é desse libSystem. O Swift soma as dylibs do `build/swift` compartilhado, e como os overlays não compilaram nesse
+build, o AppKit Swift aparece com 0% (era 36,2%) e o SwiftUI com 28,4%, de um `SwiftUI.framework` de outra sessão. Os
+números do Swift dessa coluna só servem como ordem de grandeza até o build Swift isolado fechar.
+
+O que a onda 4 da cobertura pôs no `main` (agentes g01–g10). Tudo foi conferido só por compilação ou por teste de
+host, nada na VM:
+
+- **LAPACK**: QR/LQ em blocos, TSQR, família RZ, `ggglm`/`gglse`, `getc2`/`gesc2`, `gbbrd` e tridiagonais. São 2.516
+  nomes da lista restante (526 rotinas, cada uma em s/d/c/z). Os testes de host contra o Accelerate do Mac batem em
+  ~1e-15. Os desvios estão anotados nos cabeçalhos `accelerate_lapackref_x*.h`. Ficaram 675 rotinas: QZ, CSD, GSVD,
+  Jacobi, MRRR e as reduções em 2 estágios.
+- **HealthKit** (528 nomes), **Vision** (208 nomes públicos), **vDSP** (357), `la_*` (42), **vForce** e ~8.500
+  constantes e 949 classes de 120 frameworks pequenos do SDK (`*_consts_sdk.c`, `*_chaves_sdk.c`,
+  `classes_sdk_tab.inc`). Os 71 frameworks que só o libSystem atende entraram na lista `libsystem_dylib_ok` do
+  `kernel/compat/macho.c`.
+- **Swift**: overlay Network com a API clássica inteira (NWConnection, NWListener, protocolos, NWBrowser; 2.108 nomes no
+  objeto de teste), Foundation (1.297 nomes: CocoaError/URLError, PersonNameComponents, ByteCountFormatStyle,
+  SortDescriptor, Measurement, IndexSet), AppKit (~2.230 declarações, só `swiftc -parse`), SwiftUICore (548 nomes) e
+  SwiftUI Table/Gauge/List com filhos (615 nomes, compilados contra a interface real no host). O placar acima ainda não
+  conta a maior parte do Swift novo, porque o build Swift não fechou.
 
 Leitura:
 
