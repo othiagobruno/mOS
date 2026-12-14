@@ -63,7 +63,7 @@ login items, CloudKit/iCloud sem crash. Cada item só vira ✅ com teste de host
 | 6 UserNotifications | ✅ (16 nov.); não executado em VM | `userland/tests-appkit/un_host.c` **49/49** sob ASan (gatilhos, calendário em hora local, Central, ações, persistência) |
 | 10 Login items | ✅ (16 nov.); painel Ajustes > Itens de Início da Camila (PR #437) | `tools/loginitemtest.c` 25/25, `tools/smlogintest.c` 16/16, `tools/smjobtest.c` 26/0; `init.c` com `zig -fsyntax-only` |
 | 12 Launch Services: lsregister e quarentena | ✅ (16 nov.); não executado em VM | `tools/lsregistertest.sh` **11/11**, `tools/gatekeepertest.c` **11/11** |
-| 4 Assinatura de código | 🟡 leitura e conferência (14 dez.); falta a cadeia do CMS, os recursos selados, a linguagem de requisitos e `SecTask*`; não executado em VM | `tools/seccodetest.sh` **108/108** em 5 binários contra o `codesign` do macOS |
+| 4 Assinatura de código | 🟡 leitura, conferência, CMS e cadeia, linguagem de requisitos (14 dez.); falta os recursos selados um a um, `SecTask*` e `SecRequirementCopyString`; não executado em VM | `tools/seccodetest.sh` **108/108** em 5 binários; `tools/secreqtest.sh` **193/193** na linguagem (103 requisitos contra o `csreq`), **62/62** por binário assinado em 7 binários e **52/52** no ad hoc contra o `codesign -v -R`, **4/4** do SecTrust da cadeia em 7 binários contra o `security verify-cert` |
 | 9 Sparkle | a fazer | — |
 
 ## Fase 1 — o que entrou (15 nov.)
@@ -399,10 +399,85 @@ O que falta:
     `EntityQuerySort`, `EntityPropertyQuery` e os comparadores, as variantes de `@Parameter` com `optionsProvider`,
     a interpolação de `IntentDialog`, `EntityIdentifier` e `IntentProjection`.
 - StoreKit 2: o `price` (precisa do `Decimal` como `NSDecimal` no Foundation Swift) e o reembolso com `UIWindowScene`.
-- Fase 4:
-  - a verificação do CMS e da cadeia;
+- Fase 4 (o CMS, a cadeia e a linguagem de requisitos entraram em 14 dez., ver a seção abaixo):
   - os recursos selados um a um;
-  - a linguagem de requisitos compilada (os blobs 0xfade0c00);
   - `SecTask*` com o status real;
+  - `SecRequirementCopyString` (o stub fica em `chrome.c`, fora desta frente);
   - o Gatekeeper do kernel usar o leitor.
 - O Swift do AuthenticationServices (20 símbolos, 1 a 2 apps cada).
+
+## Fase 4 — CMS, cadeia e linguagem de requisitos (14 dez.)
+
+O que entrou (commits db20356c, levado pelo commit amplo do checkout, e 1bde8a76):
+
+- `userland/libsystem/secreq_core.inc` (novo): a linguagem de requisitos inteira, nos três sentidos.
+  - `sr_compile`: texto -> blob 0xfade0c00, ou o conjunto 0xfade0c01 com `designated =>`, `host =>` etc. em ordem de
+    tipo. Os bytes são os do `csreq -b`. Inclui comentários, `and`/`or`/`!`/parênteses, `=`/`~`/`<`/`>`/`<=`/`>=`,
+    os curingas `*` do valor, `exists`/`absent`, hash `H"..."` de 20 bytes, `0x...`, `cert`/`anchor` como posição e
+    `field.`/`policy.`/`timestamp.` com o OID em DER.
+  - `sr_decompile`: blob -> texto com as regras do `csreq -t` (palavra simples sem aspas, palavra reservada entre
+    aspas, `0x` para binário, `/* exists */`, parênteses só onde a precedência pede, o "certificate 2trusted" sem
+    espaço como no macOS).
+  - `sr_eval`: avalia contra o identificador, os cdhashes de todos os CodeDirectories, o campo platform, a cadeia
+    conferida, o Info.plist e os entitlements. Regras medidas no `codesign -v -R`:
+    - `anchor apple`: raiz da Apple (SHA-1 da Apple Root CA, G2 ou G3) e o primeiro intermediário é a
+      "Apple Code Signing Certification Authority" da Apple Inc.; `anchor apple generic`: só a raiz da Apple;
+    - `anchor trusted` e `certificate N trusted`: o certificado é raiz do sistema (a folha e o intermediário não são);
+    - `certificate N[subject.X]`: atributo que não existe é falso até com `absent`; `=` sem curinga;
+    - `certificate N[field.OID]`/`[policy.OID]`: `exists` e `absent` (o valor da extensão não é comparado);
+    - `info[...]`/`entitlement[...]`: chave ausente satisfaz `absent`; listas casam por elemento; booleano só
+      `exists`; `<`/`>` comparam como `kCFCompareNumerically` (2.3.5 < 2.25);
+    - `platform = N` é o campo do CodeDirectory (27 no `/bin/ls`).
+  - `sr_implicit_dr`: o designado implícito. Ad hoc dá `cdhash H"..."`, como o `codesign -d -r-`.
+- `userland/libsystem/sectrust_cms.inc` (novo), usado por `sectrust.c`: confere o CMS destacado.
+  - O SignerInfo aponta (emissor e serial) para um certificado do CMS.
+  - O messageDigest é o hash do CodeDirectory do tipo 0.
+  - A assinatura RSA PKCS#1 ou ECDSA sobre os atributos assinados bate.
+  - Cada certificado foi assinado pelo seguinte, até a raiz autoassinada.
+  - Lê o envelope em BER com comprimento indefinido, que o `codesign` grava nas assinaturas Developer ID.
+- `sectrust.c`:
+  - `cx_seccms_verify` e `cx_sectrust_is_root` (raiz da Apple pelo SHA-1, ou raiz da lista do sistema byte a byte);
+  - `cx_sectrust_eval`, com o sistema ligado, aceita a raiz da Apple que vem na própria cadeia como âncora e não
+    reprova mais as extensões críticas da Apple (o marcador 6.1.13 da folha Developer ID é crítico).
+- `security.c`:
+  - `SecStaticCodeCheckValidity`/`SecCodeCheckValidity` conferem o CMS (adulterado = `errSecCSSignatureFailed`) e
+    avaliam o requisito de verdade (não satisfeito = `errSecCSReqFailed`, texto ruim = `errSecCSReqInvalid`);
+  - `SecRequirementCreateWithString[AndErrors]` compila (erro = `errSecCSReqInvalid` e um `CFError`) e guarda o texto
+    canônico; `SecRequirementCreateWithData` descompila; `SecRequirementCopyData` dá o blob do `csreq`;
+  - `SecCodeCopyDesignatedRequirement` descompila o designado explícito da assinatura (ou monta o implícito);
+  - `SecCodeCopySigningInformation`: os certificados na ordem da cadeia (folha primeiro), `kSecCodeInfoTrust` (um
+    SecTrust da cadeia com a política X.509 básica) e, com `kSecCSRequirementInformation`, `requirements`,
+    `requirement-data`, `designated-requirement` e `implicit-requirement`.
+- Também em `seccode_core.inc`: o CodeDirectory do tipo 0 (o conteúdo que o CMS assina) e o cdhash de cada
+  CodeDirectory.
+
+Onde foi verificado (macOS, host; nada rodou na VM nem no QEMU):
+
+- `tools/secreqtest.sh` (novo, no `tools/build.sh`):
+  - linguagem: **193/193** em 103 requisitos. Os 90 que o `csreq` aceita dão os mesmos bytes do `csreq -b` e o mesmo
+    texto do `csreq -t`; os 13 que ele recusa o mOS também recusa;
+  - avaliação: **62/62** em cada um de 7 binários assinados (`/bin/ls`, `/usr/bin/true`, `/usr/bin/xattr`, e 4 apps
+    de `/Applications` com Developer ID ou da Mac App Store, fatia x86_64) e **52/52** num ad hoc. Cada um tem 50
+    requisitos comparados com o `codesign -v --arch x86_64 -R=`, o CMS e a cadeia conferidos, o CodeDirectory, um
+    atributo assinado e a validade da folha adulterados (reprovam no ponto certo) e o designado comparado com o
+    `codesign -d -r-`;
+  - SecTrust da cadeia (`tools/secreqtrust.c`, o `sectrust.c` inteiro no host): **4/4** em cada um dos 7 binários
+    assinados contra o `security verify-cert -p basic`. Antes da correção das extensões críticas, os Developer ID
+    davam "extensão crítica desconhecida".
+- Três mutações (comparação numérica trocada por `memcmp`, parênteses a mais no descompilador, a tag 0xa0 no lugar do
+  SET na assinatura) deram 4 falhas na linguagem e 20 a 23 em cada binário assinado.
+- A integração em `security.c` e `sectrust.c` só foi compilada (zig cc freestanding, x86_64 e arm64). Ela não foi
+  executada.
+
+O que é stub ou não é conferido:
+
+- `notarized` dá sempre falso. No macOS ele vem do tíquete, grampeado ou consultado online. Por isso saiu da lista de
+  avaliação: o `codesign` respondeu SIM nos apps notarizados.
+- `legacy`, as datas (`timestamp.OID`, `<data>`), a âncora e o código nomeados dão não satisfeito.
+- O valor de uma extensão (`field.OID = x`) não é comparado.
+- Fora do CMS: as datas da cadeia (o macOS usa a hora da assinatura ou o carimbo de tempo), a revogação, o carimbo de
+  tempo e o atributo de hashes alternativos da Apple. Digest SHA-1 no SignerInfo e o `sid` por SKI dão "não
+  suportado". Nesse caso a validação não reprova, mas os requisitos de certificado não são satisfeitos.
+- O designado implícito para cadeia que não é da Apple nem Developer ID (`certificate root = H"..."`) não foi medido.
+- `SecRequirementCopyString` continua o stub de `chrome.c`, fora desta frente. `SecTaskValidateForRequirement` e
+  `SecTask*` não mudaram.
