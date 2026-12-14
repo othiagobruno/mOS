@@ -219,7 +219,7 @@ static void paint_cc(void) {
     aj_switch(ID, g, 0, "Wi-Fi e Rede", &g_aj.barra_rede);
     aj_switch(ID, g, 1, "Bluetooth", &g_aj.barra_bt);
     aj_switch(ID, g, 2, "Foco (quando ativo)", &g_aj.barra_foco);
-    aj_switch(ID, g, 3, "Busca", &g_aj.barra_busca);
+    aj_switch(ID, g, 3, "Spotlight", &g_aj.barra_busca);
     aj_switch(ID, g, 4, "Bateria", &g_aj.barra_bateria);
     aj_switch(ID, g, 5, "Mostrar porcentagem da bateria", &g_aj.bateria_pct);
     battery_status_t b;
@@ -235,7 +235,7 @@ static void paint_cc(void) {
 
 /* ================================================================== Busca */
 static void paint_busca(void) {
-    hero(P_BUSCA, "A Busca (⌘ Espaço) encontra apps, documentos e faz contas. Escolha o que entra nos resultados.", NULL, 0);
+    hero(P_BUSCA, "O Spotlight (⌘ Espaço) encontra apps, documentos e faz contas. Escolha o que entra nos resultados.", NULL, 0);
     section("Resultados da busca");
     rect_t g = group(3);
     aj_switch(ID, g, 0, "Aplicativos", &g_aj.busca_apps);
@@ -243,7 +243,7 @@ static void paint_busca(void) {
     aj_switch(ID, g, 2, "Calculadora", &g_aj.busca_calc);
     footnote("Documentos são procurados pelo nome nos volumes montados. A calculadora responde a expressões como 12*(3+4).", 0);
     rect_t ga = group(1);
-    if (row_button(ID, row(ga, 0, "Experimentar"), "Abrir a Busca", false)) desktop_toggle_spotlight();
+    if (row_button(ID, row(ga, 0, "Experimentar"), "Abrir o Spotlight", false)) desktop_toggle_spotlight();
 }
 
 /* ================================================================== Bateria */
@@ -519,6 +519,21 @@ static void paint_redefinir(void) {
     footnote("Redefinir não apaga arquivos, contas, redes Wi-Fi nem apps. Apagar todo o conteúdo do disco é feito pelo instalador.", 0);
     rect_t g2 = group(1);
     if (row_button(ID, row(g2, 0, "Reinstalar ou instalar em outro disco"), "Abrir Instalador…", false)) app_launch(apps_find("instalador"));
+}
+
+/* ================================================================== Geral > Preenchimento Automático e Senhas */
+static void paint_preench(void) {
+    section("Onde suas senhas ficam");
+    rect_t g = group(2);
+    if (icon_row(ID, g, 0, pane_icon_cb, (void *)(uptr)P_SENHA, "Senha da conta", account_fullname(), true)) go(P_SENHA, true);
+    if (icon_row(ID, g, 1, pane_icon_cb, (void *)(uptr)P_CONTAS, "Contas de e-mail", "Guardadas pelo Mail", true)) go(P_CONTAS, true);
+    section("Preenchimento automático");
+    rect_t g2 = group(2);
+    bool off = false;
+    row_switch(ID, row(g2, 0, "Preencher senhas e chaves de acesso"), &off, false);
+    row_switch(ID, row(g2, 1, "Preencher cartões e endereços"), &off, false);
+    footnote("O mOS ainda não tem um cofre de senhas nem preenchimento automático nos apps e no navegador, por isso "
+             "estas opções ficam desligadas. A senha da conta é guardada como hash (PBKDF2).", 0);
 }
 
 #undef ID

@@ -431,6 +431,57 @@ public struct OSAllocatedUnfairLock<State>: @unchecked Sendable {
     @inlinable public func lock() { __lock.withUnsafeMutablePointerToElements { _mos_unfair_lock($0) } }
     @inlinable public func unlock() { __lock.withUnsafeMutablePointerToElements { _mos_unfair_unlock($0) } }
     @inlinable public func lockIfAvailable() -> Bool { __lock.withUnsafeMutablePointerToElements { _mos_unfair_trylock($0) } }
+
+    /// para precondition(.owner) / precondition(.notOwner): a trava está (ou não) com a thread atual
+    @frozen public enum Ownership: Hashable {
+        case owner
+        case notOwner
+    }
+
+    @inlinable
+    public func precondition(_ condition: Ownership) {
+        __lock.withUnsafeMutablePointerToElements { l in
+            switch condition {
+            case .owner: _mos_unfair_assert_owner(l)
+            case .notOwner: _mos_unfair_assert_not_owner(l)
+            }
+        }
+    }
+
+    @inlinable
+    public func withLockUnchecked<R>(flags: OSAllocatedUnfairLockFlags, _ body: (inout State) throws -> R) rethrows -> R {
+        try __lock.withUnsafeMutablePointers { st, l in
+            _mos_unfair_lock_with_flags(l, flags._translatedValue)
+            defer { _mos_unfair_unlock(l) }
+            return try body(&st.pointee)
+        }
+    }
+    @inlinable
+    public func withLock<R: Sendable>(flags: OSAllocatedUnfairLockFlags, _ body: @Sendable (inout State) throws -> R) rethrows -> R {
+        try withLockUnchecked(flags: flags, body)
+    }
+    @inlinable
+    public func lock(flags: OSAllocatedUnfairLockFlags) {
+        __lock.withUnsafeMutablePointerToElements { _mos_unfair_lock_with_flags($0, flags._translatedValue) }
+    }
+}
+
+@_silgen_name("os_unfair_lock_lock_with_flags") @usableFromInline
+internal func _mos_unfair_lock_with_flags(_ l: UnsafeMutablePointer<UInt32>, _ flags: UInt32)
+@_silgen_name("os_unfair_lock_assert_owner") @usableFromInline
+internal func _mos_unfair_assert_owner(_ l: UnsafeMutablePointer<UInt32>)
+@_silgen_name("os_unfair_lock_assert_not_owner") @usableFromInline
+internal func _mos_unfair_assert_not_owner(_ l: UnsafeMutablePointer<UInt32>)
+
+/// opções do OSAllocatedUnfairLock (macOS 15): adaptiveSpin vira OS_UNFAIR_LOCK_FLAG_ADAPTIVE_SPIN (0x40000)
+public struct OSAllocatedUnfairLockFlags: OptionSet, Sendable {
+    public let rawValue: UInt32
+    public init(rawValue: UInt32) { self.rawValue = rawValue }
+    public static let adaptiveSpin = OSAllocatedUnfairLockFlags(rawValue: 1 << 0)
+
+    @usableFromInline internal var _translatedValue: UInt32 {
+        contains(.adaptiveSpin) ? 0x0004_0000 : 0
+    }
 }
 
 extension OSAllocatedUnfairLock where State == () {

@@ -54,43 +54,44 @@ enum {
     P_VPN, P_FOCO, P_TEMPOUSO, P_ACESS, P_CC, P_BUSCA, P_BATERIA, P_BLOQ, P_SENHA, P_CONTAS, P_MOUSE, P_TRACKPAD, P_IMPRESSORAS,
     /* subpáginas de Geral (tudo daqui para baixo tem Geral como pai) */
     P_SOBRE, P_UPDATE, P_STORAGE, P_DATA, P_IDIOMA, P_STARTUP, P_LOGIN,
-    P_AIRDROP, P_COMPART, P_TIMEMACHINE, P_GERENC, P_REDEFINIR,
+    P_AIRDROP, P_COMPART, P_TIMEMACHINE, P_GERENC, P_REDEFINIR, P_PREENCH,
     P_COUNT
 };
 static const char *pane_names[P_COUNT] = {
     [P_USERS] = "Usuários e Grupos", [P_WIFI] = "Wi-Fi", [P_BT] = "Bluetooth", [P_REDE] = "Rede", [P_NOTIF] = "Notificações",
-    [P_SOM] = "Som", [P_GERAL] = "Geral", [P_APAR] = "Aparência", [P_MESA] = "Mesa e Dock", [P_MONITOR] = "Monitores",
-    [P_WALL] = "Papel de Parede", [P_PRIV] = "Privacidade e Segurança", [P_TECLADO] = "Teclado",
+    [P_SOM] = "Som", [P_GERAL] = "Geral", [P_APAR] = "Aparência", [P_MESA] = "Mesa e Dock", [P_MONITOR] = "Telas",
+    [P_WALL] = "Imagem de Fundo", [P_PRIV] = "Privacidade e Segurança", [P_TECLADO] = "Teclado",
     [P_VPN] = "VPN", [P_FOCO] = "Foco", [P_TEMPOUSO] = "Tempo de Uso", [P_ACESS] = "Acessibilidade",
-    [P_CC] = "Central de Controle", [P_BUSCA] = "Busca", [P_BATERIA] = "Bateria", [P_BLOQ] = "Tela Bloqueada",
-    [P_SENHA] = "Senha de Início de Sessão", [P_CONTAS] = "Contas de Internet", [P_MOUSE] = "Mouse", [P_TRACKPAD] = "Trackpad",
+    [P_CC] = "Barra de Menus", [P_BUSCA] = "Spotlight", [P_BATERIA] = "Bateria", [P_BLOQ] = "Bloquear Tela",
+    [P_SENHA] = "Touch ID e Senha", [P_CONTAS] = "Contas de Internet", [P_MOUSE] = "Mouse", [P_TRACKPAD] = "Trackpad",
     [P_IMPRESSORAS] = "Impressoras e Scanners",
     [P_SOBRE] = "Sobre", [P_UPDATE] = "Atualização de Software", [P_STORAGE] = "Armazenamento", [P_DATA] = "Data e Hora",
-    [P_IDIOMA] = "Idioma e Região", [P_STARTUP] = "Disco de Inicialização", [P_LOGIN] = "Itens de Início",
-    [P_AIRDROP] = "AirDrop e Handoff", [P_COMPART] = "Compartilhamento", [P_TIMEMACHINE] = "Time Machine",
-    [P_GERENC] = "Gerenciamento de Dispositivos", [P_REDEFINIR] = "Transferir ou Redefinir",
+    [P_IDIOMA] = "Idioma e Região", [P_STARTUP] = "Disco de Inicialização", [P_LOGIN] = "Itens de Início de Sessão e Extensões",
+    [P_AIRDROP] = "AirDrop e Continuidade", [P_COMPART] = "Compartilhamento", [P_TIMEMACHINE] = "Time Machine",
+    [P_GERENC] = "Gerenciamento de Dispositivo", [P_REDEFINIR] = "Transferir ou Redefinir", [P_PREENCH] = "Preenchimento Automático e Senhas",
 };
 static const char *pane_kw[P_COUNT] = {
     [P_USERS] = "conta senha usuario login administrador", [P_WIFI] = "wifi rede sem fio wpa senha internet",
     [P_BT] = "bluetooth fone teclado mouse parear", [P_REDE] = "rede ethernet ip dhcp dns roteador internet cabo",
     [P_NOTIF] = "notificacoes alertas nao perturbe foco", [P_SOM] = "som volume audio alto-falante saida microfone entrada",
     [P_GERAL] = "geral sistema", [P_APAR] = "aparencia tema escuro claro cor destaque", [P_MESA] = "mesa dock tamanho ampliacao cantos ativos",
-    [P_MONITOR] = "monitores tela resolucao display", [P_WALL] = "papel de parede fundo imagem dunas seda",
+    [P_MONITOR] = "telas monitores tela resolucao display", [P_WALL] = "imagem de fundo papel de parede fundo imagem dunas seda",
     [P_PRIV] = "privacidade seguranca certificados https tls senha", [P_TECLADO] = "teclado layout abnt2 atalhos",
     [P_VPN] = "vpn tunel wireguard ikev2 l2tp", [P_FOCO] = "foco nao perturbe dormir trabalho pessoal silencio agendar",
     [P_TEMPOUSO] = "tempo de uso uso de apps limite horas", [P_ACESS] = "acessibilidade contraste transparencia movimento animacao visao",
-    [P_CC] = "central de controle barra de menus relogio segundos 24 horas bateria porcentagem",
-    [P_BUSCA] = "busca spotlight pesquisa resultados categorias", [P_BATERIA] = "bateria energia repouso carga tomada",
-    [P_BLOQ] = "tela bloqueada bloquear protetor inatividade mensagem", [P_SENHA] = "senha alterar trocar touch id",
+    [P_CC] = "barra de menus central de controle relogio segundos 24 horas bateria porcentagem",
+    [P_BUSCA] = "spotlight busca pesquisa resultados categorias", [P_BATERIA] = "bateria energia repouso carga tomada",
+    [P_BLOQ] = "bloquear tela bloqueada protetor inatividade mensagem", [P_SENHA] = "touch id senha alterar trocar inicio de sessao",
     [P_CONTAS] = "contas de internet email mail imap smtp", [P_MOUSE] = "mouse ponteiro velocidade rolagem botao secundario",
     [P_TRACKPAD] = "trackpad toque clique gestos rolagem", [P_IMPRESSORAS] = "impressoras scanners imprimir",
     [P_SOBRE] = "sobre mac chip memoria processador versao serie", [P_UPDATE] = "atualizacao software versao",
     [P_STORAGE] = "armazenamento disco espaco memoria", [P_DATA] = "data hora fuso relogio", [P_IDIOMA] = "idioma regiao portugues",
     [P_STARTUP] = "disco inicializacao instalar boot",
     [P_LOGIN] = "itens de inicio login abrir ao iniciar sessao segundo plano launchagents launchdaemons",
-    [P_AIRDROP] = "airdrop handoff continuidade", [P_COMPART] = "compartilhamento nome do computador tela arquivos login remoto",
+    [P_AIRDROP] = "airdrop continuidade handoff", [P_COMPART] = "compartilhamento nome do computador tela arquivos login remoto",
     [P_TIMEMACHINE] = "time machine backup copia de seguranca", [P_GERENC] = "gerenciamento de dispositivos perfis mdm",
     [P_REDEFINIR] = "transferir redefinir apagar restaurar padrao",
+    [P_PREENCH] = "preenchimento automatico senhas chaves cartoes",
 };
 #define CINZA RGB(142, 142, 147)
 #define AZUL RGB(10, 132, 255)
@@ -103,7 +104,7 @@ static const u32 pane_colors[P_COUNT] = {
     [P_CONTAS] = AZUL, [P_MOUSE] = CINZA, [P_TRACKPAD] = CINZA, [P_IMPRESSORAS] = CINZA,
     [P_SOBRE] = CINZA, [P_UPDATE] = CINZA, [P_STORAGE] = CINZA, [P_DATA] = AZUL, [P_IDIOMA] = AZUL, [P_STARTUP] = CINZA,
     [P_LOGIN] = CINZA, [P_AIRDROP] = AZUL, [P_COMPART] = CINZA, [P_TIMEMACHINE] = RGB(48, 176, 120), [P_GERENC] = CINZA,
-    [P_REDEFINIR] = CINZA,
+    [P_REDEFINIR] = CINZA, [P_PREENCH] = CINZA,
 };
 static int pane_parent(int p) { return p >= P_SOBRE ? P_GERAL : p; }
 
@@ -199,7 +200,7 @@ static const glyph_fn pane_glyph[P_COUNT] = {
     [P_MOUSE] = g_mouse, [P_TRACKPAD] = g_trackpad, [P_IMPRESSORAS] = g_impressora,
     [P_SOBRE] = g_info, [P_UPDATE] = g_update, [P_STORAGE] = g_disk, [P_DATA] = g_clock, [P_IDIOMA] = g_globe,
     [P_STARTUP] = g_disk, [P_LOGIN] = g_dock, [P_AIRDROP] = g_airdrop, [P_COMPART] = g_compart, [P_TIMEMACHINE] = g_clock,
-    [P_GERENC] = g_gear, [P_REDEFINIR] = g_reset,
+    [P_GERENC] = g_gear, [P_REDEFINIR] = g_reset, [P_PREENCH] = g_chave,
 };
 
 /* quadrado arredondado colorido com o símbolo em branco (como os ícones dos Ajustes) */
@@ -324,20 +325,48 @@ static bool icon_row(int id, rect_t g, int i, void (*icon)(int x, int y, void *c
 
 static void pane_icon_cb(int x, int y, void *ctx) { pane_icon(U->s, (int)(uptr)ctx, x, y, 26); }
 
-/* cabeçalho do painel: ícone grande, título, descrição e (opcional) chave liga/desliga */
+/* texto quebrado por palavras com cada linha centralizada em r */
+static void text_wrap_center(surface_t *s, font_t *f, float size, rect_t r, int lh, u32 col, const char *t) {
+    char ln[256];
+    int y = r.y + lh - 3;
+    while (*t) {
+        int n = 0, last_sp = -1;
+        const char *p = t;
+        while (*p && n < 255) {
+            ln[n] = *p;
+            ln[n + 1] = 0;
+            if (*p == ' ') last_sp = n;
+            if (text_width(f, size, ln) > r.w && last_sp > 0) { n = last_sp; p = t + last_sp + 1; break; }
+            n++;
+            p++;
+        }
+        ln[n] = 0;
+        text_draw_center(s, f, size, rect_make(r.x, y - lh + 3, r.w, lh), col, ln);
+        t = p;
+        y += lh;
+    }
+}
+
+/* cabeçalho do painel, como no macOS 27: cartão com o ícone grande no alto, o nome em negrito e a descrição
+ * centralizados; a chave liga/desliga (Wi-Fi, Bluetooth...) fica numa linha própria logo abaixo, dentro do cartão */
 static bool hero(int p, const char *desc, bool *tog, int togid) {
     font_t *fr = F(FONT_REGULAR);
-    int tw = W0 - 96 - (tog ? 70 : 16);
+    int tw = W0 - 60;
     int dh = text_wrap(NULL, fr, 12, rect_make(0, 0, tw, 400), 16, 0, desc, false);
-    int gh = MAX(84, 44 + dh + 16);
+    int gh = 20 + 48 + 12 + 26 + dh + 18 + (tog ? 46 : 0);
     rect_t g = rect_make(X0, Y, W0, gh);
     ui_group_box(U, g);
-    pane_icon(U->s, p, g.x + 18, g.y + (gh - 56) / 2, 56);
-    int ty = g.y + (gh - (24 + dh)) / 2;
-    text_draw(U->s, F(FONT_BOLD), 16, g.x + 90, ty + 15, T.text, pane_names[p]);
-    text_wrap(U->s, fr, 12, rect_make(g.x + 90, ty + 22, tw, 400), 16, T.text2, desc, true);
+    pane_icon(U->s, p, g.x + (g.w - 48) / 2, g.y + 20, 48);
+    text_draw_center(U->s, F(FONT_BOLD), 20, rect_make(g.x, g.y + 80, g.w, 26), T.text, pane_names[p]);
+    /* descrição centralizada: uma linha por vez, cada uma no meio */
+    text_wrap_center(U->s, fr, 12, rect_make(g.x + 30, g.y + 108, tw, dh + 4), 16, T.text2, desc);
     bool c = false;
-    if (tog) c = ui_switch_ex(U, togid, g.x + g.w - 64, g.y + gh / 2 - 11, 22, tog, true);
+    if (tog) {
+        int ty = g.y + gh - 46;
+        gfx_fill(U->s, g.x + 20, ty, g.w - 40, 1, T.separator);
+        text_draw(U->s, F(FONT_REGULAR), 14, g.x + 20, ty + 28, T.text, pane_names[p]);
+        c = ui_switch_ex(U, togid, g.x + g.w - 66, ty + 12, 22, tog, true);
+    }
     Y += gh + 20;
     return c;
 }
@@ -658,12 +687,12 @@ static void paint_som(void) {
 static void paint_geral(void) {
     hero(P_GERAL, "Gerencie a configuração geral do mOS, atualizações, armazenamento e mais.", NULL, 0);
     /* grupos na ordem do Geral do Mac */
-    static const int grupos[][5] = {
+    static const int grupos[][8] = {
         {P_SOBRE, P_UPDATE, P_STORAGE, -1},
         {P_AIRDROP, -1},
-        {P_DATA, P_IDIOMA, P_LOGIN, P_COMPART, -1},
-        {P_STARTUP, P_TIMEMACHINE, -1},
-        {P_GERENC, P_REDEFINIR, -1},
+        {P_COMPART, P_DATA, P_STARTUP, P_IDIOMA, P_LOGIN, P_PREENCH, P_TIMEMACHINE, -1},
+        {P_GERENC, -1},
+        {P_REDEFINIR, -1},
     };
     for (u32 k = 0; k < ARRAY_LEN(grupos); k++) {
         int n = 0;
@@ -1097,6 +1126,7 @@ static void mini_window(int x, int y, int w, int h, bool dark) {
 }
 
 static void paint_apar(void) {
+    hero(P_APAR, "Escolha a aparência clara ou escura, a cor de destaque e o vidro das janelas.", NULL, 0);
     int cardw = 120, cardh = 80, gap = 30;
     rect_t g = rect_make(X0, Y, W0, cardh + 60);
     ui_group_box(U, g);
@@ -1132,6 +1162,7 @@ static void paint_apar(void) {
 
 /* ================================================================== Mesa e Dock */
 static void paint_mesa(void) {
+    hero(P_MESA, "Ajuste o Dock, a mesa, as janelas e os cantos ativos.", NULL, 0);
     section("Dock");
     rect_t g = group(3);
     rect_t r = row(g, 0, "Tamanho");
@@ -1438,6 +1469,7 @@ static void paint_monitor(void) {
 
 /* ================================================================== Papel de Parede */
 static void paint_wall(void) {
+    hero(P_WALL, "Escolha a imagem de fundo da mesa e da tela de início de sessão.", NULL, 0);
     static surface_t *thumbs[4];
     static bool thumb_dark;
     if (thumbs[0] && thumb_dark != T.dark) for (int i = 0; i < 4; i++) { surface_free(thumbs[i]); thumbs[i] = NULL; }
@@ -1622,6 +1654,7 @@ static void avatar(int x, int y, int d, const char *name) {
 static void avatar_cb(int x, int y, void *ctx) { avatar(x - 2, y - 2, 30, ctx); }
 
 static void paint_users(void) {
+    hero(P_USERS, "Gerencie as contas deste computador, as senhas e quem é administrador.", NULL, 0);
     static int sel = -1;
     static char nm[32], full[64], p1[64], p2[64], oldp[64], np1[64], np2[64], err[128];
     static bool admin, creating;
@@ -1720,10 +1753,10 @@ static void paint_users(void) {
 
 /* ================================================================== barra lateral (na ordem do Mac) */
 static const int sb_groups[][10] = {
-    {P_WIFI, P_BT, P_REDE, P_VPN, -1},
+    {P_WIFI, P_BT, P_REDE, P_VPN, P_BATERIA, -1},
+    {P_GERAL, P_ACESS, P_APAR, P_CC, P_WALL, P_MESA, P_BUSCA, P_MONITOR, -1},
     {P_NOTIF, P_SOM, P_FOCO, P_TEMPOUSO, -1},
-    {P_GERAL, P_ACESS, P_APAR, P_CC, P_MESA, P_MONITOR, P_BUSCA, P_WALL, -1},
-    {P_BATERIA, P_BLOQ, P_PRIV, P_SENHA, P_USERS, -1},
+    {P_BLOQ, P_PRIV, P_SENHA, P_USERS, -1},
     {P_CONTAS, -1},
     {P_TECLADO, P_MOUSE, P_TRACKPAD, P_IMPRESSORAS, -1},
 };
@@ -1796,7 +1829,9 @@ static void paint(window_t *w, ui_t *u) {
     glyph_chevron(u->s, rf.x + 10, rf.y + 10, 16, fwd ? T.control_text : T.text3, 0);
     if (back && ui_clicked(u, 7010, rb)) { hpos--; go(hist[hpos], false); }
     if (fwd && ui_clicked(u, 7011, rf)) { hpos++; go(hist[hpos], false); }
-    ui_title(u, tbx + 84, 0, 36, u->cw - tbx - 100, pane_names[pane], NULL);
+    /* como no macOS 27: os painéis de primeiro nível mostram o nome no cabeçalho do conteúdo; só as subpáginas
+     * (Geral > Sobre...) e Telas, que não tem cabeçalho, levam o título na barra */
+    if (pane_parent(pane) != pane || pane == P_MONITOR) ui_title(u, tbx + 84, 0, 36, u->cw - tbx - 100, pane_names[pane], NULL);
     /* conteúdo rolável */
     rect_t view = rect_make(sbw, tb, u->cw - sbw, u->ch - tb);
     W0 = MIN(view.w - 56, 640);
@@ -1847,6 +1882,7 @@ static void paint(window_t *w, ui_t *u) {
     case P_TIMEMACHINE: paint_timemachine(); break;
     case P_GERENC: paint_gerenc(); break;
     case P_REDEFINIR: paint_redefinir(); break;
+    case P_PREENCH: paint_preench(); break;
     }
     content_h[p] = Y - y0 + 12;
     u->mx = saved_mx;
