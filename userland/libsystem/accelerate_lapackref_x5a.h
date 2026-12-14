@@ -38,7 +38,6 @@ static cd x5_dotc(long n, const cd *x, long ix, const cd *y, long iy) {   /* sum
     return s;
 }
 /* arredonda para o tipo (float em s/c) */
-static double x5_fr(int k, double v) { return KFLT(k) ? (double)(float)v : v; }
 
 /* ---------------------------------------------------------------- xLADIV1 / xLADIV2 (reais) */
 /* contas no tipo: em s cada operação arredonda para float, como a referência */

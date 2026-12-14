@@ -12,8 +12,11 @@ ZIGDIR=$(dirname "$(readlink -f "$ZIG")")
 INC=$ZIGDIR/lib/include
 LS=$ROOT/userland/libsystem
 TP=$ROOT/userland/third_party
-OBJ=$ROOT/build/libsystem-arm64
-OUT=$ROOT/build/libSystem-arm64.mos
+# MOS_A64_OUT: a pasta de saída (o tools/build.sh passa o seu --out). Sem ela, build/ como antes. Com a pasta
+# comum, dois builds ao mesmo tempo (de sessões diferentes) apagavam ou duplicavam os objetos um do outro
+B=${MOS_A64_OUT:-$ROOT/build}
+OBJ=$B/libsystem-arm64
+OUT=$B/libSystem-arm64.mos
 JOBS=${1:-2}   # regras de RAM do time: no máximo 2 jobs
 mkdir -p "$OBJ"
 TRIPLE=arm64-apple-macos11-elf
@@ -127,10 +130,10 @@ for f in "${SRC[@]}"; do OBJS+=("$OBJ/$(basename "$f").o"); done
 OBJS+=("$CRT")
 # o mesmo que o libSystem x86 liga (tools/build.sh): libm do musl (pow, atan2, ldexp, exp10...) e os codecs de mídia
 # (cx_opus_*, cx_aac_* do audiodec.c), agora em arm64 com a ABI Darwin
-bash "$ROOT/tools/build-libm-musl.sh" "$ZIG" aarch64 "$ROOT/build/libm-arm64" "$JOBS" || { echo "libSystem-arm64: libm falhou" >&2; exit 1; }
-mapfile -t LIBM_OBJS < "$ROOT/build/libm-arm64/objs.txt"
-bash "$ROOT/tools/build-midia.sh" "$ROOT/build" "$ZIG" "$ZIGDIR" "$JOBS" aarch64 || { echo "libSystem-arm64: mídia falhou" >&2; exit 1; }
-mapfile -t MIDIA_OBJS < "$ROOT/build/midia-aarch64/objs.txt"
+bash "$ROOT/tools/build-libm-musl.sh" "$ZIG" aarch64 "$B/libm-arm64" "$JOBS" || { echo "libSystem-arm64: libm falhou" >&2; exit 1; }
+mapfile -t LIBM_OBJS < "$B/libm-arm64/objs.txt"
+bash "$ROOT/tools/build-midia.sh" "$B" "$ZIG" "$ZIGDIR" "$JOBS" aarch64 || { echo "libSystem-arm64: mídia falhou" >&2; exit 1; }
+mapfile -t MIDIA_OBJS < "$B/midia-aarch64/objs.txt"
 OBJS+=("${LIBM_OBJS[@]}" "${MIDIA_OBJS[@]}")
 for f in libunwind.cpp UnwindLevel1.c UnwindLevel1-gcc-ext.c UnwindRegistersSave.S UnwindRegistersRestore.S; do OBJS+=("$OBJ/uw_$f.o"); done
 printf '"%s"\n' "${OBJS[@]}" > "$OBJ/link.rsp"
@@ -176,4 +179,4 @@ if [ -n "$RO" ] && [ -n "$NM" ]; then
     [ "$und" -eq 0 ] || { "$NM" -u "$OUT" | grep -vE '^ *[wv] '; exit 1; }
     "$RO" -r "$OUT" | grep -o 'R_AARCH64_[A-Z0-9_]*' | grep -qv '^R_AARCH64_RELATIVE$' && { echo "relocação fora de R_AARCH64_RELATIVE" >&2; exit 1; }
 fi
-echo "build/libSystem-arm64.mos: $(( $(stat -c %s "$OUT") / 1024 )) KiB"
+echo "$OUT: $(( $(stat -c %s "$OUT") / 1024 )) KiB"

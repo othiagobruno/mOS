@@ -79,14 +79,6 @@ static void x5_lascl(int tipo, double cfrom, double cto, long m, long n, cd *A, 
         }
     } while (!done);
 }
-static void x5_lascl_r(double cfrom, double cto, double *x, long n) {
-    cd *z = zal(n);
-    if (!z) return;
-    for (long i = 0; i < n; i++) z[i] = x[i];
-    x5_lascl('G', cfrom, cto, n, 1, z, n);
-    for (long i = 0; i < n; i++) x[i] = CR(z[i]);
-    free(z);
-}
 static cd x5_cj(int cplx, cd a) { return cplx ? ccj(a) : a; }
 
 /* ---------------------------------------------------------------- xGETC2 / xGESC2 (pivôs base 0) */
