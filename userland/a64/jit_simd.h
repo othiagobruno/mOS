@@ -1848,7 +1848,10 @@ static int s_fma_d_odd(T *t, a64_u32 w, int n, int d) {
     return 1;
 }
 
-static int s_fp(T *t, a64_u32 w) {
+/* absr: |resultado| (FABD escalar chega aqui como o FSUB equivalente) */
+static int s_fp_x(T *t, a64_u32 w, int absr);
+static int s_fp(T *t, a64_u32 w) { return s_fp_x(t, w, 0); }
+static int s_fp_x(T *t, a64_u32 w, int absr) {
     int type = (int)BITS(w, 23, 22), n = (int)BITS(w, 9, 5), d = (int)(w & 31);
     if (BITS(w, 31, 29) != 0) return 0;             /* M = 0, S = 0 */
     if ((w & 0xFF201FE0) == 0x1E201000) {           /* FMOV (imediato) */
@@ -1941,6 +1944,10 @@ static int s_fp(T *t, a64_u32 w) {
     if (neg) {
         if (dbl) { x_mov_ri(B, XCX, 0x8000000000000000ull); x_alu_rr(B, 1, A_XOR, XAX, XCX); }
         else x_alu_ri(B, 0, A_XOR, XR(XAX), (int32_t)0x80000000);
+    }
+    if (absr) {
+        if (dbl) { x_mov_ri(B, XCX, 0x7FFFFFFFFFFFFFFFull); x_alu_rr(B, 1, A_AND, XAX, XCX); }
+        else x_alu_ri(B, 0, A_AND, XR(XAX), 0x7FFFFFFF);
     }
     s_wsc_es(t, d, dbl);
     return 1;
@@ -3528,6 +3535,8 @@ static int s_shift_scalar(T *t, a64_u32 w) {
 
 /* Escalar AdvSIMD (op0 0x5/0x7): só o que tem forma de uma lane de 64, ou SCVTF da mesma largura. */
 static int s_scalar_simd(T *t, a64_u32 w) {
+    if ((w & 0xFFA0FC00) == 0x7EA0D400)             /* FABD Sd/Dd = |FSUB| (o resultado NaN vai ao lento) */
+        return s_fp_x(t, 0x1E203800 | (BIT(w, 22) << 22) | (w & 0x001F03FF), 1);
     if (BIT(w, 24) && BIT(w, 10) && !BIT(w, 23) && BITS(w, 22, 19) != 0) return s_shift_scalar(t, w);
     if (!BIT(w, 24) && !BIT(w, 29) && BITS(w, 23, 21) == 0 && BITS(w, 15, 10) == 0x01) {   /* DUP (elemento → escalar) */
         int imm5 = (int)BITS(w, 20, 16), size = __builtin_ctz((unsigned)imm5 | 32);
