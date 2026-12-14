@@ -608,7 +608,23 @@ Medido:
 - VM (QEMU/TCG, harness, boot novo): `userland/tests-swiftobjc/swiftui-rolagem` (montado por
   `tools/test-swiftui-rolagem.sh`) deu `swiftui-rolagem: 20/20 ok`. Cobre a configuração, a transação, `_scrollable`,
   o layout (100 itens, 15 montados no viewport de 300 pt), as páginas e os limites (nil fora, o viewport dentro).
-- Só o x86_64 compilou; o SwiftUI arm64 com estes arquivos não foi compilado.
+- Compilou em x86_64 aqui e em arm64 na frente SwiftUI (`--from UI`, rc=0).
+
+#### Carregador: aberturas seguidas de um app grande (14 dez. 2026)
+
+A partir da terceira abertura seguida do mesmo app, o `abrir` do harness respondia "ninguém abre isso". A causa não
+era o Launch Services, que só repassa a recusa: era o carregador Mach-O (`kernel/compat/macho.c`). Ele montava cada
+imagem num `kcalloc` do tamanho dela, e acima de 256 KiB o `kmalloc` pede páginas físicas contíguas. Depois de alguns
+processos a memória fica picada, e um executável Swift de 14 MiB era recusado com 136 MiB livres
+(`kmalloc: sem memória para 14782464 bytes`). A montagem direta nas páginas do processo, que já existia só a partir de
+16 MiB, passa a valer desde 256 KiB (`MONTA_DIRETO_MIN`). A mudança entrou na main dentro do `e321b815`.
+
+Medido no QEMU/TCG, no harness (512 MiB, ESP sem `.autoteste`), com o `swiftui-rolagem` aberto em sequência:
+
+- sem a mudança: ok, ok, depois recusado da 3ª à 5ª;
+- com a mudança: 6/6 e, num boot novo, 5/5, todos `20/20 ok`.
+
+Não foi medido com apps de outro tipo nem com mais de seis aberturas.
 
 ### E. Electron/Chromium: a superfície Darwin inteira
 
