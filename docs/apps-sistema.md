@@ -66,7 +66,7 @@ para a janela em foco), e Busca/Launchpad abrem os painéis. "Repouso" está no 
 | Freeform | Freeform | quadros com notas, formas, texto, caneta e setas; mover, redimensionar, cores, zoom | `~/Biblioteca/Freeform/*.freeform` |
 | Diário | Diário | entradas, sugestões de escrita, marcadores, busca, resumo (sequência, palavras) | `~/Biblioteca/Diário/entradas.tsv` |
 | Notas Autoadesivas | Notas Autoadesivas | notas coloridas soltas na mesa, posição e cor lembradas | `~/Biblioteca/Notas Autoadesivas/notas.tsv` |
-| Senhas | Senhas | cofre ChaCha20-Poly1305 com chave derivada da senha da conta, códigos TOTP, gerador, alertas de senhas fracas/repetidas | `~/Biblioteca/Senhas/cofre.bin` |
+| Senhas | Senhas | cofre ChaCha20-Poly1305 com chave derivada da senha da conta, códigos TOTP, gerador, alertas de senhas fracas/repetidas; o login abre o cofre da sessão (`kernel/include/senhas.h`) e o Horizonte oferece salvar o login enviado e preenche o salvo ao focar o campo | `~/Biblioteca/Senhas/cofre.bin` |
 | Atalhos | Atalhos | galeria, editor de ações (abrir app/URL, notificação, esperar, volume, aparência, nota, lembrete, copiar, som, captura) | `~/Biblioteca/Atalhos/atalhos.tsv` |
 | Dicas | Dicas | coleções com "Experimentar" | — |
 | Dicionário | Dicionário | Wikcionário (pt/en) e Wikipédia, histórico | — |
@@ -87,7 +87,9 @@ Stooq/Yahoo Finance e Wikimedia (Wikcionário/Wikipédia). Os apps mostram a atr
 O Podcasts usa a busca pública do iTunes (`itunes.apple.com/search`, sem conta) e os servidores de cada feed, capa e MP3.
 
 Testes de host dos apps novos (macOS, `tools/build.sh`): `planilha_host` 125 ok, `maquinatempo_host` 425 ok,
-`podcasts_host` 68 ok, `photobooth_host` 82 ok (inclui as tabelas Huffman do MJPEG conferidas contra o libjpeg).
+`podcasts_host` 68 ok, `photobooth_host` 82 ok (inclui as tabelas Huffman do MJPEG conferidas contra o libjpeg),
+`senhas_host` 23 ok (regras de site do preenchimento), `captura_host` 39 ok (seleção, recorte, nome do arquivo,
+miniatura, cantos da janela, passo da gravação e preferências da Captura de Tela).
 O leitor de PDF segue no `tools/pdf_host.py`; o interpretador de páginas do `pdfview.c` não tem teste de host.
 
 ## Fora do escopo ou com limitação

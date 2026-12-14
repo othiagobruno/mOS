@@ -395,7 +395,15 @@ static bool ns_flush(blkdev_t *bd) {
     sqe_t cmd = {0};
     cmd.cdw[0] = IO_FLUSH;
     cmd.cdw[1] = ns->nsid;
-    return submit(ns->c, ioq(ns->c), &cmd, IO_TIMEOUT_MS, NULL) == 0;
+    /* pela mesma via das leituras e escritas: com MSI/MSI-X a interrupção colhe a conclusão da fila de E/S,
+     * e o submit() (que lê a fase direto) nunca a veria e expiraria */
+    nvme_ctrl_t *c = ns->c;
+    queue_t *q = ioq(c);
+    int s = post_io(c, q, &cmd);
+    if (s < 0) return false;
+    __asm__ volatile("mfence" ::: "memory");
+    ring_sq(c, q);
+    return wait_slots(c, &s, 1) == 0;
 }
 
 static void copy_str(char *dst, const u8 *src, int n) {

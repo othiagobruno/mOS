@@ -261,12 +261,31 @@ bool account_set_password(const char *name, const char *old, const char *pw, cha
     return true;
 }
 
+static void photo_path(const char *name, char *out, usize cap) { snprintf(out, cap, DIR "/%s.foto", name); }
+int account_photo(const char *name) {
+    char p[128];
+    if (!name || !valid_name(name)) return -1;
+    photo_path(name, p, sizeof p);
+    vnode_t *v = vfs_lookup(p);
+    if (!v || v->dir || !v->data || v->size < 1) return -1;
+    int c = ((const char *)v->data)[0] - '0';
+    return c >= 0 && c < ACCOUNT_PHOTOS ? c : -1;
+}
+bool account_set_photo(const char *name, int idx) {
+    char p[128], b[4];
+    if (!name || !valid_name(name) || idx < 0 || idx >= ACCOUNT_PHOTOS) return false;
+    photo_path(name, p, sizeof p);
+    int n = snprintf(b, sizeof b, "%d\n", idx);
+    return vfs_write_file(p, b, (usize)n) != NULL;
+}
+
 bool account_delete(const char *name, bool remove_home, char *err, usize errlen) {
     if (!name || !account_exists(name)) ERR("Conta inexistente.");
     if (!strcmp(name, ACCOUNT_DEFAULT)) ERR("A conta padrão (%s) não pode ser apagada.", ACCOUNT_DEFAULT);
     if (!strcmp(name, cur_name)) ERR("Não é possível apagar a conta em uso.");
     char p[96];
     path_of(name, p, sizeof p);
+    { char fp[128]; photo_path(name, fp, sizeof fp); vnode_t *f = vfs_lookup(fp); if (f) vfs_delete(f); }
     vnode_t *v = vfs_lookup(p);
     if (v && !vfs_delete(v)) ERR("Não foi possível apagar a conta.");
     if (remove_home) {

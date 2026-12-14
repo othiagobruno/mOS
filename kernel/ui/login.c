@@ -23,11 +23,13 @@ bool login_active(void) { return active; }
 static int SW_(void) { return display_rect(0).w; }   /* a tela de login fica no monitor principal */
 static int SH_(void) { return display_rect(0).h; }
 
-static void avatar(surface_t *s, float cx, float cy, float r, const char *name, bool selected) {
-    static const u32 cols[6] = {RGB(90, 120, 230), RGB(230, 110, 80), RGB(70, 170, 120), RGB(170, 90, 200), RGB(240, 170, 40), RGB(60, 160, 200)};
+/* foto: a cor escolhida no Assistente (account_photo), ou uma tirada do nome */
+static void avatar(surface_t *s, float cx, float cy, float r, const char *name, bool selected, const char *conta) {
+    static const u32 cols[ACCOUNT_PHOTOS] = {RGB(90, 120, 230), RGB(230, 110, 80), RGB(70, 170, 120), RGB(170, 90, 200), RGB(240, 170, 40), RGB(60, 160, 200)};
     u32 h = 0;
     for (const char *p = name; *p; p++) h = h * 31 + (u8)*p;
-    u32 c = cols[h % 6];
+    int ph = conta ? account_photo(conta) : -1;
+    u32 c = cols[ph >= 0 ? ph : (int)(h % ACCOUNT_PHOTOS)];
     gfx_circle(s, cx, cy + 2, r, RGBA(0, 0, 0, 60));
     gfx_round_rect_grad(s, cx - r, cy - r, 2 * r, 2 * r, r, color_lighten(c, 40), c);
     if (selected) gfx_circle_stroke(s, cx, cy, r + 4, 3, RGBA(255, 255, 255, 220));
@@ -273,7 +275,7 @@ void login_draw(surface_t *s) {
             bool hp;
             account_at(i, nn, sizeof nn, ff, sizeof ff, &hp);
             int ax = (int)user_x(&L, i, n);
-            avatar(s, ax, L.av_cy, L.av_r, ff, false);
+            avatar(s, ax, L.av_cy, L.av_r, ff, false, nn);
             gfx_circle_stroke(s, ax, L.av_cy, L.av_r + 0.5f, 1, RGBA(255, 255, 255, 110));
             if (i == sel) gfx_circle_stroke(s, ax, L.av_cy, L.av_r + 4 * L.k, 2, RGBA(255, 255, 255, 200));   /* foco do teclado */
             text_sombra(s, font_get(FONT_SEMIBOLD), L.name_sz, rect_make(ax - nw / 2, (int)(L.name_cy - 10 * L.k), nw, (int)(20 * L.k)), RGB(255, 255, 255), ff);
@@ -282,7 +284,7 @@ void login_draw(surface_t *s) {
         return;
     }
     int ux = (int)L.cx;
-    avatar(s, ux, L.av_cy, L.av_r, full, false);
+    avatar(s, ux, L.av_cy, L.av_r, full, false, name);
     gfx_circle_stroke(s, ux, L.av_cy, L.av_r + 0.5f, 1, RGBA(255, 255, 255, 110));
     text_sombra(s, font_get(FONT_SEMIBOLD), L.name_sz, rect_make(0, (int)(L.name_cy - 10 * L.k), W, (int)(20 * L.k)), RGB(255, 255, 255), full);
 

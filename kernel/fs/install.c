@@ -18,6 +18,7 @@
 #include "sysstate.h"
 #include "crypto.h"
 #include "i18n.h"
+extern int g_tz_offset_min;   /* dev/rtc.c */
 #include "vfs.h"
 
 #define MANIFEST   "/mOS/Sistema/Instalacao/manifesto.txt"
@@ -542,9 +543,9 @@ void install_poll(void) {
         return;
     }
     case PH_PREFS: {
-        snprintf(st.step, sizeof st.step, "Gravando as preferências de idioma e teclado");
-        char b[64];
-        int n = snprintf(b, sizeof b, "idioma=%s\nteclado=%s\n", pref_lang, pref_kbd);
+        snprintf(st.step, sizeof st.step, "Gravando as preferências de idioma, teclado e região");
+        char b[160];
+        int n = snprintf(b, sizeof b, "idioma=%s\nteclado=%s\nregiao=%s\nfuso=%d\n", pref_lang, pref_kbd, g_region, g_tz_offset_min);
         if (!put(PREFS, b, (u64)n)) { fail("Não foi possível gravar as preferências."); return; }
         st.percent = P(70);
         phase = PH_SYNC;

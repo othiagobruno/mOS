@@ -6,6 +6,7 @@
 enum { LANG_PT, LANG_EN };
 extern int g_lang;
 extern int g_kbd_layout;       /* 0 = ABNT2, 1 = US (dev/input.c) */
+extern char g_region[4];       /* país ou região (ISO 3166, ex.: "BR"), escolhido no Assistente */
 
 enum {
 #define X(id, pt, en) id,
@@ -18,7 +19,8 @@ const char *tr_lang(int id, int lang);
 const char *i18n_weekday(int wd);               /* 0 = domingo */
 const char *i18n_month(int m);                  /* 1..12 */
 
-/* preferências do sistema: /Sistema/Biblioteca/Preferencias/com.mos.sistema.cfg (idioma=pt|en, teclado=abnt2|us) */
+/* preferências do sistema: /Sistema/Biblioteca/Preferencias/com.mos.sistema.cfg
+ * (idioma=pt|en, teclado=abnt2|us, regiao=XX, fuso=<minutos a leste de UTC>) */
 void sysprefs_load(void);
 void sysprefs_save(void);
 bool sysprefs_present(void);                    /* o arquivo existe (ex.: gravado pelo instalador com o idioma escolhido) */

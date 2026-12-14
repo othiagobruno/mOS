@@ -745,6 +745,18 @@ typedef NS_OPTIONS(NSUInteger, NSKeyValueObservingOptions) {
     NSKeyValueObservingOptionInitial __attribute__((swift_name("initial"))) = 0x04,
     NSKeyValueObservingOptionPrior __attribute__((swift_name("prior"))) = 0x08,
 };
+typedef NS_ENUM(NSUInteger, NSKeyValueChange) {
+    NSKeyValueChangeSetting = 1,
+    NSKeyValueChangeInsertion = 2,
+    NSKeyValueChangeRemoval = 3,
+    NSKeyValueChangeReplacement = 4,
+};
+typedef NS_ENUM(NSUInteger, NSKeyValueSetMutationKind) {
+    NSKeyValueUnionSetMutation = 1,
+    NSKeyValueMinusSetMutation = 2,
+    NSKeyValueIntersectSetMutation = 3,
+    NSKeyValueSetSetMutation = 4,
+};
 
 @interface NSIndexSet : NSObject <NSCopying, NSMutableCopying, NSSecureCoding>
 + (instancetype)indexSetWithIndex:(NSUInteger)value;

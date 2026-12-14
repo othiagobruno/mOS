@@ -153,3 +153,34 @@ out:
     kfree(h); kfree(bh); kfree(ent);
     return ok;
 }
+
+/* Remove a partição de número `number` (1..n, a entrada number-1) de uma GPT válida dos dois lados: zera só aquela entrada
+ * e reescreve os cabeçalhos (backup primeiro). As demais partições não são tocadas nem movidas. Os dados da partição
+ * removida ficam no disco (só a entrada some). */
+bool gpt_delete_partition(blkdev_t *disk, int number) {
+    const u64 ss = 512;
+    u64 nsec = disk->size / ss;
+    u8 *h = kmalloc(ss), *bh = kmalloc(ss);
+    u8 *ent = NULL;
+    bool ok = false;
+    if (!h || !bh || !blk_read(disk, ss, h, ss) || !hdr_valid(h)) goto out;
+    u64 alt = le64(h + 32), elba = le64(h + 72);
+    u32 ne = le32(h + 80), esz = le32(h + 84), hsz = le32(h + 12);
+    if (alt != nsec - 1 || esz < 128 || esz > 512 || ne == 0 || ne > 128 || number < 1 || (u32)number > ne) goto out;
+    if (!blk_read(disk, alt * ss, bh, ss) || !hdr_valid(bh) || le32(bh + 88) != le32(h + 88)) goto out;
+    u64 belba = le64(bh + 72), elen = (u64)ne * esz;
+    ent = kmalloc(elen);
+    if (!ent || !blk_read(disk, elba * ss, ent, elen) || crc32_calc(ent, elen) != le32(h + 88)) goto out;
+    static const u8 zero[16];
+    u8 *x = ent + (u64)(number - 1) * esz;
+    if (!memcmp(x, zero, 16)) goto out;             /* entrada já vazia */
+    memset(x, 0, esz);
+    u32 ecrc = crc32_calc(ent, elen);
+    put32(bh + 88, ecrc); put32(bh + 16, 0); put32(bh + 16, crc32_calc(bh, le32(bh + 12) <= 512 ? le32(bh + 12) : 92));
+    put32(h + 88, ecrc);  put32(h + 16, 0);  put32(h + 16, crc32_calc(h, hsz));
+    ok = blk_write(disk, belba * ss, ent, elen) && blk_write(disk, alt * ss, bh, ss) && blk_flush(disk) &&
+         blk_write(disk, elba * ss, ent, elen) && blk_write(disk, ss, h, ss) && blk_flush(disk);
+out:
+    kfree(h); kfree(bh); kfree(ent);
+    return ok;
+}

@@ -25,3 +25,8 @@ void        account_ensure_dirs(const char *home);                         /* Me
 bool        account_is_admin(const char *name);
 u32         account_kdf_iterations(void);                                  /* PBKDF2: iterações calibradas neste hardware */
 bool        account_password_ok(const char *pw, char *err, usize errlen);  /* regra do assistente: 8 a 60 caracteres */
+/* foto da conta: uma das ACCOUNT_PHOTOS cores da tela de início de sessão, escolhida no Assistente
+ * (/Sistema/Biblioteca/Usuarios/<nome>.foto). -1 = nenhuma gravada (a cor sai do nome). */
+#define ACCOUNT_PHOTOS 6
+int         account_photo(const char *name);
+bool        account_set_photo(const char *name, int idx);

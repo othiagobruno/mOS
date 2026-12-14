@@ -56,6 +56,7 @@ typedef struct { u64 first, last; const u8 *type; const char *name; } gpt_new_t;
 extern const u8 GPT_TYPE_ESP[16], GPT_TYPE_DATA[16];
 bool        gpt_create(blkdev_t *disk, const gpt_new_t *parts, int n);              /* tabela NOVA (apaga a anterior), 1..4 partições */
 bool        gpt_add_partition(blkdev_t *disk, const gpt_new_t *p, int *number);     /* acrescenta numa GPT válida, sem tocar nas demais */
+bool        gpt_delete_partition(blkdev_t *disk, int number);                         /* tira só esta entrada de uma GPT válida */
 u32        crc32_calc(const void *data, usize n);
 
 /* ---- volume do sistema (fs/persist.c) */

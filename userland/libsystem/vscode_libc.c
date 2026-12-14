@@ -139,23 +139,7 @@ size_t wcsnrtombs_l(char *dst, const wchar_t_ **src, size_t nwc, size_t len, mbs
 int fputc(int c, void *f);
 int fgetc(void *f);
 int ungetc(int c, void *f);
-int fputwc(wchar_t_ wc, void *f) {
-    char b[4];
-    int k = utf8_enc((unsigned)wc, b);
-    for (int i = 0; i < k; i++) if (fputc((unsigned char)b[i], f) < 0) return -1;
-    return wc;
-}
-int getwc(void *f) {
-    unsigned char b[4];
-    int c = fgetc(f);
-    if (c < 0) return -1;
-    b[0] = (unsigned char)c;
-    int len = c < 0x80 ? 1 : c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : 2;
-    for (int i = 1; i < len; i++) { int d = fgetc(f); if (d < 0) return -1; b[i] = (unsigned char)d; }
-    wchar_t_ w;
-    return utf8_dec(b, (size_t)len, &w) < 0 ? -1 : w;
-}
-int ungetwc(int wc, void *f) { return wc >= 0 && wc < 0x80 ? ungetc(wc, f) : -1; }
+/* fputwc/getwc/ungetwc: libc_wstdio.c */
 /* formato largo → estreito (ASCII), formata e alarga de volta */
 static void narrow(char *o, size_t cap, const wchar_t_ *w) {
     size_t i = 0;

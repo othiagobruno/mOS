@@ -33,7 +33,7 @@ typedef struct cx_file {
     int fd;
     int readable, writable, append;
     int eof, err;
-    int unget;              /* -1 = nenhum */
+    u8 ubk[32]; int nub;    /* bytes devolvidos por ungetc (pilha; o ungetwc de um caractere UTF-8 põe vários) */
     int bufmode;            /* 0 sem buffer, 1 por linha, 2 total */
     u8 *wbuf; size_t wlen, wcap;
     u8 *rbuf; size_t rpos, rlen;
@@ -53,7 +53,7 @@ static void file_init(FILE *f, int fd, int r, int w, int bufmode) {
     f->readable = r;
     f->writable = w;
     f->bufmode = bufmode;
-    f->unget = -1;
+    f->nub = 0;
 }
 
 void cx_stdio_init(void) {
@@ -144,7 +144,7 @@ static int fill(FILE *f) {
 }
 
 int fgetc(FILE *f) {
-    if (f->unget >= 0) { int c = f->unget; f->unget = -1; return c; }
+    if (f->nub) return f->ubk[--f->nub];
     if (f->rpos >= f->rlen && fill(f) < 0) return -1;
     return f->rbuf[f->rpos++];
 }
@@ -152,7 +152,13 @@ int getc(FILE *f) { return fgetc(f); }
 int getc_unlocked(FILE *f) { return fgetc(f); }
 int getchar(void) { return fgetc(__stdinp); }
 int getchar_unlocked(void) { return fgetc(__stdinp); }
-int ungetc(int c, FILE *f) { if (c < 0) return -1; f->unget = (u8)c; f->eof = 0; f->_flags &= ~0x20; return c; }
+int ungetc(int c, FILE *f) {
+    if (c < 0 || f->nub >= (int)sizeof f->ubk) return -1;
+    f->ubk[f->nub++] = (u8)c; f->eof = 0; f->_flags &= ~0x20;
+    return (u8)c;
+}
+/* para o stdio largo (fgetwc/fputwc/ungetwc em vscode_libc.c): marca o erro do fluxo, como o __SERR do macOS */
+void cx_stdio_seterr(FILE *f) { f->err = 1; f->_flags |= 0x40; }
 
 /* usados pelos macros do <stdio.h> do macOS (__sgetc/__sputc) */
 int __srget(FILE *f) { f->_r = 0; return fgetc(f); }
@@ -175,7 +181,7 @@ size_t fread(void *p, size_t sz, size_t n, FILE *f) {
     size_t want = sz * n, got = 0;
     u8 *o = p;
     if (!want) return 0;
-    if (f->unget >= 0) { o[got++] = (u8)f->unget; f->unget = -1; }
+    while (f->nub && got < want) o[got++] = f->ubk[--f->nub];
     while (got < want) {
         if (f->rpos >= f->rlen && fill(f) < 0) break;
         size_t k = f->rlen - f->rpos;
@@ -273,9 +279,9 @@ FILE *freopen(const char *path, const char *mode, FILE *f) {
 
 int fseeko(FILE *f, off_t off, int wh) {
     fflush(f);
-    if (wh == 1) off -= (off_t)(f->rlen - f->rpos) + (f->unget >= 0);
+    if (wh == 1) off -= (off_t)(f->rlen - f->rpos) + f->nub;
     f->rpos = f->rlen = 0;
-    f->unget = -1;
+    f->nub = 0;
     if (f->_seek) { if (((cx_seekfn)f->_seek)(f->_cookie, off, wh) < 0) return -1; }   /* stream de funopen */
     else if (lseek(f->fd, off, wh) < 0) return -1;
     f->eof = 0; f->_flags &= ~0x20;
@@ -305,7 +311,7 @@ int fseek(FILE *f, long off, int wh) { return fseeko(f, off, wh); }
 off_t ftello(FILE *f) {
     off_t p = lseek(f->fd, 0, 1);
     if (p < 0) return -1;
-    return p - (off_t)(f->rlen - f->rpos) - (f->unget >= 0) + (off_t)f->wlen;
+    return p - (off_t)(f->rlen - f->rpos) - f->nub + (off_t)f->wlen;
 }
 long ftell(FILE *f) { return ftello(f); }
 void rewind(FILE *f) { fseek(f, 0, 0); clearerr(f); }

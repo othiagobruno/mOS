@@ -245,88 +245,108 @@ aliases = {'NSData.ReadingOptions': 'NSDataReadingOptions', 'NSData.WritingOptio
            'NSURL.BookmarkResolutionOptions': 'NSURLBookmarkResolutionOptions',
            'NSURL.BookmarkCreationOptions': 'NSURLBookmarkCreationOptions'}
 err_blocks = {'CocoaError.swift': {1, 9}, 'ErrorCodes.swift': {1, 2, 3}, 'ErrorCodes+POSIX.swift': {1}}
-patched = 0
+# #Predicate: os blocos `#if FOUNDATION_FRAMEWORK` que só dependem de API pública (PredicateEvaluate, as comparações de
+# string, Predicate(all:)/(any:) e as descrições deles) entram com MOS_PREDICATE; o LocalizedString.swift (as
+# comparações localizadas) vem do FoundationInternationalization, que este build não compila inteiro. Ficam de fora os
+# blocos que pedem módulos privados da Apple (ReflectionInternal no Codable, Foundation_Private no NSPredicate).
+pred_blocks = {'Predicate/Expressions/PredicateEvaluation.swift': {1}, 'Predicate/Expressions/StringComparison.swift': {1},
+               'Predicate/Predicate.swift': {1}, 'Predicate/Predicate+Description.swift': {1},
+               'Predicate/LocalizedString.swift': {1}}
+items = []
 for dp, dn, fn in os.walk(base):
     rel = os.path.relpath(dp, base)
     parts = rel.split(os.sep)
     if 'ProgressManager' in parts or 'NotificationCenter' in parts:
         continue
     for n in sorted(fn):
-        if not n.endswith('.swift'):
+        if n.endswith('.swift'):
+            items.append((dp, rel, n))
+intl = os.path.join(os.path.dirname(base), 'FoundationInternationalization', 'Predicate')
+if os.path.isfile(os.path.join(intl, 'LocalizedString.swift')):
+    items.append((intl, 'Predicate', 'LocalizedString.swift'))
+patched = 0
+for dp, rel, n in items:
+    src = os.path.join(dp, n)
+    dst = os.path.normpath(os.path.join(prep, rel, n))
+    os.makedirs(os.path.dirname(dst), exist_ok=True)
+    lines = open(src, encoding='utf-8').read().split('\n')
+    touched = False
+    for i, l in enumerate(lines):
+        m = re.match(r'^\s*public typealias \w+ = (NS\w+\.\w+)\s*$', l)
+        if not m or m.group(1) not in aliases:
             continue
-        src = os.path.join(dp, n)
-        dst = os.path.normpath(os.path.join(prep, rel, n))
-        os.makedirs(os.path.dirname(dst), exist_ok=True)
-        lines = open(src, encoding='utf-8').read().split('\n')
-        touched = False
-        for i, l in enumerate(lines):
-            m = re.match(r'^\s*public typealias \w+ = (NS\w+\.\w+)\s*$', l)
-            if not m or m.group(1) not in aliases:
-                continue
-            lines[i] = l.replace(m.group(1), aliases[m.group(1)])
-            touched = True
-            j = i - 1
-            while j >= 0 and not re.match(r'^\s*#\s*(if|else|elseif)\b', lines[j]):
-                j -= 1
-            if j < 0 or 'MOS_NS_OPTIONS' in lines[j]:
-                continue
-            mi = re.match(r'^\s*#\s*if\s+(.+)$', lines[j])
-            if mi:
-                lines[j] = '#if (%s) || MOS_NS_OPTIONS' % mi.group(1).strip()
-                continue
-            depth, k = 0, j - 1
-            while k >= 0:
-                if re.match(r'^\s*#\s*endif\b', lines[k]):
-                    depth += 1
-                elif re.match(r'^\s*#\s*if\b', lines[k]):
-                    if depth == 0:
-                        break
-                    depth -= 1
-                k -= 1
-            if k >= 0 and 'MOS_NS_OPTIONS' not in lines[k]:
-                mk = re.match(r'^\s*#\s*if\s+(.+)$', lines[k])
-                if mk:
-                    lines[k] = '#if (%s) && !MOS_NS_OPTIONS' % mk.group(1).strip()
-        if touched:
-            patched += 1
-        for i, l in enumerate(lines):
-            if not re.match(r'^\s*#', l):
-                lines[i] = l.replace('FoundationEssentials.', 'Foundation.')
-        for i, l in enumerate(lines):
-            if re.match(r'^\s*public struct URLResourceKey \{\}\s*$', l):
-                lines[i] = '// mOS: URLResourceKey = NSURLResourceKey (ObjC)'
-        if os.path.basename(dp) == 'Error' and n in err_blocks:
-            nth = 0
-            for i, l in enumerate(lines):
-                if re.match(r'^\s*#\s*if\s+FOUNDATION_FRAMEWORK\s*$', l):
-                    nth += 1
-                    if nth in err_blocks[n]:
-                        lines[i] = '#if FOUNDATION_FRAMEWORK || MOS_NSERROR'
-                lines[i] = (lines[i].replace('return NSCocoaErrorDomain', 'return _mosString(NSCocoaErrorDomain)')
-                            .replace('return NSPOSIXErrorDomain', 'return _mosString(NSPOSIXErrorDomain)')
-                            .replace('return (self as NSError).localizedDescription',
-                                     'return _mosString((self as NSError).localizedDescription)'))
-        # Bundle: na variante ObjC é o NSBundle (swift_name "Bundle" no Foundation.h), como na Apple. O `package struct
-        # Bundle` do stub do swift-foundation, no mesmo módulo (-import-underlying-module), casava com as referências a
-        # "Bundle" lidas de outros .swiftmodule e derrubava as declarações com Bundle (o SwiftUI ficava sem 74 delas).
-        if n == 'Bundle+Stub.swift':
-            for i, l in enumerate(lines):
-                if re.match(r'^\s*#\s*if\s+!FOUNDATION_FRAMEWORK\s*$', l):
-                    lines[i] = '#if !FOUNDATION_FRAMEWORK && !MOS_NS_OPTIONS'
+        lines[i] = l.replace(m.group(1), aliases[m.group(1)])
+        touched = True
+        j = i - 1
+        while j >= 0 and not re.match(r'^\s*#\s*(if|else|elseif)\b', lines[j]):
+            j -= 1
+        if j < 0 or 'MOS_NS_OPTIONS' in lines[j]:
+            continue
+        mi = re.match(r'^\s*#\s*if\s+(.+)$', lines[j])
+        if mi:
+            lines[j] = '#if (%s) || MOS_NS_OPTIONS' % mi.group(1).strip()
+            continue
+        depth, k = 0, j - 1
+        while k >= 0:
+            if re.match(r'^\s*#\s*endif\b', lines[k]):
+                depth += 1
+            elif re.match(r'^\s*#\s*if\b', lines[k]):
+                if depth == 0:
                     break
-        if n == 'ComparisonResult.swift':
-            for i, l in enumerate(lines):
-                if re.match(r'^\s*#\s*if\s+!FOUNDATION_FRAMEWORK\s*$', l):
-                    lines[i] = '#if !FOUNDATION_FRAMEWORK && !MOS_NS_OPTIONS'
-                    break
-        lines.insert(0, 'import _MOSNSOptions   // mOS: opções NS_OPTIONS da Apple (tools/build-swift-foundation-objc.sh)')
-        open(dst, 'w', encoding='utf-8').write('\n'.join(lines))
+                depth -= 1
+            k -= 1
+        if k >= 0 and 'MOS_NS_OPTIONS' not in lines[k]:
+            mk = re.match(r'^\s*#\s*if\s+(.+)$', lines[k])
+            if mk:
+                lines[k] = '#if (%s) && !MOS_NS_OPTIONS' % mk.group(1).strip()
+    if touched:
+        patched += 1
+    for i, l in enumerate(lines):
+        if not re.match(r'^\s*#', l):
+            lines[i] = l.replace('FoundationEssentials.', 'Foundation.')
+    for i, l in enumerate(lines):
+        if re.match(r'^\s*public struct URLResourceKey \{\}\s*$', l):
+            lines[i] = '// mOS: URLResourceKey = NSURLResourceKey (ObjC)'
+    if os.path.basename(dp) == 'Error' and n in err_blocks:
+        nth = 0
+        for i, l in enumerate(lines):
+            if re.match(r'^\s*#\s*if\s+FOUNDATION_FRAMEWORK\s*$', l):
+                nth += 1
+                if nth in err_blocks[n]:
+                    lines[i] = '#if FOUNDATION_FRAMEWORK || MOS_NSERROR'
+            lines[i] = (lines[i].replace('return NSCocoaErrorDomain', 'return _mosString(NSCocoaErrorDomain)')
+                        .replace('return NSPOSIXErrorDomain', 'return _mosString(NSPOSIXErrorDomain)')
+                        .replace('return (self as NSError).localizedDescription',
+                                 'return _mosString((self as NSError).localizedDescription)'))
+    # Bundle: na variante ObjC é o NSBundle (swift_name "Bundle" no Foundation.h), como na Apple. O `package struct
+    # Bundle` do stub do swift-foundation, no mesmo módulo (-import-underlying-module), casava com as referências a
+    # "Bundle" lidas de outros .swiftmodule e derrubava as declarações com Bundle (o SwiftUI ficava sem 74 delas).
+    if n == 'Bundle+Stub.swift':
+        for i, l in enumerate(lines):
+            if re.match(r'^\s*#\s*if\s+!FOUNDATION_FRAMEWORK\s*$', l):
+                lines[i] = '#if !FOUNDATION_FRAMEWORK && !MOS_NS_OPTIONS'
+                break
+    pk = os.path.normpath(os.path.join(rel, n)).replace(os.sep, '/')
+    if pk in pred_blocks:
+        nth = 0
+        for i, l in enumerate(lines):
+            if re.match(r'^\s*#\s*if\s+FOUNDATION_FRAMEWORK\s*$', l):
+                nth += 1
+                if nth in pred_blocks[pk]:
+                    lines[i] = '#if FOUNDATION_FRAMEWORK || MOS_PREDICATE'
+    if n == 'ComparisonResult.swift':
+        for i, l in enumerate(lines):
+            if re.match(r'^\s*#\s*if\s+!FOUNDATION_FRAMEWORK\s*$', l):
+                lines[i] = '#if !FOUNDATION_FRAMEWORK && !MOS_NS_OPTIONS'
+                break
+    lines.insert(0, 'import _MOSNSOptions   // mOS: opções NS_OPTIONS da Apple (tools/build-swift-foundation-objc.sh)')
+    open(dst, 'w', encoding='utf-8').write('\n'.join(lines))
 print('Foundation: fonte do swift-foundation preparado (%d arquivos com opções NS_OPTIONS)' % patched)
 PY
     mapfile -t f < <( { find "$prep" -name '*.swift'; find "$root/userland/sdk/swift-objc/Foundation" -maxdepth 1 -name '*.swift'; } | sort)
     rm -f "$out/FoundationEssentials.swiftmodule" "$out/FoundationEssentials.o"
     build_mod Foundation 5 1 -- "${sfflags[@]}" -import-underlying-module -autolink-force-load \
-        -D DATA_LEGACY_ABI -D MOS_NS_OPTIONS -D MOS_NSERROR -- "${f[@]}"
+        -D DATA_LEGACY_ABI -D MOS_NS_OPTIONS -D MOS_NSERROR -D MOS_PREDICATE -- "${f[@]}"
 fi
 
 # ---- System (FilePath, FileDescriptor, Errno, FilePermissions...): swift-system com o nome System, como o

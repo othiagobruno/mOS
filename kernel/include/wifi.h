@@ -26,7 +26,7 @@ typedef struct {
     int  rssi;              /* dBm (ex.: -45 forte, -85 fraco) */
     int  channel;
     int  security;          /* WIFI_SEC_* */
-    bool supported;         /* o mOS sabe se conectar a esta rede (aberta ou WPA2-PSK) */
+    bool supported;         /* o mOS sabe se conectar a esta rede (aberta, WPA2-PSK ou WPA3-SAE, com CCMP) */
 } wifi_network_t;
 
 typedef struct {
@@ -85,7 +85,21 @@ typedef struct wifi_radio {
     void (*link_info)(struct wifi_radio *r, int *rate, int *sgi, int *bw, int *noise);
     /* firmware com MLME próprio (fullMAC, ex.: Intel): se presente, a pilha delega scan/conexão */
     bool (*fw_connect)(struct wifi_radio *r, const char *ssid, const u8 *bssid, int channel, const u8 pmk[32]);
+    u32  caps;                    /* WIFI_CAP_*: o que o rádio anuncia na associação (0 = só 802.11a/b/g) */
 } wifi_radio_t;
+
+/* capacidades de um rádio softMAC: viram os elementos HT/VHT da associação e o wifi_bss_t */
+#define WIFI_CAP_HT       0x0001  /* 802.11n, 1 fluxo (MCS 0-7) */
+#define WIFI_CAP_HT40     0x0002
+#define WIFI_CAP_SGI20    0x0004
+#define WIFI_CAP_SGI40    0x0008
+#define WIFI_CAP_VHT      0x0010  /* 802.11ac, 1 fluxo (MCS 0-9), só em 5 GHz */
+#define WIFI_CAP_VHT80    0x0020
+#define WIFI_CAP_SGI80    0x0040
+#define WIFI_CAP_RX_LDPC  0x0080
+#define WIFI_CAP_TX_LDPC  0x0100
+#define WIFI_CAP_RX_STBC  0x0200
+#define WIFI_CAP_TX_STBC  0x0400
 
 void wifi_register_radio(wifi_radio_t *r);
 
