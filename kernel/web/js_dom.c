@@ -580,9 +580,16 @@ static void unstart_scripts(node_t *n, int depth) {
     }
 }
 
+static bool has_iframe(node_t *n) {
+    if (n->type != N_ELEM) return false;
+    if (n->tag == T_IFRAME) return true;
+    for (node_t *c = n->first; c; c = c->next) if (has_iframe(c)) return true;
+    return false;
+}
+
 static void after_insert(js_page_t *p, node_t *n) {
     if (contains_style(n) && p->doc->sheet) { css_free(p->doc->sheet); p->doc->sheet = NULL; }
-    if (n->type == N_ELEM && is_connected(p, n)) insert_scripts(p, n, 0);
+    if (n->type == N_ELEM && is_connected(p, n)) { insert_scripts(p, n, 0); if (has_iframe(n)) frames_ensure(p->doc); }
     else if (n->type == N_TEXT && n->parent && n->parent->type == N_ELEM && n->parent->tag == T_SCRIPT && !n->parent->started &&
              is_connected(p, n->parent))
         script_inserted(p, n->parent);   /* HTML 4.12.1: "children changed steps" do script conectado e ainda não iniciado */
@@ -1965,6 +1972,17 @@ NATIVE(et_ctor) {
     return thisv;
 }
 
+/* HTMLCollection.item(i) (DOM 4.2.10.2): o i-ésimo ou null */
+NATIVE(hcoll_item) {
+    UNUSED_ARGS;
+    if (!jv_isobj(thisv)) return JS_NULL;
+    double d = js_tonum(ARG(0));
+    if (js_pending()) return JS_EXC;
+    u32 i = (u32)(i64)d;   /* "unsigned long": módulo 2^32 */
+    jsobj *a = jv_o(thisv);
+    return i < a->alen && a->arr[i] != JS_HOLE ? a->arr[i] : JS_NULL;
+}
+
 /* HTMLCollection.namedItem (DOM 4.2.10.2): o primeiro com aquele id, ou name (só nos do espaço HTML) */
 NATIVE(hcoll_named) {
     UNUSED_ARGS;
@@ -2288,6 +2306,7 @@ static void dom_ifaces(jsrealm *r, js_page_t *p) {
     iface(r, "NodeList", r->p_nodelist, NULL, NULL, 0, 0);
     r->p_hcoll = js_newobj(r->p_array);
     js_defnative(r->p_hcoll, "namedItem", hcoll_named, 1, 0);
+    js_defnative(r->p_hcoll, "item", hcoll_item, 1, 0);
     iface(r, "HTMLCollection", r->p_hcoll, NULL, NULL, 0, 0);
     iface(r, "RadioNodeList", js_newobj(r->p_nodelist), ctor_of(r, "NodeList"), NULL, 0, 0);
     iface(r, "DOMStringMap", js_newobj(op), NULL, NULL, 0, 0);
@@ -3271,7 +3290,7 @@ static jsv node_get(jsobj *o, jsstr *k, bool *found) {
         return found ? wrapv(p, found) : JS_NULL;
     }
     if (keyis(k, "parentNode")) return n->parent ? wrapv(p, n->parent) : JS_NULL;
-    if (keyis(k, "parentElement")) return n->parent && n->parent->type == N_ELEM ? wrapv(p, n->parent) : JS_NULL;
+    if (keyis(k, "parentElement")) return n->parent && n->parent->type == N_ELEM && !(n->parent->tag == T_UNKNOWN && n->parent->name && !strcmp(n->parent->name, "#fragment")) ? wrapv(p, n->parent) : JS_NULL;
     if (keyis(k, "firstChild")) return wrapv(p, n->first);
     if (keyis(k, "lastChild")) return wrapv(p, n->last);
     if (keyis(k, "nextSibling")) return wrapv(p, n->next);
@@ -3326,6 +3345,8 @@ static jsv node_get(jsobj *o, jsstr *k, bool *found) {
         if (keyis(k, "nodeName") || (n->name && keyis(k, "target")))
             return jv_str(js_strz(n->type == N_COMMENT ? (n->name ? n->name : "#comment") : "#text"));
         if (keyis(k, "length")) return jv_int((int)js_strn(n->text, n->len)->ulen);
+        if (keyis(k, "nextElementSibling")) return wrapv(p, next_el(n));   /* NonDocumentTypeChildNode (DOM 4.2.7) */
+        if (keyis(k, "previousElementSibling")) return wrapv(p, prev_el(n));
         *found = false;
         return JS_UNDEF;
     }
@@ -3378,6 +3399,9 @@ static jsv node_get(jsobj *o, jsstr *k, bool *found) {
         if (keyis(k, "currentScript")) return wrapv(p, p->cur_script);
         if (keyis(k, "activeElement")) return wrapv(p, p->focus ? p->focus : d->body);
         if (keyis(k, "children")) return children_array(p, n, true);
+        if (keyis(k, "childElementCount")) { int c = 0; for (node_t *q = n->first; q; q = q->next) if (q->type == N_ELEM) c++; return jv_int(c); }
+        if (keyis(k, "firstElementChild")) { for (node_t *q = n->first; q; q = q->next) if (q->type == N_ELEM) return wrapv(p, q); return JS_NULL; }
+        if (keyis(k, "lastElementChild")) { for (node_t *q = n->last; q; q = q->prev) if (q->type == N_ELEM) return wrapv(p, q); return JS_NULL; }
         if (keyis(k, "forms") || keyis(k, "images") || keyis(k, "links") || keyis(k, "scripts")) {
             static cselector sel[1];
             const char *q = keyis(k, "forms") ? "form" : keyis(k, "images") ? "img" : keyis(k, "links") ? "a[href]" : "script";
@@ -4531,7 +4555,7 @@ NATIVE(nd_removechild) {
     if (!par) return JS_EXC;
     node_t *n = arg_node(ARG(0), "removeChild");
     if (!n) return JS_EXC;
-    if (n->parent != par) return js_throw_err(E_ERROR, "NotFoundError: o nó não é filho deste nó");
+    if (n->parent != par) return js_throw_dom("NotFoundError", "o nó não é filho deste nó");
     bool st = contains_style(n);
     detach(n);
     if (st && p->doc->sheet) { css_free(p->doc->sheet); p->doc->sheet = NULL; }
@@ -4546,7 +4570,7 @@ NATIVE(nd_replacechild) {
     if (!par) return JS_EXC;
     node_t *nw = arg_node(ARG(0), "replaceChild"), *old = nw ? arg_node(ARG(1), "replaceChild") : NULL;
     if (!old) return JS_EXC;
-    if (old->parent != par) return js_throw_err(E_ERROR, "NotFoundError: o nó não é filho deste nó");
+    if (old->parent != par) return js_throw_dom("NotFoundError", "o nó não é filho deste nó");
     node_t *ref = old->next == nw ? nw->next : old->next;
     detach(old);
     TRYV(do_insert(p, par, nw, ref));
@@ -4633,7 +4657,7 @@ NATIVE(nd_clone) {
     js_page_t *p = page_of(thisv);
     node_t *n = this_node(thisv, "cloneNode");
     if (!n) return JS_EXC;
-    if (n->type == N_DOC) return js_throw_err(E_ERROR, "NotSupportedError: não é possível clonar o documento");
+    if (n->type == N_DOC) return js_throw_dom("NotSupportedError", "não é possível clonar o documento");
     return wrapv(p, clone(p->doc, n, js_truthy(ARG(0))));
 }
 
@@ -4643,6 +4667,7 @@ NATIVE(frag_by_id) {
     if (!n) return JS_EXC;
     jsstr *id = js_tostr(ARG(0));
     if (!id) return JS_EXC;
+    if (!id->len) return JS_NULL;
     node_t *f = node_by_id(n, id->d);
     return f && f != n ? wrapv(jv_o(thisv)->u.host.page, f) : JS_NULL;
 }
@@ -4675,8 +4700,8 @@ NATIVE(el_attach_shadow) {
                                "header", "main", "nav", "p", "section", "span"};
     bool allowed = n->type == N_ELEM && n->name && n->ns == 0 && strchr(n->name, '-') != NULL;
     for (u32 i = 0; !allowed && n->type == N_ELEM && n->name && i < ARRAY_LEN(ok); i++) allowed = !strcmp(n->name, ok[i]);
-    if (!allowed) return js_throw_err(E_ERROR, "NotSupportedError: este elemento não aceita uma raiz de sombra");
-    if (n->shadow) return js_throw_err(E_ERROR, "NotSupportedError: o elemento já tem uma raiz de sombra");
+    if (!allowed) return js_throw_dom("NotSupportedError", "este elemento não aceita uma raiz de sombra");
+    if (n->shadow) return js_throw_dom("NotSupportedError", "o elemento já tem uma raiz de sombra");
     node_t *r = new_node(p->doc, N_ELEM);
     if (!r) return js_throw_err(E_RANGE, "memória insuficiente");
     r->name = "#fragment";
@@ -4809,7 +4834,7 @@ NATIVE(el_attr) {
         return prev;
     }
     case 7: {
-        if (!node_attr(n, low)) return js_throw_err(E_TYPE, "NotFoundError: o atributo não pertence a este elemento");
+        if (!node_attr(n, low)) return js_throw_dom("NotFoundError", "o atributo não pertence a este elemento");
         remove_attr(p, n, low);
         js_setn(ARG(0), "ownerElement", JS_NULL);
         return ARG(0);
@@ -4951,22 +4976,40 @@ NATIVE(el_adjacent) {
     jsstr *pos = js_tostr(ARG(0));
     if (!pos) return JS_EXC;
     jsv what = ARG(1);
-    node_t *tmp = new_elem(p->doc, "div", 3);
-    if (!tmp) return JS_UNDEF;
     int op = self->u.nat.magic;   /* 0 HTML, 1 elemento, 2 texto */
-    if (op == 0) { jsstr *s = js_tostr(what); if (!s) return JS_EXC; html_parse_fragment(p->doc, tmp, s->d, (int)s->len); }
-    else if (op == 1) { node_t *e = arg_node(what, "insertAdjacentElement"); if (!e) return JS_EXC; insert_before(tmp, e, NULL); }
-    else { jsstr *s = js_tostr(what); if (!s) return JS_EXC; node_t *t = new_text(p->doc, s->d, (int)s->len); if (t) insert_before(tmp, t, NULL); }
+    /* DOM 4.9 "insert adjacent": a posição primeiro (SyntaxError antes de mexer em qualquer nó) */
     node_t *par, *ref;
     if (!strcasecmp(pos->d, "beforebegin")) { par = n->parent; ref = n; }
     else if (!strcasecmp(pos->d, "afterbegin")) { par = n; ref = n->first; }
     else if (!strcasecmp(pos->d, "beforeend")) { par = n; ref = NULL; }
     else if (!strcasecmp(pos->d, "afterend")) { par = n->parent; ref = n->next; }
-    else return js_throw_err(E_SYNTAX, "Posição inválida: '%s'", pos->d);
-    if (!par) return JS_UNDEF;
-    while (tmp->first) { node_t *c = tmp->first; insert_before(par, c, ref); if (op == 0) after_insert_html(p, c); else after_insert(p, c); }
+    else return js_throw_dom("SyntaxError", "insertAdjacent: posição inválida");
+    if (op == 1) {
+        node_t *e = arg_node(what, "insertAdjacentElement");
+        if (!e) return JS_EXC;
+        if (!par) return JS_NULL;
+        if (ref == e) ref = e->next;
+        TRYV(do_insert(p, par, e, ref));
+        return what;
+    }
+    if (op == 2) {
+        jsstr *s = js_tostr(what);
+        if (!s) return JS_EXC;
+        if (!par) return JS_UNDEF;
+        node_t *t = new_text(doc_for(p, n), s->d, (int)s->len);
+        if (!t) return js_throw_err(E_RANGE, "sem memória");
+        TRYV(do_insert(p, par, t, ref));
+        return JS_UNDEF;
+    }
+    if (!par || par->type == N_DOC) return par ? js_throw_dom("NoModificationAllowedError", "insertAdjacentHTML: o pai é o documento") : JS_UNDEF;
+    jsstr *s = js_tostr(what);
+    if (!s) return JS_EXC;
+    node_t *tmp = new_elem(p->doc, "div", 3);
+    if (!tmp) return JS_UNDEF;
+    html_parse_fragment(p->doc, tmp, s->d, (int)s->len);
+    while (tmp->first) { node_t *c = tmp->first; insert_before(par, c, ref); after_insert_html(p, c); }
     page_dirty(p, par);
-    return op == 1 ? what : JS_UNDEF;
+    return JS_UNDEF;
 }
 
 /* document */
@@ -4976,6 +5019,7 @@ NATIVE(doc_byid) {
     if (!p) return JS_NULL;
     jsstr *s = js_tostr(ARG(0));
     if (!s) return JS_EXC;
+    if (!s->len) return JS_NULL;   /* DOM 4.2.4: id vazio nunca casa */
     node_t *root = node_of(thisv);
     if (!root) root = p->doc->root;
     for (node_t *n = root->first; n;) {
@@ -5508,7 +5552,7 @@ NATIVE(w_btoa) {
     sbuf_t raw = {0};
     for (int i = 0; i < (int)s->len;) {
         u32 c = js_utf8_get(s->d, (int)s->len, &i);
-        if (c > 255) { sb_free(&raw); return js_throw_err(E_ERROR, "InvalidCharacterError: caractere fora do Latin-1 em btoa"); }
+        if (c > 255) { sb_free(&raw); return js_throw_dom("InvalidCharacterError", "caractere fora do Latin-1 em btoa"); }
         sb_putc(&raw, (char)c);
     }
     sbuf_t sb = {0};
@@ -5537,7 +5581,7 @@ NATIVE(w_atob) {
         char c = s->d[i];
         const char *q = c ? strchr(b64c, c) : NULL;
         if (c == '=' || isspace((u8)c)) continue;
-        if (!q) { sb_free(&sb); return js_throw_err(E_ERROR, "InvalidCharacterError: base64 inválido"); }
+        if (!q) { sb_free(&sb); return js_throw_dom("InvalidCharacterError", "base64 inválido"); }
         acc = acc << 6 | (u32)(q - b64c);
         bits += 6;
         if (bits >= 8) {
@@ -6287,6 +6331,8 @@ js_page_t *js_page_new2(doc_t *d, const char *url, int vw, int vh, void (*init)(
     js_lib_init(r);
     js_dom_init(r);
     if (init) init(p, 0, ctx);
+    if (!d->frames_js) d->frames_js = p;   /* os <iframe> do parser já têm janela quando os scripts rodam (HTML 4.8.5) */
+    frames_ensure(d);
     collect_scripts(p, d->root);
     bool ready = pump_scripts(p);
     if (init) init(p, 1, ctx);

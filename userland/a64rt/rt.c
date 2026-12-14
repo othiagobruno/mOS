@@ -65,6 +65,10 @@ rt_thread_t *rt_thread_find(long tid) {
     return r;
 }
 
+rt_thread_t *rt_thread_slot(int i) {
+    return i >= 0 && i < RT_MAX_THREADS ? __atomic_load_n(&g_threads[i], __ATOMIC_ACQUIRE) : 0;
+}
+
 /* um bloco livre (thread que já saiu) ou uma pilha nova; devolve marcado como vivo */
 /* Um bloco livre só é reusado RT_REUSE_MS depois da saída: a thread que sai marca o bloco e chama SYS_THREAD_EXIT sem
  * tocar mais na pilha no mOS, mas no harness do Windows o int 0x80 vira uma exceção despachada NESSA pilha. */
@@ -248,6 +252,10 @@ void rt_jit_note_write(rt_thread_t *T, u64 addr) {
 }
 
 static void rt_jit_publish(rt_thread_t *T) {
+    if (__builtin_expect(rt_perfil_ms, 0)) {
+        if (T->jit_dirty_all) __atomic_fetch_add(&rt_perfil_pub_all, 1, __ATOMIC_RELAXED);
+        else __atomic_fetch_add(&rt_perfil_pub_pages, (u64)T->jit_dirty_n, __ATOMIC_RELAXED);
+    }
     if (T->jit_dirty_all) {
         rt_span_t spans[RT_JIT_MAX];
         rt_alias_t als[RT_ALIAS_MAX];
@@ -349,6 +357,24 @@ void rt_guest_site(u64 a, char *out, unsigned cap) {
     rt_fmt(out, cap, "0x%lx", a);
 }
 
+long rt_guest_image(u64 a, char *name, unsigned cap) {
+    if (g_boot && a >= g_boot->ls_base && a < g_boot->ls_base + g_boot->ls_size) {
+        if (name) rt_fmt(name, cap, "libSystem.mos");
+        return -2;
+    }
+    long i = RS2(SYS_DYLD, MOS_DYLD_FIND, a);
+    if (i < 0) { if (name) rt_fmt(name, cap, "anônima"); return -1; }
+    if (name) {
+        char path[512];
+        path[0] = 0;
+        RS4(SYS_DYLD, MOS_DYLD_IMAGE, i, path, sizeof path);
+        const char *b = path;
+        for (const char *q = path; *q; q++) if (*q == '/') b = q + 1;
+        rt_fmt(name, cap, "%s", b);
+    }
+    return i;
+}
+
 /* lê 16 bytes do guest sem morrer se a página não existir (rt_host_signal volta ao pjb) */
 static __attribute__((noinline)) int guest_peek16(rt_thread_t *T, u64 va, u64 *out) {
     rt_thread_t *volatile TT = T;
@@ -375,6 +401,7 @@ void rt_log_guest_chain(rt_thread_t *T) {
 
 static void log_exit(rt_thread_t *T, long code, const char *via) {
     char pc[128], lr[128];
+    if (rt_perfil_ms) rt_perfil_dump("saída");
     rt_guest_site(T->cpu.pc - 4, pc, sizeof pc);
     rt_guest_site(T->cpu.x[30], lr, sizeof lr);
     rt_log("a64rt: pid %ld tid %ld: exit(%ld) pedido pelo guest (%s) em %s, lr %s\n", RS0(SYS_GETPID), T->tid, code, via, pc, lr);
@@ -407,8 +434,27 @@ static long thread_create(u64 entry, u64 sp, u64 arg) {
 
 void rt_thread_main(rt_thread_t *T) {
     T->tid = RS0(SYS_GETTID);
+    if (T->host_fn) {                                  /* thread só do host: nenhum sinal entra nela */
+        u32 all = ~0u;
+        RS4(SYS_SIG, MOS_SIGOP_MASK, MOS_SIG_SETMASK, &all, 0);
+        T->host_fn(T);
+        T->freed_ms = (u64)RS0(SYS_TIME);
+        rt_thread_exit_now(&T->state, 0);
+    }
     rt_sig_altstack_on(T);
     rt_run_thread(T);
+}
+
+/* thread do host com pilha e rt_thread_t próprios (rt_self funciona nela), fora do guest */
+long rt_host_thread(void (*fn)(rt_thread_t *)) {
+    rt_thread_t *T = thread_take();
+    if (!T) return -MOS_ENOMEM;
+    thread_init(T);
+    T->host_fn = fn;
+    long tid = RS3(SYS_THREAD_CREATE, rt_thread_start, (u64)T + A64RT_HSTACK - 8, T);
+    if (tid < 0) { __atomic_store_n(&T->state, 0, __ATOMIC_RELEASE); return tid; }
+    T->tid = tid;
+    return tid;
 }
 
 static __attribute__((noreturn)) void thread_exit(rt_thread_t *T, long code) {
@@ -467,6 +513,7 @@ static void fork_child(rt_thread_t *T) {
         O->freed_ms = now;
     }
     T->tid = RS0(SYS_GETTID);
+    rt_perfil_ms = 0;                  /* o amostrador ficou no pai: o filho sem exec não tem perfil */
     T->pend = 0;                       /* POSIX: o filho não herda sinal pendente */
     T->fault_pending = 0;
     T->in_guest = 0;
@@ -575,6 +622,7 @@ static void mos_svc(rt_thread_t *T) {
     case A64RT_SYS_ICACHE_INVAL: a64_invalidate(a, b); c->x[0] = 0; return;
     case A64RT_SYS_JIT_WP: {
         int prev = T->jit_wp, en = a ? 1 : 0;
+        if (__builtin_expect(rt_perfil_ms, 0) && prev != en) __atomic_fetch_add(&rt_perfil_wp, 1, __ATOMIC_RELAXED);
         if (prev && !en) { T->jit_dirty_n = 0; T->jit_dirty_all = 0; }
         if (!prev && en) rt_jit_publish(T);          /* a janela de escrita fechou: o que faltou sai do cache */
         T->jit_wp = en;
@@ -1057,6 +1105,16 @@ static void pick_engine(u64 cxs) {
     const char *const *envp = blk ? (const char *const *)blk[8] : 0;
     for (int i = 0; envp && envp[i]; i++) {
         if (!strncmp(envp[i], "MOS_A64_DEBUG=", 14)) rt_debug = 1;
+        if (!strncmp(envp[i], "MOS_A64_PERFIL=", 15)) {          /* perfil por amostragem: período em ms (perfil.c) */
+            int v = 0;
+            for (const char *q = envp[i] + 15; *q >= '0' && *q <= '9'; q++) v = v * 10 + (*q - '0');
+            rt_perfil_ms = v > 0 ? (v < 1 ? 1 : v) : 0;
+        }
+        if (!strncmp(envp[i], "MOS_A64_PERFIL_DUMP=", 20)) {     /* intervalo dos relatórios em s */
+            int v = 0;
+            for (const char *q = envp[i] + 20; *q >= '0' && *q <= '9'; q++) v = v * 10 + (*q - '0');
+            if (v > 0) rt_perfil_dump_s = v;
+        }
         if (strncmp(envp[i], "MOS_A64_ENGINE=", 15)) continue;
         const char *v = envp[i] + 15;
         if (!strcmp(v, "interp")) rt_engine = A64_ENGINE_INTERP;
@@ -1109,6 +1167,7 @@ void rt_main(const a64rt_boot_t *b) {
     c->x[31] = b->guest_sp;
     c->x[30] = 0;
     if (rt_debug) rt_log("a64rt: entrada %lx sp %lx x0 %lx motor %d\n", c->pc, c->x[31], c->x[0], rt_engine);
+    if (rt_perfil_ms) rt_perfil_start();
     rt_run_thread(T);
 }
 

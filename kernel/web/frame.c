@@ -488,6 +488,30 @@ static void collect_kids(node_t *n, js_page_t **out, int *k, int cap) {
     }
 }
 
+/* HTML 4.8.5: o <iframe> ligado ao documento já tem a sua janela, com o about:blank inicial, no mesmo instante
+   (contentWindow, contentDocument e window[i] valem no script que o inseriu). Sem src fica nele; com src ou
+   srcdoc o frames_pump navega depois e o troca */
+void frames_ensure(doc_t *d) {
+    if (!d || !d->frames_js || !d->root) return;
+    scan(d, d->root, d->frames_js);
+    bool any = false;
+    for (frame_t *f = d->frames; f; f = f->next) {
+        if (f->doc || f->started || !f->el->parent) continue;
+        set_doc(f, doc_parse("<html><head></head><body></body></html>", 39, "about:blank"), "about:blank");
+        if (f->doc) snprintf(f->doc->base, sizeof f->doc->base, "%s", d->base);
+        const char *src = node_attr(f->el, "src");
+        if (!node_attr(f->el, "srcdoc") && (!src || !*src || !strcmp(src, "about:blank"))) f->started = true;
+        else { f->nh = 0; f->hp = -1; }   /* a navegação do about:blank inicial o substitui no histórico */
+        any = true;
+    }
+    if (any) {
+        js_page_t *kids[32];
+        int nk = 0;
+        collect_kids(d->root, kids, &nk, 32);
+        js_page_set_frames(d->frames_js, kids, nk);
+    }
+}
+
 /* voltar/avançar no iframe: entrada do mesmo documento troca URL e estado; outra recarrega */
 static void frame_go(frame_t *f, int idx) {
     if (idx < 0 || idx >= f->nh || idx == f->hp) return;
@@ -599,7 +623,7 @@ bool frames_pump(doc_t *d) {
         f->scroll = CLAMP(f->scroll, 0, frame_max_scroll(f));
         if (f->js) js_page_viewport(f->js, f->w, f->h, f->scroll);
         /* load do <iframe> no pai quando o filho terminou */
-        if (!f->load_fired && !f->req && !f->ncss && (!f->js || !js_page_busy(f->js))) {
+        if (f->started && !f->load_fired && !f->req && !f->ncss && (!f->js || !js_page_busy(f->js))) {
             f->load_fired = true;
             if (f->owner_js) js_page_fire(f->owner_js, f->el, "load", false);
             changed = true;

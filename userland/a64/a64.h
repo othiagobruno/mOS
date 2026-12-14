@@ -340,3 +340,17 @@ void a64_jit_fbstat_dump(void (*out)(a64_u32 key, a64_u64 count, void *arg), voi
 /* Se [addr, addr+len) é uma das duas vistas de um vm_remap (as mesmas páginas físicas), devolve a
  * outra em [*lo, *hi). Sem apelido, 0. O motor tem uma definição fraca; o a64rt substitui. */
 int a64_jit_alias_span(a64_u64 addr, a64_u64 len, a64_u64 *lo, a64_u64 *hi);
+/* Perfil por amostragem (a64rt, MOS_A64_PERFIL): onde está o rip do host de uma thread parada (suspensa por outra).
+ * Sem trava; numa corrida com um esvaziamento, o pc pode sair errado, mas nada é escrito. */
+enum { A64_JW_FORA = 0,             /* fora do código gerado (runtime, interpretador, helper) */
+       A64_JW_BLOCO = 1,            /* num bloco traduzido: *gpc = instrução guest do último ponto de falha (ou a entrada) */
+       A64_JW_STUB = 2,             /* nos stubs comuns (saída, encadeamento, busca de salto indireto) */
+       A64_JW_TRADUZ = 3 };         /* fora do código gerado, traduzindo (J.lock tomada por esta thread) */
+int a64_jit_where(a64_cpu *c, a64_u64 rip, a64_u64 *gpc);
+/* contadores do JIT para o perfil; a64_jit_prof(1) liga a contagem das chamadas ao interpretador */
+typedef struct a64_jit_counters {
+    a64_u64 ntrans, nflush, code_bytes, nwfault, ninval, nvol, nstale, ninvcall, ninvpages, ninvbig;
+    a64_u64 nh_interp, nh_exec, ninterp_run, nlink, nind, nicache;
+} a64_jit_counters;
+void a64_jit_prof(int on);
+void a64_jit_counters_get(a64_jit_counters *o);

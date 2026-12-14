@@ -65,6 +65,8 @@ typedef struct rt_thread {
      * probe ligado volta ao rt_setjmp(&pjb) com 1, em vez de matar o processo */
     volatile int probe;
     rt_jmp_t pjb;
+    /* thread só do host (sem guest): o amostrador do perfil (perfil.c). rt_thread_main chama isto em vez do laço */
+    void (*host_fn)(struct rt_thread *);
 } rt_thread_t;
 _Static_assert(((sizeof(rt_thread_t) + 0xFFF) & ~0xFFFULL) + A64RT_ALTSTACK <= A64RT_HSTACK / 2,
                "sigaltstack do host e rt_thread_t na metade de baixo do bloco");
@@ -116,6 +118,19 @@ bool rt_sig_fatal_default(int sig);
 /* sigaltstack do host desta thread (A64RT_ALTSTACK no bloco da pilha do host); chamada pela própria thread */
 void rt_sig_altstack_on(rt_thread_t *T);
 void rt_fbstat_final(const char *quando);
+
+/* rt.c: tabela de threads e thread só do host */
+rt_thread_t *rt_thread_slot(int i);     /* i-ésima entrada da tabela (NULL no fim); pode estar livre (state 0) */
+long rt_host_thread(void (*fn)(rt_thread_t *));
+/* imagem do guest que contém a: devolve um id (>= 0 imagem do dyld, -2 libSystem.mos, -1 nenhuma) e o nome */
+long rt_guest_image(u64 a, char *name, unsigned cap);
+
+/* perfil.c: perfil por amostragem (MOS_A64_PERFIL=<ms>, desligado por padrão). Os contadores abaixo só sobem
+ * com rt_perfil_ms != 0. */
+extern int rt_perfil_ms, rt_perfil_dump_s;
+extern volatile u64 rt_perfil_wp, rt_perfil_pub_all, rt_perfil_pub_pages;
+void rt_perfil_start(void);
+void rt_perfil_dump(const char *quando);
 
 /* libc mínima */
 void *memset(void *d, int c, unsigned long n);

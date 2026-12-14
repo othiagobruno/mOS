@@ -410,7 +410,8 @@ enum { FRAME_CLICK, FRAME_WHEEL };
 enum { FRAME_HANDLED = 1, FRAME_PREVENTED = 2 };   /* frame_input: 0 = não tratou */
 bool    frames_pump(doc_t *d);                  /* carrega, roda o JS e faz o layout dos iframes; true se mudou */
 bool    frames_busy(doc_t *d);
-bool    frames_loading(doc_t *d);   /* algum iframe ainda não disparou o load (atrasa o load do pai) */
+bool    frames_loading(doc_t *d);
+void    frames_ensure(doc_t *d);    /* cria já (about:blank inicial) a janela dos <iframe> ligados ao documento */   /* algum iframe ainda não disparou o load (atrasa o load do pai) */
 int     frames_next_ms(doc_t *d);
 void    frames_free(doc_t *d);                  /* doc_free chama */
 void    frames_set_owner_js(doc_t *d, struct js_page *js);

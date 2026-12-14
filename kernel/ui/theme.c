@@ -123,7 +123,7 @@ void theme_set(bool dark, int accent) {
         T.sidebar_head = RGB(140, 140, 146);
         T.tool_bg = RGB(255, 255, 255);
         T.tool_border = RGBA(0, 0, 0, 22);
-        T.sidebar_sel = RGBA(0, 0, 0, 16);
+        T.sidebar_sel = RGBA(0, 0, 0, 13);   /* kit (Sidebars): seleção #F2F2F2 sobre branco */
     } else {
         T.glass_text = RGB(245, 245, 247);
         T.glass_text2 = RGBA(235, 235, 245, 150);

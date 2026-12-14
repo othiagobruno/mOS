@@ -325,7 +325,7 @@ bool ui_switch(ui_t *u, int id, int x, int y, bool *v) { return ui_switch_ex(u, 
 
 /* knob de slider: pílula branca; ao arrastar, vira lente de vidro */
 static void glass_knob(surface_t *s, float cx, float cy, bool held) {
-    float kw = 24, kh = 16;
+    float kw = 24, kh = 20;   /* kit do macOS 27 (Sliders): knob regular 24x20 em pílula sobre trilho de 6 pt */
     if (held) {
         float lw = kw * 1.4f, lh = kh * 1.5f;
         liquid_lens(s, cx - lw / 2, cy - lh / 2, lw, lh);
@@ -367,8 +367,13 @@ bool ui_slider(ui_t *u, int id, rect_t r, float *v, float lo, float hi) {
 
 /* ------------------------------------------------------------ segmented control */
 int ui_segmented(ui_t *u, int id, rect_t r, const char **labels, int n, int sel) {
-    /* trilho em cápsula + segmento selecionado "flutuando" como uma gota de vidro */
-    ui_tool_group(u, r);
+    /* kit do macOS 27 (Segmented Controls): 5 alturas (16, 20, 24, 28, 36), trilho em Fills/Primary (preto 10%),
+     * raio de 1/4 da altura até 24 pt e cápsula acima; o segmento escolhido ocupa a altura toda, na cor de destaque
+     * com o rótulo branco (em janela sem foco, cinza com o rótulo primário); separadores só entre segmentos não escolhidos */
+    bool d = T.dark, key = win_key(u);
+    float rad = r.h <= 24 ? r.h * 0.25f : r.h / 2.0f;
+    gfx_round_rect(u->s, r.x, r.y, r.w, r.h, rad, d ? RGBA(255, 255, 255, 26) : RGBA(0, 0, 0, 26));
+    float fs = CLAMP(r.h * 0.54f, 10.0f, 17.0f);
     int res = sel;
     for (int i = 0; i < n; i++) {
         int x0 = r.x + r.w * i / n, x1 = r.x + r.w * (i + 1) / n;
@@ -383,14 +388,20 @@ int ui_segmented(ui_t *u, int id, rect_t r, const char **labels, int n, int sel)
             u->key_used = true;
             u->clicked_any = true;
         }
+        u32 fg = T.control_text;
         if (i == sel) {
-            float kx = sr.x + 2, kw = sr.w - 4, kh = r.h - 4;
-            gfx_round_rect(u->s, kx, r.y + 2, kw, kh, kh / 2, T.dark ? RGBA(255, 255, 255, 40) : RGB(230, 230, 234));
+            u32 b = key ? sys_blue() : (d ? RGBA(255, 255, 255, 46) : RGBA(0, 0, 0, 46));
+            if (held && key) b = color_lighten(b, d ? 22 : -26);
+            gfx_round_rect(u->s, sr.x, r.y, sr.w, r.h, rad, b);
+            if (key) fg = RGB(255, 255, 255);
         } else {
-            if (held) gfx_round_rect(u->s, sr.x + 2, r.y + 2, sr.w - 4, r.h - 4, (r.h - 4) / 2.0f, T.dark ? RGBA(255, 255, 255, 20) : RGBA(0, 0, 0, 14));
-            if (i > 0 && i - 1 != sel) gfx_fill(u->s, x0, r.y + 6, 1, r.h - 12, T.dark ? RGBA(255, 255, 255, 34) : RGBA(0, 0, 0, 30));
+            if (held) gfx_round_rect(u->s, sr.x, r.y, sr.w, r.h, rad, d ? RGBA(255, 255, 255, 20) : RGBA(0, 0, 0, 20));
+            if (i > 0 && i - 1 != sel) {
+                int m = (int)(r.h * 0.25f);
+                gfx_fill(u->s, x0, r.y + m, 1, r.h - 2 * m, d ? RGBA(255, 255, 255, 46) : RGBA(0, 0, 0, 46));
+            }
         }
-        text_draw_center(u->s, i == sel ? F_MED : F_UI, FONT_UI, rect_make(sr.x, sr.y - 1, sr.w, sr.h), T.control_text, labels[i]);
+        text_draw_center(u->s, F_UI, fs, rect_make(sr.x, sr.y - 1, sr.w, sr.h), fg, labels[i]);
     }
     return res;
 }
@@ -794,7 +805,8 @@ bool ui_sidebar_item(ui_t *u, int id, rect_t r, const char *label, bool selected
     bool c = behave_f(u, id, r, NULL);
     bool held = u->active == id && ui_hit(u, r) && u->down;
     if (selected || held) gfx_round_rect(u->s, r.x, r.y, r.w, r.h, MIN(10.0f, r.h * 0.3f), T.sidebar_sel);
-    float fs = CLAMP(r.h * 0.54f, 13.0f, 17.0f);
+    /* kit do macOS 27 (Sidebars): itens Small 24 pt (13 pt), Medium 32 pt (15 pt), Large 36 pt (17 pt) */
+    float fs = r.h <= 26 ? 13.0f : r.h <= 33 ? 15.0f : 17.0f;
     int isz = (int)(fs * 1.2f + 0.5f);
     int pad = MAX(8, r.h / 3);
     int tx = r.x + pad;

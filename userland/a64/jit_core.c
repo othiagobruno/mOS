@@ -21,6 +21,7 @@
 
 jit_globals jit_g;
 static volatile int fbs_on;          /* estatística do interpretador ligada (a64_jit_fbstat) */
+static volatile int prof_on;         /* contadores do perfil ligados (a64_jit_prof) */
 
 /* ---------------------------------------------------------------------------------------------
  * Host: memória executável e proteção de páginas
@@ -105,6 +106,7 @@ static struct {
     volatile int flush_active, pending;
     int (*enter)(a64_cpu *, void *);
     a64_u64 nflush, ntrans, nwfault, nstale, ninval, nvol;
+    a64_u64 ninvcall, ninvpages, ninvbig, nh_interp, nh_exec, ninterp_run;   /* perfil (a64_jit_prof) */
     a64_u64 nret[128];               /* saídas do código gerado por motivo (estatística) */
 } J;
 
@@ -301,7 +303,10 @@ void a64_jit_invalidate(a64_u64 addr, a64_u64 len) {
     lk(&J.lock);
     lk(&J.wplock);
     a64_u64 p0 = lo & ~(JIT_PAGE - 1), p1 = (hi - 1) & ~(JIT_PAGE - 1);
+    J.ninvcall++;
+    J.ninvpages += (p1 - p0) / JIT_PAGE + 1;
     if ((p1 - p0) / JIT_PAGE > (1u << PGH_BITS)) {
+        J.ninvbig++;
         for (unsigned i = 0; i < (1u << PGH_BITS); i++)
             for (jpage *p = J.pgh[i]; p; p = p->next)
                 if (p->page < hi && p->page + JIT_PAGE > lo) { inval_page(p, lo, hi); unprotect_if_empty(p); }
@@ -596,11 +601,17 @@ void a64_jit_fbstat_dump(void (*out)(a64_u32 key, a64_u64 count, void *arg), voi
 
 /* chamada leve (SIMD/FP que não toca GPR escrito nem NZCV): conta na estatística e executa */
 int jit_h_exec(a64_cpu *c, a64_u32 insn) {
-    if (__builtin_expect(fbs_on, 0)) fbs_count(insn);
+    if (__builtin_expect(fbs_on | prof_on, 0)) {
+        if (fbs_on) fbs_count(insn);
+        if (prof_on) __atomic_fetch_add(&J.nh_exec, 1, __ATOMIC_RELAXED);
+    }
     return a64_interp_exec(c, insn);
 }
 int jit_h_interp(a64_cpu *c, a64_u32 insn) {
-    if (__builtin_expect(fbs_on, 0)) fbs_count(insn);
+    if (__builtin_expect(fbs_on | prof_on, 0)) {
+        if (fbs_on) fbs_count(insn);
+        if (prof_on) __atomic_fetch_add(&J.nh_interp, 1, __ATOMIC_RELAXED);
+    }
     c->nzcv = jit_x86_to_nzcv(JIT_F(c));
     int r = a64_interp_exec(c, insn);
     JIT_F(c) = jit_nzcv_to_x86(c->nzcv);
@@ -777,7 +788,7 @@ static int jit_loop(a64_cpu *c, jthr *t) {
                 __atomic_store_n(&e->pc, pc, __ATOMIC_RELEASE);
             }
             ulk(&J.lock);
-            if (!b) { c->nzcv = jit_x86_to_nzcv(JIT_F(c)); return a64_interp_run(c, 0); }
+            if (!b) { J.ninterp_run++; c->nzcv = jit_x86_to_nzcv(JIT_F(c)); return a64_interp_run(c, 0); }
             continue;                           /* volta ao topo: in_jit e pedidos conferidos de novo */
         }
         int r = J.enter(c, code);
@@ -884,6 +895,35 @@ bool a64_jit_unwind(a64_cpu *c, a64_hostctx *h, int code) {
     h->rip = (a64_u64)(uintptr_t)jit_g.g_exit;
     t->unwind_code = code;
     return true;
+}
+
+/* perfil por amostragem: a thread dona de c está parada; só leitura. O bloco pode ter morrido ou vindo de um
+ * esvaziamento concorrente: os ponteiros são conferidos contra as arenas antes de seguir. */
+int a64_jit_where(a64_cpu *c, a64_u64 rip, a64_u64 *gpc) {
+    if (!J.inited) return A64_JW_FORA;
+    const a64_u8 *a = (const a64_u8 *)(uintptr_t)rip;
+    jthr *t = c ? (jthr *)c->jit : NULL;
+    if (a < J.code_base || a >= J.code_end) return t && t->translating ? A64_JW_TRADUZ : A64_JW_FORA;
+    jblk *b = a >= J.code_start ? block_by_host(a) : NULL;
+    if (!b) return A64_JW_STUB;
+    a64_u64 pc = b->pc;
+    const jfp *fp = b->fp;
+    a64_u32 nfp = b->nfp, off = (a64_u32)(a - b->code);
+    if (fp && nfp && nfp < 4096 && (const a64_u8 *)fp >= J.data_base && (const a64_u8 *)(fp + nfp) <= J.data_end)
+        for (a64_u32 i = 0; i < nfp && fp[i].off <= off; i++) pc = fp[i].gpc;
+    if (gpc) *gpc = pc;
+    return A64_JW_BLOCO;
+}
+
+void a64_jit_prof(int on) { prof_on = on; }
+
+void a64_jit_counters_get(a64_jit_counters *o) {
+    __builtin_memset(o, 0, sizeof *o);
+    o->ntrans = J.ntrans; o->nflush = J.nflush; o->nwfault = J.nwfault; o->ninval = J.ninval; o->nvol = J.nvol;
+    o->nstale = J.nstale; o->ninvcall = J.ninvcall; o->ninvpages = J.ninvpages; o->ninvbig = J.ninvbig;
+    o->code_bytes = J.inited ? (a64_u64)(J.code_ptr - J.code_start) : 0;
+    o->nh_interp = J.nh_interp; o->nh_exec = J.nh_exec; o->ninterp_run = J.ninterp_run;
+    o->nlink = J.nret[JX_LINK]; o->nind = J.nret[JX_IND & 127]; o->nicache = J.nret[A64_EXIT_ICACHE & 127];
 }
 
 void a64_jit_stats(a64_u64 *ntrans, a64_u64 *nflush, a64_u64 *code_bytes) {

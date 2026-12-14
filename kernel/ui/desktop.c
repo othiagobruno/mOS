@@ -983,7 +983,7 @@ static int list_width(menu_item_t *items, int n) {
     for (int i = 0; i < n; i++) {
         menu_item_t *it = &items[i];
         if (!it->label) continue;
-        int iw = c.lx + text_width(it->header ? fh : f, 14, it->label) + 24;   /* o desenho reserva 20 px à direita */
+        int iw = c.lx + text_width(it->header ? fh : f, 13, it->label) + 24;   /* o desenho reserva 20 px à direita */
         if (it->shortcut) iw += shortcut_width(f, 13, it->shortcut) + 30;
         if (it->submenu) iw += 26;
         w = MAX(w, iw);
@@ -992,20 +992,20 @@ static int list_width(menu_item_t *items, int n) {
 }
 
 static int list_height(menu_item_t *items, int n) {
-    int h = 12;
+    int h = 10;
     for (int i = 0; i < n; i++) h += menu_item_h(&items[i]);
     return h;
 }
 
 static int list_item_y(menu_item_t *items, int n, int y0, int idx) {
-    int y = y0 + 6;
+    int y = y0 + 5;
     for (int i = 0; i < idx && i < n; i++) y += menu_item_h(&items[i]);
     return y;
 }
 
 static int list_item_at(menu_item_t *items, int n, rect_t r, int x, int y) {
     if (!rect_contains(r, x, y)) return -1;
-    int yy = r.y + 6;
+    int yy = r.y + 5;
     for (int i = 0; i < n; i++) {
         int ih = menu_item_h(&items[i]);
         if (y >= yy && y < yy + ih) return items[i].label && !items[i].header ? i : -1;
@@ -1017,10 +1017,12 @@ static int list_item_at(menu_item_t *items, int n, rect_t r, int x, int y) {
 /* parent_open: índice do item cujo submenu está aberto (fica destacado em cinza) */
 static void draw_menu_list(surface_t *s, menu_item_t *items, int n, rect_t r, int hover, int parent_open) {
     glass_panel(s, r.x, r.y, r.w, r.h, MENU_RADIUS, GLASS_REGULAR);
+    /* kit do macOS 27 (Menus): raio 12, 5 pt em cima e embaixo, itens de 24 pt com rótulo de 13 pt,
+     * destaque com raio 8 recuado 5 pt das bordas, separador de 11 pt */
     font_t *f = font_get(FONT_REGULAR), *fh = font_get(FONT_SEMIBOLD);
-    float fs = 14;
+    float fs = 13;
     menu_cols_t c = menu_columns(items, n);
-    int y = r.y + 6;
+    int y = r.y + 5;
     for (int i = 0; i < n; i++) {
         menu_item_t *it = &items[i];
         int ih = menu_item_h(it);
@@ -1048,8 +1050,8 @@ static void draw_menu_list(surface_t *s, menu_item_t *items, int n, rect_t r, in
         }
         bool hl = i == hover && !it->disabled;
         bool par = i == parent_open && !hl;
-        if (hl) gfx_round_rect(s, r.x + 6, y, r.w - 12, ih, 6, T.dark ? color_lighten(T.accent, 6) : T.accent);
-        else if (par) gfx_round_rect(s, r.x + 6, y, r.w - 12, ih, 6, T.dark ? RGBA(255, 255, 255, 34) : RGBA(0, 0, 0, 30));
+        if (hl) gfx_round_rect(s, r.x + 5, y, r.w - 10, ih, 8, T.dark ? color_lighten(T.accent, 6) : T.accent);
+        else if (par) gfx_round_rect(s, r.x + 5, y, r.w - 10, ih, 8, T.dark ? RGBA(255, 255, 255, 34) : RGBA(0, 0, 0, 30));
         u32 col = hl ? RGB(255, 255, 255) : it->disabled ? (T.dark ? RGBA(255, 255, 255, 80) : RGBA(0, 0, 0, 70)) : T.glass_text;
         if (it->disabled && it->action == 0 && !it->icon) col = T.glass_text2; /* linhas informativas */
         u32 col2 = hl ? RGBA(255, 255, 255, 220) : it->disabled ? (T.dark ? RGBA(255, 255, 255, 60) : RGBA(0, 0, 0, 50)) : T.glass_text2;

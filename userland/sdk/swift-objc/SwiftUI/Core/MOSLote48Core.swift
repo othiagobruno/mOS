@@ -86,3 +86,35 @@ extension VerticalAlignment {
 
 /// O sistema visual novo do macOS 26 (vidro). O estado fica numa extensão no módulo SwiftUI, como no SDK.
 public struct Solarium {}
+
+// MARK: - lote 52 (Core): Text.Measurements
+
+extension Text {
+    /// Mede o tamanho de um Text para uma proposta, pelo layout do grafo (um host à parte, só com layout), como o
+    /// sizeThatFits do texto na tela.
+    public struct Measurements {
+        public struct Context {
+            var writingMode: Text.WritingMode?
+            var textSuffix: Text.Suffix?
+            @_spi(Private) public init(writingMode: Text.WritingMode? = nil, textSuffix: Text.Suffix? = nil) {
+                self.writingMode = writingMode
+                self.textSuffix = textSuffix
+            }
+        }
+
+        public init() {}
+
+        @_spi(Private) public func size(of text: Text, in size: CGSize, context: Context) -> CGSize {
+            let w: CGFloat? = size.width.isFinite && size.width > 0 ? size.width : nil
+            let h: CGFloat? = size.height.isFinite && size.height > 0 ? size.height : nil
+            var r = CGSize.zero
+            Update.dispatchImmediately(reason: nil) {
+                var options = _RendererConfiguration.StdoutOptions()
+                options.surface = CGSize(width: 1, height: 1)
+                let host = StdoutRendererHost(rootView: text, environment: EnvironmentValues(), options: options)
+                r = host.sizeThatFits(_ProposedSize(width: w, height: h))
+            }
+            return r
+        }
+    }
+}

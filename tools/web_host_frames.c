@@ -218,12 +218,12 @@ WEB_HOST_CASE(frames_politica) {
     frames_set_owner_js(g.d, g.js);
     tick(&g, 3);
     CHECK(pol_calls >= 2 && !strcmp(pol_url, "http://teste/iframe/filho.html") && pol_kind == -1, "ocupado: %d %s %d", pol_calls, pol_url, pol_kind);
-    EQ("String(f.contentDocument)", "null");
+    EQ("f.contentDocument.URL+','+f.contentDocument.body.childNodes.length", "about:blank,0");   /* HTML 4.8.5: o about:blank inicial enquanto espera */
     pol_answer = 2;   /* pergunta ao app */
     int c0 = pol_calls;
     tick(&g, 5);
     CHECK(pol_calls == c0 + 1, "perguntou uma vez só: %d", pol_calls - c0);
-    EQ("String(f.contentDocument)", "null");
+    EQ("f.contentDocument.URL+','+f.contentDocument.body.childNodes.length", "about:blank,0");   /* HTML 4.8.5: o about:blank inicial enquanto espera */
     frame_policy_reply(pol_f, true);
     tick(&g, 10);
     EQ("f.contentDocument.getElementById('t').textContent", "filho");

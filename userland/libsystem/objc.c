@@ -662,6 +662,9 @@ static void warn_missing(id self, SEL sel) {
                     (void *)c, (void *)c->data, ro ? *(const u32 *)ro : 0, (void *)ml, ml ? *(const u32 *)(ml + 4) : 0, rw->nm, (void *)rw->cls, (void *)c->super,
                     needs_swift_init(c), iguais, rw->nm > 0 && DIAG_PTR_OK(rw->m[0].sel) ? rw->m[0].sel : "", rw->nm > 1 && DIAG_PTR_OK(rw->m[1].sel) ? rw->m[1].sel : "",
                     rw->nm > 2 && DIAG_PTR_OK(rw->m[2].sel) ? rw->m[2].sel : "");
+        if (ro) cx_fdprintf(2, "objc[mOS]:   tamanho: rw %u ro.start %u ro.size %u swift(meta+0x30) %u alinh %u\n", rw->size,
+                            *(const u32 *)(ro + 4), *(const u32 *)(ro + 8), (c->data & 3) ? *(const u32 *)((const u8 *)c + 0x30) : 0,
+                            (c->data & 3) ? (u32)*(const u16 *)((const u8 *)c + 0x34) : 0);
         if (DIAG_PTR_OK(rw->m))
             cx_fdprintf(2, "objc[mOS]:   rw %p magic %x m %p cap %u: [0] %p %p %p [7] %p %p [24] %p %p\n", (void *)rw, rw->magic, (void *)rw->m, rw->capm,
                         (void *)rw->m[0].sel, (void *)rw->m[0].imp, (void *)rw->m[0].types, rw->nm > 7 ? (void *)rw->m[7].sel : 0, rw->nm > 7 ? (void *)rw->m[7].imp : 0,
