@@ -230,7 +230,7 @@ static void free_obj(gch_t *h) {
     }
     case GT_SCRIPT: {
         jsscript *s = (jsscript *)h;
-        kfree(s->mreq); kfree(s->imports); kfree(s->exports);
+        kfree(s->mreq); kfree(s->imports); kfree(s->exports); kfree(s->src);
         for (int i = 0; i < s->nrx; i++) rx_unref(s->rx[i]);
         kfree(s->rx);
         kfree(s->strs);
@@ -1679,16 +1679,16 @@ bool js_check_stack(void) {
 }
 
 bool (*js_deadline_hook)(void);
-void js_set_budget(u32 ms) { J.deadline = timer_ticks() + ms; J.steps = 0; }
-
-/* o script ainda anda: o kernel liga isto ao vigia do appguard (um script longo não é um app travado; quem limita
-   o script é o prazo daqui). NULL fora do kernel */
 void (*js_alive_hook)(void);
+/* cada tarefa nova é progresso: avisa o vigia (um tique com milhares de tarefas curtas também não é travamento) */
+void js_set_budget(u32 ms) { J.deadline = timer_ticks() + ms; J.steps = 0; if (js_alive_hook) js_alive_hook(); }
 
+/* js_alive_hook: o script ainda anda. O kernel liga isto ao vigia do appguard (um script longo não é um app travado;
+   quem limita o script é o prazo daqui). NULL fora do kernel */
 bool js_tick_budget(void) {
     if (J.interrupted) { if (!js_pending()) js_throw_err(E_ERROR, "Tempo de execução do script esgotado"); return false; }
     if ((++J.steps & 1023) != 0) return true;
-    if (js_alive_hook && !(J.steps & 65535)) js_alive_hook();
+    if (js_alive_hook) js_alive_hook();
     if (J.deadline && timer_ticks() > J.deadline) {
         /* o dono do relógio (o limite de tempo do JavaScriptCore) pode deixar o script seguir: ele rearma o prazo */
         if (js_deadline_hook && js_deadline_hook()) return true;
@@ -1710,7 +1710,8 @@ void js_mark_realm(jsrealm *r) {
     for (int i = 0; i < E_COUNT; i++) { gc_mark_ptr(r->p_err[i]); gc_mark_ptr(r->c_err[i]); }
     gc_mark_ptr(r->p_abuf); gc_mark_ptr(r->p_dview); gc_mark_ptr(r->p_typed);
     for (int i = 0; i < 11; i++) gc_mark_ptr(r->p_ta[i]);
-    gc_mark_ptr(r->p_asyncgen); gc_mark_ptr(r->p_bigint); gc_mark_ptr(r->modules); gc_mark_ptr(r->modjobs);
+    gc_mark_ptr(r->p_asyncgen); gc_mark_ptr(r->p_bigint);
+    gc_mark_ptr(r->p_genfn); gc_mark_ptr(r->p_asyncfn); gc_mark_ptr(r->p_agenfn); gc_mark_ptr(r->modules); gc_mark_ptr(r->modjobs);
     gc_mark_ptr(r->glex);
     gc_mark_ptr(r->p_html); gc_mark_ptr(r->p_unknown); gc_mark_ptr(r->p_img);
     gc_mark_ptr(r->p_nnm); gc_mark_ptr(r->p_frag); gc_mark_ptr(r->p_shadowroot);

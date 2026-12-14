@@ -187,6 +187,7 @@ typedef struct jsfunc {
     u8 is_gen, is_async;
     u8 is_sblock, is_finit;    /* bloco static { } de classe / inicializador de campo */
     int pos;                  /* byte do fonte onde a função começa (coluna do rastro de pilha em código minificado) */
+    int src0, src1;           /* trecho do fonte da função (Function.prototype.toString, sourceText) */
     u8 name_inferred;
     u8 is_strict;             /* código estrito ("use strict", classe, módulo): this undefined não vira o global */         /* nome vindo da atribuição (NamedEvaluation): só a propriedade name, sem binding interno */
     int line;
@@ -215,6 +216,8 @@ typedef struct jsscript {
     jsstr *name;
     jsfunc *top;
     jsnode *body;
+    char *src;                /* cópia do fonte: o texto das funções (Function.prototype.toString) */
+    int srclen;
 } jsscript;
 
 /* tipos de nó */
@@ -248,6 +251,7 @@ typedef struct jsrealm {
     jsenv *glex;
     jsobj *p_object, *p_function, *p_array, *p_string, *p_number, *p_boolean, *p_symbol, *p_regexp, *p_date,
           *p_promise, *p_map, *p_set, *p_iter, *p_arguments, *p_error, *p_gen, *p_asyncgen, *p_bigint;
+    jsobj *p_genfn, *p_asyncfn, *p_agenfn;   /* %GeneratorFunction.prototype%, %AsyncFunction.prototype%, %AsyncGeneratorFunction.prototype% */
     jsobj *modules;           /* mapa URL -> registro de módulo (CL_MODULE) */
     jsobj *modjobs;           /* carregamentos de módulo pendentes */
     jsobj *p_err[E_COUNT], *c_err[E_COUNT];
@@ -555,6 +559,8 @@ jsenv *js_newenv(jsenv *parent, int cap);
 void   js_env_decl(jsenv *e, jsstr *name, jsv v, u8 flags);
 jsv    js_eval_string(jsstr *code, const char *name); /* eval indireto (escopo global) */
 jsv    js_new_function(int argc, jsv *argv);      /* new Function(...) */
+jsv    js_rxp_symbol(jsv thisv, int argc, jsv *argv, struct jsobj *self, int flags);   /* RegExp.prototype[@@match ...] */
+jsv    js_new_function_kind(int argc, jsv *argv, int kind);   /* 0 function, 1 function*, 2 async function, 3 async function* */
 jsv    js_run_module(jsscript *s, jsenv *menv);   /* corpo de um módulo já ligado */
 jsv    js_env_get(jsenv *e, jsstr *name);         /* binding de um ambiente (TDZ lança) */
 jsscript *js_cur_script(void);

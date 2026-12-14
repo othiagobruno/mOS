@@ -65,6 +65,8 @@ typedef struct {
     bool module, anon_default;   /* analisando um módulo; export default function sem nome */
     bool strict;                 /* código estrito no ponto atual (herdado pelas funções aninhadas) */
     uptr stack_top;
+    int prev_end;                /* fim do token anterior (fim do texto de uma função) */
+    int fstart1;                 /* início + 1 do texto da próxima função criada (0 = posição do token atual) */
     u32 nclos;                   /* closures criadas até aqui (funções, arrows, classes, eval): blocos sem nenhuma
                                     têm o ambiente na pilha (jsblock.noesc) */
 } parser;
@@ -448,6 +450,7 @@ static bool ident_ok(const char *d, int n) {
 }
 
 static void lex(parser *P) {
+    P->prev_end = P->pos;   /* lex começa logo depois do token que sai */
     P->prev_line = P->t.line;
     P->t.nl = false;
     skip_ws(P);
@@ -593,9 +596,9 @@ static void lex(parser *P) {
 
 static void next(parser *P) { if (!P->failed) lex(P); }
 
-typedef struct { int pos, line; token t; } lexstate;
-static lexstate save_lex(parser *P) { lexstate s = {P->pos, P->line, P->t}; return s; }
-static void restore_lex(parser *P, lexstate s) { P->pos = s.pos; P->line = s.line; P->t = s.t; }
+typedef struct { int pos, line; token t; int prev_end, prev_line; } lexstate;
+static lexstate save_lex(parser *P) { lexstate s = {P->pos, P->line, P->t, P->prev_end, P->prev_line}; return s; }
+static void restore_lex(parser *P, lexstate s) { P->pos = s.pos; P->line = s.line; P->t = s.t; P->prev_end = s.prev_end; P->prev_line = s.prev_line; }
 
 static token peek(parser *P) {
     lexstate s = save_lex(P);
@@ -898,6 +901,7 @@ static jsnode *parse_object_lit(parser *P) {
     P->noin = false;
     while (!is_p(P, P_RBRACE) && !P->failed) {
         jsnode *p = mk(P, N_PROP);
+        int mstart = P->t.start;   /* texto do método (toString) começa no get/set/async/* ou na chave */
         if (is_p(P, P_ELLIPSIS)) {
             next(P);
             p->flags |= NF_SPREADPROP;
@@ -932,11 +936,13 @@ static jsnode *parse_object_lit(parser *P) {
             if (comp) p->flags |= NF_COMPUTED;
             if (kind) {
                 p->flags |= kind == 1 ? NF_GETTER : NF_SETTER;
+                P->fstart1 = mstart + 1;
                 p->b = parse_function(P, comp ? NULL : p->a->str, kind == 1 ? FK_GETTER : FK_SETTER, kline);
             } else if (is_p(P, P_LPAREN)) {
                 p->flags |= NF_METHOD;
                 P->next_gen = m_gen;
                 P->next_async = m_async;
+                P->fstart1 = mstart + 1;
                 p->b = parse_function(P, comp ? NULL : p->a->str, FK_METHOD, kline);
             } else if (m_gen || m_async) {
                 unexpected(P);
@@ -980,7 +986,17 @@ static jsnode *parse_object_lit(parser *P) {
     return o;
 }
 
+static jsnode *make_arrow_in(parser *P, nlist *params, int line);
 static jsnode *make_arrow(parser *P, nlist *params, int line) {
+    int s0 = P->fstart1 ? P->fstart1 - 1 : P->t.start;
+    P->fstart1 = 0;
+    jsnode *fn = make_arrow_in(P, params, line);
+    jsfunc *f = fn ? fn->x : NULL;
+    if (f && fn->type == N_FUNC) { f->src0 = s0; f->src1 = P->prev_end; }
+    return fn;
+}
+
+static jsnode *make_arrow_in(parser *P, nlist *params, int line) {
     /* params já convertidos em padrões */
     jsnode *fnode = mk(P, N_FUNC);
     fnode->line = line;
@@ -1044,6 +1060,8 @@ static jsnode *make_arrow(parser *P, nlist *params, int line) {
 
 static jsnode *parse_paren(parser *P) {
     int line = P->t.line;
+    int p0 = P->fstart1 ? P->fstart1 - 1 : P->t.start;   /* async ( ... ) => : o chamador marca o async */
+    P->fstart1 = 0;
     bool as = P->next_async;
     P->next_async = false;
     next(P);
@@ -1057,7 +1075,7 @@ static jsnode *parse_paren(parser *P) {
         if (!is_p(P, P_ARROW) || P->t.nl) { unexpected(P); return mk(P, N_EMPTY); }
         next(P);
         P->next_async = as;
-        return make_arrow(P, &items, line);
+        return (P->fstart1 = p0 + 1, make_arrow(P, &items, line));
     }
     while (!P->failed) {
         if (is_p(P, P_ELLIPSIS)) {
@@ -1087,7 +1105,7 @@ static jsnode *parse_paren(parser *P) {
             else items.v[i] = to_pattern(P, it, true);
         }
         P->next_async = as;
-        return make_arrow(P, &items, line);
+        return (P->fstart1 = p0 + 1, make_arrow(P, &items, line));
     }
     if (rest || trailing || !items.n) { kfree(items.v); unexpected(P); return mk(P, N_EMPTY); }
     if (items.n == 1) { jsnode *r = items.v[0]; kfree(items.v); return r; }
@@ -1108,6 +1126,7 @@ static jsnode *parse_primary(parser *P) {
     case TK_IDENT: {
         jsstr *name = P->t.str;
         int line = P->t.line;
+        int istart = P->t.start;
         if (esc_reserved(P)) return mk(P, N_EMPTY);
         if (name->len == 4 && !memcmp(name->d, "eval", 4)) P->nclos++;   /* eval direto pode criar funções aqui */
         if (name == A[A_async]) {
@@ -1119,6 +1138,7 @@ static jsnode *parse_primary(parser *P) {
                 jsstr *fname = NULL;
                 if (P->t.type == TK_IDENT) { fname = P->t.str; next(P); }
                 P->next_async = true;
+                P->fstart1 = istart + 1;
                 return parse_function(P, fname, FK_NORMAL, line);
             }
             if (nx.type == TK_IDENT && !nx.nl) {
@@ -1134,11 +1154,12 @@ static jsnode *parse_primary(parser *P) {
                 id->line = pline;
                 nl_push(P, &ps, id);
                 P->next_async = true;
-                return make_arrow(P, &ps, line);
+                return (P->fstart1 = istart + 1, make_arrow(P, &ps, line));
             }
             if (nx.type == TK_PUNCT && nx.op == P_LPAREN && !nx.nl) {
                 next(P);
                 P->next_async = true;
+                P->fstart1 = istart + 1;
                 jsnode *r = parse_paren(P);
                 P->next_async = false;
                 if (r->type == N_FUNC && r->x && ((jsfunc *)r->x)->is_arrow) return r;
@@ -1164,7 +1185,7 @@ static jsnode *parse_primary(parser *P) {
             id->str = name;
             id->line = line;
             nl_push(P, &ps, id);
-            return make_arrow(P, &ps, line);
+            return (P->fstart1 = istart + 1, make_arrow(P, &ps, line));
         }
         if (sblock_badref(P, name, line)) return mk(P, N_EMPTY);
         n = mk(P, N_IDENT);
@@ -1186,10 +1207,12 @@ static jsnode *parse_primary(parser *P) {
         case KW_FALSE: n = mk(P, N_IDENT); n->op = 3; n->str = A[A_false]; next(P); return n;
         case KW_FUNCTION: {
             int line = P->t.line;
+            int s0 = P->t.start;
             next(P);
             if (is_p(P, P_STAR)) { next(P); P->next_gen = true; }
             jsstr *name = NULL;
             if (P->t.type == TK_IDENT) { name = P->t.str; next(P); }
+            P->fstart1 = s0 + 1;
             return parse_function(P, name, FK_NORMAL, line);
         }
         case KW_CLASS: return parse_class(P, false);
@@ -1570,7 +1593,17 @@ static bool has_use_strict(parser *P, int pos) {
     return false;
 }
 
+static jsnode *parse_function_in(parser *P, jsstr *name, int kind, int line);
 static jsnode *parse_function(parser *P, jsstr *name, int kind, int line) {
+    int s0 = P->fstart1 ? P->fstart1 - 1 : P->t.start;
+    P->fstart1 = 0;
+    jsnode *fn = parse_function_in(P, name, kind, line);
+    jsfunc *f = fn ? fn->x : NULL;
+    if (f && fn->type == N_FUNC) { f->src0 = s0; f->src1 = P->prev_end; }
+    return fn;
+}
+
+static jsnode *parse_function_in(parser *P, jsstr *name, int kind, int line) {
     jsnode *fnode = mk(P, N_FUNC);
     fnode->line = line;
     jsfunc *f = palloc(P, sizeof(jsfunc));
@@ -1655,9 +1688,13 @@ static jsnode *parse_class_in(parser *P, bool is_decl);
 /* todo o código de uma classe é estrito (ECMA-262 11.2.2), o extends inclusive */
 static jsnode *parse_class(parser *P, bool is_decl) {
     bool sv = P->strict;
+    int s0 = P->fstart1 ? P->fstart1 - 1 : P->t.start;
+    P->fstart1 = 0;
     P->strict = true;
     jsnode *c = parse_class_in(P, is_decl);
     P->strict = sv;
+    /* texto da classe (toString): início e fim empacotados em num, que N_CLASS não usa */
+    if (c && c->type == N_CLASS && s0 >= 0 && P->prev_end >= s0 && P->prev_end < (1 << 26)) c->num = (double)s0 * 67108864.0 + P->prev_end;
     return c;
 }
 
@@ -1676,6 +1713,7 @@ static jsnode *parse_class_in(parser *P, bool is_decl) {
         if (is_p(P, P_SEMI)) { next(P); continue; }
         jsnode *m = mk(P, N_CLASSMEMBER);
         int line = P->t.line;
+        int mstart = P->t.start;
         if (P->t.type == TK_IDENT && (P->t.str == A[A_static] && !P->t.esc)) {
             token nx = peek(P);
             if (nx.type == TK_PUNCT && nx.op == P_LBRACE) {
@@ -1684,6 +1722,7 @@ static jsnode *parse_class_in(parser *P, bool is_decl) {
                 m->flags |= NF_STATIC | NF_STATICBLOCK;
                 P->no_params = true;
                 P->next_sblock = true;
+                P->fstart1 = mstart + 1;
                 m->b = parse_function(P, NULL, FK_METHOD, line);
                 jsfunc *bf = m->b->x;
                 if (bf) { bf->is_sblock = 1; bf->is_static = 1; }
@@ -1693,7 +1732,7 @@ static jsnode *parse_class_in(parser *P, bool is_decl) {
         }
         if (P->t.type == TK_IDENT && (P->t.str == A[A_static] && !P->t.esc)) {
             token nx = peek(P);
-            if (!(nx.type == TK_PUNCT && (nx.op == P_LPAREN || nx.op == P_ASSIGN || nx.op == P_SEMI))) { m->flags |= NF_STATIC; next(P); }
+            if (!(nx.type == TK_PUNCT && (nx.op == P_LPAREN || nx.op == P_ASSIGN || nx.op == P_SEMI))) { m->flags |= NF_STATIC; next(P); mstart = P->t.start; }
         }
         int kind = 0;
         if (P->t.type == TK_IDENT && ((P->t.str == A[A_get] && !P->t.esc) || (P->t.str == A[A_set] && !P->t.esc))) {
@@ -1719,12 +1758,14 @@ static jsnode *parse_class_in(parser *P, bool is_decl) {
             bool is_ctor = !comp && !(m->flags & NF_STATIC) && !kind && m->a->str && !strcmp(m->a->str->d, "constructor");
             if (is_ctor) {
                 if (c->c) { error_at(P, line, "Classe com mais de um construtor"); break; }
+                P->fstart1 = mstart + 1;
                 c->c = parse_function(P, c->str, c->a ? FK_DERIVED_CTOR : FK_CTOR, line);
                 continue;
             }
             m->flags |= kind == 1 ? NF_GETTER : kind == 2 ? NF_SETTER : NF_METHOD;
             P->next_gen = c_gen;
             P->next_async = c_async;
+            P->fstart1 = mstart + 1;
             m->b = parse_function(P, comp ? NULL : m->a->str, kind == 1 ? FK_GETTER : kind == 2 ? FK_SETTER : FK_METHOD, line);
             jsfunc *mf = m->b->x;
             if (mf && (m->flags & NF_STATIC)) mf->is_static = 1;
@@ -2141,6 +2182,7 @@ static jsnode *parse_statement(parser *P) {
     jsnode *n;
     if (!stack_ok(P)) return mk(P, N_EMPTY);
     int line = P->t.line;
+    int st0 = P->t.start;       /* início do texto (declaração de função: toString) */
     int chain = P->lab_chain;   /* rótulos que rotulam diretamente esta instrução */
     P->lab_chain = -1;
     if (P->t.type == TK_PUNCT) {
@@ -2171,6 +2213,7 @@ static jsnode *parse_statement(parser *P) {
                 if (sblock_badname(P, name, line)) return mk(P, N_EMPTY);
                 next(P);
             }
+            P->fstart1 = st0 + 1;
             jsnode *f = parse_function(P, name, FK_NORMAL, line);
             if (anon && f->x) ((jsfunc *)f->x)->name = pstr(P, "default", 7);
             n = mk(P, N_FUNCDECL);
@@ -2415,6 +2458,8 @@ jsscript *js_parse_ex(const char *src, int len, const char *name, int line0, boo
     P->strict = module || has_use_strict(P, 0);
     P->lab_chain = -1;
     sc->name = js_strz(name ? name : "script");
+    sc->src = len > 0 ? kmalloc((usize)len + 1) : NULL;
+    if (sc->src) { memcpy(sc->src, src, (usize)len); sc->src[len] = 0; sc->srclen = len; }
     jsfunc *top = palloc(P, sizeof(jsfunc));
     jsblock *tb = palloc(P, sizeof(jsblock));
     if (!top || !tb) { kfree(P); if (err) *err = js_strz("memória insuficiente"); return NULL; }

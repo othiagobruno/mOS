@@ -871,6 +871,23 @@ static int next_cp(jsstr *s, int i) {
     return i;
 }
 
+/* RegExp.prototype[@@...]: magic 0 match, 1 matchAll, 2 search, 3 replace, 4 split */
+jsv js_rxp_symbol(jsv thisv, int argc, jsv *argv, jsobj *self, int flags) {
+    (void)flags;
+    int m = self->u.nat.magic;
+    if (!jv_iscls(thisv, CL_REGEXP)) return js_throw_err(E_TYPE, "RegExp.prototype[Symbol] chamado em algo que não é RegExp");
+    jsobj *re = jv_o(thisv);
+    jsstr *s = js_tostr(argc > 0 ? argv[0] : JS_UNDEF);
+    if (!s) return JS_EXC;
+    switch (m) {
+    case 0: return js_regexp_match(re, s);
+    case 1: return js_regexp_matchall(re, s);
+    case 2: return js_regexp_search(re, s);
+    case 3: return js_regexp_replace(re, s, argc > 1 ? argv[1] : JS_UNDEF);
+    default: return js_regexp_split(re, s, argc < 2 || argv[1] == JS_UNDEF ? 0xFFFFFFFF : js_touint32(argv[1]));
+    }
+}
+
 jsv js_regexp_split(jsobj *re, jsstr *s, u32 limit) {
     jsobj *out = js_newarr(0);
     if (!limit) return jv_obj(out);
@@ -1587,6 +1604,12 @@ void js_lib2_init(jsrealm *r) {
     js_defnative(rp, "exec", rep_exec, 1, 0);
     js_defnative(rp, "test", rep_test, 1, 0);
     js_defnative(rp, "toString", rep_tostring, 0, 0);
+    /* RegExp.prototype[@@match/@@matchAll/@@search/@@replace/@@split] (ECMA-262 22.2.6): os métodos de String
+       chegam aqui pelo símbolo, e uma subclasse ou objeto pode trocá-los */
+    static const char *rs[] = {"[Symbol.match]", "[Symbol.matchAll]", "[Symbol.search]", "[Symbol.replace]", "[Symbol.split]"};
+    static const int rsa[] = {A_sym_match, A_sym_matchAll, A_sym_search, A_sym_replace, A_sym_split};
+    for (int i = 0; i < 5; i++)
+        js_defprop(rp, A[rsa[i]], jv_obj(js_newnative(js_rxp_symbol, rs[i], i >= 3 ? 2 : 1, i)), PF_NOENUM);
     static const char *rg[] = {"source", "flags", "global", "ignoreCase", "multiline", "dotAll", "sticky", "unicode", "unicodeSets", "hasIndices"};
     for (u32 i = 0; i < ARRAY_LEN(rg); i++) js_defgetter(rp, rg[i], rep_getter, (int)i);
 

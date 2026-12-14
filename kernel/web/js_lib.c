@@ -21,6 +21,21 @@ static jsstr *this_str(jsv thisv, const char *method) {
     return js_tostr(thisv);
 }
 
+/* String.prototype.match/matchAll/search/replace/replaceAll/split com um objeto: o método do símbolo dele decide
+   (ECMA-262 22.1.3). Devolve JS_HOLE quando não há método (segue o caminho de string), JS_EMPTY no caminho rápido
+   do RegExp nativo; senão o resultado da chamada. */
+#define JS_EMPTY (JS_TAG_SPEC | 7)   /* só aqui: "use o caminho rápido do RegExp nativo" */
+static jsv sym_dispatch(jsv thisv, jsv pat, int sym, int nargs, jsv a1) {
+    if (!jv_isobj(pat)) return JS_HOLE;
+    jsv m = js_getk(pat, A[sym]);
+    if (m == JS_EXC) return JS_EXC;
+    if (jv_isnullish(m)) return JS_HOLE;
+    if (!js_iscallable(m)) return js_throw_err(E_TYPE, "%s não é uma função", A[sym]->d);
+    if (jv_iscls(pat, CL_REGEXP) && jv_o(m)->cls == CL_NATIVE && jv_o(m)->u.nat.fn == js_rxp_symbol) return JS_EMPTY;
+    jsv args[2] = {thisv, a1};
+    return js_call(m, pat, nargs, args);
+}
+
 static jsstr *arg_str(int argc, jsv *argv, int i) {
     return js_tostr(ARG(i));
 }
@@ -345,6 +360,24 @@ NATIVE(obj_getdesc) {
     return js_getowndesc(jv_obj(o), k);
 }
 
+/* Object.getOwnPropertyDescriptors (ECMA-262 20.1.2.9): um descritor por chave própria, na ordem de OwnPropertyKeys */
+NATIVE(obj_getdescs) {
+    UNUSED_ARGS;
+    jsobj *o = to_obj_arg(ARG(0));
+    if (!o) return JS_EXC;
+    jsobj *keys = js_ownkeys_all(jv_obj(o));
+    if (!keys) return JS_EXC;
+    jsobj *res = js_newobj(J.realm->p_object);
+    for (u32 i = 0; i < keys->alen; i++) {
+        jsstr *k = js_tokey(keys->arr[i]);
+        if (!k) return JS_EXC;
+        jsv d = js_getowndesc(jv_obj(o), k);
+        if (d == JS_EXC) return JS_EXC;
+        if (d != JS_UNDEF) js_defprop(res, k, d, 0);
+    }
+    return jv_obj(res);
+}
+
 static jsv ordinary_desc(jsobj *o, jsstr *k) {
     jsobj *d = js_newobj(J.realm->p_object);
     u32 idx;
@@ -520,7 +553,7 @@ NATIVE(fn_proto_call) { UNUSED_ARGS; return JS_UNDEF; }
 
 NATIVE(fn_ctor) {
     UNUSED_ARGS;
-    return js_new_function(argc, argv);
+    return js_new_function_kind(argc, argv, self->u.nat.magic);
 }
 
 NATIVE(fnp_call) {
@@ -568,9 +601,23 @@ NATIVE(fnp_tostring) {
     TRYV(nm);
     const char *n = jv_isstr(nm) ? jv_s(nm)->d : "";
     jsobj *f = jv_o(thisv);
+    /* funções do código-fonte devolvem o próprio texto (sourceText, ECMA-262 20.2.3.5); o resto, a forma
+       NativeFunction com o "[native code]" literal que as bibliotecas procuram */
+    if (f->cls == CL_FUNCTION && f->u.f.script && f->u.f.script->src) {
+        jsscript *sc = f->u.f.script;
+        int a0 = -1, a1 = -1;
+        if (f->is_class && f->u.f.cls && f->u.f.cls->num > 0) {
+            double v = f->u.f.cls->num;
+            a0 = (int)(v / 67108864.0);
+            a1 = (int)(v - (double)a0 * 67108864.0);
+        } else if (!f->is_class && f->u.f.fi && f->u.f.fi->src1 > f->u.f.fi->src0) {
+            a0 = f->u.f.fi->src0;
+            a1 = f->u.f.fi->src1;
+        }
+        if (a0 >= 0 && a1 > a0 && a1 <= sc->srclen) return jv_str(js_strn(sc->src + a0, a1 - a0));
+    }
     if (f->cls == CL_FUNCTION && f->is_class) return jv_str(js_str_fmt("class %s { }", n));
-    if (f->cls == CL_FUNCTION) return jv_str(js_str_fmt("function %s() { [código] }", n));
-    return jv_str(js_str_fmt("function %s() { [código nativo] }", n));
+    return jv_str(js_str_fmt("function %s() { [native code] }", n));
 }
 
 NATIVE(fnp_hasinstance) {
@@ -1217,7 +1264,13 @@ NATIVE(strp_indexof) {
     jsstr *s = this_str(thisv, "indexOf");
     if (!s) return JS_EXC;
     int mode = self->u.nat.magic;   /* 0 indexOf, 1 lastIndexOf, 2 includes, 3 startsWith, 4 endsWith */
-    if (mode >= 2 && jv_iscls(ARG(0), CL_REGEXP)) return js_throw_err(E_TYPE, "O argumento não pode ser uma expressão regular");
+    if (mode >= 2 && jv_isobj(ARG(0))) {
+        /* IsRegExp (ECMA-262 7.2.8): @@match decide; sem ele, a classe. Symbol.match = false libera a regex */
+        jsv m = js_getk(ARG(0), A[A_sym_match]);
+        if (m == JS_EXC) return JS_EXC;
+        if (m != JS_UNDEF ? js_truthy(m) : jv_iscls(ARG(0), CL_REGEXP))
+            return js_throw_err(E_TYPE, "O argumento não pode ser uma expressão regular");
+    }
     jsstr *n = arg_str(argc, argv, 0);
     if (!n) return JS_EXC;
     if (mode == 1) {
@@ -1408,6 +1461,10 @@ NATIVE(strp_concat) {
 
 NATIVE(strp_split) {
     UNUSED_ARGS;
+    if (!jv_isnullish(thisv)) {
+        jsv r = sym_dispatch(thisv, ARG(0), A_sym_split, 2, ARG(1));
+        if (r != JS_HOLE && r != JS_EMPTY) return r;
+    }
     jsstr *s = this_str(thisv, "split");
     if (!s) return JS_EXC;
     jsv sepv = ARG(0);
@@ -1473,7 +1530,23 @@ NATIVE(strp_replace) {
     if (!s) return JS_EXC;
     bool all = self->u.nat.magic == 1;
     jsv pat = ARG(0), rep = ARG(1);
-    if (jv_iscls(pat, CL_REGEXP)) {
+    if (all && jv_isobj(pat)) {
+        /* replaceAll: IsRegExp sem g é TypeError antes de chamar @@replace */
+        jsv mt = js_getk(pat, A[A_sym_match]);
+        if (mt == JS_EXC) return JS_EXC;
+        if (mt != JS_UNDEF ? js_truthy(mt) : jv_iscls(pat, CL_REGEXP)) {
+            jsv fl = js_getk(pat, js_intern("flags", 5));
+            if (fl == JS_EXC) return JS_EXC;
+            jsstr *fs = js_tostr(fl);
+            if (!fs) return JS_EXC;
+            bool g = false;
+            for (u32 i = 0; i < fs->len; i++) if (fs->d[i] == 'g') g = true;
+            if (!g) return js_throw_err(E_TYPE, "replaceAll exige uma expressão regular com a flag g");
+        }
+    }
+    jsv dr = sym_dispatch(thisv, pat, A_sym_replace, 2, rep);
+    if (dr != JS_HOLE && dr != JS_EMPTY) return dr;
+    if (dr == JS_EMPTY) {
         if (all && !(rx_flags(jv_o(pat)->u.re.prog) & RXF_G)) return js_throw_err(E_TYPE, "replaceAll exige uma expressão regular com a flag g");
         return js_regexp_replace(jv_o(pat), s, rep);
     }
@@ -1524,8 +1597,24 @@ NATIVE(strp_match) {
     if (!s) return JS_EXC;
     int mode = self->u.nat.magic;   /* 0 match, 1 matchAll, 2 search */
     jsv pat = ARG(0);
+    if (mode == 1 && jv_isobj(pat)) {
+        jsv mt = js_getk(pat, A[A_sym_match]);
+        if (mt == JS_EXC) return JS_EXC;
+        if (mt != JS_UNDEF ? js_truthy(mt) : jv_iscls(pat, CL_REGEXP)) {
+            jsv fl = js_getk(pat, js_intern("flags", 5));
+            if (fl == JS_EXC) return JS_EXC;
+            jsstr *fs = js_tostr(fl);
+            if (!fs) return JS_EXC;
+            bool g = false;
+            for (u32 i = 0; i < fs->len; i++) if (fs->d[i] == 'g') g = true;
+            if (!g) return js_throw_err(E_TYPE, "matchAll exige uma expressão regular com a flag g");
+        }
+    }
+    static const int msym[3] = {A_sym_match, A_sym_matchAll, A_sym_search};
+    jsv dr = sym_dispatch(thisv, pat, msym[mode], 1, JS_UNDEF);
+    if (dr != JS_HOLE && dr != JS_EMPTY) return dr;
     jsobj *re;
-    if (jv_iscls(pat, CL_REGEXP)) re = jv_o(pat);
+    if (dr == JS_EMPTY) re = jv_o(pat);
     else {
         jsstr *src = pat == JS_UNDEF ? A[A_empty] : js_tostr(pat);
         if (!src) return JS_EXC;
@@ -2856,6 +2945,7 @@ void js_lib_init(jsrealm *r) {
     js_defnative(c, "getOwnPropertyNames", obj_getownnames, 1, 0);
     js_defnative(c, "getOwnPropertySymbols", obj_getownsyms, 1, 0);
     js_defnative(c, "getOwnPropertyDescriptor", obj_getdesc, 2, 0);
+    js_defnative(c, "getOwnPropertyDescriptors", obj_getdescs, 1, 0);
     js_defnative(c, "fromEntries", obj_fromentries, 1, 0);
     js_defnative(c, "is", obj_is, 2, 0);
     js_defnative(c, "hasOwn", obj_hasown, 2, 0);
@@ -2926,6 +3016,27 @@ void js_lib_init(jsrealm *r) {
     js_defnative(r->p_iter, "next", iter_next, 0, 0);
     js_defprop(r->p_iter, A[A_sym_iterator], jv_obj(js_newnative(iter_self, "[Symbol.iterator]", 0, 0)), PF_NOENUM);
     js_gen_init(r);
+    /* %GeneratorFunction%, %AsyncFunction%, %AsyncGeneratorFunction% (ECMA-262 27.3, 27.7, 27.4): construtores
+       que herdam de Function, com protótipos entre Function.prototype e as funções desses tipos */
+    {
+        static const char *nm[3] = {"GeneratorFunction", "AsyncFunction", "AsyncGeneratorFunction"};
+        jsobj **slot[3] = {&r->p_genfn, &r->p_asyncfn, &r->p_agenfn};
+        jsobj *inst[3] = {r->p_gen, NULL, r->p_asyncgen};
+        for (int i = 0; i < 3; i++) {
+            jsobj *pp = js_newobj(fp);
+            *slot[i] = pp;
+            jsobj *k = js_newctor(fn_ctor, nm[i], 1, NULL);
+            k->u.nat.magic = i + 1;
+            k->proto = r->c_function;
+            js_defprop(k, A[A_prototype], jv_obj(pp), PF_NOENUM | PF_RO | PF_NOCONF);
+            js_defprop(pp, A[A_constructor], jv_obj(k), PF_NOENUM | PF_RO);
+            if (inst[i]) {
+                js_defprop(pp, A[A_prototype], jv_obj(inst[i]), PF_NOENUM | PF_RO);
+                js_defprop(inst[i], A[A_constructor], jv_obj(pp), PF_NOENUM | PF_RO);
+            }
+            js_defprop(pp, A[A_sym_toStringTag], jv_str(js_intern(nm[i], -1)), PF_NOENUM | PF_RO);
+        }
+    }
 
     /* String */
     jsobj *sp = r->p_string;

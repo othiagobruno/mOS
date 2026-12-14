@@ -203,7 +203,9 @@ static jsv get_this(jsenv *env) {
 
 /* ============================================================ funções */
 jsobj *js_make_closure(jsfunc *fi, jsenv *env, jsscript *sc) {
-    jsobj *f = js_newobj_cls(CL_FUNCTION, J.realm->p_function);
+    jsrealm *R = J.realm;
+    jsobj *fp = fi->is_gen ? (fi->is_async ? R->p_agenfn : R->p_genfn) : fi->is_async ? R->p_asyncfn : NULL;
+    jsobj *f = js_newobj_cls(CL_FUNCTION, fp ? fp : R->p_function);
     f->u.f.fi = fi;
     f->u.f.env = env;
     f->u.f.script = sc;
@@ -1803,9 +1805,15 @@ jsv js_eval_string(jsstr *code, const char *name) {
     return js_run_script(s);
 }
 
-jsv js_new_function(int argc, jsv *argv) {
+jsv js_new_function(int argc, jsv *argv) { return js_new_function_kind(argc, argv, 0); }
+
+/* CreateDynamicFunction (ECMA-262 20.2.1.1.1): o texto é exatamente o prefixo + " anonymous(" + parâmetros
+   + "\n) {\n" + corpo + "\n}" (é o que o toString devolve) */
+jsv js_new_function_kind(int argc, jsv *argv, int kind) {
+    static const char *pre[4] = {"(function anonymous(", "(function* anonymous(", "(async function anonymous(",
+                                 "(async function* anonymous("};
     sbuf_t sb = {0};
-    sb_puts(&sb, "(function anonymous(");
+    sb_puts(&sb, pre[kind & 3]);
     for (int i = 0; i < argc - 1; i++) {
         jsstr *p = js_tostr(argv[i]);
         if (!p) { sb_free(&sb); return JS_EXC; }
