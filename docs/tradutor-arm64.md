@@ -432,12 +432,46 @@ viravam USHL Dd ou SCVTF). Cada um tem um teste que dá UDF nos dois motores (`j
 `jit_udf_escalar_shift`, `jit_udf_escalar_elem`). `jit_rcpc2` / `jit_rcpc2_fault` cobrem LDAPUR/STLUR, CRC32/CRC32C e o
 PAC identidade; uma cópia com a emissão sabotada falha no JIT e passa no interpretador, ou seja, o caminho nativo roda.
 
-Harness macOS (2026-12-13). Dois caminhos, nenhum deles com o JIT executado nesta data:
+Harness macOS (2026-12-13, rodado em 2026-12-14). Dois caminhos:
 - `tools/a64host.c` compila no macOS **x86_64** (`clang -arch x86_64`, roda no Rosetta 2): `mach_vm_region` no lugar
   do `/proc/self/maps`, o contexto do sinal pelo `__ss`/`__es` do Darwin e `MAP_FIXED` depois de conferir que a faixa
-  está livre quando falta `MAP_FIXED_NOREPLACE`. Não rodou: o Rosetta 2 da máquina da sessão estava travado (qualquer
-  binário x86_64 ficava no estado U). Um build arm64 nativo não serve: os endereços fixos dos testes
+  está livre quando falta `MAP_FIXED_NOREPLACE`. Um build arm64 nativo não serve: os endereços fixos dos testes
   (`FZ_IMG_LO` 0x200000000, código em 0x2E0008000) caem dentro do shared cache do dyld (0x180000000..0x2E4000000).
+  O `tools/a64host-testes.sh` tem um ramo `Darwin` (clang do Xcode; `A64HOST_OUT` escolhe a pasta de saída).
+  **Rodado em 14 dez. num Apple M5 Max (macOS 27.2, Rosetta 2)**, interpretador × JIT:
+  - `a64host-testes.sh`: **62/62** ok, tanto com a CPU padrão do Rosetta (SSE4.2, AES, PCLMUL; sem AVX/FMA/F16C/BMI)
+    quanto com `ROSETTA_ADVERTISE_AVX=1` (anuncia FMA, AVX, F16C, AVX2, BMI1/2; sem SHA-NI). Sem AVX os caminhos
+    nativos que pedem FMA/F16C ficam no interpretador, então a cobertura do JIT nesse modo é menor.
+  - `a64fuzz_host` (interp × JIT, `tools/a64fuzz_host.c`): K=1 `--casos 1000 --semente 1213 todos` e K=8
+    `--casos 300 --k 8` com as sementes 4242 e 9001, nos dois modos de CPU: **0 divergências**. Antes das correções
+    abaixo, o K=8 semente 4242 dava 9 divergências de NZCV.
+  - BENCH (sem AVX, instruções contadas pelo interpretador; interp → JIT): int 252 M, 2,85 s → 92,9 ms (~2 700 MIPS);
+    mem 66,4 M, 820 → 24,7 ms (~2 700); call 41,5 M, 367 → 20,7 ms (~2 000); br 95 M, 1 363 → 19,6 ms (~4 800);
+    leaf 40 M, 325 → 9,2 ms (~4 400). Uma rodada só, com outras sessões usando a máquina.
+  - `a64hw_host --casos 300 --semente 777` repetido: 22 200 casos, 0 divergências.
+
+  O que o Rosetta tem de diferente do Linux/QEMU (tratado no harness, não no tradutor):
+  - A pilha principal do processo fica em algum ponto de [0x300000000, 0x310000000), com uma guarda de 56 MiB
+    logo abaixo. Load/store de registrador com índice de 32 bits estendido chegam lá; uma escrita na pilha corrompia o
+    harness e um acesso na guarda mata o processo sem SIGSEGV (o Rosetta não entrega o sinal, nem depois de a guarda
+    virar um mapeamento PROT_NONE comum). Isso dava código 139 em ~30% das rodadas do grupo `simd.ls_regoff`. No
+    macOS o `main` do harness passa a rodar o trabalho numa thread com pilha própria longe dali e enche a janela
+    inteira com memória anônima RW zerada (só os buracos, a guarda e a parte morta da pilha principal), igual nos
+    dois motores: lá nada falha, ao contrário do QEMU/Linux, onde a mesma faixa dá FAULT. Depois: 20/20 rodadas
+    limpas e saídas iguais.
+  - O RFLAGS do contexto do sinal não é exato quando o Rosetta acha as flags mortas: com `add`, acesso que falha e
+    outro `add` sem leitura no meio, o sinal vem com as flags de uma instrução anterior (teste x86 de 6 linhas). O JIT
+    guarda o NZCV no EFLAGS dentro do bloco e o `a64_jit_recover` lê esse RFLAGS, então um FAULT pode sair com o NZCV
+    diferente do interpretador sem erro do JIT. O `a64fuzz_host` conta esses casos à parte no Rosetta (mesmo FAULT,
+    só o `nzcv` diferente; 1 a 2 por rodada K=8 de 400 casos) e não os soma às divergências.
+
+  Bugs do JIT achados com o K=8 nesta rodada, com teste em `tools/a64tests` (os dois falham com o JIT de antes):
+  - Palavra SIMD/FP não alocada pela chamada leve: a chamada leve conta como nativa na vida das flags, então o NZCV de
+    um SUBS anterior ficava morto e o UDF saía com o NZCV velho. Agora a palavra que dá UDF (decidido executando-a
+    uma vez num estado de rascunho na tradução, `light_udf` em `jit_tr.c`) vai pelo fallback comum
+    (`jit_udf_flags`, saída 132 com o estado impresso).
+  - SQDMLAL/SQDMLSL/SQDMULL e SQDMULH/SQRDMULH por elemento de H: o `s_ld_m` replica a lane com `imul`, que muda CF/OF
+    sem `fl_clobber`, e o NZCV vivo de um ADCS anterior se perdia (`jit_sqdmlal_flags`, CSET depois do SQDMLAL).
 - `tools/a64hw_host.c` é um oráculo de **hardware** para o interpretador, num Mac com Apple Silicon: cada caso roda no
   interpretador e no próprio processador (instrução numa página `MAP_JIT`, mesmo endereço e mesmo estado) e compara
   x0..x30, sp, NZCV, FPCR, FPSR, v0..v31 e 48 KiB de memória. Usa os grupos do `a64fuzz` menos desvios, sistema,

@@ -59,7 +59,10 @@ revisão (o Mac da sessão não executa x86_64: o Rosetta 2 estava travado). A t
   com prova de equivalência. SHA256H/H2/SU0/SU1, SHA512H/H2/SU0/SU1 e SHA1H já saem nativos em código inteiro
   x86 (sem SHA-NI), e AESE/AESD/AESMC/AESIMC com AES-NI (`s_sha256h`, `s_sha256su0`, `s_sha512`, `s_sha1h`,
   `s_aes` em `jit_simd.h`).
-- SQSHL/UQSHL/SQRSHL/UQRSHL, SQDMULH/SQRDMULH de 32 bits e por elemento, SQDMLAL e afins.
+- SQSHL/UQSHL/SQRSHL/UQRSHL, SQDMULH/SQRDMULH de 32 bits e por elemento, SQDMLAL e afins. (Em 14 dez. o
+  `jit_simd.h` já tem emissão nativa para SQDMULH/SQRDMULH de S e por elemento e para SQDMULL/SQDMLAL/SQDMLSL
+  (`s_qdmulh_s`, `s_sqdmull`); nessa rodada a lista desta seção não foi refeita item a item com o
+  `A64JIT_FBSTAT`, então partes dela podem estar velhas.)
 - Estimativas FP (FRECPE/FRSQRTE/FRECPX/FRECPS/FRSQRTS): tabelas do ARM, o `rcpps` não reproduz.
 - FP half: FMLA/FMLS (o produto não é half, então o teorema do arredondamento duplo não vale) e
   FCVT D→H (dois arredondamentos).
@@ -81,3 +84,6 @@ revisão (o Mac da sessão não executa x86_64: o Rosetta 2 estava travado). A t
 - `a64fuzz --grupo all --casos 300 --k 8 --jit` com duas sementes novas, mais os grupos tocados com
   1000 casos e 3 sementes.
 - Avisar o TESTES para refazer o placar com interp × JIT × QEMU.
+- No Mac (Rosetta 2): `A64HOST_OUT=<pasta> bash tools/a64host-testes.sh` e o `a64fuzz_host` com e sem
+  `ROSETTA_ADVERTISE_AVX=1`. Placar de 14 dez. e as diferenças do Rosetta (janela da pilha, RFLAGS no sinal) em
+  `docs/tradutor-arm64.md`, "Harness macOS".
