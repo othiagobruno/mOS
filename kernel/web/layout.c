@@ -3070,13 +3070,36 @@ static void paint_lines(pctx_t *P, box_t *lb) {
     }
 }
 
+/* deslocamento de transform/translate da caixa (só a translação; % da caixa de borda) */
+void box_translation(box_t *b, int *dx, int *dy) {
+    *dx = *dy = 0;
+    style_t *st = b->st;
+    if (!st || !st->has_tr || b->kind == B_LINES) return;
+    for (int i = 0; i < 2; i++) if (st->has_tr & (1u << i)) { *dx += rl(st->tr_x[i], b->w); *dy += rl(st->tr_y[i], b->h); }
+}
+/* overflow diferente de visible recorta os filhos na caixa de preenchimento (CSS Overflow 3); html e body passam o
+   overflow para a janela e não recortam */
+static bool box_clips(box_t *b) {
+    if (!b->st || !b->st->clip_overflow || b->kind == B_LINES || b->kind == B_REPLACED || !b->node) return false;
+    return b->node->tag != T_HTML && b->node->tag != T_BODY;
+}
+
 static void paint_box(pctx_t *P, box_t *b) {
-    if (b->y > P->bot + 40) return;
-    if (b->ob < P->top - 40) return;
-    if (b->kind == B_LINES) { paint_lines(P, b); return; }
+    int dx, dy;
+    box_translation(b, &dx, &dy);
+    if (dx || dy) { P->ox += dx; P->oy += dy; P->top -= dy; P->bot -= dy; }
+    if (b->y > P->bot + 40 || b->ob < P->top - 40) goto out;
+    if (b->kind == B_LINES) { paint_lines(P, b); goto out; }
     paint_bg(P, b);
-    if (b->kind == B_REPLACED) { if (!b->st->hidden) paint_replaced(P, b); return; }
+    if (b->kind == B_REPLACED) { if (!b->st->hidden) paint_replaced(P, b); goto out; }
     if (b->marker) paint_marker(P, b);
+    bool clip = box_clips(b);
+    rect_t pc = {0};
+    if (clip) {
+        int cx = b->x + (int)b->b[3] + P->ox, cy = b->y + (int)b->b[0] + P->oy;
+        int cw = b->w - (int)(b->b[1] + b->b[3]), ch = b->h - (int)(b->b[0] + b->b[2]);
+        pc = surface_push_clip(P->s, rect_make(cx, cy, MAX(0, cw), MAX(0, ch)));
+    }
     bool past = false;
     for (box_t *c = b->first; c; c = c->next) {
         if (c->abspos == 2) continue;   /* fixed: pintadas por último, presas à rolagem */
@@ -3086,6 +3109,9 @@ static void paint_box(pctx_t *P, box_t *b) {
         }
         paint_box(P, c);
     }
+    if (clip) surface_pop_clip(P->s, pc);
+out:
+    if (dx || dy) { P->ox -= dx; P->oy -= dy; P->top += dy; P->bot += dy; }
 }
 
 void doc_paint(doc_t *d, ui_t *u, rect_t view, int scroll, node_t *hover) {
@@ -3106,6 +3132,7 @@ void doc_paint(doc_t *d, ui_t *u, rect_t view, int scroll, node_t *hover) {
 /* ============================================================ teste de clique */
 /* caixa substituída (imagem, svg, iframe, controle) sob o ponto, inclusive dentro de inline-blocks */
 static box_t *atom_in(box_t *b, int x, int y) {
+    { int dx, dy; box_translation(b, &dx, &dy); x -= dx; y -= dy; }
     if (b->kind == B_REPLACED) return x >= b->x && x < b->x + b->w && y >= b->y && y < b->y + b->h ? b : NULL;
     if (y < b->y - 2 || y > b->ob + 2) return NULL;
     if (b->kind == B_LINES) {
@@ -3128,6 +3155,7 @@ box_t *doc_hit_atom(doc_t *d, int x, int y) {
 }
 
 static frag_t *hit_box(box_t *b, int x, int y, box_t **owner) {
+    { int dx, dy; box_translation(b, &dx, &dy); x -= dx; y -= dy; }
     if (y < b->y - 2 || y > b->ob + 2) return NULL;
     if (b->kind == B_LINES) {
         int lo = 0, hi = b->nlines - 1;

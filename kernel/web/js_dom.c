@@ -70,6 +70,7 @@ struct js_page {
     char nav[1024];
     bool nav_pending, nav_reload;
     int scroll_req;
+    bool scroll_ev;       /* a rolagem da janela mudou: o evento scroll sai no próximo tick (CSSOM View, 13.1) */
     node_t *submit_req;
     node_t *focus;
     u64 t0;
@@ -861,17 +862,21 @@ static void acc_add(rect_acc *r, int x, int y, int w, int h) {
 
 static bool is_desc(node_t *a, node_t *n) { for (; a; a = a->parent) if (a == n) return true; return false; }
 
-static void box_rect(box_t *b, node_t *n, rect_acc *r, int depth) {
+/* ox/oy: translação (transform/translate) acumulada dos ancestrais */
+static void box_rect(box_t *b, node_t *n, rect_acc *r, int depth, int ox, int oy) {
     if (!b || depth > 300) return;
-    if (b->node == n) { acc_add(r, b->x, b->y, b->w, b->h); return; }
+    int dx, dy;
+    box_translation(b, &dx, &dy);
+    ox += dx; oy += dy;
+    if (b->node == n) { acc_add(r, b->x + ox, b->y + oy, b->w, b->h); return; }
     if (b->kind == B_LINES) {
         for (int i = 0; i < b->nfrags; i++) {
             frag_t *f = &b->frags[i];
-            if (f->atom) box_rect(f->atom, n, r, depth + 1);
-            else if (f->node && is_desc(f->node, n)) acc_add(r, f->x, f->y, f->w, f->h);
+            if (f->atom) box_rect(f->atom, n, r, depth + 1, ox, oy);
+            else if (f->node && is_desc(f->node, n)) acc_add(r, f->x + ox, f->y + oy, f->w, f->h);
         }
     }
-    for (box_t *c = b->first; c; c = c->next) box_rect(c, n, r, depth + 1);
+    for (box_t *c = b->first; c; c = c->next) box_rect(c, n, r, depth + 1, ox, oy);
 }
 
 static void ensure_layout(js_page_t *p) {
@@ -882,12 +887,13 @@ static void ensure_layout(js_page_t *p) {
 static rect_acc node_rect(js_page_t *p, node_t *n) {
     rect_acc r = {0};
     ensure_layout(p);
-    box_rect(p->doc->rootbox, n, &r, 0);
+    box_rect(p->doc->rootbox, n, &r, 0, 0, 0);
     return r;
 }
 
 static node_t *hit(box_t *b, int x, int y, int depth) {
     if (!b || depth > 300) return NULL;
+    { int dx, dy; box_translation(b, &dx, &dy); x -= dx; y -= dy; }
     node_t *best = NULL;
     if (x >= b->x && x < b->x + b->w && y >= b->y && y < b->y + b->h && b->node) best = b->node;
     if (b->kind == B_LINES) {
@@ -3677,7 +3683,14 @@ NATIVE(w_scrollto) {
     if (argc == 1 && jv_isobj(argv[0])) { y = js_getn(argv[0], "top"); TRYV(y); }
     double d = js_tonum(y);
     if (js_pending()) return JS_EXC;
-    if (d == d) p->scroll_req = (int)MAX(0, (self->u.nat.magic ? p->scroll + d : d));
+    if (d == d) {
+        double want = self->u.nat.magic ? p->scroll + d : d;
+        ensure_layout(p);
+        if (p->doc && p->doc->height > 0) { int maxs = p->doc->height > p->vh ? p->doc->height - p->vh : 0; if (want > maxs) want = maxs; }
+        if (want < 0) want = 0;
+        p->scroll_req = (int)want;
+        if ((int)want != p->scroll) { p->scroll = (int)want; p->scroll_ev = true; }   /* scrollY já vale o novo valor */
+    }
     return JS_UNDEF;
 }
 
@@ -4479,6 +4492,7 @@ bool js_page_tick(js_page_t *p) {
     if (p->spos < p->nscripts || p->mpos < p->nscripts) { if (pump_scripts(p)) maybe_load_events(p); }
     if (p->spos >= p->nscripts && p->mpos >= p->nscripts) maybe_load_events(p);   /* imagens e load da janela */
     run_timers(p);
+    if (p->scroll_ev && p->doc && p->doc->root) { p->scroll_ev = false; fire_simple(p, p->doc->root, "scroll", true); }
     if (p->nnets) pump_nets(p);
     web_fetch_pump(p);
     web_worker_pump(p);   /* workers desta página e as mensagens deles */
@@ -4510,6 +4524,7 @@ void js_page_viewport(js_page_t *p, int w, int h, int scroll) {
     if (!p) return;
     p->vw = w;
     p->vh = h;
+    if (scroll != p->scroll) p->scroll_ev = true;
     p->scroll = scroll;
 }
 

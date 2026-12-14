@@ -135,6 +135,8 @@ typedef struct style {
     u32 bc[4];
     len_t width, height, min_w, max_w, min_h, indent;
     len_t max_h;                   /* max-height (U_AUTO = none) */
+    len_t tr_x[2], tr_y[2];        /* translação de transform ([0]) e da propriedade translate ([1]); % da própria caixa */
+    u8 has_tr;                     /* bit 0: transform tem translação; bit 1: translate */
     float radius;
     float spacing;                 /* border-spacing (horizontal) */
     float spacing_v;               /* border-spacing vertical (o segundo valor) */
@@ -299,6 +301,7 @@ typedef struct box {
     struct img *bgim, *maskim;    /* imagens de background-image e mask-image (cache do documento) */                    /* float: 1 esquerda, 2 direita */
     int sx, sy;
 } box_t;
+void box_translation(box_t *b, int *dx, int *dy);   /* translação de transform/translate da caixa (px) */
 
 /* ============================================================ documento */
 typedef struct doc {

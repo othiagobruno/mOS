@@ -21,7 +21,8 @@ enum {
     P_GRID, P_GRID_TEMPLATE, P_GRID_TCOLS, P_GRID_TROWS, P_GRID_TAREAS, P_GRID_AUTO_ROWS, P_GRID_AUTO_COLS, P_GRID_AUTO_FLOW,
     P_GRID_AREA, P_GRID_COLUMN, P_GRID_ROW, P_GRID_CS, P_GRID_CE, P_GRID_RS, P_GRID_RE,
     P_JUSTIFY_ITEMS, P_JUSTIFY_SELF, P_PLACE_ITEMS, P_PLACE_SELF, P_PLACE_CONTENT, P_CONTENT,
-    P_COUNTER_RESET, P_COUNTER_INCREMENT, P_COUNTER_SET, P_DIRECTION,
+    P_COUNTER_RESET, P_COUNTER_INCREMENT, P_COUNTER_SET, P_DIRECTION, P_TRANSFORM, P_TRANSLATE,
+    P_OVERFLOW_X, P_OVERFLOW_Y,
     P_COUNT
 };
 static const char *prop_names[P_COUNT] = {
@@ -43,7 +44,8 @@ static const char *prop_names[P_COUNT] = {
     "grid", "grid-template", "grid-template-columns", "grid-template-rows", "grid-template-areas", "grid-auto-rows", "grid-auto-columns",
     "grid-auto-flow", "grid-area", "grid-column", "grid-row", "grid-column-start", "grid-column-end", "grid-row-start", "grid-row-end",
     "justify-items", "justify-self", "place-items", "place-self", "place-content", "content",
-    "counter-reset", "counter-increment", "counter-set", "direction",
+    "counter-reset", "counter-increment", "counter-set", "direction", "transform", "translate",
+    "overflow-x", "overflow-y",
 };
 
 static int prop_lookup(const char *n) {
@@ -814,6 +816,9 @@ static int parse_decls(arena_t *a, const char *p, const char *e, decl_t **out) {
         }
         if (!prop) {
             if (!strcmp(name, "-webkit-box-shadow")) prop = P_BOX_SHADOW;
+            else if (!strcmp(name, "-webkit-transform")) prop = P_TRANSFORM;
+            else if (!strcmp(name, "overflow-x")) prop = P_OVERFLOW_X;
+            else if (!strcmp(name, "overflow-y")) prop = P_OVERFLOW_Y;
             else if (!strcmp(name, "grid-gap")) prop = P_GAP;
             else if (!strcmp(name, "grid-row-gap")) prop = P_ROW_GAP;
             else if (!strcmp(name, "grid-column-gap")) prop = P_COLUMN_GAP;
@@ -1748,6 +1753,7 @@ typedef struct {
     int position;   /* 0 static, 1 relative, 2 absolute, 3 fixed */
     float left, top;
     bool has_left, has_top, overflow_hidden, overflow_any, opacity0, column, flex, grid, sticky;
+    u8 ov[2];              /* overflow por eixo (x, y): 0 visible, 1 hidden/clip, 2 auto/scroll */
     u8 flt;
     bool set_align, set_color;
     const char *content;    /* valor de content (só usado nos pseudo-elementos) */
@@ -2254,6 +2260,105 @@ static void flex_short(style_t *st, const char *v, lctx_t *c) {
     st->basis = b;
 }
 
+/* ============================================================ transform e translate (CSS Transforms 1 e 2)
+ * Só a translação entra na pintura e no clique: translate(), translateX/Y/3d(), matrix() e matrix3d() somam o
+ * deslocamento; rotate, scale e skew não mudam a geometria aqui. % é da caixa de borda do próprio elemento. */
+static void len_add(len_t *a, len_t b) {
+    if (b.u == U_PCT) {
+        float apx = a->u == U_PCT ? a->px : a->v;
+        float apc = a->u == U_PCT ? a->v : 0;
+        a->u = U_PCT; a->v = apc + b.v; a->px = apx + b.px;
+    } else if (a->u == U_PCT) a->px += b.v;
+    else { a->u = U_PX; a->v += b.v; }
+}
+static bool tr_len(const char *s, const char *e, lctx_t *c, len_t *out) {
+    char t[96];
+    while (s < e && isspace((u8)*s)) s++;
+    while (e > s && isspace((u8)e[-1])) e--;
+    int n = (int)(e - s);
+    if (n <= 0 || n >= (int)sizeof t) return false;
+    memcpy(t, s, (usize)n);
+    t[n] = 0;
+    if (!strcmp(t, "0")) { out->u = U_PX; out->v = 0; out->px = 0; return true; }
+    return parse_len(t, c, out, true) && (out->u == U_PX || out->u == U_PCT);
+}
+/* próximo argumento até a vírgula (ou espaço, sem vírgulas) fora de parênteses */
+static const char *tr_arg(const char *p, const char *e, bool spaces) {
+    int lvl = 0;
+    for (; p < e; p++) {
+        if (*p == '(') lvl++;
+        else if (*p == ')') lvl--;
+        else if (!lvl && (*p == ',' || (spaces && isspace((u8)*p)))) break;
+    }
+    return p;
+}
+static void transform_decl(style_t *st, const char *v, lctx_t *c, int which) {
+    len_t x = {0, U_PX, 0}, y = {0, U_PX, 0};
+    bool any = false;
+    st->tr_x[which] = x; st->tr_y[which] = y;
+    st->has_tr &= (u8)~(1u << which);
+    const char *p = v, *e = v + strlen(v);
+    while (p < e && isspace((u8)*p)) p++;
+    if (!strncasecmp(p, "none", 4)) return;
+    if (which) {   /* translate: x [y [z]] */
+        const char *q = tr_arg(p, e, true);
+        if (!tr_len(p, q, c, &x)) return;
+        while (q < e && isspace((u8)*q)) q++;
+        if (q < e) { const char *r = tr_arg(q, e, true); if (!tr_len(q, r, c, &y)) return; }
+        any = true;
+    } else {
+        while (p < e) {
+            while (p < e && (isspace((u8)*p) || *p == ',')) p++;
+            const char *ns = p;
+            while (p < e && *p != '(' && !isspace((u8)*p)) p++;
+            if (p >= e || *p != '(') break;
+            char fn[20];
+            int fl = (int)(p - ns);
+            if (fl <= 0 || fl >= (int)sizeof fn) return;
+            for (int i = 0; i < fl; i++) fn[i] = (char)tolower((u8)ns[i]);
+            fn[fl] = 0;
+            const char *as = ++p;
+            int lvl = 1;
+            while (p < e && lvl) { if (*p == '(') lvl++; else if (*p == ')') lvl--; if (lvl) p++; }
+            const char *ae = p;
+            if (p < e) p++;
+            const char *args[16];
+            const char *arge[16];
+            int na = 0;
+            bool commas = false;
+            for (const char *q = as; q < ae && !commas; q++) commas = *q == ',';
+            for (const char *q = as; q < ae && na < 16;) {
+                while (q < ae && isspace((u8)*q)) q++;
+                if (q >= ae) break;
+                const char *r = tr_arg(q, ae, !commas);
+                args[na] = q; arge[na] = r; na++;
+                q = r < ae ? r + 1 : r;
+            }
+            len_t a, b;
+            if (!strcmp(fn, "translate") || !strcmp(fn, "translate3d")) {
+                if (na >= 1 && tr_len(args[0], arge[0], c, &a)) { len_add(&x, a); any = true; }
+                if (na >= 2 && tr_len(args[1], arge[1], c, &b)) { len_add(&y, b); any = true; }
+            } else if (!strcmp(fn, "translatex")) {
+                if (na >= 1 && tr_len(args[0], arge[0], c, &a)) { len_add(&x, a); any = true; }
+            } else if (!strcmp(fn, "translatey")) {
+                if (na >= 1 && tr_len(args[0], arge[0], c, &a)) { len_add(&y, a); any = true; }
+            } else if (!strcmp(fn, "matrix") || !strcmp(fn, "matrix3d")) {
+                int ix = fn[6] ? 12 : 4;
+                if (na > ix + 1) {
+                    const char *q = args[ix]; bool ok1, ok2;
+                    float ex = parse_num(&q, &ok1);
+                    q = args[ix + 1];
+                    float ey = parse_num(&q, &ok2);
+                    if (ok1 && ok2) { x.v += ex; y.v += ey; if (x.u == U_PCT) x.px += ex, x.v -= ex; if (y.u == U_PCT) y.px += ey, y.v -= ey; any = true; }
+                }
+            }
+        }
+    }
+    if (!any || (x.v == 0 && y.v == 0 && x.px == 0 && y.px == 0)) return;
+    st->tr_x[which] = x; st->tr_y[which] = y;
+    st->has_tr |= (u8)(1u << which);
+}
+
 /* ============================================================ box-shadow
  * Guarda a primeira sombra externa da lista: <dx> <dy> [blur] [spread] e a cor (currentcolor sem cor). */
 static void box_shadow(style_t *st, const char *v, lctx_t *c) {
@@ -2512,10 +2617,27 @@ static void apply_decl(style_t *st, const style_t *ps, int prop, const char *v, 
         for (int i = 0; i < 4; i++) st->inset[i] = o[i];
         break;
     }
-    case P_OVERFLOW:
-        x->overflow_hidden = !strcasecmp(v, "hidden") || !strcasecmp(v, "clip");
-        x->overflow_any = x->overflow_hidden || !strcasecmp(v, "scroll") || !strcasecmp(v, "auto");
+    case P_OVERFLOW: case P_OVERFLOW_X: case P_OVERFLOW_Y: {
+        /* overflow (um ou dois valores: x y), overflow-x e overflow-y; qualquer eixo que não seja visible recorta */
+        char w0[16] = {0}, w1[16] = {0};
+        const char *q = v;
+        for (int k = 0; k < 2; k++) {
+            while (*q && isspace((u8)*q)) q++;
+            int n = 0;
+            char *w = k ? w1 : w0;
+            while (*q && !isspace((u8)*q) && n < 15) w[n++] = (char)tolower((u8)*q++);
+            w[n] = 0;
+        }
+        if (!w1[0]) memcpy(w1, w0, sizeof w1);
+        u8 a0 = !strcmp(w0, "hidden") || !strcmp(w0, "clip") ? 1 : !strcmp(w0, "auto") || !strcmp(w0, "scroll") || !strcmp(w0, "overlay") ? 2 : 0;
+        u8 a1 = !strcmp(w1, "hidden") || !strcmp(w1, "clip") ? 1 : !strcmp(w1, "auto") || !strcmp(w1, "scroll") || !strcmp(w1, "overlay") ? 2 : 0;
+        if (prop != P_OVERFLOW_Y) x->ov[0] = a0;
+        if (prop != P_OVERFLOW_X) x->ov[1] = prop == P_OVERFLOW ? a1 : a0;
+        x->overflow_hidden = x->ov[0] == 1 && x->ov[1] == 1;
+        x->overflow_any = x->ov[0] || x->ov[1];
         break;
+    }
+    case P_TRANSFORM: case P_TRANSLATE: transform_decl(st, v, c, prop == P_TRANSLATE); break;
     case P_OPACITY: { const char *p = v; bool ok; float o = parse_num(&p, &ok); x->opacity0 = ok && o < 0.05f; break; }
     case P_FLOAT:
         x->flt = !strcasecmp(v, "left") || !strcasecmp(v, "inline-start") ? 1 : !strcasecmp(v, "right") || !strcasecmp(v, "inline-end") ? 2 : 0;
@@ -2799,7 +2921,8 @@ static const char *unset_value(int prop) {
     case P_MAX_WIDTH: case P_MAX_HEIGHT: return "none";
     case P_VERTICAL_ALIGN: return "baseline";
     case P_POSITION: return "static";
-    case P_OVERFLOW: return "visible";
+    case P_OVERFLOW: case P_OVERFLOW_X: case P_OVERFLOW_Y: return "visible";
+    case P_TRANSFORM: case P_TRANSLATE: return "none";
     case P_OPACITY: return "1";
     case P_FLEX_DIRECTION: return "row";
     case P_BOX_SIZING: return "content-box";
@@ -2978,6 +3101,7 @@ static void presentational(sctx_t *S, node_t *n, style_t *st, const style_t *ps,
 
 static void reset_noninherited(style_t *st) {
     st->display = D_INLINE;
+    st->has_tr = 0;
     st->contents = 0;
     st->bg = 0;
     st->grad_top = st->grad_bot = 0;
