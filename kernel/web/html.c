@@ -631,8 +631,20 @@ static void parse(parser_t *P) {
                 if (tag == T_STYLE || tag == T_XMP || tag == T_PLAINTEXT || tag == T_SCRIPT) {
                     const char *cs = p;
                     if (tag != T_STYLE && cs < ce && *cs == '\n') cs++;
-                    t->text = arena_strndup(&P->d->arena, cs, (int)(ce - cs));
-                    t->len = (int)(ce - cs);
+                    if (P->xhtml && tag == T_SCRIPT) {
+                        /* XHTML: a seção <![CDATA[ ... ]]> é texto, sem os marcadores */
+                        P->tmp.len = 0;
+                        for (const char *q = cs; q < ce;) {
+                            if (ce - q >= 9 && !memcmp(q, "<![CDATA[", 9)) { q += 9; continue; }
+                            if (ce - q >= 3 && !memcmp(q, "]]>", 3)) { q += 3; continue; }
+                            sb_putc(&P->tmp, *q++);
+                        }
+                        t->text = arena_strndup(&P->d->arena, P->tmp.p ? P->tmp.p : "", P->tmp.len);
+                        t->len = P->tmp.len;
+                    } else {
+                        t->text = arena_strndup(&P->d->arena, cs, (int)(ce - cs));
+                        t->len = (int)(ce - cs);
+                    }
                 } else {
                     P->tmp.len = 0;
                     const char *cs = p;
