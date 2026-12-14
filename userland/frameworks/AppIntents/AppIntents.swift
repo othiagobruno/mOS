@@ -554,6 +554,8 @@ public final class IntentParameter<Value>: @unchecked Sendable where Value: _Int
     final var _displayName: Bool.IntentDisplayName?
     /// as opções de cada tipo (inputOptions do texto, controlStyle dos números, tipos aceitos do arquivo)
     final var _extra: Any?
+    /// as opções do @Parameter que o macOS guarda para a Siri e o Atalhos (AppIntentsOnda9Base.swift)
+    final var _mosOnda9 = _MosExtrasParametro()
 
     init(title: LocalizedStringResource, description: LocalizedStringResource?, defaultValue: Value.UnwrappedType?) {
         self.title = title
@@ -712,6 +714,8 @@ extension IntentParameter: AnyIntentValue {}
 public final class EntityProperty<Value>: AnyIntentValue, @unchecked Sendable where Value: _IntentValue, Value: Sendable {
     final var _title: LocalizedStringResource
     final var _value: Value?
+    /// identificador, chave do Spotlight e leitor da propriedade (AppIntentsOnda9Base.swift)
+    final var _mosOnda9 = _MosExtrasPropriedade<Value>()
     public final var title: LocalizedStringResource {
         get { _title }
         set { _title = newValue }
