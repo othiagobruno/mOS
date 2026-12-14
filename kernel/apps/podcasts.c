@@ -216,7 +216,7 @@ static void show_load_cache(show_t *s) {
     snprintf(n, sizeof n, "%s.xml", s->id);
     char *x = kit_read(sub_path("feeds", n, p, sizeof p), NULL);
     if (x) {
-        pod_feed_t f;
+        static pod_feed_t f;   /* ~3 KiB: fora da pilha */
         if (pod_rss_parse(x, &f)) { pod_feed_free(&s->f); s->f = f; }
         else pod_feed_free(&f);
         kfree(x);
@@ -288,7 +288,7 @@ static void feed_done(int i, int st) {
         if (x) {
             memcpy(x, r->body, r->body_len);
             x[r->body_len] = 0;
-            pod_feed_t f;
+            static pod_feed_t f;   /* ~3 KiB: fora da pilha */
             if (pod_rss_parse(x, &f)) {
                 ok = true;
                 /* episódios mais novos que o último visto */
@@ -573,7 +573,7 @@ static void pl_head(vnode_t *v) {
     i64 r = vfs_read_at(v, PL.audio0, PL.buf, PLBUF);
     PL.dur = 0;
     if (r <= 0) return;
-    mp3dec_t d;
+    static mp3dec_t d;     /* ~6,5 KiB: fora da pilha */
     mp3dec_frame_info_t info;
     mp3dec_init(&d);
     mp3dec_decode_frame(&d, PL.buf, (int)r, NULL, &info);
