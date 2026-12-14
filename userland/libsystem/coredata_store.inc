@@ -538,7 +538,11 @@ static unsigned long *cd_fetch(cd_store *s, const char *entity, const char *pk, 
         sqlite3_stmt *st = 0;
         unsigned long *ids;
         unsigned cap = 8, k = 0, seen = 0;
-        if (sqlite3_prepare_v2(s->db, "SELECT id FROM mos_object WHERE deleted=0 ORDER BY id", -1, &st, 0) != SQLITE_OK) return 0;
+        /* a entidade vai no WHERE: uma consulta só, em vez de um SELECT por linha */
+        if (entity && entity[0]) {
+            if (sqlite3_prepare_v2(s->db, "SELECT id FROM mos_object WHERE deleted=0 AND entity=? ORDER BY id", -1, &st, 0) != SQLITE_OK) return 0;
+            sqlite3_bind_text(st, 1, entity, -1, SQLITE_TRANSIENT);
+        } else if (sqlite3_prepare_v2(s->db, "SELECT id FROM mos_object WHERE deleted=0 ORDER BY id", -1, &st, 0) != SQLITE_OK) return 0;
         ids = (unsigned long *)malloc(cap * sizeof *ids);
         if (!ids) { sqlite3_finalize(st); return 0; }
         while (sqlite3_step(st) == SQLITE_ROW) {
@@ -548,10 +552,6 @@ static unsigned long *cd_fetch(cd_store *s, const char *entity, const char *pk, 
             int kind;
             long long iv = 0;
             double dv = 0;
-            if (entity && entity[0]) {
-                const char *en = cd_entity_of(s, id);
-                if (!en || strcmp(en, entity) != 0) continue;
-            }
             if (pk) {
                 kind = cd_sql_kind(s, id, pk, &iv, &dv, 1);
                 if (kind == 1) got = s->scratch;
@@ -611,6 +611,16 @@ static void cd_mkdir_parent(const char *path) {
     while (*p == '/') p++;
     for (; *p; p++)
         if (*p == '/') { *p = 0; mkdir(b, 0755); *p = '/'; }
+}
+
+/* transação em volta do -save: do contexto (as gravações do SQLite deixam de ser uma por comando) */
+static int cd_begin(cd_store *s) {
+    if (!s || !s->db) return 0;
+    return sqlite3_exec(s->db, "BEGIN", 0, 0, 0) == SQLITE_OK ? 0 : -1;
+}
+static int cd_commit(cd_store *s, int ok) {
+    if (!s || !s->db) return 0;
+    return sqlite3_exec(s->db, ok ? "COMMIT" : "ROLLBACK", 0, 0, 0) == SQLITE_OK ? 0 : -1;
 }
 
 static int cd_save(cd_store *s) {

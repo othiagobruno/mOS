@@ -609,6 +609,8 @@ else
 fi
 echo "==> libcompression contra o /usr/lib/libcompression.dylib (teste de host, só no macOS)"
 ht "$MOS_TOOLS/compression_mac_test.sh" ht_bash "$OUT/compression-mac-test"
+echo "==> CoreData.framework contra o Core Data do macOS (teste de host, só no macOS)"
+ht "$MOS_TOOLS/coredata_dylib_hosttest.sh" ht_bash "$OUT/coredata-dylib-hosttest"
 echo "==> libm (musl 1.2.5, MIT; teste de host contra a glibc)"
 bash "$MOS_TOOLS/build-libm-musl.sh" "$ZIG" x86_64 "$OUT/libm-x86" "$JOBS"
 mapfile -t LIBM_OBJS < "$OUT/libm-x86/objs.txt"

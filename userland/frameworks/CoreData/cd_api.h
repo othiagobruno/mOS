@@ -7,6 +7,9 @@ cd_store *moscd_open_file(const char *path);
 cd_store *moscd_open_memory(void);
 void moscd_close(cd_store *s);
 int moscd_save(cd_store *s);
+/* transação em volta do -save: (SQLite); na loja de memória não fazem nada */
+int moscd_begin(cd_store *s);
+int moscd_commit(cd_store *s, int ok);
 unsigned long moscd_insert(cd_store *s, const char *entity);
 void moscd_delete(cd_store *s, unsigned long id);
 int moscd_set_str(cd_store *s, unsigned long id, const char *key, const char *val);

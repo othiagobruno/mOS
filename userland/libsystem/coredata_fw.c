@@ -31,11 +31,11 @@ CDSTR(NSMigratePersistentStoresAutomaticallyOption, "NSMigratePersistentStoresAu
 CDSTR(NSReadOnlyPersistentStoreOption, "NSReadOnlyPersistentStoreOption")
 CDSTR(NSPersistentStoreFileProtectionKey, "NSPersistentStoreFileProtectionKey")
 CDSTR(NSSQLitePragmasOption, "NSSQLitePragmasOption")
-CDSTR(NSManagedObjectContextDidSaveNotification, "NSManagedObjectContextDidSaveNotification")
+CDSTR(NSManagedObjectContextDidSaveNotification, "NSManagingContextDidSaveChangesNotification")
 CDSTR(NSInsertedObjectsKey, "inserted")
 CDSTR(NSUpdatedObjectsKey, "updated")
 CDSTR(NSDeletedObjectsKey, "deleted")
-CDSTR(NSManagedObjectContextObjectsDidChangeNotification, "NSManagedObjectContextObjectsDidChangeNotification")
+CDSTR(NSManagedObjectContextObjectsDidChangeNotification, "NSObjectsChangedInManagingContextNotification")
 
 /* A metaclasse também é exportada: uma subclasse Swift/ObjC de NSManagedObject
  * no app liga OBJC_METACLASS_$_NSManagedObject como superclasse da sua metaclasse. */
@@ -554,6 +554,8 @@ cd_store *moscd_open_file(const char *path) { return cd_open_file(path); }
 cd_store *moscd_open_memory(void) { return cd_open_memory(); }
 void moscd_close(cd_store *s) { cd_close(s); }
 int moscd_save(cd_store *s) { return cd_save(s); }
+int moscd_begin(cd_store *s) { return cd_begin(s); }
+int moscd_commit(cd_store *s, int ok) { return cd_commit(s, ok); }
 unsigned long moscd_insert(cd_store *s, const char *entity) { return cd_insert(s, entity); }
 void moscd_delete(cd_store *s, unsigned long id) { cd_delete(s, id); }
 int moscd_set_str(cd_store *s, unsigned long id, const char *key, const char *val) { return cd_set_str(s, id, key, val); }
