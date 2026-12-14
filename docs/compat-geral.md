@@ -528,6 +528,25 @@ pede ao sistema. Quando estiver, todo app Electron (e o Chrome, e qualquer app c
    display, NSAccessibility.
 6. Os arquivos `electron_compat.c`, `appkit_electron.c` e `chrome.c` se desfazem nas frentes acima.
 
+**Medido em 14 dez. 2026 (QEMU/TCG no Mac, harness `tools/mosctl.py`, VS Code 1.145.3 `darwin-arm64`, só arm64,
+pelo tradutor):**
+
+- O carregador recusava o app ("Electron Framework.framework: arquitetura arm64 não suportada (o processo é x86_64)").
+  O `ls_cur` global do `macho.c` era trocado no meio do link: ler o framework de 196 MB solta a trava grande, e a
+  `SYS_DYLD` de outro processo x86_64 punha a arquitetura dele. Agora `link_add` e `resolve` usam `K->arch` e a
+  `SYS_DYLD` devolve o valor anterior (dentro do `1d7bae33`). Depois disso o `Electron Framework` (189 MiB, compartilhado)
+  e o `a64rt` carregam e o processo `Code` inicia.
+- Com a VM de 512 MiB do harness o framework não é lido ("dfs: sem memória para Electron Framework"); o teste usa
+  `boot --mem 4096 --smp 2`.
+- **Com o JIT** (padrão) o `Code` morre com SIGTRAP: `brk #0` em `Electron Framework+0xEAC368`, o CHECK do índice de
+  balde do PartitionAlloc (tamanho em `[x20+0x10]` passa do limite). **Com o interpretador** (`/Sistema/Biblioteca/a64/
+  interpretador` na ESP) o mesmo app passa desse ponto e lê `main.js`, `mainImpl.js` e `locale.pak`: o erro é do JIT.
+  O trecho isolado (`tools/a64tests/jit_bucket_clz_ror.c`, `9f0fff6a`) bate nos dois motores no host, então o valor
+  errado vem de antes. Repassado à frente do tradutor; não corrigido.
+- Na rodada com o interpretador o NVMe da VM expirou um comando ("leitura lba 337048 falhou") e o app caiu sem os
+  arquivos. Pendência à parte (kernel/dev).
+- Janela do VS Code na tela: **não** nesta rodada.
+
 ### A. AppKit, Foundation e os frameworks ObjC
 
 1. **A1. Métrica de métodos** (ver C2) antes de mais código, para saber o que falta dentro de cada classe.
