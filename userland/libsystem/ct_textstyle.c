@@ -124,17 +124,20 @@ static double category_scale(id cat) {
     return 1;
 }
 
+id objc_autorelease(id o);
 static id number(id d, const void *key) { return d ? MSG(id, d, "objectForKey:", (id)key) : 0; }
 static double num_d(id n, double def) { return n ? MSG0(double, n, "doubleValue") : def; }
 
 /* descritor da fonte do sistema com tamanho, peso e os atributos extras (que vencem) */
+/* os valores entram autoreleased: o dicionário faz o próprio retain (com +1, cada descritor, pedido a cada desenho de
+ * texto pelo CTFontGetWeight, deixava a string e os números vivos para sempre) */
 static id system_descriptor(double size, double weight, id extra, id style) {
     id d = MSG0(id, cls("NSMutableDictionary"), "dictionary");
-    MSG(void, d, "setObject:forKey:", cx_str(".AppleSystemUIFont"), (id)kCTFontNameAttribute);
-    MSG(void, d, "setObject:forKey:", cx_num_d(size), (id)kCTFontSizeAttribute);
+    MSG(void, d, "setObject:forKey:", objc_autorelease(cx_str(".AppleSystemUIFont")), (id)kCTFontNameAttribute);
+    MSG(void, d, "setObject:forKey:", objc_autorelease(cx_num_d(size)), (id)kCTFontSizeAttribute);
     id traits = MSG0(id, cls("NSMutableDictionary"), "dictionary");
-    MSG(void, traits, "setObject:forKey:", cx_num_d(weight), (id)kCTFontWeightTrait);
-    MSG(void, traits, "setObject:forKey:", cx_num_i(weight >= 0.3 ? 2 : 0), (id)kCTFontSymbolicTrait);   /* kCTFontBoldTrait */
+    MSG(void, traits, "setObject:forKey:", objc_autorelease(cx_num_d(weight)), (id)kCTFontWeightTrait);
+    MSG(void, traits, "setObject:forKey:", objc_autorelease(cx_num_i(weight >= 0.3 ? 2 : 0)), (id)kCTFontSymbolicTrait);   /* kCTFontBoldTrait */
     MSG(void, d, "setObject:forKey:", traits, (id)kCTFontTraitsAttribute);
     if (style) MSG(void, d, "setObject:forKey:", style, (id)kCTFontTextStyleAttribute);
     if (extra) {

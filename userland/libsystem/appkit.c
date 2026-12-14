@@ -196,8 +196,9 @@ static u32 argb(id c) {
     for (int i = 0; i < 4; i++) { double x = v[i] < 0 ? 0 : v[i] > 1 ? 1 : v[i]; o[i] = (u32)(x * 255 + 0.5); }
     return o[3] << 24 | o[0] << 16 | o[1] << 8 | o[2];
 }
-static id cl_rgb(id cls, SEL c, double r, double g, double b, double a) { (void)cls; (void)c; return cx_color(r, g, b, a); }
-static id cl_white_alpha(id cls, SEL c, double w, double a) { (void)cls; (void)c; return cx_color(w, w, w, a); }
+/* +[NSColor colorWith...]: autoreleased (+0), como no AppKit; cx_color (+1) fica para o C interno */
+static id cl_rgb(id cls, SEL c, double r, double g, double b, double a) { (void)cls; (void)c; return objc_autorelease(cx_color(r, g, b, a)); }
+static id cl_white_alpha(id cls, SEL c, double w, double a) { (void)cls; (void)c; return objc_autorelease(cx_color(w, w, w, a)); }
 static id cl_hsb(id cls, SEL c, double h, double s, double v, double a) {
     (void)cls; (void)c;
     double r = v, g = v, b = v;
@@ -208,9 +209,9 @@ static id cl_hsb(id cls, SEL c, double h, double s, double v, double a) {
         switch (i) { case 0: r = v; g = t; b = p; break; case 1: r = q; g = v; b = p; break; case 2: r = p; g = v; b = t; break;
                      case 3: r = p; g = q; b = v; break; case 4: r = t; g = p; b = v; break; default: r = v; g = p; b = q; }
     }
-    return cx_color(r, g, b, a);
+    return objc_autorelease(cx_color(r, g, b, a));
 }
-#define NAMED(fn, r, g, b, a) static id fn(id cls, SEL c) { (void)cls; (void)c; return cx_color(r, g, b, a); }
+#define NAMED(fn, r, g, b, a) static id fn(id cls, SEL c) { (void)cls; (void)c; return objc_autorelease(cx_color(r, g, b, a)); }
 NAMED(cl_black, 0, 0, 0, 1) NAMED(cl_white, 1, 1, 1, 1) NAMED(cl_red, 1, 0.23, 0.19, 1) NAMED(cl_green, 0.2, 0.78, 0.35, 1)
 NAMED(cl_blue, 0, 0.48, 1, 1) NAMED(cl_yellow, 1, 0.8, 0, 1) NAMED(cl_orange, 1, 0.58, 0, 1) NAMED(cl_purple, 0.69, 0.32, 0.87, 1)
 NAMED(cl_gray, 0.56, 0.56, 0.58, 1) NAMED(cl_lgray, 0.82, 0.82, 0.84, 1) NAMED(cl_dgray, 0.33, 0.33, 0.33, 1) NAMED(cl_clear, 0, 0, 0, 0)
@@ -279,8 +280,10 @@ static double ft_small_size(id cls, SEL c) { (void)cls; (void)c; return 11; }
 static id ft_name(id self, SEL c) {
     (void)c;
     int w = fnt(self)->weight;
-    if (w >= 32) return cx_str(fnt(self)->mono ? "JetBrainsMono-Regular" : ".AppleSystemUIFont");   /* face registrada (mono ou fonte web) */
-    return cx_str(w >= 3 ? ".AppleSystemUIFontBold" : ".AppleSystemUIFont");
+    /* getter: a string volta autoreleased (+0), como no AppKit; com +1 cada consulta ao nome (o CoreText pergunta a
+     * cada desenho de texto) vazava um NSString */
+    if (w >= 32) return objc_autorelease(cx_str(fnt(self)->mono ? "JetBrainsMono-Regular" : ".AppleSystemUIFont"));   /* face registrada (mono ou fonte web) */
+    return objc_autorelease(cx_str(w >= 3 ? ".AppleSystemUIFontBold" : ".AppleSystemUIFont"));
 }
 
 /* ================================================================ lote de comandos */
@@ -403,6 +406,12 @@ static id bp_new(void) { return MSG0(id, MSG0(id, &NSBezierPath_c, "alloc"), "in
 static id bp_rect(id cls, SEL c, NSRect r) { (void)cls; (void)c; id o = bp_new(); add_rect(pth(o), r); return o; }
 static id bp_oval(id cls, SEL c, NSRect r) { (void)cls; (void)c; id o = bp_new(); add_oval(pth(o), r); return o; }
 static id bp_rrect(id cls, SEL c, NSRect r, double rx, double ry) { (void)cls; (void)c; id o = bp_new(); add_rrect(pth(o), r, rx, ry); return o; }
+/* métodos de classe: o objeto volta autoreleased (+0), como no AppKit; as funções acima (+1) são as do C interno. Com +1,
+ * cada +[NSBezierPath bezierPath...] de um app (ou do desenho do SwiftUI, a cada quadro) ficava vivo para sempre */
+static id bp_new_cm(id cls, SEL c) { (void)cls; (void)c; return objc_autorelease(bp_new()); }
+static id bp_rect_cm(id cls, SEL c, NSRect r) { return objc_autorelease(bp_rect(cls, c, r)); }
+static id bp_oval_cm(id cls, SEL c, NSRect r) { return objc_autorelease(bp_oval(cls, c, r)); }
+static id bp_rrect_cm(id cls, SEL c, NSRect r, double rx, double ry) { return objc_autorelease(bp_rrect(cls, c, r, rx, ry)); }
 static void bp_app_rect(id self, SEL c, NSRect r) { (void)c; add_rect(pth(self), r); }
 static void bp_app_oval(id self, SEL c, NSRect r) { (void)c; add_oval(pth(self), r); }
 static void bp_app_rrect(id self, SEL c, NSRect r, double rx, double ry) { (void)c; add_rrect(pth(self), r, rx, ry); }
@@ -536,6 +545,13 @@ static void bp_copy_style(path_t *d, const path_t *s) {
     d->lw = s->lw; d->miter = s->miter; d->flat = s->flat; d->cap = s->cap; d->join = s->join; d->rule = s->rule; d->phase = s->phase;
     d->ndash = 0; d->dash = 0;
     if (s->ndash) { d->dash = malloc((size_t)s->ndash * sizeof(double)); if (d->dash) { memcpy(d->dash, s->dash, (size_t)s->ndash * sizeof(double)); d->ndash = s->ndash; } }
+}
+/* o path_t (elementos e tracejado) é do objeto: sem isto, cada NSBezierPath liberado deixava o vetor de elementos no
+ * heap — um app que desenha um símbolo a cada quadro de animação perdia ~6 MiB por 30 s */
+static void bp_dealloc(id self, SEL c) {
+    path_t *s = ST(self);
+    if (s) { bz_release(&s->e); free(s->dash); free(s); ST(self) = 0; }
+    ((void (*)(id, SEL))cx_lookup(&NSObject_c, c))(self, c);
 }
 static id bp_copy(id self, SEL c, void *zone) {
     (void)c; (void)zone;
@@ -7175,8 +7191,8 @@ void cx_appkit_init(void) {
     M(NSFont, "pointSize", ft_size); M(NSFont, "fontName", ft_name);
 
     DEF(NSBezierPath, NSObject);
-    CM(NSBezierPath, "bezierPath", bp_new); CM(NSBezierPath, "bezierPathWithRect:", bp_rect); CM(NSBezierPath, "bezierPathWithOvalInRect:", bp_oval);
-    CM(NSBezierPath, "bezierPathWithRoundedRect:xRadius:yRadius:", bp_rrect); CM(NSBezierPath, "fillRect:", bp_cfill_rect);
+    CM(NSBezierPath, "bezierPath", bp_new_cm); CM(NSBezierPath, "bezierPathWithRect:", bp_rect_cm); CM(NSBezierPath, "bezierPathWithOvalInRect:", bp_oval_cm);
+    CM(NSBezierPath, "bezierPathWithRoundedRect:xRadius:yRadius:", bp_rrect_cm); CM(NSBezierPath, "fillRect:", bp_cfill_rect);
     CM(NSBezierPath, "strokeRect:", bp_cstroke_rect); CM(NSBezierPath, "strokeLineFromPoint:toPoint:", bp_cstroke_line);
     CM(NSBezierPath, "clipRect:", bp_clip_rect); CM(NSBezierPath, "bezierPathWithCGPath:", bp_with_cgpath);
     CM(NSBezierPath, "defaultLineWidth", bp_def_lw); CM(NSBezierPath, "setDefaultLineWidth:", bp_set_def_lw);
@@ -7206,7 +7222,7 @@ void cx_appkit_init(void) {
     M(NSBezierPath, "elementAtIndex:", bp_element); M(NSBezierPath, "elementAtIndex:associatedPoints:", bp_element_pts);
     M(NSBezierPath, "setAssociatedPoints:atIndex:", bp_set_assoc); M(NSBezierPath, "containsPoint:", bp_contains);
     M(NSBezierPath, "transformUsingAffineTransform:", bp_transform); M(NSBezierPath, "bezierPathByReversingPath", bp_reversed);
-    M(NSBezierPath, "bezierPathByFlatteningPath", bp_flattened); M(NSBezierPath, "copyWithZone:", bp_copy);
+    M(NSBezierPath, "bezierPathByFlatteningPath", bp_flattened); M(NSBezierPath, "copyWithZone:", bp_copy); M(NSBezierPath, "dealloc", bp_dealloc);
     M(NSBezierPath, "CGPath", bp_cgpath); M(NSBezierPath, "setCGPath:", bp_set_cgpath);
     { cx_class_t *at = cx_class_named("NSAffineTransform"); if (at) cx_add_method(at, "transformBezierPath:", (void *)at_transform_path); }
 
