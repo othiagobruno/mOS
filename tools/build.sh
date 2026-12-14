@@ -523,7 +523,7 @@ cc -O1 -w -o "$OUT/accelerate_vimage_test" "$ROOT/tools/accelerate_vimage_test.c
 "$OUT/accelerate_vimage_test"
 echo "==> Accelerate: BLAS de referência (nível 1, s/c nível 2/3, nomes x_, x e x\$NEWLAPACK; teste de host)"
 cc -O1 -w -o "$OUT/accelerate_blas_ref_test" "$ROOT/tools/accelerate_blas_ref_test.c" \
-    "$ROOT/userland/libsystem/accelerate_blas_ref.c" "$ROOT/userland/libsystem/accelerate_blas.c" -lm
+    "$ROOT/userland/libsystem/accelerate_blasref.c" "$ROOT/userland/libsystem/accelerate_blas.c" -lm
 "$OUT/accelerate_blas_ref_test"
 echo "==> Accelerate: LinearAlgebra (la_object_t; teste de host)"
 if [ "$(uname)" = Darwin ]; then   # o accelerate_linearalgebra.c cria classes ObjC: no host, as do libobjc do macOS

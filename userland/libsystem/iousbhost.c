@@ -13,28 +13,7 @@ extern char cx_cfconst_isa[] __asm__("__CFConstantStringClassReference");
 typedef struct { void *isa; u64 flags; const char *s; u64 n; } usbh_const_t;
 #define USBH(var, text) static usbh_const_t var##_s = {cx_cfconst_isa, 0x7c8, text, sizeof(text) - 1}; const void *var = &var##_s;
 
-USBH(IOUSBHostErrorDomain, "IOUSBHostErrorDomain")
 /* casamento */
-USBH(IOUSBHostMatchingPropertyKeyVendorID, "idVendor")
-USBH(IOUSBHostMatchingPropertyKeyProductID, "idProduct")
-USBH(IOUSBHostMatchingPropertyKeyProductIDMask, "idProductMask")
-USBH(IOUSBHostMatchingPropertyKeyProductIDArray, "idProductArray")
-USBH(IOUSBHostMatchingPropertyKeyDeviceClass, "bDeviceClass")
-USBH(IOUSBHostMatchingPropertyKeyDeviceSubClass, "bDeviceSubClass")
-USBH(IOUSBHostMatchingPropertyKeyDeviceProtocol, "bDeviceProtocol")
-USBH(IOUSBHostMatchingPropertyKeyDeviceReleaseNumber, "bcdDevice")
-USBH(IOUSBHostMatchingPropertyKeyConfigurationValue, "bConfigurationValue")
-USBH(IOUSBHostMatchingPropertyKeyInterfaceClass, "bInterfaceClass")
-USBH(IOUSBHostMatchingPropertyKeyInterfaceSubClass, "bInterfaceSubClass")
-USBH(IOUSBHostMatchingPropertyKeyInterfaceProtocol, "bInterfaceProtocol")
-USBH(IOUSBHostMatchingPropertyKeyInterfaceNumber, "bInterfaceNumber")
-USBH(IOUSBHostMatchingPropertyKeySpeed, "USBSpeed")
 /* propriedades */
-USBH(IOUSBHostPropertyKeyLocationID, "locationID")
-USBH(IOUSBHostDevicePropertyKeyVendorString, "kUSBVendorString")
-USBH(IOUSBHostDevicePropertyKeySerialNumberString, "kUSBSerialNumberString")
-USBH(IOUSBHostDevicePropertyKeyContainerID, "kUSBContainerID")
-USBH(IOUSBHostDevicePropertyKeyCurrentConfiguration, "kUSBCurrentConfiguration")
-USBH(IOUSBHostInterfacePropertyKeyAlternateSetting, "bAlternateSetting")
 
 const double IOUSBHostDefaultControlCompletionTimeout = 0.0;

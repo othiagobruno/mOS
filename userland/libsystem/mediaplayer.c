@@ -27,7 +27,6 @@ typedef struct { void *isa; u64 flags; const char *s; u64 n; } mpc_t;
 SAME(MPNowPlayingInfoPropertyMediaType) SAME(MPNowPlayingInfoPropertyAssetURL) SAME(MPNowPlayingInfoPropertyChapterCount)
 SAME(MPNowPlayingInfoPropertyChapterNumber) SAME(MPNowPlayingInfoPropertyDefaultPlaybackRate) SAME(MPNowPlayingInfoPropertyPlaybackQueueCount)
 SAME(MPNowPlayingInfoPropertyPlaybackQueueIndex)
-SAME(MPNowPlayingInfoPropertyPlaybackProgress)
 
 /* comandos: o índice é o tipo usado por cx_mp_remote_command */
 enum { C_PLAY, C_PAUSE, C_STOP, C_TOGGLE, C_NEXT, C_PREV, C_RATE, C_SKIP_FWD, C_SKIP_BACK, C_POSITION, C_SEEK_FWD, C_SEEK_BACK,

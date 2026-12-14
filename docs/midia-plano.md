@@ -91,7 +91,7 @@ Feito, com onde foi verificado:
 
 | Área | O que entrou | Verificação |
 |---|---|---|
-| BLAS | `accelerate_blas_ref.c`: nível 1 em s/d/c/z (axpy, swap, copy\_, nrm2, asum, i?amax), sgemm/sgemv/strsv/strsm e as versões c, nos nomes `x_`, `x` e `x$NEWLAPACK` | `tools/accelerate_blas_ref_test.c`, 22/22 no host (macOS arm64); compila nos dois alvos do libSystem |
+| BLAS | `accelerate_blasref.c`: nível 1 em s/d/c/z (axpy, swap, copy\_, nrm2, asum, i?amax), sgemm/sgemv/strsv/strsm e as versões c, nos nomes `x_`, `x` e `x$NEWLAPACK` | `tools/accelerate_blas_ref_test.c`, 22/22 no host (macOS arm64); compila nos dois alvos do libSystem |
 | LinearAlgebra | `accelerate_linearalgebra.c`: `la_object_t` (matriz de buffer, produto, soma, diferença, escala, transposta, identidade, status, atributos) | `tools/accelerate_la_test.c`, 14/14 no host macOS (a regra de precisão do `la_matrix_to_*_buffer` conferida no Accelerate do macOS) |
 | vImage | escala ARGBFFFF e ARGB16U, Rotate90 PlanarF, ConvolveWithBias ARGB8888, Planar8 -> Planar16F, ARGBFFFF -> RGBFFF, ARGB16U -> RGB16U | `tools/accelerate_vimage_vdsp2_test.c`, 18/18 no host (junto do vDSP); `accelerate_corpus*_test.sh` seguem 24/24 e 16/16 |
 | vDSP | vsort, vlint, vintb, vfix16, vclipD, vaddi, meamgv | o mesmo teste |

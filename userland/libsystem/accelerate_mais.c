@@ -348,38 +348,9 @@ GEMV(cblas_dgemv, double)
 SYRK(cblas_ssyrk, float)
 SYRK(cblas_dsyrk, double)
 /* ordena em lugar: Order 1 crescente, -1 decrescente (inserção binária + shell: N do vDSP é pequeno ou médio) */
-void vDSP_vsort(float *c, vlen n, int order) {
-    if (order != 1 && order != -1) return;
-    for (vlen gap = n / 2; gap > 0; gap /= 2)
-        for (vlen i = gap; i < n; i++) {
-            float t = c[i];
-            vlen j = i;
-            while (j >= gap && (order == 1 ? c[j - gap] > t : c[j - gap] < t)) { c[j] = c[j - gap]; j -= gap; }
-            c[j] = t;
-        }
-}
 /* interpolação linear na tabela A pelos índices fracionários de B (M é só o tamanho nominal de A) */
-void vDSP_vlint(const float *a, const float *b, vstride ib, float *c, vstride ic, vlen n, vlen m) {
-    (void)m;
-    for (vlen i = 0; i < n; i++) {
-        float x = b[i * ib];
-        long k = (long)x;
-        float f = x - (float)k;
-        c[i * ic] = a[k] + f * (a[k + 1] - a[k]);
-    }
-}
 /* D = A + C * (B - A) */
-void vDSP_vintb(const float *a, vstride ia, const float *b, vstride ib, const float *c, float *d, vstride id, vlen n) {
-    float t = *c;
-    for (vlen i = 0; i < n; i++) d[i * id] = a[i * ia] + t * (b[i * ib] - a[i * ia]);
-}
 /* float -> short truncando para zero; fora da faixa satura (no macOS o resultado não é definido) */
-void vDSP_vfix16(const float *a, vstride ia, short *c, vstride ic, vlen n) {
-    for (vlen i = 0; i < n; i++) {
-        float v = a[i * ia];
-        c[i * ic] = v != v ? 0 : v >= 32767.0f ? 32767 : v <= -32768.0f ? -32768 : (short)v;
-    }
-}
 void vDSP_vclipD(const double *a, vstride ia, const double *lo, const double *hi, double *d, vstride id, vlen n) {
     double l = *lo, h = *hi;
     for (vlen i = 0; i < n; i++) { double v = a[i * ia]; d[i * id] = v < l ? l : v > h ? h : v; }
@@ -388,11 +359,6 @@ void vDSP_vaddi(const int *a, vstride ia, const int *b, vstride ib, int *c, vstr
     for (vlen i = 0; i < n; i++) c[i * ic] = (int)((unsigned)a[i * ia] + (unsigned)b[i * ib]);
 }
 /* média das magnitudes */
-void vDSP_meamgv(const float *a, vstride ia, float *c, vlen n) {
-    double s = 0;
-    for (vlen i = 0; i < n; i++) { float v = a[i * ia]; s += v < 0 ? -v : v; }
-    *c = n ? (float)(s / (double)n) : 0;
-}
 /* complexos: op(A)(i, j) com conjugação quando ConjTrans */
 #define CAT(T, order, tr, A, lda, r_, c_, out) do { T _v = AIDX(order, tr == 111 ? 111 : 112, A, lda, r_, c_); if (tr == 113) _v.i = -_v.i; out = _v; } while (0)
 #define CGEMV(name, T) void name(int order, int tr, int m, int n, const void *pa, const void *pA, int lda, const void *px_, int ix, const void *pb, void *py_, int iy) { \

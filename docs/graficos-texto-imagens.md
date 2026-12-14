@@ -376,7 +376,7 @@ O que entrou, por framework. "Medido" diz onde foi conferido; nada aqui rodou na
   arm64 com o `swift-frontend` do Xcode, e os 22 nomes estão no `nm` do resultado.
 - **ImageIO**: dicionário `{GPS}` do EXIF (IFD 0x8825): latitude/longitude/destino em graus decimais, `TimeStamp` em
   `HH:MM:SS`, `GPSVersion` como array, `ProcessingMethod` e `UserComment` como texto (sem o código de 8 bytes do
-  charset). ~60 tags Exif/TIFF novas. `imageio_keys.c`: as 565 chaves públicas `kCGImageProperty*`/`kCGImageMetadata*`
+  charset). ~60 tags Exif/TIFF novas. `imageio_chaves.c`: as chaves públicas `kCGImageProperty*`/`kCGImageMetadata*`
   do SDK (valor = nome sem o prefixo do grupo, com as exceções da Apple: `{MakerCanon}`, `Caption/Abstract`,
   `DestLat`...). SPI: `CGImageSourceGetTypeWithData`, `CGImageSourceSetAllowableTypes` (filtra o tipo detectado),
   `CGImageSourceDisableHardwareDecoding`/`EnableRestrictedDecoding` (aceitas, sem efeito: não há decodificador de
@@ -415,7 +415,7 @@ O que entrou, por framework. "Medido" diz onde foi conferido; nada aqui rodou na
   coerentes com as fontes do mOS: `CopyColorGlyphCoverage` NULL, `IsAppleColorEmoji` false, tamanho sbix zero,
   `CTRunGetInitialAdvance` zero, `SetCompositionLanguage` ignorado. As assinaturas dessas SPI seguem o uso no
   WebKit/Blink; não há header público para conferir.
-- **ImageKit** (`imagekit.c`): as 86 constantes NSString dos headers (`IKPictureTaker*Key`, `IKImageBrowser*`,
+- **ImageKit** (`imagekit_chaves_sdk.c`): as 86 constantes NSString dos headers (`IKPictureTaker*Key`, `IKImageBrowser*`,
   `IKFilterBrowser*`...), valor = o próprio nome. As classes continuam cascas (`classes_corpus.c`).
 
 Verificação deste passo: cada `.c` mudado compilado com as flags x86_64 freestanding do `tools/build.sh` e com as
