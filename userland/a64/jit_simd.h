@@ -1645,22 +1645,50 @@ static int s_f16x(T *t, unsigned op, int lanes, int d, int n, int m, int absr) {
     return 1;
 }
 
+/* TwoSum de Knuth em RN (addsd/subsd): xu = a + b e a = (a - (xu - bb)) + (b - bb) com bb = xu - a, ou seja,
+ * xu + a = a + b exatamente (sem overflow). Destrói a e b; usa xmm5 e xmm6. */
+static void sd_twosum(T *t, int xa, int xb, int xu) {
+    x_movdqa_ld(B, xu, XR(xa)); xop2(B, XF_F2, 0x58, xu, XR(xb));
+    x_movdqa_ld(B, 5, XR(xu)); xop2(B, XF_F2, 0x5C, 5, XR(xa));
+    x_movdqa_ld(B, 6, XR(xu)); xop2(B, XF_F2, 0x5C, 6, XR(5));
+    xop2(B, XF_F2, 0x5C, xa, XR(6)); xop2(B, XF_F2, 0x5C, xb, XR(5)); xop2(B, XF_F2, 0x58, xa, XR(xb));
+}
+/* arredondamento para ímpar sem trocar o modo do MXCSR, a partir de u = RN(x) (bits em rax) e do resto exato
+ * r = x - u (bits em rdx): r = 0 → u; u ímpar → u; u par → o outro vizinho de x, para o lado do resto (bits + 1 se
+ * r tem o sinal de u, senão bits - 1; u nunca é zero quando r não é). Devolve ecx = 1 se x é inexato. */
+static void sd_odd_rax(T *t) {
+    x_mov_rr(B, 1, XCX, XDX);
+    x_shift_ri(B, 1, S_SHL, XCX, 1);
+    x_setcc(B, CC_NE, XCX);
+    x_movzx8(B, XCX, XR(XCX));
+    a64_u8 *jexato = x_jcc32(B, CC_E);                          /* flags ainda do shl */
+    x_test_ri(B, 0, XR(XAX), 1);
+    a64_u8 *jimpar = x_jcc32(B, CC_NE);
+    x_alu_rr(B, 1, A_XOR, XDX, XAX);
+    a64_u8 *jdesce = x_jcc32(B, CC_S);
+    x_alu_ri(B, 1, A_ADD, XR(XAX), 1);
+    a64_u8 *jpronto = x_jmp32(B);
+    if (!t->b.ovf) x_patch32(jdesce, t->b.p);
+    x_alu_ri(B, 1, A_SUB, XR(XAX), 1);
+    if (!t->b.ovf) { x_patch32(jexato, t->b.p); x_patch32(jimpar, t->b.p); x_patch32(jpronto, t->b.p); }
+}
+
 /* FMADD/FMSUB/FNMADD/FNMSUB de S sem FMA3 no host (o -cpu Nehalem-v2 do qemu-mac.sh não tem). Em double o
- * produto de dois floats é exato (24 + 24 <= 53 bits) e não estoura nem fica subnormal; a soma é feita em
- * arredondamento para ímpar (RZ e o bit baixo ligado se inexata) e só então vai a float em RN. Com 53 >= 24 + 2
- * bits isso dá o mesmo resultado que um arredondamento só (Boldo e Melquiond, "Emulation of FMA and correctly
- * rounded sums: proved algorithms using rounding to odd", 2008). Os operandos são negados antes, como no
- * FPMulAdd do ARM, para o zero exato sair com o sinal do RN. IXC = PE da soma ou da conversão. FPCR fora do
- * padrão, IE/DE da soma, OE/UE da conversão e resultado minúsculo, inf ou NaN vão ao interpretador. */
-static void mx_set_rc(T *t, int mode);
-static void mx_reset(T *t);
+ * produto de dois floats é exato (24 + 24 <= 53 bits) e não estoura nem fica subnormal; a soma em double vai
+ * arredondada para ímpar e só então para float em RN. Com 53 >= 24 + 2 bits isso dá o mesmo resultado que um
+ * arredondamento só (Boldo e Melquiond, "Emulation of FMA and correctly rounded sums: proved algorithms using
+ * rounding to odd", 2008). O ímpar sai de RN(z + p) e do resto exato do TwoSum (sd_odd_rax), sem ldmxcsr: no
+ * Rosetta trocar o modo de arredondamento duas vezes custava quase o mesmo que o interpretador. Os operandos são
+ * negados antes, como no FPMulAdd do ARM, para o zero exato sair com o sinal do RN. IXC = soma inexata ou
+ * conversão inexata (o float de volta em double difere). FPCR fora do padrão, IE/DE de qualquer passo, OE/UE da
+ * conversão e resultado minúsculo, inf ou NaN vão ao interpretador. */
 static int s_fma_s_odd(T *t, a64_u32 w, int n, int d) {
     int m = (int)BITS(w, 20, 16), a = (int)BITS(w, 14, 10);
     int nega = (int)BIT(w, 21), negp = (int)(BIT(w, 21) ^ BIT(w, 15));
     fl_clobber(t);
     x_test_ri(B, 0, XM(RCPU, OFF_FPCR), 0x01C00000);           /* RMode != RN ou FZ */
     slow_if(t, CC_NE);
-    mx_set_rc(t, 3);                                            /* RZ, flags zeradas */
+    mx_clean(t);
     x_mov_rm(B, 0, XAX, VO(n));
     if (negp) x_alu_ri(B, 0, A_XOR, XR(XAX), (int32_t)0x80000000);
     x_movd_ld(B, 1, XR(XAX));
@@ -1672,42 +1700,151 @@ static int s_fma_s_odd(T *t, a64_u32 w, int n, int d) {
     if (nega) x_alu_ri(B, 0, A_XOR, XR(XAX), (int32_t)0x80000000);
     x_movd_ld(B, 0, XR(XAX));
     xop2(B, XF_F3, 0x5A, 0, XR(0));
-    xop2(B, XF_F2, 0x58, 0, XR(1));                             /* addsd em RZ */
-    xop2(B, 0, 0xAE, 3, XM(XSP, 0));                            /* stmxcsr */
-    x_mov_rm(B, 0, XCX, XM(XSP, 0));
-    mx_reset(t);                                                /* RN, flags zeradas */
-    x_test_ri(B, 0, XR(XCX), 0x1F);                             /* inf - inf, SNaN */
-    slow_if(t, CC_NE);
-    x_mov_rr(B, 0, XDX, XCX);
-    x_shift_ri(B, 0, S_SHR, XDX, 5);
-    x_alu_ri(B, 0, A_AND, XR(XDX), 1);                          /* edx = PE da soma */
-    xop2(B, XF_66 | XF_W, 0x7E, 0, XR(XAX));                    /* movq rax, xmm0 */
-    x_alu_rr(B, 1, A_OR, XAX, XDX);                             /* arredondado para ímpar */
-    xop2(B, XF_66 | XF_W, 0x6E, 0, XR(XAX));
-    xop2(B, XF_F2, 0x5A, 0, XR(0));                             /* cvtsd2ss em RN */
+    sd_twosum(t, 0, 1, 2);                                      /* xmm2 = RN(z + p), xmm0 = resto */
+    xop2(B, XF_66 | XF_W, 0x7E, 2, XR(XAX));
+    xop2(B, XF_66 | XF_W, 0x7E, 0, XR(XDX));
+    sd_odd_rax(t);                                              /* rax = soma arredondada para ímpar, ecx = inexata */
+    xop2(B, XF_66 | XF_W, 0x6E, 3, XR(XAX));
+    xop2(B, XF_F2, 0x5A, 4, XR(3));                             /* cvtsd2ss em RN */
     xop2(B, 0, 0xAE, 3, XM(XSP, 0));
-    x_test8_mi(B, XM(XSP, 0), 0x1F);
+    x_test8_mi(B, XM(XSP, 0), 0x1F);                            /* inf - inf, SNaN, denormal, OE/UE */
     slow_if(t, CC_NE);
-    x_movd_st(B, XR(XAX), 0);
-    x_mov_rr(B, 0, XCX, XAX);
-    x_shift_ri(B, 0, S_SHL, XCX, 1);                            /* tira o sinal; zero → rápido */
+    xop2(B, XF_F3, 0x5A, 5, XR(4));                             /* de volta a double: exato */
+    xop2(B, XF_66 | XF_W, 0x7E, 5, XR(XDX));
+    x_alu_rr(B, 1, A_CMP, XDX, XAX);
+    x_setcc(B, CC_NE, XDX);
+    x_movzx8(B, XDX, XR(XDX));
+    x_alu_rr(B, 0, A_OR, XCX, XDX);                             /* ecx = IXC */
+    x_movd_st(B, XR(XAX), 4);
+    x_mov_rr(B, 0, XDX, XAX);
+    x_shift_ri(B, 0, S_SHL, XDX, 1);                            /* tira o sinal; zero → rápido */
     a64_u8 *jz = x_jcc32(B, CC_E);
-    x_shift_ri(B, 0, S_SHR, XCX, 24);
-    x_alu_ri(B, 0, A_CMP, XR(XCX), 1);
+    x_shift_ri(B, 0, S_SHR, XDX, 24);
+    x_alu_ri(B, 0, A_CMP, XR(XDX), 1);
     a64_u8 *jlo = x_jcc32(B, CC_BE);
-    x_alu_ri(B, 0, A_CMP, XR(XCX), 0xFF);
+    x_alu_ri(B, 0, A_CMP, XR(XDX), 0xFF);
     a64_u8 *jhi = x_jcc32(B, CC_E);
     a64_u8 *jok = x_jmp32(B);
     if (!t->b.ovf) { x_patch32(jlo, t->b.p); x_patch32(jhi, t->b.p); }
     emit_slow_interp(t);
     if (!t->b.ovf) { x_patch32(jz, t->b.p); x_patch32(jok, t->b.p); }
-    x_mov_rm(B, 0, XCX, XM(XSP, 0));
-    x_shift_ri(B, 0, S_SHR, XCX, 5);
-    x_alu_rr(B, 0, A_OR, XCX, XDX);
-    x_alu_ri(B, 0, A_AND, XR(XCX), 1);
     x_shift_ri(B, 0, S_SHL, XCX, 4);                            /* IXC = 0x10 */
     x_alu_mr(B, 0, A_OR, XM(RCPU, OFF_FPSR), XCX);
     s_wsc_es(t, d, 0);
+    return 1;
+}
+
+/* FMADD/FMSUB/FNMADD/FNMSUB de D sem FMA3 no host. Algoritmo de Boldo e Melquiond (o mesmo artigo do de S):
+ *   (p, e)   = produto exato x*y (Dekker com a divisão de Veltkamp, C = 2^27 + 1), x*y = p + e;
+ *   (s, tl)  = soma exata z + p (TwoSum de Knuth), z + p = s + tl;
+ *   v        = tl + e em arredondamento para ímpar;
+ *   resultado = RN(s + v), igual a um arredondamento só de x*y + z (p = 53 >= 5, sem underflow nem overflow).
+ * Tudo em RN, sem ldmxcsr (trocar o modo custa mais que a conta no Rosetta): o ímpar sai de RN(tl + e) e do resto
+ * exato dele (outro TwoSum), e a inexatidão da soma final também vem do resto de um TwoSum, não do PE.
+ * x = ±n, y = m, z = ±a negados antes, como no FPMulAdd do ARM. Só vai pelo caminho rápido com n e m normais,
+ * expoentes (sem viés) de n e m até 995 (C*x não estoura), soma dos dois entre -970 (o erro do produto fica na
+ * grade de 2^-1074, sem underflow) e 1020, e o de a até 1021 (z + p não estoura); qualquer soma inexata de
+ * valores nessa grade tem módulo >= 2^-1021, então o ímpar nunca cai em subnormal. FPCR fora do padrão, flag do
+ * x86 além de PE, resultado minúsculo, inf ou NaN e o caso raro "v inexato e soma final exata" (o IXC não seria
+ * certo) vão ao interpretador. IXC = resto da soma final diferente de zero. Conferido contra o fma() do Apple M5 em 50 milhões
+ * de casos (inclusive somas no meio de dois doubles mais um resto de 2^-104), teste em tools/a64tests/jit_fmad.c. */
+static int s_fma_d_odd(T *t, a64_u32 w, int n, int d) {
+    int m = (int)BITS(w, 20, 16), a = (int)BITS(w, 14, 10);
+    int nega = (int)BIT(w, 21), negp = (int)(BIT(w, 21) ^ BIT(w, 15));
+    a64_u8 *lento[16];
+    int nl = 0;
+    fl_clobber(t);
+    x_test_ri(B, 0, XM(RCPU, OFF_FPCR), 0x01C00000);           /* RMode != RN ou FZ */
+    slow_if(t, CC_NE);
+    x_mov_rm(B, 1, XAX, VO(n));                                 /* faixas dos expoentes com viés */
+    x_mov_rr(B, 1, XCX, XAX);
+    x_shift_ri(B, 1, S_SHR, XCX, 52);
+    x_alu_ri(B, 0, A_AND, XR(XCX), 0x7FF);
+    x_alu_ri(B, 0, A_CMP, XR(XCX), 1);
+    lento[nl++] = x_jcc32(B, CC_B);
+    x_alu_ri(B, 0, A_CMP, XR(XCX), 2018);
+    lento[nl++] = x_jcc32(B, CC_A);
+    x_mov_rm(B, 1, XDX, VO(m));
+    x_shift_ri(B, 1, S_SHR, XDX, 52);
+    x_alu_ri(B, 0, A_AND, XR(XDX), 0x7FF);
+    x_alu_ri(B, 0, A_CMP, XR(XDX), 1);
+    lento[nl++] = x_jcc32(B, CC_B);
+    x_alu_ri(B, 0, A_CMP, XR(XDX), 2018);
+    lento[nl++] = x_jcc32(B, CC_A);
+    x_alu_rr(B, 0, A_ADD, XCX, XDX);
+    x_alu_ri(B, 0, A_CMP, XR(XCX), 1076);
+    lento[nl++] = x_jcc32(B, CC_B);
+    x_alu_ri(B, 0, A_CMP, XR(XCX), 3066);
+    lento[nl++] = x_jcc32(B, CC_A);
+    x_mov_rm(B, 1, XDX, VO(a));
+    x_shift_ri(B, 1, S_SHR, XDX, 52);
+    x_alu_ri(B, 0, A_AND, XR(XDX), 0x7FF);
+    x_alu_ri(B, 0, A_CMP, XR(XDX), 2044);
+    lento[nl++] = x_jcc32(B, CC_A);
+    x_mov_ri(B, XCX, 0x8000000000000000ull);
+    if (negp) x_alu_rr(B, 1, A_XOR, XAX, XCX);
+    xop2(B, XF_66 | XF_W, 0x6E, 1, XR(XAX));                    /* xmm1 = x */
+    x_movq_ld(B, 2, VO(m));                                     /* xmm2 = y */
+    x_mov_rm(B, 1, XAX, VO(a));
+    if (nega) x_alu_rr(B, 1, A_XOR, XAX, XCX);
+    xop2(B, XF_66 | XF_W, 0x6E, 3, XR(XAX));                    /* xmm3 = z */
+    mx_clean(t);                                                /* RN; IE..UE limpas (PE pode sobrar) */
+    x_movdqa_ld(B, 0, XR(1));
+    xop2(B, XF_F2, 0x59, 0, XR(2));                             /* xmm0 = p = x*y */
+    x_mov_ri(B, XAX, 0x41A0000002000000ull);                    /* 2^27 + 1 */
+    for (int k = 0; k < 2; k++) {                               /* x → (xmm4, xmm5), y → (xmm6, xmm7) */
+        int src = k ? 2 : 1, hi = k ? 6 : 4, lo = k ? 7 : 5;
+        xop2(B, XF_66 | XF_W, 0x6E, hi, XR(XAX));
+        xop2(B, XF_F2, 0x59, hi, XR(src));                      /* g = C*src */
+        x_movdqa_ld(B, lo, XR(hi));
+        xop2(B, XF_F2, 0x5C, lo, XR(src));                      /* g - src */
+        xop2(B, XF_F2, 0x5C, hi, XR(lo));                       /* hi = g - (g - src) */
+        x_movdqa_ld(B, lo, XR(src));
+        xop2(B, XF_F2, 0x5C, lo, XR(hi));                       /* lo = src - hi */
+    }
+    x_movdqa_ld(B, 1, XR(4));
+    xop2(B, XF_F2, 0x59, 1, XR(6));                             /* xh*yh */
+    xop2(B, XF_F2, 0x5C, 1, XR(0));                             /* - p */
+    x_movdqa_ld(B, 2, XR(4));
+    xop2(B, XF_F2, 0x59, 2, XR(7));
+    xop2(B, XF_F2, 0x58, 1, XR(2));                             /* + xh*yl */
+    x_movdqa_ld(B, 2, XR(5));
+    xop2(B, XF_F2, 0x59, 2, XR(6));
+    xop2(B, XF_F2, 0x58, 1, XR(2));                             /* + xl*yh */
+    xop2(B, XF_F2, 0x59, 5, XR(7));
+    xop2(B, XF_F2, 0x58, 1, XR(5));                             /* xmm1 = e (+ xl*yl) */
+    sd_twosum(t, 3, 0, 2);                                      /* xmm2 = s = z + p, xmm3 = tl */
+    sd_twosum(t, 3, 1, 4);                                      /* xmm4 = u = RN(tl + e), xmm3 = resto */
+    xop2(B, XF_66 | XF_W, 0x7E, 4, XR(XAX));
+    xop2(B, XF_66 | XF_W, 0x7E, 3, XR(XDX));
+    sd_odd_rax(t);                                              /* rax = v = tl + e arredondado para ímpar, ecx = inexato */
+    xop2(B, XF_66 | XF_W, 0x6E, 4, XR(XAX));                    /* xmm4 = v */
+    sd_twosum(t, 2, 4, 0);                                      /* xmm0 = resultado = RN(s + v), xmm2 = erro */
+    xop2(B, 0, 0xAE, 3, XM(XSP, 0));                            /* stmxcsr: IE DE ZE OE UE de qualquer passo */
+    x_test8_mi(B, XM(XSP, 0), 0x1F);
+    lento[nl++] = x_jcc32(B, CC_NE);
+    xop2(B, XF_66 | XF_W, 0x7E, 2, XR(XDX));
+    x_shift_ri(B, 1, S_SHL, XDX, 1);
+    x_setcc(B, CC_NE, XDX);
+    x_movzx8(B, XDX, XR(XDX));                                  /* edx = soma final inexata */
+    x_alu_rr(B, 0, A_CMP, XCX, XDX);
+    lento[nl++] = x_jcc32(B, CC_A);                             /* v inexato e soma exata */
+    xop2(B, XF_66 | XF_W, 0x7E, 0, XR(XAX));
+    x_mov_rr(B, 1, XCX, XAX);
+    x_shift_ri(B, 1, S_SHL, XCX, 1);                            /* tira o sinal; zero → rápido */
+    a64_u8 *jz = x_jcc32(B, CC_E);
+    x_shift_ri(B, 1, S_SHR, XCX, 53);
+    x_alu_ri(B, 0, A_CMP, XR(XCX), 1);
+    lento[nl++] = x_jcc32(B, CC_BE);
+    x_alu_ri(B, 0, A_CMP, XR(XCX), 0x7FF);
+    lento[nl++] = x_jcc32(B, CC_E);
+    a64_u8 *jok = x_jmp32(B);
+    if (!t->b.ovf) for (int k = 0; k < nl; k++) x_patch32(lento[k], t->b.p);
+    emit_slow_interp(t);                                        /* sai do bloco: não volta aqui */
+    if (!t->b.ovf) { x_patch32(jz, t->b.p); x_patch32(jok, t->b.p); }
+    x_shift_ri(B, 0, S_SHL, XDX, 4);                            /* IXC = 0x10 */
+    x_alu_mr(B, 0, A_OR, XM(RCPU, OFF_FPSR), XDX);
+    s_wsc_es(t, d, 1);
     return 1;
 }
 
@@ -1757,7 +1894,7 @@ static int s_fp(T *t, a64_u32 w) {
         default: return 0;
         }
     } else if ((w & 0xFF000000) == 0x1F000000) {   /* FMADD FMSUB FNMADD FNMSUB (FMA3) */
-        if (!jit_g.fma) return dbl ? 0 : s_fma_s_odd(t, w, n, d);
+        if (!jit_g.fma) return dbl ? s_fma_d_odd(t, w, n, d) : s_fma_s_odd(t, w, n, d);
         /* vfmadd231 / vfnmadd231 / vfnmsub231 / vfmsub231: a+nm, a-nm, -a-nm, -a+nm (mesmo valor
          * exato que negar os operandos antes, como o ARM faz) */
         static const unsigned fop[4] = { 0xB9, 0xBD, 0xBF, 0xBB };
