@@ -1,0 +1,7 @@
+// mOS — módulo clang subjacente do overlay Swift do Speech (../SpeechOnda7*.swift): as classes SF* do libSystem
+// (userland/libsystem/speech.c) e as classes AV* que a API Swift do Speech cita (avfaudio.c, avcapture.c,
+// slack_frameworks.c). tools/build-swift-overlays-sdk.sh passa as pastas include com -I.
+module Speech [system] [extern_c] {
+    header "Speech_mos.h"
+    export *
+}

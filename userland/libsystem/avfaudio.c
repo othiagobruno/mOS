@@ -2480,6 +2480,7 @@ void cx_avfaudio_init(void) {
     { extern void cx_avcapture_classes_init(void); cx_avcapture_classes_init(); }
     { extern void cx_sck_classes_init(void); cx_sck_classes_init(); }
     { extern void cx_speech_init(void); cx_speech_init(); }   /* Speech.framework: speech.c */   /* ScreenCaptureKit: screencapturekit.c (tamanho das instâncias) */   /* AVCapture: avcapture.c (tamanho das instâncias, antes das cascas) */
+    { extern void cx_speech_onda7_init(void); cx_speech_onda7_init(); }   /* speech_onda7.c: SFAcousticFeature, SFVoiceAnalytics, SFSpeechRecognitionMetadata, SFSpeechLanguageModel[Configuration] */
     K(&AVPlayerItem_c, &AVPlayerItem_m, "AVPlayerItem", obj, sizeof(avitem_t) - 8);
     CM(AVPlayerItem, "playerItemWithURL:", item_with_url); CM(AVPlayerItem, "playerItemWithAsset:", item_with_asset);
     M(AVPlayerItem, "initWithURL:", item_init_url); M(AVPlayerItem, "initWithAsset:", item_init_asset);

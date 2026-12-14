@@ -637,6 +637,7 @@ static bool framework_has_libsystem_fallback(const char *n) {
         "/System/Library/Frameworks/ScreenCaptureKit.framework/",
         "/System/Library/Frameworks/StoreKit.framework/",
         "/System/Library/Frameworks/HealthKit.framework/",
+        "/System/Library/Frameworks/SoundAnalysis.framework/",
         "/System/Library/Frameworks/ManagedSettings.framework/",
         "/System/Library/Frameworks/CoreHID.framework/",
         "/System/Library/Frameworks/ActivityKit.framework/",

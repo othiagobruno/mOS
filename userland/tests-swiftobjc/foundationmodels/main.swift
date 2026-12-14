@@ -17,10 +17,15 @@ case .available: check(false, "switch em availability")
 case .unavailable(let r): check(r == .deviceNotEligible, "switch em availability devolve o motivo")
 }
 
-let p = Prompt("linha um")
-check(p.description == "linha um", "Prompt(String)")
-let p2 = Prompt("a", ["b", "c"], p)
-check(p2.description == "a\nb\nc\nlinha um", "Prompt(repeat each) junta String, [String] e Prompt")
+// GeneratedContent e o JSON funcionam sem o modelo (o streaming entrega JSON parcial)
+let gc = try GeneratedContent(json: #"{"nome":"Ana","idade":30,"tags":["a","b"]}"#)
+check(gc.isComplete && (try? gc.value(String.self, forProperty: "nome")) == "Ana", "GeneratedContent(json:) lê propriedades")
+check((try? gc.value([String].self, forProperty: "tags")) == ["a", "b"], "GeneratedContent: lista de String")
+let parcial = try GeneratedContent(json: #"{"nome":"An"#)
+check(!parcial.isComplete && (try? parcial.value(String.self, forProperty: "nome")) == "An", "GeneratedContent: JSON parcial")
+let esquema = try GenerationSchema(root: DynamicGenerationSchema(name: "Pessoa", properties: [
+    .init(name: "nome", schema: .init(type: String.self))]), dependencies: [])
+check(esquema.debugDescription.contains("\"nome\""), "GenerationSchema(root:dependencies:)")
 
 let opts = GenerationOptions(sampling: .random(top: 5, seed: 7), temperature: 0.5)
 check(opts.sampling == .random(top: 5, seed: 7) && opts.sampling != .greedy, "GenerationOptions.SamplingMode")
