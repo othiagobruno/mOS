@@ -157,10 +157,16 @@ U_CAPI int32_t U_EXPORT2 uatmufmt_getListPattern(const char *locale, UATimeUnitS
                                                  UChar *result, int32_t resultCapacity, UErrorCode *status) {
     if (status == nullptr || U_FAILURE(*status)) return 0;
     if (resultCapacity < 0 || (result == nullptr && resultCapacity > 0)) { *status = U_ILLEGAL_ARGUMENT_ERROR; return 0; }
+    if (style == UATIMEUNITSTYLE_SHORTER && (unsigned)type <= (unsigned)UATIMEUNITLISTPAT_START_PIECE) {
+        // o condensado junta as unidades só com um espaço, em todas as partes da lista (medido no macOS em en_US, pt_BR,
+        // de_DE e fr_FR: "2 hr 30 min 7 sec", "2 Std. 30 Min. 7 Sek."); o CLDR não tem esse estilo
+        static const UChar sp[] = {'{', '0', '}', ' ', '{', '1', '}'};
+        return mos_copyU(sp, 7, result, resultCapacity, status);
+    }
     const char *table;
     switch (style) {
     case UATIMEUNITSTYLE_FULL: table = "unit"; break;
-    case UATIMEUNITSTYLE_ABBREVIATED: case UATIMEUNITSTYLE_SHORTER: table = "unit-short"; break;
+    case UATIMEUNITSTYLE_ABBREVIATED: table = "unit-short"; break;
     case UATIMEUNITSTYLE_NARROW: table = "unit-narrow"; break;
     default: *status = U_ILLEGAL_ARGUMENT_ERROR; return 0;
     }

@@ -587,8 +587,38 @@ Medido:
   `foundation-fi: 23/23 ok` e saída 0 (79775 blocos traduzidos pelo JIT). Com os 512 MiB padrão do harness, o app
   arm64 é recusado ("sem memória para o libSystem arm64").
 
-Não feito: o `Date.ComponentsFormatStyle` completo (o swift-foundation aberto só traz o stub com `Field`); sem ele o
-`SystemFormatStyle.DateOffset` e partes do Timer do SwiftUI ficam de fora (`FI_FICA_DE_FORA` do `build-swiftui-objc.py`).
+`Date.ComponentsFormatStyle` completo (14 dez. 2026): `userland/sdk/swift-objc/Foundation/DateComponentsFormatStyle.swift`
+toma o lugar do stub do swift-foundation, que só trazia o `Field`. Ele tem:
+
+- `Style`, com os cinco estilos;
+- `fields`, `calendar`, `locale` e `isPositive`;
+- `format(Range<Date>)` e os estáticos `components(style:fields:)` e `timeDuration`;
+- `DiscreteFormatStyle` e `Codable`.
+
+Os campos saem do `Calendar`, cada unidade do `ICUMeasurementNumberFormatter` e a lista do padrão de unidades de tempo;
+o `spellOut` usa o `UNUM_SPELLOUT`. No condensado, o `uatmufmt_getListPattern` (`mos_apple_ext.cpp`) passa a juntar
+só com espaço, e isso vale também para o `Duration.UnitsFormatStyle`.
+
+Medido:
+
+- No SDK, o tipo tem 95 exports Swift e o `libswiftFoundation` x86_64 agora tem os 95 (antes eram 40).
+- O `foundation-fi` ganhou 21 verificações (44 no total) com as respostas do Foundation do macOS: 44/44 no macOS,
+  44/44 na VM x86_64 (QEMU/TCG). Elas cobrem os estilos em en_US, pt_BR, de_DE e fr_FR, a faixa vazia, o singular, o
+  mês e o ano, o `timeDuration` posicional ("1:02:05"), as fronteiras do `discreteInput` e o Codable.
+- ICU no host (`icu_apple_ext_host.cpp`): 18/18.
+- arm64: o Foundation e o teste compilaram, mas na VM o processo arm64 trava ao criar o segundo `Locale` diferente
+  (en_US funciona, en_US de novo funciona, fr_FR fica preso). Um programa mínimo que só cria os três
+  `Locale` já trava. A medida anterior em arm64 (23/23) passava. A causa está na cadeia arm64 e foi repassada à
+  coordenação; o placar arm64 deste teste não foi medido.
+
+O que ficou diferente do macOS:
+
+- O `discreteInput(before:)` do macOS dá 2 ulps antes da fronteira e o do mOS 1. O teste confere o sentido: texto
+  diferente, a menos de 1 µs.
+- Com a ICU 74.2, o segundo abreviado em pt_BR sai "s"; o macOS 26 dá "seg". É dado do CLDR, e o teste tira o segundo
+  desse caso.
+- No `DiscreteFormatStyle`, o início da faixa fica fixo e o fim anda. O SDK não documenta qual ponta anda.
+- O `isPositive` não muda o texto.
 
 #### Rolagem do macOS 10.15 no SwiftUI (14 dez. 2026)
 

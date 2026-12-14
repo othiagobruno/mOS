@@ -52,4 +52,46 @@ confere("meses pt_BR", cal.monthSymbols.first ?? "nil", "janeiro")
 cal.timeZone = gmt
 confere("componente", String(cal.component(.weekday, from: d)), "3")
 
+// Date.ComponentsFormatStyle (o completo do overlay, DateComponentsFormatStyle.swift)
+do {
+    var cg = Calendar(identifier: .gregorian)
+    cg.timeZone = gmt
+    func faixa(_ s: TimeInterval) -> Range<Date> { d ..< d.addingTimeInterval(s) }
+    func comp(_ st: Date.ComponentsFormatStyle.Style, _ l: Locale, _ fs: Set<Date.ComponentsFormatStyle.Field>?, _ s: TimeInterval) -> String {
+        Date.ComponentsFormatStyle(style: st, locale: l, calendar: cg, fields: fs).format(faixa(s))
+    }
+    let hm: Set<Date.ComponentsFormatStyle.Field> = [.hour, .minute]
+    confere("componentes wide", comp(.wide, enUS, hm, 9000), "2 hours, 30 minutes")
+    confere("componentes abreviados", comp(.abbreviated, enUS, hm, 9000), "2 hr, 30 min")
+    confere("componentes condensados", comp(.condensedAbbreviated, enUS, hm, 9000), "2hr 30min")
+    confere("componentes estreitos", comp(.narrow, enUS, hm, 9000), "2h 30m")
+    confere("componentes por extenso", comp(.spellOut, enUS, hm, 9000), "two hours, thirty minutes")
+    confere("componentes pt_BR", comp(.wide, ptBR, hm, 9000), "2 horas e 30 minutos")
+    confere("componentes sem campos", comp(.wide, enUS, nil, 93784), "1 day, 2 hours, 3 minutes, 4 seconds")
+    confere("componentes zero", comp(.wide, enUS, hm, 0), "0 minutes")
+    confere("componentes singular", comp(.wide, enUS, hm, 60), "1 minute")
+    confere("componentes mês", comp(.wide, enUS, [.month, .day], 86400 * 40), "1 month, 10 days")
+    confere("componentes ano", comp(.abbreviated, enUS, [.year, .month, .week, .day], 86400 * 400), "1 yr, 1 mth, 4 days")
+    confere("timeDuration", Date.ComponentsFormatStyle.timeDuration.calendar(cg).locale(enUS).format(faixa(3725)), "1:02:05")
+    confere("components(style:)", faixa(7200).formatted(.components(style: .wide, fields: [.hour]).locale(enUS).calendar(cg)), "2 hours")
+    let ms = Date.ComponentsFormatStyle(style: .wide, locale: enUS, calendar: cg, fields: [.minute, .second])
+    let depois = ms.discreteInput(after: faixa(90))!
+    confere("discreteInput(after:)", "\(depois.lowerBound == d) \(depois.upperBound.timeIntervalSince(d))", "true 91.0")
+    // o macOS dá 2 ulps antes da fronteira de 90 s e o mOS 1: os dois são "o maior valor antes, com outro texto"
+    let antes = ms.discreteInput(before: faixa(90))!
+    let distancia = 90 - antes.upperBound.timeIntervalSince(d)
+    confere("discreteInput(before:)", "\(antes.lowerBound == d) \(distancia > 0 && distancia < 1e-6) \(ms.format(antes))", "true true 1 minute, 29 seconds")
+    // sem o segundo em pt_BR: o CLDR da ICU 74.2 do mOS abrevia "s" e o do macOS 26, mais novo, "seg"
+    for (id, esperado, campos) in [("pt_BR", "2h 30min", [Date.ComponentsFormatStyle.Field.hour, .minute]),
+                                   ("de_DE", "2Std. 30Min. 7Sek.", [.hour, .minute, .second]),
+                                   ("fr_FR", "2\u{202f}h 30\u{a0}min 7\u{202f}s", [.hour, .minute, .second])] {
+        confere("componentes condensados \(id)", Date.ComponentsFormatStyle(style: .condensedAbbreviated, locale: Locale(identifier: id), calendar: cg,
+                fields: Set(campos)).format(faixa(9007)), esperado)
+    }
+    confere("Duration condensado", Duration.seconds(9007).formatted(.units(allowed: [.hours, .minutes, .seconds], width: .condensedAbbreviated).locale(enUS)), "2 hr 30 min 7 sec")
+    confere("isPositive padrão", "\(ms.isPositive)", "true")
+    let volta = try! JSONDecoder().decode(Date.ComponentsFormatStyle.self, from: try! JSONEncoder().encode(ms))
+    confere("Codable", "\(volta == ms)", "true")
+}
+
 print("foundation-fi: \(ok)/\(total) ok")

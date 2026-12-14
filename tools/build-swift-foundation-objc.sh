@@ -365,8 +365,9 @@ PY
 import os, sys
 src, dst = sys.argv[1], sys.argv[2]
 # Predicate/LocalizedString.swift já entra pelo Essentials preparado (MOS_PREDICATE, acima)
+# o stub do ComponentsFormatStyle (só o Field) dá lugar ao completo do overlay (DateComponentsFormatStyle.swift)
 fora = {'String/KeyPathComparator.swift', 'String/SortDescriptor.swift', 'String/String+SortComparator.swift',
-        'Predicate/LocalizedString.swift'}
+        'Predicate/LocalizedString.swift', 'Formatting/Date/Date+ComponentsFormatStyle+Stub.swift'}
 n = 0
 for dp, dn, fn in os.walk(src):
     for f in fn:

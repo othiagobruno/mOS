@@ -48,6 +48,8 @@ int main(int argc, char **argv) {
     st = U_ZERO_ERROR; n = uatmufmt_getListPattern("pt_BR", UATIMEUNITSTYLE_FULL, UATIMEUNITLISTPAT_END_PIECE, u, 128, &st);
     printf("lista fim pt_BR: %s\n", u8(u, n));
     ok(U_SUCCESS(st) && strcmp(u8(u, n), "{0} e {1}") == 0, "uatmufmt_getListPattern unit end pt_BR");
+    st = U_ZERO_ERROR; n = uatmufmt_getListPattern("de_DE", UATIMEUNITSTYLE_SHORTER, UATIMEUNITLISTPAT_END_PIECE, u, 128, &st);
+    ok(U_SUCCESS(st) && strcmp(u8(u, n), "{0} {1}") == 0, "uatmufmt_getListPattern condensado de_DE (só espaço, como no macOS)");
 
     UAMeasureUnit mu;
     st = U_ZERO_ERROR; n = uameasfmt_getUnitsForUsage("en_US", "temperature", "weather", &mu, 1, &st);
