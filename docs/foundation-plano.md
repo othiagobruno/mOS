@@ -127,10 +127,11 @@ Cada item sai com teste de host e PR próprio. Ao fechar um, o inventário é re
 6. Codable: `JSONEncoder`/`JSONDecoder` (70) e `PropertyListEncoder`/`Decoder` com os containers keyed/unkeyed/
    single-value e as estratégias de data, dados, chave e ponto flutuante.
 7. `URL` (26), `URLComponents`, `URLQueryItem`, `URLRequest` (25), `URLResourceValues` (30), `URLError`.
-8. `NSPredicate`/`NSExpression`/`NSComparisonPredicate`/`NSCompoundPredicate` (parser do formato, avaliação, KVC)
-   e o `#Predicate` Swift (`PredicateExpressions` 98, `Predicate`, `PredicateBindings`, `PredicateError`).
-9. KVO/KVC completos (`NSKeyValueObservation`, `observe(_:options:changeHandler:)`, keyPaths compostos,
-   operadores `@sum`/`@avg`/`@count`/`@distinctUnionOfObjects`), `NSUserDefaults` com KVO por chave.
+8. Lado ObjC ✅ (ver "NSPredicate, NSExpression e KVC de coleção", abaixo): `NSPredicate`/`NSExpression`/
+   `NSComparisonPredicate`/`NSCompoundPredicate` e `NSSortDescriptor`. Falta o `#Predicate` Swift
+   (`PredicateExpressions` 98, `Predicate`, `PredicateBindings`, `PredicateError`) e os dois `NSExpression` Swift.
+9. Operadores de coleção do KVC ✅ (mesma seção). Falta KVO completo (`NSKeyValueObservation`,
+   `observe(_:options:changeHandler:)`, keyPaths compostos), `NSUserDefaults` com KVO por chave.
 10. `NSString`/`CFString` completos (UTF-16 de verdade, comparação com locale, `rangeOfString:options:`, normalização,
     transformações pelo ICU), `NSScanner` (10), `NSAttributedString`/`AttributedString` e `AttributeScopes`.
 11. `NSFileManager` (enumeração, cópia/movimento, atributos, `URLsForDirectory`), `NSFileHandle` (9), `NSTask`/`NSPipe`,
@@ -140,3 +141,48 @@ Cada item sai com teste de host e PR próprio. Ao fechar um, o inventário é re
 14. O resto do inventário (pontes `_ObjectiveCBridgeable` de `NSArray`/`NSDictionary`/`NSSet`/`NSNumber`/`NSString`,
     `_NSRange`, `KeyPathComparator`, `SortOrder`, `AsyncLineSequence`, `NSUndoManager`) até `foundation-stubs.md` zerar.
 15. Build final uma vez pela fila (`build-final.sh`), corrigir o que quebrar.
+
+## NSPredicate, NSExpression e KVC de coleção (leva de 14 dez. 2026)
+
+Entrou (commits `2e2aa383`, `7c17a725`, `cd1969cb`; o primeiro corte do núcleo foi levado por engano nos
+commits de outra sessão `92e06dee`):
+
+- Núcleo sem ObjC `userland/libsystem/fdn_pred_core.c` (+ `.h`): a gramática inteira do formato (OR < AND < NOT,
+  `&&`/`||`/`!`, cadeias do mesmo tipo achatadas como o macOS faz, `NOT NOT` some, `NONE` vira `NOT ANY`, `SOME` = `ANY`;
+  todos os operadores com `[cdnl]`, `BETWEEN`, `IN`, `CONTAINS`, `UTI-*`; aritmética `+ - * / **` com a associatividade
+  da Apple, menos unário, `[FIRST]`/`[LAST]`/`[SIZE]`/`[n]`/`["chave"]`, `SUBQUERY`, `TERNARY`, `CAST` resolvido na
+  análise, `FUNCTION`, `UNION`/`INTERSECT`/`MINUS`, agregados, `$variável`, `%@ %K %d %i %ld %lu %lld %u %f %g %s %c`,
+  as 38 funções do `_NSPredicateUtilities` e recusa das outras, `#` nas palavras reservadas do caminho); o texto de
+  `predicateFormat`/`description` como o macOS escreve; avaliação com as regras do macOS (nil × NSNull, coleções em
+  `ANY`/`ALL`, `[cd]`, inteiro × real, erros e o nome da exceção de cada um); substituição de variáveis (a que falta
+  fica e só dá erro ao avaliar); igualdade e hash.
+- `fdn_kvc_core.c`: `valueForKey:` de array (nil vira NSNull), set e ordered set (nil some), `valueForKeyPath:` com
+  `@count`, `@sum`/`@avg` em NSDecimal (o `@avg` corta os dígitos que sobram, como o macOS), `@min`/`@max`,
+  `@unionOfObjects`, `@distinctUnionOfObjects`, `@unionOfArrays`, `@distinctUnionOfArrays`, `@distinctUnionOfSets`.
+- Glue ObjC: `fdn_kvc.c` (tabela `cx_fv_ops` sobre os objetos; `NSArray`/`NSSet`/`NSOrderedSet` ganham
+  `valueForKey:`, `valueForKeyPath:` e `setValue:forKey:` — antes o `NSArray` caía no `NSObject` e não mapeava;
+  `NSObject valueForKeyPath:` passa o resto do caminho ao objeto do meio; `NSDictionary valueForKey:` com a regra do
+  `@`; `NSNull valueForKey:` devolve o NSNull), `fdn_predicate.c` (os métodos públicos das quatro classes por cima das
+  de `foundation_more.c`, inclusive `predicateWithFormat:arguments:`, `predicateWithBlock:`, os acessores de
+  `NSComparisonPredicate`/`NSCompoundPredicate` e as 16 fábricas de `NSExpression`) e `fdn_sortdesc.c`
+  (`NSSortDescriptor` com caminho de chave, seletor, comparador, `reversedSortDescriptor`, nil/NSNull primeiro).
+  Os três são chamados do fim de `cx_fdn_coll_init`.
+
+Medido:
+
+- Teste de host `tools/fdn_pred_hosttest.sh` (no `tools/build.sh` desde `cd1969cb`): 437 casos de
+  `tools/fdn_pred_casos.txt` (predicados, expressões, substituição, filtro e caminhos com operadores). No macOS o
+  oráculo `tools/fdn_pred_oraculo.m` roda os casos na Foundation do sistema e a saída tem de bater com
+  `tools/fdn_pred_esperado.txt`; o núcleo deu **437/437 iguais ao macOS** (host macOS, Darwin 27.2, clang do Xcode),
+  também sem erro com `-fsanitize=address,undefined`.
+- Os cinco `.c` novos compilam com o `zig cc -target x86_64-freestanding-none` do libSystem; `tools/libsystem-dupcheck.sh`
+  não acusa definição dupla e todos os símbolos de que eles precisam existem no `build/libSystem.mos` atual.
+
+Não executado: o glue ObjC (`fdn_kvc.c`, `fdn_predicate.c`, `fdn_sortdesc.c`) não rodou — nem na VM nem em app
+(sem build completo nesta leva); o libSystem arm64 não foi compilado; o `NSSortDescriptor` só foi conferido contra o
+macOS à mão (`compareObject:toObject:`, description, nil primeiro), sem teste automático. Ficam de fora: o
+`#Predicate` Swift, `NSExpression(forKeyPath:)` e `NSExpression(format:_:)` do overlay (os dois seguem vazios em
+`sys_zerados.c`), `UTI-CONFORMS-TO` de verdade (hoje compara por igualdade), `MATCHES` usa o
+`rangeOfString:options:` com `NSRegularExpressionSearch` do `fdn_string.c` (no teste de host o regex é o POSIX do
+host, com padrões em que os dois concordam) e o código velho de predicado em `foundation_more.c`, que ficou sem uso
+(os métodos novos valem por cima) e pode sair numa limpeza da frente.
