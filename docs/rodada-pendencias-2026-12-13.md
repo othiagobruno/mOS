@@ -75,5 +75,6 @@ definido duas vezes**. A verificação pelo cache do zig não serve para isso, p
 - **Não executado**: os testes na VM (`.autoteste`), os testes de unidade do kernel (`-DMOS_UNIT_TESTS`) e qualquer
   app de terceiros. Nenhuma frente afirma que um app abre. Os placares de símbolos ausentes de cada frente são
   medições estáticas (`machocheck`/`llvm-nm`), feitas pela frente no próprio branch.
-- O placar geral ([compat-cobertura](compat-cobertura.md), `tools/sdk-cobertura.py`) e o
-  [lacunas-por-dono](lacunas-por-dono.md) **não foram regerados** nesta rodada. Os números deles são da medição anterior.
+- O placar geral ([compat-cobertura](compat-cobertura.md), `tools/sdk-cobertura.py`) foi regerado pela frente de
+  cobertura às 23h40 de 13 dez. (build de `a4c7731a`, já com esta rodada). O [lacunas-por-dono](lacunas-por-dono.md),
+  gerado pelo `harness.py donos`, **não foi regerado**: os números dele são da medição de 17 nov.
