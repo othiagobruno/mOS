@@ -180,12 +180,6 @@ if want ImageIO; then
     mapfile -t f < <(swift_of ImageIO)
     build_mod ImageIO -- -import-underlying-module -- "${f[@]}" && link_fw ImageIO "$out/ImageIO.o"
 fi
-# ---- CoreMedia: CMTime e CMTimeRange (o overlay mora no binário do framework)
-if want CoreMedia; then
-    mapfile -t f < <(swift_of CoreMedia)
-    build_mod CoreMedia -- -import-underlying-module -- "${f[@]}" && link_fw CoreMedia "$out/CoreMedia.o"
-fi
-
 # ---- VideoToolbox e CoreLocation: por enquanto só o módulo (o __swift_FORCE_LOAD_$_swiftX que os apps importam);
 # a API C/ObjC deles é do libSystem
 if want VideoToolbox; then
@@ -204,6 +198,24 @@ if tem_foundation && [ -f "$dest/libswiftFoundation.dylib" ]; then
         mapfile -t f < <(swift_of CoreAudio)
         build_mod CoreAudio -- -import-underlying-module -- "${f[@]}" &&
             link_lib libswiftCoreAudio "$out/CoreAudio.o" "$dest/libswiftFoundation.dylib"
+    fi
+    # CoreVideo: CVReadOnlyPixelBuffer/CVMutablePixelBuffer, o pool, anexos tipados, atributos e descrições de formato
+    # sobre o C do libSystem (corevideo.c, cv_onda7.c); antes do CoreMedia e do Vision, que ligam nele
+    if want CoreVideo; then
+        mapfile -t f < <(swift_of CoreVideo)
+        build_mod CoreVideo -- -import-underlying-module -enable-experimental-feature Lifetimes -- "${f[@]}" &&
+            link_fw CoreVideo "$out/CoreVideo.o" "$dest/libswiftFoundation.dylib"
+    fi
+    # CoreMedia: CMTime/CMTimeRange, descrições de formato, amostras, anexos, erros, relógios e timebases com os timers
+    # (o overlay mora no binário do framework); importa Foundation, CoreVideo e CoreAudio, por isso mora aqui, antes
+    # de todos os que ligam no CoreMedia.dylib
+    if want CoreMedia; then
+        mapfile -t f < <(swift_of CoreMedia)
+        cmv=("$dest/libswiftFoundation.dylib")
+        [ -e "$out/CoreVideo.dylib" ] && cmv+=("$out/CoreVideo.dylib")
+        [ -e "$dest/libswiftCoreAudio.dylib" ] && cmv+=("$dest/libswiftCoreAudio.dylib")
+        build_mod CoreMedia -- -import-underlying-module -enable-experimental-feature Lifetimes -- "${f[@]}" &&
+            link_fw CoreMedia "$out/CoreMedia.o" "${cmv[@]}"
     fi
     # AppleArchive: ArchiveHeader, ArchiveByteStream/ArchiveStream e a compressão em blocos sobre o AAR do libSystem
     # (applearchive_onda11.c); a interface importa o CryptoKit, daí o -I do include dele
@@ -370,13 +382,6 @@ if tem_foundation && [ -f "$dest/libswiftFoundation.dylib" ]; then
     # -D__CLANG_TGMATH_H (Vision, RealityFoundation): quem importa o simd traria o <tgmath.h> do clang (resource-dir)
     # junto do da Apple (Darwin.C.tgmath) e os __tg_* seriam redefinidos; o tools/build-libswift-real.sh faz o mesmo
     # Vision: as structs Swift do macOS 15+ (pedidos, observações, executores) sobre as classes VN* do libSystem
-    # CoreVideo: CVReadOnlyPixelBuffer/CVMutablePixelBuffer, o pool, anexos tipados, atributos e descrições de formato
-    # sobre o C do libSystem (corevideo.c, cv_onda7.c); antes do Vision, que liga nele
-    if want CoreVideo; then
-        mapfile -t f < <(swift_of CoreVideo)
-        build_mod CoreVideo -- -import-underlying-module -enable-experimental-feature Lifetimes -- "${f[@]}" &&
-            link_fw CoreVideo "$out/CoreVideo.o" "$dest/libswiftFoundation.dylib"
-    fi
     if want Vision; then
         mapfile -t f < <(swift_of Vision)
         vi_libs=()
@@ -476,6 +481,7 @@ if tem_foundation && [ -f "$dest/libswiftFoundation.dylib" ]; then
         mapfile -t f < <(swift_of AVFoundation)
         cm=()
         [ -e "$out/CoreMedia.dylib" ] && cm=("$out/CoreMedia.dylib")
+        [ -e "$out/CoreVideo.dylib" ] && cm+=("$out/CoreVideo.dylib")
         build_mod AVFoundation -- -import-underlying-module -- "${f[@]}" &&
             link_lib libswiftAVFoundation "$out/AVFoundation.o" "${cm[@]}" "$dest/libswiftFoundation.dylib"
     fi

@@ -10,4 +10,9 @@ module AVFoundation [system] [extern_c] {
         header "AVFoundation_onda11.h"
         export *
     }
+    /* onda 12: AVAssetWriterInput e o adaptador de pixel buffer (avwriter.c), para os receptores do macOS 26 */
+    explicit module Onda12 {
+        header "AVFoundation_onda12.h"
+        export *
+    }
 }

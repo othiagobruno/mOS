@@ -266,8 +266,9 @@ extension CMTimebase {
     public var effectiveRate: Double { CMTimebaseGetEffectiveRate(self) }
 
     /// kCMTimebaseVeryLongCFTimeInterval e kCMTimebaseFarFutureCFAbsoluteTime (macros de CMSync.h): 256 anos
-    public static let veryLongTimeInterval: CFTimeInterval = 256.0 * 365.0 * 24.0 * 60.0 * 60.0
-    public static let farFuture: CFAbsoluteTime = veryLongTimeInterval
+    /// (var calculada: o static let numa extensão não emite o descritor de propriedade, que os apps importam)
+    public static var veryLongTimeInterval: CFTimeInterval { 256.0 * 365.0 * 24.0 * 60.0 * 60.0 }
+    public static var farFuture: CFAbsoluteTime { veryLongTimeInterval }
 
     public func notificationBarrier() throws { try _cmCheck(CMTimebaseNotificationBarrier(self)) }
 }
