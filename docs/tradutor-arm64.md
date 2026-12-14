@@ -649,7 +649,7 @@ Rodada de 2026-12-14, noite (frente vscode-spin; o VS Code arm64 parado sem jane
   subiu os helpers `--type=gpu-process` (pids 7 e 9) e `--type=utility` (pids 8, 10 e 11), e o pid 7 traduziu
   91.917 blocos com 5 esvaziamentos e saiu com exit(0) depois de "Exiting GPU process due to errors during
   initialization" (o ANGLE não conseguiu Metal nem OpenGL: `metallib (AIR) não executável`). **Não abriu janela.**
-- **Queda nova, fora da trava (não corrigida):** aos ~1113 s o `Code` morreu com SIGSEGV dentro do próprio runtime,
+- **Queda nova, fora da trava (corrigida depois, ver abaixo):** aos ~1113 s o `Code` morreu com SIGSEGV dentro do próprio runtime,
   em `a64_jit_invalidate+0x2bc` (`mov 0x10118(%rax),%rcx`, o `t->cpu` no laço que percorre `J.threads`), chamado de
   `a64_invalidate` depois de um `munmap` do guest (syscall 20, thread 8, pc do guest 0x400000f83234). O guest
   desmapeou 0x417898210000–0x417898234000, e essa faixa cobria o fim de um `jthr` do runtime (alocado pelo
@@ -657,6 +657,50 @@ Rodada de 2026-12-14, noite (frente vscode-spin; o VS Code arm64 parado sem jane
   dividiram a mesma faixa da área de mmap, ou o guest desmapeou além do que era seu. Não foi isolado; a troca das
   esperas não mexe em alocação, mas não há como provar que o tempo novo não a expôs. Log em
   `scratchpad/vscode-spin/serial-r4-correcao.log` (fora do repositório).
+- **Causa da queda em `a64_jit_invalidate` (2026-12-14):** o guest soltou memória que não era dele, por arredondamento.
+  O runtime e o guest dividem o cursor de mmap do kernel (`mmap_next`, passos de 4 KiB e 4 KiB de guarda depois de
+  cada faixa). O `rt_alloc` antigo pedia faixas em 4 KiB: o `jthr` (0x10140 bytes) ficou em
+  0x417898201000–0x417898212000, e a faixa seguinte do guest começou depois da guarda, em 0x417898213000, fora de
+  16 KiB. O realinhamento do cursor que o libSystem arm64 faz antes de cada `mmap` (`a64_align_cursor`, em
+  `a64page.h`) não é atômico, e uma alocação do runtime entre ele e o `mmap` deixa o guest fora de 16 KiB. Ao soltar
+  essa faixa, o `mach_vm_deallocate` do libSystem arm64 desce o início até 16 KiB e sobe o fim:
+  `[0x417898213000, +0x20000)` vira exatamente `munmap(0x417898210000, 0x24000)`, que leva as duas últimas
+  páginas do `jthr`. O kernel aceita porque a faixa é do processo. O `a64_invalidate` seguinte percorre `J.threads` e
+  cai lendo `t->cpu` (`jthr+0x10118`) do `jthr` desmapeado. As traduções da faixa liberada não têm nada a ver com
+  a queda. Valem as duas hipóteses: o guest desmapeou além do que era seu, e isso só alcançou o runtime porque as
+  faixas dele dividiam a arena com limites de 4 KiB.
+- **Correção (`8ff4f369`, `userland/a64rt/rtmem.c`):** (1) toda faixa direta do runtime tem início e fim em 16 KiB e
+  pelo menos 2 MiB. O kernel alinha a 2 MiB ou mais, e o cursor volta alinhado a 16 KiB depois dela. Pedidos de até
+  256 KiB, como o `jthr`, saem de um pool de 2 MiB, sem syscall entre o realinhamento e o `mmap` do guest. Um
+  arredondamento a 16 KiB vindo de fora não entra nessas faixas. (2) O `munmap` do guest, também KEEP
+  (`MAP_FIXED`) e DISCARD (`madvise`), é recortado contra as faixas registradas do runtime. A trava cobre a syscall,
+  e o runtime não aloca no meio do recorte. Um `mmap`/`mprotect` do guest com endereço fixo sobre elas devolve
+  `ENOMEM`. As 16 primeiras ocorrências aparecem no serial como `a64rt: munmap do guest ... recortado` ou
+  `... recusado`. Nada disso tem código de app.
+- **Teste de host:** `tools/a64rt_mem_test.c`, que roda no `a64host-testes.sh` com o nome `a64rt_mem`. Usa um modelo
+  do cursor do kernel sobre uma reserva do host, o guest pelas funções do `a64page.h` e o JIT de verdade. Reproduz a
+  sequência do caso: `a64_align_cursor`, `jthr` novo, `mmap` de 128 KiB do guest, `mach_vm_deallocate` e
+  `a64_invalidate`. Também cobre o munmap por cima do pool e do JIT, o KEEP, o DISCARD, os `mmap` fixos e o
+  `rt_free`. São 29 verificações. Com `A64RT_MEM_ANTIGO=1` (alocação antiga e sem recorte), o teste cai no
+  `a64_invalidate` lendo `jthr+0x10118`, o mesmo deslocamento do serial, e o script exige essa queda (saída 3).
+  `a64host-testes.sh` deu **72/72** (os 71 de antes mais o `a64rt_mem`), no Mac, com o harness x86_64 sob Rosetta 2.
+- **Na VM** (QEMU/TCG, `--smp 2 --mem 4096`, a mesma imagem `_img/compat-vsc` com o `apps.img` do caso e o
+  `a64rt.mos` novo mandado por `mosctl.py enviar`; o carregador mostrou `(1372 KiB)`), em duas rodadas a frio:
+  a queda em `a64_jit_invalidate` **não voltou** e nenhum aviso de recorte ou recusa apareceu. A janela, porém,
+  ficou mais curta que os ~1100 s pedidos. Nas duas rodadas, aos ~7 min, o `Code` morreu com SIGSEGV **do guest**:
+  `pc=400005c526a0`, endereço `0x41788ca04000`, logo depois de
+  `make_memory_entry perm=0x1 size=0x28 offset=0x41788ca06000 ... tam=0x1000`. As duas rodadas deram os mesmos
+  endereços, então a queda é determinística nesta imagem. O endereço da falta é o início, em 16 KiB, da página guest
+  que contém a entrada de memória. O `mach_vm_map` com objeto e `VM_FLAGS_ANYWHERE` do kernel
+  (`kernel/proc/machipc.c`) põe a faixa direto no `mmap_next`, em 4 KiB. A entrada de 0x28 bytes vira 4 KiB, e o
+  guest, com página de 16 KiB, conta com a página inteira. Na rodada 4, com o runtime antigo, a mesma rota usou
+  entradas em 0x41788c213000 e 0x41788c254000 e não caiu ali. A disposição nova da arena mudou os endereços, e a
+  falta apareceu. O caminho é de kernel e libSystem (fora do `a64rt`), e este caso não o corrigiu. Logs:
+  `scratchpad/jitinval/serial-r1.log` e `serial-r2.log`, fora do repositório.
+- **Não executado (queda do jthr):** a janela de ~1100 s com o runtime novo, porque a falta do `make_memory_entry`
+  derruba o app antes. Também ficaram de fora o `a64hostcheck` (só Linux), WHPX/KVM, a corrida entre duas threads
+  do guest no `a64_align_cursor` (guest contra guest, não tratada) e uma rodada com o runtime antigo nesta mesma
+  data para comparar o ponto dos 7 min.
 - **Não executado:** teste de host que reproduza a inversão (os harnesses do host têm escalonador justo; o caso só
   aparece no escalonador do mOS); comparação com o interpretador (motor 0) nesta situação, porque o laço não é de código
   do guest; WHPX/KVM; a leitura do QoS da thread que segurava a trava (o despejo não imprime); `a64csuite` e os testes
