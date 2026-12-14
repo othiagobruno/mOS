@@ -8,7 +8,7 @@
 # (o Foundation; só os módulos que o importam esperam por ele).
 # Saída, como no SDK da Apple (o dono do símbolo no .tbd):
 #   /usr/lib/swift/libswift{CoreAudio,CoreLocation,AVFoundation,Network,Accelerate,Spatial,ARKit,AppleArchive}.dylib
-#   /System/Library/Frameworks/{CoreMedia,CoreVideo,ImageIO,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation,RealityKit,Vision,GroupActivities,ActivityKit,CoreHID,ManagedSettings,MetricKit,Speech,SoundAnalysis,TabularData,CreateML,CreateMLComponents,CoreTelephony,TelephonyMessagingKit,DeviceActivity,ImmersiveMediaSupport,SensitiveContentAnalysis,ManagedAppDistribution,CoreML,AVFAudio,MusicUnderstanding,USDKit}.framework/Versions/A/<Fw>
+#   /System/Library/Frameworks/{CoreMedia,CoreVideo,ImageIO,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation,RealityKit,Vision,GroupActivities,ActivityKit,CoreHID,ManagedSettings,MetricKit,Speech,SoundAnalysis,TabularData,CreateML,CreateMLComponents,CoreTelephony,TelephonyMessagingKit,DeviceActivity,ImmersiveMediaSupport,SensitiveContentAnalysis,ManagedAppDistribution,CoreML,AVFAudio,MusicUnderstanding,USDKit,WorkoutKit,WiFiAware}.framework/Versions/A/<Fw>
 # Um binário de framework no disco só entra na árvore se o carregador (kernel/compat/macho.c,
 # framework_has_libsystem_fallback) completa com o libSystem os símbolos C/ObjC que ele não tem; sem isso o app
 # perderia toda a API C do framework, então o script avisa e deixa o framework para o libSystem.
@@ -428,6 +428,19 @@ if tem_foundation && [ -f "$dest/libswiftFoundation.dylib" ]; then
                 fails=$((fails + 1))
             fi
         fi
+    fi
+    # WorkoutKit: modelos de treino, metas, alertas, WorkoutPlan (dados próprios do mOS) e o WorkoutScheduler como num
+    # Mac sem relógio pareado, sobre o HealthKit
+    if want WorkoutKit; then
+        mapfile -t f < <(swift_of WorkoutKit)
+        build_mod WorkoutKit -- -import-underlying-module -- "${f[@]}" &&
+            link_fw WorkoutKit "$out/WorkoutKit.o" "$dest/libswiftFoundation.dylib" "$out/HealthKit.dylib"
+    fi
+    # WiFiAware: serviços, dispositivos, erros e a ponte com o Network, sem rádio NAN (Swift puro, depois do Network)
+    if want WiFiAware; then
+        mapfile -t f < <(swift_of WiFiAware)
+        build_mod WiFiAware -- -- "${f[@]}" &&
+            link_fw WiFiAware "$out/WiFiAware.o" "$dest/libswiftFoundation.dylib" "$out/Network.dylib"
     fi
     # StoreKit: a parte Swift (StoreKit 2: VerificationResult, AppTransaction, StoreKitError) e a ObjC
     # (userland/frameworks/StoreKit/StoreKit.m) no mesmo binário do framework, como no macOS. O tools/build.sh usa este

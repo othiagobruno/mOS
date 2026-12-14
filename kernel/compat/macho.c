@@ -518,6 +518,8 @@ bool libsystem_dylib_ok(const char *n) {
                                "/System/Library/Frameworks/ContactsUI.framework/",
                                "/System/Library/Frameworks/PhotosUI.framework/",
                                "/System/Library/Frameworks/MetricKit.framework/",
+                               "/System/Library/Frameworks/WorkoutKit.framework/",
+                               "/System/Library/Frameworks/WiFiAware.framework/",
                                "/System/Library/Frameworks/CloudKit.framework/",
                                "/System/Library/Frameworks/Translation.framework/",
                                "/System/Library/Frameworks/SceneKit.framework/",
@@ -778,6 +780,8 @@ static bool framework_has_libsystem_fallback(const char *n) {
         "/System/Library/Frameworks/ContactsUI.framework/",
         "/System/Library/Frameworks/PhotosUI.framework/",
         "/System/Library/Frameworks/MetricKit.framework/",
+        "/System/Library/Frameworks/WorkoutKit.framework/",
+        "/System/Library/Frameworks/WiFiAware.framework/",
         "/System/Library/Frameworks/CloudKit.framework/",
         "/System/Library/Frameworks/Translation.framework/",
         "/System/Library/Frameworks/SceneKit.framework/",
@@ -2338,6 +2342,13 @@ bool macho_where(process_t *p, u64 addr, char *out, usize cap) {
     }
     ls_cur = sv;
     return ok;
+}
+
+/* página do processo nas APIs Mach (proc/machipc.c): o arm64 traduzido vê 16 KiB, o x86_64 4 KiB.
+ * Vem do link do processo (K->arch); o fork copia o grafo, então o filho herda. */
+u64 macho_page_size(process_t *p) {
+    link_t *K = p ? p->dyld : NULL;
+    return K && K->arch ? A64_GUEST_PAGE : 4096;
 }
 
 /* fork: o filho tem a mesma memória, então recebe uma cópia do grafo */

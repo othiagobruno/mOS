@@ -1,0 +1,6 @@
+// mOS — módulo clang subjacente do overlay Swift do WorkoutKit (../*.swift): os enums C do HealthKit que a API do
+// WorkoutKit usa e que o HealthKit_mos.h não declara. tools/build-swift-overlays-sdk.sh passa esta pasta com -I.
+module WorkoutKit [system] [extern_c] {
+    header "WorkoutKit_mos.h"
+    export *
+}
