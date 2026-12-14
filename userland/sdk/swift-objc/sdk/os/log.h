@@ -11,7 +11,9 @@
 #import <objc/NSObject.h>
 /* o que OS_OBJECT_DECL_CLASS(os_log) dá no SDK da Apple para o Swift (OS_OBJECT_SWIFT3): uma classe ObjC
  * visível só pelo runtime, filha de NSObject (lá, de OS_object) */
-__attribute__((objc_runtime_visible))
+/* swift_name("OSLog"), como o SDK: o nome no Swift é OSLog e o mangled segue o do runtime (So9OS_os_logC). O
+ * compilador só deixa um os_log(_:log:_:) com OSLogMessage receber um log variável se o tipo se chamar OSLog */
+__attribute__((objc_runtime_visible)) __attribute__((swift_name("OSLog")))
 @interface OS_os_log : NSObject
 - (instancetype)init __attribute__((unavailable));
 @end

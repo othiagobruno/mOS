@@ -398,7 +398,8 @@ ov Darwin -import-underlying-module "$objc/overlays-src/Darwin.swift" "$sdk"/Dar
 ov ObjectiveC -import-underlying-module "$sdk"/ObjectiveC/*.swift
 ov CoreFoundation -import-underlying-module "$sdk"/CoreFoundation/*.swift
 ov CoreGraphics -import-underlying-module "$objc/overlays-src/CGFloat.swift" "$sdk"/CoreGraphics/*.swift
-ov os -import-underlying-module "$sdk"/os/*.swift
+# o OSLogMessage/OSLogInterpolation/OSLogArguments @frozen do SDK: protótipo do projeto Swift (third_party/swift-oslog)
+ov os -import-underlying-module "$sdk"/os/*.swift "$root"/userland/third_party/swift-oslog/*.swift
 "$zig" cc -target "$zt" -O2 -c "$sdk/Metal/mos_mtl_modify.c" -o "$out/mos_mtl_modify.o"
 ov Metal -import-underlying-module "$sdk/Metal/MTLBuffer.swift"
 for m in _Builtin_float QuartzCore IOKit OSLog Spatial CoreAudio CoreImage CoreMIDI QuickLookUI; do

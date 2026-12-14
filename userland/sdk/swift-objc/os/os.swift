@@ -5,8 +5,6 @@
 @_exported import os
 import Darwin
 
-public typealias OSLog = OS_os_log
-
 extension OSLogType {
     public static var `default`: OSLogType { OSLogType(rawValue: 0x00) }
     public static var info: OSLogType { OSLogType(rawValue: 0x01) }
@@ -15,7 +13,7 @@ extension OSLogType {
     public static var fault: OSLogType { OSLogType(rawValue: 0x11) }
 }
 
-extension OS_os_log {
+extension OSLog {
     public static let `default`: OSLog = unsafeBitCast(_mos_os_log_default(), to: OSLog.self)
     public static let disabled: OSLog = unsafeBitCast(_mos_os_log_disabled(), to: OSLog.self)
 }
@@ -25,7 +23,7 @@ public func _mosOSLog(subsystem: String, category: String) -> OSLog { os_log_cre
 
 // MARK: - OSLog.Category e OSLog(subsystem:category: Category)
 
-extension OS_os_log {
+extension OSLog {
     /// categorias especiais do SDK (o rawValue é o nome que o os_log_create recebe)
     public struct Category {
         public let rawValue: String
@@ -301,7 +299,7 @@ public struct OSSignposter: @unchecked Sendable {
     }
     @_transparent @_optimize(none) @_semantics("constant_evaluable")
     public func emitEvent(_ name: StaticString, id: OSSignpostID = .exclusive, _ message: OSLogMessage) {
-        osSignpostInternal(.event, logHandle, name, id, message)
+        osSignpostInternal(.event, logHandle, name, id, message, state: nil)
     }
     public func beginInterval(_ name: StaticString, id: OSSignpostID = .exclusive) -> OSSignpostIntervalState {
         _mosSignpost(.begin, nil, logHandle, name, id, "")
@@ -309,7 +307,7 @@ public struct OSSignposter: @unchecked Sendable {
     }
     @_transparent @_optimize(none) @_semantics("constant_evaluable")
     public func beginInterval(_ name: StaticString, id: OSSignpostID = .exclusive, _ message: OSLogMessage) -> OSSignpostIntervalState {
-        osSignpostInternal(.begin, logHandle, name, id, message)
+        osSignpostInternal(.begin, logHandle, name, id, message, state: nil)
         return .beginState(id: id)
     }
     public func beginAnimationInterval(_ name: StaticString, id: OSSignpostID = .exclusive) -> OSSignpostIntervalState {
@@ -319,7 +317,7 @@ public struct OSSignposter: @unchecked Sendable {
     @_transparent @_optimize(none) @_semantics("constant_evaluable")
     public func beginAnimationInterval(_ name: StaticString, id: OSSignpostID = .exclusive,
                                        _ message: OSLogMessage) -> OSSignpostIntervalState {
-        osSignpostInternal(.begin, logHandle, name, id, message, suffix: " isAnimation=YES")
+        osSignpostAnimationInternal(logHandle, name, id, message)
         return .beginState(id: id)
     }
     public func endInterval(_ name: StaticString, _ state: OSSignpostIntervalState) {
@@ -328,8 +326,7 @@ public struct OSSignposter: @unchecked Sendable {
     }
     @_transparent @_optimize(none) @_semantics("constant_evaluable")
     public func endInterval(_ name: StaticString, _ state: OSSignpostIntervalState, _ message: OSLogMessage) {
-        guard state._consume() else { return }
-        osSignpostInternal(.end, logHandle, name, state.signpostID, message)
+        osSignpostInternal(.end, logHandle, name, state.signpostID, message, state: state)
     }
     public func withIntervalSignpost<T>(_ name: StaticString, id: OSSignpostID = .exclusive, around task: () throws -> T) rethrows -> T {
         let st = beginInterval(name, id: id)

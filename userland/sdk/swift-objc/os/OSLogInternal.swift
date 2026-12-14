@@ -54,13 +54,40 @@ public func os_log(_ logLevel: OSLogType = .default, log logObject: OSLog = .def
 }
 
 /// Um signpost com OSLogMessage (OSSignposter): o mesmo buffer do log, entregue ao _os_signpost_emit_with_name_impl.
-/// O sufixo (" isAnimation=YES" do beginAnimationInterval) entra no formato, que segue constante.
+/// Com state (endInterval), o intervalo é consumido antes; já fechado, não grava nada. O formato tem de sair constante
+/// no chamador, por isso o do beginAnimationInterval (" isAnimation=YES" no fim, como no SDK) tem a própria entrada.
 @_transparent
 @_alwaysEmitIntoClient
 @_optimize(none)
 internal func osSignpostInternal(_ type: os_signpost_type_t, _ logObject: OSLog, _ name: StaticString,
-                                 _ id: OSSignpostID, _ message: OSLogMessage, suffix: String = "") {
-    let formatString = message.interpolation.formatString + suffix
+                                 _ id: OSSignpostID, _ message: OSLogMessage, state: OSSignpostIntervalState?) {
+    let formatStringPointer = _getGlobalStringTablePointer(message.interpolation.formatString)
+    osSignpostEmit(type, logObject, name, id, message, state: state, formatStringPointer: formatStringPointer)
+}
+
+@_transparent @_optimize(none) @_alwaysEmitIntoClient @_semantics("constant_evaluable")
+internal func _mosAnimationFormat(_ formatString: String) -> String {
+    var s = ""
+    s += formatString
+    s += " isAnimation=YES"
+    return s
+}
+
+@_transparent
+@_alwaysEmitIntoClient
+@_optimize(none)
+internal func osSignpostAnimationInternal(_ logObject: OSLog, _ name: StaticString, _ id: OSSignpostID,
+                                          _ message: OSLogMessage) {
+    let formatStringPointer = _getGlobalStringTablePointer(_mosAnimationFormat(message.interpolation.formatString))
+    osSignpostEmit(.begin, logObject, name, id, message, state: nil, formatStringPointer: formatStringPointer)
+}
+
+@_transparent
+@_alwaysEmitIntoClient
+@_optimize(none)
+internal func osSignpostEmit(_ type: os_signpost_type_t, _ logObject: OSLog, _ name: StaticString,
+                             _ id: OSSignpostID, _ message: OSLogMessage, state: OSSignpostIntervalState?,
+                             formatStringPointer: UnsafePointer<CChar>) {
     let preamble = message.interpolation.preamble
     let argumentCount = message.interpolation.argumentCount
     let bufferSize = message.bufferSize
@@ -68,8 +95,8 @@ internal func osSignpostInternal(_ type: os_signpost_type_t, _ logObject: OSLog,
     let stringCount = message.interpolation.stringArgumentCount
     let uint32bufferSize = UInt32(bufferSize)
     let argumentClosures = message.interpolation.arguments.argumentClosures
-    let formatStringPointer = _getGlobalStringTablePointer(formatString)
 
+    if let state, !state._consume() { return }
     guard os_signpost_enabled(logObject) else { return }
 
     let bufferMemory = UnsafeMutablePointer<UInt8>.allocate(capacity: bufferSize)

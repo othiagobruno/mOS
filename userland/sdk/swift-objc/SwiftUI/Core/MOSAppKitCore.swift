@@ -22,9 +22,9 @@ extension Color {
 
 // MARK: - Log.runtimeIssuesLog (o os_log das "runtime issues" que o código inlinável dos apps usa)
 
-private let _mosRuntimeIssuesLog: OS_os_log = os_log_create("com.apple.runtime-issues", "SwiftUI")
+private let _mosRuntimeIssuesLog: OSLog = os_log_create("com.apple.runtime-issues", "SwiftUI")
 
 extension Log {
-    public static var runtimeIssuesLog: OS_os_log { _mosRuntimeIssuesLog }
+    public static var runtimeIssuesLog: OSLog { _mosRuntimeIssuesLog }
 }
 #endif
