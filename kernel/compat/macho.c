@@ -56,7 +56,7 @@ typedef struct { const char *name; u64 addr; u8 vazio; } lsym_t;
 /* Um libSystem por arquitetura do processo: 0 = x86_64 (embutido no kernel), 1 = arm64 (tradutor arm64,
  * docs/tradutor-arm64.md: o libSystem arm64 do disco em A64RT_LIBSYSTEM; o runtime a64rt.mos roda o código).
  * ls_cur é a arquitetura do link em andamento (um por vez, sob a trava grande do kernel). */
-typedef struct { const u8 *e, *end; lsym_t *syms; u32 n; u64 entry; u8 *img; u64 span; } lsdb_t;
+typedef struct { const u8 *e, *end; lsym_t *syms; u32 n; u64 entry; u8 *img; u64 span; u32 *hash, hmask; } lsdb_t;
 static lsdb_t ls_db[2];
 static int ls_cur;
 #define lsyms    (ls_db[ls_cur].syms)
@@ -82,6 +82,7 @@ static bool ls_blob(char *err, usize errlen) {
     return true;
 }
 
+static void ls_hash_build(void);
 static bool libsystem_index(char *err, usize errlen) {
     if (lsyms) return true;
     if (!ls_blob(err, errlen)) return false;
@@ -127,12 +128,51 @@ static bool libsystem_index(char *err, usize errlen) {
         break;
     }
     if (!nlsyms) { snprintf(err, errlen, "libSystem.mos sem tabela de símbolos"); return false; }
+    ls_hash_build();
     return true;
 }
 
 static int ls_vazio;
 
+/* Índice por nome (endereçamento aberto, FNV-1a; vale o 1º símbolo de cada nome, como a busca linear de antes). Cada
+ * import de um app era comparado com todos os ~centenas de milhares de símbolos do libSystem: um binário Swift de 300 MB
+ * deixava o kernel minutos no strncmp, com a VM inteira parada. Sem memória para o índice, a busca linear continua. */
+static u32 ls_hash_name(const char *s, usize n) {
+    u32 h = 2166136261u;
+    for (usize i = 0; i < n; i++) { h ^= (u8)s[i]; h *= 16777619u; }
+    return h;
+}
+static void ls_hash_build(void) {
+    lsdb_t *d = &ls_db[ls_cur];
+    u32 cap = 1;
+    while (cap < d->n * 2u) cap <<= 1;
+    u32 *t = kmalloc((usize)cap * sizeof(u32));
+    if (!t) return;
+    for (u32 i = 0; i < cap; i++) t[i] = ~0u;
+    for (u32 i = 0; i < d->n; i++) {
+        const char *nm = d->syms[i].name;
+        usize l = strlen(nm);
+        for (u32 j = ls_hash_name(nm, l) & (cap - 1);; j = (j + 1) & (cap - 1)) {
+            if (t[j] == ~0u) { t[j] = i; break; }
+            if (!strcmp(d->syms[t[j]].name, nm)) break;   /* repetido: fica o primeiro */
+        }
+    }
+    d->hash = t;
+    d->hmask = cap - 1;
+}
+
 static u64 ls_lookup_exact(const char *name, usize n) {
+    lsdb_t *d = &ls_db[ls_cur];
+    if (d->hash) {
+        for (u32 j = ls_hash_name(name, n) & d->hmask;; j = (j + 1) & d->hmask) {
+            u32 i = d->hash[j];
+            if (i == ~0u) return 0;
+            if (!strncmp(lsyms[i].name, name, n) && !lsyms[i].name[n]) {
+                ls_vazio = lsyms[i].vazio;
+                return lsyms[i].addr;
+            }
+        }
+    }
     for (u32 i = 0; i < nlsyms; i++)
         if (!strncmp(lsyms[i].name, name, n) && !lsyms[i].name[n]) {
             ls_vazio = lsyms[i].vazio;
