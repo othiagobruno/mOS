@@ -2296,9 +2296,9 @@ static const char *tr_arg(const char *p, const char *e, bool spaces) {
 /* <filter-value-list> (Filter Effects 1, 13.1): até 6 funções; um valor inválido anula a declaração inteira */
 static void filter_decl(style_t *st, const char *v, lctx_t *c) {
     static const struct { const char *n; u8 op; float def; } F[] = {
-        {"blur", FX_BLUR, 0}, {"brightness", FX_BRIGHTNESS, 1}, {"contrast", FX_CONTRAST, 1}, {"grayscale", FX_GRAYSCALE, 1},
-        {"invert", FX_INVERT, 1}, {"opacity", FX_OPACITY, 1}, {"saturate", FX_SATURATE, 1}, {"sepia", FX_SEPIA, 1},
-        {"hue-rotate", FX_HUE, 0},
+        {"blur", WFX_BLUR, 0}, {"brightness", WFX_BRIGHTNESS, 1}, {"contrast", WFX_CONTRAST, 1}, {"grayscale", WFX_GRAYSCALE, 1},
+        {"invert", WFX_INVERT, 1}, {"opacity", WFX_OPACITY, 1}, {"saturate", WFX_SATURATE, 1}, {"sepia", WFX_SEPIA, 1},
+        {"hue-rotate", WFX_HUE, 0},
     };
     u8 op[6];
     float val[6];
@@ -2334,12 +2334,12 @@ static void filter_decl(style_t *st, const char *v, lctx_t *c) {
             if (tl >= (int)sizeof t) return;
             memcpy(t, as, (usize)tl);
             t[tl] = 0;
-            if (F[k].op == FX_BLUR) {
+            if (F[k].op == WFX_BLUR) {
                 len_t L;
                 if (!strcmp(t, "0")) x = 0;
                 else if (parse_len(t, c, &L, false) && L.u == U_PX) x = L.v;
                 else return;
-            } else if (F[k].op == FX_HUE) {
+            } else if (F[k].op == WFX_HUE) {
                 const char *end = t;
                 bool ok;
                 double d = parse_num(&end, &ok);
@@ -2358,10 +2358,10 @@ static void filter_decl(style_t *st, const char *v, lctx_t *c) {
                 else if (*end) return;
                 x = (float)d;
                 /* grayscale, invert, opacity e sepia saturam em 100% */
-                if ((F[k].op == FX_GRAYSCALE || F[k].op == FX_INVERT || F[k].op == FX_OPACITY || F[k].op == FX_SEPIA) && x > 1) x = 1;
+                if ((F[k].op == WFX_GRAYSCALE || F[k].op == WFX_INVERT || F[k].op == WFX_OPACITY || F[k].op == WFX_SEPIA) && x > 1) x = 1;
             }
         }
-        if (x < 0 && F[k].op == FX_BLUR) return;
+        if (x < 0 && F[k].op == WFX_BLUR) return;
         op[n] = F[k].op;
         val[n] = x;
         n++;

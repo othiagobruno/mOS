@@ -138,7 +138,7 @@ typedef struct style {
     len_t tr_x[2], tr_y[2];        /* translação de transform ([0]) e da propriedade translate ([1]); % da própria caixa */
     u8 has_tr;                     /* bit 0: transform tem translação; bit 1: translate */
     u8 bdf_n;                      /* backdrop-filter: nº de funções (0 = none) */
-    u8 bdf_op[6];                  /* FX_BLUR... (Filter Effects 1, 13.1) */
+    u8 bdf_op[6];                  /* WFX_BLUR... (Filter Effects 1, 13.1) */
     float bdf_v[6];                /* blur: desvio em px; hue-rotate: graus; os demais: fator (1 = 100%) */
     float radius;
     float spacing;                 /* border-spacing (horizontal) */
@@ -305,7 +305,7 @@ typedef struct box {
     int sx, sy;
 } box_t;
 void box_translation(box_t *b, int *dx, int *dy);
-enum { FX_NONE, FX_BLUR, FX_BRIGHTNESS, FX_CONTRAST, FX_GRAYSCALE, FX_INVERT, FX_OPACITY, FX_SATURATE, FX_SEPIA, FX_HUE };   /* translação de transform/translate da caixa (px) */
+enum { WFX_NONE, WFX_BLUR, WFX_BRIGHTNESS, WFX_CONTRAST, WFX_GRAYSCALE, WFX_INVERT, WFX_OPACITY, WFX_SATURATE, WFX_SEPIA, WFX_HUE };   /* translação de transform/translate da caixa (px) */
 
 /* ============================================================ documento */
 typedef struct doc {

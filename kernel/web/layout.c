@@ -2927,19 +2927,19 @@ static inline int clamp255(float v) { return v < 0 ? 0 : v > 255 ? 255 : (int)(v
 static void fx_matrix(int op, float v, float m[9]) {
     float s;
     switch (op) {
-    case FX_GRAYSCALE: s = 1 - v;
+    case WFX_GRAYSCALE: s = 1 - v;
         m[0] = 0.2126f + 0.7874f * s; m[1] = 0.7152f - 0.7152f * s; m[2] = 0.0722f - 0.0722f * s;
         m[3] = 0.2126f - 0.2126f * s; m[4] = 0.7152f + 0.2848f * s; m[5] = 0.0722f - 0.0722f * s;
         m[6] = 0.2126f - 0.2126f * s; m[7] = 0.7152f - 0.7152f * s; m[8] = 0.0722f + 0.9278f * s; break;
-    case FX_SEPIA: s = 1 - v;
+    case WFX_SEPIA: s = 1 - v;
         m[0] = 0.393f + 0.607f * s; m[1] = 0.769f - 0.769f * s; m[2] = 0.189f - 0.189f * s;
         m[3] = 0.349f - 0.349f * s; m[4] = 0.686f + 0.314f * s; m[5] = 0.168f - 0.168f * s;
         m[6] = 0.272f - 0.272f * s; m[7] = 0.534f - 0.534f * s; m[8] = 0.131f + 0.869f * s; break;
-    case FX_SATURATE: s = v;
+    case WFX_SATURATE: s = v;
         m[0] = 0.213f + 0.787f * s; m[1] = 0.715f - 0.715f * s; m[2] = 0.072f - 0.072f * s;
         m[3] = 0.213f - 0.213f * s; m[4] = 0.715f + 0.285f * s; m[5] = 0.072f - 0.072f * s;
         m[6] = 0.213f - 0.213f * s; m[7] = 0.715f - 0.715f * s; m[8] = 0.072f + 0.928f * s; break;
-    default: {   /* FX_HUE */
+    default: {   /* WFX_HUE */
         float a = v * 3.14159265f / 180.0f, c = fcos(a), n = fsin(a);
         m[0] = 0.213f + c * 0.787f - n * 0.213f; m[1] = 0.715f - c * 0.715f - n * 0.715f; m[2] = 0.072f - c * 0.072f + n * 0.928f;
         m[3] = 0.213f - c * 0.213f + n * 0.143f; m[4] = 0.715f + c * 0.285f + n * 0.140f; m[5] = 0.072f - c * 0.072f - n * 0.283f;
@@ -2965,7 +2965,7 @@ static void paint_backdrop(pctx_t *P, style_t *st, int x, int y, int w, int h, f
     if (rect_empty(box)) return;
     /* o desfoque lê além da caixa (3σ) para a borda não clarear; fora da superfície, repete a borda */
     float sig = 0;
-    for (int i = 0; i < st->bdf_n; i++) if (st->bdf_op[i] == FX_BLUR) sig += st->bdf_v[i];
+    for (int i = 0; i < st->bdf_n; i++) if (st->bdf_op[i] == WFX_BLUR) sig += st->bdf_v[i];
     int ext = (int)(sig * 3 + 1);
     rect_t src = rect_intersect(rect_make(box.x - ext, box.y - ext, box.w + 2 * ext, box.h + 2 * ext),
                                 rect_make(0, 0, s->w, s->h));
@@ -2977,7 +2977,7 @@ static void paint_backdrop(pctx_t *P, style_t *st, int x, int y, int w, int h, f
     for (int i = 0; i < st->bdf_n; i++) {
         int op = st->bdf_op[i];
         float v = st->bdf_v[i];
-        if (op == FX_BLUR) {
+        if (op == WFX_BLUR) {
             if (v < 0.5f) continue;
             /* três caixas de largura ~ sqrt(12σ²/3 + 1) */
             int bw = (int)(fsqrt(4 * v * v + 1));
@@ -2990,7 +2990,7 @@ static void paint_backdrop(pctx_t *P, style_t *st, int x, int y, int w, int h, f
             continue;
         }
         float m[9];
-        bool mat = op == FX_GRAYSCALE || op == FX_SEPIA || op == FX_SATURATE || op == FX_HUE;
+        bool mat = op == WFX_GRAYSCALE || op == WFX_SEPIA || op == WFX_SATURATE || op == WFX_HUE;
         if (mat) fx_matrix(op, v, m);
         for (usize q = 0; q < (usize)src.w * src.h; q++) {
             u32 c = buf[q];
@@ -2999,10 +2999,10 @@ static void paint_backdrop(pctx_t *P, style_t *st, int x, int y, int w, int h, f
             /* os filtros trabalham sem pré-multiplicação */
             float R = ((c >> 16) & 255) * 255.0f / a, G = ((c >> 8) & 255) * 255.0f / a, B = (c & 255) * 255.0f / a, A = (float)a;
             switch (op) {
-            case FX_BRIGHTNESS: R *= v; G *= v; B *= v; break;
-            case FX_CONTRAST: R = (R - 127.5f) * v + 127.5f; G = (G - 127.5f) * v + 127.5f; B = (B - 127.5f) * v + 127.5f; break;
-            case FX_INVERT: R = R + (255 - 2 * R) * v; G = G + (255 - 2 * G) * v; B = B + (255 - 2 * B) * v; break;
-            case FX_OPACITY: A *= v; break;
+            case WFX_BRIGHTNESS: R *= v; G *= v; B *= v; break;
+            case WFX_CONTRAST: R = (R - 127.5f) * v + 127.5f; G = (G - 127.5f) * v + 127.5f; B = (B - 127.5f) * v + 127.5f; break;
+            case WFX_INVERT: R = R + (255 - 2 * R) * v; G = G + (255 - 2 * G) * v; B = B + (255 - 2 * B) * v; break;
+            case WFX_OPACITY: A *= v; break;
             default: if (mat) {
                 float r2 = m[0] * R + m[1] * G + m[2] * B, g2 = m[3] * R + m[4] * G + m[5] * B, b2 = m[6] * R + m[7] * G + m[8] * B;
                 R = r2; G = g2; B = b2;
