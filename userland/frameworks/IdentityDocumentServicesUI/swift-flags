@@ -1,0 +1,4 @@
+# o módulo clang por baixo do overlay IdentityDocumentServices (SecCertificate) fica em userland/sdk/swift-objc, fora
+# dos -I de userland/frameworks/*/include; caminho relativo à raiz do repositório (o tools/build.sh roda dela)
+-I
+userland/sdk/swift-objc/IdentityDocumentServices/include

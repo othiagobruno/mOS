@@ -308,21 +308,6 @@ static const char *const M_BEAccessibilityTextMarker[] = {0};
 cx_class_t BEAccessibilityTextMarkerRange_c __asm__("OBJC_CLASS_$_BEAccessibilityTextMarkerRange"), BEAccessibilityTextMarkerRange_m __asm__("OBJC_METACLASS_$_BEAccessibilityTextMarkerRange");
 static const char *const P_BEAccessibilityTextMarkerRange[] = {"w-o:startMarker", "w-o:endMarker", 0};
 static const char *const M_BEAccessibilityTextMarkerRange[] = {0};
-cx_class_t BEDownloadMonitor_c __asm__("OBJC_CLASS_$_BEDownloadMonitor"), BEDownloadMonitor_m __asm__("OBJC_METACLASS_$_BEDownloadMonitor");
-static const char *const P_BEDownloadMonitor[] = {"r-o:identifier", "r-o:sourceURL", "r-o:destinationURL", 0};
-static const char *const M_BEDownloadMonitor[] = {"-initWithSourceURL:destinationURL:observedProgress:liveActivityAccessToken:|oooo|sourceURL,destinationURL,observedProgress,liveActivityAccessToken", 0};
-cx_class_t BEDownloadMonitorLocation_c __asm__("OBJC_CLASS_$_BEDownloadMonitorLocation"), BEDownloadMonitorLocation_m __asm__("OBJC_METACLASS_$_BEDownloadMonitorLocation");
-static const char *const P_BEDownloadMonitorLocation[] = {"r-o:url", "r-o:bookmarkData", 0};
-static const char *const M_BEDownloadMonitorLocation[] = {0};
-cx_class_t BENetworkingProcess_c __asm__("OBJC_CLASS_$_BENetworkingProcess"), BENetworkingProcess_m __asm__("OBJC_METACLASS_$_BENetworkingProcess");
-static const char *const P_BENetworkingProcess[] = {0};
-static const char *const M_BENetworkingProcess[] = {0};
-cx_class_t BEProcessCapability_c __asm__("OBJC_CLASS_$_BEProcessCapability"), BEProcessCapability_m __asm__("OBJC_METACLASS_$_BEProcessCapability");
-static const char *const P_BEProcessCapability[] = {0};
-static const char *const M_BEProcessCapability[] = {"+mediaPlaybackAndCaptureWithEnvironment:|o|environment", "+screenCaptureWithEnvironment:|o|environment", "+background||", "+foreground||", "+suspended||", 0};
-cx_class_t BERenderingProcess_c __asm__("OBJC_CLASS_$_BERenderingProcess"), BERenderingProcess_m __asm__("OBJC_METACLASS_$_BERenderingProcess");
-static const char *const P_BERenderingProcess[] = {0};
-static const char *const M_BERenderingProcess[] = {0};
 cx_class_t BETextAlternatives_c __asm__("OBJC_CLASS_$_BETextAlternatives"), BETextAlternatives_m __asm__("OBJC_METACLASS_$_BETextAlternatives");
 static const char *const P_BETextAlternatives[] = {"r-o:primaryString", "r-o:alternativeStrings", 0};
 static const char *const M_BETextAlternatives[] = {0};
@@ -332,9 +317,6 @@ static const char *const M_BETextSuggestion[] = {"-initWithInputText:|o|inputTex
 cx_class_t BEWebAppManifest_c __asm__("OBJC_CLASS_$_BEWebAppManifest"), BEWebAppManifest_m __asm__("OBJC_METACLASS_$_BEWebAppManifest");
 static const char *const P_BEWebAppManifest[] = {"rco:jsonData", "rco:manifestURL", 0};
 static const char *const M_BEWebAppManifest[] = {"-initWithJSONData:manifestURL:|oo|jsonData,manifestURL", 0};
-cx_class_t BEWebContentProcess_c __asm__("OBJC_CLASS_$_BEWebContentProcess"), BEWebContentProcess_m __asm__("OBJC_METACLASS_$_BEWebContentProcess");
-static const char *const P_BEWebContentProcess[] = {0};
-static const char *const M_BEWebContentProcess[] = {0};
 
 /* ---------------------------------------------------------------- CallKit */
 cx_class_t CXAction_c __asm__("OBJC_CLASS_$_CXAction"), CXAction_m __asm__("OBJC_METACLASS_$_CXAction");
@@ -3069,15 +3051,9 @@ static const ft_class_t FT_TAB[] = {
     {&BAURLDownload_c, &BAURLDownload_m, "BAURLDownload", "BADownload", P_BAURLDownload, M_BAURLDownload, 0},
     {&BEAccessibilityTextMarker_c, &BEAccessibilityTextMarker_m, "BEAccessibilityTextMarker", "NSObject", P_BEAccessibilityTextMarker, M_BEAccessibilityTextMarker, 0},
     {&BEAccessibilityTextMarkerRange_c, &BEAccessibilityTextMarkerRange_m, "BEAccessibilityTextMarkerRange", "NSObject", P_BEAccessibilityTextMarkerRange, M_BEAccessibilityTextMarkerRange, 0},
-    {&BEDownloadMonitor_c, &BEDownloadMonitor_m, "BEDownloadMonitor", "NSObject", P_BEDownloadMonitor, M_BEDownloadMonitor, 0},
-    {&BEDownloadMonitorLocation_c, &BEDownloadMonitorLocation_m, "BEDownloadMonitorLocation", "NSObject", P_BEDownloadMonitorLocation, M_BEDownloadMonitorLocation, 0},
-    {&BENetworkingProcess_c, &BENetworkingProcess_m, "BENetworkingProcess", "NSObject", P_BENetworkingProcess, M_BENetworkingProcess, 0},
-    {&BEProcessCapability_c, &BEProcessCapability_m, "BEProcessCapability", "NSObject", P_BEProcessCapability, M_BEProcessCapability, 0},
-    {&BERenderingProcess_c, &BERenderingProcess_m, "BERenderingProcess", "NSObject", P_BERenderingProcess, M_BERenderingProcess, 0},
     {&BETextAlternatives_c, &BETextAlternatives_m, "BETextAlternatives", "NSObject", P_BETextAlternatives, M_BETextAlternatives, 0},
     {&BETextSuggestion_c, &BETextSuggestion_m, "BETextSuggestion", "NSObject", P_BETextSuggestion, M_BETextSuggestion, 0},
     {&BEWebAppManifest_c, &BEWebAppManifest_m, "BEWebAppManifest", "NSObject", P_BEWebAppManifest, M_BEWebAppManifest, 0},
-    {&BEWebContentProcess_c, &BEWebContentProcess_m, "BEWebContentProcess", "NSObject", P_BEWebContentProcess, M_BEWebContentProcess, 0},
     {&CXAction_c, &CXAction_m, "CXAction", "NSObject", P_CXAction, M_CXAction, 0},
     {&CXCallAction_c, &CXCallAction_m, "CXCallAction", "CXAction", P_CXCallAction, M_CXCallAction, 0},
     {&CXCallDirectoryExtensionContext_c, &CXCallDirectoryExtensionContext_m, "CXCallDirectoryExtensionContext", "NSExtensionContext", P_CXCallDirectoryExtensionContext, M_CXCallDirectoryExtensionContext, 0},

@@ -32,7 +32,17 @@ public typealias IdentityDocumentPresentationAnchor = NSWindow
         _ presentmentController: any IdentityDocumentPresentmentControlling) -> IdentityDocumentPresentationAnchor?
 }
 
-@MainActor public protocol IdentityDocumentPresentmentControlling {}
+// os dois protocolos sem requisitos públicos levam um requisito SPI com implementação padrão (o tipo de pedido do
+// protocolo da web que o controlador apresenta e o id da cena), como os do IdentityDocumentServices
+@MainActor public protocol IdentityDocumentPresentmentControlling {
+    @_spi(MOSIdentityDocument)
+    var _mosTipoDoPedido: IdentityDocumentWebPresentmentRawRequest.RequestType? { get }
+}
+
+extension IdentityDocumentPresentmentControlling {
+    @_spi(MOSIdentityDocument)
+    public var _mosTipoDoPedido: IdentityDocumentWebPresentmentRawRequest.RequestType? { nil }
+}
 
 @MainActor public protocol IdentityDocumentWebPresentmentControllerDelegate: AnyObject {
     @MainActor func rawRequestsForWebPresentmentController(
@@ -46,6 +56,9 @@ public typealias IdentityDocumentPresentationAnchor = NSWindow
         (any IdentityDocumentPresentmentControllerPresentationContextProviding)?
 
     @MainActor public init() {}
+
+    @_spi(MOSIdentityDocument)
+    public var _mosTipoDoPedido: IdentityDocumentWebPresentmentRawRequest.RequestType? { .iso18013MobileDocument }
 
     @MainActor final public func performRequests(_ requests: [any IdentityDocumentWebPresentmentRequest],
                                                  origin: URL) async throws
@@ -75,7 +88,7 @@ internal final class _IDSUIPedido: @unchecked Sendable {
     let cru: IdentityDocumentWebPresentmentRawRequest
     let origem: URL?
     let pedido: ISO18013MobileDocumentRequest
-    private let trava = NSRecursiveLock()
+    private let trava = _IDSUITrava()
     private var aoResponder: ((Result<ISO18013MobileDocumentResponse, Error>) -> Void)?
 
     init(cru: IdentityDocumentWebPresentmentRawRequest, origem: URL?, pedido: ISO18013MobileDocumentRequest,
@@ -131,9 +144,10 @@ public struct ISO18013MobileDocumentRequestContext: Sendable {
     }
 }
 
-/// o pedido que o hospedeiro entregou à extensão deste processo (um por vez, como a folha do sistema)
+/// o pedido que o hospedeiro entregou à extensão deste processo (um por vez, como a folha do sistema); receber é a
+/// entrada de quem fala o protocolo do hospedeiro, que o mOS ainda não tem
 internal enum _IDSUIHospedeiro {
-    private static let trava = NSRecursiveLock()
+    private static let trava = _IDSUITrava()
     nonisolated(unsafe) private static var _atual: _IDSUIPedido?
 
     static var atual: _IDSUIPedido? {
@@ -147,7 +161,15 @@ internal enum _IDSUIHospedeiro {
     }
 }
 
-@MainActor @preconcurrency public protocol IdentityDocumentRequestScene: AppExtensionScene {}
+@MainActor @preconcurrency public protocol IdentityDocumentRequestScene: AppExtensionScene {
+    @_spi(MOSIdentityDocument)
+    var _mosIdDaCena: String { get }
+}
+
+extension IdentityDocumentRequestScene {
+    @_spi(MOSIdentityDocument)
+    public var _mosIdDaCena: String { String(describing: Self.self) }
+}
 
 @MainActor @preconcurrency public struct ISO18013MobileDocumentRequestScene<Content>: IdentityDocumentRequestScene
     where Content: Sendable, Content: View {
@@ -217,3 +239,12 @@ internal struct _IDSUIOpcional<S: IdentityDocumentRequestScene>: IdentityDocumen
 }
 
 extension IdentityDocumentRequestSceneBuilder: Sendable {}
+
+/// trava simples (pthread_mutex): o Foundation do mOS não traz o NSLock para os overlays
+internal final class _IDSUITrava: @unchecked Sendable {
+    private let m = UnsafeMutablePointer<pthread_mutex_t>.allocate(capacity: 1)
+    init() { pthread_mutex_init(m, nil) }
+    deinit { pthread_mutex_destroy(m); m.deallocate() }
+    func lock() { pthread_mutex_lock(m) }
+    func unlock() { pthread_mutex_unlock(m) }
+}

@@ -8,7 +8,7 @@
 # (o Foundation; só os módulos que o importam esperam por ele).
 # Saída, como no SDK da Apple (o dono do símbolo no .tbd):
 #   /usr/lib/swift/libswift{CoreAudio,CoreLocation,AVFoundation,Network,Accelerate,Spatial,ARKit,AppleArchive}.dylib
-#   /System/Library/Frameworks/{CoreMedia,CoreVideo,ImageIO,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation,RealityKit,Vision,GroupActivities,ActivityKit,CoreHID,ManagedSettings,MetricKit,Speech,SoundAnalysis,TabularData,CreateML,CreateMLComponents,CoreTelephony,TelephonyMessagingKit,DeviceActivity,ImmersiveMediaSupport,SensitiveContentAnalysis,ManagedAppDistribution,CoreML,AVFAudio,MusicUnderstanding,USDKit,WorkoutKit,WiFiAware,GameController,SensorKit,CoreSpotlight,DataDetection,NetworkExtension,DockKit,Cinematic,MatterSupport,PermissionKit,BackgroundAssets,ColorSync,VideoSubscriberAccount,_USDKit_RealityKit}.framework/Versions/A/<Fw>
+#   /System/Library/Frameworks/{CoreMedia,CoreVideo,ImageIO,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation,RealityKit,Vision,GroupActivities,ActivityKit,CoreHID,ManagedSettings,MetricKit,Speech,SoundAnalysis,TabularData,CreateML,CreateMLComponents,CoreTelephony,TelephonyMessagingKit,DeviceActivity,ImmersiveMediaSupport,SensitiveContentAnalysis,ManagedAppDistribution,CoreML,AVFAudio,MusicUnderstanding,USDKit,WorkoutKit,WiFiAware,GameController,SensorKit,CoreSpotlight,DataDetection,NetworkExtension,DockKit,Cinematic,MatterSupport,PermissionKit,BackgroundAssets,ColorSync,VideoSubscriberAccount,_USDKit_RealityKit,CarKey,IdentityDocumentServices,BrowserEngineKit}.framework/Versions/A/<Fw>
 # Um binário de framework no disco só entra na árvore se o carregador (kernel/compat/macho.c,
 # framework_has_libsystem_fallback) completa com o libSystem os símbolos C/ObjC que ele não tem; sem isso o app
 # perderia toda a API C do framework, então o script avisa e deixa o framework para o libSystem.
@@ -497,6 +497,23 @@ if tem_foundation && [ -f "$dest/libswiftFoundation.dylib" ]; then
         mapfile -t f < <(swift_of VideoSubscriberAccount)
         build_mod VideoSubscriberAccount -- -import-underlying-module -- "${f[@]}" &&
             link_fw VideoSubscriberAccount "$out/VideoSubscriberAccount.o" "$dest/libswiftFoundation.dylib"
+    fi
+    # CarKey e IdentityDocumentServices: como num Mac sem chave de carro e sem carteira de documentos (os erros medidos
+    # no Mac; o validador do pedido mdoc usa o Security e o CommonCrypto do libSystem); BrowserEngineKit: processos,
+    # capacidades, MediaEnvironment e BEDownloadMonitor (as classes ObjC são as do overlay, como no binário da Apple)
+    if want CarKey; then
+        mapfile -t f < <(swift_of CarKey)
+        build_mod CarKey -- -- "${f[@]}" && link_fw CarKey "$out/CarKey.o" "$dest/libswiftFoundation.dylib"
+    fi
+    if want IdentityDocumentServices; then
+        mapfile -t f < <(swift_of IdentityDocumentServices)
+        build_mod IdentityDocumentServices -- -import-underlying-module -- "${f[@]}" &&
+            link_fw IdentityDocumentServices "$out/IdentityDocumentServices.o" "$dest/libswiftFoundation.dylib"
+    fi
+    if want BrowserEngineKit; then
+        mapfile -t f < <(swift_of BrowserEngineKit)
+        build_mod BrowserEngineKit -- -import-underlying-module -I "$root/userland/frameworks/ExtensionFoundation/include" -- "${f[@]}" &&
+            link_fw BrowserEngineKit "$out/BrowserEngineKit.o" "$dest/libswiftFoundation.dylib"
     fi
     if want MatterSupport; then
         mapfile -t f < <(swift_of MatterSupport)

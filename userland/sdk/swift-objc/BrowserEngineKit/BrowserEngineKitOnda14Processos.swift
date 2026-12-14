@@ -118,7 +118,7 @@ internal func _beEntregar(_ c: NSXPCConnection, _ tratar: (xpc_object_t) -> Void
 }
 
 @MainActor @preconcurrency public struct WebContentExtensionConfiguration: AppExtensionConfiguration {
-    internal let _tratar: (xpc_object_t) -> Void
+    nonisolated(unsafe) internal let _tratar: (xpc_object_t) -> Void
     nonisolated internal init(_ tratar: @escaping (xpc_object_t) -> Void) { _tratar = tratar }
 
     nonisolated public func accept(connection: NSXPCConnection) -> Bool { _beEntregar(connection, _tratar) }
@@ -131,7 +131,7 @@ extension WebContentExtension {
 }
 
 @MainActor @preconcurrency public struct RenderingExtensionConfiguration: AppExtensionConfiguration {
-    internal let _tratar: (xpc_object_t) -> Void
+    nonisolated(unsafe) internal let _tratar: (xpc_object_t) -> Void
     nonisolated internal init(_ tratar: @escaping (xpc_object_t) -> Void) { _tratar = tratar }
 
     nonisolated public func accept(connection: NSXPCConnection) -> Bool { _beEntregar(connection, _tratar) }
@@ -169,7 +169,7 @@ extension RenderingExtension {
 }
 
 @MainActor @preconcurrency public struct NetworkingExtensionConfiguration: AppExtensionConfiguration {
-    internal let _tratar: (xpc_object_t) -> Void
+    nonisolated(unsafe) internal let _tratar: (xpc_object_t) -> Void
     nonisolated internal init(_ tratar: @escaping (xpc_object_t) -> Void) { _tratar = tratar }
 
     nonisolated public func accept(connection: NSXPCConnection) -> Bool { _beEntregar(connection, _tratar) }
@@ -303,6 +303,18 @@ internal final class _BEProcesso: @unchecked Sendable {
 
     @objc(makeLibXPCConnectionError:) public func makeLibXPCConnection() throws -> xpc_object_t { try _p.conectar() }
 
+    /// -grantCapability:error: (BECapability.h): a mesma asserção que ProcessCapability pede
+    @objc(grantCapability:error:) internal func _grantCapability(_ c: BEProcessCapability) throws -> AnyObject {
+        _ = try _p.conceder(c._c, aoInvalidar: nil)
+        return c
+    }
+
+    @objc(grantCapability:error:invalidationHandler:)
+    internal func _grantCapability(_ c: BEProcessCapability, invalidationHandler: @escaping () -> Void) throws -> AnyObject {
+        _ = try _p.conceder(c._c, aoInvalidar: invalidationHandler)
+        return c
+    }
+
     @objc deinit {}
 }
 
@@ -328,6 +340,18 @@ internal final class _BEProcesso: @unchecked Sendable {
 
     @objc(makeLibXPCConnectionError:) public func makeLibXPCConnection() throws -> xpc_object_t { try _p.conectar() }
 
+    /// -grantCapability:error: (BECapability.h): a mesma asserção que ProcessCapability pede
+    @objc(grantCapability:error:) internal func _grantCapability(_ c: BEProcessCapability) throws -> AnyObject {
+        _ = try _p.conceder(c._c, aoInvalidar: nil)
+        return c
+    }
+
+    @objc(grantCapability:error:invalidationHandler:)
+    internal func _grantCapability(_ c: BEProcessCapability, invalidationHandler: @escaping () -> Void) throws -> AnyObject {
+        _ = try _p.conceder(c._c, aoInvalidar: invalidationHandler)
+        return c
+    }
+
     @objc deinit {}
 }
 
@@ -352,6 +376,18 @@ internal final class _BEProcesso: @unchecked Sendable {
     @objc(invalidate) public func invalidate() { _p.invalidar() }
 
     @objc(makeLibXPCConnectionError:) public func makeLibXPCConnection() throws -> xpc_object_t { try _p.conectar() }
+
+    /// -grantCapability:error: (BECapability.h): a mesma asserção que ProcessCapability pede
+    @objc(grantCapability:error:) internal func _grantCapability(_ c: BEProcessCapability) throws -> AnyObject {
+        _ = try _p.conceder(c._c, aoInvalidar: nil)
+        return c
+    }
+
+    @objc(grantCapability:error:invalidationHandler:)
+    internal func _grantCapability(_ c: BEProcessCapability, invalidationHandler: @escaping () -> Void) throws -> AnyObject {
+        _ = try _p.conceder(c._c, aoInvalidar: invalidationHandler)
+        return c
+    }
 
     @objc deinit {}
 }
