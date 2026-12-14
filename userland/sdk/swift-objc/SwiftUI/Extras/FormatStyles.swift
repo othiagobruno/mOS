@@ -6,6 +6,17 @@
 
 @_spi(SwiftCorelibsFoundation) import Foundation
 
+// O glifo de imagem adaptativo não vem nem do FoundationInternationalization: fica com ou sem o FI.
+extension AttributedString {
+    public struct AdaptiveImageGlyph: Hashable, Codable, Sendable {
+        public var content: Data
+        public init(content: Data = Data()) { self.content = content }
+    }
+}
+
+// Com o FoundationInternationalization no Foundation (MOS_FI), os estilos abaixo vêm de lá e saem daqui.
+#if !MOS_FI
+
 // MARK: - capitalização
 
 public struct FormatStyleCapitalizationContext: Hashable, Codable, Sendable {
@@ -48,12 +59,6 @@ private func _mosRound(_ raw: Int) -> FloatingPointRoundingRule {
     }
 }
 
-extension AttributedString {
-    public struct AdaptiveImageGlyph: Hashable, Codable, Sendable {
-        public var content: Data
-        public init(content: Data = Data()) { self.content = content }
-    }
-}
 
 // MARK: - números
 
@@ -623,3 +628,5 @@ private func _mosRelative(_ seconds: TimeInterval, fields: Set<Date.ComponentsFo
     }
     return past ? "just now" : "now"
 }
+
+#endif // !MOS_FI

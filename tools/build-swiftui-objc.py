@@ -51,6 +51,7 @@ SWSRC = os.environ.get('SWIFT_SRC', os.path.join(ROOT, '.tools', 'swift-src'))
 RES = '/tmp/mos-swift-resdir'
 OBJC = os.path.join(SWB, 'objc' + SFX)
 OV = os.path.join(OBJC, 'overlays')
+FI = os.path.exists(os.path.join(OV, 'Foundation.fi'))   # Foundation com o FoundationInternationalization
 INC = os.path.join(OBJC, 'sdk', 'include')
 SUI = os.path.join(OBJC, 'swiftui')
 NAT = os.path.join(SWB, 'openswiftui' + SFX)  # objetos C/C++ da variante nativa
@@ -313,6 +314,10 @@ def build_swift(name, files, extra, lang='5', evolution=True):
             a += ['-I', os.path.join(SUI, d)]
     if evolution:
         a.append('-enable-library-evolution')
+    # o Foundation desta árvore veio com o FoundationInternationalization (marca do build-swift-foundation-objc.sh):
+    # os estilos de formatação feitos à mão nas Extras ficam de fora e os do OpenSwiftUI que pedem o FI entram
+    if FI:
+        a += ['-D', 'MOS_FI']
     a += extra + files
     rsp = os.path.join(out, name + '.rsp')
     with open(rsp, 'w') as f:
@@ -775,6 +780,48 @@ def stage_deps():
     build_swift('OpenRenderBoxShims', swift_files(ORB + '/OpenRenderBoxShims'), orb_flags)
 
 
+# blocos (arquivo, linha do #if no fonte original) que pedem o Date.ComponentsFormatStyle completo (style, Style,
+# format, timeDuration) ou a interpolação com options do LocalizedStringResource: o FoundationInternationalization de
+# código aberto só tem o stub do ComponentsFormatStyle, e eles seguem de fora mesmo com o FI
+FI_FICA_DE_FORA = {
+    ('SystemFormatStyle+DateOffset.swift', 11),
+    ('SafelySerializableDiscreteFormatStyle.swift', 107),
+    ('SafelySerializableDiscreteFormatStyle.swift', 284),
+    ('SizeAdaptiveFormatStyle.swift', 176),
+    ('SizeAdaptiveFormatStyle.swift', 413),
+    ('CalendarDependentFormatStyle.swift', 24),
+    ('SystemFormatStyle+Timer.swift', 231),
+    ('SystemFormatStyle+Timer.swift', 372),
+}
+
+
+def fi_format_styles(core):
+    # com o FI, os estilos do OpenSwiftUI atrás de canImport(Darwin) (SystemFormatStyle.DateOffset, DateReference,
+    # Timer, os dependentes de calendário/fuso/capitalização) entram: o convert_swift trocou a condição por false, e
+    # aqui ela volta como MOS_FI, linha a linha contra o fonte original (o prepare_src só acrescenta linhas no topo)
+    d = os.path.join(core, 'View', 'Text', 'FormatStyle')
+    orig = os.path.join(OSUI, 'OpenSwiftUICore', 'View', 'Text', 'FormatStyle')
+    for n in sorted(os.listdir(d)) if os.path.isdir(d) else []:
+        po = os.path.join(orig, n)
+        if not n.endswith('.swift') or not os.path.exists(po):
+            continue
+        lo = open(po, encoding='utf-8').read().split('\n')
+        pc = os.path.join(d, n)
+        lc = open(pc, encoding='utf-8').read().split('\n')
+        off = len(lc) - len(lo)
+        mudou = False
+        for i, l in enumerate(lo):
+            if (n, i + 1) in FI_FICA_DE_FORA:
+                continue
+            if re.match(r'^\s*#\s*(if|elseif)\b', l) and re.search(r'canImport\(\s*Darwin\s*\)', l) and 0 <= i + off < len(lc):
+                c = lc[i + off]
+                if re.match(r'^\s*#\s*(if|elseif)\b', c):
+                    lc[i + off] = convert_swift(re.sub(r'canImport\(\s*Darwin\s*\)', 'MOS_FI', l))
+                    mudou = True
+        if mudou:
+            open(pc, 'w', encoding='utf-8').write('\n'.join(lc))
+
+
 def stage_core():
     mos = os.path.join(SDKSWIFT, 'OpenSwiftUIMOS')
     core = prepare_src('OpenSwiftUICore', OSUI + '/OpenSwiftUICore',
@@ -792,6 +839,8 @@ def stage_core():
         n = t.replace('#if false\n        var adaptiveImageGlyph', '#if canImport(CoreText)\n        var adaptiveImageGlyph')
         if n != t:
             open(rt, 'w').write(n)
+    if FI:
+        fi_format_styles(core)
     files = swift_files(core) + swift_files(prepare_src('OpenSwiftUICore-mos', None, [mos + '/Core', os.path.join(MINE, 'Core')]))
     log('OpenSwiftUICore: %d fontes...' % len(files))
     build_swift('OpenSwiftUICore', files, osui_flags(), '5', True)
