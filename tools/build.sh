@@ -232,6 +232,8 @@ $HT_TMP/podcasts_host | tail -1
 mkdir -p $HT_TMP/photobooth
 gcc -std=gnu11 -O1 -Wall -o $HT_TMP/photobooth_host tools/photobooth_host.c
 $HT_TMP/photobooth_host $HT_TMP/photobooth | tail -1
+gcc -O2 -Wall -Wextra -o $HT_TMP/senhas_host tools/senhas_host.c
+$HT_TMP/senhas_host | tail -1
 gcc -std=gnu11 -w -DMOS_HOST_TEST -I kernel/include -I tools tools/http_keepalive_host.c kernel/net/http.c kernel/fs/inflate.c -o $HT_TMP/http_keepalive
 $HT_TMP/http_keepalive > $HT_TMP/http_keepalive.log || { cat $HT_TMP/http_keepalive.log; exit 1; }
 tail -1 $HT_TMP/http_keepalive.log

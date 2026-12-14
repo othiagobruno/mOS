@@ -4,12 +4,14 @@
 #include "kit.h"
 #include "js.h"
 #include "launchsvc.h"
+#include "senhas.h"
 
 #define MAX_TABS 12
 #define HIST     48
 #define ADDR_ID  9001
 #define FIND_ID  9002
 #define FINDBAR  30
+#define PWBAR    40   /* "Salvar a senha…?" (Senhas) */
 #define MAX_HITS 2000
 #define TOOLBAR  38
 #define TABBAR   26
@@ -171,6 +173,11 @@ typedef struct bwin {
     rect_t *hits;
     int nhits, hit;
     bool find_jump;
+    /* Senhas: login enviado que pode ser guardado (barra sob a de ferramentas) e documento já preenchido */
+    bool pw_on;
+    int pw_kind;             /* SENHAS_NOVO ou SENHAS_MUDOU */
+    char pw_host[128], pw_user[96], pw_pass[96];
+    doc_t *pw_fill_doc;
     struct bwin *next;
 } bwin_t;
 
@@ -1423,6 +1430,8 @@ static void paint_textarea(ui_t *u, ctrl_t *c, rect_t r) {
 static bool g_record;
 
 static void paint_control_real(ui_t *u, doc_t *d, ctrl_t *c, rect_t r);
+static tab_t *cur_tab(bwin_t *b);
+static void pw_autofill(bwin_t *b, tab_t *t, ctrl_t *c);
 
 void web_paint_control(ui_t *u, doc_t *d, ctrl_t *c, rect_t r) {
     bwin_t *b = g_paint_b;
@@ -1453,6 +1462,10 @@ static void paint_control_real(ui_t *u, doc_t *d, ctrl_t *c, rect_t r) {
     case C_TEXT: case C_PASSWORD: {
         const char *ph = node_attr(c->node, "placeholder");
         char masked[512];
+        if (u->focus == (u32)c->id && b && b->pw_fill_doc != d) {
+            tab_t *ft = cur_tab(b);
+            if (ft && ft->doc == d) pw_autofill(b, ft, c);
+        }
         if (c->kind == C_PASSWORD && u->focus != (u32)c->id) {
             int n = 0;
             for (const char *p = c->buf; *p && n < 500; p++) if (((u8)*p & 0xC0) != 0x80) { masked[n++] = '*'; }
@@ -1896,6 +1909,97 @@ static void find_close(bwin_t *b) {
     if (b->w->ui.focus == FIND_ID) b->w->ui.focus = 0;
 }
 
+/* ---------------- Senhas (kernel/include/senhas.h): guardar o login enviado e preencher o salvo */
+/* campos de login de um formulário: o texto antes da primeira senha é o usuário; a senha é a última preenchida
+ * (num formulário de troca de senha, a nova) */
+static void pw_fields(doc_t *d, node_t *form, ctrl_t **user, ctrl_t **pass, bool filled) {
+    *user = *pass = NULL;
+    ctrl_t *last_text = NULL;
+    bool seen_pw = false;
+    for (int i = 0; i < d->nctrls; i++) {
+        ctrl_t *c = d->ctrls[i];
+        if (c->form != form || !c->buf) continue;
+        if (c->kind == C_TEXT && !seen_pw) {
+            const char *ty = node_attr(c->node, "type");
+            if (ty && (!strcasecmp(ty, "search") || !strcasecmp(ty, "number") || !strcasecmp(ty, "date") || !strcasecmp(ty, "url"))) continue;
+            if (!filled || c->buf[0]) last_text = c;
+        } else if (c->kind == C_PASSWORD) {
+            if (!seen_pw) *user = last_text;
+            seen_pw = true;
+            if (!filled || c->buf[0]) { *pass = c; if (!filled) break; }
+        }
+    }
+}
+static void pw_clear(bwin_t *b) { memset(b->pw_pass, 0, sizeof b->pw_pass); memset(b->pw_user, 0, sizeof b->pw_user); b->pw_on = false; }
+static void pw_capture(bwin_t *b, tab_t *t, node_t *form) {
+    doc_t *d = t->doc;
+    char host[128];
+    if (!d || !form || strncasecmp(t->url, "http", 4) || !url_host(t->url, host, sizeof host)) return;
+    ctrl_t *uc, *pc;
+    pw_fields(d, form, &uc, &pc, true);
+    if (!pc || !pc->buf[0] || strlen(pc->buf) >= sizeof b->pw_pass) return;
+    const char *user = uc ? uc->buf : "";
+    if (strlen(user) >= sizeof b->pw_user) return;
+    int st = senhas_status(host, user, pc->buf);
+    if (st != SENHAS_NOVO && st != SENHAS_MUDOU) return;   /* já guardada, ou cofre fechado */
+    pw_clear(b);
+    snprintf(b->pw_host, sizeof b->pw_host, "%s", host);
+    snprintf(b->pw_user, sizeof b->pw_user, "%s", user);
+    snprintf(b->pw_pass, sizeof b->pw_pass, "%s", pc->buf);
+    b->pw_kind = st;
+    b->pw_on = true;
+}
+/* o campo de login ganhou o foco: preenche usuário e senha guardados para o site (uma vez por documento) */
+static void pw_autofill(bwin_t *b, tab_t *t, ctrl_t *c) {
+    doc_t *d = t ? t->doc : NULL;
+    char host[128], user[96], pass[96];
+    if (!d || !c->form || b->pw_fill_doc == d || strncasecmp(t->url, "http", 4) || !url_host(t->url, host, sizeof host)) return;
+    ctrl_t *uc, *pc;
+    pw_fields(d, c->form, &uc, &pc, false);
+    if (!pc || (c != pc && c != uc)) return;
+    b->pw_fill_doc = d;
+    if (pc->buf[0]) return;
+    int n = senhas_buscar(host, 0, user, sizeof user, pass, sizeof pass);
+    if (n <= 0) return;
+    /* com o usuário já digitado, usa o login dele */
+    if (uc && uc->buf[0] && strcmp(uc->buf, user)) {
+        bool found = false;
+        for (int i = 1; i < n && !found; i++) if (senhas_buscar(host, i, user, sizeof user, pass, sizeof pass) && !strcmp(uc->buf, user)) found = true;
+        if (!found) { memset(pass, 0, sizeof pass); return; }
+    }
+    if (uc && !uc->buf[0]) { strncpy(uc->buf, user, (usize)uc->cap - 1); uc->buf[uc->cap - 1] = 0; js_queue(b, uc, JSE_INPUT); }
+    strncpy(pc->buf, pass, (usize)pc->cap - 1);
+    pc->buf[pc->cap - 1] = 0;
+    js_queue(b, pc, JSE_INPUT);
+    memset(pass, 0, sizeof pass);
+    snprintf(t->note, sizeof t->note, "Login de %s preenchido pelo Senhas%s", host, n > 1 ? " (há outros logins para este site no app Senhas)" : "");
+    t->note_t = timer_ticks();
+}
+static void draw_pwbar(bwin_t *b, ui_t *u, int y) {
+    surface_t *s = u->s;
+    int cw = u->cw;
+    gfx_fill(s, 0, y, cw, PWBAR, T.dark ? RGB(44, 44, 46) : RGB(236, 236, 236));
+    gfx_fill(s, 0, y + PWBAR - 1, cw, 1, T.dark ? RGBA(255, 255, 255, 24) : RGBA(0, 0, 0, 40));
+    /* chave do ícone do Senhas */
+    int kx = 14, ky = y + 9;
+    gfx_round_rect_grad(s, kx, ky, 22, 22, 6, RGB(110, 220, 140), RGB(40, 160, 90));
+    gfx_circle_stroke(s, kx + 8, ky + 9, 3.5f, 1.8f, RGB(255, 255, 255));
+    gfx_line(s, kx + 10.5f, ky + 11.5f, kx + 16, ky + 17, 1.8f, RGB(255, 255, 255));
+    char msg[300];
+    if (b->pw_kind == SENHAS_MUDOU) snprintf(msg, sizeof msg, "Atualizar a senha guardada de “%s” em %s?", b->pw_user, b->pw_host);
+    else if (b->pw_user[0]) snprintf(msg, sizeof msg, "Salvar a senha de “%s” em %s no Senhas?", b->pw_user, b->pw_host);
+    else snprintf(msg, sizeof msg, "Salvar a senha de %s no Senhas?", b->pw_host);
+    int bw1 = 118, bw2 = 96, by = y + (PWBAR - 24) / 2;
+    rect_t save = rect_make(cw - bw1 - 12, by, bw1, 24), later = rect_make(save.x - bw2 - 8, by, bw2, 24);
+    text_draw_ellipsis(s, font_get(FONT_MEDIUM), 13, kx + 32, y + 25, later.x - kx - 44, T.text, msg);
+    if (ui_button_style(u, 7320, later, "Agora Não", BTN_GRAY, true, NULL)) pw_clear(b);
+    else if (ui_button_style(u, 7321, save, b->pw_kind == SENHAS_MUDOU ? "Atualizar" : "Salvar Senha", BTN_FILLED, true, NULL)) {
+        if (senhas_guardar(b->pw_host, b->pw_user, b->pw_pass)) notify("Senhas", b->pw_kind == SENHAS_MUDOU ? "Senha atualizada." : "Senha salva.");
+        else notify("Senhas", "Não foi possível guardar a senha (cofre fechado ou cheio).");
+        pw_clear(b);
+    }
+}
+
 static void draw_findbar(bwin_t *b, ui_t *u, int y) {
     surface_t *s = u->s;
     int cw = u->cw;
@@ -2028,7 +2132,7 @@ static void paint(window_t *w, ui_t *u) {
         t = cur_tab(b);
     }
     int tabs_h = b->ntabs > 1 ? TABBAR : 0;
-    int find_h = b->find_on ? FINDBAR : 0;
+    int find_h = (b->find_on ? FINDBAR : 0) + (b->pw_on ? PWBAR : 0);
     rect_t view = rect_make(0, TOOLBAR + tabs_h + find_h, u->cw, u->ch - TOOLBAR - tabs_h - find_h);
     g_view = view;
     doc_t *d = t->doc;
@@ -2178,6 +2282,7 @@ static void paint(window_t *w, ui_t *u) {
     if (tabs_h) draw_tabs(b, u, TOOLBAR);
     draw_toolbar(b, t, u);
     if (b->find_on) draw_findbar(b, u, TOOLBAR + tabs_h);
+    if (b->pw_on) draw_pwbar(b, u, TOOLBAR + tabs_h + (b->find_on ? FINDBAR : 0));
     if (t->req && !b->status[0]) {
         char host[128];
         snprintf(b->status, sizeof b->status, "Carregando %s…", url_host(t->req_url, host, sizeof host) ? host : t->req_url);
@@ -2202,6 +2307,7 @@ static void paint(window_t *w, ui_t *u) {
         ctrl_t *sb = b->submitter;
         b->submit_form = NULL;
         b->submitter = NULL;
+        pw_capture(b, t, f);   /* também quando o script cancela o envio e faz o login por fetch */
         /* o evento submit pode ser cancelado pelo script (validação de formulário) */
         if (!(t->js && js_page_event(t->js, f, JSE_SUBMIT, 0, 0))) submit_form(b, t, f, sb);
         u->clicked_any = true;

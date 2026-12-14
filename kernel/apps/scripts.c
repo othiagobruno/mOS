@@ -354,28 +354,7 @@ static bool sess_ready(void) {
 }
 bool senhas_sessao_aberta(void) { return sess_ready(); }
 
-/* "https://www.Exemplo.com/login" -> "exemplo.com" */
-static void site_norm(const char *in, char *out, int cap) {
-    const char *p = strstr(in, "://");
-    p = p ? p + 3 : in;
-    const char *at = NULL;
-    for (const char *q = p; *q && *q != '/' && *q != '?' && *q != '#'; q++) if (*q == '@') at = q;
-    if (at) p = at + 1;
-    if (!strncasecmp(p, "www.", 4)) p += 4;
-    int n = 0;
-    for (; *p && *p != '/' && *p != ':' && *p != '?' && *p != '#' && n < cap - 1; p++) out[n++] = (char)tolower((u8)*p);
-    out[n] = 0;
-}
-/* o item serve ao host: mesmo domínio ou um subdomínio dele (login.exemplo.com usa o item de exemplo.com) */
-static bool site_match(const char *item_site, const char *host) {
-    char a[128], h[128];
-    site_norm(item_site, a, sizeof a);
-    site_norm(host, h, sizeof h);
-    if (!a[0] || !h[0]) return false;
-    if (!strcmp(a, h)) return true;
-    usize la = strlen(a), lh = strlen(h);
-    return lh > la && h[lh - la - 1] == '.' && !strcmp(h + lh - la, a);
-}
+#include "senhas_site.h"   /* site_norm, site_match (testados em tools/senhas_host.c) */
 
 /* o app aberto e desbloqueado tem a cópia viva: trabalha nela para não ser sobrescrito ao bloquear */
 static pw_t *sess_items(bool *temp) {
