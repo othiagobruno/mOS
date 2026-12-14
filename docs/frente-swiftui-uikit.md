@@ -37,6 +37,39 @@ O caminho que importa é o do **Linux** (`tools/build.sh`, o que o `build-final.
 - [ ] 6 UIKit Catalyst completo
 - [ ] 7 Apps e build final
 
+## SwiftUI: quarto lote (13 dez., na main)
+
+Mesma medida do terceiro lote (`nm -gU` contra os `.tbd` x86_64 e contra `docs/lacunas/ricardo.md`), agora do
+checkout principal com `MOS_SWIFT_BUILD=build/frentes/swiftui/swift`. Só compilado no macOS (x86_64); nada rodou na
+VM, então o arrasto e as animações não foram exercitados.
+
+| Framework | Nomes do SDK presentes | Pedidos pelo corpus que faltam |
+|---|---:|---:|
+| SwiftUI | 6028 / 21337 (28.3%) | 540 de 4394 (eram 611) |
+| SwiftUICore | 24406 / 46072 (53.0%) | (contados no SwiftUI) |
+
+O que entrou:
+
+- arrastar e soltar (`UI/MOSDragDrop.swift`, f2205833): o `NSHostingView` é destino de arrasto do AppKit do libSystem
+  (`appkit_input.c`). Cada view com `onDrop`/`dropDestination` anota o quadro `.global` num registro, e o soltar vai
+  para o menor alvo sob o cursor que aceita um tipo do pasteboard. `DropInfo` lê o pasteboard de arrasto e monta
+  `NSItemProvider`s; `dropDestination` importa pelas representações `Transferable`. `draggable`/`onDrag` começam um
+  `NSDraggingSession` com o item exportado. Também `DropSession`, `DragSession`, `DropOperation.Set`,
+  `onDropSessionUpdated` e `onDragSessionUpdated`. A prévia do arrasto não é desenhada;
+- keyframes e fases (`Core/MOSKeyframes.swift`, `UI/MOSKeyframeAnimator.swift`): `Keyframes`,
+  `KeyframeTrackContent`, `KeyframeTrack`, `Linear`/`Cubic`/`Spring`/`MoveKeyframe`, os dois builders,
+  `KeyframeTimeline`, `KeyframeAnimator`, `PhaseAnimator`, `keyframeAnimator` e `phaseAnimator`. Os tipos e os inits
+  ficam no módulo Core (por causa do nome mangled); o corpo dos animadores usa `TimelineView(.animation)`. No
+  `PhaseAnimator` cada fase dura um passo fixo de 0,35 s, porque o upstream chama a conclusão de `withAnimation` na
+  hora, sem esperar a animação;
+- build: `MOS_SWIFT_BUILD` no `tools/build.sh` e nos scripts Swift (0626d9b1). O CoreTransferable arm64 sai antes do
+  SwiftUI arm64; sem ele, o `Never` deixava de ser `View` no arm64.
+
+Ainda faltam, entre os 540: `TableColumn` e as linhas de tabela (`draggable`, `dropDestination` com
+`OnInsertTableRowModifier`), `dragContainer`/`dragConfiguration`, `WindowDragGesture`, `searchable`/`searchFocused`,
+`fileExporter`, `alert(presenting:)`, `containerBackground`, `badge`, `Tab`, `SceneStorage`, os estilos de vidro,
+`Shader.Argument`, `Edge.Corner`, `LabeledContent`, `HelpLink`, `MagnificationGesture`.
+
 ## SwiftUI: terceiro lote (13 dez., branch `claude/swiftui-completo`)
 
 Medida: `nm -gU` do `SwiftUI.framework` gerado no worktree (o `SwiftUICore` do mOS só reexporta o SwiftUI) contra os
