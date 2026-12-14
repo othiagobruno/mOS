@@ -60,11 +60,13 @@ definido duas vezes**. A verificação pelo cache do zig não serve para isso, p
 
 - **Build completo** (`tools/build-mac.sh`, macOS, Apple Silicon): passou com os 20 branches integrados, antes dos
   merges com a `main`. Os testes de host passaram, e o `verificar-imagem-apps` e o `verificar-imagem-arm64` deram 0
-  problemas. O `claude/pend-integracao` entrou na `main` no `12fad1ef`. Depois dos merges com a `main`, o libSystem
-  liga e os testes de host passam (último build da integração, 13 dez.). Ainda falhavam dois módulos Swift:
-  `String.StandardComparator`/`String.Comparator` tinham saído dos dois arquivos que os definiam, e voltaram no
-  `StringExtras.swift`; o `DispatchQueues.swift` usa o tipo `WorkGroup`, que não está ao alcance do `Dispatch+Combine`.
-  Esse segundo caso é da frente "compat geral" (`docs/coordenacao-quadro.md`).
+  problemas. O `claude/pend-integracao` entrou na `main` no `12fad1ef`. No build da `main` depois dos merges
+  (`--out build/frentes/pend`, 13 dez., 23h) o libSystem ligou e os testes de host passaram, inclusive o libarchive
+  (420/420; a falha anterior era o `--out` relativo, corrigido no `f4f26b2b`/`e0f45f98`). Também passaram o
+  `Dispatch+Combine`, o SwiftUI x86_64 e o kernel (`BOOTX64.EFI`), e o `verificar-imagem-apps` deu ok. O build só não
+  fechou no SwiftUI arm64: a frente SwiftUI estava fazendo commits durante o build, e o `build/swift` é compartilhado.
+  O `verificar-imagem-arm64` contou 7 problemas, todos de frameworks que dependem do SwiftUI e ficaram sem a fatia
+  arm64.
 - **QEMU/TCG** (`tools/qemu-mac.sh`), só no build integrado antes dos merges: 7 minutos de boot, desktop pronto em
   1453 ms, DHCP de pé, um processo Mach-O rodou, sem pânico. Depois dos merges, o boot não foi repetido.
 - **Não executado**: os testes na VM (`.autoteste`), os testes de unidade do kernel (`-DMOS_UNIT_TESTS`) e qualquer
