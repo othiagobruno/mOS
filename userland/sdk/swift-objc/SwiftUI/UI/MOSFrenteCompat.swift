@@ -13,6 +13,7 @@
 // pode compilar antes do overlay do CoreData.
 public import Foundation
 public import OpenSwiftUICore
+@_spi(Private) import OpenSwiftUICore
 
 // MARK: - TableColumn com linhas NSObject (SortDescriptor)
 //
@@ -2170,7 +2171,9 @@ public struct _AligningContentProvider<Content>: _ScrollableContentProvider wher
     }
 
     /// Estica o conteúdo ao viewport no eixo pedido e o alinha nele (nil: o conteúdo fica no tamanho próprio).
-    public struct AligningContentProviderLayout: ViewModifier, PrimitiveViewModifier, UnaryViewModifier, Animatable {
+    /// É `UnaryLayout`, como no macOS. O `_makeView` próprio segue pelo viewport do ambiente; `sizeThatFits` e
+    /// `placement` fazem o mesmo com a proposta, para quem calcula o layout direto.
+    public struct AligningContentProviderLayout: ViewModifier, PrimitiveViewModifier, UnaryLayout, Animatable {
         var horizontal: TextAlignment?
         var vertical: _VAlignment?
 
@@ -2182,6 +2185,32 @@ public struct _AligningContentProvider<Content>: _ScrollableContentProvider wher
         public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs,
                                      body: @escaping (_Graph, _ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
             _MOSAlinharNaRolagem._makeView(modifier: modifier[\._mosAlinhar], inputs: inputs, body: body)
+        }
+
+        package typealias PlacementContextType = PlacementContext
+
+        package static func makeViewImpl(modifier: _GraphValue<Self>, inputs: _ViewInputs,
+                                         body: @escaping (_Graph, _ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
+            _makeView(modifier: modifier, inputs: inputs, body: body)
+        }
+
+        /// O tamanho do filho; num eixo com alinhamento, pelo menos o proposto.
+        package func sizeThatFits(in proposedSize: _ProposedSize, context: SizeAndSpacingContext,
+                                  child: LayoutProxy) -> CGSize {
+            var s = child.size(in: proposedSize)
+            if horizontal != nil, let w = proposedSize.width { s.width = max(s.width, w) }
+            if vertical != nil, let h = proposedSize.height { s.height = max(s.height, h) }
+            return s
+        }
+
+        /// O filho no próprio tamanho, alinhado na área (ao centro no eixo sem alinhamento).
+        package func placement(of child: LayoutProxy, in context: PlacementContext) -> _Placement {
+            let x: CGFloat = switch horizontal { case .leading: 0; case .trailing: 1; default: 0.5 }
+            let y: CGFloat = switch vertical { case .top: 0; case .bottom: 1; default: 0.5 }
+            let area = context.size
+            let proposta = _ProposedSize(width: horizontal != nil ? nil : area.width,
+                                         height: vertical != nil ? nil : area.height)
+            return _Placement(proposedSize: proposta, aligning: UnitPoint(x: x, y: y), in: area)
         }
     }
 
@@ -2408,6 +2437,10 @@ private struct _MOSLayoutRolavel<Data, Layout>: View
     }
 }
 
+/// Preferência de host, como no macOS (protocolo SPI do núcleo: a conformidade fica marcada como SPI).
+@available(macOS 10.15, *)
+@_spi(Private) extension _ContainedScrollViewKey: HostPreferenceKey {}
+
 // MARK: _PagingView
 
 @available(macOS 10.15, *)
@@ -2463,7 +2496,7 @@ public struct _PagingView<Views>: View where Views: RandomAccessCollection, View
 
 /// Aplica ao conteúdo o modificador que a função monta com o viewport da rolagem que o contém (nil fora de uma).
 @available(macOS 11.0, *)
-@frozen public struct _ScrollViewBoundsModifier<Result>: ViewModifier, PrimitiveViewModifier, UnaryViewModifier
+@frozen public struct _ScrollViewBoundsModifier<Result>: ViewModifier, PrimitiveViewModifier, MultiViewModifier
     where Result: ViewModifier {
     public var transform: (CGRect?) -> Result
 
@@ -2483,7 +2516,7 @@ public struct _PagingView<Views>: View where Views: RandomAccessCollection, View
 
 /// Como o `_ScrollViewBoundsModifier`, com o tamanho do viewport (zero fora de uma rolagem) antes do retângulo.
 @available(macOS 12.0, *)
-@frozen public struct _ScrollViewBoundsModifier2<Result>: ViewModifier, PrimitiveViewModifier, UnaryViewModifier
+@frozen public struct _ScrollViewBoundsModifier2<Result>: ViewModifier, PrimitiveViewModifier, MultiViewModifier
     where Result: ViewModifier {
     public var transform: (CGSize, CGRect?) -> Result
 

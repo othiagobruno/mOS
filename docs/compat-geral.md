@@ -632,9 +632,23 @@ item do `_ScrollableLayout` é o tamanho proposto, o estado do layout recomeça 
 
 Medido:
 
-- Exports da família no `SwiftUI` x86_64 contra o `SwiftUI.tbd` do SDK: 37 → 348 de 368. Faltam as witness tables dos
-  tipos genéricos (a lacuna WP geral) e conformidades a protocolos internos da Apple (`UnaryLayout`,
-  `HostPreferenceKey`, `MultiViewModifier`). O SwiftUI inteiro: 11141 → 11473 de 21000 exports Swift.
+- Exports da família no `SwiftUI` x86_64 contra o `SwiftUI.tbd` do SDK: 37 → 348 → 355 de 368.
+  - O 355 veio com as conformidades internas do macOS: `AligningContentProviderLayout: UnaryLayout` (com o
+    `sizeThatFits` e o `placement`), os dois `_ScrollViewBoundsModifier` como `MultiViewModifier` em vez de
+    `UnaryViewModifier`, e `_ContainedScrollViewKey: HostPreferenceKey` (SPI).
+  - Faltam 13, todos `WP`.
+  - O SwiftUI inteiro: 11141 → 11473 (31b5da9f) → 11678 de 20993 exports Swift. O último número inclui o trabalho
+    de outras frentes.
+- Os `WP` que faltam não são defeito do mOS. O swiftc do Xcode, no host, não emite símbolo `WP` em dois casos, com
+  ou sem `-enable-library-evolution`; só emite o `Mc`:
+  - uma conformidade genérica cujo tipo associado depende do parâmetro (por exemplo, `body: some View` num tipo
+    genérico);
+  - uma conformidade a um protocolo resiliente de outro módulo, que é o caso do `PreferenceKey` do Core num tipo da
+    camada UI.
+  Os clientes chegam a essas tabelas pelo `Mc`. Nos 65 apps deste Mac (`/System/Applications` e `/Applications`),
+  nenhum importa `WP` de tipo genérico do SwiftUI. Dos 50 `WP` do SwiftUI que eles importam, faltam 5 no mOS, e
+  nenhum por causa do compilador: os tipos inteiros não existem (`GroupedListStyle`, `WheelPickerStyle`,
+  `LazyPageTabViewStyle`, `ZoomNavigationTransition`, `BorderlessMenuPickerStyle`).
 - VM (QEMU/TCG, harness, boot novo): `userland/tests-swiftobjc/swiftui-rolagem` (montado por
   `tools/test-swiftui-rolagem.sh`) deu `swiftui-rolagem: 20/20 ok`. Cobre a configuração, a transação, `_scrollable`,
   o layout (100 itens, 15 montados no viewport de 300 pt), as páginas e os limites (nil fora, o viewport dentro).
