@@ -78,3 +78,39 @@ definido duas vezes**. A verificação pelo cache do zig não serve para isso, p
 - O placar geral ([compat-cobertura](compat-cobertura.md), `tools/sdk-cobertura.py`) foi regerado pela frente de
   cobertura às 23h40 de 13 dez. (build de `a4c7731a`, já com esta rodada). O [lacunas-por-dono](lacunas-por-dono.md),
   gerado pelo `harness.py donos`, **não foi regerado**: os números dele são da medição de 17 nov.
+
+## Rodada 2 (14 dez. 2026): 8 frentes na `main`, sem worktree
+
+Pelas regras de [coordenacao-sessoes.md](coordenacao-sessoes.md), os agentes trabalharam no checkout principal e cada
+um commitou só os próprios arquivos. O detalhe de cada frente está no doc dela:
+
+| Frente | Doc | Entrou | Teste (host macOS 27.2, arm64) |
+|---|---|---|---|
+| Foundation | [foundation-plano](foundation-plano.md) | NSPredicate/NSExpression completos (`fdn_pred_core.c`), operadores de coleção do KVC, NSSortDescriptor | `fdn_pred_hosttest.sh`: 437/437 iguais à Foundation do macOS |
+| mídia | [midia-plano](midia-plano.md) | 12 constantes de VT/MP que a limpeza de duplicatas tinha apagado, layouts de canal do AudioToolbox (`audio_layout.c`), AVAudioChannelLayout | `audio_layout_test`: 2.996.643 respostas iguais ao AudioToolbox; `avaudio_layout_test` 66/66 |
+| gráficos | [graficos-texto-imagens](graficos-texto-imagens.md) | orientação e propriedades do CGImage, `CGPathIntersectsRect`, shaping com GSUB/kerning (`ct_shape.c`) | `ct_shape_host` 23 ok; `cg_pathbool_host` 37 ok |
+| serviços | [servicos-seguranca-plano](servicos-seguranca-plano.md) | StoreKit 2, AppIntents, CKSyncEngine, assinatura de código lida de verdade | `storekit2test` 91 ok; `seccodetest` 108/108 contra o `codesign` |
+| GL/Metal | [metal](metal.md), [opengl-metal-ca-plano](opengl-metal-ca-plano.md) | filtros do MPS, derivadas no fragmento, CAOpenGLLayer | `mps_filters_host` 32, `metal_deriv_host` 15, `metal_msaa_host` 18/18 |
+| BSD/XPC | [darwin-bsd-mach](darwin-bsd-mach.md) | `xpc_shmem` real, shmem e fd no fio, `xpc_connection_cancel`, `xpc_activity` | `xpc_host` 55/55 sobre o Mach do XNU |
+| tradutor | [tradutor-arm64](tradutor-arm64.md) | testes do tradutor no Rosetta 2, dois bugs corrigidos | 62/62; fuzz sem divergência |
+| arquivos | [arquivos-volumes-plano](arquivos-volumes-plano.md) | libarchive com zstd, `.Z`, lzip, uu e leitor de 7-zip; testes do FSEvents no build | `libarchive_mos_test` 677/677; `fseventstest` 42 ok |
+
+Também entraram os ganchos da onda 5 da cobertura nos arquivos destas áreas (`0e83611c`): o gstate de fonte e a
+ParentTree/IDTree do CGPDFContext, e os transforms próprios do SecTransform. Eles foram só compilados, porque nenhum
+teste os exercita.
+
+O que foi medido na `main` (`6d5ccf43`, `build/frentes/pend`):
+- **Símbolos repetidos:** os 786 `.c` do libSystem compilados um a um e `llvm-nm` em todos. Nenhum símbolo global
+  repetido.
+- **Build completo:** `tools/build-mac.sh` terminou com `exit=0`. Passaram os testes de host, o libSystem, o
+  Dispatch+Combine, o SwiftUI e o kernel. O `verificar-imagem-apps` deu ok, e o `verificar-imagem-arm64` deu 106
+  bibliotecas e 0 problemas.
+- **QEMU/TCG** (5 min): boot em 523 ms, desktop pronto em 1774 ms, DHCP de pé, o `statusbar-demo` (Mach-O) subiu,
+  sem pânico.
+- **Não rodou:** o glue ObjC novo do Foundation e da mídia (só compilado), nenhum app de terceiros e os testes dentro
+  da VM.
+- **Commits de outras sessões:** alguns commits amplos de outras sessões e do Cursor (`27f96a22`, `a4eb739c`,
+  `fa59a4f6`) levaram versões intermediárias de arquivos desta rodada. O estado final entrou por cima, sem reescrever
+  o histórico.
+- **Mudança de comportamento:** o `SecCodeCheckValidity` agora confere a assinatura de verdade. Requisitos com
+  `anchor apple` ou Developer ID reprovam, como está no doc de serviços.
