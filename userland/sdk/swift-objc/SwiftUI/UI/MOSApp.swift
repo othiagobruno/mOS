@@ -32,7 +32,10 @@ func runMOSApp<Application>(_ app: Application) -> Never where Application: App 
                 sceneTitle = item.title?._resolveText(in: item.environment)
             }
         }
-        guard let root else { return }
+        guard var root else { return }
+        // como no macOS: a janela da WindowGroup abre com pelo menos o tamanho mínimo do conteúdo (o
+        // .frame(minWidth:minHeight:) da raiz) e não encolhe abaixo dele
+        root = AnyView(_MOSJanelaMinima { root })
         // WindowGroup(title:) dá o título da janela; sem ele fica o nome do app (o do macOS)
         if let sceneTitle, !sceneTitle.isEmpty { sceneTitle.withCString { mos_set_window_title($0) } }
         let hosting = NSHostingView(rootView: root)
@@ -47,6 +50,39 @@ func runMOSApp<Application>(_ app: Application) -> Never where Application: App 
         }, nil)
     }
     exit(0)
+}
+
+/// Mede o mínimo do conteúdo (proposta zero, como o NSHostingView da Apple faz para o contentMinSize) e, se a janela
+/// for menor, aumenta a janela uma vez para esse mínimo e guarda o mínimo nela.
+struct _MOSJanelaMinima: Layout {
+    nonisolated(unsafe) static var aplicado = CGSize.zero
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let s = subviews.first else { return .zero }
+        let p = proposal.replacingUnspecifiedDimensions()
+        let m = s.sizeThatFits(.zero)
+        Self.ajustar(minimo: m, atual: p)
+        return s.sizeThatFits(proposal)
+    }
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(bounds.size))
+    }
+    static func ajustar(minimo m: CGSize, atual p: CGSize) {
+        let w = min(max(m.width.isFinite ? m.width : 0, 0), 4000), h = min(max(m.height.isFinite ? m.height : 0, 0), 3000)
+        guard w > p.width + 0.5 || h > p.height + 0.5 else { return }
+        let alvo = CGSize(width: max(w, p.width), height: max(h, p.height))
+        guard alvo != aplicado, let jp = mos_main_window() else { return }
+        aplicado = alvo
+        DispatchQueue.main.async {
+            // o NSWindow do header do mOS não declara esses métodos: chama pelo objc_msgSend com a assinatura certa
+            guard let f = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "objc_msgSend") else { return }
+            typealias Tam = @convention(c) (UnsafeMutableRawPointer, Selector, CGSize) -> Void
+            typealias Nada = @convention(c) (UnsafeMutableRawPointer, Selector) -> Void
+            let tam = unsafeBitCast(f, to: Tam.self), nada = unsafeBitCast(f, to: Nada.self)
+            tam(jp, Selector(("setContentMinSize:")), CGSize(width: w, height: h))
+            tam(jp, Selector(("setContentSize:")), alvo)
+            nada(jp, Selector(("center")))
+        }
+    }
 }
 
 /// Nome do app como o macOS o mostra no título de uma janela sem título próprio: CFBundleDisplayName,
