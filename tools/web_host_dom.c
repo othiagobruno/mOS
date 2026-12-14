@@ -74,7 +74,16 @@ WEB_HOST_CASE(pagina_js) {
     int vw = getenv("WEB_HOST_W") ? atoi(getenv("WEB_HOST_W")) : 1280;   /* largura da janela (breakpoints da página) */
     g.js = js_page_new2(g.d, url, vw, 900, NULL, NULL);
     int ticks = getenv("WEB_HOST_TICKS") ? atoi(getenv("WEB_HOST_TICKS")) : 300;
-    for (int i = 0; i < ticks; i++) { doc_pump_images(g.d); js_page_tick(g.js); }
+    /* WEB_HOST_TICK_MS: pausa entre os passos, para os timers e os iframes andarem (o passo sozinho leva microssegundos) */
+    int tick_ms = getenv("WEB_HOST_TICK_MS") ? atoi(getenv("WEB_HOST_TICK_MS")) : 0;
+    frames_set_owner_js(g.d, g.js);   /* os <iframe> carregam (frame.c), como no navegador */
+    for (int i = 0; i < ticks; i++) {
+        doc_pump_images(g.d);
+        js_page_tick(g.js);
+        if (g.d->need_layout || g.d->need_style || !g.d->rootbox) doc_layout(g.d, vw, 900, 1.0f);
+        frames_pump(g.d);
+        if (tick_ms > 0) host_sleep_ms(tick_ms);
+    }
     doc_layout(g.d, vw, 900, 1.0f);
     host_printf("  pagina_js: %s, altura %d\n", url, g.d->height);
     const char *probe = getenv("WEB_HOST_EVAL");

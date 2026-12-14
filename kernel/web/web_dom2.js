@@ -26,7 +26,7 @@
     return s;
   }
   function args(n, k, what) { if (n < k) throw new TypeError(what + ': são necessários ' + k + ' argumento' + (k > 1 ? 's' : '') + ', mas só ' + n + ' foi passado'); }
-  function isNode(n) { return n !== null && typeof n === 'object' && n instanceof G.Node; }
+  function isNode(n) { return n !== null && typeof n === 'object' && N.isNode(n); }
   function needNode(n, what) { if (!isNode(n)) throw new TypeError(what + ': o argumento não é um Node'); return n; }
   function defs(proto, o) {
     for (var k in o) {
@@ -252,12 +252,9 @@
     offset = offset >>> 0; count = count >>> 0;
     if (offset > d.length) throw domErr('O deslocamento ' + offset + ' passa do tamanho do texto (' + d.length + ')', 'IndexSizeError');
     if (offset + count > d.length) count = d.length - offset;
-    dataSteps(n, offset, count, data.length);
-    dataBusy = true;
-    try { n.data = d.slice(0, offset) + data + d.slice(offset + count); } finally { dataBusy = false; }
+    N.replaceData(n, offset, count, data.length, d.slice(0, offset) + data + d.slice(offset + count));
   }
   /* "replace data", passos 8-11: os Range vivos com um ponto dentro do trecho trocado */
-  var dataBusy = false;
   function dataSteps(n, offset, count, len) {
     liveRanges.forEach(function (s) {
       if (s.sc === n && s.so > offset && s.so <= offset + count) s.so = offset;
@@ -266,7 +263,7 @@
       if (s.ec === n && s.eo > offset + count) s.eo += len - count;
     });
   }
-  M._data = function (n, len) { if (!dataBusy && liveRanges.size) dataSteps(n, 0, n.data.length, len); };
+  M._data = function (n, offset, count, len) { if (liveRanges.size) dataSteps(n, offset, count, len); };
   M['CharacterData.substringData'] = function (offset, count) {
     args(arguments.length, 2, 'substringData');
     var d = this.data;

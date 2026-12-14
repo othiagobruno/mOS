@@ -3296,7 +3296,10 @@ static jsv node_get(jsobj *o, jsstr *k, bool *found) {
     if (n->type == N_DOC) {
         if (keyis(k, "body")) return wrapv(p, d->body);
         if (keyis(k, "head")) return wrapv(p, d->head);
-        if (keyis(k, "documentElement")) return wrapv(p, d->html);
+        if (keyis(k, "documentElement")) {   /* DOM 4.5: o primeiro filho elemento (o script pode trocá-lo) */
+            for (node_t *c = n->first; c; c = c->next) if (c->type == N_ELEM) return wrapv(p, c);
+            return JS_NULL;
+        }
         if (keyis(k, "doctype")) {
             for (node_t *c = n->first; c; c = c->next) if (c->type == N_DOCTYPE) return wrapv(p, c);
             return JS_NULL;
@@ -4390,6 +4393,7 @@ static node_t *to_insertable(js_page_t *p, jsv v) {
 static bool is_frag(node_t *n) { return n->type == N_ELEM && n->name && !strcmp(n->name, "#fragment"); }
 
 /* "ensure pre-insertion validity" (DOM 4.2.3): NULL se pode, senão a mensagem da HierarchyRequestError */
+static doc_t *doc_for(js_page_t *p, node_t *n);
 static const char *pre_insert_err(node_t *par, node_t *n, node_t *ref) {
     if (par->type != N_DOC && par->type != N_ELEM) return "o pai não pode ter filhos";
     if (n->type == N_DOC) return "um Document não pode ser inserido";
@@ -4430,6 +4434,16 @@ static jsv do_insert(js_page_t *p, node_t *par, node_t *n, node_t *ref) {
         return JS_UNDEF;
     }
     insert_before(par, n, ref);
+    if (par->type == N_DOC && n->type == N_ELEM) {   /* elemento raiz novo: o layout e document.body/head passam a ser os dele */
+        doc_t *dd = doc_for(p, par);
+        if (dd && dd->root == par) {
+            dd->html = n;
+            node_t *h = NULL, *b = NULL;
+            for (node_t *c = n->first; c; c = c->next) if (c->type == N_ELEM) { if (!h && c->tag == T_HEAD) h = c; if (!b && c->tag == T_BODY) b = c; }
+            if (h) dd->head = h;
+            if (b) dd->body = b;
+        }
+    }
     after_insert(p, n);
     return JS_UNDEF;
 }

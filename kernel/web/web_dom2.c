@@ -88,14 +88,36 @@ static void pop_removed(node_t *n, int depth) {
 }
 static int watchers;   /* Range vivos e NodeIterator criados: sem nenhum, remoção e inserção não chamam o pacote */
 static jsv bundle(void);
-static void dom_hook(const char *key, node_t *n) {
-    jsv b = bundle();
-    if (b == JS_EXC) { js_report_exception(); return; }
-    jsv f = js_getn(js_getn(b, "m"), key);
-    if (!js_iscallable(f)) return;
-    jsv a[1] = { js_dom_wrap(n) };
-    if (a[0] == JS_NULL) return;
-    if (js_call(f, JS_UNDEF, 1, a) == JS_EXC) js_report_exception();
+/* os Range e NodeIterator vivem no pacote da janela que os criou, e a mutação pode vir de outra (um iframe mexido pelo
+   pai): chama o gancho em cada realm que já carregou o pacote, com o nó embrulhado naquele realm */
+static void dom_hook2(const char *key, node_t *n, int argc2, jsv a2) {
+    jsrealm *saved = J.realm;
+    jsstr *k = js_intern("\x01" "dom2", -1);
+    for (jsrealm *r = J.realms; r; r = r->next) {
+        if (!r->page) continue;
+        jsprop *bp = js_ownprop(r->global, k);
+        if (!bp || !jv_isobj(bp->v)) continue;
+        J.realm = r;
+        jsv f = js_getn(js_getn(bp->v, "m"), key);
+        jsv a[2] = { js_dom_wrap(n), a2 };
+        if (js_iscallable(f) && a[0] != JS_NULL && js_call(f, JS_UNDEF, 1 + argc2, a) == JS_EXC) js_report_exception();
+    }
+    J.realm = saved;
+}
+static void dom_hook(const char *key, node_t *n) { dom_hook2(key, n, 0, JS_UNDEF); }
+static void dom_hook3(const char *key, node_t *n, jsv *a3) {
+    jsrealm *saved = J.realm;
+    jsstr *k = js_intern("\x01" "dom2", -1);
+    for (jsrealm *r = J.realms; r; r = r->next) {
+        if (!r->page) continue;
+        jsprop *bp = js_ownprop(r->global, k);
+        if (!bp || !jv_isobj(bp->v)) continue;
+        J.realm = r;
+        jsv f = js_getn(js_getn(bp->v, "m"), key);
+        jsv a[4] = { js_dom_wrap(n), a3[0], a3[1], a3[2] };
+        if (js_iscallable(f) && a[0] != JS_NULL && js_call(f, JS_UNDEF, 4, a) == JS_EXC) js_report_exception();
+    }
+    J.realm = saved;
 }
 
 void js_dom2_removed(node_t *n) {
@@ -105,16 +127,31 @@ void js_dom2_removed(node_t *n) {
 
 void js_dom2_inserted(node_t *n) { if (watchers) dom_hook("_inserted", n); }
 
+static int data_quiet;   /* N.replaceData já avisou os pacotes com o trecho exato: a troca do texto não repete */
 void js_dom2_data(node_t *n, jsstr *nv) {
-    if (!watchers) return;
-    jsv b = bundle();
-    if (b == JS_EXC) { js_report_exception(); return; }
-    jsv f = js_getn(js_getn(b, "m"), "_data");
-    if (!js_iscallable(f)) return;
-    jsv a[2] = { js_dom_wrap(n), jv_int((int)nv->ulen) };
-    if (a[0] == JS_NULL) return;
-    if (js_call(f, JS_UNDEF, 2, a) == JS_EXC) js_report_exception();
+    if (!watchers || data_quiet) return;
+    jsv a[3] = { jv_int(0), JS_UNDEF, jv_int((int)nv->ulen) };
+    js_push_root(jv_str(nv));
+    jsv d = js_getn(js_dom_wrap(n), "length");
+    js_pop_roots(1);
+    a[1] = d;
+    dom_hook3("_data", n, a);
 }
+
+/* N.replaceData(nó, offset, count, len, textoNovo): "replace data" (DOM 4.10) — os Range de todas as janelas, depois a troca */
+NATIVE(n_replace) {
+    UNUSED_ARGS;
+    node_t *n = js_dom_node(ARG(0));
+    if (!n) return js_throw_err(E_TYPE, "replaceData: não é um nó");
+    if (watchers) { jsv a[3] = { ARG(1), ARG(2), ARG(3) }; dom_hook3("_data", n, a); }
+    data_quiet++;
+    bool ok = js_setn(ARG(0), "data", ARG(4)) >= 0 && !js_pending();
+    data_quiet--;
+    return ok ? JS_UNDEF : JS_EXC;
+}
+
+/* é um Node de qualquer janela (a marca do objeto, não o instanceof do realm: WebIDL "implements") */
+NATIVE(n_isnode) { UNUSED_ARGS; return jv_bool(js_dom_node(ARG(0)) != NULL); }
 
 NATIVE(n_watch) { UNUSED_ARGS; watchers += (int)js_tonum(ARG(0)); if (watchers < 0) watchers = 0; return JS_UNDEF; }
 
@@ -133,6 +170,8 @@ static jsv bundle(void) {
     js_defnative(nat, "setPopover", n_popover, 2, 0);
     js_defnative(nat, "popoverOpen", n_popover, 1, 1);
     js_defnative(nat, "watch", n_watch, 1, 0);
+    js_defnative(nat, "isNode", n_isnode, 1, 0);
+    js_defnative(nat, "replaceData", n_replace, 5, 0);
     jsv a[2] = { jv_obj(g), jv_obj(nat) };
     jsv b = js_call(fn, JS_UNDEF, 2, a);
     js_pop_roots(1);
