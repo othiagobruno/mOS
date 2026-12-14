@@ -80,9 +80,44 @@ O que entrou, em resumo:
   do CalendarDependent e do Timer, que pedem o `Date.ComponentsFormatStyle` completo: o swift-foundation de código
   aberto só tem o stub (só `Field`). O caminho sem a marca não foi recompilado depois da mudança.
 
-Lacunas conhecidas: o `task(name:executorPreference:)` não casa porque o nosso swift-frontend tira o `@isolated(any)`
-do nome; as witness tables das conformidades a protocolos do Core; a família `_ScrollView*`/`_PagingView` (frente de
-compatibilidade); os inits com `ImageResource` (DeveloperToolsSupport) em Button, Toggle, Picker e MenuBarExtra.
+## SwiftUI: lotes 31 a 35 e o ImageIO (14 dez., na main)
+
+Medido no host com `tools/swiftui-api-publica.py`, depois de regenerar os apelidos a cada lote. Cada lote compilou em
+x86_64 e arm64 (rc=0). Nada disto rodou na VM. A medida inclui a família `_ScrollView*` da frente de compatibilidade
+(`31b5da9f`).
+
+| | depois do lote 30 + FI | agora |
+|---|---|---|
+| SwiftUICore | 10219/10931 (93,5%) | **10237/10931 (93,7%)** |
+| SwiftUI | 9456/10788 (87,7%) | **9866/10788 (91,5%)** |
+| total | 90,6% | **20103/21719 (92,6%)** |
+
+- **Lote 31 e ImageIO** (`da3d71ff`): os inits com `ImageResource` (DeveloperToolsSupport) em Label, Button, Toggle,
+  Menu, MenuBarExtra, Picker e ControlGroup. Com `overlays/ImageIO.swiftmodule` presente, o `build-swiftui-objc.py`
+  põe `userland/sdk/swift-objc/ImageIO/include` no `-I` e o AsyncImage entra no `canImport(ImageIO)`.
+- **Lote 32** (`aa32419e`): o Picker de várias fontes (`sources:`) lê a primeira fonte e grava em todas. Sem fontes,
+  mostra só o rótulo, desligado. Entram também os inits com `currentValueLabel` e com `ImageResource`.
+- **Lote 33** (`a813c098`): os modificadores de janela das cenas (nível, papel, arrasto pelo fundo, posição e tamanho
+  ideal, rótulos da barra) e o `backgroundTask` da cena, além do WindowLayoutRoot. Nenhum deles muda a janela: o window
+  server não tem níveis nem papéis. No ambiente entram `writingToolsBehavior` (agora com setter),
+  `navigationIndicatorVisibility`, `findContext`, `openDocument` e `defaultAppStorageDefaults` (o store do
+  `defaultAppStorage`). Entram ainda os campos antigos do ScrollView (`_contentInsets` e afins) e o `scrollDisabled`
+  interno.
+- **Lote 34** (`66cfa73e`): os inits do TextField com `selection:`, com `axis:` e com `formatter:` + `prompt:`. O campo
+  é de uma linha e não expõe a seleção.
+- **Lote 35** (`4bff6452`): `onInsert` (por UTType e por identificador) e `dropDestination` com índice no
+  DynamicViewContent. A ação fica num trait, e a List do mOS ainda não aceita soltar entre linhas. Entra também o
+  `fileExporter` de ReferenceFileDocument, com um documento ou vários: pergunta uma vez onde salvar e grava os outros
+  ao lado, numerados.
+
+Lacunas conhecidas:
+- O `task(name:executorPreference:)` não casa, porque o nosso swift-frontend tira o `@isolated(any)` do nome.
+- Faltam as witness tables das conformidades a protocolos do Core.
+- O `reorderable` devolve `some DynamicViewContent<Data>`, que pede um tipo associado primário no protocolo do
+  OpenSwiftUI.
+- As variantes de `WritableDocument` (macOS 26) não existem no mOS.
+- O swift-frontend 6.4.2 caiu uma vez (SIGSEGV num thunk de reabstração do `NSWindow.beginSheet`, em
+  `MOSFrenteLote10.swift`) e passou ao repetir sem mudança.
 
 ## SwiftUI: lotes 19 a 23 e o ScrollTargetBehavior do SDK (14 dez., na main)
 
