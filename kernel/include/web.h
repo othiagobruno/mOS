@@ -80,6 +80,8 @@ typedef struct node {
     int index;             /* ordem no documento */
     struct node *pse[2];   /* ::before e ::after: nós sintéticos (fora da árvore do DOM), refeitos a cada estilização */
     u8 focus;              /* 1: o nó tem o foco (:focus); 2: ele ou um descendente tem (:focus-within) */
+    u8 shadow_mode;        /* raiz de sombra: 1 open, 2 closed (0 nos demais nós) */
+    struct node *shadow;   /* no hospedeiro: a raiz de sombra; na raiz de sombra: o hospedeiro */
 } node_t;
 
 const char *node_attr(node_t *n, const char *name);
@@ -169,6 +171,8 @@ enum { FJ_START, FJ_END, FJ_CENTER, FJ_BETWEEN, FJ_AROUND, FJ_EVENLY };
 enum { FA_AUTO, FA_STRETCH, FA_START, FA_END, FA_CENTER, FA_BASELINE };
 
 typedef struct sheet sheet_t;
+sheet_t *css_sel_compile(const char *sel, int len);   /* lista de seletores do CSS para o DOM; NULL se inválida */
+bool     css_sel_match(sheet_t *s, node_t *n);
 sheet_t *css_parse(const char *src, int len, int viewport_w, sheet_t *append);
 void     css_free(sheet_t *s);
 void     css_style_tree(node_t *root, sheet_t *ua, sheet_t *author, arena_t *a, float zoom, int vw, int vh);

@@ -751,6 +751,37 @@ sheet_t *css_parse(const char *src, int len, int vw, sheet_t *s) {
     return s;
 }
 
+static bool match_from(rule_t *r, int i, node_t *n);
+
+/* seletor avulso para o DOM (querySelector, matches, closest): a lista inteira tem de ser válida e sem pseudo-elemento */
+sheet_t *css_sel_compile(const char *sel, int len) {
+    sheet_t *s = kcalloc(1, sizeof(sheet_t));
+    if (!s) return NULL;
+    const char *e = sel + len, *ss = sel;
+    int depth = 0;
+    char quote = 0;
+    for (const char *q = sel; q <= e; q++) {
+        if (q < e && quote) { if (*q == '\\' && q + 1 < e) q++; else if (*q == quote) quote = 0; continue; }
+        if (q < e && (*q == '"' || *q == '\'')) { quote = *q; continue; }
+        if (q < e && (*q == '(' || *q == '[')) depth++;
+        else if (q < e && (*q == ')' || *q == ']')) depth--;
+        if (q == e || (*q == ',' && depth == 0)) {
+            rule_t r = {0};
+            if (!parse_selector(s, ss, q, &r) || !r.nparts || r.parts[r.nparts - 1].pel) { css_free(s); return NULL; }
+            sheet_add(s, &r);
+            ss = q + 1;
+        }
+    }
+    if (!s->n || depth || quote) { css_free(s); return NULL; }
+    return s;
+}
+
+bool css_sel_match(sheet_t *s, node_t *n) {
+    if (!s || !n || n->type != N_ELEM) return false;
+    for (int i = 0; i < s->n; i++) if (match_from(&s->rules[i], s->rules[i].nparts - 1, n)) return true;
+    return false;
+}
+
 void css_free(sheet_t *s) {
     if (!s) return;
     kfree(s->rules);

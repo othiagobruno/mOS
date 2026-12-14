@@ -211,6 +211,8 @@ static jsobj *wrap(js_page_t *p, node_t *n) {
     jsrealm *r = p->realm;
     jsobj *o = js_newobj_cls(CL_NODE, n->type == N_DOC ? r->p_doc : n->type == N_TEXT ? r->p_text :
                                       n->type != N_ELEM ? r->p_elem :
+                                      n->tag == T_UNKNOWN && r->p_frag && n->name && !strcmp(n->name, "#fragment") ?
+                                          (n->shadow_mode ? r->p_shadowroot : r->p_frag) :
                                       n->tag == T_CANVAS && r->p_canvas && !n->ns ? r->p_canvas :
                                       n->tag == T_IMG && r->p_img && !n->ns ? r->p_img : tag_proto(r, n));
     o->u.host.page = p;
@@ -494,8 +496,12 @@ static void after_insert_html(js_page_t *p, node_t *n) {
     page_dirty(p, n);
 }
 
+/* Shadow DOM: a raiz de sombra não tem pai; o caminho "composto" sobe dela para o hospedeiro */
+static inline bool is_shadow_root(const node_t *n) { return n->shadow_mode != 0; }
+static inline node_t *composed_parent(node_t *n) { return n->parent ? n->parent : is_shadow_root(n) ? n->shadow : NULL; }
+
 static bool is_connected(js_page_t *p, node_t *n) {
-    while (n->parent) n = n->parent;
+    for (node_t *u; (u = composed_parent(n)); ) n = u;
     return n == p->doc->root;
 }
 
@@ -806,12 +812,33 @@ static node_t *qs_walk(node_t *root, cselector *sel, int ns, jsobj *all, js_page
     return NULL;
 }
 
+/* seletores que o casador próprio não entende (:is, :where, :not com lista, :nth-of-type...) vão para o do CSS */
+static node_t *qs_walk_css(node_t *root, sheet_t *cs, jsobj *all, js_page_t *p) {
+    for (node_t *c = root->first; c; c = c->next) {
+        if (c->type != N_ELEM) continue;
+        if (css_sel_match(cs, c)) {
+            if (!all) return c;
+            js_arr_push(all, jv_obj(wrap(p, c)));
+        }
+        node_t *r = qs_walk_css(c, cs, all, p);
+        if (r && !all) return r;
+    }
+    return NULL;
+}
+
 static jsv query(js_page_t *p, node_t *root, jsv selv, bool all) {
     jsstr *s = js_tostr(selv);
     if (!s) return JS_EXC;
     static cselector sel[16];
     int ns = parse_selectors(s->d, sel, 16);
-    if (ns <= 0) return js_throw_err(E_SYNTAX, "'%s' não é um seletor válido (ou não é suportado)", s->d);
+    if (ns <= 0) {
+        sheet_t *cs = css_sel_compile(s->d, (int)s->len);
+        if (!cs) return js_throw_err(E_SYNTAX, "'%s' não é um seletor válido (ou não é suportado)", s->d);
+        jsobj *a = all ? js_newarr(0) : NULL;
+        node_t *f = qs_walk_css(root, cs, a, p);
+        css_free(cs);
+        return all ? jv_obj(a) : wrapv(p, f);
+    }
     if (all) {
         jsobj *a = js_newarr(0);
         qs_walk(root, sel, ns, a, p);
@@ -1215,7 +1242,7 @@ static bool dispatch(js_page_t *p, node_t *target, jsobj *ev) {
     jsv win = jv_obj(p->realm->global);
     node_t *path[512];
     int n = 0;
-    for (node_t *x = target; x && n < 512; x = x->parent) path[n++] = x;
+    for (node_t *x = target; x && n < 512; x = composed_parent(x)) path[n++] = x;   /* os eventos de UI são composed */
     js_defprop(ev, A[A_target], target ? jv_obj(wrap(p, target)) : win, 0);
     invoke_at(p, win, NULL, ev, type, 1);
     for (int i = n - 1; i >= 1 && !ev_flag(ev, "\x01stop"); i--) invoke_at(p, jv_obj(wrap(p, path[i])), path[i], ev, type, 1);
@@ -2050,7 +2077,35 @@ static jsv node_get(jsobj *o, jsstr *k, bool *found) {
     node_t *n = o->u.host.node;
     doc_t *d = doc_for(p, n);
     *found = true;
-    if (keyis(k, "nodeType")) return jv_int(n->type == N_DOC ? 9 : n->type == N_TEXT ? 3 : 1);
+    if (keyis(k, "nodeType")) return jv_int(n->type == N_DOC ? 9 : n->type == N_TEXT ? 3 : n->tag == T_UNKNOWN && n->name && !strcmp(n->name, "#fragment") ? 11 : 1);
+    if (n->type == N_ELEM && n->tag == T_UNKNOWN && n->name && !strcmp(n->name, "#fragment")) {   /* DocumentFragment e ShadowRoot */
+        if (keyis(k, "nodeName")) return jv_str(js_strz("#document-fragment"));
+        if (keyis(k, "tagName") || keyis(k, "localName") || keyis(k, "namespaceURI") || keyis(k, "prefix")) return JS_UNDEF;
+        if (is_shadow_root(n)) {
+            if (keyis(k, "host")) return wrapv(p, n->shadow);
+            if (keyis(k, "mode")) return jv_str(js_strz(n->shadow_mode == 1 ? "open" : "closed"));
+            if (keyis(k, "delegatesFocus") || keyis(k, "clonable") || keyis(k, "serializable")) return JS_FALSE;
+            if (keyis(k, "slotAssignment")) return jv_str(js_strz("named"));
+            if (keyis(k, "activeElement") || keyis(k, "fullscreenElement") || keyis(k, "pointerLockElement")) return JS_NULL;
+        }
+    }
+    if (n->type == N_ELEM && keyis(k, "shadowRoot")) return n->shadow && !is_shadow_root(n) && n->shadow->shadow_mode == 1 ? wrapv(p, n->shadow) : JS_NULL;
+    if (n->type != N_DOC && keyis(k, "assignedSlot")) {   /* o <slot> da sombra do pai que recebe este nó */
+        node_t *h = n->parent;
+        if (!h || !h->shadow || is_shadow_root(h)) return JS_NULL;
+        const char *want = n->type == N_ELEM ? node_attr(n, "slot") : NULL;
+        if (!want) want = "";
+        node_t *stk[256]; int sp = 0;
+        for (node_t *c = h->shadow->first; c; c = c->next) if (sp < 256) stk[sp++] = c;
+        node_t *found = NULL;
+        while (sp && !found) {   /* busca em profundidade (a ordem entre irmãos não importa para achar o primeiro com o nome) */
+            node_t *x = stk[--sp];
+            if (x->type != N_ELEM) continue;
+            if (x->name && !strcmp(x->name, "slot")) { const char *nm = node_attr(x, "name"); if (!strcmp(nm ? nm : "", want)) found = x; continue; }
+            for (node_t *c = x->last; c; c = c->prev) if (sp < 256) stk[sp++] = c;
+        }
+        return found ? wrapv(p, found) : JS_NULL;
+    }
     if (keyis(k, "parentNode")) return n->parent ? wrapv(p, n->parent) : JS_NULL;
     if (keyis(k, "parentElement")) return n->parent && n->parent->type == N_ELEM ? wrapv(p, n->parent) : JS_NULL;
     if (keyis(k, "firstChild")) return wrapv(p, n->first);
@@ -3047,6 +3102,96 @@ NATIVE(nd_clone) {
     return wrapv(p, clone(p->doc, n, js_truthy(ARG(0))));
 }
 
+NATIVE(frag_by_id) {
+    UNUSED_ARGS;
+    node_t *n = this_node(thisv, "getElementById");
+    if (!n) return JS_EXC;
+    jsstr *id = js_tostr(ARG(0));
+    if (!id) return JS_EXC;
+    node_t *f = node_by_id(n, id->d);
+    return f && f != n ? wrapv(jv_o(thisv)->u.host.page, f) : JS_NULL;
+}
+
+NATIVE(frag_ctor) {   /* new DocumentFragment() */
+    UNUSED_ARGS;
+    js_page_t *p = cur_page();
+    if (!p) return js_throw_err(E_TYPE, "DocumentFragment: sem documento");
+    node_t *r = new_node(p->doc, N_ELEM);
+    if (!r) return js_throw_err(E_RANGE, "memória insuficiente");
+    r->name = "#fragment";
+    r->tag = T_UNKNOWN;
+    return wrapv(p, r);
+}
+
+/* Element.attachShadow (DOM 4.2.14): só elementos autônomos com hífen e a lista do padrão; uma sombra por elemento */
+NATIVE(el_attach_shadow) {
+    UNUSED_ARGS;
+    node_t *n = this_node(thisv, "attachShadow");
+    if (!n) return JS_EXC;
+    js_page_t *p = jv_o(thisv)->u.host.page;
+    jsv init = ARG(0);
+    if (!jv_isobj(init)) return js_throw_err(E_TYPE, "attachShadow: o argumento deve ser um objeto { mode }");
+    jsv mv = js_getn(init, "mode");
+    if (mv == JS_EXC) return JS_EXC;
+    jsstr *ms = jv_isstr(mv) ? jv_s(mv) : NULL;
+    int mode = ms && !strcmp(ms->d, "open") ? 1 : ms && !strcmp(ms->d, "closed") ? 2 : 0;
+    if (!mode) return js_throw_err(E_TYPE, "attachShadow: mode deve ser 'open' ou 'closed'");
+    static const char *ok[] = {"article", "aside", "blockquote", "body", "div", "footer", "h1", "h2", "h3", "h4", "h5", "h6",
+                               "header", "main", "nav", "p", "section", "span"};
+    bool allowed = n->type == N_ELEM && n->name && n->ns == 0 && strchr(n->name, '-') != NULL;
+    for (u32 i = 0; !allowed && n->type == N_ELEM && n->name && i < ARRAY_LEN(ok); i++) allowed = !strcmp(n->name, ok[i]);
+    if (!allowed) return js_throw_err(E_ERROR, "NotSupportedError: este elemento não aceita uma raiz de sombra");
+    if (n->shadow) return js_throw_err(E_ERROR, "NotSupportedError: o elemento já tem uma raiz de sombra");
+    node_t *r = new_node(p->doc, N_ELEM);
+    if (!r) return js_throw_err(E_RANGE, "memória insuficiente");
+    r->name = "#fragment";
+    r->tag = T_UNKNOWN;
+    r->shadow_mode = (u8)mode;
+    r->shadow = n;
+    n->shadow = r;
+    page_dirty(p, n);
+    return wrapv(p, r);
+}
+
+/* Node.getRootNode({composed}): a raiz da árvore; com composed, atravessa as sombras até o documento */
+NATIVE(nd_root_node) {
+    UNUSED_ARGS;
+    node_t *n = this_node(thisv, "getRootNode");
+    if (!n) return JS_EXC;
+    js_page_t *p = jv_o(thisv)->u.host.page;
+    bool composed = false;
+    if (jv_isobj(ARG(0))) { jsv c = js_getn(ARG(0), "composed"); if (c == JS_EXC) return JS_EXC; composed = js_truthy(c); }
+    for (;;) {
+        if (n->parent) n = n->parent;
+        else if (composed && is_shadow_root(n)) n = n->shadow;
+        else break;
+    }
+    if (n == p->doc->root) return jv_obj(p->document);
+    return wrapv(p, n);
+}
+
+/* HTMLSlotElement.assignedNodes / assignedElements ({flatten} ignorado: sem slots aninhados de outra sombra) */
+NATIVE(slot_assigned) {
+    UNUSED_ARGS;
+    node_t *s = this_node(thisv, "assignedNodes");
+    if (!s) return JS_EXC;
+    js_page_t *p = jv_o(thisv)->u.host.page;
+    jsobj *out = js_newarr(0);
+    node_t *r = s;
+    while (r->parent) r = r->parent;
+    if (!is_shadow_root(r) || !s->name || strcmp(s->name, "slot")) return jv_obj(out);
+    const char *nm = node_attr(s, "name");
+    if (!nm) nm = "";
+    for (node_t *c = r->shadow->first; c; c = c->next) {
+        if (self->u.nat.magic && c->type != N_ELEM) continue;
+        if (c->type != N_ELEM && c->type != N_TEXT) continue;
+        if (c->type == N_TEXT && *nm) continue;
+        const char *cs = c->type == N_ELEM ? node_attr(c, "slot") : NULL;
+        if (!strcmp(cs ? cs : "", nm)) js_arr_push(out, wrapv(p, c));
+    }
+    return jv_obj(out);
+}
+
 NATIVE(nd_contains) {
     UNUSED_ARGS;
     node_t *n = this_node(thisv, "contains");
@@ -3181,7 +3326,15 @@ NATIVE(el_matches) {
     if (!s) return JS_EXC;
     static cselector sel[16];
     int ns = parse_selectors(s->d, sel, 16);
-    if (ns <= 0) return js_throw_err(E_SYNTAX, "'%s' não é um seletor válido", s->d);
+    if (ns <= 0) {
+        sheet_t *cs = css_sel_compile(s->d, (int)s->len);
+        if (!cs) return js_throw_err(E_SYNTAX, "'%s' não é um seletor válido", s->d);
+        jsv r = JS_NULL;
+        if (self->u.nat.magic == 0) r = jv_bool(css_sel_match(cs, n));
+        else for (node_t *q = n; q; q = q->parent) if (q->type == N_ELEM && css_sel_match(cs, q)) { r = wrapv(p, q); break; }
+        css_free(cs);
+        return r;
+    }
     if (self->u.nat.magic == 0) return jv_bool(matches_any(sel, ns, n));
     for (node_t *q = n; q; q = q->parent) if (q->type == N_ELEM && matches_any(sel, ns, q)) return wrapv(p, q);
     return JS_NULL;
@@ -3807,6 +3960,7 @@ void js_dom_init(jsrealm *r) {
     js_defnative(np, "replaceChild", nd_replacechild, 2, 0);
     js_defnative(np, "cloneNode", nd_clone, 1, 0);
     js_defnative(np, "contains", nd_contains, 1, 0);
+    js_defnative(np, "getRootNode", nd_root_node, 0, 0);
     js_defnative(np, "hasChildNodes", nd_haschild, 0, 0);
     js_defnative(np, "remove", nd_remove, 0, 0);
     js_defnative(np, "append", nd_multi, 1, 0);
@@ -3830,6 +3984,9 @@ void js_dom_init(jsrealm *r) {
     js_defnative(ep, "removeAttributeNode", el_attr, 1, 7);
     js_defnative(ep, "matches", el_matches, 1, 0);
     js_defnative(ep, "closest", el_matches, 1, 1);
+    js_defnative(ep, "attachShadow", el_attach_shadow, 1, 0);
+    js_defnative(ep, "assignedNodes", slot_assigned, 0, 0);
+    js_defnative(ep, "assignedElements", slot_assigned, 0, 1);
     js_defnative(ep, "getBoundingClientRect", el_rect, 0, 0);
     js_defnative(ep, "focus", el_misc, 0, 0);
     js_defnative(ep, "blur", el_misc, 0, 1);
@@ -3887,6 +4044,18 @@ void js_dom_init(jsrealm *r) {
     elc->is_class = 0;
     js_defn(g, "Element", jv_obj(elc), PF_NOENUM);
     html_ifaces(r, g, ep);
+    /* DocumentFragment e ShadowRoot: herdam os métodos de Element (querySelector, append, children, innerHTML...) */
+    r->p_frag = js_newobj(ep);
+    js_defnative(r->p_frag, "getElementById", frag_by_id, 1, 0);
+    js_defprop(r->p_frag, A[A_sym_toStringTag], jv_str(js_strz("DocumentFragment")), PF_NOENUM | PF_RO);
+    jsobj *fragc = js_newctor(frag_ctor, "DocumentFragment", 0, r->p_frag);
+    js_defn(g, "DocumentFragment", jv_obj(fragc), PF_NOENUM);
+    r->p_shadowroot = js_newobj(r->p_frag);
+    js_defprop(r->p_shadowroot, A[A_sym_toStringTag], jv_str(js_strz("ShadowRoot")), PF_NOENUM | PF_RO);
+    js_defprop(r->p_shadowroot, js_intern("adoptedStyleSheets", -1), jv_obj(js_newarr(0)), 0);
+    jsobj *src_ = js_newctor(w_noop, "ShadowRoot", 0, r->p_shadowroot);
+    src_->is_class = 0;
+    js_defn(g, "ShadowRoot", jv_obj(src_), PF_NOENUM);
     /* NamedNodeMap de element.attributes */
     r->p_nnm = js_newobj(r->p_object);
     js_defnative(r->p_nnm, "getNamedItem", nnm_item, 1, 0);
