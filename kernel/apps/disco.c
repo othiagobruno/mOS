@@ -689,23 +689,8 @@ static void dk_paint(window_t *w, ui_t *u) {
     /* ---- barra de ferramentas */
     gfx_fill(s, sb, 0, u->cw - sb, TB_H, T.dark ? RGB(36, 36, 40) : RGB(255, 255, 255));
     gfx_fill(s, sb, TB_H - 1, u->cw - sb, 1, T.separator);
-    {
-        int bx = sb ? sb + 16 : 90;
-        rect_t vr = rect_make(bx, 8, 58, 36);
-        bool hov = ui_hit(u, vr);
-        gfx_shadow(s, vr.x, vr.y, vr.w, vr.h, 18, 4, T.dark ? 60 : 22, 1);
-        gfx_round_rect(s, vr.x, vr.y, vr.w, vr.h, 18, hov ? (T.dark ? RGB(70, 70, 76) : RGB(244, 244, 246)) : (T.dark ? RGB(58, 58, 64) : RGB(255, 255, 255)));
-        gfx_round_rect_stroke(s, vr.x, vr.y, vr.w, vr.h, 18, 1, T.dark ? RGBA(255, 255, 255, 30) : RGBA(0, 0, 0, 22));
-        glyph_sidebar_toggle(s, vr.x + 12, vr.y + 9, 18, T.text);
-        glyph_chevron_down(s, vr.x + 36, vr.y + 13, 10, T.text);
-        text_draw_center(s, font_get(FONT_REGULAR), 11.5f, rect_make(vr.x - 20, 47, vr.w + 40, 16), T.text2, "Vista");
-        if (ui_clicked(u, UI_ID, vr)) {
-            if (w->sidebar_w) { w->sidebar_saved = w->sidebar_w; w->sidebar_w = 0; }
-            else w->sidebar_w = w->sidebar_saved ? w->sidebar_saved : SB_W;
-            u->repaint = true;
-        }
-        text_draw(s, font_get(FONT_BOLD), 17, vr.x + vr.w + 16, 33, T.text, "Utilitário de Disco");
-    }
+    /* o botão da barra lateral é do window server (canto da barra); o título vem logo depois */
+    text_draw(s, font_get(FONT_BOLD), 17, sb ? sb + 20 : 150, 33, T.text, "Utilitário de Disco");
     bool phys = d >= 0, lockd = phys && why_locked(d);
     bool gpt = t && t->kind == PT_GPT;
     int cx = u->cw - 50;

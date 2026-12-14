@@ -90,7 +90,7 @@ void wifi_selftest_poll(void) {
             kprintf("wifi-teste:   rede \"%s\" canal %d %d dBm seg %d%s\n", l[i].ssid, l[i].channel, l[i].rssi, l[i].security, l[i].supported ? "" : " (não suportada)");
             if (!strcmp(l[i].ssid, "mOS-Teste") && l[i].security == WIFI_SEC_WPA2_PSK) wpa2 = true;
             if (!strcmp(l[i].ssid, "Cafe Aberto") && l[i].security == WIFI_SEC_OPEN) open = true;
-            if (!strcmp(l[i].ssid, "Vizinho WPA3") && !l[i].supported) sae = true;
+            if (!strcmp(l[i].ssid, "Vizinho WPA3") && l[i].security == WIFI_SEC_WPA3_SAE) sae = true;
         }
         report(n == 3 && wpa2 && open && sae, "varredura encontra as 3 redes com a segurança certa");
         report(n >= 1 && !strcmp(l[0].ssid, "mOS-Teste"), "lista ordenada pelo sinal");

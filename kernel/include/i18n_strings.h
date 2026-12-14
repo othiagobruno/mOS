@@ -23,7 +23,7 @@ X(S_MODE_LIVE_SUB, "Padrão. Nada é gravado em nenhum disco; tudo some ao desli
 X(S_MODE_PERSIST, "Live com persistência neste pendrive", "Live with persistence on this USB drive")
 X(S_MODE_PERSIST_SUB, "Grava suas contas e arquivos no próprio pendrive (com sua autorização na próxima tela).", "Writes your accounts and files to this USB drive (with your consent on the next screen).")
 X(S_MODE_INSTALL, "Instalar o mOS neste computador", "Install mOS on this computer")
-X(S_MODE_INSTALL_SUB, "Instala em um disco inteiro, num disco particionado, num espaço livre ou numa partição dedicada. Você confirma digitando antes de qualquer gravação.", "Installs on a whole disk, a partitioned disk, a free space or a dedicated partition. You confirm by typing before anything is written.")
+X(S_MODE_INSTALL_SUB, "Instala num volume do computador. Para apagar ou particionar um disco, use o Utilitário de Disco, que abre do instalador.", "Installs on a volume of this computer. To erase or partition a disk, use Disk Utility, which opens from the installer.")
 X(S_MODE_WHY_STATE, "Indisponível neste estado do sistema.", "Not available in this system state.")
 X(S_MODE_WHY_ORIGIN, "Indisponível: não foi possível identificar com certeza de qual disco o mOS foi iniciado (por segurança nada é gravado).", "Unavailable: it was not possible to identify with certainty which disk mOS was started from (for safety nothing is written).")
 X(S_MODE_WHY_NOTUSB, "Indisponível: o mOS não foi iniciado de um pendrive USB.", "Unavailable: mOS was not started from a USB drive.")

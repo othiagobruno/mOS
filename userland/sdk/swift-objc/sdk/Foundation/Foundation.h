@@ -996,6 +996,15 @@ FOUNDATION_EXPORT void NSLogv(NSString *format, va_list args) NS_FORMAT_FUNCTION
 - (BOOL)evaluateWithObject:(nullable id)object;
 @end
 
+/* NSExpression (fdn_predicate.c): o init(format:_:) com CVarArg e o init(forKeyPath:) com KeyPath são do overlay
+ * Swift (PredicateMOS.swift) */
+@interface NSExpression : NSObject <NSSecureCoding, NSCopying>
++ (NSExpression *)expressionWithFormat:(NSString *)expressionFormat argumentArray:(NSArray *)arguments;
++ (NSExpression *)expressionForKeyPath:(NSString *)keyPath;
++ (NSExpression *)expressionForConstantValue:(nullable id)obj;
+- (nullable id)expressionValueWithObject:(nullable id)object context:(nullable NSMutableDictionary *)context;
+@end
+
 typedef NS_OPTIONS(NSUInteger, NSDirectoryEnumerationOptions) {
     NSDirectoryEnumerationSkipsSubdirectoryDescendants = 1UL << 0,
     NSDirectoryEnumerationSkipsPackageDescendants = 1UL << 1,

@@ -148,6 +148,13 @@ static lay_t layout(void) {
     L.name_cy = L.H * 0.872f - up;
     L.name_sz = 12.5f * L.k;
     L.fw = (int)(132 * L.k); L.fh = (int)(23 * L.k);
+    {   /* a cápsula cresce se o texto de dica não couber (conta sem senha: "Tecle Return para entrar") */
+        char n[64], f[96];
+        bool hp;
+        account_at(sel, n, sizeof n, f, sizeof f, &hp);
+        int need = text_width(font_get(FONT_REGULAR), 11.5f * L.k, hp ? tr(S_LOGIN_PW) : tr(S_LOGIN_ENTER)) + (int)(25 * L.k) + L.fh;
+        if (need > L.fw) L.fw = need;
+    }
     L.fx = (int)(L.cx - L.fw / 2.0f);
     L.fy = (int)(L.H * 0.911f - up - L.fh / 2.0f);
     L.py = (int)(L.H - 52 * L.k);

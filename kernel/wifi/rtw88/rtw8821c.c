@@ -1399,6 +1399,10 @@ bool rtw8821c_attach(rtw_io_t *io, pci_dev_t *pci) {
     D.radio.bss = r_bss;
     D.radio.powersave = r_powersave;
     D.radio.link_info = r_link_info;
+    /* como o rtw88 anuncia o 8821C: 1 fluxo, HT 20/40 e VHT 80 com SGI, RX STBC de 1 fluxo; sem LDPC e sem TX STBC
+     * (uma cadeia de TX) */
+    D.radio.caps = WIFI_CAP_HT | WIFI_CAP_HT40 | WIFI_CAP_SGI20 | WIFI_CAP_SGI40 | WIFI_CAP_VHT | WIFI_CAP_VHT80 |
+                   WIFI_CAP_SGI80 | WIFI_CAP_RX_STBC;
     wifi_register_radio(&D.radio);
     pm_register(&rtw_pm);
     return true;

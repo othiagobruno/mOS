@@ -1129,6 +1129,7 @@ static void minmax(lay_t *L, box_t *b) {
     int mn = 0, mx = 0;
     bool frow = st->flex && !st->flex_col && b->kind == B_BLOCK;
     int nk = 0;
+    int fsum = 0;
     for (box_t *c = b->first; c; c = c->next) {
         if (c->abspos) continue;
         minmax(L, c);
@@ -1142,6 +1143,14 @@ static void minmax(lay_t *L, box_t *b) {
             continue;
         }
         mn = MAX(mn, c->minw + m);
+        if (c->flt) {
+            /* floats seguidos ficam lado a lado: o max-content soma a fileira (clear começa outra) */
+            if (c->st->clear) fsum = 0;
+            fsum += c->maxw + m;
+            mx = MAX(mx, fsum);
+            continue;
+        }
+        fsum = 0;
         mx = MAX(mx, c->maxw + m);
     }
     if (st->grid && b->kind == B_BLOCK && st->gcols.n && !st->gcols.rep_mode) {
