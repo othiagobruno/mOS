@@ -435,6 +435,16 @@ if #available(macOS 26.0, *) {
           "TupleContent põe as views lado a lado no HStack: \(desc(m["tc1"])) \(desc(m["tc2"]))")
 }
 
+// Texto com estilo que não é cor (degradê): o mOS não tem RenderBox e desenha o texto pelo caminho comum. Antes o
+// display list do texto parava o processo (makeRBDisplayList). O ImageRenderer desenha de verdade.
+if #available(macOS 13.0, *) {
+    let r = ImageRenderer(content: Text("degradê")
+        .foregroundStyle(LinearGradient(colors: [.red, .blue], startPoint: .leading, endPoint: .trailing))
+        .frame(width: 80, height: 20))
+    let img = r.cgImage
+    check(img != nil && (img?.width ?? 0) > 0, "Text com foregroundStyle de degradê desenha sem parar: \(img?.width ?? -1)x\(img?.height ?? -1)")
+}
+
 // NavigationSplitView: barra lateral à esquerda, detalhe ocupando o resto
 m = medir(600, 300) {
     NavigationSplitView { Color.clear.background(Sonda(id: "lateral")) } detail: { Color.clear.background(Sonda(id: "detalhe")) }
