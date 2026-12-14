@@ -2,6 +2,7 @@
 # teste do hook harness-guard: cada linha "esperado|comando" (bloqueia = deny, passa = vazio)
 set -u
 cd "$(dirname "$0")/../.."
+export MOS_GUARD_SEM_PGREP=1
 falhas=0
 while IFS='|' read -r esp cmd; do
   [ -z "$esp" ] && continue

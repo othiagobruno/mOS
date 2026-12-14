@@ -440,7 +440,7 @@ static void power_up(u8 nid) {
     if (H.w[nid].caps & (1u << 10)) verb(nid, V_SET_POWER, 0); /* D0 */
 }
 
-static void setup_path(u8 *path, u8 *idx, int n) {
+static u8 setup_path(u8 *path, u8 *idx, int n) {
     for (int i = 0; i < n; i++) {
         u8 nid = path[i];
         widget_t *w = &H.w[nid];
@@ -473,6 +473,7 @@ static void setup_path(u8 *path, u8 *idx, int n) {
     if (((p->cfg >> 20) & 15) == 2 && (p->pincap & (1u << 3))) ctl |= 0x80;
     verb(pin, V_SET_PINCTL, ctl);
     if (p->pincap & (1u << 16)) verb(pin, V_SET_EAPD, 0x02);
+    return ctl;
 }
 
 static void add_dac(u8 d) {
@@ -509,9 +510,12 @@ static int build_paths(bool strict) {
             for (int d = 0; d < H.ndacs && !len; d++) len = dfs((u8)n, 0, H.dacs[d], path, idx, visited);
             if (!len) len = dfs((u8)n, 0, 0, path, idx, visited);
             if (!len) { kprintf("HDA:   pino 0x%02x (%s): nenhum DAC alcançável\n", n, dev_name(w->cfg)); continue; }
-            setup_path(path, idx, len);
+            u8 ctl = setup_path(path, idx, len);
             add_dac(path[len - 1]);
-            if (H.noutpins < 8) H.outpins[H.noutpins++] = (u8)n;
+            if (H.noutpins < 8) {
+                H.out_ctl[H.noutpins] = ctl;
+                H.outpins[H.noutpins++] = (u8)n;
+            }
             char buf[96];
             int o = 0;
             for (int i = 0; i < len && o < (int)sizeof buf - 8; i++)
@@ -521,6 +525,84 @@ static int build_paths(bool strict) {
         }
     }
     return H.noutpins;
+}
+
+/* ---------------------------------------------------------------- jacks */
+/* conector (não fixo) com detecção de presença: PinCap bit 2 e, na configuração padrão, o bit 0 do campo Misc
+ * (bit 8, "jack detect override") desligado */
+static bool jack_capable(widget_t *w) {
+    u32 conn = w->cfg >> 30;
+    if (conn == 1 || conn == 2) return false;
+    if (!(w->pincap & (1u << 2))) return false;
+    return !(w->cfg & (1u << 8));
+}
+
+/* 1 = presente, 0 = ausente, -1 = o codec não respondeu */
+static int jack_read(u8 nid) {
+    bool dead = H.dead;
+    if (H.w[nid].pincap & (1u << 1)) verb(nid, V_EXEC_SENSE, 0);   /* Trigger Required: dispara a medição */
+    u32 s = verb(nid, V_GET_SENSE, 0);
+    if (H.dead && !dead) { H.dead = false; return -1; }
+    return (s >> 31) & 1;
+}
+
+static const char *port_names[] = {"Alto-falantes internos", "Fones de ouvido", "Saída de linha", "HDMI/DisplayPort",
+                                   "Alto-falantes", "Saída"};
+
+/* liga e desliga os pinos de saída conforme os jacks presentes; recalcula a saída ativa */
+static void out_apply(void) {
+    bool hp = false, lo = false;
+    for (int i = 0; i < H.noutpins; i++) {
+        if (!H.out_jack[i] || !H.out_here[i]) continue;
+        if (H.out_dev[i] == 2) hp = true;
+        else if (H.out_dev[i] == 0) lo = true;
+    }
+    int port = -1;
+    for (int i = 0; i < H.noutpins; i++) {
+        u8 dev = H.out_dev[i];
+        bool on = !((dev == 1 && (hp || lo)) || (dev == 0 && hp));
+        if (on != H.out_on[i]) {
+            verb(H.outpins[i], V_SET_PINCTL, on ? H.out_ctl[i] : 0);
+            H.out_on[i] = on;
+        }
+    }
+    /* nome: o jack presente manda; sem nenhum, o primeiro pino ligado pela ordem alto-falante > linha > fone */
+    if (hp) port = HDA_PORT_FONE;
+    else if (lo) port = HDA_PORT_LINHA;
+    else {
+        static const u8 pref[] = {1, 0, 2};
+        for (int k = 0; k < 3 && port < 0; k++)
+            for (int i = 0; i < H.noutpins && port < 0; i++) {
+                if (H.out_dev[i] != pref[k] || !H.out_on[i]) continue;
+                bool fixo = (H.w[H.outpins[i]].cfg >> 30) == 2;
+                port = pref[k] == 1 ? (fixo ? HDA_PORT_ALTO : HDA_PORT_ALTOEXT) : pref[k] == 0 ? HDA_PORT_LINHA : HDA_PORT_FONE;
+            }
+        if (port < 0) port = HDA_PORT_OUTRA;
+    }
+    if (port != H.port) {
+        if (H.jack_last) kprintf("HDA: saída -> %s\n", port_names[port]);
+        H.port = port;
+    }
+}
+
+static void jack_setup(void) {
+    H.jack_out = false;
+    H.port = -1;
+    for (int i = 0; i < H.noutpins; i++) {
+        widget_t *w = &H.w[H.outpins[i]];
+        u32 dev = (w->cfg >> 20) & 15;
+        H.out_dev[i] = dev <= 2 ? (u8)dev : 3;
+        H.out_on[i] = true;                               /* setup_path ligou todos */
+        H.out_jack[i] = jack_capable(w);
+        H.out_here[i] = H.out_raw[i] = false;
+        if (H.out_jack[i]) {
+            int r = jack_read(H.outpins[i]);
+            H.out_here[i] = H.out_raw[i] = r == 1;
+            H.jack_out = true;
+            kprintf("HDA:   jack 0x%02x (%s): %s\n", H.outpins[i], dev_name(w->cfg), r == 1 ? "presente" : r == 0 ? "vazio" : "sem resposta");
+        }
+    }
+    out_apply();
 }
 
 static bool codec_probe(int cad) {
@@ -571,7 +653,9 @@ static bool codec_probe(int cad) {
         kprintf("HDA: configurações padrão sem saída utilizável; tentando qualquer pino de saída\n");
         if (!build_paths(false)) return false;
     }
-    return H.ndacs > 0;
+    if (!H.ndacs) return false;
+    jack_setup();
+    return true;
 }
 
 /* ---------------------------------------------------------------- captura */
@@ -600,12 +684,7 @@ static int pin_in_rank(u8 nid) {
     int rank = dev == 10 ? 4 : dev == 8 ? 3 : dev == 9 ? 2 : -1;
     if (rank < 0) return -1;
     if (dev == 10 && conn == 2) rank = 5;                 /* microfone de placa */
-    if (conn != 2 && (w->pincap & (1u << 2))) {
-        bool dead = H.dead;
-        u32 s = verb(nid, V_GET_SENSE, 0);
-        if (H.dead && !dead) H.dead = false;              /* pino sem sentido: ignora a presença */
-        else if (s & 0x80000000u) rank += 3;              /* plugado agora */
-    }
+    if (jack_capable(w) && jack_read(nid) == 1) rank += 3;   /* plugado agora (sem resposta: ignora a presença) */
     return rank;
 }
 

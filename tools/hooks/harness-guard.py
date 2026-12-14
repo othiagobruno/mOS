@@ -56,6 +56,8 @@ def programa(pal):
 
 
 def build_rodando():
+    if os.environ.get("MOS_GUARD_SEM_PGREP") == "1":      # só o teste do hook
+        return ""
     try:
         r = subprocess.run(["pgrep", "-fl", r"tools/build\.sh|build-mac\.sh"], capture_output=True, text=True,
                            timeout=3)
@@ -63,7 +65,10 @@ def build_rodando():
         return ""
     meu = os.getpid()
     linhas = [l for l in r.stdout.splitlines() if l.split()[0] != str(meu) and "harness-guard" not in l]
-    return linhas[0] if linhas else ""
+    if not linhas:
+        return ""
+    m = re.search(r"\S*(tools/build\.sh|build-mac\.sh)[^'\";|&>]*", linhas[0])
+    return "pid " + linhas[0].split()[0] + ": " + (m.group(0).strip() if m else linhas[0][:100])
 
 
 def avaliar(texto, amb_global=os.environ):
@@ -87,7 +92,7 @@ def avaliar(texto, amb_global=os.environ):
                     and os.getcwd().endswith("/tools")):
             outro = build_rodando()
             if outro:
-                return ("Já há um build completo rodando nesta máquina (" + outro[:120] + "). Um por vez: "
+                return ("Já há um build completo rodando nesta máquina (" + outro[:160] + "). Um por vez: "
                         "espere ele acabar. Mexeu só no kernel? `tools/build-rapido.sh --out build/frentes/<frente>` "
                         "(~3 s) não concorre com ele.")
             completo = amb.get("MOS_BUILD_COMPLETO") == "1" or amb_global.get("MOS_BUILD_COMPLETO") == "1"
