@@ -43,7 +43,7 @@ extern bool tcc_prompt_key(int key);
 
 int  g_wallpaper_style = 3;   /* 0 dunas dinâmicas, 1 dunas dia, 2 dunas noite, 3 seda (padrão) */
 bool g_dock_magnify = false; /* como no sistema: ampliação desligada por padrão (liga na Central de Controle) */
-int  g_dock_size = 50;
+int  g_dock_size = 44;
 extern int g_kbd_layout;
 
 static surface_t *wallpaper, *wallpaper_blur;
@@ -1194,18 +1194,19 @@ static void run_action(int act) {
 /* ============================================================ Dock */
 static surface_t *dock_icon(app_t *a, int size) { return icon_for(a, size); }
 
-/* Proporções do Dock (relativas ao tamanho do ícone), medidas na referência:
- * margem vertical 25%, margem lateral 22%, espaço entre ícones 26%, raio da barra 25% da altura. */
-#define DOCK_BOTTOM 6
+/* Proporções do Dock (relativas ao tamanho do ícone), da referência do macOS 26/27: barra baixa e justa,
+ * margem vertical 16% (o ponto de app aberto fica na faixa de baixo), margem lateral 12%, espaço entre
+ * ícones 20%, raio da barra 25% da altura, 4 px acima da borda da tela. */
+#define DOCK_BOTTOM 4
 static int dock_base;          /* tamanho efetivo do ícone (encolhe em telas estreitas) */
 static int dock_gap, dock_hpad, dock_vpad;
 static rect_t dock_tip_r;      /* balão com o nome do ícone sob o mouse (vidro) */
 static app_t downloads_app;    /* pilha "Downloads" antes da Lixeira */
 
 static void dock_metrics(int base) {
-    dock_gap = MAX(4, (int)(base * 0.26f + 0.5f));
-    dock_hpad = MAX(4, (int)(base * 0.22f + 0.5f));
-    dock_vpad = MAX(4, (int)(base * 0.25f + 0.5f));
+    dock_gap = MAX(4, (int)(base * 0.20f + 0.5f));
+    dock_hpad = MAX(4, (int)(base * 0.12f + 0.5f));
+    dock_vpad = MAX(4, (int)(base * 0.16f + 0.5f));
 }
 
 /* ordem dos ícones mantidos: começa pela ordem de registro (com o Launchpad em 2º) e depois é do usuário */
@@ -1589,19 +1590,16 @@ static void draw_dock(surface_t *s) {
     if (dock_hide >= 0.999f && !DD.active) return;
     rect_t r = dock_r;
     float rad = r.h * 0.25f;
-    /* barra cinza translúcida uniforme (a mesma nos temas claro e escuro), com borda clara fina */
-    glass_t g = G[GLASS_CLEAR];
-    g.tint = T.dark ? RGBA(160, 160, 166, 196) : RGBA(150, 150, 156, 168);
+    /* vidro líquido: pouco fosco (o fundo aparece), lente forte na borda, brilho especular fino e adaptativo
+     * (escurece sobre fundo claro e clareia sobre fundo escuro para os ícones continuarem legíveis) */
+    glass_t g = {4, 330, T.dark ? RGBA(30, 30, 36, 80) : RGBA(255, 255, 255, 60), 14, 18, 210, 18, 0, 1.0f, 0.6f};
     {   /* mesma escala do nível de vidro do sistema (Central de Controle; "reduzir transparência" = 100) */
         int al = C_A(g.tint);
         if (g_glass_level >= 50) al += (250 - al) * (g_glass_level - 50) / 50;
         else al = al * (20 + g_glass_level * 80 / 50) / 100;
         g.tint = WITH_ALPHA(g.tint, CLAMP(al, 0, 255));
-        if (g_glass_level >= 100) { g.blur = 0; g.refract = 0; }
+        if (g_glass_level >= 100) { g.blur = 0; g.refract = 0; g.chroma = 0; g.adapt = 0; }
     }
-    g.rim = 120;
-    g.sheen = 10;
-    g.refract = 4;
     gfx_shadow(s, r.x, r.y, r.w, r.h, rad, 22, T.dark ? 90 : 40, 6);
     gfx_glass(s, r.x, r.y, r.w, r.h, rad, &g);
     gfx_round_rect_stroke(s, r.x + 0.5f, r.y + 0.5f, r.w - 1, r.h - 1, rad - 0.5f, 1, RGBA(255, 255, 255, T.dark ? 60 : 90));
@@ -1648,7 +1646,7 @@ static void draw_dock(surface_t *s) {
              * ~4,5% do ícone (≈2,2 px de raio a 48 px) e com contraste sobre o vidro */
             float dr = MAX(2.0f, dock_base * 0.047f);
             float dcx = d->x + d->size / 2.0f;
-            float dcy = r.y + r.h - MAX(5.0f, dock_vpad * 0.66f);   /* mais perto do ícone */
+            float dcy = r.y + r.h - MAX(3.0f, dock_vpad * 0.45f);   /* rente à base, abaixo do ícone */
             /* branco nos dois temas (como no macOS), com halo escuro suave para não sumir no vidro claro */
             gfx_circle(s, dcx, dcy, dr + 0.9f, RGBA(0, 0, 0, 40));
             gfx_circle(s, dcx, dcy, dr, RGB(255, 255, 255));

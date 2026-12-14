@@ -37,7 +37,7 @@ declare -A ESPERA=(
     [jit_fault_ld1]=139 [jit_fault_ldp]=139 [jit_fault_mid]=139 [jit_fault_pair]=139 [jit_fault_q]=139
     [jit_fault_sub]=139 [jit_ldar]=139 [jit_rcpc2_fault]=139 [jit_sa0]=139 [jit_badpc]=139 [jit_sb_fault]=139
     [regress_br_reg_d65f0160]=139
-    [jit_udf_first]=132 [jit_3same_extra_udf]=132 [jit_udf_escalar_shift]=132 [jit_udf_escalar_elem]=132
+    [jit_udf_first]=132 [jit_3same_extra_udf]=132 [jit_udf_escalar_shift]=132 [jit_udf_escalar_elem]=132 [jit_udf_flags]=132
     [regress_br_reg_503c5df0]=132 [regress_dp_csel_33e9fc55]=132
 )
 pass=0; fail=0

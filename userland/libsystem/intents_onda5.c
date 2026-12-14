@@ -43,9 +43,11 @@ static id cls(const char *n) { return (id)cx_class_named(n); }
 
 typedef union { id o; long q; int i; BOOL b; double d; float f; } p5_arg_t;
 /* kind: o q i B d f (getter) / O C M K Q I b D G (setter) / P presença, F bit has, H setHas, N contagem, A int32[],
- * a/w/x campo repetido de objetos (add, atIndex, clear), y/z/S de int32, e/E enum <-> texto, T init, U fábrica */
+ * a/w/x campo repetido de objetos (add, atIndex, clear), n/r de escalares em NSNumber (flag = tipo), y/z/S de int32,
+ * e/E enum <-> texto, T init, U fábrica */
 typedef struct { const char *sel, *cls, *key, *types; void *imp; int aux; char kind, flag; } p5_meth_t;
-typedef struct { const char *name; char kind; int en, hasflag; } p5_field_t;
+/* dkey: nome no dicionário, se outro; oneof: o número do caso, se o campo é de um oneof (kind 'W': o campo whichFoo) */
+typedef struct { const char *name; char kind; int en, hasflag; const char *dkey; int oneof; } p5_field_t;
 typedef struct { int v, s; } p5_ev_t;
 typedef struct { const p5_ev_t *v; int n, unk; } p5_enum_t;
 typedef struct { cx_class_t *c, *m; const char *name, *super; const p5_meth_t *meths; const p5_field_t *fields; char pb, secure, copy; } p5_class_t;
@@ -92,11 +94,32 @@ static int g_i(id s, SEL c) { id v = g_o(s, c); return v ? MSG0(int, v, "intValu
 static BOOL g_B(id s, SEL c) { id v = g_o(s, c); return v && MSG0(BOOL, v, "boolValue"); }
 static double g_d(id s, SEL c) { id v = g_o(s, c); return v ? MSG0(double, v, "doubleValue") : 0; }
 static float g_f(id s, SEL c) { id v = g_o(s, c); return v ? MSG0(float, v, "floatValue") : 0; }
+static cx_class_t *g_pbc;                                         /* PBCodable */
+static const p5_class_t *find_class(cx_class_t *k);
+/* oneof: gravar um caso apaga os outros e põe o número dele em whichFoo; gravar nil no caso atual zera whichFoo */
+static void oneof_set(id s, const char *key, id v) {
+    const p5_class_t *t = find_class(object_getClass(s));
+    const p5_field_t *me_f = 0, *w = 0;
+    for (const p5_field_t *f = t ? t->fields : 0; f && f->name; f++) {
+        if (f->kind == 'W') w = f;
+        else if (f->oneof && !strcmp(f->name, key)) me_f = f;
+    }
+    if (!me_f || !w) return;
+    if (!v) {
+        id cur = get(s, w->name);
+        if (cur && MSG0(long, cur, "longValue") == me_f->oneof) put(s, w->name, 0);
+        return;
+    }
+    for (const p5_field_t *f = t->fields; f->name; f++)
+        if (f->oneof && f != me_f) { put(s, f->name, 0); set_flag(s, f->name, NO); }
+    put(s, w->name, cx_num_i(me_f->oneof));
+}
 static void store(id s, SEL c, id v) {
     const p5_meth_t *e = me(s, c);
     if (!e) return;
     put(s, e->key, v);
     if (e->flag) set_flag(s, e->key, YES);                       /* escalar de protobuf: o setter liga o has */
+    if (g_pbc && cx_is_subclass(object_getClass(s), g_pbc)) oneof_set(s, e->key, v);
 }
 static void s_O(id s, SEL c, id v) { store(s, c, v); }
 static void s_C(id s, SEL c, id v) { id cp = v ? MSG0(id, v, "copy") : 0; store(s, c, cp); if (cp) objc_release(cp); }
@@ -143,6 +166,16 @@ static id m_at(id s, SEL c, u64 i) {
     id a = e ? get(s, e->key) : 0;
     return a && i < MSG0(u64, a, "count") ? MSG(id, a, "objectAtIndex:", i) : 0;
 }
+/* campo repetido de escalares guardados como NSNumber num NSArray (addFooLong:, fooLongAtIndex:) */
+static void n_add(id s, SEL c, id num) { const p5_meth_t *e = me(s, c); if (e) MSG(void, arr_of(s, e->key, 1), "addObject:", num); }
+static void n_i(id s, SEL c, int v) { n_add(s, c, cx_num_i(v)); }
+static void n_q(id s, SEL c, long v) { n_add(s, c, cx_num_i(v)); }
+static void n_B(id s, SEL c, BOOL v) { n_add(s, c, num_b(v)); }
+static void n_d(id s, SEL c, double v) { n_add(s, c, cx_num_d(v)); }
+static int r_i(id s, SEL c, u64 i) { id v = m_at(s, c, i); return v ? MSG0(int, v, "intValue") : 0; }
+static long r_q(id s, SEL c, u64 i) { id v = m_at(s, c, i); return v ? MSG0(long, v, "longValue") : 0; }
+static BOOL r_B(id s, SEL c, u64 i) { id v = m_at(s, c, i); return v && MSG0(BOOL, v, "boolValue"); }
+static double r_d(id s, SEL c, u64 i) { id v = m_at(s, c, i); return v ? MSG0(double, v, "doubleValue") : 0; }
 /* campo repetido de int32 (enum ou número): um NSMutableData com os valores */
 static id ints_of(id s, const char *key, int make) {
     id d = get(s, key);
@@ -240,7 +273,6 @@ static id p5_new(id k, SEL c, p5_arg_t *v, int n) {
 }
 
 /* ---------------------------------------------------------------- cópia, igualdade, codificação */
-static cx_class_t *g_pbc;                                         /* PBCodable */
 static int is_pb(id o) { return g_pbc && o && cx_is_subclass(object_getClass(o), g_pbc); }
 /* valor para a cópia: no protobuf, coleções mutáveis próprias e mensagens copiadas (cópia profunda, como o gerado) */
 static id dup_val(id v, int pb) {
@@ -299,7 +331,8 @@ static id d_decode(id s, SEL c, id coder) {
 static BOOL d_secure(id k, SEL c) { (void)k; (void)c; return YES; }
 
 /* dictionaryRepresentation de uma mensagem: os campos presentes, com as mensagens aninhadas em dicionário e os enums
- * pelo nome, nas chaves com o nome da propriedade (como o PBCodable gerado) */
+ * pelo nome. A chave é o nome do campo na mensagem: o da propriedade, ou o medido no host quando é outro ("app_id",
+ * "_launchId", "activity" de um campo repetido) */
 static const p5_class_t *find_class(cx_class_t *k) {
     for (cx_class_t *w = k; w; w = w->super) {
         const char *wn = cx_class_name(w);
@@ -325,6 +358,7 @@ static id pb_dict(id s, SEL c) {
     id out = MSG0(id, cls("NSMutableDictionary"), "dictionary");
     const p5_class_t *t = find_class(object_getClass(s));
     for (const p5_field_t *f = t ? t->fields : 0; f && f->name; f++) {
+        if (f->kind == 'W') continue;
         id v = get(s, f->name);
         if (!v) continue;
         if (f->hasflag && !get_flag(s, f->name)) continue;
@@ -341,13 +375,15 @@ static id pb_dict(id s, SEL c) {
             if (!MSG0(u64, v, "count")) continue;
             r = rep_val(v);
         } else r = rep_val(v);
-        if (r) MSG(void, out, "setObject:forKey:", r, cx_str(f->name));
+        if (r) MSG(void, out, "setObject:forKey:", r, cx_str(f->dkey ? f->dkey : f->name));
     }
     return out;
 }
 
 /* ---------------------------------------------------------------- registro */
-static void *imp_of(char k) {
+static void *imp_of(char k, char t) {
+    if (k == 'n') return t == 'i' ? (void *)n_i : t == 'q' ? (void *)n_q : t == 'B' ? (void *)n_B : t == 'd' ? (void *)n_d : 0;
+    if (k == 'r') return t == 'i' ? (void *)r_i : t == 'q' ? (void *)r_q : t == 'B' ? (void *)r_B : t == 'd' ? (void *)r_d : 0;
     switch (k) {
     case 'o': return (void *)g_o;  case 'q': return (void *)g_q;  case 'i': return (void *)g_i;  case 'B': return (void *)g_B;
     case 'd': return (void *)g_d;  case 'f': return (void *)g_f;
@@ -410,7 +446,7 @@ void cx_intents_onda5_init(void) {
             if (!k) continue;
         }
         for (const p5_meth_t *m = e->meths; m->sel; m++) {
-            void *imp = (m->kind == 'T' || m->kind == 'U') ? m->imp : imp_of(m->kind);
+            void *imp = (m->kind == 'T' || m->kind == 'U') ? m->imp : imp_of(m->kind, m->flag);
             if (!imp) continue;
             if (m->sel[0] == '+') cx_add_cmethod(k, m->sel + 1, imp);
             else cx_add_method(k, m->sel, imp);

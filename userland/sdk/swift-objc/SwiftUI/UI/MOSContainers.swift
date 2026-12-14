@@ -578,7 +578,7 @@ public struct Glass {
         interactive = true
     }
 
-    public func tint(_ color: Color) -> Glass {
+    public func tint(_ color: Color?) -> Glass {
         var copy = self
         copy.tint = color
         return copy
@@ -637,8 +637,8 @@ public struct GlassEffectContainer<Content: View>: View {
     public var spacing: CGFloat
     public var content: Content
 
-    public init(spacing: CGFloat = 0, @ViewBuilder content: () -> Content) {
-        self.spacing = spacing
+    public init(spacing: CGFloat? = nil, @ViewBuilder content: () -> Content) {
+        self.spacing = spacing ?? 0
         self.content = content()
     }
 

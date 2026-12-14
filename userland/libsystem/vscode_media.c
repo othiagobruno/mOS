@@ -1037,33 +1037,12 @@ u32 gss_iter_creds(u32 *mi, u32 flags, const gss_oid_desc *mech, void *blk) { (v
 id GSSCredentialCopyName(void *cred) { (void)cred; return 0; }
 u32 GSSCredentialGetLifetime(void *cred) { (void)cred; return 0; }
 id GSSNameCreateDisplayString(void *name) { (void)name; return 0; }
-/* krb5: contexto existe, nada mais */
+/* krb5_get_init_creds_password: a troca com o KDC ainda não existe no mOS */
 #define KRB5_CC_NOTFOUND (-1765328243)
-#define KRB5_KT_END (-1765328202)
-int krb5_free_keytab_entry_contents(void *ctx, void *e) { (void)ctx; (void)e; return 0; }
-void krb5_get_init_creds_opt_init(void *o) { if (o) memset(o, 0, 16); }
 int krb5_get_init_creds_password(void *ctx, void *creds, void *client, const char *pw, void *prompter, void *data, int start, const char *svc, void *opts) {
     (void)ctx; (void)creds; (void)client; (void)pw; (void)prompter; (void)data; (void)start; (void)svc; (void)opts; return KRB5_CC_NOTFOUND;
 }
-int krb5_kt_default(void *ctx, void **kt) { (void)ctx; if (kt) *kt = calloc(1, 16); return 0; }
-int krb5_kt_close(void *ctx, void *kt) { (void)ctx; free(kt); return 0; }
-int krb5_kt_start_seq_get(void *ctx, void *kt, void *cur) { (void)ctx; (void)kt; (void)cur; return 0; }
-int krb5_kt_next_entry(void *ctx, void *kt, void *e, void *cur) { (void)ctx; (void)kt; (void)e; (void)cur; return KRB5_KT_END; }
-int krb5_kt_end_seq_get(void *ctx, void *kt, void *cur) { (void)ctx; (void)kt; (void)cur; return 0; }
-/* cache de credenciais: o padrão existe e está vazio (a enumeração termina na primeira chamada) */
-#define KRB5_CC_END (-1765328242)
-int krb5_cc_default(void *ctx, void **cc) { (void)ctx; if (cc) *cc = calloc(1, 16); return cc && *cc ? 0 : -1; }
-int krb5_cc_resolve(void *ctx, const char *name, void **cc) { (void)name; return krb5_cc_default(ctx, cc); }
-const char *krb5_cc_default_name(void *ctx) { (void)ctx; return "API:mOS"; }
-int krb5_cc_close(void *ctx, void *cc) { (void)ctx; free(cc); return 0; }
-int krb5_cc_destroy(void *ctx, void *cc) { (void)ctx; free(cc); return 0; }
-int krb5_cc_set_flags(void *ctx, void *cc, int flags) { (void)ctx; (void)cc; (void)flags; return 0; }
-int krb5_cc_start_seq_get(void *ctx, void *cc, void *cur) { (void)ctx; (void)cc; if (cur) *(void **)cur = 0; return 0; }
-int krb5_cc_next_cred(void *ctx, void *cc, void *cur, void *creds) { (void)ctx; (void)cc; (void)cur; (void)creds; return KRB5_CC_END; }
-int krb5_cc_end_seq_get(void *ctx, void *cc, void *cur) { (void)ctx; (void)cc; (void)cur; return 0; }
-int krb5_cc_get_principal(void *ctx, void *cc, void **p) { (void)ctx; (void)cc; if (p) *p = 0; return KRB5_CC_NOTFOUND; }
-const char *krb5_cc_get_name(void *ctx, void *cc) { (void)ctx; (void)cc; return "mOS"; }
-const char *krb5_cc_get_type(void *ctx, void *cc) { (void)ctx; (void)cc; return "API"; }
+/* krb5_cc_*, krb5_kt_*, krb5_get_init_creds_opt_init e krb5_free_keytab_entry_contents: em krb5_onda5_cc.c */
 /* krb5_init_context..., error_message e com_err: em krb5_onda5.c (Kerberos.framework com tabelas de erro e ganchos) */
 /* CCAPI (Kerberos.framework): sem cache */
 int cc_initialize(void **ctx, u32 ver, u32 *supported, char const **vendor) {

@@ -620,7 +620,7 @@ long profile_add_relation(profile_t pr, const char **names, const char *new_valu
 }
 
 /* ===================================================================================================== contexto */
-#define KV5M_CONTEXT (-1760647387)
+#define KV5M_CONTEXT (-1760647388)
 static const char *default_files(void) { return "/etc/krb5.conf:/Library/Preferences/edu.mit.Kerberos"; }
 static krb5_error_code ctx_new(krb5_context *out, int secure) {
     if (!out) return EINVAL_;
@@ -1066,7 +1066,7 @@ void freeaddrinfo(ai_t *ai);
 krb5_error_code krb5_sname_to_principal(krb5_context c, const char *host, const char *sname, krb5_int32 type, krb5_principal *out) {
     if (!out) return EINVAL_;
     *out = 0;
-    if (type != KRB5_NT_UNKNOWN && type != KRB5_NT_SRV_HST_) return -1765328161;   /* KRB5_SNAME_UNSUPP_NAMETYPE */
+    if (type != KRB5_NT_UNKNOWN && type != KRB5_NT_SRV_HST_) return -1765328166;   /* KRB5_SNAME_UNSUPP_NAMETYPE */
     char hb[256];
     if (!host) { if (gethostname(hb, sizeof hb)) return KRB5_ERR_BAD_HOSTNAME; host = hb; }
     if (!sname) sname = "host";
@@ -1117,7 +1117,7 @@ krb5_error_code krb5_524_conv_principal(krb5_context c, krb5_const_principal p, 
     (void)c;
     if (!p || !name || !inst || !realm) return EINVAL_;
     if (p->length > 2) return -1750206206;                               /* KRB524_BADPRINC: "cannot convert V5 principal" */
-    if (p->realm.length >= 40) return -1750206205;                         /* KRB524_V4ERR: reino longo demais para o v4 */
+    if (p->realm.length >= 40) return -1750206205;                         /* KRB524_BADREALM: reino longo demais para o v4 */
     memcpy(realm, p->realm.data, p->realm.length); realm[p->realm.length] = 0;
     name[0] = inst[0] = 0;
     if (p->length >= 1) {

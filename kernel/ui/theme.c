@@ -142,10 +142,10 @@ void theme_set(bool dark, int accent) {
     /* último campo = aberração cromática: forte no vidro claro (Dock, controles), fraca nos espessos,
      * nenhuma na barra lateral (quase opaca; a franja só sujaria o texto) */
     G[GLASS_REGULAR] = (glass_t){18, 330, dark ? RGBA(30, 30, 34, 150) : RGBA(250, 250, 252, 170), 6, 16, 150, 22, 0, 0.8f};
-    G[GLASS_CLEAR]   = (glass_t){10, 360, dark ? RGBA(255, 255, 255, 26) : RGBA(255, 255, 255, 70), 9, 18, 190, 26, 0, 1.2f};
+    G[GLASS_CLEAR]   = (glass_t){10, 360, dark ? RGBA(255, 255, 255, 26) : RGBA(255, 255, 255, 70), 9, 18, 190, 26, 0, 1.2f, 0.5f};
     G[GLASS_THICK]   = (glass_t){22, 300, dark ? RGBA(40, 40, 44, 205) : RGBA(250, 250, 252, 222), 5, 14, 170, 26, 0, 0.5f};
     G[GLASS_SIDEBAR] = (glass_t){20, 300, dark ? RGBA(38, 38, 40, 236) : RGBA(246, 246, 248, 236), 3, 10, 70, 6, 0, 0};
-    G[GLASS_CONTROL] = (glass_t){8, 360, dark ? RGBA(60, 60, 66, 90) : RGBA(255, 255, 255, 110), 7, 14, 210, 30, 0, 1.0f};
+    G[GLASS_CONTROL] = (glass_t){8, 360, dark ? RGBA(60, 60, 66, 90) : RGBA(255, 255, 255, 110), 7, 14, 210, 30, 0, 1.0f, 0.5f};
     /* widgets da mesa: vidro fumê nos dois modos (texto sempre branco), pouco desfoque para o papel
      * de parede continuar legível através dele, borda bem acesa */
     G[GLASS_WIDGET]  = (glass_t){12, 320, dark ? RGBA(22, 22, 28, 120) : RGBA(30, 30, 38, 105), 7, 16, 200, 14, 0, 1.0f};

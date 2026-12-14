@@ -17,6 +17,9 @@
 #include <string.h>
 #include <sys/wait.h>
 #include <unistd.h>
+#ifdef __APPLE__
+#include <sys/sysctl.h>
+#endif
 #include "a64oracle/fz.h"
 
 typedef struct { const char *nome; uint32_t mask, val; } grupo_t;
@@ -174,6 +177,26 @@ static int roda(const char *host, int jit, const char *in, const char *out) {
     return WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
 }
 
+/* Rosetta 2 (macOS no Apple Silicon): o RFLAGS do contexto de um sinal não é exato quando o próprio Rosetta
+ * acha as flags mortas (um "add" seguido do acesso que falha e de outro "add" sem leitura no meio entrega as
+ * flags de uma instrução anterior, conferido com um teste x86 de 6 linhas). O JIT guarda o NZCV no EFLAGS
+ * dentro do bloco e o a64_jit_recover lê o RFLAGS do contexto, então no Rosetta um FAULT pode sair com o NZCV
+ * errado sem que o JIT esteja errado. Esses casos (mesmo FAULT, só o nzcv diferente) contam à parte. */
+static int sob_rosetta(void) {
+#ifdef __APPLE__
+    int v = 0;
+    size_t n = sizeof v;
+    if (sysctlbyname("sysctl.proc_translated", &v, &n, NULL, 0) == 0) return v == 1;
+#endif
+    return 0;
+}
+static int so_nzcv_em_falha(const fz_result *a, const fz_result *b) {
+    if (a->kind != FZK_FAULT || b->kind != FZK_FAULT || a->st.nzcv == b->st.nzcv) return 0;
+    fz_result x = *b;
+    x.st.nzcv = a->st.nzcv;
+    return !memcmp(a, &x, sizeof x);
+}
+
 static const char *campo(const fz_result *a, const fz_result *b) {
     static char buf[64];
     if (a->kind != b->kind) return "tipo de saída";
@@ -219,7 +242,8 @@ int main(int argc, char **argv) {
     fz_case *cs = calloc(casos, sizeof *cs);
     fz_result *ri = calloc(casos, sizeof *ri), *rj = calloc(casos, sizeof *rj);
     if (!cs || !ri || !rj) return 2;
-    unsigned total_div = 0;
+    unsigned total_div = 0, total_ros = 0;
+    int rosetta = sob_rosetta();
     for (unsigned g = 0; g < nsel; g++) {
         rs = semente ^ (0x9E3779B97F4A7C15ull * (g + 1)) ^ (uint64_t)K << 56;
         if (!rs) rs = 1;
@@ -258,10 +282,11 @@ int main(int argc, char **argv) {
             return 1;
         }
         fclose(a); fclose(b);
-        unsigned div = 0, kinds[8] = {0};
+        unsigned div = 0, ros = 0, kinds[8] = {0};
         for (unsigned c = 0; c < n; c++) {
             kinds[ri[c].kind & 7]++;
             if (!memcmp(&ri[c], &rj[c], sizeof ri[c])) continue;
+            if (rosetta && so_nzcv_em_falha(&ri[c], &rj[c])) { ros++; continue; }
             if (div++ < 5) {
                 printf("  DIV %s caso %u:", sel[g]->nome, c);
                 for (unsigned k = 0; k < K; k++) printf(" %08x", cs[c].insn[k]);
@@ -270,10 +295,14 @@ int main(int argc, char **argv) {
             }
         }
         total_div += div;
-        printf("%-18s K=%u casos=%u fim=%u udf=%u fault=%u outros=%u  JIT≠interp=%u\n", sel[g]->nome, K, n,
+        total_ros += ros;
+        printf("%-18s K=%u casos=%u fim=%u udf=%u fault=%u outros=%u  JIT≠interp=%u", sel[g]->nome, K, n,
                kinds[FZK_END], kinds[FZK_UDF], kinds[FZK_FAULT], n - kinds[FZK_END] - kinds[FZK_UDF] - kinds[FZK_FAULT], div);
+        if (ros) printf("  nzcv-em-falha(Rosetta)=%u", ros);
+        printf("\n");
     }
     unlink(fin); unlink(fi); unlink(fj); rmdir(dir);
-    printf("a64fuzz_host: %u divergência(s)\n", total_div);
+    if (rosetta) printf("a64fuzz_host: %u divergência(s), %u FAULT só com o nzcv diferente (RFLAGS do Rosetta, não contam)\n", total_div, total_ros);
+    else printf("a64fuzz_host: %u divergência(s)\n", total_div);
     return total_div != 0;
 }

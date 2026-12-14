@@ -9,6 +9,7 @@
  *   S <formato> [<args>]  NSPredicate com as variáveis substituídas (predicateWithSubstitutionVariables:)
  *   E <formato> [<args>]  NSExpression: description e o valor no objeto atual
  *   K <caminho>           valueForKeyPath: no objeto atual
+ *   U <caminho>           o mesmo, com o array do resultado em ordem (a ordem de @distinctUnionOf... é a do hash)
  *   F <formato> [<args>]  filteredArrayUsingPredicate: no objeto atual (um array)
  *   # comentário */
 #import <Foundation/Foundation.h>
@@ -105,6 +106,14 @@ int main(int argc, char **argv) {
                     out = [NSString stringWithFormat:@"%@ (%lu) | %@", e.description, (unsigned long)e.expressionType, r];
                 } else if ([k isEqual:@"K"]) {
                     out = canon([obj valueForKeyPath:a]);
+                } else if ([k isEqual:@"U"]) {
+                    id r = [obj valueForKeyPath:a];
+                    if ([r isKindOfClass:[NSArray class]]) {
+                        NSMutableArray *p = [NSMutableArray array];
+                        for (id x in r) [p addObject:canon(x)];
+                        [p sortUsingSelector:@selector(compare:)];
+                        out = [NSString stringWithFormat:@"[%@]", [p componentsJoinedByString:@", "]];
+                    } else out = canon(r);
                 } else continue;
             } @catch (NSException *e) { out = exc(e); }
             printf("%s ¦ %s ¦ %s\n", k.UTF8String, a.UTF8String, out.UTF8String);

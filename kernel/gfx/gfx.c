@@ -864,6 +864,7 @@ typedef struct {
     u32 *b; int bw, bh;
     rect_t S, dr;
     float x, y, w, h, r;
+    int lum;   /* luminância média do fundo desfocado (0..255), para o vidro adaptativo */
 } glass_job_t;
 static void glass_down_rows(void *c, int jb, int je, int cpu);
 static void glass_sat_rows(void *c, int jb, int je, int cpu);
@@ -967,12 +968,23 @@ static void glass_render(surface_t *s, float x, float y, float w, float h, float
     int bw = (S.w + 1) / 2, bh = (S.h + 1) / 2;
     u32 *b = grow_buf(&glass_buf, &glass_cap, (usize)bw * bh);
     if (!b) { glass_cap = 0; return; }
-    glass_job_t J = { s, g, b, bw, bh, S, dr, x, y, w, h, r };
+    glass_job_t J = { s, g, b, bw, bh, S, dr, x, y, w, h, r, 128 };
     par_rows(bw * 2, bh, glass_down_rows, &J);
     /* 2) desfoque gaussiano aproximado (3 caixas) na resolução reduzida */
     blur3(b, bw, rect_make(0, 0, bw, bh), MAX(1, g->blur / 2));
     /* 3) vibração: realça a saturação do que está atrás */
     if (g->saturation && g->saturation != 256) par_rows(bw, bh, glass_sat_rows, &J);
+    /* 3b) vidro adaptativo: luminância média do que está atrás (grade de 1 a cada 4x4 amostras) */
+    if (g->adapt > 0) {
+        u32 soma = 0, n = 0;
+        for (int j = 1; j < bh; j += 4)
+            for (int i = 1; i < bw; i += 4) {
+                u32 p = b[(usize)j * bw + i];
+                soma += (((p >> 16) & 255) * 77 + ((p >> 8) & 255) * 150 + (p & 255) * 29) >> 8;
+                n++;
+            }
+        J.lum = n ? (int)(soma / n) : 128;
+    }
     /* 4) composição: refração na borda, tinta, brilho especular e difuso */
     par_rows(dr.w * 3, dr.h, glass_comp_rows, &J);   /* ~3x o custo de um pixel comum */
 }
@@ -1020,6 +1032,14 @@ static void glass_comp_rows(void *c, int jb, int je, int cpu) {
     int opacity = g->opacity ? g->opacity : 255;
     float bezel = g->bezel > 1 ? g->bezel : 1;
     float rimw = 1.6f;
+    /* vidro adaptativo: fundo claro escurece, fundo escuro clareia, na proporção da distância ao meio-tom */
+    u32 adapt_px = 0, adapt_a = 0;
+    if (g->adapt > 0) {
+        int dl = J->lum - 128;
+        adapt_a = (u32)(g->adapt * (dl < 0 ? -dl : dl) * 0.75f);
+        if (adapt_a > 110) adapt_a = 110;
+        adapt_px = dl > 0 ? (adapt_a << 24) : white_px(adapt_a);   /* pré-multiplicado */
+    }
     for (int j = dr.y + jb; j < dr.y + je; j++) {
         float py = j + 0.5f;
         float vy = (py - y) / h;
@@ -1034,8 +1054,16 @@ static void glass_comp_rows(void *c, int jb, int je, int cpu) {
             float t = -d; /* profundidade a partir da borda */
             float spx = px, spy = py, edge = 0, disp = 0;
             if (t < bezel) {
-                edge = 1 - (t > 0 ? t : 0) / bezel;
-                disp = g->refract * edge * edge;
+                /* lente convexa: a borda é um perfil de superelipse z = (1 - (1-u)^4)^(1/4), u = profundidade
+                 * normalizada. A luz desvia na proporção da inclinação dz/du, que é forte rente à borda e some
+                 * no miolo: o fundo dobra numa faixa fina e o centro fica limpo, como no vidro de verdade.
+                 * A inclinação é normalizada pelo valor em u = 0,06 (o máximo útil; em 0 ela é infinita). */
+                float u = (t > 0 ? t : 0) / bezel;
+                edge = 1 - u;
+                float u_ = u < 0.06f ? 0.06f : u, e = 1 - u_, e2 = e * e;
+                float k = fsqrt(fsqrt(1 - e2 * e2));
+                float slope = (e2 * e) / (k * k * k) * (1.0f / 2.59f);
+                disp = g->refract * (slope > 1 ? 1 : slope);
                 spx -= nx * disp;
                 spy -= ny * disp;
             }
@@ -1050,6 +1078,7 @@ static void glass_comp_rows(void *c, int jb, int je, int cpu) {
                 c = (cr & 0x00FF0000u) | (cg & 0x0000FF00u) | (c & 0x000000FFu);
             }
             c = blend_px(c | 0xFF000000u, tint);
+            if (adapt_a) c = blend_px(c, adapt_px);
             float light = 0;
             if (g->rim) {
                 float sp = specular(nx, ny);

@@ -14,7 +14,9 @@
 #include <string.h>
 #include <stdio.h>
 
+#ifndef MOS_HOST_TEST
 int vsnprintf(char *b, size_t n, const char *fmt, va_list ap);
+#endif
 
 void fv_raise(ferr_t *e, const char *name, const char *fmt, ...) {
     if (!e || e->err) return;

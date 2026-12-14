@@ -233,4 +233,17 @@ typedef NSInteger NSModalResponse;
 - (NSModalResponse)runModal;
 @end
 
+/* WindowDragGesture e HelpLink */
+@interface NSWindow (NSWindowDragMOS)
+- (void)performWindowDragWithEvent:(NSEvent *)event;
+@end
+@interface NSWorkspace : NSObject
+@property (class, readonly, strong) NSWorkspace *sharedWorkspace;
+- (BOOL)openURL:(NSURL *)url;
+@end
+@interface NSHelpManager : NSObject
+@property (class, readonly, strong) NSHelpManager *sharedHelpManager;
+- (void)openHelpAnchor:(NSString *)anchor inBook:(nullable NSString *)book;
+@end
+
 NS_ASSUME_NONNULL_END

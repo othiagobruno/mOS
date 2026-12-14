@@ -86,6 +86,8 @@ typedef struct {
     int   opacity;     /* 0..255 (0 = 255) */
     float chroma;      /* aberração cromática na faixa que refrata: 0 = nenhuma; 1 = vermelho desloca
                         * +22% e verde +11% além do azul (franja colorida na borda, como numa lente) */
+    float adapt;       /* vidro adaptativo 0..1: puxa o fundo muito claro para baixo e o muito escuro para
+                        * cima (conforme a luminância média atrás do vidro), para o conteúdo continuar legível */
 } glass_t;
 #define GLASS_CHROMA_R 0.22f
 #define GLASS_CHROMA_G 0.11f

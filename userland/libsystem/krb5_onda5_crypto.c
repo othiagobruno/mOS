@@ -302,10 +302,10 @@ krb5_error_code krb5_c_string_to_key_with_params(krb5_context c, krb5_enctype e,
     if (is_aes(e)) {
         u32 iter = 4096;
         if (params && params->length) {
-            if (params->length != 4) { free(buf); return -1765328143; }   /* KRB5_ERR_BAD_S2K_PARAMS */
+            if (params->length != 4) { free(buf); return -1765328140; }   /* KRB5_ERR_BAD_S2K_PARAMS */
             const u8 *pp = (const u8 *)params->data;
             iter = (u32)pp[0] << 24 | (u32)pp[1] << 16 | (u32)pp[2] << 8 | pp[3];
-            if (!iter) { free(buf); return -1765328143; }
+            if (!iter) { free(buf); return -1765328140; }
         }
         u8 tkey[32];
         CCKeyDerivationPBKDF(kCCPBKDF2, str->data, str->length, salt ? (const u8 *)salt->data : (const u8 *)"",
