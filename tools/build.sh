@@ -4,7 +4,17 @@
 # O zig é o ELF do host (MOS_ZIG, PATH ou .tools/zig-*), nunca a primeira pasta zig-*.
 # pwsh ausente: este script é o caminho. Com pwsh, build.ps1 chama a mesma escolha de zig.
 set -euo pipefail
-ROOT=$(cd "$(dirname "$0")/.." && pwd)
+# O bash lê o script aos poucos: um commit no build.sh durante um build longo (várias sessões na mesma main) quebrava a
+# execução no meio. Por isso roda numa cópia. A cópia é apagada logo no início: o bash continua lendo pelo fd aberto.
+if [ -z "${MOS_BUILD_COPIA:-}" ]; then
+    ROOT=$(cd "$(dirname "$0")/.." && pwd)
+    COPIA=$(mktemp "${TMPDIR:-/tmp}/mos-build.XXXXXX")
+    cp "$0" "$COPIA"
+    MOS_BUILD_COPIA=$COPIA MOS_BUILD_ROOT=$ROOT exec bash "$COPIA" "$@"
+fi
+rm -f "$MOS_BUILD_COPIA"
+ROOT=$MOS_BUILD_ROOT
+unset MOS_BUILD_COPIA MOS_BUILD_ROOT
 OUT="$ROOT/build"
 JOBS=$(nproc 2>/dev/null || echo 4)
 

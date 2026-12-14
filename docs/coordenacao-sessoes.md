@@ -30,6 +30,8 @@ A sessão **"Coordenação de sessões para main"** é a coordenadora. Ela divid
    tools/build-mac.sh --out build/frentes/<sua-frente>
    ```
 
+   Os testes de host gravam em `<out>/host-tmp`, não no `/tmp`. O `build.sh` roda a partir de uma cópia de si mesmo, então commitar o `build.sh` durante o build de outra sessão já não quebra esse build.
+
    O `build.sh` ainda copia o `libSystem.mos` para `build/libSystem.mos` e reescreve a linha do hash no `kernel/compat/libsystem_blob.S`. Isso é esperado. Commite o `libsystem_blob.S` só quando o libSystem mudou por causa do seu commit, e nunca brigue com a linha de hash de outra sessão.
 
 7. **Arquivos quentes.** Estes arquivos todo mundo mexe. Faça mudanças curtas neles e commite logo:
