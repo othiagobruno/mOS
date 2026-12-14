@@ -463,12 +463,19 @@ public struct TabView<SelectionValue, Content>: View where SelectionValue: Hasha
         }
     }
 
+    /// Como no macOS: a TabView ocupa todo o espaço que recebe, a barra fica no alto e centralizada, e a página da aba
+    /// atual fica centralizada no resto (antes a TabView encolhia ao tamanho do conteúdo e a página colava na barra).
     public var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(spacing: 0) {
             if !labels.isEmpty {
                 MOSTabBar(labels: labels, index: 0, current: current, select: select)
+                    .padding(.vertical, 6)
+                    .frame(maxWidth: .infinity)
             }
-            content.environment(\.mosTabSelection, current)
+            ZStack {
+                content.environment(\.mosTabSelection, current)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 }
