@@ -183,6 +183,32 @@ static u32 up_varint(u32 *pos) {
     }
 }
 
+/* identificadores do ECMAScript (12.7): ID_Start e ID_Continue da UCD; fora do ASCII, para o analisador léxico */
+static bool up_has(int set, u32 cp) {
+    u32 pos = up_sets[set].off, prev = 0;
+    for (u32 i = 0; i < up_sets[set].n; i++) {
+        u32 lo = prev + up_varint(&pos);
+        u32 hi = lo + up_varint(&pos);
+        if (cp < lo) return false;
+        if (cp <= hi) return true;
+        prev = hi + 1;
+    }
+    return false;
+}
+bool js_id_start(u32 cp) {
+    if (cp < 0x80) return (cp | 32) - 'a' < 26 || cp == '$' || cp == '_';
+    static int set = -2;
+    if (set == -2) set = uniprop_find("ID_Start", 8);
+    return set >= 0 && up_has(set, cp);
+}
+bool js_id_continue(u32 cp) {
+    if (cp < 0x80) return (cp | 32) - 'a' < 26 || (cp - '0') < 10 || cp == '$' || cp == '_';
+    if (cp == 0x200C || cp == 0x200D) return true;
+    static int set = -2;
+    if (set == -2) set = uniprop_find("ID_Continue", 11);
+    return set >= 0 && up_has(set, cp);
+}
+
 static void cls_add(rxparse *P, int ci, u32 lo, u32 hi);
 
 static void cls_add_uniprop(rxparse *P, int ci, int set, bool neg) {

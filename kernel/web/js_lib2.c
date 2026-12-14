@@ -736,6 +736,8 @@ static int run_re(jsobj *re, jsstr *s, int start, int *caps, bool sticky) {
     return r;
 }
 
+static bool memchr_s(const char *d, char c, int n) { for (int i = 0; i < n; i++) if (d[i] == c) return true; return false; }
+
 static jsv match_result(jsobj *re, jsstr *s, int *caps) {
     rxprog *p = re->u.re.prog;
     int ng = rx_ngroups(p);
@@ -754,6 +756,26 @@ static jsv match_result(jsobj *re, jsstr *s, int *caps) {
         js_defprop(jv_o(groups), js_strz(nm), js_arr_get(a, (u32)g), 0);
     }
     js_defprop(a, A[A_groups], groups, 0);
+    /* flag d (hasIndices): indices = [[início, fim] | undefined por grupo], com indices.groups (22.2.7.8) */
+    if (re->u.re.flags && memchr_s(re->u.re.flags->d, 'd', (int)re->u.re.flags->len)) {
+        jsobj *ind = js_newarr(0);
+        for (int g = 0; g < ng; g++) {
+            if (caps[g * 2] < 0 || caps[g * 2 + 1] < 0) { js_arr_push(ind, JS_UNDEF); continue; }
+            jsobj *pr = js_newarr(0);
+            js_arr_push(pr, jv_int(js_str_uidx(s, caps[g * 2])));
+            js_arr_push(pr, jv_int(js_str_uidx(s, caps[g * 2 + 1])));
+            js_arr_push(ind, jv_obj(pr));
+        }
+        jsv ig = JS_UNDEF;
+        for (int g = 1; g < ng; g++) {
+            const char *nm = rx_group_name(p, g);
+            if (!nm) continue;
+            if (ig == JS_UNDEF) ig = jv_obj(js_newobj(NULL));
+            js_defprop(jv_o(ig), js_strz(nm), js_arr_get(ind, (u32)g), 0);
+        }
+        js_defprop(ind, A[A_groups], ig, 0);
+        js_defprop(a, js_intern("indices", -1), jv_obj(ind), 0);
+    }
     return jv_obj(a);
 }
 

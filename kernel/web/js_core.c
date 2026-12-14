@@ -473,6 +473,7 @@ int js_str_cmp(jsstr *a, jsstr *b) {
     int i = 0, j = 0;
     while (i < (int)a->len && j < (int)b->len) {
         u32 x = js_utf8_get(a->d, (int)a->len, &i), y = js_utf8_get(b->d, (int)b->len, &j);
+        if (x >= 0x10000 && y >= 0x10000) { if (x != y) return x < y ? -1 : 1; continue; }   /* dois pares: mesma ordem do code point */
         if (x >= 0x10000) x = 0xD800 + ((x - 0x10000) >> 10);
         if (y >= 0x10000) y = 0xD800 + ((y - 0x10000) >> 10);
         if (x != y) return x < y ? -1 : 1;
@@ -776,6 +777,8 @@ jsobj *js_defnative(jsobj *o, const char *name, jsnative fn, int nargs, int magi
 
 jsobj *js_defgetter(jsobj *o, const char *name, jsnative fn, int magic) {
     jsobj *f = js_newnative(fn, name, 0, magic);
+    jsstr *gn = js_str_fmt("get %s", name);   /* getters nativos se chamam "get x" (SetFunctionName com prefixo) */
+    if (gn) js_defprop(f, A[A_name], jv_str(gn), PF_NOENUM | PF_RO);
     js_defaccessor(o, js_intern(name, -1), jv_obj(f), JS_UNDEF, PF_NOENUM);
     return f;
 }
@@ -1719,6 +1722,14 @@ void js_core_init(void) {
     A[A_sym_toPrimitive] = js_new_symbol(js_intern("Symbol.toPrimitive", -1));
     A[A_sym_toStringTag] = js_new_symbol(js_intern("Symbol.toStringTag", -1));
     A[A_sym_asyncIterator] = js_new_symbol(js_intern("Symbol.asyncIterator", -1));
+    A[A_sym_species] = js_new_symbol(js_intern("Symbol.species", -1));
+    A[A_sym_match] = js_new_symbol(js_intern("Symbol.match", -1));
+    A[A_sym_matchAll] = js_new_symbol(js_intern("Symbol.matchAll", -1));
+    A[A_sym_replace] = js_new_symbol(js_intern("Symbol.replace", -1));
+    A[A_sym_search] = js_new_symbol(js_intern("Symbol.search", -1));
+    A[A_sym_split] = js_new_symbol(js_intern("Symbol.split", -1));
+    A[A_sym_unscopables] = js_new_symbol(js_intern("Symbol.unscopables", -1));
+    A[A_sym_isConcatSpreadable] = js_new_symbol(js_intern("Symbol.isConcatSpreadable", -1));
     for (u32 i = 0; i < 256; i++) idx_str(i);
     J.exc = J.retval = J.completion = J.newtarget = JS_UNDEF;
 }

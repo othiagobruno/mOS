@@ -279,6 +279,11 @@ static int define_from_desc(jsobj *o, jsstr *k, jsv desc) {
             js_throw_err(E_TYPE, "Getter/setter deve ser uma função");
             return -1;
         }
+        /* acessor num índice de array: a posição densa vira buraco para a leitura achar o acessor; o length cresce */
+        if ((o->cls == CL_ARRAY || o->cls == CL_ARGUMENTS) && js_str_isindex(k, &idx)) {
+            if (idx >= o->alen && o->cls == CL_ARRAY && idx < 0x10000000u) js_arr_setlen(o, idx + 1);
+            if (idx < o->alen) o->arr[idx] = JS_HOLE;
+        }
         js_defaccessor(o, k, g, s, fl & ~PF_RO);
         return 0;
     }
@@ -344,7 +349,10 @@ static jsv ordinary_desc(jsobj *o, jsstr *k) {
     jsobj *d = js_newobj(J.realm->p_object);
     u32 idx;
     if ((o->cls == CL_ARRAY || o->cls == CL_ARGUMENTS) && js_str_isindex(k, &idx)) {
-        if (idx >= o->alen || o->arr[idx] == JS_HOLE) return JS_UNDEF;
+        if (idx >= o->alen || o->arr[idx] == JS_HOLE) {
+            if (!js_ownprop(o, k)) return JS_UNDEF;   /* acessor definido no índice: segue como propriedade comum */
+            goto named;
+        }
         js_defprop(d, A[A_value], o->arr[idx], 0);
         js_defprop(d, A[A_writable], jv_bool(!o->frozen), 0);
         js_defprop(d, A[A_enumerable], JS_TRUE, 0);
@@ -358,6 +366,7 @@ static jsv ordinary_desc(jsobj *o, jsstr *k) {
         js_defprop(d, A[A_configurable], JS_FALSE, 0);
         return jv_obj(d);
     }
+named:;
     jsprop *p = js_ownprop(o, k);
     if (!p) return JS_UNDEF;
     if (p->flags & PF_ACCESSOR) {
@@ -398,7 +407,7 @@ NATIVE(obj_is) { UNUSED_ARGS; return jv_bool(js_samevalue(ARG(0), ARG(1), false)
 static bool own_has(jsobj *o, jsstr *k) {
     u32 idx;
     if ((o->cls == CL_ARRAY || o->cls == CL_ARGUMENTS)) {
-        if (js_str_isindex(k, &idx)) return idx < o->alen && o->arr[idx] != JS_HOLE;
+        if (js_str_isindex(k, &idx) && idx < o->alen && o->arr[idx] != JS_HOLE) return true;
         if (js_str_eq(k, A[A_length])) return true;
     }
     if (o->cls == CL_STRING) {
@@ -1063,6 +1072,7 @@ NATIVE(iter_next) {
 }
 
 NATIVE(iter_self) { UNUSED_ARGS; return thisv; }
+NATIVE(species_get) { UNUSED_ARGS; return thisv; }
 
 jsv js_iter_open(jsv v) {
     if ((jv_iscls(v, CL_ARRAY) && js_array_iter_pristine(v)) || jv_iscls(v, CL_ARGUMENTS)) return jv_obj(new_iter(v, IT_ARR_VALUES));
@@ -1925,7 +1935,7 @@ static int map_find(jsobj *m, jsv k) {
 }
 
 static jsobj *this_map(jsv thisv, int cls, const char *what) {
-    if (!jv_iscls(thisv, cls)) { js_throw_err(E_TYPE, "%s chamado em objeto incompatível", what); return NULL; }
+    if (!jv_iscls(thisv, cls) || jv_o(thisv)->u.map.weak) { js_throw_err(E_TYPE, "%s chamado em objeto incompatível", what); return NULL; }
     return jv_o(thisv);
 }
 
@@ -1959,6 +1969,14 @@ static void map_put(jsobj *m, jsv k, jsv v) {
     m->u.map.hidx[h] = n;
 }
 
+NATIVE(mapp_op);
+/* IteratorClose em completamento abrupto: o erro de return() é ignorado (o chamador relança o original) */
+static void set_close_early(jsv it) {
+    jsv f = js_getk(it, js_intern("return", -1));
+    if (f == JS_EXC || jv_isnullish(f) || !js_iscallable(f)) return;
+    js_call(f, it, 0, NULL);
+}
+
 NATIVE(map_ctor) {
     UNUSED_ARGS;
     if (!(flags & NF_NEW)) return js_throw_err(E_TYPE, "O construtor %s exige 'new'", self->u.nat.magic ? "Set" : "Map");
@@ -1970,6 +1988,12 @@ NATIVE(map_ctor) {
     m->u.map.live = 0;
     jsv src = ARG(0);
     if (jv_isnullish(src)) return thisv;
+    /* AddEntriesFromIterable (24.1.1.2): o adder é o set/add da instância; o nativo vai direto ao map_put */
+    jsv adder = js_getn(thisv, isset ? "add" : "set");
+    TRYV(adder);
+    if (!js_iscallable(adder)) return js_throw_err(E_TYPE, "%s.prototype.%s não é uma função", isset ? "Set" : "Map", isset ? "add" : "set");
+    bool direct = jv_isobj(adder) && jv_o(adder)->cls == CL_NATIVE && jv_o(adder)->u.nat.fn == mapp_op &&
+                  jv_o(adder)->u.nat.magic == (isset ? (16 | 1) : 1);
     jsv it = js_iter_open(src);
     TRYV(it);
     for (;;) {
@@ -1977,24 +2001,43 @@ NATIVE(map_ctor) {
         int r = js_iter_step(it, &e);
         if (r < 0) return JS_EXC;
         if (!r) break;
-        if (isset) map_put(m, e, JS_UNDEF);
+        jsv args[2];
+        if (isset) args[0] = e;
         else {
-            if (!jv_isobj(e)) return js_throw_err(E_TYPE, "Entrada de Map deve ser um par [chave, valor]");
-            jsv k = js_getidx(e, 0);
-            TRYV(k);
-            jsv v = js_getidx(e, 1);
-            TRYV(v);
-            map_put(m, k, v);
+            if (!jv_isobj(e)) { js_throw_err(E_TYPE, "Entrada de Map deve ser um par [chave, valor]"); goto fail; }
+            args[0] = js_getidx(e, 0);
+            if (args[0] == JS_EXC) goto fail;
+            args[1] = js_getidx(e, 1);
+            if (args[1] == JS_EXC) goto fail;
         }
+        if (direct) map_put(m, args[0], isset ? JS_UNDEF : args[1]);
+        else if (js_call(adder, thisv, isset ? 1 : 2, args) == JS_EXC) goto fail;
     }
     return thisv;
+fail: {
+        jsv exc = js_catch();
+        set_close_early(it);
+        js_catch();
+        js_throw(exc);
+        return JS_EXC;
+    }
 }
 
 /* WeakMap e WeakSet (24.3 e 24.4): só objetos e símbolos como chave e nada de size, clear ou iteração. O coletor da
  * Brisa não conhece efêmeros, então as chaves ficam vivas enquanto a coleção viver (a diferença só aparece na
  * memória; nenhum programa observa a coleta). WeakRef.deref devolve sempre o alvo e a FinalizationRegistry aceita os
  * registros sem nunca chamar a limpeza, o que a especificação permite. */
-static bool can_hold_weakly(jsv v) { return jv_isobj(v) || jv_issym(v); }
+/* CanBeHeldWeakly (9.13): objetos e símbolos que não vêm do Symbol.for */
+static bool can_hold_weakly(jsv v) {
+    if (jv_isobj(v)) return true;
+    if (!jv_issym(v)) return false;
+    jsstr *d = jv_s(v);
+    if (sym_registry && d->d) {
+        jsprop *p = js_ownprop(sym_registry, js_intern(d->d, (int)d->len));
+        if (p && p->v == v) return false;
+    }
+    return true;
+}
 
 NATIVE(weak_ctor) {
     UNUSED_ARGS;
@@ -2019,15 +2062,22 @@ NATIVE(weak_ctor) {
         if (!r) break;
         jsv a[2] = {e, JS_UNDEF};
         if (!isset) {
-            if (!jv_isobj(e)) return js_throw_err(E_TYPE, "Entrada de WeakMap deve ser um par [chave, valor]");
+            if (!jv_isobj(e)) { js_throw_err(E_TYPE, "Entrada de WeakMap deve ser um par [chave, valor]"); goto fail; }
             a[0] = js_getidx(e, 0);
-            TRYV(a[0]);
+            if (a[0] == JS_EXC) goto fail;
             a[1] = js_getidx(e, 1);
-            TRYV(a[1]);
+            if (a[1] == JS_EXC) goto fail;
         }
-        if (js_call(adder, thisv, isset ? 1 : 2, a) == JS_EXC) return JS_EXC;
+        if (js_call(adder, thisv, isset ? 1 : 2, a) == JS_EXC) goto fail;
     }
     return thisv;
+fail: {
+        jsv exc = js_catch();
+        set_close_early(it);
+        js_catch();
+        js_throw(exc);
+        return JS_EXC;
+    }
 }
 
 NATIVE(weakp_op) {
@@ -2039,7 +2089,7 @@ NATIVE(weakp_op) {
     jsobj *m = jv_o(thisv);
     jsv k = ARG(0);
     if (!can_hold_weakly(k)) {
-        if (op == 1) return js_throw_err(E_TYPE, "Valor inválido usado como chave fraca");
+        if (op == 1 || op >= 4) return js_throw_err(E_TYPE, "Valor inválido usado como chave fraca");
         return op == 0 ? JS_UNDEF : JS_FALSE;
     }
     int i = map_find(m, k);
@@ -2054,6 +2104,18 @@ NATIVE(weakp_op) {
         m->u.map.live--;
         map_compact(m);
         return JS_TRUE;
+    case 4:   /* getOrInsert */
+        if (i >= 0) return m->u.map.vals->arr[i];
+        map_put(m, k, ARG(1));
+        return ARG(1);
+    case 5: {   /* getOrInsertComputed */
+        if (!js_iscallable(ARG(1))) return js_throw_err(E_TYPE, "WeakMap.prototype.getOrInsertComputed: o callback não é uma função");
+        if (i >= 0) return m->u.map.vals->arr[i];
+        jsv v = js_call(ARG(1), JS_UNDEF, 1, &k);
+        TRYV(v);
+        map_put(m, k, v);
+        return v;
+    }
     }
     return JS_UNDEF;
 }
@@ -2138,8 +2200,255 @@ NATIVE(mapp_op) {
     case 8: return jv_obj(new_iter(thisv, cls == CL_SET ? IT_SET_VALUES : IT_MAP_KEYS));            /* keys */
     case 9: return jv_obj(new_iter(thisv, cls == CL_SET ? IT_SET_VALUES : IT_MAP_VALUES));          /* values */
     case 10: return jv_obj(new_iter(thisv, IT_SET_ENTRIES));                                         /* Set entries */
+    case 11: {                                                                                       /* getOrInsert */
+        int i = map_find(m, ARG(0));
+        if (i >= 0) return m->u.map.vals->arr[i];
+        map_put(m, ARG(0), ARG(1));
+        return ARG(1);
+    }
+    case 12: {                                                                                       /* getOrInsertComputed */
+        if (!js_iscallable(ARG(1))) return js_throw_err(E_TYPE, "Map.prototype.getOrInsertComputed: o callback não é uma função");
+        jsv k = mkey_norm(ARG(0));
+        int i = map_find(m, k);
+        if (i >= 0) return m->u.map.vals->arr[i];
+        jsv v = js_call(ARG(1), JS_UNDEF, 1, &k);
+        TRYV(v);
+        map_put(m, k, v);   /* se o callback inseriu a chave, o valor é substituído */
+        return v;
+    }
     }
     return JS_UNDEF;
+}
+
+/* ------------------------------------------------ métodos de conjunto (ECMA-262 2025, 24.2.4.x) */
+typedef struct { jsv obj, has, keys; double size; } setrec_t;
+
+/* GetSetRecord (24.2.1.2) */
+static bool get_set_record(jsv o, setrec_t *r) {
+    if (!jv_isobj(o)) { js_throw_err(E_TYPE, "o argumento do método de Set deve ser um objeto"); return false; }
+    jsv raw = js_getn(o, "size");
+    if (raw == JS_EXC) return false;
+    double n = js_tonum(raw);
+    if (js_pending()) return false;
+    if (n != n) { js_throw_err(E_TYPE, "o tamanho do objeto parecido com Set não é um número"); return false; }
+    double i = (n > 9e15 || n < -9e15) ? n : (double)(long long)n;   /* ToIntegerOrInfinity (trunca) */
+    if (i == 0) i = 0;
+    if (i < 0) { js_throw_err(E_RANGE, "o tamanho do objeto parecido com Set é negativo"); return false; }
+    jsv has = js_getn(o, "has");
+    if (has == JS_EXC) return false;
+    if (!js_iscallable(has)) { js_throw_err(E_TYPE, "o método has do objeto parecido com Set não é uma função"); return false; }
+    jsv keys = js_getn(o, "keys");
+    if (keys == JS_EXC) return false;
+    if (!js_iscallable(keys)) { js_throw_err(E_TYPE, "o método keys do objeto parecido com Set não é uma função"); return false; }
+    r->obj = o; r->has = has; r->keys = keys; r->size = i;
+    return true;
+}
+
+/* GetIteratorFromMethod sobre keys(): devolve o iterador e o next */
+static bool set_keys_iter(setrec_t *r, jsv *it, jsv *next) {
+    jsv i = js_call(r->keys, r->obj, 0, NULL);
+    if (i == JS_EXC) return false;
+    if (!jv_isobj(i)) { js_throw_err(E_TYPE, "keys() não devolveu um objeto"); return false; }
+    jsv n = js_getk(i, A[A_next]);
+    if (n == JS_EXC) return false;
+    if (!js_iscallable(n)) { js_throw_err(E_TYPE, "o next do iterador de keys() não é uma função"); return false; }
+    *it = i; *next = n;
+    return true;
+}
+
+/* IteratorStepValue: 1 valor, 0 fim, -1 exceção */
+static int set_step(jsv it, jsv next, jsv *out) {
+    jsv r = js_call(next, it, 0, NULL);
+    if (r == JS_EXC) return -1;
+    if (!jv_isobj(r)) { js_throw_err(E_TYPE, "o resultado de next() não é um objeto"); return -1; }
+    jsv d = js_getk(r, A[A_done]);
+    if (d == JS_EXC) return -1;
+    if (js_truthy(d)) return 0;
+    jsv v = js_getk(r, A[A_value]);
+    if (v == JS_EXC) return -1;
+    *out = mkey_norm(v);   /* -0 vira +0 */
+    return 1;
+}
+
+/* IteratorClose com completamento normal */
+static bool set_close(jsv it) {
+    jsv f = js_getk(it, js_intern("return", -1));
+    if (f == JS_EXC) return false;
+    if (jv_isnullish(f)) return true;
+    if (!js_iscallable(f)) { js_throw_err(E_TYPE, "iterator.return não é uma função"); return false; }
+    jsv r = js_call(f, it, 0, NULL);
+    if (r == JS_EXC) return false;
+    if (!jv_isobj(r)) { js_throw_err(E_TYPE, "o resultado de iterator.return() não é um objeto"); return false; }
+    return true;
+}
+
+static jsobj *new_set_from(jsobj *src) {
+    jsobj *m = js_newobj(J.realm->p_set);
+    m->cls = CL_SET;
+    m->u.map.keys = js_newarr(0);
+    m->u.map.vals = NULL;
+    m->u.map.live = 0;
+    if (src)
+        for (u32 i = 0; i < src->u.map.keys->alen; i++)
+            if (src->u.map.keys->arr[i] != JS_HOLE) map_put(m, src->u.map.keys->arr[i], JS_UNDEF);
+    return m;
+}
+
+static void set_remove(jsobj *m, jsv k) {
+    int i = map_find(m, k);
+    if (i < 0) return;
+    m->u.map.keys->arr[i] = JS_HOLE;
+    m->u.map.live--;
+}
+
+NATIVE(setp_algebra) {
+    UNUSED_ARGS;
+    int op = self->u.nat.magic;
+    static const char *nm[] = {"union", "intersection", "difference", "symmetricDifference", "isSubsetOf", "isSupersetOf", "isDisjointFrom"};
+    if (!jv_iscls(thisv, CL_SET) || jv_o(thisv)->u.map.weak) return js_throw_err(E_TYPE, "Set.prototype.%s chamado em objeto incompatível", nm[op]);
+    jsobj *O = jv_o(thisv);
+    setrec_t rec;
+    if (!get_set_record(ARG(0), &rec)) return JS_EXC;
+    double thisSize = O->u.map.live;
+    jsv it, next, v;
+    int st;
+    switch (op) {
+    case 0: {   /* union */
+        if (!set_keys_iter(&rec, &it, &next)) return JS_EXC;
+        jsobj *res = new_set_from(O);
+        while ((st = set_step(it, next, &v)) > 0) map_put(res, v, JS_UNDEF);
+        return st < 0 ? JS_EXC : jv_obj(res);
+    }
+    case 1: {   /* intersection */
+        jsobj *res = new_set_from(NULL);
+        if (thisSize <= rec.size) {
+            for (u32 i = 0; i < O->u.map.keys->alen; i++) {
+                jsv e = O->u.map.keys->arr[i];
+                if (e == JS_HOLE) continue;
+                jsv r = js_call(rec.has, rec.obj, 1, &e);
+                if (r == JS_EXC) return JS_EXC;
+                if (js_truthy(r)) map_put(res, e, JS_UNDEF);
+            }
+        } else {
+            if (!set_keys_iter(&rec, &it, &next)) return JS_EXC;
+            while ((st = set_step(it, next, &v)) > 0) if (map_find(O, v) >= 0) map_put(res, v, JS_UNDEF);
+            if (st < 0) return JS_EXC;
+        }
+        return jv_obj(res);
+    }
+    case 2: {   /* difference */
+        jsobj *res = new_set_from(O);
+        if (thisSize <= rec.size) {
+            u32 n = res->u.map.keys->alen;
+            for (u32 i = 0; i < n && i < res->u.map.keys->alen; i++) {
+                jsv e = res->u.map.keys->arr[i];
+                if (e == JS_HOLE) continue;
+                jsv r = js_call(rec.has, rec.obj, 1, &e);
+                if (r == JS_EXC) return JS_EXC;
+                if (js_truthy(r)) { res->u.map.keys->arr[i] = JS_HOLE; res->u.map.live--; }
+            }
+        } else {
+            if (!set_keys_iter(&rec, &it, &next)) return JS_EXC;
+            while ((st = set_step(it, next, &v)) > 0) set_remove(res, v);
+            if (st < 0) return JS_EXC;
+        }
+        map_reindex(res);
+        return jv_obj(res);
+    }
+    case 3: {   /* symmetricDifference */
+        if (!set_keys_iter(&rec, &it, &next)) return JS_EXC;
+        jsobj *res = new_set_from(O);
+        while ((st = set_step(it, next, &v)) > 0) {
+            bool inres = map_find(res, v) >= 0;
+            if (map_find(O, v) >= 0) { if (inres) set_remove(res, v); }
+            else if (!inres) map_put(res, v, JS_UNDEF);
+        }
+        if (st < 0) return JS_EXC;
+        map_reindex(res);
+        return jv_obj(res);
+    }
+    case 4: {   /* isSubsetOf */
+        if (thisSize > rec.size) return JS_FALSE;
+        for (u32 i = 0; i < O->u.map.keys->alen; i++) {
+            jsv e = O->u.map.keys->arr[i];
+            if (e == JS_HOLE) continue;
+            jsv r = js_call(rec.has, rec.obj, 1, &e);
+            if (r == JS_EXC) return JS_EXC;
+            if (!js_truthy(r)) return JS_FALSE;
+        }
+        return JS_TRUE;
+    }
+    case 5: {   /* isSupersetOf */
+        if (thisSize < rec.size) return JS_FALSE;
+        if (!set_keys_iter(&rec, &it, &next)) return JS_EXC;
+        while ((st = set_step(it, next, &v)) > 0)
+            if (map_find(O, v) < 0) return set_close(it) ? JS_FALSE : JS_EXC;
+        return st < 0 ? JS_EXC : JS_TRUE;
+    }
+    case 6: {   /* isDisjointFrom */
+        if (thisSize <= rec.size) {
+            for (u32 i = 0; i < O->u.map.keys->alen; i++) {
+                jsv e = O->u.map.keys->arr[i];
+                if (e == JS_HOLE) continue;
+                jsv r = js_call(rec.has, rec.obj, 1, &e);
+                if (r == JS_EXC) return JS_EXC;
+                if (js_truthy(r)) return JS_FALSE;
+            }
+        } else {
+            if (!set_keys_iter(&rec, &it, &next)) return JS_EXC;
+            while ((st = set_step(it, next, &v)) > 0)
+                if (map_find(O, v) >= 0) return set_close(it) ? JS_FALSE : JS_EXC;
+            if (st < 0) return JS_EXC;
+        }
+        return JS_TRUE;
+    }
+    }
+    return JS_UNDEF;
+}
+
+/* GroupBy (7.3.35): magic 0 = Object.groupBy (chave de propriedade), 1 = Map.groupBy (chave com SameValueZero) */
+NATIVE(groupby) {
+    UNUSED_ARGS;
+    bool tomap = self->u.nat.magic == 1;
+    jsv items = ARG(0), cb = ARG(1);
+    if (jv_isnullish(items)) return js_throw_err(E_TYPE, "groupBy: os itens não podem ser null ou undefined");
+    if (!js_iscallable(cb)) return js_throw_err(E_TYPE, "groupBy: o callback não é uma função");
+    jsobj *groups = js_newobj(J.realm->p_map);   /* grupos em ordem de criação: chave -> array */
+    groups->cls = CL_MAP;
+    groups->u.map.keys = js_newarr(0);
+    groups->u.map.vals = js_newarr(0);
+    groups->u.map.live = 0;
+    jsv it = js_iter_open(items);
+    TRYV(it);
+    double k = 0;
+    for (;;) {
+        jsv v;
+        int r = js_iter_step(it, &v);
+        if (r < 0) return JS_EXC;
+        if (!r) break;
+        jsv args[2] = {v, jv_num(k)};
+        jsv key = js_call(cb, JS_UNDEF, 2, args);
+        if (key == JS_EXC) { jsv exc = js_catch(); set_close(it); js_catch(); js_throw(exc); return JS_EXC; }
+        if (!tomap) {
+            jsstr *ks = jv_issym(key) ? jv_s(key) : NULL;
+            if (!ks) { ks = js_tostr(key); if (!ks) { jsv exc = js_catch(); set_close(it); js_catch(); js_throw(exc); return JS_EXC; } }
+            key = jv_str(ks);
+        } else key = mkey_norm(key);
+        int i = map_find(groups, key);
+        jsobj *arr;
+        if (i < 0) { arr = js_newarr(0); map_put(groups, key, jv_obj(arr)); }
+        else arr = jv_o(groups->u.map.vals->arr[i]);
+        js_arr_push(arr, v);
+        k++;
+    }
+    if (tomap) return jv_obj(groups);
+    jsobj *o = js_newobj(NULL);
+    for (u32 i = 0; i < groups->u.map.keys->alen; i++) {
+        jsv key = groups->u.map.keys->arr[i];
+        if (key == JS_HOLE) continue;
+        js_defprop(o, jv_s(key), groups->u.map.vals->arr[i], 0);   /* CreateDataPropertyOrThrow num objeto novo */
+    }
+    return jv_obj(o);
 }
 
 /* ============================================================ funções globais */
@@ -2703,6 +3012,14 @@ void js_lib_init(jsrealm *r) {
     js_defn(c, "toPrimitive", jv_str(A[A_sym_toPrimitive]), PF_NOENUM | PF_RO);
     js_defn(c, "toStringTag", jv_str(A[A_sym_toStringTag]), PF_NOENUM | PF_RO);
     js_defn(c, "asyncIterator", jv_str(A[A_sym_asyncIterator]), PF_NOENUM | PF_RO);
+    {
+        static const struct { const char *n; int a; } wk[] = {
+            {"species", A_sym_species}, {"match", A_sym_match}, {"matchAll", A_sym_matchAll}, {"replace", A_sym_replace},
+            {"search", A_sym_search}, {"split", A_sym_split}, {"unscopables", A_sym_unscopables},
+            {"isConcatSpreadable", A_sym_isConcatSpreadable},
+        };
+        for (u32 i = 0; i < ARRAY_LEN(wk); i++) js_defn(c, wk[i].n, jv_str(A[wk[i].a]), PF_NOENUM | PF_RO | PF_NOCONF);
+    }
     js_defnative(r->p_symbol, "toString", symp_tostring, 0, 0);
     js_defgetter(r->p_symbol, "description", symp_tostring, 1);
 
@@ -2759,6 +3076,8 @@ void js_lib_init(jsrealm *r) {
         js_defnative(wp, "set", weakp_op, 2, 1);
         js_defnative(wp, "has", weakp_op, 1, 2);
         js_defnative(wp, "delete", weakp_op, 1, 3);
+        js_defnative(wp, "getOrInsert", weakp_op, 2, 4);
+        js_defnative(wp, "getOrInsertComputed", weakp_op, 2, 5);
         js_defprop(wp, A[A_sym_toStringTag], jv_str(js_intern("WeakMap", -1)), PF_NOENUM | PF_RO);
         jsobj *sp = js_newobj(op);
         jsobj *sc = js_newctor(weak_ctor, "WeakSet", 0, sp);
@@ -2784,6 +3103,8 @@ void js_lib_init(jsrealm *r) {
     js_defnative(mp, "has", mapp_op, 1, 2);
     js_defnative(mp, "delete", mapp_op, 1, 3);
     js_defnative(mp, "clear", mapp_op, 0, 4);
+    js_defnative(mp, "getOrInsert", mapp_op, 2, 11);
+    js_defnative(mp, "getOrInsertComputed", mapp_op, 2, 12);
     js_defgetter(mp, "size", mapp_op, 5);
     js_defnative(mp, "forEach", mapp_op, 1, 6);
     jsobj *ment = js_defnative(mp, "entries", mapp_op, 0, 7);
@@ -2802,8 +3123,15 @@ void js_lib_init(jsrealm *r) {
     js_defgetter(setp, "size", mapp_op, 16 | 5);
     js_defnative(setp, "forEach", mapp_op, 1, 16 | 6);
     js_defnative(setp, "entries", mapp_op, 0, 16 | 10);
-    js_defnative(setp, "keys", mapp_op, 0, 16 | 8);
     jsobj *sval = js_defnative(setp, "values", mapp_op, 0, 16 | 9);
+    js_defprop(setp, js_intern("keys", -1), jv_obj(sval), PF_NOENUM);   /* Set.prototype.keys é o próprio values (24.2.4.13) */
+    {
+        static const char *alg[] = {"union", "intersection", "difference", "symmetricDifference", "isSubsetOf", "isSupersetOf", "isDisjointFrom"};
+        for (int i = 0; i < 7; i++) js_defnative(setp, alg[i], setp_algebra, 1, i);
+        jsv mc = js_getn(jv_obj(g), "Map");
+        if (jv_isobj(mc)) js_defnative(jv_o(mc), "groupBy", groupby, 2, 1);   /* Map.groupBy */
+        js_defnative(r->c_object, "groupBy", groupby, 2, 0);          /* Object.groupBy */
+    }
     js_defprop(setp, A[A_sym_iterator], jv_obj(sval), PF_NOENUM);
 
     /* globais */
@@ -2828,5 +3156,16 @@ void js_lib_init(jsrealm *r) {
     reflect_init(r, g);
     js_proxy_init(r, g);
     js_intl_init(r, g);
+    /* get [Symbol.species]() { return this } (Map, Set, Array, Promise, RegExp, ArrayBuffer) */
+    {
+        static const char *ct[] = {"Map", "Set", "Array", "Promise", "RegExp", "ArrayBuffer"};
+        for (u32 i = 0; i < ARRAY_LEN(ct); i++) {
+            jsv cv = js_getn(jv_obj(g), ct[i]);
+            if (!jv_isobj(cv)) continue;
+            jsobj *f = js_newnative(species_get, "[Symbol.species]", 0, 0);
+            js_defprop(f, A[A_name], jv_str(js_intern("get [Symbol.species]", -1)), PF_NOENUM | PF_RO);
+            js_defaccessor(jv_o(cv), A[A_sym_species], jv_obj(f), JS_UNDEF, PF_NOENUM);
+        }
+    }
     js_bigint_init(r);
 }

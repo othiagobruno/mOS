@@ -36,6 +36,7 @@ typedef struct {
     jsstr *str;
     int start, end, line;
     bool nl, tail;
+    bool esc;          /* identificador escrito com escape \u: nunca vale como palavra-chave contextual (12.7.2) */
 } token;
 
 typedef struct {
@@ -430,6 +431,19 @@ static void lex_number(parser *P) {
     P->t.num = v;
 }
 
+/* IdentifierName com os code points decodificados (12.7): o primeiro ID_Start (ou #, nome privado), o resto ID_Continue */
+static bool ident_ok(const char *d, int n) {
+    int i = 0;
+    if (n && d[0] == '#') i = 1;
+    bool first = true;
+    while (i < n) {
+        u32 cp = js_utf8_get(d, n, &i);
+        if (first ? !js_id_start(cp) : !js_id_continue(cp)) return false;
+        first = false;
+    }
+    return !first;
+}
+
 static void lex(parser *P) {
     P->prev_line = P->t.line;
     P->t.nl = false;
@@ -438,21 +452,53 @@ static void lex(parser *P) {
     P->t.line = P->line;
     P->t.str = NULL;
     P->t.aux = 0;
+    P->t.esc = false;
     if (P->pos >= P->len) { P->t.type = TK_EOF; P->t.end = P->pos; return; }
     const char *s = P->s;
     u8 c = (u8)s[P->pos];
     if (id_start(c) || (c == '\\' && P->pos + 1 < P->len && s[P->pos + 1] == 'u')) {
         int st = P->pos;
-        P->pos++;
-        while (P->pos < P->len && id_part((u8)s[P->pos])) P->pos++;
+        bool esc = false;
+        /* IdentifierName: \uXXXX e \u{...} valem em qualquer posição (12.7) */
+        while (P->pos < P->len) {
+            u8 d = (u8)s[P->pos];
+            if (d >= 0x80) {   /* fora do ASCII: só o que for ID_Start/ID_Continue (um NBSP colado termina o nome) */
+                int q = P->pos;
+                u32 cp = js_utf8_get(s, P->len, &q);
+                if (P->pos == st ? !js_id_start(cp) : !js_id_continue(cp)) break;
+                P->pos = q;
+            } else if (P->pos > st && id_part(d)) P->pos++;
+            else if (P->pos == st && c != '\\') P->pos++;
+            else if (d == '\\' && P->pos + 1 < P->len && s[P->pos + 1] == 'u') {
+                esc = true;
+                P->pos += 2;
+                if (P->pos < P->len && s[P->pos] == '{') { while (P->pos < P->len && s[P->pos] != '}') P->pos++; if (P->pos < P->len) P->pos++; }
+                else for (int k = 0; k < 4 && P->pos < P->len && hexd(s[P->pos]) >= 0; k++) P->pos++;
+            } else break;
+        }
         int n = P->pos - st;
+        if (!n) { error_at(P, P->line, "Caractere inesperado no código (U+%04X)", (unsigned)js_utf8_get(s, P->len, &(int){st})); return; }
         P->t.type = TK_IDENT;
         P->t.op = 0;
-        if (n >= 2 && n <= 10 && c >= 'a' && c <= 'z') {
+        if (!esc && n >= 2 && n <= 10 && c >= 'a' && c <= 'z') {
             for (u32 i = 0; i < ARRAY_LEN(kwtab); i++)
                 if ((int)strlen(kwtab[i].w) == n && !memcmp(kwtab[i].w, s + st, (usize)n)) { P->t.type = TK_KW; P->t.op = kwtab[i].k; break; }
         }
-        P->t.str = pstr(P, s + st, n);
+        if (esc) {
+            sbuf_t sb = {0};
+            int end = P->pos;
+            for (int i = st; i < end;) {
+                if (s[i] == '\\') { P->pos = i + 1; read_escape(P, &sb); i = P->pos; }
+                else sb_putc(&sb, s[i++]);
+            }
+            P->pos = end;
+            if (!ident_ok(sb.p ? sb.p : "", sb.len)) { sb_free(&sb); error_at(P, P->line, "Caractere inválido num identificador"); return; }
+            /* palavra reservada com escape fica identificador marcado (esc): como nome de propriedade vale; como
+               identificador ou palavra-chave, esc_reserved dá o erro (12.7.2) */
+            P->t.str = pstr(P, sb.p ? sb.p : "", sb.len);
+            P->t.esc = true;
+            sb_free(&sb);
+        } else P->t.str = pstr(P, s + st, n);
         P->t.end = P->pos;
         return;
     }
@@ -654,6 +700,31 @@ static bool sblock_badname_k(parser *P, jsstr *name, int line, bool ref) {
     return true;
 }
 #define sblock_badname(P, name, line) sblock_badname_k(P, name, line, false)
+
+/* identificador escrito com escape \u cujo valor é palavra reservada no contexto (12.7.2: o escape não tira a reserva) */
+static bool esc_reserved(parser *P) {
+    if (P->t.type != TK_IDENT || !P->t.esc || !P->t.str) return false;
+    jsstr *k = P->t.str;
+    bool bad = false;
+    for (u32 i = 0; i < ARRAY_LEN(kwtab) && !bad; i++) bad = !strcmp(kwtab[i].w, k->d);
+    if (!bad && k == A[A_yield]) bad = P->strict || (P->fn && P->fn->is_gen);
+    if (!bad && k == A[A_await]) bad = P->fn && P->fn->is_async;
+    if (!bad && P->strict) {
+        static const char *w[] = {"implements", "interface", "let", "package", "private", "protected", "public", "static"};
+        for (u32 i = 0; i < ARRAY_LEN(w) && !bad; i++) bad = !strcmp(k->d, w[i]);
+    }
+    if (bad) error_at(P, P->t.line, "'%s' é reservada e não pode ser escrita com escape como identificador", k->d);
+    return bad;
+}
+
+/* palavras reservadas só no modo estrito (12.7.2 e 13.1.1): não servem de rótulo nem de identificador */
+static bool strict_reserved(parser *P, jsstr *name, int line) {
+    if (!P->strict || !name) return false;
+    static const char *w[] = {"implements", "interface", "let", "package", "private", "protected", "public", "static", "yield"};
+    for (u32 i = 0; i < ARRAY_LEN(w); i++)
+        if (!strcmp(name->d, w[i])) { error_at(P, line, "'%s' é reservada no modo estrito", w[i]); return true; }
+    return false;
+}
 #define sblock_badref(P, name, line) sblock_badname_k(P, name, line, true)
 
 static void pattern_names(parser *P, jsnode *n, int kind) {
@@ -830,15 +901,15 @@ static jsnode *parse_object_lit(parser *P) {
             p->b = parse_assign(P);
         } else {
             int kind = 0;
-            if (P->t.type == TK_IDENT && (P->t.str == A[A_get] || P->t.str == A[A_set])) {
+            if (P->t.type == TK_IDENT && ((P->t.str == A[A_get] && !P->t.esc) || (P->t.str == A[A_set] && !P->t.esc))) {
                 token nx = peek(P);
                 if (!(nx.type == TK_PUNCT && (nx.op == P_COLON || nx.op == P_LPAREN || nx.op == P_COMMA || nx.op == P_RBRACE || nx.op == P_ASSIGN))) {
-                    kind = P->t.str == A[A_get] ? 1 : 2;
+                    kind = (P->t.str == A[A_get] && !P->t.esc) ? 1 : 2;
                     next(P);
                 }
             }
             bool m_async = false, m_gen = false;
-            if (!kind && P->t.type == TK_IDENT && P->t.str == A[A_async]) {
+            if (!kind && P->t.type == TK_IDENT && (P->t.str == A[A_async] && !P->t.esc)) {
                 token nx = peek(P);
                 if (!(nx.type == TK_PUNCT && (nx.op == P_COLON || nx.op == P_LPAREN || nx.op == P_COMMA || nx.op == P_RBRACE || nx.op == P_ASSIGN)) && !nx.nl) {
                     m_async = true;
@@ -852,6 +923,7 @@ static jsnode *parse_object_lit(parser *P) {
             bool is_ident = P->t.type == TK_IDENT;
             jsstr *idname = P->t.str;
             int kline = P->t.line;
+            token ktok = P->t;
             bool comp;
             p->a = parse_prop_key(P, &comp);
             if (comp) p->flags |= NF_COMPUTED;
@@ -872,6 +944,13 @@ static jsnode *parse_object_lit(parser *P) {
                 if (!comp) set_fn_name(p->b, p->a->str);
             } else if (is_ident && !comp) {
                 if (sblock_badref(P, idname, kline)) break;
+                if (ktok.esc) {   /* atalho {x}: o nome é uma referência, então a reserva vale (12.7.2) */
+                    token cur = P->t;
+                    P->t = ktok;
+                    bool bad = esc_reserved(P);
+                    P->t = cur;
+                    if (bad) break;
+                }
                 jsnode *id = mk(P, N_IDENT);
                 id->str = idname;
                 id->line = kline;
@@ -1026,6 +1105,7 @@ static jsnode *parse_primary(parser *P) {
     case TK_IDENT: {
         jsstr *name = P->t.str;
         int line = P->t.line;
+        if (esc_reserved(P)) return mk(P, N_EMPTY);
         if (name == A[A_async]) {
             token nx = peek(P);
             if (nx.type == TK_KW && nx.op == KW_FUNCTION && !nx.nl) {
@@ -1312,6 +1392,9 @@ static jsnode *parse_unary(parser *P) {
         if (P->t.op == KW_TYPEOF) op = OP_TYPEOF;
         else if (P->t.op == KW_VOID) op = OP_VOID;
         else if (P->t.op == KW_DELETE) op = OP_DELETE;
+    } else if (P->t.type == TK_IDENT && P->t.str == A[A_await] && P->fn && P->fn->is_async && P->t.esc) {
+        error_at(P, P->t.line, "'await' com escape não vale numa função async");
+        return mk(P, N_EMPTY);
     } else if (P->t.type == TK_IDENT && P->t.str == A[A_await] && P->fn && P->fn->is_async) {
         jsnode *u = mk(P, N_AWAIT);
         next(P);
@@ -1401,6 +1484,7 @@ static jsnode *parse_cond(parser *P) {
 static jsnode *parse_assign(parser *P) {
     if (!stack_ok(P)) return mk(P, N_EMPTY);
     if (P->t.type == TK_IDENT && P->t.str == A[A_yield] && P->fn && P->fn->is_gen) {
+        if (P->t.esc) { error_at(P, P->t.line, "'yield' com escape não vale num gerador"); return mk(P, N_EMPTY); }
         jsnode *y = mk(P, N_YIELD);
         next(P);
         if (is_p(P, P_STAR)) { y->op = 1; next(P); y->a = parse_assign(P); return y; }
@@ -1588,7 +1672,7 @@ static jsnode *parse_class_in(parser *P, bool is_decl) {
         if (is_p(P, P_SEMI)) { next(P); continue; }
         jsnode *m = mk(P, N_CLASSMEMBER);
         int line = P->t.line;
-        if (P->t.type == TK_IDENT && P->t.str == A[A_static]) {
+        if (P->t.type == TK_IDENT && (P->t.str == A[A_static] && !P->t.esc)) {
             token nx = peek(P);
             if (nx.type == TK_PUNCT && nx.op == P_LBRACE) {
                 /* ClassStaticBlock (ES2022): corpo de método sem parâmetros, chamado com this = a classe */
@@ -1603,20 +1687,20 @@ static jsnode *parse_class_in(parser *P, bool is_decl) {
                 continue;
             }
         }
-        if (P->t.type == TK_IDENT && P->t.str == A[A_static]) {
+        if (P->t.type == TK_IDENT && (P->t.str == A[A_static] && !P->t.esc)) {
             token nx = peek(P);
             if (!(nx.type == TK_PUNCT && (nx.op == P_LPAREN || nx.op == P_ASSIGN || nx.op == P_SEMI))) { m->flags |= NF_STATIC; next(P); }
         }
         int kind = 0;
-        if (P->t.type == TK_IDENT && (P->t.str == A[A_get] || P->t.str == A[A_set])) {
+        if (P->t.type == TK_IDENT && ((P->t.str == A[A_get] && !P->t.esc) || (P->t.str == A[A_set] && !P->t.esc))) {
             token nx = peek(P);
             if (!(nx.type == TK_PUNCT && (nx.op == P_LPAREN || nx.op == P_ASSIGN || nx.op == P_SEMI || nx.op == P_RBRACE)) && !(nx.nl && nx.type != TK_IDENT)) {
-                kind = P->t.str == A[A_get] ? 1 : 2;
+                kind = (P->t.str == A[A_get] && !P->t.esc) ? 1 : 2;
                 next(P);
             }
         }
         bool c_async = false, c_gen = false;
-        if (!kind && P->t.type == TK_IDENT && P->t.str == A[A_async]) {
+        if (!kind && P->t.type == TK_IDENT && (P->t.str == A[A_async] && !P->t.esc)) {
             token nx = peek(P);
             if (!(nx.type == TK_PUNCT && (nx.op == P_LPAREN || nx.op == P_ASSIGN || nx.op == P_SEMI)) && !nx.nl) { c_async = true; next(P); }
         }
@@ -1685,6 +1769,7 @@ static jsnode *parse_var(parser *P, int kind, bool for_head) {
     nlist l = {0};
     for (;;) {
         jsnode *d = mk(P, N_DECL);
+        if (esc_reserved(P)) return v;
         if (P->t.type == TK_IDENT) {
             d->a = mk(P, N_IDENT);
             d->a->str = P->t.str;
@@ -1779,7 +1864,7 @@ static jsnode *parse_for(parser *P) {
     else if (!is_p(P, P_SEMI)) init = parse_expr(P);
     P->noin = false;
     jsnode *res;
-    bool is_of = P->t.type == TK_IDENT && P->t.str == A[A_of];
+    bool is_of = P->t.type == TK_IDENT && (P->t.str == A[A_of] && !P->t.esc);
     if (init && (is_of || is_kw(P, KW_IN))) {
         res = mk(P, is_of ? N_FOROF : N_FORIN);
         res->line = line;
@@ -1949,7 +2034,7 @@ static jsnode *parse_export_decl(parser *P) {
     if (is_kw(P, KW_DEFAULT)) {
         next(P);
         bool isfn = is_kw(P, KW_FUNCTION);
-        if (!isfn && P->t.type == TK_IDENT && P->t.str == A[A_async]) {
+        if (!isfn && P->t.type == TK_IDENT && (P->t.str == A[A_async] && !P->t.esc)) {
             token nx = peek(P);
             isfn = nx.type == TK_KW && nx.op == KW_FUNCTION && !nx.nl;
         }
@@ -2243,7 +2328,7 @@ static jsnode *parse_statement(parser *P) {
             return parse_export_decl(P);
         }
     }
-    if (P->t.type == TK_IDENT && P->t.str == A[A_async]) {
+    if (P->t.type == TK_IDENT && (P->t.str == A[A_async] && !P->t.esc)) {
         token nx = peek(P);
         if (nx.type == TK_KW && nx.op == KW_FUNCTION && !nx.nl) { next(P); P->next_async = true; goto func_decl; }
     }
@@ -2254,12 +2339,32 @@ static jsnode *parse_statement(parser *P) {
             n = mk(P, N_LABELED);
             n->str = P->t.str;
             if (sblock_badname(P, n->str, line)) return n;
+            if (strict_reserved(P, n->str, line)) return n;
             for (int i = 0; i < P->nlabels; i++) if (P->labels[i] == n->str) { error_at(P, line, "Rótulo '%s' repetido", n->str->d); return n; }
             next(P);
             next(P);
             int idx = P->nlabels;
             if (idx < (int)ARRAY_LEN(P->labels)) { P->labels[idx] = n->str; P->label_loop[idx] = 0; P->nlabels++; }
             P->lab_chain = chain >= 0 ? chain : idx;
+            /* o corpo de um rótulo é Statement, não Declaration (14.13.1); function só fora do modo estrito */
+            {
+                token nx = peek(P);
+                bool bad = false;
+                if (P->t.type == TK_KW && (P->t.op == KW_CLASS || P->t.op == KW_CONST)) bad = true;
+                else if (P->t.type == TK_KW && P->t.op == KW_FUNCTION && (P->strict || (nx.type == TK_PUNCT && nx.op == P_STAR))) bad = true;
+                else if (P->t.type == TK_IDENT && (P->t.str == A[A_async] && !P->t.esc) && nx.type == TK_KW && nx.op == KW_FUNCTION && !nx.nl) bad = true;
+                else if (P->t.type == TK_IDENT && (P->t.str == A[A_let] && !P->t.esc) && nx.type == TK_PUNCT && nx.op == P_LBRACK) bad = true;
+                if (bad) { error_at(P, P->t.line, "Declaração não pode ser o corpo de um rótulo"); return n; }
+                if (P->t.type == TK_IDENT && (P->t.str == A[A_let] && !P->t.esc)) {   /* let aqui é identificador: comando de expressão */
+                    jsnode *e = mk(P, N_EXPR);
+                    e->a = parse_expr(P);
+                    consume_semi(P);
+                    n->a = e;
+                    P->lab_chain = -1;
+                    if (P->nlabels > idx) P->nlabels = idx;
+                    return n;
+                }
+            }
             n->a = parse_statement(P);
             P->lab_chain = -1;
             if (P->nlabels > idx) P->nlabels = idx;

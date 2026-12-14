@@ -71,6 +71,8 @@ jsstr *js_new_symbol(jsstr *desc);
 bool   js_str_isindex(jsstr *s, u32 *idx);
 int    js_utf8_put(char *o, u32 cp);          /* codifica (inclui surrogates soltos) */
 u32    js_utf8_get(const char *s, int len, int *i); /* decodifica um code point */
+bool   js_id_start(u32 cp);      /* ID_Start da UCD, $ e _ (ECMA-262 12.7) */
+bool   js_id_continue(u32 cp);   /* ID_Continue da UCD, $, _, ZWNJ e ZWJ */
 
 /* ============================================================ objetos */
 enum {
@@ -313,7 +315,8 @@ static inline void js_pop_roots(int n) { J.nroots -= n; if (J.nroots < 0) J.nroo
     X(let) X(static) X(async) X(await) X(yield) X(lineNumber) X(fulfilled) X(rejected)
 #define JS_ATOM_ENUM(n) A_##n,
 enum { JS_ATOMS(JS_ATOM_ENUM) A_neg_infinity, A_sym_iterator, A_sym_hasInstance, A_sym_toPrimitive,
-       A_sym_toStringTag, A_sym_asyncIterator, A_COUNT };
+       A_sym_toStringTag, A_sym_asyncIterator, A_sym_species, A_sym_match, A_sym_matchAll, A_sym_replace, A_sym_search,
+       A_sym_split, A_sym_unscopables, A_sym_isConcatSpreadable, A_COUNT };
 extern jsstr *A[A_COUNT];
 
 /* ============================================================ valores */
