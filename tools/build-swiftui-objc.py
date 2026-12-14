@@ -521,6 +521,27 @@ COMPUTE_PATCHES = [
 ]
 
 CORE_PATCHES = [
+    # o mOS é um Mac com AppKit: o convert_swift troca os(macOS) por false, e o idioma padrão do grafo caía em .nokit
+    # (os StaticIf(idiom: .mac)/InterfaceIdiomPredicate<MacInterfaceIdiom> pegavam o ramo que não é do Mac, achado pela
+    # frente compat na VM). O _CFMZEnabled (Catalyst) não existe no mOS: só o ramo do AppKit.
+    ('View/InterfaceIdiom/InterfaceIdiomPredicate.swift',
+     '''    package static var defaultInterfaceIdiom: AnyInterfaceIdiom {
+        #if false
+''',
+     '''    package static var defaultInterfaceIdiom: AnyInterfaceIdiom {
+        #if true // mOS: os(macOS)
+'''),
+    ('Util/CoreSystemUtils.swift',
+     '''package func isAppKitBased() -> Bool {
+    #if false || targetEnvironment(macCatalyst)
+    !_CFMZEnabled()
+    #else
+    false
+    #endif
+}''',
+     '''package func isAppKitBased() -> Bool {
+    true // mOS: o macOS sem Catalyst
+}'''),
     # Font.Resolved é público no SDK (macOS 26, Core/MOSLote18Core.swift): a chave privada do cache de CTFont, que
     # o upstream também chamava de Resolved, ganha outro nome.
     ('View/Text/Font/Font.swift', 'Self.fontCache[Resolved(', 'Self.fontCache[_MOSChaveFonte('),
@@ -659,6 +680,27 @@ UI_PATCHES = [
     public static var menu: SearchSuggestionsPlacement { .init(role: .menu) }
     public static var content: SearchSuggestionsPlacement { .init(role: .content) }
     public static func == (a: SearchSuggestionsPlacement, b: SearchSuggestionsPlacement) -> Bool { a.role == b.role }
+'''),
+    # WindowCascadeBehavior: SPI do SwiftUI do macOS (está no .tbd, não na interface) que apps importam (.always e
+    # Scene.windowCascadeBehavior(_:)); o upstream o tem interno. Público, e o modificador com a implementação de verdade
+    # (o #if os(macOS) que o convert_swift trocou por false volta a valer)
+    ('App/Window/WindowDefaults.swift', 'struct WindowCascadeBehavior {\n    enum Role: Hashable {',
+     'public struct WindowCascadeBehavior {\n    enum Role: Hashable {'),
+    ('App/Window/WindowDefaults.swift', '    static var automatic: WindowCascadeBehavior {', '    public static var automatic: WindowCascadeBehavior {'),
+    ('App/Window/WindowDefaults.swift', '    static var always: WindowCascadeBehavior {', '    public static var always: WindowCascadeBehavior {'),
+    ('App/Window/WindowDefaults.swift', '    static var never: WindowCascadeBehavior {', '    public static var never: WindowCascadeBehavior {'),
+    ('App/Window/WindowDefaults.swift', '    static var positionOnly: WindowCascadeBehavior {', '    public static var positionOnly: WindowCascadeBehavior {'),
+    ('App/Window/WindowDefaults.swift',
+     '''    func windowCascadeBehavior(_ behavior: WindowCascadeBehavior) -> some Scene {
+        #if false
+''',
+     '''    nonisolated public func windowCascadeBehavior(_ behavior: WindowCascadeBehavior) -> some Scene {
+        #if true // mOS: os(macOS)
+'''),
+    ('App/Scene/SceneList.swift', '''        #elseif false
+        // TODO: macOS specific properties
+''', '''        #elseif true // mOS: os(macOS)
+        // TODO: macOS specific properties
 '''),
     # o InterfaceIdiom é struct pública do SwiftUI no SDK (.mac, .pad... e EnvironmentValues.interfaceIdiom, no UI);
     # o do OpenSwiftUICore é um package protocol (…14InterfaceIdiomP, não colide). No fonte, o nome sem módulo passaria

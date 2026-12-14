@@ -91,6 +91,7 @@ extension TextFieldStyle where Self == BorderedTextFieldStyle {
 /// O botão de ação de uma barra de acessórios (filtros de busca): texto sem moldura, realçado ao passar.
 @available(macOS 14.0, *)
 public struct AccessoryBarActionButtonStyle: PrimitiveButtonStyle {
+    nonisolated public init() {}
     nonisolated public func makeBody(configuration: AccessoryBarActionButtonStyle.Configuration) -> some View {
         MainActor.assumeIsolated {
             Button(action: { configuration.trigger() }) { configuration.label }

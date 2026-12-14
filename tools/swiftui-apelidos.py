@@ -12,7 +12,11 @@
 # é OpenSwiftUICore, que vem antes de Swift (…ColorVyACxcSHRzAA10ShapeStyleRz… contra …ColorVyACxcAA10ShapeStyleRzSHRz…).
 # O par só entra se os dois nomes têm os mesmos caracteres, o candidato é único e o swift-demangle dá o mesmo texto
 # com as cláusulas where ordenadas. O terceiro: um nome do SDK que temos definido mas oculto na tabela de símbolos
-# (override de membro ObjC de outro módulo, como NSHostingView.isFlipped) entra como "<nome> <nome>". Só nomes do .tbd, das tabelas de lacunas do corpus (docs/lacunas) ou dos imports dos apps (docs/swiftui-imports-faltam.tsv) entram.
+# (override de membro ObjC de outro módulo, como NSHostingView.isFlipped) entra como "<nome> <nome>". O quarto: a função async @isolated(any)
+# (…YaYAc… no nome) que o nosso swift-frontend compila sem o @isolated(any) (…Yac…). O valor da função é o mesmo, com
+# duas palavras e o isolamento guardado no contexto (deslocamento 16, medido no IR do swiftc do Xcode), e a função async
+# pula sozinha para o próprio ator ao começar, então o nome do SDK aponta para a nossa entrada. O quinto: um tipo aninhado que o SDK
+# declara numa extensão vinda de outro módulo (…AcAE…) e o mOS no próprio módulo do tipo pai (…AC…). Só nomes do .tbd, das tabelas de lacunas do corpus (docs/lacunas) ou dos imports dos apps (docs/swiftui-imports-faltam.tsv) entram.
 import os
 import re
 import subprocess
@@ -141,6 +145,23 @@ def main():
                 a, b = dm[2 * n], dm[2 * n + 1]
                 if a != b and _where_ordenado(a) == _where_ordenado(b):
                     pares[f] = o
+    # tipo aninhado declarado numa extensão de outro módulo no SDK (Color.ResolvedHDR: …5ColorV…AcAE08ResolvedE0V…) e no
+    # próprio módulo do tipo aqui (…AC08ResolvedE0V…): a substituição do tipo pai perde o "<módulo>E" do contexto
+    for f in sorted(falta - set(pares)):
+        for mt in re.finditer(r'A([a-z]*)([a-z])AE', f):
+            c = f[:mt.start()] + 'A' + mt.group(1) + mt.group(2).upper() + f[mt.end():]
+            if c in nossos:
+                pares[f] = c
+                break
+    # @isolated(any) que o nosso swift-frontend tira do tipo (…yyYaYAcn… no SDK, …yyYacn… aqui; ver o cabeçalho)
+    for f in sorted(falta - set(pares)):
+        if 'YaYA' not in f:
+            continue
+        c = f.replace('YaYA', 'Ya')
+        for k in (c, c.replace('AAE', '', 1)):
+            if k in nossos:
+                pares[f] = k
+                break
     # nomes do SDK que temos definidos e ocultos (override de membro ObjC de outro módulo): exportados com o próprio nome
     oc = ma.ocultos(m)
     for f in sorted(falta - set(pares)):

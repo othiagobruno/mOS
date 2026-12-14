@@ -1,0 +1,78 @@
+// mOS — lote 48 do SwiftUI (Core): nomes públicos do SwiftUICore do macOS que o mOS ainda não exportava, com as
+// assinaturas do x86_64-apple-macos.swiftinterface do SwiftUICore.
+//  - EdgeInsets.inset(by:edges:) soma a cada borda o maior dos dois cantos dela.
+//  - ScrollPhase ganha o debugDescription do CustomDebugStringConvertible.
+//  - GeometryProxy: o mOS não desenha cantos concêntricos de janela nem margens de conteúdo do sistema. Por isso
+//    concentricCornerRadii fica nil e contentMargins(for:edges:) fica zero, como numa view fora de um contêiner que as
+//    defina.
+//  - Text.speechAdjustedPitch/speechAnnouncementsQueued, Color.headroom e Image.symbolColorRenderingMode devolvem o
+//    valor como veio: o mOS não tem leitor de tela, saída HDR nem renderização de símbolos por camada.
+//  - AccessibilityCustomContentKey.init(LocalizedStringResource) usa o Text do recurso.
+//  - EnvironmentValues.buttonSizing fica em .automatic: o modificador buttonSizing(_:) do mOS ainda não grava nada.
+public import Foundation
+public import CoreGraphics
+
+@available(macOS 26.0, *)
+extension EdgeInsets {
+    public func inset(by corners: RectangleCornerInsets, edges: Edge.Set = .all) -> EdgeInsets {
+        var r = self
+        if edges.contains(.top) { r.top += max(corners.topLeading.height, corners.topTrailing.height) }
+        if edges.contains(.bottom) { r.bottom += max(corners.bottomLeading.height, corners.bottomTrailing.height) }
+        if edges.contains(.leading) { r.leading += max(corners.topLeading.width, corners.bottomLeading.width) }
+        if edges.contains(.trailing) { r.trailing += max(corners.topTrailing.width, corners.bottomTrailing.width) }
+        return r
+    }
+}
+
+@available(macOS 14.0, *)
+extension ScrollPhase: CustomDebugStringConvertible {
+    public var debugDescription: String {
+        switch self {
+        case .idle: return "idle"
+        case .tracking: return "tracking"
+        case .interacting: return "interacting"
+        case .decelerating: return "decelerating"
+        case .animating: return "animating"
+        }
+    }
+}
+
+@available(macOS 26.0, *)
+extension GeometryProxy {
+    public var concentricCornerRadii: RectangleCornerRadii? { nil }
+    public func concentricCornerRadii(in frame: CGRect) -> RectangleCornerRadii? { nil }
+    public func contentMargins(for guide: ContentMarginGuide, edges: Edge.Set = .all) -> EdgeInsets { EdgeInsets() }
+}
+
+@available(macOS 26.0, *)
+extension Text {
+    public func speechAdjustedPitch(_ value: Double) -> Text { self }
+    public func speechAnnouncementsQueued(_ value: Bool = true) -> Text { self }
+}
+
+@available(macOS 26.0, *)
+extension Color {
+    public func headroom(_ headroom: Double?) -> Color { self }
+}
+
+@available(macOS 26.0, *)
+extension Image {
+    public func symbolColorRenderingMode(_ mode: SymbolColorRenderingMode?) -> Image { self }
+}
+
+@available(macOS 26.0, *)
+extension AccessibilityCustomContentKey {
+    @_disfavoredOverload public init(_ label: LocalizedStringResource) { self.init(Text(label)) }
+}
+
+@available(macOS 26.0, *)
+extension EnvironmentValues {
+    public var buttonSizing: ButtonSizing { .automatic }
+}
+
+// MARK: - TapGesture com inputKinds
+// O mOS só tem mouse e trackpad, que entram em .all: o tipo de entrada não muda o gesto.
+@available(macOS 26.0, *)
+extension TapGesture {
+    nonisolated public init(count: Int = 1, inputKinds: GestureInputKinds = .all) { self.init(count: count) }
+}

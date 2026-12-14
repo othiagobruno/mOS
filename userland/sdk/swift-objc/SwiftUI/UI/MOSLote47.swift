@@ -53,12 +53,15 @@ extension TupleContent: AccessibilityRotorContent where repeat each Content: Acc
 // Os modificadores do .task do SDK do macOS 26.4 em diante (com nome e executor), que o código inlinable dos apps monta
 // direto. Repassam para o _TaskModifier e o _TaskValueModifier: o nome e o executor não mudam onde a tarefa roda no mOS.
 
+// No SDK os dois são do macOS 26.4. Aqui ficam no 26.0, o alvo do módulo: a disponibilidade não entra no nome mangled,
+// e o mOS informa uma versão abaixo da 26.4 ao #available.
+
 /// A ação @isolated(any) guardada para virar a @Sendable do _TaskModifier (ela roda no isolamento em que foi criada).
 struct _MOSAcaoIsolada: @unchecked Sendable {
     let acao: @isolated(any) () async -> Void
 }
 
-@available(macOS 26.4, *)
+@available(macOS 26.0, *)
 nonisolated public struct _TaskModifier2: ViewModifier {
     let _prioridade: TaskPriority
     let _acao: _MOSAcaoIsolada
@@ -93,7 +96,7 @@ nonisolated public struct _TaskModifier2: ViewModifier {
     public typealias Body = Never
 }
 
-@available(macOS 26.4, *)
+@available(macOS 26.0, *)
 nonisolated public struct _TaskValueModifier2<Value>: ViewModifier where Value: Equatable {
     let _id: Value
     let _prioridade: TaskPriority

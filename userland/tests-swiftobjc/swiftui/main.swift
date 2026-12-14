@@ -500,6 +500,18 @@ check(perto(m["sv1"], 0, 0, 200, 50) && perto(m["sv2"], 0, 51, 200, 50), "VSplit
 m = medir(200, 100) { Color.red.frame(width: 20, height: 20).accessibility(label: Text("x")).accessibilityHint("y").background(Sonda(id: "ax")) }
 check(perto(m["ax"], 90, 40, 20, 20), "accessibility(label:)/accessibilityHint mantêm o layout: \(desc(m["ax"]))")
 
+// _TaskModifier2 pelo nome do SDK (…YaYAc…, com o @isolated(any)), que chega ao nosso pelo apelido da export trie: o
+// código inlinable do .task(name:executorPreference:) dos apps monta o modificador por esse init
+nonisolated(unsafe) var _tarefaRodou = false
+if #available(macOS 26.0, *) {
+    let mod = _sdkTaskModifier2(name: "t", executorPreference: nil, priority: .userInitiated, action: { _tarefaRodou = true })
+    m = medir(200, 100) { Color.red.frame(width: 10, height: 10).modifier(mod).background(Sonda(id: "tk")) }
+    let fim = Date().addingTimeInterval(3)
+    while !_tarefaRodou && Date() < fim { RunLoop.current.run(until: Date().addingTimeInterval(0.05)) }
+    check(perto(m["tk"], 95, 45, 10, 10) && _tarefaRodou,
+          "_TaskModifier2 pelo nome do SDK roda a tarefa: \(_tarefaRodou) \(desc(m["tk"]))")
+}
+
 // Text tem tamanho de texto, não da proposta (por último: depende do CoreText do libSystem)
 m = medir(200, 100) { Text("Olá, mOS").background(Sonda(id: "t")) }
 if let t = m["t"] {
@@ -508,3 +520,8 @@ if let t = m["t"] {
 } else { check(false, "Text: sonda não apareceu") }
 
 print("swiftui: \(passou)/\(total) ok")
+
+@available(macOS 26.0, *)
+@_silgen_name("$s7SwiftUI14_TaskModifier2V4name18executorPreference8priority6actionACSS_Sch_pSgScPyyYaYAcntcfC")
+func _sdkTaskModifier2(name: String, executorPreference: (any TaskExecutor)?, priority: TaskPriority,
+                       action: @escaping () async -> Void) -> _TaskModifier2
