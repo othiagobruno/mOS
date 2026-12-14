@@ -72,7 +72,8 @@ public struct IntentCollectionSize: ExpressibleByIntegerLiteral, Equatable {
         maximo = exactly
     }
     public init(integerLiteral value: Int) {
-        self.init(exactly: value)
+        minimo = value
+        maximo = value
     }
     public typealias IntegerLiteralType = Int
 }

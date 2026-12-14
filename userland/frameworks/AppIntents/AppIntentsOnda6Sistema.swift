@@ -219,7 +219,8 @@ enum _AIProgressoOnda6 {
     static func progresso(_ tipo: Any.Type) -> Progress {
         trava.com {
             if let p = tabela[ObjectIdentifier(tipo)] { return p }
-            let p = Progress.discreteProgress(totalUnitCount: 0)
+            let p = Progress()
+            p.totalUnitCount = 0
             tabela[ObjectIdentifier(tipo)] = p
             return p
         }
