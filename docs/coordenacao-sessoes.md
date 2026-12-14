@@ -33,6 +33,8 @@ A sessão **"Coordenação de sessões para main"** é a coordenadora. Ela divid
    tools/build-mac.sh --out build/frentes/<sua-frente>
    ```
 
+   **A máquina é compartilhada e fica saturada.** Se você mexeu só em `kernel/**`, use `tools/build-rapido.sh --out build/frentes/<sua-frente>`: ele compila o kernel em ~1 s, sobre a ESP do seu último build completo. O build completo (~20 min) fica só para mudanças em libSystem, frameworks, Swift ou userland, e um por vez. Para testar, use a VM do harness (2 núcleos, 512 MiB), nunca o perfil interativo do `qemu-mac.sh`, e pare a VM ao terminar.
+
    Os testes de host gravam em `<out>/host-tmp`, não no `/tmp`. O `build.sh` roda a partir de uma cópia de si mesmo, então commitar o `build.sh` durante o build de outra sessão já não quebra esse build.
 
    O `build.sh` ainda copia o `libSystem.mos` para `build/libSystem.mos` e reescreve a linha do hash no `kernel/compat/libsystem_blob.S`. Isso é esperado. Commite o `libsystem_blob.S` só quando o libSystem mudou por causa do seu commit, e nunca brigue com a linha de hash de outra sessão.
