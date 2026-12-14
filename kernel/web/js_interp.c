@@ -142,7 +142,12 @@ static jsv get_var(jsenv *env, jsstr *name) {
     jsobj *g = J.realm->global;
     jsobj *owner;
     jsprop *p = js_findprop(g, name, &owner);
-    if (!p) return js_throw_err(E_REF, "%s não está definido", name->d);
+    if (!p) {
+        /* propriedades virtuais da cadeia do global (as nomeadas da janela: elementos por id) */
+        for (jsobj *q = g; q; q = q->proto)
+            if (q->cls == CL_DATASET) { bool f = false; jsv v = js_dom_get(q, name, &f); if (f) return v; }
+        return js_throw_err(E_REF, "%s não está definido", name->d);
+    }
     if (p->flags & PF_ACCESSOR) return js_iscallable(p->v) ? js_call(p->v, jv_obj(g), 0, NULL) : JS_UNDEF;
     return p->v;
 }
@@ -160,7 +165,10 @@ jsscript *js_cur_script(void) { return cur_script; }
 
 static bool has_var(jsenv *env, jsstr *name) {
     for (jsenv *e = env; e; e = e->parent) if (env_find(e, name) >= 0) return true;
-    return js_findprop(J.realm->global, name, NULL) != NULL;
+    if (js_findprop(J.realm->global, name, NULL)) return true;
+    for (jsobj *q = J.realm->global; q; q = q->proto)
+        if (q->cls == CL_DATASET) { bool f = false; js_dom_get(q, name, &f); if (f) return true; }
+    return false;
 }
 
 static int set_var(jsenv *env, jsstr *name, jsv v) {

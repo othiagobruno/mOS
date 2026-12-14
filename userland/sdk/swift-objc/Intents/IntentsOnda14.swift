@@ -4,6 +4,7 @@
 // NSNumber por Bool?/Int?/Double?/Float?, o INParameter e o setImage por KeyPath, o NSString.deferredLocalizedIntentsString
 // e os enums INShortcut e INMediaDestination com a ponte para INShortcutReference e INMediaDestinationReference.
 import Foundation
+import CoreLocation
 @_exported import Intents
 
 // MARK: - conversões NSNumber <-> opcionais
@@ -160,25 +161,25 @@ extension INIntent : INIntentSetImageKeyPath {
 
 extension INNotebookItemTypeResolutionResult {
   @nonobjc public static func disambiguation(with notebookItemTypesToDisambiguate: [INNotebookItemType]) -> Self {
-    __disambiguation(withNotebookItemTypesToDisambiguate: _b(notebookItemTypesToDisambiguate.map { NSNumber(value: $0.rawValue) }))
+    __disambiguationWithNotebookItemTypes(toDisambiguate: _b(notebookItemTypesToDisambiguate.map { NSNumber(value: $0.rawValue) }))
   }
 }
 
 extension INIntegerResolutionResult {
   @nonobjc public static func confirmationRequired(with valueToConfirm: Int?) -> Self {
-    __confirmationRequired(withValueToConfirm: _n(valueToConfirm))
+    __confirmationRequiredWithValue(toConfirm: _n(valueToConfirm))
   }
 }
 
 extension INDoubleResolutionResult {
   @nonobjc public static func confirmationRequired(with valueToConfirm: Double?) -> Self {
-    __confirmationRequired(withValueToConfirm: _n(valueToConfirm))
+    __confirmationRequiredWithValue(toConfirm: _n(valueToConfirm))
   }
 }
 
 extension INBooleanResolutionResult {
   @nonobjc public static func confirmationRequired(with valueToConfirm: Bool?) -> Self {
-    __confirmationRequired(withValueToConfirm: _n(valueToConfirm))
+    __confirmationRequiredWithValue(toConfirm: _n(valueToConfirm))
   }
 }
 
@@ -334,10 +335,12 @@ extension INRequestRideIntent {
 }
 
 extension INRideOption {
+  @available(swift, obsoleted: 4)
   @nonobjc public var usesMeteredFare: NSNumber? {
     get { __usesMeteredFare }
     set(newUsesMeteredFare) { __usesMeteredFare = newUsesMeteredFare }
   }
+  @available(swift 4.0)
   @nonobjc public var usesMeteredFare: Bool? {
     get { __usesMeteredFare?.boolValue }
     set(newUsesMeteredFare) { __usesMeteredFare = _n(newUsesMeteredFare) }
@@ -369,7 +372,7 @@ extension INLodgingReservation {
 
 extension INSearchCallHistoryIntent {
   @nonobjc convenience public init(dateCreated: INDateComponentsRange? = nil, recipient: INPerson? = nil, callCapabilities: INCallCapabilityOptions, callTypes: INCallRecordTypeOptions, unseen: Bool? = nil) {
-    self.init(__dateCreated: _b(dateCreated), recipient: recipient, callCapabilities: callCapabilities, callTypes: callTypes, unseen: _n(unseen))
+    self.init(__dateCreated: dateCreated, recipient: recipient, callCapabilities: callCapabilities, callTypes: callTypes, unseen: _n(unseen))
   }
   @nonobjc final public var unseen: Bool? { __unseen?.boolValue }
 }

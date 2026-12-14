@@ -1363,6 +1363,7 @@ static void style_set(js_page_t *p, node_t *n, const char *prop, jsstr *val) {
     sb_free(&sb);
 }
 
+#define WINPROPS_TAG jv_int(7)   /* u.host.extra do objeto WindowProperties (CL_DATASET) */
 static jsobj *mkhost(js_page_t *p, int cls, jsobj *proto, node_t *n) {
     jsobj *o = js_newobj_cls(cls, proto);
     o->u.host.page = p;
@@ -2208,6 +2209,11 @@ static void dom_ifaces(jsrealm *r, js_page_t *p) {
             r->p_window = js_newobj(jv_o(etp));
             iface(r, "Window", r->p_window, etc, NULL, 0, 0);
             g->proto = r->p_window;
+            if (p) {
+                jsobj *wp = mkhost(p, CL_DATASET, jv_o(etp), NULL);
+                wp->u.host.extra = WINPROPS_TAG;
+                r->p_window->proto = wp;
+            }
         }
     }
     if (p && p->location && p->location->proto) { r->p_location = p->location->proto; iface(r, "Location", r->p_location, NULL, NULL, 0, 0); }
@@ -4047,7 +4053,48 @@ static jsv dom_host_desc(jsobj *o, jsstr *k) {
     return jv_obj(d);
 }
 
+/* propriedades nomeadas da janela (HTML 7.2.2.3, o objeto WindowProperties entre Window.prototype e
+   EventTarget.prototype): o iframe de nome k, senão o elemento com id k ou embed/form/img/object com name k; mais
+   de um vira HTMLCollection. Um nome que já existe mais acima na cadeia não aparece (visibilidade do WebIDL) */
+static jsv win_named(jsobj *o, jsstr *k, bool *found) {
+    js_page_t *p = o->u.host.page;
+    if (!k->len || k->sym || !p->doc || !p->doc->root || js_findprop(o->proto, k, NULL)) return JS_UNDEF;
+    node_t *first = NULL;
+    jsobj *many = NULL;
+    for (node_t *q = p->doc->root->first; q;) {
+        if (q->type == N_ELEM) {
+            if (!q->ns && q->tag == T_IFRAME) {
+                const char *nm = node_attr(q, "name");
+                js_page_t *c = nm && !strcmp(nm, k->d) ? frame_page(q) : NULL;
+                if (c) { *found = true; return win_for(p, c); }
+            }
+            const char *id = node_attr(q, "id");
+            bool hit = id && !strcmp(id, k->d);
+            if (!hit && !q->ns && (q->tag == T_EMBED || q->tag == T_FORM || q->tag == T_IMG || q->tag == T_OBJECT)) {
+                const char *nm = node_attr(q, "name");
+                hit = nm && !strcmp(nm, k->d);
+            }
+            if (hit) {
+                if (!first) first = q;
+                else {
+                    if (!many) { many = js_newarr(0); js_arr_push(many, jv_obj(wrap(p, first))); }
+                    js_arr_push(many, jv_obj(wrap(p, q)));
+                }
+            }
+            if (q->first) { q = q->first; continue; }
+        }
+        while (q && !q->next) q = q->parent;
+        if (!q) break;
+        q = q->next;
+    }
+    if (!first) return JS_UNDEF;
+    *found = true;
+    if (many) { if (p->realm->p_hcoll) many->proto = p->realm->p_hcoll; return jv_obj(many); }
+    return jv_obj(wrap(p, first));
+}
+
 static jsv dataset_get(jsobj *o, jsstr *k, bool *found) {
+    if (o->u.host.extra == WINPROPS_TAG) return win_named(o, k, found);
     if (o->u.host.extra == JS_TRUE) return attrs_get(o, k, found);
     char an[96];
     data_attr_name(k, an, sizeof an);
@@ -4395,6 +4442,7 @@ int js_dom_set(jsobj *o, jsstr *k, jsv v) {
     case CL_NODE: return node_set(o, k, v);
     case CL_STYLE: return style_obj_set(o, k, v);
     case CL_DATASET: {
+        if (o->u.host.extra != JS_UNDEF) return 0;   /* attributes e WindowProperties: atribuição comum */
         char an[96];
         data_attr_name(k, an, sizeof an);
         jsstr *s = js_tostr(v);

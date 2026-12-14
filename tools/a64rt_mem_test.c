@@ -35,7 +35,7 @@ static int falhas, antigo;
 } while (0)
 
 /* ---- modelo do kernel sobre uma reserva do host ---- */
-#define KSPAN (512ull << 20)
+#define KSPAN (2048ull << 20)                /* cabe o cache do JIT (256 MiB de código, 128 de dados) */
 static u64 kbase, knext;
 static uint8_t *kpage;                       /* 1 = página de 4 KiB mapeada */
 static int kidx(u64 a) { return a >= kbase && a < kbase + KSPAN ? (int)((a - kbase) >> 12) : -1; }
