@@ -33,9 +33,19 @@ sua VM (`mcp-<pid>`). Se não, use a linha de comando `tools/mosctl.py` com um `
 9. `mos_serial` com `grep` (`appguard`, `pânico`, `SIGSEGV`, `dyld`) para ver falhas. Numa VM restaurada do snapshot o
    log começa vazio: só aparece o que aconteceu depois do boot.
 
+## Hot reload
+
+- Mudou um app, framework ou programa de userland: compile só ele e use `mos_recarregar(build=..., enviar="local:/remoto",
+  app=..., captura=true)` na VM de pé (< 1 s). Arquivo solto: `mos_enviar`. Na linha de comando, `vigiar --fontes <pasta>`
+  repete o ciclo a cada gravação.
+- Mudou `kernel/**`: `mos_recarregar(kernel=true, app=...)` roda o `build-rapido.sh` e o boot a frio (~11 s).
+- O hook do projeto (`tools/hooks/harness-guard.py`) recusa QEMU direto, `qmp-passos.py`, `abrir-app-vm.sh` e build
+  completo sem `MOS_BUILD_COMPLETO=1`. Não tente contornar: o recado dele diz o caminho.
+
 ## Cuidados
 
 - A imagem de teste abre sozinha a janela "Status" do `statusbar-demo`, que toma o foco. Feche-a
   (`mos_janela_acao fechar <id>`) ou foque a janela certa antes de digitar.
 - Afirme só o que mediu: diga que rodou no QEMU/TCG, com que build e o que ficou de fora.
-- Um build novo exige `mos_preparar` de novo, e o `preparar` apaga o snapshot.
+- Um build novo exige `mos_preparar` de novo (ou o `build-rapido.sh`, que já chama), e o `preparar` apaga o snapshot
+  daquele nome. Cada nome tem a sua imagem e o seu snapshot.

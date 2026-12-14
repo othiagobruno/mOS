@@ -17,7 +17,8 @@ enum { AT_SVC, AT_DECL, AT_VALUE, AT_CCCD, AT_DESC };
 typedef struct { u16 h; int kind; id obj; } attr_t;
 static attr_t g_attr[512];
 static int g_nattr;
-static struct { id mgr; id services; BOOL adv, link; id central; u16 cccd_val[512]; } gs;
+static struct { id mgr; id services; BOOL adv, link; id central; u16 cccd_val[512]; long li; } gs = {.li = -1};
+static void srv_send(const u8 *p, u32 n) { att_tx(gs.li, p, n); }   /* para o central conectado no nosso anúncio */
 
 static id svc_mut_init(id s, SEL c, id uuid, BOOL primary) {
     (void)c;
@@ -83,7 +84,7 @@ static void rebuild_db(void) {
     }
 }
 static attr_t *attr_at(u16 h) { for (int i = 0; i < g_nattr; i++) if (g_attr[i].h == h) return &g_attr[i]; return 0; }
-static void att_err(u8 op, u16 h, u8 code) { u8 r[5] = {0x01, op}; put16(r + 2, h); r[4] = code; att_send(r, 5); }
+static void att_err(u8 op, u16 h, u8 code) { u8 r[5] = {0x01, op}; put16(r + 2, h); r[4] = code; srv_send(r, 5); }
 static void *pm_queue(void) { return gs.mgr ? ((cbpm_t *)gs.mgr)->queue : 0; }
 static void pm_deliver(const char *sel, int n, id a1, id a2, id a3) {
     if (!gs.mgr) return;
@@ -104,7 +105,7 @@ static void send_value(u8 op, id value, i64 off, u16 h) {
     if (k > (u64)(mtu - 1)) k = mtu - 1;
     r[0] = op == 0x0A ? 0x0B : 0x0D;
     if (k) memcpy(r + 1, MSG0(const u8 *, value, "bytes") + off, k);
-    att_send(r, (u32)(1 + k));
+    srv_send(r, (u32)(1 + k));
 }
 static void server_rx(const u8 *p, int n) {
     if (n < 1) return;
@@ -115,7 +116,7 @@ static void server_rx(const u8 *p, int n) {
     case 0x02: {                                                      /* Exchange MTU */
         u16 want = n >= 3 ? le16(p + 1) : 23;
         if (cen) cen->mtu = want < 23 ? 23 : want > 247 ? 247 : want;
-        r[0] = 0x03; put16(r + 1, 247); att_send(r, 3);
+        r[0] = 0x03; put16(r + 1, 247); srv_send(r, 3);
         return;
     }
     case 0x10: case 0x08: case 0x04: {
@@ -160,7 +161,7 @@ static void server_rx(const u8 *p, int n) {
         if (!el) { att_err(op, s, 0x0A); return; }
         r[0] = (u8)(op + 1);
         if (op != 0x04) r[1] = (u8)el;
-        att_send(r, (u32)len);
+        srv_send(r, (u32)len);
         return;
     }
     case 0x0A: case 0x0C: {                                           /* Read / Read Blob */
@@ -168,9 +169,9 @@ static void server_rx(const u8 *p, int n) {
         i64 off = op == 0x0C && n >= 5 ? le16(p + 3) : 0;
         attr_t *a = attr_at(h);
         if (!a) { att_err(op, h, 0x01); return; }
-        if (a->kind == AT_SVC) { u8 u[16]; int ul = att_uuid(SVC(a->obj)->uuid, u); r[0] = 0x0B; memcpy(r + 1, u, (size_t)ul); att_send(r, (u32)(1 + ul)); return; }
-        if (a->kind == AT_DECL) { cbchr_t *c = CHR(a->obj); r[0] = 0x0B; r[1] = c->props; put16(r + 2, c->vh); int ul = att_uuid(c->uuid, r + 4); att_send(r, (u32)(4 + ul)); return; }
-        if (a->kind == AT_CCCD) { r[0] = 0x0B; put16(r + 1, gs.cccd_val[h & 511]); att_send(r, 3); return; }
+        if (a->kind == AT_SVC) { u8 u[16]; int ul = att_uuid(SVC(a->obj)->uuid, u); r[0] = 0x0B; memcpy(r + 1, u, (size_t)ul); srv_send(r, (u32)(1 + ul)); return; }
+        if (a->kind == AT_DECL) { cbchr_t *c = CHR(a->obj); r[0] = 0x0B; r[1] = c->props; put16(r + 2, c->vh); int ul = att_uuid(c->uuid, r + 4); srv_send(r, (u32)(4 + ul)); return; }
+        if (a->kind == AT_CCCD) { r[0] = 0x0B; put16(r + 1, gs.cccd_val[h & 511]); srv_send(r, 3); return; }
         if (a->kind == AT_DESC) { send_value(op, DSC(a->obj)->value, off, h); return; }
         cbchr_t *c = CHR(a->obj);
         if (!(c->props & 0x02)) { att_err(op, h, 0x02); return; }
@@ -191,7 +192,7 @@ static void server_rx(const u8 *p, int n) {
             gs.cccd_val[h & 511] = v;
             BOOL was = c->subscribed;
             c->subscribed = v != 0;
-            if (op == 0x12) { u8 ok = 0x13; att_send(&ok, 1); }
+            if (op == 0x12) { u8 ok = 0x13; srv_send(&ok, 1); }
             if (c->subscribed != was)
                 pm_deliver(c->subscribed ? "peripheralManager:central:didSubscribeToCharacteristic:" : "peripheralManager:central:didUnsubscribeFromCharacteristic:",
                            3, gs.mgr, gs.central, (id)c);
@@ -266,7 +267,7 @@ static void pm_respond(id s, SEL c, id req, i64 result) {
     if (!q || q->answered) return;
     q->answered = YES;
     if (result) { att_err(q->op, q->handle, (u8)result); return; }
-    if (q->op == 0x12) { u8 ok = 0x13; att_send(&ok, 1); return; }
+    if (q->op == 0x12) { u8 ok = 0x13; srv_send(&ok, 1); return; }
     send_value(q->op, q->value ? q->value : CHR(q->chr)->value, q->offset, q->handle);
 }
 /* updateValue:forCharacteristic:onSubscribedCentrals: → notificação (ou indicação) */
@@ -282,7 +283,7 @@ static BOOL pm_update(id s, SEL c, id value, id chr, id centrals) {
     r[0] = (x->props & 0x10) ? 0x1B : 0x1D;
     put16(r + 1, x->vh);
     if (n) memcpy(r + 3, MSG0(const u8 *, value, "bytes"), n);
-    att_send(r, (u32)(3 + n));
+    srv_send(r, (u32)(3 + n));
     return YES;
 }
 static void pm_set_latency(id s, SEL c, i64 l, id central) { (void)s; (void)c; (void)l; (void)central; }
@@ -293,8 +294,12 @@ static void server_tick(void) {
     if (!gs.mgr) return;
     gui_bt_link_t l;
     memset(&l, 0, sizeof l);
-    SYS2(GUI_DEVICE, DEV_BT_LINK, &l);
-    BOOL up = l.state == 2 && l.role == 1;
+    BOOL up;
+    if (gs.li < 0) {                               /* um central conectou no anúncio? o link passa a ser nosso */
+        long li = SYS3(GUI_DEVICE, DEV_BT_LINK, &l, BT_LINK_ACCEPT);
+        if (li >= 0) gs.li = li;
+        up = li >= 0 && l.state == 2 && l.role == 1;
+    } else up = SYS3(GUI_DEVICE, DEV_BT_LINK, &l, gs.li) >= 0 && l.state == 2 && l.role == 1;
     if (up && !gs.link) {
         gs.link = YES;
         gs.adv = NO;
@@ -307,7 +312,11 @@ static void server_tick(void) {
         setobj(&gs.central, (id)cn);
         objc_release((id)cn);
         memset(gs.cccd_val, 0, sizeof gs.cccd_val);
-    } else if (!up && gs.link) {
+    } else if (!up && gs.li >= 0) {
+        SYS2(GUI_DEVICE, DEV_BT_DISCONNECT, gs.li);   /* libera a vaga do link no kernel */
+        gs.li = -1;
+    }
+    if (!up && gs.link) {
         gs.link = NO;
         for (int i = 0; i < g_nattr; i++) if (g_attr[i].kind == AT_CCCD && CHR(g_attr[i].obj)->subscribed) {
             CHR(g_attr[i].obj)->subscribed = NO;
@@ -317,8 +326,9 @@ static void server_tick(void) {
     }
     for (int k = 0; k < 32 && gs.link; k++) {
         u8 b[260];
-        long n = SYS3(GUI_DEVICE, DEV_BT_ATT_RECV, b, sizeof b);
-        if (n <= 0) break;
+        long n = SYS4(GUI_DEVICE, DEV_BT_ATT_RECV, b, sizeof b, gs.li);
+        if (n < 0) { gs.li = -1; break; }        /* o link acabou e o kernel já liberou a vaga: cai no próximo tique */
+        if (!n) break;
         server_rx(b, (int)n);
     }
     static i64 last_state = -1;

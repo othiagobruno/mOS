@@ -9,8 +9,9 @@
  * Um timer de 10 ms no run loop principal lê o canal e o estado do enlace; os métodos do delegate são chamados na
  * fila passada ao CBCentralManager (a principal se nil).
  *
- * Limite do mOS: uma conexão LE por vez (o kernel tem um enlace). O papel periférico (CBPeripheralManager:
- * anunciar e servir GATT) está em corebluetooth_server.inc.
+ * Cada periférico conectado tem o seu link no kernel (DEV_BT_CONNECT devolve o id) e a sua fila de operações GATT;
+ * o kernel tem até 4 enlaces LE ao mesmo tempo, divididos com o teclado/mouse BLE do sistema. O papel periférico
+ * (CBPeripheralManager: anunciar e servir GATT) está em corebluetooth_server.inc e pode rodar junto com o central.
  */
 #include "foundation.h"
 #include "sys.h"
@@ -186,6 +187,7 @@ typedef struct {
     int rssi;
     char addr[18];
     u16 mtu;
+    int lk;                         /* vaga em g_links + 1 (0 = sem conexão) */
 } cbper_t;
 #define SVC(o) ((cbsvc_t *)(o))
 #define CHR(o) ((cbchr_t *)(o))
@@ -218,13 +220,18 @@ typedef struct gop {
     id acc;                         /* valor acumulado (Read Blob) */
     struct gop *nx;
 } gop_t;
-static struct {
+#define MAXL 4                      /* enlaces LE do kernel (MAXC em kernel/bt/ble.c) */
+typedef struct {
     id central;                     /* o CBCentralManager com a conexão */
-    id per;                         /* periférico conectado (ou conectando) */
+    id per;                         /* periférico conectado (ou conectando); 0 = vaga livre */
     gop_t *head, *tail;
     BOOL link_up;
     u64 sent_at;
-} g;
+    long li;                        /* id do link no kernel (DEV_BT_CONNECT) */
+} cblink_t;
+static cblink_t g_links[MAXL];
+static cblink_t g_none = {.li = -1};  /* periférico sem conexão: as operações falham sem tocar em ninguém */
+static cblink_t *G = &g_none;       /* o enlace sendo tratado */
 static id g_centrals;               /* todos os CBCentralManager vivos (estado, varredura) */
 static id g_known;                  /* periféricos vistos: endereço → CBPeripheral */
 
@@ -258,9 +265,12 @@ static void deliver(id central, id obj, const char *sel, int nargs, id a1, id a2
 }
 static id per_delegate(id p) { return p ? PER(p)->delegate : 0; }
 
-static void att_send(const u8 *p, u32 n) { SYS3(GUI_DEVICE, DEV_BT_ATT_SEND, p, n); g.sent_at = (u64)SYS0(SYS_TIME); }
+static void att_tx(long li, const u8 *p, u32 n) { if (li >= 0) SYS4(GUI_DEVICE, DEV_BT_ATT_SEND, p, n, li); }
+static void att_send(const u8 *p, u32 n) { att_tx(G->li, p, n); G->sent_at = (u64)SYS0(SYS_TIME); }
+/* escolhe o enlace do periférico (ou g_none) */
+static cblink_t *use(id per) { G = per && PER(per)->lk ? &g_links[PER(per)->lk - 1] : &g_none; return G; }
 static void op_push(gop_t *o) {
-    if (!g.tail) g.head = g.tail = o; else { g.tail->nx = o; g.tail = o; }
+    if (!G->tail) G->head = G->tail = o; else { G->tail->nx = o; G->tail = o; }
 }
 static void op_free(gop_t *o) {
     if (o->target) objc_release(o->target);
@@ -275,8 +285,8 @@ static void *calloc_(size_t n) { void *p = malloc(n); if (p) memset(p, 0, n); re
 
 /* envia o pedido da operação da frente (se ainda não foi) */
 static void op_kick(void) {
-    gop_t *o = g.head;
-    if (!o || o->sent || !g.link_up) return;
+    gop_t *o = G->head;
+    if (!o || o->sent || !G->link_up) return;
     u8 b[260];
     o->sent = YES;
     switch (o->kind) {
@@ -325,9 +335,9 @@ static id att_error(u8 code) {
 }
 /* operação terminou: avisa o delegate e passa à próxima */
 static void op_done(gop_t *o, id err) {
-    id per = g.per, d = per_delegate(per);
-    g.head = o->nx;
-    if (!g.head) g.tail = 0;
+    id per = G->per, d = per_delegate(per);
+    G->head = o->nx;
+    if (!G->head) G->tail = 0;
     switch (o->kind < 0 ? -o->kind : o->kind) {
     case OP_MTU: break;
     case OP_SERVICES: {
@@ -336,10 +346,10 @@ static void op_done(gop_t *o, id err) {
             for (u64 i = 0; i < cnt(PER(per)->services); i++) if (uuid_in(o->filter, SVC(at(PER(per)->services, i))->uuid)) MSG(void, keep, "addObject:", at(PER(per)->services, i));
             setobj(&PER(per)->services, keep);
         }
-        deliver(g.central, d, "peripheral:didDiscoverServices:", 2, per, err, 0, 0);
+        deliver(G->central, d, "peripheral:didDiscoverServices:", 2, per, err, 0, 0);
         break;
     }
-    case OP_INCLUDED: deliver(g.central, d, "peripheral:didDiscoverIncludedServicesForService:error:", 3, per, o->target, err, 0); break;
+    case OP_INCLUDED: deliver(G->central, d, "peripheral:didDiscoverIncludedServicesForService:error:", 3, per, o->target, err, 0); break;
     case OP_CHARS: {
         cbsvc_t *s = SVC(o->target);
         /* fim de cada característica: o handle antes da próxima declaração */
@@ -350,30 +360,30 @@ static void op_done(gop_t *o, id err) {
             for (u64 i = 0; i < n; i++) if (uuid_in(o->filter, CHR(at(s->chars, i))->uuid)) MSG(void, keep, "addObject:", at(s->chars, i));
             setobj(&s->chars, keep);
         }
-        deliver(g.central, d, "peripheral:didDiscoverCharacteristicsForService:error:", 3, per, o->target, err, 0);
+        deliver(G->central, d, "peripheral:didDiscoverCharacteristicsForService:error:", 3, per, o->target, err, 0);
         break;
     }
-    case OP_DESCS: if (!o->enable) deliver(g.central, d, "peripheral:didDiscoverDescriptorsForCharacteristic:error:", 3, per, o->target, err, 0); break;
+    case OP_DESCS: if (!o->enable) deliver(G->central, d, "peripheral:didDiscoverDescriptorsForCharacteristic:error:", 3, per, o->target, err, 0); break;
     case OP_READ:
         if (!err) setobj(&CHR(o->target)->value, MSG(id, cls("NSData"), "dataWithData:", o->acc ? o->acc : data_of(0, 0)));
-        deliver(g.central, d, "peripheral:didUpdateValueForCharacteristic:error:", 3, per, o->target, err, 0);
+        deliver(G->central, d, "peripheral:didUpdateValueForCharacteristic:error:", 3, per, o->target, err, 0);
         break;
     case OP_READ_DESC:
         if (!err) setobj(&DSC(o->target)->value, MSG(id, cls("NSData"), "dataWithData:", o->acc ? o->acc : data_of(0, 0)));
-        deliver(g.central, d, "peripheral:didUpdateValueForDescriptor:error:", 3, per, o->target, err, 0);
+        deliver(G->central, d, "peripheral:didUpdateValueForDescriptor:error:", 3, per, o->target, err, 0);
         break;
-    case OP_WRITE: deliver(g.central, d, "peripheral:didWriteValueForCharacteristic:error:", 3, per, o->target, err, 0); break;
-    case OP_WRITE_DESC: deliver(g.central, d, "peripheral:didWriteValueForDescriptor:error:", 3, per, o->target, err, 0); break;
+    case OP_WRITE: deliver(G->central, d, "peripheral:didWriteValueForCharacteristic:error:", 3, per, o->target, err, 0); break;
+    case OP_WRITE_DESC: deliver(G->central, d, "peripheral:didWriteValueForDescriptor:error:", 3, per, o->target, err, 0); break;
     case OP_NOTIFY:
         if (!err) CHR(o->target)->notifying = o->enable;
-        deliver(g.central, d, "peripheral:didUpdateNotificationStateForCharacteristic:error:", 3, per, o->target, err, 0);
+        deliver(G->central, d, "peripheral:didUpdateNotificationStateForCharacteristic:error:", 3, per, o->target, err, 0);
         break;
     }
     op_free(o);
     op_kick();
 }
 static cbchr_t *chr_for_handle(u16 h) {
-    id per = g.per;
+    id per = G->per;
     for (u64 i = 0; per && i < cnt(PER(per)->services); i++) {
         cbsvc_t *s = SVC(at(PER(per)->services, i));
         for (u64 k = 0; k < cnt(s->chars); k++) if (CHR(at(s->chars, k))->vh == h) return CHR(at(s->chars, k));
@@ -388,7 +398,7 @@ static void att_rx(const u8 *p, int n) {
         cbchr_t *c = chr_for_handle(le16(p + 1));
         if (c) {
             setobj(&c->value, data_of(p + 3, (u64)(n - 3)));
-            deliver(g.central, per_delegate(g.per), "peripheral:didUpdateValueForCharacteristic:error:", 3, g.per, (id)c, 0, 0);
+            deliver(G->central, per_delegate(G->per), "peripheral:didUpdateValueForCharacteristic:error:", 3, G->per, (id)c, 0, 0);
         }
         return;
     }
@@ -398,7 +408,7 @@ static void att_rx(const u8 *p, int n) {
         att_send(r, 5);
         return;
     }
-    gop_t *o = g.head;
+    gop_t *o = G->head;
     if (!o || !o->sent) return;
     if (op == 0x01 && n >= 5) {
         u8 code = p[4];
@@ -408,7 +418,7 @@ static void att_rx(const u8 *p, int n) {
         op_done(o, end_of_disc ? 0 : att_error(code));
         return;
     }
-    id per = g.per;
+    id per = G->per;
     switch (o->kind) {
     case OP_MTU:
         if (op == 0x03 && n >= 3) { u16 m = le16(p + 1); PER(per)->mtu = m < 247 ? (m < 23 ? 23 : m) : 247; }
@@ -514,11 +524,11 @@ static id per_rssi(id s, SEL c) { (void)c; return MSG(id, cls("NSNumber"), "numb
 static BOOL per_can_send(id s, SEL c) { (void)c; return PER(s)->state == 2; }
 static u64 per_max_write(id s, SEL c, i64 type) { (void)c; (void)type; return (u64)((PER(s)->mtu ? PER(s)->mtu : 23) - 3); }
 static BOOL per_ancs(id s, SEL c) { (void)s; (void)c; return NO; }
-static BOOL connected(id s) { return s && g.per == s && PER(s)->state == 2 && g.link_up; }
+static BOOL connected(id s) { use(s); return s && G->per == s && PER(s)->state == 2 && G->link_up; }
 static id not_connected(void) { return cb_error(CBErrorDomain, 7 /* CBErrorPeripheralDisconnected */, "O periférico não está conectado"); }
 static void per_discover_services(id s, SEL c, id uuids) {
     (void)c;
-    if (!connected(s)) { deliver(g.central, PER(s)->delegate, "peripheral:didDiscoverServices:", 2, s, not_connected(), 0, 0); return; }
+    if (!connected(s)) { deliver(G->central, PER(s)->delegate, "peripheral:didDiscoverServices:", 2, s, not_connected(), 0, 0); return; }
     setobj(&PER(s)->services, marr());
     gop_t *o = op_new(OP_SERVICES, 0);
     o->filter = ret(uuids);
@@ -533,7 +543,7 @@ static void per_discover_included(id s, SEL c, id uuids, id svc) {
 }
 static void per_discover_chars(id s, SEL c, id uuids, id svc) {
     (void)c;
-    if (!connected(s) || !svc) { deliver(g.central, PER(s)->delegate, "peripheral:didDiscoverCharacteristicsForService:error:", 3, s, svc, not_connected(), 0); return; }
+    if (!connected(s) || !svc) { deliver(G->central, PER(s)->delegate, "peripheral:didDiscoverCharacteristicsForService:error:", 3, s, svc, not_connected(), 0); return; }
     setobj(&SVC(svc)->chars, marr());
     gop_t *o = op_new(OP_CHARS, svc);
     o->filter = ret(uuids);
@@ -576,7 +586,7 @@ static void per_write(id s, SEL c, id data, id chr, i64 type) {
         b[0] = 0x52; put16(b + 1, CHR(chr)->vh);
         if (n) memcpy(b + 3, MSG0(const void *, data, "bytes"), n);
         att_send(b, 3 + n);
-        deliver(g.central, PER(s)->delegate, "peripheralIsReadyToSendWriteWithoutResponse:", 1, s, 0, 0, 0);
+        deliver(G->central, PER(s)->delegate, "peripheralIsReadyToSendWriteWithoutResponse:", 1, s, 0, 0, 0);
         return;
     }
     op_push(write_op(OP_WRITE, chr, data));
@@ -592,7 +602,7 @@ static void per_set_notify(id s, SEL c, BOOL on, id chr) {
     (void)c;
     if (!connected(s) || !chr) return;
     if (!(CHR(chr)->props & 0x30)) {
-        deliver(g.central, PER(s)->delegate, "peripheral:didUpdateNotificationStateForCharacteristic:error:", 3, s, chr,
+        deliver(G->central, PER(s)->delegate, "peripheral:didUpdateNotificationStateForCharacteristic:error:", 3, s, chr,
                 cb_error(CBATTErrorDomain, 6, "A característica não aceita notificações"), 0);
         return;
     }
@@ -608,7 +618,8 @@ static void per_set_notify(id s, SEL c, BOOL on, id chr) {
 }
 static void per_read_rssi(id s, SEL c) {
     (void)c;
-    deliver(g.central, PER(s)->delegate, "peripheral:didReadRSSI:error:", 3, s, per_rssi(s, 0), 0, 0);
+    use(s);
+    deliver(PER(s)->central, PER(s)->delegate, "peripheral:didReadRSSI:error:", 3, s, per_rssi(s, 0), 0, 0);
 }
 static id per_desc(id s, SEL c) {
     (void)c;
@@ -706,31 +717,40 @@ static void cm_stop_scan(id s, SEL c) {
 }
 static void cm_connect(id s, SEL c, id per, id opts) {
     (void)c; (void)opts;
-    if (!per) return;
-    if (g.per && g.per != per) {
+    if (!per || PER(per)->lk) return;             /* já conectando ou conectado: o macOS também ignora */
+    int j = 0;
+    while (j < MAXL && g_links[j].per) j++;
+    if (j == MAXL) {
         deliver(s, CM(s)->delegate, "centralManager:didFailToConnectPeripheral:error:", 3, s, per,
-                cb_error(CBErrorDomain, 9 /* CBErrorTooManyLEPairedDevices: o mOS tem um enlace LE */, "Outro periférico já está conectado"), 0);
+                cb_error(CBErrorDomain, 11 /* CBErrorConnectionLimitReached */, "Limite de conexões Bluetooth atingido"), 0);
         return;
     }
-    if (PER(per)->state == 2) return;
-    g.central = s;
-    setobj(&g.per, per);
+    long li = SYS2(GUI_DEVICE, DEV_BT_CONNECT, PER(per)->dev_index);
+    if (li < 0) {
+        deliver(s, CM(s)->delegate, "centralManager:didFailToConnectPeripheral:error:", 3, s, per,
+                li == -16 ? cb_error(CBErrorDomain, 11 /* ConnectionLimitReached */, "Limite de conexões Bluetooth atingido")
+                          : cb_error(CBErrorDomain, 10 /* ConnectionFailed */, "O rádio Bluetooth recusou a conexão"), 0);
+        return;
+    }
+    G = &g_links[j];
+    memset(G, 0, sizeof *G);
+    G->li = li;
+    G->central = s;
+    setobj(&G->per, per);
+    PER(per)->lk = j + 1;
     PER(per)->central = s;
     PER(per)->state = 1;
-    g.link_up = NO;
-    if (SYS2(GUI_DEVICE, DEV_BT_CONNECT, PER(per)->dev_index) < 0) {
-        PER(per)->state = 0;
-        setobj(&g.per, 0);
-        deliver(s, CM(s)->delegate, "centralManager:didFailToConnectPeripheral:error:", 3, s, per,
-                cb_error(CBErrorDomain, 10 /* ConnectionFailed */, "O rádio Bluetooth recusou a conexão"), 0);
-    }
 }
+/* fim do enlace de G: libera o link no kernel e avisa o delegate */
 static void link_down(id err) {
-    id per = g.per, central = g.central;
+    id per = G->per, central = G->central;
     if (!per) return;
-    while (g.head) { gop_t *o = g.head; g.head = o->nx; op_free(o); }
-    g.tail = 0;
-    g.link_up = NO;
+    if (G->li >= 0) SYS2(GUI_DEVICE, DEV_BT_DISCONNECT, G->li);   /* libera a vaga (ou derruba, se ainda está de pé) */
+    G->li = -1;
+    PER(per)->lk = 0;
+    while (G->head) { gop_t *o = G->head; G->head = o->nx; op_free(o); }
+    G->tail = 0;
+    G->link_up = NO;
     int was = PER(per)->state;
     PER(per)->state = 0;
     for (u64 i = 0; i < cnt(PER(per)->services); i++) {
@@ -738,8 +758,8 @@ static void link_down(id err) {
         for (u64 k = 0; k < cnt(sv->chars); k++) CHR(at(sv->chars, k))->notifying = NO;
     }
     objc_retain(per);
-    setobj(&g.per, 0);
-    g.central = 0;
+    setobj(&G->per, 0);
+    G->central = 0;
     if (was == 1) deliver(central, CM(central)->delegate, "centralManager:didFailToConnectPeripheral:error:", 3, central, per,
                           err ? err : cb_error(CBErrorDomain, 10, "Falha ao conectar"), 0);
     else deliver(central, CM(central)->delegate, "centralManager:didDisconnectPeripheral:error:", 3, central, per, err, 0);
@@ -747,9 +767,8 @@ static void link_down(id err) {
 }
 static void cm_cancel(id s, SEL c, id per) {
     (void)s; (void)c;
-    if (!per || per != g.per) return;
+    if (!per || !use(per)->per) return;
     PER(per)->state = 3;
-    SYS1(GUI_DEVICE, DEV_BT_DISCONNECT);
     link_down(0);
 }
 static id cm_retrieve(id s, SEL c, id ids) {
@@ -763,9 +782,15 @@ static id cm_retrieve(id s, SEL c, id ids) {
     return out;
 }
 static id cm_retrieve_connected(id s, SEL c, id uuids) {
-    (void)s; (void)c; (void)uuids;
+    (void)s; (void)c;
     id out = marr();
-    if (g.per && PER(g.per)->state == 2) MSG(void, out, "addObject:", g.per);
+    for (int j = 0; j < MAXL; j++) {
+        id per = g_links[j].per;
+        if (!per || PER(per)->state != 2) continue;
+        BOOL ok = !cnt(uuids);                   /* com serviços pedidos: só quem já mostrou um deles */
+        for (u64 i = 0; !ok && i < cnt(PER(per)->services); i++) ok = uuid_in(uuids, SVC(at(PER(per)->services, i))->uuid);
+        if (ok) MSG(void, out, "addObject:", per);
+    }
     return out;
 }
 /* o laço: estado do rádio, varredura, enlace e PDUs */
@@ -816,33 +841,37 @@ static void cb_tick(id s, SEL c, id t) {
             }
         }
     }
-    if (g.per) {
+    for (int j = 0; j < MAXL; j++) {
+        G = &g_links[j];
+        if (!G->per) continue;
         gui_bt_link_t l;
         memset(&l, 0, sizeof l);
-        SYS2(GUI_DEVICE, DEV_BT_LINK, &l);
-        if (!g.link_up && l.state == 2) {
-            g.link_up = YES;
-            PER(g.per)->state = 2;
-            PER(g.per)->mtu = (u16)(l.mtu ? l.mtu : 23);
+        if (SYS3(GUI_DEVICE, DEV_BT_LINK, &l, G->li) < 0) l.state = 3;   /* o kernel não conhece mais o link */
+        if (!G->link_up && l.state == 2) {
+            G->link_up = YES;
+            PER(G->per)->state = 2;
+            PER(G->per)->mtu = (u16)(l.mtu ? l.mtu : 23);
             op_push(op_new(OP_MTU, 0));
             op_kick();
-            deliver(g.central, CM(g.central)->delegate, "centralManager:didConnectPeripheral:", 2, g.central, g.per, 0, 0);
-        } else if (l.state == 3 || (g.link_up && l.state == 0)) {
+            deliver(G->central, CM(G->central)->delegate, "centralManager:didConnectPeripheral:", 2, G->central, G->per, 0, 0);
+        } else if (l.state == 3 || (G->link_up && l.state == 0)) {
             link_down(l.state == 3 ? cb_error(CBErrorDomain, 10, l.err[0] ? l.err : "Falha ao conectar") : cb_error(CBErrorDomain, 7, "O periférico desconectou"));
         }
-        for (int k = 0; k < 32 && g.link_up; k++) {
+        for (int k = 0; k < 32 && G->link_up; k++) {
             u8 b[260];
-            long n = SYS3(GUI_DEVICE, DEV_BT_ATT_RECV, b, sizeof b);
-            if (n < 0) { link_down(cb_error(CBErrorDomain, 7, "O periférico desconectou")); break; }
+            long n = SYS4(GUI_DEVICE, DEV_BT_ATT_RECV, b, sizeof b, G->li);
+            if (n < 0) { G->li = -1; link_down(cb_error(CBErrorDomain, 7, "O periférico desconectou")); break; }   /* vaga já liberada */
             if (!n) break;
             att_rx(b, (int)n);
         }
         /* periférico mudo há 30 s numa operação: erro de tempo esgotado (como o CBErrorConnectionTimeout) */
-        if (g.head && g.head->sent && now - g.sent_at > 30000) op_done(g.head, cb_error(CBErrorDomain, 6, "O periférico não respondeu"));
-        if (g.head && !g.head->sent && g.head->kind == -OP_DESCS) op_done(g.head, 0);
+        if (!G->per) continue;
+        if (G->head && G->head->sent && now - G->sent_at > 30000) op_done(G->head, cb_error(CBErrorDomain, 6, "O periférico não respondeu"));
+        if (G->head && !G->head->sent && G->head->kind == -OP_DESCS) op_done(G->head, 0);
         op_kick();
     }
-    if (!g.per) server_tick();                     /* papel periférico (corebluetooth_server.inc) */
+    G = &g_none;
+    server_tick();                                 /* papel periférico (corebluetooth_server.inc) */
 }
 
 

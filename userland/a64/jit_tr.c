@@ -953,6 +953,17 @@ static int tr_branch(T *t, a64_u32 w) {
 /* ---------------------------------------------------------------------------------------------
  * Dados com registrador
  * ------------------------------------------------------------------------------------------- */
+/* CLZ de 32/64 bits em hd (pode ser o mesmo registrador de src). Sem LZCNT no host, BSR: ZF = (src == 0) e o
+ * destino fica indefinido; com -1 no lugar, (largura - 1) - bsr dá a largura. Usa rcx e rdx; muda as flags. */
+static void emit_clz(T *t, int sf, int hd, xo src) {
+    if (jit_g.lzcnt) { x_lzcnt(B, sf, hd, src); return; }
+    x_bsr(B, sf, XDX, src);
+    x_mov_ri(B, XCX, sf ? ~0ull : 0xFFFFFFFFull);
+    x_cmov(B, sf, CC_E, XDX, XR(XCX));
+    x_mov_ri(B, hd, sf ? 63 : 31);
+    x_alu_rr(B, sf, A_SUB, hd, XDX);
+}
+
 static int tr_dpreg(T *t, a64_u32 w) {
     int sf = (int)BIT(w, 31), rd = (int)(w & 31), rn = (int)BITS(w, 9, 5), rm = (int)BITS(w, 20, 16);
     unsigned op2 = BITS(w, 24, 21);
@@ -1141,6 +1152,25 @@ static int tr_dpreg(T *t, a64_u32 w) {
             if (opc == 2 && !sf) opc = 3;                       /* REV de 32 bits */
             else if (opc == 3 && !sf) return 0;
             switch (opc) {
+            case 0: {                                           /* RBIT: bswap e três trocas (nibbles, pares, bits) */
+                static const a64_u64 rbm[3] = { 0x0F0F0F0F0F0F0F0Full, 0x3333333333333333ull, 0x5555555555555555ull };
+                fl_clobber(t);
+                int hn = rx(t, rn), hd = wx(t, rd);
+                x_mov_rr(B, sf, XAX, hn);
+                x_bswap(B, sf, XAX);
+                for (int i = 0; i < 3; i++) {
+                    int k = 4 >> i;
+                    x_mov_rr(B, sf, XCX, XAX);
+                    x_shift_ri(B, sf, S_SHR, XAX, k);
+                    x_mov_ri(B, XDX, sf ? rbm[i] : (a64_u32)rbm[i]);
+                    x_alu_rr(B, sf, A_AND, XAX, XDX);
+                    x_alu_rr(B, sf, A_AND, XCX, XDX);
+                    x_shift_ri(B, sf, S_SHL, XCX, k);
+                    x_alu_rr(B, sf, A_OR, XAX, XCX);
+                }
+                x_mov_rr(B, sf, hd, XAX);
+                return 1;
+            }
             case 1:                                             /* REV16 */
                 fl_clobber(t);
                 if (!sf) {
@@ -1173,7 +1203,7 @@ static int tr_dpreg(T *t, a64_u32 w) {
             case 4: {                                           /* CLZ */
                 fl_clobber(t);
                 int hn = rx(t, rn);
-                x_lzcnt(B, sf, wx(t, rd), XR(hn));
+                emit_clz(t, sf, wx(t, rd), XR(hn));
                 return 1;
             }
             case 5: {                                           /* CLS */
@@ -1183,7 +1213,7 @@ static int tr_dpreg(T *t, a64_u32 w) {
                 x_mov_rr(B, sf, XCX, hn);
                 x_shift_ri(B, sf, S_SAR, XCX, 1);
                 x_alu_rr(B, sf, A_XOR, XAX, XCX);
-                x_lzcnt(B, sf, XAX, XR(XAX));
+                emit_clz(t, sf, XAX, XR(XAX));
                 x_lea(B, sf, wx(t, rd), XM(XAX, -1));
                 return 1;
             }

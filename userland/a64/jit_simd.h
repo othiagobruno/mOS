@@ -40,7 +40,7 @@ static int s_frint_vec(T *t, int q, int size, int mode, int n, int d);
 static int s_fabsneg_vec(T *t, int q, int size, int neg, int n, int d);
 static int s_fminmax(T *t, int dbl, int which, int n, int m, int d);
 static int s_frint_sc(T *t, int dbl, int opc, int n, int d);
-static int s_fcvt_gpr(T *t, int dbl, int sf, int rmode, int opc, int n, int d);
+static int s_fcvt_gpr(T *t, int dbl, int sf, int rmode, int opc, int n, int d, int fbits);
 static int s_shift_scalar(T *t, a64_u32 w);
 static int s_shimm(T *t, int x, int eb, int kind, int sh);
 static int s_fcmpv(T *t, int q, int dbl, int kind, int abs, int n, int m, int d, int sc);
@@ -1488,7 +1488,7 @@ static int s_cvt(T *t, a64_u32 w) {
     if ((w & 0x7F20FC00) == 0x1E200000) {
         int sf = (int)BIT(w, 31), rmode = (int)BITS(w, 20, 19), opc = (int)BITS(w, 18, 16);
         if (opc <= 1 || ((opc == 4 || opc == 5) && rmode == 0)) /* FCVTN/P/M/Z e FCVTA, com e sem sinal */
-            return s_fcvt_gpr(t, dbl, sf, rmode, opc, n, d);
+            return s_fcvt_gpr(t, dbl, sf, rmode, opc, n, d, 0);
         if (rmode == 0 && (opc == 2 || opc == 3)) { /* SCVTF / UCVTF */
             int u = opc == 3;
             fl_clobber(t);
@@ -1506,6 +1506,32 @@ static int s_cvt(T *t, a64_u32 w) {
             return 1;
         }
         return 0;
+    }
+    if ((w & 0x7F200000) == 0x1E000000) {          /* ponto fixo ↔ registrador geral (#fbits = 64 - scale) */
+        int sf = (int)BIT(w, 31), ro = (int)BITS(w, 20, 16), scale = (int)BITS(w, 15, 10), fbits = 64 - scale;
+        if (!sf && scale < 32) return 0;            /* não alocada: o interpretador dá UDF */
+        if (ro == 0x18 || ro == 0x19)               /* FCVTZS / FCVTZU */
+            return s_fcvt_gpr(t, dbl, sf, 3, ro & 1, n, d, fbits);
+        if (ro != 2 && ro != 3) return 0;
+        /* SCVTF / UCVTF: o inteiro arredondado vezes 2^-fbits é exato (|r| >= 2^-64 é normal em S e D),
+         * então o arredondamento e o PE são os da conversão do inteiro, como no FixedToFP do ARM */
+        int u = ro == 3;
+        fl_clobber(t);
+        int hn = rx(t, n);
+        x_test_ri(B, 0, XM(RCPU, OFF_FPCR), 3u << 22);   /* só RN */
+        slow_if(t, CC_NE);
+        if (!sf) { if (u) x_mov_rr(B, 0, XAX, hn); else x_movsxd(B, XAX, XR(hn)); }
+        else x_mov_rr(B, 1, XAX, hn);
+        mx_clean(t);
+        s_zero(t, 0);
+        s_cvtsi_rax(t, dbl, u && sf);
+        x_mov_ri(B, XAX, dbl ? (a64_u64)(1023 - fbits) << 52 : (a64_u64)(127 - fbits) << 23);
+        if (dbl) xop2(B, XF_66 | XF_W, 0x6E, 1, XR(XAX)); else x_movd_ld(B, 1, XR(XAX));
+        xop2(B, dbl ? XF_F2 : XF_F3, 0x59, 0, XR(1));   /* mulss / mulsd */
+        xop2(B, 0, 0xAE, 3, XM(XSP, 0));
+        ixc_if_pe(t);
+        x_movdqu_st(B, VO(d), 0);
+        return 1;
     }
     if ((w & 0xFF3E7C00) == 0x1E224000) {          /* FCVT (opcode 0001xx): S → D, D → S */
         int to = (int)BITS(w, 16, 15);              /* 0 S, 1 D, 3 H */
@@ -3140,11 +3166,13 @@ static int s_frint_sc(T *t, int dbl, int opc, int n, int d) {
 
 /* FCVT* de escalar FP para GPR. rmode 0..3 = N/P/M/Z; opc 4/5 com rmode 0 = FCVTAS/FCVTAU.
  * Fora da faixa, NaN, infinito e FZ vão ao interpretador, que satura e levanta IOC. */
-static int s_fcvt_gpr(T *t, int dbl, int sf, int rmode, int opc, int n, int d) {
+/* fbits > 0: FCVTZS/FCVTZU de ponto fixo (só rmode 3). x * 2^fbits é exato (potência de 2; a faixa abaixo
+ * já desconta fbits, então não estoura), e o truncamento dele é o FPToFixed do ARM, com o mesmo PE. */
+static int s_fcvt_gpr(T *t, int dbl, int sf, int rmode, int opc, int n, int d, int fbits) {
     int u = opc & 1, away = opc >= 4;
     int bias = dbl ? 1023 : 127;
     int guard = (rmode == 3 && !away) ? 0 : 1;
-    int lim = bias + (sf ? 62 - guard : (u ? 31 : 30) - guard);
+    int lim = bias + (sf ? 62 - guard : (u ? 31 : 30) - guard) - fbits;
     int w64 = sf || u;
     fl_clobber(t);
     int hd = wx(t, d);
@@ -3158,6 +3186,11 @@ static int s_fcvt_gpr(T *t, int dbl, int sf, int rmode, int opc, int n, int d) {
     slow_if(t, CC_NE);
     mx_clean(t);
     if (dbl) xop2(B, XF_66 | XF_W, 0x6E, 0, XR(XAX)); else x_movd_ld(B, 0, XR(XAX));
+    if (fbits) {                                    /* xmm0 *= 2^fbits (exato) */
+        x_mov_ri(B, XAX, dbl ? (a64_u64)(1023 + fbits) << 52 : (a64_u64)(127 + fbits) << 23);
+        if (dbl) xop2(B, XF_66 | XF_W, 0x6E, 1, XR(XAX)); else x_movd_ld(B, 1, XR(XAX));
+        xop2(B, dbl ? XF_F2 : XF_F3, 0x59, 0, XR(1));
+    }
     if (away) {
         /* empate longe do zero: r = trunc(x); d = x - r é exato (|x| < 2^62 e, abaixo de 2^52/2^23,
          * x e r têm a mesma escala); |d| >= 0,5 leva r um passo para longe do zero. O truque

@@ -16,4 +16,9 @@ long cts_substitute(const cts_font_t *f, unsigned script, const unsigned *feats,
  * extensão); sem GPOS com 'kern', a tabela 'kern' antiga (formato 0, horizontal). Pula CTS_DELETED. Devolve 1 se
  * algum par foi aplicado. */
 int cts_kern(const cts_font_t *f, unsigned script, const unsigned short *g, long n, int *dx);
+/* Shaping de um trecho do CTLine (mesma fonte e mesmo script): GSUB com as features padrão do Core Text para texto
+ * horizontal (ccmp, locl, rlig, calt, rclt; liga >= 1 soma liga e clig; liga == 2 soma dlig) e o kerning da fonte em
+ * dx (unidades da fonte). kern_off[i] != 0 (kCTKernAttributeName == 0 no caractere) desliga o kerning dos pares de que
+ * o glifo i faz parte. kern_off pode ser NULL. Devolve 1 se algum glifo ou avanço mudou. */
+int cts_line(const cts_font_t *f, unsigned script, int liga, unsigned short *g, long n, const unsigned char *kern_off, int *dx);
 #endif

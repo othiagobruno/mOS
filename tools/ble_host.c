@@ -4,6 +4,8 @@
  * dos dois ao mesmo tempo, HOGP até a entrada chegar, passkey errada, pareamento legado com passkey,
  * reconexão pela lista de aceitação com um aparelho dormindo, queda e volta, conexão manual cancelando a
  * reconexão, e vínculo esquecido pelo aparelho. Usa as funções reais de cripto (smp_crypto.c, p256.c).
+ * Também os canais ATT crus do CoreBluetooth (DEV_BT_*): dois links ao mesmo tempo, cada PDU no link
+ * certo, dono por processo, queda de um sem afetar o outro, processo que sai e conexão de entrada (periférico).
  *
  *   gcc -O1 -Wall -Wextra -Wno-unused-parameter -Wno-incompatible-library-redeclaration -I kernel/include \
  *       tools/ble_host.c kernel/bt/ble.c kernel/bt/smp_crypto.c kernel/bt/p256.c kernel/bt/hid_parse.c kernel/wifi/wpa.c \
@@ -16,6 +18,8 @@
 #include "bluetooth.h"
 #include "vfs.h"
 #include "proc.h"
+#include "syscall.h"
+#include "../include/compat_gui.h"
 
 int printf(const char *fmt, ...);
 int vprintf(const char *fmt, va_list ap);
@@ -54,8 +58,11 @@ void kfree(void *p) { free(p); }
 static u64 now_ms = 1000;
 u64 timer_ticks(void) { return now_ms; }
 void crypto_random(void *buf, usize len) { u8 *b = buf; for (usize i = 0; i < len; i++) b[i] = (u8)rand(); }
-bool uvm_copy_out(process_t *p, u64 va, const void *src, usize len) { return false; }
-bool uvm_copy_in(process_t *p, void *dst, u64 va, usize len) { return false; }
+/* no host o "endereço do processo" é um ponteiro comum */
+bool uvm_copy_out(process_t *p, u64 va, const void *src, usize len) { if (!va) return false; memcpy((void *)(usize)va, src, len); return true; }
+bool uvm_copy_in(process_t *p, void *dst, u64 va, usize len) { if (!va) return false; memcpy(dst, (const void *)(usize)va, len); return true; }
+static int dead_pid;                                  /* processo que "saiu" (os links dele são derrubados) */
+bool proc_alive(int pid) { return pid != dead_pid; }
 bool classic_event(const u8 *ev, int len) { return false; }
 bool classic_acl(const u8 *a, int len) { return false; }
 void classic_poll(void) {}
@@ -500,6 +507,85 @@ static void setup_periphs(bool kbd_sc) {
     KBD->authreq = kbd_sc ? 0x0D : 0x05;                                                       /* bond + MITM (+ SC) */
 }
 
+/* ---- CoreBluetooth: canais ATT crus (bt_user_syscall) */
+i64 bt_user_syscall(process_t *p, u64 op, u64 b, u64 cc, u64 d);
+static process_t app1, app2, app3;
+static i64 dev(process_t *p, u64 op, u64 b, u64 cc, u64 d) { return bt_user_syscall(p, op, b, cc, d); }
+static int link_state(process_t *p, int li) { gui_bt_link_t l; memset(&l, 0, sizeof l); return dev(p, DEV_BT_LINK, (u64)(usize)&l, (u64)li, 0) < 0 ? -1 : l.state; }
+static int recv_op(process_t *p, int li) { u8 b[260]; i64 n = dev(p, DEV_BT_ATT_RECV, (u64)(usize)b, sizeof b, (u64)li); return n > 0 ? b[0] : (int)n; }
+static int dev_index(const char *name) {
+    for (int i = 0; i < bt_le_device_count(); i++) { char nm[32]; bt_le_device(i, nm, sizeof nm, NULL, NULL, NULL); if (!strcmp(nm, name)) return i; }
+    return -1;
+}
+static void raw_links_test(void) {
+    printf("-- CoreBluetooth: dois canais ATT crus ao mesmo tempo\n");
+    memset(&dirnode, 0, sizeof dirnode); dir_exists = false;
+    for (int i = 0; i < 8; i++) if (fused[i]) { free(fnodes[i].data); fused[i] = false; }
+    setup_periphs(true);
+    MOUSE->adv = KBD->adv = true;                            /* anunciam, mas não em modo de pareamento */
+    reboot();
+    run(3000);
+    app1.pid = 41; app2.pid = 42; app3.pid = 43;
+    int mi = dev_index("MX Master 3S"), ki = dev_index("Slim X1 Keyboard"), mev = mouse_events;
+    check(mi >= 0 && ki >= 0, "os dois aparelhos aparecem na varredura");
+    int l0 = (int)dev(&app1, DEV_BT_CONNECT, (u64)mi, 0, 0);
+    run(1000);
+    int l1 = (int)dev(&app1, DEV_BT_CONNECT, (u64)ki, 0, 0);
+    run(1000);
+    check(l0 >= 0 && l1 >= 0 && l0 != l1, "DEV_BT_CONNECT devolve um link para cada aparelho");
+    check(link_state(&app1, l0) == 2 && link_state(&app1, l1) == 2 && MOUSE->connected && KBD->connected, "os dois links ficam prontos (state 2)");
+    check(!MOUSE->notify_on && !KBD->notify_on && mouse_events == mev, "canal cru: o kernel não faz o GATT/HID do aparelho");
+    u8 mtu[3] = {0x02, 247, 0}, grp[7] = {0x10, 1, 0, 0xFF, 0xFF, 0x00, 0x28};
+    check(dev(&app1, DEV_BT_ATT_SEND, (u64)(usize)mtu, 3, (u64)l0) == 0, "ATT_SEND no link do mouse");
+    check(dev(&app1, DEV_BT_ATT_SEND, (u64)(usize)grp, 7, (u64)l1) == 0, "ATT_SEND no link do teclado");
+    run(300);
+    check(recv_op(&app1, l0) == 0x03 && recv_op(&app1, l0) == 0, "o mouse responde o MTU só no link dele");
+    check(recv_op(&app1, l1) == 0x11 && recv_op(&app1, l1) == 0, "o teclado responde o Read By Group Type só no link dele");
+    check(dev(&app2, DEV_BT_ATT_SEND, (u64)(usize)mtu, 3, (u64)l0) < 0 && link_state(&app2, l0) == -1, "outro processo não usa o link");
+    drop_link(MOUSE, 0x08);
+    run(300);
+    check(recv_op(&app1, l0) == -1, "queda do mouse: ATT_RECV < 0 no link dele");
+    check(link_state(&app1, l0) == -1, "o link do mouse foi liberado depois do fim lido");
+    check(link_state(&app1, l1) == 2 && KBD->connected, "o link do teclado segue pronto");
+    check(dev(&app1, DEV_BT_DISCONNECT, (u64)l1, 0, 0) == 0, "DEV_BT_DISCONNECT no teclado");
+    run(300);
+    check(!KBD->connected && link_state(&app1, l1) == -1, "o enlace cai e o link se libera sozinho");
+
+    printf("-- CoreBluetooth: processo que sai com o link aberto\n");
+    int l2 = (int)dev(&app3, DEV_BT_CONNECT, (u64)mi, 0, 0);
+    run(1000);
+    check(l2 >= 0 && link_state(&app3, l2) == 2 && MOUSE->connected, "app3 conecta o mouse");
+    dead_pid = app3.pid;
+    run(2000);
+    dead_pid = 0;
+    check(!MOUSE->connected && link_state(&app1, l2) == -1, "o kernel derruba e libera o link de quem saiu");
+    int nl = 0, ids[5];
+    for (int i = 0; i < 5; i++) { ids[i] = (int)dev(&app1, DEV_BT_CONNECT, (u64)(i & 1 ? ki : mi), 0, 0); run(1000); if (ids[i] >= 0) nl++; }
+    check(nl == 2, "um link por aparelho: conectar de novo o mesmo aparelho é recusado");
+    for (int i = 0; i < 5; i++) if (ids[i] >= 0) dev(&app1, DEV_BT_DISCONNECT, (u64)ids[i], 0, 0);
+    run(500);
+
+    printf("-- CoreBluetooth: papel periférico (conexão de entrada)\n");
+    u8 ad[3] = {2, 0x01, 0x06};
+    check(dev(&app2, DEV_BT_ADVERTISE, (u64)(usize)ad, 3, 1) == 0, "DEV_BT_ADVERTISE liga o anúncio");
+    gui_bt_link_t l;
+    memset(&l, 0, sizeof l);
+    check(dev(&app2, DEV_BT_LINK, (u64)(usize)&l, BT_LINK_ACCEPT, 0) == -1 && l.advertising, "sem conexão de entrada ainda: ACCEPT devolve -1 e diz que anuncia");
+    MOUSE->connected = true; MOUSE->handle = next_handle++;    /* um central conecta no anúncio (papel 1 = periférico) */
+    { u8 e[21] = {0x3E, 19, 0x01, 0, (u8)MOUSE->handle, (u8)(MOUSE->handle >> 8), 1, MOUSE->type}; memcpy(e + 8, MOUSE->addr, 6); push(0, e, 21); }
+    run(300);
+    memset(&l, 0, sizeof l);
+    int pl = (int)dev(&app2, DEV_BT_LINK, (u64)(usize)&l, BT_LINK_ACCEPT, 0);
+    check(pl >= 0 && l.state == 2 && l.role == 1 && !l.advertising, "ACCEPT entrega o link de entrada (papel periférico, anúncio parado)");
+    check(dev(&app1, DEV_BT_LINK, (u64)(usize)&l, BT_LINK_ACCEPT, 0) == -1, "a mesma conexão não é entregue duas vezes");
+    { u8 rq[3] = {0x0A, 3, 0}; push_acl(MOUSE, 4, rq, 3); }    /* o central lê um atributo nosso */
+    run(200);
+    check(recv_op(&app2, pl) == 0x0A, "o pedido do central chega no link do periférico");
+    dev(&app2, DEV_BT_DISCONNECT, (u64)pl, 0, 0);
+    run(300);
+    check(!MOUSE->connected && link_state(&app2, pl) == -1, "o periférico desconecta e libera o link");
+}
+
 int main(int argc, char **argv) {
     verbose = argc > 1;
     memset(&dirnode, 0, sizeof dirnode);
@@ -628,6 +714,7 @@ int main(int argc, char **argv) {
     check(rl_on && nrl == 1, "a IRK vai para a lista de resolução do controlador");
     check(strstr(bt_le_status(), "MX Master 3S: conectado") && n_smp_pair_req == pairs, "volta com um RPA novo pela lista de aceitação, sem parear de novo");
 
+    raw_links_test();
     printf("%s (%d ok, %d falhas)\n", fails ? "ble_host: FALHOU" : "ble_host: ok", oks, fails);
     return fails ? 1 : 0;
 }

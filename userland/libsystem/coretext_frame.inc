@@ -523,6 +523,13 @@ long CTLineGetStringIndexForPosition(id line, ct_pt_t pos) {
         ct_clus *g = &b->g[i];
         int rtl = g->level & 1;
         if (pos.x < x + g->adv || i == b->n - 1) {
+            if (g->lig && g->units > 1 && g->adv > 0 && pos.x >= x && pos.x < x + g->adv) {
+                /* ligadura: cada caractere tem a sua fatia do avanço, e o cursor vai para a borda mais próxima */
+                double f = (pos.x - x) / g->adv;
+                if (rtl) f = 1 - f;
+                long k = (long)(f * g->units + 0.5);
+                return g->idx + (k > g->units ? g->units : k);
+            }
             int before = pos.x < x + g->adv / 2;
             if (pos.x >= x + g->adv) before = 0;
             if (rtl) before = !before;
@@ -550,8 +557,14 @@ void CTLineEnumerateCaretOffsets(id line, void *block) {
         ct_clus *g = &b->g[ord[k]];
         double lead = (g->level & 1) ? x[ord[k]] + g->adv : x[ord[k]], trail = (g->level & 1) ? x[ord[k]] : x[ord[k]] + g->adv;
         for (int u = 0; u < g->units && !stop; u++) {
-            inv(block, lead, g->idx + u, 1, &stop);
-            if (!stop) inv(block, trail, g->idx + u, 0, &stop);
+            double l = lead, t = trail;
+            if (g->lig && g->units > 1) {   /* ligadura: uma fatia do avanço por caractere */
+                double w = (trail - lead) / g->units;
+                l = lead + w * u;
+                t = lead + w * (u + 1);
+            }
+            inv(block, l, g->idx + u, 1, &stop);
+            if (!stop) inv(block, t, g->idx + u, 0, &stop);
         }
     }
     free(x);

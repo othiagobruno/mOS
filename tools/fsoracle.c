@@ -2,8 +2,8 @@
  * mOS — leitura de volumes feitos pelo macOS com os drivers do kernel (kernel/fs: HFS+, APFS, FAT, .dmg), para
  * comparar com a árvore de origem (tools/fs_macos_oracle_test.sh).
  *   fsoracle <imagem>     imagem crua (GPT/MBR/volume sem tabela) ou .dmg; imprime um manifesto por entrada:
- *     D <caminho> <modo>
- *     F <caminho> <modo> <tamanho> <crc32> <mtime>
+ *     D <caminho> <modo> <st_flags>
+ *     F <caminho> <modo> <tamanho> <crc32> <mtime> <st_flags>
  *     L <caminho> <alvo>
  *     X <caminho> <nome> <tamanho> <crc32>         (um por atributo estendido, menos FinderInfo/ResourceFork vazios)
  * Os caminhos são relativos à raiz do volume e saem em NFC (como o dfs entrega). Um "==" por volume.
@@ -71,7 +71,7 @@ static void walk(dmount_t *m, dnode_t *dir, const char *rel) {
         char path[2048];
         snprintf(path, sizeof path, "%s/%s", rel, c->name);
         if (c->type == DN_DIR) {
-            printf("D %s %o\n", path, c->mode & 07777);
+            printf("D %s %o %x\n", path, c->mode & 07777, c->flags);
             xattrs(m, c, path);
             walk(m, c, path);
             continue;
@@ -80,7 +80,7 @@ static void walk(dmount_t *m, dnode_t *dir, const char *rel) {
         u8 *b = dfs_read_all(c, 1ull << 31, &len);
         if (!b && c->size) { errors++; printf("! %s (%llu bytes) ERRO DE LEITURA\n", path, (unsigned long long)c->size); continue; }
         if (c->type == DN_LINK) printf("L %s %.*s\n", path, (int)len, b ? (char *)b : "");
-        else printf("F %s %o %llu %08x %lld\n", path, c->mode & 07777, (unsigned long long)len, crc32(b, len), (long long)c->mtime);
+        else printf("F %s %o %llu %08x %lld %x\n", path, c->mode & 07777, (unsigned long long)len, crc32(b, len), (long long)c->mtime, c->flags);
         if (c->type != DN_LINK) xattrs(m, c, path);
         kfree(b);
     }

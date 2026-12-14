@@ -23,8 +23,24 @@ PREFIXOS = {"sudo", "nohup", "time", "exec", "env", "command", "caffeinate", "ni
 INTERPRETES = {"bash", "sh", "zsh", "python3", "python", "pwsh", "powershell"}
 
 
+def sem_heredoc(texto):
+    """tira o corpo dos heredocs (<<X ... X, <<'X', <<-"X"): é dado, não comando"""
+    linhas, fora, fim = texto.split("\n"), [], None
+    for l in linhas:
+        if fim is not None:
+            if l.strip() == fim:
+                fim = None
+            continue
+        fora.append(l)
+        m = re.search(r"<<-?\s*['\"]?([A-Za-z_][A-Za-z0-9_]*)['\"]?", l)
+        if m and "<<<" not in l:
+            fim = m.group(1)
+    return "\n".join(fora)
+
+
 def comandos(texto):
     """cada comando simples do texto, como lista de palavras (aproximado, sem shell de verdade)"""
+    texto = sem_heredoc(texto)
     for parte in re.split(r"&&|\|\||[;|&\n()`]|\$\(", texto):
         try:
             pal = shlex.split(parte, comments=True)

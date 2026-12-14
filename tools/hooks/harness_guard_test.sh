@@ -29,4 +29,11 @@ passa|git add tools/qemu-mac.sh tools/build.sh
 passa|sed -n 1,20p tools/qmp-passos.py
 passa|bash userland/third_party/foo/build.sh
 CASOS
+# heredoc: o corpo é dado; o que vem depois do terminador volta a ser comando
+caso() { out=$(python3 -c 'import json,sys; print(json.dumps({"tool_name":"Bash","tool_input":{"command":sys.argv[1]}}))' "$2" \
+        | python3 tools/hooks/harness-guard.py); if [ -n "$out" ]; then g=bloqueia; else g=passa; fi
+        [ "$g" = "$1" ] || { echo "FALHA: esperado $1, veio $g: $2"; falhas=$((falhas+1)); }; }
+caso passa "$(printf "python3 - <<'EOF'\nx='qemu-system-x86_64 (tools/qemu-mac.sh)'\nEOF\necho ok")"
+caso passa "$(printf 'cat > a.md <<FIM\n| `tools/build.sh` | x |\nFIM')"
+caso bloqueia "$(printf "cat <<'EOF'\ntexto\nEOF\ntools/qemu-mac.sh")"
 [ $falhas -eq 0 ] && echo "harness-guard: todos os casos ok" || { echo "harness-guard: $falhas falha(s)"; exit 1; }

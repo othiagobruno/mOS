@@ -36,11 +36,13 @@ enum {
  *   DEV_BT_STATE   ()                             0 sem adaptador, 1 desligado, 2 ligado
  *   DEV_BT_SCAN    (ligar)                        varredura LE
  *   DEV_BT_DEVICE  (índice, gui_bt_device_t *)    1 = preenchido, 0 = acabou
- *   DEV_BT_CONNECT (índice)                       conexão LE com canal ATT cru (o GATT fica no CoreBluetooth)
- *   DEV_BT_DISCONNECT ()
- *   DEV_BT_ATT_SEND (pdu, bytes)                  PDU ATT para o periférico conectado
- *   DEV_BT_ATT_RECV (buf, cap)                    próxima PDU ATT recebida (bytes) ou 0; < 0 = desconectado
- *   DEV_BT_LINK    (gui_bt_link_t *)              estado da conexão crua */
+ *   DEV_BT_CONNECT (índice)                       conexão LE com canal ATT cru (o GATT fica no CoreBluetooth);
+ *                                                 devolve o id do link (0..3: até 4 enlaces LE ao mesmo tempo) ou -errno
+ *   DEV_BT_DISCONNECT (link)                      derruba o enlace e libera o link
+ *   DEV_BT_ATT_SEND (pdu, bytes, link)            PDU ATT para o outro lado do link
+ *   DEV_BT_ATT_RECV (buf, cap, link)              próxima PDU ATT recebida (bytes) ou 0; < 0 = o link acabou (e foi liberado)
+ *   DEV_BT_LINK    (gui_bt_link_t *, link)        estado do link; link = BT_LINK_ACCEPT pega a próxima conexão de
+ *                                                 entrada (papel periférico) sem dono e devolve o id dela, ou -1 */
 #define DEV_PAD_GET 0
 #define DEV_PAD_RUMBLE 1
 #define DEV_AUDIO_PLAY 2      /* (amostras i16 estéreo 48 kHz, quadros) -> quadros aceitos; mixer do sistema */
@@ -190,6 +192,7 @@ typedef struct {
 #define DEV_BT_ATT_RECV 14
 #define DEV_BT_LINK 15
 #define DEV_BT_ADVERTISE 16   /* (dados AD, bytes <= 31, ligar) papel periférico: anuncia; a conexão de entrada vira o canal ATT cru */
+#define BT_LINK_ACCEPT 0xFF   /* DEV_BT_LINK: link da próxima conexão de entrada */
 
 /* botões no layout do GCExtendedGamepad */
 #define PAD_A        (1u << 0)

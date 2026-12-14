@@ -463,8 +463,10 @@ static void jit_atexit(void) {
 }
 static void fbs_line(a64_u32 key, a64_u64 n, void *arg) { (void)arg; fprintf(stderr, "[jit] interp %08x x %llu\n", key, (unsigned long long)n); }
 static void fbs_print(void) { const char *m = getenv("A64JIT_FBSTAT_MAX"); a64_jit_fbstat_dump(fbs_line, NULL, m ? atoi(m) : 60); }
+static int env_lzcnt = -1;          /* A64JIT_LZCNT=0/1 força a CLZ sem/com LZCNT (o Rosetta 2 executa LZCNT sem anunciar) */
 static void jit_env(void) {
     const char *s;
+    if ((s = getenv("A64JIT_LZCNT")) && (*s == '0' || *s == '1')) env_lzcnt = *s - '0';
     if ((s = getenv("A64JIT_NONATIVE")) && *s == '1') jit_g.nonative = 1;
     if ((s = getenv("A64JIT_MAXINSNS"))) jit_g.maxinsns = atoi(s);
     if ((s = getenv("A64JIT_NOWP")) && *s == '1') jit_g.nowp = 1;
@@ -474,6 +476,7 @@ static void jit_env(void) {
     if ((s = getenv("A64JIT_STATS")) && *s == '1') atexit(jit_atexit);
 }
 #else
+static const int env_lzcnt = -1;
 static void jit_env(void) {}
 #endif
 
@@ -498,7 +501,15 @@ static void jit_cpuid(void) {
     if (!avx) { jit_g.fma = 0; jit_g.f16c = 0; }
     __asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(7), "c"(0));
     jit_g.avx2 = avx && ((b >> 5) & 1);
-    (void)a; (void)d;
+    /* LZCNT é do ABM, não do BMI1: o -cpu Nehalem-v2 do qemu-mac.sh não tem, e lá o TCG executa F3 0F BD como BSR */
+    __asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(0x80000000u), "c"(0));
+    jit_g.lzcnt = 0;
+    if (a >= 0x80000001u) {
+        __asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(0x80000001u), "c"(0));
+        jit_g.lzcnt = (c >> 5) & 1;
+    }
+    if (env_lzcnt >= 0) jit_g.lzcnt = env_lzcnt;
+    (void)a; (void)b; (void)d;
 }
 
 static jlock init_lock;

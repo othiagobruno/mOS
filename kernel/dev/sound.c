@@ -16,7 +16,10 @@
  * - o backend (HDA ou AC'97) chama snd_render() quando precisa de amostras;
  * - a captura (microfone) chega por snd_capture() e fica num anel de ~0,7 s.
  *   audio_capture_read() consome; com o monitor ligado, o mesmo áudio entra
- *   na saída, com a latência do buffer de playback.
+ *   na saída, com a latência do buffer de playback;
+ * - um volume por saída, como o macOS: quando o jack troca a saída do codec
+ *   (alto-falantes -> fones e de volta), o volume da saída que sai é guardado
+ *   e o da que entra volta; a entrada troca de nome junto com o jack.
  */
 #include "kernel.h"
 
@@ -34,6 +37,8 @@ void hda_service(void);
 void hda_set_mute(bool mute);
 bool hda_input_available(void);
 const char *hda_input_name(void);
+int hda_output_port(void);
+const char *hda_output_port_name(void);
 bool ac97_probe(char *name, usize n);
 void ac97_service(void);
 void ac97_set_mute(bool mute);
@@ -814,8 +819,35 @@ u32 audio_capture_read(i16 *dst, u32 frames) {
     return n;
 }
 
+/* volume por saída (HDA_PORT_* do hda.c); -1 = a saída ainda não tocou e herda o volume atual */
+#define NPORTS 6
+static int port_cur = -1, port_vol[NPORTS] = {-1, -1, -1, -1, -1, -1};
+static const char *in_seen;
+static void port_follow(void) {
+    if (backend != BK_HDA) return;
+    int p = hda_output_port();
+    if (p != port_cur && p >= 0 && p < NPORTS) {
+        if (port_cur >= 0) {
+            port_vol[port_cur] = volume;
+            kprintf("Áudio: saída %s\n", hda_output_port_name());
+            if (port_vol[p] >= 0 && port_vol[p] != volume) audio_set_volume(port_vol[p]);
+        }
+        port_cur = p;
+    }
+    const char *in = hda_input_available() ? hda_input_name() : NULL;
+    if (in && in != in_seen) {                           /* o jack trocou a entrada do codec */
+        if (in_seen) {
+            char *dst = ext_users ? ext_saved_name : inname;   /* com microfone USB, só ao voltar para o codec */
+            snprintf(dst, sizeof inname, "%s", in);
+        }
+        in_seen = in;
+    }
+}
+int audio_output_port(void) { return backend == BK_HDA ? hda_output_port() : -1; }
+const char *audio_output_port_name(void) { return backend == BK_HDA ? hda_output_port_name() : devname; }
+
 void audio_poll(void) {
-    if (backend == BK_HDA) hda_service();
+    if (backend == BK_HDA) { hda_service(); port_follow(); }
     else if (backend == BK_AC97) ac97_service();
     else if (audio_tap || audio_usb_sink) {
         /* sem placa de som: o relógio do mixer passa a ser o timer, só para alimentar o fone ou o áudio USB */

@@ -115,6 +115,8 @@ void hdmi_audio_set_mute(bool mute);
 #define P_OUTAMP    0x12
 /* tipos de widget */
 enum { WT_OUT = 0, WT_IN, WT_MIX, WT_SEL, WT_PIN, WT_POWER, WT_KNOB, WT_BEEP, WT_VENDOR = 0xF };
+/* saída ativa (hda_output_port): índices de port_names */
+enum { HDA_PORT_ALTO = 0, HDA_PORT_FONE, HDA_PORT_LINHA, HDA_PORT_HDMI, HDA_PORT_ALTOEXT, HDA_PORT_OUTRA };
 
 /* ---------------------------------------------------------------- buffer de áudio */
 #define NBDL        4
@@ -211,7 +213,13 @@ static inline u32 r32(u32 o) { return mmio_r32(H.mm, o); }
 static inline void w8(u32 o, u8 v)   { mmio_w8(H.mm, o, v); }
 static inline void w16(u32 o, u16 v) { mmio_w16(H.mm, o, v); }
 static inline void w32(u32 o, u32 v) { mmio_w32(H.mm, o, v); }
-static inline void cpu_relax(void) { __asm__ volatile("pause" ::: "memory"); }
+/* o teste de host (tools/hda_host.c) roda em qualquer arquitetura: lá as barreiras são só do compilador */
+#ifndef MOS_HOST_TEST
+#define HDA_FENCE(i) __asm__ volatile(i ::: "memory")
+#else
+#define HDA_FENCE(i) __asm__ volatile("" ::: "memory")
+#endif
+static inline void cpu_relax(void) { HDA_FENCE("pause"); }
 
 /* espera ocupada com dois limites: relógio (ms) e número de voltas
  * (caso as interrupções estejam desligadas e o relógio não ande) */
@@ -247,7 +255,7 @@ static bool imm_cmd(u32 cmd, u32 *resp) {
 static bool corb_cmd(u32 cmd, u32 *resp) {
     u16 wp = (H.corb_wp + 1) % H.corb_n;
     H.corb[wp] = cmd;
-    __asm__ volatile("sfence" ::: "memory");
+    HDA_FENCE("sfence");
     w16(CORBWP, wp);
     H.corb_wp = wp;
     u64 end = timer_ticks() + 25;
@@ -603,6 +611,7 @@ static void jack_setup(void) {
         }
     }
     out_apply();
+    kprintf("HDA:   saída ativa: %s%s\n", port_names[H.port], H.jack_out ? " (troca pelos jacks)" : "");
 }
 
 static bool codec_probe(int cad) {
@@ -704,8 +713,8 @@ static int fed_by(u8 src, u8 *dsts, u8 *idxs, int max) {
 }
 
 /* path[0] = pino, path[n-1] = ADC. idx[i] = conexão de path[i+1] que seleciona path[i]. */
-static int dfs_cap(u8 nid, int depth, u8 *path, u8 *idx, u8 *visited) {
-    if (nid >= MAX_NID || depth >= MAX_PATH || visited[nid]) return 0;
+static int dfs_cap_n(u8 nid, int depth, int limit, u8 *path, u8 *idx, u8 *visited) {
+    if (nid >= MAX_NID || depth >= limit || visited[nid]) return 0;
     path[depth] = nid;
     if (depth > 0 && is_analog_adc(nid)) return depth + 1;
     if (depth > 0 && (H.on_play[nid] || H.w[nid].type == WT_OUT)) return 0;
@@ -714,10 +723,19 @@ static int dfs_cap(u8 nid, int depth, u8 *path, u8 *idx, u8 *visited) {
     int n = fed_by(nid, dsts, ixs, MAX_CONN);
     for (int i = 0; i < n; i++) {
         idx[depth] = ixs[i];
-        int len = dfs_cap(dsts[i], depth + 1, path, idx, visited);
+        int len = dfs_cap_n(dsts[i], depth + 1, limit, path, idx, visited);
         if (len) { visited[nid] = 0; return len; }
     }
     visited[nid] = 0;
+    return 0;
+}
+/* o caminho mais curto primeiro: o pino direto no misturador do ADC ganha do que passa pelo misturador de
+ * loopback analógico (que também alimenta a saída) */
+static int dfs_cap(u8 nid, int depth, u8 *path, u8 *idx, u8 *visited) {
+    for (int limit = 2; limit <= MAX_PATH; limit++) {
+        int len = dfs_cap_n(nid, depth, limit, path, idx, visited);
+        if (len) return len;
+    }
     return 0;
 }
 
@@ -805,7 +823,7 @@ static void capture_service(void) {
     u32 bpf = H.in_mono ? 2u : 4u;
     u32 ring_bytes = RING_FRAMES * bpf;
     u32 lpib_reg = r32(sd + SD_LPIB);
-    __asm__ volatile("lfence" ::: "memory");
+    HDA_FENCE("lfence");
     /* o buffer de posição (já ligado pela saída) acompanha a captura melhor
      * que o LPIB em vários controladores Intel; cai para o LPIB se vier zerado */
     u32 sdi = (sd - SD_BASE) / 0x20;
@@ -850,7 +868,7 @@ static bool capture_setup(void) {
     if (!nc) { kprintf("HDA: nenhum pino de entrada (microfone ou linha)\n"); return false; }
 
     u8 path[MAX_PATH], idx[MAX_PATH];
-    int len = 0;
+    int len = 0, chosen = -1;
     for (int i = 0; i < nc && !len; i++) {
         u8 visited[MAX_NID];
         memset(visited, 0, sizeof visited);
@@ -862,7 +880,7 @@ static bool capture_setup(void) {
         if (!adc_pcm_ok(path[len - 1])) {
             kprintf("HDA:   ADC 0x%02x sem PCM 48 kHz/16 bits\n", path[len - 1]);
             len = 0;
-        }
+        } else chosen = i;
     }
     if (!len) return false;
 
@@ -922,7 +940,26 @@ static bool capture_setup(void) {
     H.in_first = r32(sd + SD_LPIB);
     H.in_mono = mono;
     H.in_name = input_label(H.w[path[0]].cfg);
+    H.in_pin = path[0];
+    H.in_adc = adc;
     H.in_running = true;
+    /* candidatos à troca pelos jacks: os outros pinos com caminho até um ADC de 48 kHz com o mesmo número de
+     * canais (o anel e o formato do stream ficam os mesmos) */
+    H.in_ncand = 0;
+    H.jack_in = false;
+    for (int i = 0; i < nc && H.in_ncand < MAX_IN_CAND; i++) {
+        u8 p2[MAX_PATH], i2[MAX_PATH], vis[MAX_NID];
+        if (i != chosen) {
+            memset(vis, 0, sizeof vis);
+            int l2 = dfs_cap(cands[i].nid, 0, p2, i2, vis);
+            if (!l2 || !adc_pcm_ok(p2[l2 - 1])) continue;
+            u32 c2 = H.w[p2[l2 - 1]].caps;
+            if ((((((c2 >> 13) & 7) << 1) | (c2 & 1)) + 1 < 2) != mono) continue;
+        }
+        H.in_cand[H.in_ncand++] = cands[i].nid;
+        if (jack_capable(&H.w[cands[i].nid])) H.jack_in = true;
+    }
+    if (H.in_ncand < 2) H.jack_in = false;
     char buf[96];
     int o = 0;
     for (int i = 0; i < len && o < (int)sizeof buf - 8; i++)
@@ -930,6 +967,60 @@ static bool capture_setup(void) {
     kprintf("HDA:   captura %s, pino 0x%02x: %s (ADC%s)\n", H.in_name, path[0], buf, mono ? ", mono" : "");
     kprintf("HDA: stream %d de entrada (SD @0x%02x): 48 kHz, 16 bits, %s\n", STREAM_TAG_IN, sd, mono ? "mono" : "estéreo");
     return true;
+}
+
+/* ---------------------------------------------------------------- jacks em tempo de execução */
+/* troca a entrada para `pin`, no mesmo stream: o ADC velho sai do stream, o novo entra com o mesmo formato */
+static void capture_switch(u8 pin) {
+    u8 path[MAX_PATH], idx[MAX_PATH], visited[MAX_NID];
+    memset(visited, 0, sizeof visited);
+    int len = dfs_cap(pin, 0, path, idx, visited);
+    if (!len) return;
+    u8 adc = path[len - 1];
+    bool dead = H.dead;
+    if (adc != H.in_adc) verb(H.in_adc, V_SET_STREAM, 0);
+    if (!H.on_play[H.in_pin]) verb(H.in_pin, V_SET_PINCTL, 0);   /* o pino velho deixa de entrar */
+    setup_capture_path(path, idx, len);
+    if (adc != H.in_adc) {
+        verb4(adc, V4_SET_FMT, H.in_mono ? FMT_48K_16_1 : FMT_48K_16_2);
+        verb(adc, V_SET_STREAM, (STREAM_TAG_IN << 4));
+    }
+    if (H.dead && !dead) { H.dead = false; kprintf("HDA: troca de entrada falhou (codec não respondeu)\n"); return; }
+    H.in_pin = pin;
+    H.in_adc = adc;
+    H.in_name = input_label(H.w[pin].cfg);
+    kprintf("HDA: entrada -> %s (pino 0x%02x, ADC 0x%02x)\n", H.in_name, pin, adc);
+}
+
+static void jack_poll(void) {
+    if (H.jack_off || (!H.jack_out && !H.jack_in)) return;
+    u64 now = timer_ticks();
+    if (H.jack_last && now - H.jack_last < JACK_POLL_MS) return;
+    H.jack_last = now ? now : 1;
+    bool fail = false, changed = false;
+    for (int i = 0; i < H.noutpins; i++) {
+        if (!H.out_jack[i]) continue;
+        int r = jack_read(H.outpins[i]);
+        if (r < 0) { fail = true; continue; }
+        bool here = r == 1;
+        if (here != H.out_raw[i]) { H.out_raw[i] = here; continue; }   /* mudou agora: espera a próxima consulta */
+        if (here != H.out_here[i]) { H.out_here[i] = here; changed = true; }
+    }
+    if (changed) out_apply();
+    if (H.jack_in && H.in_running) {
+        int best = -1, br = -1000;
+        for (int i = 0; i < H.in_ncand; i++) {
+            int r = pin_in_rank(H.in_cand[i]);
+            if (r > br) { br = r; best = H.in_cand[i]; }
+        }
+        if (best < 0 || best == H.in_pin) H.in_next = 0;
+        else if (H.in_next != best) H.in_next = (u8)best;              /* confirma na próxima */
+        else { H.in_next = 0; capture_switch((u8)best); }
+    }
+    if (fail && ++H.jack_fail >= 3) {
+        H.jack_off = true;
+        kprintf("HDA: detecção dos jacks desligada (o codec não responde ao pin sense)\n");
+    } else if (!fail) H.jack_fail = 0;
 }
 
 /* ---------------------------------------------------------------- stream de saída */
@@ -1006,6 +1097,7 @@ void hda_pm_register(void);
 void hda_service(void) {
     if (g_hdmi_primary) { hdmi_audio_service(); return; }
     if (!H.running) return;
+    jack_poll();
     capture_service();
     u32 sd = H.sd;
     u8 st = r8(sd + SD_STS);
@@ -1055,7 +1147,7 @@ void hda_service(void) {
         H.wpos = (H.wpos + n) & RING_MASK;
         todo -= n;
     }
-    __asm__ volatile("sfence" ::: "memory");
+    HDA_FENCE("sfence");
     /* HDMI: só os quadros que o mixer não toca mais (antes de play + LATE_GAP) */
     u32 fin = (play + LATE_GAP) & RING_MASK;
     if (((fin - play) & RING_MASK) > ((H.wpos - play) & RING_MASK)) fin = H.wpos;
@@ -1139,6 +1231,9 @@ static bool probe_controller(pci_dev_t *d) {
 }
 
 bool hda_input_available(void) { return H.in_running; }
+/* saída que está tocando: HDA_PORT_* (0 alto-falantes internos, 1 fones, 2 linha, 3 HDMI/DP, 4 alto-falantes externos, 5 outra) */
+int hda_output_port(void) { return g_hdmi_primary ? HDA_PORT_HDMI : H.running && H.port >= 0 ? H.port : HDA_PORT_OUTRA; }
+const char *hda_output_port_name(void) { return port_names[hda_output_port()]; }
 const char *hda_input_name(void) { return H.in_name ? H.in_name : "Nenhuma entrada"; }
 
 bool hda_probe(char *name, usize n) {

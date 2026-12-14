@@ -681,8 +681,16 @@ def smoke(mos, nome, argv):
                           and not j.get("aba_oculta") and not j.get("fechando")), None)
                 if not w:
                     time.sleep(0.05)
+            if not w:                          # o app pode ter delegado a outro (ex.: abrir o navegador de arquivos)
+                w = next((j for j in _janelas_novas(mos, antes) if not j.get("aba_oculta")), None)
+                if w:
+                    item["delegou"] = w["exec"]
             if not w:
-                item["resultado"] = "sem-janela"
+                # sem janela nenhuma: se o app já terminou sozinho (barra de ferramenta, só uma notificação), é um
+                # utilitário sem janela, não uma falha; se continua rodando sem janela, é "sem-janela"
+                rod = next((x for x in (mos.cmd("apps").get("apps") or []) if x["exec"] == a["exec"]), {})
+                item["resultado"] = "sem-janela" if rod.get("rodando") else "ok-sem-janela"
+                mos.cmd("tecla esc")           # fecha uma barra ou um painel que tenha ficado na tela
             else:
                 item.update(resultado="ok", janela=w["id"], titulo=w["titulo"], abriu_s=round(time.time() - t0, 2))
                 mos.ocioso()
@@ -694,6 +702,8 @@ def smoke(mos, nome, argv):
                     item.update(resultado="sem-pintura", erro=ax.get("erro"))
                 if o.capturas:
                     captura(nome, os.path.join(o.capturas, f"{a['exec']}.png"), w["id"], mos)
+            if item.get("delegou"):
+                mos.cmd(f"sair {w['id']}")
             mos.cmd(f"sair {a['exec']}")
             sumiu = mos.esperar(app=a["exec"], sumir=True, timeout=3)
             if not sumiu.get("ok"):
@@ -720,8 +730,9 @@ def smoke(mos, nome, argv):
     cont = {}
     for i in res:
         cont[i["resultado"]] = cont.get(i["resultado"], 0) + 1
-    return {"ok": cont.get("ok", 0) == len(res), "total": len(res), "placar": cont, "s": round(time.time() - t_ini, 1),
-            "problemas": [i for i in res if i["resultado"] != "ok"], "apps": res}
+    bons = ("ok", "ok-sem-janela")
+    return {"ok": all(i["resultado"] in bons for i in res), "total": len(res), "placar": cont,
+            "s": round(time.time() - t_ini, 1), "problemas": [i for i in res if i["resultado"] not in bons], "apps": res}
 
 
 FALHAS_DYLD = re.compile(r"dyld|s[ií]mbolo|symbol not found|Library not loaded|n[aã]o resolvid", re.I)
@@ -820,6 +831,8 @@ def _args_recarregar(argv, prog):
     p.add_argument("--app", help="exec, nome ou caminho do app a fechar e abrir de novo")
     p.add_argument("--captura", help="PNG da janela nova")
     p.add_argument("--timeout", type=float, default=30)
+    if prog == "recarregar":
+        p.add_argument("--kernel", action="store_true", help="mudou kernel/**: build-rapido e boot a frio (~11 s)")
     if prog == "vigiar":
         p.add_argument("--fontes", action="append", default=[], metavar="CAMINHO",
                        help="arquivo ou pasta a observar (repita); kernel/ muda o kernel: reinício a frio da VM")
@@ -976,7 +989,8 @@ def passo(mos, nome, argv):
     if c == "ocioso":
         return {"ok": mos.ocioso()}
     if c == "recarregar":
-        return recarregar(mos, nome, _args_recarregar(argv[1:], "recarregar"))
+        o = _args_recarregar(argv[1:], "recarregar")
+        return recarregar(mos, nome, o, kernel=o.kernel)
     if c == "vigiar":
         return vigiar(mos, nome, _args_recarregar(argv[1:], "vigiar"))
     if c == "enviar":

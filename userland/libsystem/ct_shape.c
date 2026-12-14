@@ -454,3 +454,23 @@ int cts_kern(const cts_font_t *f, unsigned script, const unsigned short *g, long
     }
     return kern_old(f, g, n, dx);
 }
+
+int cts_line(const cts_font_t *f, unsigned script, int liga, unsigned short *g, long n, const unsigned char *kern_off, int *dx) {
+    static const unsigned feats[] = {CTS_TAG('c', 'c', 'm', 'p'), CTS_TAG('l', 'o', 'c', 'l'), CTS_TAG('r', 'l', 'i', 'g'),
+                                     CTS_TAG('c', 'a', 'l', 't'), CTS_TAG('r', 'c', 'l', 't'), CTS_TAG('l', 'i', 'g', 'a'),
+                                     CTS_TAG('c', 'l', 'i', 'g'), CTS_TAG('d', 'l', 'i', 'g')};
+    int nf = liga <= 0 ? 5 : liga == 1 ? 7 : 8, ch = 0;
+    if (!f || !g || !dx || n <= 0) return 0;
+    if (f->gsub && cts_substitute(f, script, feats, nf, g, n)) ch = 1;
+    if ((f->gpos || f->kern) && cts_kern(f, script, g, n, dx)) {
+        for (long i = 0; i < n; i++) {
+            if (!dx[i]) continue;
+            if (g[i] == CTS_DELETED) { dx[i] = 0; continue; }
+            long j = i + 1;
+            while (j < n && g[j] == CTS_DELETED) j++;
+            if (kern_off && (kern_off[i] || (j < n && kern_off[j]))) { dx[i] = 0; continue; }
+            ch = 1;
+        }
+    }
+    return ch;
+}

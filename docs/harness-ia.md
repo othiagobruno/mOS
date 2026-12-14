@@ -137,6 +137,44 @@ pelo `ui_t`: deles o `ax` só pega o texto que chega ao `text_draw_n` do kernel.
 | `smoke [--apps a,b] [--pular a,b] [--timeout S] [--capturas DIR]` | abre cada app do registro que não está rodando, espera a janela nova, faz o `ax`, procura `appguard`/pânico/`SIGSEGV` no serial que entrou nesse intervalo e fecha (força se precisar). Uma linha por app no stderr; no fim, o placar |
 | `smoke --terceiros [PASTA] ...` | o mesmo para cada `.app` da pasta (padrão `/Volumes/MOS-APPS/Aplicativos`): abre pelo Launch Services, espera qualquer janela nova (timeout padrão 120 s), guarda também as linhas de `dyld`/símbolo do serial e fecha pela janela |
 | `roteiro ARQ` | um passo por linha (comandos do mOS e do harness, `dormir <ms>`, `ocioso`); para no primeiro que falha |
+| `enviar LOCAL /CAMINHO` | manda um arquivo do host para a VM de pé, sem reboot: grava no disco de troca (`drop.raw`, NVMe só leitura, ignorado pelo `savevm`) e o mOS lê, confere o FNV-1a e grava com `vfs_write_file`. Sem o disco, cai para a COM2 em base64 (~110 KiB/s) |
+| `recarregar [--build CMD] [--enviar L:/R ...] [--app A] [--captura PNG] [--kernel]` | um ciclo de hot reload: roda o build do host, manda os arquivos, fecha a janela do app (a da última recarga, ou a do exec/nome), abre de novo, espera a janela nova e captura. `--kernel`: `build-rapido.sh` na `build/frentes/<nome>` e boot a frio, porque o kernel não troca a quente |
+| `vigiar --fontes P [--fontes P ...] [mesmas opções]` | observa arquivos e pastas (mtime a cada 0,3 s) e roda um `recarregar` a cada mudança, uma linha JSON por ciclo, até Ctrl-C. Mudou algo em `kernel/`: o ciclo vai com `--kernel` sozinho |
+
+### Hot reload
+
+O caminho normal de uma mudança em app ou framework é editar, compilar só o que mudou e mandar o binário para a VM
+que já está de pé:
+
+```bash
+tools/mosctl.py --nome minha-frente vigiar --fontes userland/apps/meuapp \
+  --build 'make -C userland/apps/meuapp' \
+  --enviar build/meuapp/MeuApp:/Aplicativos/MeuApp.app/Contents/MacOS/MeuApp \
+  --app /Aplicativos/MeuApp.app --captura /tmp/meuapp.png
+```
+
+No MCP: `mos_enviar` e `mos_recarregar` (o `vigiar` é um laço e fica só na linha de comando).
+
+### Imagem e snapshot por frente
+
+Cada `--nome` tem a sua imagem (`build/harness/_img/<nome>/mOS.img`) e o seu snapshot ao lado. Uma sessão que roda
+`preparar` não apaga mais o snapshot de outra. O `tools/build-rapido.sh --out build/frentes/<frente>` já chama o
+`preparar --nome <frente>` (o nome vem da pasta, ou de `MOS_HARNESS_NOME`); depois, `snapshot` e `boot` com o mesmo nome.
+
+### O hook que obriga o harness
+
+O `.claude/settings.json` do projeto liga o `tools/hooks/harness-guard.py` antes de todo comando Bash das sessões do
+Claude Code. Ele recusa, com o caminho certo na mensagem:
+
+- QEMU direto (`qemu-system-*`, `tools/qemu-mac.sh`, `run.ps1`): use `mosctl.py boot`. Escape para depurar o próprio
+  harness: `MOS_HARNESS_LIVRE=1` no comando.
+- `qmp-passos.py` e `abrir-app-vm.sh`: substituídos pelo `mosctl.py`.
+- Build completo (`tools/build-mac.sh`, `tools/build.sh`, `build.ps1`) sem `MOS_BUILD_COMPLETO=1` no comando: o recado
+  aponta o `build-rapido.sh` e o `recarregar`. Com a variável, passa, desde que nenhum outro build completo esteja
+  rodando na máquina; havendo um, recusa sempre e mostra o pid.
+
+O hook olha só o programa de cada comando simples e pula o corpo dos heredocs: `grep ... tools/qemu-mac.sh`,
+`cat tools/build.sh` e `git add` passam. Os casos ficam em `tools/hooks/harness_guard_test.sh`.
 
 ### Exemplo de roteiro
 
@@ -190,6 +228,15 @@ m.ocioso()
 ```
 
 ## O que foi medido
+
+**Fase 5** (2026-12-14, mesmo Mac, QEMU/TCG, VM enxuta de 2 núcleos e 512 MiB, kernel desta rodada pelo
+`build-rapido.sh`): `enviar` pelo disco de troca levou 0,01 s para 100 KB, 0,15 s para 2 MB e 1,49 s para 20 MB
+(~13 MB/s), com o FNV-1a conferido do lado do mOS; pela COM2, ~110 KiB/s. `recarregar --app calculadora --captura`
+fechou e reabriu a Calculadora em 0,26 s (0,02 s até a janela nova); com `--enviar` de 2 MB, 0,16 s. Pelo MCP,
+`mos_recarregar` com envio e captura respondeu em 0,26 s com o PNG. Com mudança no kernel, o ciclo deu 10,8 s: 1,6 s de
+`build-rapido`, 9,1 s de boot a frio e 0,14 s até a janela. O `vigiar` não foi medido num ciclo de edição real, só
+os ciclos acima chamados direto. O hook barrou `abrir-app-vm.sh` numa sessão do Claude Code, os 20 casos de
+`harness_guard_test.sh` deram o esperado, e ele recusou um build completo porque o da coordenação estava rodando.
 
 **Fase 4** (2026-12-14, mesmo Mac, QEMU/TCG, kernel compilado sozinho sobre o `build/esp` de 12-13): pelo servidor MCP,
 `mos_tocar` em `9`, `×`, `9`, `=` na Calculadora achou os quatro botões pelo rótulo e o `mos_ax` seguinte leu `9×9` e

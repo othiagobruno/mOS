@@ -114,6 +114,7 @@ static inline void x_cmov(xb *b, int w, int cc, int dst, xo src) { xop2(b, XW(w)
 static inline void x_setcc(xb *b, int cc, int r) { xop2(b, XF_BYTE, 0x90 + cc, 0, XR(r)); }
 static inline void x_bswap(xb *b, int w, int r) { if (w || (r & 8)) xe8(b, 0x40 | (w ? 8 : 0) | ((r & 8) ? 1 : 0)); xe8(b, 0x0F); xe8(b, 0xC8 + (r & 7)); }
 static inline void x_lzcnt(xb *b, int w, int dst, xo src) { xop2(b, XW(w) | XF_F3, 0xBD, dst, src); }
+static inline void x_bsr(xb *b, int w, int dst, xo src) { xop2(b, XW(w), 0xBD, dst, src); }
 static inline void x_tzcnt(xb *b, int w, int dst, xo src) { xop2(b, XW(w) | XF_F3, 0xBC, dst, src); }
 static inline void x_xchg_mr(xb *b, int w, xo m, int r) { xop1(b, XW(w), 0x87, r, m); }
 static inline void x_xchg8_mr(xb *b, xo m, int r) { xop1(b, XF_BYTE, 0x86, r, m); }

@@ -1,7 +1,7 @@
 /*
  * mOS — Bluetooth Low Energy (central): varredura, conexão, pareamento SMP (legado e LE Secure
  * Connections, "Just Works" ou passkey), cliente GATT e HID sobre GATT (HOGP) para mouses e teclados BLE
- * (ex.: Logitech MX). Até MAXC enlaces ao mesmo tempo (teclado + mouse).
+ * (ex.: Logitech MX). Até MAXC enlaces ao mesmo tempo (teclado + mouse e os canais ATT crus dos apps).
  *
  * Fluxo: varre -> conecta -> (vínculo salvo? cifra com a LTK : pareia, cifra com a STK/LTK)
  *        -> MTU -> acha o serviço HID (0x1812) -> lê o Report Map -> liga as notificações dos
@@ -56,7 +56,6 @@ static bt_le_dev_t devs[MAX_DEVS];
 static int ndevs;
 static bool scanning, ready;
 static bool advertising;          /* CBPeripheralManager anunciando: a próxima conexão de entrada vira canal ATT cru */
-static bool periph_role;          /* o enlace cru atual é como periférico (o central é o outro lado) */
 static u64 auto_until;            /* janela de pareamento automático */
 static u8 my_addr[6];
 static char last_err[96];
@@ -96,14 +95,13 @@ typedef struct {
     bool has_mouse, has_kbd;
     u16 mouse_handle, kbd_handle;
     u64 t;
-    bool raw;               /* conexão do CoreBluetooth: sem HID, o GATT fica no app (DEV_BT_*) */
+    u8 raw;                 /* conexão do CoreBluetooth (índice em rawl + 1): sem HID, o GATT fica no app (DEV_BT_*) */
     char err[96];
 } conn_t;
 static conn_t conns[MAXC];
 static conn_t *c = &conns[0];     /* enlace do evento/pacote sendo tratado */
-static conn_t *rawc;              /* enlace do canal ATT cru (CoreBluetooth), se houver */
 static int want_dev = -1;         /* conexão pedida enquanto a reconexão em segundo plano é cancelada */
-static bool want_raw;
+static int want_raw;              /* ... e o canal cru dela (índice em rawl + 1; 0 = enlace do HID) */
 static u64 bg_next;
 
 static conn_t *conn_by_handle(u16 h) {
@@ -124,18 +122,53 @@ static bool conn_has_addr(const u8 *a) {
     return false;
 }
 
-/* ---- canal ATT cru do CoreBluetooth (DEV_BT_* do GUI_DEVICE): PDUs recebidas esperando o app */
-#define RAWQ 48
-static u8 raw_pdu[RAWQ][260];
-static u16 raw_len[RAWQ];
-static int raw_rh, raw_rt;
-static bool raw_failed, raw_gone;
-static void raw_push(const u8 *p, int n) {
-    int nx = (raw_rh + 1) % RAWQ;
-    if (nx == raw_rt || n <= 0 || n > 260) return;
-    memcpy(raw_pdu[raw_rh], p, (usize)n);
-    raw_len[raw_rh] = (u16)n;
-    raw_rh = nx;
+/* ---- canais ATT crus do CoreBluetooth (DEV_BT_* do GUI_DEVICE): um por enlace de app, até MAXC ao mesmo tempo.
+ * O id que o app recebe é o índice em rawl. A vaga vive até o app ler o fim (ATT_RECV < 0) ou pedir o
+ * DEV_BT_DISCONNECT; a de um processo que saiu é desconectada e liberada pelo bt_stack_poll. */
+#define RAWQ 32
+typedef struct {
+    bool used;                  /* vaga reservada (por um app ou por uma conexão de entrada) */
+    bool periph;                /* papel periférico: um central conectou no nosso anúncio */
+    bool claimed;               /* conexão de entrada já entregue a um app (DEV_BT_LINK com BT_LINK_ACCEPT) */
+    bool failed, gone;          /* a conexão falhou / caiu */
+    bool closing;               /* o app desistiu: a vaga se libera quando o enlace terminar */
+    int pid;                    /* processo dono (0 = conexão de entrada ainda sem dono) */
+    conn_t *c;                  /* o enlace, enquanto existe */
+    char err[64];
+    int rh, rt;
+    u16 len[RAWQ];
+    u8 pdu[RAWQ][260];
+} rawlink_t;
+static rawlink_t rawl[MAXC];
+static rawlink_t *raw_of(const conn_t *x) { return x && x->raw && x->raw <= MAXC ? &rawl[x->raw - 1] : NULL; }
+static void raw_free(rawlink_t *r) { r->used = false; r->c = NULL; r->rh = r->rt = 0; }
+static void raw_push(rawlink_t *r, const u8 *p, int n) {
+    if (!r) return;
+    int nx = (r->rh + 1) % RAWQ;
+    if (nx == r->rt || n <= 0 || n > 260) return;
+    memcpy(r->pdu[r->rh], p, (usize)n);
+    r->len[r->rh] = (u16)n;
+    r->rh = nx;
+}
+/* o enlace de um canal cru acabou (falha na conexão ou queda) */
+static void raw_end(conn_t *x, bool failed, const char *why) {
+    rawlink_t *r = raw_of(x);
+    if (!r) return;
+    if (failed) r->failed = true; else r->gone = true;
+    if (why && why[0]) { usize k = 0; for (; why[k] && k + 1 < sizeof r->err; k++) r->err[k] = why[k]; r->err[k] = 0; }
+    r->c = NULL;
+    if (r->closing) raw_free(r);
+}
+static void raw_reap(void);
+static int raw_alloc(int pid) {
+    for (int i = 0; i < MAXC; i++)
+        if (!rawl[i].used) {
+            memset(&rawl[i], 0, sizeof rawl[i] - sizeof rawl[i].pdu - sizeof rawl[i].len);
+            rawl[i].used = true;
+            rawl[i].pid = pid;
+            return i;
+        }
+    return -1;
 }
 
 /* ---- fila de eventos/ACL recebidos nos callbacks */
@@ -368,7 +401,7 @@ static bool create_conn(const u8 *addr, u8 type, bool accept) {
 }
 
 /* conexão pedida (UI, pareamento automático, CoreBluetooth): cancela a reconexão em segundo plano se preciso */
-static bool request_conn(int i, bool raw) {
+static bool request_conn(int i, int raw) {
     conn_t *pend = conn_pending();
     if (pend && !pend->bg) return false;
     if (!conn_free() && !pend) return false;
@@ -379,8 +412,8 @@ static bool request_conn(int i, bool raw) {
         return true;
     }
     if (!create_conn(devs[i].addr, devs[i].type, false)) return false;
-    c->raw = raw;
-    if (raw) rawc = c;
+    c->raw = (u8)raw;
+    if (raw) rawl[raw - 1].c = c;
     return true;
 }
 
@@ -847,15 +880,18 @@ static void conn_complete(const u8 *p) {
     if (p[0]) {
         bool cancelled = p[0] == 0x02 && n->bg;
         if (!cancelled) { char m[64]; snprintf(m, sizeof m, "falha ao conectar (HCI 0x%02x)", p[0]); fail(m); }
-        if (n->raw) { raw_failed = true; rawc = NULL; }
+        if (n->raw) raw_end(n, true, last_err);
         memset(n, 0, sizeof *n);
         return;
     }
     if (periph) {                                    /* papel periférico: um central conectou no nosso anúncio */
         advertising = false;                         /* o controlador para de anunciar ao conectar */
+        int li = raw_alloc(0);
+        if (li < 0) { u8 q[3]; put16(q, le16(p + 1) & 0x0FFF); q[2] = 0x13; bt_hci_cmd(0x0406, q, 3, 1000); return; }
         memset(n, 0, sizeof *n);
-        n->raw = true; periph_role = true; rawc = n;
-        raw_failed = raw_gone = false; raw_rh = raw_rt = 0;
+        n->raw = (u8)(li + 1);
+        rawl[li].c = n;
+        rawl[li].periph = true;
     }
     n->type = p[4] & 1;                              /* 2/3 (evento melhorado): identidade resolvida pelo controlador */
     memcpy(n->addr, p + 5, 6);                       /* pela lista de aceitação, o endereço só vem aqui */
@@ -870,7 +906,7 @@ static void conn_complete(const u8 *p) {
     char a[18];
     addr_str(n->addr, a);
     kprintf("ble: conectado a %s (handle %u)\n", a, n->handle);
-    if (n->raw) { n->st = C_READY; raw_rh = raw_rt = 0; kprintf("ble: canal ATT do app pronto\n"); return; }
+    if (n->raw) { n->st = C_READY; kprintf("ble: canal ATT do app pronto (link %d)\n", n->raw - 1); return; }
     n->st = C_PAIRING;
     n->bonded = bond_load(n->addr);
     if (n->bonded) start_encryption(n->ltk, n->rand, n->ediv);
@@ -905,7 +941,7 @@ static void handle_event(const u8 *ev, int len) {
         conn_t *x = conn_by_handle(le16(ev + 3));
         if (!x) return;
         kprintf("ble: desconectado (motivo 0x%02x)\n", ev[5]);
-        if (x->raw) { raw_gone = true; periph_role = false; rawc = NULL; }
+        if (x->raw) raw_end(x, false, "o periférico desconectou");
         memset(x, 0, sizeof *x);
         bg_next = 0;                                                /* vinculado volta pela lista de aceitação */
     }
@@ -919,7 +955,7 @@ static void handle_acl(const u8 *a, int len) {
     if (8 + l2len > len) return;
     c = x;
     if (cid == CID_SMP) smp_rx(a + 8, l2len);
-    else if (cid == CID_ATT && c->raw) raw_push(a + 8, l2len);
+    else if (cid == CID_ATT && c->raw) raw_push(raw_of(c), a + 8, l2len);
     else if (cid == CID_ATT) att_rx(a + 8, l2len);
 }
 
@@ -941,12 +977,13 @@ void bt_stack_poll(void) {
     /* conexão pedida enquanto a reconexão em segundo plano era cancelada */
     if (want_dev >= 0 && !conn_pending()) {
         int i = want_dev;
-        bool raw = want_raw;
+        int raw = want_raw;
         want_dev = -1;
-        want_raw = false;
-        if (i < ndevs && create_conn(devs[i].addr, devs[i].type, false)) { c->raw = raw; if (raw) rawc = c; }
-        else if (raw) raw_failed = true;
+        want_raw = 0;
+        if (i < ndevs && create_conn(devs[i].addr, devs[i].type, false)) { c->raw = (u8)raw; if (raw) rawl[raw - 1].c = c; }
+        else if (raw) { rawlink_t *r = &rawl[raw - 1]; r->failed = true; if (r->closing) raw_free(r); }
     }
+    raw_reap();
     /* pareamento automático: cada mouse/teclado em modo de pareamento ainda sem vínculo */
     if (auto_until) {
         if (!conn_pending() && want_dev < 0)
@@ -986,8 +1023,9 @@ void bt_stack_init(void) {
     irk_load_all();
     memset(conns, 0, sizeof conns);
     c = &conns[0];
-    rawc = NULL;
+    memset(rawl, 0, sizeof rawl);
     want_dev = -1;
+    want_raw = 0;
     ready = true;
     classic_init();                                            /* SSP, EIR, reconexão de fones/teclados */
     char a[18];
@@ -1009,13 +1047,47 @@ void bt_stack_init(void) {
 #include "proc.h"
 #include "syscall.h"
 #include "../include/compat_gui.h"
-static bool raw_send(const u8 *pdu, u16 len) {
+static bool raw_send(conn_t *x, const u8 *pdu, u16 len) {
     u8 b[264];
-    if (!rawc || len + 4 > (int)sizeof b) return false;
+    if (!x || len + 4 > (int)sizeof b) return false;
     put16(b, len);
     put16(b + 2, CID_ATT);
     memcpy(b + 4, pdu, len);
-    return bt_acl_send(rawc->handle, b, (u16)(len + 4));
+    return bt_acl_send(x->handle, b, (u16)(len + 4));
+}
+/* o app desiste do link: derruba o enlace (a vaga se libera no fim dele) ou libera na hora */
+static void raw_close(int li) {
+    rawlink_t *r = &rawl[li];
+    if (!r->used) return;
+    if (want_raw == li + 1) { want_raw = 0; want_dev = -1; raw_free(r); return; }
+    if (r->c && r->c->st > C_CONNECTING) {
+        if (!r->closing) { u8 q[3]; put16(q, r->c->handle); q[2] = 0x13; bt_hci_cmd(0x0406, q, 3, 1000); }
+        r->closing = true;
+        return;
+    }
+    if (r->c && r->c->st == C_CONNECTING) { if (!r->closing) bt_hci_cmd(0x200E, NULL, 0, 1000); r->closing = true; return; }
+    raw_free(r);
+}
+/* links de processos que já saíram (o bluetoothd do macOS também derruba as conexões de um app que morre) */
+static void raw_reap(void) {
+    static u64 next;
+    if (timer_ticks() < next) return;
+    next = timer_ticks() + 1000;
+    for (int i = 0; i < MAXC; i++)
+        if (rawl[i].used && rawl[i].pid && !proc_alive(rawl[i].pid)) raw_close(i);
+}
+static rawlink_t *raw_link(process_t *p, u64 li) {
+    if (li >= MAXC || !rawl[li].used) return NULL;
+    if (rawl[li].pid && p && rawl[li].pid != p->pid) return NULL;     /* o link é de outro processo */
+    return &rawl[li];
+}
+static void link_info(int li, gui_bt_link_t *o) {
+    rawlink_t *r = &rawl[li];
+    o->state = r->c ? (r->c->st == C_READY ? 2 : 1) : want_raw == li + 1 ? 1 : r->failed ? 3 : 0;
+    o->role = r->periph ? 1 : 0;
+    o->mtu = r->c && r->c->mtu ? r->c->mtu : 23;
+    if (r->c) addr_str(r->c->addr, o->addr);
+    snprintf(o->err, sizeof o->err, "%s", r->c && r->c->err[0] ? r->c->err : r->err[0] ? r->err : last_err);
 }
 i64 bt_user_syscall(process_t *p, u64 op, u64 b, u64 cc, u64 d) {
     switch (op) {
@@ -1034,19 +1106,24 @@ i64 bt_user_syscall(process_t *p, u64 op, u64 b, u64 cc, u64 d) {
         o.rssi = v->rssi; o.hid = v->hid; o.connectable = 1;
         return uvm_copy_out(p, cc, &o, sizeof o) ? 1 : -MOS_EFAULT;
     }
-    case DEV_BT_CONNECT:
-        if (!ready || (int)b >= ndevs || rawc || want_raw || conn_has_addr(devs[b].addr)) return -MOS_EINVAL;
+    case DEV_BT_CONNECT: {
+        /* b = índice da varredura. Devolve o id do link (0..MAXC-1): os outros DEV_BT_* recebem esse id */
+        if (!ready || (int)b >= ndevs || want_raw || conn_has_addr(devs[b].addr)) return -MOS_EINVAL;
+        raw_reap();
+        int li = raw_alloc(p ? p->pid : 0);
+        if (li < 0) return -MOS_EBUSY;
         if (scanning) bt_le_scan(false);
         last_err[0] = 0;
-        raw_failed = raw_gone = false;
-        raw_rh = raw_rt = 0;
-        if (!request_conn((int)b, true)) { raw_failed = true; return -MOS_EINVAL; }
-        return 0;
+        if (!request_conn((int)b, li + 1)) { raw_free(&rawl[li]); return -MOS_EINVAL; }
+        return li;                               /* sem enlace ainda: want_raw espera o cancelamento da reconexão em segundo plano */
+    }
     case DEV_BT_ADVERTISE: {
         /* b = dados do anúncio (AD structures, até 31 bytes), cc = tamanho, d = ligar */
         if (!ready) return -MOS_EINVAL;
         if (!d) { u8 off = 0; bt_hci_cmd(0x200A, &off, 1, 1000); advertising = false; return 0; }
-        if (cc > 31 || rawc || !conn_free()) return -MOS_EINVAL;
+        bool vaga = false;
+        for (int i = 0; i < MAXC; i++) if (!rawl[i].used) vaga = true;
+        if (cc > 31 || !vaga || !conn_free()) return -MOS_EINVAL;
         u8 ad[32] = {0};
         ad[0] = (u8)cc;
         if (cc && !uvm_copy_in(p, ad + 1, b, cc)) return -MOS_EFAULT;
@@ -1061,39 +1138,60 @@ i64 bt_user_syscall(process_t *p, u64 op, u64 b, u64 cc, u64 d) {
         advertising = true;
         return 0;
     }
-    case DEV_BT_DISCONNECT:
-        if (rawc && rawc->st > C_CONNECTING) { u8 q[3]; put16(q, rawc->handle); q[2] = 0x13; bt_hci_cmd(0x0406, q, 3, 1000); }
-        else if (rawc && rawc->st == C_CONNECTING) { bt_hci_cmd(0x200E, NULL, 0, 1000); }
+    case DEV_BT_DISCONNECT: {                    /* b = link */
+        rawlink_t *r = raw_link(p, b);
+        if (!r) return -MOS_EINVAL;
+        raw_close((int)b);
         return 0;
-    case DEV_BT_ATT_SEND: {
-        if (!rawc || rawc->st != C_READY || cc > 256 || !cc) return -MOS_EINVAL;
+    }
+    case DEV_BT_ATT_SEND: {                      /* b = PDU, cc = bytes, d = link */
+        rawlink_t *r = raw_link(p, d);
+        if (!r || !r->c || r->c->st != C_READY || cc > 256 || !cc) return -MOS_EINVAL;
         u8 pdu[256];
         if (!uvm_copy_in(p, pdu, b, cc)) return -MOS_EFAULT;
-        return raw_send(pdu, (u16)cc) ? 0 : -MOS_EINVAL;
+        return raw_send(r->c, pdu, (u16)cc) ? 0 : -MOS_EINVAL;
     }
-    case DEV_BT_ATT_RECV: {
-        if (raw_rt == raw_rh) return (raw_gone || raw_failed) && !rawc && !want_raw ? -1 : 0;
-        u16 n = raw_len[raw_rt];
+    case DEV_BT_ATT_RECV: {                      /* b = buffer, cc = capacidade, d = link */
+        rawlink_t *r = raw_link(p, d);
+        if (!r) return -1;
+        if (r->rt == r->rh) {
+            if ((r->gone || r->failed) && !r->c && want_raw != (int)d + 1) { raw_free(r); return -1; }
+            return 0;
+        }
+        u16 n = r->len[r->rt];
         if (cc < n) return -MOS_EINVAL;
-        if (!uvm_copy_out(p, b, raw_pdu[raw_rt], n)) return -MOS_EFAULT;
-        raw_rt = (raw_rt + 1) % RAWQ;
+        if (!uvm_copy_out(p, b, r->pdu[r->rt], n)) return -MOS_EFAULT;
+        const u8 *q = r->pdu[r->rt];
+        r->rt = (r->rt + 1) % RAWQ;
         /* resposta de erro "autenticação/cifra insuficiente": pareia e o app repete o pedido */
-        if (n >= 5 && raw_pdu[(raw_rt + RAWQ - 1) % RAWQ][0] == 0x01 && rawc && rawc->st == C_READY) {
-            u8 e = raw_pdu[(raw_rt + RAWQ - 1) % RAWQ][4];
-            if (e == 0x05 || e == 0x0F) { c = rawc; if (bond_load(c->addr)) start_encryption(c->ltk, c->rand, c->ediv); else smp_start(); }
+        if (n >= 5 && q[0] == 0x01 && r->c && r->c->st == C_READY && (q[4] == 0x05 || q[4] == 0x0F)) {
+            c = r->c;
+            if (bond_load(c->addr)) start_encryption(c->ltk, c->rand, c->ediv); else smp_start();
         }
         return n;
     }
     case DEV_BT_LINK: {
+        /* b = gui_bt_link_t *, cc = link. cc = BT_LINK_ACCEPT: a próxima conexão de entrada (papel periférico)
+         * ainda sem dono passa a ser deste processo; devolve o id dela, ou -1 se não há */
         gui_bt_link_t o;
         memset(&o, 0, sizeof o);
-        o.state = rawc ? (rawc->st == C_READY ? 2 : 1) : want_raw ? 1 : raw_failed ? 3 : 0;
-        o.role = periph_role ? 1 : 0;
+        i64 ret = 0;
+        if (cc == BT_LINK_ACCEPT) {
+            ret = -1;
+            for (int i = 0; i < MAXC; i++)
+                if (rawl[i].used && rawl[i].periph && !rawl[i].claimed && rawl[i].c) {
+                    rawl[i].claimed = true;
+                    rawl[i].pid = p ? p->pid : 0;
+                    link_info(i, &o);
+                    ret = i;
+                    break;
+                }
+        } else {
+            if (!raw_link(p, cc)) return -MOS_EINVAL;
+            link_info((int)cc, &o);
+        }
         o.advertising = advertising;
-        o.mtu = rawc && rawc->mtu ? rawc->mtu : 23;
-        if (rawc) addr_str(rawc->addr, o.addr);
-        snprintf(o.err, sizeof o.err, "%s", rawc && rawc->err[0] ? rawc->err : last_err);
-        return uvm_copy_out(p, b, &o, sizeof o) ? 0 : -MOS_EFAULT;
+        return uvm_copy_out(p, b, &o, sizeof o) ? ret : -MOS_EFAULT;
     }
     }
     return -MOS_EINVAL;

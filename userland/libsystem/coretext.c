@@ -1579,6 +1579,7 @@ typedef struct {
     u8 rd;          /* run delegate: sem glifo, largura e métricas pelas callbacks */
     double rasc, rdesc;
     double lpad, rpad;  /* ruby: espaço antes do glifo e depois (já dentro de adv): overhang e ruby inline */
+    u8 lig;         /* ligadura: quantos caracteres além do primeiro o glifo cobre (os cursores dividem o avanço) */
 } ct_clus;
 typedef struct {
     id astr;
@@ -1875,6 +1876,7 @@ static void ct_bidi_text(ct_line_t *b, const u16 *text, const u8 *lv, long ntext
 static int ct_run_delegate_at(id astr, long idx, double *adv, double *asc, double *desc);
 static void ct_glyph_info_at(id astr, long idx, id font, u16 *glyph);
 static void ct_ruby_adjust(id astr, ct_clus *g, long n);
+static void ct_line_shape(id astr, ct_clus *g, long *n);
 static id ct_build_font;    /* fonte das linhas de ruby (sem texto atribuído) */
 static int ct_build(id astr, id str, ct_clus **out, long *nout, long *seen) {
     long len = str ? (long)MSG0(u64, str, "length") : 0;
@@ -1912,6 +1914,7 @@ static int ct_build(id astr, id str, ct_clus **out, long *nout, long *seen) {
         i += units;
     }
     if (fallback) objc_release(fallback);
+    ct_line_shape(astr, g, &n);
     if (astr) ct_ruby_adjust(astr, g, n);
     *out = g;
     *nout = n;
@@ -2455,6 +2458,12 @@ double CTLineGetOffsetForStringIndex(id line, long idx, double *secondary) {
             int rtl = g->level & 1;
             int inside = g->units > 1 && idx > g->idx;
             double lead = rtl ? g->adv : 0;
+            if (inside && g->lig) {
+                /* dentro de uma ligadura: o avanço se divide por igual entre os caracteres (como no macOS) */
+                double part = g->adv * (double)(idx - g->idx) / (double)g->units;
+                if (secondary) *secondary = x + (rtl ? g->adv - part : part);
+                return x + (rtl ? g->adv - part : part);
+            }
             if (secondary) *secondary = x + g->adv * 0.5;
             return x + (inside ? g->adv - lead : lead);
         }

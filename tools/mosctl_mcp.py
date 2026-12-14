@@ -63,8 +63,9 @@ def ferramenta(nome, desc, props=None, req=None):
 
 FERRAMENTAS = [
     ferramenta("mos_preparar",
-               "Monta a imagem de teste do mOS (build/harness/mOS.img) a partir de um build e apaga o snapshot antigo. "
-               "Rode depois de cada build novo.",
+               "Monta a imagem de teste da frente (build/harness/_img/<nome>/mOS.img) a partir de um build e apaga "
+               "o snapshot dela. Depois de mexer só no kernel, prefira tools/build-rapido.sh --out build/frentes/<nome> "
+               "(já chama o preparar, ~3 s).",
                {"out": {"type": "string", "description": "pasta do build (padrão: build)"}}),
     ferramenta("mos_snapshot",
                "Salva o desktop pronto (uma vez por imagem, ~25 s). Depois dele, mos_boot sobe em ~1 s.",
@@ -130,6 +131,17 @@ FERRAMENTAS = [
                 "capturas": {"type": "string", "description": "pasta para um PNG por app"},
                 "terceiros": {"type": "string", "description": "pasta de .app (ex.: /Volumes/MOS-APPS/Aplicativos) "
                               "em vez dos apps do sistema; precisa do mos_boot com o disco de apps"}}),
+    ferramenta("mos_enviar", "Manda um arquivo do host para a VM de pé, sem reboot (disco de troca, ~13 MB/s). "
+               "O caminho remoto é absoluto, ex.: /Usuarios/teste/x.dylib.",
+               {"local": {"type": "string"}, "remoto": {"type": "string"}}, ["local", "remoto"]),
+    ferramenta("mos_recarregar", "Hot reload: roda o build do host (opcional), manda os arquivos para a VM, fecha o app "
+               "e abre de novo, espera a janela e captura. Sem mudança no kernel: < 1 s. kernel=true: build-rapido "
+               "e boot a frio (~11 s).",
+               {"build": {"type": "string", "description": "comando do host, roda na raiz do repo"},
+                "enviar": {"type": "string", "description": "pares local:/remoto separados por vírgula"},
+                "app": {"type": "string", "description": "exec, nome ou caminho do app a reabrir"},
+                "kernel": {"type": "boolean", "description": "mudou kernel/**: recompila e reinicia a VM"},
+                "captura": {"type": "boolean", "description": "devolve a captura da janela nova"}}),
     ferramenta("mos_serial", "O fim do log serial da VM (procure appguard, pânico, SIGSEGV, dyld).",
                {"linhas": {"type": "integer", "description": "padrão 40"}, "grep": {"type": "string"}}),
     ferramenta("mos_roteiro", "Roda vários passos do mosctl, um por linha (abrir, esperar, clicar, tecla, texto, "
@@ -183,6 +195,27 @@ def chamar(nome_ferr, a):
             argv += ["--timeout", str(a["timeout"])]
         if a.get("terceiros"):
             argv += ["--terceiros", a["terceiros"]]
+    elif nome_ferr == "mos_enviar":
+        argv = ["enviar", a["local"], a["remoto"]]
+    elif nome_ferr == "mos_recarregar":
+        argv = ["recarregar"]
+        if a.get("build"):
+            argv += ["--build", a["build"]]
+        for par in filter(None, (a.get("enviar") or "").split(",")):
+            argv += ["--enviar", par.strip()]
+        if a.get("app"):
+            argv += ["--app", a["app"]]
+        if a.get("kernel"):
+            argv.append("--kernel")
+        if a.get("captura"):
+            os.makedirs(CAPTURAS, exist_ok=True)
+            arq = os.path.join(CAPTURAS, f"{nome}-recarga-{len(os.listdir(CAPTURAS)) + 1:04d}.png")
+            argv += ["--captura", arq]
+            r, ok = rodar(argv, nome)
+            if ok and os.path.exists(arq):
+                conteudo.append({"type": "image", "mimeType": "image/png",
+                                 "data": base64.b64encode(open(arq, "rb").read()).decode()})
+            return [{"type": "text", "text": json.dumps(r, ensure_ascii=False)}] + conteudo, not ok
     elif nome_ferr == "mos_tecla":
         argv = ["tecla", a["combo"]]
     elif nome_ferr == "mos_texto":
