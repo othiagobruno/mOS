@@ -37,6 +37,51 @@ O caminho que importa é o do **Linux** (`tools/build.sh`, o que o `build-final.
 - [ ] 6 UIKit Catalyst completo
 - [ ] 7 Apps e build final
 
+## SwiftUI: sétimo lote e primeiro teste na VM (14 dez., na main)
+
+Medido na export trie, com os pedidos de `docs/lacunas/ricardo.md`. O build foi `--from Core` no macOS, com rc=0 em
+x86_64 e em arm64. O arm64 passou com e sem o `Accessibility.swiftmodule` da arquitetura.
+
+| Framework | Nomes do SDK presentes | Pedidos pelo corpus que faltam |
+|---|---:|---:|
+| SwiftUI | 9592 / 21337 (45,0%) | 35 de 4394 (eram 40) |
+| SwiftUICore | 26796 / 46072 (58,2%) | (contados no SwiftUI) |
+
+- `EdgeInsets(_: NSDirectionalEdgeInsets)`. O struct entrou no AppKit.h do build do SwiftUI.
+- `AXChartDescriptorRepresentable` passou a usar a classe ObjC do Accessibility, e `AXCustomContent.Importance` agora é
+  o `NS_ENUM AXCustomContentImportance` de `Accessibility_mos.h`. Assim os nomes saem `__C.AX...`, como na Apple.
+  - Os remendos ficam em `ACCESSIBILITY_PATCHES`, no `tools/build-swiftui-objc.py`, e só valem quando o módulo
+    Accessibility da arquitetura já existe. Sem ele, o Core fica com os shims de antes. O build completo arm64
+    compilava o SwiftUI antes do Accessibility e caía.
+- `accessibilityCustomContent` ganhou as 24 variantes do SDK, tanto no `View` quanto no `ModifiedContent` de
+  `AccessibilityAttachmentModifier`.
+  - A entrada vai para a `customContentList` do anexo de acessibilidade, e um valor nil apaga a chave.
+  - Na Apple, uma entrada nova troca a de mesma chave. Aqui a lista só cresce, porque a chave é interna ao Core.
+- Falta 1 nome de macOS: a witness table estática de `_TransformEffect : ViewModifier`. Os outros 34 são só de UIKit.
+
+**Teste na VM (QEMU/TCG, harness `--nome swiftui`, 1 GiB).** O app de teste é
+`userland/samples-swiftui/Desenho/DesenhoApp.swift`, compilado com o swiftc do Xcode contra o MacOSX.sdk, como um app
+de terceiros. O SwiftUI, o Accessibility, o DeveloperToolsSupport e o app foram mandados a quente. A imagem saiu da
+ESP do build completo da cobertura (02:15).
+- A janela abre e desenha:
+  - `Image(size:renderer:)`: círculo com o traço de um quadrado.
+  - `withCGContext`: retângulo verde pintado pelo CGContext.
+  - O texto com `textRenderer`.
+  - Um `List($tarefas, editActions: .all)` com um `Toggle` por linha.
+- Os cliques funcionam em `Button`, `onTapGesture` e `Toggle`:
+  - O Toggle de uma linha do `List` escreve no `@State` pelo Binding da linha: "Feitas" foi de 1 para 2.
+  - Logo depois do clique, a captura ainda mostra o quadro antigo. Com 3 s de espera, sem outro evento, a tela já está
+    atualizada. É o tempo de render no TCG, não um bug.
+- Nessa ESP, todo app SwiftUI caía com SIGSEGV em `swift_getWitnessTable`:
+  - A causa: o runtime Swift x86_64 tinha saído em stub. A fatia x86_64 do `libswiftCoreGraphics` tinha 6 exports, sem
+    o `CGFloat`, contra 394 no build real. O mesmo acontecia com Darwin, Dispatch, `_Concurrency`, os, simd e outros.
+  - Segundo a coordenação, o `build-libswift-real.sh` foi trocado no meio do build. O `build.sh` agora roda os scripts
+    de uma cópia.
+  - O teste usou o runtime de `build-libswift-real.sh` do HEAD, também mandado a quente.
+- Com o SwiftUI de antes do `49477766` (Binding `@frozen`), o `Toggle(isOn: $linha)` caía em
+  `initializeWithCopy for Binding`. Com o HEAD, não cai mais.
+- Não rodou: arm64 na VM, o `beginSheet(content:)`, o `Image: Transferable` e o `#Preview`.
+
 ## SwiftUI: sexto lote (14 dez., na main)
 
 Medido na export trie (`tools/macho-alias.py`, `ler_trie`), com os pedidos de `docs/lacunas/ricardo.md`. Compilado
