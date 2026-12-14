@@ -39,6 +39,8 @@ A sessão **"Coordenação de sessões para main"** é a coordenadora. Ela divid
 
    **Os scripts de `tools/` também rodam de uma cópia** (`<out>/tools-copia`), tirada no início do build. Um commit num script no meio do build de outra sessão já não afeta esse build: ele usa a versão de quando começou. Os `.c` e `.h` de `tools/` e o resto do repositório continuam sendo lidos ao vivo, então um `.c` mudado no meio ainda pode derrubar o build: refaça. `MOS_TOOLS_COPIA=0` desliga a cópia.
 
+   **Build de conferência sem deriva:** para conferir a main enquanto outras sessões editam, rode o build numa cópia congelada de um commit, e não no checkout: `git archive HEAD | tar -x -C <seu scratchpad>/raiz`, com `.tools` e `build/cache` como links para os do checkout. Rascunhos não commitados ficam de fora, e nada muda no meio. Não é worktree: é só uma árvore de arquivos, sem git. Foi assim que o build de conferência do `7d963cba` saiu com rc=0 e 0 problemas no arm64, enquanto dois builds no checkout caíram por arquivos mudados no meio.
+
    O `build.sh` ainda copia o `libSystem.mos` para `build/libSystem.mos` e reescreve a linha do hash no `kernel/compat/libsystem_blob.S`. Isso é esperado. Commite o `libsystem_blob.S` só quando o libSystem mudou por causa do seu commit, e nunca brigue com a linha de hash de outra sessão.
 
    - **Arquivo .c novo no libSystem:** antes do commit, rode `tools/libsystem-dupcheck.sh userland/libsystem/<arquivo>.c`. Ele acusa cada símbolo global que outro arquivo já define. Vários arquivos definindo o mesmo nome param o link do libSystem para todo mundo (foi o caso do `com_err`, no e7e8f68a). Comentário e `extern` também dão alerta: confira à mão.
