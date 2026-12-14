@@ -32,7 +32,6 @@ int memcmp(const void *a, const void *b, size_t n);
 #define FCC4(a, b, c, d) ((u32)(a) << 24 | (u32)(b) << 16 | (u32)(c) << 8 | (u32)(d))
 #define ERR_UNKNOWN_FMT ((int)FCC4('!', 'f', 'm', 't'))   /* kAudioFormatUnknownFormatError */
 #define ERR_UNSUP_DATA ((int)FCC4('f', 'm', 't', '?'))    /* kAudioFormatUnsupportedDataFormatError */
-#define ERR_UNSUP_PROP ((int)FCC4('p', 'r', 'o', 'p'))    /* kAudioFormatUnsupportedPropertyError */
 #define ERR_PARAM (-50)                                   /* kAudio_ParamError */
 
 #define TAG_DESCRIPTIONS 0u
@@ -68,7 +67,6 @@ static int tab_find(u32 tag) {
     return -1;
 }
 static int is_square(u32 n) { u32 r = 0; while (r * r < n) r++; return r * r == n; }
-static u32 popcount32(u32 v) { u32 c = 0; for (; v; v &= v - 1) c++; return c; }
 
 static void ch_desc(acd_t *d, const lay_ch_t *c) {
     memset(d, 0, sizeof *d);
@@ -157,7 +155,7 @@ static int lab_eq(u32 a, u32 b) {
 }
 /* tag padrão para uma lista de canais (kAudioFormatProperty_TagForChannelLayout); 0 = nenhuma */
 static u32 tag_for_descs(const acd_t *d, u32 n) {
-    if (!n) return 0;
+    if (!n) return TAG_DISCRETE;   /* medido: lista vazia -> DiscreteInOrder|0 */
     for (u32 i = 0; i < sizeof lay_tab / sizeof *lay_tab; i++) {
         if (lay_tab[i].n != n) continue;
         u32 k = 0;
@@ -306,15 +304,26 @@ int cx_acl_format_property(u32 id, u32 ssz, const void *spec, u32 *osz, void *ou
         if (na < 0 || nb < 0) { *rc = ERR_UNKNOWN_FMT; return 1; }
         if (info) { if (osz) *osz = 4 * (u32)nb; return 1; }
         if (!out || !osz || *osz < 4 * (u32)nb) { *rc = ERR_PARAM; return 1; }
-        int mono = -1;
-        for (int k = 0; k < na; k++) if (da[k].label == LBL_MONO) { mono = k; break; }
+        /* medido: entrada de um canal vai para todas as saídas;
+         * saída de um canal vem do Center (Mono casa com Center) ou, de uma entrada estéreo, do esquerdo; os fones
+         * (301/302) casam com L/R; nenhum par (ou saída vazia) -> 'fmt?', com -1 onde não casou */
+        int achou = 0;
         for (int o = 0; o < nb; o++) {
             i32 m = -1;
-            for (int k = 0; k < na; k++) if (da[k].label == db[o].label) { m = k; break; }
-            if (m < 0 && mono >= 0 && (db[o].label == 1 || db[o].label == 2 || db[o].label == LBL_CENTER)) m = mono;   /* medido: Mono -> L e R */
+            if (na == 1) m = 0;
+            for (int k = 0; m < 0 && k < na; k++) {
+                u32 x = da[k].label, y = db[o].label;
+                if (x == 301) x = 1; else if (x == 302) x = 2;
+                if (y == 301) y = 1; else if (y == 302) y = 2;
+                if (lab_eq(x, y)) m = k;
+            }
+            if (m < 0 && nb == 1 && na == 2 && ((da[0].label == 1 && da[1].label == 2) || (da[0].label == 2 && da[1].label == 1)))
+                m = da[0].label == 1 ? 0 : 1;   /* estéreo -> um canal: o esquerdo */
+            if (m >= 0) achou = 1;
             ((i32 *)out)[o] = m;
         }
         *osz = 4 * (u32)nb;
+        if (!achou && na != 1) *rc = ERR_UNSUP_DATA;   /* entrada de um canal nunca falha, nem para saída vazia */
         return 1;
     }
     case FCC4('v', 'a', 'c', 'l'): {   /* ValidateChannelLayout */
@@ -328,6 +337,5 @@ int cx_acl_format_property(u32 id, u32 ssz, const void *spec, u32 *osz, void *ou
         return 1;
     }
     }
-    (void)ERR_UNSUP_PROP;
     return 0;
 }

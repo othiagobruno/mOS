@@ -609,6 +609,13 @@ cc -std=gnu11 -O1 -w -fno-builtin -I"$ROOT/userland/libsystem/kshim" -I"$ROOT/us
 cc -O1 -w -o "$OUT/audioqueue_offline_test" "$ROOT/tools/audioqueue_offline_test.c" "$OUT/aqo_ca.o" \
     "$ROOT/tools/audioconverter_host_stubs.c" -lm -lpthread
 "$OUT/audioqueue_offline_test"
+echo "==> AudioToolbox: layouts de canal (ChannelLayoutForTag/Bitmap, TagForChannelLayout, ChannelMap...; teste de host)"
+if [ "$(uname)" = Darwin ]; then   # no macOS, cada resposta é comparada com o AudioToolbox de verdade
+    cc -O1 -w -DMOS_HOST_TEST -o "$OUT/audio_layout_test" "$ROOT/tools/audio_layout_test.c" "$ROOT/userland/libsystem/audio_layout.c" -framework AudioToolbox
+else
+    cc -O1 -w -DMOS_HOST_TEST -o "$OUT/audio_layout_test" "$ROOT/tools/audio_layout_test.c" "$ROOT/userland/libsystem/audio_layout.c"
+fi
+"$OUT/audio_layout_test"
 ht "$ROOT/tools/accelerate_corpus_test.sh" ht_bash "$OUT/accelerate-corpus-test"
 echo "==> Accelerate do corpus (2 apps): vImage de rotação/composição/convolução, CVPixelBuffer e FFT complexa (teste de host)"
 ht "$ROOT/tools/accelerate_corpus2_test.sh" ht_bash "$OUT/accelerate-corpus2-test"

@@ -2668,16 +2668,23 @@ OSStatus AudioConverterGetProperty(void *c, u32 id_, u32 *sz, void *d) {
     return kAudioConverterErr_PropertyNotSupported;
 }
 
-/* ---- AudioFormat: só o necessário para LPCM */
+/* ---- AudioFormat: LPCM e, no audio_layout.c, os layouts de canal */
+/* definição fraca: no libSystem vale a do audio_layout.c; os testes de host que ligam só o coreaudio.c ficam com esta */
+__attribute__((weak)) int cx_acl_format_property(u32 id, u32 ssz, const void *spec, u32 *osz, void *out, int info, int *rc) {
+    (void)id; (void)ssz; (void)spec; (void)osz; (void)out; (void)info; (void)rc;
+    return 0;
+}
 OSStatus AudioFormatGetPropertyInfo(u32 id_, u32 sz, const void *spec, u32 *out) {
-    (void)sz; (void)spec;
+    int rc;
+    if (cx_acl_format_property(id_, sz, spec, out, 0, 1, &rc)) return rc;
     if (!out) return kAudio_ParamError;
     if (id_ == FCC('f', 'm', 't', 'i')) { *out = 40; return 0; }   /* kAudioFormatProperty_FormatInfo */
     *out = 0;
     return kAudioFormatUnsupportedDataFormatError;
 }
 OSStatus AudioFormatGetProperty(u32 id_, u32 sz, const void *spec, u32 *osz, void *out) {
-    (void)sz; (void)spec;
+    int rc;
+    if (cx_acl_format_property(id_, sz, spec, osz, out, 0, &rc)) return rc;
     if (id_ == FCC('f', 'm', 't', 'i') && out && osz && *osz >= 40) {
         asbd_t *d = out;
         if (d->mFormatID != kAudioFormatLinearPCM) return kAudioFormatUnsupportedDataFormatError;
