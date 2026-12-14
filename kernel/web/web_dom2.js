@@ -274,7 +274,7 @@
     if (offset > d.length) throw domErr('O deslocamento ' + offset + ' passa do tamanho do texto (' + d.length + ')', 'IndexSizeError');
     return d.substring(offset, offset + count);
   };
-  M['CharacterData.appendData'] = function (data) { args(arguments.length, 1, 'appendData'); this.data = this.data + String(data); };
+  M['CharacterData.appendData'] = function (data) { args(arguments.length, 1, 'appendData'); replaceData(this, this.data.length, 0, String(data)); };
   M['CharacterData.insertData'] = function (offset, data) { args(arguments.length, 2, 'insertData'); replaceData(this, offset, 0, String(data)); };
   M['CharacterData.deleteData'] = function (offset, count) { args(arguments.length, 2, 'deleteData'); replaceData(this, offset, count, ''); };
   M['CharacterData.replaceData'] = function (offset, count, data) { args(arguments.length, 3, 'replaceData'); replaceData(this, offset, count, String(data)); };
@@ -286,13 +286,13 @@
     var nn = docOf(this).createTextNode(d.slice(offset)), p = this.parentNode;
     if (p) p.insertBefore(nn, this.nextSibling);
     /* Range vivos criados por aqui: os pontos que caem depois do corte vão para o nó novo (DOM 4.11, passos 7.2-7.5) */
-    liveRanges.forEach(function (s) {
+    if (p) liveRanges.forEach(function (s) {
       if (s.sc === this && s.so > offset) { s.sc = nn; s.so -= offset; }
       if (s.ec === this && s.eo > offset) { s.ec = nn; s.eo -= offset; }
       if (p && s.sc === p && s.so === index(this) + 1) s.so++;
       if (p && s.ec === p && s.eo === index(this) + 1) s.eo++;
     }, this);
-    this.data = d.slice(0, offset);
+    replaceData(this, offset, d.length - offset, '');   /* passo 8: "replace data" com o resto */
     return nn;
   };
 
