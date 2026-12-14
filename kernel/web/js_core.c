@@ -1580,17 +1580,21 @@ bool js_isctor(jsv v) {
 int js_ce_pending;
 void (*js_ce_flush)(void);
 
+jsrealm *js_nat_realm;   /* reino da nativa em execução quando difere de J.realm (NULL = o mesmo) */
+
 static jsv call_native(jsobj *fo, jsv thisv, int argc, jsv *argv, int flags) {
     if (!js_check_stack()) return JS_EXC;
     J.calldepth++;
     if (J.calldepth < JS_NFRAMES) js_frames[J.calldepth] = fo;   /* nativa: não sai no rastro, mas tira o quadro velho */
-    /* [[Realm]] da função embutida (ECMA-262 10.3.1): a nativa roda no reino dela, achado pelo Function.prototype
-       (o DOMException de doc.createElement do iframe é o do iframe) */
-    jsrealm *saved = J.realm;
+    /* reino da função embutida (o Function.prototype dela): as exceções do WebIDL nascem nele (o DOMException de
+       doc.createElement do iframe é o do iframe). J.realm continua o de quem chamou ("incumbent": a origem do
+       postMessage, o documento do new) */
+    jsrealm *saved = js_nat_realm;
+    js_nat_realm = NULL;
     if (J.realms && J.realms->next && fo->proto && (!J.realm || fo->proto != J.realm->p_function))
-        for (jsrealm *rr = J.realms; rr; rr = rr->next) if (rr->p_function == fo->proto) { J.realm = rr; break; }
+        for (jsrealm *rr = J.realms; rr; rr = rr->next) if (rr->p_function == fo->proto) { js_nat_realm = rr; break; }
     jsv r = fo->u.nat.fn(thisv, argc, argv, fo, flags);
-    J.realm = saved;
+    js_nat_realm = saved;
     J.calldepth--;
     if (js_ce_pending && r != JS_EXC && js_ce_flush) js_ce_flush();
     return r;

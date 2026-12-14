@@ -37,7 +37,8 @@ static int dom_code(const char *name) {
 }
 
 jsv js_throw_dom(const char *name, const char *msg) {
-    jsobj *e = js_newobj(J.realm->p_domexc ? J.realm->p_domexc : J.realm->p_err[E_ERROR]);
+    jsrealm *R = js_nat_realm ? js_nat_realm : J.realm;   /* o DOMException é do reino do método (WebIDL) */
+    jsobj *e = js_newobj(R->p_domexc ? R->p_domexc : R->p_err[E_ERROR]);
     int code = dom_code(name);
     js_defn(e, "name", jv_str(js_strz(name)), PF_NOENUM);
     js_defn(e, "message", jv_str(js_strz(msg)), PF_NOENUM);

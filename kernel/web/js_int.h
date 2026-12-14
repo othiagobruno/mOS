@@ -455,6 +455,7 @@ bool   js_check_stack(void);                /* false = estourou (exceção lanç
 void   js_set_budget(u32 ms);
 extern void (*js_alive_hook)(void);
 extern void (*js_mem_hook)(u32 *heap_mib, u32 *free_mib);   /* memória do kernel no log da coleta; NULL fora dele */
+extern struct jsrealm *js_nat_realm;   /* js_core.c: reino da nativa em execução, se difere de J.realm */
 #ifndef JS_TASK_MS   /* o host de testes (web_host) pode compilar com um prazo maior para as baterias do WPT */
 #define JS_TASK_MS 20000  /* prazo de uma tarefa de página; enquanto o JS anda o vigia do appguard é renovado
                              (js_alive_hook), então só um laço sem fim chega aqui */
