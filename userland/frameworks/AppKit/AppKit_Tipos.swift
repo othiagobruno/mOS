@@ -627,12 +627,17 @@ public protocol NSTextSuggestionsDelegate<SuggestionItemType>: AnyObject {
     func textField(_ textField: NSTextField, provideUpdatedSuggestions responseHandler: @escaping (ItemResponse) -> Void)
     func textField(_ textField: NSTextField, textCompletionFor item: Item) -> String?
     func textField(_ textField: NSTextField, didSelect item: Item)
+    /// Requisito SPI do macOS 27 (só no .tbd, fora da interface pública): o clique no botão à direita do cabeçalho de
+    /// uma seção. Devolve se tratou o clique. O mOS não desenha esse botão e nunca chama o método.
+    func _textField(_ textField: NSTextField, didSelectTrailingHeaderButtonFor section: ItemSection) -> Bool
 }
 
 extension NSTextSuggestionsDelegate {
     /// Sem completar o texto (o padrão documentado).
     public func textField(_ textField: NSTextField, textCompletionFor item: Item) -> String? { nil }
     public func textField(_ textField: NSTextField, didSelect item: Item) {}
+    /// Por padrão o clique não é tratado.
+    public func _textField(_ textField: NSTextField, didSelectTrailingHeaderButtonFor section: ItemSection) -> Bool { false }
 }
 
 /// Duas fontes de sugestões em sequência: as seções da primeira e depois as da segunda. A resposta combinada é final

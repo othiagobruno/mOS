@@ -43,6 +43,10 @@ extension EntityIdentifier: _IntentValue {
 
 // ---------------------------------------------------------------- identificador local + estável
 
+/// uma entidade que o sistema sincroniza entre aparelhos (macOS 27): só o marcador, sem requisitos além de AppEntity.
+@available(macOS 27.0, iOS 27.0, watchOS 27.0, tvOS 27.0, visionOS 27.0, *)
+public protocol SyncableEntity: AppEntity {}
+
 /// o identificador de uma entidade que existe no aparelho (local) e num servidor (estável). Como no macOS, o texto do
 /// identificador é o do local, e dois identificadores são iguais quando o local é o mesmo
 public struct SyncableEntityIdentifier<LocalID, StableID>: Sendable

@@ -16,6 +16,7 @@ static const syscol_t k_cols[] = {
     {"secondaryLabelColor", {0, 0, 0, 0.5}, {1, 1, 1, 0.55}, 0},
     {"tertiaryLabelColor", {0, 0, 0, 0.26}, {1, 1, 1, 0.25}, 0},
     {"quaternaryLabelColor", {0, 0, 0, 0.1}, {1, 1, 1, 0.1}, 0},
+    {"quinaryLabelColor", {0, 0, 0, 0.047}, {1, 1, 1, 0.047}, 0},   /* macOS 14+: alfa 12/255, medido no macOS 27.2 */
     {"placeholderTextColor", {0, 0, 0, 0.25}, {1, 1, 1, 0.25}, 0},
     {"disabledControlTextColor", {0, 0, 0, 0.25}, {1, 1, 1, 0.25}, 0},
     {"headerTextColor", {0, 0, 0, 0.85}, {1, 1, 1, 1}, 0},

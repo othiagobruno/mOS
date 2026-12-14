@@ -231,6 +231,10 @@ typedef NS_OPTIONS(unsigned long, NSTableViewAnimationOptions) {
 @interface NSWindowController (MOSTipos)
 @property (nullable, strong) NSWindow *window;
 @end
+@interface NSColor (MOSRotulos)
+/* As cores de rótulo do sistema que o Swift do overlay usa (a tabela fica em userland/libsystem/appearance_core.c). */
+@property (class, strong, readonly, nonnull) NSColor *quinaryLabelColor __attribute__((swift_name("quinaryLabelColor")));   /* como o AppKit.apinotes */
+@end
 @interface NSColor (MOSTipos)
 + (nonnull NSColor *)colorWithWhite:(CGFloat)white alpha:(CGFloat)alpha;
 @end

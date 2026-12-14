@@ -18,6 +18,12 @@ extension NSStackView.VisibilityPriority: _AppKitKitNumericRawRepresentable {}
 // MARK: - literal de cor e recursos de catálogo
 
 extension NSColor {
+    /// O nome Swift antigo da quinaryLabelColor (o AppKit da Apple o marca obsoleto, renomeado para quinaryLabelColor).
+    @available(*, deprecated, renamed: "quinaryLabelColor")
+    public static var quinaryLabel: NSColor { .quinaryLabelColor }
+}
+
+extension NSColor {
     /// #colorLiteral(red:green:blue:alpha:), no espaço sRGB.
     public convenience init(_colorLiteralRed red: Float, green: Float, blue: Float, alpha: Float) {
         self.init(srgbRed: CGFloat(red), green: CGFloat(green), blue: CGFloat(blue), alpha: CGFloat(alpha))
