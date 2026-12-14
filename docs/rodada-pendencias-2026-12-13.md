@@ -67,8 +67,11 @@ definido duas vezes**. A verificação pelo cache do zig não serve para isso, p
   fechou no SwiftUI arm64: a frente SwiftUI estava fazendo commits durante o build, e o `build/swift` é compartilhado.
   O `verificar-imagem-arm64` contou 7 problemas, todos de frameworks que dependem do SwiftUI e ficaram sem a fatia
   arm64.
-- **QEMU/TCG** (`tools/qemu-mac.sh`), só no build integrado antes dos merges: 7 minutos de boot, desktop pronto em
-  1453 ms, DHCP de pé, um processo Mach-O rodou, sem pânico. Depois dos merges, o boot não foi repetido.
+- **QEMU/TCG** (`tools/qemu-mac.sh --sem-janela`, 6 núcleos, 4 GiB). No build integrado antes dos merges: 7 minutos de
+  boot, desktop pronto em 1453 ms, DHCP de pé, um processo Mach-O rodou, sem pânico. Na imagem da `main` depois dos
+  merges (`build/frentes/pend/mOS.img`, 13 dez., 23h40), 5 minutos: boot concluído em 524 ms, desktop pronto em
+  1589 ms, 6 de 6 núcleos, DHCP com 10.0.2.15, o `statusbar-demo` (Mach-O, pid 3) subiu e carregou o `libicucore`
+  com 0 símbolos ausentes, sem pânico no serial.
 - **Não executado**: os testes na VM (`.autoteste`), os testes de unidade do kernel (`-DMOS_UNIT_TESTS`) e qualquer
   app de terceiros. Nenhuma frente afirma que um app abre. Os placares de símbolos ausentes de cada frente são
   medições estáticas (`machocheck`/`llvm-nm`), feitas pela frente no próprio branch.
