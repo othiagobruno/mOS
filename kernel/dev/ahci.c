@@ -234,10 +234,21 @@ static bool issue(ahci_disk_t *d, u8 cmd, u64 lba, u16 count, u32 bytes, bool wr
     return issue_at(d, cmd, lba, count, d->buf_phys, bytes, write, 0, false);
 }
 
-static int irqs_enabled(void) {
-    u64 f;
-    __asm__ volatile("pushfq; popq %0" : "=r"(f));
-    return (f & 0x200) != 0;
+/* Uma trava entre núcleos para a janela de comandos (ahci_batch_*): a interrupção (num núcleo) e o wait_batch (no outro)
+ * colhiam e mexiam no mesmo estado só com o irq do núcleo local de proteção. Mesmo caso do nvme.c (27a8be59). */
+static spinlock_t io_lock;
+
+static int batch_post(ahci_disk_t *d, int tag) {
+    u64 f = spin_lock_irqsave(&io_lock);
+    int r = ahci_batch_post(&d->batch, tag);
+    spin_unlock_irqrestore(&io_lock, f);
+    return r;
+}
+
+static void batch_release(ahci_disk_t *d, int tag) {
+    u64 f = spin_lock_irqsave(&io_lock);
+    ahci_batch_release(&d->batch, tag);
+    spin_unlock_irqrestore(&io_lock, f);
 }
 
 /* Monta o slot e publica o bit. Não espera. NCQ pode acumular vários antes da campainha. */
@@ -271,7 +282,7 @@ static bool stage_at(ahci_disk_t *d, u8 cmd, u64 lba, u16 count, u64 phys, u32 b
         f[8] = (u8)(lba >> 24); f[9] = (u8)(lba >> 32); f[10] = (u8)(lba >> 40);
         f[12] = (u8)count; f[13] = (u8)(count >> 8);
     }
-    if (ahci_batch_post(&d->batch, tag)) return false;
+    if (batch_post(d, tag)) return false;
     __asm__ volatile("mfence" ::: "memory");
     if (ncq) pw(p, P_SACT, bit);
     pw(p, P_CI, bit);
@@ -286,9 +297,11 @@ static void ahci_reap(ahci_disk_t *d) {
     /* NCQ: o bit de PxCI cai quando o disco ACEITA o comando; os dados só estão no buffer quando o bit de PxSACT
      * cai (Set Device Bits). Olhar só PxCI dava a leitura por pronta antes do DMA: vinha o conteúdo anterior do
      * buffer (o FAT do persist lia lixo e o boot chegava a cair). Ativo = PxCI | PxSACT. */
+    u64 f = spin_lock_irqsave(&io_lock);
     u32 live = pr(p, P_CI);
     if (d->ncq) live |= pr(p, P_SACT);
     ahci_batch_irq(&d->batch, live);
+    spin_unlock_irqrestore(&io_lock, f);
 }
 
 static void ahci_on_irq(void) {
@@ -321,13 +334,11 @@ static bool wait_batch(ahci_disk_t *d, u32 mask) {
             recover_port(p);
             return false;
         }
-        if (d->intr) {
-            int on = irqs_enabled();
-            if (!on) sti();
-            if (!d->irq) hlt_raw();
-            d->irq = 0;
-            if (!on) cli();
-        } else __asm__ volatile("pause");
+        /* espera lendo o PxCI/PxSACT (ahci_reap acima, com a trava): sem sti nem hlt. Com sti + hlt, o timer pegava quem
+         * chamou num hlt e o escalonador cedia o núcleo a outra thread, que entrava no FAT e no page cache no meio desta
+         * leitura (o mesmo bug do nvme.c, 27a8be59). */
+        d->irq = 0;
+        __asm__ volatile("pause");
     }
 }
 
@@ -379,13 +390,13 @@ static bool rw_sectors(ahci_disk_t *d, u64 lba, u64 n, u8 *data, bool write) {
             if (!wait_batch(d, mask)) {
                 for (int i = 0; i < m; i++) {
                     if (d->ncq) ahci_tag_put(&d->tags, tags[i]);
-                    ahci_batch_release(&d->batch, tags[i]);
+                    batch_release(d, tags[i]);
                 }
                 return false;
             }
             for (int i = 0; i < m; i++) {
                 if (d->ncq) ahci_tag_put(&d->tags, tags[i]);
-                ahci_batch_release(&d->batch, tags[i]);
+                batch_release(d, tags[i]);
             }
             u64 step = 0;
             for (int i = 0; i < m; i++) step += cs[i];
@@ -441,7 +452,7 @@ static bool rw_sectors(ahci_disk_t *d, u64 lba, u64 n, u8 *data, bool write) {
         if (!wait_batch(d, mask)) {
             for (int i = 0; i < m; i++) {
                 if (d->ncq) ahci_tag_put(&d->tags, tags[i]);
-                ahci_batch_release(&d->batch, tags[i]);
+                batch_release(d, tags[i]);
             }
             return false;
         }
@@ -451,7 +462,7 @@ static bool rw_sectors(ahci_disk_t *d, u64 lba, u64 n, u8 *data, bool write) {
         }
         for (int i = 0; i < m; i++) {
             if (d->ncq) ahci_tag_put(&d->tags, tags[i]);
-            ahci_batch_release(&d->batch, tags[i]);
+            batch_release(d, tags[i]);
         }
         u64 step = 0;
         for (int i = 0; i < m; i++) step += cs[i];
