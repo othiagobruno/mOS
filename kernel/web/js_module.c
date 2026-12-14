@@ -264,7 +264,7 @@ static bool evaluate(jsobj *o, jsv *errv) {
         if (!evaluate(jv_o(m->deps->arr[i]), errv)) { fail(m, *errv); return false; }
     }
     J.interrupted = false;
-    js_set_budget(5000);
+    js_set_budget(JS_TASK_MS);
     jsv r = js_run_module(m->script, m->env);
     if (r == JS_EXC) {
         jsv e = js_catch();

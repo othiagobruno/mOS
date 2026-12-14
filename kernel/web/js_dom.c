@@ -1184,7 +1184,7 @@ static void call_handler(jsv fn, jsv thisv, jsobj *ev, bool retfalse_prevents) {
     jsv a[1] = {jv_obj(ev)};
     jsv r;
     J.interrupted = false;
-    js_set_budget(2000);
+    js_set_budget(JS_TASK_MS);
     if (js_iscallable(fn)) r = js_call(fn, thisv, 1, a);
     else if (jv_isobj(fn)) {
         jsv he = js_getk(fn, A[A_handleEvent]);
@@ -1379,10 +1379,18 @@ NATIVE(w_cleartimeout) {
     return JS_UNDEF;
 }
 
+/* Prazo das tarefas. O navegador não mata scripts lentos; aqui o limite só existe porque o app roda no núcleo sob o
+ * vigia de 10 s do appguard. Cada tarefa (script, timer, evento, microtarefa, resposta de rede) tem JS_TASK_MS; e um
+ * tique para de começar tarefas novas depois de JS_TICK_MS, para a janela continuar respondendo (numa VM em TCG o
+ * mesmo React leva dezenas de vezes mais tempo que no hardware). */
+static u64 tick_t0;
+static bool tick_busy(void) { return tick_t0 && timer_ticks() - tick_t0 > JS_TICK_MS; }
+
 static int run_timers(js_page_t *p) {
     u64 now = timer_ticks();
     int fired = 0;
     for (int round = 0; round < 64; round++) {
+        if (tick_busy()) break;   /* o resto dos timers vencidos sai no próximo tique, na mesma ordem */
         int best = -1;
         for (int i = 0; i < p->ntimers; i++)
             if (p->timers[i].live && p->timers[i].due <= now && (best < 0 || p->timers[i].due < p->timers[best].due)) best = i;
@@ -1396,7 +1404,7 @@ static int run_timers(js_page_t *p) {
         else t->live = false;
         (void)id;
         J.interrupted = false;
-        js_set_budget(2000);
+        js_set_budget(JS_TASK_MS);
         J.line = 0;
         jsv r;
         if (jv_isstr(fn)) r = js_eval_string(jv_s(fn), "setTimeout");
@@ -1465,7 +1473,7 @@ static void exec_source(js_page_t *p, const char *src, int len, const char *name
     }
     p->cur_script = n;
     p->in_script = true;
-    js_set_budget(5000);
+    js_set_budget(JS_TASK_MS);
     jsv r = js_run_script(s);
     p->in_script = false;
     p->cur_script = NULL;
@@ -1837,6 +1845,7 @@ static bool pump_scripts(js_page_t *p) {
         kfree(s->text);
         s->text = NULL;
         /* p->scripts pode ter sido realocado durante a execução */
+        if (tick_busy() && p->spos < p->nscripts) return false;   /* o próximo script fica para o próximo tique */
     }
     /* scripts type="module": adiados (defer) e executados em ordem depois dos clássicos */
     while (p->mpos < p->nscripts) {
@@ -3854,7 +3863,7 @@ static bool pump_nets(js_page_t *p) {
         memmove(&p->nets[i], &p->nets[i + 1], sizeof(jnet_t) * (usize)(p->nnets - i - 1));
         p->nnets--;
         J.interrupted = false;
-        js_set_budget(2000);
+        js_set_budget(JS_TASK_MS);
         jsobj *volatile keep = done.target;
         net_deliver(p, &done);
         (void)keep;
@@ -4488,6 +4497,7 @@ bool js_page_tick(js_page_t *p) {
     js_enter(&frame);
     jsrealm *saved = J.realm;
     J.realm = p->realm;
+    tick_t0 = timer_ticks();
     if (p->msgs) deliver_messages(p);
     if (p->spos < p->nscripts || p->mpos < p->nscripts) { if (pump_scripts(p)) maybe_load_events(p); }
     if (p->spos >= p->nscripts && p->mpos >= p->nscripts) maybe_load_events(p);   /* imagens e load da janela */
@@ -4501,6 +4511,7 @@ bool js_page_tick(js_page_t *p) {
     js_run_jobs();
     gc_maybe();
     J.realm = saved;
+    tick_t0 = 0;
     js_leave();
     bool d = p->dirty;
     p->dirty = false;
@@ -4714,7 +4725,7 @@ int js_page_eval_value(js_page_t *p, const char *code, int len, sbuf_t *out) {
         type = JS_WK_EXCEPTION;
     } else {
         p->in_script = true;
-        js_set_budget(5000);
+        js_set_budget(JS_TASK_MS);
         jsv r = js_run_script(s);
         p->in_script = false;
         if (r == JS_EXC) {

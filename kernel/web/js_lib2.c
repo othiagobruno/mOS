@@ -1301,7 +1301,7 @@ bool js_run_jobs(void) {
         int kind = (int)jv_n(q->arr[i + 3]);
         r->jobpos += 4;
         J.interrupted = false;
-        js_set_budget(2000);
+        js_set_budget(JS_TASK_MS);
         run_job(fn, a0, a1, kind);
         if (js_pending()) js_report_exception();
         any = true;

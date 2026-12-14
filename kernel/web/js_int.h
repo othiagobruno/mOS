@@ -434,6 +434,8 @@ void   js_enter(void *frame);
 void   js_leave(void);
 bool   js_check_stack(void);                /* false = estourou (exceção lançada) */
 void   js_set_budget(u32 ms);
+#define JS_TASK_MS 6000   /* prazo de uma tarefa de página (abaixo do vigia de 10 s do appguard) */
+#define JS_TICK_MS 400    /* um tique não começa tarefas novas depois disto */
 bool   js_tick_budget(void);                /* false = tempo esgotado (exceção ininterrompível lançada) */
 extern bool (*js_deadline_hook)(void);      /* prazo vencido: true = seguir (o gancho rearma J.deadline) */
 
