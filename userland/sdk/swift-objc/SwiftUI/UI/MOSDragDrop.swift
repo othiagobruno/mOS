@@ -106,9 +106,30 @@ extension DropOperation.Set {
 @available(macOS 10.15, *)
 public struct DropProposal: Equatable, Sendable {
     public let operation: DropOperation
+    /// A operação quando o arrasto vem de outro app (nil: a mesma de `operation`).
+    @available(macOS 26.0, *)
+    public var operationOutsideApplication: DropOperation? { _foraDoApp }
+    let _foraDoApp: DropOperation?
 
     public init(operation: DropOperation) {
         self.operation = operation
+        _foraDoApp = nil
+    }
+}
+
+@available(macOS 26.0, *)
+extension DropProposal {
+    public init(withinApplication: DropOperation, outsideApplication: DropOperation) {
+        operation = withinApplication
+        _foraDoApp = outsideApplication
+    }
+}
+
+@available(macOS 26.0, *)
+extension DropProposal: CustomDebugStringConvertible {
+    public var debugDescription: String {
+        if let fora = _foraDoApp { return "DropProposal(withinApplication: \(operation), outsideApplication: \(fora))" }
+        return "DropProposal(operation: \(operation))"
     }
 }
 
