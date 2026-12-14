@@ -4657,6 +4657,131 @@ static void num_str(char *b, int cap, double v, int dec) {
     snprintf(b, (usize)cap, "%s", t);
 }
 
+/* ---- calc() avaliado em soma de termos: px (comprimentos absolutos), % e número puro ---- */
+typedef struct { double px, pct, num; bool hx, hp, hn; } cterm_t;
+static bool calc_sum(const char **pp, lctx_t *c, cterm_t *o, int d);
+static void ct_skip(const char **pp) { while (isspace(**pp)) (*pp)++; }
+static bool calc_atom(const char **pp, lctx_t *c, cterm_t *o, int d) {
+    const char *p = *pp;
+    memset(o, 0, sizeof *o);
+    ct_skip(&p);
+    if (d > 16) return false;
+    if (*p == '(') {
+        p++;
+        if (!calc_sum(&p, c, o, d + 1)) return false;
+        ct_skip(&p);
+        if (*p != ')') return false;
+        *pp = p + 1;
+        return true;
+    }
+    static const char *const FN[] = { "calc(", "-webkit-calc(", "min(", "max(", "clamp(" };
+    for (u32 f = 0; f < ARRAY_LEN(FN); f++) {
+        usize fl = strlen(FN[f]);
+        if (strncasecmp(p, FN[f], fl)) continue;
+        p += fl;
+        cterm_t a[8];
+        int n = 0;
+        for (;;) {
+            if (n >= 8 || !calc_sum(&p, c, &a[n], d + 1)) return false;
+            n++;
+            ct_skip(&p);
+            if (*p == ',') { p++; continue; }
+            if (*p == ')') { p++; break; }
+            return false;
+        }
+        if (f < 2) { if (n != 1) return false; *o = a[0]; *pp = p; return true; }
+        /* min/max/clamp: só quando todos os argumentos têm um tipo só e o mesmo */
+        for (int i = 0; i < n; i++) {
+            int kinds = a[i].hx + a[i].hp + (a[i].hn && !a[i].hx && !a[i].hp);
+            if (kinds != 1 || a[i].hx != a[0].hx || a[i].hp != a[0].hp) return false;
+        }
+        if (f == 4 && n != 3) return false;
+        #define CT_V(t) ((t).hx ? (t).px : (t).hp ? (t).pct : (t).num)
+        double v = CT_V(a[0]);
+        if (f == 2) for (int i = 1; i < n; i++) v = MIN(v, CT_V(a[i]));
+        else if (f == 3) for (int i = 1; i < n; i++) v = MAX(v, CT_V(a[i]));
+        else v = MAX(CT_V(a[0]), MIN(CT_V(a[1]), CT_V(a[2])));
+        #undef CT_V
+        *o = a[0];
+        if (o->hx) o->px = v; else if (o->hp) o->pct = v; else o->num = v;
+        *pp = p;
+        return true;
+    }
+    bool ok;
+    const char *s0 = p;
+    float v = parse_num(&p, &ok);
+    if (!ok || p == s0) return false;
+    char un[8];
+    int k = 0;
+    while ((isalpha(*p) || *p == '%') && k < 7) un[k++] = (char)tolower(*p++);
+    if (isalpha(*p)) return false;
+    un[k] = 0;
+    if (!k) { o->num = v; o->hn = true; }
+    else if (!strcmp(un, "%")) { o->pct = v; o->hp = true; }
+    else {
+        len_t L;
+        if (!unit_len(v, un, c, &L) || L.u != U_PX) return false;
+        o->px = L.v / (c->zoom > 0 ? c->zoom : 1);
+        o->hx = true;
+    }
+    *pp = p;
+    return true;
+}
+static bool calc_prod(const char **pp, lctx_t *c, cterm_t *o, int d) {
+    if (!calc_atom(pp, c, o, d)) return false;
+    for (;;) {
+        const char *p = *pp;
+        ct_skip(&p);
+        if (*p != '*' && *p != '/') return true;
+        char op = *p++;
+        cterm_t b;
+        if (!calc_atom(&p, c, &b, d)) return false;
+        *pp = p;
+        bool bnum = !b.hx && !b.hp, anum = !o->hx && !o->hp;
+        if (op == '/') {
+            if (!bnum || b.num == 0) return false;
+            o->px /= b.num; o->pct /= b.num; o->num /= b.num;
+        } else if (bnum) {
+            o->px *= b.num; o->pct *= b.num; o->num *= b.num;
+        } else if (anum) {
+            double k = o->num;
+            *o = b;
+            o->px *= k; o->pct *= k; o->num *= k;
+        } else return false;   /* comprimento × comprimento */
+    }
+}
+static bool calc_sum(const char **pp, lctx_t *c, cterm_t *o, int d) {
+    if (!calc_prod(pp, c, o, d)) return false;
+    for (;;) {
+        const char *p = *pp;
+        ct_skip(&p);
+        if ((*p != '+' && *p != '-') || !isspace(p[1])) return true;
+        int sg = *p == '-' ? -1 : 1;
+        p++;
+        cterm_t b;
+        if (!calc_prod(&p, c, &b, d)) return false;
+        *pp = p;
+        /* número não soma com dimensão */
+        bool an = !o->hx && !o->hp, bn = !b.hx && !b.hp;
+        if (an != bn) return false;
+        o->px += sg * b.px; o->pct += sg * b.pct; o->num += sg * b.num;
+        o->hx |= b.hx; o->hp |= b.hp; o->hn = an && bn;
+    }
+}
+static bool calc_eval(const char **pp, lctx_t *c, cterm_t *o, int d) {
+    if (!calc_atom(pp, c, o, d)) return false;   /* a expressão inteira é uma função matemática */
+    if (!o->hx && !o->hp) o->hn = true; else o->hn = false;
+    return true;
+}
+static void calc_ser(const cterm_t *r, char *out, int cap) {
+    char a1[32], a2[32];
+    num_str(a1, sizeof a1, r->pct, 6);
+    num_str(a2, sizeof a2, r->px < 0 ? -r->px : r->px, 6);
+    if (r->hp && r->hx && r->px != 0) snprintf(out, (usize)cap, "calc(%s%% %c %spx)", a1, r->px < 0 ? '-' : '+', a2);
+    else if (r->hp) snprintf(out, (usize)cap, "%s%%", a1);
+    else { num_str(a2, sizeof a2, r->px, 6); snprintf(out, (usize)cap, "%spx", a2); }
+}
+
 /* um termo contra um componente da sintaxe; escreve o valor calculado em out */
 static bool reg_term(const char *ty, int tl, const char *t, lctx_t *c, char *out, int cap) {
     char ty0[32];
@@ -4673,39 +4798,13 @@ static bool reg_term(const char *ty, int tl, const char *t, lctx_t *c, char *out
     if (!strcmp(ty0, "<length>") || !strcmp(ty0, "<length-percentage>")) {
         bool lp = ty0[7] == '-';
         if (!math && !typed_tok(t, VT_LEN | (lp ? VT_PCT : 0))) return false;
+        if (math) {
+            /* calc() simplificado (CSS Values 4, 10.10): termos semelhantes juntos, a porcentagem antes do px */
+            cterm_t r;
+            const char *q = t;
+            if (calc_eval(&q, c, &r, 0) && !*q && !r.hn && (lp || !r.hp)) { calc_ser(&r, out, cap); return true; }
+        }
         if (math && lp && strchr(t, '%')) {
-            /* calc() simples (soma de termos): junta os semelhantes, a porcentagem antes do px (CSS Values 4, 10.12) */
-            if (!strncasecmp(t, "calc(", 5)) {
-                double pct = 0, px = 0;
-                bool ok = true, hp = false, hx = false;
-                const char *q = t + 5;
-                int sign = 1;
-                while (ok && *q && *q != ')') {
-                    while (isspace(*q)) q++;
-                    if (*q == '+' && isspace(q[1])) { sign = 1; q++; continue; }
-                    if (*q == '-' && isspace(q[1])) { sign = -1; q++; continue; }
-                    bool nk;
-                    const char *s0 = q;
-                    float v = parse_num(&q, &nk);
-                    if (!nk || q == s0) { ok = false; break; }
-                    char un[8];
-                    int k = 0;
-                    while ((isalpha(*q) || *q == '%') && k < 7) un[k++] = (char)tolower(*q++);
-                    un[k] = 0;
-                    if (!strcmp(un, "%")) { pct += sign * v; hp = true; }
-                    else { len_t L; if (!*un || !unit_len(v, un, c, &L) || L.u != U_PX) { ok = false; break; } px += sign * L.v / (c->zoom > 0 ? c->zoom : 1); hx = true; }
-                    sign = 1;
-                }
-                if (ok && *q == ')' && !q[1]) {
-                    char a1[32], a2[32];
-                    num_str(a1, sizeof a1, pct, 6);
-                    num_str(a2, sizeof a2, px < 0 ? -px : px, 6);
-                    if (hp && hx && px != 0) snprintf(out, (usize)cap, "calc(%s%% %c %spx)", a1, px < 0 ? '-' : '+', a2);
-                    else if (hp) snprintf(out, (usize)cap, "%s%%", a1);
-                    else { num_str(a2, sizeof a2, px, 6); snprintf(out, (usize)cap, "%spx", a2); }
-                    return true;
-                }
-            }
             snprintf(out, (usize)cap, "%s", t);
             return true;
         }
@@ -4731,7 +4830,17 @@ static bool reg_term(const char *ty, int tl, const char *t, lctx_t *c, char *out
     }
     if (!strcmp(ty0, "<number>") || !strcmp(ty0, "<integer>")) {
         bool in = ty0[1] == 'i';
-        if (math) { snprintf(out, (usize)cap, "%s", t); return true; }
+        if (math) {
+            cterm_t r;
+            const char *q = t;
+            if (calc_eval(&q, c, &r, 0) && !*q && !r.hx && !r.hp) {
+                if (in) snprintf(out, (usize)cap, "%d", (int)(r.num < 0 ? r.num - 0.5 : r.num + 0.5));
+                else num_str(out, cap, r.num, 6);
+                return true;
+            }
+            snprintf(out, (usize)cap, "%s", t);
+            return true;
+        }
         if (!typed_tok(t, in ? VT_INT : VT_NUM)) return false;
         bool ok;
         const char *p = t;
