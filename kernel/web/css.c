@@ -20,7 +20,7 @@ enum {
     P_WK_MASK, P_WK_MASK_IMAGE, P_WK_MASK_REPEAT, P_WK_MASK_POSITION, P_WK_MASK_SIZE,
     P_GRID, P_GRID_TEMPLATE, P_GRID_TCOLS, P_GRID_TROWS, P_GRID_TAREAS, P_GRID_AUTO_ROWS, P_GRID_AUTO_COLS, P_GRID_AUTO_FLOW,
     P_GRID_AREA, P_GRID_COLUMN, P_GRID_ROW, P_GRID_CS, P_GRID_CE, P_GRID_RS, P_GRID_RE,
-    P_JUSTIFY_ITEMS, P_JUSTIFY_SELF, P_PLACE_ITEMS, P_PLACE_SELF, P_PLACE_CONTENT,
+    P_JUSTIFY_ITEMS, P_JUSTIFY_SELF, P_PLACE_ITEMS, P_PLACE_SELF, P_PLACE_CONTENT, P_CONTENT,
     P_COUNT
 };
 static const char *prop_names[P_COUNT] = {
@@ -41,7 +41,7 @@ static const char *prop_names[P_COUNT] = {
     "-webkit-mask", "-webkit-mask-image", "-webkit-mask-repeat", "-webkit-mask-position", "-webkit-mask-size",
     "grid", "grid-template", "grid-template-columns", "grid-template-rows", "grid-template-areas", "grid-auto-rows", "grid-auto-columns",
     "grid-auto-flow", "grid-area", "grid-column", "grid-row", "grid-column-start", "grid-column-end", "grid-row-start", "grid-row-end",
-    "justify-items", "justify-self", "place-items", "place-self", "place-content",
+    "justify-items", "justify-self", "place-items", "place-self", "place-content", "content",
 };
 
 static int prop_lookup(const char *n) {
@@ -70,6 +70,7 @@ typedef struct spart {
     struct spart *neg;     /* :not(...) de um seletor só (o caso comum) */
     struct sgroup *grp;    /* :is()/:where()/:not() com lista: cada grupo é um "algum destes" (neg = nenhum) */
     const char *lang;      /* :lang(x) */
+    u8 pel;                /* pseudo-elemento: 1 ::before, 2 ::after (só na última parte) */
 } spart_t;
 typedef struct sgroup { spart_t *v; int n; bool neg; struct sgroup *next; } sgroup_t;
 
@@ -98,6 +99,7 @@ struct sheet {
     int nix, cix;
     int buckets[IBUCKETS];
     bool indexed;
+    bool has_pel;          /* alguma regra de ::before/::after */
 };
 
 /* ============================================================ utilidades de texto */
@@ -348,8 +350,10 @@ static bool parse_compound(sheet_t *s, const char **pp, const char *e, spart_t *
                 args_e = p;
                 if (p < e) p++;
             }
-            *spec += elem ? 1 : 100;
-            if (elem) sp->pseudo |= PS_NEVER;
+            *spec += elem || !strcmp(id, "before") || !strcmp(id, "after") ? 1 : 100;
+            if (!strcmp(id, "before")) sp->pel = 1;
+            else if (!strcmp(id, "after")) sp->pel = 2;
+            else if (elem) sp->pseudo |= PS_NEVER;
             else if (!strcmp(id, "link") || !strcmp(id, "any-link") || !strcmp(id, "visited")) sp->pseudo |= PS_LINK;
             else if (!strcmp(id, "first-child")) sp->pseudo |= PS_FIRST;
             else if (!strcmp(id, "last-child")) sp->pseudo |= PS_LAST;
@@ -746,7 +750,7 @@ void css_free(sheet_t *s) {
 
 /* ============================================================ índice de regras */
 static u32 bucket_of(u8 type, const char *name, int tag) {
-    return (type == 2 ? (u32)tag * 2654435761u : hash_str(type, name)) % IBUCKETS;
+    return ((type & 3) == 2 ? (u32)tag * 2654435761u + type : hash_str(type, name)) % IBUCKETS;
 }
 
 static void index_add(sheet_t *s, u8 type, const char *name, int rule, int tag) {
@@ -821,10 +825,13 @@ static void build_index(sheet_t *s) {
     for (int i = 0; i < s->n; i++) rule_anc(&s->rules[i]);
     for (int i = 0; i < s->n; i++) {
         spart_t *r = &s->rules[i].parts[s->rules[i].nparts - 1];
-        if (r->id) index_add(s, 0, r->id, i, 0);
-        else if (r->ncls) index_add(s, 1, r->cls[0], i, 0);
-        else if (r->tag > 0) index_add(s, 2, "", i, r->tag);
-        else index_add(s, 3, "*", i, 0);
+        /* regras de pseudo-elemento ficam num índice à parte (tipos 4..7) */
+        u8 b = r->pel ? 4 : 0;
+        if (r->pel) s->has_pel = true;
+        if (r->id) index_add(s, b, r->id, i, 0);
+        else if (r->ncls) index_add(s, b + 1, r->cls[0], i, 0);
+        else if (r->tag > 0) index_add(s, b + 2, "", i, r->tag);
+        else index_add(s, b + 3, "*", i, 0);
     }
     s->indexed = true;
 }
@@ -949,9 +956,11 @@ static bool match_from(rule_t *r, int i, node_t *n) {
 }
 
 /* coleta regras candidatas e testa */
-static int collect(sheet_t *s, node_t *n, rule_t **out, int max, const u16 *bf) {
+static int collect(sheet_t *s, node_t *n, rule_t **out, int max, const u16 *bf, int pel) {
     if (!s || !s->n) return 0;
     if (!s->indexed) build_index(s);
+    if (pel && !s->has_pel) return 0;
+    u8 tb = pel ? 4 : 0;
     int k = 0;
     const char *id = node_attr(n, "id");
     const char *cls = node_attr(n, "class");
@@ -970,11 +979,12 @@ static int collect(sheet_t *s, node_t *n, rule_t **out, int max, const u16 *bf) 
                 char c[128];
                 memcpy(c, st, (usize)l);
                 c[l] = 0;
-                u32 b = bucket_of(1, c, 0);
+                u32 b = bucket_of(tb + 1, c, 0);
                 for (int e = s->buckets[b]; e >= 0; e = s->ix[e].next) {
                     ientry_t *en = &s->ix[e];
-                    if (en->type != 1 || strcmp(en->name, c)) continue;
+                    if (en->type != tb + 1 || strcmp(en->name, c)) continue;
                     rule_t *r = &s->rules[en->rule];
+                    if (r->parts[r->nparts - 1].pel != pel) continue;
                     /* evita duplicar se a classe aparece duas vezes */
                     bool dup = false;
                     for (int q = 0; q < k; q++) if (out[q] == r) { dup = true; break; }
@@ -985,22 +995,24 @@ static int collect(sheet_t *s, node_t *n, rule_t **out, int max, const u16 *bf) 
         }
         if (pass == 2) {
             if (!n->tag) continue;
-            u32 b = bucket_of(2, "", n->tag);
+            u32 b = bucket_of(tb + 2, "", n->tag);
             for (int e = s->buckets[b]; e >= 0; e = s->ix[e].next) {
                 ientry_t *en = &s->ix[e];
-                if (en->type != 2 || en->tag != n->tag) continue;
+                if (en->type != tb + 2 || en->tag != n->tag) continue;
                 rule_t *r = &s->rules[en->rule];
+                if (r->parts[r->nparts - 1].pel != pel) continue;
                 if (k < max && bloom_pass(bf, r) && match_from(r, r->nparts - 1, n)) out[k++] = r;
             }
             continue;
         }
         const char *key = pass == 0 ? id : "*";
-        u8 type = pass == 0 ? 0 : 3;
+        u8 type = (u8)(tb + (pass == 0 ? 0 : 3));
         u32 b = bucket_of(type, key, 0);
         for (int e = s->buckets[b]; e >= 0; e = s->ix[e].next) {
             ientry_t *en = &s->ix[e];
             if (en->type != type || strcmp(en->name, key)) continue;
             rule_t *r = &s->rules[en->rule];
+            if (r->parts[r->nparts - 1].pel != pel) continue;
             if (k < max && bloom_pass(bf, r) && match_from(r, r->nparts - 1, n)) out[k++] = r;
         }
     }
@@ -1216,6 +1228,7 @@ typedef struct {
     bool has_left, has_top, overflow_hidden, overflow_any, opacity0, column, flex, grid, sticky;
     u8 flt;
     bool set_align, set_color;
+    const char *content;    /* valor de content (só usado nos pseudo-elementos) */
 } extra_t;
 
 /* ------------------------------------------------------------ CSS Grid: valores */
@@ -1915,6 +1928,7 @@ static void apply_decl(style_t *st, const style_t *ps, int prop, const char *v, 
         break;
     }
     case P_BOX_SHADOW: box_shadow(st, v, c); break;
+    case P_CONTENT: x->content = v; break;
     case P_BORDER_SPACING: if (parse_len(v, c, &l, false) && l.u == U_PX) st->spacing = l.v; break;
     case P_BORDER_COLLAPSE: st->collapse = !strcasecmp(v, "collapse"); break;
     case P_POSITION:
@@ -2474,9 +2488,9 @@ static void style_node(sctx_t *S, node_t *n, const style_t *ps, cvar_t *pv) {
     extra_t x = {0};
     /* regras */
     rule_t **mu = S->match;
-    int nu = collect(S->ua, n, mu, S->maxmatch / 2, S->bloom);
+    int nu = collect(S->ua, n, mu, S->maxmatch / 2, S->bloom, 0);
     rule_t **ma = S->match + nu;
-    int na = collect(S->author, n, ma, S->maxmatch - nu, S->bloom);
+    int na = collect(S->author, n, ma, S->maxmatch - nu, S->bloom, 0);
     decl_t *sd = NULL;
     int nsd = 0;
     const char *sattr = node_attr(n, "style");
@@ -2533,12 +2547,158 @@ static void style_node(sctx_t *S, node_t *n, const style_t *ps, cvar_t *pv) {
     if (n->tag == T_TD || n->tag == T_TH) st->collapse = ps->collapse;
 }
 
+/* ------------------------------------------------------------ ::before e ::after */
+/* texto de content: strings (com escapes \XXXX), attr(), aspas; contadores e imagens ficam vazios. NULL = none/normal */
+static const char *content_text(sctx_t *S, node_t *n, const char *v) {
+    if (!v) return NULL;
+    while (isspace(*v)) v++;
+    if (!*v || !strcasecmp(v, "none") || !strcasecmp(v, "normal")) return NULL;
+    sbuf_t b = {0};
+    const char *p = v;
+    while (*p) {
+        while (isspace(*p)) p++;
+        if (!*p) break;
+        if (*p == '"' || *p == '\'') {
+            char q = *p++;
+            while (*p && *p != q) {
+                if (*p == '\\' && p[1]) {
+                    p++;
+                    if (is_hex(*p)) {
+                        u32 cp = 0;
+                        int k = 0;
+                        while (k < 6 && is_hex(*p)) { cp = cp * 16 + (u32)(isdigit(*p) ? *p - '0' : (tolower(*p) - 'a' + 10)); p++; k++; }
+                        if (*p == ' ') p++;
+                        char u[8];
+                        int ul = utf8_encode(cp ? cp : 0xFFFD, u);
+                        sb_putn(&b, u, ul);
+                    } else if (*p == '\n') p++;
+                    else sb_putn(&b, p++, 1);
+                } else sb_putn(&b, p++, 1);
+            }
+            if (*p) p++;
+            continue;
+        }
+        const char *ts = p;
+        int lvl = 0;
+        while (*p && (lvl || !isspace(*p))) { if (*p == '(') lvl++; else if (*p == ')' && lvl) lvl--; p++; }
+        int tl = (int)(p - ts);
+        if (tl > 5 && !strncasecmp(ts, "attr(", 5)) {
+            char an[64];
+            int k = 0;
+            for (const char *q = ts + 5; q < p && *q != ')' && k < 63; q++) if (!isspace(*q)) an[k++] = (char)tolower(*q);
+            an[k] = 0;
+            const char *av = node_attr(n, an);
+            if (av) sb_puts(&b, av);
+        } else if (tl == 10 && !strncasecmp(ts, "open-quote", 10)) sb_puts(&b, "\xe2\x80\x9c");
+        else if (tl == 11 && !strncasecmp(ts, "close-quote", 11)) sb_puts(&b, "\xe2\x80\x9d");
+        /* counter(), url(), no-open-quote...: sem texto */
+    }
+    char *out = arena_strndup(S->a, b.p ? b.p : "", b.len);
+    sb_free(&b);
+    return out;
+}
+
+/* estilo e nó sintético de um pseudo-elemento (pel 1 = before, 2 = after) de n, já estilizado */
+static node_t *style_pseudo(sctx_t *S, node_t *n, int pel, node_t *old) {
+    rule_t **mu = S->match;
+    int nu = collect(S->ua, n, mu, S->maxmatch / 2, S->bloom, pel);
+    rule_t **ma = S->match + nu;
+    int na = collect(S->author, n, ma, S->maxmatch - nu, S->bloom, pel);
+    if (!nu && !na) return NULL;
+    /* content: o último na cascata (normais, depois !important) */
+    const char *cv = NULL;
+    for (int imp = 0; imp < 2; imp++)
+        for (int part = 0; part < 2; part++) {
+            rule_t **m = part ? ma : mu;
+            int nm = part ? na : nu;
+            for (int i = 0; i < nm; i++)
+                for (int k = 0; k < m[i]->ndecls; k++)
+                    if (m[i]->decls[k].prop == P_CONTENT && m[i]->decls[k].important == imp) cv = m[i]->decls[k].val;
+        }
+    if (cv && strstr(cv, "var(")) cv = var_subst(S, S->vars, cv, 1);
+    const char *txt = content_text(S, n, cv);
+    if (!txt) return NULL;
+    const style_t *ps = n->st;
+    /* reaproveita o nó e o estilo da estilização anterior (o JavaScript reestiliza sem soltar a arena) */
+    style_t *st = old && old->st ? old->st : arena_alloc(S->a, sizeof(style_t));
+    node_t *pn = old ? old : arena_alloc(S->a, sizeof(node_t));
+    if (!st || !pn) return NULL;
+    node_t *oldt = old ? old->first : NULL;
+    memset(pn, 0, sizeof *pn);
+    *st = *ps;
+    reset_noninherited(st);
+    st->cellpad = ps->cellpad;
+    st->border_attr = ps->border_attr;
+    extra_t x = {0};
+    cvar_t *vl = S->vars, *pv = vl;
+    vl = cvar_rules(S, vl, mu, nu, false);
+    vl = cvar_rules(S, vl, ma, na, false);
+    vl = cvar_rules(S, vl, ma, na, true);
+    for (cvar_t *c = vl; c != pv; c = c->next)
+        if (c->val && strstr(c->val, "var(")) c->val = var_subst(S, vl, c->val, 1);
+    cvar_t *saved = S->vars;
+    S->vars = vl;
+    for (int pass = 1; pass >= 0; pass--) {
+        bool fp = pass == 1;
+        S->c.fs = fp ? ps->size : st->size;
+        apply_phase(S, pn, st, ps, mu, nu, false, fp, &x);
+        apply_phase(S, pn, st, ps, ma, na, false, fp, &x);
+        apply_phase(S, pn, st, ps, ma, na, true, fp, &x);
+    }
+    S->vars = saved;
+    for (int i = 0; i < 4; i++) if (st->bc[i] == BC_CURRENT) st->bc[i] = st->color;
+    st->clip_overflow = x.overflow_any;
+    if (x.flt && st->display != D_NONE && !(x.position >= 2 && x.position <= 3) && !ps->flex && !ps->grid) {
+        st->flt = x.flt;
+        if (st->display == D_INLINE || st->display == D_INLINE_BLOCK) st->display = D_BLOCK;
+    }
+    st->position = st->display == D_NONE ? 0 : (u8)(x.position == 0 && x.sticky ? 4 : x.position);
+    if (st->position >= 2 && st->position <= 3 && (st->display == D_INLINE || st->display == D_INLINE_BLOCK)) st->display = D_BLOCK;
+    if ((ps->flex || ps->grid) && (st->display == D_INLINE || st->display == D_INLINE_BLOCK)) st->display = D_BLOCK;
+    st->flex = x.flex && st->display != D_NONE;
+    st->grid = x.grid && st->display != D_NONE;
+    if (st->display == D_NONE) return NULL;
+    pn->type = N_ELEM;
+    pn->tag = T_UNKNOWN;
+    pn->name = pel == 1 ? "::before" : "::after";
+    pn->parent = n;
+    pn->st = st;
+    pn->link = n->link;
+    pn->index = n->index;
+    pn->ay = -1;
+    if (*txt) {
+        node_t *t = oldt ? oldt : arena_alloc(S->a, sizeof(node_t));
+        if (t) {
+            memset(t, 0, sizeof *t);
+            t->type = N_TEXT;
+            t->text = (char *)txt;
+            t->len = (int)strlen(txt);
+            t->parent = pn;
+            t->st = st;
+            t->link = n->link;
+            t->ay = -1;
+            pn->first = pn->last = t;
+        }
+    }
+    return pn;
+}
+
 static void style_rec(sctx_t *S, node_t *n, const style_t *ps, cvar_t *pv, int depth) {
     style_node(S, n, ps, pv);
     cvar_t *mine = S->vars;
     if (n->link == NULL) n->link = (n->tag == T_A && node_attr(n, "href")) ? n : (n->parent ? n->parent->link : NULL);
+    node_t *oldp[2] = { n->pse[0], n->pse[1] };
+    n->pse[0] = n->pse[1] = NULL;
     if (n->st->display == D_NONE) return;
     bool hb = false;
+    if (S->author && S->author->has_pel && n->tag != T_IMG && n->tag != T_INPUT && n->tag != T_BR && n->tag != T_IFRAME &&
+        n->tag != T_SELECT && n->tag != T_TEXTAREA && n->tag != T_CANVAS && n->tag != T_SVG && n->ns == 0) {
+        for (int k = 0; k < 2; k++) {
+            n->pse[k] = style_pseudo(S, n, k + 1, oldp[k]);
+            if (n->pse[k] && is_blockish(n->pse[k]->st->display)) hb = true;
+        }
+        S->vars = mine;
+    }
     bloom_node(S->bloom, n, 1);
     for (node_t *c = n->first; c; c = c->next) {
         if (c->type == N_TEXT) { c->link = n->link; c->st = n->st; continue; }

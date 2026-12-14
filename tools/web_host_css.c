@@ -345,3 +345,23 @@ WEB_HOST_CASE(pseudo_is_where_not_enabled) {
     CHECK(px(&p, 5, 105) == 0x00FF00, ":lang(pt): %06x", px(&p, 5, 105));
     pg_free(&p);
 }
+
+/* ------------------------------------------------------------ ::before e ::after */
+WEB_HOST_CASE(pseudo_elementos_before_after) {
+    pg_t p = FLEXPG("<style>.i::before{content:'';display:block;width:20px;height:10px;background:#ff0000}"
+                    ".i::after{content:\"\";display:block;width:30px;height:10px;background:#0000ff}"
+                    ".t{height:20px}.t::before{content:'\\2022 x';color:#00ff00;font-size:16px}"
+                    ".n::before{content:none;display:block;height:10px;background:#ff0000}"
+                    ".a{position:relative;height:20px}.a::after{content:'';position:absolute;left:0;right:0;bottom:0;height:2px;background:#00ff00}</style>"
+                    "<div class=i><div style='height:10px;background:#000000;width:10px'></div></div>"
+                    "<div class=t></div><div class=n style='height:10px'></div><div class=a></div>");
+    CHECK(px(&p, 5, 5) == 0xFF0000 && px(&p, 25, 5) == 0xFFFFFF, "::before em bloco: %06x %06x", px(&p, 5, 5), px(&p, 25, 5));
+    CHECK(px(&p, 5, 15) == 0x000000, "o filho depois do ::before: %06x", px(&p, 5, 15));
+    CHECK(px(&p, 25, 25) == 0x0000FF && px(&p, 35, 25) == 0xFFFFFF, "::after em bloco: %06x %06x", px(&p, 25, 25), px(&p, 35, 25));
+    int verde = 0;
+    for (int y = 30; y < 50; y++) for (int x = 0; x < 40; x++) if (px(&p, x, y) == 0x00FF00) verde++;
+    CHECK(verde > 5, "texto do content com escape: %d px verdes", verde);
+    CHECK(px(&p, 5, 55) == 0xFFFFFF, "content:none não gera caixa: %06x", px(&p, 5, 55));
+    CHECK(px(&p, 150, 79) == 0x00FF00 && px(&p, 150, 76) == 0xFFFFFF, "::after absoluto embaixo: %06x %06x", px(&p, 150, 79), px(&p, 150, 76));
+    pg_free(&p);
+}

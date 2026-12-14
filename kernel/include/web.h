@@ -78,6 +78,7 @@ typedef struct node {
     const char *nsuri;     /* documento XML: namespace do elemento ("" = nenhum; NULL = o padrão de ns) */
     u8 svgdirty;           /* <svg> inline mudado pelo JS: re-serializar e redesenhar */
     int index;             /* ordem no documento */
+    struct node *pse[2];   /* ::before e ::after: nós sintéticos (fora da árvore do DOM), refeitos a cada estilização */
 } node_t;
 
 const char *node_attr(node_t *n, const char *name);

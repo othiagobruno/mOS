@@ -781,7 +781,8 @@ static node_t *hit(box_t *b, int x, int y, int depth) {
 node_t *js_hit_node(doc_t *d, int x, int y) {
     if (!d || !d->rootbox) return d ? d->body : NULL;
     node_t *n = hit(d->rootbox, x, y, 0);
-    while (n && n->type != N_ELEM) n = n->parent;
+    /* texto e pseudo-elementos (::before/::after) não são alvos: vale o elemento dono */
+    while (n && (n->type != N_ELEM || (n->name && n->name[0] == ':' && n->name[1] == ':'))) n = n->parent;
     return n ? n : d->body;
 }
 
