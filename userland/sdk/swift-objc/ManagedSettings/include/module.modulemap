@@ -1,0 +1,6 @@
+// mOS — módulo clang subjacente do overlay Swift do ManagedSettings (../*.swift): o NSUserDefaults do libSystem, que
+// o Foundation.h do SDK do mOS não declara. tools/build-swift-overlays-sdk.sh passa esta pasta com -I.
+module ManagedSettings [system] [extern_c] {
+    header "ManagedSettings_mos.h"
+    export *
+}

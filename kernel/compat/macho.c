@@ -513,6 +513,8 @@ bool libsystem_dylib_ok(const char *n) {
                                "/System/Library/Frameworks/GameKit.framework/",
                                "/System/Library/Frameworks/GameplayKit.framework/",
                                "/System/Library/Frameworks/HealthKit.framework/",
+                               "/System/Library/Frameworks/ManagedSettings.framework/",
+                               "/System/Library/Frameworks/CoreHID.framework/",
                                "/System/Library/Frameworks/ActivityKit.framework/",
                                "/System/Library/Frameworks/GroupActivities.framework/",
                                "/System/Library/Frameworks/RealityFoundation.framework/",
@@ -635,6 +637,8 @@ static bool framework_has_libsystem_fallback(const char *n) {
         "/System/Library/Frameworks/ScreenCaptureKit.framework/",
         "/System/Library/Frameworks/StoreKit.framework/",
         "/System/Library/Frameworks/HealthKit.framework/",
+        "/System/Library/Frameworks/ManagedSettings.framework/",
+        "/System/Library/Frameworks/CoreHID.framework/",
         "/System/Library/Frameworks/ActivityKit.framework/",
         "/System/Library/Frameworks/GroupActivities.framework/",
         "/System/Library/Frameworks/Vision.framework/",
@@ -3190,7 +3194,7 @@ static bool macho_load_locked(process_t *p, const u8 *img, usize len, const char
 #else
                           "LANG=pt_BR.UTF-8",
 #endif
-                          pwd, shell_env};
+                          pwd, shell_env, "ELECTRON_ENABLE_LOGGING=1" /* DIAG agentes */};
     bool own_env = p->spawn_envc > 0 && p->spawn_env;
     int nenv = own_env ? envc : (int)ARRAY_LEN(envs);
     for (int i = 0; args_ok && i < nenv; i++) {

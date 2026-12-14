@@ -8,7 +8,7 @@
 # (o Foundation; só os módulos que o importam esperam por ele).
 # Saída, como no SDK da Apple (o dono do símbolo no .tbd):
 #   /usr/lib/swift/libswift{CoreAudio,CoreLocation,AVFoundation,Network,Accelerate,Spatial}.dylib
-#   /System/Library/Frameworks/{CoreMedia,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation,RealityKit,Vision,GroupActivities,ActivityKit}.framework/Versions/A/<Fw>
+#   /System/Library/Frameworks/{CoreMedia,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation,RealityKit,Vision,GroupActivities,ActivityKit,CoreHID,ManagedSettings,MetricKit}.framework/Versions/A/<Fw>
 # Um binário de framework no disco só entra na árvore se o carregador (kernel/compat/macho.c,
 # framework_has_libsystem_fallback) completa com o libSystem os símbolos C/ObjC que ele não tem; sem isso o app
 # perderia toda a API C do framework, então o script avisa e deixa o framework para o libSystem.
@@ -209,6 +209,28 @@ if tem_foundation && [ -f "$dest/libswiftFoundation.dylib" ]; then
         mapfile -t f < <(swift_of HealthKit)
         build_mod HealthKit -- -import-underlying-module -- "${f[@]}" &&
             link_fw HealthKit "$out/HealthKit.o" "$dest/libswiftFoundation.dylib" "$dest/libswiftUniformTypeIdentifiers.dylib"
+    fi
+    # MetricKit: MetricManager (sequências sem relatórios: o mOS não agrega métricas) e os relatórios Codable; as
+    # classes MX* ficam no libSystem
+    if want MetricKit; then
+        mapfile -t f < <(swift_of MetricKit)
+        build_mod MetricKit -- -import-underlying-module -- "${f[@]}" &&
+            link_fw MetricKit "$out/MetricKit.o" "$dest/libswiftFoundation.dylib"
+    fi
+    # ManagedSettings: lojas e grupos em defaults (com.apple.ManagedSettings), nada imposto sem o Tempo de Uso;
+    # Combine para o ObservableObject/@Published
+    if want ManagedSettings; then
+        mapfile -t f < <(swift_of ManagedSettings)
+        ms_libs=("$dest/libswiftFoundation.dylib")
+        [ -e "$out/Combine.dylib" ] && ms_libs+=("$out/Combine.dylib")
+        build_mod ManagedSettings -- -import-underlying-module -- "${f[@]}" &&
+            link_fw ManagedSettings "$out/ManagedSettings.o" "${ms_libs[@]}"
+    fi
+    # CoreHID: HIDDeviceManager/HIDDeviceClient/HIDVirtualDevice/HIDElement sobre o IOHID* do libSystem (iokit_hid.c)
+    if want CoreHID; then
+        mapfile -t f < <(swift_of CoreHID)
+        build_mod CoreHID -- -import-underlying-module -- "${f[@]}" &&
+            link_fw CoreHID "$out/CoreHID.o" "$dest/libswiftFoundation.dylib"
     fi
     # ActivityKit: só Swift; Activity.request lança ActivityAuthorizationError.unsupported, areActivitiesEnabled é false
     if want ActivityKit; then

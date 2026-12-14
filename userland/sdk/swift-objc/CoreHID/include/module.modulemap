@@ -1,0 +1,7 @@
+// mOS — módulo clang subjacente do overlay Swift do CoreHID (../*.swift): a parte da API C do IOKit HID que o overlay
+// usa, sobre as funções do libSystem (userland/libsystem/iokit_hid.c). tools/build-swift-overlays-sdk.sh passa esta
+// pasta com -I.
+module CoreHID [system] [extern_c] {
+    header "CoreHID_mos.h"
+    export *
+}

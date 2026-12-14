@@ -1,0 +1,4 @@
+module MetricKit [system] [extern_c] {
+    header "MetricKit_mos.h"
+    export *
+}
