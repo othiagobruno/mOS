@@ -1688,12 +1688,20 @@ static u64 proc_fault_(int_frame_t *f, u64 cr2) {
                 if (o > 150) { kprintf("proc:   pilha:%s\n", line); o = 0; }
             }
             if (strs < 8 && v >= USER_BASE && v < USER_END) {
-                char s[49];
-                if (!uvm_copy_in(p, s, v, 48)) continue;
-                s[48] = 0;
+                /* até 160 bytes, de 16 em 16 (a string pode acabar perto do fim da página mapeada) */
+                char s[161];
+                int got = 0;
+                while (got < 160 && uvm_copy_in(p, s + got, v + (u64)got, 16)) {
+                    int z = 0;
+                    while (z < 16 && s[got + z]) z++;
+                    got += 16;
+                    if (z < 16) break;
+                }
+                if (!got) continue;
+                s[got] = 0;
                 int k = 0;
-                while (k < 48 && s[k] >= 0x20 && s[k] < 0x7F) k++;
-                if (k < 4 || (k < 48 && s[k] != 0)) continue;
+                while (k < got && s[k] >= 0x20 && s[k] < 0x7F) k++;
+                if (k < 4 || (k < got && s[k] != 0)) continue;
                 kprintf("proc:   texto [rsp+%d] %llx: \"%s\"\n", i * 8, v, s);
                 strs++;
             }
@@ -1880,6 +1888,7 @@ static void sig_interrupt(thread_t *t) {
     t->sig_wait_set = 0;
     ((int_frame_t *)t->frame)->rax = (u64)-MOS_EINTR;
     t->sig_intr = true;
+    t->sig_intr_rip = ((int_frame_t *)t->frame)->rip;
     sched_wake(t);
 }
 
@@ -2056,7 +2065,15 @@ int proc_job_signal(process_t *p, thread_t *th, int sig) {
 static bool sys_restartable(u64 nr) {
     return nr == SYS_READ || nr == SYS_WRITE || nr == SYS_WAITPID || nr == SYS_WAIT || nr == SYS_WAITANY || nr == SYS_FUTEX_WAIT || nr == SYS_UNIX;
 }
-static void sys_restart(int_frame_t *f, thread_t *t) { f->rip -= 2; f->rax = t->sys_nr; }   /* int 0x80 e syscall: 2 bytes */
+/* int 0x80 e syscall: 2 bytes. Só no frame da própria syscall interrompida (rip logo depois dela, rax = -EINTR): a
+ * thread acordada pode voltar ao ring 3 por uma troca que não passa pelo proc_signal_check (tique sem a trava grande,
+ * sched_switch de outra thread) e só chegar aqui num tique qualquer depois. Recuar 2 bytes nesse rip caía no meio de
+ * uma instrução (SIGILL no pthread_cond_wait do Electron). Nesse caso o EINTR já foi visto e fica como está. */
+static void sys_restart(int_frame_t *f, thread_t *t) {
+    if (f->rip != t->sig_intr_rip || f->rax != (u64)-MOS_EINTR) return;
+    f->rip -= 2;
+    f->rax = t->sys_nr;
+}
 
 static u64 sig_deliver(int_frame_t *f, thread_t *t, process_t *p, int sig, const siginfo_k *k) {
     u32 fl = p->sig_flags[sig];

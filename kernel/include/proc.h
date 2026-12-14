@@ -89,6 +89,7 @@ typedef struct thread {
     u32 sig_saved_mask;     /* sigsuspend: máscara a restaurar depois do tratador */
     bool sig_suspended;     /* sig_saved_mask vale */
     bool sig_intr;          /* acordada de uma espera por um sinal: rax = -EINTR, a syscall pode ser refeita */
+    u64 sig_intr_rip;       /* rip logo depois do int 0x80 dessa espera: só ali a syscall pode ser refeita */
     u32 sig_wait_set;       /* MOS_SIGOP_WAIT (wait_pid = -11): conjunto esperado; saída em wait_status */
     u64 sys_nr;             /* número da última syscall (para refazê-la com SA_RESTART) */
     u64 ss_sp, ss_size;     /* sigaltstack (ss_size 0 = desligada) */

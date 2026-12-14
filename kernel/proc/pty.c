@@ -498,6 +498,7 @@ u64 pty_rw(int_frame_t *f, thread_t *th, process_t *p, int fd, bool rd, u64 buf,
         }
         if (how == 2) {                               /* tratador: EINTR, ou SA_RESTART na entrega */
             th->sig_intr = true;
+            th->sig_intr_rip = f->rip;
             f->rax = (u64)-MOS_EINTR;
             return (u64)f;
         }

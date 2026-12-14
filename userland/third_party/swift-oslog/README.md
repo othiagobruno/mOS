@@ -15,8 +15,6 @@ precisa manter o layout.
     `maskValue` e o `privacySpecifier` agora cobrem essas máscaras.
   - `OSLogMessage.swift` e `OSLogNSObjectType.swift`: os objetos vão como `NSObject?` nos closures e no buffer
     (nil sai como ponteiro zero), como no SDK. Isso muda o tipo do `argumentClosures`.
-  - Os `switch` que o mOS acrescentou em código `@inlinable` têm `@unknown default`. Sem ele, o compilador põe um ramo
-    com `type(of:)` (`value_metatype`), que o avaliador de constantes do OSLog não segue.
 - Entram no overlay `os` (`tools/build-libswift-real.sh`), com `userland/sdk/swift-objc/os/OSLogInternal.swift`. Esse
   arquivo, que é do mOS, leva a mensagem pronta ao `_os_log_impl` e ao `_os_signpost_emit_with_name_impl` do libSystem
   (`userland/libsystem/oslog.c`).

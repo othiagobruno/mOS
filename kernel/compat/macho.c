@@ -3053,6 +3053,16 @@ static bool macho_load_locked(process_t *p, const u8 *img, usize len, const char
     }
     if (!ok) { link_free(K); return false; }
     if (K->n > 1) kprintf("macho: %d imagens carregadas (executável + bibliotecas do bundle)\n", K->n);
+#ifndef MOS_HOST_TEST
+    /* diagnóstico (dyld-registrar): faixa de cada imagem na serial, para simbolizar um rip de falha */
+    if (vfs_lookup("/Sistema/Biblioteca/dyld-registrar"))
+        for (int i = 0; i < K->n; i++) {
+            const char *s = strrchr(K->im[i]->path, '/');
+            kprintf("macho:   %012llx-%012llx vmin %llx %s\n", (unsigned long long)K->im[i]->base,
+                    (unsigned long long)(K->im[i]->base + K->im[i]->mo.vmax - K->im[i]->mo.vmin),
+                    (unsigned long long)K->im[i]->mo.vmin, s ? s + 1 : K->im[i]->path);
+        }
+#endif
 #ifdef MOS_HOST_TEST
     if (getenv("MACHOTEST_MAP"))
 #else

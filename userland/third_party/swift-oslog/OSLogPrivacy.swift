@@ -248,7 +248,6 @@ public struct OSLogPrivacy {
     case ._mailboxPath: return 0x7075626d6c69616d             // "mailmbup"
     case ._mailAttachmentFileName: return 0x617474616c69616d  // "mailatta"
     case .hash, .none: return 0x68736168                      // "hash"
-    @unknown default: return 0x68736168
     }
   }
 
@@ -266,7 +265,6 @@ public struct OSLogPrivacy {
     case ._mailboxPath: return "mailmbup"
     case ._mailAttachmentFileName: return "mailatta"
     case .hash, .none: return "hash"
-    @unknown default: return "hash"
     }
   }
 
