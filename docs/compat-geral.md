@@ -248,7 +248,22 @@ O que falta no Swift:
 
   A fatia arm64 (`MOS_ARCH=arm64`, `build-libswift-real.sh` e `build-swift-combine.sh`) também compila e liga, com o
   mesmo placar: no `libswiftos` faltam 146, os mesmos de SPI e descritores, e no `libswiftDispatch` não falta nenhum.
-  Nada disso rodou na VM.
+
+  **Na VM (QEMU/TCG no Mac, `--smp 4`, 13 dez. 2026).** A ESP foi a do build comum das 23:14, com o `libswiftos` e o
+  `libswiftDispatch` deste build (fat x86_64 + arm64) e o autoteste ligado. O `swiftrtteste` ganhou quatro casos, todos
+  compilados pelo `swiftc` do Xcode como num app:
+  - formatos estendidos e `_checkFormatStringAndBuffer`, conferindo o formato e o tamanho do buffer do layout `@frozen`;
+  - `OSSignposter` e `os_signpost(.animationBegin, ..., formato)`;
+  - `OSAllocatedUnfairLock.withLock(flags:)` e `precondition(.notOwner)`;
+  - `WorkGroupParallel` com join/leave e um `DispatchWorkloop(osWorkgroup:)`.
+
+  Os 4 passam no macOS do host, o que confere o próprio teste, e na VM. O resultado foi `swiftrt: APROVADO` e
+  `teste: TODOS OS TESTES OK`. O log ainda não aplica as tags: a linha sai `ext true 2 4096 9 <16 bytes>`, enquanto o
+  macOS mostra o errno com texto, os bytes como "4 KB" e o UUID por extenso.
+
+  O `smpteste` deu FALHOU de novo, por "processos não rodaram em paralelo" (aceleração de 0,8x). Na hora o Mac estava
+  com carga média de 37 em 18 núcleos, com outros quatro QEMUs ligados. O mesmo operário sozinho levou 2.732 ms
+  numa rodada e 320 ms na outra. Com essa carga, a medida não diz nada do mOS; falta repetir com o host livre.
 - **Overlays dos frameworks de mídia e de sistema**: ficam com `tools/build-swift-overlays-sdk.sh`.
 
 #### Rodado na VM em 13 dez. 2026 (QEMU/TCG no Mac)
