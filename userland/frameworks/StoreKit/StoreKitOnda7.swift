@@ -39,8 +39,6 @@ private func _skPeriod(_ v: BackingValue) -> Product.SubscriptionPeriod? {
 // ---------------------------------------------------------------- constantes novas dos tipos existentes
 extension Product.ProductType {
     public static let freeSubscription = Product.ProductType(rawValue: "Free Subscription")
-    public static let subscriptionSuite = Product.ProductType(rawValue: "Subscription Suite")
-    public static let subscriptionBundle = Product.ProductType(rawValue: "Subscription Bundle")
 
     public var localizedDescription: String {
         switch self {
@@ -57,7 +55,6 @@ extension Product.ProductType {
 }
 
 extension Product.SubscriptionOffer.OfferType {
-    public static let winBack = Product.SubscriptionOffer.OfferType(rawValue: "Winback")
 
     public var localizedDescription: String {
         switch self {
@@ -170,8 +167,10 @@ extension Transaction {
         public let billingPeriodNumber: UInt64
         public let totalBillingPeriods: UInt64
         public let expirationDate: Date
+        let backing: BackingValue
 
         init(backing b: BackingValue) {
+            backing = b
             billingPeriodNumber = b["billingPeriodNumber"].uint64 ?? 0
             totalBillingPeriods = b["totalBillingPeriods"].uint64 ?? 0
             expirationDate = b["expirationDate"].date ?? Date(timeIntervalSince1970: 0)
@@ -186,8 +185,10 @@ extension Transaction {
                 public let description: String
                 public let offer: Transaction.AdvancedCommerceInfo.Offer?
                 public let partners: [Transaction.AdvancedCommerceInfo.Partner]
+                let backing: BackingValue
 
                 init(backing b: BackingValue) {
+                    backing = b
                     sku = b["SKU"].string ?? b["sku"].string ?? ""
                     displayName = b["displayName"].string ?? ""
                     description = b["description"].string ?? ""
@@ -227,8 +228,10 @@ extension Transaction {
             public let period: Product.SubscriptionPeriod
             public let periodCount: Int
             public let reason: Transaction.AdvancedCommerceInfo.Offer.Reason
+            let backing: BackingValue
 
             init(backing b: BackingValue) {
+                backing = b
                 period = _skPeriod(b["period"]) ?? Product.SubscriptionPeriod(unit: .day, value: 0)
                 periodCount = b["periodCount"].int ?? 1
                 reason = Reason(rawValue: b["reason"].string ?? "")
@@ -256,8 +259,10 @@ extension Transaction {
             public let reason: Transaction.AdvancedCommerceInfo.Refund.Reason
             public let type: Transaction.AdvancedCommerceInfo.Refund.RefundType
             public let date: Date
+            let backing: BackingValue
 
             init(backing b: BackingValue) {
+                backing = b
                 reason = Reason(rawValue: b["refundReason"].string ?? b["reason"].string ?? "OTHER")
                 type = RefundType(rawValue: b["refundType"].string ?? b["type"].string ?? "FULL")
                 date = b["refundDate"].date ?? b["date"].date ?? Date(timeIntervalSince1970: 0)
@@ -270,8 +275,10 @@ extension Transaction {
         public let displayName: String?
         public let period: Product.SubscriptionPeriod?
         public let items: [Transaction.AdvancedCommerceInfo.Item]
+        let backing: BackingValue
 
         init(backing b: BackingValue) {
+            backing = b
             requestReferenceID = b["requestReferenceId"].string ?? ""
             taxCode = b["taxCode"].string ?? ""
             description = b["description"].string
@@ -384,8 +391,10 @@ extension Product.SubscriptionInfo {
     public struct CommitmentInfo: Hashable, @unchecked Sendable {
         public let displayPrice: String
         public let period: Product.SubscriptionPeriod
+        let backing: BackingValue
 
         init(backing b: BackingValue) {
+            backing = b
             displayPrice = b["displayPrice"].string ?? ""
             period = _skPeriod(b["period"]) ?? Product.SubscriptionPeriod(unit: .month, value: 1)
         }
@@ -397,6 +406,7 @@ extension Product.SubscriptionInfo {
         public let billingPlanType: Product.SubscriptionInfo.BillingPlanType
         public let commitmentInfo: Product.SubscriptionInfo.CommitmentInfo
         public let subscriptionOffers: [Product.SubscriptionOffer]
+        let backing: BackingValue
 
         /// as ofertas de um tipo, na ordem do payload
         public subscript(offers type: Product.SubscriptionOffer.OfferType) -> [Product.SubscriptionOffer] {
@@ -404,6 +414,7 @@ extension Product.SubscriptionInfo {
         }
 
         init(backing b: BackingValue) {
+            backing = b
             billingDisplayPrice = b["billingDisplayPrice"].string ?? ""
             billingPeriod = _skPeriod(b["billingPeriod"]) ?? Product.SubscriptionPeriod(unit: .month, value: 1)
             billingPlanType = BillingPlanType(rawValue: b["billingPlanType"].string ?? "MONTHLY")
@@ -421,8 +432,10 @@ extension Product.SubscriptionInfo {
         public let subscriptionGroupID: String
         public let subscriptionGroupLevel: Int
         public let subscriptionGroupDisplayName: String
+        @usableFromInline let backing: BackingValue
 
         init(backing b: BackingValue) {
+            backing = b
             id = b["id"].string ?? ""
             displayName = b["displayName"].string ?? ""
             description = b["description"].string ?? ""
@@ -518,8 +531,10 @@ extension Product.SubscriptionInfo.RenewalInfo: CustomDebugStringConvertible {
         public let renewalBillingPlanType: Product.SubscriptionInfo.BillingPlanType
         public let renewalDate: Date
         public let willAutoRenew: Bool
+        let backing: BackingValue
 
         init(backing b: BackingValue) {
+            backing = b
             autoRenewPreference = b["autoRenewProductId"].string ?? b["autoRenewPreference"].string ?? ""
             renewalBillingPlanType = Product.SubscriptionInfo.BillingPlanType(rawValue: b["renewalBillingPlanType"].string ?? "MONTHLY")
             renewalDate = b["renewalDate"].date ?? Date(timeIntervalSince1970: 0)
@@ -541,8 +556,10 @@ extension Product.SubscriptionInfo.RenewalInfo: CustomDebugStringConvertible {
                 }
                 public let status: Product.SubscriptionInfo.RenewalInfo.AdvancedCommerceInfo.Item.PriceIncreaseInfo.Status
                 public let dependentSKUs: [String]
+                let backing: BackingValue
 
                 init(backing b: BackingValue) {
+                    backing = b
                     status = Status(rawValue: b["status"].string ?? "PENDING")
                     dependentSKUs = b["dependentSKUs"].arrayValue.compactMap { $0.string }
                 }

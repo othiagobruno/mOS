@@ -21,13 +21,23 @@ public enum BackingValue: Equatable, Hashable, Sendable {
     case `nil`
     case bool(Bool)
     case number(Double)
+    /// inteiro de 64 bits do payload (ids, datas em ms) sem passar por Double
+    case bigInt(Int64)
     case string(String)
     case array([BackingValue])
     case dictionary([String: BackingValue])
 
     public subscript(key: String) -> BackingValue {
-        if case .dictionary(let d) = self, let v = d[key] { return v }
-        return .nil
+        get {
+            if case .dictionary(let d) = self, let v = d[key] { return v }
+            return .nil
+        }
+        set {
+            var d: [String: BackingValue] = [:]
+            if case .dictionary(let atual) = self { d = atual }
+            d[key] = newValue
+            self = .dictionary(d)
+        }
     }
 
     public func value<T>(atKeyPath keyPath: String..., sentinel: @autoclosure () -> T,
@@ -42,6 +52,8 @@ public enum BackingValue: Equatable, Hashable, Sendable {
         case (.nil, .nil): return true
         case (.bool(let x), .bool(let y)): return x == y
         case (.number(let x), .number(let y)): return x == y
+        case (.bigInt(let x), .bigInt(let y)): return x == y
+        case (.bigInt(let x), .number(let y)), (.number(let y), .bigInt(let x)): return Double(x) == y
         case (.string(let x), .string(let y)): return x == y
         case (.array(let x), .array(let y)): return x == y
         case (.dictionary(let x), .dictionary(let y)): return x == y
@@ -54,6 +66,7 @@ public enum BackingValue: Equatable, Hashable, Sendable {
         case .nil: h.combine(0)
         case .bool(let v): h.combine(1); h.combine(v)
         case .number(let v): h.combine(2); h.combine(v)
+        case .bigInt(let v): h.combine(2); h.combine(Double(v))
         case .string(let v): h.combine(3); h.combine(v)
         case .array(let v): h.combine(4); h.combine(v)
         case .dictionary(let v): h.combine(5); h.combine(v)
@@ -61,10 +74,16 @@ public enum BackingValue: Equatable, Hashable, Sendable {
     }
 
     // ---- leitura tipada (internas)
-    var string: String? { if case .string(let s) = self { return s }; if case .number(let n) = self { return BackingValue.fmt(n) }; return nil }
+    var string: String? {
+        if case .string(let s) = self { return s }
+        if case .number(let n) = self { return BackingValue.fmt(n) }
+        if case .bigInt(let n) = self { return String(n) }
+        return nil
+    }
     var double: Double? {
         switch self {
         case .number(let n): return n
+        case .bigInt(let n): return Double(n)
         case .string(let s): return Double(s)
         case .bool(let b): return b ? 1 : 0
         default: return nil
@@ -73,6 +92,7 @@ public enum BackingValue: Equatable, Hashable, Sendable {
     var int: Int? { double.map { Int($0) } }
     var uint64: UInt64? {
         if case .string(let s) = self { return UInt64(s) }
+        if case .bigInt(let n) = self { return n >= 0 ? UInt64(n) : nil }
         if let d = double, d >= 0 { return UInt64(d) }
         return nil
     }
@@ -80,13 +100,14 @@ public enum BackingValue: Equatable, Hashable, Sendable {
         switch self {
         case .bool(let b): return b
         case .number(let n): return n != 0
+        case .bigInt(let n): return n != 0
         case .string(let s): return s == "true" || s == "1"
         default: return nil
         }
     }
     /// datas do payload JWS: milissegundos desde 1970
     var date: Date? { double.map { Date(timeIntervalSince1970: $0 / 1000) } }
-    var isNil: Bool { if case .nil = self { return true }; return false }
+    @usableFromInline var isNil: Bool { if case .nil = self { return true }; return false }
 
     // ---- JSON
     static func fmt(_ n: Double) -> String {
@@ -116,6 +137,7 @@ public enum BackingValue: Equatable, Hashable, Sendable {
         case .nil: return "null"
         case .bool(let b): return b ? "true" : "false"
         case .number(let n): return BackingValue.fmt(n)
+        case .bigInt(let n): return String(n)
         case .string(let s): return BackingValue.quote(s)
         case .array(let a): return "[" + a.map { $0.jsonText }.joined(separator: ",") + "]"
         case .dictionary(let d):
@@ -254,6 +276,7 @@ public enum StoreKitError: Error, LocalizedError {
     case notAvailableInStorefront
     case notEntitled
     case unsupported
+    case invalidPresentationContext
 
     public var errorDescription: String? {
         switch self {
@@ -264,6 +287,7 @@ public enum StoreKitError: Error, LocalizedError {
         case .notAvailableInStorefront: return "O item não está disponível nesta loja."
         case .notEntitled: return "O app não tem direito a esta operação."
         case .unsupported: return "A operação não é suportada."
+        case .invalidPresentationContext: return "O contexto de apresentação não é válido."
         }
     }
 
@@ -432,6 +456,8 @@ public struct Product: Identifiable, Equatable, Hashable {
         public static let nonConsumable = ProductType(rawValue: "Non-Consumable")
         public static let nonRenewable = ProductType(rawValue: "Non-Renewing Subscription")
         public static let autoRenewable = ProductType(rawValue: "Auto-Renewable Subscription")
+        public static let subscriptionBundle = ProductType(rawValue: "Subscription Bundle")
+        public static let subscriptionSuite = ProductType(rawValue: "Subscription Suite")
     }
 
     public enum PurchaseResult {
@@ -449,6 +475,7 @@ public struct Product: Identifiable, Equatable, Hashable {
         case invalidOfferPrice
         case invalidOfferSignature
         case missingOfferParameters
+        case paymentMethodBindingConfigurationRequired
 
         public var errorDescription: String? { "\(self)" }
     }
@@ -485,7 +512,7 @@ public struct Product: Identifiable, Equatable, Hashable {
     public struct SubscriptionPeriod: Equatable, Hashable {
         public let unit: Unit
         public let value: Int
-        init(unit: Unit, value: Int) { self.unit = unit; self.value = value }
+        @usableFromInline init(unit: Unit, value: Int) { self.unit = unit; self.value = value }
 
         public enum Unit: Equatable, Hashable, CustomDebugStringConvertible {
             case day
@@ -567,6 +594,7 @@ public struct Product: Identifiable, Equatable, Hashable {
             public init(rawValue: String) { self.rawValue = rawValue }
             public static let introductory = OfferType(rawValue: "introductory")
             public static let promotional = OfferType(rawValue: "promotional")
+            public static let winBack = OfferType(rawValue: "Winback")
         }
 
         public struct PaymentMode: RawRepresentable, Equatable, Hashable, Sendable {
@@ -579,7 +607,7 @@ public struct Product: Identifiable, Equatable, Hashable {
     }
 
     public struct SubscriptionInfo: Equatable, Hashable {
-        let backing: BackingValue
+        @usableFromInline let backing: BackingValue
         init(backing: BackingValue) { self.backing = backing }
 
         public var subscriptionGroupID: String { backing["subscriptionGroupID"].string ?? "" }
@@ -611,7 +639,7 @@ public struct Product: Identifiable, Equatable, Hashable {
         }
 
         public struct RenewalInfo: Equatable, Hashable {
-            let backing: BackingValue
+            @usableFromInline let backing: BackingValue
             let jws: String
             init(backing: BackingValue, jws: String = "") { self.backing = backing; self.jws = jws }
 
@@ -706,11 +734,13 @@ public struct Transaction: Identifiable, Equatable, Hashable, CustomDebugStringC
     public enum RefundRequestError: Error, Equatable, Hashable, LocalizedError {
         case duplicateRequest
         case failed
+        case ineligible
 
         public var errorDescription: String? {
             switch self {
             case .duplicateRequest: return "Já existe um pedido de reembolso para esta transação."
             case .failed: return "O pedido de reembolso falhou."
+            case .ineligible: return "Esta transação não pode ser reembolsada."
             }
         }
     }
@@ -771,7 +801,8 @@ public struct Transaction: Identifiable, Equatable, Hashable, CustomDebugStringC
 // ---------------------------------------------------------------- AppTransaction
 public struct AppTransaction: Equatable, Hashable {
     public let backing: BackingValue
-    init(backing: BackingValue) { self.backing = backing }
+    let jws: String
+    init(backing: BackingValue, jws: String = "") { self.backing = backing; self.jws = jws }
 
     public var environment: AppStore.Environment { AppStore.Environment(rawValue: backing["receiptType"].string ?? "Production") }
     public var bundleID: String { backing["bundleId"].string ?? "" }

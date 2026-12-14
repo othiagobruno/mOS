@@ -152,6 +152,8 @@ public final class LanguageModelSession {
     var politica: TranscriptErrorHandlingPolicy?
     var respondendo = false
     var _uso: Usage
+    /// estado do macOS 27 (modelo do app, instruções e perfil dinâmicos, propriedades): FoundationModelsOnda11Sessao.swift
+    let _onda11 = EstadoSessaoOnda11()
 
     init(modelo: SystemLanguageModel, ferramentas: [any Tool], transcript: Transcript) {
         self.modelo = modelo
@@ -318,7 +320,7 @@ extension LanguageModelSession {
     final func fluxo<Content: Generable>(_ prompt: Prompt, formato: Transcript.ResponseFormat?, opcoes: GenerationOptions,
                                          contexto: ContextOptions, metadados: [String: any ConvertibleToGeneratedContent])
         -> ResponseStream<Content> {
-        ResponseStream<Content>(falha: pedir(prompt, formato: formato, opcoes: opcoes, contexto: contexto, metadados: metadados))
+        fluxoAsync(prompt, formato: formato, opcoes: opcoes, contexto: contexto, metadados: metadados)
     }
 
     static func contextoComEsquema(_ inclui: Bool) -> ContextOptions { ContextOptions(includeSchemaInPrompt: inclui) }
@@ -467,27 +469,27 @@ extension LanguageModelSession {
     @discardableResult
     nonisolated(nonsending) public final func respond(to prompt: Prompt, options: GenerationOptions = GenerationOptions())
         async throws -> LanguageModelSession.Response<String> {
-        throw pedir(prompt, formato: nil, opcoes: options, contexto: ContextOptions(), metadados: [:])
+        return try await pedirAsync(prompt, formato: nil, opcoes: options, contexto: ContextOptions(), metadados: [:])
     }
 
     @discardableResult @_disfavoredOverload
     nonisolated(nonsending) public final func respond(to prompt: String, options: GenerationOptions = GenerationOptions())
         async throws -> LanguageModelSession.Response<String> {
-        throw pedir(Prompt(prompt), formato: nil, opcoes: options, contexto: ContextOptions(), metadados: [:])
+        return try await pedirAsync(Prompt(prompt), formato: nil, opcoes: options, contexto: ContextOptions(), metadados: [:])
     }
 
     @discardableResult
     nonisolated(nonsending) public final func respond(options: GenerationOptions = GenerationOptions(),
                                                       @PromptBuilder prompt: () throws -> Prompt)
         async throws -> LanguageModelSession.Response<String> {
-        throw pedir(try prompt(), formato: nil, opcoes: options, contexto: ContextOptions(), metadados: [:])
+        return try await pedirAsync(try prompt(), formato: nil, opcoes: options, contexto: ContextOptions(), metadados: [:])
     }
 
     @discardableResult
     nonisolated(nonsending) public final func respond(to prompt: Prompt, schema: GenerationSchema, includeSchemaInPrompt: Bool = true,
                                                       options: GenerationOptions = GenerationOptions())
         async throws -> LanguageModelSession.Response<GeneratedContent> {
-        throw pedir(prompt, formato: .init(schema: schema), opcoes: options,
+        return try await pedirAsync(prompt, formato: .init(schema: schema), opcoes: options,
                     contexto: Self.contextoComEsquema(includeSchemaInPrompt), metadados: [:])
     }
 
@@ -495,7 +497,7 @@ extension LanguageModelSession {
     nonisolated(nonsending) public final func respond(to prompt: String, schema: GenerationSchema, includeSchemaInPrompt: Bool = true,
                                                       options: GenerationOptions = GenerationOptions())
         async throws -> LanguageModelSession.Response<GeneratedContent> {
-        throw pedir(Prompt(prompt), formato: .init(schema: schema), opcoes: options,
+        return try await pedirAsync(Prompt(prompt), formato: .init(schema: schema), opcoes: options,
                     contexto: Self.contextoComEsquema(includeSchemaInPrompt), metadados: [:])
     }
 
@@ -504,7 +506,7 @@ extension LanguageModelSession {
                                                       options: GenerationOptions = GenerationOptions(),
                                                       @PromptBuilder prompt: () throws -> Prompt)
         async throws -> LanguageModelSession.Response<GeneratedContent> {
-        throw pedir(try prompt(), formato: .init(schema: schema), opcoes: options,
+        return try await pedirAsync(try prompt(), formato: .init(schema: schema), opcoes: options,
                     contexto: Self.contextoComEsquema(includeSchemaInPrompt), metadados: [:])
     }
 
@@ -513,7 +515,7 @@ extension LanguageModelSession {
                                                                includeSchemaInPrompt: Bool = true,
                                                                options: GenerationOptions = GenerationOptions())
         async throws -> LanguageModelSession.Response<Content> where Content: Generable {
-        throw pedir(prompt, formato: .init(type: type), opcoes: options,
+        return try await pedirAsync(prompt, formato: .init(type: type), opcoes: options,
                     contexto: Self.contextoComEsquema(includeSchemaInPrompt), metadados: [:])
     }
 
@@ -522,7 +524,7 @@ extension LanguageModelSession {
                                                                includeSchemaInPrompt: Bool = true,
                                                                options: GenerationOptions = GenerationOptions())
         async throws -> LanguageModelSession.Response<Content> where Content: Generable {
-        throw pedir(Prompt(prompt), formato: .init(type: type), opcoes: options,
+        return try await pedirAsync(Prompt(prompt), formato: .init(type: type), opcoes: options,
                     contexto: Self.contextoComEsquema(includeSchemaInPrompt), metadados: [:])
     }
 
@@ -532,7 +534,7 @@ extension LanguageModelSession {
                                                                options: GenerationOptions = GenerationOptions(),
                                                                @PromptBuilder prompt: () throws -> Prompt)
         async throws -> LanguageModelSession.Response<Content> where Content: Generable {
-        throw pedir(try prompt(), formato: .init(type: type), opcoes: options,
+        return try await pedirAsync(try prompt(), formato: .init(type: type), opcoes: options,
                     contexto: Self.contextoComEsquema(includeSchemaInPrompt), metadados: [:])
     }
 
@@ -541,7 +543,7 @@ extension LanguageModelSession {
                                                       contextOptions: ContextOptions = ContextOptions(),
                                                       metadata: [String: any ConvertibleToGeneratedContent] = [:])
         async throws -> LanguageModelSession.Response<String> {
-        throw pedir(prompt, formato: nil, opcoes: options, contexto: contextOptions, metadados: metadata)
+        return try await pedirAsync(prompt, formato: nil, opcoes: options, contexto: contextOptions, metadados: metadata)
     }
 
     @discardableResult @_disfavoredOverload
@@ -549,7 +551,7 @@ extension LanguageModelSession {
                                                       contextOptions: ContextOptions = ContextOptions(),
                                                       metadata: [String: any ConvertibleToGeneratedContent] = [:])
         async throws -> LanguageModelSession.Response<String> {
-        throw pedir(Prompt(prompt), formato: nil, opcoes: options, contexto: contextOptions, metadados: metadata)
+        return try await pedirAsync(Prompt(prompt), formato: nil, opcoes: options, contexto: contextOptions, metadados: metadata)
     }
 
     @discardableResult
@@ -558,7 +560,7 @@ extension LanguageModelSession {
                                                       metadata: [String: any ConvertibleToGeneratedContent] = [:],
                                                       @PromptBuilder prompt: () throws -> Prompt)
         async throws -> LanguageModelSession.Response<String> {
-        throw pedir(try prompt(), formato: nil, opcoes: options, contexto: contextOptions, metadados: metadata)
+        return try await pedirAsync(try prompt(), formato: nil, opcoes: options, contexto: contextOptions, metadados: metadata)
     }
 
     @discardableResult @_disfavoredOverload
@@ -567,7 +569,7 @@ extension LanguageModelSession {
                                                       contextOptions: ContextOptions = ContextOptions(includeSchemaInPrompt: true),
                                                       metadata: [String: any ConvertibleToGeneratedContent] = [:])
         async throws -> LanguageModelSession.Response<GeneratedContent> {
-        throw pedir(prompt, formato: .init(schema: schema), opcoes: options, contexto: contextOptions, metadados: metadata)
+        return try await pedirAsync(prompt, formato: .init(schema: schema), opcoes: options, contexto: contextOptions, metadados: metadata)
     }
 
     @discardableResult @_disfavoredOverload
@@ -576,7 +578,7 @@ extension LanguageModelSession {
                                                       contextOptions: ContextOptions = ContextOptions(includeSchemaInPrompt: true),
                                                       metadata: [String: any ConvertibleToGeneratedContent] = [:])
         async throws -> LanguageModelSession.Response<GeneratedContent> {
-        throw pedir(Prompt(prompt), formato: .init(schema: schema), opcoes: options, contexto: contextOptions, metadados: metadata)
+        return try await pedirAsync(Prompt(prompt), formato: .init(schema: schema), opcoes: options, contexto: contextOptions, metadados: metadata)
     }
 
     @discardableResult @_disfavoredOverload
@@ -585,7 +587,7 @@ extension LanguageModelSession {
                                                       metadata: [String: any ConvertibleToGeneratedContent] = [:],
                                                       @PromptBuilder prompt: () throws -> Prompt)
         async throws -> LanguageModelSession.Response<GeneratedContent> {
-        throw pedir(try prompt(), formato: .init(schema: schema), opcoes: options, contexto: contextOptions, metadados: metadata)
+        return try await pedirAsync(try prompt(), formato: .init(schema: schema), opcoes: options, contexto: contextOptions, metadados: metadata)
     }
 
     @discardableResult
@@ -594,7 +596,7 @@ extension LanguageModelSession {
                                                                contextOptions: ContextOptions = ContextOptions(includeSchemaInPrompt: true),
                                                                metadata: [String: any ConvertibleToGeneratedContent] = [:])
         async throws -> LanguageModelSession.Response<Content> where Content: Generable {
-        throw pedir(prompt, formato: .init(type: type), opcoes: options, contexto: contextOptions, metadados: metadata)
+        return try await pedirAsync(prompt, formato: .init(type: type), opcoes: options, contexto: contextOptions, metadados: metadata)
     }
 
     @discardableResult @_disfavoredOverload
@@ -603,7 +605,7 @@ extension LanguageModelSession {
                                                                contextOptions: ContextOptions = ContextOptions(includeSchemaInPrompt: true),
                                                                metadata: [String: any ConvertibleToGeneratedContent] = [:])
         async throws -> LanguageModelSession.Response<Content> where Content: Generable {
-        throw pedir(Prompt(prompt), formato: .init(type: type), opcoes: options, contexto: contextOptions, metadados: metadata)
+        return try await pedirAsync(Prompt(prompt), formato: .init(type: type), opcoes: options, contexto: contextOptions, metadados: metadata)
     }
 
     @discardableResult
@@ -613,7 +615,7 @@ extension LanguageModelSession {
                                                                metadata: [String: any ConvertibleToGeneratedContent] = [:],
                                                                @PromptBuilder prompt: () throws -> Prompt)
         async throws -> LanguageModelSession.Response<Content> where Content: Generable {
-        throw pedir(try prompt(), formato: .init(type: type), opcoes: options, contexto: contextOptions, metadados: metadata)
+        return try await pedirAsync(try prompt(), formato: .init(type: type), opcoes: options, contexto: contextOptions, metadados: metadata)
     }
 }
 
@@ -621,7 +623,9 @@ extension LanguageModelSession {
 
 extension LanguageModelSession {
     public struct ResponseStream<Content> where Content: Generable {
-        let falha: any Swift.Error
+        var falha: (any Swift.Error)?
+        /// o pedido de verdade (modelo do app ou resposta pronta): FoundationModelsOnda11Sessao.swift
+        var produtor: ProdutorResposta<Content>? = nil
     }
 }
 
@@ -638,12 +642,13 @@ extension LanguageModelSession.ResponseStream: AsyncSequence {
     public typealias Element = LanguageModelSession.ResponseStream<Content>.Snapshot
 
     public func makeAsyncIterator() -> LanguageModelSession.ResponseStream<Content>.AsyncIterator {
-        AsyncIterator(falha: falha)
+        AsyncIterator(falha: falha, produtor: produtor)
     }
 
     /// Sem modelo não chega nenhum snapshot: a coleta termina com o erro do pedido.
     nonisolated(nonsending) public func collect() async throws -> sending LanguageModelSession.Response<Content> {
-        throw falha
+        if let p = produtor { return try await p.executar() }
+        throw falha ?? erroSemModelo("ResponseStream.collect")
     }
 
     @_implements(AsyncSequence, Failure) public typealias __AsyncSequence_Failure = any Swift.Error
@@ -652,6 +657,7 @@ extension LanguageModelSession.ResponseStream: AsyncSequence {
 extension LanguageModelSession.ResponseStream {
     public struct AsyncIterator: AsyncIteratorProtocol {
         var falha: (any Swift.Error)?
+        var produtor: ProdutorResposta<Content>? = nil
 
         public typealias Element = LanguageModelSession.ResponseStream<Content>.Snapshot
         @_implements(AsyncIteratorProtocol, Failure) public typealias __AsyncIteratorProtocol_Failure = any Swift.Error
@@ -661,6 +667,11 @@ extension LanguageModelSession.ResponseStream {
 extension LanguageModelSession.ResponseStream.AsyncIterator {
     public mutating func next(isolation actor: isolated (any Actor)? = #isolation) async throws
         -> LanguageModelSession.ResponseStream<Content>.Snapshot? {
+        if let p = produtor {
+            produtor = nil
+            falha = nil
+            return try await p.executar().comoSnapshot()
+        }
         if let f = falha {
             falha = nil
             throw f
