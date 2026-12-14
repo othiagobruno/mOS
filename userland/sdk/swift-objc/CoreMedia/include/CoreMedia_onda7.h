@@ -16,6 +16,7 @@
 #pragma clang arc_cf_code_audited begin
 
 typedef int32_t OSStatus;
+typedef double Float64;   /* MacTypes.h, que o CoreFoundation do mOS não traz */
 
 /* CM_SWIFT_SENDABLE do SDK: relógio e timebase são Sendable no Swift (CMSyncProtocol: Sendable) */
 typedef struct __attribute__((objc_bridge(id))) OpaqueCMClock *CMClockRef __attribute__((swift_attr("@Sendable")));
