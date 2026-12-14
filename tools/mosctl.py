@@ -774,10 +774,15 @@ def smoke_terceiros(mos, nome, o):
     if o.capturas:
         os.makedirs(o.capturas, exist_ok=True)
     res, t_ini = [], time.time()
+    mos.ocioso(timeout=60)                    # depois de um boot a frio, os processos do boot ainda abrem janela
     for app in apps:
         t0 = time.time()
         pos = os.path.getsize(log) if os.path.exists(log) else 0
-        antes = {w["id"] for w in mos.janelas()}
+        ja = mos.janelas()
+        antes = {w["id"] for w in ja}
+        # janela nova só conta se for de um processo que não tinha janela antes do abrir: a barra de status
+        # (statusbar-demo, exec "macapp") e outros processos do boot podem abrir ou repintar uma janela no meio
+        procs_antes = {w["app"] for w in ja} | {"statusbar-demo"}
         item = {"app": app}
         ab = mos.cmd(f"abrir {o.terceiros}/{app}", timeout=max(timeout, 300))  # o ls_open roda no laço do desktop
         item["ls_open_s"] = round(time.time() - t0, 1)
@@ -787,7 +792,7 @@ def smoke_terceiros(mos, nome, o):
             fim, w = time.time() + timeout, None
             while time.time() < fim and not w:
                 w = next((j for j in _janelas_novas(mos, antes) if j.get("visivel", True)
-                          and j["exec"] != "statusbar-demo"), None)
+                          and j["app"] not in procs_antes), None)
                 if not w:
                     time.sleep(0.25)
             if not w:
@@ -803,16 +808,16 @@ def smoke_terceiros(mos, nome, o):
                     captura(nome, os.path.join(o.capturas, app[:-4] + ".png"), w["id"], mos)
             # fecha pela janela: o app do macOS não tem exec próprio no registro
             for modo in ("sair", "forcar-sair"):
-                novas = _janelas_novas(mos, antes)
+                novas = [j for j in _janelas_novas(mos, antes) if j["app"] not in procs_antes]
                 if not novas:
                     break
                 if modo == "forcar-sair":
                     item["forcado"] = True
                 mos.cmd(f"{modo} {novas[0]['id']}")
                 fim = time.time() + 8
-                while time.time() < fim and _janelas_novas(mos, antes):
+                while time.time() < fim and any(j["app"] not in procs_antes for j in _janelas_novas(mos, antes)):
                     time.sleep(0.2)
-            if _janelas_novas(mos, antes):
+            if any(j["app"] not in procs_antes for j in _janelas_novas(mos, antes)):
                 item["nao_fechou"] = True
         time.sleep(0.2)
         if os.path.exists(log):

@@ -3070,6 +3070,9 @@ static bool arm64_forced(process_t *p) {
     if (vfs_lookup(A64RT_DIR "/preferir-arm64")) return true;
     for (int i = 0; p->spawn_env && i < p->spawn_envc; i++)
         if (p->spawn_env[i] && !strcmp(p->spawn_env[i], "MOS_ARCH=arm64")) return true;
+    /* abrir --env MOS_ARCH=arm64 do harness: o extra só entra na pilha depois da escolha da fatia; aqui só consulta */
+    extern bool mosctl_env_tem(const char *path, const char *kv);
+    if (!(p->spawn_envc > 0 && p->spawn_env) && mosctl_env_tem(p->path, "MOS_ARCH=arm64")) return true;
     return false;
 #endif
 }

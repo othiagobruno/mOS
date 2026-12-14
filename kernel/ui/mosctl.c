@@ -354,11 +354,20 @@ static char envx_buf[2048], envx_path[384];
 static const char *envx_v[ENVX_MAX];
 static int envx_n;
 static u64 envx_t;
-int mosctl_env_extra(const char *path, const char **out, int max) {
-    if (!envx_n || !path) return 0;
-    if (timer_ticks() - envx_t > 60000) { envx_n = 0; return 0; }
+static bool envx_casa(const char *path) {
+    if (!envx_n || !path) return false;
+    if (timer_ticks() - envx_t > 60000) { envx_n = 0; return false; }
     usize L = strlen(envx_path);
-    if (strncmp(path, envx_path, L) || (path[L] && path[L] != '/')) return 0;
+    return !strncmp(path, envx_path, L) && (!path[L] || path[L] == '/');
+}
+/* o pedido pendente para este caminho tem K=V? (não consome: o carregador pergunta antes de escolher a fatia) */
+bool mosctl_env_tem(const char *path, const char *kv) {
+    if (!envx_casa(path)) return false;
+    for (int i = 0; i < envx_n; i++) if (!strcmp(envx_v[i], kv)) return true;
+    return false;
+}
+int mosctl_env_extra(const char *path, const char **out, int max) {
+    if (!envx_casa(path)) return 0;
     int n = envx_n < max ? envx_n : max;
     for (int i = 0; i < n; i++) out[i] = envx_v[i];
     envx_n = 0;
