@@ -132,16 +132,20 @@ PY
                 done
                 inc+=(-I "$TMP/iface-$name")
             fi
+            # swift-flags: opções a mais do frontend para este framework, uma por linha (ex.: -Xcc e -D__CLANG_TGMATH_H
+            # para quem importa o simd pelo RealityFoundation)
+            xf=()
+            [ -f "$fw/swift-flags" ] && mapfile -t xf < <(grep -v '^#' "$fw/swift-flags" | tr -d '\r' | grep -v '^$')
             if [ -n "$suirsp" ]; then
                 "$FE" -frontend @"$suirsp" -c -parse-as-library -enable-library-evolution -module-name "$name" \
-                    -import-underlying-module -I "$fw/include" -I "$OBJC/swiftui/OpenSwiftUI" \
+                    -import-underlying-module -I "$fw/include" -I "$OBJC/swiftui/OpenSwiftUI" "${xf[@]}" \
                     -module-cache-path "$OBJC/swiftui/modcache-fw" \
                     -emit-module-path "$TMP/$name.swiftmodule" -o "$so" "$fw"*.swift 2>"$so.err"
             else
                 "$FE" -frontend -c -target $SWT -resource-dir "$RES" -module-name "$name" -parse-as-library -O \
                     -enable-library-evolution -import-underlying-module "${inc[@]}" -I "$OBJC" -I "$OBJC/overlays" \
                     -I "$ROOT/.tools/swift-src/stdlib/public/SwiftShims/swift/shims" -module-cache-path "$OBJC/modcache" \
-                    -Xcc "-isystem$OBJC/sdk/include" -Xcc -Wno-nullability-completeness -Xcc -DMOS_SWIFT_OBJC=1 \
+                    -Xcc "-isystem$OBJC/sdk/include" -Xcc -Wno-nullability-completeness -Xcc -DMOS_SWIFT_OBJC=1 "${xf[@]}" \
                     -emit-module-path "$TMP/$name.swiftmodule" -o "$so" "$fw"*.swift 2>"$so.err"
             fi
             if [ $? -eq 0 ]; then

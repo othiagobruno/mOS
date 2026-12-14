@@ -1,0 +1,6 @@
+# Foundation (URL, Bundle, CocoaError), Observation (Model3DAsset e ObjectCaptureSession são Observable) e o RealityKit de
+# userland/sdk/swift-objc/RealityKit, que reexporta o RealityFoundation (Entity, Scene, raycast, espaços de coordenadas)
+Foundation
+Observation
+RealityFoundation
+RealityKit

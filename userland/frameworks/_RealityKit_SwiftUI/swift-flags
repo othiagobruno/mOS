@@ -1,0 +1,3 @@
+# o RealityFoundation importa o simd: sem isto os __tg_* do tgmath.h do clang e os do sdk-include colidem
+-Xcc
+-D__CLANG_TGMATH_H

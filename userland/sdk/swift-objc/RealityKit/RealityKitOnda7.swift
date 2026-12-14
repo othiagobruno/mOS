@@ -3,9 +3,9 @@
 // temporização das partículas com os presets, a fonte NSFont das malhas de texto e o carregamento de texturas por nome.
 // Assinaturas copiadas do .swiftinterface do SDK (macOS 27.2). Compilar com -module-name RealityKit,
 // -import-underlying-module (include/RealityKit_mos.h) e com o RealityFoundation.swiftmodule visível.
-// Ficam de fora: ARView (a vista com o motor de renderização), MultipeerConnectivityService, AccessibilityEvents,
-// HoverEffectComponent, TextComponent.edgeInsets, CustomMaterial e MeshResource.generateText, que dependem de tipos que o
-// RealityFoundation do mOS ainda não tem (motor, MCSession, AccessibilityComponent, malha de texto).
+// O ARView (sem motor: não desenha), o AccessibilityEvents, o TextComponent.edgeInsets e as variantes NSColor ficam em
+// RealityKitOnda12*.swift. Ficam de fora o MultipeerConnectivityService (não há MCSession) e o MeshResource.generateText
+// (não há malha de texto).
 @_exported import RealityFoundation
 @_spi(RealityKit) import RealityFoundation
 import Foundation

@@ -274,6 +274,8 @@ public struct TextComponent: Component {
     public var text: AttributedString?
     public var backgroundColor: CGColor?
     public var cornerRadius: Float
+    /// margens (topo, esquerda, base, direita) do TextComponent.edgeInsets do RealityKit (NSEdgeInsets)
+    @_spi(RealityKit) public var __margens: SIMD4<Double> = .zero
 
     public init() {
         text = nil

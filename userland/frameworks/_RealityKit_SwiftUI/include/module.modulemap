@@ -1,0 +1,10 @@
+// mOS — módulo clang subjacente do _RealityKit_SwiftUI (o overlay cruzado RealityKit + SwiftUI é só Swift; ver
+// ../RealityKitSwiftUIOnda12*.swift)
+module _RealityKit_SwiftUI [system] {
+    header "_RealityKit_SwiftUI_mos.h"
+    export *
+}
+
+// o módulo clang do RealityKit (o RealityKit Swift tem -import-underlying-module, com NSColor/NSImage/NSView/NSEvent):
+// o ramo swiftui-needs do build-frameworks-objc.sh só passa -I desta pasta, não a dos overlays de sdk/swift-objc
+extern module RealityKit "../../../sdk/swift-objc/RealityKit/include/module.modulemap"
