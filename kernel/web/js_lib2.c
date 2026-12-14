@@ -1411,6 +1411,7 @@ void js_inspect(jsv v, sbuf_t *sb, int depth, bool top) {
             if (cl) sb_printf(sb, " class=\"%s\"", cl);
             sb_putc(sb, '>');
         } else if (n && n->type == N_TEXT) sb_puts(sb, "#text");
+        else if (n && n->type == N_COMMENT) sb_puts(sb, "#comment");
         else sb_puts(sb, "#document");
         return;
     }

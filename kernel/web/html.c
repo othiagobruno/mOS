@@ -486,9 +486,21 @@ static void parse(parser_t *P) {
         if (*q == '!') {
             flush_text(P);
             if (q + 2 < P->e && q[1] == '-' && q[2] == '-') {
-                const char *c = q + 3;
-                while (c + 2 < P->e && !(c[0] == '-' && c[1] == '-' && c[2] == '>')) c++;
-                p = c + 2 < P->e ? c + 3 : P->e;
+                /* comentário (HTML 13.2.5.43): vira nó do DOM, como nos navegadores (o React marca limites de
+                   Suspense e separa textos com eles); <!--> e <!---> fecham vazios */
+                const char *c = q + 3, *ce;
+                if (c < P->e && *c == '>') { ce = c; p = c + 1; }
+                else if (c + 1 < P->e && c[0] == '-' && c[1] == '>') { ce = c; p = c + 2; }
+                else {
+                    while (c + 2 < P->e && !(c[0] == '-' && c[1] == '-' && c[2] == '>')) c++;
+                    if (c + 2 < P->e) { ce = c; p = c + 3; } else { ce = P->e; p = P->e; }
+                }
+                node_t *cm = new_node(P, N_COMMENT);
+                if (cm) {
+                    cm->text = arena_strndup(&P->d->arena, q + 3, (int)(ce - (q + 3)));
+                    cm->len = (int)(ce - (q + 3));
+                    append(top(P), cm);
+                }
             } else if (q + 7 < P->e && !strncmp(q + 1, "[CDATA[", 7)) {
                 const char *c = q + 8;
                 while (c + 2 < P->e && !(c[0] == ']' && c[1] == ']' && c[2] == '>')) c++;
@@ -908,6 +920,7 @@ static void xml_esc(sbuf_t *o, const char *s, int n, bool attr) {
 
 void node_xml(node_t *n, sbuf_t *o) {
     if (n->type == N_TEXT) { if (n->text) xml_esc(o, n->text, n->len, false); return; }
+    if (n->type == N_COMMENT) { sb_puts(o, "<!--"); if (n->text) sb_putn(o, n->text, n->len); sb_puts(o, "-->"); return; }
     if (n->type != N_ELEM || !n->name) { for (node_t *c = n->first; c; c = c->next) node_xml(c, o); return; }
     sb_putc(o, '<');
     sb_puts(o, n->name);

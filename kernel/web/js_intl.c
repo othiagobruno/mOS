@@ -2489,20 +2489,13 @@ typedef struct { const loc_t *L; char locale[48]; u8 type, style, fallback; } dn
 static jsobj *dn_proto;
 
 typedef struct { const char *code, *en, *pt; } name_t;
-static const name_t DN_REG[] = {
-    {"BR", "Brazil", "Brasil"}, {"US", "United States", "Estados Unidos"}, {"PT", "Portugal", "Portugal"}, {"ES", "Spain", "Espanha"},
-    {"FR", "France", "França"}, {"DE", "Germany", "Alemanha"}, {"IT", "Italy", "Itália"}, {"GB", "United Kingdom", "Reino Unido"},
-    {"AR", "Argentina", "Argentina"}, {"MX", "Mexico", "México"}, {"CA", "Canada", "Canadá"}, {"JP", "Japan", "Japão"},
-    {"CN", "China", "China"}, {"IN", "India", "Índia"}, {"CL", "Chile", "Chile"}, {"CO", "Colombia", "Colômbia"},
-    {"UY", "Uruguay", "Uruguai"}, {"PY", "Paraguay", "Paraguai"}, {"AO", "Angola", "Angola"}, {"MZ", "Mozambique", "Moçambique"},
-};
-static const name_t DN_LANG[] = {
-    {"pt", "Portuguese", "português"}, {"en", "English", "inglês"}, {"es", "Spanish", "espanhol"}, {"fr", "French", "francês"},
-    {"de", "German", "alemão"}, {"it", "Italian", "italiano"}, {"ja", "Japanese", "japonês"}, {"zh", "Chinese", "chinês"},
-    {"pt-BR", "Brazilian Portuguese", "português (Brasil)"}, {"pt-PT", "European Portuguese", "português (Portugal)"},
-    {"en-US", "American English", "inglês (Estados Unidos)"}, {"en-GB", "British English", "inglês (Reino Unido)"},
-    {"ru", "Russian", "russo"}, {"ko", "Korean", "coreano"}, {"ar", "Arabic", "árabe"},
-};
+#include "js_intl_nomes.inc"   /* DN_REG, DN_LANG, DN_SCR: CLDR en/pt (tools/gerar-cldr-nomes.py) */
+
+static const name_t *dn_find(const name_t *t, u32 n, const char *code) {
+    for (u32 i = 0; i < n; i++) if (!strcmp(t[i].code, code)) return &t[i];
+    return NULL;
+}
+#define DN_FIND(T, c) dn_find(T, sizeof T / sizeof T[0], c)
 
 NATIVE(dn_ctor) {
     UNUSED_ARGS;
@@ -2541,12 +2534,37 @@ NATIVE(dn_of) {
     if (D->type == 1) {
         for (char *p = code; *p; p++) *p = upc(*p);
         if (strlen(code) != 2 && strlen(code) != 3) return js_throw_err(E_RANGE, "Código de região inválido");
-        for (u32 i = 0; i < sizeof DN_REG / sizeof DN_REG[0]; i++) if (!strcmp(DN_REG[i].code, code)) return jv_str(js_strz(pt ? DN_REG[i].pt : DN_REG[i].en));
+        const name_t *r = DN_FIND(DN_REG, code);
+        if (r) return jv_str(js_strz(pt ? r->pt : r->en));
     } else if (D->type == 0) {
         ltag_t t;
         if (!ltag_parse(s->d, (int)s->len, &t)) return js_throw_err(E_RANGE, "Etiqueta de idioma inválida");
         snprintf(code, sizeof code, "%s", t.tag);
-        for (u32 i = 0; i < sizeof DN_LANG / sizeof DN_LANG[0]; i++) if (!strcmp(DN_LANG[i].code, code)) return jv_str(js_strz(pt ? DN_LANG[i].pt : DN_LANG[i].en));
+        const name_t *l = DN_FIND(DN_LANG, code);
+        if (l) return jv_str(js_strz(pt ? l->pt : l->en));
+        /* idioma-região sem nome próprio: "idioma (região)", o padrão de nome de localidade do CLDR */
+        char base[16], reg[8] = "";
+        const char *dash = strchr(code, '-');
+        snprintf(base, sizeof base, "%.*s", dash ? (int)(dash - code) : (int)strlen(code), code);
+        for (const char *q = dash; q && *q; q = strchr(q + 1, '-')) {
+            int k = 0;
+            const char *e = q + 1;
+            while (e[k] && e[k] != '-') k++;
+            if (k == 2 || (k == 3 && e[0] >= '0' && e[0] <= '9')) { snprintf(reg, sizeof reg, "%.*s", k, e); break; }
+        }
+        const name_t *lb = DN_FIND(DN_LANG, base), *rr = reg[0] ? DN_FIND(DN_REG, reg) : NULL;
+        if (lb && rr) {
+            char out[160];
+            snprintf(out, sizeof out, "%s (%s)", pt ? lb->pt : lb->en, pt ? rr->pt : rr->en);
+            return jv_str(js_strz(out));
+        }
+        if (lb && !dash) return jv_str(js_strz(pt ? lb->pt : lb->en));
+    } else if (D->type == 2) {
+        if (strlen(code) != 4) return js_throw_err(E_RANGE, "Código de escrita inválido");
+        code[0] = upc(code[0]);
+        for (int i = 1; i < 4; i++) code[i] = code[i] >= 'A' && code[i] <= 'Z' ? (char)(code[i] + 32) : code[i];
+        const name_t *e = DN_FIND(DN_SCR, code);
+        if (e) return jv_str(js_strz(pt ? e->pt : e->en));
     } else if (D->type == 3) {
         if (!cur_ok(code)) return js_throw_err(E_RANGE, "Código de moeda inválido");
         for (char *p = code; *p; p++) *p = upc(*p);

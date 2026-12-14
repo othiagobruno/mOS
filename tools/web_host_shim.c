@@ -43,7 +43,18 @@ u32 rand32(void) { rs ^= rs << 13; rs ^= rs >> 17; rs ^= rs << 5; return rs; }
 void srand32(u32 s) { rs = s ? s : 1; }
 
 typedef struct { int year, month, day, hour, minute, second, weekday; } datetime_t;
-void rtc_now(datetime_t *d) { d->year = 2026; d->month = 11; d->day = 15; d->hour = 12; d->minute = 0; d->second = 0; d->weekday = 0; }
+/* data fixa (testes reproduzíveis); WEB_HOST_DATA=AAAA-MM-DD troca o dia */
+void rtc_now(datetime_t *d) {
+    d->year = 2026; d->month = 11; d->day = 15; d->hour = 12; d->minute = 0; d->second = 0; d->weekday = 0;
+    const char *e = getenv("WEB_HOST_DATA");
+    int y, m, dd;
+    if (e && sscanf(e, "%d-%d-%d", &y, &m, &dd) == 3) {
+        d->year = y; d->month = m; d->day = dd;
+        static const int t[] = {0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4};
+        int yy = m < 3 ? y - 1 : y;
+        d->weekday = (yy + yy / 4 - yy / 100 + yy / 400 + t[m - 1] + dd) % 7;
+    }
+}
 void rtc_now_utc(datetime_t *d) { rtc_now(d); }
 
 float fsqrt(float x) { return sqrtf(x); }

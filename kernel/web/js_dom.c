@@ -210,7 +210,7 @@ static jsobj *wrap(js_page_t *p, node_t *n) {
         h = (h + 1) & m;
     }
     jsrealm *r = p->realm;
-    jsobj *o = js_newobj_cls(CL_NODE, n->type == N_DOC ? r->p_doc : n->type == N_TEXT ? r->p_text :
+    jsobj *o = js_newobj_cls(CL_NODE, n->type == N_DOC ? r->p_doc : n->type == N_TEXT || n->type == N_COMMENT ? r->p_text :
                                       n->type != N_ELEM ? r->p_elem :
                                       n->tag == T_UNKNOWN && r->p_frag && n->name && !strcmp(n->name, "#fragment") ?
                                           (n->shadow_mode ? r->p_shadowroot : r->p_frag) :
@@ -466,7 +466,7 @@ static void remove_children(js_page_t *p, node_t *n) {
 }
 
 static void set_text(js_page_t *p, node_t *n, jsstr *s) {
-    if (n->type == N_TEXT) {
+    if (n->type == N_TEXT || n->type == N_COMMENT) {
         js_mo_data(n, n->text ? n->text : "");
         n->text = arena_strndup(&p->doc->arena, s->d, (int)s->len);
         n->len = (int)s->len;
@@ -541,6 +541,7 @@ static void serialize(sbuf_t *sb, node_t *n, bool outer) {
         if (raw) sb_putn(sb, n->text, n->len); else esc(sb, n->text, n->len, false);
         return;
     }
+    if (n->type == N_COMMENT) { sb_puts(sb, "<!--"); sb_putn(sb, n->text, n->len); sb_puts(sb, "-->"); return; }
     if (outer && n->type == N_ELEM) {
         sb_printf(sb, "<%s", n->name);
         for (int i = 0; i < n->nattrs; i++) {
@@ -2092,7 +2093,7 @@ static jsv node_get(jsobj *o, jsstr *k, bool *found) {
     node_t *n = o->u.host.node;
     doc_t *d = doc_for(p, n);
     *found = true;
-    if (keyis(k, "nodeType")) return jv_int(n->type == N_DOC ? 9 : n->type == N_TEXT ? 3 : n->tag == T_UNKNOWN && n->name && !strcmp(n->name, "#fragment") ? 11 : 1);
+    if (keyis(k, "nodeType")) return jv_int(n->type == N_DOC ? 9 : n->type == N_TEXT ? 3 : n->type == N_COMMENT ? 8 : n->tag == T_UNKNOWN && n->name && !strcmp(n->name, "#fragment") ? 11 : 1);
     if (n->type == N_ELEM && n->tag == T_UNKNOWN && n->name && !strcmp(n->name, "#fragment")) {   /* DocumentFragment e ShadowRoot */
         if (keyis(k, "nodeName")) return jv_str(js_strz("#document-fragment"));
         if (keyis(k, "tagName") || keyis(k, "localName") || keyis(k, "namespaceURI") || keyis(k, "prefix")) return JS_UNDEF;
@@ -2159,16 +2160,16 @@ static jsv node_get(jsobj *o, jsstr *k, bool *found) {
     if (keyis(k, "isConnected")) return jv_bool(is_connected(p, n));
     if (keyis(k, "textContent") || keyis(k, "innerText")) {
         if (n->type == N_DOC) return JS_NULL;
-        if (n->type == N_TEXT) return jv_str(js_strn(n->text, n->len));
+        if (n->type == N_TEXT || n->type == N_COMMENT) return jv_str(js_strn(n->text, n->len));
         sbuf_t t = {0};
         node_text_content(n, &t);
         jsv r = jv_str(js_strn(t.p ? t.p : "", t.len));
         sb_free(&t);
         return r;
     }
-    if (n->type == N_TEXT) {
-        if (keyis(k, "data") || keyis(k, "nodeValue") || keyis(k, "wholeText")) return jv_str(js_strn(n->text, n->len));
-        if (keyis(k, "nodeName")) return jv_str(js_strz("#text"));
+    if (n->type == N_TEXT || n->type == N_COMMENT) {
+        if (keyis(k, "data") || keyis(k, "nodeValue") || (n->type == N_TEXT && keyis(k, "wholeText"))) return jv_str(js_strn(n->text, n->len));
+        if (keyis(k, "nodeName")) return jv_str(js_strz(n->type == N_COMMENT ? "#comment" : "#text"));
         if (keyis(k, "length")) return jv_int((int)js_strn(n->text, n->len)->ulen);
         *found = false;
         return JS_UNDEF;
@@ -2305,18 +2306,18 @@ static int node_set(jsobj *o, jsstr *k, jsv v) {
     js_page_t *p = o->u.host.page;
     node_t *n = o->u.host.node;
     doc_t *d = p->doc;
-    if (k->len > 2 && k->d[0] == 'o' && k->d[1] == 'n' && n->type != N_TEXT) {
+    if (k->len > 2 && k->d[0] == 'o' && k->d[1] == 'n' && n->type != N_TEXT && n->type != N_COMMENT) {
         set_prop_handler(p, jv_obj(o), js_strz(k->d + 2), v);
         return 1;
     }
-    if (keyis(k, "textContent") || keyis(k, "innerText") || (n->type == N_TEXT && (keyis(k, "data") || keyis(k, "nodeValue")))) {
+    if (keyis(k, "textContent") || keyis(k, "innerText") || ((n->type == N_TEXT || n->type == N_COMMENT) && (keyis(k, "data") || keyis(k, "nodeValue")))) {
         if (n->type == N_DOC) return 1;
         jsstr *s = jv_isnullish(v) ? A[A_empty] : js_tostr(v);
         if (!s) return -1;
         set_text(p, n, s);
         return 1;
     }
-    if (n->type == N_TEXT) return 0;
+    if (n->type == N_TEXT || n->type == N_COMMENT) return 0;
     if (n->type == N_DOC) {
         if (keyis(k, "title")) {
             jsstr *s = js_tostr(v);
@@ -3108,7 +3109,7 @@ static node_t *clone(doc_t *d, node_t *n, bool deep) {
     if (!c) return NULL;
     c->tag = n->tag;
     c->name = n->name;
-    if (n->type == N_TEXT) { c->text = arena_strndup(&d->arena, n->text, n->len); c->len = n->len; }
+    if (n->type == N_TEXT || n->type == N_COMMENT) { c->text = arena_strndup(&d->arena, n->text, n->len); c->len = n->len; }
     if (n->nattrs) {
         c->attrs = arena_alloc(&d->arena, sizeof(attr_t) * (usize)n->nattrs);
         if (c->attrs) { memcpy(c->attrs, n->attrs, sizeof(attr_t) * (usize)n->nattrs); c->nattrs = c->acap = n->nattrs; }
@@ -3488,7 +3489,7 @@ NATIVE(doc_create) {
     case 0: n = new_elem(p->doc, s->d, (int)s->len); break;
     case 1: n = new_text(p->doc, s->d, (int)s->len); break;
     case 2: n = new_node(p->doc, N_ELEM); if (n) { n->name = "#fragment"; n->tag = T_UNKNOWN; } break;
-    default: n = new_node(p->doc, N_TEXT); if (n) { n->text = ""; n->len = 0; } break;   /* comentário: nó de texto vazio */
+    default: n = new_node(p->doc, N_COMMENT); if (n) { n->text = arena_strndup(&p->doc->arena, s->d, (int)s->len); n->len = (int)s->len; } break;
     }
     return wrapv(p, n);
 }
