@@ -1767,14 +1767,22 @@ static void dump_threads_maybe(int_frame_t *cur) {
         /* cadeia de quadros (rbp -> [rbp+8]): o Chromium mantém o ponteiro de quadro, então isto é a pilha de chamadas
          * de verdade (a varredura acima também pega endereços velhos que sobraram na pilha) */
         {
-            char fl[200];
+            char fl[200], onde[160];
             usize fo = 0;
             u64 bp = f->rbp;
+            /* Mach-O: um quadro por linha com a imagem+offset (macho_where); o resto, os endereços crus numa linha */
+            bool sym = macho_where(t->proc, f->rip, onde, sizeof onde);
+            if (sym) kprintf("despejo:   rip %s\n", onde);
             for (int d = 0; d < 12 && bp && !(bp & 7); d++) {
                 u64 pair[2];
                 if (!uvm_copy_in(t->proc, pair, bp, 16) || !pair[1]) break;
-                fo += (usize)snprintf(fl + fo, sizeof fl - fo, " %llx", pair[1]);
-                if (fo > 150) { kprintf("despejo:   quadros:%s\n", fl); fo = 0; }
+                if (sym) {
+                    if (!macho_where(t->proc, pair[1], onde, sizeof onde)) onde[0] = 0;
+                    kprintf("despejo:   #%d %llx %s\n", d + 1, (unsigned long long)pair[1], onde);
+                } else {
+                    fo += (usize)snprintf(fl + fo, sizeof fl - fo, " %llx", pair[1]);
+                    if (fo > 150) { kprintf("despejo:   quadros:%s\n", fl); fo = 0; }
+                }
                 if (pair[0] <= bp) break;                   /* a cadeia sobe na pilha */
                 bp = pair[0];
             }
