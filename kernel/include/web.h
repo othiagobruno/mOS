@@ -82,6 +82,11 @@ typedef struct node {
     u8 focus;              /* 1: o nó tem o foco (:focus); 2: ele ou um descendente tem (:focus-within) */
     u8 shadow_mode;        /* raiz de sombra: 1 open, 2 closed (0 nos demais nós) */
     struct node *shadow;   /* no hospedeiro: a raiz de sombra; na raiz de sombra: o hospedeiro */
+    /* árvore achatada (DOM 4.2.2.3, refeita a cada estilização): o <slot> que recebe este filho do hospedeiro, e no
+       <slot> o primeiro nó atribuído; na raiz de sombra, a folha dos <style> dela e o hash do texto que a gerou */
+    struct node *aslot, *sfirst;
+    struct sheet *ssheet;
+    u32 ssheet_h;
 } node_t;
 
 const char *node_attr(node_t *n, const char *name);
@@ -176,6 +181,7 @@ sheet_t *css_sel_compile(const char *sel, int len);   /* lista de seletores do C
 bool     css_sel_match(sheet_t *s, node_t *n);
 sheet_t *css_parse(const char *src, int len, int viewport_w, sheet_t *append);
 void     css_free(sheet_t *s);
+void     css_free_shadow_sheets(node_t *n);   /* as folhas das raízes de sombra da subárvore */
 void     css_style_tree(node_t *root, sheet_t *ua, sheet_t *author, arena_t *a, float zoom, int vw, int vh);
 sheet_t *css_ua_sheet(void);
 bool     css_color(const char *s, u32 *out);

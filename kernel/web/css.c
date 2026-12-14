@@ -54,7 +54,17 @@ static int prop_lookup(const char *n) {
 /* ============================================================ estruturas */
 enum { PS_LINK = 1, PS_FIRST = 2, PS_LAST = 4, PS_ROOT = 8, PS_NEVER = 16, PS_EMPTY = 32, PS_NTH = 64, PS_ONLY = 128,
        PS_CHECKED = 256, PS_ENABLED = 512, PS_DISABLED = 1024, PS_NTH_LAST = 2048, PS_OF_TYPE = 4096, PS_REQUIRED = 8192,
-       PS_OPTIONAL = 16384, PS_FOCUS = 32768, PS_FOCUS_WITHIN = 65536, PS_DIR_LTR = 131072, PS_DIR_RTL = 262144 };
+       PS_OPTIONAL = 16384, PS_FOCUS = 32768, PS_FOCUS_WITHIN = 65536, PS_DIR_LTR = 131072, PS_DIR_RTL = 262144,
+       PS_HOST = 524288 };
+
+/* Shadow DOM (CSS Scoping 1): o hospedeiro da sombra cuja folha está sendo casada agora (NULL: a folha do documento).
+   Visto de dentro, o hospedeiro só casa :host, e os ancestrais de um nó da sombra sobem da raiz para ele. */
+static node_t *g_host;
+static node_t *sel_parent(node_t *n) {
+    node_t *p = n->parent;
+    if (p && p->shadow_mode) return g_host && p->shadow == g_host ? g_host : NULL;
+    return p;
+}
 enum { AOP_EXISTS, AOP_EQ, AOP_WORD, AOP_PREFIX, AOP_SUFFIX, AOP_SUBSTR, AOP_DASH };
 
 typedef struct { const char *name, *val; u8 op; } aselt_t;
@@ -73,6 +83,8 @@ typedef struct spart {
     struct sgroup *grp;    /* :is()/:where()/:not() com lista: cada grupo é um "algum destes" (neg = nenhum) */
     const char *lang;      /* :lang(x) */
     u8 pel;                /* pseudo-elemento: 1 ::before, 2 ::after (só na última parte) */
+    struct spart *hostsel; /* :host(seletor) */
+    struct spart *slotted; /* ::slotted(seletor): casa o nó atribuído; o resto da parte casa o <slot> */
 } spart_t;
 typedef struct sgroup { spart_t *v; int n; bool neg; struct sgroup *next; } sgroup_t;
 
@@ -533,6 +545,24 @@ static bool parse_compound(sheet_t *s, const char **pp, const char *e, spart_t *
             *spec += elem || !strcmp(id, "before") || !strcmp(id, "after") ? 1 : 100;
             if (!strcmp(id, "before")) sp->pel = 1;
             else if (!strcmp(id, "after")) sp->pel = 2;
+            else if ((!strcmp(id, "host") || !strcmp(id, "slotted")) && (!elem || args)) {
+                bool slt = id[0] == 's';
+                if (slt != elem) sp->pseudo |= PS_NEVER;
+                else if (!slt) sp->pseudo |= PS_HOST;
+                if (args) {
+                    const char *r = skip_ws(args, args_e);
+                    spart_t *in = arena_alloc(&s->a, sizeof(spart_t));
+                    int dummy = 0;
+                    if (!in) sp->pseudo |= PS_NEVER;
+                    else {
+                        memset(in, 0, sizeof *in);
+                        if (!parse_compound(s, &r, args_e, in, &dummy) || skip_ws(r, args_e) != args_e) sp->pseudo |= PS_NEVER;
+                        else if (slt) sp->slotted = in;
+                        else sp->hostsel = in;
+                        *spec += dummy;
+                    }
+                } else if (slt) sp->pseudo |= PS_NEVER;
+            }
             else if (elem) sp->pseudo |= PS_NEVER;
             else if (!strcmp(id, "link") || !strcmp(id, "any-link") || !strcmp(id, "visited")) sp->pseudo |= PS_LINK;
             else if (!strcmp(id, "first-child")) sp->pseudo |= PS_FIRST;
@@ -1135,7 +1165,8 @@ static void build_index(sheet_t *s) {
         /* regras de pseudo-elemento ficam num índice à parte (tipos 4..7) */
         u8 b = r->pel ? 4 : 0;
         if (r->pel) s->has_pel = true;
-        if (r->id) index_add(s, b, r->id, i, 0);
+        if (r->slotted || (r->pseudo & PS_HOST)) index_add(s, b + 3, "*", i, 0);   /* casam outro nó: sem chave */
+        else if (r->id) index_add(s, b, r->id, i, 0);
         else if (r->ncls) index_add(s, b + 1, r->cls[0], i, 0);
         else if (r->tag > 0) index_add(s, b + 2, "", i, r->tag);
         else index_add(s, b + 3, "*", i, 0);
@@ -1230,6 +1261,16 @@ static bool node_rtl(node_t *n) {
 static bool match_part(spart_t *p, node_t *n) {
     if (n->type != N_ELEM) return false;
     if (p->pseudo & PS_NEVER) return false;
+    if (p->slotted) {   /* ::slotted(x): o nó atribuído casa x; as outras condições da parte valem para o <slot> */
+        if (!n->aslot || !g_host || !match_part(p->slotted, n)) return false;
+        n = n->aslot;
+    }
+    if (g_host && n == g_host) {   /* o hospedeiro visto de dentro da sombra não tem nome nem classes: só :host */
+        if (!(p->pseudo & PS_HOST)) return false;
+        if (p->hostsel) { node_t *h = g_host; g_host = NULL; bool ok = match_part(p->hostsel, n); g_host = h; if (!ok) return false; }
+        return true;
+    }
+    if (p->pseudo & PS_HOST) return false;
     if ((p->pseudo & PS_FOCUS) && n->focus != 1) return false;
     if ((p->pseudo & PS_FOCUS_WITHIN) && !n->focus) return false;
     if ((p->pseudo & (PS_DIR_LTR | PS_DIR_RTL)) && node_rtl(n) != !!(p->pseudo & PS_DIR_RTL)) return false;
@@ -1284,10 +1325,11 @@ static bool match_part(spart_t *p, node_t *n) {
 static bool match_from(rule_t *r, int i, node_t *n) {
     if (!match_part(&r->parts[i], n)) return false;
     if (i == 0) return true;
+    if (r->parts[i].slotted) n = n->aslot;   /* os combinadores antes de ::slotted partem do <slot> */
     char c = r->parts[i].comb;
-    if (c == '>') { node_t *p = n->parent; return p && p->type == N_ELEM && match_from(r, i - 1, p); }
+    if (c == '>') { node_t *p = sel_parent(n); return p && p->type == N_ELEM && match_from(r, i - 1, p); }
     if (c == ' ') {
-        for (node_t *p = n->parent; p && p->type == N_ELEM; p = p->parent) if (match_from(r, i - 1, p)) return true;
+        for (node_t *p = sel_parent(n); p && p->type == N_ELEM; p = sel_parent(p)) if (match_from(r, i - 1, p)) return true;
         return false;
     }
     if (c == '+') { node_t *p = prev_elem(n); return p && match_from(r, i - 1, p); }
@@ -2647,6 +2689,7 @@ static const char ua_css[] =
     "nobr{white-space:nowrap}"
     "fieldset{margin:0 2px;padding:.35em .75em .625em;border:2px groove #c0c0c0}legend{padding:0 2px}"
     "summary{display:block;font-weight:bold}"
+    "slot{display:contents}"
     "abbr[title]{text-decoration:none}"
     "img{vertical-align:baseline}";
 
@@ -2674,6 +2717,12 @@ typedef struct {
     struct { const char *name; int val; node_t *owner; } cnt[256];
     int ncnt;
     const char *cnt_pending[3];   /* counter-reset/increment/set do último style_node */
+    /* Shadow DOM: host é o hospedeiro da árvore sendo estilizada (NULL no documento); outer/outer_host, a folha e o
+       hospedeiro de fora (para os nós atribuídos aos <slot>); pre, a folha da sombra para :host ou ::slotted no
+       próximo style_node (pre_mode 1 ou 2), com pre_host como hospedeiro */
+    node_t *host, *outer_host, *pre_host;
+    sheet_t *outer, *pre;
+    u8 pre_mode;
 } sctx_t;
 
 /* ------------------------------------------------------------ propriedades personalizadas (var())
@@ -3015,9 +3064,24 @@ static void style_node(sctx_t *S, node_t *n, const style_t *ps, cvar_t *pv) {
     extra_t x = {0};
     /* regras */
     rule_t **mu = S->match;
-    int nu = collect(S->ua, n, mu, S->maxmatch / 2, S->bloom, 0);
-    rule_t **ma = S->match + nu;
-    int na = collect(S->author, n, ma, S->maxmatch - nu, S->bloom, 0);
+    g_host = NULL;
+    int nu = collect(S->ua, n, mu, S->maxmatch / 4, S->bloom, 0);
+    /* folha da sombra para o hospedeiro (:host) ou o nó atribuído (::slotted): vem antes da folha de fora (CSS
+       Scoping 1, 3.2: nas declarações normais o contexto de fora vence; nas !important, o de dentro) */
+    rule_t **mp = S->match + nu;
+    int np = 0;
+    if (S->pre) {
+        g_host = S->pre_host;
+        int k = collect(S->pre, n, mp, S->maxmatch / 4, S->bloom, 0);
+        for (int i = 0; i < k; i++) {
+            spart_t *lp = &mp[i]->parts[mp[i]->nparts - 1];
+            if (S->pre_mode == 1 ? (lp->pseudo & PS_HOST) != 0 : lp->slotted != NULL) mp[np++] = mp[i];
+        }
+    }
+    rule_t **ma = mp + np;
+    g_host = S->host;
+    int na = collect(S->author, n, ma, S->maxmatch - nu - np, S->bloom, 0);
+    g_host = NULL;
     decl_t *sd = NULL;
     int nsd = 0;
     const char *sattr = node_attr(n, "style");
@@ -3025,9 +3089,11 @@ static void style_node(sctx_t *S, node_t *n, const style_t *ps, cvar_t *pv) {
     /* variáveis deste nó, na ordem da cascata; depois cada uma é resolvida aqui */
     cvar_t *vl = pv;
     vl = cvar_rules(S, vl, mu, nu, false);
+    vl = cvar_rules(S, vl, mp, np, false);
     vl = cvar_rules(S, vl, ma, na, false);
     vl = cvar_push(S, vl, sd, nsd, false);
     vl = cvar_rules(S, vl, ma, na, true);
+    vl = cvar_rules(S, vl, mp, np, true);
     vl = cvar_push(S, vl, sd, nsd, true);
     for (cvar_t *c = vl; c != pv; c = c->next)
         if (c->val && strstr(c->val, "var(")) c->val = var_subst(S, vl, c->val, 1);
@@ -3037,9 +3103,11 @@ static void style_node(sctx_t *S, node_t *n, const style_t *ps, cvar_t *pv) {
         S->c.fs = fp ? ps->size : st->size;
         apply_phase(S, n, st, ps, mu, nu, false, fp, &x);
         presentational(S, n, st, ps, fp, &x);
+        apply_phase(S, n, st, ps, mp, np, false, fp, &x);
         apply_phase(S, n, st, ps, ma, na, false, fp, &x);
         apply_inline(S, sd, nsd, st, ps, false, fp, &x);
         apply_phase(S, n, st, ps, ma, na, true, fp, &x);
+        apply_phase(S, n, st, ps, mp, np, true, fp, &x);
         apply_inline(S, sd, nsd, st, ps, true, fp, &x);
         if (fp && n->tag == T_HTML) S->c.rootfs = st->size;
     }
@@ -3337,8 +3405,85 @@ static node_t *style_pseudo(sctx_t *S, node_t *n, int pel, node_t *old) {
     return pn;
 }
 
+/* folha de uma raiz de sombra: os <style> dela (sem entrar nas sombras de dentro); refeita só quando o texto muda */
+static void gather_shadow_css(node_t *n, sbuf_t *css, int depth) {
+    for (node_t *c = n->first; c && depth < 64; c = c->next) {
+        if (c->type != N_ELEM) continue;
+        if (c->tag == T_STYLE) { for (node_t *t = c->first; t; t = t->next) if (t->type == N_TEXT) { sb_putn(css, t->text, t->len); sb_putc(css, '\n'); } }
+        else if (c->tag == T_LINK && c->text) { sb_putn(css, c->text, c->len); sb_putc(css, '\n'); }
+        else if (c->tag != T_SVG && c->tag != T_SCRIPT) gather_shadow_css(c, css, depth + 1);
+    }
+}
+static sheet_t *shadow_sheet(sctx_t *S, node_t *r) {
+    sbuf_t css = {0};
+    gather_shadow_css(r, &css, 0);
+    u32 h = 2166136261u;
+    for (int i = 0; i < css.len; i++) h = (h ^ (u8)css.p[i]) * 16777619u;
+    h ^= (u32)css.len;
+    if (h != r->ssheet_h || (!r->ssheet && css.len && !r->ssheet_h)) {
+        if (r->ssheet) css_free(r->ssheet);
+        r->ssheet = css.len ? css_parse(css.p, css.len, S->c.vw, NULL) : NULL;
+        r->ssheet_h = h;
+    }
+    sb_free(&css);
+    return r->ssheet;
+}
+void css_free_shadow_sheets(node_t *n) {
+    for (node_t *c = n->first; c; c = c->next) css_free_shadow_sheets(c);
+    if (n->shadow && !n->shadow_mode) {
+        node_t *r = n->shadow;
+        css_free_shadow_sheets(r);
+        if (r->ssheet) { css_free(r->ssheet); r->ssheet = NULL; r->ssheet_h = 0; }
+    }
+}
+
+static void style_rec(sctx_t *S, node_t *n, const style_t *ps, cvar_t *pv, int depth);
+
+/* <slot> dentro de uma sombra: recebe os filhos do hospedeiro com o mesmo nome (DOM 4.2.2.3, "find slottables") e
+   os estiliza no contexto de fora, herdando do slot */
+static void style_slot(sctx_t *S, node_t *slot, cvar_t *mine, int depth) {
+    node_t *h = S->host;
+    const char *nm = node_attr(slot, "name");
+    if (!nm) nm = "";
+    node_t *last = NULL;
+    for (node_t *c = h->first; c; c = c->next) {
+        if (c->aslot || (c->type != N_ELEM && c->type != N_TEXT)) continue;
+        if (c->type == N_TEXT && *nm) continue;
+        const char *cs = c->type == N_ELEM ? node_attr(c, "slot") : NULL;
+        if (strcmp(cs ? cs : "", nm)) continue;
+        c->aslot = slot;
+        if (!slot->sfirst) slot->sfirst = c;
+        last = c;
+    }
+    if (!last) return;
+    sheet_t *sa = S->author, *spre = S->pre;
+    node_t *shost = S->host;
+    sheet_t *inner = S->author;
+    S->author = S->outer;
+    S->host = S->outer_host;
+    bool hb = false;
+    for (node_t *c = slot->sfirst; c; c = c->next) {
+        if (c->aslot != slot) continue;
+        if (c->type == N_TEXT) { c->st = slot->st; c->link = slot->link; continue; }
+        c->link = NULL;
+        S->pre = inner; S->pre_mode = 2; S->pre_host = h;
+        style_rec(S, c, slot->st, mine, depth + 1);
+        if (c->st && (is_blockish(c->st->display) || c->has_block)) hb = true;
+        if (c == last) break;
+    }
+    S->pre = spre;
+    S->author = sa;
+    S->host = shost;
+    slot->has_block = hb;
+}
+
 static void style_rec(sctx_t *S, node_t *n, const style_t *ps, cvar_t *pv, int depth) {
+    node_t *sroot = n->type == N_ELEM && n->shadow && !n->shadow_mode ? n->shadow : NULL;
+    sheet_t *ssh = sroot ? shadow_sheet(S, sroot) : NULL;
+    n->sfirst = NULL;
+    if (sroot && ssh) { S->pre = ssh; S->pre_mode = 1; S->pre_host = n; }
     style_node(S, n, ps, pv);
+    S->pre = NULL;
     cvar_t *mine = S->vars;
     if (n->link == NULL) n->link = (n->tag == T_A && node_attr(n, "href")) ? n : (n->parent ? n->parent->link : NULL);
     node_t *oldp[2] = { n->pse[0], n->pse[1] };
@@ -3356,12 +3501,46 @@ static void style_rec(sctx_t *S, node_t *n, const style_t *ps, cvar_t *pv, int d
         S->vars = mine;
     }
     bloom_node(S->bloom, n, 1);
+    if (sroot) {
+        /* hospedeiro: no lugar dos filhos entra a árvore de sombra, com a folha dela; os filhos que nenhum <slot>
+           recebe não aparecem (CSS Scoping 1, 3.1) */
+        for (node_t *c = n->first; c; c = c->next) c->aslot = NULL;
+        sheet_t *sa = S->author, *so = S->outer;
+        node_t *sh = S->host, *soh = S->outer_host;
+        S->outer = S->author;
+        S->outer_host = S->host;
+        S->author = ssh;
+        S->host = n;
+        sroot->st = n->st;
+        sroot->sfirst = NULL;
+        for (node_t *c = sroot->first; c; c = c->next) {
+            c->aslot = NULL;
+            if (c->type == N_TEXT) { c->st = n->st; c->link = n->link; continue; }
+            if (c->type != N_ELEM) continue;
+            c->link = NULL;
+            if (depth > 400) { c->st = NULL; continue; }
+            style_rec(S, c, n->st, mine, depth + 1);
+            if (c->st && (is_blockish(c->st->display) || c->has_block)) hb = true;
+        }
+        S->author = sa; S->outer = so; S->host = sh; S->outer_host = soh;
+        for (node_t *c = n->first; c; c = c->next) {
+            if (c->aslot || (c->type != N_ELEM && c->type != N_TEXT)) continue;
+            style_t *ts = arena_alloc(S->a, sizeof(style_t));
+            if (ts) { *ts = *n->st; ts->display = D_NONE; c->st = ts; }
+        }
+        goto after_children;
+    }
+    if (S->host && n->ns == 0 && n->name && !strcmp(n->name, "slot")) {
+        style_slot(S, n, mine, depth);
+        if (n->sfirst) hb = n->has_block;
+    }
     /* <details> fechado: só o primeiro <summary> é mostrado; o resto fica num slot oculto que o CSS do autor não abre */
     bool closed_details = n->ns == 0 && n->name && !strcmp(n->name, "details") && !node_attr(n, "open");
     node_t *summary = NULL;
     if (closed_details)
         for (node_t *c = n->first; c && !summary; c = c->next) if (c->type == N_ELEM && c->name && !strcmp(c->name, "summary")) summary = c;
     for (node_t *c = n->first; c; c = c->next) {
+        c->aslot = NULL;
         if (c->type == N_TEXT) {
             c->link = n->link;
             c->st = n->st;
@@ -3377,8 +3556,9 @@ static void style_rec(sctx_t *S, node_t *n, const style_t *ps, cvar_t *pv, int d
         if (depth > 400) { c->st = NULL; continue; }
         style_rec(S, c, n->st, mine, depth + 1);
         if (closed_details && c != summary && c->st) { c->st->display = D_NONE; continue; }
-        if (c->st && (is_blockish(c->st->display) || c->has_block)) hb = true;
+        if (c->st && (is_blockish(c->st->display) || c->has_block) && !n->sfirst) hb = true;
     }
+after_children:
     bloom_node(S->bloom, n, -1);
     /* ::after depois dos filhos: os contadores já contaram o conteúdo */
     if (pse_ok) {

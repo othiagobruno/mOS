@@ -578,17 +578,33 @@ static void inline_node(lay_t *L, node_t *c, lst_t *ls);
 
 /* filhos para a geração de caixas: ::before, os filhos do DOM, ::after; um elemento com display: contents some e os
  * filhos dele (com os ::before/::after dele) entram no lugar, recursivamente (CSS Display 3, 2.5) */
-static node_t *raw_first(node_t *n) { return n->pse[0] ? n->pse[0] : n->first ? n->first : n->pse[1]; }
+/* árvore achatada do Shadow DOM: o hospedeiro mostra a árvore de sombra; um <slot> com nós atribuídos mostra
+ * esses nós (filhos do hospedeiro) no lugar do conteúdo reserva */
+static node_t *flat_kids(node_t *n) {
+    if (n->shadow && !n->shadow_mode) return n->shadow->first;
+    return n->sfirst ? n->sfirst : n->first;
+}
+static node_t *flat_next(node_t *c) {
+    if (c->aslot) { for (node_t *x = c->next; x; x = x->next) if (x->aslot == c->aslot) return x; return NULL; }
+    return c->next;
+}
+static node_t *flat_parent(node_t *c) {
+    if (c->aslot) return c->aslot;
+    node_t *p = c->parent;
+    return p && p->shadow_mode ? p->shadow : p;
+}
+static node_t *raw_first(node_t *n) { node_t *k = flat_kids(n); return n->pse[0] ? n->pse[0] : k ? k : n->pse[1]; }
 static node_t *raw_next(node_t *p, node_t *c) {
     if (c == p->pse[1]) return NULL;
-    if (c == p->pse[0]) return p->first ? p->first : p->pse[1];
-    return c->next ? c->next : p->pse[1];
+    if (c == p->pse[0]) { node_t *k = flat_kids(p); return k ? k : p->pse[1]; }
+    node_t *nx = flat_next(c);
+    return nx ? nx : p->pse[1];
 }
 static bool is_contents(node_t *c) { return c->type == N_ELEM && c->st && c->st->contents && c->st->display != D_NONE; }
 /* o próximo depois de c (sem descer em c), subindo dos elementos contents até n */
 static node_t *vadv(node_t *n, node_t *c) {
     for (int guard = 0; c && guard < 64; guard++) {
-        node_t *p = c->parent;
+        node_t *p = flat_parent(c);
         if (!p) return NULL;
         node_t *nx = raw_next(p, c);
         if (nx) return nx;
@@ -611,7 +627,8 @@ static node_t *vnext(node_t *n, node_t *c) { return vsettle(n, vadv(n, c)); }
 
 static void inline_children(lay_t *L, node_t *n, lst_t *ls) {
     for (node_t *c = vfirst(n); c; c = vnext(n, c)) {
-        if (c->type == N_TEXT) collect_text(L, c, c->parent && c->parent != n && c->parent->st ? c->parent->st : n->st, c->parent && c->parent != n ? c->parent : n);
+        node_t *fp = flat_parent(c);
+        if (c->type == N_TEXT) collect_text(L, c, fp && fp != n && fp->st ? fp->st : n->st, fp && fp != n ? fp : n);
         else if (c->type == N_ELEM && c->st && c->st->display != D_NONE) inline_node(L, c, ls);
     }
 }
@@ -689,7 +706,8 @@ static void gen_children(lay_t *L, box_t *cont, node_t *n, lst_t *ls) {
                 if (ws) continue;
             }
             lines_begin(L, ls);
-            collect_text(L, c, c->parent && c->parent != n && c->parent->st ? c->parent->st : n->st, c->parent && c->parent != n ? c->parent : n);
+            node_t *fp = flat_parent(c);
+            collect_text(L, c, fp && fp != n && fp->st ? fp->st : n->st, fp && fp != n ? fp : n);
             continue;
         }
         if (c->type != N_ELEM || !c->st || c->st->display == D_NONE) continue;

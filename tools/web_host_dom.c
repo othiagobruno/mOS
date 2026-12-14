@@ -79,6 +79,24 @@ WEB_HOST_CASE(pagina_js) {
     host_printf("  pagina_js: %s, altura %d\n", url, g.d->height);
     const char *probe = getenv("WEB_HOST_EVAL");
     if (probe) host_printf("  pagina_js: %s -> %s\n", probe, run(&g, probe));
+    /* WEB_HOST_PNG=arquivo.ppm: a página pintada (largura WEB_HOST_W, altura do documento até 4000) */
+    const char *png = getenv("WEB_HOST_PNG");
+    if (png) {
+        doc_layout(g.d, vw, 900, 1.0f);
+        int ph = g.d->height < 200 ? 200 : g.d->height > 4000 ? 4000 : g.d->height;
+        surface_t *sf = surface_new(vw, ph);
+        if (sf) {
+            ui_t u;
+            memset(&u, 0, sizeof u);
+            u.s = sf;
+            u.cw = vw; u.ch = ph;
+            gfx_fill(sf, 0, 0, vw, ph, RGB(255, 255, 255));
+            doc_paint(g.d, &u, rect_make(0, 0, vw, ph), 0, NULL);
+            int host_write_ppm(const char *path, const u32 *px, int w, int h, int stride);
+            host_write_ppm(png, sf->px, sf->w, sf->h, sf->stride);
+            surface_free(sf);
+        }
+    }
     web_host_verbose = 0;
     js_page_free(g.js);
     doc_free(g.d);

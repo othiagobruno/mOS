@@ -764,6 +764,7 @@ void doc_free(doc_t *d) {
     }
     for (int i = 0; i < d->nctrls; i++) kfree(d->ctrls[i]->buf);
     kfree(d->ctrls);
+    if (d->root) css_free_shadow_sheets(d->root);
     css_free(d->sheet);
     arena_free(&d->larena);
     arena_free(&d->arena);
