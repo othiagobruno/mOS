@@ -547,6 +547,12 @@ pelo tradutor):**
   arquivos. Pendência à parte (kernel/dev).
 - Janela do VS Code na tela: **não** nesta rodada.
 
+**Build completo de 14 dez. 2026, 03:20** (macOS, cópia limpa do HEAD `7d963cba` por `git archive`, sem os rascunhos
+fora do git): `rc=0`, `verificar-imagem-arm64: 106 biblioteca(s), 0 problema(s)` (com o `lipo-mos --copiar-sem-par`
+do `487ef893` as `libswift_DarwinFoundation1/2/3` entram e o `libswiftDarwin` arm64 fecha). Runtime Swift x86_64 real
+na ESP (exports da fatia x86_64 por `nm -gU`): `libswiftCore` 16060, `libswift_Concurrency` 1490,
+`libswiftCoreGraphics` 391, `libswiftDarwin` 189, `libswift_DarwinFoundation1` 134; todas universais. Não rodado na VM.
+
 ### A. AppKit, Foundation e os frameworks ObjC
 
 1. **A1. Métrica de métodos** (ver C2) antes de mais código, para saber o que falta dentro de cada classe.
