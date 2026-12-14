@@ -309,6 +309,9 @@ typedef struct {
     jsv newtarget;            /* new.target para construtores nativos */
 } jsstate;
 extern jsstate J;
+/* Custom Elements: reações na fila, executadas ao fim da chamada nativa que as criou ([CEReactions]) */
+extern int js_ce_pending;
+extern void (*js_ce_flush)(void);   /* posto pelo DOM (js_dom.c); NULL sem DOM */
 
 static inline void js_push_root(jsv v) { if (J.nroots < JS_MAXROOTS) J.roots[J.nroots++] = v; }
 static inline void js_pop_roots(int n) { J.nroots -= n; if (J.nroots < 0) J.nroots = 0; }

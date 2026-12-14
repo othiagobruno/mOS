@@ -1563,12 +1563,16 @@ bool js_isctor(jsv v) {
     return false;
 }
 
+int js_ce_pending;
+void (*js_ce_flush)(void);
+
 static jsv call_native(jsobj *fo, jsv thisv, int argc, jsv *argv, int flags) {
     if (!js_check_stack()) return JS_EXC;
     J.calldepth++;
     if (J.calldepth < JS_NFRAMES) js_frames[J.calldepth] = fo;   /* nativa: não sai no rastro, mas tira o quadro velho */
     jsv r = fo->u.nat.fn(thisv, argc, argv, fo, flags);
     J.calldepth--;
+    if (js_ce_pending && r != JS_EXC && js_ce_flush) js_ce_flush();
     return r;
 }
 

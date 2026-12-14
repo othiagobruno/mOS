@@ -57,7 +57,7 @@ static int prop_lookup(const char *n) {
 enum { PS_LINK = 1, PS_FIRST = 2, PS_LAST = 4, PS_ROOT = 8, PS_NEVER = 16, PS_EMPTY = 32, PS_NTH = 64, PS_ONLY = 128,
        PS_CHECKED = 256, PS_ENABLED = 512, PS_DISABLED = 1024, PS_NTH_LAST = 2048, PS_OF_TYPE = 4096, PS_REQUIRED = 8192,
        PS_OPTIONAL = 16384, PS_FOCUS = 32768, PS_FOCUS_WITHIN = 65536, PS_DIR_LTR = 131072, PS_DIR_RTL = 262144,
-       PS_HOST = 524288 };
+       PS_HOST = 524288, PS_DEFINED = 1048576 };
 
 /* Shadow DOM (CSS Scoping 1): o hospedeiro da sombra cuja folha está sendo casada agora (NULL: a folha do documento).
    Visto de dentro, o hospedeiro só casa :host, e os ancestrais de um nó da sombra sobem da raiz para ele. */
@@ -596,7 +596,8 @@ static bool parse_compound(sheet_t *s, const char **pp, const char *e, spart_t *
                      !strcmp(id, "hover") || !strcmp(id, "active") || !strcmp(id, "target") || !strcmp(id, "indeterminate") || !strcmp(id, "invalid") ||
                      !strcmp(id, "-moz-focusring") || !strcmp(id, "fullscreen") || !strcmp(id, "modal") || !strcmp(id, "popover-open"))
                 sp->pseudo |= PS_NEVER;   /* estados de interação: o layout estático não os tem */
-            else if (!strcmp(id, "valid") || !strcmp(id, "defined") || !strcmp(id, "scope")) {}
+            else if (!strcmp(id, "defined")) sp->pseudo |= PS_DEFINED;
+            else if (!strcmp(id, "valid") || !strcmp(id, "scope")) {}
             else if ((!strcmp(id, "nth-child") || !strcmp(id, "nth-last-child") || !strcmp(id, "nth-of-type") ||
                       !strcmp(id, "nth-last-of-type")) && args) {
                 if (strstr(id, "last")) sp->pseudo |= PS_NTH_LAST;
@@ -1320,6 +1321,7 @@ static bool match_part(spart_t *p, node_t *n) {
         if ((p->pseudo & PS_ROOT) && n->tag != T_HTML) return false;
         if ((p->pseudo & PS_EMPTY) && n->first) return false;
         if ((p->pseudo & PS_CHECKED) && !node_attr(n, "checked") && !node_attr(n, "selected")) return false;
+        if ((p->pseudo & PS_DEFINED) && !web_node_defined(n)) return false;
         if (p->pseudo & PS_NTH) {
             int idx = 1;
             bool last = p->pseudo & PS_NTH_LAST;

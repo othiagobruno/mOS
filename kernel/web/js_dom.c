@@ -364,9 +364,15 @@ static bool contains_style(node_t *n) {
     return false;
 }
 
+static int ce_count;   /* definições registradas (em todas as páginas): 0 = nada a fazer nos ganchos */
+static void ce_tree_removed(node_t *n);
+static void ce_tree_inserted(node_t *n);
+static void ce_attr_changed(node_t *n, const char *name, const char *old, const char *nv, int nvlen);
+
 static void detach(node_t *n) {
     node_t *par = n->parent;
     if (!par) return;
+    if (ce_count) ce_tree_removed(n);
     if (n->focus) {   /* sai da árvore o elemento com foco (ou um ancestral dele): o foco volta para o documento */
         js_page_t *fp = cur_page();
         if (fp) set_focus(fp, NULL);
@@ -392,6 +398,7 @@ static void insert_before(node_t *par, node_t *n, node_t *ref) {
         ref->prev = n;
     }
     js_mo_child(par, n, NULL, n->prev, n->next);
+    if (ce_count) ce_tree_inserted(n);
 }
 
 static node_t *new_node(doc_t *d, int type) {
@@ -440,9 +447,15 @@ static void set_attr0(js_page_t *p, node_t *n, const char *name, const char *val
     if (n->tag == T_IFRAME && (!strcmp(name, "src") || !strcmp(name, "srcdoc"))) frame_navigate(n, NULL);
     for (int i = 0; i < n->nattrs; i++) {
         if (!strcmp(n->attrs[i].name, name)) {
-            if ((int)strlen(n->attrs[i].value) == vlen && !memcmp(n->attrs[i].value, val, (usize)vlen)) { js_mo_attr(n, name, n->attrs[i].value); return; }
+            if ((int)strlen(n->attrs[i].value) == vlen && !memcmp(n->attrs[i].value, val, (usize)vlen)) {
+                js_mo_attr(n, name, n->attrs[i].value);
+                if (n->ce_state == 1) ce_attr_changed(n, name, n->attrs[i].value, val, vlen);
+                return;
+            }
             js_mo_attr(n, name, n->attrs[i].value);
+            const char *oldv = n->attrs[i].value;
             n->attrs[i].value = arena_strndup(&d->arena, val, vlen);
+            if (n->ce_state == 1) ce_attr_changed(n, name, oldv, val, vlen);
             page_dirty(p, n);
             return;
         }
@@ -459,6 +472,7 @@ static void set_attr0(js_page_t *p, node_t *n, const char *name, const char *val
     n->attrs[n->nattrs].name = arena_strndup(&d->arena, name, (int)strlen(name));
     n->attrs[n->nattrs].value = arena_strndup(&d->arena, val, vlen);
     n->nattrs++;
+    if (n->ce_state == 1) ce_attr_changed(n, n->attrs[n->nattrs - 1].name, NULL, val, vlen);
     page_dirty(p, n);
 }
 
@@ -474,8 +488,10 @@ static void remove_attr(js_page_t *p, node_t *n, const char *name) {
     for (int i = 0; i < n->nattrs; i++) {
         if (!strcmp(n->attrs[i].name, name)) {
             js_mo_attr(n, name, n->attrs[i].value);
+            const char *oldv = n->attrs[i].value;
             memmove(&n->attrs[i], &n->attrs[i + 1], sizeof(attr_t) * (usize)(n->nattrs - i - 1));
             n->nattrs--;
+            if (n->ce_state == 1) ce_attr_changed(n, name, oldv, NULL, 0);
             page_dirty(p, n);
             if (n->tag == T_CANVAS && (!strcmp(name, "width") || !strcmp(name, "height"))) js_canvas_attr_changed(p, n);
             if (n->tag == T_IMG && (!strcmp(name, "src") || !strcmp(name, "srcset"))) img_refresh(p, n);
@@ -518,6 +534,7 @@ static void after_insert(js_page_t *p, node_t *n) {
 }
 
 /* nós vindos de innerHTML, outerHTML e insertAdjacentHTML: os <script> deles nunca executam (HTML, "already started") */
+static void ce_html_inserted(js_page_t *p, node_t *n);
 static void after_insert_html(js_page_t *p, node_t *n) {
     if (contains_style(n) && p->doc->sheet) { css_free(p->doc->sheet); p->doc->sheet = NULL; }
     page_dirty(p, n);
@@ -530,6 +547,352 @@ static inline node_t *composed_parent(node_t *n) { return n->parent ? n->parent 
 static bool is_connected(js_page_t *p, node_t *n) {
     for (node_t *u; (u = composed_parent(n)); ) n = u;
     return n == p->doc->root;
+}
+
+/* ============================================================ Custom Elements (HTML Standard 4.13)
+ * As definições ficam num objeto escondido do global (nome -> {ctor, name, localName, cc, dc, adc, ac, oa, stack}).
+ * O elemento customizado guarda a definição no próprio embrulho (que é único por nó). As reações vão para uma fila
+ * (vetor escondido do global) e rodam ao fim da chamada nativa que as criou, como [CEReactions]; o upgrade de um
+ * elemento roda as reações dele em seguida (fila por elemento do padrão). */
+#define CE_DEFS "\001ce"
+#define CE_QUEUE "\001ceq"
+#define CE_WAIT "\001cew"
+#define CE_DEF "\001cedef"
+
+static bool ce_valid_name(const char *s) {
+    if (!s || !(s[0] >= 'a' && s[0] <= 'z')) return false;
+    bool dash = false;
+    for (const char *q = s; *q; q++) {
+        u8 c = (u8)*q;
+        if (c == '-') dash = true;
+        else if (c >= 'A' && c <= 'Z') return false;
+        else if (c < 0x80 && !(c >= 'a' && c <= 'z') && !(c >= '0' && c <= '9') && c != '.' && c != '_') return false;
+    }
+    if (!dash) return false;
+    static const char *res[] = {"annotation-xml", "color-profile", "font-face", "font-face-src", "font-face-uri",
+                                "font-face-format", "font-face-name", "missing-glyph", NULL};
+    for (int i = 0; res[i]; i++) if (!strcmp(s, res[i])) return false;
+    return true;
+}
+
+static jsobj *ce_hidden(js_page_t *p, const char *key, bool arr) {
+    jsobj *g = p->realm->global;
+    jsprop *pp = js_ownprop(g, js_intern(key, -1));
+    if (pp && jv_isobj(pp->v)) return jv_o(pp->v);
+    jsobj *o = arr ? js_newarr(0) : js_newobj(NULL);
+    js_defprop(g, js_intern(key, -1), jv_obj(o), PF_NOENUM);
+    return o;
+}
+
+static jsv ce_def_by_name(js_page_t *p, const char *name) {
+    jsprop *pp = js_ownprop(ce_hidden(p, CE_DEFS, false), js_intern(name, -1));
+    return pp ? pp->v : JS_UNDEF;
+}
+
+static jsv ce_def_by_ctor(js_page_t *p, jsv ctor) {
+    jsobj *d = ce_hidden(p, CE_DEFS, false);
+    for (u32 i = 0; i < d->nprops; i++) if (js_getn(d->props[i].v, "ctor") == ctor) return d->props[i].v;
+    return JS_UNDEF;
+}
+
+/* a definição que vale para o elemento (autônomo pelo nome; embutido customizado pelo atributo is) */
+static jsv ce_def_for(js_page_t *p, node_t *n) {
+    if (!ce_count || n->type != N_ELEM || n->ns || !n->name) return JS_UNDEF;
+    const char *is = node_attr(n, "is");
+    const char *nm = is && *is ? is : n->name;
+    if (!strchr(nm, '-')) return JS_UNDEF;
+    jsv def = ce_def_by_name(p, nm);
+    if (!jv_isobj(def)) return JS_UNDEF;
+    jsv ln = js_getn(def, "localName");
+    if (!jv_isstr(ln) || strcmp(jv_s(ln)->d, n->name)) return JS_UNDEF;
+    return def;
+}
+
+static void ce_push(js_page_t *p, jsv a, jsv b, jsv c, jsv d, jsv e) {
+    jsobj *it = js_newarr(0);
+    js_arr_push(it, a); js_arr_push(it, b); js_arr_push(it, c); js_arr_push(it, d); js_arr_push(it, e);
+    js_arr_push(ce_hidden(p, CE_QUEUE, true), jv_obj(it));
+    js_ce_pending++;
+}
+
+/* reação de callback: item = [embrulho, função, arg0, arg1, arg2] */
+static void ce_enqueue_cb(js_page_t *p, node_t *n, jsv def, const char *which, jsv a0, jsv a1, jsv a2) {
+    jsv fn = js_getn(def, which);
+    if (!js_iscallable(fn)) return;
+    jsobj *w = wrap(p, n);
+    if (w) ce_push(p, jv_obj(w), fn, a0, a1, a2);
+}
+
+static jsv cstr_or_null(const char *s, int len) { return s ? jv_str(js_strn(s, len < 0 ? (int)strlen(s) : len)) : JS_NULL; }
+
+static bool ce_observes(jsv def, const char *name) {
+    jsv oa = js_getn(def, "oa");
+    if (!jv_isobj(oa)) return false;
+    jsobj *a = jv_o(oa);
+    for (u32 i = 0; i < a->alen; i++) if (jv_isstr(a->arr[i]) && !strcmp(jv_s(a->arr[i])->d, name)) return true;
+    return false;
+}
+
+static jsv ce_def_of(js_page_t *p, node_t *n) {
+    jsobj *w = find_wrap(p, n);
+    if (!w) return JS_UNDEF;
+    jsprop *pp = js_ownprop(w, js_intern(CE_DEF, -1));
+    return pp ? pp->v : JS_UNDEF;
+}
+
+/* a página dona do nó: a do documento em que ele está ligado, ou (fora da árvore) a que tem o embrulho dele.
+   Nunca cur_page(): o script que mexe no DOM pode ser de outra janela (o pai mexendo no iframe). */
+static js_page_t *ce_page_of(node_t *n, bool need_connected) {
+    node_t *r = n;
+    for (node_t *u; (u = composed_parent(r)); ) r = u;
+    for (js_page_t *q = pages; q; q = q->next) if (q->doc && q->doc->root == r) return q;
+    if (need_connected) return NULL;
+    for (js_page_t *q = pages; q; q = q->next) if (q->realm && find_wrap(q, n)) return q;
+    return NULL;
+}
+
+static void ce_attr_changed(node_t *n, const char *name, const char *old, const char *nv, int nvlen) {
+    js_page_t *p = ce_page_of(n, false);
+    if (!p || !p->realm) return;
+    jsv def = ce_def_of(p, n);
+    if (!jv_isobj(def) || !ce_observes(def, name)) return;
+    ce_enqueue_cb(p, n, def, "ac", jv_str(js_strz(name)), cstr_or_null(old, -1), cstr_or_null(nv, nvlen));
+}
+
+/* percorre a subárvore (com as árvores de sombra) em ordem de documento */
+static void ce_walk(js_page_t *p, node_t *n, void (*f)(js_page_t *, node_t *)) {
+    if (n->type == N_ELEM) f(p, n);
+    if (n->type == N_ELEM && n->shadow && !is_shadow_root(n)) ce_walk(p, n->shadow, f);
+    for (node_t *c = n->first; c; c = c->next) ce_walk(p, c, f);
+}
+
+static void ce_on_removed(js_page_t *p, node_t *n) {
+    if (n->ce_state != 1) return;
+    jsv def = ce_def_of(p, n);
+    if (jv_isobj(def)) ce_enqueue_cb(p, n, def, "dc", JS_UNDEF, JS_UNDEF, JS_UNDEF);
+}
+
+static void ce_on_inserted(js_page_t *p, node_t *n) {
+    if (n->ce_state == 1) {
+        jsv def = ce_def_of(p, n);
+        if (jv_isobj(def)) ce_enqueue_cb(p, n, def, "cc", JS_UNDEF, JS_UNDEF, JS_UNDEF);
+        return;
+    }
+    if (n->ce_state) return;
+    jsv def = ce_def_for(p, n);   /* "try to upgrade" */
+    jsobj *w = jv_isobj(def) ? wrap(p, n) : NULL;
+    if (w) ce_push(p, jv_obj(w), JS_NULL, def, JS_UNDEF, JS_UNDEF);
+}
+
+static void ce_tree_removed(node_t *n) {
+    js_page_t *p = ce_page_of(n, true);
+    if (p && p->realm) ce_walk(p, n, ce_on_removed);
+}
+
+/* innerHTML: os filhos de n vêm do parser de fragmento, ligados sem insert_before */
+static void ce_html_inserted(js_page_t *p, node_t *n) {
+    if (!is_connected(p, n)) return;
+    for (node_t *c = n->first; c; c = c->next) ce_walk(p, c, ce_on_inserted);
+}
+
+static void ce_tree_inserted(node_t *n) {
+    js_page_t *p = ce_page_of(n, true);
+    if (p && p->realm) ce_walk(p, n, ce_on_inserted);
+}
+
+/* HTML 4.13.5 "upgrade an element": constrói com a pilha de construção apontando para o elemento existente,
+   depois as reações do próprio elemento (atributos observados e connectedCallback) */
+static void ce_upgrade(js_page_t *p, node_t *n, jsv def) {
+    if (n->ce_state) return;
+    jsobj *w = wrap(p, n);
+    if (!w) return;
+    jsv ctor = js_getn(def, "ctor"), sv = js_getn(def, "stack");
+    if (!jv_isobj(sv)) return;
+    jsobj *stk = jv_o(sv);
+    js_defprop(w, js_intern(CE_DEF, -1), def, PF_NOENUM);
+    js_arr_push(stk, jv_obj(w));
+    js_push_root(jv_obj(w));
+    jsv r = js_construct(ctor, 0, NULL, ctor);
+    js_pop_roots(1);
+    if (stk->alen) stk->alen--;
+    if (r == JS_EXC || !jv_isobj(r) || jv_o(r) != w) {
+        n->ce_state = 2;
+        js_delprop(w, js_intern(CE_DEF, -1));
+        if (r != JS_EXC) js_throw_err(E_TYPE, "O construtor do custom element não devolveu o elemento");
+        js_report_exception();
+        return;
+    }
+    n->ce_state = 1;
+    page_dirty(p, n);   /* :defined mudou */
+    for (int i = 0; i < n->nattrs; i++)
+        if (ce_observes(def, n->attrs[i].name))
+            ce_enqueue_cb(p, n, def, "ac", jv_str(js_strz(n->attrs[i].name)), JS_NULL, jv_str(js_strz(n->attrs[i].value)));
+    if (is_connected(p, n)) ce_enqueue_cb(p, n, def, "cc", JS_UNDEF, JS_UNDEF, JS_UNDEF);
+}
+
+static int ce_running;
+static void ce_flush_now(void) {
+    if (ce_running || js_pending()) return;
+    js_page_t *p = cur_page();
+    if (!p || !p->realm) { js_ce_pending = 0; return; }
+    ce_running = 1;
+    jsobj *q = ce_hidden(p, CE_QUEUE, true);
+    for (int guard = 0; q->alen && guard < 100000; guard++) {
+        jsv it = q->arr[0];
+        memmove(q->arr, q->arr + 1, sizeof(jsv) * (q->alen - 1));
+        q->alen--;
+        if (!jv_isobj(it)) continue;
+        js_push_root(it);
+        jsobj *a = jv_o(it);
+        jsv w = a->arr[0], fn = a->arr[1];
+        node_t *n = node_of(w);
+        if (fn == JS_NULL) { if (n) ce_upgrade(p, n, a->arr[2]); }
+        else {
+            int na = a->arr[2] == JS_UNDEF ? 0 : 3;
+            jsv r = js_call(fn, w, na, a->arr + 2);
+            if (r == JS_EXC) js_report_exception();
+        }
+        js_pop_roots(1);
+    }
+    js_ce_pending = 0;
+    ce_running = 0;
+}
+
+/* o construtor de HTMLElement e das interfaces de elemento: só vale pelo super() de um custom element definido */
+NATIVE(html_ctor) {
+    UNUSED_ARGS;
+    js_page_t *p = cur_page();
+    if (!(flags & NF_NEW) || !p || !p->doc) return js_throw_err(E_TYPE, "Construtor ilegal");
+    jsv nt = J.newtarget;
+    jsv def = ce_def_by_ctor(p, nt);
+    if (!jv_isobj(def)) return js_throw_err(E_TYPE, "Construtor ilegal");
+    jsobj *proto = jv_o(thisv)->proto;
+    jsobj *stk = jv_o(js_getn(def, "stack"));
+    if (!stk->alen) {   /* new MeuElemento(): elemento novo, já customizado */
+        jsv ln = js_getn(def, "localName"), nm = js_getn(def, "name");
+        node_t *n = new_elem(p->doc, jv_s(ln)->d, (int)jv_s(ln)->len);
+        if (!n) return js_throw_err(E_RANGE, "sem memória");
+        if (strcmp(jv_s(ln)->d, jv_s(nm)->d)) set_attr0(p, n, "is", jv_s(nm)->d, (int)jv_s(nm)->len);
+        jsobj *w = wrap(p, n);
+        if (!w) return js_throw_err(E_RANGE, "sem memória");
+        if (proto) w->proto = proto;
+        js_defprop(w, js_intern(CE_DEF, -1), def, PF_NOENUM);
+        n->ce_state = 1;
+        return jv_obj(w);
+    }
+    jsv top = stk->arr[stk->alen - 1];
+    if (!jv_isobj(top)) return js_throw_err(E_TYPE, "O custom element já foi construído");   /* marcador "already constructed" */
+    if (proto) jv_o(top)->proto = proto;
+    stk->arr[stk->alen - 1] = JS_NULL;
+    return top;
+}
+
+NATIVE(ce_method) {
+    UNUSED_ARGS;
+    js_page_t *p = cur_page();
+    if (!p || !p->realm) return JS_UNDEF;
+    int m = self->u.nat.magic;
+    if (m == 0) {   /* define(name, ctor, options) */
+        jsstr *name = js_tostr(ARG(0));
+        if (!name) return JS_EXC;
+        jsv ctor = ARG(1);
+        if (!js_isctor(ctor)) return js_throw_err(E_TYPE, "customElements.define: o segundo argumento não é um construtor");
+        if (!ce_valid_name(name->d)) return js_throw_dom("SyntaxError", "Nome de custom element inválido");
+        if (jv_isobj(ce_def_by_name(p, name->d))) return js_throw_dom("NotSupportedError", "Este nome já foi definido");
+        if (jv_isobj(ce_def_by_ctor(p, ctor))) return js_throw_dom("NotSupportedError", "Este construtor já foi usado numa definição");
+        jsstr *local = name;
+        if (jv_isobj(ARG(2))) {
+            jsv ex = js_getn(ARG(2), "extends");
+            TRYV(ex);
+            if (ex != JS_UNDEF) {
+                jsstr *es = js_tostr(ex);
+                if (!es) return JS_EXC;
+                if (ce_valid_name(es->d)) return js_throw_dom("NotSupportedError", "extends não pode ser um custom element");
+                if (tag_lookup(es->d) == T_UNKNOWN) return js_throw_dom("NotSupportedError", "extends: elemento HTML desconhecido");
+                local = es;
+            }
+        }
+        jsv proto = js_getk(ctor, A[A_prototype]);
+        TRYV(proto);
+        if (!jv_isobj(proto)) return js_throw_err(E_TYPE, "customElements.define: prototype não é um objeto");
+        jsobj *def = js_newobj(NULL);
+        js_push_root(jv_obj(def));
+        js_defn(def, "ctor", ctor, 0);
+        js_defn(def, "name", jv_str(name), 0);
+        js_defn(def, "localName", jv_str(local), 0);
+        static const char *cbn[] = {"connectedCallback", "cc", "disconnectedCallback", "dc", "adoptedCallback", "adc",
+                                    "attributeChangedCallback", "ac"};
+        for (int i = 0; i < 8; i += 2) {
+            jsv f = js_getn(proto, cbn[i]);
+            if (f == JS_EXC) { js_pop_roots(1); return JS_EXC; }
+            if (f != JS_UNDEF && !js_iscallable(f)) { js_pop_roots(1); return js_throw_err(E_TYPE, "%s não é uma função", cbn[i]); }
+            js_defn(def, cbn[i + 1], f, 0);
+        }
+        jsobj *oa = js_newarr(0);
+        js_defn(def, "oa", jv_obj(oa), 0);
+        if (js_iscallable(js_getn(jv_obj(def), "ac"))) {
+            jsv lst = js_getn(ctor, "observedAttributes");
+            if (lst == JS_EXC) { js_pop_roots(1); return JS_EXC; }
+            if (lst != JS_UNDEF) {
+                u32 len = js_lengthof(lst);
+                for (u32 i = 0; i < len && i < 4096; i++) {
+                    jsv v = js_getidx(lst, i);
+                    jsstr *vs = v == JS_EXC ? NULL : js_tostr(v);
+                    if (!vs) { js_pop_roots(1); return JS_EXC; }
+                    js_arr_push(oa, jv_str(vs));
+                }
+            }
+        }
+        js_defn(def, "stack", jv_obj(js_newarr(0)), 0);
+        js_defprop(ce_hidden(p, CE_DEFS, false), js_intern(name->d, -1), jv_obj(def), 0);
+        ce_count++;
+        /* elementos já no documento com esse nome: upgrade em ordem de documento */
+        if (p->doc && p->doc->root) ce_walk(p, p->doc->root, ce_on_inserted);
+        /* whenDefined */
+        jsprop *wp = js_ownprop(ce_hidden(p, CE_WAIT, false), js_intern(name->d, -1));
+        if (wp && jv_isobj(wp->v)) js_promise_resolve(jv_o(wp->v), ctor);
+        js_pop_roots(1);
+        return JS_UNDEF;
+    }
+    if (m == 1) {   /* get(name) */
+        jsstr *name = js_tostr(ARG(0));
+        if (!name) return JS_EXC;
+        jsv def = ce_def_by_name(p, name->d);
+        return jv_isobj(def) ? js_getn(def, "ctor") : JS_UNDEF;
+    }
+    if (m == 2) {   /* whenDefined(name) */
+        jsstr *name = js_tostr(ARG(0));
+        if (!name) return JS_EXC;
+        jsobj *pr = js_promise_new();
+        if (!ce_valid_name(name->d)) {
+            jsv e = js_throw_dom("SyntaxError", "Nome de custom element inválido");
+            (void)e;
+            jsv ex = js_catch();
+            js_promise_reject(pr, ex);
+            return jv_obj(pr);
+        }
+        jsv def = ce_def_by_name(p, name->d);
+        if (jv_isobj(def)) { js_promise_resolve(pr, js_getn(def, "ctor")); return jv_obj(pr); }
+        jsobj *w = ce_hidden(p, CE_WAIT, false);
+        jsprop *wp = js_ownprop(w, js_intern(name->d, -1));
+        if (wp && jv_isobj(wp->v)) return wp->v;
+        js_defprop(w, js_intern(name->d, -1), jv_obj(pr), 0);
+        return jv_obj(pr);
+    }
+    if (m == 3) {   /* upgrade(root) */
+        node_t *n = node_of(ARG(0));
+        if (n) ce_walk(p, n, ce_on_inserted);
+        return JS_UNDEF;
+    }
+    return JS_UNDEF;
+}
+
+/* :defined (HTML 4.16.3 / Selectors): falso só num custom element (nome válido ou is) ainda sem upgrade */
+bool web_node_defined(node_t *n) {
+    if (!n || n->type != N_ELEM || n->ns || n->ce_state == 1) return true;
+    const char *is = node_attr(n, "is");
+    if (is && *is) return !ce_valid_name(is);
+    return !(n->name && ce_valid_name(n->name));
 }
 
 /* ============================================================ serialização */
@@ -1873,9 +2236,12 @@ static bool pump_scripts(js_page_t *p) {
             } else s->state = 2;
         }
         s->state = 3;
-        p->spos++;
+        int idx = p->spos++;
         if (s->url[0]) {
-            if (s->text) exec_source(p, s->text, s->len, s->url, s->n);
+            /* o script pode inserir outros <script> e realocar p->scripts: nada de s depois daqui */
+            char url[sizeof s->url];
+            memcpy(url, s->url, sizeof url);
+            if (s->text) exec_source(p, s->text, s->len, url, s->n);
         } else {
             node_t *t = s->n->first;
             if (t && t->type == N_TEXT) {
@@ -1884,9 +2250,9 @@ static bool pump_scripts(js_page_t *p) {
                 exec_source(p, t->text, t->len, name, s->n);
             }
         }
-        kfree(s->text);
-        s->text = NULL;
-        /* p->scripts pode ter sido realocado durante a execução */
+        /* p->scripts pode ter sido realocado durante a execução: pelo índice, não por s */
+        kfree(p->scripts[idx].text);
+        p->scripts[idx].text = NULL;
         if (tick_busy() && p->spos < p->nscripts) return false;   /* o próximo script fica para o próximo tique */
     }
     /* scripts type="module": adiados (defer) e executados em ordem depois dos clássicos */
@@ -1894,11 +2260,17 @@ static bool pump_scripts(js_page_t *p) {
         jscript_t *s = &p->scripts[p->mpos];
         if (!s->module || s->state == 3) { p->mpos++; continue; }
         if (s->job == JS_UNDEF) {
-            if (s->url[0]) s->job = js_module_start_script(p, s->url, NULL, 0);
-            else {
+            int idx = p->mpos;
+            jsv job;
+            if (s->url[0]) {
+                char url[sizeof s->url];
+                memcpy(url, s->url, sizeof url);
+                job = js_module_start_script(p, url, NULL, 0);
+            } else {
                 node_t *t = s->n->first;
-                s->job = js_module_start_script(p, p->url, t && t->type == N_TEXT ? t->text : "", t && t->type == N_TEXT ? t->len : 0);
+                job = js_module_start_script(p, p->url, t && t->type == N_TEXT ? t->text : "", t && t->type == N_TEXT ? t->len : 0);
             }
+            p->scripts[idx].job = job;   /* a lista pode ter sido realocada: pelo índice */
             js_run_jobs();
         }
         if (js_module_job_state(p->scripts[p->mpos].job) == 0) return false;
@@ -2403,6 +2775,7 @@ static int node_set(jsobj *o, jsstr *k, jsv v) {
         }
         js_mo_batch(-1);
         for (node_t *c = n->first; c; c = c->next) after_insert_html(p, c);
+        if (ce_count) ce_html_inserted(p, n);
         page_dirty(p, n);
         return 1;
     }
@@ -3726,7 +4099,18 @@ NATIVE(doc_create) {
     if (!s) return JS_EXC;
     node_t *n;
     switch (self->u.nat.magic) {
-    case 0: n = new_elem(p->doc, s->d, (int)s->len); break;
+    case 0:
+        n = new_elem(p->doc, s->d, (int)s->len);
+        if (n && ce_count) {   /* createElement(nome, {is}) de um custom element definido: construído na hora */
+            if (jv_isobj(ARG(1))) {
+                jsv is = js_getn(ARG(1), "is");
+                TRYV(is);
+                if (jv_isstr(is)) set_attr0(p, n, "is", jv_s(is)->d, (int)jv_s(is)->len);
+            }
+            jsv def = ce_def_for(p, n);
+            if (jv_isobj(def)) { ce_upgrade(p, n, def); if (js_pending()) return JS_EXC; }
+        }
+        break;
     case 1: n = new_text(p->doc, s->d, (int)s->len); break;
     case 2: n = new_node(p->doc, N_ELEM); if (n) { n->name = "#fragment"; n->tag = T_UNKNOWN; } break;
     default: n = new_node(p->doc, N_COMMENT); if (n) { n->text = arena_strndup(&p->doc->arena, s->d, (int)s->len); n->len = (int)s->len; } break;
@@ -3946,6 +4330,165 @@ NATIVE(w_scrollto) {
 
 NATIVE(w_perfnow) { UNUSED_ARGS; js_page_t *p = cur_page(); return jv_num(p ? (double)(timer_ticks() - p->t0) : 0); }
 
+/* ---- User Timing (W3C User Timing 3) e a linha do tempo de Performance Timeline 2 ----
+   As entradas ficam num vetor escondido do objeto performance, em ordem de startTime. */
+static double perf_now(void) { js_page_t *p = cur_page(); return p ? (double)(timer_ticks() - p->t0) : 0; }
+
+static jsobj *perf_list(jsv perf) {
+    jsv l = js_getn(perf, "\001entries");
+    if (jv_isobj(l)) return jv_o(l);
+    jsobj *a = js_newarr(0);
+    if (jv_isobj(perf)) js_defprop(jv_o(perf), js_intern("\001entries", -1), jv_obj(a), PF_NOENUM);
+    return a;
+}
+
+static void perf_insert(jsobj *list, jsobj *e, double t) {
+    u32 i = list->alen;
+    while (i > 0) {
+        jsv st = js_getn(list->arr[i - 1], "startTime");
+        if (!jv_isnum(st) || jv_n(st) <= t) break;
+        i--;
+    }
+    js_arr_push(list, JS_UNDEF);
+    memmove(list->arr + i + 1, list->arr + i, sizeof(jsv) * (list->alen - 1 - i));
+    list->arr[i] = jv_obj(e);
+}
+
+/* o startTime de uma marca pelo nome (a última com esse nome) ou um número; -1 = SyntaxError */
+static double perf_mark_time(jsv perf, jsv v, bool *bad) {
+    if (jv_isnum(v)) {
+        double d = jv_n(v);
+        if (d < 0) { *bad = true; js_throw_err(E_TYPE, "performance: tempo negativo"); }
+        return d;
+    }
+    jsstr *nm = js_tostr(v);
+    if (!nm) { *bad = true; return 0; }
+    jsobj *l = perf_list(perf);
+    for (u32 i = l->alen; i > 0; i--) {
+        jsv e = l->arr[i - 1];
+        jsv en = js_getn(e, "name"), ty = js_getn(e, "entryType");
+        if (jv_isstr(en) && js_str_eq(jv_s(en), nm) && jv_isstr(ty) && !strcmp(jv_s(ty)->d, "mark")) return jv_n(js_getn(e, "startTime"));
+    }
+    if (!strcmp(nm->d, "navigationStart") || !strcmp(nm->d, "fetchStart")) return 0;
+    *bad = true;
+    js_throw_dom("SyntaxError", "A marca não existe");
+    return 0;
+}
+
+static jsobj *perf_entry(const char *type, jsv name, double start, double dur, jsv detail) {
+    jsobj *e = js_newobj(J.realm->p_object);
+    js_defn(e, "name", name, 0);
+    js_defn(e, "entryType", jv_str(js_strz(type)), 0);
+    js_defn(e, "startTime", jv_num(start), 0);
+    js_defn(e, "duration", jv_num(dur), 0);
+    js_defn(e, "detail", detail == JS_UNDEF ? JS_NULL : detail, 0);
+    return e;
+}
+
+NATIVE(w_perf) {
+    UNUSED_ARGS;
+    int m = self->u.nat.magic;
+    jsobj *l = perf_list(thisv);
+    if (m == 0) {   /* mark(name, {startTime, detail}) */
+        jsstr *nm = js_tostr(ARG(0));
+        if (!nm) return JS_EXC;
+        double t = perf_now();
+        jsv detail = JS_NULL;
+        if (jv_isobj(ARG(1))) {
+            jsv st = js_getn(ARG(1), "startTime");
+            if (st != JS_UNDEF) { t = js_tonum(st); if (js_pending()) return JS_EXC; if (t < 0) return js_throw_err(E_TYPE, "performance.mark: startTime negativo"); }
+            detail = js_getn(ARG(1), "detail");
+            if (detail == JS_UNDEF) detail = JS_NULL;
+        }
+        jsobj *e = perf_entry("mark", jv_str(nm), t, 0, detail);
+        perf_insert(l, e, t);
+        return jv_obj(e);
+    }
+    if (m == 1) {   /* measure(name, startOrOptions, endMark) */
+        jsstr *nm = js_tostr(ARG(0));
+        if (!nm) return JS_EXC;
+        bool bad = false;
+        double end = perf_now(), start = 0;
+        jsv detail = JS_NULL;
+        if (jv_isobj(ARG(1))) {
+            jsv o = ARG(1), st = js_getn(o, "start"), en = js_getn(o, "end"), du = js_getn(o, "duration");
+            detail = js_getn(o, "detail");
+            if (detail == JS_UNDEF) detail = JS_NULL;
+            if (en != JS_UNDEF) end = perf_mark_time(thisv, en, &bad);
+            if (bad) return JS_EXC;
+            if (st != JS_UNDEF) start = perf_mark_time(thisv, st, &bad);
+            if (bad) return JS_EXC;
+            if (du != JS_UNDEF) {
+                double d = js_tonum(du);
+                if (st != JS_UNDEF && en == JS_UNDEF) end = start + d;
+                else if (en != JS_UNDEF && st == JS_UNDEF) start = end - d;
+            }
+        } else {
+            if (argc > 1 && ARG(1) != JS_UNDEF) { start = perf_mark_time(thisv, ARG(1), &bad); if (bad) return JS_EXC; }
+            if (argc > 2 && ARG(2) != JS_UNDEF) { end = perf_mark_time(thisv, ARG(2), &bad); if (bad) return JS_EXC; }
+        }
+        jsobj *e = perf_entry("measure", jv_str(nm), start, end - start, detail);
+        perf_insert(l, e, start);
+        return jv_obj(e);
+    }
+    if (m == 2 || m == 3 || m == 4) {   /* getEntries / getEntriesByName(name, type) / getEntriesByType(type) */
+        jsstr *nm = m == 3 ? js_tostr(ARG(0)) : NULL;
+        jsstr *ty = m == 4 ? js_tostr(ARG(0)) : m == 3 && argc > 1 && ARG(1) != JS_UNDEF ? js_tostr(ARG(1)) : NULL;
+        if (js_pending()) return JS_EXC;
+        jsobj *out = js_newarr(0);
+        for (u32 i = 0; i < l->alen; i++) {
+            jsv e = l->arr[i], en = js_getn(e, "name"), et = js_getn(e, "entryType");
+            if (nm && !(jv_isstr(en) && js_str_eq(jv_s(en), nm))) continue;
+            if (ty && !(jv_isstr(et) && js_str_eq(jv_s(et), ty))) continue;
+            js_arr_push(out, e);
+        }
+        return jv_obj(out);
+    }
+    if (m == 5 || m == 6) {   /* clearMarks(name) / clearMeasures(name) */
+        const char *ty = m == 5 ? "mark" : "measure";
+        jsstr *nm = argc > 0 && ARG(0) != JS_UNDEF ? js_tostr(ARG(0)) : NULL;
+        u32 k = 0;
+        for (u32 i = 0; i < l->alen; i++) {
+            jsv e = l->arr[i], en = js_getn(e, "name"), et = js_getn(e, "entryType");
+            bool drop = jv_isstr(et) && !strcmp(jv_s(et)->d, ty) && (!nm || (jv_isstr(en) && js_str_eq(jv_s(en), nm)));
+            if (!drop) l->arr[k++] = e;
+        }
+        l->alen = k;
+        return JS_UNDEF;
+    }
+    if (m == 7) {   /* toJSON */
+        jsobj *o = js_newobj(J.realm->p_object);
+        js_defn(o, "timeOrigin", js_getn(thisv, "timeOrigin"), 0);
+        return jv_obj(o);
+    }
+    return JS_UNDEF;
+}
+
+/* PerformanceObserver: aceita observe/disconnect; as entradas de user timing não são entregues a ele ainda */
+NATIVE(w_perfobs) {
+    UNUSED_ARGS;
+    if (self->u.nat.magic == 3) { jsobj *a = js_newarr(0); js_arr_push(a, jv_str(js_strz("mark"))); js_arr_push(a, jv_str(js_strz("measure"))); return jv_obj(a); }
+    if (self->u.nat.magic == 2) return jv_obj(js_newarr(0));
+    return JS_UNDEF;
+}
+
+/* document.elementFromPoint / elementsFromPoint (CSSOM View 6.1): coordenadas do viewport */
+NATIVE(doc_frompoint) {
+    UNUSED_ARGS;
+    js_page_t *p = page_of(thisv);
+    if (!p || !p->doc) return self->u.nat.magic ? jv_obj(js_newarr(0)) : JS_NULL;
+    double x = js_tonum(ARG(0)), y = js_tonum(ARG(1));
+    if (js_pending()) return JS_EXC;
+    int vw = p->vw ? p->vw : 1024, vh = p->vh ? p->vh : 640;
+    if (x != x || y != y || x < 0 || y < 0 || x >= vw || y >= vh) return self->u.nat.magic ? jv_obj(js_newarr(0)) : JS_NULL;
+    ensure_layout(p);
+    node_t *n = js_hit_node(p->doc, (int)x, (int)y + p->scroll);
+    if (!self->u.nat.magic) return n ? wrapv(p, n) : JS_NULL;
+    jsobj *out = js_newarr(0);
+    for (; n && n->type == N_ELEM; n = n->parent) js_arr_push(out, wrapv(p, n));
+    return jv_obj(out);
+}
+
 NATIVE(w_computed) {
     UNUSED_ARGS;
     js_page_t *p = cur_page();
@@ -4122,8 +4665,7 @@ static jsv xmlser_ctor(jsv thisv, int argc, jsv *argv, jsobj *self, int flags);
 static jsv xmlser_str(jsv thisv, int argc, jsv *argv, jsobj *self, int flags);
 
 static jsobj *html_iface(jsobj *g, const char *name, jsobj *proto) {
-    jsobj *c = js_newctor(w_noop, name, 0, proto);
-    c->is_class = 0;
+    jsobj *c = js_newctor(html_ctor, name, 0, proto);   /* construtor só pelo super() de um custom element */
     js_defn(g, name, jv_obj(c), PF_NOENUM);
     js_defprop(proto, A[A_sym_toStringTag], jv_str(js_intern(name, -1)), PF_NOENUM | PF_RO);
     return c;
@@ -4276,6 +4818,8 @@ void js_dom_init(jsrealm *r) {
     jsobj *dp = r->p_doc;
     js_defnative(dp, "getElementById", doc_byid, 1, 0);
     js_defnative(dp, "createElement", doc_create, 1, 0);
+    js_defnative(dp, "elementFromPoint", doc_frompoint, 2, 0);
+    js_defnative(dp, "elementsFromPoint", doc_frompoint, 2, 1);
     js_defnative(dp, "createTextNode", doc_create, 1, 1);
     js_defnative(dp, "createDocumentFragment", doc_create, 0, 2);
     js_defnative(dp, "createComment", doc_create, 1, 3);
@@ -4296,6 +4840,11 @@ void js_dom_init(jsrealm *r) {
     js_defnative(r->p_classlist, "replace", cl_method, 2, 4);
     js_defnative(r->p_classlist, "item", cl_method, 1, 5);
     js_defnative(r->p_classlist, "toString", cl_method, 0, 6);
+    {
+        jsobj *dtl = js_newctor(w_noop, "DOMTokenList", 0, r->p_classlist);
+        dtl->is_class = 0;
+        js_defn(r->global, "DOMTokenList", jv_obj(dtl), PF_NOENUM);
+    }
     r->p_event = js_newobj(op);
     js_defnative(r->p_event, "preventDefault", ev_method, 0, 0);
     js_defnative(r->p_event, "stopPropagation", ev_method, 0, 1);
@@ -4316,6 +4865,19 @@ void js_dom_init(jsrealm *r) {
     elc->is_class = 0;
     js_defn(g, "Element", jv_obj(elc), PF_NOENUM);
     html_ifaces(r, g, ep);
+    {
+        jsobj *cep = js_newobj(op);
+        js_defnative(cep, "define", ce_method, 2, 0);
+        js_defnative(cep, "get", ce_method, 1, 1);
+        js_defnative(cep, "whenDefined", ce_method, 1, 2);
+        js_defnative(cep, "upgrade", ce_method, 1, 3);
+        js_defprop(cep, A[A_sym_toStringTag], jv_str(js_strz("CustomElementRegistry")), PF_NOENUM | PF_RO);
+        jsobj *cerc = js_newctor(w_noop, "CustomElementRegistry", 0, cep);
+        cerc->is_class = 0;
+        js_defn(g, "CustomElementRegistry", jv_obj(cerc), PF_NOENUM);
+        js_defn(g, "customElements", jv_obj(js_newobj(cep)), PF_NOENUM);
+        js_ce_flush = ce_flush_now;
+    }
     /* DocumentFragment e ShadowRoot: herdam os métodos de Element (querySelector, append, children, innerHTML...) */
     r->p_frag = js_newobj(ep);
     js_defnative(r->p_frag, "getElementById", frag_by_id, 1, 0);
@@ -4398,7 +4960,25 @@ void js_dom_init(jsrealm *r) {
     js_defnative(g, "print", w_noop, 0, 0);
     jsobj *perf = js_newobj(op);
     js_defnative(perf, "now", w_perfnow, 0, 0);
+    js_defnative(perf, "mark", w_perf, 1, 0);
+    js_defnative(perf, "measure", w_perf, 1, 1);
+    js_defnative(perf, "getEntries", w_perf, 0, 2);
+    js_defnative(perf, "getEntriesByName", w_perf, 1, 3);
+    js_defnative(perf, "getEntriesByType", w_perf, 1, 4);
+    js_defnative(perf, "clearMarks", w_perf, 0, 5);
+    js_defnative(perf, "clearMeasures", w_perf, 0, 6);
+    js_defnative(perf, "clearResourceTimings", w_noop, 0, 0);
+    js_defnative(perf, "setResourceTimingBufferSize", w_noop, 1, 0);
+    js_defnative(perf, "toJSON", w_perf, 0, 7);
+    js_defn(perf, "timeOrigin", jv_num(0), 0);
     js_defn(g, "performance", jv_obj(perf), PF_NOENUM);
+    jsobj *pop = js_newobj(op);
+    js_defnative(pop, "observe", w_perfobs, 1, 0);
+    js_defnative(pop, "disconnect", w_perfobs, 0, 1);
+    js_defnative(pop, "takeRecords", w_perfobs, 0, 2);
+    jsobj *poc = js_newctor(w_noop, "PerformanceObserver", 1, pop);
+    js_defgetter(poc, "supportedEntryTypes", w_perfobs, 3);
+    js_defn(g, "PerformanceObserver", jv_obj(poc), PF_NOENUM);
     jsobj *nav = js_newobj(op);
     js_defn(nav, "userAgent", jv_str(js_strz("Mozilla/5.0 (mOS; x86_64) Horizonte/1.1 Brisa/1.0")), 0);
     js_defn(nav, "language", jv_str(js_strz("pt-BR")), 0);
@@ -4709,7 +5289,13 @@ js_page_t *js_page_new2(doc_t *d, const char *url, int vw, int vh, void (*init)(
 
 void js_page_free(js_page_t *p) {
     if (!p) return;
-    for (js_page_t **pp = &pages; *pp; pp = &(*pp)->next) if (*pp == p) { *pp = p->next; break; }
+    /* toda página viva está na lista: fora dela, já foi liberada (liberar de novo corromperia o heap) */
+    bool found = false;
+    for (js_page_t **pp = &pages; *pp; pp = &(*pp)->next) if (*pp == p) { *pp = p->next; found = true; break; }
+    if (!found) {
+        kprintf("js_page_free: página %p já liberada (chamado de %p)\n", p, __builtin_return_address(0));
+        return;
+    }
     for (int i = 0; i < p->nscripts; i++) { if (p->scripts[i].req) http_free(p->scripts[i].req); kfree(p->scripts[i].text); }
     for (int i = 0; i < p->nnets; i++) { if (p->nets[i].req) http_free(p->nets[i].req); kfree(p->nets[i].body); }
     kfree(p->nets);

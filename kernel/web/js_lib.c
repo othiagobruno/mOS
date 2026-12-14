@@ -756,6 +756,36 @@ NATIVE(arrp_splice) {
     return jv_obj(removed);
 }
 
+/* Os métodos que mudam o vetor são genéricos (ECMA-262 23.1.3: push, pop, shift, unshift, splice, reverse,
+   sort, fill): num objeto parecido com vetor trabalham numa cópia e escrevem de volta os índices e o length. */
+typedef jsv (*arr_natfn)(jsv, int, jsv *, jsobj *, int);
+static jsv arr_generic(arr_natfn f, jsv thisv, int argc, jsv *argv, jsobj *self, int flags) {
+    if (jv_iscls(thisv, CL_ARRAY) || jv_iscls(thisv, CL_ARGUMENTS) || thisv == JS_UNDEF || thisv == JS_NULL)
+        return f(thisv, argc, argv, self, flags);
+    jsv o = js_toobj(thisv);
+    if (o == JS_EXC) return JS_EXC;
+    bool cp;
+    jsobj *tmp = as_array(o, &cp);
+    if (!tmp) return JS_EXC;
+    u32 oldlen = tmp->alen;
+    jsv r = f(jv_obj(tmp), argc, argv, self, flags);
+    if (r == JS_EXC) return JS_EXC;
+    for (u32 i = 0; i < tmp->alen; i++) {
+        jsv v = tmp->arr[i];
+        int ok = v == JS_HOLE ? js_delete(o, jv_num(i)) : js_setidx(o, i, v);
+        if (ok < 0 || js_pending()) return JS_EXC;
+    }
+    for (u32 i = tmp->alen; i < oldlen; i++) if (js_delete(o, jv_num(i)) < 0 || js_pending()) return JS_EXC;
+    if (js_setn(o, "length", jv_num(tmp->alen)) < 0 || js_pending()) return JS_EXC;
+    return jv_isobj(r) && jv_o(r) == tmp ? o : r;
+}
+#define ARR_GENERIC(x) NATIVE(x##_g) { return arr_generic(x, thisv, argc, argv, self, flags); }
+ARR_GENERIC(arrp_push)
+ARR_GENERIC(arrp_pop)
+ARR_GENERIC(arrp_shift)
+ARR_GENERIC(arrp_unshift)
+ARR_GENERIC(arrp_splice)
+
 NATIVE(arrp_concat) {
     UNUSED_ARGS;
     jsobj *out = js_newarr(0);
@@ -818,6 +848,7 @@ NATIVE(arrp_reverse) {
     for (u32 i = 0, j = a->alen ? a->alen - 1 : 0; i < j; i++, j--) { jsv t = a->arr[i]; a->arr[i] = a->arr[j]; a->arr[j] = t; }
     return thisv;
 }
+ARR_GENERIC(arrp_reverse)
 
 NATIVE(arrp_indexof) {
     UNUSED_ARGS;
@@ -972,6 +1003,7 @@ NATIVE(arrp_sort) {
     for (u32 i = n; i < n + holes; i++) a->arr[i] = JS_HOLE;
     return thisv;
 }
+ARR_GENERIC(arrp_sort)
 
 NATIVE(arrp_fill) {
     UNUSED_ARGS;
@@ -982,6 +1014,7 @@ NATIVE(arrp_fill) {
     for (int i = s; i < e; i++) a->arr[i] = ARG(0);
     return thisv;
 }
+ARR_GENERIC(arrp_fill)
 
 static void flat_into(jsobj *out, jsobj *a, double depth) {
     for (u32 i = 0; i < a->alen; i++) {
@@ -2977,17 +3010,17 @@ void js_lib_init(jsrealm *r) {
     js_defnative(c, "isArray", arr_isarray, 1, 0);
     js_defnative(c, "from", arr_from, 1, 0);
     js_defnative(c, "of", arr_of, 0, 0);
-    js_defnative(ap, "push", arrp_push, 1, 0);
-    js_defnative(ap, "pop", arrp_pop, 0, 0);
-    js_defnative(ap, "shift", arrp_shift, 0, 0);
-    js_defnative(ap, "unshift", arrp_unshift, 1, 0);
+    js_defnative(ap, "push", arrp_push_g, 1, 0);
+    js_defnative(ap, "pop", arrp_pop_g, 0, 0);
+    js_defnative(ap, "shift", arrp_shift_g, 0, 0);
+    js_defnative(ap, "unshift", arrp_unshift_g, 1, 0);
     js_defnative(ap, "slice", arrp_slice, 2, 0);
-    js_defnative(ap, "splice", arrp_splice, 2, 0);
+    js_defnative(ap, "splice", arrp_splice_g, 2, 0);
     js_defnative(ap, "concat", arrp_concat, 1, 0);
     js_defnative(ap, "join", arrp_join, 1, 0);
     js_defnative(ap, "toString", arrp_tostring, 0, 0);
     js_defnative(ap, "toLocaleString", arrp_tostring, 0, 0);
-    js_defnative(ap, "reverse", arrp_reverse, 0, 0);
+    js_defnative(ap, "reverse", arrp_reverse_g, 0, 0);
     js_defnative(ap, "indexOf", arrp_indexof, 1, 0);
     js_defnative(ap, "lastIndexOf", arrp_indexof, 1, 1);
     js_defnative(ap, "includes", arrp_indexof, 1, 2);
@@ -3002,8 +3035,8 @@ void js_lib_init(jsrealm *r) {
     js_defnative(ap, "every", arrp_iter, 1, 8);
     js_defnative(ap, "reduce", arrp_reduce, 1, 0);
     js_defnative(ap, "reduceRight", arrp_reduce, 1, 1);
-    js_defnative(ap, "sort", arrp_sort, 1, 0);
-    js_defnative(ap, "fill", arrp_fill, 1, 0);
+    js_defnative(ap, "sort", arrp_sort_g, 1, 0);
+    js_defnative(ap, "fill", arrp_fill_g, 1, 0);
     js_defnative(ap, "flat", arrp_flat, 0, 0);
     js_defnative(ap, "flatMap", arrp_flatmap, 1, 0);
     js_defnative(ap, "at", arrp_at, 1, 0);

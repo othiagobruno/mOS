@@ -81,6 +81,7 @@ typedef struct node {
     struct node *pse[2];   /* ::before e ::after: nós sintéticos (fora da árvore do DOM), refeitos a cada estilização */
     u8 focus;              /* 1: o nó tem o foco (:focus); 2: ele ou um descendente tem (:focus-within) */
     u8 shadow_mode;        /* raiz de sombra: 1 open, 2 closed (0 nos demais nós) */
+    u8 ce_state;           /* custom element: 0 sem definição aplicada, 1 custom, 2 failed (HTML 4.13.4) */
     struct node *shadow;   /* no hospedeiro: a raiz de sombra; na raiz de sombra: o hospedeiro */
     /* árvore achatada (DOM 4.2.2.3, refeita a cada estilização): o <slot> que recebe este filho do hospedeiro, e no
        <slot> o primeiro nó atribuído; na raiz de sombra, a folha dos <style> dela e o hash do texto que a gerou */
@@ -91,6 +92,7 @@ typedef struct node {
 
 const char *node_attr(node_t *n, const char *name);
 node_t *node_find_tag(node_t *root, int tag);
+bool    web_node_defined(node_t *n);   /* :defined (custom elements sem upgrade não casam) */
 node_t *node_by_id(node_t *root, const char *id);
 void    node_text_content(node_t *n, sbuf_t *out);
 int     tag_lookup(const char *name);
