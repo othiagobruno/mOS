@@ -59,3 +59,5 @@ char shim_OBJC_CLASS___OS_dispatch_workloop[64] __asm__("OBJC_CLASS_$_OS_dispatc
 #include <sched.h>
 int cx_futex_wait(volatile int *w, int expected, long ms) { (void)ms; if (*w == expected) sched_yield(); return 0; }
 int cx_futex_wake(volatile int *w, int n) { (void)w; (void)n; return 0; }
+/* objc.c: pilha do chamador no stderr ao avisar seletor faltando (libc.c no libSystem); no host basta nada */
+void cx_pilha_stderr(const char *rotulo) { (void)rotulo; }
