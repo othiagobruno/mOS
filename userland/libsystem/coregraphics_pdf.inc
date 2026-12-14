@@ -175,6 +175,7 @@ typedef struct pdfw {
     int nm_open, nm_item;                /* sequência aberta: 0 nenhuma, 1 estrutural (item nm_item), 2 não estrutural */
     struct { int pid, n; int *map; } *ptd; int nptd;
     u32 serial;                          /* identifica o documento nos itens (o ponteiro pode ser reaproveitado) */
+    void *ext_ptree, *ext_idtree;        /* CGPDFContextSetParentTree / SetIDTree: grafos copiados (cg_onda5.c) */
 } pdfw;
 
 static pbuf *pw_out(pdfw *w) { return w->nlayer ? w->lstack[w->nlayer - 1] : &w->page; }
@@ -1070,7 +1071,45 @@ void CGPDFContextEndTag(void *c) {
     w->ntag--;
     if (w->in_page && w->ntag) pw_mc_open(w, w->tagstk[w->ntag - 1]);
 }
-void CGPDFContextSetIDTree(void *c, id tree) { (void)c; (void)tree; }          /* árvore de IDs: a do PDF de estrutura já sai pelos elementos */
+/* ParentTree e IDTree vindas de um PDF lido (CGPDFDictionaryRef): copiadas agora (cg_onda5.c), escritas no
+ * StructTreeRoot no fechamento. A ParentTree do app substitui a que o contexto montaria pelas tags. */
+typedef struct cg5_pdfgraph cg5_pdfgraph;
+cg5_pdfgraph *cx_cg5_pdf_capture(void *dict);
+void cx_cg5_pdf_free(cg5_pdfgraph *g);
+typedef struct {
+    void *ctx;
+    int (*newid)(void *ctx);
+    void (*objkey)(void *ctx, int id, u8 *key, int *kl);
+    void (*emit)(void *ctx, int id, const u8 *body, size_t n);
+    const int *page_ids; int npages;
+    int root_id;
+} cg5_pdfsink;
+void cx_cg5_pdf_emit(cg5_pdfgraph *g, int id0, const cg5_pdfsink *s);
+static void pw_set_ext(void *c, void *dict, int which) {
+    cgobj_t *o = as_kind(c, CGK_BM);
+    pdfw *w = o ? o->pdf : 0;
+    if (!w || w->closed) return;
+    void **slot = which ? &w->ext_idtree : &w->ext_ptree;
+    cg5_pdfgraph *g = dict ? cx_cg5_pdf_capture(dict) : 0;
+    if (dict && !g) return;
+    cx_cg5_pdf_free(*slot);
+    *slot = g;
+}
+void CGPDFContextSetParentTree(void *c, void *tree) { pw_set_ext(c, tree, 0); }
+void CGPDFContextSetIDTree(void *c, void *tree) { pw_set_ext(c, tree, 1); }
+static int pw_sink_newid(void *w) { return pw_newid(w); }
+static void pw_sink_objkey(void *w_, int id, u8 *k, int *kl) {
+    pdfw *w = w_;
+    if (w->crypt && id) pw_objkey(w, id, k, kl); else *kl = 0;
+}
+static void pw_sink_emit(void *w, int id, const u8 *b, size_t n) {
+    pbuf p = {(u8 *)b, n, n};
+    pw_obj(w, id, &p);
+}
+static void pw_ext_write(pdfw *w, void *g, int id, int stroot) {
+    cg5_pdfsink s = {w, pw_sink_newid, pw_sink_objkey, pw_sink_emit, w->page_ids, w->npages, stroot};
+    cx_cg5_pdf_emit(g, id, &s);
+}
 void CGPDFContextSetPageTagStructureTree(void *c, id tree) { (void)c; (void)tree; }
 
 /* ---------------------------------------------------------------- tags: API nova (CGPDFStructureElement.h)
@@ -1479,9 +1518,9 @@ static void pw_close(cgobj_t *o) {
     pw_roots_flatten(w);
     pw_ptree_write(w);
     int stroot = 0;
-    if (w->nel) {
+    if (w->nel || w->ext_ptree || w->ext_idtree) {
         stroot = pw_newid(w);
-        int ptid = pw_newid(w);
+        int ptid = pw_newid(w), idt = w->ext_idtree ? pw_newid(w) : 0;
         for (int e = 0; e < w->nel; e++) {
             pw_elem_t *el = &w->el[e];
             pbuf b = {0};
@@ -1507,16 +1546,23 @@ static void pw_close(cgobj_t *o) {
             pw_obj(w, el->id, &b);
             free(b.b);
         }
-        pbuf pt = {0};
-        pb_s(&pt, "<< /Nums [");
-        for (int i = 0; i < w->nptree; i++) { pb_int(&pt, i); pb_sp(&pt); pb_ref(&pt, w->ptree[i]); pb_sp(&pt); }
-        pb_s(&pt, "] >>");
-        pw_obj(w, ptid, &pt);
-        free(pt.b);
+        if (w->ext_ptree) pw_ext_write(w, w->ext_ptree, ptid, stroot);
+        else {
+            pbuf pt = {0};
+            pb_s(&pt, "<< /Nums [");
+            for (int i = 0; i < w->nptree; i++) { pb_int(&pt, i); pb_sp(&pt); pb_ref(&pt, w->ptree[i]); pb_sp(&pt); }
+            pb_s(&pt, "] >>");
+            pw_obj(w, ptid, &pt);
+            free(pt.b);
+        }
+        if (idt) pw_ext_write(w, w->ext_idtree, idt, stroot);
         pbuf sr = {0};
         pb_s(&sr, "<< /Type /StructTreeRoot /K [");
         for (int e = 0; e < w->nel; e++) if (w->el[e].parent < 0) { pb_ref(&sr, w->el[e].id); pb_sp(&sr); }
-        pb_s(&sr, "] /ParentTree "); pb_ref(&sr, ptid); pb_s(&sr, " /ParentTreeNextKey "); pb_int(&sr, w->nptree); pb_s(&sr, " >>");
+        pb_s(&sr, "] /ParentTree "); pb_ref(&sr, ptid);
+        if (!w->ext_ptree) { pb_s(&sr, " /ParentTreeNextKey "); pb_int(&sr, w->nptree); }
+        if (idt) { pb_s(&sr, " /IDTree "); pb_ref(&sr, idt); }
+        pb_s(&sr, " >>");
         pw_obj(w, stroot, &sr);
         free(sr.b);
     }
@@ -1677,6 +1723,8 @@ static void pw_free(pdfw *w) {
     for (int i = 0; i < w->nlayer; i++) { free(w->lstack[i]->b); free(w->lstack[i]); }
     if (w->outline) CFRelease(w->outline);
     if (w->xmp) CFRelease(w->xmp);
+    cx_cg5_pdf_free(w->ext_ptree);
+    cx_cg5_pdf_free(w->ext_idtree);
     free(w->title); free(w->author); free(w->subject); free(w->keywords); free(w->creator);
     free(w);
 }

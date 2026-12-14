@@ -788,6 +788,8 @@ typedef struct {
     u32 cachef;                              /* imagem: CGImageSetCachingFlags */
     u8 orient;                               /* imagem: CGImagePropertyOrientation 1..8 (0 = 1, o padrão) (cg_spi2.inc) */
     void *iprops;                            /* imagem: CGImageSetProperty, pares chave/valor retidos (cg_spi2.inc) */
+    u8 fflstk[8]; int fssstk[8];             /* contexto: os bits "Should*" de fonte e o FontSmoothingStyle são do
+                                              * estado gráfico (Save/RestoreGState); os "Allows*" são do contexto */
 } cgobj_t;
 #include "cg_pixel.inc"
 static void pw_flush(cgobj_t *o);
@@ -1205,6 +1207,7 @@ int cx_bm_save(const void *c) {
     o->cstk[o->gsp][0] = o->cl; o->cstk[o->gsp][1] = o->ct; o->cstk[o->gsp][2] = o->cr; o->cstk[o->gsp][3] = o->cbt;
     o->fillstk[o->gsp] = o->fill;
     o->blendstk[o->gsp] = o->blend;
+    o->fflstk[o->gsp] = o->ffl; o->fssstk[o->gsp] = o->fss;
     o->gsp++;
     bmx_save(o);
     if (o->pdf) pw_save(o);
@@ -1223,6 +1226,8 @@ int cx_bm_restore(const void *c) {
     o->cl = o->cstk[o->gsp][0]; o->ct = o->cstk[o->gsp][1]; o->cr = o->cstk[o->gsp][2]; o->cbt = o->cstk[o->gsp][3];
     o->fill = o->fillstk[o->gsp];
     o->blend = o->blendstk[o->gsp];
+    o->ffl = (u8)((o->ffl & (1 | 4 | 16)) | (o->fflstk[o->gsp] & ~(1 | 4 | 16)));
+    o->fss = o->fssstk[o->gsp];
     bmx_restore(o);
     return 1;
 }

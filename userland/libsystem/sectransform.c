@@ -8,6 +8,8 @@
  * leitura de CFReadStream, Null e grupos (SecTransformConnectTransforms liga a saída de um à entrada de outro; o
  * Execute do grupo roda a cadeia até o transform cuja saída ninguém consome). ExecuteAsync entrega o resultado e o
  * fim na fila. Representação externa: dicionário com tipo, nome e atributos (as chaves não saem, como no macOS).
+ * Transforms próprios (SecCustomTransform.h: SecTransformRegister/SecTransformCreate) são o tipo T_CUSTOM, com o
+ * estado e os blocos em security_onda5.c.
  *
  * Chaves simétricas: SecKeyCreateFromData (bytes + kSecAttrKeyType), SecKeyGenerateSymmetric (aleatória) e
  * SecKeyDeriveFromPassword (PBKDF2). São SecKeyRef (mesmo CFTypeID) e seckey.c consulta cx_symkey_* para tamanho do
@@ -266,14 +268,22 @@ id cx_symkey_attrs(id key) {
 }
 
 /* ================================================================ objeto transform */
-enum { T_ENC = 1, T_DEC, T_DIGEST, T_SIGN, T_VERIFY, T_ENCRYPT, T_DECRYPT, T_READ, T_NULL, T_GROUP };
-static const char *const g_kind_name[] = {"", "Encoder", "Decoder", "Digest", "Sign", "Verify", "Encrypt", "Decrypt", "ReadStream", "Null", "Group"};
-typedef struct { int kind; id attrs, links, members; } tr_t;                   /* links: atributo destino → [origem, atributo] */
+enum { T_ENC = 1, T_DEC, T_DIGEST, T_SIGN, T_VERIFY, T_ENCRYPT, T_DECRYPT, T_READ, T_NULL, T_GROUP, T_CUSTOM };
+static const char *const g_kind_name[] = {"", "Encoder", "Decoder", "Digest", "Sign", "Verify", "Encrypt", "Decrypt", "ReadStream", "Null", "Group", "Custom"};
+typedef struct { int kind; id attrs, links, members; void *custom; } tr_t;     /* links: atributo destino → [origem, atributo] */
+/* transforms próprios (SecCustomTransform.h): o estado e os blocos ficam em security_onda5.c */
+void cx_sectr_custom_free(void *c);
+u8 cx_sectr_custom_set(void *c, id key, id value, id *err);
+id cx_sectr_custom_run(void *c, id run, id *err);
+void cx_sectr_custom_outbound(void *c, id attr);
+void cx_sectr_custom_ext(void *c, id d, id a);
+id cx_sectr_custom_from_ext(id type, id a, id d, id *err);
 static cx_class_t Tr_c, Tr_m;
 #define TID_TRANSFORM 0x5EC20
 static u64 tr_typeid(id self, SEL c) { (void)c; tr_t *t = *(tr_t **)((u8 *)self + 8); return TID_TRANSFORM + (u64)(t ? t->kind : 0); }
 static void tr_dealloc(id self, SEL c) {
     tr_t *t = *(tr_t **)((u8 *)self + 8);
+    if (t && t->custom) cx_sectr_custom_free(t->custom);                     /* bloco Finalize antes de soltar */
     if (t) { objc_release(t->attrs); objc_release(t->links); if (t->members) objc_release(t->members); free(t); }
     IMP sup = cx_lookup(cx_class_named("NSObject"), c);
     if (sup) ((void (*)(id, SEL))sup)(self, c);
@@ -319,6 +329,10 @@ static id attr(tr_t *t, id run, const void *k) {                                
     id v = run ? MSG(id, run, "objectForKey:", K_(k)) : 0;
     return v ? v : MSG(id, t->attrs, "objectForKey:", K_(k));
 }
+/* ponte para security_onda5.c */
+id cx_sectr_new_custom(void *c) { id o = tr_new(T_CUSTOM); if (o) tr_of(o)->custom = c; return o; }
+id cx_sectr_attrs_of(id o) { tr_t *t = tr_of(o); return t ? t->attrs : 0; }
+int cx_sectr_has_inbound(id o, id attr) { tr_t *t = tr_of(o); return t && attr && MSG(id, t->links, "objectForKey:", attr) != 0; }
 u64 SecTransformGetTypeID(void) { return TID_TRANSFORM + T_NULL; }
 u64 SecGroupTransformGetTypeID(void) { return TID_TRANSFORM + T_GROUP; }
 u64 SecDigestTransformGetTypeID(void) { return TID_TRANSFORM + T_DIGEST; }
@@ -408,6 +422,7 @@ u8 SecTransformSetAttribute(id o, id key, id value, id *err) {
     tr_t *t = tr_of(o);
     if (!t || !key) { set_err(err, kSecTransformInvalidArgument, "Invalid transform or attribute"); return 0; }
     if (t->kind == T_GROUP) { set_err(err, kSecTransformOperationNotSupportedOnGroup, "Can't set attributes on a group"); return 0; }
+    if (t->kind == T_CUSTOM) return cx_sectr_custom_set(t->custom, key, value, err);
     if (value) MSG(void, t->attrs, "setObject:forKey:", value, key);
     else MSG(void, t->attrs, "removeObjectForKey:", key);
     return 1;
@@ -425,6 +440,7 @@ id SecTransformConnectTransforms(id src, id srcAttr, id dst, id dstAttr, id grou
     id objs[2] = {src, srcAttr};
     id pair = MSG(id, cls("NSArray"), "arrayWithObjects:count:", (id *)objs, (u64)2);
     MSG(void, d->links, "setObject:forKey:", pair, dstAttr);
+    if (s->kind == T_CUSTOM) cx_sectr_custom_outbound(s->custom, srcAttr);
     add_member(g, src);
     add_member(g, dst);
     return group;
@@ -734,6 +750,7 @@ static id run_one(id o, id *err, int depth) {
     if (t->kind == T_READ) return op_read(t, err);
     id run = resolve_links(t, err, depth);
     if (!run) return 0;
+    if (t->kind == T_CUSTOM) return cx_sectr_custom_run(t->custom, run, err);
     id in = attr(t, run, kSecTransformInputAttributeName);
     if (t->kind == T_NULL) {
         if (!in) set_err(err, kSecTransformErrorMissingParameter, "INPUT not set");
@@ -826,6 +843,7 @@ static id ext_one(tr_t *t) {
     }
     MSG(void, d, "setObject:forKey:", cx_str(g_kind_name[t->kind]), cx_str("TYPE"));
     MSG(void, d, "setObject:forKey:", a, cx_str("ATTRS"));
+    if (t->kind == T_CUSTOM) cx_sectr_custom_ext(t->custom, d, a);           /* TYPE = nome registrado, dados extras */
     return d;
 }
 id SecTransformCopyExternalRepresentation(id o) {
@@ -859,6 +877,7 @@ static id from_one(id d, id *err) {
     id type = MSG(id, d, "objectForKey:", cx_str("TYPE")), a = MSG(id, d, "objectForKey:", cx_str("ATTRS"));
     int kind = 0;
     for (int i = 1; i <= T_NULL; i++) if (type && cx_is_str(type) && !strcmp(cx_cstr(type), g_kind_name[i])) kind = i;
+    if (!kind && type && cx_is_str(type)) return cx_sectr_custom_from_ext(type, a, d, err);
     if (!kind || kind == T_READ) { set_err(err, kSecTransformErrorInvalidInputDictionary, "Unknown transform type"); return 0; }
     id o = tr_new(kind);
     if (a) MSG(void, tr_of(o)->attrs, "addEntriesFromDictionary:", a);

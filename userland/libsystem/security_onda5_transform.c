@@ -14,9 +14,8 @@
  * ciclo, externalizar, saída obrigatória; HasInbound/HasOutbound vêm das ligações do grupo.
  *
  * Depende dos ganchos T_CUSTOM em sectransform.c (cx_sectr_new_custom, cx_sectr_attrs_of, cx_sectr_has_inbound e as
- * chamadas para cx_sectr_custom_*). Enquanto eles não estão lá, o arquivo não compila nada (MOS_SECTR_GANCHOS).
+ * chamadas para cx_sectr_custom_*).
  */
-#ifdef MOS_SECTR_GANCHOS
 #include "foundation.h"
 #include "libc.h"
 
@@ -486,4 +485,3 @@ id SecTransformPushbackAttribute(const void *ref, id attribute, id value) {
     m->push_gen = c->gen;
     return 0;
 }
-#endif /* MOS_SECTR_GANCHOS */
