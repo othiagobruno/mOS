@@ -3,6 +3,7 @@
 // NSByteCountFormatter (countStyle e allowedUnits), então passam direto.
 // Diferença: o NSByteCountFormatter do mOS formata na língua do sistema; o `locale` do estilo fica guardado (Codable,
 // ==) mas não troca a língua. A saída atribuída é o mesmo texto, sem os atributos de componente da Apple.
+#if !MOS_FI   // com o FoundationInternationalization (MOS_FI) estes estilos vêm de lá, sobre a ICU
 
 import ObjectiveC
 
@@ -128,3 +129,4 @@ extension FormatStyle where Self == ByteCountFormatStyle {
                              includesActualByteCount: includesActualByteCount)
     }
 }
+#endif

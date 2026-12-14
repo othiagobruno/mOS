@@ -187,12 +187,14 @@ extension StringProtocol {
         String(self) + String(format: String(format), arguments: arguments)
     }
 
+    #if !MOS_FI   // com o FoundationInternationalization (MOS_FI) isto vem de lá
     public func lowercased(with locale: Locale?) -> String { lowercased() }
     public func uppercased(with locale: Locale?) -> String { uppercased() }
     public func capitalized(with locale: Locale?) -> String { capitalized }
     public var localizedLowercase: String { lowercased() }
     public var localizedUppercase: String { uppercased() }
     public var localizedCapitalized: String { capitalized }
+    #endif
 
     /// o hash do NSString equivalente (o mOS: o do -[NSString hash])
     public var hash: Int { _mosNSString(String(self)).hashValue }

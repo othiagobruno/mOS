@@ -4,6 +4,7 @@
 // ICU do libSystem (fdn_skeleton_format/fdn_list_format em fdn_fmt_core.c), com os dados do CLDR como no macOS.
 // Fora: o Attributed devolve o texto sem os atributos de campo (durationField), e o DiscreteFormatStyle dá as fronteiras
 // do menor passo mostrado (não as do texto exato quando a maior unidade some ou aparece).
+#if !MOS_FI   // com o FoundationInternationalization (MOS_FI) estes estilos vêm de lá, sobre a ICU
 
 // MARK: - NumberFormatStyleConfiguration.Grouping (o resto do NumberFormatStyleConfiguration não está aqui)
 
@@ -529,3 +530,4 @@ internal enum _MOSDurFmt {
         return (negative && t > 0 ? "-" : "") + parts.joined(separator: ":")
     }
 }
+#endif

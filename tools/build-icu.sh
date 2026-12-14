@@ -29,7 +29,10 @@ case "${MOS_ARCH:-x86_64}" in
 esac
 dylib="$out/libicucore.A.dylib"
 dat="$out/icudt74l.dat"
-if [ -s "$dylib" ] && [ -s "$dat" ] && [ $force = 0 ]; then exit 0; fi
+# pronto e mais novo que as extensões da Apple (userland/icu-apple): nada a fazer
+ext_novo() { local f; for f in "$root"/userland/icu-apple/mos_apple_ext.cpp "$root"/userland/icu-apple/include/unicode/*.h; do
+    [ "$f" -nt "$dylib" ] && return 0; done; return 1; }
+if [ -s "$dylib" ] && [ -s "$dat" ] && [ $force = 0 ] && ! ext_novo; then exit 0; fi
 
 ICU_URL=https://github.com/unicode-org/icu/releases/download/release-74-2/icu4c-74_2-src.tgz
 ICU_SHA=68db082212a96d6f53e35d60f47d38b962e9f9d207a74cfac78029ae8ff5e08c
@@ -60,19 +63,22 @@ H
 # o putil.cpp inclui <tzfile.h> no macOS (TZDIR e TZDEFAULT); o zig não traz esse cabeçalho
 printf '#define TZDIR "/usr/share/zoneinfo"\n#define TZDEFAULT "/etc/localtime"\n' > "$out/inc/tzfile.h"
 
-# lista "fonte objeto define", um por linha; recompila só o que mudou
+# lista "fonte objeto define", um por linha; recompila só o que mudou. O userland/icu-apple/mos_apple_ext.cpp são as
+# extensões da Apple na libicucore (ualoc_*, uatmufmt_*, uatimezone_*...), código do mOS sobre o ICU4C, que o
+# FoundationInternationalization do Foundation Swift chama (tools/build-swift-foundation-objc.sh).
 list="$out/fontes.txt"
 : > "$list"
-for s in "$src"/common/*.cpp "$src"/i18n/*.cpp "$src"/stubdata/stubdata.cpp; do
+for s in "$src"/common/*.cpp "$src"/i18n/*.cpp "$src"/stubdata/stubdata.cpp "$root/userland/icu-apple/mos_apple_ext.cpp"; do
     d=$(basename "$(dirname "$s")")
     o="$out/obj/${d}_$(basename "$s" .cpp).o"
-    impl=-DU_COMMON_IMPLEMENTATION; [ "$d" = i18n ] && impl=-DU_I18N_IMPLEMENTATION
-    if [ $force = 1 ] || [ ! -s "$o" ] || [ "$s" -nt "$o" ]; then printf '%s %s %s\n' "$s" "$o" "$impl" >> "$list"; fi
+    impl=-DU_COMMON_IMPLEMENTATION; [ "$d" = i18n ] || [ "$d" = icu-apple ] && impl=-DU_I18N_IMPLEMENTATION
+    novo=0; [ "$d" = icu-apple ] && for h in "$root"/userland/icu-apple/include/unicode/*.h; do [ "$h" -nt "$o" ] && novo=1; done
+    if [ $force = 1 ] || [ ! -s "$o" ] || [ "$s" -nt "$o" ] || [ $novo = 1 ]; then printf '%s %s %s\n' "$s" "$o" "$impl" >> "$list"; fi
 done
-export zig tgt cfg out src
+export zig tgt cfg out src root
 compile_one() {
     "$zig" c++ -target "$tgt" -std=c++17 -O2 -g0 -fPIC -fvisibility=default -Wno-deprecated-declarations \
-        -include "$cfg" "-I$out/inc" "-I$src/common" "-I$src/i18n" "$3" -c "$1" -o "$2" 2> "$2.err" || { cat "$2.err" | head -5; rm -f "$2"; return 1; }
+        -include "$cfg" "-I$out/inc" "-I$src/common" "-I$src/i18n" "-I$root/userland/icu-apple/include" "$3" -c "$1" -o "$2" 2> "$2.err" || { cat "$2.err" | head -5; rm -f "$2"; return 1; }
     rm -f "$2.err"
 }
 export -f compile_one
@@ -82,7 +88,7 @@ if [ "$n" -gt 0 ]; then
     xargs -P "$jobs" -L 1 bash -c 'compile_one "$0" "$1" "$2"' < "$list"
 fi
 objs=()
-for s in "$src"/common/*.cpp "$src"/i18n/*.cpp "$src"/stubdata/stubdata.cpp; do
+for s in "$src"/common/*.cpp "$src"/i18n/*.cpp "$src"/stubdata/stubdata.cpp "$root/userland/icu-apple/mos_apple_ext.cpp"; do
     d=$(basename "$(dirname "$s")")
     o="$out/obj/${d}_$(basename "$s" .cpp).o"
     [ -s "$o" ] || { echo "build-icu: falhou $o" >&2; exit 1; }

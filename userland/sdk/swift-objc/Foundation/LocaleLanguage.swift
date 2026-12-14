@@ -5,6 +5,7 @@
 
 // MARK: - Locale.Language
 
+#if !MOS_FI   // com o FoundationInternationalization (MOS_FI) isto vem de lá
 extension Locale.Language {
     /// as partes de um identificador ("zh-Hant-TW", "pt_BR") pela ICU
     internal static func _mosComponents(_ identifier: String) -> Components {
@@ -85,11 +86,14 @@ extension Locale.Components {
         if let v = _mosDictString(d, "numbers") { numberingSystem = Locale.NumberingSystem(v) }
     }
 }
+#endif
 
 // MARK: - listas ISO e códigos do Windows
 
 extension Locale {
+    #if !MOS_FI   // com o FoundationInternationalization (MOS_FI) isto vem de lá
     public static var availableIdentifiers: [String] { _mosStrings(NSLocale.availableLocaleIdentifiers) }
+    #endif
     public static var isoLanguageCodes: [String] { _mosStrings(NSLocale.isoLanguageCodes) }
     public static var isoRegionCodes: [String] { _mosStrings(NSLocale.isoCountryCodes) }
 
@@ -102,6 +106,7 @@ extension Locale {
     }
 
     /// o LCID do Windows (uloc_getLCID); nil quando a ICU não conhece
+    #if !MOS_FI   // com o FoundationInternationalization (MOS_FI) isto vem de lá
     public static func windowsLocaleCode(fromIdentifier identifier: String) -> Int? {
         let c = NSLocale.windowsLocaleCode(fromLocaleIdentifier: _mosNSString(identifier))
         return c == 0 ? nil : Int(c)
@@ -111,8 +116,10 @@ extension Locale {
         guard let c = UInt32(exactly: code), let s = NSLocale.localeIdentifier(fromWindowsLocaleCode: c) else { return nil }
         return _mosString(s)
     }
+    #endif
 }
 
+#if !MOS_FI   // com o FoundationInternationalization (MOS_FI) isto vem de lá
 extension Locale.LanguageCode {
     public static var isoLanguageCodes: [Locale.LanguageCode] { _mosStrings(NSLocale.isoLanguageCodes).map { Locale.LanguageCode($0) } }
 }
@@ -124,12 +131,15 @@ extension Locale.Region {
 extension Locale.Currency {
     public static var isoCurrencies: [Locale.Currency] { _mosStrings(NSLocale.isoCurrencyCodes).map { Locale.Currency($0) } }
 }
+#endif
 
 // MARK: - TimeZone
 
 extension TimeZone {
     /// os fusos do tzdata da ICU
+    #if !MOS_FI   // com o FoundationInternationalization (MOS_FI) isto vem de lá
     public static var knownTimeZoneIdentifiers: [String] { _mosStrings(NSTimeZone.knownTimeZoneNames) }
+    #endif
 
     /// o nome do fuso no estilo do NSTimeZone ("Horário Padrão de Brasília", "BRT"), no idioma do locale
     public func localizedName(for style: NSTimeZone.NameStyle, locale: Locale?) -> String? {
@@ -151,4 +161,9 @@ internal func _mosDictString(_ d: NSDictionary, _ k: String) -> String? {
     guard let v = d.object(forKey: _mosNSString(k)) as? NSString else { return nil }
     let s = _mosString(v)
     return s.isEmpty ? nil : s
+}
+
+/// NSArray de NSString de um [String] (o caminho contrário do _mosStrings)
+internal func _mosNSStringArray(_ a: [String]) -> NSArray {
+    (a.map { _mosNSString($0) } as [NSString])._bridgeToObjectiveC()
 }

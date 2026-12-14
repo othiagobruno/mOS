@@ -46,6 +46,7 @@ extension Calendar {
         _names.weekdays == _MOSCalendarNames.pt.weekdays ? a.map { $0.prefix(1).uppercased() + $0.dropFirst() } : a
     }
 
+    #if !MOS_FI   // com o FoundationInternationalization (MOS_FI) isto vem de lá
     public var eraSymbols: [String] { _names.eras }
     public var longEraSymbols: [String] { _names.longEras }
     public var monthSymbols: [String] { _names.months }
@@ -66,6 +67,7 @@ extension Calendar {
     public var shortStandaloneQuarterSymbols: [String] { _names.shortQuarters }
     public var amSymbol: String { _names.am }
     public var pmSymbol: String { _names.pm }
+    #endif
 }
 
 extension Locale {
@@ -95,9 +97,11 @@ extension Locale {
         let a = _mosStrings(NSLocale.isoCurrencyCodes)
         return a.isEmpty ? _mosISOCurrencyCodes : a
     }
+    #if !MOS_FI   // com o FoundationInternationalization (MOS_FI) isto vem de lá
     public static var commonISOCurrencyCodes: [String] {
         ["AUD", "BRL", "CAD", "CHF", "CNY", "EUR", "GBP", "HKD", "INR", "JPY", "KRW", "MXN", "NOK", "NZD", "SEK", "USD"]
     }
+    #endif
 }
 
 internal let _mosISOCurrencyCodes: [String] = [

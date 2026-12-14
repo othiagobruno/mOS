@@ -541,6 +541,50 @@ concorrente, grupo e fila serial": nenhuma linha por mais de 20 min, apesar do `
 `swiftrt: APROVADO` e `swiftui: APROVADO` (App.init, onAppear, contagem 2). A linha final `teste: TODOS OS TESTES OK`
 não foi conferida nessa rodada. O travamento do Dispatch ficou registrado como intermitente, sem causa achada.
 
+#### FoundationInternationalization (14 dez. 2026)
+
+O Foundation Swift do mOS compilava só o FoundationEssentials do swift-foundation (`d53ce9ce`). Os estilos de
+formatação, o Locale e o Calendar pela ICU, a leitura de números e o `Date.FormatStyle` vinham de um overlay feito à mão,
+parcial. Agora o `tools/build-swift-foundation-objc.sh` compila também o FoundationInternationalization (69 arquivos) e o
+`_FoundationInternationalizationData` (tabelas do CLDR em Swift) no mesmo módulo `Foundation`, sobre a libicucore do mOS
+(ICU4C 74.2). **Só com `MOS_FI=1`**: as Extras do SwiftUI (`SwiftUI/Extras/FormatStyles.swift`) ainda declaram
+`Date.FormatStyle` e os outros e colidem com os do FI (medido: `MOSFoundationExtras` 86 erros e `OpenSwiftUICore` 50,
+todos de tipo ambíguo). O build deixa a marca `overlays/Foundation.fi` quando o FI entra, para o SwiftUI saber.
+
+Peças:
+
+- `userland/icu-apple/`: as funções que o FI chama e que só a libicucore da Apple tem (`ualoc_canonicalForm`,
+  `ualoc_getAppleParent`, `uatmufmt_getTimePattern`/`getListPattern`, `uameasfmt_getUnitsForUsage`,
+  `uatimezone_open`/`close`/`getDisplayName`, `udat_patternCharToDateFormatField`, `udtitvfmt_setAttribute`). Escritas
+  do zero sobre a API pública do ICU4C, nada da ICU da Apple. O `tools/build-icu.sh` compila o arquivo dentro da libicucore,
+  nas duas arquiteturas (as 10 aparecem no `nm` de `build/icu` e de `build/icu-arm64`). Limites: o
+  `uameasfmt_getUnitsForUsage` só responde temperatura, e o `udtitvfmt_setAttribute` só aceita `MINIMIZE_NONE`.
+- `userland/sdk/swift-objc/_FoundationICU/`: o módulo C com os cabeçalhos da ICU que o FI importa.
+- No overlay, o que o FI passa a dar fica em `#if !MOS_FI` (IntegerFormatStyle, Duration e ByteCount, parte do
+  `Locale.Language`, os símbolos do Calendar, as caixas por locale da String). Os comparadores e o `SortDescriptor`
+  continuam do overlay.
+- O `libswiftFoundation` ganha o `LC_LOAD_DYLIB` de `/usr/lib/libicucore.A.dylib`.
+
+Medido:
+
+- Host (Rosetta, contra `build/icu`): `tools/icu_apple_ext_host.cpp`, `icu_apple_ext: 17/17 ok`.
+- Exports Swift do `libswiftFoundation` x86_64 que existem no `Foundation.tbd` do MacOSX.sdk: 8758 → 10508 de 19175
+  (45,7% → 54,8%), sem nenhum símbolo perdido.
+- Tempo só do passo do Foundation, no Mac (a máquina compartilhada com outras sessões): x86_64 84 s → 100 s, arm64
+  76 s → 107 s (com FI, rodadas seguidas no x86_64 variaram de 72 s a 133 s). O `build-icu.sh` religa a libicucore em
+  ~8 s por arquitetura quando o `mos_apple_ext.cpp` muda. O build completo não foi medido.
+- Caminhos do script (x86_64, mesma árvore): sem `MOS_FI`, 319 fontes, sem libicucore e sem a marca, igual ao de antes;
+  `MOS_FI=1` com `MOS_ICU_SRC` apontando para uma pasta que não existe, aviso e o mesmo resultado; `MOS_FI=1` com o
+  fonte, 392 fontes, libicucore ligada e a marca.
+- VM (QEMU/TCG, harness, boot novo, dylibs Swift e libicucore enviadas pelo disco de troca):
+  `userland/tests-swiftobjc/foundation-fi` (montado por `tools/test-foundation-fi.sh`) deu `foundation-fi: 23/23 ok`.
+  São números, moeda, porcentagem, leitura de números, datas em en_US e pt_BR, ISO 8601, `Duration`, lista, tamanho,
+  nomes de idioma e região, `maximalIdentifier`, meses e dia da semana. O mesmo `main.swift`, compilado com o swiftc do
+  Xcode e rodado no macOS, deu 23/23 com as mesmas respostas.
+
+Não feito: o arm64 compilou e ligou, mas não rodou na VM. O `SystemFormatStyle.DateOffset`/`DateReference` do SwiftUI
+espera a frente SwiftUI tirar as duplicatas das Extras e ligar o `MOS_FI` por padrão.
+
 ### E. Electron/Chromium: a superfície Darwin inteira
 
 O Electron Framework vem dentro de cada app, então ele não precisa ser reconstruído. Precisa estar completo o que ele

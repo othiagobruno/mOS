@@ -232,6 +232,7 @@ fi
 
 # Cópia preparada do FoundationEssentials (mesmas trocas do .ps1, ver os comentários lá)
 prep="$objc/foundation-src/FoundationEssentials"
+fiflags=()   # as flags do FoundationInternationalization (abaixo), vazias quando ele fica de fora
 if want Foundation; then
     rm -rf "$prep"
     python3 - "$sfs/FoundationEssentials" "$prep" << 'PY'
@@ -344,9 +345,78 @@ for dp, rel, n in items:
 print('Foundation: fonte do swift-foundation preparado (%d arquivos com opções NS_OPTIONS)' % patched)
 PY
     mapfile -t f < <( { find "$prep" -name '*.swift'; find "$root/userland/sdk/swift-objc/Foundation" -maxdepth 1 -name '*.swift'; } | sort)
+    # FoundationInternationalization (formatos de número, data, duração, lista, Locale/Calendar/TimeZone pela ICU) e
+    # _FoundationInternationalizationData (as tabelas do CLDR em Swift, `package`) entram no próprio módulo Foundation,
+    # como no Foundation do macOS: -D ICU liga os blocos `#if ICU` do Essentials e os do FI; o _FoundationICU é a API C
+    # do ICU4C 74.2 de .tools/icu-dl (MOS_ICU_SRC) mais as extensões da Apple de userland/icu-apple, que a libicucore do
+    # mOS exporta (tools/build-icu.sh). MOS_FI liga a troca no overlay (os estilos feitos à mão ficam de fora). Por
+    # enquanto só com MOS_FI=1: as Extras do SwiftUI (userland/sdk/swift-objc/SwiftUI/Extras/FormatStyles.swift)
+    # ainda declaram Date.FormatStyle e os outros e colidem com os do FI. Quem compila contra este Foundation sabe que
+    # o FI entrou pela marca $objc/overlays/Foundation.fi (o build-swiftui-objc.py pode passar -D MOS_FI com ela).
+    # Sem MOS_FI=1, ou sem o fonte do ICU, o Foundation sai como antes, só com o Essentials.
+    # Fora do FI: KeyPathComparator, SortDescriptor e String+SortComparator (os do overlay do mOS têm a ponte com o
+    # NSSortDescriptor/NSString que o upstream só traz no FOUNDATION_FRAMEWORK) e o Measurement do stub (o do mOS é o
+    # de verdade; do stub fica o Measurement.FormatStyle).
+    icusrc=${MOS_ICU_SRC:-$root/.tools/icu-dl/icu/source}
+    fiflags=()
+    if [ "${MOS_FI:-0}" != 0 ] && [ -f "$icusrc/i18n/unicode/udat.h" ] && [ -d "$sfs/FoundationInternationalization" ]; then
+        fip="$objc/foundation-src/FoundationInternationalization"
+        rm -rf "$fip"
+        python3 - "$sfs/FoundationInternationalization" "$fip" << 'PY'
+import os, sys
+src, dst = sys.argv[1], sys.argv[2]
+# Predicate/LocalizedString.swift já entra pelo Essentials preparado (MOS_PREDICATE, acima)
+fora = {'String/KeyPathComparator.swift', 'String/SortDescriptor.swift', 'String/String+SortComparator.swift',
+        'Predicate/LocalizedString.swift'}
+n = 0
+for dp, dn, fn in os.walk(src):
+    for f in fn:
+        if not f.endswith('.swift'):
+            continue
+        rel = os.path.relpath(os.path.join(dp, f), src)
+        if rel in fora:
+            continue
+        t = open(os.path.join(dp, f), encoding='utf-8').read()
+        t = t.replace('FoundationEssentials.', 'Foundation.')
+        if f == 'Measurement+FormatStyle+Stub.swift':
+            t = t.replace('public struct Measurement<UnitType> {}\npublic class Dimension {}\npublic class UnitDuration: Dimension {}\n', '')
+        if f == 'Locale_ICU.swift':
+            # o NSBundle do mOS é a classe ObjC (NSArray nas localizações, sem a ponte da Apple)
+            t = t.replace('let availableLocalizations = mainBundle.localizations',
+                          'let availableLocalizations = _mosStrings(mainBundle.localizations)')
+            t = t.replace('Bundle.preferredLocalizations(from: canonicalizedLocalizations, forPreferences: canonicalizedPreferredLanguages)',
+                          '_mosStrings(Bundle.preferredLocalizations(from: _mosNSStringArray(canonicalizedLocalizations), '
+                          'forPreferences: _mosNSStringArray(canonicalizedPreferredLanguages)))')
+        o = os.path.join(dst, rel)
+        os.makedirs(os.path.dirname(o), exist_ok=True)
+        open(o, 'w', encoding='utf-8').write(t)
+        n += 1
+print('Foundation: FoundationInternationalization preparado (%d arquivos)' % n)
+PY
+        # Locale.LanguageDirection: com a ICU, o do SDK (o NSLocale.LanguageDirection do ObjC, que entra no nome mangled
+        # do characterDirection/lineLayoutDirection), não o enum próprio do swift-foundation fora do FOUNDATION_FRAMEWORK
+        python3 - "$prep/Locale/Locale.swift" << 'PY'
+import sys
+p = sys.argv[1]
+s = open(p, encoding='utf-8').read()
+old = '#if FOUNDATION_FRAMEWORK\n    /// An alias for the standard set of language directions.'
+assert old in s, 'Locale.swift: o bloco do LanguageDirection mudou'
+open(p, 'w', encoding='utf-8').write(s.replace(old, '#if FOUNDATION_FRAMEWORK || MOS_FI\n    /// An alias for the standard set of language directions.', 1))
+PY
+        mapfile -t fi < <( { find "$fip" -name '*.swift'; find "$sfs/_FoundationInternationalizationData" -name '*.swift'; } | sort)
+        # o ByteCountFormatStyle.swift do overlay (todo em #if !MOS_FI) tem o mesmo nome de arquivo que o do FI
+        g=(); for x in "${f[@]}"; do [ "$x" = "$root/userland/sdk/swift-objc/Foundation/ByteCountFormatStyle.swift" ] || g+=("$x"); done
+        f=("${g[@]}" "${fi[@]}")
+        fiflags=(-D ICU -D MOS_FI -I "$root/userland/sdk/swift-objc/_FoundationICU" -Xcc "-I$icusrc/common" -Xcc "-I$icusrc/i18n"
+                 -Xcc "-I$root/userland/icu-apple/include" -Xcc -DU_DISABLE_RENAMING=1 -Xcc -DU_SHOW_CPLUSPLUS_API=0)
+    else
+        [ "${MOS_FI:-0}" != 0 ] && echo "aviso: Foundation sem o FoundationInternationalization (sem o fonte do ICU em $icusrc)" >&2
+    fi
+    mkdir -p "$objc/overlays"
+    if [ ${#fiflags[@]} -gt 0 ]; then echo "$icusrc" > "$objc/overlays/Foundation.fi"; else rm -f "$objc/overlays/Foundation.fi"; fi
     rm -f "$out/FoundationEssentials.swiftmodule" "$out/FoundationEssentials.o"
     build_mod Foundation 5 1 -- "${sfflags[@]}" -import-underlying-module -autolink-force-load \
-        -D DATA_LEGACY_ABI -D MOS_NS_OPTIONS -D MOS_NSERROR -D MOS_PREDICATE -- "${f[@]}"
+        -D DATA_LEGACY_ABI -D MOS_NS_OPTIONS -D MOS_NSERROR -D MOS_PREDICATE "${fiflags[@]}" -- "${f[@]}"
 fi
 
 # ---- System (FilePath, FileDescriptor, Errno, FilePermissions...): swift-system com o nome System, como o
@@ -439,6 +509,13 @@ if [ $fails -eq 0 ] && [ -f "$out/Foundation.o" ]; then
         # o zig reconhece a dylib pelo sufixo; o LC_LOAD_DYLIB sai com o install name do Combine
         ln -sfn "$cmb" "$out/Combine.dylib"
         objs+=("$out/Combine.dylib")
+    fi
+    # com o FoundationInternationalization o Foundation chama a API C da ICU: LC_LOAD_DYLIB da libicucore (o mesmo
+    # arquivo do disco, tools/build-icu.sh), senão os u*_ ficavam em busca plana
+    if [ ${#fiflags[@]} -gt 0 ]; then
+        icud=${MOS_ICU_DYLIB:-$root/build/icu$([ "${MOS_ARCH:-x86_64}" = arm64 ] && echo -arm64)/libicucore.A.dylib}
+        if [ -f "$icud" ]; then objs+=("$icud")
+        else echo "libswiftFoundation: o Foundation usa a ICU e falta $icud" >&2; fails=$((fails + 1)); fi
     fi
     link_dylib libswiftFoundation "${objs[@]}"
 fi

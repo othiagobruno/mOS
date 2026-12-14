@@ -95,6 +95,7 @@ extension NSUndoManager {
     }
 }
 
+#if !MOS_FI   // com o FoundationInternationalization (MOS_FI) o IntegerFormatStyle de verdade vem de lá
 // MARK: - IntegerFormatStyle (sem ICU: agrupamento de milhares do locale)
 
 public struct IntegerFormatStyle<Value: BinaryInteger>: FormatStyle, Codable, Hashable, Sendable {
@@ -122,3 +123,4 @@ extension BinaryInteger {
 
     public func formatted() -> String { IntegerFormatStyle<Self>(locale: .autoupdatingCurrent).format(self) }
 }
+#endif

@@ -1,0 +1,7 @@
+// mOS — o módulo _FoundationICU que o FoundationInternationalization do swift-foundation importa: a API C do ICU4C
+// 74.2 (sem sufixo de versão, U_DISABLE_RENAMING, como a libicucore do macOS) mais as extensões da Apple de
+// userland/icu-apple/include. tools/build-swift-foundation-objc.sh passa os caminhos dos cabeçalhos.
+module _FoundationICU [system] {
+  header "FoundationICU.h"
+  export *
+}
