@@ -45,7 +45,7 @@ VM, então o arrasto e as animações não foram exercitados.
 
 | Framework | Nomes do SDK presentes | Pedidos pelo corpus que faltam |
 |---|---:|---:|
-| SwiftUI | 6028 / 21337 (28.3%) | 540 de 4394 (eram 611) |
+| SwiftUI | 6342 / 21337 (29.7%) | 416 de 4394 (eram 611) |
 | SwiftUICore | 24406 / 46072 (53.0%) | (contados no SwiftUI) |
 
 O que entrou:
@@ -62,13 +62,28 @@ O que entrou:
   ficam no módulo Core (por causa do nome mangled); o corpo dos animadores usa `TimelineView(.animation)`. No
   `PhaseAnimator` cada fase dura um passo fixo de 0,35 s, porque o upstream chama a conclusão de `withAnimation` na
   hora, sem esperar a animação;
-- build: `MOS_SWIFT_BUILD` no `tools/build.sh` e nos scripts Swift (0626d9b1). O CoreTransferable arm64 sai antes do
+- tabelas: `TableColumn` ordenável por keypath (`KeyPathComparator`, `String.StandardComparator`) e arrastar e soltar
+  nas linhas (`TableRowContent.draggable`, `dropDestination` com `OnInsertTableRowModifier`);
+- documentos: `FileDocument`, as configurações de leitura e gravação e os `fileExporter` de documento e de
+  `Transferable`. Gravam pelo `NSSavePanel` do libSystem, que hoje sempre cancela, e então vão para `onCancellation`;
+- `badge` desenha o rótulo à direita da linha (zero não aparece), mais `BadgeProminence`. `searchable` aceita
+  sugestões e há `searchFocused`. Entraram os `alert` sem mensagem;
+- estilos: `TabViewStyle`, `NavigationViewStyle` (`.stack` põe o NavigationView numa coluna só), `TextEditorStyle`
+  (`.plain` tira o fundo e a borda do editor), `ControlGroupStyle` (o ControlGroup desenha pelo estilo do ambiente);
+  botões `.glass`, `.glassProminent` e `.accessoryBar`;
+- `WindowDragGesture` move a janela pelo `performWindowDragWithEvent:` do libSystem. `MagnificationGesture` existe e
+  não dispara, porque o mOS não recebe pinça. `HelpLink` usa o `NSHelpManager`. `InsetGroupedListStyle` desenha como a
+  lista com recuo;
+- build: `MOS_SWIFT_BUILD` no `tools/build.sh` e nos scripts Swift (0626d9b1). O SwiftUI arm64 compila isolado em
+  `build/frentes/swiftui`, na ordem runtime → Combine → Foundation → overlays → Symbols/UTI → CoreTransferable →
+  SwiftUI. O CoreTransferable arm64 sai antes do
   SwiftUI arm64; sem ele, o `Never` deixava de ser `View` no arm64.
 
-Ainda faltam, entre os 540: `TableColumn` e as linhas de tabela (`draggable`, `dropDestination` com
-`OnInsertTableRowModifier`), `dragContainer`/`dragConfiguration`, `WindowDragGesture`, `searchable`/`searchFocused`,
-`fileExporter`, `alert(presenting:)`, `containerBackground`, `badge`, `Tab`, `SceneStorage`, os estilos de vidro,
-`Shader.Argument`, `Edge.Corner`, `LabeledContent`, `HelpLink`, `MagnificationGesture`.
+Ainda faltam, entre os 416: `SceneStorage` (é `@frozen`, e o app lê os campos direto, então o layout tem de ser o da
+Apple), `WindowGroup(for:)` com `PresentedWindowContent`, `Shader`/`ShaderLibrary` e os efeitos de shader,
+`containerBackground`, `onScrollPhaseChange`, `Tab`/`DefaultTabLabel`, `PresentationSizing`, `EditActions`,
+`Edge.Corner`/`ConcentricRectangle`, `LabeledContent` com `LocalizedStringResource`, `TextField` com
+`ParseableFormatStyle`, `dragContainer`/`dragConfiguration`, `UIViewRepresentable` (iOS) e `Color(uiColor:)`.
 
 ## SwiftUI: terceiro lote (13 dez., branch `claude/swiftui-completo`)
 
