@@ -1,0 +1,7 @@
+// mOS — módulo clang subjacente do overlay Swift do Cinematic (../CinematicOnda13*.swift): os tipos C públicos do
+// framework (enums, identificadores, domínio de erro) e o pouco de AVFoundation que o overlay chama.
+// tools/build-swift-overlays-sdk.sh passa esta pasta com -I.
+module Cinematic [system] [extern_c] {
+    header "Cinematic_mos.h"
+    export *
+}

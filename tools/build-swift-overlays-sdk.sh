@@ -8,7 +8,7 @@
 # (o Foundation; só os módulos que o importam esperam por ele).
 # Saída, como no SDK da Apple (o dono do símbolo no .tbd):
 #   /usr/lib/swift/libswift{CoreAudio,CoreLocation,AVFoundation,Network,Accelerate,Spatial,ARKit,AppleArchive}.dylib
-#   /System/Library/Frameworks/{CoreMedia,CoreVideo,ImageIO,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation,RealityKit,Vision,GroupActivities,ActivityKit,CoreHID,ManagedSettings,MetricKit,Speech,SoundAnalysis,TabularData,CreateML,CreateMLComponents,CoreTelephony,TelephonyMessagingKit,DeviceActivity,ImmersiveMediaSupport,SensitiveContentAnalysis,ManagedAppDistribution,CoreML,AVFAudio,MusicUnderstanding,USDKit,WorkoutKit,WiFiAware,GameController,SensorKit,CoreSpotlight,DataDetection,NetworkExtension,DockKit}.framework/Versions/A/<Fw>
+#   /System/Library/Frameworks/{CoreMedia,CoreVideo,ImageIO,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation,RealityKit,Vision,GroupActivities,ActivityKit,CoreHID,ManagedSettings,MetricKit,Speech,SoundAnalysis,TabularData,CreateML,CreateMLComponents,CoreTelephony,TelephonyMessagingKit,DeviceActivity,ImmersiveMediaSupport,SensitiveContentAnalysis,ManagedAppDistribution,CoreML,AVFAudio,MusicUnderstanding,USDKit,WorkoutKit,WiFiAware,GameController,SensorKit,CoreSpotlight,DataDetection,NetworkExtension,DockKit,Cinematic}.framework/Versions/A/<Fw>
 # Um binário de framework no disco só entra na árvore se o carregador (kernel/compat/macho.c,
 # framework_has_libsystem_fallback) completa com o libSystem os símbolos C/ObjC que ele não tem; sem isso o app
 # perderia toda a API C do framework, então o script avisa e deixa o framework para o libSystem.
@@ -509,6 +509,17 @@ if tem_foundation && [ -f "$dest/libswiftFoundation.dylib" ]; then
         [ -e "$out/CoreVideo.dylib" ] && cm+=("$out/CoreVideo.dylib")
         build_mod AVFoundation -- -import-underlying-module -- "${f[@]}" &&
             link_lib libswiftAVFoundation "$out/AVFoundation.o" "${cm[@]}" "$dest/libswiftFoundation.dylib"
+    fi
+    # Cinematic: CNScript com as regras de decisão, detecções e trilhas, CNAssetInfo, a sessão de render (desfoque na
+    # CPU pela disparidade) e o CNObjectTracker sem modelo; depois do AVFoundation, do CoreMedia e do CoreVideo
+    if want Cinematic; then
+        mapfile -t f < <(swift_of Cinematic)
+        cn=("$dest/libswiftFoundation.dylib" "$dest/libswiftAVFoundation.dylib")
+        [ -e "$dest/libswiftMetal.dylib" ] && cn+=("$dest/libswiftMetal.dylib")
+        [ -e "$out/CoreMedia.dylib" ] && cn+=("$out/CoreMedia.dylib")
+        [ -e "$out/CoreVideo.dylib" ] && cn+=("$out/CoreVideo.dylib")
+        build_mod Cinematic -- -import-underlying-module -Xcc -D__CLANG_TGMATH_H -- "${f[@]}" &&
+            link_fw Cinematic "$out/Cinematic.o" "${cn[@]}"
     fi
     # DockKit: DockAccessoryManager e DockAccessory como num Mac sem acessório (depois do AVFoundation e do Spatial)
     if want DockKit; then
