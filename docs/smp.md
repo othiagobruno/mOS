@@ -92,6 +92,14 @@ O cache de blocos do JIT para arquivo somente leitura está em `userland/a64/jit
 `A64RT_JIT_SHARE`. A cópia que executa fica na arena RX do processo. `a64_jit_invalidate` (chamada por
 `a64rt_invalidate_range`) tira a entrada.
 
+## Relógio e falhas do kernel (dez. 2026)
+
+O tique do PIT chega só ao BSP e se perde quando ele fica com IF=0; por isso o `timer_ticks()` dos prazos (escalonador,
+`SYS_TIME`, `sleep`) agora lê o relógio calibrado (`arch/clock.c`, TSC invariante ou HPET de 64 bits), igual em todos os
+núcleos e monotônico entre eles. Uma exceção de CPL 0 numa syscall de qualquer núcleo encerra só o processo quando a
+guarda é da thread atual (`sysguard`, `arch/cpu.c`): uma syscall preemptada que volta em outro núcleo não usa a guarda do
+núcleo velho. Detalhes e medidas em [kernel-auditoria.md](kernel-auditoria.md), seções 6 e 7.
+
 ## Próximos passos
 
 - Travas por subsistema no lugar da trava grande: VFS, Mach IPC, pipes/PTY, rede (já tem `g_net_lock`),

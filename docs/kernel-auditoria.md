@@ -82,6 +82,24 @@ Antes, o `ool_copyin` ignorava a falha do `uvm_copy_in`. A mensagem seguia com z
 
 `ahci_reap` com `PxCI | PxSACT`, página do `pcache` nascendo com `stamp`, `evict_one` pulando `valid == 0`, política no `blk_write` e `blk_flush` no `storage_revoke_write`: corretos. Os caminhos de falha e de prazo do NCQ (`wait_batch`) passam por `recover_port`, que limpa PxCI e PxSACT antes de o tag voltar. Única sobra: página criada por um `load_run` cuja leitura falhou fica com `valid == 0` e agora não sai mais pelo `evict_one`; é reaproveitada na próxima leitura do mesmo deslocamento, então o custo é no máximo uma janela de leitura antecipada por erro de disco.
 
+### 6. Falha do kernel a serviço de um processo (dez. 2026)
+
+Antes, toda exceção de CPL 0 fora do appguard era tela de pânico, inclusive dentro de uma syscall cujo erro só atinge quem chamou. Agora `isr_dispatch` (`kernel/arch/cpu.c`) roda o `proc_syscall` e o `proc_fault` dentro de uma guarda (`sysguard_run`, `kjmp_set`). Numa exceção de CPL 0, `sysguard_fault` desvia para a guarda quando:
+
+- a guarda é da thread atual e a falta caiu na pilha do kernel dela, abaixo do ponto da guarda e a mais de 6 KiB do fundo (a página de guarda continua em pânico);
+- `g_irqoff` igual ao da entrada (nenhum spinlock novo aberto), a trava grande com este núcleo, e nenhum `par_for` postado por este núcleo em curso (`par_busy_here`, novo em `arch/smp.c`);
+- o vetor é #DE, #BR, #UD, #NM, #GP, #PF, #MF, #AC ou #XM.
+
+A guarda escreve no serial `*** kernel: <exceção> (vetor N) em RIP=base+0x... CR2=... na syscall 0x... de <processo> (pid P), thread T: o processo é encerrado, o sistema segue` e chama `proc_kill`: o processo sai com -9 e o núcleo troca de thread. Uma syscall que liga as interrupções pode ser preemptada e voltar em outro núcleo; por isso a guarda guarda a thread dona e só desvia para ela. Se não bate, segue o pânico de antes.
+
+O XNU entra em pânico nesses casos. A troca aqui é a mesma do appguard: o que a syscall deixou pela metade nas estruturas do processo morre com ele, mas uma estrutura global no meio de uma alteração (sem spinlock, só com a trava grande) continua um risco.
+
+Teste: `userland/kfalhateste.c`. Num kernel com `-DMOS_TESTE_FALHA_KERNEL` (ou `-DMOS_UNIT_TESTS`), as syscalls `0x6B66616C` e `0x6B66616D` fazem o kernel dar #GP (endereço não canônico) e #UD (`ud2`) um quadro abaixo da guarda. No QEMU/TCG (mosctl, 2 núcleos, o teste no lugar do `teste` com `.autoteste`), as três falhas deram código -9 no filho, todas no núcleo 1, e o filho normal seguinte saiu com 7: `kfalhateste: TODOS OK`, e o desktop seguiu respondendo. Sem o gancho, a syscall não existe e o teste diz "pulado". O kernel normal passou no smoke do mosctl (51 apps: 49 ok, o instalador sem janela, como antes). Não medido: falha no núcleo 0, falha real (não provocada) e hardware real.
+
+### 7. Relógio do kernel (dez. 2026)
+
+O `timer_ticks()` contava as interrupções do PIT. Sob carga, e sempre que o BSP fica muito tempo com IF=0, duas interrupções viram uma e o relógio atrasa. No QEMU/TCG, o ms do kernel andava a 0,62 do tempo real com a VM parada e a 0,64 abrindo 5 apps (o `ping` do mosctl contra o relógio do host, janela de 15 s). Pode ser parte do `sleep 100 ms` instável da seção abaixo, mas 0,62 sozinho não dá os 1440 ms medidos lá; não foi conferido. Agora o `timer_ticks()` lê o relógio calibrado de `kernel/arch/clock.c` (`clock_ms`: TSC invariante ou HPET de 64 bits, monotônico entre núcleos), e o PIT só conta antes da calibração e em máquina sem HPET. Medido depois: 1,00 parado e 1,02 abrindo os 5 apps. Também no `hpet_ns`: a metade de cima é relida até não mudar (antes, a virada da de baixo no meio dava um salto de 2^32 tiques, 43 s a 100 MHz), e o HPET de 32 bits fica só para a calibração. A suíte `teste` completa não foi rodada de novo com o relógio novo.
+
 ## Suíte completa na VM (TCG, este ramo rebaseado em 7e3d471)
 
 ESP mínima com o kernel e o libSystem do `tools/build.sh`, os ELF de `userland/` e os três Mach-O do `-Tests`:
@@ -91,6 +109,7 @@ pelo `SYS_SPAWNVEC`), 193 linhas `ok` no `teste`. Sem `panic` nem marca de pilha
 
 Falham `sleep 100 ms` e trechos do `teste-sh` (Ctrl+C no `spin`): dependem de prazo de relógio e falham também na
 `main` sob TCG com o host carregado (variam de rodada para rodada: `sleep` 101 ms no KVM, 1440 a 30754 ms no TCG).
+Em dez. 2026 o relógio do kernel deixou de contar interrupções do PIT (seção 7); essa suíte não foi rodada de novo.
 
 ## Exceções Mach, outras tasks e outras threads (crashpad, profiler, hang watcher)
 
