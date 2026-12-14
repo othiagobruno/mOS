@@ -53,7 +53,9 @@ typedef struct spart {
     struct spart *neg;     /* :not(...) */
 } spart_t;
 
-typedef struct { u16 prop; u8 important; const char *val; } decl_t;
+/* P_CUSTOM: propriedade personalizada (--nome); cname guarda o nome com a caixa original */
+#define P_CUSTOM P_COUNT
+typedef struct { u16 prop; u8 important; const char *val; const char *cname; } decl_t;
 typedef struct {
     spart_t *parts;
     int nparts, spec, order;
@@ -403,9 +405,9 @@ static bool parse_selector(sheet_t *s, const char *p, const char *e, rule_t *r) 
 
 /* lê declarações "a: b; c: d" para um vetor no arena */
 static int parse_decls(arena_t *a, const char *p, const char *e, decl_t **out) {
-    decl_t tmp[96];
-    int n = 0;
-    while (p < e && n < 96) {
+    decl_t stk[64], *tmp = stk;
+    int n = 0, cap = 64;
+    while (p < e) {
         p = skip_ws(p, e);
         const char *ns = p;
         while (p < e && *p != ':' && *p != ';') p++;
@@ -431,7 +433,8 @@ static int parse_decls(arena_t *a, const char *p, const char *e, decl_t **out) {
         int nl = 0;
         for (const char *q = ns; q < ne && nl < 39; q++) name[nl++] = (char)tolower(*q);
         name[nl] = 0;
-        int prop = prop_lookup(name);
+        bool custom = ne - ns > 2 && ns[0] == '-' && ns[1] == '-';
+        int prop = custom ? P_CUSTOM : prop_lookup(name);
         if (!prop) {
             if (!strcmp(name, "-webkit-box-shadow")) prop = P_BOX_SHADOW;
             else continue;
@@ -443,14 +446,25 @@ static int parse_decls(arena_t *a, const char *p, const char *e, decl_t **out) {
             const char *q = skip_ws(bang + 1, ve);
             if (ve - q >= 9 && !strncasecmp(q, "important", 9)) { imp = true; ve = bang; while (ve > vs && isspace(ve[-1])) ve--; }
         }
+        if (n == cap) {
+            /* o :root de muitos sites declara centenas de variáveis */
+            decl_t *g = kmalloc(sizeof(decl_t) * (usize)cap * 2);
+            if (!g) break;
+            memcpy(g, tmp, sizeof(decl_t) * (usize)n);
+            if (tmp != stk) kfree(tmp);
+            tmp = g;
+            cap *= 2;
+        }
         tmp[n].prop = (u16)prop;
         tmp[n].important = imp;
         tmp[n].val = arena_strndup(a, vs, (int)(ve - vs));
+        tmp[n].cname = custom ? arena_strndup(a, ns, (int)(ne - ns)) : NULL;
         n++;
     }
-    if (!n) { *out = NULL; return 0; }
+    if (!n) { *out = NULL; if (tmp != stk) kfree(tmp); return 0; }
     *out = arena_alloc(a, sizeof(decl_t) * (usize)n);
     memcpy(*out, tmp, sizeof(decl_t) * (usize)n);
+    if (tmp != stk) kfree(tmp);
     return n;
 }
 
@@ -1269,8 +1283,114 @@ typedef struct {
     int maxmatch;
     u32 link_color;
     bool has_link_color;
-    arena_t scratch;       /* declarações de style="" (descartadas ao fim) */
+    arena_t scratch;       /* declarações de style="" e variáveis (descartadas ao fim) */
+    struct cvar *vars;     /* variáveis CSS do nó que está sendo estilizado */
 } sctx_t;
+
+/* ------------------------------------------------------------ propriedades personalizadas (var())
+ * Cada nó vê a lista do pai mais as que ele declara, na ordem da cascata (a mais recente esconde as outras).
+ * O valor de uma variável é resolvido no nó que a declara, como manda a especificação. */
+typedef struct cvar { const char *name, *val; struct cvar *next; } cvar_t;
+
+static const char *cvar_get(cvar_t *v, const char *name, int nl) {
+    for (; v; v = v->next)
+        if (v->name[2] == name[2] && !strncmp(v->name, name, (usize)nl) && !v->name[nl]) return v->val;
+    return NULL;
+}
+
+/* troca var(--x[, reserva]) pelo valor; NULL = inválido no momento do cálculo (variável ausente sem reserva, ciclo) */
+static const char *var_subst(sctx_t *S, cvar_t *vars, const char *v, int depth) {
+    if (!v || !strstr(v, "var(")) return v;
+    if (depth > 12) return NULL;
+    sbuf_t b = {0};
+    const char *p = v;
+    while (*p) {
+        const char *q = strstr(p, "var(");
+        if (!q) { sb_puts(&b, p); break; }
+        sb_putn(&b, p, (int)(q - p));
+        const char *a = q + 4;
+        while (isspace(*a)) a++;
+        const char *ne = a;
+        while (*ne && *ne != ',' && *ne != ')' && !isspace(*ne)) ne++;
+        int lvl = 1;
+        const char *c = a, *comma = NULL;
+        for (; *c; c++) {
+            if (*c == '(') lvl++;
+            else if (*c == ')' && --lvl == 0) break;
+            else if (*c == ',' && lvl == 1 && !comma) comma = c;
+        }
+        const char *r = NULL;
+        if (ne - a > 2 && a[0] == '-' && a[1] == '-') {
+            const char *found = cvar_get(vars, a, (int)(ne - a));
+            if (found) r = var_subst(S, vars, found, depth + 1);
+        }
+        if (!r && comma) {
+            const char *fs = comma + 1;
+            while (isspace(*fs)) fs++;
+            const char *fe = c;
+            while (fe > fs && isspace(fe[-1])) fe--;
+            r = var_subst(S, vars, arena_strndup(&S->scratch, fs, (int)(fe - fs)), depth + 1);
+        }
+        if (!r) { sb_free(&b); return NULL; }
+        sb_puts(&b, r);
+        p = *c ? c + 1 : c;
+    }
+    char *out = arena_strndup(&S->scratch, b.p ? b.p : "", b.len);
+    sb_free(&b);
+    return out;
+}
+
+/* valor de "unset": herdadas recebem "inherit"; as outras, o valor inicial (na sintaxe que apply_decl já entende) */
+static const char *unset_value(int prop) {
+    switch (prop) {
+    case P_COLOR: case P_FONT: case P_FONT_SIZE: case P_FONT_WEIGHT: case P_FONT_STYLE: case P_FONT_FAMILY:
+    case P_TEXT_ALIGN: case P_TEXT_TRANSFORM: case P_TEXT_INDENT: case P_WHITE_SPACE: case P_LINE_HEIGHT:
+    case P_LIST_STYLE: case P_LIST_STYLE_TYPE: case P_VISIBILITY: case P_BORDER_SPACING: case P_BORDER_COLLAPSE:
+        return "inherit";
+    case P_DISPLAY: return "inline";
+    case P_BACKGROUND: case P_BACKGROUND_COLOR: return "transparent";
+    case P_BACKGROUND_IMAGE: case P_BOX_SHADOW: case P_FLOAT: case P_TEXT_DECORATION: case P_TEXT_DECORATION_LINE: return "none";
+    case P_BORDER: case P_BORDER_TOP: case P_BORDER_RIGHT: case P_BORDER_BOTTOM: case P_BORDER_LEFT:
+    case P_BORDER_STYLE: case P_BORDER_TOP_STYLE: case P_BORDER_RIGHT_STYLE: case P_BORDER_BOTTOM_STYLE: case P_BORDER_LEFT_STYLE:
+        return "none";
+    case P_BORDER_COLOR: case P_BORDER_TOP_COLOR: case P_BORDER_RIGHT_COLOR: case P_BORDER_BOTTOM_COLOR: case P_BORDER_LEFT_COLOR:
+        return "currentcolor";
+    case P_BORDER_WIDTH: case P_BORDER_TOP_WIDTH: case P_BORDER_RIGHT_WIDTH: case P_BORDER_BOTTOM_WIDTH: case P_BORDER_LEFT_WIDTH:
+        return "medium";
+    case P_WIDTH: case P_HEIGHT: case P_LEFT: case P_TOP: return "auto";
+    case P_MAX_WIDTH: case P_MAX_HEIGHT: return "none";
+    case P_VERTICAL_ALIGN: return "baseline";
+    case P_POSITION: return "static";
+    case P_OVERFLOW: return "visible";
+    case P_OPACITY: return "1";
+    case P_FLEX_DIRECTION: return "row";
+    case P_BOX_SIZING: return "content-box";
+    case P_CLIP: case P_CONTENT_VIS: return "auto";
+    default: return "0";   /* margens, paddings, min-*, raio, espaçamentos */
+    }
+}
+
+/* valor a aplicar: var() resolvido; inválido no cálculo vira unset (não volta para a declaração anterior) */
+static const char *decl_value(sctx_t *S, int prop, const char *v) {
+    const char *r = var_subst(S, S->vars, v, 0);
+    if (!r) return unset_value(prop);
+    if (!strcasecmp(r, "unset") || !strcasecmp(r, "revert") || !strcasecmp(r, "revert-layer")) return unset_value(prop);
+    if (!strcasecmp(r, "initial")) { const char *u = unset_value(prop); return strcmp(u, "inherit") ? u : r; }
+    return r;
+}
+
+static cvar_t *cvar_push(sctx_t *S, cvar_t *list, decl_t *d, int nd, bool important) {
+    for (int k = 0; k < nd; k++) {
+        if (d[k].prop != P_CUSTOM || d[k].important != important) continue;
+        cvar_t *c = arena_alloc(&S->scratch, sizeof(cvar_t));
+        if (!c) break;
+        c->name = d[k].cname;
+        c->val = d[k].val;
+        c->next = list;
+        list = c;
+    }
+    return list;
+}
 
 static bool attr_len(const char *v, len_t *out, float zoom) {
     if (!v || !*v) return false;
@@ -1439,28 +1559,35 @@ static void apply_phase(sctx_t *S, node_t *n, style_t *st, const style_t *ps, ru
         rule_t *r = m[i];
         for (int k = 0; k < r->ndecls; k++) {
             decl_t *d = &r->decls[k];
-            if (d->important != important) continue;
+            if (d->important != important || d->prop == P_CUSTOM) continue;
             bool is_font = d->prop == P_FONT || d->prop == P_FONT_SIZE;
             if (is_font != font_pass) continue;
-            if (font_pass) apply_font(st, ps, d->prop, d->val, &S->c);
-            else apply_decl(st, ps, d->prop, d->val, &S->c, x);
+            const char *v = decl_value(S, d->prop, d->val);
+            if (font_pass) apply_font(st, ps, d->prop, v, &S->c);
+            else apply_decl(st, ps, d->prop, v, &S->c, x);
         }
     }
 }
 
 static void apply_inline(sctx_t *S, decl_t *d, int nd, style_t *st, const style_t *ps, bool important, bool font_pass, extra_t *x) {
     for (int k = 0; k < nd; k++) {
-        if (d[k].important != important) continue;
+        if (d[k].important != important || d[k].prop == P_CUSTOM) continue;
         bool is_font = d[k].prop == P_FONT || d[k].prop == P_FONT_SIZE;
         if (is_font != font_pass) continue;
-        if (font_pass) apply_font(st, ps, d[k].prop, d[k].val, &S->c);
-        else apply_decl(st, ps, d[k].prop, d[k].val, &S->c, x);
+        const char *v = decl_value(S, d[k].prop, d[k].val);
+        if (font_pass) apply_font(st, ps, d[k].prop, v, &S->c);
+        else apply_decl(st, ps, d[k].prop, v, &S->c, x);
     }
 }
 
 static bool is_blockish(int d) { return d != D_INLINE && d != D_INLINE_BLOCK && d != D_INLINE_TABLE && d != D_NONE; }
 
-static void style_node(sctx_t *S, node_t *n, const style_t *ps) {
+static cvar_t *cvar_rules(sctx_t *S, cvar_t *list, rule_t **m, int nm, bool important) {
+    for (int i = 0; i < nm; i++) list = cvar_push(S, list, m[i]->decls, m[i]->ndecls, important);
+    return list;
+}
+
+static void style_node(sctx_t *S, node_t *n, const style_t *ps, cvar_t *pv) {
     /* reaproveita o estilo já alocado (reestilizações frequentes vindas do JavaScript) */
     style_t *st = n->st ? n->st : arena_alloc(S->a, sizeof(style_t));
     *st = *ps;
@@ -1478,6 +1605,16 @@ static void style_node(sctx_t *S, node_t *n, const style_t *ps) {
     int nsd = 0;
     const char *sattr = node_attr(n, "style");
     if (sattr && *sattr) nsd = parse_decls(&S->scratch, sattr, sattr + strlen(sattr), &sd);
+    /* variáveis deste nó, na ordem da cascata; depois cada uma é resolvida aqui */
+    cvar_t *vl = pv;
+    vl = cvar_rules(S, vl, mu, nu, false);
+    vl = cvar_rules(S, vl, ma, na, false);
+    vl = cvar_push(S, vl, sd, nsd, false);
+    vl = cvar_rules(S, vl, ma, na, true);
+    vl = cvar_push(S, vl, sd, nsd, true);
+    for (cvar_t *c = vl; c != pv; c = c->next)
+        if (c->val && strstr(c->val, "var(")) c->val = var_subst(S, vl, c->val, 1);
+    S->vars = vl;
     for (int pass = 1; pass >= 0; pass--) {
         bool fp = pass == 1;
         S->c.fs = fp ? ps->size : st->size;
@@ -1508,8 +1645,9 @@ static void style_node(sctx_t *S, node_t *n, const style_t *ps) {
     if (n->tag == T_TD || n->tag == T_TH) st->collapse = ps->collapse;
 }
 
-static void style_rec(sctx_t *S, node_t *n, const style_t *ps, int depth) {
-    style_node(S, n, ps);
+static void style_rec(sctx_t *S, node_t *n, const style_t *ps, cvar_t *pv, int depth) {
+    style_node(S, n, ps, pv);
+    cvar_t *mine = S->vars;
     if (n->link == NULL) n->link = (n->tag == T_A && node_attr(n, "href")) ? n : (n->parent ? n->parent->link : NULL);
     if (n->st->display == D_NONE) return;
     bool hb = false;
@@ -1518,7 +1656,7 @@ static void style_rec(sctx_t *S, node_t *n, const style_t *ps, int depth) {
         if (c->type != N_ELEM) continue;
         c->link = NULL;
         if (depth > 400) { c->st = NULL; continue; }
-        style_rec(S, c, n->st, depth + 1);
+        style_rec(S, c, n->st, mine, depth + 1);
         if (c->st && (is_blockish(c->st->display) || c->has_block)) hb = true;
     }
     n->has_block = hb;
@@ -1547,7 +1685,7 @@ void css_style_tree(node_t *root, sheet_t *ua, sheet_t *author, arena_t *a, floa
     init.spacing = 2 * zoom;
     reset_noninherited(&init);
     init.display = D_BLOCK;
-    for (node_t *c = root->first; c; c = c->next) if (c->type == N_ELEM) style_rec(&S, c, &init, 0);
+    for (node_t *c = root->first; c; c = c->next) if (c->type == N_ELEM) style_rec(&S, c, &init, NULL, 0);
     kfree(S.match);
     arena_free(&S.scratch);
 }
