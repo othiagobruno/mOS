@@ -126,12 +126,14 @@ void js_report_exception(void) {
     }
     if (!line) line = J.line;
     snprintf(buf, sizeof buf, "Uncaught %s (%s:%d)", s ? s->d : "?", J.srcname ? J.srcname->d : "script", line);
-    /* as primeiras linhas "at" da pilha dizem onde foi (callbacks não têm nome de script) */
+    js_console_log(3, buf);
+    /* no log do kernel, as primeiras linhas "at" da pilha dizem onde foi (callbacks não têm nome de script);
+       o console fica com uma linha só, que o evento error do Worker usa como message */
     if (jv_isobj(e)) {
         jsprop *sp = js_ownprop(jv_o(e), A[A_stack]);
         const char *st = sp && jv_isstr(sp->v) ? jv_s(sp->v)->d : NULL;
         const char *at = st ? strstr(st, "\n    at ") : NULL;
-        int bl = (int)strlen(buf);
+        int bl = (int)strlen(buf), base = bl;
         for (int k = 0; at && k < 3 && bl < (int)sizeof buf - 8; k++) {
             const char *nx = strstr(at + 1, "\n    at ");
             int l = nx ? (int)(nx - at) : (int)strlen(at);
@@ -141,8 +143,8 @@ void js_report_exception(void) {
             buf[bl] = 0;
             at = nx;
         }
+        if (bl > base) kprintf("JS pilha:%s\n", buf + base);
     }
-    js_console_log(3, buf);
     js_page_t *p = cur_page();
     if (p) p->errors++;
 }
