@@ -290,6 +290,20 @@ static bool bundle_has_chromium(const char *bundle) {
         snprintf(p, sizeof p, "%s/Contents/Frameworks/%s.framework", bundle, fw[i]);
         if (vfs_lookup(p)) return true;
     }
+    /* framework do Chromium com outro nome (o "Codex Framework" do ChatGPT): o que o denuncia são os dados do ICU e o
+     * snapshot do V8 nos recursos da versão, que todo build do Chromium leva */
+    snprintf(p, sizeof p, "%s/Contents/Frameworks", bundle);
+    vnode_t *d = vfs_lookup(p);
+    if (!d || !d->dir) return false;
+    vfs_ensure(d);
+    for (vnode_t *c = d->child; c; c = c->next) {
+        usize n = strlen(c->name);
+        if (!c->dir || n < 11 || strcmp(c->name + n - 10, ".framework")) continue;
+        snprintf(p, sizeof p, "%s/Contents/Frameworks/%s/Versions/A/Resources/icudtl.dat", bundle, c->name);
+        if (vfs_lookup_meta(p)) return true;
+        snprintf(p, sizeof p, "%s/Contents/Frameworks/%s/Resources/icudtl.dat", bundle, c->name);
+        if (vfs_lookup_meta(p)) return true;
+    }
     return false;
 }
 static void app_default_args(const char *bundle, char *out, usize cap) {

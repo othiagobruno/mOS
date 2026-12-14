@@ -71,6 +71,19 @@ static void out_put(process_t *p, const char *s, usize n) {
     else console_put(s, n);
 }
 
+/* com stderr-serial, a escrita no fd 2 desviado (arquivo, /dev/null, pipe) também vai ao serial: um app aberto pela
+ * interface não tem o console no fd 2, e o "Abort trap"/as asserções dele sumiam. Até 512 bytes por escrita. */
+static void stderr_copy_serial(process_t *p, u64 buf, u64 len) {
+    static int on = -1;
+    if (on < 0) on = vfs_lookup("/Sistema/Biblioteca/stderr-serial") != NULL;
+    if (!on || !len) return;
+    char tmp[513];
+    usize k = (usize)MIN(len, 512);
+    if (!uvm_copy_in(p, tmp, buf, k)) return;
+    tmp[k] = 0;
+    kprintf("[%s %d stderr] %s%s", p->name, p->pid, tmp, tmp[k - 1] == '\n' ? "" : "\n");
+}
+
 /* entrega a entrada pendente a uma leitura bloqueada (rax = bytes; 0 = EOF) */
 static void tty_feed_reader(tty_t *t) {
     thread_t *r = t->reader;
@@ -2185,6 +2198,7 @@ u64 proc_signal_check(int_frame_t *f) {
         u64 h = p->sig_handler[sig];
         if (h == MOS_SIG_DFL || (!p->sig_tramp[sig] && !p->sig_restorer)) {   /* ação padrão: encerra */
             if (exc_crash(t, f, sig, -sig)) return sched_switch(f);              /* abort(), SIGSEGV sem tratador: crashpad */
+            log_exit_stack(p, f, -sig);                                         /* com /Sistema/Biblioteca/log-saida */
             sig_kill_default(p, sig);
             return sched_switch(f);
         }
@@ -3542,6 +3556,7 @@ static u64 proc_syscall_(int_frame_t *f) {
         finish(p, (int)a);
         return sched_switch(f);
     case SYS_WRITE:
+        if (a == 2 && fd_get(p, 2) >= 0) stderr_copy_serial(p, b, c);   /* diagnóstico: stderr desviado (stderr-serial) */
         if (fd_get(p, a) >= 0 && p->fds[a].kind == FD_UNIX) return unix_rw(f, t, p, (int)a, 0, b, c);
         if (fd_get(p, a) >= 0 && p->fds[a].pty) return pty_rw(f, t, p, (int)a, false, b, c);   /* terminal (pty.c) */
         if (fd_get(p, a) >= 0 && p->fds[a].kind == FD_PIPE_RW) return pipe_op(f, t, p->fds[a].pipe2, false, b, c);   /* socketpair */
