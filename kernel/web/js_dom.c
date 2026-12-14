@@ -90,6 +90,10 @@ typedef struct pmsg { struct pmsg *next; jsv val; char origin[256]; jsobj *sourc
 
 
 static js_page_t *cur_page(void) { return J.realm ? J.realm->page : NULL; }
+static node_t *node_of(jsv v);
+static void page_dirty(js_page_t *p, node_t *n);
+node_t *js_dom_node(jsv v) { return node_of(v); }
+void js_dom_dirty(node_t *n) { js_page_t *p = cur_page(); if (p && n) page_dirty(p, n); }
 static jsobj *fpol_of(js_page_t *p);
 static bool policy_allows(js_page_t *p, const char *f, const char *o);
 static bool sb_denies(js_page_t *p, int allow) { return p && (p->sbox & JS_SB_ON) && !(p->sbox & allow); }
@@ -379,6 +383,7 @@ static void detach(node_t *n) {
     node_t *par = n->parent;
     if (!par) return;
     if (ce_count) ce_tree_removed(n);
+    js_dom2_removed(n);
     if (n->focus) {   /* sai da árvore o elemento com foco (ou um ancestral dele): o foco volta para o documento */
         js_page_t *fp = cur_page();
         if (fp) set_focus(fp, NULL);
@@ -1714,6 +1719,11 @@ static bool dispatch(js_page_t *p, node_t *target, jsobj *ev) {
     int n = 0;
     for (node_t *x = target; x && n < 512; x = composed_parent(x)) path[n++] = x;   /* os eventos de UI são composed */
     js_defprop(ev, A[A_target], target ? jv_obj(wrap(p, target)) : win, 0);
+    jsobj *cp = js_newarr(0);
+    js_defprop(ev, js_intern("\x01path", -1), jv_obj(cp), PF_NOENUM);
+    for (int i = 0; i < n; i++) js_arr_push(cp, jv_obj(wrap(p, path[i])));
+    js_arr_push(cp, win);
+    js_defprop(ev, js_intern("\x01disp", -1), JS_TRUE, PF_NOENUM);
     invoke_at(p, win, NULL, ev, type, 1);
     for (int i = n - 1; i >= 1 && !ev_flag(ev, "\x01stop"); i--) invoke_at(p, jv_obj(wrap(p, path[i])), path[i], ev, type, 1);
     if (!ev_flag(ev, "\x01stop")) {
@@ -1724,8 +1734,12 @@ static bool dispatch(js_page_t *p, node_t *target, jsobj *ev) {
         for (int i = 1; i < n && !ev_flag(ev, "\x01stop"); i++) invoke_at(p, jv_obj(wrap(p, path[i])), path[i], ev, type, 3);
         if (!ev_flag(ev, "\x01stop")) invoke_at(p, win, NULL, ev, type, 3);
     }
+    js_defprop(ev, js_intern("\x01disp", -1), JS_FALSE, PF_NOENUM);
     js_defprop(ev, js_intern("currentTarget", -1), JS_NULL, 0);
-    return ev_flag(ev, "defaultPrevented");
+    js_defprop(ev, js_intern("eventPhase", -1), jv_int(0), 0);
+    bool prevented = ev_flag(ev, "defaultPrevented");
+    if (!prevented && target) js_dom2_after_dispatch(jv_obj(wrap(p, target)), target, type, ev);   /* popovertarget, light dismiss */
+    return prevented;
 }
 
 NATIVE(ev_method) {
@@ -1736,6 +1750,60 @@ NATIVE(ev_method) {
     case 0: if (ev_flag(ev, "cancelable")) js_defprop(ev, js_intern("defaultPrevented", -1), JS_TRUE, 0); break;
     case 2: js_defprop(ev, js_intern("\x01stopimm", -1), JS_TRUE, PF_NOENUM); /* fallthrough */
     case 1: js_defprop(ev, js_intern("\x01stop", -1), JS_TRUE, PF_NOENUM); js_defprop(ev, js_intern("cancelBubble", -1), JS_TRUE, 0); break;
+    case 3: {   /* initEvent(type, bubbles, cancelable) (DOM 2.2, legado): nada durante o despacho */
+        if (ev_flag(ev, "\x01disp")) break;
+        jsstr *t = js_tostr(ARG(0));
+        if (!t) return JS_EXC;
+        js_defprop(ev, A[A_type], jv_str(t), 0);
+        js_defprop(ev, js_intern("bubbles", -1), jv_bool(js_truthy(ARG(1))), 0);
+        js_defprop(ev, js_intern("cancelable", -1), jv_bool(js_truthy(ARG(2))), 0);
+        js_defprop(ev, js_intern("defaultPrevented", -1), JS_FALSE, 0);
+        js_defprop(ev, js_intern("\x01stop", -1), JS_FALSE, PF_NOENUM);
+        js_defprop(ev, js_intern("\x01stopimm", -1), JS_FALSE, PF_NOENUM);
+        js_defprop(ev, js_intern("cancelBubble", -1), JS_FALSE, 0);
+        js_defprop(ev, A[A_target], JS_NULL, 0);
+        break;
+    }
+    case 4: {   /* composedPath(): o caminho do despacho em curso; vazio fora dele */
+        jsprop *pp = js_ownprop(ev, js_intern("\x01path", -1));
+        if (pp && jv_isobj(pp->v) && ev_flag(ev, "\x01disp")) return jv_obj(js_arr_from(jv_o(pp->v)->arr, (int)jv_o(pp->v)->alen));
+        return jv_obj(js_newarr(0));
+    }
+    }
+    return JS_UNDEF;
+}
+
+/* initUIEvent, initMouseEvent e initKeyboardEvent (UI Events, apêndice "legacy"): os argumentos na ordem da IDL */
+NATIVE(ev_initlegacy) {
+    UNUSED_ARGS;
+    if (!jv_isobj(thisv)) return JS_UNDEF;
+    jsobj *ev = jv_o(thisv);
+    if (ev_flag(ev, "\x01disp")) return JS_UNDEF;
+    static const char *const ui[] = {"view", "detail", NULL};
+    static const char *const mouse[] = {"view", "detail", "screenX", "screenY", "clientX", "clientY", "ctrlKey", "altKey",
+                                        "shiftKey", "metaKey", "button", "relatedTarget", NULL};
+    static const char *const key[] = {"view", "key", "location", "ctrlKey", "altKey", "shiftKey", "metaKey", NULL};
+    const char *const *names = self->u.nat.magic == 1 ? mouse : self->u.nat.magic == 2 ? key : ui;
+    jsstr *t = js_tostr(ARG(0));
+    if (!t) return JS_EXC;
+    js_defprop(ev, A[A_type], jv_str(t), 0);
+    js_defprop(ev, js_intern("bubbles", -1), jv_bool(js_truthy(ARG(1))), 0);
+    js_defprop(ev, js_intern("cancelable", -1), jv_bool(js_truthy(ARG(2))), 0);
+    js_defprop(ev, js_intern("defaultPrevented", -1), JS_FALSE, 0);
+    for (int i = 0; names[i]; i++) {
+        jsv v = 3 + i < argc ? argv[3 + i] : JS_UNDEF;
+        const char *n = names[i];
+        if (!strcmp(n, "view") || !strcmp(n, "relatedTarget")) v = jv_isobj(v) ? v : JS_NULL;
+        else if (!strcmp(n, "key")) { jsstr *k = v == JS_UNDEF ? A[A_empty] : js_tostr(v); if (!k) return JS_EXC; v = jv_str(k); }
+        else if (n[strlen(n) - 1] == 'y' && strstr(n, "Key")) v = jv_bool(js_truthy(v));
+        else { double d = v == JS_UNDEF ? 0 : js_tonum(v); v = jv_num(d != d ? 0 : (double)(long long)d); }
+        js_defn(ev, n, v, 0);
+    }
+    if (self->u.nat.magic == 1) {
+        jsv cx = js_getn(jv_obj(ev), "clientX"), cy = js_getn(jv_obj(ev), "clientY");
+        js_defn(ev, "pageX", cx, 0); js_defn(ev, "pageY", cy, 0);
+        js_defn(ev, "x", cx, 0); js_defn(ev, "y", cy, 0);
+        js_defn(ev, "offsetX", cx, 0); js_defn(ev, "offsetY", cy, 0);
     }
     return JS_UNDEF;
 }
@@ -2144,6 +2212,9 @@ static void dom_ifaces(jsrealm *r, js_page_t *p) {
         ctors[i]->is_class = 1;
     }
     js_defnative(r->p_evi[1], "initCustomEvent", ev_initcustom, 4, 0);
+    if (r->p_evi[2]) js_defnative(r->p_evi[2], "initUIEvent", ev_initlegacy, 1, 0);
+    if (r->p_evi[3]) js_defnative(r->p_evi[3], "initMouseEvent", ev_initlegacy, 1, 1);
+    if (r->p_evi[7]) js_defnative(r->p_evi[7], "initKeyboardEvent", ev_initlegacy, 1, 2);
     jsobj *etc = ctor_of(r, "EventTarget");
     /* Node e família (DOM 4) */
     jsobj *nodec = ctor_of(r, "Node");
@@ -2265,7 +2336,12 @@ NATIVE(et_dispatch) {
         jsprop *tp = js_ownprop(ev, A[A_type]);
         if (!tp || !jv_isstr(tp->v)) return JS_TRUE;
         js_defprop(ev, A[A_target], thisv, 0);
+        jsobj *cp = js_newarr(0);
+        js_arr_push(cp, thisv);
+        js_defprop(ev, js_intern("\x01path", -1), jv_obj(cp), PF_NOENUM);
+        js_defprop(ev, js_intern("\x01disp", -1), JS_TRUE, PF_NOENUM);
         invoke_at(p, thisv, NULL, ev, jv_s(tp->v), 2);
+        js_defprop(ev, js_intern("\x01disp", -1), JS_FALSE, PF_NOENUM);
         js_defprop(ev, js_intern("currentTarget", -1), JS_NULL, 0);
         js_defprop(ev, js_intern("eventPhase", -1), jv_int(0), 0);
         return jv_bool(!ev_flag(ev, "defaultPrevented"));
@@ -5521,6 +5597,8 @@ void js_dom_init(jsrealm *r) {
     js_defnative(r->p_event, "preventDefault", ev_method, 0, 0);
     js_defnative(r->p_event, "stopPropagation", ev_method, 0, 1);
     js_defnative(r->p_event, "stopImmediatePropagation", ev_method, 0, 2);
+    js_defnative(r->p_event, "initEvent", ev_method, 1, 3);
+    js_defnative(r->p_event, "composedPath", ev_method, 0, 4);
     /* construtores "de fachada" para instanceof */
     jsobj *nodec = js_newctor(w_noop, "Node", 0, np);
     nodec->is_class = 0;

@@ -686,6 +686,10 @@ void   js_obs_init(jsrealm *r);
 void   js_worker_init(jsrealm *r);
 /* Streams (web_stream.c + web_stream.js) */
 void   js_stream_init(jsrealm *r);
+void   js_dom2_after_dispatch(jsv target, struct node *n, jsstr *type, jsobj *ev);   /* web_dom2.c: ativação de popovertarget */
+node_t *js_dom_node(jsv v);          /* js_dom.c: o nó por trás de um embrulho (NULL se não for nó) */
+void   js_dom_dirty(node_t *n);      /* js_dom.c: marca o nó para novo estilo e layout */
+void   js_dom2_removed(node_t *n);   /* web_dom2.c: fecha os popovers abertos de uma subárvore removida */
 void   js_dom2_init(jsrealm *r);      /* web_dom2.c: Range, Selection, TreeWalker e o resto do DOM escrito em JS */
 void   js_cssom_init(jsrealm *r);     /* web_cssom.c: document.styleSheets, elemento.sheet, CSSStyleSheet... */
 void   js_dom_restyle(struct js_page *p);   /* a folha do documento mudou: refaz a cascata e redesenha */

@@ -88,6 +88,7 @@ typedef struct node {
     struct node *aslot, *sfirst;
     struct sheet *ssheet;
     u32 ssheet_h;
+    u8 popopen;            /* popover aberto (HTML 6.12, "popover showing state"): casa com :popover-open */
     u8 started;            /* <script>: "already started" (HTML 4.12.1.1): não roda de novo nem se vier do innerHTML */
     struct node *tcontent; /* <template>: o DocumentFragment do conteúdo (HTML 4.12.3), fora da árvore do documento */
 } node_t;

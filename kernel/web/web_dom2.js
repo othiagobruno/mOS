@@ -1682,6 +1682,123 @@
     return p;
   };
 
+  /* ---------------------------------------------------------------- Popover API (HTML 6.12) */
+  var openAuto = [];   /* a pilha dos popovers auto (e hint) abertos, do mais antigo ao mais novo */
+  function popoverType(el) {
+    var v = el.getAttribute('popover');
+    if (v === null) return null;
+    v = v.toLowerCase();
+    return v === 'manual' ? 'manual' : v === 'hint' ? 'hint' : 'auto';
+  }
+  function popCheck(el, open, throwIt) {
+    if (popoverType(el) === null) {
+      if (throwIt) throw new DOMException('O elemento não tem um atributo popover válido', 'NotSupportedError');
+      return false;
+    }
+    if (N.popoverOpen(el) !== open) return false;   /* open: o estado em que tem de estar (aberto para fechar) */
+    if (!el.isConnected) {
+      if (throwIt) throw new DOMException('O popover não está no documento', 'InvalidStateError');
+      return false;
+    }
+    if (open === false && el.localName === 'dialog' && el.hasAttribute('open')) {
+      if (throwIt) throw new DOMException('O dialog já está aberto', 'InvalidStateError');
+      return false;
+    }
+    return true;
+  }
+  function fireToggle(el, oldS, newS) {
+    /* "queue a popover toggle event task": um só toggle por volta, com o estado antigo do primeiro */
+    /* se já há um na fila, ele sai e volta para o fim com o estado antigo dele (como os navegadores) */
+    if (el.__dom2tg) { clearTimeout(el.__dom2tg.id); oldS = el.__dom2tg.oldS; }
+    var rec = { oldS: oldS, newS: newS };
+    Object.defineProperty(el, '__dom2tg', { value: rec, configurable: true, writable: true });
+    rec.id = setTimeout(function () {
+      delete el.__dom2tg;
+      el.dispatchEvent(new G.ToggleEvent('toggle', { oldState: rec.oldS, newState: rec.newS }));
+    }, 0);
+  }
+  function nearestOpenAncestor(n) {
+    for (; n; n = n.parentNode || (n.host || null)) if (openAuto.indexOf(n) >= 0) return n;
+    return null;
+  }
+  function hideUntil(anc) {
+    while (openAuto.length && openAuto[openAuto.length - 1] !== anc) {
+      var top = openAuto[openAuto.length - 1];
+      popHide(top, false, true);
+      if (openAuto[openAuto.length - 1] === top) openAuto.pop();
+    }
+  }
+  function popShow(el, throwIt, invoker) {
+    if (!popCheck(el, false, throwIt)) return;
+    var be = new G.ToggleEvent('beforetoggle', { cancelable: true, oldState: 'closed', newState: 'open' });
+    if (!el.dispatchEvent(be)) return;
+    if (!popCheck(el, false, false)) return;
+    var t = popoverType(el);
+    if (t !== 'manual') {
+      var anc = nearestOpenAncestor(el.parentNode);
+      if (!anc && invoker) anc = nearestOpenAncestor(invoker);
+      hideUntil(anc);
+      if (!popCheck(el, false, false)) return;
+      openAuto.push(el);
+    }
+    N.setPopover(el, true);
+    fireToggle(el, 'closed', 'open');
+  }
+  function popHide(el, throwIt, events) {
+    if (!popCheck(el, true, throwIt)) return;
+    var i = openAuto.indexOf(el);
+    if (i >= 0) hideUntil(el);
+    if (events) el.dispatchEvent(new G.ToggleEvent('beforetoggle', { oldState: 'open', newState: 'closed' }));
+    if (!N.popoverOpen(el)) return;
+    i = openAuto.indexOf(el);
+    if (i >= 0) openAuto.splice(i, 1);
+    N.setPopover(el, false);
+    fireToggle(el, 'open', 'closed');
+  }
+  M['HTMLElement.showPopover'] = function (opts) {
+    popShow(this, true, opts && typeof opts === 'object' && opts.source || null);
+  };
+  M['HTMLElement.hidePopover'] = function () { popHide(this, true, true); };
+  M['HTMLElement.togglePopover'] = function (opt) {
+    var force, src = null;
+    if (opt !== null && typeof opt === 'object') { force = opt.force; src = opt.source || null; } else force = opt;
+    var open = N.popoverOpen(this);
+    if (force === undefined ? open : !force) { if (open) popHide(this, true, true); else popCheck(this, true, true); }
+    else if (!open) popShow(this, true, src);
+    else popCheck(this, false, true);
+    return N.popoverOpen(this);
+  };
+  M['HTMLElement.popover'] = function () { return popoverType(this); };
+  M['HTMLElement.popover='] = function (v) {
+    if (v === null) this.removeAttribute('popover'); else this.setAttribute('popover', String(v));
+  };
+  M._after = function (t, type, ev) {
+    if (type === 'click') {
+      for (var b = t; b && b.nodeType === 1; b = b.parentNode) {
+        if (!b.hasAttribute('popovertarget')) continue;
+        var ok = b.localName === 'button' || (b.localName === 'input' && /^(button|submit|reset|image)$/i.test(b.type || ''));
+        if (!ok || b.disabled || (b.form && b.type === 'submit' && b.localName === 'button' && b.getAttribute('type') === null)) break;
+        var tg = (b.getRootNode && b.getRootNode().getElementById ? b.getRootNode() : document).getElementById(b.getAttribute('popovertarget'));
+        if (!tg || popoverType(tg) === null) break;
+        var act = (b.getAttribute('popovertargetaction') || 'toggle').toLowerCase();
+        var open = N.popoverOpen(tg);
+        if (open && act !== 'show') popHide(tg, false, true);
+        else if (!open && act !== 'hide') popShow(tg, false, b);
+        return;
+      }
+      if (openAuto.length && ev.isTrusted) {   /* light dismiss: só a entrada real do usuário */
+        var anc = nearestOpenAncestor(t);
+        if (!anc) {
+          /* o clique no botão que abriu um popover não o fecha: o botão faz o toggle */
+          for (var x = t; x && x.nodeType === 1; x = x.parentNode) if (x.hasAttribute('popovertarget')) return;
+        }
+        hideUntil(anc);
+      }
+    } else if (type === 'keydown' && ev.key === 'Escape' && ev.isTrusted && openAuto.length) {
+      popHide(openAuto[openAuto.length - 1], false, true);
+    }
+  };
+
   /* ---------------------------------------------------------------- Window */
   M['Window.stop'] = function () {};
   M['Window.close'] = function () {};

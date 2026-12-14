@@ -11,7 +11,7 @@
 #define UNUSED_ARGS (void)thisv; (void)argc; (void)argv; (void)self; (void)flags
 
 /* interface (construtor global; "Window" é o próprio global, "Navigator" o protótipo de navigator), membro, número de
-   argumentos e tipo: 'm' método, 'g' getter */
+   argumentos e tipo: 'm' método, 'g' getter, 'a' getter e setter (o setter é M['Iface.nome=']) */
 static const struct { const char *iface, *name; int nargs; char kind; } members[] = {
     {"Node", "compareDocumentPosition", 1, 'm'}, {"Node", "isEqualNode", 1, 'm'}, {"Node", "isSameNode", 1, 'm'},
     {"Node", "normalize", 0, 'm'}, {"Node", "lookupNamespaceURI", 1, 'm'}, {"Node", "lookupPrefix", 1, 'm'},
@@ -42,6 +42,8 @@ static const struct { const char *iface, *name; int nargs; char kind; } members[
     {"Document", "implementation", 0, 'g'}, {"Document", "timeline", 0, 'g'}, {"Document", "fullscreenElement", 0, 'g'},
     {"Document", "fullscreenEnabled", 0, 'g'}, {"Document", "fullscreen", 0, 'g'}, {"Document", "pointerLockElement", 0, 'g'},
     {"Document", "pictureInPictureEnabled", 0, 'g'}, {"Document", "pictureInPictureElement", 0, 'g'},
+    {"HTMLElement", "showPopover", 0, 'm'}, {"HTMLElement", "hidePopover", 0, 'm'}, {"HTMLElement", "togglePopover", 0, 'm'},
+    {"HTMLElement", "popover", 0, 'a'},
     {"Window", "getSelection", 0, 'm'}, {"Window", "stop", 0, 'm'}, {"Window", "close", 0, 'm'}, {"Window", "blur", 0, 'm'},
     {"Window", "find", 0, 'm'},
     {"Navigator", "permissions", 0, 'g'}, {"Navigator", "locks", 0, 'g'}, {"Navigator", "geolocation", 0, 'g'},
@@ -56,6 +58,31 @@ static const char *globals[] = {
     "GeolocationPosition", "GeolocationCoordinates", "GeolocationPositionError", "StorageManager", "Notification",
 };
 
+static int open_popovers;   /* quantos popovers abertos: sem nenhum, o despacho não carrega o pacote */
+
+/* N.setPopover(el, aberto) / N.popoverOpen(el): o estado que o seletor :popover-open lê */
+NATIVE(n_popover) {
+    UNUSED_ARGS;
+    node_t *n = js_dom_node(ARG(0));
+    if (!n) return JS_FALSE;
+    if (self->u.nat.magic) return jv_bool(n->popopen);
+    bool o = js_truthy(ARG(1));
+    if (o != (n->popopen != 0)) {
+        open_popovers += o ? 1 : -1;
+        if (open_popovers < 0) open_popovers = 0;
+        n->popopen = o;
+        js_dom_dirty(n);
+    }
+    return JS_UNDEF;
+}
+
+/* um nó sai da árvore: os popovers abertos nele fecham sem eventos (HTML 6.12, "removing steps") */
+static void pop_removed(node_t *n, int depth) {
+    if (n->popopen) { n->popopen = 0; if (open_popovers > 0) open_popovers--; }
+    for (node_t *c = n->first; c && depth < 256 && open_popovers; c = c->next) if (c->type == N_ELEM) pop_removed(c, depth + 1);
+}
+void js_dom2_removed(node_t *n) { if (open_popovers && n->type == N_ELEM) pop_removed(n, 0); }
+
 static jsv bundle(void) {
     jsobj *g = J.realm->global;
     jsstr *k = js_intern("\x01" "dom2", -1);
@@ -66,8 +93,13 @@ static jsv bundle(void) {
     if (!sc) return js_throw_err(E_SYNTAX, "dom2: %s", err ? err->d : "erro de sintaxe");
     jsv fn = js_run_script(sc);
     if (fn == JS_EXC) return JS_EXC;
-    jsv a[2] = { jv_obj(g), jv_obj(js_newobj(J.realm->p_object)) };
+    jsobj *nat = js_newobj(J.realm->p_object);
+    js_push_root(jv_obj(nat));
+    js_defnative(nat, "setPopover", n_popover, 2, 0);
+    js_defnative(nat, "popoverOpen", n_popover, 1, 1);
+    jsv a[2] = { jv_obj(g), jv_obj(nat) };
     jsv b = js_call(fn, JS_UNDEF, 2, a);
+    js_pop_roots(1);
     if (b == JS_EXC) return JS_EXC;
     js_defprop(g, k, b, PF_NOENUM);
     jsv tags = js_getn(b, "tags");
@@ -92,6 +124,37 @@ NATIVE(tramp) {
     jsv f = js_getn(js_getn(b, "m"), key);
     if (!js_iscallable(f)) return js_throw_err(E_TYPE, "dom2: falta %s", key);
     return js_call(f, thisv, argc, argv);
+}
+
+NATIVE(tramp_set) {
+    UNUSED_ARGS;
+    jsv b = bundle();
+    if (b == JS_EXC) return JS_EXC;
+    char key[96];
+    int i = self->u.nat.magic;
+    snprintf(key, sizeof key, "%s.%s=", members[i].iface, members[i].name);
+    jsv f = js_getn(js_getn(b, "m"), key);
+    if (!js_iscallable(f)) return js_throw_err(E_TYPE, "dom2: falta %s", key);
+    return js_call(f, thisv, argc, argv);
+}
+
+/* fim de um despacho não cancelado: a ativação dos botões com popovertarget e o "light dismiss" (clique fora ou Esc)
+   dos popovers auto (HTML 6.12) */
+void js_dom2_after_dispatch(jsv target, node_t *n, jsstr *type, jsobj *ev) {
+    bool click = !strcmp(type->d, "click"), key = !strcmp(type->d, "keydown");
+    if (!click && !key) return;
+    if (!open_popovers) {
+        if (key) return;
+        bool inv = false;
+        for (node_t *x = n; x && !inv; x = x->parent) if (x->type == N_ELEM && node_attr(x, "popovertarget")) inv = true;
+        if (!inv) return;
+    }
+    jsv b = bundle();
+    if (b == JS_EXC) { js_report_exception(); return; }
+    jsv f = js_getn(js_getn(b, "m"), "_after");
+    if (!js_iscallable(f)) return;
+    jsv a[3] = { target, jv_str(type), jv_obj(ev) };
+    if (js_call(f, JS_UNDEF, 3, a) == JS_EXC) js_report_exception();
 }
 
 NATIVE(lazy_get) {
@@ -155,6 +218,8 @@ void js_dom2_init(jsrealm *r) {
         if (has_member(o, k)) continue;
         jsobj *fn = js_newnative(tramp, members[i].name, members[i].nargs, (int)i);
         if (members[i].kind == 'g') js_defaccessor(o, k, jv_obj(fn), JS_UNDEF, 0);
+        else if (members[i].kind == 'a')
+            js_defaccessor(o, k, jv_obj(fn), jv_obj(js_newnative(tramp_set, members[i].name, 1, (int)i)), 0);
         else js_defprop(o, k, jv_obj(fn), PF_NOENUM);
     }
     jsobj *g = r->global;
