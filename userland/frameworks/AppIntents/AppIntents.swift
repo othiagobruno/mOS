@@ -59,10 +59,12 @@ public struct EmptyResolverSpecification<Value>: ResolverSpecification where Val
     public func hash(into hasher: inout Hasher) {}
 }
 
-/// o contexto que um Resolver recebe; no mOS ninguém resolve parâmetros pelo sistema
+/// o contexto que um Resolver recebe: o @Parameter que está sendo resolvido (AppIntentsOnda10AContexto.swift)
 public struct IntentParameterContext<Value>: AnyIntentValue, @unchecked Sendable where Value: _IntentValue, Value: Sendable {
-    public var isOptional: Bool { false }
-    public var title: LocalizedStringResource { "" }
+    let _mosParametro: IntentParameter<Value>?
+    init(_mosParametro: IntentParameter<Value>?) { self._mosParametro = _mosParametro }
+    public var isOptional: Bool { _mosParametro?.isOptional ?? (Value.self != Value.UnwrappedType.self) }
+    public var title: LocalizedStringResource { _mosParametro?.title ?? "" }
 }
 
 // ---------------------------------------------------------------- representação na tela
@@ -94,6 +96,8 @@ public struct DisplayRepresentation: ExpressibleByStringLiteral, Equatable, @unc
         }
         let source: Source
         let isTemplate: Bool?
+        /// o estilo de exibição dos inits com displayStyle (AppIntentsOnda10BValores.swift)
+        var _estilo: DisplayRepresentation.Image.DisplayStyle = .default
         public init(named name: String, isTemplate: Bool? = nil) { source = .named(name); self.isTemplate = isTemplate }
         public init(systemName name: String, isTemplate: Bool? = nil) { source = .systemName(name); self.isTemplate = isTemplate }
         public init(data: Data, isTemplate: Bool? = nil) { source = .data(data); self.isTemplate = isTemplate }
@@ -111,6 +115,8 @@ public struct DisplayRepresentation: ExpressibleByStringLiteral, Equatable, @unc
     public var subtitle: LocalizedStringResource?
     public var image: DisplayRepresentation.Image?
     public var synonyms: [LocalizedStringResource]
+    /// a imagem que o app carrega sob demanda (init(title:subtitle:synonyms:image:), AppIntentsOnda10BValores.swift)
+    var _imagemAssincrona: (@Sendable () async throws -> DisplayRepresentation.Image?)? = nil
     public init(title: LocalizedStringResource, subtitle: LocalizedStringResource? = nil, image: DisplayRepresentation.Image? = nil) {
         self.title = title
         self.subtitle = subtitle
@@ -238,7 +244,7 @@ public protocol EntityQuery: DynamicOptionsProvider, PersistentlyIdentifiable, S
 extension EntityQuery {
     /// sem sugestões próprias, a coleção vazia (o macOS mostra a lista vazia)
     public func suggestedEntities() async throws -> Self.Result {
-        guard let empty = ([Entity]() as Any) as? Self.Result else { throw AppIntentError.Unrecoverable }
+        guard let empty = ([Entity]() as Any) as? Self.Result else { throw AppIntentError(reason: "unrecoverable") }
         return empty
     }
     public func results() async throws -> Self.Result { try await suggestedEntities() }
@@ -258,10 +264,11 @@ public protocol EntityStringQuery: EntityQuery {
 
 public struct AppIntentError: Error, CustomStringConvertible, Sendable {
     let reason: String
+    /// o texto que o app deu (init(description:)) e o código do erro predefinido; os erros predefinidos ficam nos
+    /// enums Unrecoverable, PermissionRequired e UserActionRequired (AppIntentsOnda10BValores.swift)
+    var _recurso: LocalizedStringResource? = nil
+    var _codigo: String? = nil
     public var description: String { reason }
-    public static var Unrecoverable: AppIntentError { AppIntentError(reason: "unrecoverable") }
-    public static var PermissionRequired: AppIntentError { AppIntentError(reason: "permission required") }
-    public static var UserActionRequired: AppIntentError { AppIntentError(reason: "user action required") }
     public static var restartPerform: AppIntentError { AppIntentError(reason: "restart perform") }
 }
 
@@ -455,7 +462,7 @@ extension AppIntent {
     /// sem a Siri e o Atalhos não há a quem perguntar: segue como se o usuário confirmasse
     public func requestConfirmation() async throws {}
     public func callAsFunction(donate donateOnCompletion: Bool = true) async throws -> Self.PerformResult.Value where Self.PerformResult: ReturnsValue {
-        guard let v = try await perform().value else { throw AppIntentError.Unrecoverable }
+        guard let v = try await perform().value else { throw AppIntentError(reason: "unrecoverable") }
         return v
     }
     public func callAsFunction(donate donateOnCompletion: Bool = true) async throws where Self.PerformResult.Value == Never {
@@ -579,7 +586,9 @@ public final class IntentParameter<Value>: @unchecked Sendable where Value: _Int
         }
         set { _value = newValue }
     }
-    public final func needsValueError(_ dialog: IntentDialog? = nil) -> AppIntentError { .UserActionRequired }
+    public final func needsValueError(_ dialog: IntentDialog? = nil) -> AppIntentError {
+        AppIntentError(reason: "needs value for parameter \"\(String(localized: title))\"" + (dialog.map { ": " + String(localized: $0.full) } ?? ""))
+    }
 }
 
 extension IntentParameter where Value.ValueType == Bool {
@@ -662,24 +671,26 @@ extension IntentParameter {
 }
 
 extension IntentParameter where Value.ValueType == Int {
-    public final var controlStyle: IntentParameter<Value>.IntControlStyle { (_extra as? IntControlStyle) ?? .stepper }
+    public final var controlStyle: IntentParameter<Value>.IntControlStyle? { _extra as? IntControlStyle }
     public convenience init(title: LocalizedStringResource, description: LocalizedStringResource? = nil, default defaultValue: _const Value.UnwrappedType? = nil,
                             controlStyle: _const IntentParameter<Value>.IntControlStyle = .stepper,
                             inclusiveRange: _const IntentParameter<Value>.InclusiveRange<Value.ValueType>? = nil, requestValueDialog: IntentDialog? = nil,
                             inputConnectionBehavior: _const InputConnectionBehavior = .default) {
         self.init(title: title, description: description, defaultValue: defaultValue)
         _extra = controlStyle
+        _mosOnda9.guardar([("inclusiveRange", inclusiveRange as Any)])
     }
 }
 
 extension IntentParameter where Value.ValueType == Double {
-    public final var controlStyle: IntentParameter<Value>.DoubleControlStyle { (_extra as? DoubleControlStyle) ?? .stepper }
+    public final var controlStyle: IntentParameter<Value>.DoubleControlStyle? { _extra as? DoubleControlStyle }
     public convenience init(title: LocalizedStringResource, description: LocalizedStringResource? = nil, default defaultValue: _const Value.UnwrappedType? = nil,
                             controlStyle: _const IntentParameter<Value>.DoubleControlStyle = .stepper,
                             inclusiveRange: _const IntentParameter<Value>.InclusiveRange<Value.ValueType>? = nil, requestValueDialog: IntentDialog? = nil,
                             inputConnectionBehavior: _const InputConnectionBehavior = .default) {
         self.init(title: title, description: description, defaultValue: defaultValue)
         _extra = controlStyle
+        _mosOnda9.guardar([("inclusiveRange", inclusiveRange as Any)])
     }
 }
 
@@ -979,9 +990,18 @@ public struct FocusFilterSuggestionContext: Sendable {
     public init() {}
 }
 
-/// o que o filtro de Foco ativo pede ao app; sem Foco no mOS, nada é filtrado
-public struct FocusFilterAppContext: Sendable {
-    public init() {}
+/// o filtro que o app aplica quando o Foco está ativo (o mOS não tem o Foco: o app lê de volta o que montou)
+public struct FocusFilterAppContext: @unchecked Sendable {
+    public let notificationFilterPredicate: NSPredicate?
+    public let targetContentIdentifierPrefix: String?
+    public init(notificationFilterPredicate: NSPredicate? = nil) {
+        self.notificationFilterPredicate = notificationFilterPredicate
+        targetContentIdentifierPrefix = nil
+    }
+    public init(notificationFilterPredicate: NSPredicate? = nil, targetContentIdentifierPrefix: String? = nil) {
+        self.notificationFilterPredicate = notificationFilterPredicate
+        self.targetContentIdentifierPrefix = targetContentIdentifierPrefix
+    }
 }
 
 public protocol SetFocusFilterIntent: AppIntent, InstanceDisplayRepresentable {
