@@ -392,7 +392,60 @@ def convert_swift(txt, mode='up'):
                 if m:
                     l = l + '\n' + m.group(1) + (m.group(3) or '') + 'import MOSFoundationExtras'
         lines[i] = l
+    if os.environ.get('MOS_SWIFTUI_ESTATICAS', '1') != '0':
+        lines = _estaticas_publicas(lines)
     return '\n'.join(lines)
+
+
+_ESTATICA = re.compile(r'^(\s*)public static let (\w+)\s*:\s*([^=]+?)\s*=\s*(.+?)\s*$')
+
+
+def _equilibrada(expr):
+    """A expressão fecha na mesma linha: parênteses, colchetes e chaves equilibrados, sem continuação pendente."""
+    sem_texto = re.sub(r'"(?:\\.|[^"\\])*"', '""', expr)
+    if '//' in sem_texto:
+        sem_texto = sem_texto.split('//', 1)[0].rstrip()
+    pares = {')': '(', ']': '[', '}': '{'}
+    pilha = []
+    for c in sem_texto:
+        if c in '([{':
+            pilha.append(c)
+        elif c in pares:
+            if not pilha or pilha.pop() != pares[c]:
+                return False
+    return not pilha and not re.search(r'[,.+\-*/=&|?:]$', sem_texto)
+
+
+def _estaticas_publicas(lines):
+    """`public static let X: T = e` vira `public static var X: T { _mosEstatica_X }` com o valor num `static let`
+    privado ao lado. O swift-frontend 6.4.2 não emite o property descriptor (…vpZMV) de uma propriedade estática
+    guardada declarada numa extensão (Color.black, Font.body...), e o SDK exporta, para essas propriedades, só o
+    getter e o descriptor: a forma computada dá os mesmos dois nomes. O valor continua criado uma vez só. Só entram
+    declarações de uma linha com o tipo explícito; os @available logo acima valem também para o valor guardado."""
+    out = []
+    estendido = ''
+    for i, l in enumerate(lines):
+        e = re.match(r'^(?:@\S+\s+)*(?:public |package |internal |fileprivate |private )?extension\s+([A-Za-z_][\w.]*)', l)
+        if e:
+            estendido = e.group(1)
+        elif re.match(r'^\S', l) and not l.startswith('}') and not l.startswith('@') and not l.startswith('//'):
+            estendido = ''
+        m = _ESTATICA.match(l)
+        # extensões de tipos do Foundation, do AppKit e do CoreGraphics ficam como estão: o nome é do outro módulo
+        # (não entra no .tbd do SwiftUI) e trocar a forma mexe na busca de nomes do Foundation (TextNonDarwinShims)
+        if not m or not _equilibrada(m.group(4)) or re.match(r'(NS|CG|CF|AttributeScopes|AttributedString|UTType|URL)', estendido):
+            out.append(l)
+            continue
+        ind, nome, tipo, expr = m.groups()
+        attrs = []
+        j = i - 1
+        while j >= 0 and lines[j].strip().startswith('@'):
+            if lines[j].strip().startswith('@available'):
+                attrs.insert(0, lines[j].strip())
+            j -= 1
+        out.append('%spublic static var %s: %s { _mosEstatica_%s }' % (ind, nome, tipo, nome))
+        out.append('%s%sprivate static let _mosEstatica_%s: %s = %s' % (ind, ''.join(a + ' ' for a in attrs), nome, tipo, expr))
+    return out
 
 
 def prepare_src(name, src_dir, overlay_dirs, ov_mode='ov'):
