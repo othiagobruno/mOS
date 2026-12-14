@@ -177,3 +177,34 @@ O que foi medido na `main` (`build/frentes/pend`):
   - Network: o compilador caiu com saída 139.
   Nenhum dos três é desta rodada; eles foram passados à cobertura e à coordenação. A VM não foi testada com este
   build.
+
+## Rodada 5 (14 dez. 2026): mais 8 frentes, sobre as pendências das rodadas 1 a 4
+
+| Frente | Doc | Entrou | Teste (host macOS 27.2) |
+|---|---|---|---|
+| KVO 2 | [foundation-plano](foundation-plano.md) | caminhos `a.b.c` de vários níveis, dependências de vários níveis, setter com struct, pilha por thread; proxies `mutableArrayValueForKey:`/`mutableSetValueForKey:`/`mutableOrderedSetValueForKey:` (`kvo_colecao.c`, novo) | `kvo_hosttest` 290/290 em arm64 e em x86_64 pelo Rosetta |
+| Foundation Swift 2 | [foundation-plano](foundation-plano.md) | `#Predicate` no `.ps1`; overlay arm64 com `MOS_PREDICATE`; `NSKeyValueObservingCustomization` ligado ao kvo.c | `fdn_kvocustom_hosttest` 12/12; arm64 com os mesmos símbolos do x86_64 |
+| runtime C | [runtime-c-cxx](runtime-c-cxx.md) | `LC_NUMERIC` no printf/scanf/strtod (separador decimal e flag `'`) | `numlocale_hosttest` 937155/937155 nos 83 locales UTF-8 |
+| arquivos 2 | [arquivos-volumes-plano](arquivos-volumes-plano.md) | xar (leitura e escrita), ISO 9660 com Rock Ridge e Joliet | `libarchive_mos_test` 724/724 |
+| segurança 3 | [servicos-seguranca-plano](servicos-seguranca-plano.md) | recursos selados de `_CodeSignature/CodeResources` (files2, regras) | só no host |
+| tradutor 2 | [tradutor-arm64](tradutor-arm64.md) | SHA1 e SHA256 nativos no JIT | `a64host-testes` no Rosetta |
+| portes 2 | [porte-brew](porte-brew.md) | `/usr/bin/codesign` Mach-O com assinatura ad hoc, `-d`, `-v` | `codesign_test` 444 ok, assinatura byte a byte igual à da Apple em 120 binários |
+| núcleo 2 | [nucleo-plano](nucleo-plano.md) | `timer_ticks` lê o relógio calibrado (HPET/TSC), em vez de contar interrupções | QEMU/TCG pelo harness: antes, 0,62 do tempo real |
+
+Fora das frentes, e corrigido nesta rodada:
+- **AHCI:** trava entre núcleos e espera sem `sti`+`hlt` (`65667a8d`), o mesmo caso do `27a8be59` no nvme.
+- **Diagnóstico:** saiu o diagnóstico temporário do dfs e do page cache (`87301377`).
+- **Testes de host que falhavam só dentro do build:** o do Core Data reaproveitava a loja SQLite da rodada anterior
+  (`c9a2cf89`); o do libarchive chamava `stat -f` com o stat do GNU na frente do PATH (`357b8921`).
+
+O que foi medido (build numa cópia congelada do HEAD `357b8921`, feita com `git archive`):
+- **Build completo:** `exit=0`. O `verificar-imagem-apps` deu ok, e o `verificar-imagem-arm64` deu 123 bibliotecas e
+  **0 problemas**. O runtime Swift x86_64 é o real, com `libswiftCore` de 16204 exports e `libswiftCoreGraphics` de
+  391.
+- **VM pelo harness** (QEMU/TCG, `--smp 2`, boot a frio): o primeiro `smoke` deu `erro-abrir` em 48 apps. Logo
+  depois, os mesmos apps abriram um a um, e um segundo `smoke` completo na mesma VM deu 49 ok, 1 ok-sem-janela
+  (Captura de Tela) e 1 sem-janela, o Instalar mOS, que fora da mídia Live só mostra uma notificação. A causa dos 48
+  erros da primeira passada não foi achada: não se repetiu, e o serial não teve appguard nem pânico.
+- **Não rodou:** o KVO, os proxies, o `codesign` e o locale numérico dentro da VM ou num app de terceiros.
+- **Diagnóstico de outra sessão:** ficou no checkout, sem commit, em `kernel/mm/lazy.c` e `kernel/proc/process.c`.
+  Ele foi passado à coordenação.
