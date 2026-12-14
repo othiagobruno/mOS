@@ -1,0 +1,7 @@
+// mOS — módulo clang subjacente do overlay Swift do MusicKit (../*.swift): o que o Foundation.h do SDK do mOS não
+// declara e o overlay usa (NSHTTPURLResponse, do libSystem: foundation_more.c). tools/build-swift-overlays-sdk.sh
+// passa esta pasta com -I.
+module MusicKit [system] [extern_c] {
+    header "MusicKit_mos.h"
+    export *
+}

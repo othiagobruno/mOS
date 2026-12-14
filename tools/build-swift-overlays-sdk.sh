@@ -8,7 +8,7 @@
 # (o Foundation; só os módulos que o importam esperam por ele).
 # Saída, como no SDK da Apple (o dono do símbolo no .tbd):
 #   /usr/lib/swift/libswift{CoreAudio,CoreLocation,AVFoundation,Network}.dylib
-#   /System/Library/Frameworks/{CoreMedia,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit}.framework/Versions/A/<Fw>
+#   /System/Library/Frameworks/{CoreMedia,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit}.framework/Versions/A/<Fw>
 # Um binário de framework no disco só entra na árvore se o carregador (kernel/compat/macho.c,
 # framework_has_libsystem_fallback) completa com o libSystem os símbolos C/ObjC que ele não tem; sem isso o app
 # perderia toda a API C do framework, então o script avisa e deixa o framework para o libSystem.
@@ -193,6 +193,16 @@ if tem_foundation && [ -f "$dest/libswiftFoundation.dylib" ]; then
         mapfile -t f < <(swift_of HealthKit)
         build_mod HealthKit -- -import-underlying-module -- "${f[@]}" &&
             link_fw HealthKit "$out/HealthKit.o" "$dest/libswiftFoundation.dylib" "$dest/libswiftUniformTypeIdentifiers.dylib"
+    fi
+    # MusicKit: itens do catálogo, pedidos, biblioteca e players; sem conta nem serviço, a autorização vai a .denied e
+    # os pedidos lançam MusicTokenRequestError. Combine (objectWillChange) e Observation entram no link
+    if want MusicKit; then
+        mapfile -t f < <(swift_of MusicKit)
+        mk_libs=("$dest/libswiftFoundation.dylib")
+        [ -e "$out/Combine.dylib" ] && mk_libs+=("$out/Combine.dylib")
+        [ -f "$dest/libswiftObservation.dylib" ] && mk_libs+=("$dest/libswiftObservation.dylib")
+        build_mod MusicKit -- -import-underlying-module -- "${f[@]}" &&
+            link_fw MusicKit "$out/MusicKit.o" "${mk_libs[@]}"
     fi
     # WeatherKit: tipos de valor, previsões e WeatherService; sem o serviço nem o token, as consultas lançam
     # WeatherError.permissionDenied, como num app sem o entitlement
