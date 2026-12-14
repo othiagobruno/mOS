@@ -21,14 +21,15 @@ As regras estão em [coordenacao-sessoes.md](coordenacao-sessoes.md). Pegue a su
 
 Em 2026-12-13, todos os branches `claude/*` já estavam na main. O `claude/pend-integracao` entrou no `12fad1ef`. A coordenadora removeu, depois de cada dono confirmar, os worktrees `wf_1513732a-*` (com os branches `claude/pend-*` e `worktree-wf_*`), `mOS-integracao`, `mOS-build-onda1`, `mOS-swiftui`, `mOS-rede` e `mOS-dns`.
 
-Sobram estes worktrees, com mudanças **sem commit** e sem dono identificado. Se for seu, commite no branch dele e avise a coordenadora:
+Os três worktrees que ainda tinham mudança sem commit viraram PRs sobre a main atual. Os worktrees ficam até o merge:
 
-| Worktree | Branch | Arquivos sujos |
+| Worktree | PR | Estado |
 |---|---|---|
-| `../mOS-openbot` | `claude/openbot-100` | 11 (kernel/proc, macho.c, syscall.h, libsystem) |
-| `../mOS-compat` | `claude/compat-apps-terceiros` | 4 (macho.c, process.c, `tools/kernel-rapido.sh`) |
-| `../mOS-vsc` | `claude/vscode-claude` | 2 (`kernel/fs/dfs.c`, `pcache.c`) |
-| `scratchpad/hzwt` | (detached) | `kernel/apps/horizonte.c` (navegador?) |
+| `../mOS-openbot` | [#717](https://github.com/othiagobruno/mOS/pull/717): reinício de syscall, `_tlv_atexit`, modo dos arquivos | aberto. A parte de `/dev/urandom` e das travas ficou de fora, porque a main já tinha o mesmo conserto |
+| `../mOS-compat` | [#718](https://github.com/othiagobruno/mOS/pull/718): diagnóstico de apps na VM, `kernel-rapido.sh` | aberto |
+| `../mOS-vsc` | [#719](https://github.com/othiagobruno/mOS/pull/719): logs temporários de dfs/pcache | rascunho |
+
+O `scratchpad/hzwt` era do navegador, e o `horizonte.c` dele já está na main.
 
 ## Pedidos
 
