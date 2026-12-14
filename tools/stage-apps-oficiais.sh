@@ -107,7 +107,8 @@ PY
 }
 
 DMG=$OUT/dmgtest
-if [ ! -x "$DMG" ]; then
+# no macOS o próprio hdiutil monta o DMG (extrair_dmg); o dmgtest (leitor do kernel/fs) só é compilado no Linux
+if [ "$(uname -s)" != Darwin ] && [ ! -x "$DMG" ]; then
     cat > "$OUT/dmghost.c" <<'EOF'
 #include <stdint.h>
 typedef struct { int year, month, day, hour, minute, second, weekday; } datetime_t;
@@ -134,11 +135,38 @@ stage_one() {
 
 # DMG UDIF (o Slack aparece como bzip2 no file(1); o Grok x64, como zlib).
 # Se o leitor não montar e o arquivo for um bzip2 único, descompacta e procura o .app.
+# macOS: monta só leitura, sem abrir no Finder nem gravar sombra, e copia os .app da raiz do volume com o ditto
+# (preserva atributos estendidos e links simbólicos dos frameworks). O "yes" na entrada (não num pipe:
+# com pipefail o SIGPIPE dele derrubaria o comando) aceita a licença que alguns DMGs pedem.
+extrair_dmg_hdiutil() {
+    local dmg=$1 dest=$2 mnt
+    mnt=$(mktemp -d "${TMPDIR:-/tmp}/mos-dmg.XXXXXX")
+    if ! hdiutil attach -readonly -nobrowse -noautoopen -noverify -mountpoint "$mnt" "$dmg" >/dev/null < <(yes); then
+        rmdir "$mnt" 2>/dev/null || true
+        return 1
+    fi
+    local app ok=1
+    while IFS= read -r -d '' app; do
+        ditto "$app" "$dest/$(basename "$app")" && ok=0
+    done < <(find "$mnt" -maxdepth 2 -name '*.app' -type d -print0)
+    hdiutil detach -quiet "$mnt" || hdiutil detach -force -quiet "$mnt" || true
+    rmdir "$mnt" 2>/dev/null || true
+    return $ok
+}
+
 extrair_dmg() {
     local dmg=$1 name=$2
     local dest=$DL/x-$name
     rm -rf "$dest"
     mkdir -p "$dest"
+    if [ "$(uname -s)" = Darwin ]; then
+        if extrair_dmg_hdiutil "$dmg" "$dest" 2>/tmp/$name-dmg.txt; then
+            return 0
+        fi
+        echo "stage-apps: o hdiutil não montou $dmg" >&2
+        tail -20 /tmp/$name-dmg.txt >&2 || true
+        return 1
+    fi
     if "$DMG" "$dmg" "$dest" >/tmp/$name-dmg.txt 2>&1; then
         return 0
     fi
