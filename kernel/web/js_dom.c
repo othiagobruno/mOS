@@ -1,6 +1,7 @@
 /* mOS — motor JavaScript "Brisa": DOM, janela, eventos, temporizadores, console e armazenamento local;
  * implementa a interface pública js.h usada pelo Horizonte. */
 #include "js_int.h"
+#include "selector.h"
 
 #define NATIVE(name) static jsv name(jsv thisv, int argc, jsv *argv, jsobj *self, int flags)
 #define TRYV(x) do { if ((x) == JS_EXC) return JS_EXC; } while (0)
@@ -1021,301 +1022,102 @@ static void serialize(sbuf_t *sb, node_t *n, bool outer) {
     if (outer && n->type == N_ELEM) sb_printf(sb, "</%s>", n->name);
 }
 
-/* ============================================================ seletores CSS (subconjunto) */
-typedef struct {
-    char tag[32];
-    char id[64];
-    char cls[4][48];
-    int ncls;
-    struct { char name[48]; const char *val; char op, ci; } at[6];   /* val: no sel_pool, sem limite de tamanho */
-    int nat;
-    int pseudo[4];      /* 1 first-child, 2 last-child, 3 checked, 4 disabled, 5 empty, 6 nth-child, 7 only-child */
-    int nth_a[4], nth_b[4];
-    int npseudo;
-    int notsel;         /* índice do seletor negado (-1) */
-} csimple;
-
-typedef struct { csimple parts[12]; char comb[12]; int n; } cselector;   /* comb[i]: combinador antes da parte i */
-
-static csimple not_pool[8];
-static int not_used;
-static char sel_pool[16384];   /* valores de atributo dos seletores da última análise (como not_pool) */
-static int sel_pool_used;
-
-static const char *parse_ident(const char *s, char *out, int cap) {
-    int k = 0;
-    while (*s && (isalnum((u8)*s) || *s == '-' || *s == '_' || (u8)*s >= 0x80 || *s == '\\')) {
-        if (*s == '\\' && s[1]) s++;
-        if (k < cap - 1) out[k++] = *s;
-        s++;
-    }
-    out[k] = 0;
-    return s;
-}
-
-static const char *parse_simple(const char *s, csimple *c, bool *ok) {
-    memset(c, 0, sizeof *c);
-    c->notsel = -1;
-    *ok = true;
-    bool any = false;
-    if (*s == '*') { s++; any = true; }
-    else if (isalpha((u8)*s)) { s = parse_ident(s, c->tag, sizeof c->tag); for (char *q = c->tag; *q; q++) *q = (char)tolower((u8)*q); any = true; }
-    for (;;) {
-        if (*s == '#') { s = parse_ident(s + 1, c->id, sizeof c->id); any = true; }
-        else if (*s == '.') { if (c->ncls < 4) s = parse_ident(s + 1, c->cls[c->ncls++], 48); else s = parse_ident(s + 1, c->cls[3], 48); any = true; }
-        else if (*s == '[') {
-            s++;
-            while (*s == ' ') s++;
-            if (c->nat >= 6) { *ok = false; return s; }
-            typeof(c->at[0]) *a = &c->at[c->nat++];
-            s = parse_ident(s, a->name, sizeof a->name);
-            for (char *q = a->name; *q; q++) *q = (char)tolower((u8)*q);
-            while (*s == ' ') s++;
-            a->op = 0;
-            if (*s == '=') { a->op = '='; s++; }
-            else if (*s && s[1] == '=' && strchr("^$*~|", *s)) { a->op = *s; s += 2; }
-            if (a->op) {
-                while (*s == ' ') s++;
-                char *dst = sel_pool + sel_pool_used;
-                int k = 0, room = (int)sizeof sel_pool - sel_pool_used - 1;
-                if (*s == '"' || *s == '\'') {
-                    char q = *s++;
-                    while (*s && *s != q) {
-                        char ch = *s++;
-                        if (ch == '\\' && *s) ch = *s++;   /* escape CSS simples: \" e \\ */
-                        if (k < room) dst[k++] = ch;
-                    }
-                    if (*s) s++;
-                } else while (*s && *s != ']' && *s != ' ') { if (k < room) dst[k++] = *s; s++; }
-                if (room < 0) { *ok = false; return s; }
-                dst[k] = 0;
-                a->val = dst;
-                sel_pool_used += k + 1;
-                while (*s == ' ') s++;
-                if ((*s == 'i' || *s == 'I' || *s == 's' || *s == 'S') && (s[1] == ']' || s[1] == ' ')) { a->ci = (*s == 'i' || *s == 'I'); s++; }   /* flags [a=b i] */
-            }
-            while (*s == ' ') s++;
-            if (*s != ']') { *ok = false; return s; }
-            s++;
-            any = true;
-        } else if (*s == ':') {
-            s++;
-            if (*s == ':') s++;
-            char nm[32];
-            s = parse_ident(s, nm, sizeof nm);
-            int ps = 0, a = 0, b = 0;
-            if (!strcmp(nm, "first-child")) ps = 1;
-            else if (!strcmp(nm, "last-child")) ps = 2;
-            else if (!strcmp(nm, "checked")) ps = 3;
-            else if (!strcmp(nm, "disabled")) ps = 4;
-            else if (!strcmp(nm, "empty")) ps = 5;
-            else if (!strcmp(nm, "only-child")) ps = 7;
-            else if (!strcmp(nm, "nth-child") && *s == '(') {
-                s++;
-                char arg[32];
-                int k = 0;
-                while (*s && *s != ')') { if (*s != ' ' && k < 31) arg[k++] = *s; s++; }
-                arg[k] = 0;
-                if (*s) s++;
-                if (!strcmp(arg, "odd")) { a = 2; b = 1; }
-                else if (!strcmp(arg, "even")) { a = 2; b = 0; }
-                else {
-                    char *nn = strchr(arg, 'n');
-                    if (nn) {
-                        *nn = 0;
-                        a = !arg[0] ? 1 : !strcmp(arg, "-") ? -1 : atoi(arg);
-                        b = nn[1] ? atoi(nn + 1) : 0;
-                    } else { a = 0; b = atoi(arg); }
-                }
-                ps = 6;
-            } else if (!strcmp(nm, "not") && *s == '(') {
-                s++;
-                if (not_used >= 8) { *ok = false; return s; }
-                int idx = not_used++;
-                bool ok2;
-                s = parse_simple(s, &not_pool[idx], &ok2);
-                if (!ok2 || *s != ')') { *ok = false; return s; }
-                s++;
-                c->notsel = idx;
-                any = true;
-                continue;
-            } else if (!strcmp(nm, "hover") || !strcmp(nm, "focus") || !strcmp(nm, "active") || !strcmp(nm, "visited")) ps = 99;
-            else if (!strcmp(nm, "link") || !strcmp(nm, "any-link")) ps = 8;   /* sem histórico: todo link é :link */
-            else { *ok = false; return s; }
-            if (c->npseudo < 4) { c->pseudo[c->npseudo] = ps; c->nth_a[c->npseudo] = a; c->nth_b[c->npseudo] = b; c->npseudo++; }
-            any = true;
-        } else break;
-    }
-    if (!any) *ok = false;
-    return s;
-}
-
-static bool has_class(node_t *n, const char *c) {
-    const char *v = node_attr(n, "class");
-    if (!v) return false;
-    int l = (int)strlen(c);
-    while (*v) {
-        while (*v && isspace((u8)*v)) v++;
-        const char *st = v;
-        while (*v && !isspace((u8)*v)) v++;
-        if (v - st == l && !strncmp(st, c, (usize)l)) return true;
-    }
-    return false;
-}
-
+/* ============================================================ seletores (kernel/web/selector.c) */
+static doc_t *doc_for(js_page_t *p, node_t *n);
 static node_t *prev_el(node_t *n) { for (n = n->prev; n; n = n->prev) if (n->type == N_ELEM) return n; return NULL; }
 static node_t *next_el(node_t *n) { for (n = n->next; n; n = n->next) if (n->type == N_ELEM) return n; return NULL; }
 
-static bool match_simple(csimple *c, node_t *n) {
-    if (n->type != N_ELEM) return false;
-    if (c->tag[0] && (n->ns ? strcasecmp(c->tag, n->name) : strcmp(c->tag, n->name))) return false;   /* XML: o seletor vem em minúsculas */
-    if (c->id[0]) { const char *v = node_attr(n, "id"); if (!v || strcmp(v, c->id)) return false; }
-    for (int i = 0; i < c->ncls; i++) if (!has_class(n, c->cls[i])) return false;
-    for (int i = 0; i < c->nat; i++) {
-        const char *v = node_attr(n, c->at[i].name);
-        if (!v) return false;
-        const char *w = c->at[i].val ? c->at[i].val : "";
-        int vl = (int)strlen(v), wl = (int)strlen(w);
-        switch (c->at[i].op) {
-        case '=': if (c->at[i].ci ? strcasecmp(v, w) : strcmp(v, w)) return false; break;
-        case '^': if (c->at[i].ci ? strncasecmp(v, w, (usize)wl) : strncmp(v, w, (usize)wl)) return false; break;
-        case '$': if (vl < wl || (c->at[i].ci ? strcasecmp(v + vl - wl, w) : strcmp(v + vl - wl, w))) return false; break;
-        case '*': if (!strstr(v, w)) return false; break;
-        case '~': {
-            bool f = false;
-            const char *q = v;
-            while (*q) {
-                while (*q == ' ') q++;
-                const char *st = q;
-                while (*q && *q != ' ') q++;
-                if (q - st == wl && !strncmp(st, w, (usize)wl)) f = true;
+/* seletores compilados recentes: o mesmo texto se repete muito (laços, frameworks); NULL guardado = inválido */
+#define SEL_CACHE 64
+static struct { char *src; int len; sel_list *l; u32 use; } sel_cache[SEL_CACHE];
+static u32 sel_clock;
+
+static sel_list *sel_get(const char *src, int len, bool *invalid) {
+    *invalid = false;
+    for (int i = 0; i < SEL_CACHE; i++)
+        if (sel_cache[i].src && sel_cache[i].len == len && !memcmp(sel_cache[i].src, src, (usize)len)) {
+            sel_cache[i].use = ++sel_clock;
+            *invalid = !sel_cache[i].l;
+            return sel_cache[i].l;
+        }
+    sel_list *l = sel_parse(src, len);
+    *invalid = !l;
+    int v = 0;
+    for (int i = 1; i < SEL_CACHE && sel_cache[v].src; i++) if (!sel_cache[i].src || sel_cache[i].use < sel_cache[v].use) v = i;
+    char *cp = kmalloc((usize)len + 1);
+    if (!cp) return l;   /* sem lugar no cache: o seletor fica sem dono (vaza); só acontece sem memória */
+    memcpy(cp, src, (usize)len);
+    cp[len] = 0;
+    kfree(sel_cache[v].src);
+    sel_free(sel_cache[v].l);
+    sel_cache[v].src = cp;
+    sel_cache[v].len = len;
+    sel_cache[v].l = l;
+    sel_cache[v].use = ++sel_clock;
+    return l;
+}
+
+/* descendentes de root em ordem da árvore (root fora) que casam l */
+static node_t *qs_walk(node_t *root, const sel_list *l, const sel_ctx *c, jsobj *all, js_page_t *p) {
+    node_t *q = root->first;
+    while (q) {
+        if (q->type == N_ELEM) {
+            if (sel_match(l, q, c)) {
+                if (!all) return q;
+                js_arr_push(all, jv_obj(wrap(p, q)));
             }
-            if (!f) return false;
-            break;
+            if (q->first) { q = q->first; continue; }
         }
-        case '|': if (strcmp(v, w) && !(vl > wl && !strncmp(v, w, (usize)wl) && v[wl] == '-')) return false; break;
-        }
-    }
-    for (int i = 0; i < c->npseudo; i++) {
-        switch (c->pseudo[i]) {
-        case 1: if (prev_el(n)) return false; break;
-        case 2: if (next_el(n)) return false; break;
-        case 7: if (prev_el(n) || next_el(n)) return false; break;
-        case 3: if (!(n->ctrl ? n->ctrl->checked : node_attr(n, "checked") != NULL) && !(n->tag == T_OPTION && node_attr(n, "selected"))) return false; break;
-        case 4: if (!node_attr(n, "disabled")) return false; break;
-        case 5: if (n->first) return false; break;
-        case 6: {
-            int idx = 1;
-            for (node_t *q = prev_el(n); q; q = prev_el(q)) idx++;
-            int a = c->nth_a[i], b = c->nth_b[i];
-            if (a == 0) { if (idx != b) return false; }
-            else { int k = idx - b; if (k % a != 0 || k / a < 0) return false; }
-            break;
-        }
-        case 8: if (!((n->tag == T_A || n->tag == T_AREA) && node_attr(n, "href"))) return false; break;
-        case 99: return false;
-        }
-    }
-    if (c->notsel >= 0 && match_simple(&not_pool[c->notsel], n)) return false;
-    return true;
-}
-
-static bool match_from(cselector *s, int i, node_t *n) {
-    if (!match_simple(&s->parts[i], n)) return false;
-    if (i == 0) return true;
-    char comb = s->comb[i];
-    if (comb == '>') return n->parent && match_from(s, i - 1, n->parent);
-    if (comb == '+') { node_t *p = prev_el(n); return p && match_from(s, i - 1, p); }
-    if (comb == '~') { for (node_t *p = prev_el(n); p; p = prev_el(p)) if (match_from(s, i - 1, p)) return true; return false; }
-    for (node_t *p = n->parent; p; p = p->parent) if (match_from(s, i - 1, p)) return true;
-    return false;
-}
-
-typedef struct { cselector *sel; int n; } cselist;
-
-static int parse_selectors(const char *s, cselector *out, int max) {
-    not_used = 0;
-    sel_pool_used = 0;
-    int n = 0;
-    while (*s) {
-        while (*s == ' ' || *s == '\t' || *s == '\n') s++;
-        if (n >= max) return -1;
-        cselector *cs = &out[n];
-        cs->n = 0;
-        char comb = ' ';
-        for (;;) {
-            while (*s == ' ' || *s == '\t' || *s == '\n') { s++; }
-            if (*s == '>' || *s == '+' || *s == '~') { comb = *s++; while (*s == ' ') s++; }
-            if (!*s || *s == ',') break;
-            if (cs->n >= 12) return -1;
-            bool ok;
-            cs->comb[cs->n] = comb;
-            s = parse_simple(s, &cs->parts[cs->n], &ok);
-            if (!ok) return -1;
-            cs->n++;
-            comb = ' ';
-            if (*s && *s != ' ' && *s != ',' && *s != '>' && *s != '+' && *s != '~' && *s != '\t' && *s != '\n') return -1;
-        }
-        if (!cs->n) return -1;
-        n++;
-        if (*s == ',') s++;
-    }
-    return n;
-}
-
-static bool matches_any(cselector *sel, int ns, node_t *n) {
-    for (int i = 0; i < ns; i++) if (match_from(&sel[i], sel[i].n - 1, n)) return true;
-    return false;
-}
-
-static node_t *qs_walk(node_t *root, cselector *sel, int ns, jsobj *all, js_page_t *p) {
-    for (node_t *c = root->first; c; c = c->next) {
-        if (c->type != N_ELEM) continue;
-        if (matches_any(sel, ns, c)) {
-            if (!all) return c;
-            js_arr_push(all, jv_obj(wrap(p, c)));
-        }
-        node_t *r = qs_walk(c, sel, ns, all, p);
-        if (r && !all) return r;
+        while (q && q != root && !q->next) q = q->parent;
+        if (!q || q == root) break;
+        q = q->next;
     }
     return NULL;
 }
 
-/* seletores que o casador próprio não entende (:is, :where, :not com lista, :nth-of-type...) vão para o do CSS */
-static node_t *qs_walk_css(node_t *root, sheet_t *cs, jsobj *all, js_page_t *p) {
-    for (node_t *c = root->first; c; c = c->next) {
-        if (c->type != N_ELEM) continue;
-        if (css_sel_match(cs, c)) {
-            if (!all) return c;
-            js_arr_push(all, jv_obj(wrap(p, c)));
+/* contexto do casamento: :scope, quirks e :target (o elemento cujo id é o fragmento do URL do documento) */
+static void sel_ctx_init(js_page_t *p, node_t *n, sel_ctx *c) {
+    doc_t *d = doc_for(p, n);
+    c->scope = n;
+    c->quirks = sel_quirks(d);
+    c->target = NULL;
+    const char *h = d ? strchr(d->url, '#') : NULL;
+    if (!h || !h[1] || !d->root) return;
+    h++;
+    node_t *q = d->root->first;
+    while (q) {
+        if (q->type == N_ELEM) {
+            const char *id = node_attr(q, "id");
+            if (id && !strcmp(id, h)) { c->target = q; return; }
+            if (q->first) { q = q->first; continue; }
         }
-        node_t *r = qs_walk_css(c, cs, all, p);
-        if (r && !all) return r;
+        while (q && q != d->root && !q->next) q = q->parent;
+        if (!q || q == d->root) break;
+        q = q->next;
     }
-    return NULL;
 }
 
 static jsv query(js_page_t *p, node_t *root, jsv selv, bool all) {
     jsstr *s = js_tostr(selv);
     if (!s) return JS_EXC;
-    static cselector sel[16];
-    int ns = parse_selectors(s->d, sel, 16);
-    if (ns <= 0) {
-        sheet_t *cs = css_sel_compile(s->d, (int)s->len);
-        if (!cs) return js_throw_err(E_SYNTAX, "'%s' não é um seletor válido (ou não é suportado)", s->d);
-        jsobj *a = all ? js_newarr(0) : NULL;
-        node_t *f = qs_walk_css(root, cs, a, p);
-        css_free(cs);
-        if (all && p->realm->p_nodelist) a->proto = p->realm->p_nodelist;
-        return all ? jv_obj(a) : wrapv(p, f);
-    }
-    if (all) {
-        jsobj *a = js_newarr(0);
-        qs_walk(root, sel, ns, a, p);
-        if (p->realm->p_nodelist) a->proto = p->realm->p_nodelist;
-        return jv_obj(a);
-    }
-    return wrapv(p, qs_walk(root, sel, ns, NULL, p));
+    bool bad;
+    sel_list *l = sel_get(s->d, (int)s->len, &bad);
+    if (!l) return js_throw_dom("SyntaxError", bad ? "seletor inválido" : "sem memória para o seletor");
+    sel_ctx c;
+    sel_ctx_init(p, root, &c);
+    jsobj *a = all ? js_newarr(0) : NULL;
+    node_t *f = qs_walk(root, l, &c, a, p);
+    if (all && p->realm->p_nodelist) a->proto = p->realm->p_nodelist;
+    return all ? jv_obj(a) : wrapv(p, f);
+}
+
+/* coleção interna (document.forms, form.elements...) por um seletor fixo e válido */
+static jsv qs_fixed(js_page_t *p, node_t *root, const char *sel) {
+    bool bad;
+    sel_list *l = sel_get(sel, (int)strlen(sel), &bad);
+    jsobj *a = js_newarr(0);
+    if (l) { sel_ctx c = { .scope = root }; qs_walk(root, l, &c, a, p); }
+    return jv_obj(a);
 }
 
 /* ============================================================ geometria */
@@ -3414,12 +3216,8 @@ static jsv node_get(jsobj *o, jsstr *k, bool *found) {
         if (keyis(k, "firstElementChild")) { for (node_t *q = n->first; q; q = q->next) if (q->type == N_ELEM) return wrapv(p, q); return JS_NULL; }
         if (keyis(k, "lastElementChild")) { for (node_t *q = n->last; q; q = q->prev) if (q->type == N_ELEM) return wrapv(p, q); return JS_NULL; }
         if (keyis(k, "forms") || keyis(k, "images") || keyis(k, "links") || keyis(k, "scripts")) {
-            static cselector sel[1];
-            const char *q = keyis(k, "forms") ? "form" : keyis(k, "images") ? "img" : keyis(k, "links") ? "a[href]" : "script";
-            parse_selectors(q, sel, 1);
-            jsobj *a = js_newarr(0);
-            qs_walk(n, sel, 1, a, p);
-            return jv_obj(a);
+            const char *q = keyis(k, "forms") ? "form" : keyis(k, "images") ? "img" : keyis(k, "links") ? "a[href], area[href]" : "script";
+            return qs_fixed(p, n, q);
         }
         if (keyis(k, "hidden")) return JS_FALSE;
         if (keyis(k, "visibilityState")) return jv_str(js_strz("visible"));
@@ -3530,20 +3328,9 @@ static jsv node_get(jsobj *o, jsstr *k, bool *found) {
         return jv_str(js_strz(abs));
     }
     if (keyis(k, "form")) return wrapv(p, form_of(n));
-    if (keyis(k, "elements") && n->tag == T_FORM) {
-        static cselector sel[1];
-        parse_selectors("input, select, textarea, button", sel, 1);
-        jsobj *a = js_newarr(0);
-        qs_walk(n, sel, 1, a, p);
-        return jv_obj(a);
-    }
-    if (keyis(k, "options") && n->tag == T_SELECT) {
-        static cselector sel[1];
-        parse_selectors("option", sel, 1);
-        jsobj *a = js_newarr(0);
-        qs_walk(n, sel, 1, a, p);
-        return jv_obj(a);
-    }
+    if (keyis(k, "elements") && n->tag == T_FORM)   /* HTML 4.10.3: os "listed elements" (sem o input image) */
+        return qs_fixed(p, n, "button, fieldset, input:not([type=image i]), object, output, select, textarea");
+    if (keyis(k, "options") && n->tag == T_SELECT) return qs_fixed(p, n, "select > option, select > optgroup > option");
     if (keyis(k, "offsetWidth") || keyis(k, "clientWidth") || keyis(k, "scrollWidth")) return geom(p, n, 0);
     if (keyis(k, "offsetHeight") || keyis(k, "clientHeight") || keyis(k, "scrollHeight")) return geom(p, n, 1);
     if (keyis(k, "offsetLeft")) return geom(p, n, 2);
@@ -4908,6 +4695,7 @@ NATIVE(el_query) {
     js_page_t *p = page_of(thisv);
     node_t *n = this_node(thisv, "querySelector");
     if (!n) return JS_EXC;
+    if (argc < 1) return js_throw_err(E_TYPE, "querySelector: falta o seletor");
     return query(p, n, ARG(0), self->u.nat.magic == 1);
 }
 
@@ -4938,21 +4726,16 @@ NATIVE(el_matches) {
     js_page_t *p = page_of(thisv);
     node_t *n = this_node(thisv, "matches");
     if (!n) return JS_EXC;
+    if (argc < 1) return js_throw_err(E_TYPE, "matches: falta o seletor");
     jsstr *s = js_tostr(ARG(0));
     if (!s) return JS_EXC;
-    static cselector sel[16];
-    int ns = parse_selectors(s->d, sel, 16);
-    if (ns <= 0) {
-        sheet_t *cs = css_sel_compile(s->d, (int)s->len);
-        if (!cs) return js_throw_err(E_SYNTAX, "'%s' não é um seletor válido", s->d);
-        jsv r = JS_NULL;
-        if (self->u.nat.magic == 0) r = jv_bool(css_sel_match(cs, n));
-        else for (node_t *q = n; q; q = q->parent) if (q->type == N_ELEM && css_sel_match(cs, q)) { r = wrapv(p, q); break; }
-        css_free(cs);
-        return r;
-    }
-    if (self->u.nat.magic == 0) return jv_bool(matches_any(sel, ns, n));
-    for (node_t *q = n; q; q = q->parent) if (q->type == N_ELEM && matches_any(sel, ns, q)) return wrapv(p, q);
+    bool bad;
+    sel_list *l = sel_get(s->d, (int)s->len, &bad);
+    if (!l) return js_throw_dom("SyntaxError", bad ? "seletor inválido" : "sem memória para o seletor");
+    sel_ctx c;
+    sel_ctx_init(p, n, &c);
+    if (self->u.nat.magic == 0) return jv_bool(n->type == N_ELEM && sel_match(l, n, &c));
+    for (node_t *q = n; q; q = q->parent) if (q->type == N_ELEM && sel_match(l, q, &c)) return wrapv(p, q);   /* closest */
     return JS_NULL;
 }
 

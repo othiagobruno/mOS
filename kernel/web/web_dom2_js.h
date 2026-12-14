@@ -332,7 +332,7 @@ static const char web_dom2_src[] =
     "  };\n"
     "  M['Element.getElementsByTagNameNS'] = function (ns, local) { args(arguments.length, 2, 'getElementsByTagNameNS'); return this.getElementsByTagName(String(local)); };\n"
     "  M['Document.getElementsByTagNameNS'] = M['Element.getElementsByTagNameNS'];\n"
-    "  M['Element.webkitMatchesSelector'] = function (s) { return this.matches(s); };\n"
+    "  M['Element.webkitMatchesSelector'] = function (s) { return this.matches.apply(this, arguments); };\n"
     "  function rectList(a) {\n"
     "    var L = G.DOMRectList;\n"
     "    if (L) Object.setPrototypeOf(a, L.prototype);\n"

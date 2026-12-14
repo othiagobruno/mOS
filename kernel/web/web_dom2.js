@@ -330,7 +330,7 @@
   };
   M['Element.getElementsByTagNameNS'] = function (ns, local) { args(arguments.length, 2, 'getElementsByTagNameNS'); return this.getElementsByTagName(String(local)); };
   M['Document.getElementsByTagNameNS'] = M['Element.getElementsByTagNameNS'];
-  M['Element.webkitMatchesSelector'] = function (s) { return this.matches(s); };
+  M['Element.webkitMatchesSelector'] = function (s) { return this.matches.apply(this, arguments); };
   function rectList(a) {
     var L = G.DOMRectList;
     if (L) Object.setPrototypeOf(a, L.prototype);

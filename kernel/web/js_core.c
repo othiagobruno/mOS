@@ -1518,7 +1518,7 @@ jsstr *js_stack_string(const char *type, jsstr *msg) {
 static const char *err_names[E_COUNT] = {"Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError", "EvalError", "URIError"};
 
 jsobj *js_make_err(int type, jsstr *msg) {
-    jsrealm *r = J.realm;
+    jsrealm *r = js_nat_realm ? js_nat_realm : J.realm;   /* erro de uma nativa: do reino dela (ES 10.3, WebIDL) */
     jsobj *e = js_newobj_cls(CL_ERROR, r ? r->p_err[type] : NULL);
     if (msg) js_defprop(e, A[A_message], jv_str(msg), PF_NOENUM);
     if (J.line > 0) js_defprop(e, A[A_lineNumber], jv_int(J.line), PF_NOENUM);
