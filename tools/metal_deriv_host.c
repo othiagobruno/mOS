@@ -46,6 +46,14 @@ static const char *SRC =
     "fragment float4 fs_lvl(VO in [[stage_in]], texture2d<float> t [[texture(0)]]) {\n"
     "  constexpr sampler s(filter::nearest, mip_filter::nearest);\n"
     "  return t.sample(s, float2(in.u, in.v) * 2.0, level(0.0)); }\n"
+    "";
+/* sem auxiliar com derivada (uma auxiliar com dfdx marca todos os fragmentos da biblioteca) */
+static const char *SRC2 =
+    "#include <metal_stdlib>\nusing namespace metal;\n"
+    "struct VO { float4 pos [[position]]; float u; float v; };\n"
+    "vertex VO vs(uint vid [[vertex_id]], constant float4 *p [[buffer(0)]]) {\n"
+    "  VO o; o.pos = float4(p[vid].xy, 0.5, 1.0); o.u = p[vid].z; o.v = p[vid].w; return o; }\n"
+    "fragment float4 fs_dx(VO in [[stage_in]]) { return float4(dfdx(in.u), 0.0, 0.0, 1.0); }\n"
     "fragment float4 fs_plain(VO in [[stage_in]]) { return float4(in.u, in.v, 0.0, 1.0); }\n";
 
 static void mk_pipe(mrpipe_t *p, const char *fname) {
@@ -142,6 +150,11 @@ int main(void) {
     CHECK(near(px(rt, 2, 2, 0), 0.5, 1e-4), "textura sem mipmap: %f", px(rt, 2, 2, 0));
 
     /* sem derivada: interpolação normal */
+    st.ft[0] = 0;
+    g_lib = msl_compile(SRC2, strlen(SRC2), 0, err, sizeof err);
+    CHECK(g_lib != 0, "MSL 2 compila: %s", err);
+    if (!g_lib) return 1;
+    CHECK(msl_fn_deriv(msl_find(g_lib, "fs_dx")) == 1, "fs_dx marcado");
     mk_pipe(&pp, "fs_plain");
     CHECK(msl_fn_deriv(pp.ffn) == 0, "fs_plain sem derivada");
     pass(&rp, &st);

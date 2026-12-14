@@ -247,6 +247,10 @@ tail -1 $HT_TMP/axremote_host.log
 gcc -std=c11 -Wall -Wextra -I userland/libsystem userland/libsystem/cgpid.c tools/cgpid_host.c -o $HT_TMP/cgpid_host
 $HT_TMP/cgpid_host > $HT_TMP/cgpid_host.log || { cat $HT_TMP/cgpid_host.log; exit 1; }
 tail -1 $HT_TMP/cgpid_host.log
+# Core Text: GSUB (ligaduras, contexto encadeado) e kerning GPOS/kern do ct_shape.c contra o CoreText do macOS (Inter, JetBrains Mono)
+gcc -std=c11 -O1 -Wall -DCT_SHAPE_HOST -I userland/libsystem tools/ct_shape_host.c userland/libsystem/ct_shape.c -lm -o $HT_TMP/ct_shape_host
+$HT_TMP/ct_shape_host assets/fonts/Inter-Regular.ttf root/mOS/Sistema/Biblioteca/Fontes/JetBrainsMono-Regular.ttf > $HT_TMP/ct_shape_host.log || { cat $HT_TMP/ct_shape_host.log; exit 1; }
+tail -1 $HT_TMP/ct_shape_host.log
 # DataDetectorsCore: links, e-mails e telefones achados num texto (datadetectors.c)
 gcc -w -O1 -fno-builtin -DMOS_HOST_TEST -I userland/libsystem -I userland/libsystem/kshim -I kernel/include \
     tools/datadetectors_hosttest.c -o $HT_TMP/datadetectors_host
