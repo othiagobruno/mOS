@@ -255,6 +255,12 @@ gcc -std=gnu11 -O1 -w -fno-builtin "${HOSTMATH[@]}" -I tools/hostinc -I $L -o $H
 $HT_TMP/gl_host > $HT_TMP/gl_host.log || { cat $HT_TMP/gl_host.log; exit 1; }
 tail -1 $HT_TMP/gl_host.log
 
+# MetalPerformanceShaders por software: Box, AreaMax/Min, Convolution, GaussianBlur (edgeMode, offset, clipRect, in place)
+gcc -std=gnu11 -O1 -w -fno-builtin "${HOSTMATH[@]}" -I tools/hostinc -I $L -o $HT_TMP/mps_filters tools/mps_filters_host.c \
+    $L/metalexec.c $L/mtltex.c $L/mtlshader.c $L/mtlexec.c $L/mslspirv.c -lm -lpthread
+$HT_TMP/mps_filters > $HT_TMP/mps_filters.log || { cat $HT_TMP/mps_filters.log; exit 1; }
+tail -1 $HT_TMP/mps_filters.log
+
 kind_of() {
     local b
     b=$(od -An -t x1 -N 4 "$1" 2>/dev/null | tr -d ' \n')
