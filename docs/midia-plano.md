@@ -140,3 +140,13 @@ Fica pendente:
 - Os 5 nomes SPI (`CMDerivedObjectCreate`, `CMBaseObjectGetDerivedStorage`, `VTRegisterVideoDecoder`,
   `VTVideoDecoderGetClassID`, `VTDecoderSession*`) e os 19 do VisionKit.
 - Não rodou: build completo, QEMU, `machocheck` contra um libSystem novo, `libsystem-symcheck.sh`.
+
+## Áudio do kernel, rodada 4 de 14 dez. 2026
+
+O lado do kernel (drivers e mixer, abaixo do CoreAudio) ganhou a troca de saída e de entrada pelos jacks do HD Audio,
+um volume por saída no mixer e a volta do S3 no AC'97, com três testes de host novos no `tools/build.sh`
+(`hda: ok (102 verificações)`, `ac97: ok (29 verificações)`, `sound: ok (35 verificações)`, macOS 27.2 arm64). O que
+entrou, onde foi medido (host e QEMU/TCG com `intel-hda`) e o que não rodou está em
+[plataforma-amd.md](plataforma-amd.md#rodada-4-de-2026-12-14-áudio-do-kernel-o-que-entrou-onde-foi-medido-o-que-ficou-de-fora)
+e em [manual/drivers/audio.md](manual/drivers/audio.md). O CoreAudio do libSystem ainda não pergunta a saída ativa
+(`kAudioDevicePropertyDataSource`): a função do kernel existe (`audio_output_port_name()`), sem syscall.

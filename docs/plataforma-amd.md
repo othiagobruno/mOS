@@ -40,7 +40,7 @@ Legenda: ✅ pronto com teste de host · 🔧 em andamento · ⬜ não começou.
 | U3 | HID: teclado boot (Satechi interface 0) e mouse Sunplus (report id 1, X/Y 12 bits, roda) já funcionavam; rolagem lateral (AC Pan 0x0C/0x0238, bits 40..47 do relatório 1) vai em `input_event_t.dw` (campo da Camila, PR #354); teclas de mídia novas — `kernel/dev/hid_cc.c` (Consumer/System Control, array ou variável), `KEY_VOL_UP..KEY_LAUNCHPAD`, volume/mudo e botão de energia tratados no kernel; PS/2 E0 multimídia também | ✅ | `tools/hidcc_host.c` com os descritores reais do Satechi e do mouse (`tools/hidcc/*.rd`): `hidcc: ok` |
 | U5 | Armazenamento em massa (`kernel/dev/usb_msc.c`): um disco por LUN do GET MAX LUN (leitor de cartões com SD e CF = dois discos, como no macOS); mídia removível consultada por TEST UNIT READY a cada 1 s no `msc_poll`: cartão inserido depois sobe, NOT READY 3A/00 derruba o disco (o `blkdev_t` passa a falhar, como na remoção), UNIT ATTENTION 28/00 relê a capacidade; mídia de volta no mesmo slot não duplica a entrada no registro de discos; unidade fixa que não ficou pronta no start também é consultada | ✅ código e host; ⬜ hardware | `tools/usb_host.c` com alvos Bulk-Only/SCSI emulados: 2 LUNs com cartão inserido, retirado e trocado, pendrive com leitura e escrita desalinhadas pelo `blkdev_t`, SYNCHRONIZE CACHE recusado = ok, STALL no GET MAX LUN, cartão protegido (sem `write`), 3 TiB por READ CAPACITY(16) e READ(16). 10 das 61 verificações falham com o código anterior a `b10c097d` |
 | S1 | AHCI 7901: NCQ (já na main), TRIM por DATA SET MANAGEMENT (IDENTIFY 169/105/69), `blkdev_t.discard` + `blk_discard()` através das partições, com a política de escrita; FLUSH CACHE EXT | ✅ código; ⬜ hardware | `tools/disktest.c` (empacotamento das faixas, 48 bits, 64 por bloco): `disktest: ok` |
-| H1 | HDA: 15e3 com ALC269VC (fone 0x15 com HP+EAPD, microfone 0x18; snoop do FCH no reg. 0x42) + 15de HDMI/DP em `kernel/dev/hda_hdmi.c` (controlador próprio sem snoop, `clflush`, pin sense, ELD, conversor digital, espelho da mesma mistura) | ✅ código; ⬜ hardware | só sintaxe; codecs conferidos no `/proc/asound` do PC (ALC269VC, ATI aa01, monitor PG-CFCFS49U com LPCM 2 canais) |
+| H1 | HDA: 15e3 com ALC269VC (fone 0x15 com HP+EAPD, microfone 0x18; snoop do FCH no reg. 0x42) + 15de HDMI/DP em `kernel/dev/hda_hdmi.c` (controlador próprio sem snoop, `clflush`, pin sense, ELD, conversor digital, espelho da mesma mistura). Jacks como no macOS: fone plugado desliga o alto-falante e a saída de linha, microfone plugado passa na frente do interno, um volume por saída | ✅ código e host (analógico); ⬜ hardware; HDMI só sintaxe | `tools/hda_host.c` com controlador e codec emulados (árvore no estilo do ALC269, montada à mão): `hda: ok (102 verificações)`. QEMU/TCG com `intel-hda` + `hda-duplex`: sonda, saída e captura com DMA andando. Codecs conferidos no `/proc/asound` do PC (ALC269VC, ATI aa01, monitor PG-CFCFS49U com LPCM 2 canais) |
 | H2 | ACP 15e2 `kernel/dev/acp.c`: rev 0x00 (ACP3x). No firmware do PC o nó `\_SB.PCI0.GP17.ACP` só tem `_ADR` (nenhum codec I2S nem microfone PDM) e o Linux também não cria placa de som para ele; o driver confere isso no namespace e põe o ACP em D3hot (refaz depois do S3). Com codec descrito, fica em D0 e o log diz qual | ✅ | harness com o DSDT real: `ACP _ADR 0x5, 0 dispositivos filhos` |
 | R1 | RTC: século pelo índice da FADT (0x32), 12 h corrigido, escrita (`rtc_set_utc`), alarme (`rtc_alarm_set_utc`); campo do CMOS fora da faixa (bateria fraca: mês 0x13, dia 0x45, ano BCD inválido) vira o mínimo dele, em vez de indexar a tabela de meses fora dela | ✅ código; ⬜ hardware | `tools/rtc_host.c` com o MC146818 emulado (`tools/rtc_host/kernel.h`): BCD/binário × 12/24 h, meia-noite e meio-dia, século 19/20 e campo ausente ou inválido, espera do UIP, UTC-3 e UTC+5:30 cruzando ano e 29/02 (2100 não bissexto), dia da semana, escrita e leitura de volta nos quatro modos, alarme com AIE, CMOS com lixo (3 casos, que falham com o `rtc.c` anterior): `rtc: ok (100 verificações)` no macOS (clang, ASan+UBSan) |
 | I1 | IOMMU AMD-Vi `kernel/dev/iommu.c` + `iommu_pt.c`: IVRS (IVHD 0x40/0x11/0x10, faixas, apelidos, especiais), DTE de todos os requisitantes num domínio com tabela identidade de 2 MiB só sobre a memória do mapa UEFI (MMIO e BARs bloqueados), buffer de comandos com COMPLETION_WAIT/INVALIDATE_ALL, log de eventos (IO_PAGE_FAULT) no `acpi_poll`, interrupções sem remapear; desliga sozinho se o hardware não confirmar | ✅ código; ⬜ hardware | `tools/iommu_host.c` com a IVRS real: IVHD 0x40 em 0xFEB80000, EFR 0x004F77EF22294ADA, requisitantes de 00:01.0 a FF:1F.7 + 00A0/00A4; tabela: RAM e UMA mapeadas, MMIO/MSI/além da RAM bloqueados: `iommu: ok` |
@@ -95,3 +95,39 @@ abrindo o diálogo, desligar e reiniciar, repouso e volta (hoje s2idle até os g
   Mídia trocada com outro tamanho mantém a descrição antiga no registro. LUNs de um mesmo aparelho dividem os endpoints sem trava própria:
   dependem da trava grande que já serializa o driver (`kernel/mm/swapfile.c`).
 - A lista de [lacunas/larissa.md](lacunas/larissa.md) (símbolos IOKit, PCSC, Hypervisor... do libSystem) não mudou nesta rodada.
+
+## Rodada 4 de 2026-12-14: áudio do kernel (o que entrou, onde foi medido, o que ficou de fora)
+
+- `30106988` (commit amplo do usuário, com o código desta frente) e `ae4f41e0`: **jacks no `hda.c`**. Os pinos de conector
+  com detecção de presença (PinCap bit 2, sem o "jack detect override" da configuração padrão) são consultados a cada
+  250 ms no `hda_service()`, com o Execute Pin Sense antes quando o pino pede (Trigger Required). A troca exige a mesma
+  leitura em duas consultas seguidas. Fone presente desliga (pinctl 0) os alto-falantes e a saída de linha; saída de
+  linha presente desliga os alto-falantes; o fone nunca é desligado. A entrada troca do mesmo jeito: microfone plugado
+  passa na frente do interno e volta quando sai, no mesmo stream de captura (o ADC velho sai do stream 2 e o novo entra
+  com o mesmo formato; só são candidatos os pinos que chegam a um ADC com o mesmo número de canais). Codec que não
+  responde ao pin sense três vezes seguidas desliga a consulta. `hda_output_port()` / `audio_output_port_name()` dizem
+  a saída ativa ("Alto-falantes internos", "Fones de ouvido", "Saída de linha", "HDMI/DisplayPort"...). O caminho de
+  captura agora é o mais curto (busca por aprofundamento): no ALC269 o microfone 0x18 vai direto ao misturador do ADC,
+  sem passar pelo misturador de loopback 0x0b.
+- `sound.c`: **um volume por saída**, como o macOS guarda um volume para os alto-falantes e outro para os fones. Na
+  troca, o volume da saída que sai é guardado e o da que entra volta (na primeira vez, herda o atual); o mudo do codec
+  acompanha. O nome da entrada muda com o jack (com microfone USB ligado, só ao voltar para o codec). O anel da mistura
+  do sistema (ScreenCaptureKit) começava na posição 0, que quer dizer "leitor novo": o primeiro leitor perdia o
+  primeiro trecho; agora começa em 1 (`088f43a1`).
+- `fc581090`: **AC'97 volta do S3**. Gancho `pm_register`: no s2idle só muta e desmuta; no S3 para as caixas PCM Out e
+  PCM In e, na volta, reseta o codec, refaz mixer e 48 kHz e as duas caixas com os mesmos buffers (anel zerado) e
+  devolve o mudo de antes. Codec que não fica pronto na volta deixa o driver parado, com aviso no log.
+- Testes de host novos, todos no `tools/build.sh`, medidos no macOS 27.2 arm64 com clang (ASan+UBSan) e com o
+  `gcc -O1 -w` do build: `tools/hda_host.c` → `hda: ok (102 verificações)` (dois modos de comando, CORB e interface
+  imediata; notebook com alto-falante, fone e dois microfones; desktop com linha atrás e fone na frente; fone sem
+  detecção; boot com tudo plugado; volta do S3 com o fone plugado; pin sense mudo). Três mutações do `hda.c` (sem
+  consulta, sem confirmação dupla, busca de captura sem aprofundamento) derrubam 19, 2 e 2 verificações.
+  `tools/ac97_host.c` → `ac97: ok (29 verificações)`. `tools/sound_host.c` → `sound: ok (35 verificações)`.
+- QEMU/TCG (harness, `MOS_QEMU_EXTRA="-audiodev none,id=snd0 -device intel-hda -device hda-duplex,audiodev=snd0"`,
+  kernel do `tools/build-rapido.sh` sobre a ESP do build comum, boot a frio): o `hda.c` acha o codec 1af4:0022, a saída
+  de linha 0x03 -> DAC 0x02, "saída ativa: Saída de linha", a captura 0x05 -> ADC 0x04 e os dois DMAs andam. Os pinos do
+  codec do QEMU não anunciam detecção de presença, então a troca pelos jacks não rodou na VM; o underrun de 300 ms no
+  boot já acontecia antes.
+- Não executado: hardware real (o PC do Thiago), o AC'97 numa VM (nenhum script liga `-device AC97`), o S3 de verdade e
+  o build completo. Não mudou: o volume continua só digital, no mixer; o HDMI não troca com os jacks; os Ajustes ainda
+  não mostram a saída ativa (a função existe: `audio_output_port_name()`, sem chamador fora do `sound.c`).
