@@ -157,6 +157,20 @@ Medido no host: **SwiftUI 9944 → 10009 (92,8%)**, total **93,8%** (20382/21719
 | — | `d8b214b5` | `DropProposal(withinApplication:outsideApplication:)`, `operationOutsideApplication` e `debugDescription` |
 | 44 | `cde64c7f` | `TableRowContent.itemProvider(_:)` (onDrag em cada linha), `_TypeSelectEquivalentTableRowModifier` (a tabela não tem busca por digitação: o texto fica guardado) e `_DraggingModifier` |
 
+### Lote 48, idioma .mac, fittingSize e apelidos do @isolated(any) (14 dez.)
+
+Medido no host: **SwiftUICore 10523 (96,3%)**, **SwiftUI 10056 (93,2%)**, total **94,8%** (20579/21719). Dos 390 imports
+dos apps faltam 220, lido na trie. x86_64 e arm64 compilam.
+**QEMU/TCG (harness, nome `swiftui`): swiftui 54/54 ok e swiftui-rolagem 50/50 ok.**
+
+| Commit | O que entrou |
+|---|---|
+| `6bd5bca6` | Lote 48: `EdgeInsets.inset(by:edges:)`, `ScrollPhase.debugDescription`, `GeometryProxy.concentricCornerRadii`/`contentMargins`, os gestos com `inputKinds`, `RectangleCornerRadii[corner:]`, os `hidden`/`contentMarginsRemoved`/`visibilityPriority` do ToolbarContent e outros. O idioma padrão do grafo passa a `.mac` no Core: ele caía em `.nokit`, e os `StaticIf(idiom: .mac)` pegavam o ramo que não é do Mac. `WindowCascadeBehavior` público. Duas regras novas no `swiftui-apelidos.py`: a função async `@isolated(any)` (`…YaYAc…` no SDK, `…Yac…` aqui) e o tipo aninhado numa extensão de outro módulo (`…AcAE…` contra `…AC…`). O caso novo monta o `_TaskModifier2` pelo nome do SDK e confere que a tarefa roda |
+| `6d7637dc` | (smart commit do usuário) O `NSHostingView.fittingSize` mede o conteúdo pelo layout do grafo, com a proposta não especificada. Antes ele devolvia o quadro do host. O `sizeThatFits(in:)` também passou a perguntar ao layout. A medida usa um host à parte, sem o `.frame` do host que desenha |
+
+Sobre o ABI do `@isolated(any)`, medido no IR do swiftc do Xcode: o valor da função tem duas palavras, como uma closure
+comum. O isolamento fica no contexto, no deslocamento 16, e a função async pula sozinha para o próprio ator.
+
 ### Lote 47, TupleContent, texto com estilo e .task do SDK 26.4 (14 dez.)
 
 Medido no host: **SwiftUICore 10504 (96,1%)**, **SwiftUI 10033 (93,0%)**, total **94,6%** (20537/21719). Dos 390
