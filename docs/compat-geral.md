@@ -547,9 +547,9 @@ O Foundation Swift do mOS compilava só o FoundationEssentials do swift-foundati
 formatação, o Locale e o Calendar pela ICU, a leitura de números e o `Date.FormatStyle` vinham de um overlay feito à mão,
 parcial. Agora o `tools/build-swift-foundation-objc.sh` compila também o FoundationInternationalization (69 arquivos) e o
 `_FoundationInternationalizationData` (tabelas do CLDR em Swift) no mesmo módulo `Foundation`, sobre a libicucore do mOS
-(ICU4C 74.2). **Só com `MOS_FI=1`**: as Extras do SwiftUI (`SwiftUI/Extras/FormatStyles.swift`) ainda declaram
-`Date.FormatStyle` e os outros e colidem com os do FI (medido: `MOSFoundationExtras` 86 erros e `OpenSwiftUICore` 50,
-todos de tipo ambíguo). O build deixa a marca `overlays/Foundation.fi` quando o FI entra, para o SwiftUI saber.
+(ICU4C 74.2). **Ligado por padrão** (`MOS_FI=0` desliga). O build deixa a marca `overlays/Foundation.fi` quando o FI
+entra; com ela o `build-swiftui-objc.py` passa `-D MOS_FI` e tira os estilos das Extras do SwiftUI (`de242761`, a
+frente SwiftUI mediu a cadeia em x86_64 e arm64).
 
 Peças:
 
@@ -587,9 +587,28 @@ Medido:
   `foundation-fi: 23/23 ok` e saída 0 (79775 blocos traduzidos pelo JIT). Com os 512 MiB padrão do harness, o app
   arm64 é recusado ("sem memória para o libSystem arm64").
 
-Não feito: o `SystemFormatStyle.DateOffset`/`DateReference` do SwiftUI espera a frente SwiftUI tirar as duplicatas das
-Extras (ela pegou o serviço: `-D MOS_FI` a partir da marca `overlays/Foundation.fi`). Depois disso, o `MOS_FI` passa a
-ser ligado por padrão.
+Não feito: o `Date.ComponentsFormatStyle` completo (o swift-foundation aberto só traz o stub com `Field`); sem ele o
+`SystemFormatStyle.DateOffset` e partes do Timer do SwiftUI ficam de fora (`FI_FICA_DE_FORA` do `build-swiftui-objc.py`).
+
+#### Rolagem do macOS 10.15 no SwiftUI (14 dez. 2026)
+
+`_ScrollView` (com `Main` e `_ScrollViewRoot`), `_ScrollViewConfig`, `_ScrollViewGestureProvider`, `_ScrollViewProxy`,
+`_ContainedScrollViewKey`, `_scrollable` e `_AligningContentProvider`, `_ScrollableLayout` com
+`_ScrollableLayoutProxy`, `_ScrollableLayoutItem` e `_ScrollableLayoutView`, `_PagingView`, `_ScrollViewBoundsModifier`
+e o `2`, e no SwiftUICore `_ScrollLayout`, `_ScrollViewAnimationMode` e `Transaction._scrollViewAnimates`
+(`UI/MOSFrenteCompat.swift` e `Core/MOSFrenteCompatCore.swift`). Tudo sobre o ScrollView do mOS. Limites: a medida de um
+item do `_ScrollableLayout` é o tamanho proposto, o estado do layout recomeça a cada atualização e o
+`_ScrollViewProxy.setContentOffset` atualiza a Binding do deslocamento, mas não move a rolagem visível.
+
+Medido:
+
+- Exports da família no `SwiftUI` x86_64 contra o `SwiftUI.tbd` do SDK: 37 → 348 de 368. Faltam as witness tables dos
+  tipos genéricos (a lacuna WP geral) e conformidades a protocolos internos da Apple (`UnaryLayout`,
+  `HostPreferenceKey`, `MultiViewModifier`). O SwiftUI inteiro: 11141 → 11473 de 21000 exports Swift.
+- VM (QEMU/TCG, harness, boot novo): `userland/tests-swiftobjc/swiftui-rolagem` (montado por
+  `tools/test-swiftui-rolagem.sh`) deu `swiftui-rolagem: 20/20 ok`. Cobre a configuração, a transação, `_scrollable`,
+  o layout (100 itens, 15 montados no viewport de 300 pt), as páginas e os limites (nil fora, o viewport dentro).
+- Só o x86_64 compilou; o SwiftUI arm64 com estes arquivos não foi compilado.
 
 ### E. Electron/Chromium: a superfície Darwin inteira
 

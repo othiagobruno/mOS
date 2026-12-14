@@ -1,0 +1,130 @@
+// mOS — teste da família de rolagem do macOS 10.15 no SwiftUI (UI/MOSFrenteCompat.swift, "Rolagem do macOS 10.15"):
+// _ScrollViewConfig, _ScrollViewProxy, _scrollable, _ScrollableLayout com o seu proxy e itens, _PagingView,
+// _ScrollViewBoundsModifier e Transaction._scrollViewAnimates. As views são hospedadas num NSHostingView, como no
+// tests-swiftobjc/swiftui-compat. Montagem: tools/test-swiftui-rolagem.sh. Placar: "swiftui-rolagem: N/N ok".
+import AppKit
+import OpenSwiftUI
+
+var total = 0, passou = 0
+func check(_ ok: Bool, _ what: String) {
+    total += 1
+    if ok { passou += 1; print("  ok   \(what)") } else { print("  FALHA \(what)") }
+}
+
+func hospedar<V: View>(_ nome: String, _ v: V) -> NSSize {
+    let host = NSHostingView(rootView: v)
+    host.setFrameSize(NSSize(width: 400, height: 300))
+    host.layout()
+    let f = host.fittingSize
+    check(f.width > 0 && f.height > 0, "\(nome) hospeda e mede (\(Int(f.width))x\(Int(f.height)))")
+    return f
+}
+
+// MARK: configuração
+
+do {
+    let c = _ScrollViewConfig()
+    check(c.isScrollEnabled && c.showsVerticalIndicator && c.showsHorizontalIndicator, "config padrão: rola e mostra indicadores")
+    check(c.decelerationRate == _ScrollViewConfig.decelerationRateNormal, "config padrão: desaceleração normal")
+    check(_ScrollViewConfig.decelerationRateFast < _ScrollViewConfig.decelerationRateNormal, "desaceleração rápida < normal")
+    if case .initially(let p) = c.contentOffset { check(p == .zero, "deslocamento inicial zero") }
+    else { check(false, "deslocamento inicial zero") }
+}
+
+// MARK: Transaction
+
+do {
+    var t = Transaction()
+    check(t._scrollViewAnimates == .discreteChanges, "transação: anima só trocas discretas por padrão")
+    t._scrollViewAnimates = .always
+    check(t._scrollViewAnimates == .always, "transação: guarda o modo .always")
+}
+
+// MARK: _scrollable e _ScrollView
+
+nonisolated(unsafe) var corposConteudo = 0
+struct Conteudo: View {
+    var body: some View {
+        corposConteudo += 1
+        return VStack { ForEach(0..<30) { i in Text("linha \(i)") } }
+    }
+}
+_ = hospedar("_scrollable", Conteudo()._scrollable())
+check(corposConteudo > 0, "_scrollable: o conteúdo é montado (\(corposConteudo)x)")
+
+// MARK: _ScrollableLayout
+
+nonisolated(unsafe) var updates = 0
+nonisolated(unsafe) var itensMontados = 0
+nonisolated(unsafe) var visto: (count: Int, id1: AnyHashable?, medida: CGSize) = (0, nil, .zero)
+struct Lista: _ScrollableLayout {
+    var altura: CGFloat = 20
+    var animatableData: EmptyAnimatableData { get { EmptyAnimatableData() } set {} }
+    func update(state: inout Void, proxy: inout _ScrollableLayoutProxy) {
+        updates += 1
+        visto = (proxy.count, proxy.count > 1 ? proxy[1] : nil, proxy.size(at: 0, in: CGSize(width: 10, height: 10)))
+        proxy.removeAllSizes()
+        proxy.contentSize = CGSize(width: proxy.size.width, height: CGFloat(proxy.count) * altura)
+        let ultimo = min(proxy.count, Int((proxy.visibleRect.maxY / altura).rounded(.up)))
+        proxy.visibleItems = (0..<ultimo).map { k in
+            let s = proxy.size(at: k, in: CGSize(width: proxy.size.width, height: altura))
+            return _ScrollableLayoutItem(id: proxy[k], proposedSize: s, at: CGPoint(x: 0, y: CGFloat(k) * altura))
+        }
+    }
+}
+struct Celula: View {
+    var n: Int
+    var body: some View {
+        itensMontados += 1
+        return Text("item \(n)")
+    }
+}
+_ = hospedar("_ScrollableLayout[dados]", Lista()[(0..<100).map { Celula(n: $0) }])
+check(updates > 0, "_ScrollableLayout: update chamado (\(updates)x)")
+check(itensMontados > 0 && itensMontados < 100, "_ScrollableLayout: só os itens visíveis montados (\(itensMontados))")
+
+do {
+    check(visto.count == 100 && visto.id1 == AnyHashable(1), "proxy do layout: contagem e identidades (\(visto.count))")
+    check(visto.medida == CGSize(width: 10, height: 10), "proxy do layout: tamanho proposto")
+    let i = _ScrollableLayoutItem(id: 1, proposedSize: CGSize(width: 10, height: 10), anchoring: .center, at: CGPoint(x: 5, y: 5))
+    check(i.anchor == .center && i.anchorPosition == CGPoint(x: 5, y: 5) && i == i, "item do layout: âncora e igualdade")
+}
+
+// MARK: _PagingView
+
+nonisolated(unsafe) var paginas = 0
+struct Pagina: View {
+    var n: Int
+    var body: some View {
+        paginas += 1
+        return Text("página \(n)")
+    }
+}
+struct Paginado: View {
+    @State var pagina = 1
+    var body: some View { _PagingView(direction: .horizontal, page: $pagina, views: (0..<3).map { Pagina(n: $0) }) }
+}
+_ = hospedar("_PagingView", Paginado())
+check(paginas > 0, "_PagingView: páginas montadas (\(paginas))")
+
+// MARK: _ScrollViewBoundsModifier
+
+nonisolated(unsafe) var limitesVistos: [CGRect?] = []
+/// usa o retângulo no layout (o grafo só avalia o corpo de um modificador quando alguém lê o valor dele)
+struct Marca: ViewModifier {
+    var r: CGRect?
+    func body(content: Content) -> some View { content.padding(r == nil ? 1 : 2) }
+}
+struct ComLimites: View {
+    var body: some View {
+        Text("dentro").modifier(_ScrollViewBoundsModifier { r in limitesVistos.append(r); return Marca(r: r) })
+    }
+}
+_ = hospedar("_ScrollViewBoundsModifier fora da rolagem", ComLimites())
+check(!limitesVistos.isEmpty && limitesVistos.allSatisfy { $0 == nil }, "limites: nil fora de uma rolagem (\(limitesVistos))")
+limitesVistos = []
+_ = hospedar("_ScrollViewBoundsModifier na rolagem", ComLimites()._scrollable())
+check(limitesVistos.contains { $0 != nil }, "limites: o viewport dentro de uma rolagem (\(limitesVistos))")
+
+print("swiftui-rolagem: \(passou)/\(total) ok")
+exit(passou == total ? 0 : 1)

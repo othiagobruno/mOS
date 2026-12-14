@@ -383,3 +383,48 @@ extension View {
     nonisolated public func attributedTextFormattingDefinition<S>(_ path: KeyPath<AttributeScopes, S.Type>) -> some View
         where S: AttributeScope { self }
 }
+
+// MARK: - Rolagem do macOS 10.15: as peças do SwiftUICore
+//
+// O `_ScrollLayout` (o retrato da rolagem que o `_ScrollableLayout` recebe por item), o modo de animação da rolagem e
+// o `Transaction._scrollViewAnimates`. O resto da família (`_ScrollView`, `_ScrollViewConfig`, `_ScrollableLayout`,
+// `_PagingView`...) está em UI/MOSFrenteCompat.swift. Ficam neste módulo para o nome mangled sair sem contexto de
+// extensão, como no SDK.
+
+@available(macOS 10.15, *)
+public struct _ScrollLayout: Equatable {
+    public var contentOffset: CGPoint
+    public var size: CGSize
+    public var visibleRect: CGRect
+
+    public init(contentOffset: CGPoint, size: CGSize, visibleRect: CGRect) {
+        self.contentOffset = contentOffset
+        self.size = size
+        self.visibleRect = visibleRect
+    }
+
+    public static func == (a: _ScrollLayout, b: _ScrollLayout) -> Bool {
+        a.contentOffset == b.contentOffset && a.size == b.size && a.visibleRect == b.visibleRect
+    }
+}
+
+/// Quando uma troca de deslocamento da rolagem anima.
+@available(macOS 10.15, *)
+public enum _ScrollViewAnimationMode: Hashable {
+    case never
+    case discreteChanges
+    case always
+}
+
+private struct _MOSChaveAnimacaoRolagem: TransactionKey {
+    static var defaultValue: _ScrollViewAnimationMode { .discreteChanges }
+}
+
+@available(macOS 10.15, *)
+extension Transaction {
+    /// Se a rolagem anima a troca de deslocamento nesta transação (padrão: só nas trocas discretas).
+    public var _scrollViewAnimates: _ScrollViewAnimationMode {
+        get { self[_MOSChaveAnimacaoRolagem.self] }
+        set { self[_MOSChaveAnimacaoRolagem.self] = newValue }
+    }
+}

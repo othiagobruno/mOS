@@ -1882,3 +1882,630 @@ extension View {
         searchable(text: text, placement: placement, prompt: Text(prompt))
     }
 }
+
+// MARK: - Rolagem do macOS 10.15: _ScrollView, _ScrollViewConfig, _ScrollableLayout, _PagingView
+//
+// A API de rolagem anterior ao ScrollView público, com as assinaturas do SwiftUI.swiftinterface do SDK. O mOS monta
+// tudo sobre o ScrollView do mOS (MOSContainers.swift):
+//  - `_ScrollView.Main` é um ScrollView com os eixos e os indicadores da configuração; o conteúdo vem do provedor;
+//  - `_ScrollViewRoot` mostra o `Main` (o macOS põe ali também os indicadores próprios; o ScrollView do mOS já os tem);
+//  - `_ScrollableLayout` posiciona os itens que o layout pede no retângulo visível do viewport. A medida de um item
+//    (`_ScrollableLayoutProxy.size(of:in:)`) é o tamanho proposto: o mOS não mede o filho antes de posicionar;
+//  - `_ScrollViewProxy` guarda a configuração e o deslocamento pedido. O `setContentOffset` atualiza o deslocamento
+//    ligado (`ContentOffset.binding`) e chama o completion com `true`; o deslocamento visível do ScrollView do mOS não
+//    é movido por ele;
+//  - `_ScrollViewBoundsModifier` recebe o retângulo do viewport da rolagem que o contém (nil fora de uma rolagem).
+
+public import CoreGraphics
+
+/// O que vai dentro de um `_ScrollView`: o conteúdo rolável e a raiz que envolve a rolagem.
+@available(macOS 10.15, *)
+public protocol _ScrollableContentProvider {
+    associatedtype ScrollableContent: View
+    var scrollableContent: ScrollableContent { get }
+    associatedtype Root: View
+    func root(scrollView: _ScrollView<Self>.Main) -> Root
+    func decelerationTarget(contentOffset: CGPoint, originalContentOffset: CGPoint, velocity: _Velocity<CGSize>,
+                            size: CGSize) -> CGPoint?
+}
+
+@available(macOS 10.15, *)
+extension _ScrollableContentProvider {
+    /// Sem alvo próprio: a rolagem para onde a inércia levar.
+    public func decelerationTarget(contentOffset: CGPoint, originalContentOffset: CGPoint, velocity: _Velocity<CGSize>,
+                                   size: CGSize) -> CGPoint? { nil }
+
+    public func root(scrollView: _ScrollView<Self>.Main) -> _ScrollViewRoot<Self> { _ScrollViewRoot(main: scrollView) }
+}
+
+/// Em que direções a rolagem aceita o gesto e com que máscara.
+@available(macOS 10.15, *)
+public protocol _ScrollViewGestureProvider {
+    func scrollableDirections(proxy: _ScrollViewProxy) -> _EventDirections
+    func gestureMask(proxy: _ScrollViewProxy) -> GestureMask
+}
+
+@available(macOS 10.15, *)
+extension _ScrollViewGestureProvider {
+    /// As direções em que o conteúdo passa do viewport, mais as que a configuração manda quicar sempre.
+    public func defaultScrollableDirections(proxy: _ScrollViewProxy) -> _EventDirections {
+        guard proxy.config.isScrollEnabled else { return [] }
+        var d: _EventDirections = []
+        if proxy.contentSize.width > proxy.pageSize.width || proxy.config.alwaysBounceHorizontal { d.formUnion(.horizontal) }
+        if proxy.contentSize.height > proxy.pageSize.height || proxy.config.alwaysBounceVertical { d.formUnion(.vertical) }
+        return d
+    }
+
+    public func defaultGestureMask(proxy: _ScrollViewProxy) -> GestureMask {
+        proxy.config.isScrollEnabled ? .all : .subviews
+    }
+
+    public func scrollableDirections(proxy: _ScrollViewProxy) -> _EventDirections { defaultScrollableDirections(proxy: proxy) }
+    public func gestureMask(proxy: _ScrollViewProxy) -> GestureMask { defaultGestureMask(proxy: proxy) }
+}
+
+private struct _MOSGestosRolagemPadrao: _ScrollViewGestureProvider {}
+
+@available(macOS 10.15, *)
+public struct _ScrollViewConfig {
+    /// As taxas de desaceleração da inércia por milissegundo (as mesmas grandezas da rolagem do macOS e do iOS).
+    public static let decelerationRateNormal: Double = 0.998
+    public static let decelerationRateFast: Double = 0.99
+
+    public enum ContentOffset {
+        case initially(CGPoint)
+        case binding(Binding<CGPoint>)
+    }
+
+    public var contentOffset: ContentOffset
+    public var contentInsets: EdgeInsets
+    public var decelerationRate: Double
+    public var alwaysBounceVertical: Bool
+    public var alwaysBounceHorizontal: Bool
+    public var gestureProvider: any _ScrollViewGestureProvider
+    public var stopDraggingImmediately: Bool
+    public var isScrollEnabled: Bool
+    public var showsHorizontalIndicator: Bool
+    public var showsVerticalIndicator: Bool
+    public var indicatorInsets: EdgeInsets
+
+    public init() {
+        contentOffset = .initially(.zero)
+        contentInsets = EdgeInsets()
+        decelerationRate = _ScrollViewConfig.decelerationRateNormal
+        alwaysBounceVertical = false
+        alwaysBounceHorizontal = false
+        gestureProvider = _MOSGestosRolagemPadrao()
+        stopDraggingImmediately = true
+        isScrollEnabled = true
+        showsHorizontalIndicator = true
+        showsVerticalIndicator = true
+        indicatorInsets = EdgeInsets()
+    }
+}
+
+/// O estado de uma rolagem que o `_ScrollViewProxy` lê e muda. Uma referência: duas cópias do proxy são a mesma
+/// rolagem (o `==`).
+final class _MOSEstadoRolagem {
+    var config: _ScrollViewConfig
+    var offset: CGPoint
+    var contentSize: CGSize = .zero
+    var pageSize: CGSize = .zero
+
+    init(config: _ScrollViewConfig) {
+        self.config = config
+        switch config.contentOffset {
+        case .initially(let p): offset = p
+        case .binding(let b): offset = b.wrappedValue
+        }
+    }
+}
+
+@available(macOS 10.15, *)
+public struct _ScrollViewProxy: Equatable {
+    let estado: _MOSEstadoRolagem
+
+    public var config: _ScrollViewConfig { estado.config }
+
+    public var contentOffset: CGPoint {
+        get { estado.offset }
+        nonmutating set { setContentOffset(newValue, animated: false) }
+    }
+
+    public var minContentOffset: CGPoint {
+        CGPoint(x: -estado.config.contentInsets.leading, y: -estado.config.contentInsets.top)
+    }
+
+    public var maxContentOffset: CGPoint {
+        let i = estado.config.contentInsets
+        return CGPoint(x: max(minContentOffset.x, estado.contentSize.width + i.trailing - estado.pageSize.width),
+                       y: max(minContentOffset.y, estado.contentSize.height + i.bottom - estado.pageSize.height))
+    }
+
+    public var contentSize: CGSize { estado.contentSize }
+    public var pageSize: CGSize { estado.pageSize }
+    public var visibleRect: CGRect { CGRect(origin: estado.offset, size: estado.pageSize) }
+    // a rolagem do mOS não informa arrasto nem inércia a quem está fora dela
+    public var isDragging: Bool { false }
+    public var isDecelerating: Bool { false }
+    public var isScrolling: Bool { false }
+    public var isScrollingHorizontally: Bool { false }
+    public var isScrollingVertically: Bool { false }
+
+    public func setContentOffset(_ newOffset: CGPoint, animated: Bool, completion: ((Bool) -> Void)? = nil) {
+        let lo = minContentOffset, hi = maxContentOffset
+        let p = CGPoint(x: min(max(newOffset.x, lo.x), hi.x), y: min(max(newOffset.y, lo.y), hi.y))
+        estado.offset = p
+        if case .binding(let b) = estado.config.contentOffset { b.wrappedValue = p }
+        completion?(true)
+    }
+
+    public func scrollRectToVisible(_ rect: CGRect, animated: Bool, completion: ((Bool) -> Void)? = nil) {
+        var p = estado.offset
+        let v = visibleRect
+        if rect.minX < v.minX { p.x = rect.minX } else if rect.maxX > v.maxX { p.x = rect.maxX - v.width }
+        if rect.minY < v.minY { p.y = rect.minY } else if rect.maxY > v.maxY { p.y = rect.maxY - v.height }
+        setContentOffset(p, animated: animated, completion: completion)
+    }
+
+    /// O deslocamento uma página adiante (ou atrás) em cada direção pedida, preso aos limites.
+    public func contentOffsetOfNextPage(_ directions: _EventDirections) -> CGPoint {
+        var p = estado.offset
+        let w = estado.pageSize.width, h = estado.pageSize.height
+        if directions.contains(.right) { p.x += w }
+        if directions.contains(.left) { p.x -= w }
+        if directions.contains(.down) { p.y += h }
+        if directions.contains(.up) { p.y -= h }
+        let lo = minContentOffset, hi = maxContentOffset
+        return CGPoint(x: min(max(p.x, lo.x), hi.x), y: min(max(p.y, lo.y), hi.y))
+    }
+
+    public static func == (lhs: _ScrollViewProxy, rhs: _ScrollViewProxy) -> Bool { lhs.estado === rhs.estado }
+}
+
+/// A rolagem mais próxima (proxy), publicada como preferência por quem está dentro dela.
+@available(macOS 10.15, *)
+public struct _ContainedScrollViewKey: PreferenceKey {
+    public typealias Value = _ScrollViewProxy?
+    public static var defaultValue: _ScrollViewProxy? { nil }
+    public static func reduce(value: inout _ScrollViewProxy?, nextValue: () -> _ScrollViewProxy?) {
+        if value == nil { value = nextValue() }
+    }
+}
+
+/// O viewport da rolagem que contém a view (no espaço global) e o seu tamanho; nil fora de uma rolagem.
+private struct _MOSViewportRolagemKey: EnvironmentKey {
+    static var defaultValue: CGRect? { nil }
+}
+
+extension EnvironmentValues {
+    fileprivate var _mosViewportRolagem: CGRect? {
+        get { self[_MOSViewportRolagemKey.self] }
+        set { self[_MOSViewportRolagemKey.self] = newValue }
+    }
+}
+
+@available(macOS 10.15, *)
+public struct _ScrollView<Provider>: View where Provider: _ScrollableContentProvider {
+    public var contentProvider: Provider
+    public var config: _ScrollViewConfig
+
+    public init(contentProvider: Provider, config: _ScrollViewConfig = _ScrollViewConfig()) {
+        self.contentProvider = contentProvider
+        self.config = config
+    }
+
+    public var body: some View {
+        contentProvider.root(scrollView: Main(provider: contentProvider, config: config))
+    }
+
+    /// A rolagem em si: o ScrollView do mOS com o conteúdo do provedor.
+    public struct Main: View, PrimitiveView, UnaryView {
+        var provider: Provider
+        var config: _ScrollViewConfig
+
+        public typealias Body = Never
+
+        var _mosCorpo: AnyView { AnyView(_MOSRolagemMain(provider: provider, config: config)) }
+
+        public static func _makeView(view: _GraphValue<Main>, inputs: _ViewInputs) -> _ViewOutputs {
+            AnyView._makeView(view: view[\._mosCorpo], inputs: inputs)
+        }
+    }
+}
+
+private struct _MOSRolagemMain<Provider: _ScrollableContentProvider>: View {
+    var provider: Provider
+    var config: _ScrollViewConfig
+    @State private var estado: _MOSEstadoRolagem?
+
+    var body: some View {
+        let e = estado ?? _MOSEstadoRolagem(config: config)
+        e.config = config
+        // os eixos: o vertical sempre (como o _ScrollView do macOS, que rola o que passar da altura); o horizontal quando
+        // a configuração manda quicar nele
+        var eixos: Axis.Set = config.alwaysBounceVertical || !config.alwaysBounceHorizontal ? .vertical : []
+        if config.alwaysBounceHorizontal { eixos.insert(.horizontal) }
+        if !config.isScrollEnabled { eixos = [] }
+        return GeometryReader { g in
+            ScrollView(eixos, showsIndicators: config.showsVerticalIndicator || config.showsHorizontalIndicator) {
+                provider.scrollableContent
+                    .padding(config.contentInsets)
+                    .environment(\._mosViewportRolagem, g.frame(in: .global))
+            }
+            .preference(key: _ContainedScrollViewKey.self, value: _ScrollViewProxy(estado: e))
+            .onAppear {
+                e.pageSize = g.size
+                if estado == nil { estado = e }
+            }
+        }
+    }
+}
+
+@available(macOS 10.15, *)
+public struct _ScrollViewRoot<P>: View where P: _ScrollableContentProvider {
+    var main: _ScrollView<P>.Main
+
+    init(main: _ScrollView<P>.Main) { self.main = main }
+
+    public var body: some View { main }
+}
+
+// MARK: _scrollable e o provedor que alinha o conteúdo
+
+@available(macOS 10.15, *)
+public struct _AligningContentProvider<Content>: _ScrollableContentProvider where Content: View {
+    public var content: Content
+    public var horizontal: TextAlignment?
+    public var vertical: _VAlignment?
+
+    public init(content: Content, horizontal: TextAlignment? = nil, vertical: _VAlignment? = nil) {
+        self.content = content
+        self.horizontal = horizontal
+        self.vertical = vertical
+    }
+
+    public var scrollableContent: ModifiedContent<Content, AligningContentProviderLayout> {
+        content.modifier(AligningContentProviderLayout(horizontal: horizontal, vertical: vertical))
+    }
+
+    /// Estica o conteúdo ao viewport no eixo pedido e o alinha nele (nil: o conteúdo fica no tamanho próprio).
+    public struct AligningContentProviderLayout: ViewModifier, PrimitiveViewModifier, UnaryViewModifier, Animatable {
+        var horizontal: TextAlignment?
+        var vertical: _VAlignment?
+
+        public typealias AnimatableData = EmptyAnimatableData
+        public typealias Body = Never
+
+        var _mosAlinhar: _MOSAlinharNaRolagem { _MOSAlinharNaRolagem(horizontal: horizontal, vertical: vertical) }
+
+        public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs,
+                                     body: @escaping (_Graph, _ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
+            _MOSAlinharNaRolagem._makeView(modifier: modifier[\._mosAlinhar], inputs: inputs, body: body)
+        }
+    }
+
+    public typealias Root = _ScrollViewRoot<_AligningContentProvider<Content>>
+}
+
+struct _MOSAlinharNaRolagem: ViewModifier {
+    var horizontal: TextAlignment?
+    var vertical: _VAlignment?
+    @Environment(\._mosViewportRolagem) private var viewport
+
+    func body(content: Content) -> some View {
+        let h: HorizontalAlignment = switch horizontal { case .leading: .leading; case .trailing: .trailing; default: .center }
+        let v: VerticalAlignment = switch vertical { case .top: .top; case .bottom: .bottom; default: .center }
+        return content.frame(minWidth: horizontal != nil ? viewport?.width : nil,
+                             minHeight: vertical != nil ? viewport?.height : nil,
+                             alignment: Alignment(horizontal: h, vertical: v))
+    }
+}
+
+@available(macOS 10.15, *)
+extension View {
+    /// O conteúdo numa rolagem vertical, alinhado no viewport (a forma do macOS 10.15 anterior ao ScrollView).
+    @MainActor @preconcurrency
+    public func _scrollable(stretchChildrenToMaxHeight: Bool = false, horizontal: TextAlignment? = .center,
+                            vertical: _VAlignment? = .center) -> _ScrollView<_AligningContentProvider<Self>> {
+        var c = _ScrollViewConfig()
+        c.alwaysBounceVertical = true
+        return _ScrollView(contentProvider: _AligningContentProvider(content: self, horizontal: horizontal,
+                                                                     vertical: stretchChildrenToMaxHeight ? .top : vertical),
+                           config: c)
+    }
+}
+
+// MARK: _ScrollableLayout
+
+/// Um item que o `_ScrollableLayout` põe na rolagem: a identidade (o índice dos dados), o tamanho proposto e onde o
+/// ponto de ancoragem dele fica no conteúdo.
+@available(macOS 10.15, *)
+public struct _ScrollableLayoutItem: Equatable {
+    public var id: AnyHashable
+    var _tamanho: CGSize
+    var _ancora: UnitPoint
+    var _posicao: CGPoint
+
+    public var proposedSize: CGSize { _tamanho }
+    public var anchor: UnitPoint { _ancora }
+    public var anchorPosition: CGPoint { _posicao }
+
+    public init(id: AnyHashable, proposedSize: CGSize, anchoring anchor: UnitPoint = .topLeading, at position: CGPoint) {
+        self.id = id
+        _tamanho = proposedSize
+        _ancora = anchor
+        _posicao = position
+    }
+
+    public static func == (a: _ScrollableLayoutItem, b: _ScrollableLayoutItem) -> Bool {
+        a.id == b.id && a._tamanho == b._tamanho && a._ancora == b._ancora && a._posicao == b._posicao
+    }
+
+    /// O centro do item no conteúdo (o `position` do mOS).
+    var _centro: CGPoint {
+        CGPoint(x: _posicao.x - _ancora.x * _tamanho.width + _tamanho.width / 2,
+                y: _posicao.y - _ancora.y * _tamanho.height + _tamanho.height / 2)
+    }
+}
+
+/// O que o layout recebe para posicionar os itens: o viewport, a quantidade e as identidades dos dados.
+@available(macOS 10.15, *)
+public struct _ScrollableLayoutProxy: RandomAccessCollection {
+    public let size: CGSize
+    public let visibleRect: CGRect
+    public let count: Int
+    public var visibleItems: [_ScrollableLayoutItem] = []
+    public var contentSize: CGSize = .zero
+    public var validRect: CGRect = .null
+    let ids: [AnyHashable]
+    var medidas: [AnyHashable: CGSize] = [:]
+
+    init(size: CGSize, visibleRect: CGRect, ids: [AnyHashable]) {
+        self.size = size
+        self.visibleRect = visibleRect
+        self.ids = ids
+        count = ids.count
+    }
+
+    public var startIndex: Int { 0 }
+    public var endIndex: Int { count }
+    public subscript(index: Int) -> AnyHashable { ids[index] }
+
+    /// O tamanho do item no tamanho proposto. O mOS não mede o filho antes de posicionar: a resposta é o tamanho
+    /// proposto (ou o guardado de uma pergunta anterior).
+    public mutating func size(of identifier: AnyHashable, in size: CGSize, validatingContent: Bool = true) -> CGSize {
+        if let s = medidas[identifier] { return s }
+        medidas[identifier] = size
+        return size
+    }
+
+    public mutating func size(at index: Int, in size: CGSize, validatingContent: Bool = true) -> CGSize {
+        self.size(of: ids[index], in: size, validatingContent: validatingContent)
+    }
+
+    public mutating func removeSize(of identifier: AnyHashable) { medidas[identifier] = nil }
+    public mutating func removeAllSizes() { medidas.removeAll() }
+
+    public typealias Element = AnyHashable
+    public typealias Index = Int
+    public typealias Indices = Range<Int>
+    public typealias Iterator = IndexingIterator<_ScrollableLayoutProxy>
+    public typealias SubSequence = Slice<_ScrollableLayoutProxy>
+}
+
+/// Um layout de rolagem feito pelo app: põe em `proxy.visibleItems` os itens do retângulo visível e diz o tamanho do
+/// conteúdo.
+@available(macOS 10.15, *)
+public protocol _ScrollableLayout: Animatable {
+    associatedtype StateType = Void
+    static func initialState() -> StateType
+    func update(state: inout StateType, proxy: inout _ScrollableLayoutProxy)
+    associatedtype ItemModifier: ViewModifier = EmptyModifier
+    func modifier(for item: _ScrollableLayoutItem, layout: _ScrollLayout, state: StateType) -> ItemModifier
+    func decelerationTarget(contentOffset: CGPoint, originalContentOffset: CGPoint, velocity: _Velocity<CGSize>,
+                            size: CGSize) -> CGPoint?
+}
+
+@available(macOS 10.15, *)
+extension _ScrollableLayout where StateType == () {
+    public static func initialState() -> StateType { () }
+}
+
+@available(macOS 10.15, *)
+extension _ScrollableLayout where ItemModifier == EmptyModifier {
+    public func modifier(for item: _ScrollableLayoutItem, layout: _ScrollLayout, state: StateType) -> ItemModifier {
+        EmptyModifier()
+    }
+}
+
+@available(macOS 10.15, *)
+extension _ScrollableLayout {
+    public func decelerationTarget(contentOffset: CGPoint, originalContentOffset: CGPoint, velocity: _Velocity<CGSize>,
+                                   size: CGSize) -> CGPoint? { nil }
+
+    public subscript<T>(data: T) -> _ScrollView<_ScrollableLayoutView<T, Self>>
+        where T: RandomAccessCollection, T.Element: View, T.Index: Hashable {
+        _ScrollView(contentProvider: _ScrollableLayoutView(data: data, layout: self))
+    }
+}
+
+@available(macOS 10.15, *)
+extension _ScrollableLayout where Self: RandomAccessCollection, Self.Element: View, Self.Index: Hashable {
+    public subscript() -> _ScrollView<_ScrollableLayoutView<Self, Self>> {
+        _ScrollView(contentProvider: _ScrollableLayoutView(data: self, layout: self))
+    }
+}
+
+/// Os dados postos na rolagem pelo layout.
+@available(macOS 10.15, *)
+public struct _ScrollableLayoutView<Data, Layout>: View, PrimitiveView, UnaryView
+    where Data: RandomAccessCollection, Layout: _ScrollableLayout, Data.Element: View, Data.Index: Hashable {
+    var data: Data
+    var layout: Layout
+
+    init(data: Data, layout: Layout) {
+        self.data = data
+        self.layout = layout
+    }
+
+    public typealias Body = Never
+
+    var _mosCorpo: AnyView { AnyView(_MOSLayoutRolavel(data: data, layout: layout)) }
+
+    public static func _makeView(view: _GraphValue<_ScrollableLayoutView<Data, Layout>>, inputs: _ViewInputs) -> _ViewOutputs {
+        AnyView._makeView(view: view[\._mosCorpo], inputs: inputs)
+    }
+}
+
+@available(macOS 10.15, *)
+extension _ScrollableLayoutView: _ScrollableContentProvider {
+    public var scrollableContent: _ScrollableLayoutView<Data, Layout> { self }
+
+    public func decelerationTarget(contentOffset: CGPoint, originalContentOffset: CGPoint, velocity: _Velocity<CGSize>,
+                                   size: CGSize) -> CGPoint? {
+        layout.decelerationTarget(contentOffset: contentOffset, originalContentOffset: originalContentOffset,
+                                  velocity: velocity, size: size)
+    }
+
+    public typealias Root = _ScrollViewRoot<_ScrollableLayoutView<Data, Layout>>
+    public typealias ScrollableContent = _ScrollableLayoutView<Data, Layout>
+}
+
+/// O corpo do `_ScrollableLayoutView`: roda o `update` do layout com o viewport da rolagem e põe cada item visível no
+/// tamanho e na posição pedidos, num quadro do tamanho do conteúdo. O estado do layout começa do `initialState` a cada
+/// atualização.
+private struct _MOSLayoutRolavel<Data, Layout>: View
+    where Data: RandomAccessCollection, Layout: _ScrollableLayout, Data.Element: View, Data.Index: Hashable {
+    var data: Data
+    var layout: Layout
+    @Environment(\._mosViewportRolagem) private var viewport
+
+    var body: some View {
+        let tamanho = viewport?.size ?? CGSize(width: 0, height: 0)
+        let indices = Array(data.indices)
+        var mapa: [AnyHashable: Data.Index] = [:]
+        for i in indices { mapa[AnyHashable(i)] = i }
+        var proxy = _ScrollableLayoutProxy(size: tamanho, visibleRect: CGRect(origin: .zero, size: tamanho),
+                                           ids: indices.map { AnyHashable($0) })
+        var estado = Layout.initialState()
+        layout.update(state: &estado, proxy: &proxy)
+        let retrato = _ScrollLayout(contentOffset: .zero, size: tamanho, visibleRect: proxy.visibleRect)
+        let itens = proxy.visibleItems.compactMap { item -> (_ScrollableLayoutItem, Data.Index)? in
+            mapa[item.id].map { (item, $0) }
+        }
+        let fim = estado
+        return ZStack(alignment: .topLeading) {
+            ForEach(itens.indices, id: \.self) { k in
+                let (item, i) = itens[k]
+                data[i]
+                    .modifier(layout.modifier(for: item, layout: retrato, state: fim))
+                    .frame(width: item.proposedSize.width, height: item.proposedSize.height)
+                    .position(item._centro)
+            }
+        }
+        .frame(width: max(proxy.contentSize.width, 0), height: max(proxy.contentSize.height, 0), alignment: .topLeading)
+    }
+}
+
+// MARK: _PagingView
+
+@available(macOS 10.15, *)
+public struct _PagingView<Views>: View where Views: RandomAccessCollection, Views.Element: View, Views.Index: Hashable {
+    public var views: Views
+    public var page: Binding<Views.Index>?
+    public var config: _PagingViewConfig
+    public var scrollViewConfig: _ScrollViewConfig
+
+    public init(config: _PagingViewConfig = _PagingViewConfig(), page: Binding<Views.Index>? = nil, views: Views) {
+        self.views = views
+        self.page = page
+        self.config = config
+        scrollViewConfig = _ScrollViewConfig()
+    }
+
+    public init(direction: _PagingViewConfig.Direction, page: Binding<Views.Index>? = nil, views: Views) {
+        self.init(config: _PagingViewConfig(direction: direction), page: page, views: views)
+    }
+
+    /// As páginas lado a lado (ou uma sobre a outra) numa rolagem, cada uma do tamanho do viewport menos as margens (ou
+    /// do `size` da configuração). A página da Binding é mostrada ao aparecer e quando a Binding muda.
+    public var body: some View {
+        let horizontal = config.direction == .horizontal
+        let indices = Array(views.indices)
+        return GeometryReader { g in
+            let comprimento = config.size ?? max(0, (horizontal ? g.size.width : g.size.height) - 2 * config.margin)
+            ScrollViewReader { leitor in
+                ScrollView(horizontal ? .horizontal : .vertical,
+                           showsIndicators: scrollViewConfig.showsHorizontalIndicator && scrollViewConfig.showsVerticalIndicator) {
+                    let pilha = ForEach(indices, id: \.self) { i in
+                        views[i]
+                            .frame(width: horizontal ? comprimento : g.size.width,
+                                   height: horizontal ? g.size.height : comprimento)
+                            .id(i)
+                    }
+                    if horizontal {
+                        HStack(spacing: config.spacing) { pilha }.padding(.horizontal, config.margin)
+                    } else {
+                        VStack(spacing: config.spacing) { pilha }.padding(.vertical, config.margin)
+                    }
+                }
+                .onAppear { if let p = page?.wrappedValue { leitor.scrollTo(p, anchor: horizontal ? .leading : .top) } }
+                .onChange(of: page?.wrappedValue) { p in
+                    if let p { leitor.scrollTo(p, anchor: horizontal ? .leading : .top) }
+                }
+            }
+        }
+    }
+}
+
+// MARK: _ScrollViewBoundsModifier
+
+/// Aplica ao conteúdo o modificador que a função monta com o viewport da rolagem que o contém (nil fora de uma).
+@available(macOS 11.0, *)
+@frozen public struct _ScrollViewBoundsModifier<Result>: ViewModifier, PrimitiveViewModifier, UnaryViewModifier
+    where Result: ViewModifier {
+    public var transform: (CGRect?) -> Result
+
+    @inlinable public init(transform: @escaping (CGRect?) -> Result) {
+        self.transform = transform
+    }
+
+    var _mosAux: _MOSLimitesRolagem<Result> { _MOSLimitesRolagem(transform: { _, r in transform(r) }) }
+
+    public static func _makeView(modifier: _GraphValue<_ScrollViewBoundsModifier<Result>>, inputs: _ViewInputs,
+                                 body: @escaping (_Graph, _ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
+        _MOSLimitesRolagem<Result>._makeView(modifier: modifier[\._mosAux], inputs: inputs, body: body)
+    }
+
+    public typealias Body = Never
+}
+
+/// Como o `_ScrollViewBoundsModifier`, com o tamanho do viewport (zero fora de uma rolagem) antes do retângulo.
+@available(macOS 12.0, *)
+@frozen public struct _ScrollViewBoundsModifier2<Result>: ViewModifier, PrimitiveViewModifier, UnaryViewModifier
+    where Result: ViewModifier {
+    public var transform: (CGSize, CGRect?) -> Result
+
+    @inlinable public init(transform: @escaping (CGSize, CGRect?) -> Result) {
+        self.transform = transform
+    }
+
+    var _mosAux: _MOSLimitesRolagem<Result> { _MOSLimitesRolagem(transform: transform) }
+
+    public static func _makeView(modifier: _GraphValue<_ScrollViewBoundsModifier2<Result>>, inputs: _ViewInputs,
+                                 body: @escaping (_Graph, _ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
+        _MOSLimitesRolagem<Result>._makeView(modifier: modifier[\._mosAux], inputs: inputs, body: body)
+    }
+
+    public typealias Body = Never
+}
+
+struct _MOSLimitesRolagem<Result: ViewModifier>: ViewModifier {
+    var transform: (CGSize, CGRect?) -> Result
+    @Environment(\._mosViewportRolagem) private var viewport
+
+    func body(content: Content) -> some View {
+        content.modifier(transform(viewport?.size ?? .zero, viewport))
+    }
+}

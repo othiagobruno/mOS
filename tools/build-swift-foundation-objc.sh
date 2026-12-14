@@ -349,17 +349,16 @@ PY
     # _FoundationInternationalizationData (as tabelas do CLDR em Swift, `package`) entram no próprio módulo Foundation,
     # como no Foundation do macOS: -D ICU liga os blocos `#if ICU` do Essentials e os do FI; o _FoundationICU é a API C
     # do ICU4C 74.2 de .tools/icu-dl (MOS_ICU_SRC) mais as extensões da Apple de userland/icu-apple, que a libicucore do
-    # mOS exporta (tools/build-icu.sh). MOS_FI liga a troca no overlay (os estilos feitos à mão ficam de fora). Por
-    # enquanto só com MOS_FI=1: as Extras do SwiftUI (userland/sdk/swift-objc/SwiftUI/Extras/FormatStyles.swift)
-    # ainda declaram Date.FormatStyle e os outros e colidem com os do FI. Quem compila contra este Foundation sabe que
-    # o FI entrou pela marca $objc/overlays/Foundation.fi (o build-swiftui-objc.py pode passar -D MOS_FI com ela).
-    # Sem MOS_FI=1, ou sem o fonte do ICU, o Foundation sai como antes, só com o Essentials.
+    # mOS exporta (tools/build-icu.sh). MOS_FI liga a troca no overlay (os estilos feitos à mão ficam de fora). Ligado
+    # por padrão. Quem compila contra este Foundation sabe que o FI entrou pela marca $objc/overlays/Foundation.fi (o
+    # build-swiftui-objc.py passa -D MOS_FI com ela e tira os estilos das Extras do SwiftUI). Com MOS_FI=0, ou sem o
+    # fonte do ICU, o Foundation sai como antes, só com o Essentials.
     # Fora do FI: KeyPathComparator, SortDescriptor e String+SortComparator (os do overlay do mOS têm a ponte com o
     # NSSortDescriptor/NSString que o upstream só traz no FOUNDATION_FRAMEWORK) e o Measurement do stub (o do mOS é o
     # de verdade; do stub fica o Measurement.FormatStyle).
     icusrc=${MOS_ICU_SRC:-$root/.tools/icu-dl/icu/source}
     fiflags=()
-    if [ "${MOS_FI:-0}" != 0 ] && [ -f "$icusrc/i18n/unicode/udat.h" ] && [ -d "$sfs/FoundationInternationalization" ]; then
+    if [ "${MOS_FI:-1}" != 0 ] && [ -f "$icusrc/i18n/unicode/udat.h" ] && [ -d "$sfs/FoundationInternationalization" ]; then
         fip="$objc/foundation-src/FoundationInternationalization"
         rm -rf "$fip"
         python3 - "$sfs/FoundationInternationalization" "$fip" << 'PY'
@@ -410,7 +409,7 @@ PY
         fiflags=(-D ICU -D MOS_FI -I "$root/userland/sdk/swift-objc/_FoundationICU" -Xcc "-I$icusrc/common" -Xcc "-I$icusrc/i18n"
                  -Xcc "-I$root/userland/icu-apple/include" -Xcc -DU_DISABLE_RENAMING=1 -Xcc -DU_SHOW_CPLUSPLUS_API=0)
     else
-        [ "${MOS_FI:-0}" != 0 ] && echo "aviso: Foundation sem o FoundationInternationalization (sem o fonte do ICU em $icusrc)" >&2
+        [ "${MOS_FI:-1}" != 0 ] && echo "aviso: Foundation sem o FoundationInternationalization (sem o fonte do ICU em $icusrc)" >&2
     fi
     mkdir -p "$objc/overlays"
     if [ ${#fiflags[@]} -gt 0 ]; then echo "$icusrc" > "$objc/overlays/Foundation.fi"; else rm -f "$objc/overlays/Foundation.fi"; fi
