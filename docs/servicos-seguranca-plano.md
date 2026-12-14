@@ -63,7 +63,7 @@ login items, CloudKit/iCloud sem crash. Cada item só vira ✅ com teste de host
 | 6 UserNotifications | ✅ (16 nov.); não executado em VM | `userland/tests-appkit/un_host.c` **49/49** sob ASan (gatilhos, calendário em hora local, Central, ações, persistência) |
 | 10 Login items | ✅ (16 nov.); painel Ajustes > Itens de Início da Camila (PR #437) | `tools/loginitemtest.c` 25/25, `tools/smlogintest.c` 16/16, `tools/smjobtest.c` 26/0; `init.c` com `zig -fsyntax-only` |
 | 12 Launch Services: lsregister e quarentena | ✅ (16 nov.); não executado em VM | `tools/lsregistertest.sh` **11/11**, `tools/gatekeepertest.c` **11/11** |
-| 4 Assinatura de código | 🟡 leitura, conferência, CMS e cadeia, linguagem de requisitos (14 dez.); falta os recursos selados um a um, `SecTask*` e `SecRequirementCopyString`; não executado em VM | `tools/seccodetest.sh` **108/108** em 5 binários; `tools/secreqtest.sh` **193/193** na linguagem (103 requisitos contra o `csreq`), **62/62** por binário assinado em 7 binários e **52/52** no ad hoc contra o `codesign -v -R`, **4/4** do SecTrust da cadeia em 7 binários contra o `security verify-cert` |
+| 4 Assinatura de código | 🟡 leitura, conferência, CMS e cadeia, linguagem de requisitos (14 dez.), recursos selados e `SecTask*` (rodada 5, 14 dez.); falta `SecRequirementCopyString` (stub em `chrome.c`) e o Gatekeeper do kernel usar o leitor; não executado em VM | `tools/seccodetest.sh` **108/108** em 5 binários; `tools/secreqtest.sh` **193/193** na linguagem (103 requisitos contra o `csreq`), **62/62** por binário assinado em 7 binários e **52/52** no ad hoc contra o `codesign -v -R`, **4/4** do SecTrust da cadeia em 7 binários contra o `security verify-cert`; `tools/secrestest.sh` **105/105** (35 bundles e binários x 3 modos) e **24/24** em 8 apps instalados contra o `SecStaticCodeCheckValidity`, **10/10** do `SecTask` em 5 assinaturas |
 | 9 Sparkle | a fazer | — |
 
 ## Fase 1 — o que entrou (15 nov.)
@@ -481,3 +481,97 @@ O que é stub ou não é conferido:
 - O designado implícito para cadeia que não é da Apple nem Developer ID (`certificate root = H"..."`) não foi medido.
 - `SecRequirementCopyString` continua o stub de `chrome.c`, fora desta frente. `SecTaskValidateForRequirement` e
   `SecTask*` não mudaram.
+
+## Rodada 5: recursos selados, SecTask e nome normalizado (14 dez.)
+
+O que entrou (commits 352596ad, 3d26cd01 e ace16a0f):
+
+- **Recursos selados** (`userland/libsystem/secres_core.inc`, novo, usado por `security.c`): o
+  `SecStaticCodeCheckValidity`/`SecCodeCheckValidity` agora confere o `_CodeSignature/CodeResources` arquivo por
+  arquivo, e não só o hash dele.
+  - Lê o plist em XML e em binário (`bplist00`), com um leitor próprio, e as regras `rules2` com um ERE próprio
+    (literais, `.`, classes, `^`, `$`, grupos com `|`, `*`, `+`, `?`). Sem `files2`, usa o formato antigo
+    (`files`/`rules`, SHA-1).
+  - Cada entrada de `files2` tem de bater. Arquivo ausente sem `optional`, hash diferente e link trocado dão
+    `errSecCSBadResource` (-67054). Código aninhado sem assinatura dá -67062. Com outro cdhash, dá
+    `errSecCSBadNestedCode` (-67021).
+  - O cdhash gravado vale para qualquer fatia, porque o `codesign` grava o da fatia da máquina que assinou: um app
+    assinado num Mac arm64 tem o cdhash arm64. Se nenhuma fatia bate, vale o `requirement` gravado ao lado,
+    avaliado pelo `secreq_core.inc`.
+  - Um arquivo no disco que não está selado e cuja regra de maior peso não é `omit` também dá -67054 ("file added").
+    Ficam fora: diretório vazio, o executável principal, `_CodeSignature/`, `_MASReceipt/` e o `CodeResources`
+    antigo da raiz. Um diretório de regra `nested` com extensão (`X.framework`) é um código, não se desce nele.
+  - `CodeResources` ausente ou mexido passa de -67054 para `errSecCSResourceDirectoryFailed` (-67023), como no
+    macOS.
+  - Os flags agora valem (antes eram ignorados):
+    - `kSecCSDoNotValidateExecutable` pula as páginas;
+    - `kSecCSDoNotValidateResources` pula os recursos e o hash do `CodeResources`;
+    - `kSecCSStrictValidate`/`kSecCSCheckNestedCode` conferem o código aninhado por inteiro, e o erro dele sobe
+      como está. Também exigem que cada fatia termine na assinatura, que o arquivo termine na última fatia e que o
+      enchimento entre as fatias seja zero (senão -67010), e que a raiz do `.app` só tenha `Contents` (senão
+      `errSecCSUnsealedAppRoot`, -67014).
+  - A base dos recursos é a pasta do executável (`X.app/Contents`, `X.framework/Versions/A`). O Info.plist do
+    framework vem de `Versions/A/Resources/Info.plist`, e antes o `security.c` só procurava `Contents/Info.plist`.
+  - `SecStaticCodeCheckValidityWithErrors`/`SecCodeCheckValidityWithErrors` devolvem um `CFError` do domínio
+    OSStatus quando falham. Antes devolviam `NULL`.
+- **SecTask** (`security.c`, `rs_task_status` em `secres_core.inc`):
+  - `SecTaskCopySigningIdentifier` dá o identificador da assinatura do executável: o do próprio processo, ou o de
+    `proc_pidpath` para a tarefa de outro pid. Sem assinatura, dá `NULL` sem erro.
+  - `SecTaskGetCodeSignStatus` monta o status do `csops` a partir da assinatura:
+    - `CS_SIGNED`, e `CS_VALID` quando as páginas no disco batem;
+    - os flags do CodeDirectory que o kernel repassa (hard, kill, restrict, library-validation, runtime,
+      linker-signed);
+    - `CS_GET_TASK_ALLOW` pelo entitlement;
+    - com o runtime endurecido, hard, kill, enforcement e forced-lv, como o macOS 26 dá.
+  - `SecTaskValidateForRequirement` avalia o requisito contra a assinatura do processo, sem os recursos. Satisfeito
+    dá 0, não satisfeito dá -67050, texto ruim dá -67052 e sem assinatura dá -67062.
+- **Nome normalizado do certificado** (`sc_name_normalize` em `seccert_core.inc`, usado por `seccert.c` e
+  `seccert_spi.c`):
+  - `SecCertificateCopyNormalizedIssuerSequence`/`SubjectSequence` normalizam o PrintableString como o macOS:
+    tiram os espaços das pontas, juntam os espaços repetidos e passam as letras para maiúsculas. Os outros tipos
+    (UTF8String, IA5String, T61String, BMPString) ficam como estão. Antes o DER saía sem mudança.
+  - `SecCertificateCopyNormalizedIssuerContent`/`SubjectContent` (a API pública) devolvem a mesma sequência, com o
+    cabeçalho, como o macOS. Antes devolviam o conteúdo sem o cabeçalho.
+  - `SecCertificateGetNormalizedIssuerContent`/`SubjectContent` (SPI) dão o conteúdo da sequência normalizada.
+  - `SecCertificateCopyIssuerSHA1Digest`/`SHA256Digest` passam a ser o hash do emissor como está, com o cabeçalho do
+    SEQUENCE. Antes era o hash do conteúdo, que não bate com o do macOS.
+  - `SecCertificateGetSubject`/`GetIssuer` (CSSM) continuam com o nome original, não o normalizado.
+
+Onde foi verificado (macOS 26 arm64, host; nada rodou na VM nem no QEMU):
+
+- `tools/secrestest.sh` (novo; o `tools/seccodetest.sh` chama, então entra no `tools/build.sh` sem mudar ele):
+  - **31/31** casos de unidade do ERE e do plist (XML com entidades, `data`, `real`, truncado);
+  - **105/105** contra o `SecStaticCodeCheckValidity` do host. São 35 caminhos em 3 modos (padrão,
+    `kSecCSDoNotValidateResources`, `kSecCSStrictValidate|kSecCSCheckNestedCode`): um `.app` ad hoc com recursos,
+    link, `.lproj`, executável auxiliar universal, dylib e framework aninhado com Info.plist binário, e 29 variantes
+    adulteradas, uma por regra, mais o framework e o auxiliar sozinhos, `/bin/ls` e `/usr/bin/true`;
+  - **24/24** nos 8 menores apps de `/Applications` (Developer ID e Mac App Store, com Sparkle e `_MASReceipt`)
+    nos 3 modos. Numa rodada à mão, com Slack, WhatsApp, Claude, ChatGPT e outros, deu **42/42** em 14 apps;
+  - **10/10** do `SecTask`: um programa que pergunta ao `SecTask` do macOS o próprio status e identificador,
+    assinado de 5 jeitos (só pelo linker, ad hoc, runtime, runtime com get-task-allow, library+kill+hard). Os bits
+    comparados são os da máscara `RS_CS_MASK`.
+  - Quatro mutações foram pegas. Ignorar o `omit` deu 24 falhas, ignorar o `optional` deu 2, inverter o peso das
+    regras deu 24 e tirar a expansão do runtime deu 1.
+- `tools/secnormtest.sh` (novo; o `tools/sighashtest.sh` chama): **156/156** certificados (4 gerados pelo `openssl`
+  e as 152 raízes do `SystemRootCertificates.keychain`) contra o Security.framework. Cada um compara as sequências
+  normalizadas, o `Get*Content` e os dois hashes do emissor. Uma mutação (sem maiúsculas) deu 98 falhas.
+- O `seccodetest.sh` (108/108) e o `secreqtest.sh` continuam passando depois da mudança em `seccode_core.inc`.
+- `security.c`, `seccert.c` e `seccert_spi.c` compilam com o `zig cc` freestanding em x86_64 e arm64, e todo símbolo
+  que eles importam existe no `build/libSystem.mos`. A parte em CF (os `rs_io` sobre `lstat`/`opendir`/`readlink`,
+  o `SecTask`, os embrulhos de `seccert*.c`) só foi compilada. Ela não foi executada.
+
+O que é stub, aproximado ou não foi feito:
+
+- `SecTaskGetCodeSignStatus` não dá os bits que dependem da política do kernel (`CS_DYLD_PLATFORM`, o `CS_KILL` que o
+  macOS arm64 põe em todo processo, `CS_DEBUGGED`, `CS_PLATFORM_*`). O kernel do mOS não impõe assinatura, então
+  `CS_VALID` quer dizer "as páginas no disco batem", e não "o kernel conferiu cada página carregada".
+- `SecTaskCopyTeamIdentifier` (`security_onda5.c`, da frente de cobertura) continua `NULL`. O certo é o time do
+  CodeDirectory, que o `sc_info.team` já tem. Fica o pedido à frente dona.
+- `SecTaskCopyValueForEntitlement` (`mach.c`, fora desta frente) continua com a política fixa do mOS, que dá JIT, rede
+  e get-task-allow a todos, e não lê os entitlements da assinatura.
+- Recursos: os nomes não são comparados em NFD (o macOS normaliza o Unicode dos nomes de arquivo). As regras com
+  `exclude` só pulam a subárvore. Os links que apontam para fora do bundle não são recusados em modo strict.
+- `SecRequirementCopyString` continua o stub de `chrome.c`, fora desta frente.
+- Não rodou: o build completo, a imagem e o QEMU. Nenhum app do corpus foi aberto com estas mudanças, e o Sparkle (fase
+  9), que é quem mais pede esta validação, não foi exercitado.
+
