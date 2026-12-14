@@ -102,7 +102,6 @@ identifier a or (identifier b or identifier c)
 anchor apple generic and certificate leaf[field.1.2.840.113635.100.6.1.9] exists or anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] exists
 platform = 1
 platform 3
-notarized
 legacy
 true
 false
@@ -170,7 +169,6 @@ certificate 1[field.1.2.840.113635.100.6.2.1] exists
 certificate leaf[policy.1.2.840.113635.100.5.1] exists
 certificate leaf[policy.1.2.3.4] exists
 platform = 0
-notarized
 legacy
 always
 never

@@ -89,7 +89,7 @@ static void traffic_center(window_t *w, int i, float *cx, float *cy) {
 /* botão de mostrar/ocultar a barra lateral (janelas unificadas que têm barra lateral) */
 static bool sidebar_panel(window_t *w, rect_t *r);
 static bool toggle_center(window_t *w, float *cx, float *cy) {
-    if (!unified(w) || (!w->sidebar_w && !w->sidebar_saved)) return false;
+    if (!unified(w) || (w->flags & WIN_OWN_SIDEBAR_BTN) || (!w->sidebar_w && !w->sidebar_saved)) return false;
     *cy = HEADER_CY + tab_h(w);
     rect_t sp;
     if (w->sidebar_w && sidebar_panel(w, &sp)) *cx = sp.x + sp.w - 26;   /* canto superior direito da barra */

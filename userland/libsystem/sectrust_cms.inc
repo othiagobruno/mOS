@@ -16,11 +16,26 @@
 enum { CMS_OK = 0, CMS_E_PARSE, CMS_E_NOSIGNER, CMS_E_DIGEST, CMS_E_SIG, CMS_E_CHAIN, CMS_E_UNSUPPORTED };
 #define CMS_MAX_CERTS 16
 
-static const u8 *cms_tlv(const u8 *p, const u8 *end, u8 *tag, u32 *n, const u8 **next) {
-    if (!p || end - p < 2) return 0;
+/* um TLV em DER ou em BER (o codesign grava o envelope do CMS com comprimento indefinido, 0x80 ... 00 00) */
+static const u8 *cms_tlv_d(const u8 *p, const u8 *end, u8 *tag, u32 *n, const u8 **next, int depth) {
+    if (!p || end - p < 2 || depth > 32) return 0;
     *tag = p[0];
     u32 l = p[1];
     p += 2;
+    if (l == 0x80) {
+        if (!(*tag & 0x20)) return 0;                       /* só construído pode ser indefinido */
+        const u8 *q = p;
+        for (;;) {
+            if (end - q < 2) return 0;
+            if (q[0] == 0 && q[1] == 0) break;
+            u8 t; u32 m; const u8 *nx;
+            if (!cms_tlv_d(q, end, &t, &m, &nx, depth + 1)) return 0;
+            q = nx;
+        }
+        *n = (u32)(q - p);
+        if (next) *next = q + 2;
+        return p;
+    }
     if (l & 0x80) {
         u32 k = l & 0x7f;
         if (k == 0 || k > 4 || (u32)(end - p) < k) return 0;
@@ -31,6 +46,9 @@ static const u8 *cms_tlv(const u8 *p, const u8 *end, u8 *tag, u32 *n, const u8 *
     *n = l;
     if (next) *next = p + l;
     return p;
+}
+static const u8 *cms_tlv(const u8 *p, const u8 *end, u8 *tag, u32 *n, const u8 **next) {
+    return cms_tlv_d(p, end, tag, n, next, 0);
 }
 
 static int cms_oid_eq(const u8 *p, u32 n, const u8 *oid, u32 on) { return n == on && !memcmp(p, oid, on); }

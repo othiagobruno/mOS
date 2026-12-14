@@ -1221,7 +1221,7 @@ static void translate(box_t *b, int dx, int dy) {
             f->x += dx; f->y += dy; f->base += dy;
             if (f->atom) translate(f->atom, dx, dy);
         }
-        for (int i = 0; i < b->nlines; i++) b->lines[i].y += dy;
+        for (int i = 0; i < b->nlines; i++) { b->lines[i].y += dy; b->lines[i].base += dy; }
     }
     for (box_t *c = b->first; c; c = c->next) translate(c, dx, dy);
 }
@@ -1297,7 +1297,7 @@ static void place_float(lay_t *L, box_t *c, int y, int cx, int cw) {
         if (ny <= fy) break;
         fy = ny;
     }
-    translate(c, fx + ml - c->x, fy + mt - c->y);
+    translate(c, fx - cx, fy - y);   /* a partir da origem do layout: preserva o deslocamento de position: relative */
     fl_push(L, fx, fy, mw, mh, c->flt);
 }
 
@@ -1328,6 +1328,70 @@ static void line_band(lctx2_t *C) {
     C->W = rx - lx;
 }
 
+/* baseline de uma caixa em bloco: a da última linha com conteúdo, em fluxo (CSS 2.1, 10.8.1); INT_MIN = nenhuma */
+#define NO_BASE (-0x7fffffff)
+static int last_line_base(box_t *b) {
+    if (b->kind == B_LINES) {
+        for (int i = b->nlines - 1; i >= 0; i--) if (b->lines[i].n > 0) return b->lines[i].base;
+        return NO_BASE;
+    }
+    if (b->kind == B_REPLACED || b->kind == B_TABLE || (b->st && b->st->clip_overflow && b->parent)) return NO_BASE;
+    int r = NO_BASE;
+    for (box_t *c = b->first; c; c = c->next) {
+        if (c->abspos || c->flt) continue;
+        int v = last_line_base(c);
+        if (v != NO_BASE) r = v;
+    }
+    return r;
+}
+
+static int first_line_base(box_t *b) {
+    if (b->kind == B_LINES) {
+        for (int i = 0; i < b->nlines; i++) if (b->lines[i].n > 0) return b->lines[i].base;
+        return NO_BASE;
+    }
+    if (b->kind == B_REPLACED || b->kind == B_TABLE) return NO_BASE;
+    for (box_t *c = b->first; c; c = c->next) {
+        if (c->abspos || c->flt) continue;
+        int v = first_line_base(c);
+        if (v != NO_BASE) return v;
+    }
+    return NO_BASE;
+}
+
+/* distância do topo da caixa de margem do atômico até a baseline dele; o inline-block com overflow visível
+   e linhas dentro usa a última linha; os outros, a borda de baixo da margem */
+static int atom_ascent(box_t *a) {
+    int ah = a->h + (int)a->m[0] + (int)a->m[2];
+    if (a->kind == B_REPLACED || !a->st || a->st->clip_overflow || a->st->display != D_INLINE_BLOCK) return ah;
+    int v = NO_BASE;
+    if ((a->st->flex || a->st->grid) && a->kind == B_BLOCK) {
+        /* contêiner flex/grid: a primeira baseline do item que alinha por baseline, senão do primeiro item */
+        box_t *pick = NULL, *first = NULL;
+        for (box_t *c = a->first; c; c = c->next) {
+            if (c->abspos) continue;
+            if (!first) { first = pick = c; }
+            /* só a primeira linha flex: itens que começam antes do fim do primeiro (eixo cruzado) */
+            else if (a->st->flex && !a->st->flex_col && c->y >= first->y + first->h) break;
+            int as = c->st && c->st->align_self ? c->st->align_self : a->st->align_items;
+            if (as == FA_BASELINE) { pick = c; break; }
+        }
+        if (pick) {
+            v = first_line_base(pick);   /* sem linha: fica a borda de baixo da margem do contêiner */
+        }
+        if (v == NO_BASE) return ah;
+        return v - a->y + (int)a->m[0];
+    }
+    for (box_t *c = a->first; c; c = c->next) {
+        if (c->abspos || c->flt) continue;
+        int w = last_line_base(c);
+        if (w != NO_BASE) v = w;
+    }
+    if (a->kind == B_LINES) v = last_line_base(a);
+    if (v == NO_BASE) return ah;
+    return v - a->y + (int)a->m[0];
+}
+
 static void finish_line(lctx2_t *C) {
     lay_t *L = C->L;
     int above = 0, below = 0, tbmax = 0;
@@ -1341,7 +1405,8 @@ static void finish_line(lctx2_t *C) {
         if (f->atom) {
             box_t *a = f->atom;
             int ah = a->h + (int)a->m[0] + (int)a->m[2];
-            int up = ah, dn = 0;
+            int up = atom_ascent(a), dn = ah - up;
+            if (dn < 0) dn = 0;
             if (a->st->valign == VA_MIDDLE) { int xh = (int)(f->st ? f->st->size * 0.3f : 5); up = ah / 2 + xh; dn = ah - up; if (dn < 0) { dn = 0; } }
             else if (a->st->valign == VA_TOP || a->st->valign == VA_BOTTOM) { tbmax = MAX(tbmax, ah); continue; }   /* depois, com a linha pronta */
             else if (a->st->valign == VA_TEXT_TOP) { up = MIN(ah, C->sasc); dn = ah - up; }
@@ -1374,7 +1439,7 @@ static void finish_line(lctx2_t *C) {
         if (f->atom) {
             box_t *a = f->atom;
             int ah = a->h + (int)a->m[0] + (int)a->m[2];
-            int top = base - ah;
+            int top = base - atom_ascent(a);
             if (a->st->valign == VA_MIDDLE) { int xh = (int)(f->st ? f->st->size * 0.3f : 5); top = base - (ah / 2 + xh); }
             else if (a->st->valign == VA_TOP || a->st->valign == VA_TEXT_TOP) top = C->y;
             else if (a->st->valign == VA_BOTTOM) top = C->y + lh - ah;
@@ -1392,7 +1457,7 @@ static void finish_line(lctx2_t *C) {
         f->h = A + D;
     }
     line_t *ln = push_line(L);
-    if (ln) { ln->y = C->y; ln->h = lh; ln->first = C->lf - C->fs; ln->n = L->nf - C->lf; }
+    if (ln) { ln->y = C->y; ln->h = lh; ln->first = C->lf - C->fs; ln->n = L->nf - C->lf; ln->base = base; }
     C->y += lh;
     C->lf = L->nf;
     C->lx = 0;

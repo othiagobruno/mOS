@@ -149,19 +149,20 @@ static int modo_eval(int argc, char **argv) {
         u8 *cd = malloc(o.cd0len);
         memcpy(cd, o.cd0, o.cd0len);
         cd[o.cd0len / 2] ^= 1;
-        u32 nc2;
-        CHECK(cms_verify(o.cms, o.cmslen, cd, o.cd0len, chain, lens, CMS_MAX_CERTS, &nc2) == CMS_E_DIGEST,
+        u32 nc2, lens2[CMS_MAX_CERTS];
+        const u8 *chain2[CMS_MAX_CERTS];
+        CHECK(cms_verify(o.cms, o.cmslen, cd, o.cd0len, chain2, lens2, CMS_MAX_CERTS, &nc2) == CMS_E_DIGEST,
               "%s: CodeDirectory adulterado não reprovou", bin);
         free(cd);
-        /* um dígito do signingTime (atributo assinado): a assinatura do SignerInfo tem de reprovar */
-        static const u8 st[] = {0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x05};
+        /* o OID do contentType (atributo assinado; todo SignerInfo do codesign tem): a assinatura tem de reprovar */
+        static const u8 st[] = {0x06, 0x09, 0x2a, 0x86, 0x48, 0x86, 0xf7, 0x0d, 0x01, 0x09, 0x03, 0x31, 0x0b, 0x06, 0x09};
         u8 *cm = malloc(o.cmslen);
         memcpy(cm, o.cms, o.cmslen);
         int achou = 0;
         for (u32 i = 0; i + sizeof st + 8 < o.cmslen; i++)
-            if (!memcmp(cm + i, st, sizeof st)) { cm[i + sizeof st + 6] ^= 1; achou = 1; break; }
-        CHECK(achou, "%s: signingTime não achado no CMS", bin);
-        CHECK(cms_verify(cm, o.cmslen, o.cd0, o.cd0len, chain, lens, CMS_MAX_CERTS, &nc2) == CMS_E_SIG,
+            if (!memcmp(cm + i, st, sizeof st)) { cm[i + sizeof st + 8] ^= 1; achou = 1; break; }
+        CHECK(achou, "%s: contentType não achado no CMS", bin);
+        CHECK(cms_verify(cm, o.cmslen, o.cd0, o.cd0len, chain2, lens2, CMS_MAX_CERTS, &nc2) == CMS_E_SIG,
               "%s: atributo assinado adulterado não reprovou", bin);
         /* um dígito da validade da folha: a assinatura do intermediário sobre ela tem de reprovar */
         memcpy(cm, o.cms, o.cmslen);
@@ -170,7 +171,7 @@ static int modo_eval(int argc, char **argv) {
         for (u32 i = off; i + 15 < off + lens[0]; i++)
             if (cm[i] == 0x17 && cm[i + 1] == 0x0d && cm[i + 14] == 'Z') { cm[i + 13] ^= 1; achou = 1; break; }
         CHECK(achou, "%s: validade da folha não achada", bin);
-        CHECK(cms_verify(cm, o.cmslen, o.cd0, o.cd0len, chain, lens, CMS_MAX_CERTS, &nc2) == CMS_E_CHAIN,
+        CHECK(cms_verify(cm, o.cmslen, o.cd0, o.cd0len, chain2, lens2, CMS_MAX_CERTS, &nc2) == CMS_E_CHAIN,
               "%s: folha adulterada não reprovou a cadeia", bin);
         free(cm);
         cr = cms_verify(o.cms, o.cmslen, o.cd0, o.cd0len, chain, lens, CMS_MAX_CERTS, &nc);

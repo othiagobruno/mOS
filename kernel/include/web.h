@@ -255,7 +255,7 @@ typedef struct frag {
     u32 bg;
 } frag_t;
 
-typedef struct line { int y, h, first, n; } line_t;
+typedef struct line { int y, h, first, n, base; } line_t;   /* base: y da baseline da linha */
 
 typedef struct box {
     u8 kind, inline_block, has_minmax, is_anon;
