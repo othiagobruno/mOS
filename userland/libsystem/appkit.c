@@ -1473,6 +1473,7 @@ static void st_set_orient(id self, SEL c, i64 o) { (void)c; vs(self)->orientatio
 static void st_set_spacing(id self, SEL c, double sp) { (void)c; vs(self)->spacing = sp; mark(self); }
 static id iv_init_frame(id self, SEL c, NSRect f) { v_init_frame(self, c, f); vs(self)->kind = K_IMAGE; return self; }
 
+static NSSize stack_content_size(id v);
 static NSSize v_intrinsic(id self, SEL c) {
     (void)c;
     vstate_t *s = vs(self);
@@ -1501,6 +1502,7 @@ static NSSize v_intrinsic(id self, SEL c) {
             if (lines > 1 || t.w + pad > s->tf_pref_w) { z.w = s->tf_pref_w; z.h = lines * lh + (s->bezeled ? 6 : 1); }
         }
     } else if (s->kind == K_SLIDER) { z.w = 160; z.h = 22; }
+    else if (s->kind == K_STACK) z = stack_content_size(self);
     return z;
 }
 
@@ -1508,13 +1510,46 @@ static NSSize v_intrinsic(id self, SEL c) {
  * distribution: -1 GravityAreas (empacota no início), 0 Fill (a de menor hugging absorve a sobra), 1 FillEqually,
  * 2 FillProportionally, 3 EqualSpacing, 4 EqualCentering. alignment no eixo cruzado: Top 3 / Bottom 4 / CenterY 10 /
  * Height 8 (horizontal); Leading 5, Left 1 / Trailing 6, Right 2 / CenterX 9 / Width 7 (vertical). */
-static void layout_stack(id v) {
+/* as views arrumadas visíveis (detachesHiddenViews) */
+static int stack_views(id v, id *views) {
     vstate_t *s = vs(v);
-    id views[256];
     int n = 0;
     id l = st_list(v, NO);
     if (l) { u64 c = MSG0(u64, l, "count"); for (u64 i = 0; i < c && n < 256; i++) { id x = MSG(id, l, "objectAtIndex:", i); if (vs(x)->superview == v && !vs(x)->hidden) views[n++] = x; } }
     else for (u32 i = 0; i < s->nsub && n < 256; i++) if (!vs(s->sub[i])->hidden) views[n++] = s->sub[i];
+    return n;
+}
+/* tamanho de uma view arrumada: o intrínseco quando existe (a view arrumada não usa o frame), senão o frame */
+static NSSize stack_item_size(id x) {
+    NSSize z = MSG0(NSSize, x, "intrinsicContentSize"), f = vs(x)->frame.s;
+    if (z.w < 0) z.w = f.w;
+    if (z.h < 0) z.h = f.h;
+    return z;
+}
+/* intrinsicContentSize do NSStackView: soma no eixo com o espaçamento, máximo no eixo cruzado, mais as margens.
+ * No Cocoa isso sai das restrições internas que o stack cria entre as views arrumadas. */
+static NSSize stack_content_size(id v) {
+    vstate_t *s = vs(v);
+    id views[256];
+    int n = stack_views(v, views);
+    BOOL hz = s->orientation == 0;
+    double along = 0, cross = 0;
+    for (int i = 0; i < n; i++) {
+        NSSize z = stack_item_size(views[i]);
+        along += hz ? z.w : z.h;
+        double c = hz ? z.h : z.w;
+        if (c > cross) cross = c;
+    }
+    if (n > 1) along += s->spacing * (n - 1);
+    NSSize r;
+    r.w = (hz ? along : cross) + s->st_ins[1] + s->st_ins[3];
+    r.h = (hz ? cross : along) + s->st_ins[0] + s->st_ins[2];
+    return r;
+}
+static void layout_stack(id v) {
+    vstate_t *s = vs(v);
+    id views[256];
+    int n = stack_views(v, views);
     if (!n) return;
     BOOL hz = s->orientation == 0;
     double top = s->st_ins[0], left = s->st_ins[1], bottom = s->st_ins[2], right = s->st_ins[3];
@@ -1522,12 +1557,9 @@ static void layout_stack(id v) {
     double avail = hz ? W - left - right : H - top - bottom, cross_avail = hz ? H - top - bottom : W - left - right;
     double m[256], cr[256], sum = 0;
     for (int i = 0; i < n; i++) {
-        vstate_t *cs = vs(views[i]);
-        NSSize z = v_intrinsic(views[i], 0);
-        if (z.w > 0 && cs->frame.s.w <= 0) cs->frame.s.w = z.w;
-        if (z.h > 0 && cs->frame.s.h <= 0) cs->frame.s.h = z.h;
-        m[i] = hz ? cs->frame.s.w : cs->frame.s.h;
-        cr[i] = hz ? cs->frame.s.h : cs->frame.s.w;
+        NSSize z = stack_item_size(views[i]);
+        m[i] = hz ? z.w : z.h;
+        cr[i] = hz ? z.h : z.w;
         sum += m[i];
     }
     int dist = s->st_dist ? s->st_dist - 1 : -1;
@@ -5916,7 +5948,7 @@ static id v_margins(id self, SEL c) {
     return guide_pinned(self, 20);
 }
 /* ---- resolvedor (eixos horizontal e vertical independentes) */
-typedef struct { id v; double x, y, w, h; BOOL hdone, vdone; double hs[4], vsl[4]; u8 hset[4], vset[4]; int depth; } lv_t;
+typedef struct { id v; double x, y, w, h; BOOL hdone, vdone; BOOL tamic; int var; double boff; int depth; } lv_t;   /* var: x, y, w, h no resolvedor */
 static lv_t *lv;
 static u32 nlv, caplv;
 static double lw_w, lw_h;        /* conteúdo da janela em resolução */
@@ -5924,11 +5956,12 @@ static id lw_content;
 
 static lv_t *lv_find(id v) { for (u32 i = 0; i < nlv; i++) if (lv[i].v == v) return &lv[i]; return 0; }
 static void lv_add(id v) {
-    if (!is_view(v) || !vs(v)->no_tamic || v == lw_content || lv_find(v)) return;
+    if (!is_view(v) || lv_find(v)) return;
     if (nlv == caplv) { caplv = caplv ? caplv * 2 : 32; lv = realloc(lv, caplv * sizeof *lv); }
     lv_t *e = &lv[nlv++];
     memset(e, 0, sizeof *e);
     e->v = v;
+    e->tamic = !vs(v)->no_tamic && !is_guide(v);
     for (id p = vs(v)->superview; p; p = vs(p)->superview) e->depth++;
 }
 /* posição absoluta (da janela, y para baixo) e tamanho de uma view num eixo, se já conhecidos */
@@ -5950,84 +5983,10 @@ static BOOL get_axis(id v, BOOL h, double *pos, double *size) {
     else { *pos = is_flipped(s->superview) ? pp + s->frame.o.y : pp + ps - s->frame.o.y - s->frame.s.h; *size = s->frame.s.h; }
     return YES;
 }
-static BOOL axis_h(int a) { return a == LA_LEFT || a == LA_RIGHT || a == LA_LEADING || a == LA_TRAILING || a == LA_WIDTH || a == LA_CX; }
-static int slot_of(int a) {
-    switch (a) {
-    case LA_LEFT: case LA_LEADING: case LA_TOP: case LA_FIRSTBASE: return 0;
-    case LA_RIGHT: case LA_TRAILING: case LA_BOTTOM: case LA_LASTBASE: return 1;
-    case LA_CX: case LA_CY: return 2;
-    default: return 3;
-    }
-}
 static double baseline_off(id v) {   /* distância do fundo da view até a linha de base do texto */
     vstate_t *s = vs(v);
     if (s->kind != K_TEXT && s->kind != K_BUTTON) return 0;
     return s->frame.s.h > 0 ? s->frame.s.h * 0.25 : 4;
-}
-static double attr_val(id v, int a, double pos, double size) {
-    switch (slot_of(a)) {
-    case 0: return a == LA_FIRSTBASE ? pos + size - baseline_off(v) : pos;
-    case 1: return a == LA_LASTBASE ? pos + size - baseline_off(v) : pos + size;
-    case 2: return pos + size / 2;
-    default: return size;
-    }
-}
-static BOOL get_attr(id v, int a, double *out) {
-    double p, s;
-    if (!get_axis(v, axis_h(a), &p, &s)) return NO;
-    *out = attr_val(v, a, p, s);
-    return YES;
-}
-static BOOL put_slot(lv_t *e, int a, double val) {
-    BOOL h = axis_h(a);
-    int sl = slot_of(a);
-    u8 *set = h ? e->hset : e->vset;
-    double *sv = h ? e->hs : e->vsl;
-    if (h ? e->hdone : e->vdone) return NO;
-    if (a == LA_LASTBASE || a == LA_FIRSTBASE) { sl = 1; val += baseline_off(e->v); }   /* guarda como fundo */
-    if (set[sl]) return NO;
-    set[sl] = 1;
-    sv[sl] = val;
-    return YES;
-}
-/* resolve um eixo a partir de 2 dos 4 valores (início, fim, centro, tamanho) */
-static BOOL solve_axis(const u8 *set, const double *v, double *pos, double *size) {
-    if (set[3]) {
-        *size = v[3];
-        if (set[0]) *pos = v[0];
-        else if (set[1]) *pos = v[1] - v[3];
-        else if (set[2]) *pos = v[2] - v[3] / 2;
-        else return NO;
-        return YES;
-    }
-    if (set[0] && set[1]) { *pos = v[0]; *size = v[1] - v[0]; return YES; }
-    if (set[0] && set[2]) { *pos = v[0]; *size = 2 * (v[2] - v[0]); return YES; }
-    if (set[1] && set[2]) { *size = 2 * (v[1] - v[2]); *pos = v[1] - *size; return YES; }
-    return NO;
-}
-static BOOL try_done(lv_t *e) {
-    BOOL any = NO;
-    double p, s;
-    if (!e->hdone && solve_axis(e->hset, e->hs, &p, &s)) { e->x = p; e->w = s < 0 ? 0 : s; e->hdone = YES; any = YES; }
-    if (!e->vdone && solve_axis(e->vset, e->vsl, &p, &s)) { e->y = p; e->h = s < 0 ? 0 : s; e->vdone = YES; any = YES; }
-    return any;
-}
-static BOOL propagate(BOOL optional) {
-    BOOL any = NO;
-    for (u32 i = 0; i < nlc; i++) {
-        lc_t *s = lc(lcs[i]);
-        if (s->rel != 0 || (optional ? s->prio >= 1000 : s->prio < 1000)) continue;
-        lv_t *ea = lv_find(s->a), *eb = s->b ? lv_find(s->b) : 0;
-        double v;
-        if (ea) {
-            if (!s->b) { if (put_slot(ea, s->aa, s->k)) any = YES; }
-            else if (get_attr(s->b, s->ba, &v) && put_slot(ea, s->aa, s->mult * v + s->k)) any = YES;
-        }
-        if (eb && s->mult != 0 && get_attr(s->a, s->aa, &v))
-            if (put_slot(eb, s->ba, (v - s->k) / s->mult)) any = YES;
-    }
-    for (u32 i = 0; i < nlv; i++) if (try_done(&lv[i])) any = YES;
-    return any;
 }
 static float pri_get(float v, float def) { return v == 0 ? def : v; }
 static void v_set_hug(id self, SEL c, float p, i64 o) {
@@ -6044,118 +6003,196 @@ static void v_set_cr(id self, SEL c, float p, i64 o) {
     layout_dirty = YES;
 }
 static float v_cr(id self, SEL c, i64 o) { (void)c; vstate_t *s = vs(self); return pri_get(o == 1 ? s->cr_v : s->cr_h, 750); }
-static int nset(const u8 *s) { return s[0] + s[1] + s[2] + s[3]; }
-/* sem informação suficiente: completa UM eixo de UMA view (o menos restrito) e volta a propagar */
-static BOOL fallback(BOOL positions) {
-    lv_t *best = 0;
-    BOOL best_h = NO;
-    int best_n = 99;
-    for (u32 i = 0; i < nlv; i++) {
-        lv_t *e = &lv[i];
-        for (int ax = 0; ax < 2; ax++) {
-            BOOL h = ax == 0;
-            if (h ? e->hdone : e->vdone) continue;
-            const u8 *set = h ? e->hset : e->vset;
-            if (!positions && set[3]) continue;                       /* já tem tamanho: falta posição */
-            if (positions) { double pp, ps; if (!vs(e->v)->superview || !get_axis(vs(e->v)->superview, h, &pp, &ps)) continue; }
-            int n = nset(set) * 4 + (positions ? 0 : e->depth == 0);
-            if (!positions) {   /* views sem tamanho intrínseco (scroll views, containers) ficam por último */
-                NSSize z = MSG0(NSSize, e->v, "intrinsicContentSize");
-                if ((h ? z.w : z.h) <= 0) n += 100;
-            }
-            if (n < best_n) { best_n = n; best = e; best_h = h; }
-        }
-    }
-    if (!best) return NO;
-    vstate_t *s = vs(best->v);
-    u8 *set = best_h ? best->hset : best->vset;
-    double *sv = best_h ? best->hs : best->vsl;
-    if (!positions) {
-        NSSize z = MSG0(NSSize, best->v, "intrinsicContentSize");
-        double iz = best_h ? z.w : z.h, fz = best_h ? s->frame.s.w : s->frame.s.h;
-        float hugp = MSG(float, best->v, "contentHuggingPriorityForOrientation:", (i64)(best_h ? 0 : 1));
-        set[3] = 1;
-        /* hugging alto fica no tamanho intrínseco; hugging baixo preserva o frame se ele já for maior */
-        sv[3] = iz > 0 ? iz : fz;
-        if (hugp < 500 && fz > sv[3]) sv[3] = fz;
-        if (hugp >= 750 && iz > 0) sv[3] = iz;
-        /* se já havia dois valores (ex.: início e centro), o tamanho manda e o centro sai */
-        if (set[0] && (set[1] || set[2])) set[1] = set[2] = 0;
-        else if (set[1] && set[2]) set[2] = 0;
-    } else {
-        double pp, ps;
-        get_axis(s->superview, best_h, &pp, &ps);
-        double size = set[3] ? sv[3] : best_h ? s->frame.s.w : s->frame.s.h;
-        set[0] = 1;
-        sv[0] = best_h ? pp + s->frame.o.x : is_flipped(s->superview) ? pp + s->frame.o.y : pp + ps - s->frame.o.y - size;
-        set[1] = set[2] = 0;
-        if (!set[3]) { set[3] = 1; sv[3] = size; }
-    }
-    try_done(best);
-    return YES;
-}
-static void apply_inequalities(void) {
-    for (int pass = 0; pass < 3; pass++)
-        for (u32 i = 0; i < nlc; i++) {
-            lc_t *s = lc(lcs[i]);
-            if (s->rel == 0) continue;
-            lv_t *e = lv_find(s->a);
-            BOOL h = axis_h(s->aa);
-            if (!e || !(h ? e->hdone : e->vdone)) continue;
-            double target = s->k, v;
-            if (s->b) { if (!get_attr(s->b, s->ba, &v)) continue; target = s->mult * v + s->k; }
-            double cur = attr_val(e->v, s->aa, h ? e->x : e->y, h ? e->w : e->h);
-            if (!(s->rel > 0 ? cur < target - 0.01 : cur > target + 0.01)) continue;
-            double d = target - cur;
-            double *pos = h ? &e->x : &e->y, *size = h ? &e->w : &e->h;
-            const u8 *set = h ? e->hset : e->vset;
-            switch (slot_of(s->aa)) {
-            case 3: if (set[1] && !set[0]) *pos -= d; else if (set[2] && !set[0]) *pos -= d / 2; *size = target; break;
-            case 0: if (set[1]) *size -= d; *pos += d; break;        /* fim preso: encolhe */
-            case 1: if (set[0]) *size += d; else *pos += d; break;
-            case 2: *pos += d; break;
-            }
-            if (*size < 0) *size = 0;
-            {
-                NSSize z = MSG0(NSSize, e->v, "intrinsicContentSize");
-                double iz = h ? z.w : z.h;
-                float cr = MSG(float, e->v, "contentCompressionResistancePriorityForOrientation:", (i64)(h ? 0 : 1));
-                if (cr >= 750 && iz > 0 && *size < iz && s->prio < cr) *size = iz;
-            }
-        }
-}
 static int lv_depth_cmp(const void *a, const void *b) { return ((const lv_t *)a)->depth - ((const lv_t *)b)->depth; }
+/* motor: appkit_layout_simplex.c (Cassowary) */
+typedef struct lsx_solver lsx_solver;
+lsx_solver *lsx_new(void);
+void lsx_free(lsx_solver *s);
+int lsx_new_var(lsx_solver *s);
+void lsx_add(lsx_solver *s, const int *vars, const double *coefs, int n, double constant, int rel, double weight);
+double lsx_value(lsx_solver *s, int var);
+/* pesos: a prioridade do Cocoa vira peso na função objetivo; cada 125 pontos de prioridade valem 10x, então uma
+ * restrição @750 (resistência à compressão) pesa 10.000 vezes uma @250 (hugging). Obrigatória (1000) = 1e7. A âncora
+ * no frame atual (só para o que ficou ambíguo) pesa menos que qualquer prioridade. */
+#define AL_REQ 1e7
+#define AL_STAY 1e-4
+static double al_weight(float prio) {
+    if (prio >= 1000) return AL_REQ;
+    if (prio < 1) prio = 1;
+    return __builtin_exp2((prio - 250) / 125.0 * 3.321928094887362);   /* 10^((p-250)/125) */
+}
+/* posição absoluta atual (da janela, y para baixo) pelos frames: ponto de partida e âncora fraca */
+static void abs_frame(id v, double *x, double *y, double *w, double *h) {
+    vstate_t *s = vs(v);
+    *w = s->frame.s.w; *h = s->frame.s.h;
+    if (v == lw_content || !s->superview) { *x = 0; *y = 0; return; }
+    double px, py, pw, ph;
+    abs_frame(s->superview, &px, &py, &pw, &ph);
+    *x = px + s->frame.o.x;
+    *y = is_flipped(s->superview) ? py + s->frame.o.y : py + ph - s->frame.o.y - s->frame.s.h;
+}
+/* termos lineares de um atributo: (x, y, w, h) da view; devolve a constante */
+static double al_terms(lv_t *e, int a, int *vars, double *coefs, int *n, double m) {
+    int x = e->var, y = e->var + 1, w = e->var + 2, h = e->var + 3;
+#define T(v, c) do { vars[*n] = (v); coefs[*n] = (c) * m; (*n)++; } while (0)
+    switch (a) {
+    case LA_LEFT: case LA_LEADING: T(x, 1); return 0;
+    case LA_RIGHT: case LA_TRAILING: T(x, 1); T(w, 1); return 0;
+    case LA_CX: T(x, 1); T(w, 0.5); return 0;
+    case LA_WIDTH: T(w, 1); return 0;
+    case LA_TOP: T(y, 1); return 0;
+    case LA_BOTTOM: T(y, 1); T(h, 1); return 0;
+    case LA_CY: T(y, 1); T(h, 0.5); return 0;
+    case LA_HEIGHT: T(h, 1); return 0;
+    case LA_FIRSTBASE: case LA_LASTBASE: T(y, 1); T(h, 1); return -e->boff * m;
+    }
+#undef T
+    return 0;
+}
+/* cache: o sistema só é resolvido de novo quando a entrada muda (restrições, frames presos, tamanhos intrínsecos) */
+static struct { id w; u64 sig; } al_cache[16];
+static u64 al_sig;
+static void al_mix(const void *p, u32 n) { const u8 *b = p; for (u32 i = 0; i < n; i++) { al_sig ^= b[i]; al_sig *= 0x100000001b3ull; } }
+/* as restrições vão para um buffer; o resolvedor só é montado se a assinatura mudou */
+typedef struct { int n, rel; int vars[8]; double coefs[8], k, weight; } al_rec_t;
+static al_rec_t *al_buf;
+static u32 al_n, al_cap;
+static void al_add(const int *vars, const double *coefs, int n, double k, int rel, double weight, BOOL sig) {
+    if (sig) { al_mix(vars, (u32)(n * sizeof *vars)); al_mix(coefs, (u32)(n * sizeof *coefs)); al_mix(&k, 8); al_mix(&rel, 4); al_mix(&weight, 8); }
+    if (al_n == al_cap) { al_cap = al_cap ? al_cap * 2 : 256; al_buf = realloc(al_buf, al_cap * sizeof *al_buf); }
+    al_rec_t *r = &al_buf[al_n++];
+    r->n = n; r->rel = rel; r->k = k; r->weight = weight;
+    for (int i = 0; i < n; i++) { r->vars[i] = vars[i]; r->coefs[i] = coefs[i]; }
+}
+static void al_add1(int v, double k, int rel, double weight, BOOL sig) { double c = 1; al_add(&v, &c, 1, -k, rel, weight, sig); }
 static void autolayout_window(id w) {
     if (ws(w)->content) v_update_constraints_subtree(ws(w)->content, 0);   /* updateConstraints antes do layout */
     if (!nlc) return;
     wstate_t *ww = ws(w);
     lw_content = ww->content;
-    lw_w = ww->frame.s.w;
-    lw_h = ww->frame.s.h;
+    if (!lw_content) return;
+    lw_w = vs(lw_content)->frame.s.w;
+    lw_h = vs(lw_content)->frame.s.h;
     nlv = 0;
+    /* as views das restrições ativas desta janela */
     for (u32 i = 0; i < nlc; i++) {
         lc_t *s = lc(lcs[i]);
+        if (!s->active) continue;
         if (is_guide(s->a) && vs(s->a)->superview) vs(s->a)->window = vs(vs(s->a)->superview)->window;
         if (is_guide(s->b) && vs(s->b)->superview) vs(s->b)->window = vs(vs(s->b)->superview)->window;
         if (is_view(s->a) && vs(s->a)->window == w) lv_add(s->a);
         if (is_view(s->b) && vs(s->b)->window == w) lv_add(s->b);
     }
     if (!nlv) return;
-    qsort(lv, nlv, sizeof *lv, lv_depth_cmp);
-    for (int round = 0; round < 256; round++) {
-        if (propagate(NO)) continue;
-        if (propagate(YES)) continue;
-        if (fallback(NO)) continue;
-        if (fallback(YES)) continue;
-        break;
+    /* fecho: a view presa ao frame (autoresizing) é relativa ao superview, que também entra; e a view de conteúdo */
+    lv_add(lw_content);
+    for (u32 i = 0; i < nlv; i++) {
+        id v = lv[i].v;
+        if (v == lw_content) continue;
+        id sup = vs(v)->superview;
+        if (sup && (lv[i].tamic || is_guide(v)) && vs(sup)->window == w) lv_add(sup);
     }
-    apply_inequalities();
-    /* grava os frames (pais antes dos filhos), em coordenadas do superview */
+    qsort(lv, nlv, sizeof *lv, lv_depth_cmp);
+    al_sig = 0xcbf29ce484222325ull;
+    al_n = 0;
+    for (u32 i = 0; i < nlv; i++) {
+        lv_t *e = &lv[i];
+        e->var = (int)i * 4;
+        e->boff = baseline_off(e->v);
+        al_mix(&e->v, sizeof e->v);
+    }
+    for (u32 i = 0; i < nlv; i++) {
+        lv_t *e = &lv[i];
+        vstate_t *s = vs(e->v);
+        int x = e->var, y = x + 1, wv = x + 2, hv = x + 3;
+        if (e->v == lw_content) {
+            al_add1(x, 0, 0, AL_REQ, YES); al_add1(y, 0, 0, AL_REQ, YES);
+            al_add1(wv, lw_w, 0, AL_REQ, YES); al_add1(hv, lw_h, 0, AL_REQ, YES);
+            continue;
+        }
+        lv_t *pe = s->superview ? lv_find(s->superview) : 0;
+        if (e->tamic) {
+            /* translatesAutoresizingMaskIntoConstraints: o frame vira restrições obrigatórias, relativas ao superview */
+            al_add1(wv, s->frame.s.w, 0, AL_REQ, YES);
+            al_add1(hv, s->frame.s.h, 0, AL_REQ, YES);
+            if (pe) {
+                int vv[3]; double cc[3];
+                vv[0] = x; cc[0] = 1; vv[1] = pe->var; cc[1] = -1;
+                al_add(vv, cc, 2, -s->frame.o.x, 0, AL_REQ, YES);
+                if (is_flipped(s->superview)) { vv[0] = y; cc[0] = 1; vv[1] = pe->var + 1; cc[1] = -1; al_add(vv, cc, 2, -s->frame.o.y, 0, AL_REQ, YES); }
+                else {   /* y = py + ph - fy - fh */
+                    vv[0] = y; cc[0] = 1; vv[1] = pe->var + 1; cc[1] = -1; vv[2] = pe->var + 3; cc[2] = -1;
+                    al_add(vv, cc, 3, s->frame.o.y + s->frame.s.h, 0, AL_REQ, YES);
+                }
+            } else {
+                double ax, ay, aw, ah;
+                abs_frame(e->v, &ax, &ay, &aw, &ah);
+                al_add1(x, ax, 0, AL_REQ, YES); al_add1(y, ay, 0, AL_REQ, YES);
+            }
+            continue;
+        }
+        /* view do Auto Layout: tamanho >= 0, tamanho intrínseco (hugging e resistência à compressão), âncora fraca */
+        al_add1(wv, 0, 1, AL_REQ, NO);
+        al_add1(hv, 0, 1, AL_REQ, NO);
+        if (!is_guide(e->v)) {
+            NSSize z = MSG0(NSSize, e->v, "intrinsicContentSize");
+            for (int ax = 0; ax < 2; ax++) {
+                double iz = ax == 0 ? z.w : z.h;
+                if (iz < 0) continue;   /* NSViewNoIntrinsicMetric; 0 é tamanho válido */
+                float hug = MSG(float, e->v, "contentHuggingPriorityForOrientation:", (i64)ax);
+                float cr = MSG(float, e->v, "contentCompressionResistancePriorityForOrientation:", (i64)ax);
+                al_add1(ax == 0 ? wv : hv, iz, -1, al_weight(hug), YES);
+                al_add1(ax == 0 ? wv : hv, iz, 1, al_weight(cr), YES);
+            }
+        }
+    }
+    /* as restrições ativas */
+    for (u32 i = 0; i < nlc; i++) {
+        lc_t *s = lc(lcs[i]);
+        if (!s->active || !s->a) continue;
+        lv_t *ea = lv_find(s->a), *eb = s->b ? lv_find(s->b) : 0;
+        if (!ea || (s->b && s->ba != LA_NONE && !eb)) continue;
+        int vars[8]; double coefs[8]; int n = 0;
+        double k = al_terms(ea, s->aa, vars, coefs, &n, 1.0);
+        if (eb && s->ba != LA_NONE) k += al_terms(eb, s->ba, vars, coefs, &n, -s->mult);
+        k -= s->k;
+        al_add(vars, coefs, n, k, s->rel, al_weight(s->prio), YES);
+    }
+    /* sem mudança na entrada desde o último layout desta janela: os frames já estão certos */
+    int slot = -1, free_slot = -1;
+    for (int i = 0; i < 16; i++) { if (al_cache[i].w == w) slot = i; else if (!al_cache[i].w && free_slot < 0) free_slot = i; }
+    if (slot >= 0 && al_cache[slot].sig == al_sig) { nlv = 0; return; }
+    if (slot < 0) slot = free_slot >= 0 ? free_slot : (int)(((u64)w >> 4) % 16);
+    al_cache[slot].w = w;
+    al_cache[slot].sig = al_sig;
+    /* âncoras fracas no frame atual: só decidem o que as restrições deixaram livre */
+    for (u32 i = 0; i < nlv; i++) {
+        lv_t *e = &lv[i];
+        if (e->tamic || e->v == lw_content) continue;
+        double ax, ay, aw, ah;
+        abs_frame(e->v, &ax, &ay, &aw, &ah);
+        al_add1(e->var, ax, 0, AL_STAY, NO); al_add1(e->var + 1, ay, 0, AL_STAY, NO);
+        al_add1(e->var + 2, aw, 0, AL_STAY, NO); al_add1(e->var + 3, ah, 0, AL_STAY, NO);
+    }
+    lsx_solver *cs = lsx_new();
+    for (u32 i = 0; i < nlv * 4; i++) lsx_new_var(cs);
+    for (u32 i = 0; i < al_n; i++) lsx_add(cs, al_buf[i].vars, al_buf[i].coefs, al_buf[i].n, al_buf[i].k, al_buf[i].rel, al_buf[i].weight);
+    for (u32 i = 0; i < nlv; i++) {
+        lv_t *e = &lv[i];
+        /* arredonda as bordas ao ponto inteiro, como o Cocoa alinha à grade de pixels */
+        double x0 = __builtin_round(lsx_value(cs, e->var)), y0 = __builtin_round(lsx_value(cs, e->var + 1));
+        double x1 = __builtin_round(lsx_value(cs, e->var) + lsx_value(cs, e->var + 2));
+        double y1 = __builtin_round(lsx_value(cs, e->var + 1) + lsx_value(cs, e->var + 3));
+        e->x = x0; e->y = y0; e->w = x1 > x0 ? x1 - x0 : 0; e->h = y1 > y0 ? y1 - y0 : 0;
+        e->hdone = e->vdone = YES;
+    }
+    lsx_free(cs);
+    /* grava os frames das views do Auto Layout (pais antes dos filhos), em coordenadas do superview */
     for (u32 i = 0; i < nlv; i++) {
         lv_t *e = &lv[i];
         vstate_t *s = vs(e->v);
         double px, pw, py, ph;
-        if (!e->hdone || !e->vdone || !s->superview) continue;
+        if (e->tamic || e->v == lw_content || !s->superview) continue;
         if (!get_axis(s->superview, YES, &px, &pw) || !get_axis(s->superview, NO, &py, &ph)) continue;
         NSRect f = r_make(e->x - px, is_flipped(s->superview) ? e->y - py : py + ph - e->y - e->h, e->w, e->h);
         NSRect o = s->frame;
@@ -6223,40 +6260,55 @@ static id vfl_parse(id cls, SEL c, id fmt, u64 opts, id metrics, id views) {
     id prev = 0;                  /* item anterior (0 = nenhum ainda) */
     BOOL prev_super = NO;
     id sup = 0;
-    /* espaço pendente entre o anterior e o próximo */
-    BOOL have_gap = NO;
-    double gap = 0;
-    int gap_rel = 0;
-    float gap_prio = 1000;
+    /* espaço pendente entre o anterior e o próximo: "-(>=9,9@500)-" tem vários predicados, um por restrição;
+     * sem "-", os dois encostam (espaço 0) */
+    struct { int rel; double k; float prio; } gp[8];
+    int ngp = 0;
+#define VFL_GAP0() do { ngp = 1; gp[0].rel = 0; gp[0].k = 0; gp[0].prio = 1000; } while (0)
+    VFL_GAP0();
     while (*s) {
         if (*s == ' ') { s++; continue; }
         if (*s == '|') {
             s++;
-            if (prev && have_gap) {
+            if (prev) {   /* borda final: superview.fim (rel) anterior.fim + espaço */
                 if (!sup) sup = vs(prev)->superview;
-                id k = lc_make(sup, A_END, gap_rel == 0 ? 0 : -gap_rel, prev, A_END, 1, gap);
-                lc(k)->prio = gap_prio;
-                cx_arr_add(out, k);
+                for (int g = 0; g < ngp; g++) {
+                    id k = lc_make(sup, A_END, gp[g].rel, prev, A_END, 1, gp[g].k);
+                    lc(k)->prio = gp[g].prio;
+                    cx_arr_add(out, k);
+                }
             }
-            prev = 0; prev_super = YES; have_gap = NO;
+            prev = 0; prev_super = YES; VFL_GAP0();
             continue;
         }
         if (*s == '-') {
             s++;
-            have_gap = YES; gap = 8; gap_rel = 0; gap_prio = 1000;
+            ngp = 0;
             if (*s == '(') {
                 s++;
-                id o;
-                vfl_pred(&s, &gap_rel, &gap, &gap_prio, &o, views, metrics);
-                while (*s && *s != ')') s++;
+                while (*s && *s != ')' && ngp < 8) {
+                    id o;
+                    vfl_pred(&s, &gp[ngp].rel, &gp[ngp].k, &gp[ngp].prio, &o, views, metrics);
+                    ngp++;
+                    while (*s == ' ') s++;
+                    if (*s == ',') s++;
+                    else if (*s != ')') { while (*s && *s != ')') s++; }
+                }
                 if (*s == ')') s++;
                 if (*s == '-') s++;
             } else if (*s != '[' && *s != '|') {
                 BOOL ok;
-                gap = vfl_num(&s, metrics, &ok);
-                if (*s == '@') { s++; gap_prio = (float)vfl_num(&s, metrics, &ok); }
+                gp[0].rel = 0; gp[0].prio = 1000;
+                gp[0].k = vfl_num(&s, metrics, &ok);
+                if (*s == '@') { s++; gp[0].prio = (float)vfl_num(&s, metrics, &ok); }
                 if (*s == '-') s++;
-            } else if (prev_super || *s == '|') gap = 20;    /* espaço padrão até a borda */
+                ngp = 1;
+            } else {   /* espaço padrão: 20 até a borda do superview, 8 entre irmãos */
+                gp[0].rel = 0; gp[0].prio = 1000;
+                gp[0].k = prev_super || *s == '|' ? 20 : 8;
+                ngp = 1;
+            }
+            if (!ngp) VFL_GAP0();
             continue;
         }
         if (*s == '[') {
@@ -6279,21 +6331,21 @@ static id vfl_parse(id cls, SEL c, id fmt, u64 opts, id metrics, id views) {
                 if (*s == ')') s++;
             }
             if (*s == ']') s++;
-            if (prev_super) {
-                sup = vs(v)->superview;
-                id k = lc_make(v, A_START, have_gap ? gap_rel : 0, sup, A_START, 1, have_gap ? gap : 0);
-                lc(k)->prio = gap_prio;
-                cx_arr_add(out, k);
-            } else if (prev) {
-                id k = lc_make(v, A_START, have_gap ? gap_rel : 0, prev, A_END, 1, have_gap ? gap : 0);
-                lc(k)->prio = gap_prio;
-                cx_arr_add(out, k);
+            if (prev_super || prev) {   /* início: view.início (rel) (superview.início | anterior.fim) + espaço */
+                if (prev_super) sup = vs(v)->superview;
+                for (int g = 0; g < ngp; g++) {
+                    id k = prev_super ? lc_make(v, A_START, gp[g].rel, sup, A_START, 1, gp[g].k)
+                                      : lc_make(v, A_START, gp[g].rel, prev, A_END, 1, gp[g].k);
+                    lc(k)->prio = gp[g].prio;
+                    cx_arr_add(out, k);
+                }
             }
-            prev = v; prev_super = NO; have_gap = NO;
+            prev = v; prev_super = NO; VFL_GAP0();
             continue;
         }
         s++;
     }
+#undef VFL_GAP0
     return out;
 }
 

@@ -18,7 +18,6 @@
 static void *ipt(long *s, int w, long v) { if (w == 4) *(int *)s = (int)v; else *s = v; return s; }
 static long igt(const long *s, int w) { return w == 4 ? *(const int *)s : *s; }
 static size_t esz(int k) { return (size_t)(KCPLX(k) ? 2 : 1) * (KFLT(k) ? 4 : 8); }
-static void *ub(int k, long n) { return calloc((size_t)(n > 0 ? n : 1), esz(k)); }
 static double epsk(int k) { return KFLT(k) ? 5.9604644775390625e-08 : EPSD; }
 static double sfmk(int k) { return KFLT(k) ? 1.1754943508222875e-38 : SFMIN; }
 static void sb_store(int k, void *ab, long ldab, int up, long n, long kd, const cd *A) {

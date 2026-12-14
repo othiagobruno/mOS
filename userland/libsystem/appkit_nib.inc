@@ -194,7 +194,16 @@ static id v_init_coder(id self, SEL c, id coder) {
         break;
     }
     case K_STACK:
-        s->kind = K_VIEW;           /* o nib já traz os frames resolvidos pelo Interface Builder */
+        /* o stack continua arrumando as views em tempo de execução, como no Cocoa: os frames do nib são os do
+         * Interface Builder, medidos com o texto de exemplo, e o conteúdo real (rótulos preenchidos pelo app) muda */
+        s->orientation = (int)nib_n(x, idx, "NSStackViewOrientation", 0);
+        s->spacing = nib_n(x, idx, "NSStackViewSpacing", 8);
+        if (nv(x, idx, "NSStackViewAlignment")) MSG(void, self, "setAlignment:", (i64)nib_n(x, idx, "NSStackViewAlignment", 0));
+        if (nv(x, idx, "NSStackViewdistribution")) MSG(void, self, "setDistribution:", (i64)nib_n(x, idx, "NSStackViewdistribution", -1));
+        s->st_ins[0] = nib_n(x, idx, "NSStackViewEdgeInsets.top", 0);
+        s->st_ins[1] = nib_n(x, idx, "NSStackViewEdgeInsets.left", 0);
+        s->st_ins[2] = nib_n(x, idx, "NSStackViewEdgeInsets.bottom", 0);
+        s->st_ins[3] = nib_n(x, idx, "NSStackViewEdgeInsets.right", 0);
         break;
     case K_TABLE: {
         unsigned cols[64];

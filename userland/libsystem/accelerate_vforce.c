@@ -115,213 +115,218 @@ void vvsincosf(void *, void *, void *, void *);   /* accelerate_mais.c / acceler
 void vvsinf(void *, void *, void *, void *);   /* accelerate_mais.c / accelerate_wa.c */
 void vvsqrt(void *, void *, void *, void *);   /* accelerate_mais.c / accelerate_wa.c */
 void vvsqrtf(void *, void *, void *, void *);   /* accelerate_mais.c / accelerate_wa.c */
-__typeof__(vvacos) VVACOS __attribute__((alias("vvacos")));
-__typeof__(vvacos) vvacos_ __attribute__((alias("vvacos")));
-__typeof__(vvacos) VVACOS_ __attribute__((alias("vvacos")));
-__typeof__(vvacosf) VVACOSF __attribute__((alias("vvacosf")));
-__typeof__(vvacosf) vvacosf_ __attribute__((alias("vvacosf")));
-__typeof__(vvacosf) VVACOSF_ __attribute__((alias("vvacosf")));
-__typeof__(vvacosh) VVACOSH __attribute__((alias("vvacosh")));
-__typeof__(vvacosh) vvacosh_ __attribute__((alias("vvacosh")));
-__typeof__(vvacosh) VVACOSH_ __attribute__((alias("vvacosh")));
-__typeof__(vvacoshf) VVACOSHF __attribute__((alias("vvacoshf")));
-__typeof__(vvacoshf) vvacoshf_ __attribute__((alias("vvacoshf")));
-__typeof__(vvacoshf) VVACOSHF_ __attribute__((alias("vvacoshf")));
-__typeof__(vvasin) VVASIN __attribute__((alias("vvasin")));
-__typeof__(vvasin) vvasin_ __attribute__((alias("vvasin")));
-__typeof__(vvasin) VVASIN_ __attribute__((alias("vvasin")));
-__typeof__(vvasinf) VVASINF __attribute__((alias("vvasinf")));
-__typeof__(vvasinf) vvasinf_ __attribute__((alias("vvasinf")));
-__typeof__(vvasinf) VVASINF_ __attribute__((alias("vvasinf")));
-__typeof__(vvasinh) VVASINH __attribute__((alias("vvasinh")));
-__typeof__(vvasinh) vvasinh_ __attribute__((alias("vvasinh")));
-__typeof__(vvasinh) VVASINH_ __attribute__((alias("vvasinh")));
-__typeof__(vvasinhf) VVASINHF __attribute__((alias("vvasinhf")));
-__typeof__(vvasinhf) vvasinhf_ __attribute__((alias("vvasinhf")));
-__typeof__(vvasinhf) VVASINHF_ __attribute__((alias("vvasinhf")));
-__typeof__(vvatan) VVATAN __attribute__((alias("vvatan")));
-__typeof__(vvatan) vvatan_ __attribute__((alias("vvatan")));
-__typeof__(vvatan) VVATAN_ __attribute__((alias("vvatan")));
+/* nomes Fortran (VVSIN, vvsin_, VVSIN_): funções de repasse, não alias, porque o libSystem arm64 é Mach-O e o
+ * clang não aceita alias em darwin. Todos os argumentos do vForce são ponteiros, então o repasse com quatro
+ * ponteiros serve para as funções de dois, três ou quatro argumentos. */
+typedef void (*cx_vv4_t)(void *, void *, void *, void *);
+#define CX_VV_REPASSE(alvo, nome) void nome(void *a, void *b, void *c, void *d) { ((cx_vv4_t)(void *)alvo)(a, b, c, d); }
+CX_VV_REPASSE(vvacos, VVACOS)
+CX_VV_REPASSE(vvacos, vvacos_)
+CX_VV_REPASSE(vvacos, VVACOS_)
+CX_VV_REPASSE(vvacosf, VVACOSF)
+CX_VV_REPASSE(vvacosf, vvacosf_)
+CX_VV_REPASSE(vvacosf, VVACOSF_)
+CX_VV_REPASSE(vvacosh, VVACOSH)
+CX_VV_REPASSE(vvacosh, vvacosh_)
+CX_VV_REPASSE(vvacosh, VVACOSH_)
+CX_VV_REPASSE(vvacoshf, VVACOSHF)
+CX_VV_REPASSE(vvacoshf, vvacoshf_)
+CX_VV_REPASSE(vvacoshf, VVACOSHF_)
+CX_VV_REPASSE(vvasin, VVASIN)
+CX_VV_REPASSE(vvasin, vvasin_)
+CX_VV_REPASSE(vvasin, VVASIN_)
+CX_VV_REPASSE(vvasinf, VVASINF)
+CX_VV_REPASSE(vvasinf, vvasinf_)
+CX_VV_REPASSE(vvasinf, VVASINF_)
+CX_VV_REPASSE(vvasinh, VVASINH)
+CX_VV_REPASSE(vvasinh, vvasinh_)
+CX_VV_REPASSE(vvasinh, VVASINH_)
+CX_VV_REPASSE(vvasinhf, VVASINHF)
+CX_VV_REPASSE(vvasinhf, vvasinhf_)
+CX_VV_REPASSE(vvasinhf, VVASINHF_)
+CX_VV_REPASSE(vvatan, VVATAN)
+CX_VV_REPASSE(vvatan, vvatan_)
+CX_VV_REPASSE(vvatan, VVATAN_)
 void VVATAN2(void *a, void *b, void *c, void *d) { vvatan2(a, b, c, d); }
 void vvatan2_(void *a, void *b, void *c, void *d) { vvatan2(a, b, c, d); }
 void VVATAN2_(void *a, void *b, void *c, void *d) { vvatan2(a, b, c, d); }
 void VVATAN2F(void *a, void *b, void *c, void *d) { vvatan2f(a, b, c, d); }
 void vvatan2f_(void *a, void *b, void *c, void *d) { vvatan2f(a, b, c, d); }
 void VVATAN2F_(void *a, void *b, void *c, void *d) { vvatan2f(a, b, c, d); }
-__typeof__(vvatanf) VVATANF __attribute__((alias("vvatanf")));
-__typeof__(vvatanf) vvatanf_ __attribute__((alias("vvatanf")));
-__typeof__(vvatanf) VVATANF_ __attribute__((alias("vvatanf")));
-__typeof__(vvatanh) VVATANH __attribute__((alias("vvatanh")));
-__typeof__(vvatanh) vvatanh_ __attribute__((alias("vvatanh")));
-__typeof__(vvatanh) VVATANH_ __attribute__((alias("vvatanh")));
-__typeof__(vvatanhf) VVATANHF __attribute__((alias("vvatanhf")));
-__typeof__(vvatanhf) vvatanhf_ __attribute__((alias("vvatanhf")));
-__typeof__(vvatanhf) VVATANHF_ __attribute__((alias("vvatanhf")));
-__typeof__(vvcbrt) VVCBRT __attribute__((alias("vvcbrt")));
-__typeof__(vvcbrt) vvcbrt_ __attribute__((alias("vvcbrt")));
-__typeof__(vvcbrt) VVCBRT_ __attribute__((alias("vvcbrt")));
-__typeof__(vvcbrtf) VVCBRTF __attribute__((alias("vvcbrtf")));
-__typeof__(vvcbrtf) vvcbrtf_ __attribute__((alias("vvcbrtf")));
-__typeof__(vvcbrtf) VVCBRTF_ __attribute__((alias("vvcbrtf")));
-__typeof__(vvceil) VVCEIL __attribute__((alias("vvceil")));
-__typeof__(vvceil) vvceil_ __attribute__((alias("vvceil")));
-__typeof__(vvceil) VVCEIL_ __attribute__((alias("vvceil")));
-__typeof__(vvceilf) VVCEILF __attribute__((alias("vvceilf")));
-__typeof__(vvceilf) vvceilf_ __attribute__((alias("vvceilf")));
-__typeof__(vvceilf) VVCEILF_ __attribute__((alias("vvceilf")));
-__typeof__(vvcopysign) VVCOPYSIGN __attribute__((alias("vvcopysign")));
-__typeof__(vvcopysign) vvcopysign_ __attribute__((alias("vvcopysign")));
-__typeof__(vvcopysign) VVCOPYSIGN_ __attribute__((alias("vvcopysign")));
-__typeof__(vvcopysignf) VVCOPYSIGNF __attribute__((alias("vvcopysignf")));
-__typeof__(vvcopysignf) vvcopysignf_ __attribute__((alias("vvcopysignf")));
-__typeof__(vvcopysignf) VVCOPYSIGNF_ __attribute__((alias("vvcopysignf")));
-__typeof__(vvcos) VVCOS __attribute__((alias("vvcos")));
-__typeof__(vvcos) vvcos_ __attribute__((alias("vvcos")));
-__typeof__(vvcos) VVCOS_ __attribute__((alias("vvcos")));
+CX_VV_REPASSE(vvatanf, VVATANF)
+CX_VV_REPASSE(vvatanf, vvatanf_)
+CX_VV_REPASSE(vvatanf, VVATANF_)
+CX_VV_REPASSE(vvatanh, VVATANH)
+CX_VV_REPASSE(vvatanh, vvatanh_)
+CX_VV_REPASSE(vvatanh, VVATANH_)
+CX_VV_REPASSE(vvatanhf, VVATANHF)
+CX_VV_REPASSE(vvatanhf, vvatanhf_)
+CX_VV_REPASSE(vvatanhf, VVATANHF_)
+CX_VV_REPASSE(vvcbrt, VVCBRT)
+CX_VV_REPASSE(vvcbrt, vvcbrt_)
+CX_VV_REPASSE(vvcbrt, VVCBRT_)
+CX_VV_REPASSE(vvcbrtf, VVCBRTF)
+CX_VV_REPASSE(vvcbrtf, vvcbrtf_)
+CX_VV_REPASSE(vvcbrtf, VVCBRTF_)
+CX_VV_REPASSE(vvceil, VVCEIL)
+CX_VV_REPASSE(vvceil, vvceil_)
+CX_VV_REPASSE(vvceil, VVCEIL_)
+CX_VV_REPASSE(vvceilf, VVCEILF)
+CX_VV_REPASSE(vvceilf, vvceilf_)
+CX_VV_REPASSE(vvceilf, VVCEILF_)
+CX_VV_REPASSE(vvcopysign, VVCOPYSIGN)
+CX_VV_REPASSE(vvcopysign, vvcopysign_)
+CX_VV_REPASSE(vvcopysign, VVCOPYSIGN_)
+CX_VV_REPASSE(vvcopysignf, VVCOPYSIGNF)
+CX_VV_REPASSE(vvcopysignf, vvcopysignf_)
+CX_VV_REPASSE(vvcopysignf, VVCOPYSIGNF_)
+CX_VV_REPASSE(vvcos, VVCOS)
+CX_VV_REPASSE(vvcos, vvcos_)
+CX_VV_REPASSE(vvcos, VVCOS_)
 void VVCOSF(void *a, void *b, void *c, void *d) { vvcosf(a, b, c, d); }
 void vvcosf_(void *a, void *b, void *c, void *d) { vvcosf(a, b, c, d); }
 void VVCOSF_(void *a, void *b, void *c, void *d) { vvcosf(a, b, c, d); }
-__typeof__(vvcosh) VVCOSH __attribute__((alias("vvcosh")));
-__typeof__(vvcosh) vvcosh_ __attribute__((alias("vvcosh")));
-__typeof__(vvcosh) VVCOSH_ __attribute__((alias("vvcosh")));
-__typeof__(vvcoshf) VVCOSHF __attribute__((alias("vvcoshf")));
-__typeof__(vvcoshf) vvcoshf_ __attribute__((alias("vvcoshf")));
-__typeof__(vvcoshf) VVCOSHF_ __attribute__((alias("vvcoshf")));
-__typeof__(vvcosisin) VVCOSISIN __attribute__((alias("vvcosisin")));
-__typeof__(vvcosisin) vvcosisin_ __attribute__((alias("vvcosisin")));
-__typeof__(vvcosisin) VVCOSISIN_ __attribute__((alias("vvcosisin")));
-__typeof__(vvcosisinf) VVCOSISINF __attribute__((alias("vvcosisinf")));
-__typeof__(vvcosisinf) vvcosisinf_ __attribute__((alias("vvcosisinf")));
-__typeof__(vvcosisinf) VVCOSISINF_ __attribute__((alias("vvcosisinf")));
-__typeof__(vvcospi) VVCOSPI __attribute__((alias("vvcospi")));
-__typeof__(vvcospi) vvcospi_ __attribute__((alias("vvcospi")));
-__typeof__(vvcospi) VVCOSPI_ __attribute__((alias("vvcospi")));
-__typeof__(vvcospif) VVCOSPIF __attribute__((alias("vvcospif")));
-__typeof__(vvcospif) vvcospif_ __attribute__((alias("vvcospif")));
-__typeof__(vvcospif) VVCOSPIF_ __attribute__((alias("vvcospif")));
-__typeof__(vvdiv) VVDIV __attribute__((alias("vvdiv")));
-__typeof__(vvdiv) vvdiv_ __attribute__((alias("vvdiv")));
-__typeof__(vvdiv) VVDIV_ __attribute__((alias("vvdiv")));
-__typeof__(vvdivf) VVDIVF __attribute__((alias("vvdivf")));
-__typeof__(vvdivf) vvdivf_ __attribute__((alias("vvdivf")));
-__typeof__(vvdivf) VVDIVF_ __attribute__((alias("vvdivf")));
+CX_VV_REPASSE(vvcosh, VVCOSH)
+CX_VV_REPASSE(vvcosh, vvcosh_)
+CX_VV_REPASSE(vvcosh, VVCOSH_)
+CX_VV_REPASSE(vvcoshf, VVCOSHF)
+CX_VV_REPASSE(vvcoshf, vvcoshf_)
+CX_VV_REPASSE(vvcoshf, VVCOSHF_)
+CX_VV_REPASSE(vvcosisin, VVCOSISIN)
+CX_VV_REPASSE(vvcosisin, vvcosisin_)
+CX_VV_REPASSE(vvcosisin, VVCOSISIN_)
+CX_VV_REPASSE(vvcosisinf, VVCOSISINF)
+CX_VV_REPASSE(vvcosisinf, vvcosisinf_)
+CX_VV_REPASSE(vvcosisinf, VVCOSISINF_)
+CX_VV_REPASSE(vvcospi, VVCOSPI)
+CX_VV_REPASSE(vvcospi, vvcospi_)
+CX_VV_REPASSE(vvcospi, VVCOSPI_)
+CX_VV_REPASSE(vvcospif, VVCOSPIF)
+CX_VV_REPASSE(vvcospif, vvcospif_)
+CX_VV_REPASSE(vvcospif, VVCOSPIF_)
+CX_VV_REPASSE(vvdiv, VVDIV)
+CX_VV_REPASSE(vvdiv, vvdiv_)
+CX_VV_REPASSE(vvdiv, VVDIV_)
+CX_VV_REPASSE(vvdivf, VVDIVF)
+CX_VV_REPASSE(vvdivf, vvdivf_)
+CX_VV_REPASSE(vvdivf, VVDIVF_)
 void VVEXP(void *a, void *b, void *c, void *d) { vvexp(a, b, c, d); }
 void vvexp_(void *a, void *b, void *c, void *d) { vvexp(a, b, c, d); }
 void VVEXP_(void *a, void *b, void *c, void *d) { vvexp(a, b, c, d); }
-__typeof__(vvexp2) VVEXP2 __attribute__((alias("vvexp2")));
-__typeof__(vvexp2) vvexp2_ __attribute__((alias("vvexp2")));
-__typeof__(vvexp2) VVEXP2_ __attribute__((alias("vvexp2")));
-__typeof__(vvexp2f) VVEXP2F __attribute__((alias("vvexp2f")));
-__typeof__(vvexp2f) vvexp2f_ __attribute__((alias("vvexp2f")));
-__typeof__(vvexp2f) VVEXP2F_ __attribute__((alias("vvexp2f")));
+CX_VV_REPASSE(vvexp2, VVEXP2)
+CX_VV_REPASSE(vvexp2, vvexp2_)
+CX_VV_REPASSE(vvexp2, VVEXP2_)
+CX_VV_REPASSE(vvexp2f, VVEXP2F)
+CX_VV_REPASSE(vvexp2f, vvexp2f_)
+CX_VV_REPASSE(vvexp2f, VVEXP2F_)
 void VVEXPF(void *a, void *b, void *c, void *d) { vvexpf(a, b, c, d); }
 void vvexpf_(void *a, void *b, void *c, void *d) { vvexpf(a, b, c, d); }
 void VVEXPF_(void *a, void *b, void *c, void *d) { vvexpf(a, b, c, d); }
-__typeof__(vvexpm1) VVEXPM1 __attribute__((alias("vvexpm1")));
-__typeof__(vvexpm1) vvexpm1_ __attribute__((alias("vvexpm1")));
-__typeof__(vvexpm1) VVEXPM1_ __attribute__((alias("vvexpm1")));
-__typeof__(vvexpm1f) VVEXPM1F __attribute__((alias("vvexpm1f")));
-__typeof__(vvexpm1f) vvexpm1f_ __attribute__((alias("vvexpm1f")));
-__typeof__(vvexpm1f) VVEXPM1F_ __attribute__((alias("vvexpm1f")));
-__typeof__(vvfabs) VVFABS __attribute__((alias("vvfabs")));
-__typeof__(vvfabs) vvfabs_ __attribute__((alias("vvfabs")));
-__typeof__(vvfabs) VVFABS_ __attribute__((alias("vvfabs")));
-__typeof__(vvfabsf) VVFABSF __attribute__((alias("vvfabsf")));
-__typeof__(vvfabsf) vvfabsf_ __attribute__((alias("vvfabsf")));
-__typeof__(vvfabsf) VVFABSF_ __attribute__((alias("vvfabsf")));
-__typeof__(vvfloor) VVFLOOR __attribute__((alias("vvfloor")));
-__typeof__(vvfloor) vvfloor_ __attribute__((alias("vvfloor")));
-__typeof__(vvfloor) VVFLOOR_ __attribute__((alias("vvfloor")));
-__typeof__(vvfloorf) VVFLOORF __attribute__((alias("vvfloorf")));
-__typeof__(vvfloorf) vvfloorf_ __attribute__((alias("vvfloorf")));
-__typeof__(vvfloorf) VVFLOORF_ __attribute__((alias("vvfloorf")));
-__typeof__(vvfmod) VVFMOD __attribute__((alias("vvfmod")));
-__typeof__(vvfmod) vvfmod_ __attribute__((alias("vvfmod")));
-__typeof__(vvfmod) VVFMOD_ __attribute__((alias("vvfmod")));
-__typeof__(vvfmodf) VVFMODF __attribute__((alias("vvfmodf")));
-__typeof__(vvfmodf) vvfmodf_ __attribute__((alias("vvfmodf")));
-__typeof__(vvfmodf) VVFMODF_ __attribute__((alias("vvfmodf")));
-__typeof__(vvint) VVINT __attribute__((alias("vvint")));
-__typeof__(vvint) vvint_ __attribute__((alias("vvint")));
-__typeof__(vvint) VVINT_ __attribute__((alias("vvint")));
-__typeof__(vvintf) VVINTF __attribute__((alias("vvintf")));
-__typeof__(vvintf) vvintf_ __attribute__((alias("vvintf")));
-__typeof__(vvintf) VVINTF_ __attribute__((alias("vvintf")));
+CX_VV_REPASSE(vvexpm1, VVEXPM1)
+CX_VV_REPASSE(vvexpm1, vvexpm1_)
+CX_VV_REPASSE(vvexpm1, VVEXPM1_)
+CX_VV_REPASSE(vvexpm1f, VVEXPM1F)
+CX_VV_REPASSE(vvexpm1f, vvexpm1f_)
+CX_VV_REPASSE(vvexpm1f, VVEXPM1F_)
+CX_VV_REPASSE(vvfabs, VVFABS)
+CX_VV_REPASSE(vvfabs, vvfabs_)
+CX_VV_REPASSE(vvfabs, VVFABS_)
+CX_VV_REPASSE(vvfabsf, VVFABSF)
+CX_VV_REPASSE(vvfabsf, vvfabsf_)
+CX_VV_REPASSE(vvfabsf, VVFABSF_)
+CX_VV_REPASSE(vvfloor, VVFLOOR)
+CX_VV_REPASSE(vvfloor, vvfloor_)
+CX_VV_REPASSE(vvfloor, VVFLOOR_)
+CX_VV_REPASSE(vvfloorf, VVFLOORF)
+CX_VV_REPASSE(vvfloorf, vvfloorf_)
+CX_VV_REPASSE(vvfloorf, VVFLOORF_)
+CX_VV_REPASSE(vvfmod, VVFMOD)
+CX_VV_REPASSE(vvfmod, vvfmod_)
+CX_VV_REPASSE(vvfmod, VVFMOD_)
+CX_VV_REPASSE(vvfmodf, VVFMODF)
+CX_VV_REPASSE(vvfmodf, vvfmodf_)
+CX_VV_REPASSE(vvfmodf, VVFMODF_)
+CX_VV_REPASSE(vvint, VVINT)
+CX_VV_REPASSE(vvint, vvint_)
+CX_VV_REPASSE(vvint, VVINT_)
+CX_VV_REPASSE(vvintf, VVINTF)
+CX_VV_REPASSE(vvintf, vvintf_)
+CX_VV_REPASSE(vvintf, VVINTF_)
 void VVLOG(void *a, void *b, void *c, void *d) { vvlog(a, b, c, d); }
 void vvlog_(void *a, void *b, void *c, void *d) { vvlog(a, b, c, d); }
 void VVLOG_(void *a, void *b, void *c, void *d) { vvlog(a, b, c, d); }
-__typeof__(vvlog10) VVLOG10 __attribute__((alias("vvlog10")));
-__typeof__(vvlog10) vvlog10_ __attribute__((alias("vvlog10")));
-__typeof__(vvlog10) VVLOG10_ __attribute__((alias("vvlog10")));
+CX_VV_REPASSE(vvlog10, VVLOG10)
+CX_VV_REPASSE(vvlog10, vvlog10_)
+CX_VV_REPASSE(vvlog10, VVLOG10_)
 void VVLOG10F(void *a, void *b, void *c, void *d) { vvlog10f(a, b, c, d); }
 void vvlog10f_(void *a, void *b, void *c, void *d) { vvlog10f(a, b, c, d); }
 void VVLOG10F_(void *a, void *b, void *c, void *d) { vvlog10f(a, b, c, d); }
-__typeof__(vvlog1p) VVLOG1P __attribute__((alias("vvlog1p")));
-__typeof__(vvlog1p) vvlog1p_ __attribute__((alias("vvlog1p")));
-__typeof__(vvlog1p) VVLOG1P_ __attribute__((alias("vvlog1p")));
+CX_VV_REPASSE(vvlog1p, VVLOG1P)
+CX_VV_REPASSE(vvlog1p, vvlog1p_)
+CX_VV_REPASSE(vvlog1p, VVLOG1P_)
 void VVLOG1PF(void *a, void *b, void *c, void *d) { vvlog1pf(a, b, c, d); }
 void vvlog1pf_(void *a, void *b, void *c, void *d) { vvlog1pf(a, b, c, d); }
 void VVLOG1PF_(void *a, void *b, void *c, void *d) { vvlog1pf(a, b, c, d); }
-__typeof__(vvlog2) VVLOG2 __attribute__((alias("vvlog2")));
-__typeof__(vvlog2) vvlog2_ __attribute__((alias("vvlog2")));
-__typeof__(vvlog2) VVLOG2_ __attribute__((alias("vvlog2")));
-__typeof__(vvlog2f) VVLOG2F __attribute__((alias("vvlog2f")));
-__typeof__(vvlog2f) vvlog2f_ __attribute__((alias("vvlog2f")));
-__typeof__(vvlog2f) VVLOG2F_ __attribute__((alias("vvlog2f")));
-__typeof__(vvlogb) VVLOGB __attribute__((alias("vvlogb")));
-__typeof__(vvlogb) vvlogb_ __attribute__((alias("vvlogb")));
-__typeof__(vvlogb) VVLOGB_ __attribute__((alias("vvlogb")));
-__typeof__(vvlogbf) VVLOGBF __attribute__((alias("vvlogbf")));
-__typeof__(vvlogbf) vvlogbf_ __attribute__((alias("vvlogbf")));
-__typeof__(vvlogbf) VVLOGBF_ __attribute__((alias("vvlogbf")));
+CX_VV_REPASSE(vvlog2, VVLOG2)
+CX_VV_REPASSE(vvlog2, vvlog2_)
+CX_VV_REPASSE(vvlog2, VVLOG2_)
+CX_VV_REPASSE(vvlog2f, VVLOG2F)
+CX_VV_REPASSE(vvlog2f, vvlog2f_)
+CX_VV_REPASSE(vvlog2f, VVLOG2F_)
+CX_VV_REPASSE(vvlogb, VVLOGB)
+CX_VV_REPASSE(vvlogb, vvlogb_)
+CX_VV_REPASSE(vvlogb, VVLOGB_)
+CX_VV_REPASSE(vvlogbf, VVLOGBF)
+CX_VV_REPASSE(vvlogbf, vvlogbf_)
+CX_VV_REPASSE(vvlogbf, VVLOGBF_)
 void VVLOGF(void *a, void *b, void *c, void *d) { vvlogf(a, b, c, d); }
 void vvlogf_(void *a, void *b, void *c, void *d) { vvlogf(a, b, c, d); }
 void VVLOGF_(void *a, void *b, void *c, void *d) { vvlogf(a, b, c, d); }
-__typeof__(vvnextafter) VVNEXTAFTER __attribute__((alias("vvnextafter")));
-__typeof__(vvnextafter) vvnextafter_ __attribute__((alias("vvnextafter")));
-__typeof__(vvnextafter) VVNEXTAFTER_ __attribute__((alias("vvnextafter")));
-__typeof__(vvnextafterf) VVNEXTAFTERF __attribute__((alias("vvnextafterf")));
-__typeof__(vvnextafterf) vvnextafterf_ __attribute__((alias("vvnextafterf")));
-__typeof__(vvnextafterf) VVNEXTAFTERF_ __attribute__((alias("vvnextafterf")));
-__typeof__(vvnint) VVNINT __attribute__((alias("vvnint")));
-__typeof__(vvnint) vvnint_ __attribute__((alias("vvnint")));
-__typeof__(vvnint) VVNINT_ __attribute__((alias("vvnint")));
-__typeof__(vvnintf) VVNINTF __attribute__((alias("vvnintf")));
-__typeof__(vvnintf) vvnintf_ __attribute__((alias("vvnintf")));
-__typeof__(vvnintf) VVNINTF_ __attribute__((alias("vvnintf")));
-__typeof__(vvpow) VVPOW __attribute__((alias("vvpow")));
-__typeof__(vvpow) vvpow_ __attribute__((alias("vvpow")));
-__typeof__(vvpow) VVPOW_ __attribute__((alias("vvpow")));
+CX_VV_REPASSE(vvnextafter, VVNEXTAFTER)
+CX_VV_REPASSE(vvnextafter, vvnextafter_)
+CX_VV_REPASSE(vvnextafter, VVNEXTAFTER_)
+CX_VV_REPASSE(vvnextafterf, VVNEXTAFTERF)
+CX_VV_REPASSE(vvnextafterf, vvnextafterf_)
+CX_VV_REPASSE(vvnextafterf, VVNEXTAFTERF_)
+CX_VV_REPASSE(vvnint, VVNINT)
+CX_VV_REPASSE(vvnint, vvnint_)
+CX_VV_REPASSE(vvnint, VVNINT_)
+CX_VV_REPASSE(vvnintf, VVNINTF)
+CX_VV_REPASSE(vvnintf, vvnintf_)
+CX_VV_REPASSE(vvnintf, VVNINTF_)
+CX_VV_REPASSE(vvpow, VVPOW)
+CX_VV_REPASSE(vvpow, vvpow_)
+CX_VV_REPASSE(vvpow, VVPOW_)
 void VVPOWF(void *a, void *b, void *c, void *d) { vvpowf(a, b, c, d); }
 void vvpowf_(void *a, void *b, void *c, void *d) { vvpowf(a, b, c, d); }
 void VVPOWF_(void *a, void *b, void *c, void *d) { vvpowf(a, b, c, d); }
-__typeof__(vvpows) VVPOWS __attribute__((alias("vvpows")));
-__typeof__(vvpows) vvpows_ __attribute__((alias("vvpows")));
-__typeof__(vvpows) VVPOWS_ __attribute__((alias("vvpows")));
-__typeof__(vvpowsf) VVPOWSF __attribute__((alias("vvpowsf")));
-__typeof__(vvpowsf) vvpowsf_ __attribute__((alias("vvpowsf")));
-__typeof__(vvpowsf) VVPOWSF_ __attribute__((alias("vvpowsf")));
-__typeof__(vvrec) VVREC __attribute__((alias("vvrec")));
-__typeof__(vvrec) vvrec_ __attribute__((alias("vvrec")));
-__typeof__(vvrec) VVREC_ __attribute__((alias("vvrec")));
+CX_VV_REPASSE(vvpows, VVPOWS)
+CX_VV_REPASSE(vvpows, vvpows_)
+CX_VV_REPASSE(vvpows, VVPOWS_)
+CX_VV_REPASSE(vvpowsf, VVPOWSF)
+CX_VV_REPASSE(vvpowsf, vvpowsf_)
+CX_VV_REPASSE(vvpowsf, VVPOWSF_)
+CX_VV_REPASSE(vvrec, VVREC)
+CX_VV_REPASSE(vvrec, vvrec_)
+CX_VV_REPASSE(vvrec, VVREC_)
 void VVRECF(void *a, void *b, void *c, void *d) { vvrecf(a, b, c, d); }
 void vvrecf_(void *a, void *b, void *c, void *d) { vvrecf(a, b, c, d); }
 void VVRECF_(void *a, void *b, void *c, void *d) { vvrecf(a, b, c, d); }
-__typeof__(vvremainder) VVREMAINDER __attribute__((alias("vvremainder")));
-__typeof__(vvremainder) vvremainder_ __attribute__((alias("vvremainder")));
-__typeof__(vvremainder) VVREMAINDER_ __attribute__((alias("vvremainder")));
-__typeof__(vvremainderf) VVREMAINDERF __attribute__((alias("vvremainderf")));
-__typeof__(vvremainderf) vvremainderf_ __attribute__((alias("vvremainderf")));
-__typeof__(vvremainderf) VVREMAINDERF_ __attribute__((alias("vvremainderf")));
-__typeof__(vvrsqrt) VVRSQRT __attribute__((alias("vvrsqrt")));
-__typeof__(vvrsqrt) vvrsqrt_ __attribute__((alias("vvrsqrt")));
-__typeof__(vvrsqrt) VVRSQRT_ __attribute__((alias("vvrsqrt")));
-__typeof__(vvrsqrtf) VVRSQRTF __attribute__((alias("vvrsqrtf")));
-__typeof__(vvrsqrtf) vvrsqrtf_ __attribute__((alias("vvrsqrtf")));
-__typeof__(vvrsqrtf) VVRSQRTF_ __attribute__((alias("vvrsqrtf")));
-__typeof__(vvsin) VVSIN __attribute__((alias("vvsin")));
-__typeof__(vvsin) vvsin_ __attribute__((alias("vvsin")));
-__typeof__(vvsin) VVSIN_ __attribute__((alias("vvsin")));
+CX_VV_REPASSE(vvremainder, VVREMAINDER)
+CX_VV_REPASSE(vvremainder, vvremainder_)
+CX_VV_REPASSE(vvremainder, VVREMAINDER_)
+CX_VV_REPASSE(vvremainderf, VVREMAINDERF)
+CX_VV_REPASSE(vvremainderf, vvremainderf_)
+CX_VV_REPASSE(vvremainderf, VVREMAINDERF_)
+CX_VV_REPASSE(vvrsqrt, VVRSQRT)
+CX_VV_REPASSE(vvrsqrt, vvrsqrt_)
+CX_VV_REPASSE(vvrsqrt, VVRSQRT_)
+CX_VV_REPASSE(vvrsqrtf, VVRSQRTF)
+CX_VV_REPASSE(vvrsqrtf, vvrsqrtf_)
+CX_VV_REPASSE(vvrsqrtf, VVRSQRTF_)
+CX_VV_REPASSE(vvsin, VVSIN)
+CX_VV_REPASSE(vvsin, vvsin_)
+CX_VV_REPASSE(vvsin, VVSIN_)
 void VVSINCOS(void *a, void *b, void *c, void *d) { vvsincos(a, b, c, d); }
 void vvsincos_(void *a, void *b, void *c, void *d) { vvsincos(a, b, c, d); }
 void VVSINCOS_(void *a, void *b, void *c, void *d) { vvsincos(a, b, c, d); }
@@ -331,42 +336,42 @@ void VVSINCOSF_(void *a, void *b, void *c, void *d) { vvsincosf(a, b, c, d); }
 void VVSINF(void *a, void *b, void *c, void *d) { vvsinf(a, b, c, d); }
 void vvsinf_(void *a, void *b, void *c, void *d) { vvsinf(a, b, c, d); }
 void VVSINF_(void *a, void *b, void *c, void *d) { vvsinf(a, b, c, d); }
-__typeof__(vvsinh) VVSINH __attribute__((alias("vvsinh")));
-__typeof__(vvsinh) vvsinh_ __attribute__((alias("vvsinh")));
-__typeof__(vvsinh) VVSINH_ __attribute__((alias("vvsinh")));
-__typeof__(vvsinhf) VVSINHF __attribute__((alias("vvsinhf")));
-__typeof__(vvsinhf) vvsinhf_ __attribute__((alias("vvsinhf")));
-__typeof__(vvsinhf) VVSINHF_ __attribute__((alias("vvsinhf")));
-__typeof__(vvsinpi) VVSINPI __attribute__((alias("vvsinpi")));
-__typeof__(vvsinpi) vvsinpi_ __attribute__((alias("vvsinpi")));
-__typeof__(vvsinpi) VVSINPI_ __attribute__((alias("vvsinpi")));
-__typeof__(vvsinpif) VVSINPIF __attribute__((alias("vvsinpif")));
-__typeof__(vvsinpif) vvsinpif_ __attribute__((alias("vvsinpif")));
-__typeof__(vvsinpif) VVSINPIF_ __attribute__((alias("vvsinpif")));
+CX_VV_REPASSE(vvsinh, VVSINH)
+CX_VV_REPASSE(vvsinh, vvsinh_)
+CX_VV_REPASSE(vvsinh, VVSINH_)
+CX_VV_REPASSE(vvsinhf, VVSINHF)
+CX_VV_REPASSE(vvsinhf, vvsinhf_)
+CX_VV_REPASSE(vvsinhf, VVSINHF_)
+CX_VV_REPASSE(vvsinpi, VVSINPI)
+CX_VV_REPASSE(vvsinpi, vvsinpi_)
+CX_VV_REPASSE(vvsinpi, VVSINPI_)
+CX_VV_REPASSE(vvsinpif, VVSINPIF)
+CX_VV_REPASSE(vvsinpif, vvsinpif_)
+CX_VV_REPASSE(vvsinpif, VVSINPIF_)
 void VVSQRT(void *a, void *b, void *c, void *d) { vvsqrt(a, b, c, d); }
 void vvsqrt_(void *a, void *b, void *c, void *d) { vvsqrt(a, b, c, d); }
 void VVSQRT_(void *a, void *b, void *c, void *d) { vvsqrt(a, b, c, d); }
 void VVSQRTF(void *a, void *b, void *c, void *d) { vvsqrtf(a, b, c, d); }
 void vvsqrtf_(void *a, void *b, void *c, void *d) { vvsqrtf(a, b, c, d); }
 void VVSQRTF_(void *a, void *b, void *c, void *d) { vvsqrtf(a, b, c, d); }
-__typeof__(vvtan) VVTAN __attribute__((alias("vvtan")));
-__typeof__(vvtan) vvtan_ __attribute__((alias("vvtan")));
-__typeof__(vvtan) VVTAN_ __attribute__((alias("vvtan")));
-__typeof__(vvtanf) VVTANF __attribute__((alias("vvtanf")));
-__typeof__(vvtanf) vvtanf_ __attribute__((alias("vvtanf")));
-__typeof__(vvtanf) VVTANF_ __attribute__((alias("vvtanf")));
-__typeof__(vvtanh) VVTANH __attribute__((alias("vvtanh")));
-__typeof__(vvtanh) vvtanh_ __attribute__((alias("vvtanh")));
-__typeof__(vvtanh) VVTANH_ __attribute__((alias("vvtanh")));
-__typeof__(vvtanhf) VVTANHF __attribute__((alias("vvtanhf")));
-__typeof__(vvtanhf) vvtanhf_ __attribute__((alias("vvtanhf")));
-__typeof__(vvtanhf) VVTANHF_ __attribute__((alias("vvtanhf")));
-__typeof__(vvtanpi) VVTANPI __attribute__((alias("vvtanpi")));
-__typeof__(vvtanpi) vvtanpi_ __attribute__((alias("vvtanpi")));
-__typeof__(vvtanpi) VVTANPI_ __attribute__((alias("vvtanpi")));
-__typeof__(vvtanpif) VVTANPIF __attribute__((alias("vvtanpif")));
-__typeof__(vvtanpif) vvtanpif_ __attribute__((alias("vvtanpif")));
-__typeof__(vvtanpif) VVTANPIF_ __attribute__((alias("vvtanpif")));
+CX_VV_REPASSE(vvtan, VVTAN)
+CX_VV_REPASSE(vvtan, vvtan_)
+CX_VV_REPASSE(vvtan, VVTAN_)
+CX_VV_REPASSE(vvtanf, VVTANF)
+CX_VV_REPASSE(vvtanf, vvtanf_)
+CX_VV_REPASSE(vvtanf, VVTANF_)
+CX_VV_REPASSE(vvtanh, VVTANH)
+CX_VV_REPASSE(vvtanh, vvtanh_)
+CX_VV_REPASSE(vvtanh, VVTANH_)
+CX_VV_REPASSE(vvtanhf, VVTANHF)
+CX_VV_REPASSE(vvtanhf, vvtanhf_)
+CX_VV_REPASSE(vvtanhf, VVTANHF_)
+CX_VV_REPASSE(vvtanpi, VVTANPI)
+CX_VV_REPASSE(vvtanpi, vvtanpi_)
+CX_VV_REPASSE(vvtanpi, VVTANPI_)
+CX_VV_REPASSE(vvtanpif, VVTANPIF)
+CX_VV_REPASSE(vvtanpif, vvtanpif_)
+CX_VV_REPASSE(vvtanpif, VVTANPIF_)
 
 /* ---------------------------------------------------------------- vfp.h: 4 floats por vez */
 typedef float vFloat __attribute__((vector_size(16)));
