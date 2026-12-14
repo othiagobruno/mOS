@@ -99,7 +99,9 @@ lista.
   sem persistência isso vive só na RAM.
 - **CoreBluetooth**: `bt_user_syscall` atende `DEV_BT_STATE`, `SCAN`, `DEVICE`, `CONNECT`, `ADVERTISE` (anúncio
   conectável, papel periférico), `DISCONNECT`, `ATT_SEND`, `ATT_RECV` e `LINK`: o app fala ATT cru e, se receber
-  "autenticação/cifra insuficiente", o kernel pareia e o app repete. A mesma função também atende `DEV_WIFI_INFO`.
+  "autenticação/cifra insuficiente", o kernel pareia e o app repete. Cada conexão do app é um link (`rawl[]`, até
+  `MAXC`, com fila própria de 32 PDUs e dono por pid): `CONNECT` devolve o id, os outros recebem o id, e `LINK` com
+  `BT_LINK_ACCEPT` entrega a conexão de entrada do papel periférico. O link de um processo que saiu é derrubado em até 1 s. A mesma função também atende `DEV_WIFI_INFO`.
 
 [p256.c](../../../kernel/bt/p256.c) avisa: a curva "não é de tempo constante: usado só no pareamento, com chaves
 efêmeras" (o SAE do Wi-Fi usa a parte de tempo constante acrescentada depois).
@@ -121,7 +123,7 @@ efêmeras" (o SAE do Wi-Fi usa a parte de tempo constante acrescentada depois).
 
 ```bash
 gcc -O1 -I kernel/include tools/ble_host.c kernel/bt/ble.c kernel/bt/smp_crypto.c kernel/bt/p256.c \
-    kernel/bt/hid_parse.c kernel/wifi/wpa.c -o /tmp/ble_host && /tmp/ble_host            # ble_host: ok (32 ok, 0 falhas)
+    kernel/bt/hid_parse.c kernel/wifi/wpa.c -o /tmp/ble_host && /tmp/ble_host            # ble_host: ok (55 ok, 0 falhas)
 gcc -O2 -I kernel/include tools/btrtl_host.c kernel/bt/btrtl.c kernel/bt/vendor.c kernel/bt/btintel.c \
     -o /tmp/btrtl_host && /tmp/btrtl_host firmware                                          # btrtl_host: ok (29 ok, 0 falhas)
 gcc -O1 -DMOS_HOST_TEST -I tools -I kernel/include tools/avrcp_host.c kernel/bt/avrcp.c -o /tmp/avrcp_host && /tmp/avrcp_host
@@ -131,11 +133,12 @@ gcc -O1 -DMOS_HOST_TEST -I tools -I kernel/include tools/bttest.c kernel/bt/smp_
 
 - `ble_host` simula um controlador, um mouse (SC, Just Works, endereço aleatório) e um teclado com MITM (passkey):
   pareamento dos dois ao mesmo tempo, HOGP até a entrada chegar, passkey errada, legado com passkey, reconexão pela
-  lista de aceitação, queda e volta, vínculo esquecido. O próprio arquivo avisa que o periférico simulado segue a
+  lista de aceitação, queda e volta, vínculo esquecido. E os links crus do CoreBluetooth: dois ao mesmo tempo, PDU
+  no link certo, dono por processo, queda, processo que sai e conexão de entrada. O próprio arquivo avisa que o periférico simulado segue a
   especificação escrita ali, e que o comportamento dos aparelhos reais só o hardware prova.
 - `btrtl_host` remonta o que chegou pelo `0xFC20` e compara com o patch montado à parte a partir do firmware real
   (ROM v0: 19486 bytes em 78 blocos; ROM v1: 34926 bytes).
-- Só o `avrcp_host` está no [tools/build.sh](../../../tools/build.sh). `ble_host` e `btrtl_host` estavam no CI do
+- `avrcp_host`, `ble_host` e `btrtl_host` estão no [tools/build.sh](../../../tools/build.sh) (os dois últimos desde 14 dez.). Antes, `ble_host` e `btrtl_host` estavam no CI do
   GitHub Actions (commit `f3bbd80d`), que foi removido do repositório; hoje rodam à mão.
 
 ## O que só o hardware responde
