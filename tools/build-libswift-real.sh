@@ -609,7 +609,10 @@ fi
 # shellcheck disable=SC2046
 mapfile -t CCOBJS < <(find "$out" -name '_Concurrency_*.o' | sort)
 link_one libswift_Concurrency "$out/_Concurrency.o" "${CCOBJS[@]}"
-link_one libswiftDispatch "$out/Dispatch.o" "$dest/libswift_Concurrency.dylib"
+# + as entradas fc dos init de conveniência e o makeExclavesNotificationSource, que o .tbd do SDK lista e o swiftc 6
+# não gera do overlay (Dispatch/mos_dispatch_compat.c)
+"$zig" cc -target "$zt" -O2 -c "$sdk/Dispatch/mos_dispatch_compat.c" -o "$out/mos_dispatch_compat.o"
+link_one libswiftDispatch "$out/Dispatch.o" "$out/mos_dispatch_compat.o" "$dest/libswift_Concurrency.dylib"
 # o XPC usa o DispatchQueue (metadados e o objeto por baixo): liga no libswiftDispatch
 link_one libswiftXPC "$out/XPC.o" "$dest/libswiftDispatch.dylib"
 for m in QuartzCore IOKit OSLog Spatial CoreAudio CoreImage CoreMIDI QuickLookUI simd; do

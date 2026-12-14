@@ -146,8 +146,11 @@ if [ -f "$dest/libswiftDispatch.dylib" ]; then
     ln -sfn "$dir/Combine" "$tmp/dispatch/Combine.dylib"
     # o Combine.framework entra como LC_LOAD_DYLIB: sem ele os $s7Combine... do Scheduler ficavam nulos no carregador
     # quando o app não pedia o Combine (o Foundation Swift real liga o Dispatch em todo processo)
+    # + as entradas fc e o makeExclavesNotificationSource (o mesmo .c do tools/build-libswift-real.sh)
+    "$zig" cc -target "$zt" -O2 -c "$sdk/Dispatch/mos_dispatch_compat.c" -o "$tmp/dispatch/mos_dispatch_compat.o"
     "$zig" c++ -target "$zt" -shared -o "$tmp/dispatch/libswiftDispatch.dylib" \
         -Wl,-install_name,/usr/lib/swift/libswiftDispatch.dylib -Wl,-undefined,dynamic_lookup "$tmp/dispatch/Dispatch.o" \
+        "$tmp/dispatch/mos_dispatch_compat.o" \
         "$tmp/dispatch/Combine.dylib" "$dest/libswift_Concurrency.dylib" "$dest/libswiftCore.dylib"
     grep -a -q '_$sSo17OS_dispatch_queueC8DispatchE17SchedulerTimeTypeVMn' "$tmp/dispatch/libswiftDispatch.dylib" || {
         echo "Dispatch+Combine: libswiftDispatch sem DispatchQueue.SchedulerTimeType" >&2
