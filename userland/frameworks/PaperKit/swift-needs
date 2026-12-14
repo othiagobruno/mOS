@@ -1,0 +1,9 @@
+# Data, URL, UUID, AttributedString e o JSONEncoder do Foundation Swift (tools/build-swift-foundation-objc.sh)
+Foundation
+# UTType.paperkit
+UniformTypeIdentifiers
+# as subclasses de NSViewController/NSView e o NSColor.controlAccent do overlay Swift do AppKit
+# (userland/frameworks/AppKit, que também sai do passo depois do Foundation)
+AppKit
+# ObservationRegistrar dos controladores observáveis
+Observation

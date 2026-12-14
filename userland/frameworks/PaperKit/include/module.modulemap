@@ -1,0 +1,6 @@
+// mOS — módulo clang PaperKit mínimo para compilar o PaperKit em Swift (PaperKitOnda8*.swift) com os nomes da Apple.
+// Só declara o que o código Swift usa do AppKit, do CoreGraphics e do ImageIO; as implementações são do libSystem.mos.
+module PaperKit [system] {
+    header "PaperKit_mos.h"
+    export *
+}
