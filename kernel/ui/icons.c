@@ -323,7 +323,7 @@ static bool icon_cover(surface_t *d, const surface_t *src, int size) {
             float cx = CLAMP(px, m + r, m + w - r), cy = CLAMP(py, m + r, m + w - r);
             float dx = px - cx, dy = py - cy, dist = dx * dx + dy * dy;
             if (dist <= (r - 1) * (r - 1)) continue;
-            float cov = r - __builtin_sqrtf(dist) + 0.5f;
+            float cov = r - fsqrt(dist) + 0.5f;
             if (cov >= 1) continue;
             if (cov <= 0) { row[x] = 0; continue; }
             u32 p = row[x], c = (u32)(cov * 256);
@@ -351,12 +351,12 @@ surface_t *icon_for(app_t *a, int size) {
     }
     surface_t *s = surface_new(size, size);
     memset(s->px, 0, (usize)size * size * 4);
-    /* ícone que o app pôs em tempo de execução (NSApplication setApplicationIconImage:): vai como veio */
+    /* ícone que o app pôs em tempo de execução (NSApplication setApplicationIconImage:) */
     {
         extern surface_t *compat_app_custom_icon(app_t *a);
         surface_t *cust = compat_app_custom_icon(a);
         if (cust) {
-            gfx_blit_scaled(s, cust, 0, 0, size, size, 255);
+            if (!icon_cover(s, cust, size)) gfx_blit_scaled(s, cust, 0, 0, size, size, 255);   /* cobre o ladrilho, como o .icns */
             if (nicache == ARRAY_LEN(icache)) { surface_free(icache[0].s); memmove(icache, icache + 1, sizeof(icache_t) * (nicache - 1)); nicache--; }
             icache[nicache++] = (icache_t){a, size, dark, s, time_key};
             return s;

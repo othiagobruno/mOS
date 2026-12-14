@@ -339,6 +339,33 @@ G(ic_wheel, {'f', "M .5 .5 A .5 .5 .46 0 60 0 Z", .95, .2, .2, 1, 0}, {'f', "M .
 G(ic_font, {'f', "Q .06 .06 .88 .88 .14", 1, 1, 1, 1, 0}, {'s', "Q .06 .06 .88 .88 .14", .62, .62, .65, 1, .03}, {'t', "A", .15, .15, .17, 1, 0})
 G(ic_cloud, {'f', "O .12 .26 .36 .36 O .32 .36 .4 .4 O .56 .26 .32 .32 R .3 .26 .44 .2", .35, .65, .95, 1, 0})
 
+/* glifos de símbolos (+imageWithSystemSymbolName:) que vieram depois: desenho do mOS, unidades de 0 a 1, y para cima */
+G(gl_drive, {'s', "Q .08 .3 .84 .4 .1 M .08 .5 L .92 .5", K, .07}, {'f', "O .7 .36 .09 .09", K, 0})
+G(gl_sparkles, {'f', "M .42 .9 C .46 .66 .52 .6 .76 .56 C .52 .52 .46 .46 .42 .22 C .38 .46 .32 .52 .08 .56 C .32 .6 .38 .66 .42 .9 Z "
+                     "M .78 .38 C .8 .27 .83 .24 .93 .22 C .83 .2 .8 .17 .78 .06 C .76 .17 .73 .2 .63 .22 C .73 .24 .76 .27 .78 .38 Z", K, 0})
+G(gl_text_bubble, {'s', "Q .08 .28 .84 .6 .14 M .26 .28 L .18 .1 L .42 .28 M .26 .66 L .74 .66 M .26 .5 L .62 .5", K, .065})
+G(gl_gauge, {'s', "A .5 .36 .4 180 0 1 M .5 .36 L .74 .62", K, .075}, {'f', "O .44 .3 .12 .12", K, 0})
+G(gl_brush, {'s', "M .88 .9 L .46 .46", K, .1},
+             {'f', "M .5 .5 C .36 .56 .24 .48 .22 .34 C .2 .22 .14 .16 .08 .12 C .28 .06 .46 .12 .52 .32 Z", K, 0})
+G(gl_gamepad, {'s', "M .24 .72 L .76 .72 C .95 .72 .98 .4 .92 .22 C .88 .12 .78 .14 .72 .26 L .66 .36 L .34 .36 L .28 .26 "
+                    "C .22 .14 .12 .12 .08 .22 C .02 .4 .05 .72 .24 .72 Z M .3 .44 L .3 .64 M .2 .54 L .4 .54", K, .06},
+               {'f', "O .6 .52 .08 .08 O .7 .43 .08 .08", K, 0})
+G(gl_menubar, {'s', "Q .08 .18 .84 .64 .08 M .08 .66 L .92 .66", K, .07})
+G(gl_wrench, {'s', "M .16 .14 L .56 .54", K, .12},
+              {'s', "M .56 .54 C .5 .7 .6 .88 .8 .88 L .7 .76 L .74 .64 L .86 .68 L .9 .8 C .96 .6 .8 .46 .62 .5", K, .07})
+G(gl_tools, {'s', "M .16 .14 L .56 .54", K, .12},
+             {'s', "M .56 .54 C .5 .7 .6 .88 .8 .88 L .7 .76 L .74 .64 L .86 .68 L .9 .8 C .96 .6 .8 .46 .62 .5", K, .07},
+             {'s', "M .8 .2 L .44 .56", K, .06}, {'s', "M .88 .12 L .74 .26", K, .14})
+G(gl_shield, {'s', "M .5 .92 L .84 .78 L .84 .5 C .84 .26 .68 .14 .5 .08 C .32 .14 .16 .26 .16 .5 L .16 .78 Z", K, .07},
+              {'f', "M .5 .92 L .84 .78 L .84 .5 C .84 .26 .68 .14 .5 .08 Z", K, 0})
+G(gl_mug, {'s', "M .16 .8 L .2 .16 L .64 .16 L .68 .8 Z M .67 .66 C .9 .66 .9 .34 .66 .34", K, .07})
+G(gl_spigot, {'s', "M .1 .62 L .62 .62 C .8 .62 .86 .52 .86 .38 L .86 .28 M .1 .46 L .58 .46 C .66 .46 .7 .42 .7 .34 L .7 .28 "
+                   "M .36 .62 L .36 .8 M .24 .82 L .48 .82", K, .07})
+G(gl_desktop, {'s', "Q .08 .32 .84 .56 .06 M .5 .32 L .5 .14 M .3 .12 L .7 .12", K, .07})
+G(gl_stack3d, {'s', "M .5 .88 L .9 .68 L .5 .48 L .1 .68 Z M .1 .49 L .5 .29 L .9 .49 M .1 .3 L .5 .1 L .9 .3", K, .06})
+G(gl_tv, {'s', "Q .08 .22 .84 .62 .08 M .32 .1 L .68 .1", K, .07}, {'f', "M .42 .38 L .42 .68 L .66 .53 Z", K, 0})
+G(gl_code, {'s', "M .3 .26 L .08 .5 L .3 .74 M .7 .26 L .92 .5 L .7 .74 M .58 .84 L .42 .16", K, .08})
+
 typedef struct { const char *name; const layer_t *g; int tmpl; double side; } named_t;
 static const named_t g_named[] = {
     {"NSAddTemplate", gl_plus, 1, 18}, {"NSRemoveTemplate", gl_minus, 1, 18}, {"NSActionTemplate", gl_gear, 1, 18},
@@ -453,6 +480,18 @@ static const symbol_t g_symbols[] = {
     {"rectangle.expand.vertical", gl_full_in}, {"arrow.up.left.and.arrow.down.right", gl_full_in},
     {"arrow.down.right.and.arrow.up.left", gl_full_out}, {"bubble.left", gl_mail_new}, {"phone", gl_phone}, {"video", gl_video},
     {"square.on.square", gl_docs}, {"rotate.left", gl_rot_l}, {"rotate.right", gl_rot_r}, {"shippingbox", gl_folder},
+    {"externaldrive", gl_drive}, {"internaldrive", gl_drive}, {"sparkles", gl_sparkles}, {"sparkle", gl_sparkles},
+    {"text.bubble", gl_text_bubble}, {"bubble.left.and.text.bubble.right", gl_text_bubble},
+    {"gauge.high", gl_gauge}, {"gauge.medium", gl_gauge}, {"gauge", gl_gauge}, {"speedometer", gl_gauge},
+    {"paintbrush.pointed", gl_brush}, {"paintbrush", gl_brush}, {"gamecontroller", gl_gamepad},
+    {"menubar.rectangle", gl_menubar}, {"wrench.adjustable", gl_wrench}, {"wrench", gl_wrench},
+    {"wrench.and.screwdriver", gl_tools}, {"hammer", gl_tools}, {"shield", gl_shield}, {"checkmark.shield", gl_shield},
+    {"network.badge.shield.half.filled", gl_shield}, {"mug", gl_mug}, {"cup.and.saucer", gl_mug}, {"spigot", gl_spigot},
+    {"desktopcomputer", gl_desktop}, {"display", gl_desktop}, {"tv", gl_tv}, {"play.tv", gl_tv},
+    {"square.stack.3d.down.forward", gl_stack3d}, {"square.stack.3d.up", gl_stack3d}, {"square.stack", gl_stack3d},
+    {"chevron.left.slash.chevron.right", gl_code}, {"chevron.left.forwardslash.chevron.right", gl_code},
+    {"arrow.2.circlepath", gl_refresh}, {"arrow.2.squarepath", gl_refresh}, {"arrow.triangle.2.circlepath.circle", gl_refresh},
+    {"tray.and.arrow.down", gl_download}, {"tray.and.arrow.up", gl_share}, {"exclamationmark.magnifyingglass", gl_search},
 };
 static const layer_t *symbol_glyph(const char *name, int *circle) {
     char base[96];

@@ -601,12 +601,13 @@ static void warn_missing(id self, SEL sel) {
     /* a classe não tem método nenhum mas o class_ro_t tem lista: a realização perdeu os métodos (erro do runtime,
      * não do app); o estado vai junto para achar o caminho */
     const u8 *ro = c ? (const u8 *)(c->data & ~7ULL) : 0;
-    if (rw && !rw->meta && rw->nm == 0 && ro && *(void *const *)(ro + 32)) {
+    const u8 *ml = ro ? *(const u8 *const *)(ro + 32) : 0;
+    if (rw && !rw->meta && ml && rw->nm < *(const u32 *)(ml + 4)) {
         u32 iguais = 0;
         for (u32 k = 0; k < nclasses; k++) { cx_rw_t *o = rw_of(all_classes[k]); if (o && o->name && rw->name && !strcmp(o->name, rw->name)) iguais++; }
-        cx_fdprintf(2, "objc[mOS]:   classe %p data %p ro.flags %x métodos-ro %p rw.cls %p super %p swift-init %d registradas-com-o-nome %u\n",
-                    (void *)c, (void *)c->data, *(const u32 *)ro, *(void *const *)(ro + 32), (void *)rw->cls, (void *)c->super,
-                    needs_swift_init(c), iguais);
+        cx_fdprintf(2, "objc[mOS]:   classe %p data %p ro.flags %x métodos-ro %p (%u) rw.nm %u rw.cls %p super %p swift-init %d com-o-nome %u: %s %s %s\n",
+                    (void *)c, (void *)c->data, *(const u32 *)ro, (void *)ml, *(const u32 *)(ml + 4), rw->nm, (void *)rw->cls, (void *)c->super,
+                    needs_swift_init(c), iguais, rw->nm > 0 ? rw->m[0].sel : "", rw->nm > 1 ? rw->m[1].sel : "", rw->nm > 2 ? rw->m[2].sel : "");
     }
 }
 static id missing_imp(id self, SEL sel) { warn_missing(self, sel); return 0; }

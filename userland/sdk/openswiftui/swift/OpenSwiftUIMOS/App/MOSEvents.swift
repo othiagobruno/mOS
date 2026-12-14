@@ -55,6 +55,11 @@ final class MOSEventHost: EventGraphHost, EventBindingManagerDelegate {
     // EventBindingManagerDelegate
     func didUpdate(phase: GesturePhase<Void>, in eventBindingManager: EventBindingManager) {
         needsDisplay()
+        // Como o delegate do CAHostingLayer do SwiftUI: ao fim de um gesto (ended, failed), zera as ligações dos
+        // eventos e o grafo de gestos (o reset chama host.resetEvents() no fim deste update). Sem isso o grafo
+        // ficava na fase failed depois de um clique, e todo evento seguinte saía failed (achado pela frente Applite).
+        guard phase.isTerminal else { return }
+        eventBindingManager.reset(resetForwardedEventDispatchers: false)
     }
 }
 
