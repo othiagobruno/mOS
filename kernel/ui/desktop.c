@@ -2858,68 +2858,59 @@ static void cc_round(surface_t *s, int idx, bool on, void (*glyph)(surface_t *, 
         gfx_circle(s, cx, cy, rad, RGB(255, 255, 255));
         gfx_specular_rim(s, r.x, r.y, r.w, r.h, rad, 120);
     } else cc_module(s, r, rad, cc_hover(r));
-    glyph(s, (int)(cx - 13), (int)(cy - 13), 26, on ? RGB(28, 28, 32) : T.glass_text);
+    glyph(s, (int)(cx - 13), (int)(cy - 13), 26, on ? T.accent : T.glass_text);   /* ligado: disco branco, símbolo em destaque */
 }
 
 static void g_net(surface_t *s, int x, int y, int sz, u32 c) { if (net_link_up()) glyph_ethernet(s, x, y, sz, c); else glyph_wifi(s, x, y, sz, c, 0); }
-/* símbolos da Central no motor de glifos (grade de 16), em dois tons como os símbolos
- * hierárquicos do macOS: a parte principal na cor cheia e a secundária mais clara */
-#define CC_SEC(c) WITH_ALPHA(c, C_A(c) * 45 / 100)
-#define CC_PESO(g) gp_weight(&(g), 1.4f / (16 * 0.09f))
+/* símbolos da Central no motor de glifos (grade de 16), num tom só como os da Central do
+ * macOS 26; o segundo tom é o do disco: ligado, disco branco com o símbolo em destaque */
+#define CC_PESO(g) gp_weight(&(g), 1.5f / (16 * 0.09f))
 static void g_moon_tile(surface_t *s, int x, int y, int sz, u32 c) {
-    /* aparência: anel com a metade esquerda cheia; a metade direita fica no tom secundário */
+    /* aparência: anel com a metade esquerda cheia */
     gpath_t g;
-    float h[2 * 14];
-    for (int i = 0; i < 13; i++) { float a = (90 + 15 * i) * PI_F / 180; h[2 * i] = 8 + fcos(a) * 6.9f; h[2 * i + 1] = 8 + fsin(a) * 6.9f; }
-    gp_begin(&g, s, x, y, sz, CC_SEC(c));
-    gp_disc(&g, 8, 8, 6.9f);
-    gp_end(&g);
     gp_begin(&g, s, x, y, sz, c);
+    CC_PESO(g);
+    gp_circle(&g, 8, 8, 6.3f);
+    float h[2 * 14];
+    for (int i = 0; i < 13; i++) { float a = (90 + 15 * i) * PI_F / 180; h[2 * i] = 8 + fcos(a) * 4.0f; h[2 * i + 1] = 8 + fsin(a) * 4.0f; }
     gp_poly(&g, h, 13);
     gp_end(&g);
 }
 static void g_dockmag(surface_t *s, int x, int y, int sz, u32 c) {
-    /* ampliação do Dock: a barra no tom secundário e o ícone ampliado cheio */
+    /* ampliação do Dock: a barra do Dock e um ícone maior saltando dela */
     gpath_t g;
-    gp_begin(&g, s, x, y, sz, CC_SEC(c));
-    gp_rrect_fill(&g, 1.4f, 9.8f, 13.2f, 4.2f, 1.8f);
-    gp_end(&g);
     gp_begin(&g, s, x, y, sz, c);
-    gp_rrect_fill(&g, 4.8f, 2.0f, 6.4f, 6.4f, 1.6f);
+    CC_PESO(g);
+    gp_rrect(&g, 1.4f, 9.6f, 13.2f, 4.2f, 1.8f);
+    gp_rrect_fill(&g, 5.0f, 2.0f, 6.0f, 6.0f, 1.6f);
     gp_end(&g);
 }
 static void g_widgets(surface_t *s, int x, int y, int sz, u32 c) {
-    /* widgets da mesa: o bloco largo cheio e os dois pequenos no tom secundário */
+    /* widgets da mesa: duas janelas sobrepostas, como o espelhamento de tela da Central */
     gpath_t g;
     gp_begin(&g, s, x, y, sz, c);
-    gp_rrect_fill(&g, 1.6f, 1.8f, 12.8f, 5.6f, 1.6f);
-    gp_end(&g);
-    gp_begin(&g, s, x, y, sz, CC_SEC(c));
-    gp_rrect_fill(&g, 1.6f, 8.8f, 5.8f, 5.4f, 1.6f);
-    gp_rrect_fill(&g, 8.6f, 8.8f, 5.8f, 5.4f, 1.6f);
+    CC_PESO(g);
+    float b[] = {3.6f, 10.6f, 2.0f, 10.6f, 1.2f, 9.8f, 1.2f, 3.0f, 2.0f, 2.2f, 10.6f, 2.2f, 11.4f, 3.0f, 11.4f, 4.6f};
+    gp_path(&g, b, 8, false);
+    gp_rrect(&g, 4.6f, 5.6f, 10.2f, 8.2f, 1.6f);
     gp_end(&g);
 }
 static void g_reduz(surface_t *s, int x, int y, int sz, u32 c) {
-    /* reduzir transparência: cartão no tom secundário com a faixa de baixo cheia */
+    /* reduzir transparência: cartão com a faixa de baixo cheia */
     gpath_t g;
-    gp_begin(&g, s, x, y, sz, CC_SEC(c));
-    gp_rrect_fill(&g, 1.4f, 2.8f, 13.2f, 10.4f, 2.2f);
-    gp_end(&g);
     gp_begin(&g, s, x, y, sz, c);
     CC_PESO(g);
-    gp_rrect(&g, 1.4f, 2.8f, 13.2f, 10.4f, 2.2f);
-    gp_rrect_fill(&g, 4.0f, 8.4f, 8.0f, 2.2f, 1.1f);
+    gp_rrect(&g, 1.4f, 3.0f, 13.2f, 10.0f, 2.2f);
+    gp_rrect_fill(&g, 3.8f, 8.6f, 8.4f, 2.2f, 0.6f);
     gp_end(&g);
 }
-/* Stage Manager: três janelinhas à esquerda no tom secundário e a janela da frente cheia */
+/* Stage Manager: três quadradinhos cheios à esquerda e a janela da frente */
 static void g_stage(surface_t *s, int x, int y, int sz, u32 c) {
     gpath_t g;
-    gp_begin(&g, s, x, y, sz, CC_SEC(c));
-    for (int i = 0; i < 3; i++) gp_rrect_fill(&g, 1.0f, 3.0f + i * 3.7f, 2.8f, 2.6f, 0.7f);
-    gp_end(&g);
     gp_begin(&g, s, x, y, sz, c);
     CC_PESO(g);
-    gp_rrect(&g, 5.6f, 3.0f, 9.0f, 10.0f, 1.8f);
+    for (int i = 0; i < 3; i++) gp_rrect_fill(&g, 1.0f, 3.0f + i * 3.75f, 2.6f, 2.5f, 0.5f);
+    gp_rrect(&g, 5.6f, 3.2f, 9.2f, 9.6f, 2.0f);
     gp_end(&g);
 }
 /* Foco: lua crescente */

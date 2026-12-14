@@ -198,10 +198,12 @@ void gp_end(gpath_t *g) {
 #define END gp_end(&g)
 
 GLYPH(search) {
+    /* lupa como a da barra de menus do macOS: lente grande e cabo curto e mais grosso */
     BEGIN;
-    gp_circle(&g, 6.6f, 6.6f, 4.6f);
-    gp_weight(&g, 1.25f);
-    gp_line(&g, 10.1f, 10.1f, 14.0f, 14.0f);
+    gp_weight(&g, 1.2f);
+    gp_circle(&g, 6.8f, 6.8f, 5.0f);
+    gp_weight(&g, 1.45f);
+    gp_line(&g, 10.6f, 10.6f, 14.2f, 14.2f);
     END;
 }
 
@@ -262,6 +264,7 @@ GLYPH(ethernet) {
 GLYPH(bluetooth) {
     BEGIN;
     float p[] = {4.2f, 4.8f, 11.6f, 11.2f, 8, 14.6f, 8, 1.4f, 11.6f, 4.8f, 4.2f, 11.2f};
+    gp_weight(&g, 1.2f);
     gp_path(&g, p, 6, false);
     END;
 }
@@ -665,11 +668,12 @@ GLYPH(padlock) {
 GLYPH(switches) {
     /* dois interruptores empilhados: botão à direita no de cima, à esquerda no de baixo */
     BEGIN;
-    gp_weight(&g, 0.8f);
-    gp_rrect(&g, 1.2f, 2.4f, 13.6f, 5.0f, 2.5f);
-    gp_disc(&g, 12.2f, 4.9f, 1.15f);
-    gp_rrect(&g, 1.2f, 8.6f, 13.6f, 5.0f, 2.5f);
-    gp_disc(&g, 3.8f, 11.1f, 1.15f);
+    /* como o da barra do macOS: pílulas de traço firme e o botão cheio ocupando a altura */
+    gp_weight(&g, 1.0f);
+    gp_rrect(&g, 1.0f, 1.8f, 14.0f, 5.8f, 2.9f);
+    gp_disc(&g, 12.1f, 4.7f, 1.9f);
+    gp_rrect(&g, 1.0f, 8.4f, 14.0f, 5.8f, 2.9f);
+    gp_disc(&g, 3.9f, 11.3f, 1.9f);
     END;
 }
 

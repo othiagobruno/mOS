@@ -49,10 +49,13 @@ static void account_at(int i, char *name, usize nc, char *full, usize fc, bool *
 /* janela = true no boot e ao encerrar a sessão (janela de início de sessão, com Reiniciar/Desligar);
  * false quando só bloqueia a tela (sem botões, como no macOS) */
 static bool janela;
+/* janela com várias contas: primeiro só as fotos lado a lado; ao escolher uma, fica só ela com a senha */
+static bool escolhendo;
 
 static void show(bool jan) {
     active = true;
     janela = jan;
+    escolhendo = jan && account_count() > 1;
     if (bg) { surface_free(bg); bg = NULL; }
     pw[0] = 0; caret = 0; msg[0] = 0;
     sel = 0;
@@ -198,6 +201,26 @@ static void status_canto(surface_t *s, const lay_t *L) {
     text_draw(s, fm, 12, x, cy + 4, c, kb);
 }
 
+static void botoes(surface_t *s, const lay_t *Lp) {
+    lay_t L = *Lp;
+    int W = L.W;
+    font_t *fr = font_get(FONT_REGULAR);
+    /* janela de início de sessão: Reiniciar e Desligar no rodapé; a tela bloqueada não mostra botões */
+    if (janela) {
+        int py = L.py, d = (int)(64 * L.k);
+        float br = 15 * L.k;
+        gfx_circle(s, W / 2 - d, py, br, RGBA(255, 255, 255, 46));
+        int gs = (int)(20 * L.k);
+        glyph_reload(s, W / 2 - d - gs / 2, py - gs / 2, gs, RGB(255, 255, 255));
+        gfx_circle(s, W / 2 + d, py, br, RGBA(255, 255, 255, 46));
+        gfx_ring_arc(s, W / 2 + d, py + 1, 7 * L.k, 1.8f, 0.6f, 2 * PI_F - 0.6f, RGB(255, 255, 255));
+        gfx_line(s, W / 2 + d, py - 9 * L.k, W / 2 + d, py + 1, 1.8f, RGB(255, 255, 255));
+        int lw = (int)(100 * L.k), lh = (int)(16 * L.k), ly = py + (int)(br + 5 * L.k);
+        text_sombra(s, fr, 11 * L.k, rect_make(W / 2 - d - lw / 2, ly, lw, lh), RGBA(255, 255, 255, 210), tr(S_LOGIN_RESTART));
+        text_sombra(s, fr, 11 * L.k, rect_make(W / 2 + d - lw / 2, ly, lw, lh), RGBA(255, 255, 255, 210), tr(S_LOGIN_SHUTDOWN));
+    }
+}
+
 void login_draw(surface_t *s) {
     if (!active) return;
     lay_t L = layout();
@@ -239,26 +262,37 @@ void login_draw(surface_t *s) {
     if (timer_ticks() < shake_until) shake = (int)(fsin((shake_until - timer_ticks()) / 25.0f) * 10);
 
     /* usuário embaixo: foto pequena, nome e a cápsula da senha. Na janela de início de sessão com várias
-     * contas, as fotos ficam lado a lado e a cápsula aparece sob a escolhida; a tela bloqueada mostra só a dona da sessão. */
+     * contas, primeiro só as fotos lado a lado (sem campo); escolhida uma, ela fica sozinha no centro com a senha.
+     * A tela bloqueada mostra só a dona da sessão. */
     font_t *fr = font_get(FONT_REGULAR);
-    bool fila = janela && n > 1;
-    int ux = (int)(fila ? user_x(&L, sel, n) : L.cx), nw = (int)(110 * L.k);
-    if (fila)
+    int nw = (int)(110 * L.k);
+    if (escolhendo) {
         for (int i = 0; i < n; i++) {
-            if (i == sel) continue;
             char nn[64], ff[96];
             bool hp;
             account_at(i, nn, sizeof nn, ff, sizeof ff, &hp);
             int ax = (int)user_x(&L, i, n);
             avatar(s, ax, L.av_cy, L.av_r, ff, false);
-            gfx_circle_stroke(s, ax, L.av_cy, L.av_r + 0.5f, 1, RGBA(255, 255, 255, 90));
-            text_sombra(s, font_get(FONT_SEMIBOLD), L.name_sz, rect_make(ax - nw / 2, (int)(L.name_cy - 10 * L.k), nw, (int)(20 * L.k)), RGBA(255, 255, 255, 190), ff);
+            gfx_circle_stroke(s, ax, L.av_cy, L.av_r + 0.5f, 1, RGBA(255, 255, 255, 110));
+            if (i == sel) gfx_circle_stroke(s, ax, L.av_cy, L.av_r + 4 * L.k, 2, RGBA(255, 255, 255, 200));   /* foco do teclado */
+            text_sombra(s, font_get(FONT_SEMIBOLD), L.name_sz, rect_make(ax - nw / 2, (int)(L.name_cy - 10 * L.k), nw, (int)(20 * L.k)), RGB(255, 255, 255), ff);
         }
+        if (janela) botoes(s, &L);
+        return;
+    }
+    int ux = (int)L.cx;
     avatar(s, ux, L.av_cy, L.av_r, full, false);
     gfx_circle_stroke(s, ux, L.av_cy, L.av_r + 0.5f, 1, RGBA(255, 255, 255, 110));
-    text_sombra(s, font_get(FONT_SEMIBOLD), L.name_sz, rect_make(fila ? ux - nw / 2 : 0, (int)(L.name_cy - 10 * L.k), fila ? nw : W, (int)(20 * L.k)), RGB(255, 255, 255), full);
+    text_sombra(s, font_get(FONT_SEMIBOLD), L.name_sz, rect_make(0, (int)(L.name_cy - 10 * L.k), W, (int)(20 * L.k)), RGB(255, 255, 255), full);
+    /* voltar à lista de contas: seta à esquerda da cápsula */
+    if (janela && n > 1) {
+        float br = L.fh / 2.0f, bx = L.fx - 8 * L.k - br, by = L.fy + br;
+        gfx_circle(s, bx, by, br, RGBA(255, 255, 255, 70));
+        int gs = (int)(br * 1.3f);
+        glyph_chevron(s, (int)(bx - gs / 2.0f - 1), (int)(by - gs / 2.0f), gs, RGB(255, 255, 255), 1);
+    }
 
-    int fx = L.fx + (ux - (int)L.cx) + shake, fy = L.fy, fw = L.fw, fh = L.fh;
+    int fx = L.fx + shake, fy = L.fy, fw = L.fw, fh = L.fh;
     float rr = fh / 2.0f;
     gfx_glass(s, fx, fy, fw, fh, rr, &G[GLASS_CLEAR]);
     gfx_round_rect(s, fx, fy, fw, fh, rr, RGBA(255, 255, 255, 70));
@@ -287,20 +321,7 @@ void login_draw(surface_t *s) {
     if (msg[0]) text_sombra(s, fr, 12 * L.k, rect_make(fx - 60, my, fw + 120, (int)(18 * L.k)), RGBA(255, 255, 255, 235), msg);
     else if (verifying) text_sombra(s, fr, 12 * L.k, rect_make(fx - 60, my, fw + 120, (int)(18 * L.k)), RGBA(255, 255, 255, 200), tr(S_LOGIN_VERIFY));
 
-    /* janela de início de sessão: Reiniciar e Desligar no rodapé; a tela bloqueada não mostra botões */
-    if (janela) {
-        int py = L.py, d = (int)(64 * L.k);
-        float br = 15 * L.k;
-        gfx_circle(s, W / 2 - d, py, br, RGBA(255, 255, 255, 46));
-        int gs = (int)(20 * L.k);
-        glyph_reload(s, W / 2 - d - gs / 2, py - gs / 2, gs, RGB(255, 255, 255));
-        gfx_circle(s, W / 2 + d, py, br, RGBA(255, 255, 255, 46));
-        gfx_ring_arc(s, W / 2 + d, py + 1, 7 * L.k, 1.8f, 0.6f, 2 * PI_F - 0.6f, RGB(255, 255, 255));
-        gfx_line(s, W / 2 + d, py - 9 * L.k, W / 2 + d, py + 1, 1.8f, RGB(255, 255, 255));
-        int lw = (int)(100 * L.k), lh = (int)(16 * L.k), ly = py + (int)(br + 5 * L.k);
-        text_sombra(s, fr, 11 * L.k, rect_make(W / 2 - d - lw / 2, ly, lw, lh), RGBA(255, 255, 255, 210), tr(S_LOGIN_RESTART));
-        text_sombra(s, fr, 11 * L.k, rect_make(W / 2 + d - lw / 2, ly, lw, lh), RGBA(255, 255, 255, 210), tr(S_LOGIN_SHUTDOWN));
-    }
+    if (janela) botoes(s, &L);
 }
 
 bool login_handle_event(input_event_t *e) {
@@ -308,11 +329,17 @@ bool login_handle_event(input_event_t *e) {
     static int lastb;
     if (e->type == EV_KEY_DOWN) {
         int len = (int)strlen(pw);
-        if (e->key == KEY_ENTER) try_login();
+        if (escolhendo) {                 /* lista de contas: setas escolhem, Return abre a senha */
+            if (e->key == KEY_LEFT && sel > 0) sel--;
+            else if (e->key == KEY_RIGHT && sel < account_count() - 1) sel++;
+            else if (e->key == KEY_ENTER || e->key == ' ') { escolhendo = false; pw[0] = 0; msg[0] = 0; }
+        }
+        else if (e->key == KEY_ENTER) try_login();
         else if (e->key == KEY_BACKSPACE) { if (len) pw[utf8_prev(pw, len)] = 0; msg[0] = 0; }
-        else if (e->key == KEY_ESC) { pw[0] = 0; msg[0] = 0; }
-        else if (janela && e->key == KEY_LEFT && sel > 0) { sel--; pw[0] = 0; msg[0] = 0; }
-        else if (janela && e->key == KEY_RIGHT && sel < account_count() - 1) { sel++; pw[0] = 0; msg[0] = 0; }
+        else if (e->key == KEY_ESC) {     /* Esc com a senha vazia volta à lista de contas */
+            if (!pw[0] && janela && account_count() > 1) escolhendo = true;
+            pw[0] = 0; msg[0] = 0;
+        }
         else if (e->key >= 32 && e->key < 0x100 && len < 60) {
             crypto_rng_add_entropy(&e->key, sizeof e->key); len += utf8_encode((u32)e->key, pw + len); pw[len] = 0; msg[0] = 0; }
         blink0 = timer_ticks();
@@ -327,13 +354,13 @@ bool login_handle_event(input_event_t *e) {
             lay_t L = layout();
             int W = L.W;
             int n = account_count();
-            bool fila = janela && n > 1;
-            int dx = fila ? (int)(user_x(&L, sel, n) - L.cx) : 0;
-            if (rect_contains(rect_make(L.fx + dx + L.fw - L.fh, L.fy, L.fh, L.fh), x, y)) try_login();
-            if (fila) {
+            if (escolhendo) {
                 int bw = (int)(96 * L.k), top = (int)(L.av_cy - L.av_r - 4), bh = (int)(L.name_cy + 12 * L.k) - top;
                 for (int i = 0; i < n; i++)
-                    if (i != sel && rect_contains(rect_make((int)user_x(&L, i, n) - bw / 2, top, bw, bh), x, y)) { sel = i; pw[0] = 0; msg[0] = 0; }
+                    if (rect_contains(rect_make((int)user_x(&L, i, n) - bw / 2, top, bw, bh), x, y)) { sel = i; escolhendo = false; pw[0] = 0; msg[0] = 0; }
+            } else {
+                if (rect_contains(rect_make(L.fx + L.fw - L.fh, L.fy, L.fh, L.fh), x, y)) try_login();
+                if (janela && n > 1 && rect_contains(rect_make(L.fx - (int)(8 * L.k) - L.fh, L.fy, L.fh, L.fh), x, y)) { escolhendo = true; pw[0] = 0; msg[0] = 0; }
             }
             if (janela) {
                 int d = (int)(64 * L.k), hw = (int)(40 * L.k), hh = (int)(56 * L.k), py = L.py - (int)(20 * L.k);
