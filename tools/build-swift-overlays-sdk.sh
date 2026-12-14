@@ -8,7 +8,7 @@
 # (o Foundation; só os módulos que o importam esperam por ele).
 # Saída, como no SDK da Apple (o dono do símbolo no .tbd):
 #   /usr/lib/swift/libswift{CoreAudio,CoreLocation,AVFoundation,Network,Accelerate,Spatial,ARKit}.dylib
-#   /System/Library/Frameworks/{CoreMedia,CoreVideo,ImageIO,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation,RealityKit,Vision,GroupActivities,ActivityKit,CoreHID,ManagedSettings,MetricKit,Speech,SoundAnalysis,TabularData,CreateML,CreateMLComponents,CoreTelephony,TelephonyMessagingKit,DeviceActivity,ImmersiveMediaSupport,SensitiveContentAnalysis,ManagedAppDistribution,CoreML,AVFAudio,MusicUnderstanding}.framework/Versions/A/<Fw>
+#   /System/Library/Frameworks/{CoreMedia,CoreVideo,ImageIO,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation,RealityKit,Vision,GroupActivities,ActivityKit,CoreHID,ManagedSettings,MetricKit,Speech,SoundAnalysis,TabularData,CreateML,CreateMLComponents,CoreTelephony,TelephonyMessagingKit,DeviceActivity,ImmersiveMediaSupport,SensitiveContentAnalysis,ManagedAppDistribution,CoreML,AVFAudio,MusicUnderstanding,USDKit}.framework/Versions/A/<Fw>
 # Um binário de framework no disco só entra na árvore se o carregador (kernel/compat/macho.c,
 # framework_has_libsystem_fallback) completa com o libSystem os símbolos C/ObjC que ele não tem; sem isso o app
 # perderia toda a API C do framework, então o script avisa e deixa o framework para o libSystem.
@@ -432,6 +432,14 @@ if tem_foundation && [ -f "$dest/libswiftFoundation.dylib" ]; then
         [ -e "$out/CoreMedia.dylib" ] && cm=("$out/CoreMedia.dylib")
         build_mod AVFoundation -- -import-underlying-module -- "${f[@]}" &&
             link_lib libswiftAVFoundation "$out/AVFoundation.o" "${cm[@]}" "$dest/libswiftFoundation.dylib"
+    fi
+    # USDKit: stage USD em memória (camadas, prims, atributos, relações, composição, tempo, variantes, xform), .usda
+    # lido e escrito aqui e .usdz como zip sem compressão; .usdc não. Importa Spatial e simd: depois do Spatial
+    if want USDKit; then
+        mapfile -t f < <(swift_of USDKit)
+        build_mod USDKit -- -Xcc -D__CLANG_TGMATH_H -- "${f[@]}" &&
+            link_fw USDKit "$out/USDKit.o" "$dest/libswiftFoundation.dylib" "$dest/libswiftSystem.dylib" \
+                "$dest/libswiftUniformTypeIdentifiers.dylib" "$dest/libswiftSpatial.dylib" "$dest/libswiftsimd.dylib"
     fi
     # CoreML: MLTensor com as operações na CPU, MLShapedArray, MLComputePlan/MLComputeDevice e o MLModel async sobre
     # as classes do libSystem (coreml*.c)
