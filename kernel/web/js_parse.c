@@ -901,7 +901,7 @@ static jsnode *parse_object_lit(parser *P) {
     P->noin = false;
     while (!is_p(P, P_RBRACE) && !P->failed) {
         jsnode *p = mk(P, N_PROP);
-        int mstart = P->t.start;   /* texto do método (toString) começa no get/set/async/* ou na chave */
+        int mstart = P->t.start;   /* texto do método (toString) começa no get, set, async, asterisco ou na chave */
         if (is_p(P, P_ELLIPSIS)) {
             next(P);
             p->flags |= NF_SPREADPROP;

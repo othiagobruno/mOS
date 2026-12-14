@@ -67,6 +67,7 @@ static jsobj *as_array(jsv thisv, bool *copied) {
     if (n > (1u << 24)) { js_throw_err(E_RANGE, "Comprimento grande demais"); return NULL; }
     jsobj *a = js_newarr(0);
     for (u32 i = 0; i < n; i++) {
+        if (!js_tick_budget()) return NULL;   /* um parecido-com-vetor enorme não trava a página */
         jsv v = js_getidx(o, i);
         if (v == JS_EXC) return NULL;
         js_arr_push(a, v);

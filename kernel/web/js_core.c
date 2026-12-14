@@ -879,6 +879,10 @@ jsv js_getidx(jsv o, u32 i) {
     if (jv_isobj(o)) {
         jsobj *ob = jv_o(o);
         if ((ob->cls == CL_ARRAY || ob->cls == CL_ARGUMENTS) && i < ob->alen && ob->arr[i] != JS_HOLE) return ob->arr[i];
+        if (ob->cls == CL_TYPED) return js_typed_get(ob, i);   /* índice inteiro de vetor tipado: sem protótipo */
+    } else if (jv_isstr(o) && !jv_s(o)->sym) {
+        jsstr *s = jv_s(o);
+        if (i < s->ulen) return str_char(s, i);
     }
     return js_getk(o, idx_str(i));
 }
