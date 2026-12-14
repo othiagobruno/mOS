@@ -3,5 +3,6 @@
 // tools/build-swift-overlays-sdk.sh passa esta pasta com -I.
 module Accelerate [system] [extern_c] {
     header "Accelerate_mos.h"
+    header "Accelerate_onda11.h"
     export *
 }

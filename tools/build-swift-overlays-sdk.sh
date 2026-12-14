@@ -170,7 +170,8 @@ fi
 if want Accelerate; then
     a525="$root/.tools/swift-overlays-525/stdlib/public/Darwin/Accelerate"
     mapfile -t f < <({ [ -d "$a525" ] && ls "$a525"/{Accelerate,AccelerateBuffer,Quadrature,vForce_Operations,vImage_Error,vImage_Options}.swift "$a525"/vDSP_*.swift; swift_of Accelerate; })
-    build_mod Accelerate -- -import-underlying-module -- "${f[@]}" && link_lib libswiftAccelerate "$out/Accelerate.o"
+    # -D__CLANG_TGMATH_H: o vImage moderno importa o simd, e sem ele os __tg_* do tgmath são redefinidos
+    build_mod Accelerate -- -import-underlying-module -Xcc -D__CLANG_TGMATH_H -- "${f[@]}" && link_lib libswiftAccelerate "$out/Accelerate.o"
 fi
 
 # ---- Spatial: Point3D, Rotation3D, Pose3D, transformações afim/projetiva (Double e Float) sobre o simd. Substitui
