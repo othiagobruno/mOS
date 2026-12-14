@@ -157,7 +157,15 @@ bool app_guard_nmi(int_frame_t *f, bool nested) {
     if (g_irqoff[0] || par_busy()) {
         char msg[160];
         snprintf(msg, sizeof msg, "%s travou com as interrupções desligadas dentro de uma seção crítica do kernel", g->app->name);
-        kprintf("appguard: %s (RIP=0x%llx); não dá para recuperar\n", msg, f->rip);
+        extern char __ImageBase;
+        kprintf("appguard: %s (RIP=base+0x%llx); não dá para recuperar\n", msg, f->rip - (u64)&__ImageBase);
+        scan_stack(f->rsp);
+        if (fault_nbt) {
+            char bt[FAULT_BT * 12 + 8];
+            int k = 0;
+            for (int i = 0; i < fault_nbt && k < (int)sizeof bt - 12; i++) k += snprintf(bt + k, sizeof bt - (usize)k, " 0x%llx", fault_bt[i]);
+            kprintf("appguard: pilha (base+):%s\n", bt);
+        }
         extern void panic_screen(const char *msg, int_frame_t *f);
         panic_screen(msg, f);
         for (;;) { cli(); hlt_raw(); }

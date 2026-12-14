@@ -180,8 +180,9 @@ static bool caminho(char *out, int cap) {
     }
     return false;
 }
-/* copia o retângulo r (local) da tela já composta, grava o PNG e mostra a miniatura */
-static void salvar(rect_t r, bool janela) {
+/* copia o retângulo r (local) da tela já composta (sem o cursor), grava o PNG e mostra a miniatura;
+ * cur/cx/cy: o cursor de antes de escondê-lo, para a opção "Mostrar Ponteiro do Mouse" */
+static void salvar(rect_t r, bool janela, surface_t *cur, int cx, int cy) {
     surface_t *g = g_screen;
     if (!g || !g->px) return;
     cm_rect c = cm_recorta((cm_rect){r.x + OX(), r.y + OY(), r.w, r.h}, g->w, g->h);
@@ -198,9 +199,7 @@ static void salvar(rect_t r, bool janela) {
             o[3] = inteira ? (u8)cm_canto_alpha(x, y, c.w, c.h, (int)WIN_RADIUS) : 255;
         }
     }
-    if (C.p.ponteiro) {                                     /* o cursor não está no backbuffer: desenha por cima */
-        int cx, cy;
-        surface_t *cur = wm_cursor_image(&cx, &cy);
+    if (C.p.ponteiro) {                                     /* o cursor foi tirado da composição: volta por cima */
         for (int y = 0; cur && y < cur->h; y++)
             for (int x = 0; x < cur->w; x++) {
                 int dx = cx + x - c.x, dy = cy + y - c.y;
@@ -255,9 +254,13 @@ static void disparar(int modo, rect_t r, window_t *w) {
         r = rect_make(w->x - OX(), w->y - OY(), w->w, w->h);
     }
     mini_fecha();                                           /* a miniatura anterior não entra na nova */
+    int cx, cy;
+    surface_t *cur = wm_cursor_image(&cx, &cy);             /* o compositor desenha o cursor no g_screen: */
+    wm_set_cursor(CURSOR_NONE);                             /* some durante a composição da captura */
     wm_damage_all();
     wm_compose();
-    salvar(r, modo == M_JANELA);
+    salvar(r, modo == M_JANELA, cur, cx, cy);
+    wm_set_cursor(CURSOR_ARROW);
 }
 static void executar(int modo, rect_t r, window_t *w) {
     bool mira = C.sem_barra;

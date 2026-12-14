@@ -176,6 +176,12 @@ class Mos:
         return False
 
 
+# perfil enxuto da VM de teste (o qemu-mac.sh, feito para uso interativo, sobe com 4 GiB, 6 núcleos e 2 GiB de cache
+# do TCG). Ajustável por ambiente; o snapshot guarda smp e mem, e o boot restaura com os mesmos.
+SMP = int(os.environ.get("MOS_HARNESS_SMP") or 2)
+MEM = int(os.environ.get("MOS_HARNESS_MEM") or 1024)
+TB = int(os.environ.get("MOS_HARNESS_TB") or 256)
+
 _CONEXOES = {}
 
 
@@ -366,6 +372,7 @@ def iniciar_vm(nome, img, apps, janela=False, smp=None, mem=None, vars_=None, lo
         cmd += ["--smp", str(smp)]
     if mem:
         cmd += ["--mem", str(mem)]
+    cmd += ["--tb", str(TB)]
     t0 = time.time()
     p = subprocess.Popen(cmd, stdout=open(os.path.join(d, "qemu.log"), "w"), stderr=subprocess.STDOUT,
                          start_new_session=True)
@@ -425,6 +432,7 @@ def snapshot(a):
     if apps:
         qemu_img("create", "-q", "-f", "qcow2", "-b", apps, "-F", "raw", appsq)
     nome = "_snapshot"
+    a.smp, a.mem = a.smp or SMP, a.mem or MEM
     p, t0, log = iniciar_vm(nome, desk, appsq if apps else "", smp=a.smp, mem=a.mem, vars_=vars_, efemera=False)
     try:
         esperar_canal(nome, p, t0, a.timeout, log)
@@ -481,7 +489,7 @@ def boot(a):
                                 janela=a.janela, smp=info.get("smp"), mem=info.get("mem"),
                                 vars_=os.path.join(d, CLONES[1]), loadvm=SNAP_TAG, efemera=False)
     else:
-        p, t0, log = iniciar_vm(a.nome, img, apps, janela=a.janela, smp=a.smp, mem=a.mem)
+        p, t0, log = iniciar_vm(a.nome, img, apps, janela=a.janela, smp=a.smp or SMP, mem=a.mem or MEM)
     r = esperar_canal(a.nome, p, t0, a.timeout, log)
     r["snapshot"] = usar
     print(json.dumps(r, ensure_ascii=False))

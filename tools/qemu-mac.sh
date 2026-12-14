@@ -22,6 +22,7 @@ SMP=$(( $(sysctl -n hw.perflevel0.physicalcpu 2>/dev/null || sysctl -n hw.ncpu) 
 [ "$SMP" -gt 8 ] && SMP=8
 [ "$SMP" -lt 2 ] && SMP=2
 MEM=4096
+TB=2048      # MiB do cache de tradução do TCG; o harness usa menos (--tb)
 DISPLAY_ARGS=(-display cocoa,zoom-to-fit=on)
 CTL= QMP= SNAP= LOG= VARS= LOADVM=
 while [ $# -gt 0 ]; do
@@ -31,6 +32,7 @@ while [ $# -gt 0 ]; do
         --apps) APPS=$2; shift 2 ;;
         --smp) SMP=$2; shift 2 ;;
         --mem) MEM=$2; shift 2 ;;
+        --tb) TB=$2; shift 2 ;;
         --sem-janela) DISPLAY_ARGS=(-display none); shift ;;
         --ctl) CTL=$2; shift 2 ;;
         --qmp) QMP=$2; shift 2 ;;
@@ -61,7 +63,7 @@ LOG=${LOG:-${IMG%.img}.serial.log}
 SERIAL=(-serial "file:$LOG")
 [ -n "$CTL" ] && SERIAL+=(-serial "unix:$CTL,server=on,wait=off")   # depois do log: a ordem dá COM1, COM2
 echo "qemu-mac: $IMG, cpu $CPU, $SMP núcleos, $MEM MiB; log em $LOG"
-exec qemu-system-x86_64 -name mOS -machine q35 -accel tcg,thread=multi,tb-size=2048 -cpu "$CPU" -smp "$SMP" -m "$MEM" \
+exec qemu-system-x86_64 -name mOS -machine q35 -accel tcg,thread=multi,tb-size="$TB" -cpu "$CPU" -smp "$SMP" -m "$MEM" \
     -drive "if=pflash,format=raw,readonly=on,file=$CODE" -drive "if=pflash,format=$(fmt "$VARS"),file=$VARS" \
     -drive "file=$IMG,format=$(fmt "$IMG"),if=ide,index=0" ${EXTRA[@]+"${EXTRA[@]}"} \
     -vga std "${DISPLAY_ARGS[@]}" -device qemu-xhci -device usb-tablet -device usb-kbd -nic user,model=e1000 \

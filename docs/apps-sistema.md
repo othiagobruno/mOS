@@ -90,6 +90,11 @@ Testes de host dos apps novos (macOS, `tools/build.sh`): `planilha_host` 125 ok,
 `podcasts_host` 68 ok, `photobooth_host` 82 ok (inclui as tabelas Huffman do MJPEG conferidas contra o libjpeg),
 `senhas_host` 23 ok (regras de site do preenchimento), `captura_host` 39 ok (seleção, recorte, nome do arquivo,
 miniatura, cantos da janela, passo da gravação e preferências da Captura de Tela).
+A Captura de Tela (`kernel/ui/captura.c`) foi vista na VM (QEMU/TCG, `tools/mosctl.py`, build limpo de e67472ef):
+⇧⌘3 gravou um PNG 1440×900 na Mesa com a miniatura no canto; ⇧⌘5 mostrou a barra e o menu Opções; Return capturou a
+seleção (600×400); clicar na miniatura abriu a imagem na Pré-Visualização; ⇧⌘4 + Espaço + clique capturou a janela
+inteira (640×528, o quadro dela); gravar a seleção mostrou a pílula "Parar" e, parada, gravou o GIF em Filmes; sem
+`appguard` no serial. Não vistos na VM: temporizador, alças da seleção, destinos fora da Mesa, ponteiro do mouse.
 O leitor de PDF segue no `tools/pdf_host.py`; o interpretador de páginas do `pdfview.c` não tem teste de host.
 
 ## Fora do escopo ou com limitação
