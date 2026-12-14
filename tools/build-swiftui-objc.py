@@ -512,6 +512,12 @@ COMPUTE_PATCHES = [
 ]
 
 CORE_PATCHES = [
+    # Font.Resolved é público no SDK (macOS 26, Core/MOSLote18Core.swift): a chave privada do cache de CTFont, que
+    # o upstream também chamava de Resolved, ganha outro nome.
+    ('View/Text/Font/Font.swift', 'Self.fontCache[Resolved(', 'Self.fontCache[_MOSChaveFonte('),
+    ('View/Text/Font/Font.swift', '    private struct Resolved: Hashable {\n        var font: Font\n',
+     '    private struct _MOSChaveFonte: Hashable {\n        var font: Font\n'),
+    ('View/Text/Font/Font.swift', 'ObjectCache<Resolved, CTFont>', 'ObjectCache<_MOSChaveFonte, CTFont>'),
     # A observação (@Observable) de um body avaliado no grafo do App (AppGraph, não ViewGraph) caía no
     # `GraphHost.currentHost as! ViewGraph` do ViewGraph.current ("Could not cast ... AppGraph to ViewGraph").
     # A mutação só precisa de um GraphHost para o asyncTransaction, que é do GraphHost.
