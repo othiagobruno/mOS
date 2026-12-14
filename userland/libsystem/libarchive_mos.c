@@ -954,6 +954,8 @@ typedef struct archive {
     mexent *mex;
     char *pass;
     void *s7;                                       /* leitor 7-Zip (libarchive_7z.inc) */
+    void *fx;                                       /* leitor de xar/iso9660/mtree/warc (libarchive_xar.inc...) */
+    void *wfx;                                      /* escritor de xar/mtree/shar/warc */
 } archive;
 
 static void a_err(archive *a, int e, const char *f, ...) {
@@ -1485,9 +1487,9 @@ static int detect_format(archive *a) {
     if (n >= 512) { int z = 1; for (int i = 0; i < 512; i++) if (p[i]) { z = 0; break; } if (z) { a->fmt = FMT_TAR; return ARCHIVE_OK; } }
     const char *nm = 0;
     if (n >= 6 && !memcmp(p, "7z\xbc\xaf\x27\x1c", 6)) { a->fmt = FMT_7ZIP; return ARCHIVE_OK; }
+    if (n >= 28 && !memcmp(p, "xar!", 4)) { a->fmt = FMT_XAR; return ARCHIVE_OK; }
     if (n >= 8 && !memcmp(p, "Rar!\x1a\x07\x01\x00", 8)) nm = "RAR5";
     else if (n >= 7 && !memcmp(p, "Rar!\x1a\x07", 6)) nm = "RAR";
-    else if (n >= 4 && !memcmp(p, "xar!", 4)) nm = "xar";
     else if (n >= 4 && !memcmp(p, "MSCF", 4)) nm = "CAB";
     else if (n >= 7 && p[2] == '-' && p[3] == 'l' && p[4] == 'h') nm = "LHA";
     else if (n >= 5 && !memcmp(p, "WARC/", 5)) nm = "WARC";
@@ -2242,6 +2244,9 @@ static la_ssize data_read(archive *a, void *buf, size_t n) {
 }
 
 static int rd_next(archive *a, archive_entry *e);
+/* formatos de libarchive_xar.inc (incluído na parte de escrita) */
+static int read_xar(archive *a, archive_entry *e);
+static void xr_free(archive *a);
 int archive_read_next_header2(archive *a, archive_entry *e) {
     if (!a || !e) return ARCHIVE_FATAL;
     if (a->kind == K_RDISK) return rd_next(a, e);
@@ -2261,6 +2266,7 @@ int archive_read_next_header2(archive *a, archive_entry *e) {
         case FMT_AR: case FMT_AR_GNU: case FMT_AR_BSD: r = read_ar(a, e); break;
         case FMT_RAW: r = read_raw(a, e); break;
         case FMT_7ZIP: r = read_7z(a, e); break;
+        case FMT_XAR: r = read_xar(a, e); break;
         default: r = read_tar(a, e);
         }
         break;
@@ -2339,6 +2345,7 @@ int archive_read_close(archive *a) {
     for (zcd *z = a->zl, *n; z; z = n) { n = z->next; free(z->name); free(z->extra); free(z); }
     a->zl = a->zit = 0; a->zseek = 0;
     s7_free(a);
+    xr_free(a);
     a->state = ST_CLOSED;
     return ARCHIVE_OK;
 }
@@ -2404,6 +2411,7 @@ const char *archive_format_name(archive *a) {
     case FMT_AR_BSD: return "ar (BSD)";
     case FMT_RAW: return "raw";
     case FMT_7ZIP: return "7-Zip";
+    case FMT_XAR: return "xar";
     case FMT_EMPTY: return "Empty file";
     }
     return 0;
@@ -2555,13 +2563,13 @@ int archive_write_set_format_mtree_classic(archive *a) { return no_wfmt(a, "mtre
 int archive_write_set_format_shar(archive *a) { return no_wfmt(a, "shar"); }
 int archive_write_set_format_shar_dump(archive *a) { return no_wfmt(a, "shar"); }
 int archive_write_set_format_warc(archive *a) { return no_wfmt(a, "warc"); }
-int archive_write_set_format_xar(archive *a) { return no_wfmt(a, "xar"); }
+int archive_write_set_format_xar(archive *a) { return set_fmt(a, FMT_XAR); }
 int archive_write_set_format_cpio_bin(archive *a) { return no_wfmt(a, "cpio binário"); }
 int archive_write_set_format_cpio_pwb(archive *a) { return no_wfmt(a, "cpio PWB"); }
 int archive_write_set_format(archive *a, int code) {
     switch (code) {
     case FMT_TAR: case FMT_PAXR: return set_fmt(a, FMT_PAXR);
-    case FMT_USTAR: case FMT_PAX: case FMT_GNUTAR: case FMT_ZIP: case FMT_CPIO_NEWC: case FMT_CPIO_ODC: case FMT_RAW: return set_fmt(a, code);
+    case FMT_USTAR: case FMT_PAX: case FMT_GNUTAR: case FMT_ZIP: case FMT_CPIO_NEWC: case FMT_CPIO_ODC: case FMT_RAW: case FMT_XAR: return set_fmt(a, code);
     case FMT_CPIO: return set_fmt(a, FMT_CPIO_ODC);
     }
     /* ar não está na tabela por código do libarchive (só por nome: "arbsd", "argnu") */
@@ -2574,7 +2582,7 @@ int archive_write_set_format_by_name(archive *a, const char *n) {
         {"ustar", FMT_USTAR}, {"pax", FMT_PAX}, {"posix", FMT_PAX}, {"paxr", FMT_PAXR}, {"rpax", FMT_PAXR}, {"gnutar", FMT_GNUTAR},
         {"tar", FMT_PAXR}, {"v7tar", FMT_V7}, {"v7", FMT_V7}, {"zip", FMT_ZIP}, {"cpio", FMT_CPIO_ODC}, {"odc", FMT_CPIO_ODC},
         {"newc", FMT_CPIO_NEWC}, {"svr4", FMT_CPIO_NEWC}, {"ar", FMT_AR_GNU}, {"arbsd", FMT_AR_BSD}, {"argnu", FMT_AR_GNU},
-        {"arsvr4", FMT_AR_GNU}, {"bsdtar", FMT_PAXR}, {"raw", FMT_RAW}};
+        {"arsvr4", FMT_AR_GNU}, {"bsdtar", FMT_PAXR}, {"raw", FMT_RAW}, {"xar", FMT_XAR}};
     for (unsigned i = 0; i < sizeof T / sizeof T[0]; i++) if (!strcmp(n, T[i].n)) return set_fmt(a, T[i].f);
     a_err(a, E_INVAL, "No such format '%s'", n);
     return ARCHIVE_FATAL;
@@ -3115,6 +3123,8 @@ static int zip_close(archive *a) {
 }
 
 /* ---------------------------------------------------------------- escrita: entradas */
+#include "libarchive_xar.inc"
+
 static int wd_header(archive *a, archive_entry *e);
 static int wd_finish(archive *a);
 static int wd_close(archive *a);
@@ -3126,6 +3136,7 @@ int archive_write_finish_entry(archive *a) {
     if (a->state != ST_DATA) return ARCHIVE_OK;
     int r = ARCHIVE_OK;
     if (a->wfmt == FMT_ZIP) r = zip_finish_entry(a);
+    else if (a->wfmt == FMT_XAR) r = xar_finish_entry(a);
     else if (a->wfmt != FMT_RAW) {
         if (a->wleft > 0) r = wzeros(a, (size_t)a->wleft);
         a->wleft = 0;
@@ -3153,9 +3164,10 @@ int archive_write_header(archive *a, archive_entry *e) {
     int r;
     a->wtype = 0;
     switch (a->wfmt) {
-    case FMT_ZIP:
+    case FMT_ZIP: case FMT_XAR:
+        if (a->wfmt == FMT_XAR && xar_w_open(a)) return ARCHIVE_FATAL;
         a->went = archive_entry_clone(e);
-        a->wleft = ((e->mode & AE_IFMT) == AE_IFREG || !(e->mode & AE_IFMT)) ? e->size : 0;
+        a->wleft = ((e->mode & AE_IFMT) == AE_IFREG || !(e->mode & AE_IFMT)) && !(a->wfmt == FMT_XAR && e->hardlink.s) ? e->size : 0;
         r = a->went ? ARCHIVE_OK : ARCHIVE_FATAL;
         break;
     case FMT_CPIO_NEWC: case FMT_CPIO_ODC: r = write_cpio_header(a, e); break;
@@ -3176,7 +3188,7 @@ la_ssize archive_write_data(archive *a, const void *b, size_t n) {
     if (a->state != ST_DATA) { a_err(a, E_INVAL, "sem entrada aberta"); return ARCHIVE_FATAL; }
     if (a->wleft >= 0 && (i64)n > a->wleft) n = (size_t)a->wleft;
     if (!n) return 0;
-    if (a->wfmt == FMT_ZIP) {
+    if (a->wfmt == FMT_ZIP || a->wfmt == FMT_XAR) {
         if (a->zbufn + n > a->zbufcap) {
             size_t c = a->zbufcap ? a->zbufcap * 2 : 65536;
             while (c < a->zbufn + n) c *= 2;
@@ -3205,6 +3217,7 @@ int archive_write_close(archive *a) {
     if (!r) {
         switch (a->wfmt) {
         case FMT_ZIP: r = zip_close(a); break;
+        case FMT_XAR: r = xar_close(a); break;
         case FMT_CPIO_NEWC: {
             archive_entry *t = archive_entry_new();
             archive_entry_set_pathname(t, "TRAILER!!!"); archive_entry_set_nlink(t, 1); archive_entry_set_ino(t, 0);
@@ -3228,7 +3241,7 @@ int archive_write_close(archive *a) {
     }
     /* bloco final: preenche até bytes_per_block (o libarchive faz isso no fluxo de saída, depois dos filtros) */
     if (!r) r = filt_write(a, 0, (const u8 *)"", 0, 1);
-    if (!r && a->bpb > 0 && a->wfmt != FMT_ZIP && a->wfmt != FMT_RAW) {
+    if (!r && a->bpb > 0 && a->wfmt != FMT_ZIP && a->wfmt != FMT_RAW && a->wfmt != FMT_XAR) {
         int blk = a->bilb > 0 ? a->bilb : a->bpb;
         if (blk > 1) {
             u64 rem = a->wbytes % (u64)blk;
@@ -3267,6 +3280,7 @@ int archive_write_free(archive *a) {
     }
     if (a->sink == 2 && a->wfree_cb) a->wfree_cb(a, a->wud);
     archive_entry_free(a->went);
+    xw_free(a);
     free(a->zbuf); free(a->pass);
     free(a);
     return ARCHIVE_OK;

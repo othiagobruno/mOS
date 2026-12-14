@@ -230,7 +230,9 @@ static int fails, total, skipped;
 /* ------------------------------------------------------------------ conjunto de entradas */
 static unsigned char big[300000];
 static char longname[200];
-enum { WANT_LONG = 1, WANT_SYM = 2, WANT_HARD = 4, WANT_XATTR = 8, WANT_DIR = 16, SHORT_NAMES = 32, WANT_OWNER = 64, ZIP_STREAM = 128 };
+enum { WANT_LONG = 1, WANT_SYM = 2, WANT_HARD = 4, WANT_XATTR = 8, WANT_DIR = 16, SHORT_NAMES = 32, WANT_OWNER = 64, ZIP_STREAM = 128, SYS_XAR = 256 };
+/* SYS_XAR: o leitor de xar do libarchive do sistema entrega os 4 bytes do adler32 depois dos dados no read_data
+   (inclusive nos xar que ele mesmo escreve); o tamanho da entrada está certo e o bsdtar -x grava o arquivo certo */
 /* zip lido sem seek: o cabeçalho local não tem os atributos externos (modo, link simbólico), nem no libarchive */
 static unsigned cksum(const void *p, size_t n) { return (unsigned)crc32(0, p, (unsigned)n); }
 
@@ -302,6 +304,7 @@ static int check_set(impl *I, const unsigned char *buf, size_t n, unsigned flags
         size_t k = 0;
         long x;
         while (k < sizeof got && (x = I->read_data(a, got + k, sizeof got - k)) > 0) k += (size_t)x;
+        if ((flags & SYS_XAR) && I == &sys && I->size(e) >= 0 && k > (size_t)I->size(e)) k = (size_t)I->size(e);
         if (x < 0 && !(I->hardlink(e) && x == -30)) { snprintf(err, 200, "read_data(%s): %s", name, I->error_string(a)); ret = -1; break; }
         if ((flags & WANT_OWNER) && I->uid(e) != 501) { snprintf(err, 200, "%s: uid %lld", name, I->uid(e)); ret = -1; break; }
         if (I->mtime(e) != T0) { snprintf(err, 200, "%s: mtime %lld", name, I->mtime(e)); ret = -1; break; }
@@ -350,6 +353,176 @@ static unsigned char *read_file(const char *p, size_t *n) {
     return b;
 }
 
+
+/* ------------------------------------------------------------------ formatos da rodada 5: árvore x/ de referência */
+typedef struct { char name[300]; unsigned type, perm; long long size; unsigned crc; char link[300], hard[300]; int xattr; } tent;
+static unsigned char tree_big[200000];
+/* lê um arquivo com o mOS (pelo nome, buscável, ou por callback sem seek) e guarda as entradas */
+static int read_tree(const char *path, int stream, tent *t, int max, char *err) {
+    archive *a = mos_archive_read_new();
+    mos_archive_read_support_filter_all(a); mos_archive_read_support_format_all(a);
+    size_t fn = 0;
+    unsigned char *fb = stream ? read_file(path, &fn) : 0;
+    memsrc ms = {fb, fn, 0};
+    int r = stream ? mos_archive_read_open(a, &ms, 0, mem_read, 0) : mos_archive_read_open_filename(a, path, 10240);
+    if (r) { snprintf(err, 200, "open: %s", mos_archive_error_string(a)); mos_archive_read_free(a); free(fb); return -1; }
+    archive_entry *e;
+    int n = 0;
+    static unsigned char got[1 << 20];
+    while ((r = mos_archive_read_next_header(a, &e)) == 0 || r == -20) {
+        if (n == max) break;
+        tent *x = &t[n++];
+        memset(x, 0, sizeof *x);
+        snprintf(x->name, sizeof x->name, "%s", mos_archive_entry_pathname(e));
+        size_t l = strlen(x->name);
+        if (l > 1 && x->name[l - 1] == '/') x->name[l - 1] = 0;
+        if (!strncmp(x->name, "./", 2)) memmove(x->name, x->name + 2, strlen(x->name + 2) + 1);
+        x->type = mos_archive_entry_filetype(e); x->perm = mos_archive_entry_perm(e); x->size = mos_archive_entry_size(e);
+        if (mos_archive_entry_symlink(e)) snprintf(x->link, sizeof x->link, "%s", mos_archive_entry_symlink(e));
+        if (mos_archive_entry_hardlink(e)) snprintf(x->hard, sizeof x->hard, "%s", mos_archive_entry_hardlink(e));
+        const char *xn; const void *xv; size_t xs;
+        mos_archive_entry_xattr_reset(e);
+        while (mos_archive_entry_xattr_next(e, &xn, &xv, &xs) == 0) if (!strcmp(xn, "user.mos") && xs == 2 && !memcmp(xv, "v1", 2)) x->xattr = 1;
+        size_t k = 0; long q;
+        while (k < sizeof got && (q = mos_archive_read_data(a, got + k, sizeof got - k)) > 0) k += (size_t)q;
+        if (q < 0) { snprintf(err, 200, "read_data(%s): %s", x->name, mos_archive_error_string(a)); mos_archive_read_free(a); free(fb); return -1; }
+        x->crc = cksum(got, k);
+        if (k != (size_t)x->size && !(x->hard[0] && !k)) { snprintf(err, 200, "%s: %zu bytes, entrada diz %lld", x->name, k, x->size); mos_archive_read_free(a); free(fb); return -1; }
+    }
+    if (r != 1) { snprintf(err, 200, "next_header: %d %s", r, mos_archive_error_string(a)); mos_archive_read_free(a); free(fb); return -1; }
+    mos_archive_read_free(a);
+    free(fb);
+    return n;
+}
+static tent *tfind(tent *t, int n, const char *nm) { for (int i = 0; i < n; i++) if (!strcmp(t[i].name, nm)) return &t[i]; return 0; }
+/* x/, x/a.txt (xattr user.mos=v1), x/hl (hard link de a.txt), x/ln -> a.txt, x/sub/, x/sub/b.bin (200000 bytes) */
+static int tree_ok(tent *t, int n, int want_hard, int want_xattr, char *err) {
+    tent *x = tfind(t, n, "x"), *a = tfind(t, n, "x/a.txt"), *h = tfind(t, n, "x/hl"), *l = tfind(t, n, "x/ln"), *s = tfind(t, n, "x/sub"),
+         *b = tfind(t, n, "x/sub/b.bin");
+    if (!x || !a || !h || !l || !s || !b) { snprintf(err, 200, "faltam entradas (%d lidas)", n); return -1; }
+    if (x->type != 0040000 || s->type != 0040000) { snprintf(err, 200, "pastas com tipo errado"); return -1; }
+    if (l->type != 0120000 || strcmp(l->link, "a.txt")) { snprintf(err, 200, "link simbólico: tipo %o destino '%s'", l->type, l->link); return -1; }
+    if (b->type != 0100000 || b->size != (long long)sizeof tree_big || b->crc != cksum(tree_big, sizeof tree_big)) { snprintf(err, 200, "b.bin: tam %lld", b->size); return -1; }
+    const char *txt = "conteudo do a\n";
+    tent *orig = a->hard[0] ? h : a, *ln = a->hard[0] ? a : h;
+    if (orig->size != (long long)strlen(txt) || orig->crc != cksum(txt, strlen(txt))) { snprintf(err, 200, "%s: tam %lld", orig->name, orig->size); return -1; }
+    if (want_hard && strcmp(ln->hard, orig->name)) { snprintf(err, 200, "hard link %s -> '%s'", ln->name, ln->hard); return -1; }
+    if (!want_hard && (ln->size != orig->size || ln->crc != orig->crc)) { snprintf(err, 200, "cópia do hard link %s", ln->name); return -1; }
+    if (want_xattr && !a->xattr && !h->xattr) { snprintf(err, 200, "xattr user.mos não voltou"); return -1; }
+    return 0;
+}
+/* a mesma árvore escrita pelo mOS no formato pedido (hard link por set_hardlink, xattr na a.txt) */
+static int write_tree(const char *path, const char *fmt, int filt, char *err) {
+    archive *a = mos_archive_write_new();
+    if (mos_archive_write_set_format_by_name(a, fmt)) { snprintf(err, 200, "formato %s: %s", fmt, mos_archive_error_string(a)); mos_archive_write_free(a); return -1; }
+    if (filt) mos_archive_write_add_filter(a, filt);
+    if (mos_archive_write_open_filename(a, path)) { snprintf(err, 200, "open: %s", mos_archive_error_string(a)); mos_archive_write_free(a); return -1; }
+    archive_entry *e = mos_archive_entry_new();
+    const char *txt = "conteudo do a\n";
+    struct { const char *n; unsigned t, p; const void *d; long long sz; const char *sym, *hard; } E[] = {
+        {"x", 0040000, 0755, 0, 0, 0, 0}, {"x/a.txt", 0100000, 0644, txt, (long long)strlen(txt), 0, 0},
+        {"x/hl", 0100000, 0644, 0, 0, 0, "x/a.txt"}, {"x/ln", 0120000, 0755, 0, 0, "a.txt", 0},
+        {"x/sub", 0040000, 0750, 0, 0, 0, 0}, {"x/sub/b.bin", 0100000, 0600, tree_big, (long long)sizeof tree_big, 0, 0}};
+    int r = 0;
+    for (unsigned i = 0; i < sizeof E / sizeof E[0] && !r; i++) {
+        mos_archive_entry_clear(e);
+        mos_archive_entry_set_pathname(e, E[i].n); mos_archive_entry_set_filetype(e, E[i].t); mos_archive_entry_set_perm(e, E[i].p);
+        mos_archive_entry_set_mtime(e, T0, 0); mos_archive_entry_set_uid(e, 501); mos_archive_entry_set_gid(e, 20);
+        mos_archive_entry_set_uname(e, "mosuser");
+        mos_archive_entry_set_size(e, E[i].sz);
+        if (E[i].sym) mos_archive_entry_set_symlink(e, E[i].sym);
+        if (E[i].hard) mos_archive_entry_set_hardlink(e, E[i].hard);
+        if (i == 1) mos_archive_entry_xattr_add_entry(e, "user.mos", "v1", 2);
+        if (mos_archive_write_header(a, e)) { snprintf(err, 200, "header %s: %s", E[i].n, mos_archive_error_string(a)); r = -1; break; }
+        if (E[i].sz && mos_archive_write_data(a, E[i].d, (size_t)E[i].sz) != (long)E[i].sz) { snprintf(err, 200, "data %s: %s", E[i].n, mos_archive_error_string(a)); r = -1; }
+    }
+    if (!r && mos_archive_write_close(a)) { snprintf(err, 200, "close: %s", mos_archive_error_string(a)); r = -1; }
+    mos_archive_write_free(a);
+    mos_archive_entry_free(e);
+    return r;
+}
+/* cria a árvore x/ de referência em dir/arv */
+static int make_tree(const char *dir) {
+    char c[2048];
+    unsigned s = 99;
+    for (size_t i = 0; i < sizeof tree_big; i++) { s = s * 1103515245u + 12345u; tree_big[i] = i < 60000 ? (unsigned char)(s >> 24) : (unsigned char)("arvore do mOS "[i % 14]); }
+    snprintf(c, sizeof c, "cd '%s' && rm -rf arv && mkdir -p arv/x/sub && chmod 750 arv/x/sub && printf 'conteudo do a\\n' > arv/x/a.txt && ln arv/x/a.txt arv/x/hl && ln -s a.txt arv/x/ln", dir);
+    if (run(c)) return -1;
+    snprintf(c, sizeof c, "%s/arv/x/sub/b.bin", dir);
+    if (write_file(c, tree_big, sizeof tree_big)) return -1;
+#ifdef __APPLE__
+    snprintf(c, sizeof c, "%s/arv/x/a.txt", dir);
+    setxattr(c, "user.mos", "v1", 2, 0, 0);
+#endif
+    return 0;
+}
+static void testes_rodada5(const char *dir) {
+    char cmd[4096], p[1024], err[256];
+    static tent t[64];
+    if (make_tree(dir)) { CK(0, "árvore de referência"); return; }
+    /* ---- xar: o xar do macOS e o bsdtar escrevem, o mOS lê (pelo nome e por callback) */
+    if (have("xar")) {
+        static const char *comp[] = {"gzip", "bzip2", "none"};
+        for (int c = 0; c < 3; c++) {
+            snprintf(cmd, sizeof cmd, "cd '%s/arv' && xar -cf ../host-%s.xar --compression=%s x 2>/dev/null", dir, comp[c], comp[c]);
+            CK(run(cmd) == 0, "xar -c --compression=%s do host", comp[c]);
+            snprintf(p, sizeof p, "%s/host-%s.xar", dir, comp[c]);
+            for (int st = 0; st < 2; st++) {
+                err[0] = 0;
+                int n = read_tree(p, st, t, 64, err);
+                CK(n > 0 && !tree_ok(t, n, 1, 1, err), "xar do host (%s%s): o mOS lê: %s", comp[c], st ? ", callback" : "", err);
+            }
+        }
+    } else { skipped++; printf("  pulado: sem xar no host\n"); }
+#ifdef __APPLE__
+    snprintf(cmd, sizeof cmd, "cd '%s/arv' && /usr/bin/bsdtar --format xar -cf ../bsdtar.xar x", dir);
+    if (run(cmd) == 0) {
+        snprintf(p, sizeof p, "%s/bsdtar.xar", dir);
+        err[0] = 0;
+        int n = read_tree(p, 0, t, 64, err);
+        CK(n > 0 && !tree_ok(t, n, 1, 1, err), "xar do bsdtar: o mOS lê: %s", err);
+    }
+#endif
+    /* o mOS escreve; o mOS, o xar e o bsdtar do host leem */
+    snprintf(p, sizeof p, "%s/mos.xar", dir);
+    err[0] = 0;
+    CK(write_tree(p, "xar", 0, err) == 0, "mOS escreve xar: %s", err);
+    for (int st = 0; st < 2; st++) {
+        err[0] = 0;
+        int n = read_tree(p, st, t, 64, err);
+        CK(n == 6 && !tree_ok(t, n, 1, 1, err), "xar do mOS: o mOS lê%s (%d entradas): %s", st ? " por callback" : "", n, err);
+    }
+    if (have("xar")) {
+        snprintf(cmd, sizeof cmd, "cd '%s' && rm -rf xout && mkdir xout && cd xout && xar -xf ../mos.xar >/dev/null 2>&1; cmp -s x/sub/b.bin ../arv/x/sub/b.bin"
+                 " && cmp -s x/a.txt ../arv/x/a.txt && [ \"$(readlink x/ln)\" = a.txt ]"
+                 " && [ \"$(xattr -p user.mos x/a.txt)\" = v1 ] && [ \"$(stat -f %%Lp x/sub)\" = 750 ]", dir);
+        /* o hard link fica de fora: o xar(1) do macOS não extrai hard link de xar do libarchive (nem do bsdtar do
+           próprio sistema, que ele recusa inteiro com "Unable to find file") */
+        CK(run(cmd) == 0, "xar do mOS: o xar -x do host extrai (dados, link, xattr, modo)");
+    }
+#ifdef __APPLE__
+    snprintf(cmd, sizeof cmd, "cd '%s' && rm -rf bout && mkdir bout && /usr/bin/bsdtar -xf mos.xar -C bout && cmp -s bout/x/sub/b.bin arv/x/sub/b.bin"
+             " && cmp -s bout/x/hl arv/x/a.txt && [ \"$(stat -f %%i bout/x/a.txt)\" = \"$(stat -f %%i bout/x/hl)\" ]", dir);
+    CK(run(cmd) == 0, "xar do mOS: o bsdtar -x do host extrai (dados e hard link)");
+#endif
+    /* TOC adulterado: o checksum acusa */
+    {
+        size_t n = 0;
+        unsigned char *b = read_file(p, &n);
+        if (b && n > 40) {
+            b[30] ^= 0x55;                          /* dentro do TOC comprimido */
+            archive *a = mos_archive_read_new();
+            mos_archive_read_support_filter_all(a); mos_archive_read_support_format_all(a);
+            archive_entry *e;
+            mos_archive_read_open_memory(a, b, n);
+            int r = mos_archive_read_next_header(a, &e);
+            CK(r == -30, "xar com o TOC adulterado: next_header %d (%s)", r, mos_archive_error_string(a));
+            mos_archive_read_free(a);
+        }
+        free(b);
+    }
+}
+
 int main(int argc, char **argv) {
     const char *dir = argc > 1 ? argv[1] : "/tmp";
     char cmd[4096], p[1024];
@@ -375,6 +548,9 @@ int main(int argc, char **argv) {
         {"cpio-odc", 0x10001, WANT_DIR | WANT_LONG | WANT_SYM | WANT_OWNER},
         {"ar-bsd", 0x70002, SHORT_NAMES},
         {"ar-svr4", 0x70001, SHORT_NAMES},
+        /* xar: sem WANT_LONG, porque o TOC é uma árvore e as pastas do nome longo viram entradas implícitas, e sem
+           WANT_HARD, porque o escritor do sistema só grava hard link com nlink/ino (conferido à parte, abaixo) */
+        {"xar", 0xA0000, WANT_DIR | WANT_SYM | WANT_XATTR | WANT_OWNER | SYS_XAR},
     };
     static const struct { const char *nome; int code; } FI[] = {{"", 0}, {"gzip", 1}, {"bzip2", 2}, {"xz", 6}, {"lzma", 5}, {"lz4", 13},
                                                                  {"compress", 3}, {"lzip", 9}, {"uu", 7}, {"b64encode", 15}, {"zstd", 14}};
@@ -953,6 +1129,7 @@ int main(int argc, char **argv) {
         mos_archive_entry_free(e);
         mos_archive_match_free(m);
     }
+    testes_rodada5(dir);
     printf("libarchive-mos: %d/%d ok%s", total - fails, total, skipped ? "" : "\n");
     if (skipped) printf(" (%d combinações que o libarchive do sistema não escreve)\n", skipped);
     return fails ? 1 : 0;
