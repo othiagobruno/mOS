@@ -78,6 +78,8 @@ __attribute__((weak_import)) @interface UIImage : NSObject
 @end
 __attribute__((weak_import)) @interface UIView : NSObject
 @end
+/* tipo do conteúdo de um campo de texto (View.textContentType do SwiftUI) */
+typedef NSString *NSTextContentType __attribute__((swift_wrapper(struct)));
 /* base do UIHostingController do SwiftUI de iOSSupport */
 __attribute__((weak_import)) @interface UIViewController : NSObject
 - (instancetype)initWithNibName:(nullable NSString *)nibNameOrNil bundle:(nullable NSBundle *)nibBundleOrNil

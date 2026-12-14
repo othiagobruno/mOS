@@ -579,6 +579,19 @@ ACCESSIBILITY_PATCHES = [
 ]
 
 UI_PATCHES = [
+    # SearchSuggestionsPlacement é público no SDK (automatic/menu/content e o Set de View.searchSuggestions(_:for:));
+    # o upstream o tem interno. O Set fica em UI/MOSLote13.swift.
+    ('Event/Focus/SearchFieldState.swift',
+     '''struct SearchSuggestionsPlacement {
+    var role: Role
+''',
+     '''public struct SearchSuggestionsPlacement: Equatable, Sendable {
+    var role: Role
+    public static var automatic: SearchSuggestionsPlacement { .init(role: .menu) }
+    public static var menu: SearchSuggestionsPlacement { .init(role: .menu) }
+    public static var content: SearchSuggestionsPlacement { .init(role: .content) }
+    public static func == (a: SearchSuggestionsPlacement, b: SearchSuggestionsPlacement) -> Bool { a.role == b.role }
+'''),
     # no SDK o SceneBuilder é struct; enum muda o nome mangled (…12SceneBuilderO… em vez de …V…) e o
     # SceneBuilder.buildBlock que os apps chamam não acha o símbolo
     ('App/Scene/SceneBuilder.swift', 'public enum SceneBuilder {', 'public struct SceneBuilder {'),
