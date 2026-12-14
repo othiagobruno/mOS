@@ -78,6 +78,7 @@ typedef struct node {
     u8 ns;                 /* 0 HTML, 1 SVG, 2 outro XML (nomes e atributos com a caixa original) */
     const char *nsuri;     /* documento XML: namespace do elemento ("" = nenhum; NULL = o padrão de ns) */
     u8 svgdirty;           /* <svg> inline mudado pelo JS: re-serializar e redesenhar */
+    u8 noprefix;           /* createElement num documento XML: o nome inteiro é o localName (sem prefixo) */
     int index;             /* ordem no documento */
     struct node *pse[2];   /* ::before e ::after: nós sintéticos (fora da árvore do DOM), refeitos a cada estilização */
     u8 focus;              /* 1: o nó tem o foco (:focus); 2: ele ou um descendente tem (:focus-within) */
@@ -408,6 +409,7 @@ enum { FRAME_CLICK, FRAME_WHEEL };
 enum { FRAME_HANDLED = 1, FRAME_PREVENTED = 2 };   /* frame_input: 0 = não tratou */
 bool    frames_pump(doc_t *d);                  /* carrega, roda o JS e faz o layout dos iframes; true se mudou */
 bool    frames_busy(doc_t *d);
+bool    frames_loading(doc_t *d);   /* algum iframe ainda não disparou o load (atrasa o load do pai) */
 int     frames_next_ms(doc_t *d);
 void    frames_free(doc_t *d);                  /* doc_free chama */
 void    frames_set_owner_js(doc_t *d, struct js_page *js);

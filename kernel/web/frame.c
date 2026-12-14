@@ -5,6 +5,7 @@
  * Origens: src http(s)/file/data:/about:blank e srcdoc. */
 #include "web.h"
 #include "js.h"
+bool js_mime_is_xml(const char *m);   /* js_dom.c */
 
 #define FRAME_MAX_DEPTH 4
 #define FRAME_MAX_PER_DOC 32
@@ -113,6 +114,19 @@ static doc_t *frame_make_doc(const u8 *data, usize n, const char *url, const cha
     const char *c = ctype ? strstr(ctype, "charset=") : NULL;
     if (c) { int k = 0; c += 8; while (*c && *c != ';' && *c != ' ' && k < 47) cs[k++] = *c++; }
     else html_sniff_charset(data, n, cs, sizeof cs);
+    if (ctype && *ctype) {   /* XML e XHTML (application/xhtml+xml): XMLDocument pelo parser de XML, como o DOMParser */
+        char mt[64];
+        int ml = 0;
+        while (ctype[ml] && ctype[ml] != ';' && ctype[ml] != ' ' && ml < 63) { mt[ml] = (char)tolower((u8)ctype[ml]); ml++; }
+        mt[ml] = 0;
+        if (js_mime_is_xml(mt)) {   /* documento XML (XMLDocument), como o DOMParser; mal formado cai no texto abaixo */
+            usize xl;
+            char *x = charset_to_utf8(data, n, cs[0] ? cs : NULL, &xl);
+            doc_t *d = x ? xml_parse_doc(x, (int)xl, url) : NULL;
+            kfree(x);
+            if (d) { snprintf(d->ctype, sizeof d->ctype, "%s", mt); return d; }
+        }
+    }
     if (ctype && *ctype && strncasecmp(ctype, "text/html", 9) && strncasecmp(ctype, "application/xhtml", 17)) {
         if (!strncasecmp(ctype, "image/", 6)) {
             /* imagem direto no iframe: página com um <img> */
@@ -594,6 +608,23 @@ bool frames_pump(doc_t *d) {
         if (f->dirty) { f->dirty = false; changed = true; }
     }
     return changed;
+}
+
+/* <iframe> no documento que ainda não ganhou frame (o frames_pump do próximo tique o cria e começa a carregar) */
+static bool iframe_unstarted(doc_t *d, node_t *n, int depth) {
+    for (node_t *c = n->first; c && depth < 64; c = c->next) {
+        if (c->type != N_ELEM) continue;
+        if (c->tag == T_IFRAME) { if (!c->frame) return true; }
+        else if (c->tag != T_SVG && c->tag != T_TEMPLATE && iframe_unstarted(d, c, depth + 1)) return true;
+    }
+    return false;
+}
+
+bool frames_loading(doc_t *d) {
+    if (!d) return false;
+    for (frame_t *f = d->frames; f; f = f->next) if (f->el->parent && !f->load_fired) return true;
+    if (count_frames(d) >= FRAME_MAX_PER_DOC || d->frame_depth >= FRAME_MAX_DEPTH) return false;
+    return d->root && iframe_unstarted(d, d->root, 0);
 }
 
 bool frames_busy(doc_t *d) {

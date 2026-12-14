@@ -118,6 +118,8 @@ static const char *ctype_for(const char *n) {
     const char *e = strrchr(n, '.');
     if (!e) return "application/octet-stream";
     if (!strcmp(e, ".html")) return "text/html";
+    if (!strcmp(e, ".xml")) return "application/xml";
+    if (!strcmp(e, ".xhtml")) return "application/xhtml+xml";
     if (!strcmp(e, ".css")) return "text/css";
     if (!strcmp(e, ".js")) return "text/javascript";
     if (!strcmp(e, ".svg")) return "image/svg+xml";

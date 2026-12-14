@@ -36,6 +36,7 @@ struct js_page {
     jsobj *document, *location, *winlist, *storage, *session, *keep;
     jsobj *imgdec;              /* img.decode() pendentes: [elemento, promessa, ...] */
     bool img_scan;              /* <img> do documento já registrados para o load da janela */
+    u64 load_wait;              /* quando o load da janela começou a esperar os iframes (0 = ainda não) */
     doc_t **xdocs;              /* documentos de DOMParser, createHTMLDocument e XHR document, vivos até a página fechar */
     int xdocs_cap;
     /* History API: estados por id (vetor JS); com anfitrião (WebView), as entradas ficam no histórico dele */
@@ -439,7 +440,17 @@ static node_t *new_elem(doc_t *d, const char *name, int len) {
     low[k] = 0;
     n->tag = (u16)tag_lookup(low);
     const char *tn = html_tag_name(n->tag);
-    n->name = tn ? tn : arena_strndup(&d->arena, low, k);
+    n->name = tn;
+    if (!tn) {   /* nome sem tag conhecida: minúsculas ASCII do nome inteiro (custom elements podem passar de 63) */
+        char *nm = arena_strndup(&d->arena, name, len);
+        if (nm) for (int i = 0; i < len; i++) nm[i] = (char)tolower((u8)nm[i]);
+        n->name = nm ? nm : arena_strndup(&d->arena, low, k);
+    }
+    if (d->ctype[0] && js_mime_is_xml(d->ctype)) {   /* DOM 4.5 createElement num documento XML: o nome como veio */
+        n->name = arena_strndup(&d->arena, name, len);
+        n->noprefix = 1;
+        if (strcmp(d->ctype, "application/xhtml+xml")) { n->ns = 2; n->nsuri = ""; n->tag = T_UNKNOWN; }
+    }
     return n;
 }
 
@@ -3048,6 +3059,10 @@ static void maybe_load_events(js_page_t *p) {
     if (!p->img_scan) { p->img_scan = true; scan_imgs(p, p->doc->root); }
     img_events(p);
     if (!p->loaded && imgs_pending(p)) return;   /* o load da janela espera as imagens */
+    if (!p->loaded && frames_loading(p->doc)) {   /* e os iframes (HTML 7.4.1: o load deles atrasa o do pai), até 15 s */
+        if (!p->load_wait) p->load_wait = timer_ticks();
+        if (timer_ticks() - p->load_wait < 15000) return;
+    }
     if (!p->loaded) {
         p->loaded = true;
         fire_simple(p, NULL, "load", false);
@@ -3382,10 +3397,13 @@ static jsv node_get(jsobj *o, jsstr *k, bool *found) {
         return jv_str(js_strz(n->ns == 1 ? "http://www.w3.org/2000/svg" : "http://www.w3.org/1999/xhtml"));
     }
     if (n->ns == 2 && (keyis(k, "localName") || keyis(k, "prefix"))) {
-        const char *c = strchr(n->name, ':');
+        const char *c = n->noprefix ? NULL : strchr(n->name, ':');
         if (keyis(k, "prefix")) return c ? jv_str(js_strn(n->name, (int)(c - n->name))) : JS_NULL;
         return jv_str(js_strz(c ? c + 1 : n->name));
     }
+    if (keyis(k, "prefix")) return JS_NULL;
+    if ((keyis(k, "tagName") || keyis(k, "nodeName")) && n->odoc && n->odoc->ctype[0] && js_mime_is_xml(n->odoc->ctype))
+        return jv_str(js_strz(n->name));   /* "HTML-uppercased qualified name" só num documento HTML */
     if (keyis(k, "tagName") || keyis(k, "nodeName")) {
         char up[64];
         int i = 0;
@@ -4962,6 +4980,26 @@ NATIVE(doc_byid) {
     return JS_NULL;
 }
 
+/* "valid element local name" (DOM 4.9, regra de 2025): começa com letra ASCII e depois nada de espaço, NUL, '/' ou '>';
+   senão começa com ':', '_' ou não ASCII e segue com alfanumérico, '-', '.', ':', '_' ou não ASCII */
+static bool valid_elem_local(const char *s, u32 n) {
+    if (!n) return false;
+    u8 c0 = (u8)s[0];
+    if (isalpha(c0)) {
+        for (u32 i = 1; i < n; i++) {
+            u8 c = (u8)s[i];
+            if (c == 0 || c == '/' || c == '>' || c == ' ' || c == '\t' || c == '\n' || c == '\f' || c == '\r') return false;
+        }
+        return true;
+    }
+    if (!(c0 == ':' || c0 == '_' || c0 >= 0x80)) return false;
+    for (u32 i = 1; i < n; i++) {
+        u8 c = (u8)s[i];
+        if (!(isalnum(c) || c == '-' || c == '.' || c == ':' || c == '_' || c >= 0x80)) return false;
+    }
+    return true;
+}
+
 NATIVE(doc_create) {
     UNUSED_ARGS;
     js_page_t *p = page_of(thisv);
@@ -4973,6 +5011,7 @@ NATIVE(doc_create) {
     node_t *n;
     switch (self->u.nat.magic) {
     case 0:
+        if (!valid_elem_local(s->d, s->len)) return js_throw_dom("InvalidCharacterError", "createElement: o nome não é um nome de elemento válido");
         n = new_elem(dd, s->d, (int)s->len);
         if (n && ce_count) {   /* createElement(nome, {is}) de um custom element definido: construído na hora */
             if (jv_isobj(ARG(1))) {

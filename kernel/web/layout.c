@@ -2750,8 +2750,8 @@ void doc_layout(doc_t *d, int width, int vh, float zoom) {
         d->need_style = false;
         /* cor de fundo da tela: html, senão body */
         u32 bg = 0;
-        if (d->html->st && C_A(d->html->st->bg)) bg = d->html->st->bg;
-        else if (d->body->st && C_A(d->body->st->bg)) bg = d->body->st->bg;
+        if (d->html && d->html->st && C_A(d->html->st->bg)) bg = d->html->st->bg;   /* documento XML: pode não ter body */
+        else if (d->body && d->body->st && C_A(d->body->st->bg)) bg = d->body->st->bg;
         d->canvas_bg = C_A(bg) ? (bg | 0xFF000000u) : d->transparent ? 0 : RGB(255, 255, 255);
     }
     arena_free(&d->larena);
@@ -2759,7 +2759,7 @@ void doc_layout(doc_t *d, int width, int vh, float zoom) {
     lay_t L = {0};
     L.d = d;
     L.a = &d->larena;
-    if (d->html->st && d->html->st->display != D_NONE) {
+    if (d->html && d->html->st && d->html->st->display != D_NONE) {
         d->rootbox = gen_block(&L, d->html);
         if (d->rootbox) {
             metrics(d->rootbox, width);
