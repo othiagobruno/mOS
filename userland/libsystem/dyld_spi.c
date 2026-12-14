@@ -16,8 +16,7 @@
  *  - avisos de imagem: _dyld_register_for_image_loads e _dyld_register_for_bulk_image_loads (imagens já carregadas
  *    na hora e as do dlopen depois, pelo gancho cx_dyld_spi_added de dyldimg.c);
  *  - antigos: _dyld_present, _dyld_lookup_and_bind(_with_hint/_fully), NSAddLibrary(WithSearching),
- *    NSVersionOfRunTimeLibrary e NSVersionOfLinkTimeLibrary (current_version de LC_ID_DYLIB / LC_LOAD_DYLIB),
- *    dlopen_from/dlopen_audited;
+ *    dlopen_from/dlopen_audited (os NSVersionOf*Library ficam em macho_swap.c);
  *  - mach-o/utils.h: macho_cpu_type_for_arch_name, macho_arch_name_for_cpu_type/mach_header, macho_for_each_slice
  *    (_in_fd) e macho_best_slice(_in_fd). A fatia lida fica num buffer da libc durante o bloco.
  *
@@ -147,10 +146,6 @@ static const char *install_name_of(const mh64_t *mh) {
     return 0;
 }
 
-static int is_dylib_load(u32 cmd) {
-    return cmd == LC_LOAD_DYLIB || cmd == LC_LOAD_WEAK_DYLIB || cmd == LC_REEXPORT_DYLIB || cmd == LC_LAZY_LOAD_DYLIB ||
-           cmd == LC_LOAD_UPWARD_DYLIB;
-}
 
 /* ------------------------------------------------------------------ consultas por cabeçalho */
 _Bool _dyld_get_image_uuid(const void *mh, u8 *uuid) { return uuid_of(as_mh(mh), uuid); }
@@ -234,41 +229,7 @@ _Bool NSAddLibrary(const char *path) { return path && dlopen(path, 1) != 0; }
 _Bool NSAddLibraryWithSearching(const char *path) { return NSAddLibrary(path); }
 
 /* o nome casa com o caminho inteiro ou com o "nome curto" (libfoo de .../libfoo.B.dylib ou Foo de Foo.framework/Foo) */
-static int libname_matches(const char *install, const char *want) {
-    if (!install || !want) return 0;
-    if (!strcmp(install, want)) return 1;
-    const char *leaf = strrchr(install, '/');
-    leaf = leaf ? leaf + 1 : install;
-    size_t n = strlen(want);
-    return !strncmp(leaf, want, n) && (leaf[n] == 0 || leaf[n] == '.');
-}
-
-i32 NSVersionOfRunTimeLibrary(const char *name) {
-    u32 n = _dyld_image_count();
-    for (u32 k = 0; k < n; k++) {
-        const mh64_t *mh = as_mh(_dyld_get_image_header(k));
-        u32 i;
-        if (!mh) continue;
-        FOR_LC(mh, p, i) {
-            const dylib_cmd_t *d = (const dylib_cmd_t *)p;
-            if (d->cmd == LC_ID_DYLIB && d->name < d->cmdsize && libname_matches((const char *)p + d->name, name))
-                return (i32)d->current_version;
-        }
-    }
-    return -1;
-}
-
-i32 NSVersionOfLinkTimeLibrary(const char *name) {
-    const mh64_t *mh = as_mh(_dyld_get_image_header(0));
-    u32 i;
-    if (!mh) return -1;
-    FOR_LC(mh, p, i) {
-        const dylib_cmd_t *d = (const dylib_cmd_t *)p;
-        if (is_dylib_load(d->cmd) && d->name < d->cmdsize && libname_matches((const char *)p + d->name, name))
-            return (i32)d->current_version;
-    }
-    return -1;
-}
+/* NSVersionOfRunTimeLibrary e NSVersionOfLinkTimeLibrary ficam em macho_swap.c (a regra de nome do dyld). */
 
 /* ------------------------------------------------------------------ avisos de imagem (SPI do macOS 10.15+) */
 typedef void (*loads_fn)(const void *mh, const char *path, _Bool unloadable);

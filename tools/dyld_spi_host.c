@@ -150,9 +150,9 @@ int main(void) {
     _dyld_lookup_and_bind("_abc", &a, 0);
     CHECK(a == (void *)0x1234, "lookup_and_bind tira o _");
     CHECK(NSAddLibrary("/x.dylib") && !NSAddLibrary("/nao"), "NSAddLibrary");
-    CHECK(NSVersionOfRunTimeLibrary("libteste") == 0x00050300, "runtime version pelo nome curto");
-    CHECK(NSVersionOfRunTimeLibrary("/usr/lib/libteste.B.dylib") == 0x00050300, "runtime version pelo caminho");
-    CHECK(NSVersionOfLinkTimeLibrary("libteste") == 0x00040100, "link-time version");
+    CHECK(NSVersionOfRunTimeLibrary("teste") == 0x00050300, "runtime version pelo nome curto (regra -lteste)");
+    CHECK(NSVersionOfRunTimeLibrary("libteste.B.dylib") == 0x00050300, "runtime version pela folha inteira");
+    CHECK(NSVersionOfLinkTimeLibrary("teste") == 0x00040100, "link-time version");
     CHECK(NSVersionOfRunTimeLibrary("libnada") == -1, "lib ausente");
 
     /* avisos */

@@ -172,7 +172,8 @@ timeout 60 /tmp/notify_host | tail -1
 if [ "$(uname -s)" = Darwin ]; then
 gcc -O1 -Wall -DMOS_LIBSYS_SYSCALL -I userland/libsystem -c userland/libsystem/dyld_spi.c -o /tmp/dyld_spi_ls.o
 gcc -O1 -Wall -DMOS_LIBSYS_SYSCALL -I userland/libsystem -c userland/libsystem/dyld_version.c -o /tmp/dyld_version_ls.o
-gcc -O1 -Wall -fblocks tools/dyld_spi_host.c /tmp/dyld_spi_ls.o /tmp/dyld_version_ls.o -o /tmp/dyld_spi_host
+gcc -O1 -Wall -DMOS_LIBSYS_SYSCALL -I userland/libsystem -c userland/libsystem/macho_swap.c -o /tmp/macho_swap_ls.o
+gcc -O1 -Wall -fblocks tools/dyld_spi_host.c /tmp/dyld_spi_ls.o /tmp/dyld_version_ls.o /tmp/macho_swap_ls.o -o /tmp/dyld_spi_host
 /tmp/dyld_spi_host | tail -1
 else
     echo "dyld_spi_host: pulado (precisa de blocos: rode no macOS)"
