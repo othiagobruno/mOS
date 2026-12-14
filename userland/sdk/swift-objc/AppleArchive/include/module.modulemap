@@ -1,0 +1,6 @@
+// mOS — módulo clang subjacente do overlay Swift do AppleArchive (../AppleArchiveOnda11*.swift): a API C de
+// <AppleArchive/AppleArchive.h> que o libSystem do mOS implementa (userland/libsystem/applearchive_onda11.c).
+module AppleArchive [system] [extern_c] {
+    header "AppleArchive_mos.h"
+    export *
+}

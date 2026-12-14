@@ -24,3 +24,6 @@ struct AudioBufferList {
 typedef struct AudioBufferList AudioBufferList;
 
 #pragma clang assume_nonnull end
+
+/* onda 11: tipos e funções do HAL para as classes AudioHardware* (CoreAudio_onda11.h) */
+#include "CoreAudio_onda11.h"

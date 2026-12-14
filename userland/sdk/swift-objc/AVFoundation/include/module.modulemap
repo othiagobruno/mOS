@@ -4,4 +4,10 @@
 module AVFoundation [system] [extern_c] {
     header "AVFoundation_mos.h"
     export *
+    /* onda 11: à parte, para não colidir com as declarações próprias dos cabeçalhos que incluem o AVFoundation_mos.h
+     * (ImmersiveMediaSupport, Speech) no módulo clang deles; o overlay Swift reexporta (@_exported import AVFoundation.Onda11) */
+    explicit module Onda11 {
+        header "AVFoundation_onda11.h"
+        export *
+    }
 }

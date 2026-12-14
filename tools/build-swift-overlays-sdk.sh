@@ -7,7 +7,7 @@
 # Precisa ter rodado: tools/build-libswift-real.sh (runtime e overlays base) e tools/build-swift-foundation-objc.sh
 # (o Foundation; só os módulos que o importam esperam por ele).
 # Saída, como no SDK da Apple (o dono do símbolo no .tbd):
-#   /usr/lib/swift/libswift{CoreAudio,CoreLocation,AVFoundation,Network,Accelerate,Spatial,ARKit}.dylib
+#   /usr/lib/swift/libswift{CoreAudio,CoreLocation,AVFoundation,Network,Accelerate,Spatial,ARKit,AppleArchive}.dylib
 #   /System/Library/Frameworks/{CoreMedia,CoreVideo,ImageIO,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation,RealityKit,Vision,GroupActivities,ActivityKit,CoreHID,ManagedSettings,MetricKit,Speech,SoundAnalysis,TabularData,CreateML,CreateMLComponents,CoreTelephony,TelephonyMessagingKit,DeviceActivity,ImmersiveMediaSupport,SensitiveContentAnalysis,ManagedAppDistribution,CoreML,AVFAudio,MusicUnderstanding,USDKit}.framework/Versions/A/<Fw>
 # Um binário de framework no disco só entra na árvore se o carregador (kernel/compat/macho.c,
 # framework_has_libsystem_fallback) completa com o libSystem os símbolos C/ObjC que ele não tem; sem isso o app
@@ -157,13 +157,6 @@ tem_foundation() { [ -f "$out/Foundation.swiftmodule" ] || [ -d "$out/Foundation
 vazio="$out/sdk-overlay-vazio.swift"
 : > "$vazio"
 
-# ---- CoreAudio: AudioBufferList/UnsafeMutableAudioBufferListPointer. Substitui o módulo vazio que o
-# build-libswift-real.sh faz (o .swiftmodule e a dylib com o mesmo nome)
-if want CoreAudio; then
-    mapfile -t f < <(swift_of CoreAudio)
-    build_mod CoreAudio -- -import-underlying-module -- "${f[@]}" && link_lib libswiftCoreAudio "$out/CoreAudio.o"
-fi
-
 # ---- Accelerate: o overlay aberto do Swift 5.2.5 (vDSP, vForce, quadratura e o núcleo do vImage, Apache 2.0, em
 # .tools/swift-overlays-525 como o do simd; tools/fetch-swift-toolchain.sh) mais o do mOS (DFT, extensões novas).
 # libswiftAccelerate no /usr/lib/swift; sem as fontes 5.2.5, só o do mOS
@@ -204,6 +197,22 @@ fi
 
 # ---- os que importam o Foundation Swift
 if tem_foundation && [ -f "$dest/libswiftFoundation.dylib" ]; then
+    # CoreAudio: AudioBufferList/UnsafeMutableAudioBufferListPointer, AudioObject e as classes de objeto, layouts de
+    # canal e o CATapDescription. Substitui o módulo vazio que o build-libswift-real.sh faz (o .swiftmodule e a dylib
+    # com o mesmo nome); importa o Foundation, por isso mora aqui, antes dos que ligam no libswiftCoreAudio
+    if want CoreAudio; then
+        mapfile -t f < <(swift_of CoreAudio)
+        build_mod CoreAudio -- -import-underlying-module -- "${f[@]}" &&
+            link_lib libswiftCoreAudio "$out/CoreAudio.o" "$dest/libswiftFoundation.dylib"
+    fi
+    # AppleArchive: ArchiveHeader, ArchiveByteStream/ArchiveStream e a compressão em blocos sobre o AAR do libSystem
+    # (applearchive_onda11.c); a interface importa o CryptoKit, daí o -I do include dele
+    if want AppleArchive; then
+        mapfile -t f < <(swift_of AppleArchive)
+        build_mod AppleArchive -- -import-underlying-module -I "$root/userland/frameworks/CryptoKit/include" -- "${f[@]}" &&
+            link_lib libswiftAppleArchive "$out/AppleArchive.o" "$dest/libswiftFoundation.dylib" "$dest/libswiftSystem.dylib" \
+                "$dest/libswiftCompression.dylib"
+    fi
     # ScreenCaptureKit: SCContentSharingPickerConfiguration e a extensão de SCContentSharingPicker
     if want ScreenCaptureKit; then
         mapfile -t f < <(swift_of ScreenCaptureKit)

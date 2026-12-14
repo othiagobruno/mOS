@@ -245,4 +245,5 @@ void cx_corpus_classes_init(void) {
     { extern void cx_sensitivecontentanalysis_onda8_init(void); cx_sensitivecontentanalysis_onda8_init(); }   /* sensitivecontentanalysis_onda8.c: SCSensitivityAnalyzer e afins */
     { extern void cx_matter_onda8_init(void); cx_matter_onda8_init(); }   /* matter_onda8.c: as classes MTR* (chama o cx_matter_onda8_classes_init) */
     { extern void cx_coreml_onda9_init(void); cx_coreml_onda9_init(); }   /* coreml_onda9.c: MLMultiArray/MLFeatureValue reais e os erros do MLModel, depois do coreml_onda8 */
+    { extern void cx_coreaudio_onda11_init(void); cx_coreaudio_onda11_init(); }   /* coreaudio_onda11.c: métodos do CATapDescription */
 }

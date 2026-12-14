@@ -112,7 +112,6 @@ void $sSo13vImage_BufferV10AccelerateE13createCGImage6format5flagsSo0E3RefaSo01v
 void $sSo13vImage_BufferV10AccelerateE4freeyyF(void) {}
 void $sSo13vImage_BufferV10AccelerateE5width6height12bitsPerPixelABSi_Sis6UInt32VtKcfC(void) {}
 void $sSo15NSKeyedArchiverC10FoundationE15encodeEncodable_6forKeyyx_SStKSERzlF(void) {}
-void $sSo16CATapDescriptionC9CoreAudioE34stereoGlobalTapButExcludeProcessesABSays6UInt32VG_tcfC(void) {}
 void $sSo16CGMutablePathRefa12CoreGraphicsE03addB0_9transformySo06CGPathC0a_So17CGAffineTransformVtF(void) {}
 void $sSo16CGMutablePathRefa12CoreGraphicsE7addRect_9transformySo6CGRectV_So17CGAffineTransformVtF(void) {}
 void $sSo17CGAffineTransformVSE12CoreGraphicsMc(void) {}

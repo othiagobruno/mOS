@@ -378,6 +378,7 @@ bool libsystem_dylib_ok(const char *n) {
     }
     static const char *ok[] = {
         "/usr/lib/libSystem.B.dylib", "/usr/lib/libSystem.dylib", "/usr/lib/libc.dylib",
+        "/usr/lib/libAppleArchive.dylib",   /* applearchive_onda11.c: AAR, pbz e os fluxos de entradas */
         "/usr/lib/libm.dylib", "/usr/lib/libdl.dylib", "/usr/lib/libpthread.dylib",
         "/usr/lib/libinfo.dylib", "/usr/lib/libgcc_s.1.dylib", "/usr/lib/libiconv.2.dylib", "/usr/lib/libiconv.dylib",
         /* git e curl do Homebrew: res_9_* (darwin.c) e uidna_* (posixmore.c, só nomes ASCII) */
@@ -2417,6 +2418,12 @@ static int dyld_find_loaded(link_t *K, image_t *C, const char *req, const char *
 
 #define DYLD_H_LIBSYSTEM 0x10000            /* handle de dlopen("/usr/lib/libSystem.B.dylib") e afins */
 
+/* Imagem a partir deste tamanho é montada direto nas páginas do processo (já mapeadas e zeradas), sem o buffer do
+ * kernel do mesmo tamanho. Acima de 256 KiB esse buffer sai em páginas físicas contíguas (BIG_MIN do kmalloc), e
+ * depois de alguns processos a memória fica picada: um executável Swift de 14 MiB era recusado na terceira abertura
+ * com 136 MiB livres ("kmalloc: sem memória para 14782464 bytes"). Imagens menores seguem pelo buffer. */
+#define MONTA_DIRETO_MIN (256ull << 10)
+
 #ifndef MOS_HOST_TEST
 /* __TEXT compartilhado entre links (tcache, junto do icache mais abaixo) */
 static void tcache_plan(link_t *K, int from, void *const *hit);
@@ -2499,7 +2506,7 @@ static i64 dyld_open(process_t *p, link_t *K, const char *req, u64 out_va, u64 c
             image_t *I = K->im[K->order[k]];
             u64 size = I->mo.vmax - I->mo.vmin;
 #ifndef MOS_HOST_TEST
-            if (size >= (16ull << 20)) {          /* o ICACHE_MIN do spawn, definido mais abaixo */
+            if (size >= MONTA_DIRETO_MIN) {
                 /* grande (o Chromium Framework tem 307 MiB): montada direto nas páginas do processo, mapeadas e zeradas
                  * acima, como no spawn. O buffer contíguo do kernel do mesmo tamanho falhava com outro app grande aberto
                  * ("kmalloc: sem memória para 322191360 bytes" com o Slack rodando) e dobrava a memória durante a montagem */
@@ -3139,8 +3146,8 @@ static bool macho_load_locked(process_t *p, const u8 *img, usize len, const char
             if (!r || !uvm_map(p, I->base, size)) { snprintf(err, errlen, "sem memória para o processo"); ok = false; break; }
         }
         u32 m0 = K->nmissing, i0 = K->ninits;
-        if (size >= ICACHE_MIN) {
-            /* grande: montada direto nas páginas do processo (já mapeadas e zeradas), sem buffer contíguo no kernel */
+        if (size >= MONTA_DIRETO_MIN) {
+            /* montada direto nas páginas do processo (já mapeadas e zeradas), sem buffer contíguo no kernel */
             u64 fl = irq_save(), old_cr3 = read_cr3();          /* sem troca de tarefa com o CR3 emprestado */
             __asm__ volatile("mov %0, %%cr3" :: "r"((u64)p->pml4) : "memory");
             ok = image_fix(K, I, (u8 *)I->base);
