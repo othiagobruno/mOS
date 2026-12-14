@@ -1654,6 +1654,44 @@
   M['Navigator.storage'] = function () { return storage; };
   M['Navigator.scheduling'] = function () { return null; };
 
+  /* Service Workers 1 (3.4): o contêiner existe, mas sem registros; register rejeita como num navegador que recusa */
+  function handlerProps(proto, names) {
+    names.forEach(function (nm) {
+      var key = new WeakMap();
+      Object.defineProperty(proto, 'on' + nm, {
+        configurable: true, enumerable: true,
+        get: function () { var h = key.get(this); return h ? h.fn : null; },
+        set: function (fn) {
+          var h = key.get(this);
+          if (h) this.removeEventListener(nm, h.w);
+          if (typeof fn !== 'function' && (fn === null || typeof fn !== 'object')) { key.delete(this); return; }
+          var self = this, rec = { fn: fn, w: function (e) { return typeof rec.fn === 'function' ? rec.fn.call(self, e) : undefined; } };
+          key.set(this, rec);
+          this.addEventListener(nm, rec.w);
+        }
+      });
+    });
+  }
+  function ServiceWorkerContainer() { illegal(); }
+  tag(ServiceWorkerContainer, 'ServiceWorkerContainer');
+  Object.setPrototypeOf(ServiceWorkerContainer.prototype, G.EventTarget.prototype);
+  Object.setPrototypeOf(ServiceWorkerContainer, G.EventTarget);
+  var swReady = new Promise(function () {});   /* sem registro ativo, ready nunca resolve */
+  defs(ServiceWorkerContainer.prototype, {
+    register: function (url) {
+      args(arguments.length, 1, 'register');
+      return Promise.reject(domErr('O registro de service workers não está disponível', 'SecurityError'));
+    },
+    getRegistration: function () { return Promise.resolve(undefined); },
+    getRegistrations: function () { return Promise.resolve([]); },
+    startMessages: function () {}
+  });
+  Object.defineProperty(ServiceWorkerContainer.prototype, 'controller', { configurable: true, enumerable: true, get: function () { return null; } });
+  Object.defineProperty(ServiceWorkerContainer.prototype, 'ready', { configurable: true, enumerable: true, get: function () { return swReady; } });
+  handlerProps(ServiceWorkerContainer.prototype, ['controllerchange', 'message', 'messageerror']);
+  var swc = Reflect.construct(G.EventTarget, [], ServiceWorkerContainer);
+  M['Navigator.serviceWorker'] = function () { return swc; };
+
   /* ---------------------------------------------------------------- Notification (sem permissão: sempre "denied") */
   function Notification(title, o) {
     needNew(this, Notification, 'Notification');
@@ -1817,7 +1855,7 @@
       TaskController: TaskController, TaskSignal: TaskSignal, Permissions: Permissions, PermissionStatus: PermissionStatus,
       LockManager: LockManager, Lock: Lock, Geolocation: Geolocation, GeolocationPosition: GeolocationPosition,
       GeolocationCoordinates: GeolocationCoordinates, GeolocationPositionError: GeolocationPositionError,
-      StorageManager: StorageManager, Notification: Notification
+      StorageManager: StorageManager, Notification: Notification, ServiceWorkerContainer: ServiceWorkerContainer
     }
   };
 })

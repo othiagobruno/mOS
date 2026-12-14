@@ -1843,6 +1843,7 @@ static const struct { const char *name; int parent; const char *members; } ev_if
     /* 27 */ {"SecurityPolicyViolationEvent", 0, "sdocumentURI sreferrer sblockedURI sviolatedDirective "
                                                   "seffectiveDirective soriginalPolicy ssourceFile ssample sdisposition "
                                                   "nstatusCode nlineNumber ncolumnNumber"},
+    /* 28 */ {"MessageEvent", 0, "udata sorigin slastEventId osource aports"},
 };
 #define EVI_COUNT ((int)ARRAY_LEN(ev_ifaces))
 
@@ -2207,6 +2208,7 @@ static void dom_ifaces(jsrealm *r, js_page_t *p) {
     jsobj *ctors[EVI_COUNT];
     for (int i = 0; i < EVI_COUNT; i++) {
         jsobj *pp = i == 0 ? r->p_event : js_newobj(r->p_evi[ev_ifaces[i].parent]);
+        if (i == 28 && r->p_msgevent) { pp = r->p_msgevent; pp->proto = r->p_evi[0]; }   /* o de web_plat.c (postMessage) */
         r->p_evi[i] = pp;
         ctors[i] = iface(r, ev_ifaces[i].name, pp, i ? ctors[ev_ifaces[i].parent] : NULL, ev_ctor, 1, i);
         ctors[i]->is_class = 1;
@@ -2335,12 +2337,13 @@ NATIVE(et_dispatch) {
         /* alvo sem árvore (EventTarget do script): só a fase do alvo (DOM 2.9 "dispatch") */
         jsprop *tp = js_ownprop(ev, A[A_type]);
         if (!tp || !jv_isstr(tp->v)) return JS_TRUE;
+        jsstr *type = jv_s(tp->v);   /* tp aponta para a tabela do evento, que os defprop abaixo podem realocar */
         js_defprop(ev, A[A_target], thisv, 0);
         jsobj *cp = js_newarr(0);
         js_arr_push(cp, thisv);
         js_defprop(ev, js_intern("\x01path", -1), jv_obj(cp), PF_NOENUM);
         js_defprop(ev, js_intern("\x01disp", -1), JS_TRUE, PF_NOENUM);
-        invoke_at(p, thisv, NULL, ev, jv_s(tp->v), 2);
+        invoke_at(p, thisv, NULL, ev, type, 2);
         js_defprop(ev, js_intern("\x01disp", -1), JS_FALSE, PF_NOENUM);
         js_defprop(ev, js_intern("currentTarget", -1), JS_NULL, 0);
         js_defprop(ev, js_intern("eventPhase", -1), jv_int(0), 0);

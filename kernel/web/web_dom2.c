@@ -48,6 +48,7 @@ static const struct { const char *iface, *name; int nargs; char kind; } members[
     {"Window", "find", 0, 'm'},
     {"Navigator", "permissions", 0, 'g'}, {"Navigator", "locks", 0, 'g'}, {"Navigator", "geolocation", 0, 'g'},
     {"Navigator", "storage", 0, 'g'},
+    {"Navigator", "serviceWorker", 0, 'g'},
 };
 
 static const char *globals[] = {
@@ -55,7 +56,7 @@ static const char *globals[] = {
     "Option", "Audio", "CaretPosition", "AnimationTimeline", "DocumentTimeline", "AnimationEffect", "KeyframeEffect",
     "Animation", "AnimationPlaybackEvent", "MediaQueryList", "VisualViewport", "visualViewport", "Scheduler", "scheduler",
     "TaskController", "TaskSignal", "Permissions", "PermissionStatus", "LockManager", "Lock", "Geolocation",
-    "GeolocationPosition", "GeolocationCoordinates", "GeolocationPositionError", "StorageManager", "Notification",
+    "GeolocationPosition", "GeolocationCoordinates", "GeolocationPositionError", "StorageManager", "Notification", "ServiceWorkerContainer",
 };
 
 static int open_popovers;   /* quantos popovers abertos: sem nenhum, o despacho não carrega o pacote */
