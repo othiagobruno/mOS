@@ -96,9 +96,9 @@ void ui_box(ui_t *u, rect_t r, const char *title) {
         ui_label(u, r.x + 2, r.y, title, FONT_REGULAR, FONT_UI, T.text);
         ty += 20;
     }
-    u32 bg = T.dark ? RGBA(255, 255, 255, 12) : RGBA(0, 0, 0, 10);
-    gfx_round_rect(u->s, r.x, ty, r.w, r.h - (ty - r.y), 5, bg);
-    gfx_round_rect_stroke(u->s, r.x, ty, r.w, r.h - (ty - r.y), 5, 1, T.dark ? RGBA(255, 255, 255, 20) : RGBA(0, 0, 0, 22));
+    /* kit do macOS 27 (Group Boxes): raio 12, preenchimento quaternário a 50%, sem traço */
+    u32 bg = T.dark ? RGBA(255, 255, 255, 10) : RGBA(0, 0, 0, 8);
+    gfx_round_rect(u->s, r.x, ty, r.w, r.h - (ty - r.y), 12, bg);
 }
 
 /* ------------------------------------------------------------ botões */
