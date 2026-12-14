@@ -1587,15 +1587,9 @@ static bwin_t *front_bwin(void) {
 }
 
 /* ============================================================ desenho da interface */
-static void glyph_xmark(surface_t *s, int x, int y, int sz, u32 c) {
-    gfx_line(s, x + 2, y + 2, x + sz - 2, y + sz - 2, 1.5f, c);
-    gfx_line(s, x + sz - 2, y + 2, x + 2, y + sz - 2, 1.5f, c);
-}
-
-static void glyph_lock(surface_t *s, int x, int y, u32 c) {
-    gfx_round_rect_stroke(s, x + 2.5f, y, 6, 8, 3, 1.3f, c);
-    gfx_round_rect(s, x, y + 5, 11, 8, 2, c);
-}
+/* glifos da barra: os do sistema (kernel/ui/glifos.c), na grade de 16 */
+static void glyph_xmark(surface_t *s, int x, int y, int sz, u32 c) { glyph_cross(s, x, y, sz, c); }
+static void glyph_lock(surface_t *s, int x, int y, u32 c) { glyph_padlock(s, x, y - 1, 13, c); }
 
 static void draw_seg_button(surface_t *s, rect_t r, float rl, float rr, bool held) {
     u32 top = T.control_top, bot = T.control_bot;
@@ -1614,13 +1608,8 @@ static bool tool_button(ui_t *u, int id, rect_t r, void (*g)(surface_t *, int, i
     return c;
 }
 
-static void glyph_plus2(surface_t *s, int x, int y, int sz, u32 c) {
-    float m = sz / 2.0f;
-    gfx_line(s, x + m, y + 2, x + m, y + sz - 2, 1.6f, c);
-    gfx_line(s, x + 2, y + m, x + sz - 2, y + m, 1.6f, c);
-}
-
-static void glyph_home2(surface_t *s, int x, int y, int sz, u32 c) { glyph_house(s, x, y, sz, c); }
+static void glyph_plus2(surface_t *s, int x, int y, int sz, u32 c) { glyph_plus(s, x, y, sz, c); }
+static void glyph_home2(surface_t *s, int x, int y, int sz, u32 c) { glyph_sb_home(s, x, y, sz, c); }
 
 static const char *display_host(tab_t *t, char *buf, int cap, bool *secure) {
     if (t->req) {

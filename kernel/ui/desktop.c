@@ -276,13 +276,7 @@ static int wifi_nnets;
 #define ACT_WIFI_TOGGLE 6300
 #define ACT_WIFI_NET0   6301
 /* cadeado pequeno (redes protegidas) */
-static void glyph_lock_small(surface_t *s, int x, int y, int sz, u32 c) {
-    float w = sz * 0.62f, bx = x + (sz - w) / 2, by = y + sz * 0.45f;
-    gfx_round_rect(s, bx, by, w, sz * 0.48f, 2, c);
-    gfx_ring_arc(s, x + sz / 2.0f, by, w * 0.32f, w * 0.32f - 1.5f, PI_F, 2 * PI_F, c);
-    gfx_fill(s, (int)(bx + w * 0.18f), (int)(by - 2), 2, 2, c);
-    gfx_fill(s, (int)(bx + w * 0.82f) - 2, (int)(by - 2), 2, 2, c);
-}
+static void glyph_lock_small(surface_t *s, int x, int y, int sz, u32 c) { glyph_padlock(s, x, y, sz, c); }
 
 static struct {
     int kind;
@@ -363,13 +357,7 @@ static bool lp_animating;
 static app_t launch_app;
 
 /* ícone da Central de Controle: dois interruptores empilhados */
-static void glyph_controls(surface_t *s, int x, int y, int sz, u32 c) {
-    float h = sz * 0.36f, w = sz;
-    gfx_round_rect_stroke(s, x, y + 1, w, h, h / 2, 1.3f, c);
-    gfx_circle(s, x + w - h / 2, y + 1 + h / 2, h / 2 - 2.2f, c);
-    gfx_round_rect_stroke(s, x, y + sz - h - 1, w, h, h / 2, 1.3f, c);
-    gfx_circle(s, x + h / 2, y + sz - 1 - h / 2, h / 2 - 2.2f, c);
-}
+static void glyph_controls(surface_t *s, int x, int y, int sz, u32 c) { glyph_switches(s, x, y, sz, c); }
 
 /* arte original do ícone do Launchpad: quadrado de vidro azul-violeta com grade 3x3 de pontos coloridos */
 static void draw_launch_icon(surface_t *s, int x, int y, int size) {
@@ -2851,17 +2839,7 @@ static void g_stage(surface_t *s, int x, int y, int sz, u32 c) {
     for (int i = 0; i < 3; i++) gfx_round_rect(s, x, y + sz * (0.2f + i * 0.24f), sz * 0.2f, sz * 0.14f, 1.5f, c);
 }
 /* Foco: lua crescente */
-void glyph_focus_moon(surface_t *s, int x, int y, int sz, u32 c) {
-    float cx = x + sz / 2.0f, cy = y + sz / 2.0f, r = sz * 0.42f;
-    for (int yy = (int)(cy - r) - 1; yy <= (int)(cy + r) + 1; yy++)
-        for (int xx = (int)(cx - r) - 1; xx <= (int)(cx + r) + 1; xx++) {
-            float d1 = fsqrt((xx + 0.5f - cx) * (xx + 0.5f - cx) + (yy + 0.5f - cy) * (yy + 0.5f - cy));
-            float ox = cx + r * 0.45f, oy = cy - r * 0.35f;
-            float d2 = fsqrt((xx + 0.5f - ox) * (xx + 0.5f - ox) + (yy + 0.5f - oy) * (yy + 0.5f - oy));
-            float a = CLAMP(r - d1 + 0.5f, 0.0f, 1.0f) * CLAMP(d2 - r * 0.78f + 0.5f, 0.0f, 1.0f);
-            if (a > 0) gfx_fill(s, xx, yy, 1, 1, WITH_ALPHA(c, (int)(C_A(c) * a)));
-        }
-}
+void glyph_focus_moon(surface_t *s, int x, int y, int sz, u32 c) { glyph_moon(s, x, y, sz, c); }
 
 static void cc_slider(surface_t *s, int idx, const char *title, float v, void (*icon)(surface_t *, int, int, int, u32)) {
     rect_t m = cc_item(idx);

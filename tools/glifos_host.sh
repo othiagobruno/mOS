@@ -28,7 +28,7 @@ EOF
 done
 CF="-O2 -ffreestanding -fno-builtin -fshort-wchar -I$ROOT/kernel/include -I$ROOT -std=gnu11 -w"
 objs=()
-for f in kernel/gfx/gfx.c tools/glifos_host_font.c kernel/ui/icons.c kernel/ui/widgets.c kernel/ui/theme.c; do
+for f in kernel/gfx/gfx.c tools/glifos_host_font.c kernel/ui/glifos.c kernel/ui/icons.c kernel/ui/widgets.c kernel/ui/theme.c; do
     o="$OUT/$(basename "$f" .c).o"
     "$ZIG" cc $TGT $CF -c "$ROOT/$f" -o "$o"
     objs+=("$o")

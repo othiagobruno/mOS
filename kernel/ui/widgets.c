@@ -235,8 +235,7 @@ bool ui_checkbox_ex(ui_t *u, int id, int x, int y, const char *label, int *state
     }
     gfx_round_rect(u->s, bx, by, sz, sz, rad, bg);
     if (*state == 1) {
-        gfx_line(u->s, bx + 4.0f, by + 8.6f, bx + 6.8f, by + 11.6f, 2.1f, fg);
-        gfx_line(u->s, bx + 6.8f, by + 11.6f, bx + 12.2f, by + 4.6f, 2.1f, fg);
+        glyph_checkmark(u->s, (int)bx, (int)by, (int)sz, fg);
     } else if (*state == 2) {
         gfx_round_rect(u->s, bx + 4.5f, by + sz / 2 - 1.3f, sz - 9, 2.6f, 1.3f, fg);
     }
@@ -611,12 +610,8 @@ bool ui_searchfield(ui_t *u, int id, rect_t r, char *buf, int cap) {
     if (show_x) {
         bool held;
         if (behave(u, id + 0x30000, xr, &held)) { buf[0] = 0; u->caret = 0; u->sel_anchor = -1; u->clicked_any = true; }
-        float cx = xr.x + d / 2.0f, cy = xr.y + d / 2.0f, rr = d / 2.0f;
-        gfx_circle(u->s, cx, cy, rr, T.dark ? (held ? RGB(190, 190, 194) : RGB(150, 150, 154)) : (held ? RGB(100, 100, 104) : RGB(132, 132, 136)));
-        u32 xc = T.dark ? RGB(40, 40, 42) : RGB(255, 255, 255);
-        float k = rr * 0.38f;
-        gfx_line(u->s, cx - k, cy - k, cx + k, cy + k, 1.6f, xc);
-        gfx_line(u->s, cx + k, cy - k, cx - k, cy + k, 1.6f, xc);
+        int xd = d - 2;
+        glyph_cross_circle(u->s, xr.x + 1, xr.y + 1, xd, T.dark ? (held ? RGB(190, 190, 194) : RGB(150, 150, 154)) : (held ? RGB(100, 100, 104) : RGB(150, 150, 154)));
     }
     return e;
 }
@@ -640,12 +635,8 @@ int ui_popup(ui_t *u, int id, rect_t r, const char **items, int n, int sel) {
     }
     surface_pop_clip(u->s, pr);
     /* setas duplas discretas (⌃⌄) à direita da cápsula */
-    float ax = r.x + r.w - r.h / 2.0f - 2, ay = r.y + r.h / 2.0f;
-    u32 wc = T.control_text;
-    gfx_line(u->s, ax - 2.6f, ay - 1.4f, ax, ay - 4.0f, 1.4f, wc);
-    gfx_line(u->s, ax, ay - 4.0f, ax + 2.6f, ay - 1.4f, 1.4f, wc);
-    gfx_line(u->s, ax - 2.6f, ay + 1.4f, ax, ay + 4.0f, 1.4f, wc);
-    gfx_line(u->s, ax, ay + 4.0f, ax + 2.6f, ay + 1.4f, 1.4f, wc);
+    int gsz = CLAMP(r.h / 2, 10, 14);
+    glyph_updown(u->s, r.x + r.w - r.h / 2 - 2 - gsz / 2, r.y + (r.h - gsz) / 2, gsz, T.control_text);
     return sel;
 }
 
@@ -820,7 +811,7 @@ void ui_sidebar_header(ui_t *u, rect_t r, const char *label) {
 }
 
 void ui_disclosure(ui_t *u, int x, int y, bool open) {
-    glyph_chevron(u->s, x, y, 10, T.text2, open ? 2 : 0);
+    glyph_disclosure(u->s, x, y, 10, T.text2, open ? 1.0f : 0.0f);
 }
 
 /* ============================================================ UI kit: botões com estilo, circulares e combo box */
@@ -969,40 +960,7 @@ bool ui_combobox(ui_t *u, int id, rect_t r, char *buf, int cap, const char **ite
     return changed;
 }
 
-/* ------------------------------------------------------------ glifos do UI kit */
-void glyph_chevron_down(surface_t *s, int x, int y, int sz, u32 c) {
-    float t = MAX(1.4f, sz * 0.16f);
-    gfx_line(s, x + sz * 0.18f, y + sz * 0.36f, x + sz * 0.5f, y + sz * 0.66f, t, c);
-    gfx_line(s, x + sz * 0.5f, y + sz * 0.66f, x + sz * 0.82f, y + sz * 0.36f, t, c);
-}
-
-void glyph_updown(surface_t *s, int x, int y, int sz, u32 c) {
-    float t = MAX(1.4f, sz * 0.15f);
-    gfx_line(s, x + sz * 0.2f, y + sz * 0.38f, x + sz * 0.5f, y + sz * 0.12f, t, c);
-    gfx_line(s, x + sz * 0.5f, y + sz * 0.12f, x + sz * 0.8f, y + sz * 0.38f, t, c);
-    gfx_line(s, x + sz * 0.2f, y + sz * 0.62f, x + sz * 0.5f, y + sz * 0.88f, t, c);
-    gfx_line(s, x + sz * 0.5f, y + sz * 0.88f, x + sz * 0.8f, y + sz * 0.62f, t, c);
-}
-
-/* coração em contorno (curva paramétrica clássica) */
-void glyph_heart(surface_t *s, int x, int y, int sz, u32 c) {
-    float cx = x + sz / 2.0f, cy = y + sz * 0.46f, k = sz / 36.0f;
-    float px = 0, py = 0;
-    for (int i = 0; i <= 48; i++) {
-        float a = i * 2 * PI_F / 48;
-        float sa = fsin(a);
-        float hx = 16 * sa * sa * sa;
-        float hy = 13 * fcos(a) - 5 * fcos(2 * a) - 2 * fcos(3 * a) - fcos(4 * a);
-        float qx = cx + hx * k, qy = cy - hy * k;
-        if (i) gfx_line(s, px, py, qx, qy, MAX(1.3f, sz * 0.08f), c);
-        px = qx; py = qy;
-    }
-}
-
-void glyph_heart_slash(surface_t *s, int x, int y, int sz, u32 c) {
-    glyph_heart(s, x, y, sz, c);
-    gfx_line(s, x + sz * 0.08f, y + sz * 0.1f, x + sz * 0.92f, y + sz * 0.9f, MAX(1.3f, sz * 0.08f), c);
-}
+/* os glifos do UI kit (chevrons, setas duplas, coração...) ficam em kernel/ui/glifos.c */
 
 /* ============================================================ UI kit: desenho público de botão e formulários */
 void ui_draw_button(surface_t *s, rect_t r, const char *label, int style, int state, bool key) {
@@ -1030,16 +988,6 @@ rect_t ui_form_row(ui_t *u, rect_t g, int i, int rh, int nrows, const char *labe
     return rect_make(g.x + g.w / 2, y, g.w / 2 - 20, rh);
 }
 
-static void glyph_info(surface_t *s, int x, int y, int sz, u32 c) {
-    float cx = x + sz / 2.0f, cy = y + sz / 2.0f, r = sz / 2.0f - 0.5f;
-    gfx_circle_stroke(s, cx, cy, r, 1.3f, c);
-    gfx_circle(s, cx, cy - r * 0.42f, 1.2f, c);
-    gfx_line(s, cx, cy - r * 0.08f, cx, cy + r * 0.5f, 1.6f, c);
-}
-static void glyph_more(surface_t *s, int x, int y, int sz, u32 c) {
-    for (int i = 0; i < 3; i++) gfx_circle(s, x + sz * (0.18f + i * 0.32f), y + sz / 2.0f, MAX(1.2f, sz * 0.09f), c);
-}
-
 bool ui_detail(ui_t *u, int id, rect_t row, const char *value, int accessory) {
     font_t *f = F_UI;
     float fs = 14;
@@ -1055,7 +1003,7 @@ bool ui_detail(ui_t *u, int id, rect_t row, const char *value, int accessory) {
     int cy = row.y + row.h / 2;
     if (accessory == DETAIL_DISCLOSURE) glyph_chevron(u->s, right - 12, cy - 6, 12, T.text3, 0);
     else if (accessory == DETAIL_INFO) glyph_info(u->s, right - 18, cy - 9, 18, col);
-    else if (accessory == DETAIL_MENU) glyph_more(u->s, right - 18, cy - 9, 18, col);
+    else if (accessory == DETAIL_MENU) glyph_ellipsis_circle(u->s, right - 18, cy - 9, 18, col);
     return c;
 }
 
@@ -1102,12 +1050,9 @@ bool ui_stepper(ui_t *u, int id, rect_t r, int *v, int lo, int hi) {
     if (hu) gfx_round_rect(u->s, up.x + 2, up.y + 2, up.w - 4, up.h - 2, 4, T.dark ? RGBA(255, 255, 255, 30) : RGBA(0, 0, 0, 20));
     if (hd) gfx_round_rect(u->s, dn.x + 2, dn.y, dn.w - 4, dn.h - 2, 4, T.dark ? RGBA(255, 255, 255, 30) : RGBA(0, 0, 0, 20));
     u32 c = T.text;
-    float cx = ar.x + ar.w / 2.0f, t = 1.5f, s = 4.5f;
-    float uy = up.y + up.h / 2.0f + 1.5f, dy = dn.y + dn.h / 2.0f - 1.5f;
-    gfx_line(u->s, cx - s, uy + s * 0.4f, cx, uy - s * 0.6f, t, *v < hi ? c : T.text3);
-    gfx_line(u->s, cx, uy - s * 0.6f, cx + s, uy + s * 0.4f, t, *v < hi ? c : T.text3);
-    gfx_line(u->s, cx - s, dy - s * 0.4f, cx, dy + s * 0.6f, t, *v > lo ? c : T.text3);
-    gfx_line(u->s, cx, dy + s * 0.6f, cx + s, dy - s * 0.4f, t, *v > lo ? c : T.text3);
+    int gs = CLAMP(ar.h / 2, 8, 12), gx = ar.x + (ar.w - gs) / 2;
+    glyph_chevron(u->s, gx, up.y + up.h - gs + 2, gs, *v < hi ? c : T.text3, 3);
+    glyph_chevron(u->s, gx, dn.y - 2, gs, *v > lo ? c : T.text3, 2);
     if (changed) u->clicked_any = true;
     return changed;
 }
@@ -1237,14 +1182,7 @@ bool ui_outline_row(ui_t *u, int id, rect_t r, int depth, bool expandable, bool 
     if (expandable) {
         float a = ui_anim(u, id + 0x60000, open && *open ? 1.0f : 0.0f, 150);
         /* chevron que gira de › para ⌄ */
-        float cx = dx + 6, cy = r.y + r.h / 2.0f, s = 3.6f;
-        float ang = a * PI_F / 2, ca = fcos(ang), sa = fsin(ang);
-        float p[3][2] = {{-s * 0.5f, -s}, {s * 0.6f, 0}, {-s * 0.5f, s}};
-        float q[3][2];
-        for (int i = 0; i < 3; i++) { q[i][0] = cx + p[i][0] * ca - p[i][1] * sa; q[i][1] = cy + p[i][0] * sa + p[i][1] * ca; }
-        u32 cc = selected ? RGB(255, 255, 255) : T.text2;
-        gfx_line(u->s, q[0][0], q[0][1], q[1][0], q[1][1], 1.6f, cc);
-        gfx_line(u->s, q[1][0], q[1][1], q[2][0], q[2][1], 1.6f, cc);
+        glyph_disclosure(u->s, dx, r.y + (r.h - 12) / 2, 12, selected ? RGB(255, 255, 255) : T.text2, a);
     }
     int tx = dx + 18;
     if (icon) { icon(u->s, tx, r.y + (r.h - 16) / 2, 16, selected ? RGB(255, 255, 255) : T.accent); tx += 22; }
@@ -1309,13 +1247,6 @@ bool ui_calendar(ui_t *u, int id, rect_t r, int *y, int *m, int *d) {
 }
 
 /* ------------------------------------------------------------ campo de data (abre o calendário num popover) */
-static void glyph_calendar_small(surface_t *s, int x, int y, int sz, u32 c) {
-    gfx_round_rect_stroke(s, x + 0.5f, y + sz * 0.16f, sz - 1, sz * 0.8f, sz * 0.16f, 1.3f, c);
-    gfx_fill(s, x + 1, y + (int)(sz * 0.36f), sz - 2, 1, c);
-    gfx_line(s, x + sz * 0.3f, y + 0.5f, x + sz * 0.3f, y + sz * 0.26f, 1.3f, c);
-    gfx_line(s, x + sz * 0.7f, y + 0.5f, x + sz * 0.7f, y + sz * 0.26f, 1.3f, c);
-}
-
 static void pop_date_overlay(ui_t *u) {
     rect_t p = ui_popover_frame(u, pop.anchor, 240, 236);
     pop.panel = p;
@@ -1341,7 +1272,7 @@ bool ui_date_field(ui_t *u, int id, rect_t r, int *y, int *m, int *d) {
     font_t *f = F_UI;
     int bl = r.y + (r.h - (text_ascent(f, 13.5f) + text_descent(f, 13.5f))) / 2 + text_ascent(f, 13.5f);
     text_draw(u->s, f, 13.5f, r.x + 10, bl, T.text, txt);
-    glyph_calendar_small(u->s, r.x + r.w - 24, r.y + (r.h - 15) / 2, 15, T.accent);
+    glyph_calendar(u->s, r.x + r.w - 24, r.y + (r.h - 15) / 2, 15, T.accent);
     bool changed = false;
     if (open) {
         u->overlay_fn = pop_date_overlay;

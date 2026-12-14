@@ -74,12 +74,13 @@ static void png_write(const char *path, surface_t *s) {
 }
 
 /* ---------------------------------------------------------------- catálogo de glifos */
-void glyph_focus_moon(surface_t *s, int x, int y, int sz, u32 c);
 #define GLYPH_LIST(X) \
     X(search) X(list) X(ethernet) X(bluetooth) X(plus) X(reload) X(check) X(grid) X(house) X(clock) \
     X(copy) X(globe) X(sb_recents) X(sb_shared) X(sb_desktop) X(sb_document) X(sb_download) X(sb_cloud) \
     X(sb_home) X(sb_trash) X(sb_photo) X(sb_music) X(sb_apps) X(sb_disk) X(sidebar_toggle) \
-    X(updown) X(chevron_down) X(heart) X(heart_slash) GLYPH_EXTRA(X)
+    X(updown) X(chevron_down) X(heart) X(heart_slash) X(cross) X(cross_circle) X(minus) X(checkmark) X(info) \
+    X(ellipsis_circle) X(calendar) X(padlock) X(switches) X(moon) X(share) X(folder) X(person) X(star) X(bell) \
+    X(pencil) X(play) X(pause) X(eye) GLYPH_EXTRA(X)
 #ifndef GLYPH_EXTRA
 #define GLYPH_EXTRA(X)
 #endif
