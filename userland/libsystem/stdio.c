@@ -409,6 +409,100 @@ static void fmt_a_mac(sink_t *k, double y, int w, int p, int fl, int t) {
     if ((fl & LEFT_ADJ) && w > l) pad(k, ' ', w - l);
 }
 
+/* ---- LC_NUMERIC no printf (como a libc do macOS, conferido por tools/numlocale_hosttest.sh): o ponto decimal de
+ * %f/%e/%g/%a é o decimal_point do locale da thread (as variantes _l trocam o locale da thread durante a chamada, em
+ * libc_locale_l.c), e a flag ' agrupa a parte inteira de %d/%i/%u/%o e de %f/%F/%g/%G com o thousands_sep e o
+ * grouping (o último grupo se repete; CHAR_MAX encerra). A largura e a precisão contam bytes, com os separadores. */
+typedef struct {
+    char *decimal_point, *thousands_sep, *grouping;
+} lc_num_t;
+lc_num_t *localeconv(void);
+static size_t lc_len(const char *s) { size_t n = 0; while (s[n]) n++; return n; }
+static int grp_ok(const char *ts, const char *g) { return ts && *ts && g && g[0] > 0 && g[0] != 127; }
+
+/* agrupamento à moda do __ultoa/vfprintf da BSD: lead dígitos à esquerda, depois nseps grupos que andam no grouping
+ * e nrepeats repetições do último */
+typedef struct { int lead, nseps, nrepeats; const char *g; } grp_t;
+static grp_t grp_plan(int ndig, const char *g) {
+    grp_t p = {ndig, 0, 0, g};
+    while (*p.g != 127) {
+        if (p.lead <= *p.g) break;
+        p.lead -= *p.g;
+        if (p.g[1]) { p.nseps++; p.g++; } else p.nrepeats++;
+    }
+    return p;
+}
+
+typedef struct {
+    int st;                 /* passada 1: conta */
+    size_t len;
+    int dot, nint;
+    int pre;
+} fpc_t;
+static void fpc_put(void *ctx, const char *s, size_t n) {
+    fpc_t *c = ctx;
+    for (size_t i = 0; i < n; i++, c->len++) {
+        char ch = s[i];
+        if (ch == '.') c->dot = 1;
+        if ((int)c->len < c->pre) continue;
+        if (c->st == 0 && ch >= '0' && ch <= '9') c->nint++;
+        else c->st = 1;
+    }
+}
+typedef struct {
+    sink_t *k;
+    size_t pos;
+    int pre, zeros, nint, di;
+    const char *dp, *ts;
+    size_t dpl, tsl;
+    grp_t p;
+    int rest, grp;          /* dígitos que faltam no grupo corrente; agrupa? */
+} fpt_t;
+static void fpt_put(void *ctx, const char *s, size_t n) {
+    fpt_t *t = ctx;
+    for (size_t i = 0; i < n; i++, t->pos++) {
+        char ch = s[i];
+        if ((int)t->pos == t->pre && t->zeros) { pad(t->k, '0', t->zeros); t->zeros = 0; }
+        if (ch == '.') { emit(t->k, t->dp, t->dpl); continue; }
+        if (t->grp && (int)t->pos >= t->pre && t->di < t->nint) {
+            if (t->di > 0 && t->rest == 0) {
+                emit(t->k, t->ts, t->tsl);
+                if (t->p.nrepeats > 0) t->p.nrepeats--;
+                else { t->p.g--; t->p.nseps--; }
+                t->rest = *t->p.g;
+            }
+            t->di++;
+            t->rest--;
+        }
+        emit(t->k, &ch, 1);
+    }
+}
+/* um %f/%e/%g/%a finito com o locale: passada 1 conta, passada 2 escreve com o radix, os separadores e a largura */
+static void fmt_fp_loc(sink_t *k, long double v, int w, int p, int fl, int t, int mac_a, int group, lc_num_t *lc) {
+    int base_fl = fl & ~(LEFT_ADJ | ZERO_PAD);
+    int pre = (signbit(v) || (fl & (MARK_POS | PAD_POS))) ? 1 : 0;
+    if ((t | 32) == 'a') pre += 2;
+    fpc_t c = {0, 0, 0, 0, pre};
+    sink_t kc = {fpc_put, &c, 0};
+    if (mac_a) fmt_a_mac(&kc, (double)v, 0, p, base_fl, t); else fmt_fp(&kc, v, 0, p, base_fl, t);
+    int g = group && (t | 32) != 'e' && (t | 32) != 'a' && grp_ok(lc->thousands_sep, lc->grouping) && c.nint > 0;
+    fpt_t tr = {k, 0, pre, 0, c.nint, 0, lc->decimal_point, lc->thousands_sep, lc_len(lc->decimal_point),
+                lc_len(lc->thousands_sep), {0, 0, 0, 0}, 0, g};
+    size_t total = c.len - (size_t)c.dot + (c.dot ? tr.dpl : 0);
+    if (g) {
+        tr.p = grp_plan(c.nint, lc->grouping);
+        tr.rest = tr.p.lead;
+        total += (size_t)(tr.p.nseps + tr.p.nrepeats) * tr.tsl;
+    }
+    int padn = w > (int)total ? w - (int)total : 0;
+    if (!(fl & (LEFT_ADJ | ZERO_PAD))) pad(k, ' ', padn);
+    if (fl & ZERO_PAD) tr.zeros = padn;
+    sink_t kt = {fpt_put, &tr, 0};
+    if (mac_a) fmt_a_mac(&kt, (double)v, 0, p, base_fl, t); else fmt_fp(&kt, v, 0, p, base_fl, t);
+    if (tr.zeros) pad(k, '0', tr.zeros);
+    if (fl & LEFT_ADJ) pad(k, ' ', padn);
+}
+
 /* um ponto de código em UTF-8 (inválido vira U+FFFD) */
 static int fmt_utf8(u32 c, char *o) {
     if (c > 0x10FFFF || (c >= 0xD800 && c <= 0xDFFF)) c = 0xFFFD;
@@ -418,6 +512,35 @@ static int fmt_utf8(u32 c, char *o) {
     o[0] = (char)(0xF0 | c >> 18); o[1] = (char)(0x80 | ((c >> 12) & 63)); o[2] = (char)(0x80 | ((c >> 6) & 63)); o[3] = (char)(0x80 | (c & 63));
     return 4;
 }
+/* dígitos de u na base, da esquerda para a direita, em o (>= 160 bytes); com group, os separadores do locale entram
+ * como no __ultoa da BSD: depois de cada grupo completo, se ainda houver dígito */
+static int int_digits(char *o, u64 u, unsigned base, const char *dig, int group, int lead0) {
+    char t[160];
+    int n = 0;
+    const char *ts = 0, *g = 0;
+    size_t tsl = 0;
+    if (group) {
+        lc_num_t *lc = localeconv();
+        if (lc && grp_ok(lc->thousands_sep, lc->grouping)) { ts = lc->thousands_sep; g = lc->grouping; tsl = lc_len(ts); }
+        if (tsl > 8) tsl = 8;
+    }
+    int nd = 0;
+    /* lead0: o '0' do %#o entra como dígito (e no agrupamento, como no macOS: "0.361.100") */
+    do {
+        t[n++] = u || !lead0 ? dig[u % base] : '0';
+        if (!u) lead0 = 0;
+        nd++;
+        u /= base;
+        if (g && (u || lead0) && *g != 127 && nd == *g) {
+            for (size_t i = tsl; i-- > 0; ) t[n++] = ts[i];
+            nd = 0;
+            if (g[1]) g++;
+        }
+    } while (u || lead0);
+    for (int i = 0; i < n; i++) o[i] = t[n - 1 - i];
+    return n;
+}
+
 static void format_core(sink_t *k, const char *f, va_list ap) {
     for (; *f; f++) {
         if (*f != '%') {
@@ -427,14 +550,14 @@ static void format_core(sink_t *k, const char *f, va_list ap) {
             continue;
         }
         f++;
-        int left = 0, plus = 0, space = 0, alt = 0, zero = 0, width = -1, prec = -1, lng = 0, ldbl = 0;
+        int left = 0, plus = 0, space = 0, alt = 0, zero = 0, width = -1, prec = -1, lng = 0, ldbl = 0, group = 0;
         for (;; f++) {
             if (*f == '-') left = 1;
             else if (*f == '+') plus = 1;
             else if (*f == ' ') space = 1;
             else if (*f == '#') alt = 1;
             else if (*f == '0') zero = 1;
-            else if (*f == '\'') {}
+            else if (*f == '\'') group = 1;
             else break;
         }
         if (*f == '*') { width = va_arg(ap, int); if (width < 0) { left = 1; width = -width; } f++; }
@@ -459,6 +582,7 @@ static void format_core(sink_t *k, const char *f, va_list ap) {
         int len = 0;
         char sign = 0;
         const char *prefix = "";
+        int pz = 0;                                        /* zeros da precisão, antes dos dígitos */
         switch (c) {
         case 'd': case 'i': {
             i64 v = lng >= 1 ? va_arg(ap, i64) : va_arg(ap, int);
@@ -466,13 +590,9 @@ static void format_core(sink_t *k, const char *f, va_list ap) {
             if (lng <= -2) v = (signed char)v;
             u64 u = v < 0 ? (u64)(-(v + 1)) + 1 : (u64)v;
             if (v < 0) sign = '-'; else if (plus) sign = '+'; else if (space) sign = ' ';
-            char t[24];
-            int n = 0;
-            do { t[n++] = (char)('0' + u % 10); u /= 10; } while (u);
-            if (prec == 0 && v == 0) n = 0;
-            while (n < prec) t[n++] = '0';
-            for (int i = 0; i < n; i++) buf[i] = t[n - 1 - i];
-            len = n;
+            len = int_digits(buf, u, 10, "0123456789", group, 0);
+            if (prec == 0 && v == 0) len = 0;
+            if (prec > len) pz = prec - len;
             if (prec >= 0) zero = 0;
             break;
         }
@@ -486,15 +606,12 @@ static void format_core(sink_t *k, const char *f, va_list ap) {
             }
             unsigned base = c == 'o' ? 8 : c == 'u' ? 10 : c == 'b' ? 2 : 16;
             const char *dig = c == 'X' ? "0123456789ABCDEF" : "0123456789abcdef";
-            char t[70];
-            int n = 0;
             u64 orig = u;
-            do { t[n++] = dig[u % base]; u /= base; } while (u);
-            if (prec == 0 && orig == 0) n = 0;
-            while (n < prec) t[n++] = '0';
-            if (alt && c == 'o' && (n == 0 || t[n - 1] != '0')) t[n++] = '0';
-            for (int i = 0; i < n; i++) buf[i] = t[n - 1 - i];
-            len = n;
+            /* a flag ' agrupa %u e, como no macOS, também %o; %x e %X não */
+            len = int_digits(buf, u, base, dig, group && (base == 10 || base == 8), alt && c == 'o' && orig);
+            if (prec == 0 && orig == 0) len = 0;
+            if (prec > len) pz = prec - len;
+            if (alt && c == 'o' && !pz && len == 0) pz = 1;
             if (alt && orig && base == 16 && !*prefix) prefix = c == 'X' ? "0X" : "0x";
             if (prec >= 0) zero = 0;
             break;
@@ -537,11 +654,20 @@ static void format_core(sink_t *k, const char *f, va_list ap) {
             if (v != v) {                            /* a libc do macOS escreve "nan" sem sinal, nem com '+' ou ' ' */
                 v = __builtin_nanl("");
                 fl &= ~(MARK_POS | PAD_POS);
-            } else if ((c | 32) == 'a' && (!ldbl || LDBL_MANT_DIG == 53) && v - v == 0 && v != 0) {
-                fmt_a_mac(k, (double)v, width, prec, (int)fl, c);
+                fmt_fp(k, v, width, prec, (int)fl, c);
                 continue;
             }
-            fmt_fp(k, v, width, prec, (int)fl, c);
+            int mac_a = (c | 32) == 'a' && (!ldbl || LDBL_MANT_DIG == 53) && v != 0;
+            if (v - v == 0) {                        /* finito: radix e agrupamento do locale */
+                lc_num_t *lc = localeconv();
+                if (lc && ((lc->decimal_point[0] != '.' || lc->decimal_point[1]) ||
+                           (group && grp_ok(lc->thousands_sep, lc->grouping)))) {
+                    fmt_fp_loc(k, v, width, prec, (int)fl, c, mac_a, group, lc);
+                    continue;
+                }
+            } else mac_a = 0;
+            if (mac_a) fmt_a_mac(k, (double)v, width, prec, (int)fl, c);
+            else fmt_fp(k, v, width, prec, (int)fl, c);
             continue;
         }
         case '@': {                                  /* objeto Objective-C: [obj description] */
@@ -568,12 +694,13 @@ static void format_core(sink_t *k, const char *f, va_list ap) {
             if (!c) f--;
             break;
         }
-        int extra = (sign ? 1 : 0) + (int)strlen(prefix);
+        int extra = (sign ? 1 : 0) + (int)strlen(prefix) + pz;
         int padn = width > len + extra ? width - len - extra : 0;
         if (!left && !zero) pad(k, ' ', padn);
         if (sign) emit(k, &sign, 1);
         emit(k, prefix, strlen(prefix));
         if (!left && zero) pad(k, '0', padn);
+        pad(k, '0', pz);
         emit(k, s, (size_t)len);
         if (left) pad(k, ' ', padn);
     }
@@ -695,6 +822,100 @@ static void sc_unget(scan_src_t *r, int c) {
     if (r->s) r->s--; else ungetc(c, r->f);
 }
 
+/* %f/%e/%g/%a: o parsefloat da BSD (a libc do macOS), com o ponto decimal do locale da thread: lê o prefixo mais
+ * longo que ainda pode ser número (sinal, inf/infinity, nan e nan(...), 0x, dígitos, radix, expoente) e devolve à
+ * entrada o que passou do último ponto em que o texto era um número completo. 0 = nada casou. */
+int isalnum(int c);
+float strtof(const char *s, char **e);
+static int parsefloat(scan_src_t *r, char *buf, char *end) {
+    enum { S_START, S_GOTSIGN, S_INF, S_NAN, S_DONE, S_MAYBEHEX, S_DIGITS, S_DECPT, S_FRAC, S_EXP, S_EXPDIGITS };
+    int state = S_START, infnanpos = 0, gotmantdig = 0, ishex = 0, c;
+    lc_num_t *lc = localeconv();
+    /* como a libc do macOS, só o primeiro byte do decimal_point conta (o radix de vários bytes, como o U+066B do
+     * fa_IR, fica com o primeiro byte no texto e o strtod para antes dele) */
+    int decpt = lc && lc->decimal_point[0] ? (u8)lc->decimal_point[0] : '.';
+    char *commit = buf - 1, *p;
+    for (p = buf; p < end; ) {
+        c = sc_get(r);
+        if (c < 0) break;
+    reswitch:
+        switch (state) {
+        case S_START:
+            state = S_GOTSIGN;
+            if (c == '-' || c == '+') break;
+            goto reswitch;
+        case S_GOTSIGN:
+            switch (c) {
+            case '0': state = S_MAYBEHEX; commit = p; break;
+            case 'I': case 'i': state = S_INF; break;
+            case 'N': case 'n': state = S_NAN; break;
+            default: state = S_DIGITS; goto reswitch;
+            }
+            break;
+        case S_INF:
+            if (infnanpos > 6 || (c != "nfinity"[infnanpos] && c != "NFINITY"[infnanpos])) goto parsedone;
+            if (infnanpos == 1 || infnanpos == 6) commit = p;          /* inf ou infinity */
+            infnanpos++;
+            break;
+        case S_NAN:
+            switch (infnanpos) {
+            case 0: if (c != 'A' && c != 'a') goto parsedone; break;
+            case 1: if (c != 'N' && c != 'n') goto parsedone; commit = p; break;
+            case 2: if (c != '(') goto parsedone; break;
+            default:
+                if (c == ')') { commit = p; state = S_DONE; }
+                else if (!isalnum(c) && c != '_') goto parsedone;
+                break;
+            }
+            infnanpos++;
+            break;
+        case S_DONE:
+            goto parsedone;
+        case S_MAYBEHEX:
+            state = S_DIGITS;
+            if (c == 'X' || c == 'x') { ishex = 1; break; }
+            gotmantdig = 1;
+            goto reswitch;
+        case S_DIGITS:
+            if ((ishex && isxdigit(c)) || isdigit(c)) { gotmantdig = 1; commit = p; break; }
+            state = S_DECPT;
+            goto reswitch;
+        case S_DECPT:
+            state = S_FRAC;
+            if (c == decpt) {
+                if (gotmantdig) commit = p;
+                break;
+            }
+            goto reswitch;
+        case S_FRAC:
+            if (((c == 'E' || c == 'e') && !ishex) || ((c == 'P' || c == 'p') && ishex)) {
+                if (!gotmantdig) goto parsedone;
+                state = S_EXP;
+            } else if ((ishex && isxdigit(c)) || isdigit(c)) {
+                commit = p;
+                gotmantdig = 1;
+            } else goto parsedone;
+            break;
+        case S_EXP:
+            state = S_EXPDIGITS;
+            if (c == '-' || c == '+') break;
+            goto reswitch;
+        case S_EXPDIGITS:
+            if (isdigit(c)) commit = p;
+            else goto parsedone;
+            break;
+        }
+        *p++ = (char)c;
+        continue;
+    parsedone:
+        sc_unget(r, c);
+        break;
+    }
+    while (commit < --p) sc_unget(r, (u8)*p);
+    *++commit = 0;
+    return (int)(commit - buf);
+}
+
 static int vscan(scan_src_t *r, const char *f, va_list ap) {
     int assigned = 0, c;
     for (; *f; f++) {
@@ -759,25 +980,32 @@ static int vscan(scan_src_t *r, const char *f, va_list ap) {
             if (dst) { dst[n] = 0; assigned++; }
             continue;
         }
-        int isfloat = conv == 'f' || conv == 'e' || conv == 'g' || conv == 'E' || conv == 'G' || conv == 'a';
+        int isfloat = conv == 'f' || conv == 'e' || conv == 'g' || conv == 'E' || conv == 'G' || conv == 'a' ||
+                      conv == 'F' || conv == 'A';
+        if (isfloat) {
+            int w = width > (int)sizeof tok - 1 ? (int)sizeof tok - 1 : width;
+            c = sc_get(r);
+            if (c < 0) return assigned ? assigned : -1;
+            sc_unget(r, c);
+            n = parsefloat(r, tok, tok + w);
+            if (!n) return assigned;
+            if (skip) continue;
+            if (ldbl) *va_arg(ap, long double *) = strtold(tok, 0);
+            else if (lng >= 1) *va_arg(ap, double *) = strtod(tok, 0);
+            else *va_arg(ap, float *) = strtof(tok, 0);
+            assigned++;
+            continue;
+        }
         while (n < width && n < (int)sizeof tok - 1 && (c = sc_get(r)) >= 0) {
-            int ok = isdigit(c) || ((c == '-' || c == '+') && (n == 0 || (isfloat && (tok[n - 1] | 32) == 'e')));
+            int ok = isdigit(c) || ((c == '-' || c == '+') && n == 0);
             if (conv == 'x' || conv == 'X' || conv == 'i' || conv == 'p') ok = ok || isxdigit(c) || ((c | 32) == 'x' && n > 0 && n <= 2);
-            if (isfloat) ok = ok || c == '.' || (c | 32) == 'e';
             if (!ok) { sc_unget(r, c); break; }
             tok[n++] = (char)c;
         }
         tok[n] = 0;
         if (!n) return assigned ? assigned : (c < 0 ? -1 : 0);
         if (skip) continue;
-        if (isfloat) {
-            /* %Lf grava long double. strtold do mOS ainda reduz a double (limitação da libm). */
-            if (ldbl) *va_arg(ap, long double *) = strtold(tok, 0);
-            else {
-                double v = strtod(tok, 0);
-                if (lng >= 1) *va_arg(ap, double *) = v; else *va_arg(ap, float *) = (float)v;
-            }
-        } else {
+        {
             int base = conv == 'x' || conv == 'X' || conv == 'p' ? 16 : conv == 'o' ? 8 : conv == 'i' ? 0 : 10;
             long long v = (conv == 'u' || base != 10) ? (long long)strtoul(tok, 0, base) : strtol(tok, 0, base);
             if (conv == 'p') *va_arg(ap, void **) = (void *)v;
@@ -795,6 +1023,5 @@ int vsscanf(const char *s, const char *fmt, va_list ap) { scan_src_t r = {s, 0, 
 int vfscanf(FILE *f, const char *fmt, va_list ap) { scan_src_t r = {0, f, 0}; return vscan(&r, fmt, ap); }
 int vscanf(const char *fmt, va_list ap) { return vfscanf(__stdinp, fmt, ap); }
 int sscanf(const char *s, const char *fmt, ...) { va_list ap; va_start(ap, fmt); int r = vsscanf(s, fmt, ap); va_end(ap); return r; }
-int sscanf_l(const char *s, void *loc, const char *fmt, ...) { (void)loc; va_list ap; va_start(ap, fmt); int r = vsscanf(s, fmt, ap); va_end(ap); return r; }
 int fscanf(FILE *f, const char *fmt, ...) { va_list ap; va_start(ap, fmt); int r = vfscanf(f, fmt, ap); va_end(ap); return r; }
 int scanf(const char *fmt, ...) { va_list ap; va_start(ap, fmt); int r = vfscanf(__stdinp, fmt, ap); va_end(ap); return r; }

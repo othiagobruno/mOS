@@ -1,7 +1,8 @@
 /*
  * mOS libSystem — as variantes _l (xlocale) do libc e as classes de caractere extras do BSD (ishexnumber,
  * isideogram, isnumber, isphonogram, isrune, isspecial e as isw*). O mOS tem um só locale de caracteres (C/UTF-8,
- * libc.c): o locale_t recebido é aceito e ignorado, e cada função chama a versão sem _l.
+ * libc.c): nas funções de caractere o locale_t recebido é aceito e ignorado, e cada uma chama a versão sem _l. As
+ * que dependem do LC_NUMERIC (strtod_l, printf_l, scanf_l e as largas) usam o locale recebido.
  * As classes vêm de __maskrune (a mesma tabela que isalpha etc. consultam); os bits são os de <_ctype.h>.
  */
 #include "sys.h"
@@ -25,12 +26,10 @@ int wcswidth(const int *, size_t);
 int mbsinit(const void *);
 size_t mbstowcs(int *, const char *, size_t);
 size_t wcsrtombs(char *, const int **, size_t, void *);
-size_t wcsftime(int *, size_t, const int *, const void *);
 int strcasecmp(const char *, const char *);
 char *strcasestr(const char *, const char *);
 int wcscasecmp(const int *, const int *);
 int wcsncasecmp(const int *, const int *, size_t);
-double atof(const char *);
 int atoi(const char *);
 long atol(const char *);
 long long atoll(const char *);
@@ -117,14 +116,39 @@ int nextwctype_l(int c, unsigned long t, locale_t l) { (void)l; return nextwctyp
 int mbsinit_l(const void *ps, locale_t l) { (void)l; return mbsinit(ps); }
 size_t mbstowcs_l(int *d, const char *s, size_t n, locale_t l) { (void)l; return mbstowcs(d, s, n); }
 size_t wcsrtombs_l(char *d, const int **s, size_t n, void *ps, locale_t l) { (void)l; return wcsrtombs(d, s, n, ps); }
-size_t wcsftime_l(int *s, size_t n, const int *f, const void *tm, locale_t l) { (void)l; return wcsftime(s, n, f, tm); }
+/* wcsftime_l: libc_strftime.c */
 int strcasecmp_l(const char *a, const char *b, locale_t l) { (void)l; return strcasecmp(a, b); }
 char *strcasestr_l(const char *a, const char *b, locale_t l) { (void)l; return strcasestr(a, b); }
 int wcscasecmp_l(const int *a, const int *b, locale_t l) { (void)l; return wcscasecmp(a, b); }
 int wcsncasecmp_l(const int *a, const int *b, size_t n, locale_t l) { (void)l; return wcsncasecmp(a, b, n); }
 
-/* ---- conversões numéricas _l */
-double atof_l(const char *s, locale_t l) { (void)l; return atof(s); }
+/* ---- conversões numéricas e printf/scanf _l. As que dependem do locale (o ponto decimal e o agrupamento do
+ * LC_NUMERIC) trocam o locale da thread pelo do argumento durante a chamada (cx_locale_push, libc_locale.c: NULL é o
+ * "C" e LC_GLOBAL_LOCALE o global, como no macOS) e chamam a versão sem _l, que lê o locale da thread. */
+void *cx_locale_push(locale_t l);
+void cx_locale_pop(void *prev);
+#define COM_L(l, expr) do { void *pv_ = cx_locale_push(l); r = (expr); cx_locale_pop(pv_); } while (0)
+#define COM_L_VA(l, ult, expr) do { va_list ap; va_start(ap, ult); COM_L(l, expr); va_end(ap); } while (0)
+
+double strtod(const char *, char **);
+float strtof(const char *, char **);
+long double strtold(const char *, char **);
+double wcstod(const int *, int **);
+float wcstof(const int *, int **);
+long double wcstold(const int *, int **);
+int vfprintf(FILE_ *, const char *, va_list);
+int vsnprintf(char *, size_t, const char *, va_list);
+int vasprintf(char **, const char *, va_list);
+extern FILE_ *__stdoutp;
+
+double atof_l(const char *s, locale_t l) { double r; COM_L(l, strtod(s, 0)); return r; }
+double strtod_l(const char *s, char **e, locale_t l) { double r; COM_L(l, strtod(s, e)); return r; }
+float strtof_l(const char *s, char **e, locale_t l) { float r; COM_L(l, strtof(s, e)); return r; }
+long double strtold_l(const char *s, char **e, locale_t l) { long double r; COM_L(l, strtold(s, e)); return r; }
+double wcstod_l(const int *s, int **e, locale_t l) { double r; COM_L(l, wcstod(s, e)); return r; }
+float wcstof_l(const int *s, int **e, locale_t l) { float r; COM_L(l, wcstof(s, e)); return r; }
+long double wcstold_l(const int *s, int **e, locale_t l) { long double r; COM_L(l, wcstold(s, e)); return r; }
+/* os inteiros não dependem do LC_NUMERIC no macOS (só do ctype, que no mOS é um só) */
 int atoi_l(const char *s, locale_t l) { (void)l; return atoi(s); }
 long atol_l(const char *s, locale_t l) { (void)l; return atol(s); }
 long long atoll_l(const char *s, locale_t l) { (void)l; return atoll(s); }
@@ -141,21 +165,33 @@ long long wcstoimax_l(const int *s, int **e, int b, locale_t l) { (void)l; retur
 unsigned long long wcstoumax_l(const int *s, int **e, int b, locale_t l) { (void)l; return wcstoull(s, e, b); }
 
 /* ---- printf/scanf _l */
-int vdprintf_l(int fd, locale_t l, const char *f, va_list ap) { (void)l; return vdprintf(fd, f, ap); }
-int dprintf_l(int fd, locale_t l, const char *f, ...) { va_list ap; va_start(ap, f); int r = vdprintf(fd, f, ap); va_end(ap); (void)l; return r; }
-int vfwprintf_l(FILE_ *fp, locale_t l, const int *f, va_list ap) { (void)l; return vfwprintf(fp, f, ap); }
-int fwprintf_l(FILE_ *fp, locale_t l, const int *f, ...) { va_list ap; va_start(ap, f); int r = vfwprintf(fp, f, ap); va_end(ap); (void)l; return r; }
-int vswprintf_l(int *s, size_t n, locale_t l, const int *f, va_list ap) { (void)l; return vswprintf(s, n, f, ap); }
-int swprintf_l(int *s, size_t n, locale_t l, const int *f, ...) { va_list ap; va_start(ap, f); int r = vswprintf(s, n, f, ap); va_end(ap); (void)l; return r; }
-int vwprintf_l(locale_t l, const int *f, va_list ap) { (void)l; return vwprintf(f, ap); }
-int wprintf_l(locale_t l, const int *f, ...) { va_list ap; va_start(ap, f); int r = vwprintf(f, ap); va_end(ap); (void)l; return r; }
-int vfscanf_l(FILE_ *fp, locale_t l, const char *f, va_list ap) { (void)l; return vfscanf(fp, f, ap); }
-int fscanf_l(FILE_ *fp, locale_t l, const char *f, ...) { va_list ap; va_start(ap, f); int r = vfscanf(fp, f, ap); va_end(ap); (void)l; return r; }
-int vscanf_l(locale_t l, const char *f, va_list ap) { (void)l; return vscanf(f, ap); }
-int scanf_l(locale_t l, const char *f, ...) { va_list ap; va_start(ap, f); int r = vscanf(f, ap); va_end(ap); (void)l; return r; }
-int vsscanf_l(const char *s, locale_t l, const char *f, va_list ap) { (void)l; return vsscanf(s, f, ap); }
-int vswscanf_l(const int *s, locale_t l, const int *f, va_list ap) { (void)l; return vswscanf(s, f, ap); }
-int swscanf_l(const int *s, locale_t l, const int *f, ...) { va_list ap; va_start(ap, f); int r = vswscanf(s, f, ap); va_end(ap); (void)l; return r; }
+int vfprintf_l(FILE_ *fp, locale_t l, const char *f, va_list ap) { int r; COM_L(l, vfprintf(fp, f, ap)); return r; }
+int fprintf_l(FILE_ *fp, locale_t l, const char *f, ...) { int r; COM_L_VA(l, f, vfprintf(fp, f, ap)); return r; }
+int vprintf_l(locale_t l, const char *f, va_list ap) { int r; COM_L(l, vfprintf(__stdoutp, f, ap)); return r; }
+int printf_l(locale_t l, const char *f, ...) { int r; COM_L_VA(l, f, vfprintf(__stdoutp, f, ap)); return r; }
+int vsnprintf_l(char *b, size_t n, locale_t l, const char *f, va_list ap) { int r; COM_L(l, vsnprintf(b, n, f, ap)); return r; }
+int snprintf_l(char *b, size_t n, locale_t l, const char *f, ...) { int r; COM_L_VA(l, f, vsnprintf(b, n, f, ap)); return r; }
+/* sprintf: o destino não tem tamanho; o macOS também escreve sem limite */
+int vsprintf_l(char *b, locale_t l, const char *f, va_list ap) { int r; COM_L(l, vsnprintf(b, (size_t)1 << 30, f, ap)); return r; }
+int sprintf_l(char *b, locale_t l, const char *f, ...) { int r; COM_L_VA(l, f, vsnprintf(b, (size_t)1 << 30, f, ap)); return r; }
+int vasprintf_l(char **o, locale_t l, const char *f, va_list ap) { int r; COM_L(l, vasprintf(o, f, ap)); return r; }
+int asprintf_l(char **o, locale_t l, const char *f, ...) { int r; COM_L_VA(l, f, vasprintf(o, f, ap)); return r; }
+int vdprintf_l(int fd, locale_t l, const char *f, va_list ap) { int r; COM_L(l, vdprintf(fd, f, ap)); return r; }
+int dprintf_l(int fd, locale_t l, const char *f, ...) { int r; COM_L_VA(l, f, vdprintf(fd, f, ap)); return r; }
+int vfwprintf_l(FILE_ *fp, locale_t l, const int *f, va_list ap) { int r; COM_L(l, vfwprintf(fp, f, ap)); return r; }
+int fwprintf_l(FILE_ *fp, locale_t l, const int *f, ...) { int r; COM_L_VA(l, f, vfwprintf(fp, f, ap)); return r; }
+int vswprintf_l(int *s, size_t n, locale_t l, const int *f, va_list ap) { int r; COM_L(l, vswprintf(s, n, f, ap)); return r; }
+int swprintf_l(int *s, size_t n, locale_t l, const int *f, ...) { int r; COM_L_VA(l, f, vswprintf(s, n, f, ap)); return r; }
+int vwprintf_l(locale_t l, const int *f, va_list ap) { int r; COM_L(l, vwprintf(f, ap)); return r; }
+int wprintf_l(locale_t l, const int *f, ...) { int r; COM_L_VA(l, f, vwprintf(f, ap)); return r; }
+int vfscanf_l(FILE_ *fp, locale_t l, const char *f, va_list ap) { int r; COM_L(l, vfscanf(fp, f, ap)); return r; }
+int fscanf_l(FILE_ *fp, locale_t l, const char *f, ...) { int r; COM_L_VA(l, f, vfscanf(fp, f, ap)); return r; }
+int vscanf_l(locale_t l, const char *f, va_list ap) { int r; COM_L(l, vscanf(f, ap)); return r; }
+int scanf_l(locale_t l, const char *f, ...) { int r; COM_L_VA(l, f, vscanf(f, ap)); return r; }
+int vsscanf_l(const char *s, locale_t l, const char *f, va_list ap) { int r; COM_L(l, vsscanf(s, f, ap)); return r; }
+int sscanf_l(const char *s, locale_t l, const char *f, ...) { int r; COM_L_VA(l, f, vsscanf(s, f, ap)); return r; }
+int vswscanf_l(const int *s, locale_t l, const int *f, va_list ap) { int r; COM_L(l, vswscanf(s, f, ap)); return r; }
+int swscanf_l(const int *s, locale_t l, const int *f, ...) { int r; COM_L_VA(l, f, vswscanf(s, f, ap)); return r; }
 
 /* ---- E/S larga _l */
 wint_t_ fgetwc_l(FILE_ *f, locale_t l) { (void)l; return fgetwc(f); }

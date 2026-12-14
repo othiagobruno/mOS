@@ -14,10 +14,7 @@ typedef __builtin_va_list va_list;
 int vsnprintf(char *buf, size_t n, const char *fmt, va_list ap);
 
 
-int vsnprintf_l(char *buf, size_t n, void *loc, const char *fmt, va_list ap) {
-    (void)loc;
-    return vsnprintf(buf, n, fmt, ap);
-}
+/* vsnprintf_l: libc_locale_l.c */
 
 static double mul_fix(double a, double b, double c, double d, double *imag) {
     double ac = a * c, bd = b * d, ad = a * d, bc = b * c;

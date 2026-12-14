@@ -64,10 +64,11 @@ int nice(int inc) {
 
 typedef struct { int sec, min, hour, mday, mon, year, wday, yday, isdst; long gmtoff; char *zone; } cx_tm_t;
 cx_tm_t *localtime_r(const long *t, cx_tm_t *tm);
-size_t strftime(char *s, size_t max, const char *fmt, const cx_tm_t *tm);
+size_t strftime_l(char *s, size_t max, const char *fmt, const cx_tm_t *tm, void *loc);
 char *asctime_r(const cx_tm_t *tm, char *buf) {
     if (!tm || !buf) return 0;
-    strftime(buf, 26, "%a %b %e %H:%M:%S %Y\n", tm);   /* o formato do POSIX; o buffer tem pelo menos 26 bytes */
+    /* o formato do POSIX, com os nomes do "C" (locale NULL) em qualquer locale; o buffer tem pelo menos 26 bytes */
+    strftime_l(buf, 26, "%a %b %e %H:%M:%S %Y\n", tm, 0);
     return buf;
 }
 char *ctime_r(const long *t, char *buf) {

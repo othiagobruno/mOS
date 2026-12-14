@@ -331,22 +331,14 @@ int vswscanf(const wchar_t_ *ws, const wchar_t_ *wfmt, va_list ap) {
 int swscanf(const wchar_t_ *ws, const wchar_t_ *wfmt, ...) {
     va_list ap; va_start(ap, wfmt); int r = vswscanf(ws, wfmt, ap); va_end(ap); return r;
 }
-double wcstod_l(const wchar_t_ *s, wchar_t_ **e, void *l) { (void)l; return wcstod(s, e); }
-float wcstof_l(const wchar_t_ *s, wchar_t_ **e, void *l) { (void)l; return wcstof(s, e); }
-long double wcstold_l(const wchar_t_ *s, wchar_t_ **e, void *l) { (void)l; return wcstold(s, e); }
+/* wcstod_l/wcstof_l/wcstold_l: libc_locale_l.c */
 long wcstol_l(const wchar_t_ *s, wchar_t_ **e, int b, void *l) { (void)l; return wcstol(s, e, b); }
 unsigned long wcstoul_l(const wchar_t_ *s, wchar_t_ **e, int b, void *l) { (void)l; return wcstoul(s, e, b); }
 long long wcstoll_l(const wchar_t_ *s, wchar_t_ **e, int b, void *l) { (void)l; return wcstoll(s, e, b); }
 unsigned long long wcstoull_l(const wchar_t_ *s, wchar_t_ **e, int b, void *l) { (void)l; return wcstoull(s, e, b); }
 
 /* ================================================================ variantes _l (um locale só) */
-int vfprintf_l(FILE *f, void *l, const char *fmt, va_list ap) { (void)l; return vfprintf(f, fmt, ap); }
-int fprintf_l(FILE *f, void *l, const char *fmt, ...) { (void)l; va_list ap; va_start(ap, fmt); int r = vfprintf(f, fmt, ap); va_end(ap); return r; }
-int vprintf_l(void *l, const char *fmt, va_list ap) { (void)l; return vfprintf(__stdoutp, fmt, ap); }
-int printf_l(void *l, const char *fmt, ...) { (void)l; va_list ap; va_start(ap, fmt); int r = vfprintf(__stdoutp, fmt, ap); va_end(ap); return r; }
-/* sprintf: o destino não tem tamanho; o macOS também escreve sem limite */
-int vsprintf_l(char *b, void *l, const char *fmt, va_list ap) { (void)l; return vsnprintf(b, (size_t)1 << 30, fmt, ap); }
-int sprintf_l(char *b, void *l, const char *fmt, ...) { (void)l; va_list ap; va_start(ap, fmt); int r = vsnprintf(b, (size_t)1 << 30, fmt, ap); va_end(ap); return r; }
+/* printf_l, fprintf_l, sprintf_l e as v*: libc_locale_l.c (com o LC_NUMERIC do locale) */
 /* nl_langinfo_l: libc_locale.c */
 /* strfmon: locale C (sem símbolo de moeda, ponto decimal, sem agrupamento). %n e %i com largura, .precisão, '-' e
  * '!' (sem símbolo, que no locale C já não há) e %%. */

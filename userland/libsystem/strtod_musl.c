@@ -39,23 +39,40 @@ long double fabsl(long double);
 int isspace(int c);
 int iswspace(int c);
 
-/* o "FILE" do leitor */
+/* o "FILE" do leitor. O ponto decimal é o do locale (LC_NUMERIC, como no macOS): o leitor entrega '.' ao floatscan
+ * quando o texto traz o decimal_point do locale, e '@' (que não casa com nada) quando traz um '.' que não é o radix.
+ * Como o radix pode ter mais de um byte, o leitor lembra o tamanho das últimas leituras para o shunget. */
 typedef struct {
     const unsigned char *s8;            /* um dos dois */
     const int *s32;
     long pos, mark;
+    const unsigned char *rx;            /* decimal_point; NULL = "." */
+    int rxl, rxw;                       /* bytes do radix; o radix como caractere largo (wcstod) */
+    unsigned char ul[8]; int nul;       /* tamanho das últimas leituras */
 } mos_scanf_t;
 #define FILE mos_scanf_t
 
 static inline int sc_get(mos_scanf_t *f) {
-    int c;
-    if (f->s8) c = f->s8[f->pos];
-    else { c = f->s32[f->pos]; if ((unsigned)c >= 128) c = '@'; }
-    f->pos++;
+    int c, k = 1;
+    if (f->s8) {
+        c = f->s8[f->pos];
+        if (f->rx) {
+            int i = 0;
+            while (i < f->rxl && f->s8[f->pos + i] == f->rx[i]) i++;
+            if (i == f->rxl) { c = '.'; k = f->rxl; }
+            else if (c == '.') c = '@';
+        }
+    } else {
+        c = f->s32[f->pos];
+        if (f->rx) { if (c == f->rxw) c = '.'; else if (c == '.') c = '@'; }
+        if ((unsigned)c >= 128) c = '@';
+    }
+    f->pos += k;
+    f->ul[f->nul++ & 7] = (unsigned char)k;
     return c;
 }
 #define shgetc(f) sc_get(f)
-#define shunget(f) ((void)(f)->pos--)
+#define shunget(f) ((void)((f)->pos -= (f)->ul[--(f)->nul & 7]))
 #define shlim(f, lim) ((void)(lim), (void)((f)->mark = (f)->pos))
 #define shcnt(f) ((f)->pos - (f)->mark)
 
@@ -76,7 +93,7 @@ static inline int sc_get(mos_scanf_t *f) {
 typedef struct { int nz, inf, hex, exato_em; long bit_baixo; } analise_t;
 static int hexval(int c) { c |= 32; return c >= '0' && c <= '9' ? c - '0' : c >= 'a' && c <= 'f' ? c - 'a' + 10 : -1; }
 /* olha o texto consumido: há dígito não zero? é "inf"? é hexadecimal e, se for, qual o expoente do bit mais baixo */
-static analise_t analisa(const int *w, const unsigned char *c, long n) {
+static analise_t analisa(const int *w, const unsigned char *c, long n, const mos_scanf_t *f) {
     analise_t a = {0, 0, 0, 0, 0};
     long i = 0;
 #define CH(k) (c ? (int)c[k] : w[k])
@@ -88,7 +105,13 @@ static analise_t analisa(const int *w, const unsigned char *c, long n) {
     int ponto = 0, ultimo = 0;
     for (; i < n; i++) {
         int ch = CH(i);
-        if (ch == '.') { ponto = 1; continue; }
+        if (!f->rx && ch == '.') { ponto = 1; continue; }
+        if (f->rx && !c && ch == f->rxw) { ponto = 1; continue; }
+        if (f->rx && c) {
+            int k = 0;
+            while (k < f->rxl && i + k < n && c[i + k] == f->rx[k]) k++;
+            if (k == f->rxl) { ponto = 1; i += k - 1; continue; }
+        }
         int d = a.hex ? hexval(ch) : (ch >= '0' && ch <= '9' ? ch - '0' : -1);
         if (d < 0) break;
         if (ponto) frac++;
@@ -108,13 +131,14 @@ static analise_t analisa(const int *w, const unsigned char *c, long n) {
 #undef CH
     return a;
 }
-static void ajusta_errno(int prec, long double y, const int *w, const unsigned char *c, long n, int sv) {
+static void ajusta_errno(int prec, long double y, const int *w, const unsigned char *c, long n, int sv,
+                         const mos_scanf_t *f) {
     long double v, mn;
     int subnorm_min;                                 /* expoente do menor subnormal do tipo */
     if (prec == 0) { float r = (float)y; v = r < 0 ? -r : r; mn = __FLT_MIN__; subnorm_min = __FLT_MIN_EXP__ - __FLT_MANT_DIG__; }
     else if (prec == 1) { double r = (double)y; v = r < 0 ? -r : r; mn = __DBL_MIN__; subnorm_min = __DBL_MIN_EXP__ - __DBL_MANT_DIG__; }
     else { v = y < 0 ? -y : y; mn = __LDBL_MIN__; subnorm_min = __LDBL_MIN_EXP__ - __LDBL_MANT_DIG__; }
-    analise_t a = analisa(w, c, n);
+    analise_t a = analisa(w, c, n, f);
     int range;
     if (v == __builtin_infl()) range = !a.inf;
     else if (v == 0) range = a.nz;
@@ -123,14 +147,36 @@ static void ajusta_errno(int prec, long double y, const int *w, const unsigned c
     cx_errno = range ? ERANGE : sv;
 }
 
+typedef struct { char *decimal_point; } lc_dp_t;
+lc_dp_t *localeconv(void);
+/* o radix do locale da thread no leitor (nada a fazer quando é ".") */
+static void sc_radix(mos_scanf_t *f) {
+    lc_dp_t *lc = localeconv();
+    const unsigned char *d = lc ? (const unsigned char *)lc->decimal_point : 0;
+    if (!d || !d[0] || (d[0] == '.' && !d[1])) return;
+    int n = 0;
+    while (d[n] && n < 8) n++;
+    f->rx = d;
+    f->rxl = n;
+    /* o radix como caractere largo: decodifica o UTF-8 (só para o wcstod) */
+    int w = d[0];
+    if (w >= 0xC0 && n >= 2) {
+        int extra = w >= 0xF0 ? 3 : w >= 0xE0 ? 2 : 1;
+        w &= 0x3F >> extra;
+        for (int i = 1; i <= extra && i < n; i++) w = w << 6 | (d[i] & 0x3F);
+    }
+    f->rxw = w;
+}
+
 static long double strtox(const char *s, char **p, int prec) {
-    mos_scanf_t f = {(const unsigned char *)s, 0, 0, 0};
+    mos_scanf_t f = {(const unsigned char *)s, 0, 0, 0, 0, 0, 0, {0}, 0};
+    sc_radix(&f);
     shlim(&f, 0);
     int sv = cx_errno;
     long double y = __floatscan(&f, prec, 1);
     long cnt = shcnt(&f);
     if (!cnt) f.pos = 0;
-    if (y == y) ajusta_errno(prec, y, 0, (const unsigned char *)s, f.pos, sv); else cx_errno = sv;
+    if (y == y) ajusta_errno(prec, y, 0, (const unsigned char *)s, f.pos, sv, &f); else cx_errno = sv;
     if (p) *p = (char *)s + f.pos;
     return y;
 }
@@ -144,13 +190,14 @@ double atof(const char *s) { return strtod(s, 0); }
 static long double wcstox(const int *s, int **p, int prec) {
     const int *t = s;
     while (iswspace(*t)) t++;
-    mos_scanf_t f = {0, t, 0, 0};
+    mos_scanf_t f = {0, t, 0, 0, 0, 0, 0, {0}, 0};
+    sc_radix(&f);
     shlim(&f, 0);
     int sv = cx_errno;
     long double y = __floatscan(&f, prec, 1);
     long cnt = shcnt(&f);
     if (!cnt) { if (p) *p = (int *)s; cx_errno = sv; return y; }
-    if (y == y) ajusta_errno(prec, y, t, 0, f.pos, sv); else cx_errno = sv;
+    if (y == y) ajusta_errno(prec, y, t, 0, f.pos, sv, &f); else cx_errno = sv;
     if (p) *p = (int *)t + f.pos;
     return y;
 }

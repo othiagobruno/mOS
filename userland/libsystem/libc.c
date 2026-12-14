@@ -1867,43 +1867,9 @@ long mktime(mac_tm_t *tm) {
 long timegm(mac_tm_t *tm) { return mktime(tm); }
 double difftime(long a, long b) { return (double)(a - b); }
 
-size_t strftime(char *s, size_t max, const char *fmt, const mac_tm_t *tm) {
-    static const char *wd[] = {"Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"};
-    static const char *mn[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
-    size_t o = 0;
-    char tmp[64];
-    for (; *fmt && o + 1 < max; fmt++) {
-        if (*fmt != '%') { s[o++] = *fmt; continue; }
-        fmt++;
-        tmp[0] = 0;
-        switch (*fmt) {
-        case 'Y': cx_snprintf(tmp, sizeof tmp, "%d", tm->year + 1900); break;
-        case 'y': cx_snprintf(tmp, sizeof tmp, "%02d", tm->year % 100); break;
-        case 'm': cx_snprintf(tmp, sizeof tmp, "%02d", tm->mon + 1); break;
-        case 'd': cx_snprintf(tmp, sizeof tmp, "%02d", tm->mday); break;
-        case 'e': cx_snprintf(tmp, sizeof tmp, "%2d", tm->mday); break;
-        case 'H': cx_snprintf(tmp, sizeof tmp, "%02d", tm->hour); break;
-        case 'I': cx_snprintf(tmp, sizeof tmp, "%02d", tm->hour % 12 ? tm->hour % 12 : 12); break;
-        case 'M': cx_snprintf(tmp, sizeof tmp, "%02d", tm->min); break;
-        case 'S': cx_snprintf(tmp, sizeof tmp, "%02d", tm->sec); break;
-        case 'p': strcpy(tmp, tm->hour < 12 ? "AM" : "PM"); break;
-        case 'a': strcpy(tmp, wd[tm->wday % 7]); break;
-        case 'b': case 'h': strcpy(tmp, mn[tm->mon % 12]); break;
-        case 'j': cx_snprintf(tmp, sizeof tmp, "%03d", tm->yday + 1); break;
-        case 'Z': strcpy(tmp, "UTC"); break;
-        case 'z': strcpy(tmp, "+0000"); break;
-        case 'F': cx_snprintf(tmp, sizeof tmp, "%d-%02d-%02d", tm->year + 1900, tm->mon + 1, tm->mday); break;
-        case 'T': cx_snprintf(tmp, sizeof tmp, "%02d:%02d:%02d", tm->hour, tm->min, tm->sec); break;
-        case 'c': cx_snprintf(tmp, sizeof tmp, "%s %s %2d %02d:%02d:%02d %d", wd[tm->wday % 7], mn[tm->mon % 12], tm->mday, tm->hour, tm->min, tm->sec, tm->year + 1900); break;
-        case '%': strcpy(tmp, "%"); break;
-        default: tmp[0] = '%'; tmp[1] = *fmt; tmp[2] = 0;
-        }
-        for (char *t = tmp; *t && o + 1 < max; t++) s[o++] = *t;
-    }
-    if (max) s[o] = 0;
-    return o;
-}
-char *asctime(const mac_tm_t *tm) { static char b[32]; strftime(b, sizeof b, "%c\n", tm); return b; }
+/* strftime/strftime_l/wcsftime: libc_strftime.c (com o LC_TIME do locale) */
+char *asctime_r(const mac_tm_t *tm, char *buf);
+char *asctime(const mac_tm_t *tm) { static char b[32]; return asctime_r(tm, b); }   /* em inglês, em qualquer locale */
 char *ctime(const long *t) { return asctime(localtime(t)); }
 void tzset(void) {}
 char *tzname[2] = {"UTC", "UTC"};

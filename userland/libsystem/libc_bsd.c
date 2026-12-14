@@ -180,7 +180,7 @@ long syscall(long number, ...) {
 int sys_nerr = 256;                                  /* variável, não função: tamanho de sys_errlist no Darwin */
 
 /* ================================================================ variantes com locale (o mOS tem só o "C") */
-int vasprintf_l(char **out, void *loc, const char *fmt, __builtin_va_list ap) { (void)loc; return vasprintf(out, fmt, ap); }
+/* vasprintf_l: libc_locale_l.c */
 long long strtoll_l(const char *s, char **end, int base, void *loc) { (void)loc; return strtoll(s, end, base); }
 unsigned long long strtoull_l(const char *s, char **end, int base, void *loc) { (void)loc; return strtoull(s, end, base); }
 

@@ -522,16 +522,7 @@ id_ NSSearchPathForDirectoriesInDomains(unsigned long dir, unsigned long mask, u
     return a;
 }
 
-/* variantes _l (locale): o mOS só tem o locale C/UTF-8 */
-int vsnprintf(char *b, size_t n, const char *fmt, __builtin_va_list ap);
-int snprintf_l(char *b, size_t n, void *loc, const char *fmt, ...) {
-    (void)loc;
-    __builtin_va_list ap;
-    __builtin_va_start(ap, fmt);
-    int r = vsnprintf(b, n, fmt, ap);
-    __builtin_va_end(ap);
-    return r;
-}
+/* snprintf_l e as outras variantes _l do printf: libc_locale_l.c (com o LC_NUMERIC do locale) */
 int pthread_getname_np(void *t, char *buf, size_t len) { (void)t; if (buf && len) buf[0] = 0; return 0; }
 /* sysctl, sysctlbyname e sysctlnametomib: sysctl.c */
 

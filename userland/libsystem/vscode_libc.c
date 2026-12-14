@@ -65,16 +65,8 @@ void _os_signpost_emit_with_name_impl(void *dso, void *log, int type, u64 id, co
 }
 
 /* ================================================================ locale (_l) e catálogos */
-int asprintf_l(char **out, void *loc, const char *fmt, ...) {
-    (void)loc;
-    va_list ap;
-    va_start(ap, fmt);
-    int r = vasprintf(out, fmt, ap);
-    va_end(ap);
-    return r;
-}
-size_t strftime(char *s, size_t max, const char *fmt, const void *tm);
-size_t strftime_l(char *s, size_t max, const char *fmt, const void *tm, void *loc) { (void)loc; return strftime(s, max, fmt, tm); }
+/* asprintf_l: libc_locale_l.c */
+/* strftime_l: libc_strftime.c */
 typedef long nl_catd;
 nl_catd catopen(const char *name, int flag) { (void)name; (void)flag; set_errno(E_NOENT); return -1; }
 char *catgets(nl_catd c, int set, int num, const char *def) { (void)c; (void)set; (void)num; return (char *)def; }
@@ -140,32 +132,8 @@ int fputc(int c, void *f);
 int fgetc(void *f);
 int ungetc(int c, void *f);
 /* fputwc/getwc/ungetwc: libc_wstdio.c */
-/* formato largo → estreito (ASCII), formata e alarga de volta */
-static void narrow(char *o, size_t cap, const wchar_t_ *w) {
-    size_t i = 0;
-    for (; w && w[i] && i + 1 < cap; i++) o[i] = (char)(w[i] < 0x80 ? w[i] : '?');
-    o[i] = 0;
-}
-static int widen(wchar_t_ *o, size_t cap, const char *s) {
-    size_t w = 0, i = 0, n = strlen(s);
-    while (i < n && w + 1 < cap) {
-        wchar_t_ c;
-        int k = utf8_dec((const unsigned char *)s + i, n - i, &c);
-        if (k <= 0) { c = (unsigned char)s[i]; k = 1; }
-        o[w++] = c; i += (size_t)k;
-    }
-    if (cap) o[w] = 0;
-    return (int)w;
-}
 /* vswprintf: libc_corpus3.c */
-size_t wcsftime(wchar_t_ *s, size_t max, const wchar_t_ *fmt, const void *tm) {
-    char f[256], b[1024];
-    narrow(f, sizeof f, fmt);
-    size_t r = strftime(b, sizeof b, f, tm);
-    if (!r) return 0;
-    int w = widen(s, max, b);
-    return (size_t)w < max ? (size_t)w : 0;
-}
+/* wcsftime: libc_strftime.c */
 
 /* ================================================================ processos, usuários e prioridade */
 int getpriority(int which, unsigned who) { (void)which; (void)who; set_errno(0); return 0; }

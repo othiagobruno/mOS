@@ -19,8 +19,8 @@
  *     da thread; o argumento NULL de localeconv_l/nl_langinfo_l é o "C" e o de querylocale é o locale da thread.
  * Diferenças assumidas: o mOS só tem UTF-8, então "pt_BR" sem sufixo decodifica UTF-8 (no macOS é ISO8859-1) e
  * CODESET dele é "UTF-8"; outras codificações ("pt_BR.ISO8859-1") são recusadas. No "C", CODESET é "US-ASCII", como
- * no macOS. O printf/strtod do libSystem ainda usam o '.' em qualquer locale (falta ligar o LC_NUMERIC neles) e o
- * strftime ainda escreve os nomes do "C".
+ * no macOS. O printf/scanf/strtod (stdio.c, strtod_musl.c) usam o LC_NUMERIC da thread e o strftime
+ * (libc_strftime.c) o LC_TIME; as variantes _l passam por cx_locale_push/cx_locale_pop.
  */
 #include "sys.h"
 
@@ -46,6 +46,9 @@ typedef struct {
     const char *s[10];          /* decimal_point ... negative_sign, na ordem do struct lconv */
     char c[14];                 /* int_frac_digits ... int_n_sign_posn */
     const char *li[57];         /* nl_langinfo(1..57) */
+    const char *date_fmt;       /* %+ do strftime */
+    const char *am, *pm, *ampm; /* %p e %r do strftime, crus (podem ser vazios; o nl_langinfo dá os do "C") */
+    const char *alt_month[12];  /* %OB do strftime */
 } cx_locdata_t;
 
 #include "libc_locale_tab.inc"
@@ -320,5 +323,22 @@ const char *querylocale(int mask, cx_locale_t *l) {
 mac_lconv_t *localeconv_l(cx_locale_t *l) { return lconv_of(norm(l, 1)); }
 char *nl_langinfo_l(int item, cx_locale_t *l) { return langinfo_of(norm(l, 1), item); }
 
-/* para o resto do libSystem (printf, strtod, strftime ligarem o locale depois): dados do locale da thread */
+/* para o resto do libSystem: dados do locale da thread */
 const char *cx_locale_radix(void) { return cur()->d[C_NUMERIC]->s[0]; }
+
+/* As variantes _l (printf_l, strtod_l, strftime_l, scanf_l...; libc_locale_l.c) trocam o locale da thread pelo do
+ * argumento durante a chamada, normalizado como o NORMALIZE_LOCALE do macOS (NULL = "C", LC_GLOBAL_LOCALE = o
+ * global), e devolvem o que estava. É só o slot do TSD: vale para a thread e não mexe no setlocale. */
+void *cx_locale_push(void *l) {
+    cx_locale_t *L = norm((cx_locale_t *)l, 1);
+    void **tsd = cx_tsd();
+    void *prev = tsd[TSD_LOCALE];
+    tsd[TSD_LOCALE] = L == &g_loc ? 0 : L;
+    return prev;
+}
+void cx_locale_pop(void *prev) { cx_tsd()[TSD_LOCALE] = prev; }
+
+/* LC_TIME do locale da thread para o strftime: o nl_langinfo mais o que ele não mostra */
+const char *cx_locale_date_fmt(void) { return cur()->d[C_TIME]->date_fmt; }
+const char *cx_locale_ampm(int i) { const cx_locdata_t *d = cur()->d[C_TIME]; return i == 0 ? d->am : i == 1 ? d->pm : d->ampm; }
+const char *cx_locale_alt_month(int m) { return m >= 0 && m < 12 ? cur()->d[C_TIME]->alt_month[m] : "?"; }

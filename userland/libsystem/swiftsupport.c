@@ -45,7 +45,7 @@ double ceil(double), floor(double), cos(double), sin(double), exp(double), exp2(
        fmod(double, double), remainder(double, double), nearbyint(double), rint(double), round(double), trunc(double), fma(double, double, double),
        strtod(const char *, char **);
 long double strtold(const char *, char **);
-long double strtold_l(const char *s, char **end, void *loc) { (void)loc; return strtold(s, end); }
+/* strtold_l: libc_locale_l.c */
 
 /* ---- caracteres largos (wchar_t = 32 bits) */
 typedef int wchar32;
