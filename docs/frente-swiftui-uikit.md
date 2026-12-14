@@ -37,6 +37,46 @@ O caminho que importa é o do **Linux** (`tools/build.sh`, o que o `build-final.
 - [ ] 6 UIKit Catalyst completo
 - [ ] 7 Apps e build final
 
+## SwiftUI: lotes 19 a 23 e o ScrollTargetBehavior do SDK (14 dez., na main)
+
+Medido no host com `tools/swiftui-api-publica.py` (métrica só do macOS), depois de regenerar os apelidos a cada
+lote. Cada lote compilou em x86_64 e arm64 (rc=0). Nada disto rodou na VM.
+
+| | depois do lote 18 | agora |
+|---|---|---|
+| SwiftUICore | 10143/10931 (92,8%) | **10195/10931 (93,3%)** |
+| SwiftUI | 8335/10788 (77,3%) | **8804/10788 (81,6%)** |
+| total | 85,1% | **87,5%** |
+
+- **Cantos** (`UI/MOSFrenteLote9.swift`): RoundedRectangularShapeCorners com a forma do SDK (os quatro
+  `Edge.Corner.Style`, `init(all:)`, `fixed`, `concentric`, o subscript por canto e o `AnimatableData`).
+  O UnevenRoundedRectangle passou a usar os quatro raios.
+- **Lote 19** (`Core/MOSLote19Core.swift`, `UI/MOSLote19.swift`): `_fixedSize()`, `glassEffectUnion(id:namespace:)`,
+  `layoutDirectionBehavior`, `containerShape` com uma RoundedRectangularShape, `multilineTextAlignment(strategy:)` e
+  `writingDirection(strategy:)`. As duas últimas não mudam nada no mOS.
+- **Lote 20** (`UI/MOSLote20.swift`): ToolbarVerticalBehavior, TabSearchActivation, MenuActionDismissBehavior,
+  PaletteSelectionEffect, DismissBehavior (na Transaction), TabBarPlacement no ambiente (`.topBar`) e
+  WindowVisibilityToggle (um Button com `openWindow(id:)`).
+- **Lote 21** (`UI/MOSLote21.swift`): o protocolo MenuButtonStyle e os cinco estilos antigos (todos desenham um Menu),
+  os estilos de ControlGroup `menu`, `compactMenu` e `palette`, PalettePickerStyle (segmentado), ColumnNavigationViewStyle,
+  RenameButton e TouchBar (o mOS não tem Touch Bar: o conteúdo não aparece).
+- **ScrollTargetBehavior** (`UI/MOSScrollReader.swift`): o protocolo agora tem os requisitos do SDK (`updateTarget`,
+  `properties`, `_makeInputs`, `_updateEnvironment`) e os contextos. AnyScrollTargetBehavior é `@frozen`, como no SDK.
+  O paging arredonda o alvo para a página (a velocidade decide o lado) e o viewAligned ganha a âncora. A rolagem do mOS
+  ainda não consulta o comportamento: o cálculo do alvo existe, mas nenhum caminho de rolagem o chama.
+- **Lote 22** (`UI/MOSLote22.swift`): `_PreviewHost` (o anfitrião de prévias do Xcode; guarda o conteúdo e avisa quem
+  observa, a lista de prévias fica vazia), ExpansionState, `_SystemShapeStyle` (cinza do sistema por nível),
+  `_SymmetricallyScaledText` e os gestos de lápis (`onPencilSqueeze`/`onPencilDoubleTap`, nunca chamados).
+- **Lote 23** (`UI/MOSLote23.swift`): DisplayProxy, `_DisclosureIndicator`, ToolbarTitleMenu, DefaultToolbarItem,
+  ToolbarItemAxisBehavior com `axisBehavior(_:)`, BorderedTextFieldStyle (`.bordered`), AccessoryBarActionButtonStyle,
+  DefaultSettingsLinkLabel com `SettingsLink()`, `_PullDownButton` e SectionIndexLabel.
+
+O que falta no UI: a família `_ScrollView*`/`_PagingView` (com a frente compat), LimitedAvailabilityConfiguration 18,
+NSHostingMenu 16, DocumentReadConfiguration e DocumentCreationContext 14 cada, `_SplitViewContainer` 13,
+NSHostingSceneRepresentation 13, os rotores de acessibilidade, DropConfiguration e FindContext 11 cada, e os
+modificadores de View listados pela métrica. O SystemFormatStyle.DateOffset/DateReference espera o
+FoundationInternationalization no overlay do Foundation (frente compat geral).
+
 ## SwiftUI: lotes 16 a 18, as estáticas e a métrica só do macOS (14 dez., na main)
 
 Medido no host com `tools/swiftui-api-publica.py`, depois de regenerar os apelidos (1605 pares). Os builds foram em
