@@ -671,3 +671,16 @@ public struct WithCurrentWindowAction {
 extension EnvironmentValues {
     public var withCurrentWindow: WithCurrentWindowAction { WithCurrentWindowAction() }
 }
+
+// MARK: WithCurrentHostingControllerAction
+
+/// Entrega ao bloco o `UIHostingController` que hospeda a view (SwiftUI de iOSSupport). As views do mOS ficam numa
+/// NSHostingView, sem controlador do UIKit, e o bloco recebe `nil`.
+public struct WithCurrentHostingControllerAction {
+    package init() {}
+    public func callAsFunction(_ body: (UIViewController?) -> ()) { body(nil) }
+}
+
+extension EnvironmentValues {
+    public var withCurrentHostingController: WithCurrentHostingControllerAction { WithCurrentHostingControllerAction() }
+}

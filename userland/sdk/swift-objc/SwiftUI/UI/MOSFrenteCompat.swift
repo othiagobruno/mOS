@@ -2994,3 +2994,182 @@ public struct ScrollEventStateReader<Content: View>: View {
     public init(@ViewBuilder content: @escaping (ScrollEventState) -> Content) { _conteudo = content }
     public var body: some View { _conteudo(ScrollEventState(rolando: false)) }
 }
+
+// MARK: UIViewControllerRepresentable (SwiftUI de iOSSupport)
+
+/// Um UIViewController do UIKit dentro de uma hierarquia SwiftUI, com as assinaturas do SwiftUI de iOSSupport (Mac
+/// Catalyst). A ponte é a da `UIViewRepresentable` (MOSUIKitPonte.swift): a view do controlador entra pela NSView que o
+/// UIKit do mOS dá para ela (`mos_uikit_vista_hospedeira`). Sem o UIKit carregado, a view fica vazia.
+@available(macOS 10.15, *)
+@preconcurrency
+@MainActor
+public protocol UIViewControllerRepresentable: View where Body == Never {
+    associatedtype UIViewControllerType: UIViewController
+    func makeUIViewController(context: Context) -> UIViewControllerType
+    func updateUIViewController(_ uiViewController: UIViewControllerType, context: Context)
+    func _resetUIViewController(_ uiViewController: UIViewControllerType, coordinator: Coordinator, destroy: () -> Void)
+    static func dismantleUIViewController(_ uiViewController: UIViewControllerType, coordinator: Coordinator)
+    associatedtype Coordinator = Void
+    func makeCoordinator() -> Coordinator
+    func _identifiedViewTree(in uiViewController: UIViewControllerType) -> _IdentifiedViewTree
+    func sizeThatFits(_ proposal: ProposedViewSize, uiViewController: UIViewControllerType, context: Context) -> CGSize?
+    static func _layoutOptions(_ provider: UIViewControllerType) -> LayoutOptions
+    typealias Context = UIViewControllerRepresentableContext<Self>
+    typealias LayoutOptions = _PlatformViewRepresentableLayoutOptions
+}
+
+extension UIViewControllerRepresentable where Coordinator == () {
+    public func makeCoordinator() -> Coordinator { () }
+}
+
+extension UIViewControllerRepresentable {
+    public func _resetUIViewController(_ uiViewController: UIViewControllerType, coordinator: Coordinator, destroy: () -> Void) {
+        destroy()
+    }
+    public static func dismantleUIViewController(_ uiViewController: UIViewControllerType, coordinator: Coordinator) {}
+    public func _identifiedViewTree(in uiViewController: UIViewControllerType) -> _IdentifiedViewTree { .empty }
+    public func sizeThatFits(_ proposal: ProposedViewSize, uiViewController: UIViewControllerType, context: Context) -> CGSize? {
+        nil
+    }
+    public static func _layoutOptions(_ provider: UIViewControllerType) -> LayoutOptions { .init(rawValue: 1) }
+    public var body: Never { fatalError("body de uma UIViewControllerRepresentable não existe: \(Self.self)") }
+
+    nonisolated public static func _makeView(view: _GraphValue<Self>, inputs: _ViewInputs) -> _ViewOutputs {
+        _MOSRepresentableView<_MOSUIViewControllerBridge<Self>>._makeView(view: view[\._mosBridgedVC], inputs: inputs)
+    }
+    nonisolated public static func _makeViewList(view: _GraphValue<Self>, inputs: _ViewListInputs) -> _ViewListOutputs {
+        _MOSRepresentableView<_MOSUIViewControllerBridge<Self>>._makeViewList(view: view[\._mosBridgedVC], inputs: inputs)
+    }
+
+    nonisolated var _mosBridgedVC: _MOSRepresentableView<_MOSUIViewControllerBridge<Self>> {
+        .init(bridge: _MOSUIViewControllerBridge(base: self))
+    }
+}
+
+@available(macOS 10.15, *)
+@preconcurrency
+@MainActor
+public struct UIViewControllerRepresentableContext<Representable> where Representable: UIViewControllerRepresentable {
+    var values: RepresentableContextValues
+    public let coordinator: Representable.Coordinator
+    public var transaction: Transaction { values.transaction }
+    public var environment: EnvironmentValues { values.environment }
+
+    init(coordinator: Representable.Coordinator, transaction: Transaction, environment: EnvironmentValues) {
+        values = RepresentableContextValues(preferenceBridge: nil, transaction: transaction, environmentStorage: .eager(environment))
+        self.coordinator = coordinator
+    }
+}
+
+/// A NSView que desenha a UIView de um controlador, pedida ao UIKit do mOS (a mesma função da `UIViewRepresentable`).
+private func _mosHospedeiraDoControlador(_ controlador: UIViewController) -> NSView {
+    typealias Funcao = @convention(c) (UnsafeMutableRawPointer) -> UnsafeMutableRawPointer?
+    struct Cache { nonisolated(unsafe) static var funcao: Funcao? = {
+        guard let p = dlsym(UnsafeMutableRawPointer(bitPattern: -2), "mos_uikit_vista_hospedeira") else { return nil }
+        return unsafeBitCast(p, to: Funcao.self)
+    }() }
+    if let f = Cache.funcao, let p = f(Unmanaged.passUnretained(controlador.view as AnyObject).toOpaque()) {
+        return Unmanaged<NSView>.fromOpaque(p).takeUnretainedValue()
+    }
+    return NSView(frame: .zero)
+}
+
+struct _MOSUIViewControllerBridge<R: UIViewControllerRepresentable>: _MOSBridge {
+    let base: R
+    func makeCoordinator() -> R.Coordinator { base.makeCoordinator() }
+    func make(_ c: R.Coordinator, _ t: Transaction, _ e: EnvironmentValues) -> R.UIViewControllerType {
+        base.makeUIViewController(context: .init(coordinator: c, transaction: t, environment: e))
+    }
+    func update(_ p: R.UIViewControllerType, _ c: R.Coordinator, _ t: Transaction, _ e: EnvironmentValues) {
+        base.updateUIViewController(p, context: .init(coordinator: c, transaction: t, environment: e))
+        _mosHospedeiraDoControlador(p).needsDisplay = true
+    }
+    static func dismantle(_ p: R.UIViewControllerType, _ c: R.Coordinator) { R.dismantleUIViewController(p, coordinator: c) }
+    func view(of p: R.UIViewControllerType) -> NSView { _mosHospedeiraDoControlador(p) }
+    func sizeThatFits(_ proposal: ProposedViewSize, _ p: R.UIViewControllerType, _ c: R.Coordinator, _ e: EnvironmentValues) -> CGSize? {
+        base.sizeThatFits(proposal, uiViewController: p, context: .init(coordinator: c, transaction: Transaction.current, environment: e))
+    }
+    func overrideSize(_ size: inout CGSize, _ proposal: _ProposedSize, _ p: R.UIViewControllerType) {}
+}
+
+// MARK: UIHostingController: opções de tamanho e áreas seguras
+
+/// Que tamanhos o `UIHostingController` publica a partir do tamanho ideal da hierarquia SwiftUI.
+public struct UIHostingControllerSizingOptions: OptionSet, Sendable {
+    public let rawValue: Int
+    public init(rawValue: Int) { self.rawValue = rawValue }
+    /// Publica o tamanho ideal como `preferredContentSize` do controlador.
+    public static var preferredContentSize: UIHostingControllerSizingOptions { .init(rawValue: 1 << 0) }
+    /// Publica o tamanho ideal como tamanho intrínseco da view do controlador.
+    public static var intrinsicContentSize: UIHostingControllerSizingOptions { .init(rawValue: 1 << 1) }
+}
+
+extension UIHostingController {
+    /// As áreas seguras que a hierarquia respeita. O mOS não tem áreas seguras no UIKit, e o valor é ignorado.
+    public var safeAreaRegions: SafeAreaRegions {
+        get { .all }
+        set {}
+    }
+}
+
+// MARK: TextInputAutocapitalization
+
+/// Como um campo de texto põe maiúsculas sozinho (SwiftUI de iOSSupport). O teclado do Mac não corrige, e o mOS guarda
+/// o pedido sem mudar o texto digitado.
+public struct TextInputAutocapitalization: Sendable {
+    package var _modo: Int
+    package init(_ modo: Int) { _modo = modo }
+    public static var never: TextInputAutocapitalization { .init(0) }
+    public static var words: TextInputAutocapitalization { .init(1) }
+    public static var sentences: TextInputAutocapitalization { .init(2) }
+    public static var characters: TextInputAutocapitalization { .init(3) }
+}
+
+extension View {
+    nonisolated public func textInputAutocapitalization(_ autocapitalization: TextInputAutocapitalization?) -> some View { self }
+}
+
+// MARK: EditButton
+
+/// O botão Editar/OK de uma lista (SwiftUI de iOSSupport). O `EnvironmentValues.editMode` não existe no macOS, e o botão
+/// só alterna o próprio título.
+public struct EditButton: View {
+    @State private var _editando = false
+    public init() {}
+    public var body: some View {
+        Button(_editando ? "OK" : "Editar") { _editando.toggle() }
+    }
+}
+
+// MARK: UIApplicationDelegateAdaptor
+
+/// O delegate de app do UIKit de um app SwiftUI de iOSSupport. Cria o delegate uma vez por processo e, se ele responde,
+/// chama `application:didFinishLaunchingWithOptions:` na volta seguinte do laço principal.
+@propertyWrapper
+public struct UIApplicationDelegateAdaptor<DelegateType>: DynamicProperty where DelegateType: NSObject {
+    package let _delegado: DelegateType
+
+    public init(_ delegateType: DelegateType.Type = DelegateType.self) {
+        if let d = _MOSUIDelegadoUnico.instancia as? DelegateType {
+            _delegado = d
+            return
+        }
+        let d = delegateType.init()
+        _MOSUIDelegadoUnico.instancia = d
+        _delegado = d
+        let sel = Selector(("application:didFinishLaunchingWithOptions:"))
+        if d.responds(to: sel) {
+            let ref = Unmanaged.passUnretained(d).toOpaque()
+            DispatchQueue.main.async {
+                let app = mos_class("UIApplication").flatMap { mos_send($0, "sharedApplication") }
+                _ = mos_send_pp(ref, "application:didFinishLaunchingWithOptions:", app, nil)
+            }
+        }
+    }
+
+    public var wrappedValue: DelegateType { _delegado }
+}
+
+enum _MOSUIDelegadoUnico {
+    nonisolated(unsafe) static var instancia: AnyObject?
+}

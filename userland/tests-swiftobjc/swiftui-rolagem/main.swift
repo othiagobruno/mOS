@@ -222,5 +222,19 @@ nonisolated(unsafe) var chamouJanela = false
 EnvironmentValues().withCurrentWindow { _ in chamouJanela = true }
 check(chamouJanela, "withCurrentWindow chama o bloco")
 
+// SwiftUI de iOSSupport: UIViewControllerRepresentable e afins
+struct ControladorTeste: UIViewControllerRepresentable {
+    func makeUIViewController(context: Context) -> UIViewController { UIViewController(nibName: nil, bundle: nil) }
+    func updateUIViewController(_ uiViewController: UIViewController, context: Context) {}
+}
+_ = hospedar("UIViewControllerRepresentable", ControladorTeste())
+check(UIHostingControllerSizingOptions.preferredContentSize != .intrinsicContentSize
+      && UIHostingControllerSizingOptions([.preferredContentSize, .intrinsicContentSize]).rawValue == 3,
+      "UIHostingControllerSizingOptions combina as opções")
+_ = hospedar("textInputAutocapitalization e EditButton", VStack { Text("t").textInputAutocapitalization(.never); EditButton() })
+nonisolated(unsafe) var controladorNil = false
+EnvironmentValues().withCurrentHostingController { c in controladorNil = (c == nil) }
+check(controladorNil, "withCurrentHostingController entrega nil")
+
 print("swiftui-rolagem: \(passou)/\(total) ok")
 exit(passou == total ? 0 : 1)
