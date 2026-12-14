@@ -455,6 +455,24 @@ def boot(a):
 def parar(nome):
     d = run_dir(nome)
     pid = ler_pid(d)
+    if pid and pid_vivo(pid) and os.path.exists(os.path.join(d, "qmp.sock")):
+        try:                                   # quit pelo QMP: o QEMU com TCG demora segundos para atender o SIGTERM
+            s = socket.socket(socket.AF_UNIX)
+            s.settimeout(2)
+            s.connect(os.path.join(d, "qmp.sock"))
+            f = s.makefile("rw")
+            f.readline()
+            for ex in ("qmp_capabilities", "quit"):
+                f.write(json.dumps({"execute": ex}) + "\n")
+                f.flush()
+                f.readline()
+            s.close()
+            for _ in range(30):
+                if not pid_vivo(pid):
+                    break
+                time.sleep(0.05)
+        except (OSError, ValueError):
+            pass
     if pid and pid_vivo(pid):
         os.kill(pid, signal.SIGTERM)
         for _ in range(40):

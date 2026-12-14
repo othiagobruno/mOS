@@ -5,8 +5,8 @@ para achar cada botão e só pode esperar um tempo fixo. O **mosctl** dá a um a
 server tem: a lista de janelas com id, app, título, quadro e foco. Com ela, o agente abre apps por nome, clica em
 coordenadas relativas ao conteúdo de uma janela e espera uma janela aparecer ou sumir.
 
-Fases prontas: 1 (canal de controle e `mosctl.py`) e 2 (snapshot do desktop pronto, boot em ~1 s). As seguintes (MCP,
-cenários e smoke test de todos os apps) estão no fim.
+Fases prontas: 1 (canal de controle e `mosctl.py`), 2 (snapshot do desktop pronto, boot em ~1 s) e 3 (servidor MCP e a
+skill `mos-vm`). A seguinte (árvore de controles, cenários e smoke test de todos os apps) está no fim.
 
 ## Peças
 
@@ -15,6 +15,8 @@ cenários e smoke test de todos os apps) estão no fim.
 | mOS | `kernel/ui/mosctl.c` | lê comandos de linha na COM2 e responde uma linha JSON por comando; avisa quando janelas abrem, fecham, mudam de título ou de foco |
 | mOS | `kernel/dev/serial.c` | `serial2_init/getc/putc`: COM2 por sondagem, sem IRQ |
 | host | `tools/mosctl.py` | monta a imagem de teste, sobe a VM, fala com o canal e com o QMP (capturas), lê o serial |
+| host | `tools/mosctl_mcp.py`, `.mcp.json` | servidor MCP `mos-harness` (stdio): as mesmas operações como ferramentas `mos_*` |
+| host | `.claude/skills/mos-vm/` | skill com o fluxo e os cuidados, para os agentes acharem o harness sozinhos |
 | host | `tools/qemu-mac.sh` | opções `--ctl SOCK` (COM2 num socket unix), `--qmp SOCK`, `--snapshot` e `--log ARQ` |
 
 O canal roda no laço do desktop (`desktop_run`), no mesmo fio do window server, por isso não precisa de trava. A entrada
@@ -137,6 +139,26 @@ Para clicar num botão, o agente lê o `conteudo` da janela em `janelas`, tira u
 clica com o mesmo id: a coordenada na captura recortada menos a altura da barra de título (`conteudo.y - quadro.y`) é a
 coordenada do `clicar`.
 
+### Pelo MCP (fase 3)
+
+O `.mcp.json` do projeto registra o servidor `mos-harness` (`python3 tools/mosctl_mcp.py`). Na primeira vez, o Claude
+Code pede para aprovar o servidor do projeto; depois disso, toda sessão aberta no repositório tem as ferramentas:
+
+| Ferramenta | Equivale a |
+|---|---|
+| `mos_preparar`, `mos_snapshot`, `mos_boot`, `mos_parar` | `preparar`, `snapshot`, `boot`, `parar` |
+| `mos_estado`, `mos_janelas`, `mos_apps` | os comandos de mesmo nome |
+| `mos_abrir`, `mos_esperar` | `abrir`, `esperar` |
+| `mos_clicar`, `mos_arrastar`, `mos_rolar`, `mos_tecla`, `mos_texto` | os comandos de entrada |
+| `mos_janela_acao` | `fechar`, `focar`, `sair`, `forcar-sair` |
+| `mos_captura` | `captura`, e devolve a imagem PNG na própria resposta (além do arquivo em `build/harness/capturas/`) |
+| `mos_serial`, `mos_roteiro` | `serial`, `roteiro` (os passos vão no argumento, um por linha) |
+
+Cada processo do servidor (uma sessão) usa a VM `mcp-<pid>`, a não ser que a chamada passe `nome`. O servidor só usa a
+biblioteca padrão do Python e fala o protocolo com o handshake `initialize` (versões até 2025-11-25); um cliente das
+versões sem `initialize` sonda com `server/discover`, recebe "método desconhecido" e volta ao `initialize`, como manda a
+especificação 2026-07-28.
+
 ### Em Python
 
 ```python
@@ -151,6 +173,13 @@ m.ocioso()
 ```
 
 ## O que foi medido
+
+**Fase 3** (2026-12-14, mesmo Mac): o servidor conversado por stdin/stdout num script, como um cliente faria.
+`server/discover` deu -32601, `initialize` negociou 2025-11-25, `tools/list` deu as 18 ferramentas, e a sequência
+`mos_boot` (1,0 s, do snapshot), `mos_abrir`, `mos_esperar`, `mos_texto`, `mos_captura` (PNG de 260x420 na resposta),
+`mos_roteiro` e `mos_parar` respondeu sem erro; `mos_janela_acao` numa janela que não existe voltou com `isError`.
+`claude mcp get mos-harness` reconhece o servidor do `.mcp.json` ("Pending approval"). Uma sessão do Claude usando as
+ferramentas depois de aprovar não foi testada. O `parar` passou a mandar `quit` pelo QMP: de 4,1 s para 0,09 s.
 
 **Fase 2** (2026-12-14, QEMU/TCG no Mac M-series, 6 núcleos, 4 GiB, sem disco de apps): `snapshot` em 22,8 s, dos
 quais 0,5 s de `savevm` (269 MiB de estado). Depois dele, `boot` até a primeira resposta do canal em 0,84 s e 0,97 s,
@@ -186,6 +215,8 @@ Observações dessas rodadas, ainda não explicadas:
 - **Conteúdo das janelas**: o canal dá o quadro, não a árvore de controles. Para achar um botão ainda é preciso uma
   captura. A árvore de acessibilidade (rótulos dos controles do `ui_t` e das `NSView` dos apps do macOS) é a fase 4.
 - **Vários monitores**: a captura é do monitor do QEMU; com um monitor só, as coordenadas de `janelas` são as da captura.
+- **Serial depois do snapshot**: numa VM restaurada, o `serial.log` começa vazio. As mensagens do boot (ex.: `mosctl:
+  canal de controle na COM2`) ficaram no log de quando o snapshot foi feito.
 - **Eventos perdidos**: os eventos (`janela-aberta`, ...) só chegam a quem está conectado na hora. O `esperar` não
   depende deles: ele repete `janelas`.
 
@@ -193,7 +224,6 @@ Observações dessas rodadas, ainda não explicadas:
 
 1. ~~canal de controle e `mosctl.py`~~ (este documento)
 2. ~~snapshot do desktop pronto~~ (acima)
-3. **servidor MCP** em `.mcp.json` com as mesmas operações (`mos_janelas`, `mos_clicar`, `mos_captura`...) e uma skill
-   em `.claude/skills/`
+3. ~~servidor MCP e skill~~ (acima)
 4. **árvore de controles** no canal (`ax <id>`), cenários com verificação de captura e um smoke test que abre cada app
    do registro e de `/Volumes/MOS-APPS`, espera a janela, captura, fecha e procura `appguard`/pânico no serial

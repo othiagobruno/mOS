@@ -7,6 +7,11 @@ Todas vieram de repositórios públicos no GitHub, foram revisadas antes da cóp
 Para buscar mais: use a skill `find-skills` (ou `npx skills find <termo>`; precisa de Node.js,
 instalado via `winget install OpenJS.NodeJS.LTS`).
 
+## Do próprio mOS
+| Skill | Origem | Licença |
+|---|---|---|
+| mos-vm | escrita no projeto (harness `tools/mosctl.py`, `docs/harness-ia.md`) | a do mOS |
+
 ## Busca de skills
 | Skill | Origem | Licença |
 |---|---|---|
