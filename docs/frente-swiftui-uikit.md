@@ -80,7 +80,7 @@ O que entrou, em resumo:
   do CalendarDependent e do Timer, que pedem o `Date.ComponentsFormatStyle` completo: o swift-foundation de código
   aberto só tem o stub (só `Field`). O caminho sem a marca não foi recompilado depois da mudança.
 
-## SwiftUI: lotes 31 a 35 e o ImageIO (14 dez., na main)
+## SwiftUI: lotes 31 a 38 e o ImageIO (14 dez., na main)
 
 Medido no host com `tools/swiftui-api-publica.py`, depois de regenerar os apelidos a cada lote. Cada lote compilou em
 x86_64 e arm64 (rc=0). Nada disto rodou na VM. A medida inclui a família `_ScrollView*` da frente de compatibilidade
@@ -89,8 +89,8 @@ x86_64 e arm64 (rc=0). Nada disto rodou na VM. A medida inclui a família `_Scro
 | | depois do lote 30 + FI | agora |
 |---|---|---|
 | SwiftUICore | 10219/10931 (93,5%) | **10237/10931 (93,7%)** |
-| SwiftUI | 9456/10788 (87,7%) | **9866/10788 (91,5%)** |
-| total | 90,6% | **20103/21719 (92,6%)** |
+| SwiftUI | 9456/10788 (87,7%) | **9944/10788 (92,2%)** |
+| total | 90,6% | **20181/21719 (92,9%)** |
 
 - **Lote 31 e ImageIO** (`da3d71ff`): os inits com `ImageResource` (DeveloperToolsSupport) em Label, Button, Toggle,
   Menu, MenuBarExtra, Picker e ControlGroup. Com `overlays/ImageIO.swiftmodule` presente, o `build-swiftui-objc.py`
@@ -110,14 +110,32 @@ x86_64 e arm64 (rc=0). Nada disto rodou na VM. A medida inclui a família `_Scro
   `fileExporter` de ReferenceFileDocument, com um documento ou vários: pergunta uma vez onde salvar e grava os outros
   ao lado, numerados.
 
+- **Grid com o leiaute do SDK** (`9fd89467`): o GridLayout é a raiz variádica do `_tree` (com `Cache`) e repassa o
+  grafo ao `_LayoutRoot`. Os quatro modificadores de célula têm os campos do SDK (`count`/`axis` e `AlignmentKey`) e
+  `Body = Never`. **Medido no QEMU/TCG** (harness, nome `swiftui`): o `tests-swiftobjc/swiftui` foi montado como .app
+  do Mac e deu 43/44, com Grid/GridRow e LazyVGrid ok. A âncora e os eixos sem tamanho foram convertidos depois dessa
+  rodada.
+- **Lote 37** (`932047f1`): SpatialEventGesture sobre o arrasto do ponteiro (eventos `.pointer` ativos, sem a fase
+  `.ended`) e SpatialEventCollection Equatable.
+- **Lote 38** (`d24d0768`): `_render(seconds:)`, `_forEachIdentifiedView` e a configuração do renderizador no
+  NSHostingController, o `DefaultTextFieldStyle._Body` com nome e `SectionConfiguration.actions` (vazia, no Core). O
+  `NSWindow.beginSheet` deixou de usar `Optional.map` para montar o bloco: o swift-frontend 6.4.2 caiu duas vezes
+  (SIGSEGV) no thunk de reabstração dele.
+
+Achado em aberto: no mesmo 43/44, falha o caso "NavigationStack mostra o destino do valor empilhado". O
+`NavigationStack(path:)` com `navigationDestination` não mostra o destino em dois `layout()` seguidos. O registro do
+destino invalida pela Observation, e a mutação vai para o `asyncTransaction` do GraphHost, que pode não rodar sem
+girar o run loop. A causa não está isolada e não há base para comparar: o SwiftUI da imagem do harness cai com SIGSEGV
+neste teste.
+
 Lacunas conhecidas:
 - O `task(name:executorPreference:)` não casa, porque o nosso swift-frontend tira o `@isolated(any)` do nome.
 - Faltam as witness tables das conformidades a protocolos do Core.
 - O `reorderable` devolve `some DynamicViewContent<Data>`, que pede um tipo associado primário no protocolo do
   OpenSwiftUI.
 - As variantes de `WritableDocument` (macOS 26) não existem no mOS.
-- O swift-frontend 6.4.2 caiu uma vez (SIGSEGV num thunk de reabstração do `NSWindow.beginSheet`, em
-  `MOSFrenteLote10.swift`) e passou ao repetir sem mudança.
+- O `_TaskModifier2`/`_TaskValueModifier2` têm o mesmo problema do `@isolated(any)`. O `selectionRay`/`pose3D` dos
+  eventos espaciais pedem o módulo Spatial.
 
 ## SwiftUI: lotes 19 a 23 e o ScrollTargetBehavior do SDK (14 dez., na main)
 
