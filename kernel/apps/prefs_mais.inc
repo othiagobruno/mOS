@@ -481,16 +481,70 @@ static void paint_compart(void) {
              "SMB/AFP, SSH nem NAT), por isso as chaves ficam desligadas.", 0);
 }
 
-/* ================================================================== Geral > Time Machine */
+/* ================================================================== Geral > Time Machine
+ * Backup de verdade, sem o formato da Apple: copia a pasta pessoal para Backups.mOS/<data> num volume gravável
+ * montado em /Volumes (FAT/HFS+ em disco). O "último backup" é lido do próprio disco (Backups.mOS/ultimo.txt). */
+#define TM_MAX 8
+static char tm_vol[TM_MAX][64];
+static int tm_nvol, tm_sel;
+static char tm_msg[96];
+
+static void tm_listar(void) {
+    tm_nvol = 0;
+    vnode_t *d = vfs_lookup_dir("/Volumes");
+    for (vnode_t *c = d ? d->child : NULL; c && tm_nvol < TM_MAX; c = c->next)
+        if (c->name[0] != '.' && vfs_ext_writable(c)) snprintf(tm_vol[tm_nvol++], 64, "%s", c->name);
+    if (tm_sel >= tm_nvol) tm_sel = 0;
+}
+
+static void tm_ultimo(char *out, int n) {
+    char p[128];
+    snprintf(p, sizeof p, "/Volumes/%s/Backups.mOS/ultimo.txt", tm_vol[tm_sel]);
+    vnode_t *v = vfs_lookup_meta(p);
+    i64 k = v ? vfs_read_at(v, 0, out, (u64)n - 1) : -1;
+    if (k <= 0) { snprintf(out, n, "Nunca"); return; }
+    out[k] = 0;
+    for (char *q = out; *q; q++) if (*q == '\n') { *q = 0; break; }
+}
+
+static void tm_fazer(void) {
+    datetime_t dt;
+    rtc_now(&dt);
+    char quando[32], dst[160], marca[64], txt[48];
+    snprintf(quando, sizeof quando, "%04d-%02d-%02d-%02d%02d%02d", dt.year, dt.month, dt.day, dt.hour, dt.minute, dt.second);
+    snprintf(dst, sizeof dst, "/Volumes/%s/Backups.mOS/%s", tm_vol[tm_sel], quando);
+    vfs_mkdir(dst);
+    bool ok = vfs_copy_tree(account_home(), dst);
+    if (ok) {
+        snprintf(txt, sizeof txt, "%02d/%02d/%04d %02d:%02d\n", dt.day, dt.month, dt.year, dt.hour, dt.minute);
+        snprintf(marca, sizeof marca, "/Volumes/%s/Backups.mOS/ultimo.txt", tm_vol[tm_sel]);
+        vfs_write_file(marca, txt, strlen(txt));
+        snprintf(tm_msg, sizeof tm_msg, "Backup salvo em Backups.mOS/%s.", quando);
+        notify("Time Machine", "Backup concluído.");
+    } else snprintf(tm_msg, sizeof tm_msg, "Não foi possível copiar para %s.", tm_vol[tm_sel]);
+}
+
 static void paint_timemachine(void) {
+    tm_listar();
     rect_t g = group(2);
-    row_value(row(g, 0, "Disco de backup"), "Nenhum");
-    row_value(row(g, 1, "Último backup"), "Nunca");
+    if (tm_nvol) {
+        const char *it[TM_MAX];
+        for (int i = 0; i < tm_nvol; i++) it[i] = tm_vol[i];
+        tm_sel = ui_popup_inline(U, ID, row(g, 0, "Disco de backup"), it, tm_nvol, tm_sel);
+        char ult[48];
+        tm_ultimo(ult, sizeof ult);
+        row_value(row(g, 1, "Último backup"), ult);
+    } else {
+        row_value(row(g, 0, "Disco de backup"), "Nenhum disco gravável");
+        row_value(row(g, 1, "Último backup"), "Nunca");
+    }
     rect_t g2 = group(1);
-    rect_t r = row(g2, 0, "Backups automáticos");
-    ui_button_style(U, ID, rect_make(r.x + r.w - 190, r.y + 7, 190, 26), "Adicionar Disco de Backup…", BTN_GRAY, false, NULL);
-    footnote("O Time Machine ainda não foi feito no mOS. Para guardar seus arquivos, copie a pasta pessoal para um disco "
-             "externo pelo Finder.", 0);
+    rect_t r = row(g2, 0, "Copiar a pasta pessoal para o disco");
+    if (ui_button_style(U, ID, rect_make(r.x + r.w - 170, r.y + 7, 170, 26), "Fazer Backup Agora", BTN_GRAY, tm_nvol > 0, NULL))
+        tm_fazer();
+    if (tm_msg[0]) footnote(tm_msg, 0);
+    footnote("O backup é uma cópia da pasta pessoal em Backups.mOS/<data> no disco escolhido (FAT ou HFS+ gravável, "
+             "montado em /Volumes). Ainda não há backups automáticos por hora nem o formato do Time Machine da Apple.", 0);
 }
 
 /* ================================================================== Geral > Gerenciamento de Dispositivos */
