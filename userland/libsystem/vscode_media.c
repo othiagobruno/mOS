@@ -1040,13 +1040,6 @@ id GSSNameCreateDisplayString(void *name) { (void)name; return 0; }
 /* krb5: contexto existe, nada mais */
 #define KRB5_CC_NOTFOUND (-1765328243)
 #define KRB5_KT_END (-1765328202)
-int krb5_init_context(void **ctx) { if (ctx) *ctx = calloc(1, 16); return 0; }
-void krb5_free_context(void *ctx) { free(ctx); }
-int krb5_parse_name(void *ctx, const char *n, void **p) { (void)ctx; (void)n; if (p) *p = 0; return KRB5_CC_NOTFOUND; }
-int krb5_unparse_name(void *ctx, void *p, char **n) { (void)ctx; (void)p; if (n) *n = 0; return KRB5_CC_NOTFOUND; }
-void krb5_free_unparsed_name(void *ctx, char *n) { (void)ctx; free(n); }
-void krb5_free_principal(void *ctx, void *p) { (void)ctx; (void)p; }
-void krb5_free_cred_contents(void *ctx, void *c) { (void)ctx; (void)c; }
 int krb5_free_keytab_entry_contents(void *ctx, void *e) { (void)ctx; (void)e; return 0; }
 void krb5_get_init_creds_opt_init(void *o) { if (o) memset(o, 0, 16); }
 int krb5_get_init_creds_password(void *ctx, void *creds, void *client, const char *pw, void *prompter, void *data, int start, const char *svc, void *opts) {
@@ -1057,7 +1050,6 @@ int krb5_kt_close(void *ctx, void *kt) { (void)ctx; free(kt); return 0; }
 int krb5_kt_start_seq_get(void *ctx, void *kt, void *cur) { (void)ctx; (void)kt; (void)cur; return 0; }
 int krb5_kt_next_entry(void *ctx, void *kt, void *e, void *cur) { (void)ctx; (void)kt; (void)e; (void)cur; return KRB5_KT_END; }
 int krb5_kt_end_seq_get(void *ctx, void *kt, void *cur) { (void)ctx; (void)kt; (void)cur; return 0; }
-const char *error_message(long code) { (void)code; return "Kerberos indisponivel no mOS"; }
 /* cache de credenciais: o padrão existe e está vazio (a enumeração termina na primeira chamada) */
 #define KRB5_CC_END (-1765328242)
 int krb5_cc_default(void *ctx, void **cc) { (void)ctx; if (cc) *cc = calloc(1, 16); return cc && *cc ? 0 : -1; }
@@ -1072,22 +1064,7 @@ int krb5_cc_end_seq_get(void *ctx, void *cc, void *cur) { (void)ctx; (void)cc; (
 int krb5_cc_get_principal(void *ctx, void *cc, void **p) { (void)ctx; (void)cc; if (p) *p = 0; return KRB5_CC_NOTFOUND; }
 const char *krb5_cc_get_name(void *ctx, void *cc) { (void)ctx; (void)cc; return "mOS"; }
 const char *krb5_cc_get_type(void *ctx, void *cc) { (void)ctx; (void)cc; return "API"; }
-/* com_err: mensagem para o stderr, como o original sem gancho instalado */
-extern int vsnprintf(char *, size_t, const char *, __builtin_va_list);
-long write(int fd, const void *b, unsigned long n);
-void com_err_va(const char *whoami, long code, const char *fmt, __builtin_va_list ap) {
-    char b[512];
-    int n = snprintf(b, sizeof b, "%s: %s ", whoami ? whoami : "", code ? error_message(code) : "");
-    if (n < 0) n = 0;
-    if (fmt && n < (int)sizeof b) vsnprintf(b + n, sizeof b - (size_t)n, fmt, ap);
-    size_t l = strlen(b);
-    if (l + 1 < sizeof b) { b[l++] = '\n'; b[l] = 0; }
-    long w = write(2, b, l);
-    (void)w;
-}
-void com_err(const char *whoami, long code, const char *fmt, ...) {
-    __builtin_va_list ap; __builtin_va_start(ap, fmt); com_err_va(whoami, code, fmt, ap); __builtin_va_end(ap);
-}
+/* krb5_init_context..., error_message e com_err: em krb5_onda5.c (Kerberos.framework com tabelas de erro e ganchos) */
 /* CCAPI (Kerberos.framework): sem cache */
 int cc_initialize(void **ctx, u32 ver, u32 *supported, char const **vendor) {
     (void)ver;
