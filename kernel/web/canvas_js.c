@@ -1476,7 +1476,7 @@ void js_canvas_init(jsrealm *r) {
     r->p_domexc = js_newobj(r->p_err[E_ERROR]);
     iface(g, "DOMException", r->p_domexc, domexc_ctor, 2);
     /* HTMLCanvasElement */
-    r->p_canvas = js_newobj(r->p_elem);
+    r->p_canvas = js_newobj(r->p_html ? r->p_html : r->p_elem);
     jsobj *cp = r->p_canvas;
     js_defaccessor(cp, js_intern("width", -1), jv_obj(js_newnative(cv_size_get, "width", 0, 0)), jv_obj(js_newnative(cv_size_set, "width", 1, 0)), 0);
     js_defaccessor(cp, js_intern("height", -1), jv_obj(js_newnative(cv_size_get, "height", 0, 1)), jv_obj(js_newnative(cv_size_set, "height", 1, 1)), 0);

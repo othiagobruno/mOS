@@ -1584,6 +1584,8 @@ void js_mark_realm(jsrealm *r) {
     for (int i = 0; i < 11; i++) gc_mark_ptr(r->p_ta[i]);
     gc_mark_ptr(r->p_asyncgen); gc_mark_ptr(r->p_bigint); gc_mark_ptr(r->modules); gc_mark_ptr(r->modjobs);
     gc_mark_ptr(r->glex);
+    gc_mark_ptr(r->p_html); gc_mark_ptr(r->p_unknown); gc_mark_ptr(r->p_img);
+    for (int i = 0; i < r->ntag; i++) gc_mark_ptr(r->tagproto[i]);
 }
 
 void js_core_init(void) {

@@ -335,10 +335,10 @@ static void cmd_estado(void) {
 
 static void cmd_ajuda(void) {
     o_begin(true);
-    o_raw(",\"comandos\":[\"ping\",\"estado\",\"janelas\",\"apps\",\"abrir <exec|nome|caminho|url>\",\"sair <exec|nome>\","
-          "\"forcar-sair <exec|nome>\",\"fechar <id>\",\"focar <id>\",\"mover <id> <x> <y>\","
+    o_raw(",\"comandos\":[\"ping\",\"estado\",\"janelas\",\"apps\",\"abrir <exec|nome|caminho|url>\",\"sair <exec|nome|id da janela>\","
+          "\"forcar-sair <exec|nome|id da janela>\",\"fechar <id>\",\"focar <id>\",\"mover <id> <x> <y>\","
           "\"clicar <id> <x> <y> [direito|duplo]\",\"arrastar <id> <x1> <y1> <x2> <y2>\",\"rolar <id> <x> <y> <n>\","
-          "\"tecla <combo>\",\"texto <utf-8>\",\"ocioso\",\"ax <id>\"],"
+          "\"tecla <combo>\",\"texto <utf-8>\",\"ocioso\",\"ax <id>\",\"listar <pasta>\"],"
           "\"nota\":\"id 0 = coordenadas de tela; senao, relativas ao conteudo da janela\"}");
     o_send();
 }
@@ -379,7 +379,14 @@ static void run_line(char *s) {
         reply_err("abrir: app desconhecido");
     }
     else if (!strcmp(cmd, "sair") || !strcmp(cmd, "forcar-sair")) {
-        app_t *a = find_app(rest(p));
+        char *q = rest(p), *e;
+        long wid = strtol(q, &e, 10);
+        app_t *a = NULL;
+        if (*q && !*e) {                               /* um número: a janela; o app dela (inclusive um app do macOS) */
+            window_t *w = win_by_id((int)wid);
+            if (!w) { reply_err("janela não existe"); return; }
+            a = w->app;
+        } else a = find_app(q);
         if (!a) { reply_err("app desconhecido"); return; }
         if (cmd[0] == 'f') app_force_quit(a); else app_quit(a);
         reply_ok();
@@ -439,6 +446,22 @@ static void run_line(char *s) {
         /* o primeiro espera 40 ms: um clique logo antes dá o foco ao campo no quadro dele */
         while ((c = mc_utf8_next(&t))) { enq_key(c == '\n' ? KEY_ENTER : c, 0, n ? 10 : 40); n++; }
         o_begin(true); o_fmt(",\"caracteres\":%d}", n); o_send();
+    }
+    else if (!strcmp(cmd, "listar")) {               /* entradas de uma pasta (os volumes de /Volumes são lidos sob demanda) */
+        const char *q = rest(p);
+        vnode_t *d = *q ? vfs_lookup(q) : NULL;
+        if (!d || !d->dir) { reply_err("listar: pasta não existe"); return; }
+        vfs_ensure(d);
+        o_begin(true);
+        o_raw(",\"entradas\":[");
+        int n = 0;
+        for (vnode_t *c = d->child; c; c = c->next) {
+            o_raw(n++ ? ",{\"nome\":" : "{\"nome\":");
+            o_str(c->name);
+            o_fmt(",\"pasta\":%s}", c->dir ? "true" : "false");
+        }
+        o_raw("]}");
+        o_send();
     }
     else if (!strcmp(cmd, "ax")) {
         if (!tok_int(&p, &id)) { reply_err("ax: falta o id da janela"); return; }

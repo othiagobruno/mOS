@@ -574,7 +574,11 @@ def smoke(mos, nome, argv):
     p.add_argument("--pular", default="", help="exec ou nome a pular")
     p.add_argument("--timeout", type=float, default=8, help="segundos para a janela aparecer")
     p.add_argument("--capturas", help="pasta: grava a janela de cada app em PNG")
+    p.add_argument("--terceiros", nargs="?", const="/Volumes/MOS-APPS/Aplicativos", metavar="PASTA",
+                   help="os .app da pasta (padrão: o disco de apps) em vez do registro do sistema")
     o = p.parse_args(argv)
+    if o.terceiros:
+        return smoke_terceiros(mos, nome, o)
     r = mos.cmd("apps")
     if not r.get("ok"):
         return r
@@ -648,6 +652,92 @@ def smoke(mos, nome, argv):
         cont[i["resultado"]] = cont.get(i["resultado"], 0) + 1
     return {"ok": cont.get("ok", 0) == len(res), "total": len(res), "placar": cont, "s": round(time.time() - t_ini, 1),
             "problemas": [i for i in res if i["resultado"] != "ok"], "apps": res}
+
+
+FALHAS_DYLD = re.compile(r"dyld|s[ií]mbolo|symbol not found|Library not loaded|n[aã]o resolvid", re.I)
+
+
+def _janelas_novas(mos, antes):
+    return [j for j in mos.janelas() if j["id"] not in antes and not j.get("fechando")]
+
+
+def smoke_terceiros(mos, nome, o):
+    """cada .app da pasta: abre pelo Launch Services, espera uma janela nova (apps do macOS aparecem com exec "macapp"),
+    lê o ax, guarda as linhas do serial com falha ou dyld e fecha pela janela (sair, depois forcar-sair)"""
+    r = mos.cmd(f"listar {o.terceiros}")
+    if not r.get("ok"):
+        return r
+    pular = {x.strip().casefold() for x in o.pular.split(",") if x.strip()}
+    so = {x.strip().casefold() for x in o.apps.split(",")} if o.apps else None
+    apps = [e["nome"] for e in r["entradas"] if e["pasta"] and e["nome"].endswith(".app")
+            and e["nome"][:-4].casefold() not in pular and (so is None or e["nome"][:-4].casefold() in so)]
+    timeout = o.timeout if o.timeout != 8 else 120  # Electron no TCG leva bem mais que um app nativo
+    log = os.path.join(run_dir(nome), "serial.log")
+    if o.capturas:
+        os.makedirs(o.capturas, exist_ok=True)
+    res, t_ini = [], time.time()
+    for app in apps:
+        t0 = time.time()
+        pos = os.path.getsize(log) if os.path.exists(log) else 0
+        antes = {w["id"] for w in mos.janelas()}
+        item = {"app": app}
+        ab = mos.cmd(f"abrir {o.terceiros}/{app}")
+        if not ab.get("ok"):
+            item.update(resultado="erro-abrir", erro=ab.get("erro"))
+        else:
+            fim, w = time.time() + timeout, None
+            while time.time() < fim and not w:
+                w = next((j for j in _janelas_novas(mos, antes) if j.get("visivel", True)
+                          and j["exec"] != "statusbar-demo"), None)
+                if not w:
+                    time.sleep(0.25)
+            if not w:
+                item["resultado"] = "sem-janela"
+            else:
+                item.update(resultado="ok", janela=w["id"], processo=w["app"], titulo=w["titulo"],
+                            abriu_s=round(time.time() - t0, 1))
+                mos.ocioso()
+                ax = mos.cmd(f"ax {w['id']}")
+                if ax.get("ok"):
+                    item["textos"] = len(ax["textos"]) + sum(1 for c in ax["controles"] if c["texto"])
+                if o.capturas:
+                    captura(nome, os.path.join(o.capturas, app[:-4] + ".png"), w["id"], mos)
+            # fecha pela janela: o app do macOS não tem exec próprio no registro
+            for modo in ("sair", "forcar-sair"):
+                novas = _janelas_novas(mos, antes)
+                if not novas:
+                    break
+                if modo == "forcar-sair":
+                    item["forcado"] = True
+                mos.cmd(f"{modo} {novas[0]['id']}")
+                fim = time.time() + 8
+                while time.time() < fim and _janelas_novas(mos, antes):
+                    time.sleep(0.2)
+            if _janelas_novas(mos, antes):
+                item["nao_fechou"] = True
+        time.sleep(0.2)
+        if os.path.exists(log):
+            with open(log, "rb") as f:
+                f.seek(pos)
+                linhas = f.read().decode("utf-8", "replace").splitlines()
+            falhas = [l for l in linhas if FALHAS_SERIAL.search(l)]
+            dyld = [l for l in linhas if FALHAS_DYLD.search(l)]
+            if falhas:
+                item["serial"] = falhas[:8]
+                if item.get("resultado") == "ok":
+                    item["resultado"] = "falha-serial"
+            if dyld:
+                item["dyld"] = dyld[:12]
+        if item.get("nao_fechou") and item.get("resultado") == "ok":
+            item["resultado"] = "nao-fechou"
+        item["s"] = round(time.time() - t0, 1)
+        print(json.dumps(item, ensure_ascii=False), file=sys.stderr, flush=True)
+        res.append(item)
+    cont = {}
+    for i in res:
+        cont[i["resultado"]] = cont.get(i["resultado"], 0) + 1
+    return {"ok": bool(res) and cont.get("ok", 0) == len(res), "total": len(res), "placar": cont,
+            "s": round(time.time() - t_ini, 1), "problemas": [i for i in res if i["resultado"] != "ok"], "apps": res}
 
 
 # ------------------------------------------------------------------ passos (CLI e roteiro)

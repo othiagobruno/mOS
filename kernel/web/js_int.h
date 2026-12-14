@@ -249,6 +249,10 @@ typedef struct jsrealm {
     jsobj *p_abuf, *p_dview, *p_typed, *p_ta[11];   /* ArrayBuffer, DataView, %TypedArray% e um por tipo */
     /* Canvas 2D (canvas_js.c) e DOMException */
     jsobj *p_img;             /* HTMLImageElement.prototype (= Image.prototype) */
+    jsobj *p_html, *p_unknown;   /* HTMLElement.prototype, HTMLUnknownElement.prototype */
+    const char *tagname[160]; /* elemento HTML -> protótipo da interface (HTML Standard, índice de interfaces) */
+    jsobj *tagproto[160];
+    int ntag;
     jsobj *p_worker, *p_bchannel, *p_sharedworker;   /* web_worker.c */
     jsobj *p_mutobs, *p_mutrec, *p_resizeobs, *p_interobs, *p_domrect;   /* web_obs.c */
     jsobj *p_msgport, *p_msgchannel, *p_msgevent, *p_cryptokey;   /* web_plat.c, web_crypto.c */

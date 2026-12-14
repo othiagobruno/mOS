@@ -127,7 +127,9 @@ FERRAMENTAS = [
                "procura falhas no serial (appguard, pânico, SIGSEGV) e fecha. Devolve o placar e os problemas.",
                {"apps": {"type": "string", "description": "só estes (exec ou nome, separados por vírgula)"},
                 "pular": {"type": "string"}, "timeout": {"type": "number", "description": "s para a janela (8)"},
-                "capturas": {"type": "string", "description": "pasta para um PNG por app"}}),
+                "capturas": {"type": "string", "description": "pasta para um PNG por app"},
+                "terceiros": {"type": "string", "description": "pasta de .app (ex.: /Volumes/MOS-APPS/Aplicativos) "
+                              "em vez dos apps do sistema; precisa do mos_boot com o disco de apps"}}),
     ferramenta("mos_serial", "O fim do log serial da VM (procure appguard, pânico, SIGSEGV, dyld).",
                {"linhas": {"type": "integer", "description": "padrão 40"}, "grep": {"type": "string"}}),
     ferramenta("mos_roteiro", "Roda vários passos do mosctl, um por linha (abrir, esperar, clicar, tecla, texto, "
@@ -179,6 +181,8 @@ def chamar(nome_ferr, a):
                 argv += [f"--{k}", a[k]]
         if a.get("timeout"):
             argv += ["--timeout", str(a["timeout"])]
+        if a.get("terceiros"):
+            argv += ["--terceiros", a["terceiros"]]
     elif nome_ferr == "mos_tecla":
         argv = ["tecla", a["combo"]]
     elif nome_ferr == "mos_texto":

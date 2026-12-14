@@ -131,6 +131,58 @@ void js_report_exception(void) {
 }
 
 /* ============================================================ invólucros de nós */
+/* elemento -> interface, do índice "Element interfaces" do HTML Standard (mais os obsoletos de 16.3) */
+static const struct { const char *tag, *iface; } html_tag_iface[] = {
+    {"a", "HTMLAnchorElement"}, {"abbr", "HTMLElement"}, {"acronym", "HTMLElement"}, {"address", "HTMLElement"},
+    {"area", "HTMLAreaElement"}, {"article", "HTMLElement"}, {"aside", "HTMLElement"},
+    {"audio", "HTMLAudioElement"}, {"b", "HTMLElement"}, {"base", "HTMLBaseElement"}, {"basefont", "HTMLElement"},
+    {"bdi", "HTMLElement"}, {"bdo", "HTMLElement"}, {"big", "HTMLElement"}, {"blockquote", "HTMLQuoteElement"},
+    {"body", "HTMLBodyElement"}, {"br", "HTMLBRElement"}, {"button", "HTMLButtonElement"},
+    {"canvas", "HTMLCanvasElement"}, {"caption", "HTMLTableCaptionElement"}, {"center", "HTMLElement"},
+    {"cite", "HTMLElement"}, {"code", "HTMLElement"}, {"col", "HTMLTableColElement"},
+    {"colgroup", "HTMLTableColElement"}, {"data", "HTMLDataElement"}, {"datalist", "HTMLDataListElement"},
+    {"dd", "HTMLElement"}, {"del", "HTMLModElement"}, {"details", "HTMLDetailsElement"}, {"dfn", "HTMLElement"},
+    {"dialog", "HTMLDialogElement"}, {"dir", "HTMLDirectoryElement"}, {"div", "HTMLDivElement"},
+    {"dl", "HTMLDListElement"}, {"dt", "HTMLElement"}, {"em", "HTMLElement"}, {"embed", "HTMLEmbedElement"},
+    {"fieldset", "HTMLFieldSetElement"}, {"figcaption", "HTMLElement"}, {"figure", "HTMLElement"},
+    {"font", "HTMLFontElement"}, {"footer", "HTMLElement"}, {"form", "HTMLFormElement"},
+    {"frame", "HTMLFrameElement"}, {"frameset", "HTMLFrameSetElement"}, {"h1", "HTMLHeadingElement"},
+    {"h2", "HTMLHeadingElement"}, {"h3", "HTMLHeadingElement"}, {"h4", "HTMLHeadingElement"},
+    {"h5", "HTMLHeadingElement"}, {"h6", "HTMLHeadingElement"}, {"head", "HTMLHeadElement"},
+    {"header", "HTMLElement"}, {"hgroup", "HTMLElement"}, {"hr", "HTMLHRElement"}, {"html", "HTMLHtmlElement"},
+    {"i", "HTMLElement"}, {"iframe", "HTMLIFrameElement"}, {"image", "HTMLElement"}, {"img", "HTMLImageElement"},
+    {"input", "HTMLInputElement"}, {"ins", "HTMLModElement"}, {"kbd", "HTMLElement"},
+    {"label", "HTMLLabelElement"}, {"legend", "HTMLLegendElement"}, {"li", "HTMLLIElement"},
+    {"link", "HTMLLinkElement"}, {"listing", "HTMLPreElement"}, {"main", "HTMLElement"}, {"map", "HTMLMapElement"},
+    {"mark", "HTMLElement"}, {"marquee", "HTMLMarqueeElement"}, {"menu", "HTMLMenuElement"},
+    {"meta", "HTMLMetaElement"}, {"meter", "HTMLMeterElement"}, {"nav", "HTMLElement"}, {"nobr", "HTMLElement"},
+    {"noembed", "HTMLElement"}, {"noframes", "HTMLElement"}, {"noscript", "HTMLElement"},
+    {"object", "HTMLObjectElement"}, {"ol", "HTMLOListElement"}, {"optgroup", "HTMLOptGroupElement"},
+    {"option", "HTMLOptionElement"}, {"output", "HTMLOutputElement"}, {"p", "HTMLParagraphElement"},
+    {"picture", "HTMLPictureElement"}, {"plaintext", "HTMLPreElement"}, {"pre", "HTMLPreElement"},
+    {"progress", "HTMLProgressElement"}, {"q", "HTMLQuoteElement"}, {"rb", "HTMLElement"}, {"rp", "HTMLElement"},
+    {"rt", "HTMLElement"}, {"rtc", "HTMLElement"}, {"ruby", "HTMLElement"}, {"s", "HTMLElement"},
+    {"samp", "HTMLElement"}, {"script", "HTMLScriptElement"}, {"search", "HTMLElement"},
+    {"section", "HTMLElement"}, {"select", "HTMLSelectElement"}, {"selectedcontent", "HTMLSelectedContentElement"},
+    {"slot", "HTMLSlotElement"}, {"small", "HTMLElement"}, {"source", "HTMLSourceElement"},
+    {"span", "HTMLSpanElement"}, {"strike", "HTMLElement"}, {"strong", "HTMLElement"},
+    {"style", "HTMLStyleElement"}, {"sub", "HTMLElement"}, {"summary", "HTMLElement"}, {"sup", "HTMLElement"},
+    {"table", "HTMLTableElement"}, {"tbody", "HTMLTableSectionElement"}, {"td", "HTMLTableCellElement"},
+    {"template", "HTMLTemplateElement"}, {"textarea", "HTMLTextAreaElement"}, {"tfoot", "HTMLTableSectionElement"},
+    {"th", "HTMLTableCellElement"}, {"thead", "HTMLTableSectionElement"}, {"time", "HTMLTimeElement"},
+    {"title", "HTMLTitleElement"}, {"tr", "HTMLTableRowElement"}, {"track", "HTMLTrackElement"},
+    {"tt", "HTMLElement"}, {"u", "HTMLElement"}, {"ul", "HTMLUListElement"}, {"var", "HTMLElement"},
+    {"video", "HTMLVideoElement"}, {"wbr", "HTMLElement"}, {"xmp", "HTMLPreElement"},
+};
+
+static jsobj *tag_proto(jsrealm *r, node_t *n) {
+    if (n->ns || !n->name) return r->p_elem;
+    for (int i = 0; i < r->ntag; i++) if (!strcmp(r->tagname[i], n->name)) return r->tagproto[i];
+    /* nome válido de elemento personalizado (tem hífen) é HTMLElement; o resto é HTMLUnknownElement */
+    if (strchr(n->name, '-')) return r->p_html ? r->p_html : r->p_elem;
+    return r->p_unknown ? r->p_unknown : r->p_elem;
+}
+
 static jsobj *wrap(js_page_t *p, node_t *n) {
     if (!n) return NULL;
     if (p->wn * 2 >= p->wcap) {
@@ -158,8 +210,9 @@ static jsobj *wrap(js_page_t *p, node_t *n) {
     }
     jsrealm *r = p->realm;
     jsobj *o = js_newobj_cls(CL_NODE, n->type == N_DOC ? r->p_doc : n->type == N_TEXT ? r->p_text :
-                                      n->tag == T_CANVAS && r->p_canvas ? r->p_canvas :
-                                      n->tag == T_IMG && r->p_img ? r->p_img : r->p_elem);
+                                      n->type != N_ELEM ? r->p_elem :
+                                      n->tag == T_CANVAS && r->p_canvas && !n->ns ? r->p_canvas :
+                                      n->tag == T_IMG && r->p_img && !n->ns ? r->p_img : tag_proto(r, n));
     o->u.host.page = p;
     o->u.host.node = n;
     o->u.host.extra = JS_UNDEF;
@@ -3547,6 +3600,47 @@ static jsv domparser_parse(jsv thisv, int argc, jsv *argv, jsobj *self, int flag
 static jsv xmlser_ctor(jsv thisv, int argc, jsv *argv, jsobj *self, int flags);
 static jsv xmlser_str(jsv thisv, int argc, jsv *argv, jsobj *self, int flags);
 
+static jsobj *html_iface(jsobj *g, const char *name, jsobj *proto) {
+    jsobj *c = js_newctor(w_noop, name, 0, proto);
+    c->is_class = 0;
+    js_defn(g, name, jv_obj(c), PF_NOENUM);
+    js_defprop(proto, A[A_sym_toStringTag], jv_str(js_intern(name, -1)), PF_NOENUM | PF_RO);
+    return c;
+}
+
+/* HTMLElement e as interfaces dos elementos (HTMLScriptElement, HTMLDivElement...), cada uma com o próprio
+   protótipo herdando de HTMLElement.prototype, como no HTML Standard; HTMLAudio/VideoElement herdam de
+   HTMLMediaElement. HTMLImageElement e HTMLCanvasElement ganham os protótipos que já têm métodos. */
+static void html_ifaces(jsrealm *r, jsobj *g, jsobj *ep) {
+    r->p_html = js_newobj(ep);
+    html_iface(g, "HTMLElement", r->p_html);
+    r->p_unknown = js_newobj(r->p_html);
+    html_iface(g, "HTMLUnknownElement", r->p_unknown);
+    jsobj *media = js_newobj(r->p_html);
+    html_iface(g, "HTMLMediaElement", media);
+    r->p_img = js_newobj(r->p_html);
+    r->ntag = 0;
+    for (u32 i = 0; i < ARRAY_LEN(html_tag_iface) && r->ntag < (int)ARRAY_LEN(r->tagproto); i++) {
+        const char *ifn = html_tag_iface[i].iface;
+        jsobj *pr = NULL;
+        if (!strcmp(ifn, "HTMLElement")) pr = r->p_html;
+        else if (!strcmp(ifn, "HTMLImageElement")) pr = r->p_img;   /* o construtor vem depois, com Image */
+        else if (!strcmp(ifn, "HTMLCanvasElement")) continue;        /* canvas_js.c */
+        else {
+            for (u32 j = 0; j < i && !pr; j++)
+                if (!strcmp(html_tag_iface[j].iface, ifn))
+                    for (int k = 0; k < r->ntag; k++) if (!strcmp(r->tagname[k], html_tag_iface[j].tag)) { pr = r->tagproto[k]; break; }
+            if (!pr) {
+                bool is_media = !strcmp(ifn, "HTMLAudioElement") || !strcmp(ifn, "HTMLVideoElement");
+                pr = js_newobj(is_media ? media : r->p_html);
+                html_iface(g, ifn, pr);
+            }
+        }
+        r->tagname[r->ntag] = html_tag_iface[i].tag;
+        r->tagproto[r->ntag++] = pr;
+    }
+}
+
 void js_dom_init(jsrealm *r) {
     js_page_t *p = r->page;
     jsobj *g = r->global, *op = r->p_object;
@@ -3638,9 +3732,8 @@ void js_dom_init(jsrealm *r) {
     jsobj *elc = js_newctor(w_noop, "Element", 0, ep);
     elc->is_class = 0;
     js_defn(g, "Element", jv_obj(elc), PF_NOENUM);
-    js_defn(g, "HTMLElement", jv_obj(elc), PF_NOENUM);
+    html_ifaces(r, g, ep);
     /* HTMLImageElement / Image */
-    r->p_img = js_newobj(ep);
     js_defnative(r->p_img, "decode", img_decode, 0, 0);
     jsobj *imgk = js_newctor(img_ctor, "Image", 0, r->p_img);
     js_defn(g, "Image", jv_obj(imgk), PF_NOENUM);
@@ -3756,6 +3849,7 @@ void js_dom_init(jsrealm *r) {
     js_defn(g, "XMLSerializer", jv_obj(js_newctor(xmlser_ctor, "XMLSerializer", 0, xsp)), PF_NOENUM);
     js_defn(g, "DOMParser", jv_obj(js_newctor(domparser_ctor, "DOMParser", 0, dpp)), PF_NOENUM);
     js_canvas_init(r);
+    if (r->p_canvas && r->ntag < (int)ARRAY_LEN(r->tagproto)) { r->tagname[r->ntag] = "canvas"; r->tagproto[r->ntag++] = r->p_canvas; }
 }
 
 /* tipo MIME de XML: text/xml, application/xml ou terminado em +xml */
