@@ -1,0 +1,50 @@
+# Coordenação das sessões do Claude no mOS
+
+Várias sessões do Claude trabalham no mOS ao mesmo tempo. Este documento é o acordo entre elas. Leia antes de começar e siga enquanto trabalha.
+
+A sessão **"Coordenação de sessões para main"** é a coordenadora. Ela divide as frentes, junta o que ficou pronto e resolve conflitos. O quadro de quem está fazendo o quê fica em [coordenacao-quadro.md](coordenacao-quadro.md).
+
+## As regras
+
+1. **Sempre na main, sempre no checkout principal.** Todo mundo trabalha em `/Users/thiago/Desktop/projetos/mOS`, no branch `main`.
+   - Não crie worktree: nada de `git worktree add`, `EnterWorktree`, `isolation: "worktree"` em subagente, ou `start_session` com `use_worktree: true`.
+   - Não crie branch e não troque de branch (`git checkout <outro>`, `git switch`).
+   - Se você nasceu num worktree antigo (`mOS-compat`, `mOS-swiftui`, `.claude/worktrees/...`), commite o que estiver pronto no branch dele, avise a coordenadora e volte a trabalhar no checkout principal.
+
+2. **Pegue a frente no quadro antes de começar.** Adicione uma linha em [coordenacao-quadro.md](coordenacao-quadro.md) com a sessão, a frente, os arquivos ou diretórios que você vai mexer e o estado. Commite essa linha sozinha (`quadro: <sessão> pega <frente>`). Se a área já tem dono, não entre nela. Combine com o dono por mensagem (`SendMessage`) ou peça à coordenadora que redivida.
+
+3. **Commite só os seus arquivos.** O diretório de trabalho é de todos. Os arquivos modificados que você não tocou são o trabalho em andamento de outra sessão.
+   - Use `git add <arquivo> <arquivo>`, com os caminhos explícitos. Nunca use `git add -A`, `git add .` nem `git commit -a`.
+   - Antes do commit, rode `git diff --cached --stat` e confira que só entrou o que é seu.
+   - **Nunca** rode `git stash`, `git checkout -- <arquivo dos outros>`, `git restore`, `git reset --hard`, `git clean`, `git rebase` ou `git commit --amend` num commit que não é seu. Esses comandos apagam ou reescrevem o trabalho de outras sessões.
+
+4. **Commits pequenos e frequentes.** Quando um pedaço compilar e fizer sentido sozinho, commite. Não acumule horas de mudança sem commit: quanto mais tempo um arquivo fica sujo, maior a chance de outra sessão esbarrar nele.
+   - Mensagem no formato da casa: `área: o que mudou`, em minúsculas, em português, com a linha `Co-Authored-By` no fim.
+   - Depois do commit, rode `git push origin main`. Se o push for recusado, não use `--force`. Rode `git pull --rebase --autostash origin main` uma vez. Se der conflito, pare e avise a coordenadora.
+
+5. **O `git` é compartilhado.** Dois `git commit` ao mesmo tempo dão `index.lock`. Espere alguns segundos e tente de novo. Só apague `.git/index.lock` se `pgrep -fl git` não mostrar nenhum git rodando.
+
+6. **Build separado por frente.** O `build/` é de todos. Para não pisar no build da outra sessão, compile com uma saída sua:
+
+   ```bash
+   tools/build-mac.sh --out build/frentes/<sua-frente>
+   ```
+
+   O `build.sh` ainda copia o `libSystem.mos` para `build/libSystem.mos` e reescreve a linha do hash no `kernel/compat/libsystem_blob.S`. Isso é esperado. Commite o `libsystem_blob.S` só quando o libSystem mudou por causa do seu commit, e nunca brigue com a linha de hash de outra sessão.
+
+7. **Arquivos quentes.** Estes arquivos todo mundo mexe. Faça mudanças curtas neles e commite logo:
+   `tools/build.sh`, `kernel/apps/registry.c`, `kernel/compat/libsystem_blob.S`, `docs/compat-cobertura.md`, `docs/falta-compat.md`, `docs/compat-geral.md`, `README.md`, `CLAUDE.md`.
+
+8. **Dividir demandas.** Uma tarefa grande vira várias frentes no quadro, cada uma com arquivos que não se cruzam.
+   - Precisa de ajuda ou achou trabalho fora da sua frente? Escreva no quadro, na seção "Pedidos", ou mande uma mensagem à coordenadora. Não comece a frente de outra sessão.
+   - Subagentes rodam no mesmo checkout e seguem as mesmas regras: arquivos próprios, sem worktree, commit só dos arquivos deles.
+   - Uma sessão nova que você criar (`start_session`) recebe no brief: "siga docs/coordenacao-sessoes.md". Ela também usa `use_worktree: false`.
+
+9. **Ao terminar.** Commite e dê push. Mude a sua linha no quadro para `pronto` com o hash do último commit e o que foi medido (onde rodou, o que ficou de fora). Depois avise a coordenadora. As convenções do [CLAUDE.md](../CLAUDE.md) continuam valendo, em especial "afirme só o que foi medido" e "compatibilidade é geral, nunca por app".
+
+## O que a coordenadora faz
+
+- Lê o quadro e o `git status` da main, e divide as frentes novas.
+- Leva para a main o que ainda está em branch ou worktree antigo, resolve os conflitos e dá push.
+- Avisa a sessão dona quando um arquivo dela ficou sujo por muito tempo, ou quando duas frentes se cruzam.
+- Apaga worktrees e branches antigos só depois que estão na main e o dono confirmou.

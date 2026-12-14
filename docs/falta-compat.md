@@ -9,23 +9,25 @@ As seções numeradas mais abaixo são o registro de cada frente da ordem antiga
 
 **Build.** O merge do `claude/pend-integracao` (`c4691fc7`, 132 commits das frentes) tinha 1.113 `duplicate symbol` no
 link do `libSystem.mos`: a mesma API estava no main e numa frente. O `ca29dc14` e o `edc1b4ef` tiraram as duplicatas.
-O placar abaixo ainda não inclui o merge.
+O placar abaixo já inclui o merge.
 
-**Placar** (presença de nome exportado, não execução). Medido no build de `98f4c5bf`, o main antes do merge das frentes.
+**Placar** (presença de nome exportado, não execução). Medido às 23h13 no build de `45c39557`, com o merge das frentes. O
+`SwiftUI.framework` desse build é das 21h, de antes dos dois lotes da frente SwiftUI, então o número do SwiftUI está
+defasado. Os frameworks de `userland/frameworks` também ficaram de fora.
 
 | Medida | Presentes / total |
 |---|---:|
-| API x86_64 do SDK inteira | 141.257 / 671.995 (21,0%) |
-| ... C e ObjC | 73.707 / 245.001 (30,1%) |
-| ... Swift | 67.550 / 426.994 (15,8%) |
+| API x86_64 do SDK inteira | 149.565 / 671.995 (22,3%) |
+| ... C e ObjC | 74.796 / 245.001 (30,5%) |
+| ... Swift | 74.769 / 426.994 (17,5%) |
 | O que os 94 binários do corpus importam | 6.802 / 6.802 (100%) |
 
 | Frente | Estado | Verificação |
 |---|---|---|
 | Runtime Swift real (Core, Concurrency, Darwin, Dispatch, simd, Runtime) | ✅ no build | 100% dos `.tbd` dessas dylibs; `swiftrtteste` 30 ok na VM (QEMU/TCG) |
-| Foundation Swift | 🟡 58% dos nomes | `FDN-OK 34/34` na VM |
+| Foundation Swift | 🟡 68% dos nomes Swift | `FDN-OK 34/34` na VM |
 | SwiftUI (OpenSwiftUI) | 🟡 SwiftUI 20%, SwiftUICore 51% | `swiftuiteste` APROVADO e Postico 2.3.5 abre na VM; o resto só compilou |
-| AppKit | 🟡 73% do C/ObjC, 279/701 classes, 6% do Swift | apps reais na VM com defeitos de desenho |
+| AppKit | 🟡 74% do C/ObjC, 289/701 classes, 36% do Swift | apps reais na VM com defeitos de desenho |
 | WebKit / UDP | ✅ | 55/55 e 34/34 no QEMU, resultados antigos ([seção 1](#1-webkit--completo), [2](#2-udp--completo)) |
 | Áudio / vídeo | 🟡 | LPCM, MP3, ALAC, AAC e Opus no host; H.264 em software; HEVC é stub; o AVPlayer não produz quadro |
 | `.metallib` (AIR) | 🟡 | 17 opcodes no host; nenhum `.metallib` de app conferido |
@@ -33,8 +35,8 @@ O placar abaixo ainda não inclui o merge.
 
 ## O que falta, em ordem
 
-0. **Medir de novo com o merge**: gerar o placar num build do HEAD e rodar o autoteste da VM. Quase tudo das frentes de
-   13 dez. foi só compilado ou testado no host.
+0. **Rodar o merge na VM**: o autoteste e os apps de teste. Quase tudo das frentes de 13 dez. foi só compilado ou
+   testado no host. Medir também o placar com o `SwiftUI.framework` novo e os frameworks de `userland/frameworks`.
 1. **SwiftUI**, a maior lacuna em nomes: faltam 22,7 mil do SwiftUICore e 17 mil do SwiftUI. Dos nomes SwiftUI que
    os apps do corpus de 17 nov. pedem, faltam 673 (eram 1.256), contados só no compilado
    ([frente-swiftui-uikit.md](frente-swiftui-uikit.md)). Os maiores:
@@ -45,15 +47,15 @@ O placar abaixo ainda não inclui o merge.
      `onDrop`/`onDrag` e `fileImporter`.
    - Defeitos vistos na VM: `List` sem o estilo do macOS e janela fixa em 640×480. O double free com muitas views tem
      correção no fonte (`fd242b2d`), não reexecutada na VM.
-2. **Frameworks só Swift que o mOS não tem**: AppIntents (0%, só os tipos centrais em `965765f1`, fora do placar),
-   WidgetKit, Charts, MusicKit, SwiftData, TabularData, CreateML, WeatherKit e FinanceKit. O Charts e o AppIntents
+2. **Frameworks só Swift quase sem nada no mOS**: AppIntents (4,6%, os tipos centrais), WidgetKit (0,1%), Charts (0%),
+   CoreTransferable (0,8%), MusicKit, SwiftData, TabularData, CreateML, WeatherKit e FinanceKit. O Charts e o AppIntents
    aparecem nos apps SwiftUI medidos (Usage for Claude, Tailscale).
-3. **Overlays Swift dos frameworks em C**: Network 2%, AppKit 6%, CoreMedia 1,8%, CoreGraphics 10,9%. ImageIO,
+3. **Overlays Swift dos frameworks em C**: Network 17%, AppKit 36%, CoreMedia 1,8%, CoreGraphics 10,9%, CloudKit 6,9%. ImageIO,
    CoreVideo e VideoToolbox estão em 0% do lado Swift.
 4. **C/ObjC quase vazio**:
-   - Vision, MediaToolbox, CoreTelephony e CoreML (1,7%).
-   - HealthKit (5,5%), CoreData (9,8%), CoreMedia (13,9% do C), Intents (13,4%) e CloudKit (13,4%).
-   - Classes: AppKit 279/701, Foundation 244/398, Metal 155/326, QuartzCore 39/122.
+   - Vision (2,5%; o C/ObjC está em 39,6%), MediaToolbox, CoreTelephony e CoreML (1,7%).
+   - HealthKit (5,5%), CoreData (9,8%), CoreMedia (13,9% do C), Intents (13,4%) e CloudKit (14,9%).
+   - Classes: AppKit 289/701, Foundation 244/398, Metal 155/326, QuartzCore 39/122.
    - LAPACK está em 75%.
 5. **Métodos ObjC** (C2): o placar conta classes, não seletores. Uma classe presente com metade dos métodos passa no
    placar e quebra o app.

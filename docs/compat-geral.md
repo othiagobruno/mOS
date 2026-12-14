@@ -51,7 +51,7 @@ symbol` no link do `libSystem.mos`. A mesma API tinha sido feita no `main` (as "
 duplicatas. Para não repetir: antes de uma onda nova de API do SDK, procurar o nome no libSystem inteiro, e não só no
 arquivo do framework.
 
-### Placar (`98f4c5bf`, o `main` antes do merge das frentes)
+### Placar (`45c39557`, com o merge das frentes)
 
 Fonte: [compat-cobertura.md](compat-cobertura.md), gerado pelo `tools/sdk-cobertura.py` às 22h de 13 dez. no build de
 `98f4c5bf` (worktree `mOS-build-onda1`, `tools/build.sh`): `libSystem.mos` com 70.550 nomes e 100 dylibs reais (a
@@ -59,15 +59,17 @@ cadeia Swift, libc++, ICU, libxml2, sqlite, expat, zlib). A ESP desse build não
 `userland/frameworks`, então os nomes que só eles exportam não entram. Corpus de peso: os mesmos 3 pacotes Electron (94 binários). O placar conta presença de nome
 exportado, não se a função funciona.
 
-| Medida | `ac9eda02` (manhã) | `98f4c5bf` (22h) |
+| Medida | `ac9eda02` (manhã) | `98f4c5bf` (22h, antes do merge) | `45c39557` (23h13) |
 |---|---:|---:|
-| API x86_64 do SDK inteira | 19.625 / 671.995 (2,9%) | 141.257 / 671.995 (21,0%) |
-| ... C e ObjC | 19.353 / 245.001 (7,9%) | 73.707 / 245.001 (30,1%) |
-| ... Swift | 272 / 426.994 (0,1%) | 67.550 / 426.994 (15,8%) |
-| O que o corpus importa da API do SDK | 4.433 / 6.802 (65,2%) | 6.802 / 6.802 (100%) |
+| API x86_64 do SDK inteira | 19.625 / 671.995 (2,9%) | 141.257 / 671.995 (21,0%) | 149.565 (22,3%) |
+| ... C e ObjC | 19.353 / 245.001 (7,9%) | 73.707 / 245.001 (30,1%) | 74.796 (30,5%) |
+| ... Swift | 272 / 426.994 (0,1%) | 67.550 / 426.994 (15,8%) | 74.769 (17,5%) |
+| O que o corpus importa da API do SDK | 4.433 / 6.802 (65,2%) | 6.802 / 6.802 (100%) | 100% |
 
 O salto do Swift vem da cadeia real dentro do build (S1) e dos overlays ligados (S2). O de C/ObjC vem das três ondas de
-API do SDK (`66e18a51`, `3520f846` e as seguintes). Os 132 commits das frentes e os seguintes não estão nessa medida.
+API do SDK (`66e18a51`, `3520f846` e as seguintes). A coluna de `45c39557` (23h13, mesmo worktree, 96 dylibs) já tem o merge das frentes. Lá o `SwiftUI.framework` ainda era o
+de 21h, sem os dois lotes da frente SwiftUI. Entre as duas medidas sobem Foundation (58% → 69%), AppKit (26,6% → 47,7%,
+o Swift de 6% para 36%), Network (3,3% → 15,2%) e AppIntents (0 → 4,6%).
 
 Leitura:
 
@@ -80,12 +82,12 @@ Leitura:
   - Frameworks só Swift sem nada no mOS: AppIntents (18,9 mil; a frente começou os tipos centrais em `965765f1`, fora
     deste placar), MusicKit, WidgetKit, Charts, SwiftData, TabularData, CreateML, WeatherKit, FinanceKit,
     RealityFoundation. O Charts e o AppIntents aparecem nos apps SwiftUI medidos (Usage for Claude, Tailscale).
-  - Overlays Swift dos frameworks de C: Network 2%,
-    AppKit 6%, CoreMedia 1,8%, CoreGraphics 10,9%, ImageIO 0%, CoreVideo 0%, VideoToolbox 0%.
-  - Do lado C/ObjC: Vision (9,5% do C), CoreMedia (13,9%), MediaToolbox (1%), HealthKit (5,5%), CoreML (1,7%),
-    CoreTelephony e Intents (13,4%) têm quase tudo ausente. AppKit tem 73% do C/ObjC, mas só 279 de 701 classes. Foundation tem 244 de 398 classes. Esses
+  - Overlays Swift dos frameworks de C: Network 17%,
+    AppKit 36%, CoreMedia 1,8%, CoreGraphics 10,9%, ImageIO 0%, CoreVideo 0%, VideoToolbox 0%.
+  - Do lado C/ObjC: Vision (39,6% do C, 2,5% no total), CoreMedia (13,9%), MediaToolbox (1%), HealthKit (5,5%), CoreML (1,7%),
+    CoreTelephony e Intents (13,4%) têm quase tudo ausente. AppKit tem 74% do C/ObjC, mas só 289 de 701 classes. Foundation tem 244 de 398 classes. Esses
     números não dizem quantos métodos faltam dentro de cada classe (C2).
-  - LAPACK está em 75,4%.
+  - LAPACK está em 75,4%. WidgetKit (0,1%), Charts (0%) e CoreTransferable (0,8%) seguem quase vazios.
 - **Código por app (R)**: não andou. Continuam 34 arquivos com nome de app no `userland/libsystem` (14.474 linhas pelo
   `wc -l` no `c4691fc7`). O `kernel/compat/macho.c` tem 21 linhas que citam apps.
 

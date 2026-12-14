@@ -3573,12 +3573,22 @@ static bool desktop_handle_event_local(input_event_t *e) {
         if ((m & MOD_CMD) && e->key == ' ') { desktop_toggle_spotlight(); return true; }
         /* ⌃Espaço troca a fonte de entrada (teclado → japonês → chinês → coreano), como no macOS */
         if ((m & MOD_CTRL) && e->key == ' ') { extern void compat_ime_cycle(int dir); compat_ime_cycle((m & MOD_ALT) ? -1 : 1); return true; }
-        /* Launchpad: F4 (como no macOS) e ⌘L. Num app do macOS o ⌘L é do app (Chrome/Safari: barra de endereço). */
+        /* Launchpad: F4 (como no macOS) e ⌘L. Num app do macOS, ou num do sistema que tem ⌘L num menu (Horizonte: barra de
+         * endereço), o ⌘L é do app. */
         {
             app_t *ka = active_app();
             extern const char *compat_app_bundle(struct app *a);
             bool mac_app = ka && compat_app_bundle(ka) && !lp_open;
-            if (e->key == KEY_F4 || ((m & MOD_CMD) && (e->key == 'l' || e->key == 'L') && !mac_app)) { desktop_toggle_launcher(); return true; }
+            /* app do sistema com ⌘L (ou ⌥⌘L...) num menu: o atalho é dele, como num app do macOS */
+            bool own_l = false;
+            if (ka && !lp_open && (m & MOD_CMD))
+                for (int i = 0; i < ka->nmenus && !own_l; i++)
+                    for (int j = 0; j < ka->menus[i].count && !own_l; j++) {
+                        const char *sc = ka->menus[i].items[j].shortcut;
+                        usize n = sc ? strlen(sc) : 0;
+                        if (n >= 4 && (sc[n - 1] == 'L' || sc[n - 1] == 'l') && !strncmp(sc + n - 4, "⌘", 3)) own_l = true;
+                    }
+            if (e->key == KEY_F4 || ((m & MOD_CMD) && (e->key == 'l' || e->key == 'L') && !mac_app && !own_l)) { desktop_toggle_launcher(); return true; }
         }
         if (lp_open) return lp_key(e);
         if (e->key == KEY_F3) { desktop_toggle_control_center(); return true; }

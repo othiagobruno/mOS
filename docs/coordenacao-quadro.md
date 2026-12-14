@@ -1,0 +1,37 @@
+# Quadro das frentes
+
+As regras estão em [coordenacao-sessoes.md](coordenacao-sessoes.md). Pegue a sua linha antes de começar e atualize quando terminar. Estados possíveis: `ativa`, `pausada`, `pronto (<hash>)`.
+
+## Frentes ativas
+
+| Sessão | Frente | Arquivos / área | Estado |
+|---|---|---|---|
+| Coordenação de sessões para main | coordenação, merges e este quadro | `docs/coordenacao-*.md`, merges na main | ativa |
+| Navegador Safari completo e funcional | navegador | *a preencher pela sessão* | ativa |
+| Compatibilidade geral com aplicativos macOS | compat geral | *a preencher pela sessão* | ativa |
+| SwiftUI implementation completion | SwiftUI | *a preencher pela sessão* | ativa |
+| Tela de settings completa | Ajustes do Sistema | *a preencher pela sessão* | ativa |
+| 20 agentes implementação pendências | pendências (`claude/pend-*`) | *a preencher pela sessão* | ativa |
+| Cobertura compatibility gaps | lacunas da cobertura do SDK | *a preencher pela sessão* | ativa |
+| Performance, conectividade, usabilidade, compatibilidade | rede e desempenho | *a preencher pela sessão* | ativa |
+| Documentação do mOS pendente | docs | *a preencher pela sessão* | ativa |
+
+## Trabalho fora da main (a migrar)
+
+Em 2026-12-13, todos os branches `claude/*` já estavam na main. O `claude/pend-integracao` entrou no `12fad1ef`. Estes worktrees antigos ainda têm mudanças **sem commit**. O dono commita no branch dele e avisa a coordenadora, que leva para a main:
+
+| Worktree | Branch | Arquivos sujos |
+|---|---|---|
+| `../mOS-openbot` | `claude/openbot-100` | 11 (kernel/proc, macho.c, syscall.h, libsystem) |
+| `../mOS-swiftui` | `claude/swiftui-completo` | 7 (SwiftUI: ShareLink, Refreshable, ContentTransitionSymbol...) |
+| `../mOS-compat` | `claude/compat-apps-terceiros` | 4 (macho.c, process.c, `tools/kernel-rapido.sh`) |
+| `../mOS-vsc` | `claude/vscode-claude` | 2 (`kernel/fs/dfs.c`, `pcache.c`) |
+| `../mOS-integracao` | `claude/pend-integracao` | `docs/rodada-pendencias-2026-12-13.md` |
+| `../mOS-build-onda1` | (detached) | docs de compat |
+| `scratchpad/hzwt` | (detached) | `kernel/apps/horizonte.c` |
+
+## Pedidos
+
+Trabalho achado que não é da sua frente: descreva aqui em uma linha, e a coordenadora distribui.
+
+- 
