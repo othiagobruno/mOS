@@ -677,14 +677,13 @@ def smoke(mos, nome, argv):
             fim = time.time() + o.timeout
             w = None
             while time.time() < fim and not w:
-                w = next((j for j in mos.janelas() if j["id"] not in antes and j["exec"] == a["exec"]
-                          and not j.get("aba_oculta") and not j.get("fechando")), None)
+                novas = [j for j in _janelas_novas(mos, antes) if not j.get("aba_oculta")]
+                # a do próprio app primeiro; senão a de outro app que ele acionou (ex.: o navegador de arquivos)
+                w = next((j for j in novas if j["exec"] == a["exec"]), None) or (novas[0] if novas else None)
                 if not w:
                     time.sleep(0.05)
-            if not w:                          # o app pode ter delegado a outro (ex.: abrir o navegador de arquivos)
-                w = next((j for j in _janelas_novas(mos, antes) if not j.get("aba_oculta")), None)
-                if w:
-                    item["delegou"] = w["exec"]
+            if w and w["exec"] != a["exec"]:
+                item["delegou"] = w["exec"]
             if not w:
                 # sem janela nenhuma: se o app já terminou sozinho (barra de ferramenta, só uma notificação), é um
                 # utilitário sem janela, não uma falha; se continua rodando sem janela, é "sem-janela"

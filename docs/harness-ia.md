@@ -237,6 +237,11 @@ fechou e reabriu a Calculadora em 0,26 s (0,02 s até a janela nova); com `--env
 `build-rapido`, 9,1 s de boot a frio e 0,14 s até a janela. O `vigiar` não foi medido num ciclo de edição real, só
 os ciclos acima chamados direto. O hook barrou `abrir-app-vm.sh` numa sessão do Claude Code, os 20 casos de
 `harness_guard_test.sh` deram o esperado, e ele recusou um build completo porque o da coordenação estava rodando.
+O `smoke` passou a aceitar a janela de outro app acionado pelo app testado (`delegou`, ex.: a Pré-Visualização sem
+documento abre o Arquivos) e a marcar `ok-sem-janela` o app que termina sozinho sem janela (a Captura de Tela só mostra
+a barra; o smoke manda `esc` depois). Nessa VM, o smoke dos 51 apps deu 49 bons em 115 s: o Instalar mOS continua
+`sem-janela`, porque fora da mídia Live ele fica rodando e só mostra uma notificação, que o canal ainda não lê, e o
+Photo Booth deu `sem-pintura` três vezes seguidas, sem nada no serial. Na fase 4 ele passava; a causa não foi apurada.
 
 **Fase 4** (2026-12-14, mesmo Mac, QEMU/TCG, kernel compilado sozinho sobre o `build/esp` de 12-13): pelo servidor MCP,
 `mos_tocar` em `9`, `×`, `9`, `=` na Calculadora achou os quatro botões pelo rótulo e o `mos_ax` seguinte leu `9×9` e
