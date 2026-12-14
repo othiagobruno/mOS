@@ -21,8 +21,10 @@ zig_link() {
     local cl=clang
     [ "$drv" = c++ ] && cl=clang++
     echo "zig_link: o zig falhou ($rc) em ${out:-?}; repetindo com o $cl do Xcode" >&2
-    if xcrun "$cl" -arch "$arch" -mmacosx-version-min=11 -w -Wl,-not_for_dyld_shared_cache "${a[@]}"; then return 0; fi
+    # o rc tem de vir do próprio xcrun: depois de um `if ...; fi` sem else que não entrou, o $? é 0 e o build seguia sem o binário
+    xcrun "$cl" -arch "$arch" -mmacosx-version-min=11 -w -Wl,-not_for_dyld_shared_cache "${a[@]}" && return 0
     rc=$?
+    [ "$rc" -ne 0 ] || rc=1
     [ -n "$out" ] && rm -f "$out"
     return $rc
 }
