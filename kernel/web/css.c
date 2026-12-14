@@ -4136,7 +4136,8 @@ static const char *const KNOWN_EXTRA[] = {
     "padding-inline-end", "inline-size", "block-size", "min-inline-size", "min-block-size", "max-inline-size",
     "max-block-size", "border-block", "border-inline", "border-start-start-radius", "border-start-end-radius",
     "border-end-start-radius", "border-end-end-radius", "inset-block-start", "inset-block-end", "inset-inline-start",
-    "inset-inline-end", "order", "flex", "flex-grow", "flex-shrink", "flex-basis", "flex-wrap", "flex-flow",
+    "inset-inline-end", "border-top-left-radius", "border-top-right-radius", "border-bottom-left-radius",
+    "border-bottom-right-radius", "order", "flex", "flex-grow", "flex-shrink", "flex-basis", "flex-wrap", "flex-flow",
     "justify-content", "align-items", "object-view-box", "zoom", "unicode-bidi", "all", "counter-reset",
     "counter-increment", "counter-set", "content", "quotes", "table-layout", "vertical-align", "dynamic-range-limit",
     "reading-flow", "ruby-position", "speak", "forced-color-adjust", "print-color-adjust", "-webkit-print-color-adjust",
@@ -4148,6 +4149,257 @@ static bool known_prop(const char *n) {
     for (u32 i = 0; i < ARRAY_LEN(INHERITED); i++) if (!strcmp(INHERITED[i], n)) return true;
     for (u32 i = 0; i < ARRAY_LEN(KNOWN_EXTRA); i++) if (!strcmp(KNOWN_EXTRA[i], n)) return true;
     return false;
+}
+
+/* ---- gramática dos valores (CSS Values 4 e as tabelas de propriedade de cada módulo) ---- */
+static bool kw_in(const char *v, const char *list) {
+    /* list: palavras separadas por '|' */
+    usize l = strlen(v);
+    for (const char *p = list; *p;) {
+        const char *q = strchr(p, '|');
+        usize n = q ? (usize)(q - p) : strlen(p);
+        if (n == l && !strncasecmp(p, v, n)) return true;
+        if (!q) break;
+        p = q + 1;
+    }
+    return false;
+}
+/* termos de nível de cima (espaços e vírgulas fora de parênteses separam); devolve quantos */
+static int vterms(const char *v, char t[][64], int max, bool *comma) {
+    int n = 0, d = 0, l = 0;
+    if (comma) *comma = false;
+    for (const char *p = v;; p++) {
+        char c = *p;
+        bool sep = !c || (d == 0 && (isspace(c) || c == ',' || c == '/'));
+        if (sep) {
+            if (l) { if (n >= max) return -1; t[n][l < 63 ? l : 63] = 0; n++; l = 0; }
+            if (c == ',' && comma) *comma = true;
+            if (c == '/' && n < max) { t[n][0] = '/'; t[n][1] = 0; n++; }
+            if (!c) break;
+            continue;
+        }
+        if (c == '(') d++; else if (c == ')') d--;
+        if (l < 63) t[n][l] = c;
+        l++;
+    }
+    return n;
+}
+static bool is_math_fn(const char *t) {
+    return !strncasecmp(t, "calc(", 5) || !strncasecmp(t, "min(", 4) || !strncasecmp(t, "max(", 4) || !strncasecmp(t, "clamp(", 6) ||
+           !strncasecmp(t, "round(", 6) || !strncasecmp(t, "mod(", 4) || !strncasecmp(t, "rem(", 4) || !strncasecmp(t, "abs(", 4) ||
+           !strncasecmp(t, "sign(", 5) || !strncasecmp(t, "-webkit-calc(", 13) || !strncasecmp(t, "var(", 4) || !strncasecmp(t, "env(", 4) ||
+           !strncasecmp(t, "anchor(", 7) || !strncasecmp(t, "anchor-size(", 12) || !strncasecmp(t, "calc-size(", 10);
+}
+/* número; *unit recebe o que vem depois */
+static bool num_tok(const char *t, const char **unit) {
+    const char *p = t;
+    if (*p == '+' || *p == '-') p++;
+    bool dig = false;
+    while (isdigit(*p)) p++, dig = true;
+    if (*p == '.') { p++; while (isdigit(*p)) p++, dig = true; }
+    if (!dig) return false;
+    if ((*p == 'e' || *p == 'E') && (isdigit(p[1]) || ((p[1] == '-' || p[1] == '+') && isdigit(p[2])))) { p += 2; while (isdigit(*p)) p++; }
+    *unit = p;
+    return true;
+}
+static const char *const LEN_UNITS = "px|em|rem|ex|rex|ch|rch|cap|rcap|ic|ric|lh|rlh|vw|vh|vi|vb|vmin|vmax|svw|svh|svi|svb|svmin|svmax|"
+                                     "lvw|lvh|lvi|lvb|lvmin|lvmax|dvw|dvh|dvi|dvb|dvmin|dvmax|cqw|cqh|cqi|cqb|cqmin|cqmax|cm|mm|q|in|pt|pc";
+enum { VT_LEN = 1, VT_PCT = 2, VT_NUM = 4, VT_INT = 8, VT_ANGLE = 16, VT_TIME = 32, VT_FR = 64, VT_NONNEG = 128 };
+static bool typed_tok(const char *t, int types) {
+    if (is_math_fn(t)) return true;
+    if ((types & VT_NONNEG) && t[0] == '-') return false;
+    const char *u;
+    if (!num_tok(t, &u)) return false;
+    if (!*u) {
+        if (types & (VT_NUM | VT_INT)) { if (types & VT_INT) { for (const char *p = t; p < u; p++) if (*p == '.' || *p == 'e' || *p == 'E') return (types & VT_NUM) != 0; } return true; }
+        /* 0 sem unidade vale como comprimento */
+        if (types & VT_LEN) { for (const char *p = t; p < u; p++) if (isdigit(*p) && *p != '0') return false; return true; }
+        return false;
+    }
+    if (*u == '%') return (types & VT_PCT) && !u[1];
+    if ((types & VT_LEN) && kw_in(u, LEN_UNITS)) return true;
+    if ((types & VT_ANGLE) && kw_in(u, "deg|rad|grad|turn")) return true;
+    if ((types & VT_TIME) && kw_in(u, "s|ms")) return true;
+    if ((types & VT_FR) && !strcasecmp(u, "fr")) return true;
+    return false;
+}
+static const char *const GLOBAL_KW = "inherit|initial|unset|revert|revert-layer";
+
+/* cada termo é uma das palavras ou um dos tipos; entre min e max termos */
+static bool terms_ok(const char *v, const char *kws, int types, int mn, int mx, bool commas) {
+    char t[16][64];
+    bool comma;
+    int n = vterms(v, t, 16, &comma);
+    if (n < mn || n > mx || (comma && !commas)) return false;
+    for (int i = 0; i < n; i++) {
+        if (t[i][0] == '/') return false;
+        if (kws && kw_in(t[i], kws)) continue;
+        if (types && typed_tok(t[i], types)) continue;
+        return false;
+    }
+    return true;
+}
+
+/* funções aceitas como termos de filter, transform e companhia */
+static bool fn_list_ok(const char *v, const char *fns) {
+    char t[16][64];
+    int n = vterms(v, t, 16, NULL);
+    if (n < 1) return false;
+    for (int i = 0; i < n; i++) {
+        char *o = strchr(t[i], '(');
+        if (!o || t[i][strlen(t[i]) - 1] != ')') return false;
+        *o = 0;
+        bool ok = kw_in(t[i], fns);
+        *o = '(';
+        if (!ok) return false;
+    }
+    return true;
+}
+
+static bool value_grammar_ok(const char *n, const char *v) {
+    static const struct { const char *p, *kw; } KW[] = {
+        {"float", "left|right|none|inline-start|inline-end"}, {"clear", "left|right|both|none|inline-start|inline-end"},
+        {"visibility", "visible|hidden|collapse"}, {"box-sizing", "content-box|border-box"},
+        {"overflow-x", "visible|hidden|clip|scroll|auto|overlay"}, {"overflow-y", "visible|hidden|clip|scroll|auto|overlay"},
+        {"flex-direction", "row|row-reverse|column|column-reverse"}, {"flex-wrap", "nowrap|wrap|wrap-reverse"},
+        {"text-align", "start|end|left|right|center|justify|match-parent|-webkit-center|-webkit-left|-webkit-right"},
+        {"text-transform", "none|capitalize|uppercase|lowercase|full-width|full-size-kana|math-auto"},
+        {"font-style", "normal|italic|oblique"}, {"white-space", "normal|pre|nowrap|pre-wrap|pre-line|break-spaces"},
+        {"word-break", "normal|break-all|keep-all|break-word|auto-phrase"}, {"overflow-wrap", "normal|break-word|anywhere"},
+        {"pointer-events", "auto|none|visiblepainted|visiblefill|visiblestroke|visible|painted|fill|stroke|all|bounding-box"},
+        {"user-select", "auto|text|none|all|contain"}, {"-webkit-user-select", "auto|text|none|all|contain"},
+        {"resize", "none|both|horizontal|vertical|block|inline"}, {"object-fit", "fill|contain|cover|none|scale-down"},
+        {"isolation", "auto|isolate"}, {"backface-visibility", "visible|hidden"}, {"transform-style", "flat|preserve-3d"},
+        {"table-layout", "auto|fixed"}, {"border-collapse", "collapse|separate"}, {"list-style-position", "inside|outside"},
+        {"writing-mode", "horizontal-tb|vertical-rl|vertical-lr|sideways-rl|sideways-lr"},
+        {"content-visibility", "visible|auto|hidden"}, {"container-type", "normal|size|inline-size|scroll-state"},
+        {"scroll-behavior", "auto|smooth"}, {"text-wrap-mode", "wrap|nowrap"},
+        {"text-wrap", "wrap|nowrap|balance|stable|pretty|auto"}, {"text-wrap-style", "auto|balance|stable|pretty"},
+        {"white-space-collapse", "collapse|preserve|preserve-breaks|preserve-spaces|break-spaces"},
+        {"field-sizing", "content|fixed"}, {"interpolate-size", "numeric-only|allow-keywords"},
+        {"appearance", "none|auto|menulist-button|textfield|button|checkbox|radio|listbox|menulist|meter|progress-bar|searchfield|textarea|push-button|square-button|slider-horizontal|base-select"},
+        {"-webkit-appearance", "none|auto|menulist-button|textfield|button|checkbox|radio|listbox|menulist|meter|progress-bar|searchfield|textarea|push-button|square-button|slider-horizontal"},
+        {"mix-blend-mode", "normal|multiply|screen|overlay|darken|lighten|color-dodge|color-burn|hard-light|soft-light|difference|exclusion|hue|saturation|color|luminosity|plus-darker|plus-lighter"},
+        {"direction", "ltr|rtl"}, {"unicode-bidi", "normal|embed|isolate|bidi-override|isolate-override|plaintext"},
+        {"text-overflow", "clip|ellipsis"}, {"empty-cells", "show|hide"}, {"caption-side", "top|bottom"},
+        {"image-rendering", "auto|smooth|high-quality|crisp-edges|pixelated|-webkit-optimize-contrast"},
+        {"break-inside", "auto|avoid|avoid-page|avoid-column|avoid-region"}, {"hyphens", "none|manual|auto"},
+        {"font-kerning", "auto|normal|none"}, {"font-optical-sizing", "auto|none"}, {"print-color-adjust", "economy|exact"},
+        {"-webkit-print-color-adjust", "economy|exact"}, {"forced-color-adjust", "auto|none|preserve-parent-color"},
+        {"scrollbar-width", "auto|thin|none"}, {"scrollbar-gutter", "auto|stable|both-edges"}, {"overflow-anchor", "auto|none"},
+        {"overscroll-behavior-x", "auto|contain|none"}, {"overscroll-behavior-y", "auto|contain|none"},
+        {"-webkit-box-orient", "horizontal|vertical|inline-axis|block-axis"},
+        {"text-decoration-style", "solid|double|dotted|dashed|wavy"}, {"text-rendering", "auto|optimizespeed|optimizelegibility|geometricprecision"},
+        {"-webkit-font-smoothing", "auto|none|antialiased|subpixel-antialiased"}, {"text-orientation", "mixed|upright|sideways|sideways-right"},
+        {"mask-mode", "alpha|luminance|match-source"}, {"transform-box", "content-box|border-box|fill-box|stroke-box|view-box"},
+        {"text-decoration-skip-ink", "auto|none|all"}, {"line-break", "auto|loose|normal|strict|anywhere"},
+    };
+    if (kw_in(v, GLOBAL_KW)) return true;
+    for (u32 i = 0; i < ARRAY_LEN(KW); i++) if (!strcmp(n, KW[i].p)) return terms_ok(v, KW[i].kw, 0, 1, 1, false);
+    /* listas de palavras (vários termos) */
+    if (!strcmp(n, "overflow")) return terms_ok(v, "visible|hidden|clip|scroll|auto|overlay", 0, 1, 2, false);
+    if (!strcmp(n, "overscroll-behavior")) return terms_ok(v, "auto|contain|none", 0, 1, 2, false);
+    if (!strcmp(n, "touch-action")) return terms_ok(v, "auto|none|manipulation|pan-x|pan-y|pan-left|pan-right|pan-up|pan-down|pinch-zoom", 0, 1, 4, false);
+    if (!strcmp(n, "justify-content") || !strcmp(n, "align-content"))
+        return terms_ok(v, "normal|start|end|center|flex-start|flex-end|left|right|space-between|space-around|space-evenly|stretch|safe|unsafe|baseline|first|last", 0, 1, 2, false);
+    if (!strcmp(n, "align-items") || !strcmp(n, "align-self") || !strcmp(n, "justify-items") || !strcmp(n, "justify-self"))
+        return terms_ok(v, "auto|normal|stretch|baseline|first|last|center|start|end|self-start|self-end|flex-start|flex-end|left|right|safe|unsafe|legacy|anchor-center", 0, 1, 2, false);
+    if (!strcmp(n, "place-items") || !strcmp(n, "place-content") || !strcmp(n, "place-self"))
+        return terms_ok(v, "auto|normal|stretch|baseline|first|last|center|start|end|self-start|self-end|flex-start|flex-end|left|right|safe|unsafe|space-between|space-around|space-evenly", 0, 1, 4, false);
+    if (!strcmp(n, "container-name") || !strcmp(n, "anchor-name") || !strcmp(n, "view-transition-name")) return terms_ok(v, NULL, 0, 0, 0, false) || !strchr(v, '(');
+    /* comprimentos */
+    static const char *const LEN_AUTO[] = { "width", "height", "inline-size", "block-size", "top", "right", "bottom", "left",
+                                            "inset-block-start", "inset-block-end", "inset-inline-start", "inset-inline-end",
+                                            "margin-top", "margin-right", "margin-bottom", "margin-left", "margin-block-start",
+                                            "margin-block-end", "margin-inline-start", "margin-inline-end", "flex-basis" };
+    for (u32 i = 0; i < ARRAY_LEN(LEN_AUTO); i++) if (!strcmp(n, LEN_AUTO[i]))
+        return terms_ok(v, !strcmp(n, "flex-basis") ? "auto|content|max-content|min-content|fit-content" :
+                           (n[0] == 'w' || n[0] == 'h' || strstr(n, "-size")) ? "auto|max-content|min-content|fit-content|stretch|-webkit-fill-available|-webkit-fit-content|-webkit-max-content|-webkit-min-content" : "auto",
+                        VT_LEN | VT_PCT | ((n[0] == 'w' || n[0] == 'h' || strstr(n, "-size") || !strcmp(n, "flex-basis")) ? VT_NONNEG : 0), 1, 1, false);
+    if (!strcmp(n, "min-width") || !strcmp(n, "min-height") || !strcmp(n, "min-inline-size") || !strcmp(n, "min-block-size"))
+        return terms_ok(v, "auto|max-content|min-content|fit-content|stretch|-webkit-fill-available", VT_LEN | VT_PCT | VT_NONNEG, 1, 1, false);
+    if (!strcmp(n, "max-width") || !strcmp(n, "max-height") || !strcmp(n, "max-inline-size") || !strcmp(n, "max-block-size"))
+        return terms_ok(v, "none|max-content|min-content|fit-content|stretch|-webkit-fill-available", VT_LEN | VT_PCT | VT_NONNEG, 1, 1, false);
+    if (!strcmp(n, "margin") || !strcmp(n, "inset")) return terms_ok(v, "auto", VT_LEN | VT_PCT, 1, 4, false);
+    if (!strcmp(n, "margin-block") || !strcmp(n, "margin-inline") || !strcmp(n, "inset-block") || !strcmp(n, "inset-inline"))
+        return terms_ok(v, "auto", VT_LEN | VT_PCT, 1, 2, false);
+    if (!strncmp(n, "padding", 7)) return terms_ok(v, NULL, VT_LEN | VT_PCT | VT_NONNEG, 1, !strcmp(n, "padding") ? 4 : strchr(n + 8, '-') || !n[7] ? 1 : (!strcmp(n, "padding-block") || !strcmp(n, "padding-inline")) ? 2 : 1, false);
+    if (!strcmp(n, "gap") || !strcmp(n, "grid-gap")) return terms_ok(v, "normal", VT_LEN | VT_PCT | VT_NONNEG, 1, 2, false);
+    if (!strcmp(n, "row-gap") || !strcmp(n, "column-gap")) return terms_ok(v, "normal", VT_LEN | VT_PCT | VT_NONNEG, 1, 1, false);
+    if (!strcmp(n, "font-size")) return terms_ok(v, "xx-small|x-small|small|medium|large|x-large|xx-large|xxx-large|larger|smaller|math", VT_LEN | VT_PCT | VT_NONNEG, 1, 1, false);
+    if (!strcmp(n, "line-height")) return terms_ok(v, "normal", VT_LEN | VT_PCT | VT_NUM | VT_NONNEG, 1, 1, false);
+    if (!strcmp(n, "letter-spacing") || !strcmp(n, "word-spacing")) return terms_ok(v, "normal", VT_LEN | VT_PCT, 1, 1, false);
+    if (!strcmp(n, "text-indent")) return terms_ok(v, "hanging|each-line", VT_LEN | VT_PCT, 1, 3, false);
+    if (!strcmp(n, "outline-offset") || !strcmp(n, "text-underline-offset") || !strcmp(n, "shape-margin"))
+        return terms_ok(v, "auto", VT_LEN | VT_PCT, 1, 1, false);
+    if (strstr(n, "-width") && strstr(n, "border")) return terms_ok(v, "thin|medium|thick", VT_LEN | VT_NONNEG, 1, !strcmp(n, "border-width") ? 4 : 1, false);
+    if (!strcmp(n, "outline-width") || !strcmp(n, "column-rule-width")) return terms_ok(v, "thin|medium|thick", VT_LEN | VT_NONNEG, 1, 1, false);
+    if (strstr(n, "radius")) {
+        char t[16][64];
+        int k = vterms(v, t, 16, NULL), slash = 0, run = 0;
+        if (k < 1) return false;
+        for (int i = 0; i < k; i++) {
+            if (t[i][0] == '/') { if (slash++ || !run) return false; run = 0; continue; }
+            if (!typed_tok(t[i], VT_LEN | VT_PCT) || t[i][0] == '-') return false;
+            if (++run > (!strcmp(n, "border-radius") ? 4 : 2)) return false;
+        }
+        return run > 0;
+    }
+    /* números */
+    if (!strcmp(n, "opacity") || !strcmp(n, "fill-opacity") || !strcmp(n, "stroke-opacity") || !strcmp(n, "stop-opacity") || !strcmp(n, "flood-opacity"))
+        return terms_ok(v, NULL, VT_NUM | VT_PCT, 1, 1, false);
+    if (!strcmp(n, "z-index")) return terms_ok(v, "auto", VT_INT, 1, 1, false);
+    if (!strcmp(n, "order")) return terms_ok(v, NULL, VT_INT, 1, 1, false);
+    if (!strcmp(n, "flex-grow") || !strcmp(n, "flex-shrink")) return terms_ok(v, NULL, VT_NUM, 1, 1, false) && v[0] != '-';
+    if (!strcmp(n, "flex")) return terms_ok(v, "none|auto|content|max-content|min-content|fit-content", VT_NUM | VT_LEN | VT_PCT, 1, 3, false);
+    if (!strcmp(n, "tab-size")) return terms_ok(v, NULL, VT_NUM | VT_LEN, 1, 1, false);
+    if (!strcmp(n, "-webkit-line-clamp") || !strcmp(n, "column-count")) return terms_ok(v, "none|auto", VT_INT, 1, 1, false);
+    if (!strcmp(n, "font-weight")) return terms_ok(v, "normal|bold|bolder|lighter", VT_NUM, 1, 1, false);
+    if (!strcmp(n, "aspect-ratio")) {
+        char t[16][64];
+        int k = vterms(v, t, 16, NULL), nums = 0, autos = 0, slash = 0;
+        for (int i = 0; i < k; i++) {
+            if (t[i][0] == '/') { if (slash++ || nums != 1) return false; continue; }
+            if (!strcasecmp(t[i], "auto")) { autos++; continue; }
+            if (!typed_tok(t[i], VT_NUM) || t[i][0] == '-') return false;
+            nums++;
+        }
+        return k > 0 && autos <= 1 && nums <= 2 && (!slash || nums == 2);
+    }
+    /* tempos e ângulos */
+    if (!strcmp(n, "transition-duration") || !strcmp(n, "transition-delay") || !strcmp(n, "animation-duration") || !strcmp(n, "animation-delay"))
+        return terms_ok(v, !strcmp(n, "animation-duration") ? "auto" : NULL, VT_TIME, 1, 16, true);
+    if (!strcmp(n, "rotate")) return terms_ok(v, "none|x|y|z", VT_ANGLE | VT_NUM, 1, 4, false);
+    if (!strcmp(n, "scale")) return terms_ok(v, "none", VT_NUM | VT_PCT, 1, 3, false);
+    if (!strcmp(n, "translate")) return terms_ok(v, "none", VT_LEN | VT_PCT, 1, 3, false);
+    /* listas de funções */
+    if (!strcmp(n, "filter") || !strcmp(n, "backdrop-filter") || !strcmp(n, "-webkit-backdrop-filter"))
+        return !strcasecmp(v, "none") || !strncasecmp(v, "url(", 4) ||
+               fn_list_ok(v, "blur|brightness|contrast|drop-shadow|grayscale|hue-rotate|invert|opacity|saturate|sepia|url");
+    if (!strcmp(n, "transform"))
+        return !strcasecmp(v, "none") ||
+               fn_list_ok(v, "matrix|matrix3d|translate|translate3d|translatex|translatey|translatez|scale|scale3d|scalex|scaley|scalez|"
+                             "rotate|rotate3d|rotatex|rotatey|rotatez|skew|skewx|skewy|perspective");
+    if (!strcmp(n, "clip-path"))
+        return !strcasecmp(v, "none") || !strncasecmp(v, "url(", 4) ||
+               fn_list_ok(v, "inset|circle|ellipse|polygon|path|rect|xywh|shape") ||
+               terms_ok(v, "margin-box|border-box|padding-box|content-box|fill-box|stroke-box|view-box", 0, 1, 1, false);
+    /* grid: trilhas */
+    if (!strcmp(n, "grid-template-columns") || !strcmp(n, "grid-template-rows") || !strcmp(n, "grid-auto-columns") || !strcmp(n, "grid-auto-rows")) {
+        if (!strcasecmp(v, "none") || !strcasecmp(v, "subgrid") || !strcasecmp(v, "masonry")) return !strncmp(n, "grid-template", 13);
+        char t[16][64];
+        int k = vterms(v, t, 16, NULL);
+        if (k < 1) return false;
+        for (int i = 0; i < k; i++) {
+            if (t[i][0] == '[' || !strncasecmp(t[i], "repeat(", 7) || !strncasecmp(t[i], "minmax(", 7) || !strncasecmp(t[i], "fit-content(", 12)) continue;
+            if (kw_in(t[i], "auto|min-content|max-content")) continue;
+            if (typed_tok(t[i], VT_LEN | VT_PCT | VT_FR)) continue;
+            return false;
+        }
+        return true;
+    }
+    if (!strcmp(n, "grid-auto-flow")) return terms_ok(v, "row|column|dense", 0, 1, 2, false);
+    return true;
 }
 
 /* a declaração "nome: valor" é aceita? (propriedade conhecida; cores precisam ser cores) */
@@ -4174,6 +4426,7 @@ bool css_supports_decl(const char *name, int nl, const char *val, int vl) {
     bool colorp = !strcmp(n, "color") || !strcmp(n, "fill") || !strcmp(n, "stroke") || (L > 6 && !strcmp(n + L - 6, "-color"));
     if (colorp) {
         u32 c;
+        if (!strcasecmp(v, "auto") && (!strcmp(n, "accent-color") || !strcmp(n, "caret-color") || !strcmp(n, "scrollbar-color"))) return true;
         return !strcasecmp(v, "currentcolor") || !strcasecmp(v, "transparent") || css_color(v, &c);
     }
     if (!strcmp(n, "display")) {
@@ -4190,7 +4443,8 @@ bool css_supports_decl(const char *name, int nl, const char *val, int vl) {
     /* parênteses equilibrados */
     int d = 0;
     for (const char *p = v; *p; p++) { if (*p == '(') d++; else if (*p == ')' && --d < 0) return false; }
-    return d == 0;
+    if (d) return false;
+    return value_grammar_ok(n, v);
 }
 
 static const char *sup_ws(const char *p, const char *e) { while (p < e && isspace(*p)) p++; return p; }
