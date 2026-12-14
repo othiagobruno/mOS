@@ -1,0 +1,6 @@
+// mOS — módulo clang subjacente do overlay Swift do Spatial (libswiftSpatial.dylib): os tipos SP* do SDK, com os
+// mesmos layouts e nomes Swift. tools/build-swift-overlays-sdk.sh passa esta pasta com -I.
+module Spatial [system] [extern_c] {
+    header "Spatial_mos.h"
+    export *
+}

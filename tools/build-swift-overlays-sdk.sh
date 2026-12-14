@@ -7,7 +7,7 @@
 # Precisa ter rodado: tools/build-libswift-real.sh (runtime e overlays base) e tools/build-swift-foundation-objc.sh
 # (o Foundation; só os módulos que o importam esperam por ele).
 # Saída, como no SDK da Apple (o dono do símbolo no .tbd):
-#   /usr/lib/swift/libswift{CoreAudio,CoreLocation,AVFoundation,Network}.dylib
+#   /usr/lib/swift/libswift{CoreAudio,CoreLocation,AVFoundation,Network,Accelerate,Spatial}.dylib
 #   /System/Library/Frameworks/{CoreMedia,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation,RealityKit,Vision,GroupActivities,ActivityKit}.framework/Versions/A/<Fw>
 # Um binário de framework no disco só entra na árvore se o carregador (kernel/compat/macho.c,
 # framework_has_libsystem_fallback) completa com o libSystem os símbolos C/ObjC que ele não tem; sem isso o app
@@ -162,6 +162,22 @@ vazio="$out/sdk-overlay-vazio.swift"
 if want CoreAudio; then
     mapfile -t f < <(swift_of CoreAudio)
     build_mod CoreAudio -- -import-underlying-module -- "${f[@]}" && link_lib libswiftCoreAudio "$out/CoreAudio.o"
+fi
+
+# ---- Accelerate: o overlay aberto do Swift 5.2.5 (vDSP, vForce, quadratura e o núcleo do vImage, Apache 2.0, em
+# .tools/swift-overlays-525 como o do simd; tools/fetch-swift-toolchain.sh) mais o do mOS (DFT, extensões novas).
+# libswiftAccelerate no /usr/lib/swift; sem as fontes 5.2.5, só o do mOS
+if want Accelerate; then
+    a525="$root/.tools/swift-overlays-525/stdlib/public/Darwin/Accelerate"
+    mapfile -t f < <({ [ -d "$a525" ] && ls "$a525"/{Accelerate,AccelerateBuffer,Quadrature,vForce_Operations,vImage_Error,vImage_Options}.swift "$a525"/vDSP_*.swift; swift_of Accelerate; })
+    build_mod Accelerate -- -import-underlying-module -- "${f[@]}" && link_lib libswiftAccelerate "$out/Accelerate.o"
+fi
+
+# ---- Spatial: Point3D, Rotation3D, Pose3D, transformações afim/projetiva (Double e Float) sobre o simd. Substitui
+# o módulo vazio do build-libswift-real.sh, como o CoreAudio
+if want Spatial; then
+    mapfile -t f < <(swift_of Spatial)
+    build_mod Spatial -- -import-underlying-module -Xcc -D__CLANG_TGMATH_H -- "${f[@]}" && link_lib libswiftSpatial "$out/Spatial.o"
 fi
 
 # ---- CoreMedia: CMTime e CMTimeRange (o overlay mora no binário do framework)
