@@ -114,3 +114,31 @@ O que foi medido na `main` (`6d5ccf43`, `build/frentes/pend`):
   o histórico.
 - **Mudança de comportamento:** o `SecCodeCheckValidity` agora confere a assinatura de verdade. Requisitos com
   `anchor apple` ou Developer ID reprovam, como está no doc de serviços.
+
+## Rodada 3 (14 dez. 2026): mais 8 frentes na `main`
+
+| Frente | Doc | Entrou | Teste (host macOS 27.2) |
+|---|---|---|---|
+| Foundation Swift | [foundation-plano](foundation-plano.md) | `#Predicate` com a conversão para NSPredicate/NSExpression, KVO do Swift (`observe`, will/didChange, `changes(for:)`) | `fdn_predconv_hosttest`: 33/33 iguais à Apple; cliente de teste com 85/85 imports do Foundation definidos (antes faltavam 27) |
+| runtime C | [runtime-c-cxx](runtime-c-cxx.md) | `wprintf`/`swprintf` e E/S larga (`libc_wprintf.c`, `libc_wstdio.c`), `setlocale` de verdade (`libc_locale.c`) | `wprintf_hosttest` 200078/200078 e `wstdio_hosttest` 400047/400047 contra a libc do macOS |
+| libSystem | [libsys-pendencias](libsys-pendencias.md) | API nativa do libedit (`libedit_mos.c`: `history`, `el_*`) | saída igual à do `-ledit` do sistema, também com ASan/UBSan |
+| núcleo | [nucleo-plano](nucleo-plano.md) | `kmalloc` recusa pedidos acima de 1 TiB; `kcalloc` detecta o estouro de `n*sz` | `kheap_host` 30/30 (com o `memory.c` antigo, SIGSEGV) |
+| plataforma | [plataforma-amd](plataforma-amd.md) | USB MSC com vários LUNs e poll de mídia removível, CMOS com lixo no RTC | `usb_host` 61 ok; `rtc_host` 100 ok |
+| Wi-Fi | [rede-hardware](rede-hardware.md) | WPA3-SAE (H2E, anti-clogging), PSK-SHA256, descritor v0 com AES-CMAC | `ieee80211_host` 123/123, com os vetores do 802.11 M.6.4 e da RFC 4493 |
+| portes | [pkg-instalador](pkg-instalador.md) | regex, `new`, protótipos e `instanceof` no JavaScript da Distribution (`minire.c`, `minijs.c`) | `minijs_test` 190 ok (esperado tirado do JavaScriptCore); `installer_test` 49 ok |
+| segurança 2 | [servicos-seguranca-plano](servicos-seguranca-plano.md) | requisitos de assinatura avaliados com a cadeia do próprio binário (`anchor apple`, Developer ID, `certificate leaf[...]`) e a linguagem completa | `secreqtest` 193/193, com os mesmos bytes do `csreq -b` |
+
+O que foi medido na `main` (`19a48cc0`, `build/frentes/pend`):
+- **Símbolos repetidos:** os 790 `.c` do libSystem compilados um a um e `llvm-nm` em todos. Nenhum símbolo repetido.
+- **Arquivos de outras frentes:** nenhum commit da rodada mexeu em `kernel/dev/uvc.c`, `serial.c` ou `input.c`.
+- **Build completo:** a primeira tentativa caiu no overlay Foundation (`cannot find type 'NSDateInterval'`). A causa
+  foi o `2f6b6e6f`, que entrou no meio do build. Com a `main` já atualizada, o overlay compilou sozinho, e o build
+  completo seguinte terminou com `exit=0`. O `verificar-imagem-apps` deu ok, e o `verificar-imagem-arm64` deu 106
+  bibliotecas e 0 problemas.
+- **VM pelo harness** (`tools/mosctl.py`, QEMU/TCG, snapshot): `smoke` com 51 apps do sistema, 48 abriram janela.
+  Pré-Visualização, Instalar mOS e Captura de Tela não abriram janela no prazo; a causa não foi investigada. O serial
+  não teve linha de appguard, pânico nem SIGSEGV.
+- **Não rodou:** o KVO Swift, o libedit, o locale e os requisitos de assinatura dentro da VM ou num app de terceiros;
+  o overlay arm64 com o `#Predicate`.
+- **Commits de outras sessões:** de novo, a maior parte do código entrou por commits amplos do Cursor (`926efd6e`,
+  `2ba7e777`, `db20356c`, `e0d487f3`), com mensagens de outras áreas. O estado final está certo na `main`.
