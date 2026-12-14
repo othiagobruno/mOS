@@ -16,8 +16,8 @@ extension OSLogType {
 }
 
 extension OS_os_log {
-    public static var `default`: OSLog { unsafeBitCast(_mos_os_log_default(), to: OSLog.self) }
-    public static var disabled: OSLog { unsafeBitCast(_mos_os_log_disabled(), to: OSLog.self) }
+    public static let `default`: OSLog = unsafeBitCast(_mos_os_log_default(), to: OSLog.self)
+    public static let disabled: OSLog = unsafeBitCast(_mos_os_log_disabled(), to: OSLog.self)
 }
 
 /// OSLog(subsystem:category:) do SDK; aqui uma função, porque a classe só existe para o runtime
@@ -262,7 +262,7 @@ public class OSSignpostIntervalState: Codable, @unchecked Sendable {
         signpostID == id && _open.withLockUnchecked { $0 } == isOpen
     }
     /// fecha; devolve se estava aberto
-    func _consume() -> Bool { _open.withLockUnchecked { o in let was = o; o = false; return was } }
+    @usableFromInline func _consume() -> Bool { _open.withLockUnchecked { o in let was = o; o = false; return was } }
     enum CodingKeys: String, CodingKey { case id, isOpen }
     public required init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
@@ -299,39 +299,44 @@ public struct OSSignposter: @unchecked Sendable {
     public func emitEvent(_ name: StaticString, id: OSSignpostID = .exclusive) {
         _mosSignpost(.event, nil, logHandle, name, id, "")
     }
+    @_transparent @_optimize(none) @_semantics("constant_evaluable")
     public func emitEvent(_ name: StaticString, id: OSSignpostID = .exclusive, _ message: OSLogMessage) {
-        _mosSignpost(.event, nil, logHandle, name, id, message._text)
+        osSignpostInternal(.event, logHandle, name, id, message)
     }
     public func beginInterval(_ name: StaticString, id: OSSignpostID = .exclusive) -> OSSignpostIntervalState {
         _mosSignpost(.begin, nil, logHandle, name, id, "")
         return .beginState(id: id)
     }
+    @_transparent @_optimize(none) @_semantics("constant_evaluable")
     public func beginInterval(_ name: StaticString, id: OSSignpostID = .exclusive, _ message: OSLogMessage) -> OSSignpostIntervalState {
-        _mosSignpost(.begin, nil, logHandle, name, id, message._text)
+        osSignpostInternal(.begin, logHandle, name, id, message)
         return .beginState(id: id)
     }
     public func beginAnimationInterval(_ name: StaticString, id: OSSignpostID = .exclusive) -> OSSignpostIntervalState {
         _mosSignpost(.begin, nil, logHandle, name, id, "isAnimation=YES")
         return .beginState(id: id)
     }
+    @_transparent @_optimize(none) @_semantics("constant_evaluable")
     public func beginAnimationInterval(_ name: StaticString, id: OSSignpostID = .exclusive,
                                        _ message: OSLogMessage) -> OSSignpostIntervalState {
-        _mosSignpost(.begin, nil, logHandle, name, id, message._text + " isAnimation=YES")
+        osSignpostInternal(.begin, logHandle, name, id, message, suffix: " isAnimation=YES")
         return .beginState(id: id)
     }
     public func endInterval(_ name: StaticString, _ state: OSSignpostIntervalState) {
         guard state._consume() else { return }
         _mosSignpost(.end, nil, logHandle, name, state.signpostID, "")
     }
+    @_transparent @_optimize(none) @_semantics("constant_evaluable")
     public func endInterval(_ name: StaticString, _ state: OSSignpostIntervalState, _ message: OSLogMessage) {
         guard state._consume() else { return }
-        _mosSignpost(.end, nil, logHandle, name, state.signpostID, message._text)
+        osSignpostInternal(.end, logHandle, name, state.signpostID, message)
     }
     public func withIntervalSignpost<T>(_ name: StaticString, id: OSSignpostID = .exclusive, around task: () throws -> T) rethrows -> T {
         let st = beginInterval(name, id: id)
         defer { endInterval(name, st) }
         return try task()
     }
+    @_transparent @_optimize(none) @_semantics("constant_evaluable")
     public func withIntervalSignpost<T>(_ name: StaticString, id: OSSignpostID = .exclusive, _ message: OSLogMessage,
                                         around task: () throws -> T) rethrows -> T {
         let st = beginInterval(name, id: id, message)

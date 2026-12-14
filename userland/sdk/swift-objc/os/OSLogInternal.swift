@@ -42,13 +42,56 @@ internal func osLogInternal(_ message: OSLogMessage, log logObject: OSLog, type 
     bufferMemory.deallocate()
 }
 
-/// os_log(_:log:_:) com OSLogMessage (macOS 11): o mesmo caminho do Logger.
-@_transparent
-@_optimize(none)
-@_semantics("oslog.requires_constant_arguments")
+/// os_log com OSLogMessage (macOS 11): o mesmo caminho do Logger.
+@_disfavoredOverload @_transparent @_optimize(none) @_semantics("oslog.requires_constant_arguments") @_alwaysEmitIntoClient
+public func os_log(_ message: OSLogMessage) {
+    osLogInternal(message, log: .default, type: .default)
+}
+
+@_disfavoredOverload @_transparent @_optimize(none) @_semantics("oslog.log_with_level")
 public func os_log(_ logLevel: OSLogType = .default, log logObject: OSLog = .default, _ message: OSLogMessage) {
     osLogInternal(message, log: logObject, type: logLevel)
 }
 
-/// Quantos argumentos uma mensagem de log aceita (limite do formato do log unificado).
-public var maxOSLogArgumentCount: UInt8 { return 48 }
+/// Um signpost com OSLogMessage (OSSignposter): o mesmo buffer do log, entregue ao _os_signpost_emit_with_name_impl.
+/// O sufixo (" isAnimation=YES" do beginAnimationInterval) entra no formato, que segue constante.
+@_transparent
+@_alwaysEmitIntoClient
+@_optimize(none)
+internal func osSignpostInternal(_ type: os_signpost_type_t, _ logObject: OSLog, _ name: StaticString,
+                                 _ id: OSSignpostID, _ message: OSLogMessage, suffix: String = "") {
+    let formatString = message.interpolation.formatString + suffix
+    let preamble = message.interpolation.preamble
+    let argumentCount = message.interpolation.argumentCount
+    let bufferSize = message.bufferSize
+    let objectCount = message.interpolation.objectArgumentCount
+    let stringCount = message.interpolation.stringArgumentCount
+    let uint32bufferSize = UInt32(bufferSize)
+    let argumentClosures = message.interpolation.arguments.argumentClosures
+    let formatStringPointer = _getGlobalStringTablePointer(formatString)
+
+    guard os_signpost_enabled(logObject) else { return }
+
+    let bufferMemory = UnsafeMutablePointer<UInt8>.allocate(capacity: bufferSize)
+    let objectArguments = createStorage(capacity: objectCount, type: NSObject.self)
+    let stringArgumentOwners = createStorage(capacity: stringCount, type: Any.self)
+
+    var currentBufferPosition = bufferMemory
+    var objectArgumentsPosition = objectArguments
+    var stringArgumentOwnersPosition = stringArgumentOwners
+    serialize(preamble, at: &currentBufferPosition)
+    serialize(argumentCount, at: &currentBufferPosition)
+    argumentClosures.forEach {
+        $0(&currentBufferPosition, &objectArgumentsPosition, &stringArgumentOwnersPosition)
+    }
+
+    name.withUTF8Buffer { nb in
+        _os_signpost_emit_with_name_impl(UnsafeMutableRawPointer(mutating: #dsohandle), logObject, type, id.rawValue,
+                                         UnsafeRawPointer(nb.baseAddress!).assumingMemoryBound(to: CChar.self),
+                                         formatStringPointer, bufferMemory, uint32bufferSize)
+    }
+
+    destroyStorage(objectArguments, count: objectCount)
+    destroyStorage(stringArgumentOwners, count: stringCount)
+    bufferMemory.deallocate()
+}

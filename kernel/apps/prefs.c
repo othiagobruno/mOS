@@ -12,6 +12,7 @@
 #include "crypto.h"
 #include "launchsvc.h"
 #include "update.h"
+#include "ajustes.h"
 
 extern int g_kbd_layout;
 #include "i18n.h"
@@ -656,11 +657,23 @@ static void paint_som(void) {
 /* ================================================================== Geral */
 static void paint_geral(void) {
     hero(P_GERAL, "Gerencie a configuração geral do mOS, atualizações, armazenamento e mais.", NULL, 0);
-    static const int a[] = {P_SOBRE, P_UPDATE, P_STORAGE}, b[] = {P_DATA, P_IDIOMA, P_LOGIN, P_STARTUP};
-    rect_t g = group(3);
-    for (int i = 0; i < 3; i++) if (icon_row(UI_ID + 3000 * (i + 1), g, i, pane_icon_cb, (void *)(uptr)a[i], pane_names[a[i]], NULL, true)) go(a[i], true);
-    rect_t g2 = group(4);
-    for (int i = 0; i < 4; i++) if (icon_row(UI_ID + 3000 * (i + 1), g2, i, pane_icon_cb, (void *)(uptr)b[i], pane_names[b[i]], NULL, true)) go(b[i], true);
+    /* grupos na ordem do Geral do Mac */
+    static const int grupos[][5] = {
+        {P_SOBRE, P_UPDATE, P_STORAGE, -1},
+        {P_AIRDROP, -1},
+        {P_DATA, P_IDIOMA, P_LOGIN, P_COMPART, -1},
+        {P_STARTUP, P_TIMEMACHINE, -1},
+        {P_GERENC, P_REDEFINIR, -1},
+    };
+    for (u32 k = 0; k < ARRAY_LEN(grupos); k++) {
+        int n = 0;
+        while (grupos[k][n] >= 0) n++;
+        rect_t g = group(n);
+        for (int i = 0; i < n; i++) {
+            int q = grupos[k][i];
+            if (icon_row(UI_ID + 1000 * (int)k + 100 * (i + 1), g, i, pane_icon_cb, (void *)(uptr)q, pane_names[q], NULL, true)) go(q, true);
+        }
+    }
 }
 
 static void paint_sobre(void) {
@@ -678,7 +691,8 @@ static void paint_sobre(void) {
     fmt_bytes(pmm_total_pages() * 4096ull, mem, sizeof mem);
     snprintf(cores, sizeof cores, "%d", smp_cpu_count());
     snprintf(gpu, sizeof gpu, "UEFI GOP · %u × %u", g_boot->fb.width, g_boot->fb.height);
-    snprintf(user, sizeof user, "Computador de %s", account_fullname());
+    if (g_aj.nome_pc[0]) snprintf(user, sizeof user, "%s", g_aj.nome_pc);   /* Geral > Compartilhamento */
+    else snprintf(user, sizeof user, "Computador de %s", account_fullname());
     const char *lab[] = {"Nome", "Processador", "Núcleos", "Memória", "Gráficos", "Kernel"};
     const char *val[] = {user, *b ? b : vendor, cores, mem, gpu, "Núcleo (x86_64, UEFI)"};
     rect_t gi = group(6);
@@ -1702,13 +1716,16 @@ static void paint_users(void) {
     Y += 30;
 }
 
-/* ================================================================== barra lateral */
-static const int sb_groups[][6] = {
-    {P_WIFI, P_BT, P_REDE, -1},
-    {P_NOTIF, P_SOM, -1},
-    {P_GERAL, P_APAR, P_MESA, P_MONITOR, P_WALL, -1},
-    {P_PRIV, P_USERS, -1},
-    {P_TECLADO, -1},
+#include "prefs_mais.inc"   /* VPN, Foco, Tempo de Uso, Acessibilidade, Central de Controle, Busca, Bateria... */
+
+/* ================================================================== barra lateral (na ordem do Mac) */
+static const int sb_groups[][10] = {
+    {P_WIFI, P_BT, P_REDE, P_VPN, -1},
+    {P_NOTIF, P_SOM, P_FOCO, P_TEMPOUSO, -1},
+    {P_GERAL, P_ACESS, P_APAR, P_CC, P_MESA, P_MONITOR, P_BUSCA, P_WALL, -1},
+    {P_BATERIA, P_BLOQ, P_PRIV, P_SENHA, P_USERS, -1},
+    {P_CONTAS, -1},
+    {P_TECLADO, P_MOUSE, P_TRACKPAD, P_IMPRESSORAS, -1},
 };
 
 static bool sb_item(ui_t *u, int id, rect_t r, int p, bool selected) {
@@ -1812,6 +1829,24 @@ static void paint(window_t *w, ui_t *u) {
     case P_IDIOMA: paint_idioma(); break;
     case P_STARTUP: paint_startup(); break;
     case P_LOGIN: paint_login(); break;
+    case P_VPN: paint_vpn(); break;
+    case P_FOCO: paint_foco(); break;
+    case P_TEMPOUSO: paint_tempouso(); break;
+    case P_ACESS: paint_acess(); break;
+    case P_CC: paint_cc(); break;
+    case P_BUSCA: paint_busca(); break;
+    case P_BATERIA: paint_bateria(); break;
+    case P_BLOQ: paint_bloq(); break;
+    case P_SENHA: paint_senha(); break;
+    case P_CONTAS: paint_contas(); break;
+    case P_MOUSE: paint_mouse(); break;
+    case P_TRACKPAD: paint_trackpad(); break;
+    case P_IMPRESSORAS: paint_impressoras(); break;
+    case P_AIRDROP: paint_airdrop(); break;
+    case P_COMPART: paint_compart(); break;
+    case P_TIMEMACHINE: paint_timemachine(); break;
+    case P_GERENC: paint_gerenc(); break;
+    case P_REDEFINIR: paint_redefinir(); break;
     }
     content_h[p] = Y - y0 + 12;
     u->mx = saved_mx;
@@ -1864,6 +1899,21 @@ void prefs_open_url(const char *url) {
     id = id ? id + 1 : "";
     if (!pw) launch(&app_preferencias);
     if (strstr(id, "LoginItems")) go(P_LOGIN, true);
+    else if (strstr(id, "Accessibility") || strstr(id, "universalaccess")) go(P_ACESS, true);
+    else if (strstr(id, "Battery") || strstr(id, "Energy")) go(P_BATERIA, true);
+    else if (strstr(id, "Lock")) go(P_BLOQ, true);
+    else if (strstr(id, "Focus")) go(P_FOCO, true);
+    else if (strstr(id, "ScreenTime")) go(P_TEMPOUSO, true);
+    else if (strstr(id, "ControlCenter")) go(P_CC, true);
+    else if (strstr(id, "Spotlight")) go(P_BUSCA, true);
+    else if (strstr(id, "Internet")) go(P_CONTAS, true);
+    else if (strstr(id, "Mouse")) go(P_MOUSE, true);
+    else if (strstr(id, "Trackpad")) go(P_TRACKPAD, true);
+    else if (strstr(id, "Print")) go(P_IMPRESSORAS, true);
+    else if (strstr(id, "Sharing")) go(P_COMPART, true);
+    else if (strstr(id, "TimeMachine")) go(P_TIMEMACHINE, true);
+    else if (strstr(id, "Touch-ID") || strstr(id, "Password")) go(P_SENHA, true);
+    else if (strstr(id, "VPN")) go(P_VPN, true);
     else if (strstr(id, "Privacy") || strstr(id, "security") || strstr(id, "Security")) go(P_PRIV, true);
     else if (strstr(id, "Notifications")) go(P_NOTIF, true);
     else if (strstr(id, "Bluetooth")) go(P_BT, true);
