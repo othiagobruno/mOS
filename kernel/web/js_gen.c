@@ -230,7 +230,9 @@ static void co_suspend(jscoro *co, int kind, jsv val) {
 
 __attribute__((sysv_abi)) void js_coro_entry(jscoro *co) {
     jsobj *args = co->args;
-    jsv r = js_call_body(jv_o(co->fn), co->thisv, (int)args->alen, args->arr, JS_UNDEF);
+    jsobj *fo = jv_o(co->fn);
+    jsv r = fo->cls == CL_FUNCTION ? js_call_body(fo, co->thisv, (int)args->alen, args->arr, JS_UNDEF)
+                                   : js_call(co->fn, co->thisv, (int)args->alen, args->arr);
     if (r == JS_EXC) {
         jsv e = js_catch();
         if (js_is_genreturn(e)) { co->out_kind = OUT_RETURN; co->out_val = co->ret_val; }
@@ -416,6 +418,9 @@ jsv js_async_call(jsobj *f, jsv thisv, int argc, jsv *argv) {
     async_step(co, IN_NEXT, JS_UNDEF);
     return jv_obj(p);
 }
+
+/* corpo de módulo com await no topo: a nativa roda na corrotina como uma função async */
+jsv js_async_native(jsobj *fn) { return js_async_call(fn, JS_UNDEF, 0, NULL); }
 
 jsv js_await(jsv v) {
     jscoro *co = J.cur_coro;

@@ -1329,6 +1329,8 @@ bool js_run_jobs(void) {
     return any;
 }
 
+bool (*js_unhandled_hook)(jsobj *promise, jsv reason);
+
 void js_report_unhandled(void) {
     if (!unhandled || !unhandled->alen) return;
     jsobj *list = unhandled;
@@ -1336,6 +1338,8 @@ void js_report_unhandled(void) {
     for (u32 i = 0; i < list->alen; i++) {
         jsobj *p = jv_o(list->arr[i]);
         if (p->u.prom.handled) continue;
+        /* HTML 8.1.4.7: unhandledrejection cancelado não vai para o console */
+        if (js_unhandled_hook && js_unhandled_hook(p, p->u.prom.value)) continue;
         jsstr *s = js_exc_string(p->u.prom.value);
         char b[400];
         snprintf(b, sizeof b, "Uncaught (in promise) %s", s ? s->d : "?");
@@ -1509,6 +1513,28 @@ static void console_out(int level, int argc, jsv *argv) {
     if (js_pending()) js_catch();
     js_console_log(level, sb.p ? sb.p : "");
     sb_free(&sb);
+    /* erro e aviso com um Error: as primeiras linhas da pilha vão para o log do kernel (o console mostra a pilha) */
+    if (level >= 2)
+        for (int i = 0; i < argc && i < 4; i++) {
+            if (!jv_isobj(argv[i]) || jv_o(argv[i])->cls != CL_ERROR) continue;
+            jsprop *sp = js_ownprop(jv_o(argv[i]), A[A_stack]);
+            const char *st = sp && jv_isstr(sp->v) ? jv_s(sp->v)->d : NULL;
+            const char *at = st ? strstr(st, "\n    at ") : NULL;
+            if (!at) continue;
+            char b[600];
+            int bl = 0;
+            for (int k = 0; at && k < 4 && bl < (int)sizeof b - 8; k++) {
+                const char *nx = strstr(at + 1, "\n    at ");
+                int l = nx ? (int)(nx - at) : (int)strlen(at);
+                if (l > (int)sizeof b - 2 - bl) l = (int)sizeof b - 2 - bl;
+                memcpy(b + bl, at, (usize)l);
+                bl += l;
+                at = nx;
+            }
+            b[bl] = 0;
+            kprintf("JS pilha:%s\n", b);
+            break;
+        }
 }
 
 NATIVE(con_log) { UNUSED_ARGS; console_out(self->u.nat.magic, argc, argv); return JS_UNDEF; }

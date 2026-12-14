@@ -623,7 +623,7 @@
     _text: { value: function () { return this._rules.map(function (r) { return r.cssText; }).join('\n'); } },
     _mediaChanged: { value: function () { if (this._node) this._node.setAttribute('media', this._media.mediaText); } },
     _commit: { value: function () {
-      if (!this._node) return;
+      if (!this._node) { if (this._adopters) this._adopters.forEach(applyAdopted); return; }
       var t = this._disabled ? '' : this._text();
       N.setText(this._node, t);
       this._src = N.hashOf(this._node);
@@ -659,6 +659,194 @@
     if (cache) cache.set(node, s);
     return s;
   }
+  /* ---------------------------------------------------------------- CSS Font Loading 3: FontFace e FontFaceSet
+   * As faces vêm das regras @font-face das folhas do documento (as "CSS-connected") e das que o script adiciona.
+   * O rasterizador usa as fontes embutidas do sistema: load() marca a face como carregada, sem trocar a fonte desenhada. */
+  var FACE_DESC = { style: 'normal', weight: 'normal', stretch: 'normal', unicodeRange: 'U+0-10FFFF', featureSettings: 'normal',
+                    variationSettings: 'normal', display: 'auto', ascentOverride: 'normal', descentOverride: 'normal',
+                    lineGapOverride: 'normal' };
+  function unquote(f) { f = String(f).trim(); var c = f.charAt(0); return (c === '"' || c === "'") && f.charAt(f.length - 1) === c ? f.slice(1, -1) : f; }
+  function FontFace(family, source, descriptors) {
+    if (!(this instanceof FontFace)) throw new TypeError("Construtor FontFace precisa de 'new'");
+    if (arguments.length < 2) throw new TypeError('FontFace: são necessários 2 argumentos');
+    var self = this;
+    this._family = unquote(family);
+    descriptors = descriptors || {};
+    for (var k in FACE_DESC) this['_' + k] = descriptors[k] !== undefined ? String(descriptors[k]) : FACE_DESC[k];
+    this._status = 'unloaded';
+    this._css = false;
+    this._loaded = new Promise(function (ok, no) { self._ok = ok; self._no = no; });
+    this._loaded.catch(function () {});
+    if (typeof source !== 'string') {
+      /* BinaryData: os bytes já estão aqui (a face fica carregada sem esperar) */
+      /* só bytes com assinatura de fonte (sfnt 1.0, OTTO, true, ttcf, wOFF, wOF2) carregam */
+      var u8 = source instanceof ArrayBuffer ? new Uint8Array(source) : ArrayBuffer.isView(source) ? new Uint8Array(source.buffer, source.byteOffset, source.byteLength) : null;
+      var sig = u8 && u8.length >= 4 ? String.fromCharCode(u8[0], u8[1], u8[2], u8[3]) : '';
+      if (sig === '\0\x01\0\0' || sig === 'OTTO' || sig === 'true' || sig === 'ttcf' || sig === 'wOFF' || sig === 'wOF2') { this._status = 'loaded'; this._ok(this); }
+      else { this._status = 'error'; this._no(domErr('FontFace: os dados não são uma fonte', u8 ? 'SyntaxError' : 'SyntaxError')); }
+    } else this._source = source;
+  }
+  Object.defineProperties(FontFace.prototype, {
+    family: { get: function () { return this._family; }, set: function (v) { this._family = unquote(v); }, enumerable: true },
+    status: { get: function () { return this._status; }, enumerable: true },
+    loaded: { get: function () { return this._loaded; }, enumerable: true },
+    load: { value: function () {
+      if (this._status === 'unloaded') { this._status = 'loading'; this._status = 'loaded'; this._ok(this); }
+      return this._loaded;
+    } }
+  });
+  Object.keys(FACE_DESC).forEach(function (k) {
+    Object.defineProperty(FontFace.prototype, k, { get: function () { return this['_' + k]; }, set: function (v) { this['_' + k] = String(v); }, enumerable: true });
+  });
+  Object.defineProperty(FontFace.prototype, Symbol.toStringTag, { value: 'FontFace' });
+
+  function cssFaces(doc, set) {
+    /* uma FontFace por regra @font-face (a mesma enquanto a regra existir) */
+    var out = [], seen = set._ruleFaces || (set._ruleFaces = new WeakMap());
+    function walk(rules) {
+      for (var i = 0; i < rules.length; i++) {
+        var r = rules[i];
+        if (r instanceof CSSFontFaceRule) {
+          var f = seen.get(r);
+          if (!f) {
+            var st = r.style, d = {};
+            ['style', 'weight', 'stretch', 'display'].forEach(function (k) { var v = st.getPropertyValue('font-' + k) || st.getPropertyValue(k); if (v) d[k] = v; });
+            var ur = st.getPropertyValue('unicode-range');
+            if (ur) d.unicodeRange = ur;
+            f = new FontFace(st.getPropertyValue('font-family') || '', st.getPropertyValue('src') || '', d);
+            f._css = true;   /* fica unloaded até ser usada (load/check), como nos navegadores */
+            seen.set(r, f);
+          }
+          out.push(f);
+        } else if (r.cssRules) { try { walk(r.cssRules); } catch (e) {} }
+      }
+    }
+    var sheets = sheetsOf(doc);
+    for (var i = 0; i < sheets.length; i++) { var s = sheets.item(i); try { if (s && !s._disabled) walk(s.cssRules); } catch (e) {} }
+    return out;
+  }
+  function FontFaceSet() { illegal(); }
+  FontFaceSet.prototype = Object.create(EventTarget.prototype);
+  FontFaceSet.prototype.constructor = FontFaceSet;
+  function faceList(set) { return cssFaces(set._doc, set).concat(set._added); }
+  Object.defineProperties(FontFaceSet.prototype, {
+    size: { get: function () { return faceList(this).length; } },
+    status: { get: function () { return 'loaded'; } },
+    ready: { get: function () { return this._ready; } },
+    add: { value: function (f) {
+      if (!(f instanceof FontFace)) throw new TypeError('FontFaceSet.add: o argumento não é uma FontFace');
+      /* face de regra @font-face já está no conjunto (os navegadores aceitam sem erro) */
+      if (!f._css && this._added.indexOf(f) < 0) this._added.push(f);
+      return this;
+    } },
+    delete: { value: function (f) { var i = this._added.indexOf(f); if (i < 0) return false; this._added.splice(i, 1); return true; } },
+    has: { value: function (f) { return faceList(this).indexOf(f) >= 0; } },
+    clear: { value: function () { this._added.length = 0; } },
+    forEach: { value: function (cb, thisArg) { var l = faceList(this), self = this; l.forEach(function (f) { cb.call(thisArg, f, f, self); }); } },
+    values: { value: function () { return faceList(this)[Symbol.iterator](); } },
+    keys: { value: function () { return faceList(this)[Symbol.iterator](); } },
+    entries: { value: function () { return faceList(this).map(function (f) { return [f, f]; })[Symbol.iterator](); } },
+    /* check/load (3.3.1 e 3.3.2): as faces cuja família aparece no shorthand font */
+    check: { value: function (font) {
+      if (arguments.length < 1) throw new TypeError('FontFaceSet.check: falta o argumento font');
+      var m = matchFaces(this, font);
+      for (var i = 0; i < m.length; i++) if (m[i].status !== 'loaded') return false;
+      return true;
+    } },
+    load: { value: function (font) {
+      var m;
+      try { m = matchFaces(this, font); } catch (e) { return Promise.reject(e); }
+      return Promise.all(m.map(function (f) { return f.load(); }));
+    } }
+  });
+  FontFaceSet.prototype[Symbol.iterator] = FontFaceSet.prototype.values;
+  Object.defineProperty(FontFaceSet.prototype, Symbol.toStringTag, { value: 'FontFaceSet' });
+  ['onloading', 'onloadingdone', 'onloadingerror'].forEach(function (k) {
+    Object.defineProperty(FontFaceSet.prototype, k, { get: function () { return this['_' + k] || null; }, set: function (v) {
+      var t = k.slice(2);
+      if (this['_' + k]) this.removeEventListener(t, this['_' + k]);
+      this['_' + k] = typeof v === 'function' ? v : null;
+      if (this['_' + k]) this.addEventListener(t, this['_' + k]);
+    } });
+  });
+  function matchFaces(set, font) {
+    font = String(font);
+    /* as famílias são o que vem depois do tamanho (o último token com unidade ou número) */
+    var m = /(?:^|\s)(?:[\d.]+(?:px|pt|em|rem|%|ex|ch|vw|vh)?|xx-small|x-small|small|medium|large|x-large|xx-large|smaller|larger)(?:\/\S+)?\s+(.+)$/.exec(font.trim());
+    if (!m) throw domErr("FontFaceSet: '" + font + "' não é um valor de font válido", 'SyntaxError');
+    var fams = m[1].split(',').map(function (f) { return unquote(f).toLowerCase(); });
+    return faceList(set).filter(function (f) { return fams.indexOf(f.family.toLowerCase()) >= 0; });
+  }
+  function FontFaceSetLoadEvent(type, init) {
+    if (!(this instanceof FontFaceSetLoadEvent)) throw new TypeError("Construtor FontFaceSetLoadEvent precisa de 'new'");
+    var e = new Event(type, init);
+    Object.setPrototypeOf(e, FontFaceSetLoadEvent.prototype);
+    Object.defineProperty(e, 'fontfaces', { value: Object.freeze(init && init.fontfaces ? Array.from(init.fontfaces) : []), enumerable: true });
+    return e;
+  }
+  FontFaceSetLoadEvent.prototype = Object.create(Event.prototype);
+  FontFaceSetLoadEvent.prototype.constructor = FontFaceSetLoadEvent;
+  var fontSets = new WeakMap();
+  function fontsOf(doc) {
+    var s = fontSets.get(doc);
+    if (s) return s;
+    s = new EventTarget();
+    Object.setPrototypeOf(s, FontFaceSet.prototype);
+    s._doc = doc;
+    s._added = [];
+    s._ready = Promise.resolve(s);
+    fontSets.set(doc, s);
+    return s;
+  }
+
+  /* adoptedStyleSheets (CSSOM 6.1): um ObservableArray<CSSStyleSheet> por raiz; só folhas construídas */
+  var adopted = new WeakMap();
+  function applyAdopted(root) {
+    var st = adopted.get(root);
+    if (!st) return;
+    var txt = [];
+    for (var i = 0; i < st.a.length; i++) {
+      var s = st.a[i];
+      if (!s) continue;
+      if (!s._adopters) s._adopters = new Set();
+      s._adopters.add(root);
+      if (!s._disabled) txt.push(s._text());
+    }
+    N.setAdopted(root, txt.join('\n'));
+  }
+  function checkSheet(v) {
+    if (!(v instanceof CSSStyleSheet)) throw new TypeError("adoptedStyleSheets: o item não é um CSSStyleSheet");
+    if (!v._constructed) throw domErr('adoptedStyleSheets só aceita folhas construídas', 'NotAllowedError');
+  }
+  function adoptedState(root) {
+    var st = adopted.get(root);
+    if (st) return st;
+    st = { a: [] };
+    st.p = new Proxy(st.a, {
+      set: function (t, k, v) {
+        if (typeof k === 'string' && k !== 'length' && String(k >>> 0) === k) checkSheet(v);
+        t[k] = v;
+        applyAdopted(root);
+        return true;
+      },
+      deleteProperty: function (t, k) { delete t[k]; applyAdopted(root); return true; }
+    });
+    adopted.set(root, st);
+    return st;
+  }
+  function adoptedGet(root) { return adoptedState(root).p; }
+  function adoptedSet(root, v) {
+    if (v === null || v === undefined || typeof v[Symbol.iterator] !== 'function') throw new TypeError("adoptedStyleSheets: o valor não é iterável");
+    /* WebIDL ObservableArray: converte a sequência (TypeError antes de mexer), esvazia e só então põe item a item
+       (a folha não construída lança NotAllowedError no meio, com o vetor já vazio) */
+    var list = Array.from(v);
+    list.forEach(function (x) { if (!(x instanceof CSSStyleSheet)) throw new TypeError("adoptedStyleSheets: o item não é um CSSStyleSheet"); });
+    var st = adoptedState(root);
+    st.a.length = 0;
+    try {
+      for (var i = 0; i < list.length; i++) { checkSheet(list[i]); st.a.push(list[i]); }
+    } finally { applyAdopted(root); }
+  }
   function sheetsOf(doc) {
     var l = Object.create(StyleSheetList.prototype), a = [];
     var ns = doc.querySelectorAll('style, link');
@@ -676,9 +864,12 @@
       CSSContainerRule: CSSContainerRule, CSSLayerBlockRule: CSSLayerBlockRule, CSSLayerStatementRule: CSSLayerStatementRule,
       CSSFontFaceRule: CSSFontFaceRule, CSSPageRule: CSSPageRule, CSSKeyframesRule: CSSKeyframesRule,
       CSSKeyframeRule: CSSKeyframeRule, CSSImportRule: CSSImportRule, CSSNamespaceRule: CSSNamespaceRule,
-      CSSScopeRule: CSSScopeRule
+      CSSScopeRule: CSSScopeRule, FontFace: FontFace, FontFaceSet: FontFaceSet, FontFaceSetLoadEvent: FontFaceSetLoadEvent
     },
+    fontsOf: fontsOf,
     sheetFor: sheetFor,
-    sheetsOf: sheetsOf
+    sheetsOf: sheetsOf,
+    adoptedGet: adoptedGet,
+    adoptedSet: adoptedSet
   };
 })

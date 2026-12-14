@@ -114,6 +114,8 @@ void js_console_log(int level, const char *msg) {
     sb_putc(&p->console, '\n');
 }
 
+static bool fire_error_event(jsv e, const char *msg, const char *file, int line);
+
 void js_report_exception(void) {
     if (!js_pending()) return;
     jsv e = js_catch();
@@ -125,6 +127,8 @@ void js_report_exception(void) {
         if (lp && jv_isnum(lp->v)) line = (int)jv_n(lp->v);
     }
     if (!line) line = J.line;
+    snprintf(buf, sizeof buf, "Uncaught %s", s ? s->d : "?");
+    if (fire_error_event(e, buf, J.srcname ? J.srcname->d : "", line)) return;   /* cancelado: não vai ao console */
     snprintf(buf, sizeof buf, "Uncaught %s (%s:%d)", s ? s->d : "?", J.srcname ? J.srcname->d : "script", line);
     js_console_log(3, buf);
     /* no log do kernel, as primeiras linhas "at" da pilha dizem onde foi (callbacks não têm nome de script);
@@ -228,7 +232,9 @@ static jsobj *wrap(js_page_t *p, node_t *n) {
         h = (h + 1) & m;
     }
     jsrealm *r = p->realm;
-    jsobj *o = js_newobj_cls(CL_NODE, n->type == N_DOC ? r->p_doc : n->type == N_TEXT || n->type == N_COMMENT ? r->p_text :
+    jsobj *o = js_newobj_cls(CL_NODE, n->type == N_DOC ? (r->p_htmldoc ? r->p_htmldoc : r->p_doc) :
+                                      n->type == N_COMMENT && r->p_comment ? r->p_comment :
+                                      n->type == N_TEXT || n->type == N_COMMENT ? r->p_text :
                                       n->type != N_ELEM ? r->p_elem :
                                       n->tag == T_UNKNOWN && r->p_frag && n->name && !strcmp(n->name, "#fragment") ?
                                           (n->shadow_mode ? r->p_shadowroot : r->p_frag) :
@@ -638,6 +644,13 @@ static jsv ce_def_of(js_page_t *p, node_t *n) {
     if (!w) return JS_UNDEF;
     jsprop *pp = js_ownprop(w, js_intern(CE_DEF, -1));
     return pp ? pp->v : JS_UNDEF;
+}
+
+NATIVE(script_supports) {
+    UNUSED_ARGS;
+    jsstr *t = js_tostr(ARG(0));
+    if (!t) return JS_EXC;
+    return jv_bool(!strcmp(t->d, "classic") || !strcmp(t->d, "module") || !strcmp(t->d, "importmap"));
 }
 
 /* a página dona do nó: a do documento em que ele está ligado, ou (fora da árvore) a que tem o embrulho dele.
@@ -1230,11 +1243,13 @@ static jsv query(js_page_t *p, node_t *root, jsv selv, bool all) {
         jsobj *a = all ? js_newarr(0) : NULL;
         node_t *f = qs_walk_css(root, cs, a, p);
         css_free(cs);
+        if (all && p->realm->p_nodelist) a->proto = p->realm->p_nodelist;
         return all ? jv_obj(a) : wrapv(p, f);
     }
     if (all) {
         jsobj *a = js_newarr(0);
         qs_walk(root, sel, ns, a, p);
+        if (p->realm->p_nodelist) a->proto = p->realm->p_nodelist;
         return jv_obj(a);
     }
     return wrapv(p, qs_walk(root, sel, ns, NULL, p));
@@ -1492,6 +1507,16 @@ static jsobj *listeners_of(js_page_t *p, jsv target, bool create) {
         if (o->u.host.extra == JS_UNDEF) { if (!create) return NULL; o->u.host.extra = jv_obj(js_newarr(0)); }
         return jv_o(o->u.host.extra);
     }
+    if (jv_isobj(target) && target != jv_obj(p->realm->global)) {
+        /* EventTarget criado pelo script (new EventTarget, subclasses) ou objeto de plataforma: lista própria */
+        jsstr *k = js_intern("\001etl", -1);
+        jsprop *pr = js_ownprop(jv_o(target), k);
+        if (pr && jv_isobj(pr->v)) return jv_o(pr->v);
+        if (!create) return NULL;
+        jsobj *l = js_newarr(0);
+        js_defprop(jv_o(target), k, jv_obj(l), PF_NOENUM);
+        return l;
+    }
     if (!p->winlist && create) p->winlist = js_newarr(0);
     return p->winlist;
 }
@@ -1605,12 +1630,21 @@ static void invoke_at(js_page_t *p, jsv target, node_t *n, jsobj *ev, jsstr *typ
     js_defprop(ev, js_intern("eventPhase", -1), jv_int(phase), 0);
     if (phase != 1) {
         if (n) attr_handler(p, n, type);
-        else {
+        else if (target == jv_obj(p->realm->global)) {
             /* window.on<tipo> como propriedade do objeto global */
             char an[48];
             snprintf(an, sizeof an, "on%s", type->d);
             jsprop *pr = js_ownprop(p->realm->global, js_intern(an, -1));
-            if (pr && js_iscallable(pr->v)) call_handler(pr->v, target, ev, true);
+            if (pr && js_iscallable(pr->v) && !strcmp(type->d, "error") && ev->proto == p->realm->p_evi[12]) {
+                /* HTML 8.1.8.1: OnErrorEventHandler recebe (message, source, lineno, colno, error); true cancela */
+                jsv a[5] = {js_getn(jv_obj(ev), "message"), js_getn(jv_obj(ev), "filename"), js_getn(jv_obj(ev), "lineno"),
+                            js_getn(jv_obj(ev), "colno"), js_getn(jv_obj(ev), "error")};
+                J.interrupted = false;
+                js_set_budget(JS_TASK_MS);
+                jsv rv = js_call(pr->v, target, 5, a);
+                if (rv == JS_EXC) js_report_exception();
+                else if (rv == JS_TRUE) js_defprop(ev, js_intern("defaultPrevented", -1), JS_TRUE, 0);
+            } else if (pr && js_iscallable(pr->v)) call_handler(pr->v, target, ev, true);
             if (!strcmp(type->d, "load") && p->doc->body) {
                 const char *code = node_attr(p->doc->body, "onload");
                 if (code) { jsv f = attr_handler(p, p->doc->body, type); if (f != JS_UNDEF) call_handler(f, target, ev, true); }
@@ -1674,36 +1708,500 @@ NATIVE(ev_method) {
     if (!jv_isobj(thisv)) return JS_UNDEF;
     jsobj *ev = jv_o(thisv);
     switch (self->u.nat.magic) {
-    case 0: js_defprop(ev, js_intern("defaultPrevented", -1), JS_TRUE, 0); break;
+    case 0: if (ev_flag(ev, "cancelable")) js_defprop(ev, js_intern("defaultPrevented", -1), JS_TRUE, 0); break;
     case 2: js_defprop(ev, js_intern("\x01stopimm", -1), JS_TRUE, PF_NOENUM); /* fallthrough */
     case 1: js_defprop(ev, js_intern("\x01stop", -1), JS_TRUE, PF_NOENUM); js_defprop(ev, js_intern("cancelBubble", -1), JS_TRUE, 0); break;
     }
     return JS_UNDEF;
 }
 
+/* Event e as interfaces derivadas (DOM 2.2, UI Events, HTML, CSSOM...): nome, pai na tabela e os membros do
+   dicionário de inicialização com o tipo (b booleano, n número, s texto, o objeto ou null, u qualquer valor, a vetor) */
+static const struct { const char *name; int parent; const char *members; } ev_ifaces[] = {
+    /* 0 */ {"Event", -1, "bbubbles bcancelable bcomposed"},
+    /* 1 */ {"CustomEvent", 0, "udetail"},
+    /* 2 */ {"UIEvent", 0, "oview ndetail nwhich"},
+    /* 3 */ {"MouseEvent", 2, "nscreenX nscreenY nclientX nclientY bctrlKey bshiftKey baltKey bmetaKey nbutton nbuttons "
+                             "orelatedTarget nmovementX nmovementY"},
+    /* 4 */ {"WheelEvent", 3, "ndeltaX ndeltaY ndeltaZ ndeltaMode"},
+    /* 5 */ {"PointerEvent", 3, "npointerId nwidth nheight npressure ntangentialPressure ntiltX ntiltY ntwist "
+                               "naltitudeAngle nazimuthAngle spointerType bisPrimary"},
+    /* 6 */ {"DragEvent", 3, "odataTransfer"},
+    /* 7 */ {"KeyboardEvent", 2, "skey scode nlocation bctrlKey bshiftKey baltKey bmetaKey brepeat bisComposing ncharCode nkeyCode"},
+    /* 8 */ {"FocusEvent", 2, "orelatedTarget"},
+    /* 9 */ {"InputEvent", 2, "odata bisComposing sinputType odataTransfer"},
+    /* 10 */ {"CompositionEvent", 2, "sdata"},
+    /* 11 */ {"TouchEvent", 2, "atouches atargetTouches achangedTouches bctrlKey bshiftKey baltKey bmetaKey"},
+    /* 12 */ {"ErrorEvent", 0, "smessage sfilename nlineno ncolno uerror"},
+    /* 13 */ {"PromiseRejectionEvent", 0, "upromise ureason"},
+    /* 14 */ {"HashChangeEvent", 0, "soldURL snewURL"},
+    /* 15 */ {"PopStateEvent", 0, "ostate bhasUAVisualTransition"},
+    /* 16 */ {"PageTransitionEvent", 0, "bpersisted"},
+    /* 17 */ {"StorageEvent", 0, "okey ooldValue onewValue surl ostorageArea"},
+    /* 18 */ {"CloseEvent", 0, "bwasClean ncode sreason"},
+    /* 19 */ {"SubmitEvent", 0, "osubmitter"},
+    /* 20 */ {"FormDataEvent", 0, "oformData"},
+    /* 21 */ {"AnimationEvent", 0, "sanimationName nelapsedTime spseudoElement"},
+    /* 22 */ {"TransitionEvent", 0, "spropertyName nelapsedTime spseudoElement"},
+    /* 23 */ {"ClipboardEvent", 0, "oclipboardData"},
+    /* 24 */ {"BeforeUnloadEvent", 0, ""},
+    /* 25 */ {"ToggleEvent", 0, "soldState snewState"},
+    /* 26 */ {"MediaQueryListEvent", 0, "smedia bmatches"},
+    /* 27 */ {"SecurityPolicyViolationEvent", 0, "sdocumentURI sreferrer sblockedURI sviolatedDirective "
+                                                  "seffectiveDirective soriginalPolicy ssourceFile ssample sdisposition "
+                                                  "nstatusCode nlineNumber ncolumnNumber"},
+};
+#define EVI_COUNT ((int)ARRAY_LEN(ev_ifaces))
+
+/* aplica os membros do dicionário de idx e dos pais; sem init, só os valores padrão */
+static bool ev_init_members(jsobj *ev, int idx, jsv init) {
+    for (int k = idx; k >= 0; k = ev_ifaces[k].parent) {
+        for (const char *m = ev_ifaces[k].members; *m;) {
+            char kind = *m++;
+            char name[40];
+            int nl = 0;
+            while (*m && *m != ' ' && nl < 39) name[nl++] = *m++;
+            name[nl] = 0;
+            while (*m == ' ') m++;
+            jsstr *key = js_intern(name, -1);
+            if (k == idx || !js_ownprop(ev, key) || jv_isobj(init)) {
+                jsv v = JS_UNDEF;
+                if (jv_isobj(init)) { v = js_getk(init, key); if (v == JS_EXC) return false; }
+                jsv out;
+                switch (kind) {
+                case 'b': out = jv_bool(v != JS_UNDEF && js_truthy(v)); break;
+                case 'n': {
+                    double d = v == JS_UNDEF ? (!strcmp(name, "width") || !strcmp(name, "height") ? 1 : 0) : js_tonum(v);
+                    if (js_pending()) return false;
+                    out = jv_num(d);
+                    break;
+                }
+                case 's': {
+                    if (v == JS_UNDEF) { out = jv_str(A[A_empty]); break; }
+                    jsstr *t = js_tostr(v);
+                    if (!t) return false;
+                    out = jv_str(t);
+                    break;
+                }
+                case 'a': out = v == JS_UNDEF ? jv_obj(js_newarr(0)) : v; break;
+                case 'o': out = v == JS_UNDEF ? JS_NULL : v; break;
+                default: out = v; break;
+                }
+                if (kind == 'u' && !strcmp(name, "detail") && v == JS_UNDEF) out = JS_NULL;
+                js_defprop(ev, key, out, 0);
+            }
+        }
+    }
+    /* atributos derivados do MouseEvent (CSSOM View 11) */
+    bool mouse = false;
+    for (int k = idx; k >= 0; k = ev_ifaces[k].parent) if (k == 3) mouse = true;
+    if (mouse) {
+        jsv cx = js_getn(jv_obj(ev), "clientX"), cy = js_getn(jv_obj(ev), "clientY");
+        js_defn(ev, "pageX", cx, 0); js_defn(ev, "pageY", cy, 0);
+        js_defn(ev, "x", cx, 0); js_defn(ev, "y", cy, 0);
+        js_defn(ev, "offsetX", cx, 0); js_defn(ev, "offsetY", cy, 0);
+    }
+    return true;
+}
+
+/* evento confiável criado pelo motor já com o protótipo e os valores padrão da interface */
+static void ev_set_iface(js_page_t *p, jsobj *ev, int idx) {
+    if (idx < 0 || idx >= EVI_COUNT || !p->realm->p_evi[idx]) return;
+    ev->proto = p->realm->p_evi[idx];
+    bool c = ev_flag(ev, "cancelable"), b = ev_flag(ev, "bubbles");
+    ev_init_members(ev, idx, JS_UNDEF);
+    js_defprop(ev, js_intern("bubbles", -1), jv_bool(b), 0);
+    js_defprop(ev, js_intern("cancelable", -1), jv_bool(c), 0);
+    js_defprop(ev, js_intern("composed", -1), JS_TRUE, 0);
+    js_defprop(ev, js_intern("view", -1), jv_obj(p->realm->global), 0);
+}
+
 NATIVE(ev_ctor) {
     UNUSED_ARGS;
+    int idx = self->u.nat.magic;
+    if (!(flags & NF_NEW)) return js_throw_err(E_TYPE, "O construtor %s precisa de 'new'", ev_ifaces[idx].name);
+    if (idx == 24) return js_throw_err(E_TYPE, "Construtor ilegal");
     js_page_t *p = cur_page();
     if (!p) return JS_UNDEF;
+    if (argc < 1) return js_throw_err(E_TYPE, "%s: falta o argumento type", ev_ifaces[idx].name);
     jsstr *type = js_tostr(ARG(0));
     if (!type) return JS_EXC;
     jsv opts = ARG(1);
-    bool bub = false;
-    jsv detail = JS_NULL;
-    if (jv_isobj(opts)) {
-        jsv b = js_getn(opts, "bubbles");
-        TRYV(b);
-        bub = js_truthy(b);
-        detail = js_getk(opts, A[A_detail]);
-        TRYV(detail);
-        if (detail == JS_UNDEF) detail = JS_NULL;
-    }
-    jsobj *ev = new_event(p, type, bub);
+    if (opts != JS_UNDEF && opts != JS_NULL && !jv_isobj(opts)) return js_throw_err(E_TYPE, "%s: o segundo argumento não é um dicionário", ev_ifaces[idx].name);
+    jsobj *ev = new_event(p, type, false);
+    js_push_root(jv_obj(ev));
+    bool ok = ev_init_members(ev, idx, opts);
+    js_pop_roots(1);
+    if (!ok) return JS_EXC;
     js_defprop(ev, js_intern("isTrusted", -1), JS_FALSE, 0);
-    if (self->u.nat.magic) js_defprop(ev, A[A_detail], detail, 0);
-    if (flags & NF_NEW) ev->proto = jv_o(thisv)->proto;
+    js_defprop(ev, js_intern("eventPhase", -1), jv_int(0), 0);
+    js_defprop(ev, js_intern("currentTarget", -1), JS_NULL, 0);
+    js_defprop(ev, A[A_target], JS_NULL, 0);
+    if (jv_isobj(thisv)) ev->proto = jv_o(thisv)->proto;
     return jv_obj(ev);
 }
+
+NATIVE(et_ctor) {
+    UNUSED_ARGS;
+    if (!(flags & NF_NEW) || !jv_isobj(thisv)) return js_throw_err(E_TYPE, "O construtor EventTarget precisa de 'new'");
+    js_defprop(jv_o(thisv), js_intern("\001etl", -1), jv_obj(js_newarr(0)), PF_NOENUM);
+    return thisv;
+}
+
+/* HTMLCollection.namedItem (DOM 4.2.10.2): o primeiro com aquele id, ou name (só nos do espaço HTML) */
+NATIVE(hcoll_named) {
+    UNUSED_ARGS;
+    jsstr *k = js_tostr(ARG(0));
+    if (!k) return JS_EXC;
+    if (!jv_isobj(thisv) || !k->len) return JS_NULL;
+    jsobj *a = jv_o(thisv);
+    for (u32 i = 0; a->cls == CL_ARRAY && i < a->alen; i++) {
+        node_t *n = node_of(a->arr[i]);
+        if (!n) continue;
+        const char *id = node_attr(n, "id"), *nm = node_attr(n, "name");
+        if ((id && !strcmp(id, k->d)) || (nm && !strcmp(nm, k->d))) return a->arr[i];
+    }
+    return JS_NULL;
+}
+
+/* CustomEvent.initCustomEvent(type, bubbles, cancelable, detail) (DOM 2.4, legado) */
+NATIVE(ev_initcustom) {
+    UNUSED_ARGS;
+    if (!jv_isobj(thisv)) return JS_UNDEF;
+    jsstr *t = js_tostr(ARG(0));
+    if (!t) return JS_EXC;
+    jsobj *ev = jv_o(thisv);
+    js_defprop(ev, A[A_type], jv_str(t), 0);
+    js_defprop(ev, js_intern("bubbles", -1), jv_bool(js_truthy(ARG(1))), 0);
+    js_defprop(ev, js_intern("cancelable", -1), jv_bool(js_truthy(ARG(2))), 0);
+    js_defprop(ev, A[A_detail], argc > 3 ? ARG(3) : JS_NULL, 0);
+    return JS_UNDEF;
+}
+
+/* DOMRectReadOnly / DOMRect (Geometry Interfaces 1, 4): x, y, width, height e os lados derivados */
+static void rect_fill(jsobj *o, double x, double y, double w, double h) {
+    js_defn(o, "x", jv_num(x), 0);
+    js_defn(o, "y", jv_num(y), 0);
+    js_defn(o, "width", jv_num(w), 0);
+    js_defn(o, "height", jv_num(h), 0);
+    js_defn(o, "top", jv_num(h < 0 ? y + h : y), 0);
+    js_defn(o, "bottom", jv_num(h < 0 ? y : y + h), 0);
+    js_defn(o, "left", jv_num(w < 0 ? x + w : x), 0);
+    js_defn(o, "right", jv_num(w < 0 ? x : x + w), 0);
+}
+
+static bool num_args(int argc, jsv *argv, double *out, int n, const double *defs) {
+    for (int i = 0; i < n; i++) {
+        out[i] = defs[i];
+        if (i < argc && argv[i] != JS_UNDEF) { out[i] = js_tonum(argv[i]); if (js_pending()) return false; }
+    }
+    return true;
+}
+
+static bool dict_nums(jsv d, const char *const *names, double *out, int n, const double *defs) {
+    for (int i = 0; i < n; i++) {
+        out[i] = defs[i];
+        if (!jv_isobj(d)) continue;
+        jsv v = js_getn(d, names[i]);
+        if (v == JS_EXC) return false;
+        if (v != JS_UNDEF) { out[i] = js_tonum(v); if (js_pending()) return false; }
+    }
+    return true;
+}
+
+/* magia: bit 0 = mutável (DOMRect); bit 1 = fromRect */
+NATIVE(rect_ctor) {
+    UNUSED_ARGS;
+    int m = self->u.nat.magic;
+    jsrealm *r = J.realm;
+    double v[4];
+    static const double z[4] = {0, 0, 0, 0};
+    static const char *const nm[4] = {"x", "y", "width", "height"};
+    if (m & 2) { if (!dict_nums(ARG(0), nm, v, 4, z)) return JS_EXC; }
+    else {
+        if (!(flags & NF_NEW)) return js_throw_err(E_TYPE, "O construtor precisa de 'new'");
+        if (!num_args(argc, argv, v, 4, z)) return JS_EXC;
+    }
+    jsobj *o = (flags & NF_NEW) && jv_isobj(thisv) ? jv_o(thisv) : js_newobj((m & 1) ? r->p_domrectw : r->p_domrect);
+    rect_fill(o, v[0], v[1], v[2], v[3]);
+    return jv_obj(o);
+}
+
+NATIVE(rect_json) {
+    UNUSED_ARGS;
+    jsobj *o = js_newobj(J.realm->p_object);
+    static const char *const k[8] = {"x", "y", "width", "height", "top", "right", "bottom", "left"};
+    for (int i = 0; i < 8; i++) { jsv v = js_getn(thisv, k[i]); if (v == JS_EXC) return JS_EXC; js_defn(o, k[i], v, 0); }
+    return jv_obj(o);
+}
+
+/* DOMPointReadOnly / DOMPoint (Geometry Interfaces 1, 2) */
+NATIVE(point_ctor) {
+    UNUSED_ARGS;
+    int m = self->u.nat.magic;
+    double v[4];
+    static const double d[4] = {0, 0, 0, 1};
+    static const char *const nm[4] = {"x", "y", "z", "w"};
+    if (m & 2) { if (!dict_nums(ARG(0), nm, v, 4, d)) return JS_EXC; }
+    else {
+        if (!(flags & NF_NEW)) return js_throw_err(E_TYPE, "O construtor precisa de 'new'");
+        if (!num_args(argc, argv, v, 4, d)) return JS_EXC;
+    }
+    jsobj *o = (flags & NF_NEW) && jv_isobj(thisv) ? jv_o(thisv) : js_newobj(J.realm->p_dompoint);
+    for (int i = 0; i < 4; i++) js_defn(o, nm[i], jv_num(v[i]), 0);
+    return jv_obj(o);
+}
+
+NATIVE(point_json) {
+    UNUSED_ARGS;
+    jsobj *o = js_newobj(J.realm->p_object);
+    static const char *const k[4] = {"x", "y", "z", "w"};
+    for (int i = 0; i < 4; i++) { jsv v = js_getn(thisv, k[i]); if (v == JS_EXC) return JS_EXC; js_defn(o, k[i], v, 0); }
+    return jv_obj(o);
+}
+
+static int add_timer(js_page_t *p, jsv fn, double delay, bool repeat, int argc, jsv *argv);
+
+/* ---------- erros (HTML 8.1.4.6 "report an exception" e 8.1.4.7 rejeições não tratadas) */
+static int err_depth;
+
+static bool fire_error_event(jsv e, const char *msg, const char *file, int line) {
+    js_page_t *p = cur_page();
+    if (!p || !p->realm || !p->realm->p_evi[12] || err_depth > 0) return false;
+    err_depth++;
+    js_push_root(e);
+    jsobj *ev = new_event(p, js_intern("error", -1), false);
+    js_push_root(jv_obj(ev));
+    ev_set_iface(p, ev, 12);
+    js_defprop(ev, js_intern("cancelable", -1), JS_TRUE, 0);
+    js_defprop(ev, js_intern("composed", -1), JS_FALSE, 0);
+    js_defn(ev, "message", jv_str(js_strz(msg)), 0);
+    js_defn(ev, "filename", jv_str(js_strz(file)), 0);
+    js_defn(ev, "lineno", jv_int(line), 0);
+    js_defn(ev, "colno", jv_int(0), 0);
+    js_defn(ev, "error", e, 0);
+    bool prevented = dispatch(p, NULL, ev);
+    js_pop_roots(2);
+    err_depth--;
+    if (prevented) p->errors++;
+    return prevented;
+}
+
+static bool unhandled_fire(jsobj *promise, jsv reason);
+
+/* a tarefa enfileirada: se a promessa ganhou tratador nesse meio-tempo, nada; senão o evento e, sem cancelar, o console */
+NATIVE(unhandled_task) {
+    UNUSED_ARGS;
+    jsobj *pr = jv_o(self->u.nat.data);
+    if (pr->u.prom.handled) return JS_UNDEF;
+    if (unhandled_fire(pr, pr->u.prom.value)) return JS_UNDEF;
+    jsstr *s = js_exc_string(pr->u.prom.value);
+    char b[400];
+    snprintf(b, sizeof b, "Uncaught (in promise) %s", s ? s->d : "?");
+    js_console_log(3, b);
+    return JS_UNDEF;
+}
+
+static bool unhandled_event(jsobj *promise, jsv reason) {
+    (void)reason;
+    js_page_t *p = cur_page();
+    if (!p || !p->realm || !p->realm->p_evi[13]) return false;
+    jsobj *t = js_newnative(unhandled_task, "", 0, 0);
+    t->u.nat.data = jv_obj(promise);
+    return add_timer(p, jv_obj(t), 0, false, 0, NULL) != 0;   /* HTML 8.1.7.3: numa tarefa à parte */
+}
+
+static bool unhandled_fire(jsobj *promise, jsv reason) {
+    js_page_t *p = cur_page();
+    if (!p || !p->realm || !p->realm->p_evi[13] || err_depth > 0) return false;
+    err_depth++;
+    jsobj *ev = new_event(p, js_intern("unhandledrejection", -1), false);
+    js_push_root(jv_obj(ev));
+    ev_set_iface(p, ev, 13);
+    js_defprop(ev, js_intern("cancelable", -1), JS_TRUE, 0);
+    js_defprop(ev, js_intern("composed", -1), JS_FALSE, 0);
+    js_defn(ev, "promise", jv_obj(promise), 0);
+    js_defn(ev, "reason", reason, 0);
+    bool prevented = dispatch(p, NULL, ev);
+    js_pop_roots(1);
+    err_depth--;
+    return prevented;
+}
+
+/* reportError(e) (HTML 8.1.4.6): relata como uma exceção não capturada, sem interromper quem chamou */
+NATIVE(w_reporterror) {
+    UNUSED_ARGS;
+    js_throw(ARG(0));
+    js_report_exception();
+    return JS_UNDEF;
+}
+
+/* requestIdleCallback (Cooperative Scheduling of Background Tasks): aqui o ocioso é o próximo tique livre;
+   o prazo dá 50 ms, como o limite da especificação */
+NATIVE(idle_remaining) {
+    UNUSED_ARGS;
+    jsv t0 = js_getn(thisv, "\001t0");
+    double left = 50 - ((double)timer_ticks() - (jv_isnum(t0) ? jv_n(t0) : 0));
+    return jv_num(left > 0 ? left : 0);
+}
+
+NATIVE(idle_run) {
+    UNUSED_ARGS;
+    jsv fn = self->u.nat.data;
+    jsobj *dl = js_newobj(J.realm->p_object);
+    js_defprop(dl, js_intern("\001t0", -1), jv_num((double)timer_ticks()), PF_NOENUM);
+    js_defnative(dl, "timeRemaining", idle_remaining, 0, 0);
+    js_defn(dl, "didTimeout", JS_FALSE, 0);
+    jsv a[1] = {jv_obj(dl)};
+    return js_call(fn, JS_UNDEF, 1, a);
+}
+
+NATIVE(w_idle) {
+    UNUSED_ARGS;
+    js_page_t *p = cur_page();
+    if (!p) return JS_UNDEF;
+    if (self->u.nat.magic) {   /* cancelIdleCallback */
+        int id = (int)js_tointeger(ARG(0));
+        for (int i = 0; i < p->ntimers; i++) if (p->timers[i].id == id) p->timers[i].live = false;
+        return JS_UNDEF;
+    }
+    if (!js_iscallable(ARG(0))) return js_throw_err(E_TYPE, "requestIdleCallback: o argumento não é uma função");
+    jsobj *run = js_newnative(idle_run, "", 0, 0);
+    run->u.nat.data = ARG(0);
+    return jv_int(add_timer(p, jv_obj(run), 1, false, 0, NULL));
+}
+
+NATIVE(dom_illegal) { UNUSED_ARGS; return js_throw_err(E_TYPE, "Construtor ilegal"); }
+
+/* new Text(data) / new Comment(data) (DOM 4.11 e 4.14): nó no documento associado à janela */
+NATIVE(chardata_ctor) {
+    UNUSED_ARGS;
+    js_page_t *p = cur_page();
+    if (!p || !(flags & NF_NEW)) return js_throw_err(E_TYPE, "O construtor precisa de 'new'");
+    jsstr *d = argc > 0 && ARG(0) != JS_UNDEF ? js_tostr(ARG(0)) : A[A_empty];
+    if (!d) return JS_EXC;
+    node_t *n;
+    if (self->u.nat.magic) {
+        n = new_node(p->doc, N_COMMENT);
+        if (n) { n->text = arena_strndup(&p->doc->arena, d->d, (int)d->len); n->len = (int)d->len; }
+    } else n = new_text(p->doc, d->d, (int)d->len);
+    if (!n) return js_throw_err(E_RANGE, "memória insuficiente");
+    jsobj *o = wrap(p, n);
+    if (jv_isobj(thisv) && jv_o(thisv)->proto) o->proto = jv_o(thisv)->proto;
+    return jv_obj(o);
+}
+
+/* interface de fachada: constructor ilegal (ou o dado), protótipo com toStringTag e herança estática do pai */
+static jsobj *iface(jsrealm *r, const char *name, jsobj *proto, jsobj *parent_ctor, jsnative ctor, int nargs, int magic) {
+    jsobj *c = js_newctor(ctor ? ctor : dom_illegal, name, nargs, proto);
+    c->u.nat.magic = magic;
+    if (!ctor) c->is_class = 0;
+    if (parent_ctor) c->proto = parent_ctor;
+    js_defprop(proto, A[A_sym_toStringTag], jv_str(js_strz(name)), PF_NOENUM | PF_RO);
+    js_defn(r->global, name, jv_obj(c), PF_NOENUM);
+    return c;
+}
+
+static jsobj *ctor_of(jsrealm *r, const char *name) {
+    jsv v = js_getn(jv_obj(r->global), name);
+    return jv_isobj(v) ? jv_o(v) : NULL;
+}
+
+/* expõe as interfaces do WebIDL que faltavam sobre os objetos que já existiam (protótipos e herança) */
+static void dom_ifaces(jsrealm *r, js_page_t *p) {
+    jsobj *g = r->global, *op = r->p_object;
+    /* eventos */
+    jsobj *ctors[EVI_COUNT];
+    for (int i = 0; i < EVI_COUNT; i++) {
+        jsobj *pp = i == 0 ? r->p_event : js_newobj(r->p_evi[ev_ifaces[i].parent]);
+        r->p_evi[i] = pp;
+        ctors[i] = iface(r, ev_ifaces[i].name, pp, i ? ctors[ev_ifaces[i].parent] : NULL, ev_ctor, 1, i);
+        ctors[i]->is_class = 1;
+    }
+    js_defnative(r->p_evi[1], "initCustomEvent", ev_initcustom, 4, 0);
+    jsobj *etc = ctor_of(r, "EventTarget");
+    /* Node e família (DOM 4) */
+    jsobj *nodec = ctor_of(r, "Node");
+    if (etc && nodec) nodec->proto = etc;
+    r->p_chardata = js_newobj(r->p_node);
+    r->p_text->proto = r->p_chardata;
+    r->p_comment = js_newobj(r->p_chardata);
+    jsobj *cdc = iface(r, "CharacterData", r->p_chardata, nodec, NULL, 0, 0);
+    jsobj *textc = iface(r, "Text", r->p_text, cdc, chardata_ctor, 0, 0);
+    iface(r, "CDATASection", js_newobj(r->p_text), textc, NULL, 0, 0);
+    iface(r, "Comment", r->p_comment, cdc, chardata_ctor, 0, 1);
+    iface(r, "ProcessingInstruction", js_newobj(r->p_chardata), cdc, NULL, 0, 0);
+    jsobj *docc = iface(r, "Document", r->p_doc, nodec, NULL, 0, 0);
+    r->p_htmldoc = js_newobj(r->p_doc);
+    iface(r, "HTMLDocument", r->p_htmldoc, docc, NULL, 0, 0);
+    iface(r, "XMLDocument", js_newobj(r->p_doc), docc, NULL, 0, 0);
+    iface(r, "DocumentType", js_newobj(r->p_node), nodec, NULL, 0, 0);
+    iface(r, "Attr", js_newobj(r->p_node), nodec, NULL, 0, 0);
+    jsobj *elc = ctor_of(r, "Element");
+    if (elc && nodec) elc->proto = nodec;
+    jsobj *fragc = ctor_of(r, "DocumentFragment");
+    if (fragc && nodec) fragc->proto = nodec;
+    jsobj *src = ctor_of(r, "ShadowRoot");
+    if (src && fragc) src->proto = fragc;
+    jsobj *htmlc = ctor_of(r, "HTMLElement");
+    if (htmlc && elc) htmlc->proto = elc;
+    /* coleções: os vetores devolvidos herdam de NodeList.prototype (que herda de Array.prototype) */
+    r->p_nodelist = js_newobj(r->p_array);
+    iface(r, "NodeList", r->p_nodelist, NULL, NULL, 0, 0);
+    r->p_hcoll = js_newobj(r->p_array);
+    js_defnative(r->p_hcoll, "namedItem", hcoll_named, 1, 0);
+    iface(r, "HTMLCollection", r->p_hcoll, NULL, NULL, 0, 0);
+    iface(r, "RadioNodeList", js_newobj(r->p_nodelist), ctor_of(r, "NodeList"), NULL, 0, 0);
+    iface(r, "DOMStringMap", js_newobj(op), NULL, NULL, 0, 0);
+    iface(r, "DOMStringList", js_newobj(r->p_array), NULL, NULL, 0, 0);
+    /* janela (HTML 7.2): o global herda de Window.prototype, que herda de EventTarget.prototype */
+    if (etc) {
+        jsv etp = js_getk(jv_obj(etc), A[A_prototype]);
+        if (jv_isobj(etp)) {
+            r->p_window = js_newobj(jv_o(etp));
+            iface(r, "Window", r->p_window, etc, NULL, 0, 0);
+            g->proto = r->p_window;
+        }
+    }
+    if (p && p->location && p->location->proto) { r->p_location = p->location->proto; iface(r, "Location", r->p_location, NULL, NULL, 0, 0); }
+    if (p && p->document && p->document->proto == r->p_doc) p->document->proto = r->p_htmldoc;
+    struct { const char *g, *iface; } objs[] = {
+        {"navigator", "Navigator"}, {"screen", "Screen"}, {"performance", "Performance"},
+    };
+    for (u32 i = 0; i < ARRAY_LEN(objs); i++) {
+        jsv o = js_getn(jv_obj(g), objs[i].g);
+        if (!jv_isobj(o)) continue;
+        jsobj *pp = js_newobj(jv_o(o)->proto ? jv_o(o)->proto : op);
+        jv_o(o)->proto = pp;
+        iface(r, objs[i].iface, pp, etc && i ? etc : NULL, NULL, 0, 0);
+    }
+    if (r->p_storage) iface(r, "Storage", r->p_storage, NULL, NULL, 0, 0);
+    /* geometria */
+    if (r->p_domrect) {
+        js_defnative(r->p_domrect, "toJSON", rect_json, 0, 0);
+        jsobj *rro = iface(r, "DOMRectReadOnly", r->p_domrect, NULL, rect_ctor, 0, 0);
+        rro->is_class = 1;
+        js_defnative(rro, "fromRect", rect_ctor, 0, 2);
+        r->p_domrectw = js_newobj(r->p_domrect);
+        jsobj *rc = iface(r, "DOMRect", r->p_domrectw, rro, rect_ctor, 0, 1);
+        rc->is_class = 1;
+        js_defnative(rc, "fromRect", rect_ctor, 0, 3);
+        iface(r, "DOMRectList", js_newobj(r->p_array), NULL, NULL, 0, 0);
+    }
+    jsobj *ppro = js_newobj(op);
+    js_defnative(ppro, "toJSON", point_json, 0, 0);
+    jsobj *pro = iface(r, "DOMPointReadOnly", ppro, NULL, point_ctor, 0, 0);
+    pro->is_class = 1;
+    js_defnative(pro, "fromPoint", point_ctor, 0, 2);
+    r->p_dompoint = js_newobj(ppro);
+    jsobj *pc = iface(r, "DOMPoint", r->p_dompoint, pro, point_ctor, 0, 1);
+    pc->is_class = 1;
+    js_defnative(pc, "fromPoint", point_ctor, 0, 3);
+    if (r->p_style) iface(r, "CSSStyleDeclaration", r->p_style, NULL, NULL, 0, 0);
+    (void)p;
+}
+
+static js_page_t *page_of_global(jsv g);
 
 NATIVE(et_listen) {
     UNUSED_ARGS;
@@ -1724,7 +2222,8 @@ NATIVE(et_listen) {
         if (js_truthy(c)) fl |= LF_CAPTURE;
         if (js_truthy(on)) fl |= LF_ONCE;
     }
-    jsv target = jv_iscls(thisv, CL_NODE) ? thisv : jv_obj(p->realm->global);
+    jsv target = jv_isobj(thisv) ? thisv : jv_obj(p->realm->global);
+    if (!jv_iscls(target, CL_NODE) && page_of_global(target)) target = jv_obj(page_of_global(target)->realm->global);
     jsobj *l = listeners_of(p, target, true);
     if (self->u.nat.magic) remove_listener(l, type, fn, fl & LF_CAPTURE);
     else add_listener(l, type, fn, fl);
@@ -1735,7 +2234,18 @@ NATIVE(et_dispatch) {
     UNUSED_ARGS;
     js_page_t *p = page_of(thisv);
     if (!p || !jv_isobj(ARG(0))) return js_throw_err(E_TYPE, "dispatchEvent: o argumento não é um evento");
-    bool prevented = dispatch(p, node_of(thisv), jv_o(ARG(0)));
+    jsobj *ev = jv_o(ARG(0));
+    if (jv_isobj(thisv) && !jv_iscls(thisv, CL_NODE) && !page_of_global(thisv)) {
+        /* alvo sem árvore (EventTarget do script): só a fase do alvo (DOM 2.9 "dispatch") */
+        jsprop *tp = js_ownprop(ev, A[A_type]);
+        if (!tp || !jv_isstr(tp->v)) return JS_TRUE;
+        js_defprop(ev, A[A_target], thisv, 0);
+        invoke_at(p, thisv, NULL, ev, jv_s(tp->v), 2);
+        js_defprop(ev, js_intern("currentTarget", -1), JS_NULL, 0);
+        js_defprop(ev, js_intern("eventPhase", -1), jv_int(0), 0);
+        return jv_bool(!ev_flag(ev, "defaultPrevented"));
+    }
+    bool prevented = dispatch(p, node_of(thisv), ev);
     return jv_bool(!prevented);
 }
 
@@ -1832,6 +2342,32 @@ static void queue_script(js_page_t *p, node_t *n) {
     for (int i = 0; i < p->nscripts; i++) if (p->scripts[i].n == n) return;
     const char *type = node_attr(n, "type");
     bool module = type && !strcasecmp(type, "module");
+    if (type && !strcasecmp(type, "importmap")) {
+        /* HTML 8.1.5.4 "register an import map": só inline, antes dos módulos (que são adiados) */
+        for (int i = 0; i < p->nscripts; i++) if (p->scripts[i].n == n) return;
+        if (node_attr(n, "src")) { js_console_log(3, "importmap externo não é suportado pela especificação"); return; }
+        node_t *t = n->first;
+        if (t && t->type == N_TEXT && p->realm) {
+            jsrealm *saved = J.realm;
+            J.realm = p->realm;
+            js_module_add_importmap(t->text, t->len, p->doc->base);
+            J.realm = saved;
+        }
+        /* marca como visto, para não registrar de novo */
+        if (p->nscripts == p->cscripts) {
+            int nc = p->cscripts ? p->cscripts * 2 : 16;
+            jscript_t *ns = krealloc(p->scripts, sizeof(jscript_t) * (usize)nc);
+            if (!ns) return;
+            p->scripts = ns;
+            p->cscripts = nc;
+        }
+        jscript_t *s = &p->scripts[p->nscripts++];
+        memset(s, 0, sizeof *s);
+        s->n = n;
+        s->state = 3;
+        s->job = JS_UNDEF;
+        return;
+    }
     if (type && *type && !module) {
         char t[64];
         int k = 0;
@@ -2358,6 +2894,8 @@ static jsv str_or_empty(const char *s) { return jv_str(s ? js_strz(s) : A[A_empt
 static jsv children_array(js_page_t *p, node_t *n, bool elems) {
     jsobj *a = js_newarr(0);
     for (node_t *c = n->first; c; c = c->next) if (!elems || c->type == N_ELEM) js_arr_push(a, jv_obj(wrap(p, c)));
+    jsobj *pp = elems ? p->realm->p_hcoll : p->realm->p_nodelist;
+    if (pp) a->proto = pp;
     return jv_obj(a);
 }
 
@@ -3391,6 +3929,8 @@ NATIVE(hist_task) {
     jsv state = js_arr_get(a, 0), ou = js_arr_get(a, 1), nu = js_arr_get(a, 2);
     if (js_truthy(js_arr_get(a, 3))) {
         jsobj *ev = new_event(p, js_intern("popstate", -1), false);
+        ev_set_iface(p, ev, 15);
+        js_defprop(ev, js_intern("cancelable", -1), JS_FALSE, 0);
         js_defprop(ev, js_intern("state", -1), state, 0);
         js_defprop(ev, js_intern("hasUAVisualTransition", -1), JS_FALSE, 0);
         dispatch(p, NULL, ev);
@@ -3399,6 +3939,8 @@ NATIVE(hist_task) {
     const char *ho = strchr(o, '#'), *hn = strchr(n, '#');
     if (same_doc_url(o, n) && strcmp(ho ? ho : "", hn ? hn : "")) {
         jsobj *ev = new_event(p, js_intern("hashchange", -1), false);
+        ev_set_iface(p, ev, 14);
+        js_defprop(ev, js_intern("cancelable", -1), JS_FALSE, 0);
         js_defprop(ev, js_intern("oldURL", -1), ou, 0);
         js_defprop(ev, js_intern("newURL", -1), nu, 0);
         dispatch(p, NULL, ev);
@@ -3952,6 +4494,7 @@ NATIVE(el_bytag) {
     } else { sb_puts(&q, "[name=\""); sb_puts(&q, s->d); sb_puts(&q, "\"]"); }
     jsv r = query(p, n, jv_str(js_strz(q.p)), true);
     sb_free(&q);
+    if (op != 2 && jv_isobj(r) && p->realm->p_hcoll) jv_o(r)->proto = p->realm->p_hcoll;   /* byName é NodeList */
     return r;
 }
 
@@ -3995,6 +4538,7 @@ NATIVE(el_rect) {
     js_defn(o, "bottom", jv_int(y1), 0);
     js_defn(o, "width", jv_int(x1 - x0), 0);
     js_defn(o, "height", jv_int(y1 - y0), 0);
+    if (p->realm->p_domrectw) o->proto = p->realm->p_domrectw;
     return jv_obj(o);
 }
 
@@ -4008,6 +4552,8 @@ NATIVE(el_misc) {
     case 1: if (p->focus == n) set_focus(p, NULL); break;         /* blur */
     case 2: {                                                     /* click */
         jsobj *ev = new_event(p, js_intern("click", -1), true);
+        ev_set_iface(p, ev, 5);   /* HTML "click()": um PointerEvent sintético */
+        js_defprop(ev, js_intern("isTrusted", -1), JS_FALSE, 0);
         dispatch(p, n, ev);
         break;
     }
@@ -4031,6 +4577,7 @@ NATIVE(el_misc) {
     }
     case 6: {                                                     /* requestSubmit */
         jsobj *ev = new_event(p, js_intern("submit", -1), true);
+        ev_set_iface(p, ev, 19);
         if (!dispatch(p, n, ev)) p->submit_req = n;
         break;
     }
@@ -4849,14 +5396,6 @@ void js_dom_init(jsrealm *r) {
     js_defnative(r->p_event, "preventDefault", ev_method, 0, 0);
     js_defnative(r->p_event, "stopPropagation", ev_method, 0, 1);
     js_defnative(r->p_event, "stopImmediatePropagation", ev_method, 0, 2);
-    jsobj *evc = js_newctor(ev_ctor, "Event", 1, r->p_event);
-    js_defn(g, "Event", jv_obj(evc), PF_NOENUM);
-    jsobj *cep = js_newobj(r->p_event);
-    jsobj *cec = js_newctor(ev_ctor, "CustomEvent", 2, cep);
-    cec->u.nat.magic = 1;
-    js_defn(g, "CustomEvent", jv_obj(cec), PF_NOENUM);
-    js_defn(g, "KeyboardEvent", jv_obj(evc), PF_NOENUM);
-    js_defn(g, "MouseEvent", jv_obj(evc), PF_NOENUM);
     /* construtores "de fachada" para instanceof */
     jsobj *nodec = js_newctor(w_noop, "Node", 0, np);
     nodec->is_class = 0;
@@ -4876,6 +5415,9 @@ void js_dom_init(jsrealm *r) {
         cerc->is_class = 0;
         js_defn(g, "CustomElementRegistry", jv_obj(cerc), PF_NOENUM);
         js_defn(g, "customElements", jv_obj(js_newobj(cep)), PF_NOENUM);
+        /* HTMLScriptElement.supports (HTML 4.12.1): os tipos de script que este motor executa */
+        jsv hse = js_getn(jv_obj(g), "HTMLScriptElement");
+        if (jv_isobj(hse)) js_defnative(jv_o(hse), "supports", script_supports, 1, 0);
         js_ce_flush = ce_flush_now;
     }
     /* DocumentFragment e ShadowRoot: herdam os métodos de Element (querySelector, append, children, innerHTML...) */
@@ -4886,7 +5428,6 @@ void js_dom_init(jsrealm *r) {
     js_defn(g, "DocumentFragment", jv_obj(fragc), PF_NOENUM);
     r->p_shadowroot = js_newobj(r->p_frag);
     js_defprop(r->p_shadowroot, A[A_sym_toStringTag], jv_str(js_strz("ShadowRoot")), PF_NOENUM | PF_RO);
-    js_defprop(r->p_shadowroot, js_intern("adoptedStyleSheets", -1), jv_obj(js_newarr(0)), 0);
     jsobj *src_ = js_newctor(w_noop, "ShadowRoot", 0, r->p_shadowroot);
     src_->is_class = 0;
     js_defn(g, "ShadowRoot", jv_obj(src_), PF_NOENUM);
@@ -4906,8 +5447,7 @@ void js_dom_init(jsrealm *r) {
     jsobj *imgc = js_newctor(w_noop, "HTMLImageElement", 0, r->p_img);   /* por último: é o constructor do protótipo */
     imgc->is_class = 0;
     js_defn(g, "HTMLImageElement", jv_obj(imgc), PF_NOENUM);
-    jsobj *etc = js_newctor(w_noop, "EventTarget", 0, et);
-    etc->is_class = 0;
+    jsobj *etc = js_newctor(et_ctor, "EventTarget", 0, et);   /* DOM 2.7: constructível e extensível */
     js_defn(g, "EventTarget", jv_obj(etc), PF_NOENUM);
     /* janela */
     js_defnative(g, "addEventListener", et_listen, 2, 0);
@@ -5034,6 +5574,13 @@ void js_dom_init(jsrealm *r) {
     js_defnative(xsp, "serializeToString", xmlser_str, 1, 0);
     js_defn(g, "XMLSerializer", jv_obj(js_newctor(xmlser_ctor, "XMLSerializer", 0, xsp)), PF_NOENUM);
     js_defn(g, "DOMParser", jv_obj(js_newctor(domparser_ctor, "DOMParser", 0, dpp)), PF_NOENUM);
+    dom_ifaces(r, p);
+    js_defnative(g, "reportError", w_reporterror, 1, 0);
+    js_defnative(g, "requestIdleCallback", w_idle, 1, 0);
+    js_defnative(g, "cancelIdleCallback", w_idle, 1, 1);
+    jsobj *idp = js_newobj(op);
+    iface(r, "IdleDeadline", idp, NULL, NULL, 0, 0);
+    js_unhandled_hook = unhandled_event;
     js_canvas_init(r);
     if (r->p_canvas && r->ntag < (int)ARRAY_LEN(r->tagproto)) { r->tagname[r->ntag] = "canvas"; r->tagproto[r->ntag++] = r->p_canvas; }
 }
@@ -5419,6 +5966,13 @@ bool js_page_event(js_page_t *p, node_t *target, int type, int key, u16 mods) {
     J.realm = p->realm;
     bool bubbles = type != JSE_FOCUS && type != JSE_BLUR;
     jsobj *ev = new_event(p, js_intern(names[type], -1), bubbles);
+    /* a interface de cada evento de entrada (UI Events; HTML "fire a click event" usa PointerEvent) */
+    static const int ifc[] = {5, 9, 0, 19, 7, 7, 8, 8};
+    ev_set_iface(p, ev, ifc[type]);
+    if (type == JSE_FOCUS || type == JSE_BLUR || type == JSE_INPUT || type == JSE_CHANGE)
+        js_defprop(ev, js_intern("cancelable", -1), JS_FALSE, 0);
+    if (type == JSE_CLICK) { js_defn(ev, "pointerType", jv_str(js_strz("mouse")), 0); js_defn(ev, "isPrimary", JS_TRUE, 0); }
+    if (type == JSE_INPUT) js_defn(ev, "inputType", jv_str(js_strz("insertText")), 0);
     if (type == JSE_KEYDOWN || type == JSE_KEYUP) {
         char kn[32];
         js_key_name(key, kn, sizeof kn);

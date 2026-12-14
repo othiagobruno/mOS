@@ -1490,7 +1490,21 @@ jsstr *js_stack_string(const char *type, jsstr *msg) {
         jsscript *sc = f->u.f.script;
         const char *nm = fi && fi->name && fi->name->len ? fi->name->d : "<anônima>";
         const char *src = sc && sc->name ? sc->name->d : "script";
-        sb_printf(&sb, "\n    at %s (%s:%d:%d)", nm, src, fi ? fi->line : 0, fi ? fi->pos + 1 : 0);
+        if (fi && !fi->col) {
+            /* coluna em unidades UTF-16 desde o começo da linha (como os navegadores), uma vez por função */
+            int c = 1;
+            if (sc && sc->src && fi->pos <= sc->srclen) {
+                int b = fi->pos;
+                while (b > 0 && sc->src[b - 1] != '\n') b--;
+                for (int i = b; i < fi->pos; i++) {
+                    u8 ch = (u8)sc->src[i];
+                    if ((ch & 0xC0) == 0x80) continue;
+                    c += ch >= 0xF0 ? 2 : 1;
+                }
+            } else c = fi->pos + 1;
+            fi->col = c;
+        }
+        sb_printf(&sb, "\n    at %s (%s:%d:%d)", nm, src, fi ? fi->line : 0, fi ? fi->col : 0);
     }
     if (J.calldepth < 1) sb_printf(&sb, "\n    at %s:%d", J.srcname ? J.srcname->d : "script", J.line);
     jsstr *r = js_strn(sb.p ? sb.p : "", (int)sb.len);
@@ -1749,6 +1763,9 @@ void js_mark_realm(jsrealm *r) {
     gc_mark_ptr(r->glex);
     gc_mark_ptr(r->p_html); gc_mark_ptr(r->p_unknown); gc_mark_ptr(r->p_img);
     gc_mark_ptr(r->p_nnm); gc_mark_ptr(r->p_frag); gc_mark_ptr(r->p_shadowroot);
+    for (int i = 0; i < 28; i++) gc_mark_ptr(r->p_evi[i]);
+    gc_mark_ptr(r->p_chardata); gc_mark_ptr(r->p_comment); gc_mark_ptr(r->p_htmldoc); gc_mark_ptr(r->p_nodelist); gc_mark_ptr(r->p_hcoll);
+    gc_mark_ptr(r->p_window); gc_mark_ptr(r->p_domrectw); gc_mark_ptr(r->p_dompoint);
     for (int i = 0; i < r->ntag; i++) gc_mark_ptr(r->tagproto[i]);
 }
 

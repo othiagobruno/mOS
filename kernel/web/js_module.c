@@ -10,7 +10,7 @@
 #define NATIVE(name) static jsv name(jsv thisv, int argc, jsv *argv, jsobj *self, int flags)
 #define UNUSED_ARGS (void)thisv; (void)argc; (void)argv; (void)self; (void)flags
 
-enum { M_FETCHING, M_PARSED, M_LINKED, M_EVALUATING, M_DONE, M_ERROR };
+enum { M_FETCHING, M_PARSED, M_LINKED, M_EVALUATING, M_DONE, M_ERROR, M_ASYNC };   /* M_ASYNC: await no topo pendente */
 
 typedef struct jsmodule {
     char url[1024];
@@ -73,6 +73,148 @@ static void fail(jsmodule *m, jsv err) {
     m->error = err;
 }
 
+/* ---------------------------------------------------------------- import maps (HTML 8.1.5.3 e 8.1.5.4)
+ * O mapa do reino fica num objeto escondido do global: {imports: {chave: URL}, scopes: {prefixo: {chave: URL}}},
+ * com chaves e endereços já normalizados (URL absoluta quando o especificador parece URL). */
+#define IMAP_KEY "\001imap"
+
+static bool has_scheme(const char *s) {
+    if (!((s[0] >= 'a' && s[0] <= 'z') || (s[0] >= 'A' && s[0] <= 'Z'))) return false;
+    const char *q = s + 1;
+    while ((*q >= 'a' && *q <= 'z') || (*q >= 'A' && *q <= 'Z') || (*q >= '0' && *q <= '9') || *q == '+' || *q == '-' || *q == '.') q++;
+    return *q == ':';
+}
+
+/* "resolve a URL-like module specifier": /, ./, ../ relativos à base; URL absoluta como está; o resto não é URL */
+static bool url_like(const char *base, const char *spec, char *out, int cap) {
+    if (spec[0] == '/' || !strncmp(spec, "./", 2) || !strncmp(spec, "../", 3)) { url_resolve(base, spec, out, cap); return true; }
+    if (has_scheme(spec)) { snprintf(out, (usize)cap, "%s", spec); return true; }
+    return false;
+}
+
+static jsobj *imap(bool create) {
+    jsobj *g = J.realm->global;
+    jsprop *pp = js_ownprop(g, js_intern(IMAP_KEY, -1));
+    if (pp && jv_isobj(pp->v)) return jv_o(pp->v);
+    if (!create) return NULL;
+    jsobj *m = js_newobj(NULL);
+    js_defprop(m, js_intern("imports", -1), jv_obj(js_newobj(NULL)), 0);
+    js_defprop(m, js_intern("scopes", -1), jv_obj(js_newobj(NULL)), 0);
+    js_defprop(g, js_intern(IMAP_KEY, -1), jv_obj(m), PF_NOENUM);
+    return m;
+}
+
+/* "sort and normalize a module specifier map", juntando ao mapa existente (as chaves que já existem ficam) */
+static void imap_merge_map(jsobj *dst, jsv src, const char *base) {
+    if (!jv_isobj(src)) return;
+    jsobj *o = jv_o(src);
+    for (u32 i = 0; i < o->nprops; i++) {
+        jsstr *k = o->props[i].k;
+        if (!k || k->sym || !k->len || !jv_isstr(o->props[i].v)) continue;
+        char nk[1024], addr[1024];
+        if (!url_like(base, k->d, nk, sizeof nk)) snprintf(nk, sizeof nk, "%s", k->d);
+        const char *v = jv_s(o->props[i].v)->d;
+        if (!url_like(base, v, addr, sizeof addr)) continue;   /* endereço inválido: a entrada vira null (ignorada) */
+        if (nk[strlen(nk) - 1] == '/' && addr[strlen(addr) - 1] != '/') continue;   /* prefixo sem barra no endereço */
+        jsstr *key = js_strz(nk);
+        if (js_ownprop(dst, key)) continue;
+        js_defprop(dst, key, jv_str(js_strz(addr)), 0);
+    }
+}
+
+void js_module_add_importmap(const char *text, int len, const char *base) {
+    jsstr *src = js_strn(text, len);
+    jsv v = js_json_parse(src, JS_UNDEF);
+    if (v == JS_EXC || !jv_isobj(v)) {
+        if (v == JS_EXC) (void)js_catch();
+        js_console_log(3, "importmap: JSON inválido");
+        return;
+    }
+    js_push_root(v);
+    jsobj *m = imap(true);
+    jsv imp = js_getn(v, "imports"), sc = js_getn(v, "scopes");
+    imap_merge_map(jv_o(js_getn(jv_obj(m), "imports")), imp, base);
+    if (jv_isobj(sc)) {
+        jsobj *so = jv_o(sc), *dst = jv_o(js_getn(jv_obj(m), "scopes"));
+        for (u32 i = 0; i < so->nprops; i++) {
+            jsstr *k = so->props[i].k;
+            if (!k || k->sym) continue;
+            char sk[1024];
+            url_resolve(base, k->d, sk, sizeof sk);
+            jsstr *key = js_strz(sk);
+            jsprop *ex = js_ownprop(dst, key);
+            jsobj *t;
+            if (ex && jv_isobj(ex->v)) t = jv_o(ex->v);
+            else { t = js_newobj(NULL); js_defprop(dst, key, jv_obj(t), 0); }
+            imap_merge_map(t, so->props[i].v, base);
+        }
+    }
+    js_pop_roots(1);
+}
+
+/* "resolve an imports match": a chave igual, ou o maior prefixo terminado em / */
+static bool imap_match(jsv map, const char *norm, char *out, int cap) {
+    if (!jv_isobj(map)) return false;
+    jsobj *o = jv_o(map);
+    const char *bk = NULL, *bv = NULL;
+    usize bl = 0;
+    for (u32 i = 0; i < o->nprops; i++) {
+        jsstr *k = o->props[i].k;
+        if (!k || !jv_isstr(o->props[i].v)) continue;
+        if (!strcmp(k->d, norm)) { snprintf(out, (usize)cap, "%s", jv_s(o->props[i].v)->d); return true; }
+        if (k->len && k->d[k->len - 1] == '/' && !strncmp(norm, k->d, k->len) && k->len > bl) {
+            bk = k->d; bv = jv_s(o->props[i].v)->d; bl = k->len;
+        }
+    }
+    if (!bk) return false;
+    snprintf(out, (usize)cap, "%s%s", bv, norm + bl);
+    return true;
+}
+
+/* "resolve a module specifier": devolve false (TypeError) para um nome nu que nenhum mapa resolve */
+static bool resolve_spec(const char *base, const char *spec, char *out, int cap) {
+    char asurl[1024];
+    bool isurl = url_like(base, spec, asurl, sizeof asurl);
+    const char *norm = isurl ? asurl : spec;
+    jsobj *m = imap(false);
+    if (m) {
+        jsv sc = js_getn(jv_obj(m), "scopes");
+        if (jv_isobj(sc)) {
+            /* escopos do mais específico (maior prefixo) para o menos */
+            jsobj *so = jv_o(sc);
+            bool used[256] = {0};
+            for (u32 round = 0; round < so->nprops && round < 256; round++) {
+                int best = -1;
+                u32 bl = 0;
+                for (u32 i = 0; i < so->nprops && i < 256; i++) {
+                    jsstr *k = so->props[i].k;
+                    if (used[i] || !k) continue;
+                    bool hit = !strcmp(k->d, base) || (k->len && k->d[k->len - 1] == '/' && !strncmp(base, k->d, k->len));
+                    if (hit && (best < 0 || k->len > bl)) { best = (int)i; bl = k->len; }
+                }
+                if (best < 0) break;
+                used[best] = true;
+                if (imap_match(so->props[best].v, norm, out, cap)) return true;
+            }
+        }
+        if (imap_match(js_getn(jv_obj(m), "imports"), norm, out, cap)) return true;
+    }
+    if (isurl) { snprintf(out, (usize)cap, "%s", asurl); return true; }
+    return false;
+}
+
+/* registro de módulo já com erro (especificador que não resolve) */
+static jsobj *bad_module(const char *spec) {
+    char key[1100];
+    snprintf(key, sizeof key, "\001spec:%s", spec);
+    jsprop *p = js_ownprop(registry(), js_strz(key));
+    if (p) return jv_o(p->v);
+    jsobj *o = new_module(key);
+    fail(M(o), jv_obj(js_make_err(E_TYPE, js_str_fmt("Não foi possível resolver o especificador de módulo \"%s\": "
+                                                       "nomes nus precisam de um import map", spec))));
+    return o;
+}
+
 static void set_source(jsobj *o, const char *src, int len) {
     jsmodule *m = M(o);
     jsstr *err = NULL;
@@ -87,8 +229,8 @@ static void set_source(jsobj *o, const char *src, int len) {
     m->deps = js_newarr(0);
     for (int i = 0; i < s->nmreq; i++) {
         char url[1024];
-        url_resolve(m->url, s->mreq[i]->d, url, sizeof url);
-        js_arr_push(m->deps, jv_obj(get_module(url)));
+        if (resolve_spec(m->url, s->mreq[i]->d, url, sizeof url)) js_arr_push(m->deps, jv_obj(get_module(url)));
+        else js_arr_push(m->deps, jv_obj(bad_module(s->mreq[i]->d)));
     }
 }
 
@@ -255,16 +397,60 @@ static bool link_graph(jsobj *root, jsv *errv) {
     return true;
 }
 
-static bool evaluate(jsobj *o, jsv *errv) {
+
+/* ECMA-262 16.2.1.5.3 (simplificado): um módulo com await no nível superior roda numa corrotina async; quem
+   depende dele espera a promessa (evaluate devolve 2 e o job é refeito quando ela se resolve) */
+NATIVE(tla_body) {
+    UNUSED_ARGS;
+    jsmodule *m = M(jv_o(self->u.nat.data));
+    return js_run_module(m->script, m->env);
+}
+
+NATIVE(tla_settled) {
+    UNUSED_ARGS;
+    jsmodule *m = M(jv_o(self->u.nat.data));
+    if (m->state == M_ASYNC) {
+        if (self->u.nat.magic) {
+            jsstr *saved = J.srcname;
+            J.srcname = m->script->name;
+            js_throw(ARG(0));
+            js_report_exception();
+            J.srcname = saved;
+            fail(m, ARG(0));
+        } else m->state = M_DONE;
+    }
+    check_jobs();
+    return JS_UNDEF;
+}
+
+static int evaluate(jsobj *o, jsv *errv) {
     jsmodule *m = M(o);
-    if (m->state == M_ERROR) { *errv = m->error; return false; }
-    if (m->state == M_DONE || m->state == M_EVALUATING) return true;
+    if (m->state == M_ERROR) { *errv = m->error; return 0; }
+    if (m->state == M_ASYNC) return 2;
+    if (m->state == M_DONE) return 1;
+    if (m->state == M_EVALUATING && m->visit == visit_gen) return 1;   /* ciclo */
     m->state = M_EVALUATING;
+    m->visit = visit_gen;
     for (u32 i = 0; m->deps && i < m->deps->alen; i++) {
-        if (!evaluate(jv_o(m->deps->arr[i]), errv)) { fail(m, *errv); return false; }
+        int r = evaluate(jv_o(m->deps->arr[i]), errv);
+        if (r == 0) { fail(m, *errv); return 0; }
+        if (r == 2) return 2;   /* volta a este módulo quando a dependência assíncrona terminar */
     }
     J.interrupted = false;
     js_set_budget(JS_TASK_MS);
+    if (m->script->has_tla) {
+        jsobj *body = js_newnative(tla_body, "", 0, 0);
+        body->u.nat.data = jv_obj(o);
+        js_push_root(jv_obj(body));
+        jsv pv = js_async_native(body);
+        js_pop_roots(1);
+        if (pv == JS_EXC) { jsv e = js_catch(); fail(m, e); *errv = e; return 0; }
+        m->state = M_ASYNC;
+        jsobj *ok = js_newnative(tla_settled, "", 1, 0), *bad = js_newnative(tla_settled, "", 1, 1);
+        ok->u.nat.data = bad->u.nat.data = jv_obj(o);
+        js_promise_then(jv_o(pv), jv_obj(ok), jv_obj(bad));
+        return m->state == M_DONE ? 1 : m->state == M_ERROR ? (*errv = m->error, 0) : 2;
+    }
     jsv r = js_run_module(m->script, m->env);
     if (r == JS_EXC) {
         jsv e = js_catch();
@@ -276,10 +462,10 @@ static bool evaluate(jsobj *o, jsv *errv) {
         J.srcname = saved;
         fail(m, e);
         *errv = e;
-        return false;
+        return 0;
     }
     m->state = M_DONE;
-    return true;
+    return 1;
 }
 
 /* ------------------------------------------------------------ jobs: [raiz, promessa|null, estado] */
@@ -288,14 +474,18 @@ static void check_jobs(void) {
     if (!jobs) return;
     for (u32 i = 0; i < jobs->alen; i++) {
         jsobj *job = jv_o(jobs->arr[i]);
-        if (jv_n(job->arr[2]) != 0) continue;
+        int js0 = (int)jv_n(job->arr[2]);
+        if (js0 != 0 && js0 != 3) continue;   /* 3: avaliação esperando um await no topo */
         jsobj *root = jv_o(job->arr[0]);
         jsv err = JS_UNDEF;
         visit_gen++;
         int st = graph_status(root, &err);
         if (st == 0) continue;
         job->arr[2] = jv_int(2);   /* em andamento: chamadas reentrantes não o processam de novo */
-        bool ok = st > 0 && link_graph(root, &err) && evaluate(root, &err);
+        int ev = 0;
+        if (st > 0 && link_graph(root, &err)) { visit_gen++; ev = evaluate(root, &err); }
+        if (ev == 2) { job->arr[2] = jv_int(3); jobs = J.realm->modjobs; continue; }   /* espera um await no topo */
+        bool ok = ev == 1;
         job->arr[2] = jv_int(ok ? 1 : -1);
         if (jv_isobj(job->arr[1])) {
             jsobj *pr = jv_o(job->arr[1]);
@@ -337,8 +527,8 @@ jsv js_dynamic_import(jsv spec) {
     if (!J.realm->page) { js_promise_reject(p, jv_obj(js_make_err(E_TYPE, js_strz("import() exige uma página")))); return jv_obj(p); }
     char base[1024], url[1024];
     base_url(base, sizeof base);
-    url_resolve(base, s->d, url, sizeof url);
-    add_job(get_module(url), p);
+    if (resolve_spec(base, s->d, url, sizeof url)) add_job(get_module(url), p);
+    else add_job(bad_module(s->d), p);
     return jv_obj(p);
 }
 
@@ -362,7 +552,8 @@ jsv js_module_start_script(struct js_page *p, const char *url, const char *inlin
 int js_module_job_state(jsv job) {
     if (!jv_isobj(job)) return 1;
     int s = (int)jv_n(jv_o(job)->arr[2]);
-    return s == 2 ? 0 : s;
+    /* 3: o grafo já começou a ser avaliado (await no topo pendente): para o <script>, já "rodou" (HTML 8.1.4.4) */
+    return s == 2 ? 0 : s == 3 ? 1 : s;
 }
 
 jsv js_import_meta(void) {

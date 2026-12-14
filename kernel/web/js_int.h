@@ -190,6 +190,7 @@ typedef struct jsfunc {
     u8 is_gen, is_async;
     u8 is_sblock, is_finit;    /* bloco static { } de classe / inicializador de campo */
     int pos;                  /* byte do fonte onde a função começa (coluna do rastro de pilha em código minificado) */
+    int col;                  /* coluna (1 = início da linha) de pos, calculada na primeira pilha; 0 = ainda não */
     int src0, src1;           /* trecho do fonte da função (Function.prototype.toString, sourceText) */
     u8 name_inferred;
     u8 is_strict;             /* código estrito ("use strict", classe, módulo): this undefined não vira o global */         /* nome vindo da atribuição (NamedEvaluation): só a propriedade name, sem binding interno */
@@ -204,6 +205,7 @@ typedef struct { jsstr *exp, *local, *spec, *imp; } jsexport;   /* reexport: imp
 typedef struct jsscript {
     gch_t h;
     bool is_module;
+    bool has_tla;         /* módulo com await no nível superior (ES2022) */
     struct jsrealm *realm;    /* reino em que foi compilado: as funções dele rodam nesse reino (globais, this padrão) */
     jsstr **mreq;             /* especificadores pedidos (sem repetição) */
     int nmreq, cmreq;
@@ -271,6 +273,8 @@ typedef struct jsrealm {
     jsobj *p_worker, *p_bchannel, *p_sharedworker;   /* web_worker.c */
     jsobj *p_mutobs, *p_mutrec, *p_resizeobs, *p_interobs, *p_domrect;   /* web_obs.c */
     jsobj *p_nnm;                                                         /* NamedNodeMap (js_dom.c) */
+    jsobj *p_evi[28];                     /* Event e as interfaces derivadas (tabela ev_ifaces em js_dom.c) */
+    jsobj *p_chardata, *p_comment, *p_htmldoc, *p_nodelist, *p_hcoll, *p_window, *p_domrectw, *p_dompoint;   /* js_dom.c */
     jsobj *p_frag, *p_shadowroot;                                         /* DocumentFragment e ShadowRoot (js_dom.c) */
     jsobj *p_msgport, *p_msgchannel, *p_msgevent, *p_cryptokey;   /* web_plat.c, web_crypto.c */
     jsobj *p_headers, *p_formdata, *p_request, *p_abortsig, *p_abortctl, *p_xhrup;   /* web_fetch.c */
@@ -311,7 +315,8 @@ typedef struct {
 extern jsstate J;
 /* Custom Elements: reações na fila, executadas ao fim da chamada nativa que as criou ([CEReactions]) */
 extern int js_ce_pending;
-extern void (*js_ce_flush)(void);   /* posto pelo DOM (js_dom.c); NULL sem DOM */
+extern void (*js_ce_flush)(void);
+extern bool (*js_unhandled_hook)(jsobj *promise, jsv reason);   /* js_dom.c: true se o evento foi cancelado */   /* posto pelo DOM (js_dom.c); NULL sem DOM */
 
 static inline void js_push_root(jsv v) { if (J.nroots < JS_MAXROOTS) J.roots[J.nroots++] = v; }
 static inline void js_pop_roots(int n) { J.nroots -= n; if (J.nroots < 0) J.nroots = 0; }
@@ -428,6 +433,7 @@ jsv    js_catch(void);                       /* pega a exceção pendente e limp
 bool   js_iscallable(jsv v);
 bool   js_isctor(jsv v);
 jsv    js_call(jsv f, jsv thisv, int argc, jsv *argv);
+jsv    js_async_native(jsobj *fn);   /* roda uma nativa numa corrotina async; devolve a promessa */
 jsv    js_construct(jsv f, int argc, jsv *argv, jsv newtarget);
 jsv    js_invoke(jsv obj, jsstr *name, int argc, jsv *argv);
 int    js_instanceof(jsv v, jsv ctor);      /* 1/0, -1 exceção */
@@ -546,6 +552,7 @@ int    js_prevext_full(jsv o);                       /* [[PreventExtensions]] */
 /* ============================================================ módulos ES (js_module.c) */
 jsv    js_dynamic_import(jsv spec);                 /* import(): Promise do namespace */
 jsv    js_module_start_script(struct js_page *p, const char *url, const char *inline_src, int len);  /* devolve job */
+void   js_module_add_importmap(const char *text, int len, const char *base);   /* <script type="importmap"> */
 int    js_module_job_state(jsv job);                /* 0 pendente, 1 ok, -1 erro */
 void   js_module_fetched(jsobj *mod, const char *data, int len, int status, const char *err);
 void   js_module_mark(jsobj *o);

@@ -1424,6 +1424,7 @@ static jsnode *parse_unary(parser *P) {
         return mk(P, N_EMPTY);
     } else if (P->t.type == TK_IDENT && P->t.str == A[A_await] && P->fn && P->fn->is_async) {
         jsnode *u = mk(P, N_AWAIT);
+        if (P->fn == P->sc->top) P->sc->has_tla = true;
         next(P);
         u->a = parse_unary(P);
         return u;
@@ -1907,6 +1908,7 @@ static jsnode *parse_for(parser *P) {
     if (P->t.type == TK_IDENT && P->t.str == A[A_await]) {
         if (!P->fn || !P->fn->is_async) { error_at(P, line, "for await só é válido dentro de funções async"); return mk(P, N_EMPTY); }
         is_await = true;
+        if (P->fn == P->sc->top) P->sc->has_tla = true;
         next(P);
     }
     if (!expect(P, P_LPAREN)) return mk(P, N_EMPTY);
@@ -2466,6 +2468,7 @@ jsscript *js_parse_ex(const char *src, int len, const char *name, int line0, boo
     sc->top = top;
     top->is_strict = P->strict;
     P->fn = top;
+    if (module) top->is_async = true;   /* await no nível superior do módulo (ES2022) */
     P->fstack[P->nf++] = top;
     P->blk = blk_in(P, tb);
     P->fnblk = tb;

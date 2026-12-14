@@ -46,9 +46,51 @@ void web_cssom_drop(node_t *n) {
         if (ovs[i].n == n) { kfree(ovs[i].p); ovs[i] = ovs[--nov]; return; }
 }
 
+/* adoptedStyleSheets (CSSOM 6.1, DocumentOrShadowRoot): o texto juntado das folhas construídas, por raiz */
+typedef struct { doc_t *d; node_t *root; char *p; int len; } cssom_adopt_t;
+static cssom_adopt_t *ads;
+static int nad, cad;
+
+const char *web_cssom_adopted(node_t *root, int *len) {
+    for (int i = 0; i < nad; i++) if (ads[i].root == root) { *len = ads[i].len; return ads[i].p; }
+    return NULL;
+}
+
+static bool adopt_set(doc_t *d, node_t *root, const char *s, int len) {
+    int i = 0;
+    while (i < nad && ads[i].root != root) i++;
+    if (!len) {
+        if (i < nad) { kfree(ads[i].p); ads[i] = ads[--nad]; }
+        return true;
+    }
+    if (i == nad) {
+        if (nad == cad) {
+            int nc = cad ? cad * 2 : 8;
+            cssom_adopt_t *na = kmalloc(sizeof(cssom_adopt_t) * (usize)nc);
+            if (!na) return false;
+            if (ads) { memcpy(na, ads, sizeof(cssom_adopt_t) * (usize)nad); kfree(ads); }
+            ads = na;
+            cad = nc;
+        }
+        ads[nad].d = d; ads[nad].root = root; ads[nad].p = NULL; ads[nad].len = 0;
+        nad++;
+    }
+    char *p = kmalloc((usize)len + 1);
+    if (!p) return false;
+    memcpy(p, s, (usize)len);
+    p[len] = 0;
+    kfree(ads[i].p);
+    ads[i].p = p;
+    ads[i].len = len;
+    return true;
+}
+
 static void reg_drop_doc(doc_t *d);
 void web_cssom_doc_free(doc_t *d) {
     reg_drop_doc(d);
+    for (int i = 0; i < nad;)
+        if (ads[i].d == d) { kfree(ads[i].p); ads[i] = ads[--nad]; }
+        else i++;
     for (int i = 0; i < nov;)
         if (ovs[i].d == d) { kfree(ovs[i].p); ovs[i] = ovs[--nov]; }
         else i++;
@@ -135,6 +177,19 @@ NATIVE(n_set) {
     if (!n || !pg) return JS_UNDEF;
     doc_t *d = js_page_doc(pg);
     if (!ov_set(d, n, s->d, (int)s->len)) return js_throw_err(E_RANGE, "CSSOM: memória esgotada");
+    js_dom_restyle(pg);
+    return JS_UNDEF;
+}
+
+/* N.setAdopted(raiz, texto): document ou ShadowRoot */
+NATIVE(n_adopt) {
+    UNUSED_ARGS;
+    struct js_page *pg = NULL;
+    node_t *n = host_node(ARG(0), &pg);
+    jsstr *s = js_tostr(ARG(1));
+    if (!s) return JS_EXC;
+    if (!n || !pg) return JS_UNDEF;
+    if (!adopt_set(js_page_doc(pg), n, s->d, (int)s->len)) return js_throw_err(E_RANGE, "CSSOM: memória esgotada");
     js_dom_restyle(pg);
     return JS_UNDEF;
 }
@@ -226,6 +281,7 @@ static const char *names[] = {
     "StyleSheet", "CSSStyleSheet", "StyleSheetList", "CSSRuleList", "MediaList", "CSSRule", "CSSStyleRule", "CSSGroupingRule",
     "CSSConditionRule", "CSSMediaRule", "CSSSupportsRule", "CSSContainerRule", "CSSLayerBlockRule", "CSSLayerStatementRule",
     "CSSFontFaceRule", "CSSPageRule", "CSSKeyframesRule", "CSSKeyframeRule", "CSSImportRule", "CSSNamespaceRule", "CSSScopeRule",
+    "FontFace", "FontFaceSet", "FontFaceSetLoadEvent",
 };
 
 static jsv bundle(void) {
@@ -244,6 +300,7 @@ static jsv bundle(void) {
     js_defnative(nat, "split", n_split, 1, 0);
     js_defnative(nat, "hashOf", n_hash, 1, 0);
     js_defnative(nat, "calcSpec", n_calcspec, 1, 0);
+    js_defnative(nat, "setAdopted", n_adopt, 2, 0);
     jsv a[2] = { jv_obj(g), jv_obj(nat) };
     jsv b = js_call(fn, JS_UNDEF, 2, a);
     if (b == JS_EXC) return JS_EXC;
@@ -281,6 +338,23 @@ NATIVE(el_sheet) {
     jsv b = bundle();
     if (b == JS_EXC) return JS_EXC;
     return js_call(js_getn(b, "sheetFor"), JS_UNDEF, 1, &thisv);
+}
+
+/* document.adoptedStyleSheets / shadowRoot.adoptedStyleSheets: magia 0 lê, 1 escreve */
+NATIVE(adopted_acc) {
+    UNUSED_ARGS;
+    jsv b = bundle();
+    if (b == JS_EXC) return JS_EXC;
+    if (self->u.nat.magic) { jsv a[2] = {thisv, ARG(0)}; return js_call(js_getn(b, "adoptedSet"), JS_UNDEF, 2, a); }
+    return js_call(js_getn(b, "adoptedGet"), JS_UNDEF, 1, &thisv);
+}
+
+/* document.fonts (CSS Font Loading 3, 4.1) */
+NATIVE(doc_fonts) {
+    UNUSED_ARGS;
+    jsv b = bundle();
+    if (b == JS_EXC) return JS_EXC;
+    return js_call(js_getn(b, "fontsOf"), JS_UNDEF, 1, &thisv);
 }
 
 NATIVE(doc_sheets) {
@@ -427,6 +501,12 @@ void js_cssom_init(jsrealm *r) {
                        jv_obj(js_newnative(lazy_set, names[i], 1, (int)i)), PF_NOENUM);
     if (r->p_elem) js_defgetter(r->p_elem, "sheet", el_sheet, 0);
     if (r->p_doc) js_defgetter(r->p_doc, "styleSheets", doc_sheets, 0);
+    if (r->p_doc) js_defgetter(r->p_doc, "fonts", doc_fonts, 0);
+    jsobj *roots[2] = {r->p_doc, r->p_shadowroot};
+    for (int i = 0; i < 2; i++)
+        if (roots[i])
+            js_defaccessor(roots[i], js_intern("adoptedStyleSheets", -1), jv_obj(js_newnative(adopted_acc, "adoptedStyleSheets", 0, 0)),
+                           jv_obj(js_newnative(adopted_acc, "adoptedStyleSheets", 1, 1)), 0);
     /* namespace CSS (CSSOM 9; CSS Conditional 3; Properties and Values API 1) */
     jsobj *css = js_newobj(r->p_object);
     js_defnative(css, "supports", css_supports_fn, 1, 0);

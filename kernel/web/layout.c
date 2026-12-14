@@ -2737,6 +2737,9 @@ void doc_layout(doc_t *d, int width, int vh, float zoom) {
         if (!d->sheet) {
             sbuf_t css = {0};
             gather_css(d, &css, d->root);
+            int al;
+            const char *ad = web_cssom_adopted(d->root, &al);   /* CSSOM 6.1: as adotadas vêm depois das do documento */
+            if (ad) { sb_putn(&css, ad, al); sb_putc(&css, '\n'); }
             web_cssom_registered(d, &css);
             d->sheet = css_parse(css.p ? css.p : "", css.len, vw, NULL);
             sb_free(&css);

@@ -3762,6 +3762,9 @@ static void gather_shadow_css(node_t *n, sbuf_t *css, int depth) {
 static sheet_t *shadow_sheet(sctx_t *S, node_t *r) {
     sbuf_t css = {0};
     gather_shadow_css(r, &css, 0);
+    int al;
+    const char *ad = web_cssom_adopted(r, &al);
+    if (ad) { sb_putn(&css, ad, al); sb_putc(&css, '\n'); }
     u32 h = 2166136261u;
     for (int i = 0; i < css.len; i++) h = (h ^ (u8)css.p[i]) * 16777619u;
     h ^= (u32)css.len;
