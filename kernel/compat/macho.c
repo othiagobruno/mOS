@@ -398,6 +398,7 @@ bool libsystem_dylib_ok(const char *n) {
         "/usr/lib/libhvf.dylib",            /* hvf_onda12.c: HVF_*; o Swift no libswifthvf (abaixo) */
         "/usr/lib/libtidy.A.dylib", "/usr/lib/libtidy.dylib",   /* tidy_onda13_*.c: a api do tidy.h, código do mos */
         "/usr/lib/libapr-1.0.dylib", "/usr/lib/libapr-1.dylib",   /* apr_onda12_*.c: pools, tabelas, arquivos, rede, threads */
+        "/usr/lib/libdtrace.dylib",   /* dtrace_onda14.c: consumidor e compilador de D parcial, sem o provedor do kernel */
         "/usr/lib/libaprutil-1.0.dylib", "/usr/lib/libaprutil-1.dylib",   /* apu_onda13_*.c: buckets, uri, xml, dbm, dbd, memcache/redis */
         "/usr/lib/libm.dylib", "/usr/lib/libdl.dylib", "/usr/lib/libpthread.dylib",
         "/usr/lib/libinfo.dylib", "/usr/lib/libgcc_s.1.dylib", "/usr/lib/libiconv.2.dylib", "/usr/lib/libiconv.dylib",
@@ -464,6 +465,7 @@ bool libsystem_dylib_ok(const char *n) {
                                "/System/Library/Frameworks/Network.framework/",
                                "/System/Library/Frameworks/OpenDirectory.framework/",
                                "/System/Library/Frameworks/OpenGL.framework/",
+                               "/System/Library/Frameworks/GLUT.framework/",   /* glut_onda14*.c, gle_onda14.c, smap_onda14.c */
                                "/System/Library/Frameworks/Quartz.framework/",
                                /* Codex desktop (runtime OWL): liga o framework sem importar símbolos (pede QLThumbnail* pelo nome; sem a classe, sem miniatura) */
                                "/System/Library/Frameworks/QuickLookThumbnailing.framework/",
