@@ -678,7 +678,12 @@ static void parse_rules(sheet_t *s, const char *p, const char *e) {
         p = skip_ws(p, e);
         if (p >= e) break;
         if (*p == '}' || *p == ';') { p++; continue; }
-        if (*p == '<' || (*p == '-' && p + 2 < e && p[1] == '-' && p[2] == '>')) { p++; continue; } /* <!-- --> */
+        /* <!-- e --> (CDO/CDC) e os marcadores de CDATA do XHTML (<style><![CDATA[ ... ]]></style>) */
+        if (e - p >= 9 && !strncmp(p, "<![CDATA[", 9)) { p += 9; continue; }
+        if (e - p >= 3 && !strncmp(p, "]]>", 3)) { p += 3; continue; }
+        if (e - p >= 4 && !strncmp(p, "<!--", 4)) { p += 4; continue; }
+        if (e - p >= 3 && !strncmp(p, "-->", 3)) { p += 3; continue; }
+        if (*p == '<') { p++; continue; }
         if (*p == '@') {
             char name[32];
             const char *q = read_ident(p + 1, e, name, sizeof name);
