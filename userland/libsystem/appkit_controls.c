@@ -353,13 +353,13 @@ static void pb_draw(id self, SEL c, R dirty) {
     id ar = MSG0(id, (id)kls("NSBezierPath"), "bezierPath");
     MSG(void, ar, "setLineWidth:", 1.5);
     if (p->pulls) {
-        MSG(void, ar, "moveToPoint:", (P){ax, cy - 1.5 * d}); MSG(void, ar, "lineToPoint:", (P){ax + 3.5, cy + 2 * d});
-        MSG(void, ar, "lineToPoint:", (P){ax + 7, cy - 1.5 * d});
+        MSG(void, ar, "moveToPoint:", ((P){ax, cy - 1.5 * d})); MSG(void, ar, "lineToPoint:", ((P){ax + 3.5, cy + 2 * d}));
+        MSG(void, ar, "lineToPoint:", ((P){ax + 7, cy - 1.5 * d}));
     } else {
-        MSG(void, ar, "moveToPoint:", (P){ax, cy - 2 * d}); MSG(void, ar, "lineToPoint:", (P){ax + 3, cy - 5 * d});
-        MSG(void, ar, "lineToPoint:", (P){ax + 6, cy - 2 * d});
-        MSG(void, ar, "moveToPoint:", (P){ax, cy + 2 * d}); MSG(void, ar, "lineToPoint:", (P){ax + 3, cy + 5 * d});
-        MSG(void, ar, "lineToPoint:", (P){ax + 6, cy + 2 * d});
+        MSG(void, ar, "moveToPoint:", ((P){ax, cy - 2 * d})); MSG(void, ar, "lineToPoint:", ((P){ax + 3, cy - 5 * d}));
+        MSG(void, ar, "lineToPoint:", ((P){ax + 6, cy - 2 * d}));
+        MSG(void, ar, "moveToPoint:", ((P){ax, cy + 2 * d})); MSG(void, ar, "lineToPoint:", ((P){ax + 3, cy + 5 * d}));
+        MSG(void, ar, "lineToPoint:", ((P){ax + 6, cy + 2 * d}));
     }
     MSG0(void, ar, "stroke");
 }
@@ -579,7 +579,7 @@ static void sg_mouse_down(id self, SEL c, id e) {
 }
 
 static id sg_make(id k, id labels, id images, i64 tracking, id target, SEL action) {
-    id s = ((id (*)(id, SEL, R))objc_msgSend)(MSG0(id, k, "alloc"), sl("initWithFrame:"), (R){0, 0, 100, 24});
+    id s = ((id (*)(id, SEL, R))objc_msgSend)(MSG0(id, k, "alloc"), sl("initWithFrame:"), ((R){0, 0, 100, 24}));
     u64 n = labels ? MSG0(u64, labels, "count") : images ? MSG0(u64, images, "count") : 0;
     sg_set_count_m(s, 0, (i64)n);
     for (u64 i = 0; i < n; i++) {

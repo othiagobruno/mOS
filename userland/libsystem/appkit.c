@@ -2192,7 +2192,9 @@ static void w_order_in(id self) {
         long id_ = SYS4(GUI_WIN_CREATE, w_shown_title(self), (long)s->frame.s.w, (long)s->frame.s.h, fl);
         if (id_ <= 0) { cx_fdprintf(2, "AppKit[mOS]: não foi possível criar a janela (%ld)\n", id_); return; }
         s->gid = (int)id_;
-        if (objc_getAssociatedObject(self, &k_pos_set)) w_push_frame(self, 0);   /* o app pediu um lugar */
+        /* o app pediu um lugar; e, como no Cocoa, a janela sem moldura (menu, popover, dica) fica no contentRect
+         * do -initWithContentRect: — o GUI_WIN_CREATE centraliza, o que punha o menu de um pull-down no meio da janela */
+        if (objc_getAssociatedObject(self, &k_pos_set) || !(s->style & 1)) w_push_frame(self, 0);
         if (w_level(self, 0)) SYS3(GUI_WIN_FOCUS, s->gid, GUI_FOCUS_LEVEL, w_level(self, 0));
         if (cx_responds(self->isa, sel_registerName("_cxPushLimits"))) MSG0(void, self, "_cxPushLimits");
         w_sync_owner(self);   /* filha registrada (addChildWindow:) antes de ter janela no window server */

@@ -27,7 +27,27 @@ extension DispatchWorkloop {
         public let rawValue: UInt64
         public init(rawValue: UInt64) { self.rawValue = rawValue }
     }
+
+    /// Como no overlay da Apple: cria inativo, aplica a frequência de autorelease e o workgroup, depois ativa
+    /// (ativar é o que tira o workloop do estado configurável).
+    public convenience init(label: String, attributes: Attributes = [],
+                            autoreleaseFrequency: DispatchQueue.AutoreleaseFrequency = .inherit,
+                            osWorkgroup: WorkGroup? = nil) {
+        self.init(__label: label)
+        switch autoreleaseFrequency {
+        case .inherit: break
+        case .workItem: _mos_workloop_autorelease(self, 1)
+        case .never: _mos_workloop_autorelease(self, 2)
+        }
+        if let osWorkgroup { _mos_workloop_workgroup(self, osWorkgroup) }
+        _mos_activate(self)
+    }
 }
+
+@_silgen_name("dispatch_workloop_set_autorelease_frequency")
+internal func _mos_workloop_autorelease(_ w: DispatchWorkloop, _ frequency: UInt)
+@_silgen_name("dispatch_workloop_set_os_workgroup")
+internal func _mos_workloop_workgroup(_ w: DispatchWorkloop, _ wg: WorkGroup)
 
 extension DispatchQueue {
     /// Como async, sem exigir @Sendable do bloco (macOS 14).
