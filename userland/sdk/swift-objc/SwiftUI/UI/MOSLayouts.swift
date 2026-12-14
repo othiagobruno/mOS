@@ -268,7 +268,7 @@ public struct GridRow<Content>: View where Content: View {
 }
 
 struct _MOSGridColumnAlignmentKey: LayoutValueKey {
-    static var defaultValue: HorizontalAlignment? { nil }
+    static var defaultValue: AlignmentKey? { nil }
 }
 
 struct _MOSGridAnchorKey: LayoutValueKey {
@@ -279,63 +279,105 @@ struct _MOSGridUnsizedKey: LayoutValueKey {
     static var defaultValue: Axis.Set { [] }
 }
 
-// Os modificadores de célula têm o nome dos da Apple (os apps que embutem gridCellColumns e cia. constroem estes
-// tipos e os passam a modifier(_:)). O layout dos campos (um valor cada) foi inferido da API pública.
+// Os modificadores de célula têm o nome e os campos dos da Apple (os apps que embutem gridCellColumns e cia.
+// constroem estes tipos e os passam a modifier(_:)). Os primitivos repassam o grafo a um modificador com corpo.
 
-/// Quantas colunas a célula ocupa.
+/// Quantas células a célula ocupa no eixo (o Grid do mOS só usa o horizontal: colunas).
 @available(macOS 13.0, *)
 @frozen
-public struct _GridCellSizeModifier: ViewModifier {
-    @usableFromInline var columnCount: Int
-    @inlinable init(columnCount: Int) { self.columnCount = columnCount }
-    public func body(content: Content) -> some View {
-        content.layoutValue(key: _MOSGridColumnsKey.self, value: Swift.max(1, columnCount))
+public struct _GridCellSizeModifier: ViewModifier, PrimitiveViewModifier {
+    @usableFromInline internal var count: Int
+    @usableFromInline internal var axis: Axis
+    @inlinable internal init(count: Int, axis: Axis) {
+        self.count = count
+        self.axis = axis
     }
+    var _mosAux: _MOSGridValor<_MOSGridColumnsKey> {
+        _MOSGridValor(valor: axis == .horizontal ? Swift.max(1, count) : 1)
+    }
+    public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs,
+                                 body: @escaping (_Graph, _ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
+        _MOSGridValor<_MOSGridColumnsKey>._makeView(modifier: modifier[\._mosAux], inputs: inputs, body: body)
+    }
+    public static func _makeViewList(modifier: _GraphValue<Self>, inputs: _ViewListInputs,
+                                     body: @escaping (_Graph, _ViewListInputs) -> _ViewListOutputs) -> _ViewListOutputs {
+        _MOSGridValor<_MOSGridColumnsKey>._makeViewList(modifier: modifier[\._mosAux], inputs: inputs, body: body)
+    }
+    public typealias Body = Never
 }
 
-/// O alinhamento horizontal da coluna da célula.
+/// O alinhamento horizontal da coluna da célula (a chave do guia, como na Apple).
 @available(macOS 13.0, *)
 @frozen
-public struct _GridAlignmentModifier: ViewModifier {
-    @usableFromInline var alignment: HorizontalAlignment
-    @inlinable init(alignment: HorizontalAlignment) { self.alignment = alignment }
-    public func body(content: Content) -> some View {
-        content.layoutValue(key: _MOSGridColumnAlignmentKey.self, value: alignment)
+public struct _GridAlignmentModifier: ViewModifier, PrimitiveViewModifier {
+    @usableFromInline internal var alignment: AlignmentKey
+    @inlinable internal init(alignment: AlignmentKey) { self.alignment = alignment }
+    var _mosAux: _MOSGridValor<_MOSGridColumnAlignmentKey> { _MOSGridValor(valor: alignment) }
+    public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs,
+                                 body: @escaping (_Graph, _ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
+        _MOSGridValor<_MOSGridColumnAlignmentKey>._makeView(modifier: modifier[\._mosAux], inputs: inputs, body: body)
+    }
+    public static func _makeViewList(modifier: _GraphValue<Self>, inputs: _ViewListInputs,
+                                     body: @escaping (_Graph, _ViewListInputs) -> _ViewListOutputs) -> _ViewListOutputs {
+        _MOSGridValor<_MOSGridColumnAlignmentKey>._makeViewList(modifier: modifier[\._mosAux], inputs: inputs, body: body)
+    }
+    public typealias Body = Never
+}
+
+/// Grava um valor de layout da célula: o corpo dos modificadores primitivos do Grid.
+struct _MOSGridValor<K: LayoutValueKey>: ViewModifier {
+    var valor: K.Value
+    func body(content: Content) -> some View {
+        content.layoutValue(key: K.self, value: valor)
     }
 }
 
 /// O ponto da célula que se alinha ao ponto correspondente do espaço dela.
 @available(macOS 13.0, *)
 @frozen
-public struct _GridAnchorModifier: ViewModifier {
-    @usableFromInline var anchor: UnitPoint
-    @inlinable init(anchor: UnitPoint) { self.anchor = anchor }
-    public func body(content: Content) -> some View {
-        content.layoutValue(key: _MOSGridAnchorKey.self, value: anchor)
+public struct _GridAnchorModifier: ViewModifier, PrimitiveViewModifier {
+    @usableFromInline internal var anchor: UnitPoint
+    @inlinable internal init(anchor: UnitPoint) { self.anchor = anchor }
+    var _mosAux: _MOSGridValor<_MOSGridAnchorKey> { _MOSGridValor(valor: anchor) }
+    public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs,
+                                 body: @escaping (_Graph, _ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
+        _MOSGridValor<_MOSGridAnchorKey>._makeView(modifier: modifier[\._mosAux], inputs: inputs, body: body)
     }
+    public static func _makeViewList(modifier: _GraphValue<Self>, inputs: _ViewListInputs,
+                                     body: @escaping (_Graph, _ViewListInputs) -> _ViewListOutputs) -> _ViewListOutputs {
+        _MOSGridValor<_MOSGridAnchorKey>._makeViewList(modifier: modifier[\._mosAux], inputs: inputs, body: body)
+    }
+    public typealias Body = Never
 }
 
 /// Os eixos em que a célula não conta para o tamanho da linha/coluna (ela ocupa o espaço que sobrar).
 @available(macOS 13.0, *)
 @frozen
-public struct _GridUnsizedAxesModifier: ViewModifier {
-    @usableFromInline var axes: Axis.Set
-    @inlinable init(axes: Axis.Set) { self.axes = axes }
-    public func body(content: Content) -> some View {
-        content.layoutValue(key: _MOSGridUnsizedKey.self, value: axes)
+public struct _GridUnsizedAxesModifier: ViewModifier, PrimitiveViewModifier {
+    @usableFromInline internal var axes: Axis.Set
+    @inlinable internal init(axes: Axis.Set) { self.axes = axes }
+    var _mosAux: _MOSGridValor<_MOSGridUnsizedKey> { _MOSGridValor(valor: axes) }
+    public static func _makeView(modifier: _GraphValue<Self>, inputs: _ViewInputs,
+                                 body: @escaping (_Graph, _ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
+        _MOSGridValor<_MOSGridUnsizedKey>._makeView(modifier: modifier[\._mosAux], inputs: inputs, body: body)
     }
+    public static func _makeViewList(modifier: _GraphValue<Self>, inputs: _ViewListInputs,
+                                     body: @escaping (_Graph, _ViewListInputs) -> _ViewListOutputs) -> _ViewListOutputs {
+        _MOSGridValor<_MOSGridUnsizedKey>._makeViewList(modifier: modifier[\._mosAux], inputs: inputs, body: body)
+    }
+    public typealias Body = Never
 }
 
 @available(macOS 13.0, *)
 extension View {
     /// Quantas colunas esta célula ocupa num Grid.
     public func gridCellColumns(_ count: Int) -> some View {
-        modifier(_GridCellSizeModifier(columnCount: count))
+        modifier(_GridCellSizeModifier(count: count, axis: .horizontal))
     }
 
     /// O alinhamento horizontal da coluna desta célula.
     public func gridColumnAlignment(_ guide: HorizontalAlignment) -> some View {
-        modifier(_GridAlignmentModifier(alignment: guide))
+        modifier(_GridAlignmentModifier(alignment: guide.key))
     }
 
     /// O ponto de âncora desta célula no espaço dela.
@@ -367,6 +409,23 @@ public struct GridLayout {
 }
 
 @available(macOS 13.0, *)
+extension GridLayout {
+    /// O cache do layout (vazio: o Grid do mOS mede a cada passada).
+    public struct Cache {}
+}
+
+/// O GridLayout é a raiz variádica do Grid, como na Apple: o grafo vai para a raiz de layout genérica.
+@available(macOS 13.0, *)
+extension GridLayout: _VariadicView.UnaryViewRoot {
+    var _mosRaiz: _LayoutRoot<GridLayout> { _LayoutRoot(self) }
+    public static func _makeView(root: _GraphValue<GridLayout>, inputs: _ViewInputs,
+                                 body: (_Graph, _ViewInputs) -> _ViewListOutputs) -> _ViewOutputs {
+        _LayoutRoot<GridLayout>._makeView(root: root[\._mosRaiz], inputs: inputs, body: body)
+    }
+    public typealias Body = Never
+}
+
+@available(macOS 13.0, *)
 extension GridLayout: Layout {
     private var hSpacing: CGFloat { horizontalSpacing ?? _mosGridDefaultSpacing }
     private var vSpacing: CGFloat { verticalSpacing ?? _mosGridDefaultSpacing }
@@ -384,11 +443,11 @@ extension GridLayout: Layout {
     }
 
     private func measure(_ subviews: Subviews) -> (rows: [[Int]], cols: [CGFloat], heights: [CGFloat],
-                                                   colAlign: [Int: HorizontalAlignment]) {
+                                                   colAlign: [Int: AlignmentKey]) {
         let rs = rows(subviews)
         var cols: [CGFloat] = []
         var heights: [CGFloat] = []
-        var colAlign: [Int: HorizontalAlignment] = [:]
+        var colAlign: [Int: AlignmentKey] = [:]
         for r in rs {
             var c = 0
             var h: CGFloat = 0
@@ -410,14 +469,22 @@ extension GridLayout: Layout {
         return (rs, cols, heights, colAlign)
     }
 
-    public func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+    public func makeCache(subviews: Subviews) -> Cache { Cache() }
+    public func updateCache(_ cache: inout Cache, subviews: Subviews) {}
+    public func spacing(subviews: Subviews, cache: inout Cache) -> ViewSpacing { ViewSpacing() }
+    public func explicitAlignment(of guide: HorizontalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
+                                  subviews: Subviews, cache: inout Cache) -> CGFloat? { nil }
+    public func explicitAlignment(of guide: VerticalAlignment, in bounds: CGRect, proposal: ProposedViewSize,
+                                  subviews: Subviews, cache: inout Cache) -> CGFloat? { nil }
+
+    public func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) -> CGSize {
         let (_, cols, heights, _) = measure(subviews)
         let w = cols.reduce(0, +) + CGFloat(Swift.max(cols.count - 1, 0)) * hSpacing
         let h = heights.reduce(0, +) + CGFloat(Swift.max(heights.count - 1, 0)) * vSpacing
         return CGSize(width: w, height: h)
     }
 
-    public func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+    public func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout Cache) {
         let (rs, cols, heights, colAlign) = measure(subviews)
         let width = cols.reduce(0, +) + CGFloat(Swift.max(cols.count - 1, 0)) * hSpacing
         var y = bounds.minY
@@ -435,8 +502,8 @@ extension GridLayout: Layout {
                 if let a = subviews[i][_MOSGridAnchorKey.self] {
                     ux = a.x; uy = a.y
                 } else {
-                    let h = (span == 1 ? colAlign[c] : nil) ?? alignment.horizontal
-                    switch h { case .leading: ux = 0; case .trailing: ux = 1; default: ux = 0.5 }
+                    let h = (span == 1 ? colAlign[c] : nil) ?? alignment.horizontal.key
+                    ux = h == HorizontalAlignment.leading.key ? 0 : (h == HorizontalAlignment.trailing.key ? 1 : 0.5)
                     switch alignment.vertical { case .top: uy = 0; case .bottom: uy = 1; default: uy = 0.5 }
                 }
                 subviews[i].place(at: CGPoint(x: x + (cw - s.width) * ux, y: y + (ch - s.height) * uy),
@@ -450,17 +517,17 @@ extension GridLayout: Layout {
 }
 
 /// Um contêiner que arruma as views numa grade bidimensional. O armazenamento é o da Apple (`_tree` com a raiz
-/// `_LayoutRoot<GridLayout>`): um app que embute o init da Apple monta o mesmo valor que este init.
+/// `GridLayout`): um app que embute o init da Apple monta o mesmo valor que este init.
 @available(macOS 13.0, *)
 @frozen
 public struct Grid<Content>: View where Content: View {
     @usableFromInline
-    var _tree: _VariadicView.Tree<_LayoutRoot<GridLayout>, Content>
+    var _tree: _VariadicView.Tree<GridLayout, Content>
 
     public init(alignment: Alignment = .center, horizontalSpacing: CGFloat? = nil, verticalSpacing: CGFloat? = nil,
                 @ViewBuilder content: () -> Content) {
-        _tree = _VariadicView.Tree(_LayoutRoot(GridLayout(alignment: alignment, horizontalSpacing: horizontalSpacing,
-                                                          verticalSpacing: verticalSpacing)), content: content)
+        _tree = _VariadicView.Tree(GridLayout(alignment: alignment, horizontalSpacing: horizontalSpacing,
+                                              verticalSpacing: verticalSpacing), content: content)
     }
 
     public var body: some View { _tree }
