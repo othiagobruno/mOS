@@ -2624,3 +2624,55 @@ extension NavigationTransition where Self == ZoomNavigationTransition {
         ZoomNavigationTransition(origem: AnyHashable(sourceID), espaco: namespace)
     }
 }
+
+// MARK: ImageRenderer: as propriedades com sublinhado
+
+/// No SDK, `_colorMode`, `_proposedSize`, `_scale` e `_isOpaque` são de uma extensão do módulo SwiftUI sobre o
+/// `ImageRenderer` do SwiftUICore (`$s7SwiftUI13ImageRendererCAAE...`). Aqui a extensão também é do módulo de UI sobre a
+/// classe do Core, e o nome mangled sai igual. Cada uma lê e grava a propriedade pública do mesmo nome.
+extension ImageRenderer {
+    public var _colorMode: ColorRenderingMode {
+        get { colorMode }
+        set { colorMode = newValue }
+    }
+    public var _proposedSize: ProposedViewSize {
+        get { proposedSize }
+        set { proposedSize = newValue }
+    }
+    public var _scale: CGFloat {
+        get { scale }
+        set { scale = newValue }
+    }
+    public var _isOpaque: Bool {
+        get { isOpaque }
+        set { isOpaque = newValue }
+    }
+}
+
+// MARK: OpenURLOptions
+
+/// As opções de quem pediu para abrir uma URL, entregues ao `onOpenURL(perform:)` de dois argumentos. No macOS o
+/// SwiftUI entrega `nil` para as aberturas comuns (Launch Services, `NSWorkspace.open`), e é o que o mOS faz. Os campos
+/// que dependem do UIKit (`uiSceneOpenURLOptions`) e do BackBoard (`originatingProcess`) não existem no macOS.
+public struct OpenURLOptions {
+    package var _referrerURL: URL?
+    package var _sourceApplication: String?
+
+    package init(referrerURL: URL? = nil, sourceApplication: String? = nil) {
+        _referrerURL = referrerURL
+        _sourceApplication = sourceApplication
+    }
+
+    /// A URL de onde veio o pedido, quando o sistema a conhece.
+    public var referrerURL: URL? { _referrerURL }
+    /// O bundle id do app que pediu a abertura, quando o sistema o conhece.
+    public var sourceApplication: String? { _sourceApplication }
+}
+
+extension View {
+    /// Como o `onOpenURL(perform:)` de um argumento, com as opções da abertura (sempre `nil` no mOS, como nas
+    /// aberturas comuns do macOS).
+    nonisolated public func onOpenURL(perform action: @escaping (URL, OpenURLOptions?) -> ()) -> some View {
+        onOpenURL { (url: URL) in action(url, nil) }
+    }
+}

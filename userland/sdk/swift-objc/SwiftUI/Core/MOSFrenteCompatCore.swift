@@ -428,3 +428,15 @@ extension Transaction {
         set { self[_MOSChaveAnimacaoRolagem.self] = newValue }
     }
 }
+
+// MARK: ImageRenderer(_content:)
+
+/// O inicializador com rótulo `_content` que os apps do sistema chamam (`$s7SwiftUI13ImageRendererC8_contentACyxGx_tcfC`).
+/// Fica aqui, no módulo da classe, para o nome mangled sair sem contexto de extensão, como no SDK. Faz o mesmo que o
+/// `init(content:)`. As propriedades com sublinhado (`_scale`, `_isOpaque`...) estão em UI/MOSFrenteCompat.swift, porque
+/// no SDK elas vêm de uma extensão do módulo SwiftUI.
+extension ImageRenderer {
+    public convenience init(_content view: Content) {
+        self.init(content: view)
+    }
+}

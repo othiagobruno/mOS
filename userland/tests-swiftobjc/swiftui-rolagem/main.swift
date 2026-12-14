@@ -133,5 +133,23 @@ _ = hospedar("List .grouped", List { Text("a"); Text("b") }.listStyle(.grouped))
 _ = hospedar("TabView .lazyPage", TabView { Text("p1"); Text("p2") }.tabViewStyle(.lazyPage))
 _ = hospedar("List ._sectionInset", List { Text("a") }.listStyle(GroupedListStyle._sectionInset(EdgeInsets())))
 
+// ImageRenderer(_content:) e as propriedades com sublinhado (UI/MOSFrenteCompat.swift e Core/MOSFrenteCompatCore.swift):
+// fazem o mesmo que as públicas do mesmo nome. Com _scale 2, a imagem sai com o dobro de pixels.
+let quadro = Color.red.frame(width: 20, height: 10)
+let r1 = ImageRenderer(_content: quadro)
+let img1 = r1.cgImage
+r1._scale = 2
+let img2 = r1.cgImage
+check(r1.scale == 2 && r1._scale == 2, "ImageRenderer._scale grava o scale")
+check(img1?.width == 20 && img1?.height == 10, "ImageRenderer(_content:) desenha 20x10 (\(img1?.width ?? -1)x\(img1?.height ?? -1))")
+check(img2?.width == 40 && img2?.height == 20, "ImageRenderer com _scale 2 desenha 40x20 (\(img2?.width ?? -1)x\(img2?.height ?? -1))")
+r1._isOpaque = true
+r1._colorMode = .linear
+r1._proposedSize = ProposedViewSize(width: 50, height: nil)
+check(r1.isOpaque && r1.colorMode == .linear && r1.proposedSize.width == 50 && r1._proposedSize.height == nil,
+      "ImageRenderer: _isOpaque, _colorMode e _proposedSize gravam as públicas")
+// onOpenURL com OpenURLOptions: monta a view como o de um argumento
+_ = hospedar("onOpenURL com opções", Text("url").onOpenURL { (url: URL, opcoes: OpenURLOptions?) in _ = (url, opcoes?.referrerURL, opcoes?.sourceApplication) })
+
 print("swiftui-rolagem: \(passou)/\(total) ok")
 exit(passou == total ? 0 : 1)
