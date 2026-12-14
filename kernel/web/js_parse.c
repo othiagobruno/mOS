@@ -65,6 +65,8 @@ typedef struct {
     bool module, anon_default;   /* analisando um módulo; export default function sem nome */
     bool strict;                 /* código estrito no ponto atual (herdado pelas funções aninhadas) */
     uptr stack_top;
+    u32 nclos;                   /* closures criadas até aqui (funções, arrows, classes, eval): blocos sem nenhuma
+                                    têm o ambiente na pilha (jsblock.noesc) */
 } parser;
 
 static void lex(parser *P);
@@ -121,6 +123,7 @@ static jsnode *mk(parser *P, int type) {
     }
     n->type = (u8)type;
     n->line = P->t.line;
+    if (type == N_FUNC || type == N_CLASS || type == N_CLASSDECL) P->nclos++;
     return n;
 }
 
@@ -1106,6 +1109,7 @@ static jsnode *parse_primary(parser *P) {
         jsstr *name = P->t.str;
         int line = P->t.line;
         if (esc_reserved(P)) return mk(P, N_EMPTY);
+        if (name->len == 4 && !memcmp(name->d, "eval", 4)) P->nclos++;   /* eval direto pode criar funções aqui */
         if (name == A[A_async]) {
             token nx = peek(P);
             if (nx.type == TK_KW && nx.op == KW_FUNCTION && !nx.nl) {
@@ -1805,13 +1809,24 @@ static jsnode *parse_block_body(parser *P, jsnode *blk, bool fnbody) {
     return blk;
 }
 
+/* o ambiente de um bloco pode ficar na pilha: nenhuma closure dentro e fora de geradores, async e do nível superior
+   de módulos (o código que suspende não pode ter ambiente na pilha) */
+static void set_noesc(parser *P, jsblock *jb, u32 before) {
+    if (!jb || P->nclos != before) return;
+    if (P->fn && (P->fn->is_gen || P->fn->is_async)) return;
+    if (P->module && P->nf <= 1) return;
+    jb->noesc = 1;
+}
+
 static jsnode *parse_block(parser *P) {
     jsnode *b = mk(P, N_BLOCK);
     jsblock *jb = palloc(P, sizeof(jsblock));
     jsblock *save = P->blk;
+    u32 nc0 = P->nclos;
     P->blk = blk_in(P, jb);
     parse_block_body(P, b, false);
     P->blk = save;
+    set_noesc(P, jb, nc0);
     if (jb && (jb->n || jb->nfuncs)) b->x = jb;
     return b;
 }
@@ -1820,9 +1835,11 @@ static jsnode *parse_block(parser *P) {
 static jsnode *parse_sub(parser *P) {
     jsblock *jb = palloc(P, sizeof(jsblock));
     jsblock *save = P->blk;
+    u32 nc0 = P->nclos;
     P->blk = blk_in(P, jb);
     jsnode *s = parse_statement(P);
     P->blk = save;
+    set_noesc(P, jb, nc0);
     if (jb && (jb->n || jb->nfuncs)) {
         jsnode *b = mk(P, N_BLOCK);
         b->line = s->line;
@@ -1854,6 +1871,7 @@ static jsnode *parse_for(parser *P) {
     if (!expect(P, P_LPAREN)) return mk(P, N_EMPTY);
     jsblock *jb = palloc(P, sizeof(jsblock));
     jsblock *save = P->blk;
+    u32 nc0 = P->nclos;
     P->blk = blk_in(P, jb);
     jsnode *init = NULL;
     int kind = -1;
@@ -1892,6 +1910,7 @@ static jsnode *parse_for(parser *P) {
         if (kind == VK_LET || kind == VK_CONST) res->flags |= NF_PERITER;
     }
     P->blk = save;
+    set_noesc(P, jb, nc0);
     if (jb && jb->n) res->x = jb;
     return res;
 }

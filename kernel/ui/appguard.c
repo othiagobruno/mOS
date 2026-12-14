@@ -178,7 +178,17 @@ bool app_guard_nmi(int_frame_t *f, bool nested) {
     return true;
 }
 
+/* o código do app ainda progride (o motor JS chama isto enquanto interpreta): o vigia volta a contar do zero */
+static void app_guard_alive(void) {
+    guard_t *g = cur;
+    if (!g || this_cpu() != 0) return;
+    g->t0 = timer_ticks();
+    g->t0_ns = hpet_ns();
+    watch_t0_ns = g->t0_ns;
+}
+
 bool app_guard_run(app_t *a, void (*fn)(void *ctx), void *ctx) {
+    { extern void (*js_alive_hook)(void); js_alive_hook = app_guard_alive; }
     if (!a) { fn(ctx); return true; }
     if (is_dead(a)) return false;                     /* já caiu: nada mais dele roda até o reap */
     guard_t g;

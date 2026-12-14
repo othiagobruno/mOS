@@ -143,7 +143,7 @@ typedef struct jsenv {
     jsv *vals;
     u8 *vflags;
     jsv thisv;
-    u8 has_this, is_func, pad1, pad2;
+    u8 has_this, is_func, onstack, pad2;   /* onstack: ambiente de bloco na pilha C (js_interp.c, senv_t) */
     struct jsobj *fnobj;      /* função em execução (para super / home object) */
     jsv newtarget;
 } jsenv;
@@ -170,6 +170,8 @@ typedef struct jsblock {      /* declarações léxicas de um bloco */
     struct jsblock *parent;   /* só no parser: bloco em volta (erros antecipados de let x var) */
     jsstr **vseen;            /* só no parser: var declaradas dentro deste bloco */
     int nvs, cvs;
+    u8 noesc;                 /* nenhuma closure (função, arrow, classe, eval) dentro: o ambiente não escapa e pode
+                                 ficar na pilha; o laço não precisa de cópia por iteração */
 } jsblock;
 
 typedef struct jsfunc {
@@ -434,7 +436,9 @@ void   js_enter(void *frame);
 void   js_leave(void);
 bool   js_check_stack(void);                /* false = estourou (exceção lançada) */
 void   js_set_budget(u32 ms);
-#define JS_TASK_MS 6000   /* prazo de uma tarefa de página (abaixo do vigia de 10 s do appguard) */
+extern void (*js_alive_hook)(void);
+#define JS_TASK_MS 20000  /* prazo de uma tarefa de página; enquanto o JS anda o vigia do appguard é renovado
+                             (js_alive_hook), então só um laço sem fim chega aqui */
 #define JS_TICK_MS 400    /* um tique não começa tarefas novas depois disto */
 bool   js_tick_budget(void);                /* false = tempo esgotado (exceção ininterrompível lançada) */
 extern bool (*js_deadline_hook)(void);      /* prazo vencido: true = seguir (o gancho rearma J.deadline) */

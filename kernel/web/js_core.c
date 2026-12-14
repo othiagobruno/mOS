@@ -271,6 +271,7 @@ void gc_collect(void) {
     js_lib_mark();
     js_coro_gc_begin();
     js_exec_mark(scan_range);
+    { extern void js_senv_mark(void); js_senv_mark(); }   /* ambientes de bloco na pilha */
     if (J.entry > 0) scan_stack();
     gc_drain();
     /* pilhas de geradores suspensos: só as dos donos já alcançados (repete até estabilizar) */
@@ -1680,9 +1681,14 @@ bool js_check_stack(void) {
 bool (*js_deadline_hook)(void);
 void js_set_budget(u32 ms) { J.deadline = timer_ticks() + ms; J.steps = 0; }
 
+/* o script ainda anda: o kernel liga isto ao vigia do appguard (um script longo não é um app travado; quem limita
+   o script é o prazo daqui). NULL fora do kernel */
+void (*js_alive_hook)(void);
+
 bool js_tick_budget(void) {
     if (J.interrupted) { if (!js_pending()) js_throw_err(E_ERROR, "Tempo de execução do script esgotado"); return false; }
     if ((++J.steps & 1023) != 0) return true;
+    if (js_alive_hook && !(J.steps & 65535)) js_alive_hook();
     if (J.deadline && timer_ticks() > J.deadline) {
         /* o dono do relógio (o limite de tempo do JavaScriptCore) pode deixar o script seguir: ele rearma o prazo */
         if (js_deadline_hook && js_deadline_hook()) return true;

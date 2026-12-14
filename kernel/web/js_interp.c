@@ -47,6 +47,51 @@ jsenv *js_newenv(jsenv *parent, int cap) {
     return e;
 }
 
+/* Ambiente de bloco na pilha C. Um bloco (ou laço for) sem closure dentro, fora de geradores e de async, não deixa o
+ * ambiente escapar (o parser marca jsblock.noesc): ele vive enquanto o bloco roda e some na saída, sem passar pelo
+ * coletor. Os ativos ficam numa lista que o coletor marca como raiz; o mark fixo em 1 impede que ele tente varrê-lo. */
+#define SENV_N 8
+typedef struct senv {
+    jsenv e;
+    struct senv *prev, *next;
+    jsstr *names[SENV_N];
+    jsv vals[SENV_N];
+    u8 fl[SENV_N];
+} senv_t;
+static senv_t *senv_head;
+
+static jsenv *senv_push(senv_t *s, jsenv *parent) {
+    memset(&s->e, 0, sizeof s->e);
+    s->e.h.gtype = GT_ENV;
+    s->e.h.mark = 1;
+    s->e.parent = parent;
+    s->e.thisv = JS_UNDEF;
+    s->e.newtarget = JS_UNDEF;
+    s->e.names = s->names;
+    s->e.vals = s->vals;
+    s->e.vflags = s->fl;
+    s->e.cap = SENV_N;
+    s->e.onstack = 1;
+    s->prev = NULL;
+    s->next = senv_head;
+    if (senv_head) senv_head->prev = s;
+    senv_head = s;
+    return &s->e;
+}
+
+static void senv_pop(senv_t *s) {
+    if (s->prev) s->prev->next = s->next; else senv_head = s->next;
+    if (s->next) s->next->prev = s->prev;
+    if (s->e.names != s->names) { kfree(s->e.names); kfree(s->e.vals); kfree(s->e.vflags); }
+}
+
+void js_senv_mark(void) {
+    for (senv_t *s = senv_head; s; s = s->next) {
+        gc_mark_ptr(s->e.parent);
+        for (u32 i = 0; i < s->e.n; i++) { gc_mark_ptr(s->e.names[i]); gc_mark_val(s->e.vals[i]); }
+    }
+}
+
 static int env_find(jsenv *e, jsstr *name) {
     for (u32 i = 0; i < e->n; i++) {
         jsstr *k = e->names[i];
@@ -60,6 +105,16 @@ void js_env_decl(jsenv *e, jsstr *name, jsv v, u8 flags) {
     if (i >= 0) { e->vals[i] = v; e->vflags[i] = flags; return; }
     if (e->n == e->cap) {
         u32 nc = e->cap ? e->cap * 2 : 4;
+        if (e->onstack && e->names == ((senv_t *)e)->names) {   /* sai dos vetores na pilha para o heap */
+            jsstr **nn = kmalloc(sizeof(jsstr *) * nc);
+            jsv *nv = kmalloc(sizeof(jsv) * nc);
+            u8 *nf = kmalloc(nc);
+            if (!nn || !nv || !nf) panic("JS: memória esgotada (ambiente)");
+            memcpy(nn, e->names, sizeof(jsstr *) * e->n); memcpy(nv, e->vals, sizeof(jsv) * e->n); memcpy(nf, e->vflags, e->n);
+            e->names = nn; e->vals = nv; e->vflags = nf;
+            e->cap = nc;
+            goto put;
+        }
         jsstr **nn = krealloc(e->names, sizeof(jsstr *) * nc);
         jsv *nv = krealloc(e->vals, sizeof(jsv) * nc);
         u8 *nf = krealloc(e->vflags, nc);
@@ -67,6 +122,7 @@ void js_env_decl(jsenv *e, jsstr *name, jsv v, u8 flags) {
         e->names = nn; e->vals = nv; e->vflags = nf;
         e->cap = nc;
     }
+put:
     e->names[e->n] = name;
     e->vals[e->n] = v;
     e->vflags[e->n] = flags;
@@ -1322,6 +1378,33 @@ static NOINL int exec_for(jsnode *n, jsenv *env) {
     jsstr *mylabel = pending_label;
     pending_label = NULL;
     jsenv *le = env;
+    if (n->x && ((jsblock *)n->x)->noesc) {
+        /* sem closure no laço: um ambiente só, na pilha, sem cópia por iteração (ninguém observa a diferença) */
+        senv_t se;
+        le = senv_push(&se, env);
+        declare_block(n->x, le);
+        int r = CMP_NORMAL;
+        if (n->a) {
+            if (n->a->type == N_VAR) { if (exec(n->a, le) < 0) r = -1; }
+            else if (eval(n->a, le) == JS_EXC) r = -1;
+        }
+        while (r == CMP_NORMAL) {
+            if (!js_tick_budget()) { r = -1; break; }
+            if (n->b) {
+                jsv c = eval(n->b, le);
+                if (c == JS_EXC) { r = -1; break; }
+                if (!js_truthy(c)) break;
+            }
+            int q = exec(n->d, le);
+            if (q < 0) { r = -1; break; }
+            int k = loop_ctl(q, mylabel);
+            if (k == 1) break;
+            if (k == 2) { r = q; break; }
+            if (n->c && eval(n->c, le) == JS_EXC) { r = -1; break; }
+        }
+        senv_pop(&se);
+        return r;
+    }
     if (n->x) { le = js_newenv(env, 2); declare_block(n->x, le); }
     if (n->a) {
         if (n->a->type == N_VAR) { int r = exec(n->a, le); if (r < 0) return -1; }
@@ -1568,6 +1651,16 @@ static int exec_list(jsnode **list, int n, jsenv *env) {
     return CMP_NORMAL;
 }
 
+/* bloco com ambiente na pilha (jsblock.noesc); fora do exec para não aumentar o quadro dele */
+static NOINL int exec_block_stack(jsnode *n, jsenv *env) {
+    senv_t se;
+    jsenv *be = senv_push(&se, env);
+    declare_block(n->x, be);
+    int r = exec_list(n->list, n->n, be);
+    senv_pop(&se);
+    return r;
+}
+
 static int exec(jsnode *n, jsenv *env) {
     J.line = n->line;
     switch (n->type) {
@@ -1625,6 +1718,7 @@ static int exec(jsnode *n, jsenv *env) {
     case N_BLOCK: {
         pending_label = NULL;
         jsenv *be = env;
+        if (n->x && ((jsblock *)n->x)->noesc) return exec_block_stack(n, env);
         if (n->x) { be = js_newenv(env, ((jsblock *)n->x)->n + 1); declare_block(n->x, be); }
         return exec_list(n->list, n->n, be);
     }
