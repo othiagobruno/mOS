@@ -619,6 +619,49 @@ Rodada de 2026-12-14, tarde (frente tradutor 2; Apple M5 Max, macOS 27.2, harnes
   H. FCVT S→H sem F16C e SHA512 seguem no interpretador.
 - **Fora:** VM do mOS e apps reais não rodaram nesta rodada; nada foi medido no QEMU/TCG.
 
+Rodada de 2026-12-14, noite (frente vscode-spin; o VS Code arm64 parado sem janela, `docs/compat-geral.md`, "Rodada 3"):
+- **Onde giravam as threads.** O `rip` 0x40004101f072 das threads 5 e 15 da rodada 3 é `A64RT_BASE + 0x1f072`: fica no
+  próprio `a64rt.mos`, não no código traduzido, então não há laço arm64 nem pc do guest a desmontar. No `a64rt.mos` da
+  imagem da rodada 3 (`build/frentes/compat-vsc/esp`, 13 dez. 02:50) esse endereço é `a64_jit_run+0x17e2`, o
+  `cmpl $0, J+0x4; jne pause` do `lk(&J.lock)` que o despachante toma para o `process_pending` (`J.pending` em J+0x74).
+- **Repetição** (QEMU/TCG, `mosctl.py --nome vscode-spin boot --frio --mem 4096 --smp 2`, a `mOS.img` de
+  `build/harness/_img/compat-vsc` e o `apps.img` de `build/frentes/compat/out/vm-vscode`): em 6 min, seis threads do
+  `Code` (pid 4) ficaram em `a64_jit_run+0x17ac` (`while (J.flush_active) pause`) e a 8 em `+0x15db` (`lk(&J.lock)`),
+  somando CPU (a 22 com 138 s, a 8 com 189 s). A thread 25 estava no meio do esvaziamento (`flush_all` dentro do
+  `get_block`, `get_block+0x410`), com `J.lock` e `J.flush_active` tomados, **pronta e sem CPU**: 2545 ms em seis
+  despejos seguidos (de ~170 s a 354 s). Não houve `thread_suspend` (nenhuma linha `threadctl:` no serial).
+- **Causa: inversão de prioridade.** O escalonador (`kernel/proc/sched.c`, `smp_perf.h`) é de prioridade estrita por
+  balde, sem envelhecimento: o uso de CPU tira no máximo 16 da base (padrão 31 → 15), e o `SYS_YIELD` só passa a vez a
+  quem está no mesmo balde ou acima. Com dois núcleos e mais de duas threads de QoS padrão girando com `pause`, uma
+  thread de prioridade menor (o QoS da 25 não foi lido; a de fundo tem base 4) que segura a trava nunca mais roda. É um
+  livelock do runtime, não espera num futex/ulock/psynch, não exclusivo (`ldaxr`/`stlxr`) e não erro de tradução.
+- **Correção (`d7c5adfd`):** `a64_host_spin(n)` (`a64.h`): no a64rt, 256 `pause`, 64 `SYS_YIELD` e daí em diante
+  `SYS_SLEEP` de 1 ms (quem gira sai da fila e quem segura a trava anda); nos harnesses do host, só `pause`. Entra no
+  `lk` do JIT (`J.lock`, `J.wplock`), na espera do `flush_active` e do `in_jit`, no cache compartilhado
+  (`jit_share.c`), no ticket e no `wait_quiet` do monitor exclusivo e nas travas do runtime (`tlock`, `alock`, o mapa do
+  MAP_JIT e os dois leitores do seqlock).
+- **Medido depois:** `a64host-testes.sh` **71/71** (Apple M5 Max, Rosetta 2, três rodadas por teste). Na VM, com a
+  mesma imagem e o `a64rt.mos` novo mandado por `mosctl.py enviar` antes de abrir o app (o carregador mostra
+  `runtime arm64 (a64rt.mos) (1048 KiB)`), em 36 despejos (até 1113 s) nenhuma amostra das threads do `Code` caiu num
+  laço de trava: 1055 de 1069 no retorno do `rt_sys` (syscall) e o resto no tradutor (`xmodrm`, `fl_spill`,
+  `xmon_post`) ou na arena do JIT. A thread 8, que antes girava em `J.lock`, passou a traduzir (`get_block` →
+  `a64_host_jit_wprotect`, ~23 s de CPU a cada 30 s). O app foi além da rodada 3: abriu o `node-compile-cache`,
+  subiu os helpers `--type=gpu-process` (pids 7 e 9) e `--type=utility` (pids 8, 10 e 11), e o pid 7 traduziu
+  91.917 blocos com 5 esvaziamentos e saiu com exit(0) depois de "Exiting GPU process due to errors during
+  initialization" (o ANGLE não conseguiu Metal nem OpenGL: `metallib (AIR) não executável`). **Não abriu janela.**
+- **Queda nova, fora da trava (não corrigida):** aos ~1113 s o `Code` morreu com SIGSEGV dentro do próprio runtime,
+  em `a64_jit_invalidate+0x2bc` (`mov 0x10118(%rax),%rcx`, o `t->cpu` no laço que percorre `J.threads`), chamado de
+  `a64_invalidate` depois de um `munmap` do guest (syscall 20, thread 8, pc do guest 0x400000f83234). O guest
+  desmapeou 0x417898210000–0x417898234000, e essa faixa cobria o fim de um `jthr` do runtime (alocado pelo
+  `rt_alloc` em 0x417898201000, ~64 KiB; `pte 0` em 0x417898211118). Ou seja, uma alocação do runtime e uma do guest
+  dividiram a mesma faixa da área de mmap, ou o guest desmapeou além do que era seu. Não foi isolado; a troca das
+  esperas não mexe em alocação, mas não há como provar que o tempo novo não a expôs. Log em
+  `scratchpad/vscode-spin/serial-r4-correcao.log` (fora do repositório).
+- **Não executado:** teste de host que reproduza a inversão (os harnesses do host têm escalonador justo; o caso só
+  aparece no escalonador do mOS); comparação com o interpretador (motor 0) nesta situação, porque o laço não é de código
+  do guest; WHPX/KVM; a leitura do QoS da thread que segurava a trava (o despejo não imprime); `a64csuite` e os testes
+  na VM (`teste`). O escalonador sem envelhecimento continua valendo para qualquer espera ativa de userland.
+
 Testes: `jit_fault_{mid,sub,pair,ldp,q,ld1}` (falha no meio do bloco, STP/LDP/LDP Q/ST1
 parciais), `jit_sa0`, `jit_ldar`, `jit_pairs`, `jit_smc` (IC IVAU e só rede de segurança),
 `jit_smc_wp`, `jit_v8` (duas funções na mesma página; reescrita parcial), `jit_badpc`, `jit_udf_first`, `jit_atomics`, `jit_xpair`, `jit_fp`, `jit_fcmp`, `jit_cvt`, `jit_fpv`, `jit_fpsr`, `jit_neon`, `jit_neon2`, `jit_neon3`, `jit_neon4`, `jit_ldn`, `jit_crypto`, `jit_sha`, `jit_sha1`, `jit_f16`, `jit_h2f`, `jit_fpv_fma`, `jit_fmas`, `jit_fmad`, `jit_fabd`, `jit_xpair_tam`, `jit_bench_int`, `jit_bench_mem`, `jit_bench_call`.

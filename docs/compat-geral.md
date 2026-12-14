@@ -645,9 +645,30 @@ o `libicucore` duas vezes, passa do `notifyd`, procura `Contents/Resources/app.a
 VS Code traz a pasta `app/`) e tem 9 faltas de escrita (`erro 0x7`) na área de mmap tratadas com o sinal 30, o padrão
 das páginas protegidas do V8. Não houve SIGTRAP nem queda. Depois de 30 min (dois `esperar --app Code` de 600 s e
 1200 s) o processo segue vivo **sem janela**: a thread 5 ficou "rodando" com 1154 s de CPU e a 15 com 446 s, as duas
-no mesmo `rip` do código traduzido (o que elas executam não foi medido). Ainda não se sabe se ele chegaria à janela com mais tempo ou se
-está num laço; o próximo passo é medir onde está essa thread (amostrar o `rip` no despejo) e repetir no WHPX/KVM,
-onde a VM não é emulada.
+no mesmo `rip` 0x40004101f072, que depois se viu que não é código traduzido (ver a rodada 4).
+
+Rodada 4 (14 dez. 2026, noite, frente vscode-spin; QEMU/TCG, harness `--nome vscode-spin`, `boot --frio --mem 4096
+--smp 2`, a imagem da rodada 3 em `build/harness/_img/compat-vsc` e o `apps.img` de `build/frentes/compat/out/vm-vscode`):
+- O `rip` 0x40004101f072 é `A64RT_BASE + 0x1f072`, dentro do próprio `a64rt.mos`: o `lk(&J.lock)` do despachante do
+  JIT. Repetido, seis threads do `Code` giravam em `while (J.flush_active) pause` e uma em `lk(&J.lock)`, enquanto a
+  thread que fazia o esvaziamento do JIT (com as duas travas) ficou **pronta e sem CPU** por mais de 4 min. Causa:
+  inversão de prioridade num escalonador de prioridade estrita (detalhes em `docs/tradutor-arm64.md`, "Rodada de
+  2026-12-14, noite"). Não era laço do app nem erro de tradução.
+- Corrigido no `d7c5adfd`: as travas do runtime param de girar depois de 256 `pause` e 64 `SYS_YIELD` e dormem 1 ms.
+  Com esse `a64rt.mos` (mandado por `mosctl.py enviar`), nenhuma thread fica nos laços de trava; o `Code` passa do
+  ponto da rodada 3, abre o `node-compile-cache` do `app/`, cria memória compartilhada (`make_memory_entry`) e sobe os
+  helpers: `--type=gpu-process` (pid 7), que sai com "Exiting GPU process due to errors during initialization" depois
+  de 91.917 blocos traduzidos e 5 esvaziamentos do JIT, `--type=utility` (pid 8) e um segundo `gpu-process` (pid 9).
+  Ainda **sem janela**: o GPU process sai porque o ANGLE não inicializa Metal nem OpenGL (`metallib (AIR) não
+  executável`), e aos ~1113 s o próprio `Code` cai com SIGSEGV em `a64_jit_invalidate`, depois de um `munmap` do guest
+  que levou junto um pedaço de uma estrutura do runtime (alocação do runtime e do guest na mesma faixa da área de
+  mmap; não isolado, ver `docs/tradutor-arm64.md`).
+- Com a ESP e o kernel do build congelado de `357b8921` (a cópia `raiz/build/frentes/pend` feita por `git archive`),
+  o kernel cai logo depois de "processo arm64 pelo tradutor", nas duas tentativas. Na 1ª, falta de proteção geral
+  dentro do `kfree` chamado de base+0x151530; na 2ª, `kfree: ponteiro inválido 1a021c0 magic 148 (chamado de
+  base+0x151530)` e depois falta de proteção geral e falta de página no `kmalloc` da tela de pânico. Base+0x151530 é o
+  laço do `link_keep` (`kernel/compat/macho.c`) que solta os nomes de `K->missing` (os seis `DeveloperToolsSupport`
+  ausentes). É corrupção do heap do kernel, não isolada (anotada no quadro, linha vscode-spin). Por isso a rodada 4 usou a imagem da rodada 3.
 
 **Fatias de compatibilidade do SwiftUI rodadas na VM** (14 dez. 2026). `userland/tests-swiftobjc/swiftui-compat` é
 ligado no macOS por `tools/test-swiftui-compat.sh` contra o SwiftUI.framework de um build. Cobre:
