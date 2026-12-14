@@ -5,7 +5,7 @@ void desktop_screenshot_ui(int mode);
 extern app_t app_captura, app_medidor, app_fontes, app_grapher;
 
 /* ================================================================== Captura de Tela */
-static void cap_launch(app_t *a) { a->running = false; desktop_screenshot_ui(3); }
+static void cap_launch(app_t *a) { a->running = false; desktop_screenshot_ui(0); }   /* 0: o último modo da barra */
 static void cap_icon(surface_t *s, int x, int y, int sz) {
     float u = sz / 64.0f;
     kit_tile(s, x, y, sz, RGB(232, 232, 236), RGB(190, 190, 198));

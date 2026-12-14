@@ -3388,129 +3388,13 @@ static bool tile_popover_mouse(int x, int y, bool lp, bool lr) {
     return true;
 }
 
-/* ============================================================ Captura de Tela (⌘⇧5 / ⌘⇧4)
- * Barra de vidro embaixo: fechar · tela inteira · janela · seleção | Capturar. Na janela, passar o mouse
- * destaca a janela e clicar captura; na seleção, arrastar desenha o retângulo. Return captura, Esc fecha. */
-static struct { bool open; int mode, hover; rect_t sel; bool dragging; int ax, ay; bool from_shortcut4; } SC;
-#define SC_W 380
-#define SC_H 52
-
-static rect_t sc_bar(void) { return rect_make((SW - SC_W) / 2, SH - 150, SC_W, SC_H); }
-static rect_t sc_btn(int i) {   /* 0 fechar, 1..3 modos, 4 Capturar */
-    rect_t b = sc_bar();
-    if (i == 0) return rect_make(b.x + 10, b.y + 10, 32, 32);
-    if (i <= 3) return rect_make(b.x + 54 + (i - 1) * 46, b.y + 8, 40, 36);
-    return rect_make(b.x + b.w - 110, b.y + 10, 100, 32);
-}
-static void sc_open(int mode) {
-    desktop_close_menus();
-    SC.open = true;
-    SC.mode = mode;
-    SC.hover = -1;
-    SC.dragging = false;
-    SC.from_shortcut4 = false;
-    if (SC.sel.w <= 0) SC.sel = rect_make(SW / 2 - 300, SH / 2 - 200, 600, 400);
-    wm_damage_all();
-}
-static void sc_glyph(surface_t *s, int mode, int cx, int cy, u32 c) {
-    if (mode == 1) { gfx_round_rect_stroke(s, cx - 11, cy - 8, 22, 16, 2.5f, 1.4f, c); gfx_fill(s, cx - 4, cy + 10, 8, 1, c); }
-    else if (mode == 2) { gfx_round_rect_stroke(s, cx - 10, cy - 7, 20, 14, 3, 1.4f, c); gfx_fill(s, cx - 10, cy - 3, 20, 1, c); }
-    else {
-        /* retângulo tracejado */
-        for (int x = -10; x < 10; x += 4) { gfx_fill(s, cx + x, cy - 7, 2, 1, c); gfx_fill(s, cx + x, cy + 7, 2, 1, c); }
-        for (int y = -7; y < 7; y += 4) { gfx_fill(s, cx - 10, cy + y, 1, 2, c); gfx_fill(s, cx + 10, cy + y, 1, 2, c); }
-    }
-}
-static void draw_screencap(surface_t *s) {
-    if (!SC.open) return;
-    if (SC.mode == 3) {
-        /* fora da seleção escurece; a seleção tem borda tracejada e as medidas */
-        rect_t r = SC.sel;
-        gfx_fill(s, 0, 0, SW, r.y, RGBA(0, 0, 0, 90));
-        gfx_fill(s, 0, r.y + r.h, SW, SH - r.y - r.h, RGBA(0, 0, 0, 90));
-        gfx_fill(s, 0, r.y, r.x, r.h, RGBA(0, 0, 0, 90));
-        gfx_fill(s, r.x + r.w, r.y, SW - r.x - r.w, r.h, RGBA(0, 0, 0, 90));
-        for (int x = r.x; x < r.x + r.w; x += 8) { gfx_fill(s, x, r.y, 4, 1, RGB(255, 255, 255)); gfx_fill(s, x, r.y + r.h - 1, 4, 1, RGB(255, 255, 255)); }
-        for (int y = r.y; y < r.y + r.h; y += 8) { gfx_fill(s, r.x, y, 1, 4, RGB(255, 255, 255)); gfx_fill(s, r.x + r.w - 1, y, 1, 4, RGB(255, 255, 255)); }
-        char dim[32];
-        snprintf(dim, sizeof dim, "%d × %d", r.w, r.h);
-        font_t *f = font_get(FONT_MEDIUM);
-        int tw = text_width(f, 12, dim) + 16;
-        gfx_round_rect(s, r.x + r.w / 2 - tw / 2, r.y + r.h + 8, tw, 22, 6, RGBA(0, 0, 0, 150));
-        text_draw_center(s, f, 12, rect_make(r.x + r.w / 2 - tw / 2, r.y + r.h + 8, tw, 22), RGB(255, 255, 255), dim);
-    } else if (SC.mode == 2) {
-        extern window_t *wm_window_at_point(int x, int y);
-        window_t *w = wm_window_at_point(wm_mouse_x(), wm_mouse_y());
-        if (w && !rect_contains(sc_bar(), wm_mouse_x(), wm_mouse_y())) gfx_round_rect(s, w->x, w->y, w->w, w->h, WIN_RADIUS, WITH_ALPHA(T.accent, 70));
-    } else {
-        gfx_fill(s, 0, 0, SW, SH, RGBA(255, 255, 255, 18));
-    }
-    rect_t b = sc_bar();
-    glass_panel(s, b.x, b.y, b.w, b.h, b.h / 2.0f, GLASS_REGULAR);
-    u32 tc = T.glass_text;
-    rect_t xr = sc_btn(0);
-    if (SC.hover == 0) gfx_circle(s, xr.x + 16, xr.y + 16, 15, T.dark ? RGBA(255, 255, 255, 30) : RGBA(0, 0, 0, 16));
-    gfx_line(s, xr.x + 11, xr.y + 11, xr.x + 21, xr.y + 21, 1.6f, tc);
-    gfx_line(s, xr.x + 21, xr.y + 11, xr.x + 11, xr.y + 21, 1.6f, tc);
-    for (int i = 1; i <= 3; i++) {
-        rect_t r = sc_btn(i);
-        bool on = SC.mode == i;
-        if (on) gfx_round_rect(s, r.x, r.y, r.w, r.h, 10, T.dark ? RGBA(255, 255, 255, 40) : RGBA(0, 0, 0, 22));
-        else if (SC.hover == i) gfx_round_rect(s, r.x, r.y, r.w, r.h, 10, T.dark ? RGBA(255, 255, 255, 20) : RGBA(0, 0, 0, 10));
-        sc_glyph(s, i, r.x + r.w / 2, r.y + r.h / 2, tc);
-    }
-    gfx_fill(s, b.x + 54 + 3 * 46 + 4, b.y + 12, 1, b.h - 24, T.dark ? RGBA(255, 255, 255, 40) : RGBA(0, 0, 0, 30));
-    rect_t cb = sc_btn(4);
-    gfx_round_rect(s, cb.x, cb.y, cb.w, cb.h, cb.h / 2.0f, SC.hover == 4 ? color_lighten(T.accent, 15) : T.accent);
-    text_draw_center(s, font_get(FONT_SEMIBOLD), 13, cb, RGB(255, 255, 255), "Capturar");
-}
-static void sc_capture(rect_t r) {
-    SC.open = false;
-    wm_damage_all();
-    extern void wm_compose(void);
-    wm_compose();                                   /* tela sem a barra antes de copiar */
-    extern bool screenshot_save_rect(char *, usize, rect_t);
-    char path[192];
-    if (screenshot_save_rect(path, sizeof path, r)) {
-        gfx_fill(g_screen, r.x, r.y, r.w, r.h, RGBA(255, 255, 255, 150));
-        fb_flush(r);
-        sleep_ms(90);
-        const char *nm = strrchr(path, '/');
-        notify("Captura de Tela", nm ? nm + 1 : path);
-    } else notify("Não foi possível salvar a captura", "Verifique o espaço em Imagens.");
-    wm_damage_all();
-}
-static bool sc_mouse(int x, int y, bool lp, bool lr, int buttons) {
-    if (!SC.open) return false;
-    int h = -1;
-    for (int i = 0; i <= 4; i++) if (rect_contains(sc_btn(i), x, y)) h = i;
-    if (h != SC.hover) SC.hover = h;
-    wm_damage_all();
-    if (lp && h >= 0) {
-        if (h == 0) { SC.open = false; }
-        else if (h <= 3) SC.mode = h;
-        else if (SC.mode == 3) sc_capture(SC.sel);
-        else if (SC.mode == 1) sc_capture(rect_make(0, 0, SW, SH));
-        return true;
-    }
-    if (rect_contains(sc_bar(), x, y)) return true;
-    if (SC.mode == 1 && lp) { sc_capture(rect_make(0, 0, SW, SH)); return true; }
-    if (SC.mode == 2 && lp) {
-        extern window_t *wm_window_at_point(int x, int y);
-        window_t *w = wm_window_at_point(x, y);
-        if (w) sc_capture(rect_make(w->x, w->y, w->w, w->h));
-        return true;
-    }
-    if (SC.mode == 3) {
-        if (lp) { SC.dragging = true; SC.ax = x; SC.ay = y; }
-        if (SC.dragging && (buttons & 1)) SC.sel = rect_make(MIN(x, SC.ax), MIN(y, SC.ay), MAX(1, ABS_DIFF(x, SC.ax)), MAX(1, ABS_DIFF(y, SC.ay)));
-        if (lr && SC.dragging) {
-            SC.dragging = false;
-            if (SC.sel.w > 4 && SC.sel.h > 4 && SC.from_shortcut4) sc_capture(SC.sel);   /* ⌘⇧4: soltar já captura */
-        }
-    }
-    return true;
-}
+/* ============================================================ Captura de Tela (⇧⌘3 / ⇧⌘4 / ⇧⌘5): ui/captura.c */
+void captura_abrir(int modo);
+bool captura_tecla(input_event_t *e);
+bool captura_mouse(int x, int y, bool lp, bool lr, int buttons);
+void captura_desenhar(surface_t *s);
+void captura_tick(void);
+int  captura_vidro(rect_t *out, int max);
 
 /* regiões de vidro que leem o fundo da tela (para o compositor recompor por inteiro) */
 static int desktop_glass_rects_local(rect_t *out, int max);
@@ -3526,7 +3410,7 @@ static int desktop_glass_rects_local(rect_t *out, int max) {
     dock_layout();
     if (dock_hide < 0.999f) ADD(dock_r, GLASS_CLEAR);
     if (TP.open) ADD(tp_rect(), GLASS_REGULAR);
-    if (SC.open) ADD(sc_bar(), GLASS_REGULAR);
+    { rect_t cr[4]; int nc = captura_vidro(cr, 4); for (int i = 0; i < nc; i++) ADD(cr[i], GLASS_REGULAR); }
     if (g_desktop_widgets) { ADD(widget_rect(0), GLASS_WIDGET); ADD(widget_rect(1), GLASS_WIDGET); }
     ADD(dock_tip_r, GLASS_REGULAR);
     if (M.kind != MK_NONE) ADD(rect_make(M.x, M.y, M.w, M.h), GLASS_REGULAR);
@@ -3598,7 +3482,7 @@ static void desktop_draw_overlay_main(surface_t *s, rect_t D) {
     draw_menu(s);
     draw_app_switcher(s);
     draw_spotlight(s);
-    draw_screencap(s);
+    captura_desenhar(s);
     login_draw(s);
     setup_draw(s);
     draw_alert(s);
@@ -3678,18 +3562,7 @@ static bool desktop_handle_event_local(input_event_t *e) {
         }
         if (rp_key(e)) return true;                  /* campo de resposta de uma notificação */
         if (AS.open && e->key == KEY_ESC) { app_switcher_finish(false); return true; }
-        if (SC.open) {
-            if (e->key == KEY_ESC) { SC.open = false; wm_damage_all(); }
-            else if (e->key == KEY_ENTER) {
-                window_t *f = wm_focused();
-                if (SC.mode == 3) sc_capture(SC.sel);
-                else if (SC.mode == 2 && f) sc_capture(rect_make(f->x, f->y, f->w, f->h));
-                else sc_capture(rect_make(0, 0, SW, SH));
-            }
-            return true;
-        }
-        if ((m & MOD_CMD) && (m & MOD_SHIFT) && (e->key == '5' || e->key == '%')) { sc_open(3); return true; }
-        if ((m & MOD_CMD) && (m & MOD_SHIFT) && (e->key == '4' || e->key == '$')) { sc_open(3); SC.from_shortcut4 = true; return true; }
+        if (captura_tecla(e)) return true;              /* ⇧⌘3/4/5, e as teclas da captura aberta (ui/captura.c) */
         if (NC.open && !NC.closing && e->key == KEY_ESC) { nc_toggle(); return true; }
         if (SD.open && M.kind == MK_NONE) return sd_key(e);
         if ((m & MOD_CMD) && e->key == ' ') { desktop_toggle_spotlight(); return true; }
@@ -3780,22 +3653,6 @@ static bool desktop_handle_event_local(input_event_t *e) {
                 return true;
             }
         }
-        /* ⌘⇧3: captura de tela (salva em Imagens) com clarão branco e notificação */
-        if ((m & MOD_CMD) && (m & MOD_SHIFT) && (e->key == '3' || e->key == '#')) {
-            extern bool screenshot_save(char *, usize);
-            char path[192];
-            if (screenshot_save(path, sizeof path)) {
-                gfx_fill(g_screen, PX(), PY(), SW, SH, RGBA(255, 255, 255, 150));
-                fb_flush(rect_make(0, 0, SW, SH));
-                sleep_ms(90);
-                const char *nm = strrchr(path, '/');
-                notify("Captura de Tela", nm ? nm + 1 : path);
-            } else {
-                notify("Não foi possível salvar a captura", "Verifique o espaço em Imagens.");
-            }
-            wm_damage_all();
-            return true;
-        }
         if (m & MOD_CMD) {
             int k = tolower(e->key);
             window_t *f = wm_focused();
@@ -3871,8 +3728,8 @@ static bool desktop_handle_event_local(input_event_t *e) {
     if (tcc_prompt_mouse(x, y, SW, SH, lp, lr)) return true;
     /* menu do botão verde (organizar janela) */
     if (tile_popover_mouse(x, y, lp, lr)) return true;
-    /* captura de tela (⌘⇧5): toma conta do mouse */
-    if (sc_mouse(x, y, lp, lr, e->buttons)) return true;
+    /* captura de tela (⇧⌘4/⇧⌘5, miniatura, Parar gravação): toma conta do mouse */
+    if (captura_mouse(x, y, lp, lr, e->buttons)) return true;
 
     /* alerta modal */
     if (A.open) {
@@ -4049,6 +3906,7 @@ void desktop_tick(void) {
     login_tick();
     setup_tick();
     tcc_prompt_tick();
+    captura_tick();                               /* temporizador, miniatura flutuante, relógio da gravação */
     ajustes_tick();                               /* inatividade, Foco agendado, Tempo de Uso (ui/ajustes.c) */
     { extern void apps_refresh_mac(void); apps_refresh_mac(); }   /* apps do macOS abertos: bolinha no Dock */
     datetime_t dt;
@@ -4307,4 +4165,4 @@ void desktop_displays_changed(void) {
     wm_damage_all();
 }
 /* app Captura de Tela: abre a barra de captura (1 tela inteira, 2 janela, 3 seleção) */
-void desktop_screenshot_ui(int mode) { sc_open(mode); }
+void desktop_screenshot_ui(int mode) { captura_abrir(mode); }

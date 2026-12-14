@@ -2,6 +2,7 @@
  * Áudio (WAV do microfone) e reprodução de WAV e GIF animados (decodificador LZW próprio), com barra de
  * controles de vidro, avançar/voltar e tempo. Gravações em ~/Filmes. */
 #include "kit.h"
+#include "kernel/ui/captura_motor.h"
 
 extern app_t app_quicktime;
 
@@ -211,6 +212,7 @@ static struct {
     /* gravação de tela */
     bw_t gif;
     int gw, gh, nframes;
+    int rx, ry, rs;           /* região gravada (global) e passo da amostragem */
     u64 last_cap, rec_start;
     u8 *idx;
     /* gravação de áudio */
@@ -272,24 +274,33 @@ static void feed(void) {
     }
 }
 
-static void rec_screen_start(void) {
+/* grava a região r (coordenadas globais da tela); a tela inteira se r for pequena demais */
+static void rec_screen_start_r(rect_t r) {
     q_reset();
-    Q.gw = g_screen->w / 4; Q.gh = g_screen->h / 4;
+    rect_t tela = rect_make(0, 0, g_screen->w, g_screen->h);
+    r = rect_intersect(r, tela);
+    if (r.w < 16 || r.h < 16) r = tela;
+    Q.rx = r.x; Q.ry = r.y;
+    Q.rs = cm_grav_passo(r.w, r.h);
+    Q.gw = r.w / Q.rs; Q.gh = r.h / Q.rs;
+    Q.idx = kmalloc((usize)Q.gw * Q.gh);
+    if (!Q.idx) { notify("Gravação de Tela", "Falta memória para gravar."); return; }
     memset(&Q.gif, 0, sizeof Q.gif);
     gif_begin(&Q.gif, Q.gw, Q.gh);
-    Q.idx = kmalloc((usize)Q.gw * Q.gh);
     Q.nframes = 0;
     Q.mode = Q_RECSCREEN;
     Q.rec_start = Q.last_cap = timer_ticks();
-    notify("Gravação de Tela", "Gravando a tela inteira. Clique em Parar (ou ⌘.) para salvar.");
+    notify("Gravação de Tela", r.w == tela.w && r.h == tela.h ? "Gravando a tela inteira. Para salvar: Parar no alto da tela, ⌃⌘Esc ou ⌘. no QuickTime."
+                                                              : "Gravando a seleção. Para salvar: Parar no alto da tela, ⌃⌘Esc ou ⌘. no QuickTime.");
 }
+static void rec_screen_start(void) { rec_screen_start_r(rect_make(0, 0, g_screen->w, g_screen->h)); }
 static void rec_screen_frame(void) {
     if (Q.mode != Q_RECSCREEN || timer_ticks() - Q.last_cap < 500) return;
     Q.last_cap = timer_ticks();
     for (int y = 0; y < Q.gh; y++)
         for (int x = 0; x < Q.gw; x++) {
             static const i8 bayer[4][4] = {{-8, 0, -6, 2}, {4, -4, 6, -2}, {-5, 3, -7, 1}, {7, -1, 5, -3}};
-            u32 c = g_screen->px[(usize)(y * 4) * g_screen->stride + x * 4];
+            u32 c = g_screen->px[(usize)(Q.ry + y * Q.rs) * g_screen->stride + Q.rx + x * Q.rs];
             int d = bayer[y & 3][x & 3] * 3;
             int r = CLAMP((int)C_R(c) + d, 0, 255), g = CLAMP((int)C_G(c) + d, 0, 255), b = CLAMP((int)C_B(c) + d, 0, 255);
             Q.idx[y * Q.gw + x] = pal_index(RGB(r, g, b));
@@ -469,6 +480,15 @@ static void open_window(void) {
 }
 static void launch(app_t *a) { open_window(); }
 void quicktime_open_file(const char *path) { app_quicktime.running = true; open_window(); q_open(path); }
+
+/* para a Captura de Tela (ui/captura.c, ⇧⌘5): gravar a tela ou uma seleção, saber se grava e parar */
+bool quicktime_gravar_tela(rect_t r) {
+    if (Q.mode == Q_RECSCREEN || Q.mode == Q_RECAUDIO) return false;
+    rec_screen_start_r(r);
+    return Q.mode == Q_RECSCREEN;
+}
+u64 quicktime_gravando_tela(void) { return Q.mode == Q_RECSCREEN ? Q.rec_start : 0; }
+void quicktime_parar_gravacao(void) { rec_screen_stop(); }
 
 enum { M_SCREEN = 1, M_AUDIO, M_STOP };
 static menu_item_t m_file[] = {{"Nova Gravação de Tela", "⌃⌘N", M_SCREEN}, {"Nova Gravação de Áudio", "⌃⌥⌘N", M_AUDIO}, {NULL}, {"Parar Gravação", "⌘.", M_STOP}};
