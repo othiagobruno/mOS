@@ -40,6 +40,8 @@
 #define SEND_MSG_TOO_SMALL  0x10000008
 #define SEND_INVALID_REPLY  0x10000009
 #define SEND_INVALID_RIGHT  0x1000000a
+#define SEND_INVALID_MEMORY 0x1000000c
+#define SEND_NO_BUFFER      0x1000000d
 #define SEND_TOO_LARGE      0x1000000e
 #define SEND_INVALID_TYPE   0x1000000f
 #define RCV_INVALID_NAME    0x10004002
@@ -596,8 +598,9 @@ static kport_t *copyin_right(mspace_t *sp, u32 name, u8 disp, u8 *out_type, u32 
  * O XNU entrega OOL assim: o endereço recebido é alinhado e os `size` bytes começam nele.
  * O canal Mojo (channel_mac) lê o payload em descriptor->address; se o deslocamento original
  * dentro da página fosse preservado, a mensagem chegaria zerada e o Ping nunca voltava. */
-static kmem_t *ool_copyin(process_t *p, u64 addr, u64 size) {
+static kmem_t *ool_copyin(process_t *p, u64 addr, u64 size, u32 *kr) {
     u64 npages = size ? (size + 0xFFF) / 4096 : 0;
+    *kr = SEND_NO_BUFFER;
     kmem_t *m = kcalloc(1, sizeof *m);
     if (!m) return NULL;
     m->refs = 1;
@@ -610,14 +613,28 @@ static kmem_t *ool_copyin(process_t *p, u64 addr, u64 size) {
         if (!ph) { kmem_unref(m); return NULL; }
         memset((void *)ph, 0, 4096);
         u64 n = MIN(4096, size - done);
-        if (n) uvm_copy_in(p, (void *)ph, addr + done, n);
-        done += n;
         m->pages[i] = ph;
+        if (n && !uvm_copy_in(p, (void *)ph, addr + done, n)) {   /* faixa não mapeada: o XNU recusa a mensagem */
+            *kr = SEND_INVALID_MEMORY;
+            kmem_unref(m);
+            return NULL;
+        }
+        done += n;
     }
+    *kr = KERN_SUCCESS;
     return m;
 }
 
 #define MAX_ITEMS 64
+
+/* corpo que não deu para copiar (OOL em memória não mapeada, falta de memória): a mensagem é destruída, e os direitos
+ * já copiados do remetente (MOVE_SEND no cabeçalho inclusive) vão junto, como no XNU (ipc_kmsg_clean_partial). O
+ * buffer `data` continua de quem chamou. */
+static u32 kmsg_abort(kmsg_t *m, u32 kr) {
+    m->data = NULL;
+    kmsg_free(m);
+    return kr;
+}
 
 /* monta o kmsg a partir do buffer já copiado do usuário (data/size). Devolve 0 ou um erro de envio. */
 static u32 build_kmsg(mspace_t *sp, u8 *data, u32 size, kmsg_t **out) {
@@ -640,6 +657,7 @@ static u32 build_kmsg(mspace_t *sp, u8 *data, u32 size, kmsg_t **out) {
         u32 nd = rd32(data, H_SIZE_BYTES);
         if (nd > MAX_ITEMS) { port_unref(m->dest); port_unref(m->reply); kfree(m); return SEND_TOO_LARGE; }
         m->items = nd ? kcalloc(nd, sizeof(kitem_t)) : NULL;
+        if (nd && !m->items) return kmsg_abort(m, SEND_NO_BUFFER);
         u32 off = H_SIZE_BYTES + 4;
         for (u32 i = 0; i < nd; i++) {
             if (off + 12 > size) break;
@@ -660,10 +678,11 @@ static u32 build_kmsg(mspace_t *sp, u8 *data, u32 size, kmsg_t **out) {
                 u64 oaddr = rd64(data, off);
                 u32 osize = rd32(data, off + 12);
                 if (osize > MAX_OOL) { it->kind = 0xFF; off += 16; continue; }
-                kmem_t *km = ool_copyin(sp->proc, oaddr, osize);
-                if (km) { it->size = osize;
-                          /* guardamos as páginas copiadas; a entrega mapeia no destino */
-                          it->buf = (u8 *)km; }
+                u32 okr;
+                kmem_t *km = ool_copyin(sp->proc, oaddr, osize, &okr);
+                if (!km) return kmsg_abort(m, okr);
+                it->size = osize;
+                it->buf = (u8 *)km;          /* guardamos as páginas copiadas; a entrega mapeia no destino */
                 off += 16;
             } else if (dtype == D_OOL_PORTS) {
                 if (off + 16 > size) { m->nitems--; break; }
@@ -671,16 +690,22 @@ static u32 build_kmsg(mspace_t *sp, u8 *data, u32 size, kmsg_t **out) {
                 u32 cnt = rd32(data, off + 12);
                 u8 disp = data[off + 10];
                 if (cnt > 4096) { it->kind = 0xFF; off += 16; continue; }
-                it->count = cnt;
                 it->ptype = disp;
                 it->ports = cnt ? kcalloc(cnt, sizeof(kport_t *)) : NULL;
+                if (cnt && !it->ports) return kmsg_abort(m, SEND_NO_BUFFER);
+                u32 *names = cnt ? kmalloc((usize)cnt * 4) : NULL;   /* os nomes primeiro: faixa ruim não move direito nenhum */
+                if (cnt && !names) return kmsg_abort(m, SEND_NO_BUFFER);
+                if (cnt && !uvm_copy_in(sp->proc, names, oaddr, (usize)cnt * 4)) {
+                    kfree(names);
+                    return kmsg_abort(m, SEND_INVALID_MEMORY);
+                }
                 for (u32 j = 0; j < cnt; j++) {
-                    u32 nm = 0;
-                    uvm_copy_in(sp->proc, &nm, oaddr + j * 4, 4);
                     u8 t;
                     u32 kr2;
-                    it->ports[j] = copyin_right(sp, nm, disp, &t, &kr2);
+                    it->ports[j] = copyin_right(sp, names[j], disp, &t, &kr2);
+                    it->count = j + 1;
                 }
+                kfree(names);
                 off += 16;
             } else { off += 16; }
         }
