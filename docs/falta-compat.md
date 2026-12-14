@@ -1,70 +1,100 @@
 # O que ainda falta para rodar todos os apps de macOS nativamente
 
-Revisto em 13 dez. 2026, 22h. Desde essa data, o alvo é a API do macOS inteira, não uma lista de apps
-([compat-geral.md](compat-geral.md)). A medida é o placar por framework de [compat-cobertura.md](compat-cobertura.md).
-As seções numeradas mais abaixo são o registro de cada frente da ordem antiga (SwiftUI → WebKit → UDP + AVFoundation →
-`.metallib` → arm64), com o que foi medido em cada uma.
+Revisto em 14 dez. 2026, 00h35 (main em `bc339cbe`, 187 commits depois do placar de `45c39557`). Desde 13 dez., o
+alvo é a API do macOS inteira, não uma lista de apps ([compat-geral.md](compat-geral.md)). A medida é o placar por
+framework de [compat-cobertura.md](compat-cobertura.md), que é da frente de cobertura. As seções numeradas mais abaixo
+são o registro de cada frente da ordem antiga (SwiftUI → WebKit → UDP + AVFoundation → `.metallib` → arm64).
 
-## Estado em 13 dez. 2026
+## Estado em 14 dez. 2026
 
-**Build.** O merge do `claude/pend-integracao` (`c4691fc7`, 132 commits das frentes) tinha 1.113 `duplicate symbol` no
-link do `libSystem.mos`: a mesma API estava no main e numa frente. O `ca29dc14` e o `edc1b4ef` tiraram as duplicatas.
-O placar abaixo já inclui o merge.
+**Build.** As 1.113 duplicatas do merge `c4691fc7` saíram (`ca29dc14`, `edc1b4ef`), e o `tools/libsystem-dupcheck.sh`
+(`e7dd2f60`) agora acusa um `.c` novo que repete um símbolo. No `a4c7731a` (frente de cobertura, 13 dez. 23h40) o
+build passou pelos testes de host, pelo `libSystem.mos` x86_64 e arm64, pelo kernel e pelo `verificar-imagem-apps`. A
+parte Swift desse build não fechou (`cannot load underlying module for CoreTransferable`). Num build da frente compat, a
+cadeia Swift inteira fechou no host, e o SwiftUI x86_64 ligou. O SwiftUI arm64 ainda não ligou num build da main.
 
-**Placar** (presença de nome exportado, não execução). Medido às 23h13 no build de `45c39557`, com o merge das frentes. O
-`SwiftUI.framework` desse build é das 21h, de antes dos dois lotes da frente SwiftUI, então o número do SwiftUI está
-defasado. Os frameworks de `userland/frameworks` também ficaram de fora.
+**Placar** do `a4c7731a`, 13 dez. 23h40 (presença de nome exportado, não execução). O Swift do AppKit aparece com 0%
+porque os overlays não compilaram nesse build (era 36% no `98f4c5bf`). O SwiftUI deste placar ainda é de antes das
+fatias de ABI.
 
 | Medida | Presentes / total |
 |---|---:|
-| API x86_64 do SDK inteira | 149.565 / 671.995 (22,3%) |
-| ... C e ObjC | 74.796 / 245.001 (30,5%) |
-| ... Swift | 74.769 / 426.994 (17,5%) |
+| API x86_64 do SDK inteira | 150.305 / 671.995 (22,4%) |
+| ... C e ObjC | 74.675 / 245.001 (30,5%) |
+| ... Swift | 75.630 / 426.994 (17,7%) |
 | O que os 94 binários do corpus importam | 6.802 / 6.802 (100%) |
+
+O SwiftUI tem números mais novos, medidos pela frente SwiftUI nos dylibs do build dela
+([frente-swiftui-uikit.md](frente-swiftui-uikit.md)): SwiftUI 30,1% e SwiftUICore 53,0%. Dos 4.394 nomes SwiftUI que os
+apps do corpus pedem, faltavam 379 no `74b2ccb8` (eram 611, e antes 1.256). As fatias 2, 3 e 8 da compat geral
+(`5280029d`, `f082c176`, `a65cda22`, `bc339cbe`) entraram depois dessa conta, e ninguém recontou.
+
+**O que entrou desde 13 dez., 23h** (e onde foi medido):
+
+- **VM.** Imagem da main depois dos merges no QEMU/TCG (`1a2184c2`): boot em 524 ms, desktop em 1589 ms, 6 de 6
+  núcleos, DHCP de pé, um Mach-O (`statusbar-demo`) carregou o `libicucore` com 0 símbolos ausentes, e não houve
+  pânico. Os apps de terceiros e o autoteste não rodaram nessa imagem.
+- **SwiftUI**: arrastar e soltar de verdade (`f2205833`), `FileDocument` e `fileExporter` (`ea25885c`), tabelas
+  ordenáveis (`a6060621`), fase de rolagem, `containerBackground` e `presentationSizing` (`74b2ccb8`), e as fatias de
+  ABI 2, 3 e 8 (`MeshGradient`, `EditActions`, `Edge.Corner`, `PasteButton`...). Tudo isso só compilou.
+- **Swift `os`**: o OSLog com o layout do SDK, o `Logger` e o `OSMetric` (`f84971c0`). O `libswiftDispatch` tem
+  749/749 nomes no host. Nada disso rodou na VM.
+- **Foundation**: `NSPredicate`/`NSExpression`, KVC de coleção (`2e2aa383`, teste de host `fdn_pred_hosttest.sh`) e
+  `NSSortDescriptor` completo (`7c17a725`).
+- **Segurança e serviços**: assinatura de código lida de verdade (`6f6ce222`, `seccodetest.sh` 108/108 contra o
+  `codesign`), StoreKit 2 em Swift (teste de host), `CKSyncEngine`, AppIntents e `SecTask`.
+- **XPC**: listener, session, activity e shmem/fd no fio, 55/55 no macOS pelo `xpc_host.c`.
+- **Mídia e gráficos**: layout de canal no AudioToolbox e no AVFAudio, constantes do CoreMedia e do VideoToolbox, o
+  `CTFontShapeGlyphs` com GSUB e kerning, filtros do MPS, derivadas no Metal e o `CAOpenGLLayer`. Tudo no host.
+- **libarchive**: zstd, compress, lzip, uu e o leitor 7-zip. **arm64**: o `a64host-testes.sh` deu 62/62 no Rosetta 2
+  de um M5 Max, e o fuzz não divergiu ([tradutor-arm64.md](tradutor-arm64.md)).
+- **Frente R**: o kerberos de `vscode_media` saiu (`e7e8f68a`). Agora são 33 arquivos com nome de app
+  (13.749 linhas) e 16 linhas no `macho.c`.
 
 | Frente | Estado | Verificação |
 |---|---|---|
-| Runtime Swift real (Core, Concurrency, Darwin, Dispatch, simd, Runtime) | ✅ no build | 100% dos `.tbd` dessas dylibs; `swiftrtteste` 30 ok na VM (QEMU/TCG) |
-| Foundation Swift | 🟡 68% dos nomes Swift | `FDN-OK 34/34` na VM |
-| SwiftUI (OpenSwiftUI) | 🟡 SwiftUI 20%, SwiftUICore 51% | `swiftuiteste` APROVADO e Postico 2.3.5 abre na VM; o resto só compilou |
-| AppKit | 🟡 74% do C/ObjC, 289/701 classes, 36% do Swift | apps reais na VM com defeitos de desenho |
-| WebKit / UDP | ✅ | 55/55 e 34/34 no QEMU, resultados antigos ([seção 1](#1-webkit--completo), [2](#2-udp--completo)) |
+| Runtime Swift real (Core, Concurrency, Darwin, Dispatch, simd, Runtime, os) | ✅ no build | Core 98%, Dispatch 749/749 no host; `swiftrtteste` na VM (QEMU/TCG) |
+| Foundation Swift | 🟡 69% (C/ObjC 77%) | `FDN-OK 34/34` na VM; NSPredicate e o resto da rodada de 14 dez. só no host |
+| SwiftUI (OpenSwiftUI) | 🟡 SwiftUI 30%, SwiftUICore 53% | `swiftuiteste` e o Postico na VM em 13 dez.; o resto só compilou |
+| AppKit | 🟡 74% do C/ObjC, 289/701 classes, Swift a remedir | apps reais na VM com defeitos de desenho |
+| WebKit / UDP | ✅ | 55/55 e 34/34 no QEMU, resultados antigos; o motor web ganhou flexbox, grid, `var()` e `position` |
 | Áudio / vídeo | 🟡 | LPCM, MP3, ALAC, AAC e Opus no host; H.264 em software; HEVC é stub; o AVPlayer não produz quadro |
 | `.metallib` (AIR) | 🟡 | 17 opcodes no host; nenhum `.metallib` de app conferido |
-| arm64 → x86_64 | 🟡 | ver [tradutor-arm64-pendencias.md](tradutor-arm64-pendencias.md); nenhum app SwiftUI arm64 rodou na VM |
+| arm64 → x86_64 | 🟡 | 62/62 no Rosetta 2; nenhum app SwiftUI arm64 rodou na VM, e o SwiftUI arm64 não ligou na main |
 
 ## O que falta, em ordem
 
-0. **Rodar o merge na VM**: o autoteste e os apps de teste. Quase tudo das frentes de 13 dez. foi só compilado ou
-   testado no host. Medir também o placar com o `SwiftUI.framework` novo e os frameworks de `userland/frameworks`.
-1. **SwiftUI**, a maior lacuna em nomes: faltam 22,7 mil do SwiftUICore e 17 mil do SwiftUI. Dos nomes SwiftUI que
-   os apps do corpus de 17 nov. pedem, faltam 611 (eram 1.256), contados só no compilado
-   ([frente-swiftui-uikit.md](frente-swiftui-uikit.md)). O `238af039` acrescentou `.task(id:)` (com o `_Concurrency`
-   real), `ShareLink`, `refreshable` e `symbolEffect`, sobre o CoreTransferable em Swift do `176753d0`. Nada disso
-   rodou na VM. Ainda faltam, entre os maiores: `Text(LocalizedStringResource)`, `draggable`/`dropDestination`,
-   keyframes, `FileDocument` e `TabViewStyle`.
-   - Vários modificadores são stubs que só guardam o valor: `swipeActions`, `MenuBarExtra`, `ColorPicker`,
-     `onDrop`/`onDrag` e `fileImporter`.
-   - Defeitos vistos na VM: `List` sem o estilo do macOS e janela fixa em 640×480. O double free com muitas views tem
-     correção no fonte (`fd242b2d`), não reexecutada na VM.
-2. **Frameworks só Swift quase sem nada no mOS**: AppIntents (4,6%, os tipos centrais), WidgetKit (0,1%), Charts (0%),
-   CoreTransferable (0,8%), MusicKit, SwiftData, TabularData, CreateML, WeatherKit e FinanceKit. O Charts e o AppIntents
-   aparecem nos apps SwiftUI medidos (Usage for Claude, Tailscale).
-3. **Overlays Swift dos frameworks em C**: Network 17%, AppKit 36%, CoreMedia 1,8%, CoreGraphics 10,9%, CloudKit 6,9%. ImageIO,
-   CoreVideo e VideoToolbox estão em 0% do lado Swift.
+0. **Fechar o build Swift da main e rodar na VM.**
+   - Um build da main em que o SwiftUI x86_64 e arm64 e os overlays liguem juntos.
+   - Rodar nele o autoteste e os apps de teste. Quase tudo o que entrou desde 13 dez. só compilou ou rodou no host.
+   - Regerar o placar com esse build. Esse passo é da frente de cobertura.
+1. **SwiftUI.** Faltam ~15 mil nomes do SwiftUI e ~21,7 mil do SwiftUICore (metadados de tipo, getters, inits e
+   conformidades), e os 379 que o corpus pede menos o que as fatias já cobriram.
+   - Dos que o corpus pede, ainda faltam: `SceneStorage` (é `@frozen`), `WindowGroup(for:)`, `Shader`/`ShaderLibrary`
+     e `Tab`/`DefaultTabLabel`. `UIViewRepresentable` e `Color(uiColor:)` são do iOS.
+   - Comportamento: o `onScrollPhaseChange` nunca é chamado, porque a ScrollView não informa fases. Faltam ainda o
+     estilo de `List` do macOS e a janela fixa em 640×480. O double free com muitas views tem correção no fonte
+     (`fd242b2d`), não reexecutada.
+2. **Frameworks só Swift quase sem nada**:
+   - AppIntents (4,6%), WidgetKit (0,1%), Charts (0%), SwiftData (0%), MusicKit, TabularData, CreateML, WeatherKit e
+     FinanceKit.
+   - O CoreTransferable está em 96%. O StoreKit Swift (3,2% no placar) ganhou o StoreKit 2 depois do placar.
+3. **Overlays Swift dos frameworks em C**:
+   - Network 17%, CoreMedia 1,8%, CoreGraphics 15%, CloudKit 6,9%, HealthKit e AVFAudio 0%.
+   - ImageIO, CoreVideo e VideoToolbox também estão em 0% do lado Swift.
+   - O AppKit Swift precisa ser remedido num build em que ele compile.
 4. **C/ObjC quase vazio**:
-   - Vision (2,5%; o C/ObjC está em 39,6%), MediaToolbox, CoreTelephony e CoreML (1,7%).
-   - HealthKit (5,5%), CoreData (9,8%), CoreMedia (13,9% do C), Intents (13,4%) e CloudKit (14,9%).
-   - Classes: AppKit 289/701, Foundation 244/398, Metal 155/326, QuartzCore 39/122.
-   - LAPACK está em 75%.
+   - Vision, MediaToolbox, CoreTelephony e CoreML (10% do C).
+   - HealthKit (16% do C), CoreData (51% do C, mas com Swift em 0,1%), CoreMedia (13,7%), Intents e CloudKit (37,6%).
+   - Classes: AppKit 289/701, Foundation 244/398, Metal 155/326, HealthKit 109/684, CloudKit 89/419.
 5. **Métodos ObjC** (C2): o placar conta classes, não seletores. Uma classe presente com metade dos métodos passa no
    placar e quebra o app.
-6. **Corpus amplo como peso** (C1): os 3 pacotes Electron já estão em 100% e não dizem mais o que priorizar. Os 300
-   apps do `tools/corpus/manifest.json` precisam entrar no `sdk-cobertura.py`.
-7. **Tirar o código por app** (R): continuam 34 arquivos com nome de app no `userland/libsystem` (14.474 linhas) e 21
-   linhas no `kernel/compat/macho.c`.
-8. **Mídia e gráficos**: vídeo no AVPlayer, HEVC e `.metallib` real de app. Também WebKit com `<video>`, WebGL e iframes
-   ([seções 1, 3 e 4](#1-webkit--completo)).
+6. **Corpus amplo como peso** (C1): os 3 pacotes Electron estão em 100% e não dizem mais o que priorizar. Os 300 apps
+   do `tools/corpus/manifest.json` precisam entrar no `sdk-cobertura.py`.
+7. **Tirar o código por app** (R): 33 arquivos com nome de app no `userland/libsystem` (13.749 linhas) e 16 linhas no
+   `kernel/compat/macho.c`.
+8. **Mídia e gráficos**: vídeo no AVPlayer, HEVC, `.metallib` real de app, `<video>`/WebGL/iframes no WebKit. A
+   assinatura de código ainda não tem a cadeia do CMS, os recursos selados nem a linguagem de requisitos.
 9. **Fora do escopo**: FairPlay/DRM, iCloud/CloudKit de servidor, APNs, Sign in with Apple e App Store.
 
 ## 1. WebKit — completo
