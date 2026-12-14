@@ -708,7 +708,7 @@ u32 audio_system_read(i16 *dst, u32 frames, u64 *pos) {
         i16 *r = kcalloc(SYS_N * 2, sizeof(i16));
         if (!r) return 0;
         u64 fl = spin_lock_irqsave(&sys_lock);
-        if (!sys_ring) { sys_ring = r; r = NULL; }
+        if (!sys_ring) { sys_ring = r; r = NULL; sys_w = 1; }   /* posição 0 quer dizer "leitor novo": o anel começa em 1 */
         spin_unlock_irqrestore(&sys_lock, fl);
         if (r) kfree(r);
     }
@@ -821,6 +821,7 @@ u32 audio_capture_read(i16 *dst, u32 frames) {
 
 /* volume por saída (HDA_PORT_* do hda.c); -1 = a saída ainda não tocou e herda o volume atual */
 #define NPORTS 6
+void audio_set_volume(int pct);
 static int port_cur = -1, port_vol[NPORTS] = {-1, -1, -1, -1, -1, -1};
 static const char *in_seen;
 static void port_follow(void) {
