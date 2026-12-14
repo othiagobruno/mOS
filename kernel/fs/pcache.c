@@ -63,6 +63,15 @@ static job_t *jobs, *jobs_tail;
 
 struct { int fd; blkdev_t *dev; } abind[32];
 
+/* DIAG (temporário): o cache só desliga interrupções neste núcleo e conta com a trava grande entre núcleos */
+static void pc_diag_bkl(const char *op) {
+#ifndef MOS_HOST_TEST
+    static u32 n;
+    if (!bkl_held() && n < 16) { n++; kprintf("pcache[diag]: %s sem a trava grande (cpu %d)\n", op, (int)this_cpu()); }
+#else
+    (void)op;
+#endif
+}
 static u64 irq_lock(void) {
 #ifndef MOS_HOST_TEST
     return irq_save();
@@ -250,6 +259,7 @@ bool blk_read(blkdev_t *d, u64 off, void *buf, u64 len) {
     u64 abs;
     blkdev_t *root = root_of(d, off, &abs);
     u64 limit = abs - off + d->size; /* não passa do fim deste dispositivo */
+    pc_diag_bkl("blk_read");
     u64 fl = irq_lock();
     ra_st *rs = ra_of(root);
     u32 win = 0;
@@ -288,7 +298,12 @@ bool blk_read(blkdev_t *d, u64 off, void *buf, u64 len) {
         }
         if (run > 0) ok = load_run(root, pg, run);
         page_t *p = ok ? find_page(root, pg) : NULL;
-        if (!p || !p->valid) { ok = false; break; }
+        if (!p || !p->valid) {
+            static u32 nd;
+            if (nd < 16) { nd++; kprintf("pcache[diag]: leitura falhou em %llx (run %d, load %d, pág %p, valid %u, npages %d)\n",
+                                         (u64)pg, run, (int)ok, (void *)p, p ? p->valid : 0, (int)npages); }
+            ok = false; break;
+        }
         p->stamp = ++clockn;
         u32 skip = (u32)(cur - pg);
         u32 n = (u32)MIN((u64)p->valid - skip, end - cur);
