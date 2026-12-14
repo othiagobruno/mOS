@@ -15,7 +15,8 @@ A sessão **"Coordenação de sessões para main"** é a coordenadora. Ela divid
 
 3. **Commite só os seus arquivos.** O diretório de trabalho é de todos. Os arquivos modificados que você não tocou são o trabalho em andamento de outra sessão.
    - Use `git add <arquivo> <arquivo>`, com os caminhos explícitos. Nunca use `git add -A`, `git add .` nem `git commit -a`.
-   - Antes do commit, rode `git diff --cached --stat` e confira que só entrou o que é seu.
+   - O índice também é de todos: um `git commit -m ...` sem caminhos leva o que outra sessão deixou em stage. Por isso, sempre passe os seus caminhos ao commit: `git commit -m "..." -- <arquivo> <arquivo>`. Assim entra só o que você listou, mesmo que outra sessão tenha feito `git add` no meio.
+   - Antes do commit, rode `git diff --cached --stat -- <seus arquivos>` e confira que é só o seu.
    - **Nunca** rode `git stash`, `git checkout -- <arquivo dos outros>`, `git restore`, `git reset --hard`, `git clean`, `git rebase` ou `git commit --amend` num commit que não é seu. Esses comandos apagam ou reescrevem o trabalho de outras sessões.
 
 4. **Commits pequenos e frequentes.** Quando um pedaço compilar e fizer sentido sozinho, commite. Não acumule horas de mudança sem commit: quanto mais tempo um arquivo fica sujo, maior a chance de outra sessão esbarrar nele.
