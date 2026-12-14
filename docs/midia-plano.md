@@ -114,3 +114,29 @@ Fica pendente:
 - Símbolos Swift (libswiftCoreMedia, libswiftAccelerate, libswiftAVFoundation, VisionKit, libswiftCoreMediaIO,
   libswiftCoreAudio, libswiftVision): dependem dos overlays de `userland/sdk/swift-objc`.
 - Nada disso foi rodado no QEMU nem medido com o `machocheck` contra um libSystem novo (o build completo não rodou).
+
+## Rodada de 14 dez. 2026 (`main`, sessão de mídia)
+
+Recontagem: a lista de [lacunas/isabela.md](lacunas/isabela.md) sem LAPACK e sem libswift (428 nomes) contra os
+exports do `build/libSystem.mos` de 13 dez. e de `build/esp/mOS/System`: faltavam 38. Desses, 19 são Swift
+(VisionKit), 5 são SPI de decodificador/objeto derivado (sem cabeçalho, layout não medido; ficam de fora) e 12 eram
+as 11 chaves do VideoToolbox e o `MPNowPlayingInfoPropertyPlaybackProgress` da rodada anterior. Elas tinham sumido
+porque a limpeza de duplicatas (`edc1b4ef`) tirou as duas cópias de cada uma (`vt_chaves.c`/`openbot_vt.c` e
+`mp_consts.c`).
+
+| Área | O que entrou | Verificação |
+|---|---|---|
+| VideoToolbox, MediaPlayer | as 12 constantes de volta em `vt_chaves.c` e `mp_consts.c` | valores impressos pelo macOS 27.2 do host; compilação nos dois alvos |
+| AudioToolbox | `audio_layout.c` + `audio_layout_tab.inc`: as propriedades de layout de canal do `AudioFormatGetProperty`/`GetPropertyInfo`: ChannelLayoutForTag, ForBitmap, BitmapForLayoutTag, NumberOfChannelsForLayout, TagForChannelLayout, TagsForNumberOfChannels, AreChannelLayoutsEquivalent, ChannelMap e ValidateChannelLayout. A tabela dos 117 layouts fixos (rótulos e coordenadas esféricas) foi gerada pelo `tools/audio_layout_gen.c` no macOS. Discrete, HOA SN3D/N3D e Unknown são calculados | `tools/audio_layout_test.c`: 2996643/2996643 no host macOS 27.2 arm64, cada resposta (erro, tamanho, bytes) comparada com o AudioToolbox do host (todas as tags hi 0..4095 × n 0..64, 3000 bitmaps, descrições em 4 variantes, rótulos 0..70000, mapas entre pares). Fora do macOS o mesmo teste confere só invariantes (298/298). `audioqueue_offline_test` segue 13/13 |
+| AVFAudio | `avaudio_layout.c`: `AVAudioChannelLayout` real (initWithLayoutTag:, initWithLayout:, layoutTag, layout, channelCount, isEqual: pela equivalência do AudioToolbox, hash). Saiu da fachada do `classes_corpus.c`. O `AVAudioFormat` guarda o layout: `initStandardFormatWithSampleRate:channelLayout:` (antes forçava 2 canais), `initWithCommonFormat:sampleRate:interleaved:channelLayout:` (novo), `initWithStreamDescription:channelLayout:` (recusa número de canais diferente), `initWithSettings:` (lê o AVChannelLayoutKey), `settings` (devolve o AVChannelLayoutKey), `isEqual:` (compara os layouts quando os dois têm). Sem layout, mais de 2 canais dá nil, como no macOS | comportamento medido no AVFAudio do macOS 27.2 com um programa de sonda; `tools/avaudio_layout_test.c`: 66/66 no host (classe com runtime mínimo). A parte do `AVAudioFormat` só compilou: não há teste de host dele |
+
+Não medido, decisão nossa: os formatos que o próprio libSystem monta (AVAudioFile, AVAudioPlayer, buffers) com mais
+de 2 canais recebem um layout `DiscreteInOrder|n`, para não virarem nil. O macOS usa o layout do arquivo, que o
+decodificador do mOS ainda não lê.
+
+Fica pendente:
+- `AVAudioRecorder`, `AVMutableAudioMix`/`InputParameters` (rampas de volume), `AVAssetReaderAudioMixOutput` e
+  `AVPlayerItemLegibleOutput` seguem fachadas vazias no `classes_corpus.c`.
+- Os 5 nomes SPI (`CMDerivedObjectCreate`, `CMBaseObjectGetDerivedStorage`, `VTRegisterVideoDecoder`,
+  `VTVideoDecoderGetClassID`, `VTDecoderSession*`) e os 19 do VisionKit.
+- Não rodou: build completo, QEMU, `machocheck` contra um libSystem novo, `libsystem-symcheck.sh`.
