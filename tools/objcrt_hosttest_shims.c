@@ -41,6 +41,10 @@ char shim_OBJC_CLASS___OS_dispatch_group[64] __asm__("OBJC_CLASS_$_OS_dispatch_g
 char shim_OBJC_CLASS___OS_dispatch_io[64] __asm__("OBJC_CLASS_$_OS_dispatch_io");
 char shim_OBJC_CLASS___OS_dispatch_object[64] __asm__("OBJC_CLASS_$_OS_dispatch_object");
 char shim_OBJC_CLASS___OS_dispatch_queue[64] __asm__("OBJC_CLASS_$_OS_dispatch_queue");
+char shim_OBJC_CLASS___OS_os_workgroup[64] __asm__("OBJC_CLASS_$_OS_os_workgroup");
+char shim_OBJC_CLASS___OS_os_workgroup_interval[64] __asm__("OBJC_CLASS_$_OS_os_workgroup_interval");
+char shim_OBJC_CLASS___OS_os_workgroup_parallel[64] __asm__("OBJC_CLASS_$_OS_os_workgroup_parallel");
+char shim_OBJC_CLASS___OS_os_eventlink[64] __asm__("OBJC_CLASS_$_OS_os_eventlink");
 char shim_OBJC_CLASS___OS_dispatch_queue_attr[64] __asm__("OBJC_CLASS_$_OS_dispatch_queue_attr");
 char shim_OBJC_CLASS___OS_dispatch_queue_concurrent[64] __asm__("OBJC_CLASS_$_OS_dispatch_queue_concurrent");
 char shim_OBJC_CLASS___OS_dispatch_queue_global[64] __asm__("OBJC_CLASS_$_OS_dispatch_queue_global");

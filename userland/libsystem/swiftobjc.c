@@ -26,6 +26,10 @@ OSCLASS(OS_dispatch_data)
 OSCLASS(OS_dispatch_io)
 OSCLASS(OS_dispatch_workloop)
 OSCLASS(OS_os_log)
+OSCLASS(OS_os_workgroup)
+OSCLASS(OS_os_workgroup_interval)
+OSCLASS(OS_os_workgroup_parallel)
+OSCLASS(OS_os_eventlink)
 
 extern cx_class_t NSObject_c __asm__("OBJC_CLASS_$_NSObject");
 
@@ -77,6 +81,12 @@ void cx_swiftobjc_init(void) {
     DEF(OS_dispatch_io, OS_dispatch_object);
     DEF(OS_dispatch_workloop, OS_dispatch_queue_serial_executor);
     DEF(OS_os_log, OS_object);
+    /* os_workgroup e os_eventlink (dispatch_workgroup.c): como no macOS, descendem de OS_object, não do dispatch.
+     * O objeto usa a contagem do dispatch.c; os métodos de retain vão nas duas raízes (objc.c, cx_is_dispatch_object). */
+    DEF(OS_os_workgroup, OS_object);
+    DEF(OS_os_workgroup_interval, OS_os_workgroup);
+    DEF(OS_os_workgroup_parallel, OS_os_workgroup);
+    DEF(OS_os_eventlink, OS_object);
 #undef DEF
     /* as subclasses herdam. Dos dados, só o dispatch_data_empty tem o isa OS_dispatch_data (os outros são CFData):
      * ele responde como um NSData vazio */
@@ -89,6 +99,16 @@ void cx_swiftobjc_init(void) {
     cx_add_method(&OS_dispatch_object_c, "dealloc", (void *)os_dealloc);
     cx_add_method(&OS_dispatch_object_c, "_tryRetain", (void *)os_try_retain);
     cx_add_method(&OS_dispatch_object_c, "_isDeallocating", (void *)os_deallocating);
+    cx_class_t *raizes_os[] = { &OS_os_workgroup_c, &OS_os_eventlink_c };
+    for (int i = 0; i < 2; i++) {
+        cx_add_method(raizes_os[i], "retain", (void *)os_retain);
+        cx_add_method(raizes_os[i], "release", (void *)os_release);
+        cx_add_method(raizes_os[i], "retainCount", (void *)os_retain_count);
+        cx_add_method(raizes_os[i], "autorelease", (void *)os_autorelease);
+        cx_add_method(raizes_os[i], "dealloc", (void *)os_dealloc);
+        cx_add_method(raizes_os[i], "_tryRetain", (void *)os_try_retain);
+        cx_add_method(raizes_os[i], "_isDeallocating", (void *)os_deallocating);
+    }
     /* NSUUID -initWithUUIDString:/-initWithUUIDBytes:, isEqual:/hash por valor... (corebluetooth.c): no boot o CoreBluetooth
      * sobe antes do foundation_more.c definir o NSUUID; aqui ele já existe. A ponte UUID <-> NSUUID do Swift usa isso. */
     { extern void cx_foundation_gaps(void); cx_foundation_gaps(); }

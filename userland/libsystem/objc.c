@@ -1221,6 +1221,7 @@ static id crr_send(id o, const char *sel) {
 DQ(OS_dispatch_queue) DQ(OS_dispatch_queue_serial) DQ(OS_dispatch_queue_concurrent) DQ(OS_dispatch_queue_main)
 DQ(OS_dispatch_queue_global) DQ(OS_dispatch_queue_attr) DQ(OS_dispatch_group) DQ(OS_dispatch_semaphore)
 DQ(OS_dispatch_source) DQ(OS_dispatch_io) DQ(OS_dispatch_workloop) DQ(OS_dispatch_object) DQ(OS_dispatch_data)
+DQ(OS_os_workgroup) DQ(OS_os_workgroup_interval) DQ(OS_os_workgroup_parallel) DQ(OS_os_eventlink)   /* dispatch_workgroup.c */
 #undef DQ
 void cx_dispatch_retain(void *o);
 void cx_dispatch_release(void *o);
@@ -1231,7 +1232,9 @@ int cx_is_dispatch_object(id o) {
     return c == &OS_dispatch_queue_serial_dqc || c == &OS_dispatch_queue_concurrent_dqc || c == &OS_dispatch_queue_main_dqc ||
            c == &OS_dispatch_queue_global_dqc || c == &OS_dispatch_group_dqc || c == &OS_dispatch_semaphore_dqc ||
            c == &OS_dispatch_source_dqc || c == &OS_dispatch_queue_dqc || c == &OS_dispatch_queue_attr_dqc ||
-           c == &OS_dispatch_io_dqc || c == &OS_dispatch_workloop_dqc || c == &OS_dispatch_object_dqc || c == &OS_dispatch_data_dqc;
+           c == &OS_dispatch_io_dqc || c == &OS_dispatch_workloop_dqc || c == &OS_dispatch_object_dqc || c == &OS_dispatch_data_dqc ||
+           c == &OS_os_workgroup_dqc || c == &OS_os_workgroup_interval_dqc || c == &OS_os_workgroup_parallel_dqc ||
+           c == &OS_os_eventlink_dqc;
 }
 /* blocos no heap não têm objhdr_t: a contagem é a do próprio bloco (flags), a mesma do _Block_copy/_Block_release.
  * Como no runtime da Apple, objc_retain/objc_release de um bloco passam por ela; senão o par do ARC

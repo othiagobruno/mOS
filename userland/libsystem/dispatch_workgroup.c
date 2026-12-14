@@ -12,7 +12,7 @@
  *     é reconhecida: o grupo criado a partir dela é novo e independente.
  * Eventlink: o par de sinal/espera dentro do processo, sobre futex; as variantes de porta (entre processos) pedem o
  * eventlink do kernel do XNU, que o mOS não tem: NULL / ENOTSUP.
- * Os objetos usam o isa OS_dispatch_object e a contagem do dispatch.c (dispatch_retain/release).
+ * Os objetos usam o isa OS_os_workgroup* / OS_os_eventlink e a contagem do dispatch.c (dispatch_retain/release).
  * Não compilado nem rodado nesta onda; só conferido por leitura.
  */
 #include "dispatch_plat.h"
@@ -25,7 +25,12 @@
 #define WG_ETIMEDOUT 60
 #define WG_ECANCELED 89
 int *__error(void);
-extern char OS_dispatch_object_c[] __asm__("OBJC_CLASS_$_OS_dispatch_object");
+/* o isa de cada objeto é a classe do macOS (swiftobjc.c): OS_os_workgroup e as subclasses de intervalo e paralelo, e
+ * OS_os_eventlink. O Swift e o ObjC fazem cast e isKindOfClass: por elas. */
+extern char OS_os_workgroup_c[] __asm__("OBJC_CLASS_$_OS_os_workgroup");
+extern char OS_os_workgroup_interval_c[] __asm__("OBJC_CLASS_$_OS_os_workgroup_interval");
+extern char OS_os_workgroup_parallel_c[] __asm__("OBJC_CLASS_$_OS_os_workgroup_parallel");
+extern char OS_os_eventlink_c[] __asm__("OBJC_CLASS_$_OS_os_eventlink");
 int snprintf(char *b, size_t n, const char *fmt, ...);
 
 /* assinaturas mágicas e tamanhos (workgroup_base.h) */
@@ -114,7 +119,8 @@ static wg_t *wg_new(const char *name, int type, unsigned clock, const void *attr
     if (!attr_ok(attr)) { *__error() = WG_EINVAL; return 0; }
     wg_t *w = calloc(1, sizeof *w);
     if (!w) return 0;
-    dp_obj_init(w, OS_dispatch_object_c, WGK, wg_dispose);
+    dp_obj_init(w, type == WG_INTERVAL ? OS_os_workgroup_interval_c : type == WG_PARALLEL ? OS_os_workgroup_parallel_c
+                 : OS_os_workgroup_c, WGK, wg_dispose);
     if (name) { size_t n = strlen(name); if (n >= sizeof w->name) n = sizeof w->name - 1; memcpy(w->name, name, n); }
     w->type = type;
     w->clock = clock;
@@ -387,7 +393,7 @@ static int is_el(void *p) { return p && cx_dispatch_is_obj(p) && ((dp_obj_t *)p)
 void *os_eventlink_create(const char *name) {
     el_t *e = calloc(1, sizeof *e);
     if (!e) return 0;
-    dp_obj_init(e, OS_dispatch_object_c, ELK, 0);
+    dp_obj_init(e, OS_os_eventlink_c, ELK, 0);
     if (name) { size_t n = strlen(name); if (n >= sizeof e->name) n = sizeof e->name - 1; memcpy(e->name, name, n); }
     return e;
 }
