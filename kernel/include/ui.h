@@ -471,6 +471,65 @@ void glyph_chevron_down(surface_t *s, int x, int y, int sz, u32 c);
 void glyph_heart(surface_t *s, int x, int y, int sz, u32 c);
 void glyph_heart_slash(surface_t *s, int x, int y, int sz, u32 c);
 
+/* ============================================================ motor de glifos (kernel/ui/glifos.c)
+ * Um glifo é desenhado numa grade de 16 x 16 unidades escalada para sz px. As primitivas (traços, arcos,
+ * contornos e preenchimentos) viram distâncias com sinal; a cobertura de cada pixel é a maior entre as
+ * primitivas, menos a maior entre os furos, e o pixel recebe um blend só. Por isso as junções não somam
+ * alfa, os furos são de verdade (o fundo aparece) e a espessura do traço acompanha o tamanho. */
+#define GP_MAXPRIM 48
+#define GP_MAXPTS  160
+typedef struct { u8 kind, fill, hole; float p[6], w; short at, n; } gp_prim_t;
+typedef struct {
+    surface_t *s;
+    float ox, oy, k;        /* origem e escala (px por unidade) */
+    u32 c;
+    float w;                /* espessura do traço, em px */
+    bool hole;              /* as próximas primitivas furam */
+    int n, npts;
+    gp_prim_t pr[GP_MAXPRIM];
+    float pts[GP_MAXPTS];
+} gp_t;
+float gp_stroke_px(int sz);                                            /* espessura padrão para o tamanho */
+void gp_begin(gp_t *g, surface_t *s, float x, float y, float sz, u32 c);
+void gp_weight(gp_t *g, float mul);                                    /* multiplica a espessura padrão */
+void gp_hole(gp_t *g, bool on);
+void gp_line(gp_t *g, float x0, float y0, float x1, float y1);
+void gp_path(gp_t *g, const float *xy, int n, bool closed);            /* polilinha com junções redondas */
+void gp_arc(gp_t *g, float cx, float cy, float r, float a0, float a1); /* graus, 0 = direita, sentido horário */
+void gp_circle(gp_t *g, float cx, float cy, float r);
+void gp_disc(gp_t *g, float cx, float cy, float r);
+void gp_rrect(gp_t *g, float x, float y, float w, float h, float r);
+void gp_rrect_fill(gp_t *g, float x, float y, float w, float h, float r);
+void gp_poly(gp_t *g, const float *xy, int n);                         /* preenchido (par-ímpar) */
+void gp_end(gp_t *g);
+
+/* glifos do UI kit (todos na grade de 16) */
+void glyph_cross(surface_t *s, int x, int y, int sz, u32 c);
+void glyph_cross_circle(surface_t *s, int x, int y, int sz, u32 c);    /* disco com ✕ vazado (limpar campo) */
+void glyph_minus(surface_t *s, int x, int y, int sz, u32 c);
+void glyph_checkmark(surface_t *s, int x, int y, int sz, u32 c);       /* ✓ encorpado (caixa de seleção) */
+void glyph_info(surface_t *s, int x, int y, int sz, u32 c);
+void glyph_ellipsis_circle(surface_t *s, int x, int y, int sz, u32 c);
+void glyph_calendar(surface_t *s, int x, int y, int sz, u32 c);
+void glyph_padlock(surface_t *s, int x, int y, int sz, u32 c);
+void glyph_switches(surface_t *s, int x, int y, int sz, u32 c);        /* Central de Controle */
+void glyph_moon(surface_t *s, int x, int y, int sz, u32 c);
+void glyph_chevron_up(surface_t *s, int x, int y, int sz, u32 c);
+void glyph_chevron_right(surface_t *s, int x, int y, int sz, u32 c);
+void glyph_chevron_left(surface_t *s, int x, int y, int sz, u32 c);
+void glyph_trash(surface_t *s, int x, int y, int sz, u32 c);
+void glyph_share(surface_t *s, int x, int y, int sz, u32 c);
+void glyph_folder(surface_t *s, int x, int y, int sz, u32 c);
+void glyph_person(surface_t *s, int x, int y, int sz, u32 c);
+void glyph_star(surface_t *s, int x, int y, int sz, u32 c);
+void glyph_bell(surface_t *s, int x, int y, int sz, u32 c);
+void glyph_pencil(surface_t *s, int x, int y, int sz, u32 c);
+void glyph_play(surface_t *s, int x, int y, int sz, u32 c);
+void glyph_pause(surface_t *s, int x, int y, int sz, u32 c);
+void glyph_eye(surface_t *s, int x, int y, int sz, u32 c);
+/* seta de disclosure que gira de › (t = 0) para ⌄ (t = 1) */
+void glyph_disclosure(surface_t *s, int x, int y, int sz, u32 c, float t);
+
 /* diálogo modal simples (alerta estilo folha) */
 typedef void (*alert_cb)(int button, void *ctx);
 void alert_show(const char *title, const char *msg, const char **buttons, int nbuttons, alert_cb cb, void *ctx);

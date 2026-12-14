@@ -536,7 +536,6 @@ static void paint_preench(void) {
              "estas opções ficam desligadas. A senha da conta é guardada como hash (PBKDF2).", 0);
 }
 
-#undef ID
 
 /* ================================================================== serviços da Apple que o mOS não tem.
  * Os painéis existem para a barra lateral ficar na ordem do macOS, e dizem com clareza o que falta: o mOS não
@@ -594,3 +593,4 @@ static void paint_applecare(void) {
     footnote("O mOS roda em hardware de outros fabricantes. A garantia e o suporte do equipamento são do fabricante dele; "
              "o mOS não consulta cobertura em servidor nenhum.", 0);
 }
+#undef ID
