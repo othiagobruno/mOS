@@ -144,8 +144,8 @@ Cada item sai com teste de host e PR próprio. Ao fechar um, o inventário é re
 
 ## NSPredicate, NSExpression e KVC de coleção (leva de 14 dez. 2026)
 
-Entrou (commits `2e2aa383`, `7c17a725`, `cd1969cb`; o primeiro corte do núcleo foi levado por engano nos
-commits de outra sessão `92e06dee`):
+Entrou (commits `2e2aa383`, `7c17a725`, `cd1969cb`; os primeiros cortes do núcleo, do teste e do oráculo foram
+levados sem querer nos commits de outras sessões `a4eb739c`, `fa59a4f6` e `92e06dee`):
 
 - Núcleo sem ObjC `userland/libsystem/fdn_pred_core.c` (+ `.h`): a gramática inteira do formato (OR < AND < NOT,
   `&&`/`||`/`!`, cadeias do mesmo tipo achatadas como o macOS faz, `NOT NOT` some, `NONE` vira `NOT ANY`, `SOME` = `ANY`;
