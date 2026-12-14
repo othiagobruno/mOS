@@ -4408,7 +4408,18 @@ static u64 proc_syscall_(int_frame_t *f) {
         break;
     }
     case SYS_THREAD_EXIT:
-        if (t == p->main) { finish(p, (int)a); return sched_switch(f); }
+        if (t == p->main) {
+            /* pthread_exit na principal: como no macOS, o processo segue enquanto houver outra thread viva, e a
+             * principal passa a ser uma delas. Sem isso o processo saía com o ponteiro do pthread_exit como código
+             * (o Electron caía na partida com códigos como 299427104). Só a última leva o processo. */
+            thread_t *nm = NULL;
+            for (thread_t *o = sched_threads(); o; o = o->next)
+                if (o->proc == p && o != t && o->state != TH_DEAD) { nm = o; break; }
+            if (!nm) { log_exit_stack(p, f, (int)a); finish(p, (int)a); return sched_switch(f); }
+            if (saida_log_on())
+                kprintf("proc: %s (pid %d): a principal %d saiu com pthread_exit; segue na %d\n", p->name, p->pid, t->id, nm->id);
+            p->main = nm;
+        }
         t->exit_code = (int)a;
         for (int i = 15; i > 0; i--) p->texit[i] = p->texit[i - 1];
         p->texit[0].tid = t->id; p->texit[0].code = (int)a;
