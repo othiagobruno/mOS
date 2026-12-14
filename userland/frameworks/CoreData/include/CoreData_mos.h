@@ -148,3 +148,5 @@ typedef NS_OPTIONS(NSUInteger, NSFetchRequestResultType) {
 @end
 
 NS_ASSUME_NONNULL_END
+
+#import "CoreData_mos_onda12.h"

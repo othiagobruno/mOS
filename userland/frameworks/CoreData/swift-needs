@@ -1,2 +1,4 @@
 # o overlay importa o Foundation Swift real (tools/build-swift-foundation-objc.sh)
 Foundation
+# NSManagedObject: ObservableObject (CoreDataOnda12.swift) importa o Combine (tools/build-swift-combine.sh)
+Combine
