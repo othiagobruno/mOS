@@ -2255,10 +2255,14 @@ static void spot_activate(int i) {
 }
 
 /* ============================================================ alertas */
+unsigned g_alert_seq;                      /* o canal do harness (ui/mosctl.c) devolve o alerta que um comando abriu */
+void alert_ultimo(const char **title, const char **msg) { *title = A.title; *msg = A.msg; }
 void alert_show(const char *title, const char *msg, const char **buttons, int nb, alert_cb cb, void *ctx) {
+    g_alert_seq++;
     A.open = true;
     strncpy(A.title, title, sizeof A.title - 1);
     strncpy(A.msg, msg ? msg : "", sizeof A.msg - 1);
+    A.title[sizeof A.title - 1] = A.msg[sizeof A.msg - 1] = 0;
     A.nb = MIN(nb, 3);
     for (int i = 0; i < A.nb; i++) A.buttons[i] = buttons[i];
     A.cb = cb; A.ctx = ctx; A.hover = -1; A.pressed = -1;

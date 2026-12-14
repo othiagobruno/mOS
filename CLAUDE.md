@@ -29,6 +29,7 @@ Pré-requisitos no Mac: `brew install zig coreutils findutils gnu-sed gnu-tar qe
 - Os apps de terceiros não vão no `mOS.img`. O `tools/build-apps-img.sh` gera o `build/apps.img`, um segundo disco NVMe que aparece em `/Volumes/MOS-APPS/Aplicativos`. O `qemu-mac.sh` liga esse disco sozinho se o arquivo existir.
 - O log serial da VM fica em `<img>.serial.log` (no Mac, `build/mOS.serial.log`).
 - **Build rápido primeiro.** O build completo leva ~20 min (o runtime Swift é recompilado duas vezes, sem cache) e a máquina é compartilhada por várias sessões. Mexeu só em `kernel/**`? Use `tools/build-rapido.sh --out build/frentes/<frente>` (kernel em ~1 s, imagem pronta em ~3 s, medido no Mac) e teste com `tools/mosctl.py snapshot`/`boot --nome <frente>`. O build completo só quando mudar libSystem, frameworks, Swift ou programas de userland, e um por vez.
+- O runtime Swift (`tools/build-libswift-real.sh`, x86_64 e arm64) tem cache compartilhado em `build/cache/swift-rt/<arch>-<hash das entradas>`: uma frente nova copia por clone do APFS em vez de recompilar (~2 min por arquitetura → 0 s, medido no Mac). `MOS_SWIFT_CACHE=0` desliga.
 - A VM do harness sobe enxuta: 2 núcleos, 512 MiB, cache do TCG de 256 MiB (~590 MiB de RSS, contra 2,4 GiB do perfil interativo do `qemu-mac.sh`). Ajuste com `MOS_HARNESS_SMP`/`MOS_HARNESS_MEM`/`MOS_HARNESS_TB`. Pare a sua VM (`mosctl.py parar`) quando terminar.
 
 ## Testes

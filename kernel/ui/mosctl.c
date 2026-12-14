@@ -373,7 +373,21 @@ static void run_line(char *s) {
         app_t *a = find_app(q);
         if (a) { app_launch(a); reply_ok(); return; }
         if (q[0] == '/' || strstr(q, "://")) {
-            if (ls_open(q, NULL)) reply_ok(); else reply_err("abrir: ninguém abre isso");
+            /* o Launch Services e o Gatekeeper explicam uma recusa (ou pedem confirmação) num alerta na tela: ele vai
+               junto na resposta, ok ou não */
+            extern unsigned g_alert_seq;
+            extern void alert_ultimo(const char **title, const char **msg);
+            unsigned seq = g_alert_seq;
+            bool ok = ls_open(q, NULL);
+            o_begin(ok);
+            if (!ok) o_raw(",\"erro\":\"abrir: ninguém abre isso\"");
+            if (g_alert_seq != seq) {
+                const char *t, *m;
+                alert_ultimo(&t, &m);
+                o_raw(",\"alerta\":{\"titulo\":"); o_str(t); o_raw(",\"texto\":"); o_str(m); o_raw("}");
+            }
+            o_raw("}");
+            o_send();
             return;
         }
         reply_err("abrir: app desconhecido");

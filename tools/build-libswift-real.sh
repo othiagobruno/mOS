@@ -71,6 +71,35 @@ if [ -z "$zig" ] || [ ! -x "$zig" ] || [ -z "$fe" ] || [ ! -x "$fe" ] || [ ! -f 
     exit 0
 fi
 
+# cache compartilhado entre as frentes (build/frentes/*): a árvore do runtime só depende das entradas abaixo, então
+# uma frente nova copia (cp -c, clone do APFS: instantâneo e sem ocupar espaço) a árvore de quem já compilou, em vez de
+# recompilar a stdlib (vários minutos por arquitetura). MOS_SWIFT_CACHE=0 desliga; MOS_SWIFT_REBUILD=1 também ignora.
+cache_raiz=${MOS_SWIFT_CACHE:-$root/build/cache/swift-rt}
+chave=
+if [ "$cache_raiz" != 0 ] && [ -z "${MOS_SWIFT_REBUILD:-}" ] && command -v git >/dev/null && git -C "$root" rev-parse >/dev/null 2>&1; then
+    sw=userland/sdk/swift-objc
+    entradas=(tools/build-libswift-real.sh tools/zig-link.sh userland/sdk/objc/include userland/sdk/include/CoreGraphics
+        userland/sdk/include/Metal userland/sdk/openswiftui/darwin userland/sdk/openswiftui/importer/CoreFoundation
+        $sw/Concurrency $sw/CoreFoundation $sw/CoreGraphics $sw/Darwin $sw/Dispatch $sw/Metal $sw/ObjectiveC $sw/XPC
+        $sw/_DarwinFoundation $sw/os $sw/sdk $sw/simd)
+    chave=$( {
+        echo "${MOS_ARCH:-x86_64}"
+        git -C "$root" ls-files -s -- "${entradas[@]}"
+        git -C "$root" diff HEAD -- "${entradas[@]}"
+        git -C "$root" ls-files -o --exclude-standard -z -- "${entradas[@]}" | (cd "$root" && xargs -0 cat 2>/dev/null)
+        ls -ln "$fe" "$zig"; "$zig" version 2>/dev/null
+        ls -lnd "$src" "$src/stdlib/public/core" "$root"/.tools/swift-overlays-525 2>/dev/null
+    } | shasum -a 256 | cut -c1-16)
+    cache="$cache_raiz/${MOS_ARCH:-x86_64}-$chave"
+    if [ -f "$cache/ok" ]; then
+        rm -rf "$objc"; mkdir -p "$(dirname "$objc")"
+        if [ "$(uname -s)" = Darwin ]; then /bin/cp -c -R "$cache/objc" "$objc"; else cp -a --reflink=auto "$cache/objc" "$objc"; fi
+        rm -rf "$objc/modcache"; mkdir -p "$objc/modcache"   # os .pcm guardam caminhos absolutos: o clang refaz
+        echo "libswift real: do cache $cache (chave das entradas; MOS_SWIFT_CACHE=0 para compilar)"
+        exit 0
+    fi
+fi
+
 tc=$(CDPATH= cd -- "$(dirname "$fe")/../lib/swift" && pwd)
 out="$objc/overlays"
 inc="$objc/sdk/include"
@@ -714,3 +743,12 @@ if ! grep -a -q '_objc_addLoadImageFunc' "$dest/libswiftCore.dylib"; then
     exit 1
 fi
 
+# guarda a árvore no cache (cópia por clone; o mv deixa a entrada inteira ou nenhuma, com builds em paralelo)
+if [ -n "$chave" ] && [ ! -f "$cache/ok" ]; then
+    tmpc="$cache.tmp.$$"
+    rm -rf "$tmpc"; mkdir -p "$tmpc"
+    if { [ "$(uname -s)" = Darwin ] && /bin/cp -c -R "$objc" "$tmpc/objc"; } || cp -a --reflink=auto "$objc" "$tmpc/objc"; then
+        touch "$tmpc/ok"
+        mv "$tmpc" "$cache" 2>/dev/null && echo "libswift real: guardada no cache $cache" || rm -rf "$tmpc"
+    else rm -rf "$tmpc"; fi
+fi
