@@ -275,7 +275,7 @@ typedef struct jsrealm {
     jsobj *p_mutobs, *p_mutrec, *p_resizeobs, *p_interobs, *p_domrect;   /* web_obs.c */
     jsobj *p_nnm;                                                         /* NamedNodeMap (js_dom.c) */
     jsobj *p_evi[29];                     /* Event e as interfaces derivadas (tabela ev_ifaces em js_dom.c) */
-    jsobj *p_chardata, *p_comment, *p_pi, *p_doctype, *p_htmldoc, *p_nodelist, *p_hcoll, *p_window, *p_domrectw, *p_dompoint;   /* js_dom.c */
+    jsobj *p_chardata, *p_comment, *p_pi, *p_doctype, *p_htmldoc, *p_xmldoc, *p_nodelist, *p_hcoll, *p_window, *p_domrectw, *p_dompoint;   /* js_dom.c */
     jsobj *p_frag, *p_shadowroot;                                         /* DocumentFragment e ShadowRoot (js_dom.c) */
     jsobj *p_msgport, *p_msgchannel, *p_msgevent, *p_cryptokey;   /* web_plat.c, web_crypto.c */
     jsobj *p_headers, *p_formdata, *p_request, *p_abortsig, *p_abortctl, *p_xhrup;   /* web_fetch.c */

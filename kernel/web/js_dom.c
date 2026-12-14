@@ -240,7 +240,9 @@ static jsobj *wrap(js_page_t *p, node_t *n) {
         h = (h + 1) & m;
     }
     jsrealm *r = p->realm;
-    jsobj *o = js_newobj_cls(CL_NODE, n->type == N_DOC ? (r->p_htmldoc ? r->p_htmldoc : r->p_doc) :
+    /* DOM 4.5: os documentos XML de DOMParser e createDocument são XMLDocument; o da página e os HTML, HTMLDocument */
+    bool xmld = n->type == N_DOC && n->odoc && n->odoc->xml && n->odoc != p->doc && r->p_xmldoc;
+    jsobj *o = js_newobj_cls(CL_NODE, xmld ? r->p_xmldoc : n->type == N_DOC ? (r->p_htmldoc ? r->p_htmldoc : r->p_doc) :
                                       n->type == N_DOCTYPE && r->p_doctype ? r->p_doctype :
                                       n->type == N_COMMENT && n->name && r->p_pi ? r->p_pi :
                                       n->type == N_COMMENT && r->p_comment ? r->p_comment :
@@ -2290,7 +2292,8 @@ static void dom_ifaces(jsrealm *r, js_page_t *p) {
     jsobj *docc = iface(r, "Document", r->p_doc, nodec, doc_ctor, 0, 0);
     r->p_htmldoc = js_newobj(r->p_doc);
     iface(r, "HTMLDocument", r->p_htmldoc, docc, NULL, 0, 0);
-    iface(r, "XMLDocument", js_newobj(r->p_doc), docc, NULL, 0, 0);
+    r->p_xmldoc = js_newobj(r->p_doc);
+    iface(r, "XMLDocument", r->p_xmldoc, docc, NULL, 0, 0);
     r->p_doctype = js_newobj(r->p_node);
     iface(r, "DocumentType", r->p_doctype, nodec, NULL, 0, 0);
     iface(r, "Attr", js_newobj(r->p_node), nodec, NULL, 0, 0);

@@ -1778,7 +1778,7 @@ void js_mark_realm(jsrealm *r) {
     gc_mark_ptr(r->p_nnm); gc_mark_ptr(r->p_frag); gc_mark_ptr(r->p_shadowroot);
     for (int i = 0; i < (int)ARRAY_LEN(r->p_evi); i++) gc_mark_ptr(r->p_evi[i]);
     for (int i = 0; i < (int)ARRAY_LEN(r->p_iterk); i++) gc_mark_ptr(r->p_iterk[i]);
-    gc_mark_ptr(r->p_chardata); gc_mark_ptr(r->p_comment); gc_mark_ptr(r->p_pi); gc_mark_ptr(r->p_doctype); gc_mark_ptr(r->p_htmldoc); gc_mark_ptr(r->p_nodelist); gc_mark_ptr(r->p_hcoll);
+    gc_mark_ptr(r->p_chardata); gc_mark_ptr(r->p_comment); gc_mark_ptr(r->p_pi); gc_mark_ptr(r->p_doctype); gc_mark_ptr(r->p_htmldoc); gc_mark_ptr(r->p_xmldoc); gc_mark_ptr(r->p_nodelist); gc_mark_ptr(r->p_hcoll);
     gc_mark_ptr(r->p_window); gc_mark_ptr(r->p_domrectw); gc_mark_ptr(r->p_dompoint);
     for (int i = 0; i < r->ntag; i++) gc_mark_ptr(r->tagproto[i]);
 }
