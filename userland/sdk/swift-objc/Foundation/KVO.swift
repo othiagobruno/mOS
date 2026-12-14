@@ -8,7 +8,8 @@
 //   nome; se o objeto não tem a variante de índice/conjunto, cai no willChangeValueForKey:/didChangeValueForKey:.
 // - changes(for:options:) é a sequência assíncrona de mudanças: a observação começa no makeAsyncIterator() e as
 //   mudanças que chegam antes do next() ficam num buffer sem limite.
-// - NSKeyValueObservingCustomization só declara o protocolo: o libSystem não consulta os métodos dele.
+// - NSKeyValueObservingCustomization e o _mosKVCPath (que registra cada KeyPath para ele) ficam em
+//   KVOCustomization.swift.
 
 import Darwin
 import ObjectiveC
@@ -25,13 +26,6 @@ public struct NSKeyValueObservedChange<Value> {
     public let indexes: IndexSet?
     /// verdadeiro na notificação que vem antes da mudança (só com a opção .prior)
     public let isPrior: Bool
-}
-
-/// O tipo pode trocar as regras do KVO automático por chave Swift (o equivalente dos métodos de classe
-/// keyPathsForValuesAffectingValueForKey: e automaticallyNotifiesObserversForKey:).
-public protocol NSKeyValueObservingCustomization: NSObjectProtocol {
-    static func keyPathsAffectingValue(for key: AnyKeyPath) -> Set<AnyKeyPath>
-    static func automaticallyNotifiesObservers(for key: AnyKeyPath) -> Bool
 }
 
 /// o observador ObjC que o Foundation do mOS chama; repassa o objeto e o dicionário da mudança ao bloco Swift
@@ -90,14 +84,6 @@ public class NSKeyValueObservation: NSObject {
     }
 
     deinit { invalidate() }
-}
-
-/// o caminho KVC de um KeyPath Swift, ou o mesmo erro fatal da Apple para caminhos sem @objc
-internal func _mosKVCPath(_ keyPath: AnyKeyPath) -> String {
-    guard let path = keyPath._kvcKeyPathString else {
-        fatalError("Could not extract a String from KeyPath \(keyPath)")
-    }
-    return path
 }
 
 extension _KeyValueCodingAndObserving {
