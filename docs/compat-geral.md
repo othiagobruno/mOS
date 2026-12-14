@@ -177,10 +177,30 @@ O que falta no Swift:
   - O source de exclaves é um DATA_OR que nunca dispara.
 
   Medido só no host, com uma dylib de teste. Não rodou na VM.
-- **os**: o SDK tem `OSLogMessage`, `OSLogInterpolation` e `OSLogPrivacy` como `@frozen`, e os nossos não são. Num app
-  que usa `Logger`, esse código é todo inline (`@_transparent`): o app serializa o buffer sozinho e só importa do
-  `libswiftos` o `Logger.init(subsystem:category:)`, o `logObject`, os níveis e o `OSLog.default`, que existem. Ficaria
-  errado um app que passe esses tipos para uma função não inline do overlay; não achei uma no caminho do `Logger`.
+- **os: o `OSLogMessage` passou a ter o layout `@frozen` do SDK em 13 dez. 2026.** O código de um app que usa `Logger`
+  é todo inline (`@_transparent`), então o app monta sozinho o buffer de argumentos. O overlay usa agora o protótipo
+  do projeto Swift (`userland/third_party/swift-oslog`, Apache 2.0), que tem os mesmos campos na mesma ordem. As
+  mudanças do mOS no protótipo estão listadas no README de lá:
+  - privacidade `sensitive` e máscaras de e-mail;
+  - objetos como `NSObject?`;
+  - os formatos estendidos (`OSLogBoolFormat`, `OSLogInt32ExtendedFormat`, `OSLogIntExtendedFormat`,
+    `OSLogPointerFormat`) e os inteiros de tamanho fixo.
+
+  O resto, que é do mOS:
+  - `OSLogInternal.swift` leva a mensagem pronta ao `_os_log_impl` e ao `_os_signpost_emit_with_name_impl`
+    do libSystem.
+  - O `OS_os_log` se chama `OSLog` no Swift (`swift_name` no `os/log.h`), porque o compilador só aceita um log dinâmico
+    num tipo com esse nome. O nome mangled continua `So9OS_os_logC`.
+  - `AnimationFormatString`, `OS_LOG_TYPE_*`, `OSAllocatedUnfairLockFlags`/`Ownership` e a extensão do `WorkGroup`
+    (`os/OSWorkGroup.swift`).
+  - Em `os/mos_os_compat.c`: os `_swift_os_log*` do `os_log` antigo com `va_list` e as entradas `fc` dos inits de
+    conveniência.
+
+  Medido só no host, numa dylib de teste: dos nomes do `.tbd` faltavam 609 e agora faltam 149. Desses, 142 são
+  `OSMetric*` (macOS 26) e 7 são restos `@_alwaysEmitIntoClient` que um app novo não chama. Um cliente compilado contra o
+  overlay gera formatos constantes, como `b=%{bool}d e=%{darwin.errno}d p=%{public,uuid_t}.*P n=%{bytes}ld` e
+  `quadro %d isAnimation=YES`. Não rodaram o build completo do `build-libswift-real.sh`, o overlay arm64, os outros
+  overlays compilados contra o `OSLog` renomeado (o SwiftUI usa `OSLog` em dois lugares, já trocados) nem a VM.
 - **Overlays dos frameworks de mídia e de sistema**: ficam com `tools/build-swift-overlays-sdk.sh`.
 
 #### Rodado na VM em 13 dez. 2026 (QEMU/TCG no Mac)
