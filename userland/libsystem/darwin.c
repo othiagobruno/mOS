@@ -81,8 +81,15 @@ void objc_release(id_ o);
 
 /* abaixo de 64 KiB não há objeto: são as constantes falsas do mOS (kCFAllocatorMallocZone = 8...), que no macOS são
  * objetos estáticos em que retain/release não fazem nada */
-id_ CFRetain(id_ o) { return (u64)o >= 0x10000 ? objc_retain(o) : o; }
-void CFRelease(id_ o) { if ((u64)o >= 0x10000) objc_release(o); }
+/* os objetos só do Carbon (sem isa) contam no registro do HIToolbox (hitoolbox_onda6_core.c) */
+void *h6_cf_retain(const void *ref);
+int h6_cf_release(const void *ref);
+id_ CFRetain(id_ o) {
+    if ((u64)o < 0x10000) return o;
+    if (h6_cf_retain(o)) return o;
+    return objc_retain(o);
+}
+void CFRelease(id_ o) { if ((u64)o >= 0x10000 && !h6_cf_release(o)) objc_release(o); }
 
 id_ CFBundleGetMainBundle(void) { return MSG0_(id_, cx_class_named("NSBundle"), "mainBundle"); }
 /* regra "Create/Copy": quem chama é dono (+1) */

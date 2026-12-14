@@ -11,6 +11,10 @@ typedef struct { const void *k; h6_rec *v; } h6_slot;
 static h6_slot *g_tab;
 static usize g_cap, g_used, g_dead;
 #define H6_DEAD ((h6_rec *)1)
+/* o CFRetain/CFRelease de qualquer thread consulta a tabela (h6_cf_retain/h6_cf_release): trava curta em volta dela */
+static volatile int g_trava;
+static void trava(void) { while (__atomic_exchange_n(&g_trava, 1, __ATOMIC_ACQUIRE)) {}; }
+static void destrava(void) { __atomic_store_n(&g_trava, 0, __ATOMIC_RELEASE); }
 
 static usize hkey(const void *k, usize cap) {
     u64 x = (u64)k;
@@ -31,7 +35,7 @@ static int grow(void) {
     g_tab = n; g_cap = nc; g_dead = 0;
     return 0;
 }
-h6_rec *h6_find(const void *ref) {
+static h6_rec *find_sem_trava(const void *ref) {
     if (!ref || !g_cap) return 0;
     for (usize j = hkey(ref, g_cap), n = 0; n < g_cap; j = (j + 1) & (g_cap - 1), n++) {
         if (!g_tab[j].v) return 0;
@@ -39,7 +43,14 @@ h6_rec *h6_find(const void *ref) {
     }
     return 0;
 }
-static int put(const void *ref, h6_rec *r) {
+h6_rec *h6_find(const void *ref) {
+    if (!ref || !g_cap) return 0;
+    trava();
+    h6_rec *r = find_sem_trava(ref);
+    destrava();
+    return r;
+}
+static int put_sem_trava(const void *ref, h6_rec *r) {
     if ((g_used + g_dead + 1) * 4 >= g_cap * 3 && grow()) return -1;
     usize j = hkey(ref, g_cap);
     while (g_tab[j].v && g_tab[j].v != H6_DEAD) j = (j + 1) & (g_cap - 1);
@@ -48,13 +59,16 @@ static int put(const void *ref, h6_rec *r) {
     g_used++;
     return 0;
 }
-static void del(const void *ref) {
+static void del_sem_trava(const void *ref) {
     if (!ref || !g_cap) return;
     for (usize j = hkey(ref, g_cap), n = 0; n < g_cap; j = (j + 1) & (g_cap - 1), n++) {
         if (!g_tab[j].v) return;
         if (g_tab[j].v != H6_DEAD && g_tab[j].k == ref) { g_tab[j].v = H6_DEAD; g_tab[j].k = 0; g_used--; g_dead++; return; }
     }
 }
+static int put(const void *ref, h6_rec *r) { trava(); int e = put_sem_trava(ref, r); destrava(); return e; }
+static void del(const void *ref) { if (!ref || !g_cap) return; trava(); del_sem_trava(ref); destrava(); }
+
 void h6_each(int kind, h6_each_fn fn, void *ctx) {
     for (usize i = 0; i < g_cap; i++) {
         h6_rec *r = g_tab[i].v;
@@ -150,6 +164,23 @@ void h6_release(void *ref) {
         return;
     }
     objc_release((id)ref);
+}
+
+/* CFRetain/CFRelease (darwin.c) num objeto que só existe no Carbon (HIObject, toolbar, grupo de janelas, sem isa): a
+ * contagem é a do registro, como no CF. Devolve 0 quando o objeto não é desses (o chamador segue com o objc). Sem
+ * nenhum objeto do Carbon criado (g_cap == 0), não custa nada além do teste. */
+void *h6_cf_retain(const void *ref) {
+    if (!g_cap) return 0;
+    h6_rec *r = h6_find(ref);
+    if (!r || !r->pure) return 0;
+    return h6_retain((void *)ref);
+}
+int h6_cf_release(const void *ref) {
+    if (!g_cap) return 0;
+    h6_rec *r = h6_find(ref);
+    if (!r || !r->pure) return 0;
+    h6_release((void *)ref);
+    return 1;
 }
 
 /* ================================================================ propriedades */
