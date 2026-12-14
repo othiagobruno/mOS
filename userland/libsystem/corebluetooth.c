@@ -621,6 +621,13 @@ static void per_read_rssi(id s, SEL c) {
     use(s);
     deliver(PER(s)->central, PER(s)->delegate, "peripheral:didReadRSSI:error:", 3, s, per_rssi(s, 0), 0, 0);
 }
+/* canais L2CAP orientados a conexão (CoC): o kernel não abre canais LE com crédito para os apps. O delegate recebe
+ * o erro na hora (CBErrorOperationNotSupported), em vez de o app cair num seletor que não existe. */
+static void per_open_l2cap(id s, SEL c, u64 psm) {
+    (void)c; (void)psm;
+    deliver(PER(s)->central, PER(s)->delegate, "peripheral:didOpenL2CAPChannel:error:", 3, s, 0,
+            cb_error(CBErrorDomain, 13, "Canais L2CAP não são suportados neste Mac"), 0);
+}
 static id per_desc(id s, SEL c) {
     (void)c;
     char b[160];
@@ -1016,6 +1023,7 @@ void cx_corebluetooth_init(void) {
     A(p, "readValueForDescriptor:", per_read_desc); A(p, "writeValue:forCharacteristic:type:", per_write);
     A(p, "writeValue:forDescriptor:", per_write_desc); A(p, "setNotifyValue:forCharacteristic:", per_set_notify);
     A(p, "readRSSI", per_read_rssi); A(p, "description", per_desc);
+    A(p, "openL2CAPChannel:", per_open_l2cap);
 
     K(&CBManager_c, &CBManager_m, "CBManager", obj, 0);
     AC(&CBManager_c, "authorization", cm_class_authorization);

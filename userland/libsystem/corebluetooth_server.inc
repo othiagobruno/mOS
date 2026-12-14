@@ -237,6 +237,29 @@ static void pm_add_service(id s, SEL c, id svc) {
     pm_deliver("peripheralManager:didAddService:error:", 3, gs.mgr, svc, 0);
 }
 static void pm_remove_service(id s, SEL c, id svc) { (void)s; (void)c; MSG(void, gs.services, "removeObject:", svc); rebuild_db(); }
+/* L2CAP: sem canais LE com crédito no kernel; o delegate fica sabendo pelo erro */
+static void pm_publish_l2cap(id s, SEL c, BOOL enc) {
+    (void)c; (void)enc;
+    pm_deliver("peripheralManager:didPublishL2CAPChannel:error:", 3, s, 0 /* PSM */, cb_error(CBErrorDomain, 13, "Canais L2CAP não são suportados neste Mac"));
+}
+typedef struct { id d, mgr, err; u16 psm; } l2unpub_t;
+static void pm_unpub_run(void *p) {                /* o PSM é inteiro: não passa pelo dcall_t, que retém os argumentos */
+    l2unpub_t *u = p;
+    SEL sel = sel_registerName("peripheralManager:didUnpublishL2CAPChannel:error:");
+    if (cx_responds(object_getClass(u->d), sel)) ((void (*)(id, SEL, id, u16, id))objc_msgSend)(u->d, sel, u->mgr, u->psm, u->err);
+    objc_release(u->d); objc_release(u->mgr); objc_release(u->err);
+    free(u);
+}
+static void pm_unpublish_l2cap(id s, SEL c, u64 psm) {
+    (void)c;
+    id d = ((cbpm_t *)s)->delegate;
+    if (!d) return;
+    l2unpub_t *u = malloc(sizeof *u);
+    u->d = ret(d); u->mgr = ret(s); u->psm = (u16)psm;
+    u->err = ret(cb_error(CBErrorDomain, 13, "Canais L2CAP não são suportados neste Mac"));
+    void *q = ((cbpm_t *)s)->queue;
+    if (!q || q == dispatch_get_main_queue()) pm_unpub_run(u); else dispatch_async_f(q, u, pm_unpub_run);
+}
 static void pm_remove_all(id s, SEL c) { (void)s; (void)c; MSG0(void, gs.services, "removeAllObjects"); rebuild_db(); }
 /* anúncio: flags, nome e UUIDs de 16 bits (o que couber nos 31 bytes) */
 static void pm_start_adv(id s, SEL c, id dict) {
@@ -344,6 +367,7 @@ static void server_register(cx_class_t *obj) {
     A(pm, "addService:", pm_add_service); A(pm, "removeService:", pm_remove_service); A(pm, "removeAllServices", pm_remove_all);
     A(pm, "respondToRequest:withResult:", pm_respond); A(pm, "updateValue:forCharacteristic:onSubscribedCentrals:", pm_update);
     A(pm, "setDesiredConnectionLatency:forCentral:", pm_set_latency);
+    A(pm, "publishL2CAPChannelWithEncryption:", pm_publish_l2cap); A(pm, "unpublishL2CAPChannel:", pm_unpublish_l2cap);
     AC(pm, "authorizationStatus", pm_auth); AC(pm, "authorization", pm_auth);
     K(&CBMutableService_c, &CBMutableService_m, "CBMutableService", &CBService_c, 0);
     A(&CBMutableService_c, "initWithType:primary:", svc_mut_init); A(&CBMutableService_c, "setCharacteristics:", svc_set_chars);
