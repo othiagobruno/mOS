@@ -280,13 +280,6 @@ static bool rw_window(nvme_ns_t *ns, u64 lba, u64 n, u8 *data, bool write, bool 
         u64 left = n;
         while (left && m < NVME_WIN) {
             u32 k = (u32)MIN(left, (u64)maxb);
-            if (direct && ((u64)p & 4095)) {
-                /* buffer fora do início da página: o comando fica em duas páginas (PRP1 + PRP2). Com três, a
-                 * página do meio ia por SGL ou lista de PRP e voltava zerada no QEMU (instalador: 4 KiB de cada
-                 * 8 KiB zerados a partir do byte 3072 nos arquivos grandes) */
-                u32 fit = (u32)((8192 - ((u64)p & 4095)) / ns->ss);
-                if (fit && k > fit) k = fit;
-            }
             u32 bytes = k * ns->ss;
             u64 addr = direct ? (u64)p : c->buf_phys + (u64)m * (BOUNCE_BYTES / NVME_WIN);
             u64 first = addr & ~4095ULL, last = (addr + bytes - 1) & ~4095ULL;
@@ -302,7 +295,7 @@ static bool rw_window(nvme_ns_t *ns, u64 lba, u64 n, u8 *data, bool write, bool 
             sqe_t cmd = {0};
             cmd.cdw[0] = write ? IO_WRITE : IO_READ;
             cmd.cdw[1] = ns->nsid;
-            if (direct && c->sgl && (addr & 4095) && spans > 2) {   /* com o corte acima, não acontece mais */
+            if (direct && c->sgl && (addr & 4095)) {
                 if (!set_sgl(&cmd, addr, bytes)) break;
             } else if (!set_prp(&cmd, addr, bytes, list, list_phys)) break;
             cmd.cdw[10] = (u32)lb;

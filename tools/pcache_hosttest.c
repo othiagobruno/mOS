@@ -148,6 +148,20 @@ int main(void) {
     fseeko(fp, (off_t)(bb + 64), SEEK_SET);
     CHECK(fread(braw, 1, 64, fp) == 64 && braw[0] == 0xA1, "vizinho do aio intacto");
 
+    /* escrita maior que o cache (MAX_PAGES = 256 páginas): o despejo grava as sujas mais antigas; nenhuma pode
+     * sair do cache sem ir ao disco (o despejo liberava a página seguinte à gravada: metade se perdia) */
+    {
+        u64 big = 3u << 20, bo = 512;      /* fora do alinhamento de página, como um cluster FAT no meio do disco */
+        u8 *bw = malloc(big), *br = malloc(big);
+        for (u64 i = 0; i < big; i++) bw[i] = (u8)(i * 7 + (i >> 12));
+        CHECK(blk_write(&root, bo, bw, big), "escrita maior que o cache");
+        CHECK(blk_flush(&root), "flush da escrita grande");
+        fseeko(fp, (off_t)bo, SEEK_SET);
+        CHECK(fread(br, 1, big, fp) == big, "ler cru a escrita grande");
+        CHECK(memcmp(br, bw, big) == 0, "escrita maior que o cache chegou inteira ao disco");
+        free(bw); free(br);
+    }
+
     pcache_drop(&root);
     fclose(fp);
     unlink(path);

@@ -154,8 +154,11 @@ static bool evict_one(void) {
             if (!p->dirty && p->valid && (!best || p->stamp < best->stamp)) best = p;
     if (best) { free_page(best); return true; }
     if (!dirty_head) return false;
-    if (!write_page(dirty_head)) return false;
-    free_page(dirty_head);
+    /* guarda a página: o write_page a tira da lista de sujas e dirty_head passa a ser a seguinte, que seria
+     * liberada sem ir ao disco (escritas de mais de MAX_PAGES perdiam uma página a cada duas) */
+    page_t *victim = dirty_head;
+    if (!write_page(victim)) return false;
+    free_page(victim);
     return true;
 }
 
