@@ -285,6 +285,10 @@ static bool contains_style(node_t *n) {
 static void detach(node_t *n) {
     node_t *par = n->parent;
     if (!par) return;
+    if (n->focus) {   /* sai da árvore o elemento com foco (ou um ancestral dele): o foco volta para o documento */
+        js_page_t *fp = cur_page();
+        if (fp) set_focus(fp, NULL);
+    }
     js_mo_child(par, NULL, n, n->prev, n->next);
     if (n->prev) n->prev->next = n->next; else par->first = n->next;
     if (n->next) n->next->prev = n->prev; else par->last = n->prev;
