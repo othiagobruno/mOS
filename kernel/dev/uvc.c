@@ -16,6 +16,7 @@
 #include "../include/compat_gui.h"
 #include "syscall.h"
 #include "uvc_core.h"
+#include "../include/uvc_k.h"
 
 #define MAX_CAMS 4
 enum { VS_PROBE_CONTROL = 1, VS_COMMIT_CONTROL = 2 };
@@ -256,16 +257,18 @@ static void cam_close(cam_t *c) {
     if (c->gone) c->used = false;
 }
 
-/* bulk: puxa payloads até fechar um quadro (no máximo ~1 s) */
-static void bulk_pull(cam_t *c) {
+/* bulk: puxa payloads até fechar um quadro (no máximo ~1 s no syscall; os apps do kernel pedem menos para não
+ * travar o desktop, e o quadro pela metade continua na remontagem até a leitura seguinte) */
+static void bulk_pull_ms(cam_t *c, u64 ms) {
     u64 seq0 = c->seq, t0 = timer_ticks();
-    while (c->seq == seq0 && !c->gone && timer_ticks() - t0 < 1000) {
-        int r = usb_bulk(c->d, c->ep, c->pbuf, c->pr.max_payload, 200);
+    while (c->seq == seq0 && !c->gone && timer_ticks() - t0 < ms) {
+        int r = usb_bulk(c->d, c->ep, c->pbuf, c->pr.max_payload, ms < 200 ? (u32)ms : 200);
         if (r == USB_STALL) { usb_clear_halt(c->d, c->ep); continue; }
         if (r < 0) break;
         uvc_asm_payload(&c->as, c->pbuf, (u32)r);
     }
 }
+static void bulk_pull(cam_t *c) { bulk_pull_ms(c, 1000); }
 
 static void fill_mode(gui_camera_mode_t *m, uvc_format *f, uvc_frame *fr) {
     m->fourcc = f->fourcc; m->width = fr->width; m->height = fr->height;
@@ -275,6 +278,21 @@ static void fill_mode(gui_camera_mode_t *m, uvc_format *f, uvc_frame *fr) {
         if (fr->interval[k] < m->min_interval) m->min_interval = fr->interval[k];
         if (fr->interval[k] > m->max_interval) m->max_interval = fr->interval[k];
     }
+}
+
+/* info zerada antes pelo chamador */
+static void fill_info(cam_t *c, gui_camera_info_t *info) {
+    strncpy(info->name, c->d->product[0] ? c->d->product : "Câmera USB", sizeof info->name - 1);
+    strncpy(info->path, c->d->path, sizeof info->path - 1);
+    info->vid = c->d->desc.idVendor; info->pid = c->d->desc.idProduct;
+    for (int i = 0; i < c->si.nformat; i++) {
+        uvc_format *f = &c->si.format[i];
+        if (f->kind == UVC_FMT_OTHER) continue;
+        for (int j = 0; j < f->nframe && info->nmode < GUI_CAMERA_MODES; j++) fill_mode(&info->mode[info->nmode++], f, &f->frame[j]);
+    }
+    info->open_pid = c->open_pid;
+    if (c->open_pid && c->frm) { fill_mode(&info->cur, c->fmt, c->frm); info->cur_interval = c->interval; }
+    info->frames = c->as.frames; info->dropped = c->as.dropped;
 }
 
 static cam_t *cam_at(u64 i) {
@@ -290,17 +308,7 @@ i64 uvc_syscall(process_t *pr, u64 op, u64 b, u64 cc, u64 d) {
         if (!c) return 0;
         gui_camera_info_t *info = kcalloc(1, sizeof *info);
         if (!info) return -MOS_ENOMEM;
-        strncpy(info->name, c->d->product[0] ? c->d->product : "Câmera USB", sizeof info->name - 1);
-        strncpy(info->path, c->d->path, sizeof info->path - 1);
-        info->vid = c->d->desc.idVendor; info->pid = c->d->desc.idProduct;
-        for (int i = 0; i < c->si.nformat; i++) {
-            uvc_format *f = &c->si.format[i];
-            if (f->kind == UVC_FMT_OTHER) continue;
-            for (int j = 0; j < f->nframe && info->nmode < GUI_CAMERA_MODES; j++) fill_mode(&info->mode[info->nmode++], f, &f->frame[j]);
-        }
-        info->open_pid = c->open_pid;
-        if (c->open_pid && c->frm) { fill_mode(&info->cur, c->fmt, c->frm); info->cur_interval = c->interval; }
-        info->frames = c->as.frames; info->dropped = c->as.dropped;
+        fill_info(c, info);
         bool ok = cc && uvm_copy_out(pr, cc, info, sizeof *info);
         kfree(info);
         return ok ? 1 : -MOS_EFAULT;
@@ -358,5 +366,53 @@ i64 uvc_syscall(process_t *pr, u64 op, u64 b, u64 cc, u64 d) {
 void uvc_proc_exit(int pid) {
     for (int i = 0; i < MAX_CAMS; i++) if (cams[i].used && cams[i].open_pid == pid) cam_close(&cams[i]);
 }
+
+/* ------------------------------------------------------------ API para os apps do kernel (uvc_k.h)
+ * O dono é UVC_K_OWNER (nenhum pid de processo): um processo não fecha nem lê a câmera aberta por um app do
+ * kernel, e vice-versa. O identificador devolvido pelo open é a vaga da câmera, estável até o close (a lista por
+ * índice muda quando uma câmera sai). */
+int uvc_k_count(void) {
+    int n = 0;
+    for (int j = 0; j < MAX_CAMS; j++) if (cams[j].used && !cams[j].gone) n++;
+    return n;
+}
+bool uvc_k_info(int idx, gui_camera_info_t *out) {
+    cam_t *c = idx >= 0 ? cam_at((u64)idx) : NULL;
+    if (!c || !out) return false;
+    memset(out, 0, sizeof *out);
+    fill_info(c, out);
+    return true;
+}
+int uvc_k_open(int idx, u32 w, u32 h, u32 fourcc) {
+    cam_t *c = idx >= 0 ? cam_at((u64)idx) : NULL;
+    if (!c) return -MOS_ENXIO;
+    int r = cam_open(c, UVC_K_OWNER, w, h, fourcc, 0);
+    return r < 0 ? r : (int)(c - cams);
+}
+static cam_t *k_cam(int hd) {
+    if (hd < 0 || hd >= MAX_CAMS || !cams[hd].used || cams[hd].open_pid != UVC_K_OWNER) return NULL;
+    return &cams[hd];
+}
+bool uvc_k_alive(int hd) { cam_t *c = k_cam(hd); return c && !c->gone; }
+int uvc_k_read(int hd, u8 *buf, u32 cap, u32 *fourcc_out, u32 *w_out, u32 *h_out) {
+    cam_t *c = k_cam(hd);
+    if (!c) return -MOS_EBADF;
+    if (c->gone) return -MOS_ENXIO;
+    if (c->bulk) bulk_pull_ms(c, 25);
+    u64 f = spin_lock_irqsave(&c->lock);
+    if (!c->ready || c->seq == c->read_seq) { spin_unlock_irqrestore(&c->lock, f); return 0; }
+    u32 n = c->ready_len;
+    if (n > cap) { spin_unlock_irqrestore(&c->lock, f); return -MOS_ENOSPC; }
+    u8 *t = c->ready; c->ready = c->user; c->user = t;   /* copia sem segurar a trava, como o syscall */
+    c->read_seq = c->seq;
+    spin_unlock_irqrestore(&c->lock, f);
+    memcpy(buf, c->user, n);
+    if (fourcc_out) *fourcc_out = c->fmt ? c->fmt->fourcc : 0;
+    if (w_out) *w_out = c->frm ? c->frm->width : 0;
+    if (h_out) *h_out = c->frm ? c->frm->height : 0;
+    return (int)n;
+}
+u32 uvc_k_frame_cap(int hd) { cam_t *c = k_cam(hd); return c ? c->cap : 0; }
+void uvc_k_close(int hd) { cam_t *c = k_cam(hd); if (c) cam_close(c); }
 
 const usb_driver_t usb_uvc_driver = { "uvc", uvc_probe_iface, uvc_start, uvc_detach, NULL };
