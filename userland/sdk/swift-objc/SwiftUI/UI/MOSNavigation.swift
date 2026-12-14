@@ -181,12 +181,22 @@ extension NavigationStack {
 
 struct _MOSNavDestinationModifier<D: Hashable, Dest: View>: ViewModifier {
     let destination: (D) -> Dest
-    @Environment(\._mosNavContext) private var context
     func body(content: Content) -> some View {
+        // o registro vai numa view de fundo: um corpo que só devolve `content` tem Body = _ViewModifier_Content, que o
+        // grafo monta pelo tipo, sem nunca ler o valor do corpo (e o registro não aconteceria)
+        content.background(_MOSNavDestinationRegistro(destination: destination))
+    }
+}
+
+/// Registra o destino do tipo `D` no contexto de navegação do ambiente, quando o corpo dela é avaliado.
+struct _MOSNavDestinationRegistro<D: Hashable, Dest: View>: View {
+    let destination: (D) -> Dest
+    @Environment(\._mosNavContext) private var context
+    var body: some View {
         let _ = context.map { c in
             c.register(ObjectIdentifier(D.self)) { v in AnyView(destination(v.base as! D)) }
         }
-        content
+        Color.clear.frame(width: 0, height: 0)
     }
 }
 
