@@ -408,15 +408,31 @@ public struct TabView<SelectionValue, Content>: View where SelectionValue: Hasha
     var content: Content
     var labels: [AnyView]
     var selection: Binding<SelectionValue>?
+    /// o valor de cada aba, na ordem da barra (abas criadas com `Tab(value:)`); vazio nas abas por índice
+    var valores: [AnyHashable?] = []
     @State private var local = 0
 
+    init(_mosContent content: Content, labels: [AnyView], selection: Binding<SelectionValue>?, valores: [AnyHashable?]) {
+        self.content = content
+        self.labels = labels
+        self.selection = selection
+        self.valores = valores
+    }
+
     private var current: Int {
+        if let selection, !valores.isEmpty {
+            let atual = AnyHashable(selection.wrappedValue)
+            return valores.firstIndex { $0 == atual } ?? local
+        }
         if let selection, let value = selection.wrappedValue as? Int { return value }
         return local
     }
 
     private func select(_ i: Int) {
-        if var selection, let value = i as? SelectionValue {
+        if let selection, !valores.isEmpty {
+            if i < valores.count, let v = valores[i]?.base as? SelectionValue { selection.wrappedValue = v }
+            local = i
+        } else if let selection, let value = i as? SelectionValue {
             selection.wrappedValue = value
         } else {
             local = i
