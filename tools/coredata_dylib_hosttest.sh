@@ -27,6 +27,8 @@ done
 "$CC" -O1 -w -DCD_HOST -c "$ROOT/userland/libsystem/sqlite3_mos.c" -o "$OUT/mos/sqlite.o"
 "$CC" "${FLAGS[@]}" "$ROOT/tools/coredata_dylib_hosttest.m" "${objs[@]}" "$OUT/mos/glue.o" "$OUT/mos/sqlite.o" \
     -framework Foundation -o "$OUT/mos/t"
+# as lojas de uma rodada anterior na mesma pasta (o --out do build é reaproveitado) não abrem com o modelo novo
+rm -rf "$OUT/oraculo/dados" "$OUT/mos/dados"
 mkdir -p "$OUT/oraculo/dados" "$OUT/mos/dados"
 "$OUT/oraculo/t" "$OUT/oraculo/dados" 2>"$OUT/oraculo/stderr.txt" >"$OUT/oraculo.txt"
 "$OUT/mos/t" "$OUT/mos/dados" 2>"$OUT/mos/stderr.txt" >"$OUT/mos.txt"
@@ -49,6 +51,7 @@ if ! command -v swiftc >/dev/null 2>&1; then
     echo "coredata_dylib_hosttest: parte Swift pulada (sem swiftc)"
     exit 0
 fi
+rm -rf "$OUT/swift/oraculo-dados" "$OUT/swift/mos-dados"
 mkdir -p "$OUT/swift/modulo" "$OUT/swift/oraculo-dados" "$OUT/swift/mos-dados"
 swiftc -O "$ROOT/tools/coredata_swift_hosttest.swift" -o "$OUT/swift/oraculo" 2>"$OUT/swift/oraculo.log"
 swiftc -O -parse-as-library -module-name CoreData -D MOS_HOST_TEST -import-underlying-module -I "$FW/include" \
