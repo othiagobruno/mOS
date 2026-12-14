@@ -142,13 +142,34 @@ ct_sz_t CTRunGetInitialAdvance(id run) { (void)run; ct_sz_t s = {0, 0}; return s
  * substituição múltipla, marcas (mark/mkmk) ou AAT (morx/kerx), então o bloco de realocação nunca é chamado. */
 #include "ct_shape.h"
 typedef struct { ct_tab_t gsub, gpos, gdef, kern; cts_font_t f; } ct_shape_tabs_t;
-static void ct_shape_open(id font, ct_shape_tabs_t *t) {
+/* As tabelas de uma face do kernel vêm por cópia (GF_TABLE) e não mudam: ficam guardadas por face, publicadas com
+ * CAS e nunca liberadas (sem despejo, não há uso depois de liberar entre threads). As fontes do processo já apontam
+ * para os bytes registrados, sem cópia. */
+#define CT_SHAPE_FACES 64
+static ct_shape_tabs_t *ct_shape_cache[CT_SHAPE_FACES];
+static void ct_shape_fetch(id font, ct_shape_tabs_t *t) {
     ct_tab(font, 0x47535542u, &t->gsub); ct_tab(font, 0x47504F53u, &t->gpos);
     ct_tab(font, 0x47444546u, &t->gdef); ct_tab(font, 0x6B65726Eu, &t->kern);
     t->f.gsub = t->gsub.p; t->f.ngsub = t->gsub.n; t->f.gpos = t->gpos.p; t->f.ngpos = t->gpos.n;
     t->f.gdef = t->gdef.p; t->f.ngdef = t->gdef.n; t->f.kern = t->kern.p; t->f.nkern = t->kern.n;
 }
 static void ct_shape_close(ct_shape_tabs_t *t) { free(t->gsub.own); free(t->gpos.own); free(t->gdef.own); free(t->kern.own); }
+static void ct_shape_open(id font, ct_shape_tabs_t *t) {
+    int w = fweight_raw(font), face = is_user(w) ? -1 : (w >= 0 ? w : fweight(font));
+    if (face >= 0 && face < CT_SHAPE_FACES && !is_user(face)) {
+        ct_shape_tabs_t *c = __atomic_load_n(&ct_shape_cache[face], __ATOMIC_ACQUIRE);
+        if (!c) {
+            ct_shape_tabs_t *n = calloc(1, sizeof *n), *nul = 0;
+            if (n) {
+                ct_shape_fetch(font, n);
+                if (__atomic_compare_exchange_n(&ct_shape_cache[face], &nul, n, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) c = n;
+                else { ct_shape_close(n); free(n); c = nul; }
+            }
+        }
+        if (c) { *t = *c; t->gsub.own = t->gpos.own = t->gdef.own = t->kern.own = 0; return; }
+    }
+    ct_shape_fetch(font, t);
+}
 /* script OpenType pelo idioma (só os que mudam a escolha no GSUB; o resto vai para 'latn'/'DFLT') */
 static u32 ct_shape_script(id lang) {
     const char *l = lang && cx_is_str(lang) ? cx_cstr(lang) : "";
