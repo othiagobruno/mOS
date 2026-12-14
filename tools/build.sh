@@ -129,6 +129,11 @@ $HT_TMP/avrcp_host | tail -1
 gcc -O1 -Wall -Wextra -DMOS_HOST_TEST -I tools -I kernel/include tools/sae_host.c kernel/wifi/sae.c \
     kernel/bt/p256.c kernel/net/crypto.c kernel/bt/smp_crypto.c kernel/wifi/wpa.c -o $HT_TMP/sae_host
 $HT_TMP/sae_host 2>/dev/null | tail -1
+# pilha 802.11 de estação contra APs simulados: SAE/H2E, PMF/BIP/SA Query, HT/VHT, Block Ack, A-MSDU
+gcc -O1 -Wall -Wextra -DMOS_HOST_TEST -I tools/ieee80211-stub -I tools -I kernel/include tools/ieee80211_host.c \
+    kernel/wifi/ieee80211.c kernel/wifi/sae.c kernel/wifi/wpa.c kernel/bt/p256.c kernel/net/crypto.c \
+    kernel/bt/smp_crypto.c -o $HT_TMP/ieee80211_host
+$HT_TMP/ieee80211_host 2>/dev/null | tail -1
 # GPU AMD (Raven/Picasso/Raven2): EDID real do monitor do Thiago e cabeçalhos do firmware/amdgpu
 gcc -O2 -Wall -Wextra -DMOS_HOST_TEST -I kernel/dev/amdgpu tools/amdgpu_host.c kernel/dev/amdgpu/edid.c \
     kernel/dev/amdgpu/ucode.c -o $HT_TMP/amdgpu_host
