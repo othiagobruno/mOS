@@ -1,0 +1,4 @@
+# Data, Date, UUID, Locale.Language, JSONEncoder do Foundation Swift (tools/build-swift-foundation-objc.sh)
+Foundation
+# NSColor, NSImage e o módulo AppKit (userland/frameworks/AppKit, do passo depois do Foundation)
+AppKit

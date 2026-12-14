@@ -442,6 +442,21 @@ public class XPCSession {
         }
     }
 
+    // as variantes com XPCDictionary (entradas da vtable, como no SDK); o corpo está em XPCOnda13Sessao.swift
+    @preconcurrency
+    public func setIncomingMessageHandler(_ incomingMessageHandler: @escaping @Sendable (XPCDictionary) -> XPCDictionary?) {
+        _xpc13_setDictHandler(incomingMessageHandler)
+    }
+
+    public func send(message: XPCDictionary) throws { try _xpc13_send(message: message) }
+
+    public func sendSync(message: XPCDictionary) throws -> XPCDictionary { try _xpc13_sendSync(message: message) }
+
+    @preconcurrency
+    public func send(message: XPCDictionary, replyHandler: @escaping @Sendable (Result<XPCDictionary, XPCRichError>) -> Void) {
+        _xpc13_send(message: message, replyHandler: replyHandler)
+    }
+
     deinit {}
 }
 
@@ -569,6 +584,35 @@ public class XPCListener {
                            cancellationHandler: (@Sendable (XPCRichError) -> Void)? = nil) -> (Decision, XPCSession) {
             let d: Decision = accept(incomingMessageHandler: incomingMessageHandler, cancellationHandler: cancellationHandler)
             return (d, XPCSession(_taking: _xpc_retain(_peer.obj)))
+        }
+
+        // as variantes com XPCDictionary e com XPCPeerHandler (entradas da vtable, como no SDK); o corpo está em
+        // XPCOnda13Sessao.swift
+        @preconcurrency
+        public func accept(incomingMessageHandler: @escaping @Sendable (XPCDictionary) -> XPCDictionary?,
+                           cancellationHandler: (@Sendable (XPCRichError) -> Void)? = nil) -> Decision {
+            _xpc13_acceptDict(incomingMessageHandler, cancellationHandler)
+        }
+
+        @preconcurrency
+        public func accept(incomingMessageHandler: @escaping @Sendable (XPCDictionary) -> XPCDictionary?,
+                           cancellationHandler: (@Sendable (XPCRichError) -> Void)? = nil) -> (Decision, XPCSession) {
+            (_xpc13_acceptDict(incomingMessageHandler, cancellationHandler), _xpc13_peerSession())
+        }
+
+        public func accept<Handler>(_ inactiveSessionHandler: (XPCSession) -> Handler) -> Decision
+            where Handler: XPCPeerHandler, Handler.Input == XPCDictionary, Handler.Output == XPCDictionary {
+            _xpc13_acceptDictHandler(inactiveSessionHandler)
+        }
+
+        public func accept<Handler>(_ inactiveSessionHandler: (XPCSession) -> Handler) -> Decision
+            where Handler: XPCPeerHandler, Handler.Input: Decodable, Handler.Output == any Encodable {
+            _xpc13_acceptDecodableHandler(inactiveSessionHandler)
+        }
+
+        public func accept<Handler>(_ inactiveSessionHandler: (XPCSession) -> Handler) -> Decision
+            where Handler: XPCPeerHandler, Handler.Input == XPCReceivedMessage, Handler.Output == any Encodable {
+            _xpc13_acceptMessageHandler(inactiveSessionHandler)
         }
 
         public func reject(reason: String) -> Decision {

@@ -809,6 +809,8 @@ static bool framework_has_libsystem_fallback(const char *n) {
         "/System/Library/Frameworks/PhotosUI.framework/",
         "/System/Library/Frameworks/MetricKit.framework/",
         "/System/Library/Frameworks/WorkoutKit.framework/",
+        "/System/Library/Frameworks/PencilKit.framework/",
+        "/System/Library/Frameworks/DataDetection.framework/",
         "/System/Library/Frameworks/GameController.framework/",
         "/System/Library/Frameworks/SensorKit.framework/",
         "/System/Library/Frameworks/WiFiAware.framework/",

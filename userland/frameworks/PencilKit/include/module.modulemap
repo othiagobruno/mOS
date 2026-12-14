@@ -1,0 +1,7 @@
+// mOS — módulo clang PencilKit para o PencilKit em Swift (PencilKitOnda13*.swift), com os nomes da Apple.
+// Declara as classes ObjC do PencilKit (as do libSystem.mos, classes_sdk_tab.c) e o pouco do AppKit e do CoreGraphics
+// que o código Swift usa e os módulos mínimos do mOS não declaram. Nada é implementado aqui.
+module PencilKit [system] {
+    header "PencilKit_mos.h"
+    export *
+}
