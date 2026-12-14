@@ -397,6 +397,7 @@ bool libsystem_dylib_ok(const char *n) {
         "/usr/lib/libAppleArchive.dylib",   /* applearchive_onda11.c: AAR, pbz e os fluxos de entradas */
         "/usr/lib/libhvf.dylib",            /* hvf_onda12.c: HVF_*; o Swift no libswifthvf (abaixo) */
         "/usr/lib/libapr-1.0.dylib", "/usr/lib/libapr-1.dylib",   /* apr_onda12_*.c: pools, tabelas, arquivos, rede, threads */
+        "/usr/lib/libaprutil-1.0.dylib", "/usr/lib/libaprutil-1.dylib",   /* apu_onda13_*.c: buckets, uri, xml, dbm, dbd, memcache/redis */
         "/usr/lib/libm.dylib", "/usr/lib/libdl.dylib", "/usr/lib/libpthread.dylib",
         "/usr/lib/libinfo.dylib", "/usr/lib/libgcc_s.1.dylib", "/usr/lib/libiconv.2.dylib", "/usr/lib/libiconv.dylib",
         /* git e curl do Homebrew: res_9_* (darwin.c) e uidna_* (posixmore.c, só nomes ASCII) */
