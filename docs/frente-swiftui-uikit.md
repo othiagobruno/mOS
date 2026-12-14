@@ -122,11 +122,12 @@ x86_64 e arm64 (rc=0). Nada disto rodou na VM. A medida inclui a família `_Scro
   `NSWindow.beginSheet` deixou de usar `Optional.map` para montar o bloco: o swift-frontend 6.4.2 caiu duas vezes
   (SIGSEGV) no thunk de reabstração dele.
 
-Achado em aberto: no mesmo 43/44, falha o caso "NavigationStack mostra o destino do valor empilhado". O
-`NavigationStack(path:)` com `navigationDestination` não mostra o destino em dois `layout()` seguidos. O registro do
-destino invalida pela Observation, e a mutação vai para o `asyncTransaction` do GraphHost, que pode não rodar sem
-girar o run loop. A causa não está isolada e não há base para comparar: o SwiftUI da imagem do harness cai com SIGSEGV
-neste teste.
+- **NavigationStack(path:)** (`00781f3b`): o caso que falhava no 43/44 ("NavigationStack mostra o destino do valor
+  empilhado") era o `navigationDestination`. O corpo do modificador registrava o destino como efeito colateral e
+  devolvia `content`. Com isso o `Body` era `_ViewModifier_Content`, que o grafo monta só pelo tipo, sem ler o valor do
+  corpo, e o registro nunca acontecia. Agora o registro roda numa view de fundo. **QEMU/TCG: swiftui 44/44 ok.** Nenhum
+  outro modificador do SwiftUI do mOS tem esse formato. O `tools/test-swiftui-mac.sh` monta o teste como .app do Mac
+  para rodar na VM (o `test-swiftui.sh` só roda no Linux).
 
 Lacunas conhecidas:
 - O `task(name:executorPreference:)` não casa, porque o nosso swift-frontend tira o `@isolated(any)` do nome.
