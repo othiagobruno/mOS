@@ -1,6 +1,11 @@
 /* mOS — cliente HTTP/1.1 assíncrono (http:// e https://)
  * DNS → TCP → (TLS) → requisição; Content-Length, chunked ou leitura até o fechamento;
- * até 5 redirecionamentos (absolutos e relativos); tempo limite de inatividade de 15 s. */
+ * até 5 redirecionamentos (absolutos e relativos); tempo limite de inatividade de 15 s.
+ * Keep-alive: GET/HEAD/OPTIONS não pedem "Connection: close". Uma resposta HTTP/1.1 lida até o fim (Content-Length,
+ * chunked ou sem corpo) e sem "Connection: close" devolve a conexão (TCP e, no https, a sessão TLS já negociada) a um
+ * pool de HTTP_POOL conexões ociosas, por até HTTP_POOL_IDLE_MS. A próxima requisição idempotente ao mesmo
+ * (esquema, host, porta) a reaproveita e pula DNS, TCP e TLS. Se o servidor tiver fechado a conexão ociosa antes de
+ * qualquer byte da resposta, a requisição sai de novo, uma vez, numa conexão nova. */
 #include "netpriv.h"
 
 #define HTTP_TIMEOUT_MS   15000
@@ -9,6 +14,8 @@
 #define HTTP_BODY_MAX     (128u * 1024 * 1024)
 #define HTTP_READ_PER_POLL (256 * 1024)
 #define HTTP_USER_AGENT   "mOS/0.1 Horizonte"
+#define HTTP_POOL         8         /* conexões ociosas guardadas (todas as origens) */
+#define HTTP_POOL_IDLE_MS 20000     /* ociosa por mais que isso: fechada */
 
 enum { P_RESOLVE, P_CONNECT, P_TLS, P_SEND, P_HEAD, P_BODY, P_DONE };
 enum { CH_SIZE, CH_DATA, CH_DATA_END, CH_TRAILER, CH_DONE };
@@ -47,6 +54,11 @@ typedef struct {
     u32  ch_left;
     char ch_line[80];
     u32  ch_line_len;
+    /* keep-alive */
+    bool reused;            /* a conexão veio do pool */
+    bool fresh_only;        /* a conexão reaproveitada caiu: a nova tentativa abre uma conexão nova */
+    bool reusable;          /* a resposta permite devolver a conexão ao pool (HTTP/1.1, sem Connection: close) */
+    bool extra;             /* sobraram bytes depois do fim do corpo: a conexão não volta ao pool */
 } hp_t;
 
 /* =================================================================== URL */
@@ -142,6 +154,96 @@ static void xp_close(hp_t *p) {
     if (p->sock >= 0) { tcp_close(p->sock); p->sock = -1; }
 }
 
+/* =================================================================== pool de conexões (keep-alive) */
+typedef struct {
+    bool used, https;
+    u16  port;
+    char host[256];
+    int  sock;
+    tls_conn_t *tls;
+    u64  since;
+} pooled_t;
+static pooled_t pool[HTTP_POOL];
+u32 http_pool_stats[2];                     /* conexões reaproveitadas, guardadas (testes e diagnóstico) */
+#ifdef MOS_HOST_TEST
+static u64 pool_lock(void) { return 0; }
+static void pool_unlock(u64 f) { (void)f; }
+#else
+static spinlock_t pool_spin;
+static u64 pool_lock(void) { return spin_lock_irqsave(&pool_spin); }
+static void pool_unlock(u64 f) { spin_unlock_irqrestore(&pool_spin, f); }
+#endif
+
+static void pooled_close(pooled_t *c) {
+    if (c->tls) tls_free(c->tls);
+    if (c->sock >= 0) tcp_close(c->sock);
+    c->used = false; c->tls = NULL; c->sock = -1;
+}
+
+/* idempotentes: podem ir de novo se a conexão reaproveitada cair sem resposta */
+static bool method_reusable(const char *m) { return !strcmp(m, "GET") || !strcmp(m, "HEAD") || !strcmp(m, "OPTIONS"); }
+
+/* tira do pool uma conexão aberta para (https, host, port); fecha as vencidas ou que o servidor já fechou */
+static bool pool_take(hp_t *p) {
+    u64 now = timer_ticks(), f = pool_lock();
+    pooled_t got = {0};
+    pooled_t dead[HTTP_POOL];
+    int ndead = 0;
+    for (int i = 0; i < HTTP_POOL; i++) {
+        pooled_t *c = &pool[i];
+        if (!c->used) continue;
+        if (now - c->since > HTTP_POOL_IDLE_MS || tcp_state(c->sock) != TCP_OPEN) {
+            dead[ndead++] = *c;
+            c->used = false;
+            continue;
+        }
+        if (!got.used && c->https == p->https && c->port == p->port && !strcasecmp(c->host, p->host)) {
+            got = *c;
+            c->used = false;
+        }
+    }
+    pool_unlock(f);
+    for (int i = 0; i < ndead; i++) pooled_close(&dead[i]);   /* fora do lock: tls_free/tcp_close podem enviar */
+    if (!got.used) return false;
+    p->sock = got.sock;
+    p->tls = got.tls;
+    http_pool_stats[0]++;
+    return true;
+}
+
+/* devolve a conexão de p ao pool, se a resposta permitir; senão fecha */
+static void conn_release(hp_t *p) {
+    bool ok = p->reusable && !p->extra && p->sock >= 0 && tcp_state(p->sock) == TCP_OPEN;
+    if (!ok) { xp_close(p); return; }
+    pooled_t c = {.used = true, .https = p->https, .port = p->port, .sock = p->sock, .tls = p->tls, .since = timer_ticks()};
+    snprintf(c.host, sizeof c.host, "%s", p->host);
+    pooled_t old = {0};
+    u64 f = pool_lock();
+    int slot = -1;
+    for (int i = 0; i < HTTP_POOL; i++) if (!pool[i].used) { slot = i; break; }
+    if (slot < 0) {                          /* cheio: sai a mais antiga */
+        slot = 0;
+        for (int i = 1; i < HTTP_POOL; i++) if (pool[i].since < pool[slot].since) slot = i;
+        old = pool[slot];
+    }
+    pool[slot] = c;
+    pool_unlock(f);
+    if (old.used) pooled_close(&old);
+    http_pool_stats[1]++;
+    p->sock = -1;
+    p->tls = NULL;
+}
+
+/* fecha todas as conexões ociosas (rede mudou, testes) */
+void http_pool_flush(void) {
+    pooled_t all[HTTP_POOL];
+    int n = 0;
+    u64 f = pool_lock();
+    for (int i = 0; i < HTTP_POOL; i++) if (pool[i].used) { all[n++] = pool[i]; pool[i].used = false; }
+    pool_unlock(f);
+    for (int i = 0; i < n; i++) pooled_close(&all[i]);
+}
+
 /* =================================================================== estado */
 static int fail(http_req_t *r, const char *fmt, ...) {
     hp_t *p = r->priv;
@@ -175,6 +277,7 @@ static bool start_url(http_req_t *r, const char *url) {
     p->chunked = false;
     p->ch_state = CH_SIZE;
     p->ch_line_len = 0;
+    p->reused = p->fresh_only = p->reusable = p->extra = false;
     p->phase = P_RESOLVE;
     touch(p);
 
@@ -214,9 +317,9 @@ static bool start_url(http_req_t *r, const char *url) {
     if (has_body && !has_ct && (p->req_len || p->req_ct[0])) snprintf(ctl, sizeof ctl, "Content-Type: %s\r\n", p->req_ct[0] ? p->req_ct : "application/octet-stream");
     char cll[48] = "";
     if (has_body) snprintf(cll, sizeof cll, "Content-Length: %u\r\n", p->req_len);
-    hl = snprintf(head, hcap, "%s %s HTTP/1.1\r\nHost: %s\r\n%s%sAccept-Encoding: identity\r\nConnection: close\r\n%s%s%s\r\n",
+    hl = snprintf(head, hcap, "%s %s HTTP/1.1\r\nHost: %s\r\n%s%sAccept-Encoding: identity\r\n%s%s%s%s\r\n",
                   p->method, p->path, hp, has_ua ? "" : "User-Agent: " HTTP_USER_AGENT "\r\n", has_accept ? "" : "Accept: */*\r\n",
-                  hb, ctl, cll);
+                  method_reusable(p->method) ? "" : "Connection: close\r\n", hb, ctl, cll);
     kfree(hb);
     if (hl < 0 || (usize)hl >= hcap) { kfree(head); snprintf(r->error, sizeof r->error, "URL longa demais"); r->state = -1; return false; }
     u32 bl = has_body ? p->req_len : 0;
@@ -349,7 +452,7 @@ static bool body_append(http_req_t *r, const u8 *d, u32 n) {
 
 static void finish(http_req_t *r) {
     hp_t *p = r->priv;
-    xp_close(p);
+    conn_release(p);
     if (!r->body) { r->body = kmalloc(1); if (r->body) r->body[0] = 0; }
     snprintf(r->location, sizeof r->location, "%s", p->cur);
     if (p->resp_hdrs) { kfree(r->headers); r->headers = p->resp_hdrs; p->resp_hdrs = NULL; p->resp_len = 0; }
@@ -363,7 +466,7 @@ static bool body_feed(http_req_t *r, const u8 *d, u32 n) {
     if (!p->chunked) {
         if (p->content_length >= 0) {
             u64 left = (u64)p->content_length - r->body_len;
-            if (n > left) n = (u32)left;
+            if (n > left) { n = (u32)left; p->extra = true; }
         }
         if (!body_append(r, d, n)) return false;
         if (p->content_length >= 0 && r->body_len >= (u64)p->content_length) finish(r);
@@ -418,7 +521,7 @@ static bool body_feed(http_req_t *r, const u8 *d, u32 n) {
             break;
         }
     }
-    if (p->ch_state == CH_DONE) finish(r);
+    if (p->ch_state == CH_DONE) { if (i < n) p->extra = true; finish(r); }
     return true;
 }
 
@@ -452,6 +555,7 @@ static int on_header(http_req_t *r, u32 end) {
     bool loc_long = false;
     p->content_length = -1;
     p->chunked = false;
+    bool conn_close = false;
     char *line = strchr(h, '\n');
     while (line) {
         line++;
@@ -486,6 +590,8 @@ static int on_header(http_req_t *r, u32 end) {
             } else if (!strcasecmp(name, "Content-Type")) {
                 strncpy(r->content_type, val, sizeof r->content_type - 1);
                 r->content_type[sizeof r->content_type - 1] = 0;
+            } else if (!strcasecmp(name, "Connection")) {
+                for (char *q = val; *q; q++) if (!strncasecmp(q, "close", 5)) conn_close = true;
             } else if (!strcasecmp(name, "Location")) {
                 usize vl = strlen(val);
                 if (vl >= sizeof p->scratch) loc_long = true;
@@ -495,6 +601,9 @@ static int on_header(http_req_t *r, u32 end) {
         line = nl;
     }
     if (p->chunked) p->content_length = -1;
+    /* volta ao pool só se o fim do corpo for conhecido (sem "ler até fechar") e o servidor não pediu para fechar */
+    p->reusable = !strncmp(h, "HTTP/1.1", 8) && !conn_close && method_reusable(p->method) &&
+                  (p->chunked || p->content_length >= 0 || status == 204 || status == 304 || !strcmp(p->method, "HEAD"));
 
     bool is_redir = status == 301 || status == 302 || status == 303 || status == 307 || status == 308;
     if (is_redir && loc_long) return fail(r, "redirecionamento %d com URL longa demais", status);
@@ -528,6 +637,18 @@ static int on_header(http_req_t *r, u32 end) {
     return r->state == 1 ? 1 : 0;
 }
 
+/* a conexão reaproveitada caiu antes de qualquer byte da resposta: manda de novo numa conexão nova */
+static void retry_fresh(hp_t *p) {
+    kprintf("http: %s: conexão reaproveitada fechada pelo servidor; abrindo outra\n", p->host);
+    xp_close(p);
+    p->reused = false;
+    p->fresh_only = true;
+    p->out_off = 0;
+    kfree(p->hdr); p->hdr = NULL; p->hdr_len = 0;
+    p->phase = P_RESOLVE;
+    touch(p);
+}
+
 /* =================================================================== máquina de estados */
 int http_poll(http_req_t *r) {
     if (!r) return -1;
@@ -539,6 +660,12 @@ int http_poll(http_req_t *r) {
     for (int iter = 0; iter < 8 && r->state == 0; iter++) {
         switch (p->phase) {
         case P_RESOLVE: {
+            if (!p->fresh_only && method_reusable(p->method) && pool_take(p)) {
+                p->reused = true;            /* DNS, TCP e TLS já feitos */
+                p->phase = P_SEND;
+                touch(p);
+                break;
+            }
             int d = dns_resolve(p->host, &p->ip);
             if (d < 0) return fail(r, "não foi possível resolver %s: %s", p->host, dns_error(p->host));
             if (d == 0) {
@@ -585,12 +712,14 @@ int http_poll(http_req_t *r) {
         case P_SEND: {
             if (p->out_off < p->out_len) {
                 int n = xp_send(p, p->out + p->out_off, (int)(p->out_len - p->out_off));
+                if (n < 0 && p->reused) { retry_fresh(p); break; }
                 if (n < 0) return fail(r, "falha ao enviar a requisição");
                 if (n > 0) { p->out_off += (u32)n; touch(p); }
                 else if (now > p->deadline) return fail(r, "tempo esgotado ao enviar a requisição");
             }
             if (p->out_off < p->out_len) return 0;
-            kfree(p->out); p->out = NULL;
+            /* p->out fica até a resposta: se a conexão reaproveitada tiver caído, a requisição sai de novo */
+            if (!p->reused) { kfree(p->out); p->out = NULL; }
             p->phase = P_HEAD;
             p->hdr = kmalloc(HTTP_HDR_MAX + 1);
             if (!p->hdr) return fail(r, "sem memória");
@@ -614,6 +743,7 @@ int http_poll(http_req_t *r) {
             if (r->state || p->phase != P_HEAD) break;
             if (p->hdr_len >= HTTP_HDR_MAX) return fail(r, "cabeçalho HTTP grande demais");
             int n = xp_recv(p, p->hdr + p->hdr_len, (int)(HTTP_HDR_MAX - p->hdr_len));
+            if (n < 0 && p->reused && !p->hdr_len) { retry_fresh(p); break; }   /* o servidor fechou a ociosa */
             if (n < 0) return fail(r, p->hdr_len ? "resposta HTTP incompleta" : "conexão encerrada antes da resposta");
             if (n == 0) {
                 if (now > p->deadline) return fail(r, "tempo esgotado aguardando resposta de %s", p->host);
