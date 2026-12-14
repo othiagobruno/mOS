@@ -46,7 +46,9 @@ void web_cssom_drop(node_t *n) {
         if (ovs[i].n == n) { kfree(ovs[i].p); ovs[i] = ovs[--nov]; return; }
 }
 
+static void reg_drop_doc(doc_t *d);
 void web_cssom_doc_free(doc_t *d) {
+    reg_drop_doc(d);
     for (int i = 0; i < nov;)
         if (ovs[i].d == d) { kfree(ovs[i].p); ovs[i] = ovs[--nov]; }
         else i++;
@@ -276,6 +278,136 @@ NATIVE(doc_sheets) {
     return js_call(js_getn(b, "sheetsOf"), JS_UNDEF, 1, &thisv);
 }
 
+/* ------------------------------------------------------------ CSS.registerProperty: regras @property por documento */
+typedef struct { doc_t *d; char *name; char *rule; } cssom_reg_t;
+static cssom_reg_t *regs;
+static int nreg, creg;
+
+/* texto "@property ..." das propriedades registradas pelo JS (entra no fim da folha do documento) */
+void web_cssom_registered(doc_t *d, sbuf_t *out) {
+    for (int i = 0; i < nreg; i++) if (regs[i].d == d) { sb_puts(out, regs[i].rule); sb_putc(out, '\n'); }
+}
+
+static void reg_drop_doc(doc_t *d) {
+    for (int i = 0; i < nreg;)
+        if (regs[i].d == d) { kfree(regs[i].name); kfree(regs[i].rule); regs[i] = regs[--nreg]; }
+        else i++;
+}
+
+static jsv str_prop(jsv o, const char *k, bool *has) {
+    jsv v = js_getn(o, k);
+    *has = v != JS_UNDEF;
+    return v;
+}
+
+NATIVE(css_register) {
+    UNUSED_ARGS;
+    jsv o = ARG(0);
+    if (!jv_isobj(o)) return js_throw_err(E_TYPE, "CSS.registerProperty: o argumento precisa ser um objeto");
+    bool h;
+    jsv nv = str_prop(o, "name", &h);
+    if (nv == JS_EXC) return JS_EXC;
+    if (!h) return js_throw_err(E_TYPE, "CSS.registerProperty: falta o membro obrigatório 'name'");
+    jsstr *name = js_tostr(nv);
+    if (!name) return JS_EXC;
+    if (name->len < 3 || name->d[0] != '-' || name->d[1] != '-')
+        return js_throw_dom("SyntaxError", "O nome precisa ser uma propriedade personalizada (--nome)");
+    jsv sv = str_prop(o, "syntax", &h);
+    jsstr *syn = h ? js_tostr(sv) : js_strz("*");
+    if (!syn) return JS_EXC;
+    jsv iv = str_prop(o, "inherits", &h);
+    if (!h) return js_throw_err(E_TYPE, "CSS.registerProperty: falta o membro obrigatório 'inherits'");
+    bool inh = js_truthy(iv);
+    jsv inv = str_prop(o, "initialValue", &h);
+    jsstr *ini = h && inv != JS_UNDEF ? js_tostr(inv) : NULL;
+    if (h && !ini) return JS_EXC;
+    bool universal = syn->len == 1 && syn->d[0] == '*';
+    if (!universal && !ini)
+        return js_throw_dom("SyntaxError", "initialValue é obrigatório quando a sintaxe não é '*'");
+    struct js_page *pg = js_cur_page();
+    doc_t *d = pg ? js_page_doc(pg) : NULL;
+    if (!d) return JS_UNDEF;
+    for (int i = 0; i < nreg; i++)
+        if (regs[i].d == d && !strcmp(regs[i].name, name->d))
+            return js_throw_dom("InvalidModificationError", "A propriedade já foi registrada");
+    if (nreg == creg) {
+        int nc = creg ? creg * 2 : 16;
+        cssom_reg_t *na = kmalloc(sizeof(cssom_reg_t) * (usize)nc);
+        if (!na) return js_throw_err(E_RANGE, "memória esgotada");
+        if (regs) { memcpy(na, regs, sizeof(cssom_reg_t) * (usize)nreg); kfree(regs); }
+        regs = na;
+        creg = nc;
+    }
+    sbuf_t b = {0};
+    sb_printf(&b, "@property %s { syntax: \"%s\"; inherits: %s;", name->d, syn->d, inh ? "true" : "false");
+    if (ini) sb_printf(&b, " initial-value: %s;", ini->d);
+    sb_puts(&b, " }");
+    cssom_reg_t *r = &regs[nreg++];
+    r->d = d;
+    r->name = kmalloc(name->len + 1);
+    if (r->name) memcpy(r->name, name->d, name->len + 1);
+    r->rule = b.p;
+    js_dom_restyle(pg);
+    return JS_UNDEF;
+}
+
+/* CSS.supports(propriedade, valor) ou CSS.supports(condição) (CSS Conditional 3, 8.1) */
+NATIVE(css_supports_fn) {
+    UNUSED_ARGS;
+    if (argc >= 2) {
+        jsstr *p = js_tostr(ARG(0));
+        if (!p) return JS_EXC;
+        jsstr *v = js_tostr(ARG(1));
+        if (!v) return JS_EXC;
+        return css_supports_decl(p->d, (int)p->len, v->d, (int)v->len) ? JS_TRUE : JS_FALSE;
+    }
+    jsstr *c = js_tostr(ARG(0));
+    if (!c) return JS_EXC;
+    if (css_supports(c->d)) return JS_TRUE;
+    /* sem parênteses, a condição vale como se estivesse entre eles */
+    sbuf_t b = {0};
+    sb_printf(&b, "(%s)", c->d);
+    bool r = css_supports(b.p ? b.p : "");
+    sb_free(&b);
+    return r ? JS_TRUE : JS_FALSE;
+}
+
+/* CSS.escape (CSSOM 2.1, serializar um identificador) */
+NATIVE(css_escape) {
+    UNUSED_ARGS;
+    if (argc < 1) return js_throw_err(E_TYPE, "CSS.escape: falta o argumento");
+    jsstr *s = js_tostr(ARG(0));
+    if (!s) return JS_EXC;
+    sbuf_t b = {0};
+    const u8 *p = (const u8 *)s->d, *e = p + s->len;
+    int idx = 0;
+    bool first_dash = s->len > 0 && s->d[0] == '-';
+    while (p < e) {
+        u32 c = *p;
+        int n = 1;
+        if (c >= 0x80) {   /* UTF-8: copia o caractere inteiro */
+            n = c >= 0xF0 ? 4 : c >= 0xE0 ? 3 : 2;
+            if (p + n > e) n = (int)(e - p);
+            sb_putn(&b, (const char *)p, n);
+            p += n;
+            idx++;
+            continue;
+        }
+        if (c == 0) sb_puts(&b, "\xEF\xBF\xBD");
+        else if ((c >= 1 && c <= 0x1F) || c == 0x7F) sb_printf(&b, "\\%x ", c);
+        else if (idx == 0 && c >= '0' && c <= '9') sb_printf(&b, "\\%x ", c);
+        else if (idx == 1 && first_dash && c >= '0' && c <= '9') sb_printf(&b, "\\%x ", c);
+        else if (idx == 0 && c == '-' && s->len == 1) sb_puts(&b, "\\-");
+        else if (c == '-' || c == '_' || (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')) sb_putc(&b, (char)c);
+        else { sb_putc(&b, '\\'); sb_putc(&b, (char)c); }
+        p++;
+        idx++;
+    }
+    jsv r = jv_str(js_strn(b.p ? b.p : "", b.len));
+    sb_free(&b);
+    return r;
+}
+
 void js_cssom_init(jsrealm *r) {
     jsobj *g = r->global;
     for (u32 i = 0; i < ARRAY_LEN(names); i++)
@@ -283,4 +415,10 @@ void js_cssom_init(jsrealm *r) {
                        jv_obj(js_newnative(lazy_set, names[i], 1, (int)i)), PF_NOENUM);
     if (r->p_elem) js_defgetter(r->p_elem, "sheet", el_sheet, 0);
     if (r->p_doc) js_defgetter(r->p_doc, "styleSheets", doc_sheets, 0);
+    /* namespace CSS (CSSOM 9; CSS Conditional 3; Properties and Values API 1) */
+    jsobj *css = js_newobj(r->p_object);
+    js_defnative(css, "supports", css_supports_fn, 1, 0);
+    js_defnative(css, "escape", css_escape, 1, 0);
+    js_defnative(css, "registerProperty", css_register, 1, 0);
+    js_defprop(g, js_intern("CSS", -1), jv_obj(css), PF_NOENUM);
 }

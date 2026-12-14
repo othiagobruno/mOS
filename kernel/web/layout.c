@@ -2737,6 +2737,7 @@ void doc_layout(doc_t *d, int width, int vh, float zoom) {
         if (!d->sheet) {
             sbuf_t css = {0};
             gather_css(d, &css, d->root);
+            web_cssom_registered(d, &css);
             d->sheet = css_parse(css.p ? css.p : "", css.len, vw, NULL);
             sb_free(&css);
         }

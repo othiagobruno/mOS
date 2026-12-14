@@ -119,6 +119,9 @@ struct sheet {
     int buckets[IBUCKETS];
     bool indexed;
     bool has_pel;          /* alguma regra de ::before/::after */
+    /* @property (CSS Properties and Values API 1, 3): nome, valor inicial, herda */
+    struct preg { const char *name, *init; bool inherits; } *preg;
+    int npreg, cpreg;
 };
 
 /* ============================================================ utilidades de texto */
@@ -987,6 +990,9 @@ static const char *match_brace(const char *p, const char *e) {
     return e;
 }
 
+static bool supports_cond(const char *p, const char *e);
+static void property_rule(sheet_t *s, const char *name_s, const char *name_e, const char *b, const char *e);
+
 static void parse_rules(sheet_t *s, const char *p, const char *e) {
     while (p < e) {
         p = skip_ws(p, e);
@@ -1007,7 +1013,10 @@ static void parse_rules(sheet_t *s, const char *p, const char *e) {
             if (brace < e && *brace == '{') {
                 const char *close = match_brace(brace, e);
                 if (!strcasecmp(name, "media") && media_ok(q, brace, s->vw)) parse_rules(s, brace + 1, close);
-                else if (!strcasecmp(name, "supports") || !strcasecmp(name, "layer") || !strcasecmp(name, "document")) parse_rules(s, brace + 1, close);
+                else if (!strcasecmp(name, "supports")) { if (supports_cond(q, brace)) parse_rules(s, brace + 1, close); }
+                else if (!strcasecmp(name, "property")) property_rule(s, q, brace, brace + 1, close);
+                else if (!strcasecmp(name, "layer") || !strcasecmp(name, "document") || !strcasecmp(name, "container") ||
+                         !strcasecmp(name, "scope") || !strcasecmp(name, "starting-style")) parse_rules(s, brace + 1, close);
                 p = close < e ? close + 1 : e;
             } else p = semi < e ? semi + 1 : e;
             continue;
@@ -1092,6 +1101,7 @@ bool css_sel_match(sheet_t *s, node_t *n) {
 
 void css_free(sheet_t *s) {
     if (!s) return;
+    kfree(s->preg);
     kfree(s->rules);
     kfree(s->ix);
     arena_free(&s->a);
@@ -2936,12 +2946,28 @@ typedef struct {
 /* ------------------------------------------------------------ propriedades personalizadas (var())
  * Cada nó vê a lista do pai mais as que ele declara, na ordem da cascata (a mais recente esconde as outras).
  * O valor de uma variável é resolvido no nó que a declara, como manda a especificação. */
-typedef struct cvar { const char *name, *val; struct cvar *next; } cvar_t;
+typedef struct cvar { const char *name, *val; struct cvar *next; node_t *own; } cvar_t;
+
+/* propriedade registrada com @property (NULL se não é); procura em todas as folhas do documento, a última vence */
+static sheet_t *g_preg_sheet;
+static const struct preg *preg_find(const char *name, int nl) {
+    sheet_t *sh = g_preg_sheet;
+    if (!sh) return NULL;
+    for (int i = sh->npreg - 1; i >= 0; i--)
+        if (!strncmp(sh->preg[i].name, name, (usize)nl) && !sh->preg[i].name[nl]) return &sh->preg[i];
+    return NULL;
+}
+static node_t *g_cvar_node;   /* nó cujas variáveis estão sendo lidas (para as registradas que não herdam) */
 
 static const char *cvar_get(cvar_t *v, const char *name, int nl) {
+    const struct preg *pr = g_preg_sheet && g_preg_sheet->npreg ? preg_find(name, nl) : NULL;
     for (; v; v = v->next)
-        if (v->name[2] == name[2] && !strncmp(v->name, name, (usize)nl) && !v->name[nl]) return v->val;
-    return NULL;
+        if (v->name[2] == name[2] && !strncmp(v->name, name, (usize)nl) && !v->name[nl]) {
+            /* registrada sem herança: o valor de um ancestral não chega aqui (vale o inicial) */
+            if (pr && !pr->inherits && g_cvar_node && v->own != g_cvar_node) break;
+            return v->val;
+        }
+    return pr ? pr->init : NULL;
 }
 
 /* troca var(--x[, reserva]) pelo valor; NULL = inválido no momento do cálculo (variável ausente sem reserva, ciclo) */
@@ -3033,6 +3059,7 @@ static cvar_t *cvar_push(sctx_t *S, cvar_t *list, decl_t *d, int nd, bool import
         if (!c) break;
         c->name = d[k].cname;
         c->val = d[k].val;
+        c->own = g_cvar_node;
         c->next = list;
         list = c;
     }
@@ -3298,6 +3325,7 @@ static void style_node(sctx_t *S, node_t *n, const style_t *ps, cvar_t *pv) {
     const char *sattr = node_attr(n, "style");
     if (sattr && *sattr) nsd = parse_decls(&S->scratch, sattr, sattr + strlen(sattr), &sd);
     /* variáveis deste nó, na ordem da cascata; depois cada uma é resolvida aqui */
+    g_cvar_node = n;
     cvar_t *vl = pv;
     vl = cvar_rules(S, vl, mu, nu, false);
     vl = cvar_rules(S, vl, mp, np, false);
@@ -3563,6 +3591,8 @@ static node_t *style_pseudo(sctx_t *S, node_t *n, int pel, node_t *old) {
     st->cellpad = ps->cellpad;
     st->border_attr = ps->border_attr;
     extra_t x = {0};
+    node_t *svn = g_cvar_node;
+    g_cvar_node = pn;
     cvar_t *vl = S->vars, *pv = vl;
     vl = cvar_rules(S, vl, mu, nu, false);
     vl = cvar_rules(S, vl, ma, na, false);
@@ -3579,6 +3609,7 @@ static node_t *style_pseudo(sctx_t *S, node_t *n, int pel, node_t *old) {
         apply_phase(S, pn, st, ps, ma, na, true, fp, &x);
     }
     S->vars = saved;
+    g_cvar_node = svn;
     for (int i = 0; i < 4; i++) if (st->bc[i] == BC_CURRENT) st->bc[i] = st->color;
     st->clip_overflow = x.overflow_any;
     if (x.flt && st->display != D_NONE && !(x.position >= 2 && x.position <= 3) && !ps->flex && !ps->grid) {
@@ -3810,7 +3841,10 @@ void css_style_tree(node_t *root, sheet_t *ua, sheet_t *author, arena_t *a, floa
     init.align = TA_START;          /* valor inicial do css; o 2px de <table> vem da folha do agente */
     reset_noninherited(&init);
     init.display = D_BLOCK;
+    g_preg_sheet = author;
     for (node_t *c = root->first; c; c = c->next) if (c->type == N_ELEM) style_rec(&S, c, &init, NULL, 0);
+    g_preg_sheet = NULL;
+    g_cvar_node = NULL;
     kfree(S.bloom);
     kfree(S.match);
     arena_free(&S.scratch);
@@ -3904,6 +3938,7 @@ static bool side_value(const char *v, int side, char *out, int cap) {
 static cvar_t *vars_for(sctx_t *S, node_t *n, int depth) {
     if (!n || n->type != N_ELEM || depth > 200) return NULL;
     cvar_t *vl = vars_for(S, n->parent, depth + 1);
+    g_cvar_node = n;
     int nu = collect(S->ua, n, S->match, S->maxmatch / 4, NULL, 0);
     int na = collect(S->author, n, S->match + nu, S->maxmatch - nu, NULL, 0);
     decl_t *sd = NULL;
@@ -4005,6 +4040,7 @@ static bool cascaded_rec(sctx_t *S, node_t *n, const char *name, char *out, int 
     const char *shname = !strncmp(name, "transition-", 11) ? "transition" : NULL;
     const char *v = winning_decl(S, n, name, pid, shp, &sh, shname);
     bool inh = prop_inherited(name);
+    if (!pid && name[0] == '-' && name[1] == '-') { const struct preg *pr = preg_find(name, (int)strlen(name)); if (pr && !pr->inherits) inh = false; }
     if (v) {
         S->vars = vars_for(S, n, 0);
         const char *r = var_subst(S, S->vars, v, 0);
@@ -4035,14 +4071,18 @@ int css_cascaded(node_t *n, sheet_t *author, const char *name, char *out, int ca
     S.maxmatch = 512;
     S.match = kmalloc(sizeof(rule_t *) * (usize)S.maxmatch);
     if (!S.match) return 0;
+    g_preg_sheet = author;
     bool ok = cascaded_rec(&S, n, name, out, cap, 0);
     if (!ok) {
-        const char *iv = name[0] == '-' && name[1] == '-' ? "" : initial_other(name);
+        const struct preg *pr = name[0] == '-' && name[1] == '-' ? preg_find(name, (int)strlen(name)) : NULL;
+        const char *iv = name[0] == '-' && name[1] == '-' ? (pr && pr->init ? pr->init : "") : initial_other(name);
         if (!iv) { int pid = prop_lookup(name); iv = pid ? unset_value(pid) : ""; if (!strcmp(iv, "inherit")) iv = ""; }
         snprintf(out, (usize)cap, "%s", iv);
     }
     kfree(S.match);
     arena_free(&S.scratch);
+    g_preg_sheet = NULL;
+    g_cvar_node = NULL;
     return ok ? 1 : 0;
 }
 
@@ -4055,4 +4095,239 @@ bool css_len_px(const char *v, float fs, float rootfs, float vw, float vh, float
     if (!parse_len(v, &c, &L, true) || L.u != U_PX) return false;
     *px = L.v;
     return true;
+}
+
+/* ============================================================ @supports (CSS Conditional 3, 6; Conditional 4, 2) */
+/* propriedades que o Chromium conhece e que não estão nas tabelas acima (o layout não as usa, mas @supports e
+   CSS.supports() as reconhecem) */
+static const char *const KNOWN_EXTRA[] = {
+    "aspect-ratio", "contain", "container", "container-type", "container-name", "content-visibility",
+    "contain-intrinsic-size", "scroll-behavior", "scroll-snap-type", "scroll-snap-align", "scroll-snap-stop",
+    "scroll-margin", "scroll-padding", "scrollbar-width", "scrollbar-color", "scrollbar-gutter", "touch-action",
+    "accent-color", "caret-color", "color-scheme", "text-wrap", "text-wrap-mode", "text-wrap-style",
+    "white-space-collapse", "field-sizing", "anchor-name", "position-anchor", "position-area", "position-try",
+    "view-transition-name", "view-transition-class", "mask", "mask-image", "mask-size", "mask-position", "mask-repeat",
+    "mask-mode", "mask-composite", "-webkit-mask", "-webkit-mask-image", "-webkit-mask-size", "-webkit-mask-position",
+    "-webkit-mask-repeat", "clip-path", "inset", "inset-block", "inset-inline", "translate", "rotate", "scale",
+    "offset", "offset-path", "offset-distance", "transform-origin", "transform-style", "transform-box", "perspective",
+    "perspective-origin", "backface-visibility", "writing-mode", "text-orientation", "text-combine-upright",
+    "-webkit-line-clamp", "-webkit-box-orient", "-webkit-text-fill-color", "-webkit-text-stroke",
+    "-webkit-text-stroke-width", "-webkit-text-stroke-color", "-webkit-background-clip", "background-clip",
+    "background-origin", "background-size", "background-position", "background-repeat", "background-attachment",
+    "background-blend-mode", "-webkit-appearance", "-webkit-user-select", "-webkit-tap-highlight-color",
+    "-webkit-font-smoothing", "-webkit-box-decoration-break", "box-decoration-break", "interpolate-size",
+    "overscroll-behavior", "overscroll-behavior-x", "overscroll-behavior-y", "overflow-anchor", "overflow-clip-margin",
+    "place-items", "place-content", "place-self", "justify-items", "justify-self", "align-content", "align-self",
+    "row-gap", "column-gap", "gap", "grid", "grid-area", "grid-template", "grid-template-areas", "grid-auto-flow",
+    "grid-auto-rows", "grid-auto-columns", "grid-row", "grid-column", "grid-row-start", "grid-row-end",
+    "grid-column-start", "grid-column-end", "columns", "column-count", "column-width", "column-rule", "column-span",
+    "break-before", "break-after", "break-inside", "page-break-before", "page-break-after", "page-break-inside",
+    "text-decoration-color", "text-decoration-style", "text-decoration-thickness", "text-underline-offset",
+    "text-underline-position", "text-decoration-skip-ink", "text-emphasis", "text-size-adjust", "-webkit-text-size-adjust",
+    "font-optical-sizing", "font-synthesis", "font-variant-numeric", "font-variant-ligatures", "font-variant-caps",
+    "font-palette", "font-size-adjust", "line-break", "hanging-punctuation", "initial-letter", "math-style",
+    "image-rendering", "image-orientation", "shape-outside", "shape-margin", "shape-image-threshold", "paint-order",
+    "dominant-baseline", "text-anchor", "stop-color", "stop-opacity", "flood-color", "lighting-color", "marker",
+    "vector-effect", "animation", "animation-composition", "animation-timeline", "animation-range", "scroll-timeline",
+    "view-timeline", "transition-behavior", "outline", "outline-color", "box-shadow", "border-image", "border-image-source",
+    "border-image-slice", "border-image-width", "border-image-outset", "border-image-repeat", "margin-block",
+    "margin-inline", "margin-block-start", "margin-block-end", "margin-inline-start", "margin-inline-end",
+    "padding-block", "padding-inline", "padding-block-start", "padding-block-end", "padding-inline-start",
+    "padding-inline-end", "inline-size", "block-size", "min-inline-size", "min-block-size", "max-inline-size",
+    "max-block-size", "border-block", "border-inline", "border-start-start-radius", "border-start-end-radius",
+    "border-end-start-radius", "border-end-end-radius", "inset-block-start", "inset-block-end", "inset-inline-start",
+    "inset-inline-end", "order", "flex", "flex-grow", "flex-shrink", "flex-basis", "flex-wrap", "flex-flow",
+    "justify-content", "align-items", "object-view-box", "zoom", "unicode-bidi", "all", "counter-reset",
+    "counter-increment", "counter-set", "content", "quotes", "table-layout", "vertical-align", "dynamic-range-limit",
+    "reading-flow", "ruby-position", "speak", "forced-color-adjust", "print-color-adjust", "-webkit-print-color-adjust",
+};
+
+static bool known_prop(const char *n) {
+    if (n[0] == '-' && n[1] == '-' && n[2]) return true;
+    if (prop_lookup(n) || initial_other(n)) return true;
+    for (u32 i = 0; i < ARRAY_LEN(INHERITED); i++) if (!strcmp(INHERITED[i], n)) return true;
+    for (u32 i = 0; i < ARRAY_LEN(KNOWN_EXTRA); i++) if (!strcmp(KNOWN_EXTRA[i], n)) return true;
+    return false;
+}
+
+/* a declaração "nome: valor" é aceita? (propriedade conhecida; cores precisam ser cores) */
+bool css_supports_decl(const char *name, int nl, const char *val, int vl) {
+    char n[64], v[256];
+    while (nl > 0 && isspace(name[nl - 1])) nl--;
+    while (nl > 0 && isspace(*name)) name++, nl--;
+    while (vl > 0 && isspace(val[vl - 1])) vl--;
+    while (vl > 0 && isspace(*val)) val++, vl--;
+    if (nl <= 0 || nl >= (int)sizeof n || vl <= 0) return false;
+    if (vl >= (int)sizeof v) vl = (int)sizeof v - 1;
+    bool custom = nl > 2 && name[0] == '-' && name[1] == '-';
+    for (int i = 0; i < nl; i++) n[i] = custom ? name[i] : (char)tolower((u8)name[i]);
+    n[nl] = 0;
+    memcpy(v, val, (usize)vl);
+    v[vl] = 0;
+    if (!known_prop(n)) return false;
+    if (n[0] == '-' && n[1] == '-') return true;
+    if (strstr(v, "!important") || strstr(v, ";")) return false;
+    if (strstr(v, "var(") || strstr(v, "env(")) return true;
+    static const char *const kw[] = { "inherit", "initial", "unset", "revert", "revert-layer" };
+    for (u32 i = 0; i < ARRAY_LEN(kw); i++) if (!strcasecmp(v, kw[i])) return true;
+    usize L = strlen(n);
+    bool colorp = !strcmp(n, "color") || !strcmp(n, "fill") || !strcmp(n, "stroke") || (L > 6 && !strcmp(n + L - 6, "-color"));
+    if (colorp) {
+        u32 c;
+        return !strcasecmp(v, "currentcolor") || !strcasecmp(v, "transparent") || css_color(v, &c);
+    }
+    if (!strcmp(n, "display")) {
+        static const char *const D[] = { "none", "block", "inline", "inline-block", "flex", "inline-flex", "grid", "inline-grid",
+                                         "contents", "table", "table-row", "table-cell", "list-item", "flow-root", "inline-table",
+                                         "table-row-group", "table-header-group", "table-footer-group", "table-column",
+                                         "table-column-group", "table-caption", "block flex", "inline flex", "block grid",
+                                         "inline grid", "math", "ruby", "-webkit-box", "-webkit-inline-box", "block flow-root" };
+        for (u32 i = 0; i < ARRAY_LEN(D); i++) if (!strcasecmp(v, D[i])) return true;
+        return false;
+    }
+    if (!strcmp(n, "position")) return !strcasecmp(v, "static") || !strcasecmp(v, "relative") || !strcasecmp(v, "absolute") ||
+                                       !strcasecmp(v, "fixed") || !strcasecmp(v, "sticky") || !strcasecmp(v, "-webkit-sticky");
+    /* parênteses equilibrados */
+    int d = 0;
+    for (const char *p = v; *p; p++) { if (*p == '(') d++; else if (*p == ')' && --d < 0) return false; }
+    return d == 0;
+}
+
+static const char *sup_ws(const char *p, const char *e) { while (p < e && isspace(*p)) p++; return p; }
+/* fim do grupo de parênteses que abre em p (p aponta para '(') */
+static const char *sup_close(const char *p, const char *e) {
+    int d = 0;
+    char q = 0;
+    for (; p < e; p++) {
+        if (q) { if (*p == '\\') p++; else if (*p == q) q = 0; continue; }
+        if (*p == '"' || *p == '\'') q = *p;
+        else if (*p == '(') d++;
+        else if (*p == ')' && --d == 0) return p;
+    }
+    return NULL;
+}
+static bool sup_kw(const char *p, const char *e, const char *kw) {
+    usize l = strlen(kw);
+    return (usize)(e - p) > l && !strncasecmp(p, kw, l) && (isspace(p[l]) || p[l] == '(');
+}
+static bool sup_inparens(const char **pp, const char *e, bool *ok);
+static bool sup_condition(const char *p, const char *e, bool *ok) {
+    p = sup_ws(p, e);
+    if (sup_kw(p, e, "not")) {
+        p = sup_ws(p + 3, e);
+        bool r = sup_inparens(&p, e, ok);
+        if (sup_ws(p, e) != e) *ok = false;
+        return !r;
+    }
+    bool r = sup_inparens(&p, e, ok);
+    int mode = 0;   /* 1 and, 2 or */
+    for (;;) {
+        p = sup_ws(p, e);
+        if (p >= e || !*ok) break;
+        int m = sup_kw(p, e, "and") ? 1 : sup_kw(p, e, "or") ? 2 : 0;
+        if (!m || (mode && m != mode)) { *ok = false; break; }
+        mode = m;
+        p = sup_ws(p + (m == 1 ? 3 : 2), e);
+        bool r2 = sup_inparens(&p, e, ok);
+        r = m == 1 ? (r && r2) : (r || r2);
+    }
+    return r;
+}
+static bool sup_inparens(const char **pp, const char *e, bool *ok) {
+    const char *p = sup_ws(*pp, e);
+    /* função: selector(), font-tech(), font-format(); outra função = <general-enclosed> (falso) */
+    const char *f = p;
+    while (f < e && (isalnum(*f) || *f == '-')) f++;
+    if (f > p && f < e && *f == '(') {
+        const char *c = sup_close(f, e);
+        if (!c) { *ok = false; return false; }
+        *pp = c + 1;
+        if (f - p == 8 && !strncasecmp(p, "selector", 8)) {
+            sheet_t *t = css_sel_compile(f + 1, (int)(c - f - 1));
+            if (!t) return false;
+            css_free(t);
+            return true;
+        }
+        if (f - p == 11 && !strncasecmp(p, "font-format", 11)) {
+            const char *a = sup_ws(f + 1, c);
+            return !strncasecmp(a, "woff2", 5) || !strncasecmp(a, "woff", 4) || !strncasecmp(a, "truetype", 8) || !strncasecmp(a, "opentype", 8);
+        }
+        return false;
+    }
+    if (p >= e || *p != '(') { *ok = false; return false; }
+    const char *c = sup_close(p, e);
+    if (!c) { *ok = false; return false; }
+    *pp = c + 1;
+    const char *a = sup_ws(p + 1, c);
+    /* ( condição ) ou ( declaração ) */
+    if (a < c && (*a == '(' || sup_kw(a, c, "not") || (sup_kw(a, c, "selector") ))) { bool ok2 = true; bool r = sup_condition(a, c, &ok2); return ok2 && r; }
+    const char *colon = NULL;
+    int d = 0;
+    for (const char *q = a; q < c; q++) { if (*q == '(') d++; else if (*q == ')') d--; else if (*q == ':' && !d) { colon = q; break; } }
+    if (!colon) {
+        bool ok2 = true;
+        bool r = sup_condition(a, c, &ok2);
+        return ok2 && r;   /* <general-enclosed>: falso */
+    }
+    return css_supports_decl(a, (int)(colon - a), colon + 1, (int)(c - colon - 1));
+}
+static bool supports_cond(const char *p, const char *e) {
+    bool ok = true;
+    bool r = sup_condition(p, e, &ok);
+    return ok && r;
+}
+bool css_supports(const char *cond) { return cond && supports_cond(cond, cond + strlen(cond)); }
+
+/* ============================================================ @property (CSS Properties and Values API 1, 3) */
+static void preg_add(sheet_t *s, const char *name, int nl, const char *init, int il, bool inherits) {
+    if (s->npreg == s->cpreg) {
+        int nc = s->cpreg ? s->cpreg * 2 : 16;
+        struct preg *np = kmalloc(sizeof(struct preg) * (usize)nc);
+        if (!np) return;
+        if (s->preg) { memcpy(np, s->preg, sizeof(struct preg) * (usize)s->npreg); kfree(s->preg); }
+        s->preg = np;
+        s->cpreg = nc;
+    }
+    struct preg *r = &s->preg[s->npreg++];
+    r->name = arena_strndup(&s->a, name, nl);
+    r->init = init ? arena_strndup(&s->a, init, il) : NULL;
+    r->inherits = inherits;
+}
+
+static void property_rule(sheet_t *s, const char *ns, const char *ne, const char *b, const char *e) {
+    ns = skip_ws(ns, ne);
+    while (ne > ns && isspace(ne[-1])) ne--;
+    if (ne - ns < 3 || ns[0] != '-' || ns[1] != '-') return;
+    const char *syn = NULL, *ini = NULL;
+    int synl = 0, inil = 0, inh = -1;
+    /* descritores: syntax, inherits, initial-value */
+    const char *p = b;
+    while (p < e) {
+        p = skip_ws(p, e);
+        const char *c = p;
+        while (c < e && *c != ':' && *c != ';') c++;
+        if (c >= e || *c != ':') { while (p < e && *p != ';') p++; p++; continue; }
+        const char *k = p, *ke = c;
+        while (ke > k && isspace(ke[-1])) ke--;
+        const char *v = skip_ws(c + 1, e), *ve = v;
+        char q = 0;
+        int d = 0;
+        for (; ve < e; ve++) {
+            if (q) { if (*ve == q) q = 0; continue; }
+            if (*ve == '"' || *ve == '\'') q = *ve;
+            else if (*ve == '(') d++;
+            else if (*ve == ')') d--;
+            else if (*ve == ';' && !d) break;
+        }
+        p = ve < e ? ve + 1 : e;
+        while (ve > v && isspace(ve[-1])) ve--;
+        if (ke - k == 6 && !strncasecmp(k, "syntax", 6)) { syn = v; synl = (int)(ve - v); }
+        else if (ke - k == 8 && !strncasecmp(k, "inherits", 8)) inh = ve - v == 4 && !strncasecmp(v, "true", 4) ? 1 : ve - v == 5 && !strncasecmp(v, "false", 5) ? 0 : -2;
+        else if (ke - k == 13 && !strncasecmp(k, "initial-value", 13)) { ini = v; inil = (int)(ve - v); }
+    }
+    /* syntax e inherits são obrigatórios; initial-value também, a não ser com a sintaxe universal "*" */
+    if (!syn || inh < 0) return;
+    bool universal = synl >= 3 && (syn[0] == '"' || syn[0] == '\'') && syn[1] == '*' && syn[2] == syn[0];
+    if (!ini && !universal) return;
+    preg_add(s, ns, (int)(ne - ns), ini, inil, inh == 1);
 }
