@@ -260,7 +260,7 @@ static void deliver(id central, id obj, const char *sel, int nargs, id a1, id a2
     d->obj = ret(obj); d->sel = sel_registerName(sel); d->nargs = nargs;
     d->a1 = ret(a1); d->a2 = ret(a2); d->a3 = ret(a3); d->a4 = ret(a4);
     void *q = central ? central_queue(central) : 0;
-    if (!q || q == dispatch_get_main_queue()) dcall_run(d);
+    if (!q || q == dispatch_get_main_queue()) { cblink_t *sv = G; dcall_run(d); G = sv; }   /* o delegate pode mexer em outro enlace */
     else dispatch_async_f(q, d, dcall_run);
 }
 static id per_delegate(id p) { return p ? PER(p)->delegate : 0; }
@@ -853,7 +853,7 @@ static void cb_tick(id s, SEL c, id t) {
         if (!G->per) continue;
         gui_bt_link_t l;
         memset(&l, 0, sizeof l);
-        if (SYS3(GUI_DEVICE, DEV_BT_LINK, &l, G->li) < 0) l.state = 3;   /* o kernel não conhece mais o link */
+        if (SYS3(GUI_DEVICE, DEV_BT_LINK, &l, G->li) < 0) { l.state = 3; G->li = -1; }   /* o kernel não conhece mais o link */
         if (!G->link_up && l.state == 2) {
             G->link_up = YES;
             PER(G->per)->state = 2;
