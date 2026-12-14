@@ -50,10 +50,10 @@ extension FileDocument {
 /// Pergunta onde salvar. nil quando o usuário cancela (no mOS de hoje, sempre).
 @MainActor
 func _mosPerguntaOndeSalvar(nome: String?, tipo: UTType?) -> URL? {
-    let painel = NSSavePanel.savePanel()
+    let painel = NSSavePanel()
     painel.canCreateDirectories = true
     var n = nome ?? "Sem título"
-    if let ext = tipo?.preferredFilenameExtension, (n as NSString).pathExtension.isEmpty { n += "." + ext }
+    if let ext = tipo?.preferredFilenameExtension, !n.contains(".") { n += "." + ext }
     painel.nameFieldStringValue = n
     guard painel.runModal() == 1 /* NSModalResponseOK */ else { return nil }
     return painel.url
