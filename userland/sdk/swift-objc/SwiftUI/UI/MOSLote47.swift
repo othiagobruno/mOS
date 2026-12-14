@@ -48,3 +48,84 @@ extension TupleContent: AccessibilityRotorContent where repeat each Content: Acc
                                                                             inputs: inputs)
     }
 }
+
+// MARK: - _TaskModifier2 e _TaskValueModifier2
+// Os modificadores do .task do SDK do macOS 26.4 em diante (com nome e executor), que o código inlinable dos apps monta
+// direto. Repassam para o _TaskModifier e o _TaskValueModifier: o nome e o executor não mudam onde a tarefa roda no mOS.
+
+/// A ação @isolated(any) guardada para virar a @Sendable do _TaskModifier (ela roda no isolamento em que foi criada).
+struct _MOSAcaoIsolada: @unchecked Sendable {
+    let acao: @isolated(any) () async -> Void
+}
+
+@available(macOS 26.4, *)
+nonisolated public struct _TaskModifier2: ViewModifier {
+    let _prioridade: TaskPriority
+    let _acao: _MOSAcaoIsolada
+
+    @usableFromInline
+    nonisolated internal init(name: String, executorPreference taskExecutor: (any TaskExecutor)?, priority: TaskPriority,
+                              action: sending @escaping @isolated(any) () async -> Void) {
+        _prioridade = priority
+        _acao = _MOSAcaoIsolada(acao: action)
+    }
+
+    var _mosAux: _TaskModifier {
+        let a = _acao
+        return _TaskModifier(priority: _prioridade, action: { await a.acao() })
+    }
+
+    public static func _makeView(modifier: _GraphValue<_TaskModifier2>, inputs: _ViewInputs,
+                                 body: @escaping (_Graph, _ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
+        _TaskModifier._makeView(modifier: modifier[\._mosAux], inputs: inputs, body: body)
+    }
+
+    public static func _makeViewList(modifier: _GraphValue<_TaskModifier2>, inputs: _ViewListInputs,
+                                     body: @escaping (_Graph, _ViewListInputs) -> _ViewListOutputs) -> _ViewListOutputs {
+        _TaskModifier._makeViewList(modifier: modifier[\._mosAux], inputs: inputs, body: body)
+    }
+
+    public static func _viewListCount(inputs: _ViewListCountInputs,
+                                      body: (_ViewListCountInputs) -> Int?) -> Int? {
+        _TaskModifier._viewListCount(inputs: inputs, body: body)
+    }
+
+    public typealias Body = Never
+}
+
+@available(macOS 26.4, *)
+nonisolated public struct _TaskValueModifier2<Value>: ViewModifier where Value: Equatable {
+    let _id: Value
+    let _prioridade: TaskPriority
+    let _acao: _MOSAcaoIsolada
+
+    @usableFromInline
+    nonisolated internal init(id: Value, name: String, executorPreference taskExecutor: (any TaskExecutor)?,
+                              priority: TaskPriority, action: sending @escaping @isolated(any) () async -> Void) {
+        _id = id
+        _prioridade = priority
+        _acao = _MOSAcaoIsolada(acao: action)
+    }
+
+    var _mosAux: _TaskValueModifier<Value> {
+        let a = _acao
+        return _TaskValueModifier(value: _id, priority: _prioridade, action: { await a.acao() })
+    }
+
+    public static func _makeView(modifier: _GraphValue<_TaskValueModifier2<Value>>, inputs: _ViewInputs,
+                                 body: @escaping (_Graph, _ViewInputs) -> _ViewOutputs) -> _ViewOutputs {
+        _TaskValueModifier<Value>._makeView(modifier: modifier[\._mosAux], inputs: inputs, body: body)
+    }
+
+    public static func _makeViewList(modifier: _GraphValue<_TaskValueModifier2<Value>>, inputs: _ViewListInputs,
+                                     body: @escaping (_Graph, _ViewListInputs) -> _ViewListOutputs) -> _ViewListOutputs {
+        _TaskValueModifier<Value>._makeViewList(modifier: modifier[\._mosAux], inputs: inputs, body: body)
+    }
+
+    public static func _viewListCount(inputs: _ViewListCountInputs,
+                                      body: (_ViewListCountInputs) -> Int?) -> Int? {
+        _TaskValueModifier<Value>._viewListCount(inputs: inputs, body: body)
+    }
+
+    public typealias Body = Never
+}

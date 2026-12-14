@@ -660,6 +660,11 @@ UI_PATCHES = [
     public static var content: SearchSuggestionsPlacement { .init(role: .content) }
     public static func == (a: SearchSuggestionsPlacement, b: SearchSuggestionsPlacement) -> Bool { a.role == b.role }
 '''),
+    # o InterfaceIdiom é struct pública do SwiftUI no SDK (.mac, .pad... e EnvironmentValues.interfaceIdiom, no UI);
+    # o do OpenSwiftUICore é um package protocol (…14InterfaceIdiomP, não colide). No fonte, o nome sem módulo passaria
+    # a ser a struct
+    ('View/Label/LabelStyle.swift', 'where S: LabelStyle, I: InterfaceIdiom {',
+     'where S: LabelStyle, I: OpenSwiftUICore.InterfaceIdiom {'),
     # no SDK o SceneBuilder é struct; enum muda o nome mangled (…12SceneBuilderO… em vez de …V…) e o
     # SceneBuilder.buildBlock que os apps chamam não acha o símbolo
     ('App/Scene/SceneBuilder.swift', 'public enum SceneBuilder {', 'public struct SceneBuilder {'),
