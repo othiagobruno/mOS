@@ -396,6 +396,23 @@ let isa1 = medir(200, 100) {
 }["isa"]
 check(isa0 != nil && isa0 == isa1, "ignoresSafeArea(alignment:) põe o conteúdo no mesmo quadro: \(desc(isa0)) \(desc(isa1))")
 
+// ArrangementView: no estilo automático (split) a principal fica à esquerda da secundária; no .overlay, uma sobre a outra
+if #available(macOS 26.0, *) {
+    m = medir(200, 100) {
+        ArrangementView(primary: { Color.red.frame(width: 10, height: 10).background(Sonda(id: "ar1")) },
+                        secondary: { Color.blue.frame(width: 10, height: 10).background(Sonda(id: "ar2")) })
+    }
+    check((m["ar1"]?.maxX ?? 99) <= (m["ar2"]?.minX ?? 0),
+          "ArrangementView põe a principal à esquerda da secundária: \(desc(m["ar1"])) \(desc(m["ar2"]))")
+    m = medir(200, 100) {
+        ArrangementView(primary: { Color.red.frame(width: 10, height: 10).background(Sonda(id: "ao1")) },
+                        secondary: { Color.blue.frame(width: 10, height: 10).background(Sonda(id: "ao2")) })
+            .arrangementViewStyle(.overlay)
+    }
+    check(m["ao1"] != nil && m["ao1"] == m["ao2"],
+          "arrangementViewStyle(.overlay) põe uma sobre a outra: \(desc(m["ao1"])) \(desc(m["ao2"]))")
+}
+
 // NavigationSplitView: barra lateral à esquerda, detalhe ocupando o resto
 m = medir(600, 300) {
     NavigationSplitView { Color.clear.background(Sonda(id: "lateral")) } detail: { Color.clear.background(Sonda(id: "detalhe")) }
