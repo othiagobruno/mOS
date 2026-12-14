@@ -37,6 +37,52 @@ O caminho que importa é o do **Linux** (`tools/build.sh`, o que o `build-final.
 - [ ] 6 UIKit Catalyst completo
 - [ ] 7 Apps e build final
 
+## SwiftUI: a métrica da API pública e os lotes 14 e 15 (14 dez., na main)
+
+O `.tbd` do SDK mistura a API pública com a implementação interna do SwiftUI da Apple. O
+`tools/swiftui-api-publica.py` mede só a pública:
+1. compila o `.swiftinterface` do SDK;
+2. gera o tbd do módulo, ou seja, os símbolos que as declarações públicas produzem;
+3. fica com os que o `.tbd` do SDK também tem;
+4. compara com a export trie do dylib do mOS.
+
+O cache fica em `build/cache/swiftui-api-publica/<sdk>`. Precisa do Xcode.
+
+| Framework | API pública presente | `.tbd` inteiro |
+|---|---:|---:|
+| SwiftUI | 8514 / 12036 (70,7%) | 9921 / 21337 (46,5%) |
+| SwiftUICore | 10040 / 11289 (88,9%) | 26836 / 46072 (58,2%) |
+| Total | 18554 / 23325 (79,5%) | |
+
+O total do `.tbd` passa de 67 mil nomes, mas a API pública tem 23325: cerca de 44 mil nomes são internos da Apple.
+O alvo de 100% é a coluna da API pública. Medido no macOS, sobre o build de `build/frentes/swiftui`, compilado em
+x86_64 e arm64 (rc=0). Nada disto rodou na VM.
+
+**Lote 14** (`Core/MOSLote14Core.swift`): os modificadores de `View` que ficam no SwiftUICore.
+- `ignoresSafeArea(_:edges:alignment:)` repassa para o `ignoresSafeArea(_:edges:)` que já existe.
+- `controlSize` com faixa põe no ambiente o tamanho mais próximo que está dentro da faixa. Para isso, `ControlSize`
+  ganhou o `Comparable` do SDK.
+- `_onBindingChange` chama a ação quando o valor do Binding muda.
+- Os de vidro, hover, arranjos de split e de sobreposição, dobradiça e recentralização do mundo devolvem a view.
+  - Os `hoverEffect` com `CustomHoverEffect` ficam indisponíveis no macOS, como no SDK.
+
+**Lote 15** (`UI/MOSLote15.swift`): 33 propriedades de `EnvironmentValues`.
+- As que têm setter no SDK guardam o valor numa chave de ambiente. São as de indicador e de quique da rolagem,
+  alinhamento do título, afinidade da seleção, teclado na rolagem e as de cena e janela.
+  - O ScrollView ainda não lê o indicador nem o quique.
+- As só de leitura devolvem o valor do macOS: `supportsMultipleWindows` é true, as de abas são false e as de lápis
+  são `.ignore`.
+- Ficaram de fora:
+  - `openDocument`: o init do `OpenDocumentAction` é do MainActor, e o módulo compila sem `_Concurrency`.
+  - `labelIconToTitleSpacing`: já existe interno no upstream, e torná-lo público esbarra num import interno.
+
+**Em aberto:** as witness tables (WP) de conformidades a protocolos do SwiftUICore, como `AppStorage:
+DynamicProperty`.
+- Sem o `@_originallyDefinedIn` que a Apple usa, o IRGen trata a conformidade como resiliente e só emite o descritor
+  (Mc).
+- A opção `-enable-fragile-resilient-protocol-witnesses` existe no fonte do Swift, mas o swift-frontend 6.4.2 do build
+  não a aceita.
+
 ## SwiftUI: lote 13 e o que falta do SDK inteiro (14 dez., na main)
 
 Medido na export trie contra os `.tbd` do MacOSX.sdk. O build foi no macOS, com rc=0 em x86_64 (`--from UI`) e em
