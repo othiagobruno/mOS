@@ -468,12 +468,17 @@ extension MLDecisionTreeRegressor.ModelParameters {
         case split(strategy: MLSplitStrategy)
         @available(macOS 13.0, iOS 16.0, tvOS 16.0, *)
         case dataFrame(DataFrame)
+        @available(macOS, introduced: 11.0, deprecated: 14.0)
+        @available(iOS, introduced: 15.0, deprecated: 17.0)
+        @available(tvOS, introduced: 16.0, deprecated: 17.0)
+        case table(MLDataTable)
         case none
 
         internal var _mode: _CMLValidation {
             switch self {
             case .split(let s): return .split(s)
             case .dataFrame(let d): return .frame(d)
+            case .table(let t): return .frame(t._dataFrame)
             case .none: return .none
             }
         }
@@ -583,12 +588,17 @@ extension MLRandomForestRegressor.ModelParameters {
         case split(strategy: MLSplitStrategy)
         @available(macOS 13.0, iOS 16.0, tvOS 16.0, *)
         case dataFrame(DataFrame)
+        @available(macOS, introduced: 11.0, deprecated: 14.0)
+        @available(iOS, introduced: 15.0, deprecated: 17.0)
+        @available(tvOS, introduced: 16.0, deprecated: 17.0)
+        case table(MLDataTable)
         case none
 
         internal var _mode: _CMLValidation {
             switch self {
             case .split(let s): return .split(s)
             case .dataFrame(let d): return .frame(d)
+            case .table(let t): return .frame(t._dataFrame)
             case .none: return .none
             }
         }
@@ -703,12 +713,17 @@ extension MLBoostedTreeRegressor.ModelParameters {
         case split(strategy: MLSplitStrategy)
         @available(macOS 13.0, iOS 16.0, tvOS 16.0, *)
         case dataFrame(DataFrame)
+        @available(macOS, introduced: 11.0, deprecated: 14.0)
+        @available(iOS, introduced: 15.0, deprecated: 17.0)
+        @available(tvOS, introduced: 16.0, deprecated: 17.0)
+        case table(MLDataTable)
         case none
 
         internal var _mode: _CMLValidation {
             switch self {
             case .split(let s): return .split(s)
             case .dataFrame(let d): return .frame(d)
+            case .table(let t): return .frame(t._dataFrame)
             case .none: return .none
             }
         }
@@ -815,12 +830,17 @@ extension MLDecisionTreeClassifier.ModelParameters {
         case split(strategy: MLSplitStrategy)
         @available(macOS 12.0, iOS 15.0, tvOS 16.0, *)
         case dataFrame(DataFrame)
+        @available(macOS, introduced: 11.0, deprecated: 14.0)
+        @available(iOS, introduced: 15.0, deprecated: 17.0)
+        @available(tvOS, introduced: 16.0, deprecated: 17.0)
+        case table(MLDataTable)
         case none
 
         internal var _mode: _CMLValidation {
             switch self {
             case .split(let s): return .split(s)
             case .dataFrame(let d): return .frame(d)
+            case .table(let t): return .frame(t._dataFrame)
             case .none: return .none
             }
         }
@@ -930,12 +950,17 @@ extension MLRandomForestClassifier.ModelParameters {
         case split(strategy: MLSplitStrategy)
         @available(macOS 12.0, iOS 15.0, tvOS 16.0, *)
         case dataFrame(DataFrame)
+        @available(macOS, introduced: 11.0, deprecated: 14.0)
+        @available(iOS, introduced: 15.0, deprecated: 17.0)
+        @available(tvOS, introduced: 16.0, deprecated: 17.0)
+        case table(MLDataTable)
         case none
 
         internal var _mode: _CMLValidation {
             switch self {
             case .split(let s): return .split(s)
             case .dataFrame(let d): return .frame(d)
+            case .table(let t): return .frame(t._dataFrame)
             case .none: return .none
             }
         }
@@ -1051,12 +1076,17 @@ extension MLBoostedTreeClassifier.ModelParameters {
         case split(strategy: MLSplitStrategy)
         @available(macOS 12.0, iOS 15.0, tvOS 16.0, *)
         case dataFrame(DataFrame)
+        @available(macOS, introduced: 11.0, deprecated: 14.0)
+        @available(iOS, introduced: 15.0, deprecated: 17.0)
+        @available(tvOS, introduced: 16.0, deprecated: 17.0)
+        case table(MLDataTable)
         case none
 
         internal var _mode: _CMLValidation {
             switch self {
             case .split(let s): return .split(s)
             case .dataFrame(let d): return .frame(d)
+            case .table(let t): return .frame(t._dataFrame)
             case .none: return .none
             }
         }

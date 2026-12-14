@@ -1,0 +1,7 @@
+// mOS — módulo clang subjacente do overlay Swift do CreateML (../*.swift): só o tipo das chaves do userInfo do
+// Progress (ProgressUserInfoKey), que o Foundation do mOS ainda não declara e que as chaves do MLProgress usam.
+// tools/build-swift-overlays-sdk.sh passa esta pasta com -I e -import-underlying-module.
+module CreateML [system] [extern_c] {
+    header "CreateML_mos.h"
+    export *
+}

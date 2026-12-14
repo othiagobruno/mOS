@@ -250,6 +250,13 @@ if tem_foundation && [ -f "$dest/libswiftFoundation.dylib" ]; then
         build_mod CoreTelephony -- -- "${f[@]}" &&
             link_fw CoreTelephony "$out/CoreTelephony.o" "$dest/libswiftFoundation.dylib"
     fi
+    # CoreML: MLTensor com as operações na CPU, MLShapedArray, MLComputePlan/MLComputeDevice e o MLModel async sobre
+    # as classes do libSystem (coreml*.c)
+    if want CoreML; then
+        mapfile -t f < <(swift_of CoreML)
+        build_mod CoreML -- -import-underlying-module -- "${f[@]}" &&
+            link_fw CoreML "$out/CoreML.o" "$dest/libswiftFoundation.dylib"
+    fi
     # TabularData: DataFrame, colunas, agrupamento, joins, CSV e JSON (leitura e escrita); Combine pelo
     # TopLevelDecoder/TopLevelEncoder
     if want TabularData; then
@@ -263,15 +270,18 @@ if tem_foundation && [ -f "$dest/libswiftFoundation.dylib" ]; then
     # gradiente) sobre o TabularData; depois dele
     if want CreateML && [ -e "$out/TabularData.dylib" ]; then
         mapfile -t f < <(swift_of CreateML)
-        build_mod CreateML -- -- "${f[@]}" &&
-            link_fw CreateML "$out/CreateML.o" "$out/TabularData.dylib" "$dest/libswiftFoundation.dylib"
+        cr=("$out/TabularData.dylib")
+        [ -e "$out/CoreML.dylib" ] && cr+=("$out/CoreML.dylib")
+        [ -e "$out/Combine.dylib" ] && cr+=("$out/Combine.dylib")
+        build_mod CreateML -- -import-underlying-module -- "${f[@]}" &&
+            link_fw CreateML "$out/CreateML.o" "${cr[@]}" "$dest/libswiftFoundation.dylib" "$dest/libswiftCoreGraphics.dylib"
     fi
     # CreateMLComponents: transformadores, estimadores e pipelines (escaladores, codificadores, imputadores, árvores
     # reforçadas, aumento de dados, poses e métricas de detecção) na CPU sobre o TabularData
-    if want CreateMLComponents && [ -e "$out/TabularData.dylib" ]; then
+    if want CreateMLComponents && [ -e "$out/TabularData.dylib" ] && [ -e "$out/CoreML.dylib" ]; then
         mapfile -t f < <(swift_of CreateMLComponents)
         build_mod CreateMLComponents -- -- "${f[@]}" &&
-            link_fw CreateMLComponents "$out/CreateMLComponents.o" "$out/TabularData.dylib" "$dest/libswiftFoundation.dylib" \
+            link_fw CreateMLComponents "$out/CreateMLComponents.o" "$out/TabularData.dylib" "$out/CoreML.dylib" "$dest/libswiftFoundation.dylib" \
                 "$dest/libswiftUniformTypeIdentifiers.dylib" "$dest/libswiftCoreGraphics.dylib"
     fi
     # SoundAnalysis: SNTimeDurationConstraint
@@ -440,13 +450,6 @@ if tem_foundation && [ -f "$dest/libswiftFoundation.dylib" ]; then
         build_mod USDKit -- -Xcc -D__CLANG_TGMATH_H -- "${f[@]}" &&
             link_fw USDKit "$out/USDKit.o" "$dest/libswiftFoundation.dylib" "$dest/libswiftSystem.dylib" \
                 "$dest/libswiftUniformTypeIdentifiers.dylib" "$dest/libswiftSpatial.dylib" "$dest/libswiftsimd.dylib"
-    fi
-    # CoreML: MLTensor com as operações na CPU, MLShapedArray, MLComputePlan/MLComputeDevice e o MLModel async sobre
-    # as classes do libSystem (coreml*.c)
-    if want CoreML; then
-        mapfile -t f < <(swift_of CoreML)
-        build_mod CoreML -- -import-underlying-module -- "${f[@]}" &&
-            link_fw CoreML "$out/CoreML.o" "$dest/libswiftFoundation.dylib"
     fi
     # AVFAudio: AVReadOnlyAudioPCMBuffer, os ChannelData com Span e as extensões Swift de arquivo, tap e nós
     if want AVFAudio; then

@@ -588,23 +588,23 @@ extension AnnotatedFiles: Sendable {}
 // MARK: - configurações
 
 public struct FullyConnectedNetworkConfiguration: Hashable, Codable, Sendable {
-    public var hiddenUnitCounts: [Int] = []
-    public var learningRate: Float = 0.01
-    public var maximumIterations: Int = 100
-    public var dropoutProbability: Float = 0
-    public var batchSize: Int = 32
-    public var earlyStoppingTolerance: Double = 0.001
-    public var earlyStopIterationCount: Int = 5
-    public var randomSeed: Int = 42
+    public var hiddenUnitCounts: [Int] = [100]
+    public var learningRate: Float = 0.001
+    public var maximumIterations: Int = 1000
+    public var dropoutProbability: Float = 0.2
+    public var batchSize: Int = 16
+    public var earlyStoppingTolerance: Double = 0.01
+    public var earlyStopIterationCount: Int = 10
+    public var randomSeed: Int = 0
     public init() {}
 }
 
 public struct MultivariateLinearRegressorConfiguration: Hashable, Codable, Sendable {
     public var batchSize: Int = 32
-    public var maximumIterationCount: Int = 100
-    public var earlyStoppingTolerance: Float = 0.001
+    public var maximumIterationCount: Int = 25
+    public var earlyStoppingTolerance: Float = 0.01
     public var earlyStoppingIterationCount: Int = 5
-    public var learningRate: Float = 0.01
+    public var learningRate: Float = 0.005
     public var randomSeed: Int?
     public init() {}
 }
@@ -613,10 +613,10 @@ public struct LinearTimeSeriesForecasterConfiguration: Hashable, Codable, Sendab
     public var inputWindowSize: Int
     public var forecastWindowSize: Int
     public var batchSize: Int = 32
-    public var maximumIterationCount: Int = 100
-    public var earlyStoppingTolerance: Float = 0.001
+    public var maximumIterationCount: Int = 25
+    public var earlyStoppingTolerance: Float = 0.01
     public var earlyStoppingIterationCount: Int = 5
-    public var learningRate: Float = 0.01
+    public var learningRate: Float = 0.005
     public var randomSeed: Int?
     public init(inputWindowSize: Int, forecastWindowSize: Int) {
         self.inputWindowSize = inputWindowSize
@@ -625,13 +625,13 @@ public struct LinearTimeSeriesForecasterConfiguration: Hashable, Codable, Sendab
 }
 
 public struct TimeSeriesClassifierConfiguration: Hashable, Codable, Sendable {
-    public var minimumSequenceLength: Int = 1
+    public var minimumSequenceLength: Int = 100
     public var maximumSequenceLength: Int = 1000
     public var batchSize: Int = 32
-    public var maximumIterationCount: Int = 100
-    public var earlyStoppingTolerance: Float = 0.001
+    public var maximumIterationCount: Int = 25
+    public var earlyStoppingTolerance: Float = 0.01
     public var earlyStoppingIterationCount: Int = 5
-    public var learningRate: Float = 0.01
+    public var learningRate: Float = 0.005
     public var randomSeed: Int?
     public init() {}
 }
