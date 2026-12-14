@@ -11,9 +11,9 @@
  * próprio CFData do certificado (objc_setAssociatedObject, retido) e é solto junto com ele.
  *
  * Diferenças medidas contra o comportamento documentado:
- *  - o conteúdo "normalizado" do nome (GetNormalizedIssuerContent/SubjectContent, Copy*SHA*Digest do emissor) é o
- *    conteúdo DER do Name sem a normalização de maiúsculas/espaços do macOS (a mesma escolha que seccert.c já faz em
- *    SecCertificateCopyNormalizedIssuerSequence);
+ *  - GetNormalizedIssuerContent/SubjectContent são o conteúdo do Name normalizado de seccert.c (PrintableString em
+ *    maiúsculas, espaços compactados); CopyIssuerSHA1/SHA256Digest são o hash do emissor como está, com o cabeçalho
+ *    do SEQUENCE (medido no macOS 26, tools/secnormtest.sh);
  *  - os algoritmos de assinatura reconhecidos são os de PKCS#1 (MD2, MD4, MD5, SHA-1, SHA-2) e de ECDSA (SHA-1, SHA-2).
  */
 #define MOS_HOST_TEST 1
@@ -372,14 +372,8 @@ static int name_content(const u8 *name, u32 nl, const u8 **c, u32 *cn) {
     *cn = (u32)(in.end - in.p);
     return 1;
 }
-id_ SecCertificateCopyIssuerSHA1Digest(id_ cert) {
-    x509_cert_t x; const u8 *c; u32 n;
-    return parse_x(cert, &x) && name_content(x.issuer, x.issuer_len, &c, &n) ? sha1_data(c, n) : 0;
-}
-id_ SecCertificateCopyIssuerSHA256Digest(id_ cert) {
-    x509_cert_t x; const u8 *c; u32 n;
-    return parse_x(cert, &x) && name_content(x.issuer, x.issuer_len, &c, &n) ? sha256_data(c, n) : 0;
-}
+id_ SecCertificateCopyIssuerSHA1Digest(id_ cert) { x509_cert_t x; return parse_x(cert, &x) ? sha1_data(x.issuer, x.issuer_len) : 0; }
+id_ SecCertificateCopyIssuerSHA256Digest(id_ cert) { x509_cert_t x; return parse_x(cert, &x) ? sha256_data(x.issuer, x.issuer_len) : 0; }
 id_ SecCertificateCopySubjectPublicKeyInfoSHA1Digest(id_ cert) { x509_cert_t x; return parse_x(cert, &x) ? sha1_data(x.spki, x.spki_len) : 0; }
 id_ SecCertificateCopySubjectPublicKeyInfoSHA256Digest(id_ cert) { x509_cert_t x; return parse_x(cert, &x) ? sha256_data(x.spki, x.spki_len) : 0; }
 /* a chave pública "pura": o conteúdo do BIT STRING subjectPublicKey sem o byte de bits não usados */
@@ -403,17 +397,28 @@ id_ SecCertificateCopyPublicKeySHA1DigestFromCertificateData(void *alloc, id_ de
 id_ SecCertificateCopyIssuerSequence(id_ cert) { x509_cert_t x; return parse_x(cert, &x) ? cx_data_new(x.issuer, x.issuer_len) : 0; }
 id_ SecCertificateCopySubjectSequence(id_ cert) { x509_cert_t x; return parse_x(cert, &x) ? cx_data_new(x.subject, x.subject_len) : 0; }
 static const char k_niss, k_nsub, k_ski, k_aki, k_caiss, k_ocsp, k_crldp;
+id_ SecCertificateCopyNormalizedIssuerSequence(id_ cert);
+id_ SecCertificateCopyNormalizedSubjectSequence(id_ cert);
+/* o conteúdo (sem o cabeçalho do SEQUENCE) da sequência normalizada */
+static id_ norm_content(id_ seq) {
+    const u8 *c; u32 n;
+    id_ r = seq && name_content(CFDataGetBytePtr(seq), (u32)CFDataGetLength(seq), &c, &n) ? cx_data_new(c, n) : 0;
+    if (seq) CFRelease(seq);
+    return r;
+}
 id_ SecCertificateGetNormalizedIssuerContent(id_ cert) {
-    x509_cert_t x; const u8 *c; u32 n;
-    if (!parse_x(cert, &x) || !name_content(x.issuer, x.issuer_len, &c, &n)) return 0;
+    x509_cert_t x;
+    if (!parse_x(cert, &x)) return 0;
     CACHED(cert, &k_niss);
-    return keep(cert, &k_niss, cx_data_new(c, n));
+    id_ d = norm_content(SecCertificateCopyNormalizedIssuerSequence(cert));
+    return d ? keep(cert, &k_niss, d) : 0;
 }
 id_ SecCertificateGetNormalizedSubjectContent(id_ cert) {
-    x509_cert_t x; const u8 *c; u32 n;
-    if (!parse_x(cert, &x) || !name_content(x.subject, x.subject_len, &c, &n)) return 0;
+    x509_cert_t x;
+    if (!parse_x(cert, &x)) return 0;
     CACHED(cert, &k_nsub);
-    return keep(cert, &k_nsub, cx_data_new(c, n));
+    id_ d = norm_content(SecCertificateCopyNormalizedSubjectSequence(cert));
+    return d ? keep(cert, &k_nsub, d) : 0;
 }
 id_ SecCertificateCopySerialNumber_ios(id_ cert) { return SecCertificateCopySerialNumberData(cert, 0); }
 id_ SecCertificateCopyPublicKey_ios(id_ cert) { return SecCertificateCopyKey(cert); }

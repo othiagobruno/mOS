@@ -2719,21 +2719,13 @@ OSStatus SecCertificateCreateFromData(const cssm_data_t *data, u32 type, u32 enc
     CFRelease(d);
     return *cert ? errSecSuccess : errSecParam;
 }
-/* conteúdo do nome sem o SEQUENCE de fora (o "normalized content" da API) */
 id_ SecCertificateCopyNormalizedIssuerSequence(id_ cert);
 id_ SecCertificateCopyNormalizedSubjectSequence(id_ cert);
-static id_ der_inner(id_ seq) {
-    if (!seq) return 0;
-    const u8 *b = CFDataGetBytePtr(seq);
-    long n = CFDataGetLength(seq), h = 2;
-    if (n < 2 || b[0] != 0x30) { CFRelease(seq); return 0; }
-    if (b[1] & 0x80) h = 2 + (b[1] & 0x7f);
-    id_ r = h <= n ? cx_data_new(b + h, (u64)(n - h)) : 0;
-    CFRelease(seq);
-    return r;
-}
-id_ SecCertificateCopyNormalizedIssuerContent(id_ cert, id_ *err) { if (err) *err = 0; return der_inner(SecCertificateCopyNormalizedIssuerSequence(cert)); }
-id_ SecCertificateCopyNormalizedSubjectContent(id_ cert, id_ *err) { if (err) *err = 0; return der_inner(SecCertificateCopyNormalizedSubjectSequence(cert)); }
+id_ SecCertificateCopySubjectContent(id_ cert, id_ *err);
+id_ SecCertificateCopyIssuerContent(id_ cert, id_ *err);
+/* medido no macOS 26: o "Content" público devolve a mesma sequência normalizada, com o cabeçalho */
+id_ SecCertificateCopyNormalizedIssuerContent(id_ cert, id_ *err) { if (err) *err = 0; return SecCertificateCopyNormalizedIssuerSequence(cert); }
+id_ SecCertificateCopyNormalizedSubjectContent(id_ cert, id_ *err) { if (err) *err = 0; return SecCertificateCopyNormalizedSubjectSequence(cert); }
 
 /* SecCertificateGetSubject: CSSM_X509_NAME { RDNs { pares { CSSM_OID tipo, u8 valueType (tag ASN.1), CSSM_DATA } } }.
  * A estrutura aponta para dentro de uma cópia do DER e vale enquanto o certificado viver (até 32 nomes em uso). */
@@ -2801,7 +2793,7 @@ OSStatus SecCertificateGetSubject(id_ cert, const void **name) {
     if (!cert || !name) return errSecParam;
     *name = 0;
     for (int i = 0; i < 32; i++) if (g_names[i].cert == cert && g_names[i].name) { *name = g_names[i].name; return errSecSuccess; }
-    id_ seq = SecCertificateCopyNormalizedSubjectSequence(cert);
+    id_ seq = SecCertificateCopySubjectContent(cert, 0);           /* o nome como está, não o normalizado */
     if (!seq) return errSecParam;
     x509_name_t *nm = parse_name(CFDataGetBytePtr(seq), CFDataGetLength(seq));
     CFRelease(seq);
@@ -2819,7 +2811,7 @@ OSStatus SecCertificateGetIssuer(id_ cert, const void **issuer) {
     if (!cert || !issuer) return errSecParam;
     *issuer = 0;
     for (int i = 0; i < 32; i++) if (g_issuers[i].cert == cert && g_issuers[i].name) { *issuer = g_issuers[i].name; return errSecSuccess; }
-    id_ seq = SecCertificateCopyNormalizedIssuerSequence(cert);
+    id_ seq = SecCertificateCopyIssuerContent(cert, 0);
     if (!seq) return errSecParam;
     x509_name_t *nm = parse_name(CFDataGetBytePtr(seq), CFDataGetLength(seq));
     CFRelease(seq);

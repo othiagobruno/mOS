@@ -326,6 +326,56 @@ static void dw_len(sk_buf *s, usize n) {
     while (k) sb_put(s, &t[--k], 1);
 }
 static void dw_tlv(sk_buf *s, u8 tag, const void *v, usize n) { sb_put(s, &tag, 1); dw_len(s, n); sb_put(s, v, n); }
+/* Name normalizado, como o SecCertificateCopyNormalized{Issuer,Subject}Sequence do macOS (medido no macOS 26): o
+ * PrintableString perde os espaços das pontas, as sequências de espaços viram um só e as letras ficam maiúsculas; os
+ * outros tipos de texto (UTF8String, IA5String...) ficam como estão. Os comprimentos são refeitos em DER. 0 = ok. */
+static int sc_name_normalize(const u8 *name, usize n, sk_buf *out) {
+    be_rd r = {name, name + n};
+    const u8 *v;
+    usize vn;
+    if (be_expect(&r, 0x30, &v, &vn)) return -1;
+    sk_buf seq = {0};
+    be_rd sets = {v, v + vn};
+    while (sets.p < sets.end) {
+        const u8 *sv;
+        usize sn;
+        if (be_expect(&sets, 0x31, &sv, &sn)) { free(seq.b); return -1; }
+        sk_buf set = {0};
+        be_rd cur = {sv, sv + sn};
+        while (cur.p < cur.end) {
+            const u8 *av, *ov, *xv;
+            usize an, on, xn;
+            u8 tag;
+            if (be_expect(&cur, 0x30, &av, &an)) { free(set.b); free(seq.b); return -1; }
+            be_rd a = {av, av + an};
+            if (be_expect(&a, 0x06, &ov, &on) || be_get(&a, &tag, &xv, &xn, 0)) { free(set.b); free(seq.b); return -1; }
+            sk_buf atv = {0};
+            dw_tlv(&atv, 0x06, ov, on);
+            if (tag == 0x13) {
+                u8 *t = malloc(xn ? xn : 1);
+                usize k = 0;
+                if (!t) atv.err = 1;
+                for (usize i = 0; t && i < xn; i++) {
+                    u8 c = xv[i];
+                    if (c == ' ') { if (k && t[k - 1] != ' ') t[k++] = ' '; continue; }
+                    t[k++] = c >= 'a' && c <= 'z' ? (u8)(c - 32) : c;
+                }
+                while (k && t && t[k - 1] == ' ') k--;
+                if (t) dw_tlv(&atv, 0x13, t, k);
+                free(t);
+            } else dw_tlv(&atv, tag, xv, xn);
+            if (atv.err) set.err = 1;
+            else dw_tlv(&set, 0x30, atv.b, atv.n);
+            free(atv.b);
+        }
+        if (set.err) seq.err = 1;
+        else dw_tlv(&seq, 0x31, set.b ? set.b : (u8 *)"", set.n);
+        free(set.b);
+    }
+    if (!seq.err) dw_tlv(out, 0x30, seq.b ? seq.b : (u8 *)"", seq.n);
+    free(seq.b);
+    return seq.err || out->err ? -1 : 0;
+}
 /* X9.63 (04||X||Y||K) -> ECPrivateKey SEC1 com a curva e a pública */
 static int sc_x963_to_sec1(const u8 *x, u32 n, u8 **out, u32 *on) {
     static const u8 p256[] = {0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07}, p384[] = {0x2b, 0x81, 0x04, 0x00, 0x22},

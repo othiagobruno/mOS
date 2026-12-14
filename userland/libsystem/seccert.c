@@ -143,11 +143,18 @@ id_ SecCertificateCopySerialNumberData(id_ cert, id_ *err) {
     return cx_data_new(x.serial, x.serial_len);
 }
 id_ SecCertificateCopySerialNumber(id_ cert, id_ *err) { return SecCertificateCopySerialNumberData(cert, err); }
-/* Sequência "normalizada": o Name em DER. O macOS normaliza maiúsculas e espaços; aqui o DER vem como está. */
-id_ SecCertificateCopyNormalizedIssuerSequence(id_ cert) { x509_cert_t x; return parse_cert(cert, &x) ? 0 : cx_data_new(x.issuer, x.issuer_len); }
-id_ SecCertificateCopyNormalizedSubjectSequence(id_ cert) { x509_cert_t x; return parse_cert(cert, &x) ? 0 : cx_data_new(x.subject, x.subject_len); }
-id_ SecCertificateCopyIssuerContent(id_ cert, id_ *err) { if (err) *err = 0; return SecCertificateCopyNormalizedIssuerSequence(cert); }
-id_ SecCertificateCopySubjectContent(id_ cert, id_ *err) { if (err) *err = 0; return SecCertificateCopyNormalizedSubjectSequence(cert); }
+/* Sequência normalizada: o Name em DER com o PrintableString em maiúsculas e os espaços compactados
+ * (sc_name_normalize); o conteúdo (CopyIssuerContent/SubjectContent) é o Name como está no certificado. */
+static id_ sc_norm_name(const u8 *name, u32 n) {
+    sk_buf o = {0};
+    id_ r = sc_name_normalize(name, n, &o) ? 0 : cx_data_new(o.b, o.n);
+    free(o.b);
+    return r;
+}
+id_ SecCertificateCopyNormalizedIssuerSequence(id_ cert) { x509_cert_t x; return parse_cert(cert, &x) ? 0 : sc_norm_name(x.issuer, x.issuer_len); }
+id_ SecCertificateCopyNormalizedSubjectSequence(id_ cert) { x509_cert_t x; return parse_cert(cert, &x) ? 0 : sc_norm_name(x.subject, x.subject_len); }
+id_ SecCertificateCopyIssuerContent(id_ cert, id_ *err) { x509_cert_t x; if (err) *err = 0; return parse_cert(cert, &x) ? 0 : cx_data_new(x.issuer, x.issuer_len); }
+id_ SecCertificateCopySubjectContent(id_ cert, id_ *err) { x509_cert_t x; if (err) *err = 0; return parse_cert(cert, &x) ? 0 : cx_data_new(x.subject, x.subject_len); }
 id_ SecCertificateCopyNotValidBeforeDate(id_ cert) { x509_cert_t x; return parse_cert(cert, &x) ? 0 : CFDateCreate(0, sc_abs_time(x.not_before)); }
 id_ SecCertificateCopyNotValidAfterDate(id_ cert) { x509_cert_t x; return parse_cert(cert, &x) ? 0 : CFDateCreate(0, sc_abs_time(x.not_after)); }
 double SecCertificateNotValidBefore(id_ cert) { x509_cert_t x; return parse_cert(cert, &x) ? 0 : sc_abs_time(x.not_before); }

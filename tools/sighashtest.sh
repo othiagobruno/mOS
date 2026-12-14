@@ -1,6 +1,7 @@
 #!/bin/bash
 # mOS — SecCertificateGetSignatureHashAlgorithm (sc_sig_hash_alg de seccert_core.inc) contra certificados que o
 # openssl assina com cada hash. Uso: bash tools/sighashtest.sh [pasta-de-saída]. Imprime "sighash: N/N ok".
+# Depois roda o tools/secnormtest.sh (nome normalizado).
 # Linux e macOS (Darwin): o cc do host e o openssl do sistema; o teste só lê DER, não depende de arquitetura.
 set -u
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
@@ -46,4 +47,6 @@ caso ed25519 0 -algorithm ED25519 --
 printf '\x30\x03\x02\x01\x00' > "$OUT/lixo.der"
 tot=$((tot + 1)); [ "$("$OUT/sighashtest" "$OUT/lixo.der")" = 0 ] && ok=$((ok + 1)) || echo "  FALHA lixo"
 echo "sighash: $ok/$tot ok"
-[ "$ok" = "$tot" ]
+[ "$ok" = "$tot" ] || exit 1
+# o nome normalizado do certificado contra o Security.framework (só compila fora do macOS)
+bash "$ROOT/tools/secnormtest.sh" "$OUT/secnorm"
