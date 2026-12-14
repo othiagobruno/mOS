@@ -601,7 +601,9 @@ link_one libswiftCoreGraphics "$out/CoreGraphics.o"
 # O libswiftCoreFoundation depende do libswiftCoreGraphics para o carregador trazê-lo junto (busca plana acha o CGFloat)
 link_one libswiftCoreFoundation "$out/CoreFoundation.o" "$dest/libswiftCoreGraphics.dylib"
 # o overlay os (os_log, OSLogType.fault...) era compilado e nunca ligado: os apps caíam no stub do libSystem
-link_one libswiftos "$out/os.o"
+# a parte em C do libswiftos: os _swift_os_log* do os_log com va_list e as entradas fc do OSLog.init (os/mos_os_compat.c)
+"$zig" cc -target "$zt" -O2 -c "$sdk/os/mos_os_compat.c" -o "$out/mos_os_compat.o"
+link_one libswiftos "$out/os.o" "$out/mos_os_compat.o"
 link_one libswiftMetal "$out/Metal.o" "$out/mos_mtl_modify.o"
 if ! grep -a -q '_\$sSo9MTLBufferP5MetalE14didModifyRangeyySnySiGF' "$dest/libswiftMetal.dylib"; then
     echo "libswiftMetal sem MTLBuffer.didModifyRange" >&2

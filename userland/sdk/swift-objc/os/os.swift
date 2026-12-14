@@ -229,6 +229,8 @@ extension OSLog {
     public var signpostsEnabled: Bool { os_signpost_enabled(self) }
 }
 
+/// O formato chega pronto: o AnimationFormatString (e o os_signpost sem formato) já põe o " isAnimation=YES" no fim
+/// em tempo de compilação, no código do app; aqui não se acrescenta de novo.
 @usableFromInline
 internal func animationBeginSignpostHelper(dso: UnsafeRawPointer, log: OSLog, name: StaticString, signpostID: OSSignpostID,
                                            formatStringPointer: UnsafePointer<CChar>, arguments: [CVarArg]) {
@@ -237,13 +239,58 @@ internal func animationBeginSignpostHelper(dso: UnsafeRawPointer, log: OSLog, na
     let text = formatStringPointer.withMemoryRebound(to: UInt8.self, capacity: n) {
         _mosFormat(UnsafeBufferPointer(start: $0, count: n), arguments)
     }
-    _mosSignpost(.begin, dso, log, name, signpostID, text + " isAnimation=YES")
+    _mosSignpost(.begin, dso, log, name, signpostID, text)
 }
 
+/// O formato de os_signpost(.animationBegin, ..., "formato", args): um literal que ganha " isAnimation=YES" no fim e
+/// vai para a tabela de strings do app, como no SDK.
+public enum AnimationFormatString {
+    @inlinable @_optimize(none) @_semantics("constant_evaluable")
+    internal static func constructOSLogInterpolation(_ formatString: String) -> OSLogInterpolation {
+        var s = OSLogInterpolation(literalCapacity: 1, interpolationCount: 0)
+        s.formatString += formatString
+        s.formatString += " isAnimation=YES"
+        return s
+    }
+
+    @frozen public struct OSLogMessage: ExpressibleByStringLiteral {
+        @usableFromInline internal var formatStringPointer: UnsafePointer<CChar>
+
+        @_transparent public init(stringLiteral value: String) {
+            let message = os.OSLogMessage(stringInterpolation: constructOSLogInterpolation(value))
+            let formatString = message.interpolation.formatString
+            formatStringPointer = _getGlobalStringTablePointer(formatString)
+        }
+    }
+}
+
+@_transparent
+public func os_signpost(_ animationBegin: OSSignpostAnimationBegin, dso: UnsafeRawPointer = #dsohandle, log: OSLog,
+                        name: StaticString, signpostID: OSSignpostID = .exclusive,
+                        _ format: AnimationFormatString.OSLogMessage, _ arguments: CVarArg...) {
+    animationBeginSignpostHelper(dso: dso, log: log, name: name, signpostID: signpostID,
+                                 formatStringPointer: format.formatStringPointer, arguments: arguments)
+}
+
+@_transparent
 public func os_signpost(_ animationBegin: OSSignpostAnimationBegin, dso: UnsafeRawPointer = #dsohandle, log: OSLog,
                         name: StaticString, signpostID: OSSignpostID = .exclusive) {
-    _mosSignpost(.begin, dso, log, name, signpostID, "isAnimation=YES")
+    let formatStringPointer = _getGlobalStringTablePointer("isAnimation=YES")
+    animationBeginSignpostHelper(dso: dso, log: log, name: name, signpostID: signpostID,
+                                 formatStringPointer: formatStringPointer, arguments: [])
 }
+
+// os_log_type_t com o nome do C: indisponível no Swift (o SDK manda usar OSLogType.x), mas o .tbd exporta os getters
+@available(*, unavailable, renamed: "OSLogType.default")
+public var OS_LOG_TYPE_DEFAULT: OSLogType { .default }
+@available(*, unavailable, renamed: "OSLogType.info")
+public var OS_LOG_TYPE_INFO: OSLogType { .info }
+@available(*, unavailable, renamed: "OSLogType.debug")
+public var OS_LOG_TYPE_DEBUG: OSLogType { .debug }
+@available(*, unavailable, renamed: "OSLogType.error")
+public var OS_LOG_TYPE_ERROR: OSLogType { .error }
+@available(*, unavailable, renamed: "OSLogType.fault")
+public var OS_LOG_TYPE_FAULT: OSLogType { .fault }
 
 /// Estado de um intervalo de OSSignposter: o id e se ainda está aberto (fechar duas vezes é OSSignpostError.doubleEnd).
 /// Não é final, como no SDK: o código inlinado dos apps chama _hasValue e encode pelo dispatch thunk.
