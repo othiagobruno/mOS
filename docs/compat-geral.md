@@ -264,6 +264,12 @@ O que falta no Swift:
   O `smpteste` deu FALHOU de novo, por "processos não rodaram em paralelo" (aceleração de 0,8x). Na hora o Mac estava
   com carga média de 37 em 18 núcleos, com outros quatro QEMUs ligados. O mesmo operário sozinho levou 2.732 ms
   numa rodada e 320 ms na outra. Com essa carga, a medida não diz nada do mOS; falta repetir com o host livre.
+
+  **SwiftUI e SwiftUICore (só a contagem; o código é da frente de SwiftUI).** Medi os nomes dos `.tbd` do SDK que nem
+  o libSystem nem os dylibs deste build exportam, nos dylibs de `build/frentes/compat/swift/objc/dylib`, em 14 dez.
+  2026 às 00:05. No SwiftUICore faltam 21.666 de 46.072 (53% presentes), e no SwiftUI faltam 15.309 de 21.337
+  (28%). O que mais falta, nos dois, são metadados de tipo (`MV`, `Mc`, `Ma`, `Mn`), getters (`vg`), inits (`fC`) e
+  conformidades (`WP`). A conta mede só se o nome é exportado, não se o código roda.
 - **Overlays dos frameworks de mídia e de sistema**: ficam com `tools/build-swift-overlays-sdk.sh`.
 
 #### Rodado na VM em 13 dez. 2026 (QEMU/TCG no Mac)
