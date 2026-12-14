@@ -28,7 +28,9 @@ typedef struct {
 } theme_t;
 
 /* estilos de vidro */
-enum { GLASS_REGULAR, GLASS_CLEAR, GLASS_THICK, GLASS_SIDEBAR, GLASS_CONTROL, GLASS_WIDGET, GLASS_KINDS };
+enum { GLASS_REGULAR, GLASS_CLEAR, GLASS_THICK, GLASS_SIDEBAR, GLASS_CONTROL, GLASS_WIDGET,
+       GLASS_THIN, GLASS_ULTRATHIN,   /* materiais Thin e Ultrathin do kit do macOS 27 */
+       GLASS_KINDS };
 extern glass_t G[GLASS_KINDS];
 extern int g_glass_level;   /* opacidade global do vidro 0..100 (50 = padrão); aplicada em theme_set */
 /* painel de vidro completo: sombra + vidro + contorno */

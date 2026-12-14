@@ -274,6 +274,18 @@ static void paint_more(ui_t *u, int y0) {
     y += 70;
     for (int i = 0; i < 4; i++) ui_progress_ring(u, x + 18 + i * 46, y + 18, 34, vals[i + 1], i % 2 == 0);
     ui_spinner(u, x + 18 + 4 * 46, y + 18, 15);
+    /* materiais do kit (Materials): Ultrathick..Ultrathin sobre faixas coloridas, para ver a transparência */
+    int my = y0 + 470;
+    section(u, x, my, "Materiais");
+    my += 24;
+    static const u32 band[] = {RGB(255, 59, 48), RGB(255, 149, 0), RGB(52, 199, 89), RGB(0, 136, 255), RGB(175, 82, 222)};
+    for (int i = 0; i < 5; i++) gfx_fill(u->s, x + i * 84, my, 84, 70, band[i]);
+    static const int mk[] = {GLASS_SIDEBAR, GLASS_THICK, GLASS_REGULAR, GLASS_THIN, GLASS_ULTRATHIN};
+    static const char *mn[] = {"Ultrathick", "Thick", "Medium", "Thin", "Ultrathin"};
+    for (int i = 0; i < 5; i++) {
+        gfx_glass(u->s, x + 6 + i * 84, my + 8, 72, 54, 10, &G[mk[i]]);
+        ui_label(u, x + 6 + i * 84, my + 76, mn[i], FONT_REGULAR, 11, T.text2);
+    }
 }
 
 /* switches (5 tamanhos × normal/pressionado/desativado, desligado e ligado) e checkboxes */

@@ -164,6 +164,9 @@ void theme_set(bool dark, int accent) {
     /* widgets da mesa (como no macOS): vidro fosco plano nos dois temas, sem lente, sem borda acesa, sem brilho
      * e sem aberração; só um véu cinza bem desfocado (mais escuro no tema escuro). Texto branco nos dois. */
     G[GLASS_WIDGET]  = (glass_t){22, 200, dark ? RGBA(40, 40, 46, 130) : RGBA(112, 114, 124, 120), 0, 0, 30, 0, 0, 0, 0.35f};
+    /* kit (Materials): Thin = #F6F6F6 48% / preto 20%, Ultrathin = #F6F6F6 36% / preto 10%; mesma lente do regular */
+    G[GLASS_THIN]      = (glass_t){12, 330, dark ? RGBA(0, 0, 0, 51) : RGBA(246, 246, 246, 122), 10, 16, 190, 18, 0, 0.8f, 0.5f};
+    G[GLASS_ULTRATHIN] = (glass_t){10, 330, dark ? RGBA(0, 0, 0, 26) : RGBA(246, 246, 246, 92), 10, 16, 190, 18, 0, 0.9f, 0.5f};
     /* opacidade global do vidro (controle do sistema): 50 = padrão; 0 = mais transparente; 100 = quase opaco
      * (equivale a "reduzir transparência"). Escala o alfa da tinta de todos os estilos de vidro. */
     for (int k = 0; k < GLASS_KINDS; k++) {
