@@ -298,6 +298,12 @@ typedef struct {
  * window server só desenha os semáforos por cima; quem arrasta a janela é o app (GUI_WIN_FOCUS com
  * GUI_FOCUS_MOVE, de -[NSWindow performWindowDragWithEvent:]). */
 #define GUI_WF_FULLSIZE  4
+/* sem semáforos (FULLSIZE de janela sem moldura que esconde os botões padrão: o frame: false do Electron) */
+#define GUI_WF_NO_TRAFFIC 8
+/* NSWindow não opaca com fundo transparente: sem fundo, borda nem sombra; o alfa dos pixels do app vale */
+#define GUI_WF_TRANSPARENT 16
+/* a moldura pode ficar sobre a barra de menus (o app sobrescreve constrainFrameRect:toScreen: e não limita) */
+#define GUI_WF_FREE_POS 32
 /* GUI_WIN_FOCUS (id, GUI_FOCUS_MOVE): passa o arrasto do botão esquerdo, que está apertado sobre o
  * conteúdo dessa janela, para mover a janela. -EAGAIN se não há botão apertado nela. */
 #define GUI_FOCUS_MOVE 0x4D4F5645

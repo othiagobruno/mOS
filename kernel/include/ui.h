@@ -148,7 +148,11 @@ enum {
     WIN_RESIZABLE = 1, WIN_NO_TITLE = 2, WIN_UNIFIED = 4, WIN_DIALOG = 8, WIN_NO_MINIMIZE = 16,
     WIN_NO_ZOOM = 32, WIN_DARK_CHROME = 64, WIN_TRANSPARENT = 128, WIN_CENTER = 256,
     WIN_FULLSIZE = 512          /* conteúdo na janela toda, semáforos por cima (apps do macOS, GUI_WF_FULLSIZE) */,
-    WIN_OWN_SIDEBAR_BTN = 1024  /* o app desenha o próprio botão da barra lateral na barra de ferramentas (sem o do WM) */
+    WIN_OWN_SIDEBAR_BTN = 1024  /* o app desenha o próprio botão da barra lateral na barra de ferramentas (sem o do WM) */,
+    WIN_NO_TRAFFIC = 2048       /* sem semáforos (a janela sem moldura do Electron esconde os botões padrão) */,
+    WIN_FREE_POS = 4096         /* pode ficar sobre a barra de menus (constrainFrameRect: do app não limita) */
+    /* WIN_TRANSPARENT: sem fundo, borda, cantos nem sombra; o alfa do conteúdo do app vale (NSWindow não opaca e
+     * com fundo transparente) */
 };
 
 struct app;

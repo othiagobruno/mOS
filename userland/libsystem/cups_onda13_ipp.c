@@ -718,8 +718,10 @@ static void texto_valores(saida13 *s, ipp_attribute_t *a) {
             break;
         case IPP_TAG_DATE: {
             const ipp_uchar_t *d = v->date;
-            poef(s, "%04d-%02d-%02dT%02d:%02d:%02d%c%02d%02d", (d[0] << 8) | d[1], d[2], d[3], d[4], d[5], d[6],
-                 d[8] ? d[8] : '+', d[9], d[10]);
+            /* deslocamento zero sai como "Z", como no CUPS */
+            if (!d[9] && !d[10]) poef(s, "%04d-%02d-%02dT%02d:%02d:%02dZ", (d[0] << 8) | d[1], d[2], d[3], d[4], d[5], d[6]);
+            else poef(s, "%04d-%02d-%02dT%02d:%02d:%02d%c%02d%02d", (d[0] << 8) | d[1], d[2], d[3], d[4], d[5], d[6],
+                      d[8] ? d[8] : '+', d[9], d[10]);
             break;
         }
         case IPP_TAG_BEGIN_COLLECTION: texto_col(s, v->collection); break;

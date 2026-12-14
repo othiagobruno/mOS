@@ -37,6 +37,7 @@ typedef struct {
     window_t *w;
     surface_t *back;        /* o que o app desenhou */
     surface_t *shown;       /* último quadro publicado */
+    u32 bg;                 /* cor do que o app não pintou: a da janela, ou 0 (transparente, GUI_WF_TRANSPARENT) */
     int lmx, lmy;
     bool linside, ldown;
     char *ime;              /* candidatos do método de entrada (formato de IME_SHOW) ou NULL */
@@ -87,8 +88,8 @@ static void proxy_paint(window_t *w, ui_t *u) {
     e.win = (u32)g->id;
     /* redimensionamento: o app redesenha no novo tamanho */
     if (g->shown && (g->shown->w != u->cw || g->shown->h != u->ch)) {
-        resize_surface(&g->shown, u->cw, u->ch, T.window_bg);
-        resize_surface(&g->back, u->cw, u->ch, T.window_bg);
+        resize_surface(&g->shown, u->cw, u->ch, g->bg);
+        resize_surface(&g->back, u->cw, u->ch, g->bg);
         e.type = GEV_RESIZE; e.w = u->cw; e.h = u->ch;
         push(g->ga, &e);
     }
@@ -547,7 +548,9 @@ static void run_cmds(surface_t *s, const u8 *b, usize n) {
         u32 uv[8];
 #define NEED(k) if (al < (k)) break
         switch (op) {
-        case GC_CLEAR: NEED(4); memcpy(uv, a, 4); gfx_fill(s, -s->ox, -s->oy, s->w, s->h, uv[0]); break;
+        case GC_CLEAR: NEED(4); memcpy(uv, a, 4);   /* troca os pixels (não mistura): o fundo transparente apaga o quadro anterior */
+            if (C_A(uv[0]) == 255) gfx_fill(s, -s->ox, -s->oy, s->w, s->h, uv[0]); else gfx_clear(s, uv[0]);
+            break;
         case GC_FILL: NEED(20); memcpy(iv, a, 16); memcpy(uv, a + 16, 4); gfx_fill(s, iv[0], iv[1], iv[2], iv[3], uv[0]); break;
         case GC_RRECT: NEED(24); memcpy(fv, a, 20); memcpy(uv, a + 20, 4);
             if (fv[4] > 0) gfx_round_rect(s, fv[0], fv[1], fv[2], fv[3], fv[4], uv[0]);
@@ -848,11 +851,15 @@ i64 compat_gui_syscall(process_t *p, u64 n, u64 a, u64 b, u64 c, u64 d, u64 e) {
         if (d & GUI_WF_RESIZABLE) fl |= WIN_RESIZABLE;
         if (d & GUI_WF_NO_TITLE) fl |= WIN_NO_TITLE;
         if (d & GUI_WF_FULLSIZE) fl |= WIN_FULLSIZE;
+        if (d & GUI_WF_NO_TRAFFIC) fl |= WIN_NO_TRAFFIC;
+        if (d & GUI_WF_TRANSPARENT) fl |= WIN_TRANSPARENT;
+        if (d & GUI_WF_FREE_POS) fl |= WIN_FREE_POS;
         g->back = surface_new(w, h);
         g->shown = surface_new(w, h);
         if (!g->back || !g->shown) { surface_free(g->back); surface_free(g->shown); memset(g, 0, sizeof *g); return -MOS_ENOMEM; }
-        gfx_clear(g->back, T.window_bg);
-        gfx_clear(g->shown, T.window_bg);
+        g->bg = (d & GUI_WF_TRANSPARENT) ? 0 : T.window_bg;   /* transparente: o que o app não pintou não aparece */
+        gfx_clear(g->back, g->bg);
+        gfx_clear(g->shown, g->bg);
         g->w = wm_create(&ga->app, title, 0, 0, w, h + TITLEBAR_H, fl);
         if (!g->w) { surface_free(g->back); surface_free(g->shown); memset(g, 0, sizeof *g); return -MOS_ENOMEM; }
         /* a barra de título do tema pode ter outra altura: ajusta para o conteúdo ficar exato */
@@ -895,7 +902,7 @@ i64 compat_gui_syscall(process_t *p, u64 n, u64 a, u64 b, u64 c, u64 d, u64 e) {
     case GUI_PRESENT: {
         gwin_t *g = win_get(p, a);
         if (!g) return -MOS_EBADF;
-        if (g->shown->w != g->back->w || g->shown->h != g->back->h) resize_surface(&g->shown, g->back->w, g->back->h, T.window_bg);
+        if (g->shown->w != g->back->w || g->shown->h != g->back->h) resize_surface(&g->shown, g->back->w, g->back->h, g->bg);
         gfx_blit(g->shown, g->back, 0, 0);
         if (g->w) wm_invalidate(g->w);
         return 0;

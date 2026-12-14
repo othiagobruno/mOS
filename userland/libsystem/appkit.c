@@ -2209,12 +2209,40 @@ static void w_raise_children(id self, int depth) {
         w_raise_children(ch, depth + 1);
     }
 }
+/* -[NSWindow constrainFrameRect:toScreen:] como no Cocoa: só a janela com barra de título é limitada, e o topo dela
+ * não sobe para trás da barra de menus. Subclasses (a ElectronNSWindow com enableLargerThanScreen e sem moldura)
+ * devolvem o retângulo pedido; o window server então deixa a janela sobre a barra de menus (GUI_WF_FREE_POS). */
+static NSRect sc_frame(id self, SEL c);
+static NSRect w_constrain(id self, SEL c, NSRect r, id screen) {
+    (void)c; (void)screen;
+    if (!(ws(self)->style & 1)) return r;
+    double top = sc_frame(0, 0).s.h - 24;
+    if (r.o.y + r.s.h > top) r.o.y = top - r.s.h;
+    return r;
+}
+static BOOL w_free_pos(id self) {
+    SEL sel = sel_registerName("constrainFrameRect:toScreen:");
+    IMP imp = cx_lookup(self->isa, sel);
+    if (!imp || imp == (IMP)w_constrain || !(ws(self)->style & 1)) return NO;
+    NSRect t = r_make(10, sc_frame(0, 0).s.h - 20, 200, 40);   /* metade sobre a barra de menus */
+    NSRect o = ((NSRect (*)(id, SEL, NSRect, id))objc_msgSend_stret)(self, sel, t, 0);
+    return o.o.y == t.o.y && o.s.h == t.s.h;
+}
+/* NSWindow não opaca com fundo de alfa 0 (clearColor): o window server não põe fundo, borda nem sombra */
+static BOOL w_transparent(id self) {
+    wstate_t *s = ws(self);
+    return s->not_opaque && s->bg && (argb(s->bg) >> 24) == 0;
+}
 static void w_order_in(id self) {
     wstate_t *s = ws(self);
     if (s->gid <= 0) {
         u32 fl = (s->style & 8) ? GUI_WF_RESIZABLE : 0;
         if (w_title_h(self) == 0 && (s->style & 1)) fl |= GUI_WF_FULLSIZE;   /* FullSizeContentView ou sem moldura */
         if (!(s->style & 1)) fl |= GUI_WF_NO_TITLE;                          /* borderless: sem barra nem semáforos */
+        /* a janela sem moldura do Electron (frame: false) esconde os três botões padrão */
+        if ((s->style & 1) && w_frameless(self, s)) fl |= GUI_WF_NO_TRAFFIC;
+        if (w_transparent(self)) fl |= GUI_WF_TRANSPARENT;
+        if (w_free_pos(self)) fl |= GUI_WF_FREE_POS;
         long id_ = SYS4(GUI_WIN_CREATE, w_shown_title(self), (long)s->frame.s.w, (long)s->frame.s.h, fl);
         if (id_ <= 0) { cx_fdprintf(2, "AppKit[mOS]: não foi possível criar a janela (%ld)\n", id_); return; }
         s->gid = (int)id_;
@@ -6982,6 +7010,7 @@ void cx_appkit_init(void) {
     M(NSWindow, "setTitlebarAppearsTransparent:", w_set_titlebar_transparent); M(NSWindow, "titlebarAppearsTransparent", w_titlebar_transparent);
     M(NSWindow, "setTitleVisibility:", w_set_title_vis); M(NSWindow, "titleVisibility", w_title_vis);
     M(NSWindow, "setLevel:", w_set_level); M(NSWindow, "level", w_level); M(NSWindow, "setOpaque:", w_set_opaque); M(NSWindow, "isOpaque", w_is_opaque);
+    M(NSWindow, "constrainFrameRect:toScreen:", w_constrain);
     M(NSWindow, "setHasShadow:", w_set_has_shadow); M(NSWindow, "hasShadow", w_has_shadow);
     M(NSWindow, "setMovableByWindowBackground:", w_set_movable_bg); M(NSWindow, "isMovableByWindowBackground", w_movable_bg);
     M(NSWindow, "setAcceptsMouseMovedEvents:", w_set_accepts_moved); M(NSWindow, "acceptsMouseMovedEvents", w_accepts_moved);

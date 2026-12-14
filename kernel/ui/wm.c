@@ -115,8 +115,9 @@ static void draw_sidebar_toggle(surface_t *s, window_t *w) {
     glyph_sidebar_toggle(s, (int)(cx - 8), (int)(cy - 8), 16, T.dark ? RGB(230, 230, 234) : RGB(40, 40, 44));
 }
 
+#define WIN_LEVEL_OVER_MENUBAR 25   /* NSStatusWindowLevel: acima do menu principal (24) e do Dock (20) */
 static int traffic_at(window_t *w, int lx, int ly) {
-    if (w->flags & WIN_NO_TITLE) return -1;
+    if (w->flags & (WIN_NO_TITLE | WIN_NO_TRAFFIC)) return -1;
     for (int i = 0; i < 3; i++) {
         float cx, cy;
         traffic_center(w, i, &cx, &cy);
@@ -199,7 +200,7 @@ void wm_set_content_frame(window_t *w, int x, int y, int cw, int ch) {
     w->x = pd.x + x;
     w->y = pd.y + y - th;
     rect_t d = display_rect(display_for(rect_make(w->x, w->y, w->w, w->h)));
-    if (!(w->flags & WIN_NO_TITLE)) w->y = MAX(w->y, d.y + MENUBAR_H);   /* a barra de título não vai para baixo da de menus */
+    if (!(w->flags & (WIN_NO_TITLE | WIN_FREE_POS))) w->y = MAX(w->y, d.y + MENUBAR_H);   /* a barra de título não vai para baixo da de menus */
     w->zoomed = false;
     w->needs_paint = true;
     wm_damage(win_bounds(w));
@@ -841,7 +842,8 @@ static void paint_window(window_t *w) {
     int th = title_h(w);
     memset(s->px, 0, (usize)s->stride * s->h * 4);
     u32 body = w->bg ? w->bg : T.window_bg;
-    gfx_round_rect(s, 0, 0, w->w, w->h, WIN_RADIUS, body);
+    bool transp = (w->flags & WIN_TRANSPARENT) != 0;   /* só o conteúdo do app, com o alfa dele */
+    if (!transp) gfx_round_rect(s, 0, 0, w->w, w->h, WIN_RADIUS, body);
     if (th || w->toolbar_h) {
         /* barra de título e de ferramentas unificadas, sem degradê: só a cor da janela */
         int hh = th + w->toolbar_h;
@@ -938,7 +940,8 @@ static void paint_window(window_t *w) {
         draw_traffic(s, w, focused);
         draw_sidebar_toggle(s, w);
     } else if (tab_h(w)) draw_tab_bar(s, w, focused);
-    if (w->flags & WIN_FULLSIZE) draw_traffic(s, w, focused);   /* por cima do conteúdo do app */
+    if ((w->flags & WIN_FULLSIZE) && !(w->flags & WIN_NO_TRAFFIC)) draw_traffic(s, w, focused);   /* por cima do conteúdo do app */
+    if (transp) { wm_damage(win_bounds(w)); return; }
     /* borda fina */
     gfx_round_rect_stroke(s, 0, 0, w->w, w->h, WIN_RADIUS, 1, T.dark ? RGBA(0, 0, 0, 200) : RGBA(0, 0, 0, 46));
     gfx_specular_rim(s, 1, 1, w->w - 2, w->h - 2, WIN_RADIUS - 1, T.dark ? 70 : 150); /* borda de vidro */
@@ -1478,10 +1481,15 @@ void wm_compose(void) {
         else desktop_draw_background(s, D);
         if (mc_open) { mc_draw(s); desktop_draw_overlay(s, D); int hx0, hy0; surface_t *c0 = cursor_surface(cursor_kind, &hx0, &hy0); gfx_blend(s, c0, mx - hx0, my - hy0, 255); surface_reset_clip(s); continue; }
         draw_snap_preview(s);
+        /* duas passadas: as janelas de nível de status para cima (NSStatusWindowLevel 25: a ilha dinâmica, itens que
+         * ficam na barra de menus) vêm depois da barra de menus e do Dock, como no macOS (menu principal = 24) */
+        for (int pass = 0; pass < 2; pass++) {
+        if (pass == 1) { draw_stage_strip(s); desktop_draw_overlay(s, D); }
         for (int i = 0; i < nwins; i++) {
             window_t *w = wins[i];
             if (!w->visible || (w->minimized && w->anim_dir != 1)) continue;
             if (!in_space(w) || !on_stage(w)) continue;
+            if ((w->level >= WIN_LEVEL_OVER_MENUBAR) != (pass == 1)) continue;
             rect_t r;
             int alpha;
             if (genie_active(w)) { draw_genie(s, w, CLAMP(w->anim, 0.0f, 1.0f)); continue; }
@@ -1491,8 +1499,8 @@ void wm_compose(void) {
             int sh_a = (f ? (T.dark ? 170 : 85) : (T.dark ? 120 : 46)) * alpha / 255;
             /* parada: a máscara da sombra vem do cache; em fade o alfa muda a cada quadro e o cache só giraria */
             void (*shadow)(surface_t *, int, int, int, int, float, float, int, int) = alpha == 255 ? gfx_shadow_cached : gfx_shadow;
-            shadow(s, r.x, r.y, r.w, r.h, WIN_RADIUS, f ? 40 : 22, sh_a, f ? 16 : 7);
-            if (!f) shadow(s, r.x, r.y, r.w, r.h, WIN_RADIUS, 3, T.dark ? 60 : 24, 1);
+            if (!(w->flags & WIN_TRANSPARENT)) shadow(s, r.x, r.y, r.w, r.h, WIN_RADIUS, f ? 40 : 22, sh_a, f ? 16 : 7);
+            if (!f && !(w->flags & WIN_TRANSPARENT)) shadow(s, r.x, r.y, r.w, r.h, WIN_RADIUS, 3, T.dark ? 60 : 24, 1);
             rect_t sp;
             if (!unified(w) && sidebar_panel(w, &sp)) {
                 /* vidro da barra lateral, escalado junto com a janela nas animações */
@@ -1505,8 +1513,7 @@ void wm_compose(void) {
             if (r.w == w->w && r.h == w->h) gfx_blend(s, w->surf, r.x, r.y, alpha);
             else gfx_blit_scaled(s, w->surf, r.x, r.y, r.w, r.h, alpha);
         }
-        draw_stage_strip(s);
-        desktop_draw_overlay(s, D);
+        }
         draw_identify(s);
         int hx, hy;
         surface_t *c = cursor_surface(cursor_kind, &hx, &hy);
@@ -1681,9 +1688,10 @@ bool wm_handle_event(input_event_t *e) {
             return true;
         }
         if (mc_open) return mc_mouse(lp);
-        if (desktop_handle_event(&ev)) return true;
-
         window_t *w = window_at(mx, my);
+        /* janela acima da barra de menus e do Dock (nível de status): o clique é dela, não do desktop */
+        if (!(w && w->level >= WIN_LEVEL_OVER_MENUBAR) && desktop_handle_event(&ev)) return true;
+
         /* hover dos semáforos */
         bool th = false;
         if (w && !(w->flags & WIN_NO_TITLE) && w == wm_focused()) {

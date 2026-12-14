@@ -36,7 +36,8 @@ struct js_page {
     jsobj *document, *location, *winlist, *storage, *session, *keep;
     jsobj *imgdec;              /* img.decode() pendentes: [elemento, promessa, ...] */
     bool img_scan;              /* <img> do documento já registrados para o load da janela */
-    doc_t *xdocs[64];           /* documentos de DOMParser e XHR document, vivos até a página fechar */
+    doc_t **xdocs;              /* documentos de DOMParser, createHTMLDocument e XHR document, vivos até a página fechar */
+    int xdocs_cap;
     /* History API: estados por id (vetor JS); com anfitrião (WebView), as entradas ficam no histórico dele */
     jsobj *hstates;
     jsobj *hobj;                /* o objeto history deste reino (métodos chamados de outra janela acham a página) */
@@ -5857,7 +5858,14 @@ bool js_mime_is_xml(const char *m) {
 jsv js_dom_parse_document(const char *url, jsstr *src, const char *mime) {
     js_page_t *p = cur_page();
     if (!p) return JS_NULL;
-    if (p->nxdocs >= (int)ARRAY_LEN(p->xdocs)) return js_throw_err(E_RANGE, "documentos demais criados por DOMParser nesta página");
+    if (p->nxdocs == p->xdocs_cap) {
+        if (p->xdocs_cap >= 16384) return js_throw_err(E_RANGE, "documentos demais criados por DOMParser nesta página");
+        int nc = p->xdocs_cap ? p->xdocs_cap * 2 : 16;
+        doc_t **nx = krealloc(p->xdocs, sizeof(doc_t *) * (usize)nc);
+        if (!nx) return js_throw_err(E_RANGE, "sem memória para o documento");
+        p->xdocs = nx;
+        p->xdocs_cap = nc;
+    }
     bool xml = mime && js_mime_is_xml(mime);
     doc_t *d = xml ? xml_parse_doc(src->d, (int)src->len, url && *url ? url : p->url) : doc_parse(src->d, src->len, url && *url ? url : p->url);
     if (d) snprintf(d->ctype, sizeof d->ctype, "%s", mime && *mime ? mime : "text/html");
@@ -6112,6 +6120,8 @@ void js_page_free(js_page_t *p) {
     web_worker_drop(p);
     web_bc_realm_gone(p->realm);
     for (int i = 0; i < p->nxdocs; i++) doc_free(p->xdocs[i]);
+    kfree(p->xdocs);
+    p->xdocs = NULL; p->nxdocs = p->xdocs_cap = 0;
     while (p->msgs) { pmsg_t *m = p->msgs; p->msgs = m->next; kfree(m); }
     for (js_page_t *q = pages; q; q = q->next) if (q->parent == p) q->parent = NULL;
     kfree(p->scripts);

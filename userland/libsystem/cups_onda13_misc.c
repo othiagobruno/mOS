@@ -145,6 +145,8 @@ ipp_attribute_t *cupsEncodeOption(ipp_t *ipp, ipp_tag_t grupo, const char *nome,
     ipp_tag_t tipo = k >= 0 ? cups13_opcoes[k].tipo : IPP_TAG_NAME;
     int multi = k >= 0 ? cups13_opcoes[k].multi : 0;
     if (k < 0 && *valor == '{') { tipo = IPP_TAG_BEGIN_COLLECTION; multi = 1; }
+    /* opção desconhecida com true/false (sem caixa) vira boolean, como medido no libcups */
+    if (k < 0 && (igual_ci(valor, "true") || igual_ci(valor, "false"))) tipo = IPP_TAG_BOOLEAN;
     char **v = 0;
     int n;
     if (multi) n = divide(valor, &v, tipo == IPP_TAG_BEGIN_COLLECTION);
