@@ -138,17 +138,19 @@ void theme_set(bool dark, int accent) {
         T.tool_border = RGBA(255, 255, 255, 26);
         T.sidebar_sel = RGBA(255, 255, 255, 18);
     }
-    /*                    blur sat   tint                                   refr bezel rim sheen op */
-    /* último campo = aberração cromática: forte no vidro claro (Dock, controles), fraca nos espessos,
+    /* aberração cromática (chroma): forte no vidro claro (Dock, controles), fraca nos espessos,
      * nenhuma na barra lateral (quase opaca; a franja só sujaria o texto) */
-    G[GLASS_REGULAR] = (glass_t){18, 330, dark ? RGBA(30, 30, 34, 150) : RGBA(250, 250, 252, 170), 6, 16, 150, 22, 0, 0.8f};
-    G[GLASS_CLEAR]   = (glass_t){10, 360, dark ? RGBA(255, 255, 255, 26) : RGBA(255, 255, 255, 70), 9, 18, 190, 26, 0, 1.2f, 0.5f};
-    G[GLASS_THICK]   = (glass_t){22, 300, dark ? RGBA(40, 40, 44, 205) : RGBA(250, 250, 252, 222), 5, 14, 170, 26, 0, 0.5f};
+    /* vidro líquido (macOS 26/27): menos fosco que antes, lente convexa na borda (refract/bezel), brilho especular
+     * fino e vidro adaptativo (último campo) puxando o fundo para o lado da tinta, para o texto continuar legível */
+    /*                    blur sat   tint                                   refr bezel rim sheen op chroma adapt */
+    G[GLASS_REGULAR] = (glass_t){14, 330, dark ? RGBA(30, 30, 34, 128) : RGBA(250, 250, 252, 150), 10, 16, 190, 18, 0, 0.8f, 0.5f};
+    G[GLASS_CLEAR]   = (glass_t){6, 340, dark ? RGBA(255, 255, 255, 26) : RGBA(255, 255, 255, 70), 12, 18, 200, 20, 0, 1.0f, 0.5f};
+    G[GLASS_THICK]   = (glass_t){20, 300, dark ? RGBA(40, 40, 44, 190) : RGBA(250, 250, 252, 208), 8, 14, 180, 22, 0, 0.5f, 0.4f};
     G[GLASS_SIDEBAR] = (glass_t){20, 300, dark ? RGBA(38, 38, 40, 236) : RGBA(246, 246, 248, 236), 3, 10, 70, 6, 0, 0};
-    G[GLASS_CONTROL] = (glass_t){8, 360, dark ? RGBA(60, 60, 66, 90) : RGBA(255, 255, 255, 110), 7, 14, 210, 30, 0, 1.0f, 0.5f};
+    G[GLASS_CONTROL] = (glass_t){6, 350, dark ? RGBA(60, 60, 66, 80) : RGBA(255, 255, 255, 100), 10, 14, 220, 26, 0, 1.0f, 0.5f};
     /* widgets da mesa: vidro fumê nos dois modos (texto sempre branco), pouco desfoque para o papel
-     * de parede continuar legível através dele, borda bem acesa */
-    G[GLASS_WIDGET]  = (glass_t){12, 320, dark ? RGBA(22, 22, 28, 120) : RGBA(30, 30, 38, 105), 7, 16, 200, 14, 0, 1.0f};
+     * de parede continuar legível através dele, borda bem acesa; o adaptativo só escurece fundo claro */
+    G[GLASS_WIDGET]  = (glass_t){8, 320, dark ? RGBA(22, 22, 28, 110) : RGBA(30, 30, 38, 96), 10, 16, 210, 14, 0, 1.0f, 0.5f};
     /* opacidade global do vidro (controle do sistema): 50 = padrão; 0 = mais transparente; 100 = quase opaco
      * (equivale a "reduzir transparência"). Escala o alfa da tinta de todos os estilos de vidro. */
     for (int k = 0; k < GLASS_KINDS; k++) {
@@ -156,6 +158,7 @@ void theme_set(bool dark, int accent) {
         if (g_glass_level >= 50) al += (250 - al) * (g_glass_level - 50) / 50;
         else al = al * (20 + g_glass_level * 80 / 50) / 100;
         G[k].tint = WITH_ALPHA(G[k].tint, CLAMP(al, 0, 255));
+        if (g_glass_level >= 100) { G[k].refract = 0; G[k].chroma = 0; G[k].adapt = 0; }   /* opaco: sem lente */
     }
     /* Acessibilidade > Aumentar contraste: texto secundário e terciário mais perto do principal,
      * separadores e bordas de campo bem marcados */

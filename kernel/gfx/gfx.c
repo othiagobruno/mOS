@@ -1032,13 +1032,19 @@ static void glass_comp_rows(void *c, int jb, int je, int cpu) {
     int opacity = g->opacity ? g->opacity : 255;
     float bezel = g->bezel > 1 ? g->bezel : 1;
     float rimw = 1.6f;
-    /* vidro adaptativo: fundo claro escurece, fundo escuro clareia, na proporção da distância ao meio-tom */
+    /* vidro adaptativo: puxa o fundo na direção da própria tinta, na proporção da distância ao meio-tom.
+     * O vidro escuro (texto branco por cima) só escurece fundo claro; o vidro claro (texto escuro) só clareia
+     * fundo escuro. Assim o contraste com o texto do tema nunca piora. */
     u32 adapt_px = 0, adapt_a = 0;
     if (g->adapt > 0) {
         int dl = J->lum - 128;
-        adapt_a = (u32)(g->adapt * (dl < 0 ? -dl : dl) * 0.75f);
-        if (adapt_a > 110) adapt_a = 110;
-        adapt_px = dl > 0 ? (adapt_a << 24) : white_px(adapt_a);   /* pré-multiplicado */
+        int tl = (int)((((g->tint >> 16) & 255) * 77 + ((g->tint >> 8) & 255) * 150 + (g->tint & 255) * 29) >> 8);
+        bool escuro = tl < 128;
+        if ((escuro && dl > 0) || (!escuro && dl < 0)) {
+            adapt_a = (u32)(g->adapt * (dl < 0 ? -dl : dl) * 0.75f);
+            if (adapt_a > 110) adapt_a = 110;
+            adapt_px = escuro ? (adapt_a << 24) : white_px(adapt_a);   /* pré-multiplicado */
+        }
     }
     for (int j = dr.y + jb; j < dr.y + je; j++) {
         float py = j + 0.5f;
