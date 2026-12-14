@@ -22,9 +22,11 @@ A sessão **"Coordenação de sessões para main"** é a coordenadora. Ela divid
    - Mensagem no formato da casa: `área: o que mudou`, em minúsculas, em português, com a linha `Co-Authored-By` no fim.
    - O push para o origin é da coordenadora. Basta commitar na main local, e ela leva os commits ao origin. Se o seu usuário pedir push, rode `git push origin main`. Nunca use `--force`. Se o push for recusado, avise a coordenadora.
 
-5. **O `git` é compartilhado.** Dois `git commit` ao mesmo tempo dão `index.lock`. Espere alguns segundos e tente de novo. Só apague `.git/index.lock` se `pgrep -fl git` não mostrar nenhum git rodando.
+5. **O usuário também commita, à mão, pelo Cursor.** O painel dele commita o checkout inteiro. Os seus arquivos ainda sem commit podem entrar num commit dele, com outra mensagem. Isso não é erro de outra sessão. Não reverta: confira com `git log -1 -- <arquivo>` e continue por cima. Se o `git commit` responder "nothing to commit", o seu trabalho já entrou. Por isso, commite cedo e não deixe nada pela metade sem compilar.
 
-6. **Build separado por frente.** O `build/` é de todos. Para não pisar no build da outra sessão, compile com uma saída sua:
+6. **O `git` é compartilhado.** Dois `git commit` ao mesmo tempo dão `index.lock`. Espere alguns segundos e tente de novo. Só apague `.git/index.lock` se `pgrep -fl git` não mostrar nenhum git rodando.
+
+7. **Build separado por frente.** O `build/` é de todos. Para não pisar no build da outra sessão, compile com uma saída sua:
 
    ```bash
    tools/build-mac.sh --out build/frentes/<sua-frente>
@@ -34,15 +36,15 @@ A sessão **"Coordenação de sessões para main"** é a coordenadora. Ela divid
 
    O `build.sh` ainda copia o `libSystem.mos` para `build/libSystem.mos` e reescreve a linha do hash no `kernel/compat/libsystem_blob.S`. Isso é esperado. Commite o `libsystem_blob.S` só quando o libSystem mudou por causa do seu commit, e nunca brigue com a linha de hash de outra sessão.
 
-7. **Arquivos quentes.** Estes arquivos todo mundo mexe. Faça mudanças curtas neles e commite logo:
+8. **Arquivos quentes.** Estes arquivos todo mundo mexe. Faça mudanças curtas neles e commite logo:
    `tools/build.sh`, `kernel/apps/registry.c`, `kernel/compat/libsystem_blob.S`, `docs/compat-cobertura.md`, `docs/falta-compat.md`, `docs/compat-geral.md`, `README.md`, `CLAUDE.md`.
 
-8. **Dividir demandas.** Uma tarefa grande vira várias frentes no quadro, cada uma com arquivos que não se cruzam.
+9. **Dividir demandas.** Uma tarefa grande vira várias frentes no quadro, cada uma com arquivos que não se cruzam.
    - Precisa de ajuda ou achou trabalho fora da sua frente? Escreva no quadro, na seção "Pedidos", ou mande uma mensagem à coordenadora. Não comece a frente de outra sessão.
    - Subagentes rodam no mesmo checkout e seguem as mesmas regras: arquivos próprios, sem worktree, commit só dos arquivos deles.
    - Uma sessão nova que você criar (`start_session`) recebe no brief: "siga docs/coordenacao-sessoes.md". Ela também usa `use_worktree: false`.
 
-9. **Ao terminar.** Commite. Mude a sua linha no quadro para `pronto` com o hash do último commit e o que foi medido (onde rodou, o que ficou de fora). Depois avise a coordenadora. As convenções do [CLAUDE.md](../CLAUDE.md) continuam valendo, em especial "afirme só o que foi medido" e "compatibilidade é geral, nunca por app".
+10. **Ao terminar.** Commite. Mude a sua linha no quadro para `pronto` com o hash do último commit e o que foi medido (onde rodou, o que ficou de fora). Depois avise a coordenadora. As convenções do [CLAUDE.md](../CLAUDE.md) continuam valendo, em especial "afirme só o que foi medido" e "compatibilidade é geral, nunca por app".
 
 ## O que a coordenadora faz
 
