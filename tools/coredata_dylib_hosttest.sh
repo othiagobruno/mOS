@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Teste de host do CoreData.framework do mOS contra o Core Data do macOS (o oráculo).
 # Liga tools/coredata_dylib_hosttest.m duas vezes, com -framework CoreData e com os .m de userland/frameworks/CoreData
-# + a loja SQLite do libSystem, e compara as saídas. Só roda no macOS (precisa do Core Data de verdade).
+# + a loja SQLite do libSystem, e compara as saídas. Depois faz o mesmo com tools/coredata_swift_hosttest.swift: o
+# oráculo usa o overlay Swift do SDK e o do mOS usa userland/frameworks/CoreData/CoreData.swift (-D MOS_HOST_TEST)
+# sobre os mesmos objetos. Só roda no macOS (precisa do Core Data de verdade).
 # Uso: bash tools/coredata_dylib_hosttest.sh [pasta de saída]
 set -euo pipefail
 ROOT="${MOS_RAIZ:-$(cd "$(dirname "$0")/.." && pwd)}"
@@ -39,5 +41,35 @@ else
     falhas=$(grep -c '^+[^+]' "$OUT/diff.txt" || true)
     echo "coredata_dylib_hosttest: FALHA, $falhas de $n linhas diferem do Core Data do macOS ($OUT/diff.txt)"
     cat "$OUT/diff.txt"
+    exit 1
+fi
+
+# parte Swift: o overlay do mOS contra o do macOS
+if ! command -v swiftc >/dev/null 2>&1; then
+    echo "coredata_dylib_hosttest: parte Swift pulada (sem swiftc)"
+    exit 0
+fi
+mkdir -p "$OUT/swift/modulo" "$OUT/swift/oraculo-dados" "$OUT/swift/mos-dados"
+swiftc -O "$ROOT/tools/coredata_swift_hosttest.swift" -o "$OUT/swift/oraculo" 2>"$OUT/swift/oraculo.log"
+swiftc -O -parse-as-library -module-name CoreData -D MOS_HOST_TEST -import-underlying-module -I "$FW/include" \
+    -emit-module -emit-module-path "$OUT/swift/modulo/CoreData.swiftmodule" -c "$FW/CoreData.swift" \
+    -o "$OUT/swift/overlay.o" 2>"$OUT/swift/overlay.log"
+swiftc -O -I "$OUT/swift/modulo" -I "$FW/include" -c "$ROOT/tools/coredata_swift_hosttest.swift" -o "$OUT/swift/t.o" \
+    2>"$OUT/swift/t.log"
+swiftc "$OUT/swift/t.o" "$OUT/swift/overlay.o" "${objs[@]}" "$OUT/mos/glue.o" "$OUT/mos/sqlite.o" -framework Foundation \
+    -o "$OUT/swift/mos" 2>"$OUT/swift/link.log"
+"$OUT/swift/oraculo" "$OUT/swift/oraculo-dados" 2>"$OUT/swift/oraculo.err" >"$OUT/swift/oraculo.txt"
+"$OUT/swift/mos" "$OUT/swift/mos-dados" 2>"$OUT/swift/mos.err" >"$OUT/swift/mos.txt"
+if ! grep -q "^imagem: .*/swift/mos$" "$OUT/swift/mos.err"; then
+    echo "coredata_dylib_hosttest: FALHA, o binário Swift do mOS usou o Core Data do sistema"; grep '^imagem' "$OUT/swift/mos.err" || true
+    exit 1
+fi
+n=$(wc -l <"$OUT/swift/oraculo.txt" | tr -d ' ')
+if diff -u "$OUT/swift/oraculo.txt" "$OUT/swift/mos.txt" >"$OUT/swift/diff.txt"; then
+    echo "coredata_dylib_hosttest: Swift, $n linhas iguais ao Core Data do macOS"
+else
+    falhas=$(grep -c '^+[^+]' "$OUT/swift/diff.txt" || true)
+    echo "coredata_dylib_hosttest: FALHA, Swift, $falhas de $n linhas diferem do Core Data do macOS ($OUT/swift/diff.txt)"
+    cat "$OUT/swift/diff.txt"
     exit 1
 fi

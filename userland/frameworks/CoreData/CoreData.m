@@ -420,7 +420,13 @@ static void cd_unlink_sqlite(const char *p) {
     NSPersistentStore *s = [self persistentStoreForURL:url];
     if (error) *error = nil;
     if (s) [self removePersistentStore:s error:0];
-    if (![type isEqual:NSInMemoryStoreType]) cd_unlink_sqlite(cd_path(url));
+    if (![type isEqual:NSInMemoryStoreType] && cd_path(url)) {
+        /* como no macOS, o arquivo fica, vazio (uma loja SQLite sem tabelas); só o conteúdo some */
+        FILE *f;
+        cd_unlink_sqlite(cd_path(url));
+        f = fopen(cd_path(url), "w");
+        if (f) fclose(f);
+    }
     return YES;
 }
 - (BOOL)replacePersistentStoreAtURL:(NSURL *)dst destinationOptions:(NSDictionary *)dopts withPersistentStoreFromURL:(NSURL *)src
