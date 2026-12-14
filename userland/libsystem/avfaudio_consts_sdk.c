@@ -10,7 +10,6 @@ typedef struct { void *isa; unsigned long long flags; const char *s; unsigned lo
 #define K(var, text) static cfk_t var##_s = {cx_cfconst_isa, 0x7c8, text, sizeof(text) - 1}; const void *var = &var##_s;
 
 /* headers públicos */
-K(AVAudioBitRateStrategy_Constant, "AVAudioBitRateStrategy_Constant")
 K(AVAudioBitRateStrategy_LongTermAverage, "AVAudioBitRateStrategy_LongTermAverage")
 K(AVAudioBitRateStrategy_Variable, "AVAudioBitRateStrategy_Variable")
 K(AVAudioBitRateStrategy_VariableConstrained, "AVAudioBitRateStrategy_VariableConstrained")
@@ -53,7 +52,6 @@ K(AVAudioUnitTypePanner, "Panner")
 K(AVEncoderASPFrequencyKey, "AVEncoderASPFrequencyKey")
 K(AVEncoderAudioQualityForVBRKey, "AVEncoderQualityForVBRKey")
 K(AVEncoderBitRatePerChannelKey, "AVEncoderBitRatePerChannelKey")
-K(AVEncoderBitRateStrategyKey, "AVEncoderBitRateStrategyKey")
 K(AVEncoderContentSourceKey, "AVEncoderContentSourceKey")
 K(AVEncoderDynamicRangeControlConfigurationKey, "AVEncoderDRCConfigurationKey")
 K(AVSampleRateConverterAlgorithmKey, "AVSampleRateConverterAlgorithmKey")
