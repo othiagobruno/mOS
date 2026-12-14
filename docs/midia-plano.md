@@ -150,3 +150,38 @@ entrou, onde foi medido (host e QEMU/TCG com `intel-hda`) e o que não rodou est
 [plataforma-amd.md](plataforma-amd.md#rodada-4-de-2026-12-14-áudio-do-kernel-o-que-entrou-onde-foi-medido-o-que-ficou-de-fora)
 e em [manual/drivers/audio.md](manual/drivers/audio.md). O CoreAudio do libSystem ainda não pergunta a saída ativa
 (`kAudioDevicePropertyDataSource`): a função do kernel existe (`audio_output_port_name()`), sem syscall.
+
+## Mídia, segunda parte: rodada 4 de 14 dez. 2026 (`main`, `d08db174`)
+
+As quatro classes de mistura de áudio do AVFoundation saíram da fachada do `classes_corpus.c` (7 apps cada no
+[levantamento](lacunas/isabela.md)), e o `CMTimeAdd` passou a dar o mesmo resultado do CoreMedia.
+
+| Área | O que entrou | Verificação |
+|---|---|---|
+| AVFoundation | `avaudiomix.c`: `AVAudioMix`, `AVMutableAudioMix`, `AVAudioMixInputParameters` e `AVMutableAudioMixInputParameters` reais (inputParameters, copy/mutableCopy, trackID, audioTimePitchAlgorithm, audioTapProcessor, `audioMixInputParametersWithTrack:`, `setVolume:atTime:`, `setVolumeRampFromStartVolume:toEndVolume:timeRange:`, `getVolumeRampForTime:...`, isEqual: pelo conteúdo). As regras das rampas ficam em C puro no `avaudiomix_core.c`: substituição no mesmo início, exceção `NSInvalidArgumentException` nos cruzamentos e nos tempos não numéricos, a rampa aberta que vai até a entrada seguinte | `tools/avaudiomix_test.m`, host macOS 27.2 arm64: 3000 sequências aleatórias de operações aplicadas ao `AVMutableAudioMixInputParameters` do macOS e ao núcleo, com `getVolumeRampForTime:` comparado em 53 instantes de cada uma. A camada ObjC só compilou (x86_64 e arm64) |
+| AVFoundation | `AVAssetReaderAudioMixOutput` (`avfaudio.c`): os dois inits (nenhuma faixa e formato comprimido lançam exceção, como no macOS), audioTracks, audioSettings, audioMix (guarda uma cópia imutável, mudar a mistura depois não muda a leitura), audioTimePitchAlgorithm (Spectral), mediaType, alwaysCopiesSampleData, supportsRandomAccess. A leitura aplica, quadro a quadro, o ganho do parâmetro com o trackID da primeira faixa: a curva das rampas, com o ganho andando no máximo 40 por segundo atrás dela (o macOS suaviza os saltos assim) | a curva (`amx_gains`) foi comparada no mesmo teste com o AVAssetReaderAudioMixOutput do macOS lendo um WAV de nível constante: 7 misturas de 10 s, diferença máxima 0,0082 de ganho (tolerância 0,02). A leitura no mOS só compilou |
+| CoreMedia | `cmtime.c`: `CMTimeAdd`/`CMTimeSubtract` com escalas diferentes dão o mínimo múltiplo comum sem reduzir (1736/600 + 1/1 = 2336/600), zero mantém a escala do outro, acima de `kCMTimeMaxTimescale` vai para 1/1000000000 com o bit de arredondado, e esse bit passa adiante | o mesmo teste chama o `CMTimeAdd`/`CMTimeSubtract` do CoreMedia por `dlsym` e compara bit a bit 20000 pares de 13 escalas |
+
+Placar do `avaudiomix_test`: 191026/191026 em 25 execuções seguidas. O teste entrou no `tools/build.sh` e só roda no
+macOS (o oráculo é o AVFoundation do host). Fora dele, imprime que pulou.
+
+O que fica diferente do macOS, medido:
+- O macOS suaviza o ganho por blocos e muda de uma execução para outra quando um salto é seguido de uma rampa no
+  sentido contrário (1,0 -> 0,5 e depois subindo a 10/s: 0,02 a 0,13 de diferença entre execuções do próprio macOS).
+  Uma rampa mais íngreme que 40/s logo depois de um salto também diverge (0 -> 1 em 5 ms partindo de 1,0: o macOS
+  desce só até 0,999, o mOS até 0,83). Esses casos ficaram fora das curvas do teste.
+
+Não medido, decisão nossa:
+- O mOS decodifica uma faixa de áudio por arquivo. O `AVAssetReaderAudioMixOutput` lê essa faixa e usa a mistura do
+  trackID da primeira faixa pedida. Não soma faixas.
+- A saída sai em PCM 16 bits estéreo na taxa do arquivo, como a `AVAssetReaderTrackOutput` daqui. As audioSettings
+  são guardadas e não convertem (o macOS entrega float32 sem settings e aceita taxa e canais).
+- O `AVPlayerItem.audioMix` não é aplicado na reprodução. O `audioTapProcessor` é guardado e não roda.
+
+Fica pendente:
+- `AVAudioRecorder` (8 apps) e `AVPlayerItemLegibleOutput` seguem fachadas no `classes_corpus.c`. A entrada de
+  microfone existe (`AudioQueueNewInput` com TCC), mas a gravação não foi feita nesta rodada.
+- O `tools/cmtime_host_test.c` cai com SIGSEGV no host macOS arm64, tanto com o `cmtime.c` do `HEAD` anterior quanto
+  com o novo. A falha não vem desta rodada e não foi investigada.
+- Não rodou: build completo, QEMU, `machocheck` contra um libSystem novo, `libsystem-symcheck.sh`. O
+  `libsystem-dupcheck.sh` só acusou os nomes que os próprios arquivos novos usam entre si.
