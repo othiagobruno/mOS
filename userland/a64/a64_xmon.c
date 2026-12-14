@@ -6,11 +6,7 @@
  */
 #include "a64_xmon.h"
 
-#if defined(__x86_64__)
-#define xm_pause() __builtin_ia32_pause()
-#else
-#define xm_pause() __asm__ volatile("yield" ::: "memory")   /* harness tools/a64hw_host.c num host arm64 */
-#endif
+/* espera nas travas: a64_host_spin (a64.h; no harness arm64 de tools/a64hw_host.c é o "yield") */
 
 #if !defined(A64_RUNTIME_MOS)
 _Thread_local a64_cpu *a64_xmon_tls;
@@ -66,9 +62,9 @@ void a64_xmon_bind(a64_cpu *c) {
 
 static void xmon_lock(a64_xmon_gate *g) {
     if (g->held) { g->held++; return; }
-    a64_u32 t = __atomic_fetch_add(&lk_tail, 1, __ATOMIC_RELAXED);
+    a64_u32 t = __atomic_fetch_add(&lk_tail, 1, __ATOMIC_RELAXED), n = 0;
     while (__atomic_load_n(&lk_head, __ATOMIC_ACQUIRE) != t)
-        xm_pause();
+        a64_host_spin(n++);
     g->held = 1;
 }
 
@@ -142,8 +138,8 @@ static void wait_quiet(int self) {
     a64_u32 n = gate_n();
     for (a64_u32 i = 0; i < n; i++) {
         if ((int)i == self) continue;
-        while (__atomic_load_n(&gates[i].inflight, __ATOMIC_ACQUIRE))
-            xm_pause();
+        for (a64_u32 k = 0; __atomic_load_n(&gates[i].inflight, __ATOMIC_ACQUIRE);)
+            a64_host_spin(k++);
     }
 }
 

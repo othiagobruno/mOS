@@ -54,7 +54,8 @@ static int host_wprotect(a64_u64 page, int protect) { return a64_host_jit_wprote
  * ------------------------------------------------------------------------------------------- */
 typedef volatile int jlock;
 static inline void lk(jlock *l) {
-    while (__atomic_exchange_n(l, 1, __ATOMIC_ACQUIRE)) while (*l) __builtin_ia32_pause();
+    a64_u32 n = 0;
+    while (__atomic_exchange_n(l, 1, __ATOMIC_ACQUIRE)) while (*l) a64_host_spin(n++);
 }
 static inline void ulk(jlock *l) { __atomic_store_n(l, 0, __ATOMIC_RELEASE); }
 
@@ -352,7 +353,7 @@ static void flush_all(jthr *self) {
     __atomic_store_n(&J.flush_active, 1, __ATOMIC_SEQ_CST);
     kick_all();
     for (jthr *t = J.threads; t; t = t->next)
-        if (t != self) while (__atomic_load_n(&t->in_jit, __ATOMIC_SEQ_CST)) __builtin_ia32_pause();
+        if (t != self) for (a64_u32 n = 0; __atomic_load_n(&t->in_jit, __ATOMIC_SEQ_CST);) a64_host_spin(n++);
     lk(&J.wplock);
     for (unsigned i = 0; i < (1u << PGH_BITS); i++)
         for (jpage *p = J.pgh[i]; p; p = p->next) if (p->wp) host_wprotect(p->page, 0);
@@ -751,7 +752,7 @@ static int jit_loop(a64_cpu *c, jthr *t) {
                               || __atomic_load_n(&J.pending, __ATOMIC_ACQUIRE)
                               || __atomic_load_n(stop_hi(c), __ATOMIC_ACQUIRE), 0)) {
             __atomic_store_n(&t->in_jit, 0, __ATOMIC_SEQ_CST);
-            while (__atomic_load_n(&J.flush_active, __ATOMIC_SEQ_CST)) __builtin_ia32_pause();
+            for (a64_u32 n = 0; __atomic_load_n(&J.flush_active, __ATOMIC_SEQ_CST);) a64_host_spin(n++);
             if (J.pending) { lk(&J.lock); process_pending(); ulk(&J.lock); }
             if (!J.flush_active) __atomic_store_n(stop_hi(c), 0, __ATOMIC_SEQ_CST);
             continue;

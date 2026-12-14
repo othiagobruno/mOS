@@ -41,7 +41,7 @@ _Static_assert(__builtin_offsetof(gframe_t, mc) % 16 == 0, "mcontext alinhado");
 /* ação padrão "ignorar" */
 #define DFL_IGN_SET (BIT(MOS_SIGCHLD) | BIT(MOS_SIGURG) | BIT(MOS_SIGWINCH) | BIT(MOS_SIGINFO) | BIT(MOS_SIGCONT) | BIT(MOS_SIGIO))
 
-static void alock(void) { while (__atomic_exchange_n(&g_alock, 1, __ATOMIC_ACQUIRE)) RS0(SYS_YIELD); }
+static void alock(void) { u32 n = 0; while (__atomic_exchange_n(&g_alock, 1, __ATOMIC_ACQUIRE)) a64_host_spin(n++); }
 static void aunlock(void) { __atomic_store_n(&g_alock, 0, __ATOMIC_RELEASE); }
 
 static long sigop(long op, long a, long b, long c) { return RS4(SYS_SIG, op, a, b, c); }

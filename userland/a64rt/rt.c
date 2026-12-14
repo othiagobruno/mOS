@@ -55,7 +55,7 @@ static void *alloc_hstack(u64 *free_base, u64 *free_len) {
 /* ---------------------------------------------------------------- tabela de threads */
 static rt_thread_t *g_threads[RT_MAX_THREADS];
 static volatile int g_tlock;
-static void tlock(void) { while (__atomic_exchange_n(&g_tlock, 1, __ATOMIC_ACQUIRE)) RS0(SYS_YIELD); }
+static void tlock(void) { u32 n = 0; while (__atomic_exchange_n(&g_tlock, 1, __ATOMIC_ACQUIRE)) a64_host_spin(n++); }
 static void tunlock(void) { __atomic_store_n(&g_tlock, 0, __ATOMIC_RELEASE); }
 
 rt_thread_t *rt_thread_find(long tid) {
@@ -138,6 +138,15 @@ a64_u64 a64_host_cntvct(void) {
 }
 void a64_host_icache_inval(a64_cpu *c, a64_u64 addr, a64_u64 len) { (void)c; a64_invalidate(addr, len); }
 void a64_host_yield(a64_cpu *c) { (void)c; RS0(SYS_YIELD); }
+/* trava ocupada (a64.h): 256 pausas, 64 vezes o SYS_YIELD e daí em diante SYS_SLEEP de 1 ms. O escalonador do mOS é de
+ * prioridade estrita e o SYS_YIELD só passa a vez a quem está no mesmo balde ou acima: com dois núcleos e mais de duas
+ * threads de QoS padrão girando, uma de QoS de fundo que segurava J.lock (no meio de um esvaziamento do JIT) nunca
+ * mais rodou, e o VS Code ficou 30 min sem janela. Dormindo, quem gira sai da fila e quem segura a trava anda. */
+void a64_host_spin(u32 n) {
+    if (n < 256) __builtin_ia32_pause();
+    else if (n < 320) RS0(SYS_YIELD);
+    else RS1(SYS_SLEEP, 1);
+}
 /* JIT: regiões RWX (todo mmap do mOS é leitura+escrita+execução) */
 void *a64_host_jit_alloc(a64_u64 len) { return rt_alloc(len); }
 /* MAP_JIT e apelidos (vm_remap das mesmas páginas). O JIT chama a64_host_jit_wprotect com J.lock tomado:
@@ -153,7 +162,8 @@ static volatile u32 g_jseq;
 static volatile int g_jw;
 
 static void jitmap_wlock(void) {
-    while (__atomic_exchange_n(&g_jw, 1, __ATOMIC_ACQUIRE)) RS0(SYS_YIELD);
+    u32 n = 0;
+    while (__atomic_exchange_n(&g_jw, 1, __ATOMIC_ACQUIRE)) a64_host_spin(n++);
     __atomic_fetch_add(&g_jseq, 1, __ATOMIC_ACQ_REL);       /* par → ímpar: o leitor tenta de novo */
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
 }
@@ -181,9 +191,10 @@ int a64_jit_alias_span(a64_u64 addr, a64_u64 len, a64_u64 *lo, a64_u64 *hi) {
     if (!len || !lo || !hi) return 0;
     a64_u64 end = addr + len;
     if (end < addr) end = ~0ull;
+    u32 spin = 0;
     for (;;) {
         u32 s = __atomic_load_n(&g_jseq, __ATOMIC_ACQUIRE);
-        if (s & 1) { __builtin_ia32_pause(); continue; }
+        if (s & 1) { a64_host_spin(spin++); continue; }
         int n = ldint(&g_alias_n), any = 0;
         u64 blo = ~0ull, bhi = 0;
         if (n > RT_ALIAS_MAX) n = RT_ALIAS_MAX;
@@ -209,9 +220,10 @@ u64 rt_jit_alias_page(u64 addr) {
 }
 
 int rt_jit_contains(u64 addr) {
+    u32 spin = 0;
     for (;;) {
         u32 s = __atomic_load_n(&g_jseq, __ATOMIC_ACQUIRE);
-        if (s & 1) { __builtin_ia32_pause(); continue; }
+        if (s & 1) { a64_host_spin(spin++); continue; }
         int yes = 0, n = ldint(&g_jitmap_n);
         if (n > RT_JIT_MAX) n = RT_JIT_MAX;
         for (int i = 0; i < n && !yes; i++) {

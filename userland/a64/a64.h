@@ -241,6 +241,22 @@ a64_u64 a64_host_cntvct(void);                 /* CNTVCT_EL0 / CNTPCT_EL0, 24 MH
 #define A64_CNTFRQ 24000000u
 void a64_host_icache_inval(a64_cpu *c, a64_u64 addr, a64_u64 len); /* IC IVAU / sys_icache_invalidate */
 void a64_host_yield(a64_cpu *c);               /* WFE/WFI/YIELD dentro do interpretador */
+/* Espera numa trava do runtime ocupada (n = voltas já dadas). No mOS (a64rt, rt.c): pausa, depois cede a CPU e por
+ * fim dorme 1 ms. O escalonador do mOS é de prioridade estrita: quem segura a trava pode ter prioridade menor que
+ * quem gira, e só roda se quem gira sair da fila (o VS Code ficou 30 min parado assim, docs/tradutor-arm64.md).
+ * Nos harnesses do host, que têm escalonador justo, só pausa. */
+#ifdef A64_RUNTIME_MOS
+void a64_host_spin(a64_u32 n);
+#else
+static inline void a64_host_spin(a64_u32 n) {
+    (void)n;
+#if defined(__x86_64__)
+    __builtin_ia32_pause();
+#elif defined(__aarch64__)
+    __asm__ volatile("yield" ::: "memory");
+#endif
+}
+#endif
 
 /* ---------------------------------------------------------------------------------------------
  * Motor (escolha entre interpretador e JIT) — userland/a64/engine.c

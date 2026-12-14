@@ -1,11 +1,13 @@
 #include "jit_share.h"
+#include "a64.h"
 
 static jit_share_tab local;
 static jit_share_tab *T;
 
 static void lk(jit_share_tab *t) {
+    a64_u32 n = 0;
     while (__atomic_exchange_n(&t->lock, 1, __ATOMIC_ACQUIRE))
-        while (t->lock) __builtin_ia32_pause();
+        while (t->lock) a64_host_spin(n++);
 }
 static void ulk(jit_share_tab *t) { __atomic_store_n(&t->lock, 0, __ATOMIC_RELEASE); }
 
