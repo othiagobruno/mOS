@@ -526,6 +526,7 @@ void glyph_bell(surface_t *s, int x, int y, int sz, u32 c);
 void glyph_pencil(surface_t *s, int x, int y, int sz, u32 c);
 void glyph_play(surface_t *s, int x, int y, int sz, u32 c);
 void glyph_pause(surface_t *s, int x, int y, int sz, u32 c);
+void glyph_phone(surface_t *s, int x, int y, int sz, u32 c);
 void glyph_eye(surface_t *s, int x, int y, int sz, u32 c);
 /* seta de disclosure que gira de › (t = 0) para ⌄ (t = 1) */
 void glyph_disclosure(surface_t *s, int x, int y, int sz, u32 c, float t);

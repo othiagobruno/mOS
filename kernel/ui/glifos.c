@@ -218,7 +218,7 @@ GLYPH(list) {
 void glyph_wifi(surface_t *s, int x, int y, int sz, u32 c, int bars) {
     /* três barras, como no macOS: uma bolinha embaixo e dois arcos de 90° em volta
      * dela, com a mesma espessura e o mesmo vão; as barras que faltam ficam apagadas */
-    const float cx = 8, cy = 12.6f;
+    const float cx = 8, cy = 11.6f;                          /* desenho ocupa 2,5..13,5: centrado na grade */
     const float T = 1.9f, G = 1.7f, rd = 1.9f;                /* espessura, vão, raio da bolinha */
     for (int pass = 0; pass < 2; pass++) {
         gpath_t g;
@@ -234,6 +234,17 @@ void glyph_wifi(surface_t *s, int x, int y, int sz, u32 c, int bars) {
         }
         if (drew) gp_end(&g);
     }
+}
+
+GLYPH(phone) {
+    /* fone de telefone cheio: dois apoios arredondados (ouvido em cima à esquerda, boca
+     * embaixo à direita) ligados por um cabo em quarto de círculo */
+    BEGIN;
+    gp_rrect_fill(&g, 1.8f, 1.2f, 4.4f, 5.6f, 1.6f);      /* ouvido */
+    gp_rrect_fill(&g, 9.2f, 10.0f, 5.6f, 4.4f, 1.6f);     /* boca */
+    gp_weight(&g, 2.9f / (16 * 0.09f));
+    gp_arc(&g, 14.2f, 1.8f, 10.95f, 100, 170);            /* cabo, rente à borda de fora dos apoios */
+    END;
 }
 
 GLYPH(ethernet) {

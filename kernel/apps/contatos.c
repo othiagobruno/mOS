@@ -404,20 +404,21 @@ static void g_msg(surface_t *s, int x, int y, int sz, u32 c) {
     float t[] = {x + sz * 0.24f, y + sz * 0.62f, x + sz * 0.42f, y + sz * 0.7f, x + sz * 0.18f, y + sz * 0.86f};
     gfx_polygon(s, t, 3, c);
 }
-static void g_phone(surface_t *s, int x, int y, int sz, u32 c) {
-    gfx_ring_arc(s, x + sz * 0.62f, y + sz * 0.38f, sz * 0.42f, sz * 0.16f, PI_F * 0.55f, PI_F * 1.05f, c);
-    gfx_circle(s, x + sz * 0.26f, y + sz * 0.2f, sz * 0.12f, c);
-    gfx_circle(s, x + sz * 0.8f, y + sz * 0.74f, sz * 0.12f, c);
-}
+static void g_phone(surface_t *s, int x, int y, int sz, u32 c) { glyph_phone(s, x, y, sz, c); }
 static void g_video(surface_t *s, int x, int y, int sz, u32 c) {
     gfx_round_rect(s, x + sz * 0.06f, y + sz * 0.28f, sz * 0.6f, sz * 0.46f, sz * 0.1f, c);
     float t[] = {x + sz * 0.7f, y + sz * 0.5f, x + sz * 0.94f, y + sz * 0.3f, x + sz * 0.94f, y + sz * 0.72f};
     gfx_polygon(s, t, 3, c);
 }
 static void g_mail(surface_t *s, int x, int y, int sz, u32 c) {
-    gfx_round_rect(s, x + sz * 0.08f, y + sz * 0.24f, sz * 0.84f, sz * 0.56f, sz * 0.1f, c);
-    gfx_line(s, x + sz * 0.14f, y + sz * 0.3f, x + sz * 0.5f, y + sz * 0.56f, MAX(1.2f, sz * 0.07f), RGB(255, 255, 255));
-    gfx_line(s, x + sz * 0.86f, y + sz * 0.3f, x + sz * 0.5f, y + sz * 0.56f, MAX(1.2f, sz * 0.07f), RGB(255, 255, 255));
+    /* envelope cheio com a aba vazada de verdade */
+    gpath_t g;
+    gp_begin(&g, s, x, y, sz, c);
+    gp_rrect_fill(&g, 1.3f, 3.8f, 13.4f, 9.0f, 1.6f);
+    gp_hole(&g, true);
+    float v[] = {2.4f, 4.9f, 8, 9.0f, 13.6f, 4.9f};
+    gp_path(&g, v, 3, false);
+    gp_end(&g);
 }
 
 static void paint_card(window_t *w, ui_t *u, rect_t a) {

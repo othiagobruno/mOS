@@ -148,10 +148,18 @@ static void open_in(window_t *w, pv_t *v, const char *path) {
     wm_set_title(w, strrchr(path, '/') ? strrchr(path, '/') + 1 : path);
 }
 
-static void g_pen(surface_t *s, int x, int y, int sz, u32 c) { gfx_line(s, x + sz * 0.2f, y + sz * 0.8f, x + sz * 0.8f, y + sz * 0.2f, 2, c); }
+static void g_pen(surface_t *s, int x, int y, int sz, u32 c) { glyph_pencil(s, x, y, sz, c); }
 static void g_rect(surface_t *s, int x, int y, int sz, u32 c) { gfx_round_rect_stroke(s, x + sz * 0.18f, y + sz * 0.28f, sz * 0.64f, sz * 0.44f, 2, 1.5f, c); }
 static void g_ell(surface_t *s, int x, int y, int sz, u32 c) { gfx_circle_stroke(s, x + sz * 0.5f, y + sz * 0.5f, sz * 0.3f, 1.5f, c); }
-static void g_arrow(surface_t *s, int x, int y, int sz, u32 c) { gfx_line(s, x + sz * 0.2f, y + sz * 0.8f, x + sz * 0.8f, y + sz * 0.2f, 1.6f, c); gfx_line(s, x + sz * 0.8f, y + sz * 0.2f, x + sz * 0.55f, y + sz * 0.25f, 1.6f, c); gfx_line(s, x + sz * 0.8f, y + sz * 0.2f, x + sz * 0.75f, y + sz * 0.45f, 1.6f, c); }
+static void g_arrow(surface_t *s, int x, int y, int sz, u32 c) {
+    /* seta na diagonal: haste e ponta num traço só (motor de glifos) */
+    gpath_t g;
+    gp_begin(&g, s, x, y, sz, c);
+    gp_line(&g, 3.2f, 12.8f, 12.6f, 3.4f);
+    float h[] = {7.4f, 3.4f, 12.6f, 3.4f, 12.6f, 8.6f};
+    gp_path(&g, h, 3, false);
+    gp_end(&g);
+}
 static void g_text(surface_t *s, int x, int y, int sz, u32 c) { text_draw_center(s, font_get(FONT_SEMIBOLD), sz * 0.7f, rect_make(x, y, sz, sz), c, "A"); }
 
 static const u32 mk_colors[6] = {RGB(255, 59, 48), RGB(255, 204, 0), RGB(48, 199, 89), RGB(10, 132, 255), RGB(0, 0, 0), RGB(255, 255, 255)};

@@ -80,7 +80,7 @@ static void png_write(const char *path, surface_t *s) {
     X(sb_home) X(sb_trash) X(sb_photo) X(sb_music) X(sb_apps) X(sb_disk) X(sidebar_toggle) \
     X(updown) X(chevron_down) X(heart) X(heart_slash) X(cross) X(cross_circle) X(minus) X(checkmark) X(info) \
     X(ellipsis_circle) X(calendar) X(padlock) X(switches) X(moon) X(share) X(folder) X(person) X(star) X(bell) \
-    X(pencil) X(play) X(pause) X(eye) GLYPH_EXTRA(X)
+    X(pencil) X(play) X(pause) X(eye) X(phone) GLYPH_EXTRA(X)
 #ifndef GLYPH_EXTRA
 #define GLYPH_EXTRA(X)
 #endif
@@ -224,7 +224,7 @@ static void menubar(const char *path) {
     u32 tc = RGBA(20, 20, 20, 255);
     int x = 6, w = 30;
     glyph_bluetooth(s, x + (w - 15) / 2, cy - 8, 15, WITH_ALPHA(tc, 120)); x += w;
-    glyph_wifi(s, x + (w - 16) / 2, cy - 9, 16, tc, 3); x += w;
+    glyph_wifi(s, x + (w - 16) / 2, cy - 8, 16, tc, 3); x += w;
     glyph_search(s, x + (w - 14) / 2, cy - 7, 14, tc); x += w;
     glyph_switches(s, x + (w - 15) / 2, cy - 7, 15, tc); x += w;
     glyph_moon(s, x + (w - 15) / 2, cy - 8, 15, tc); x += w;
@@ -241,6 +241,9 @@ static void wifi_sheet(const char *path) {
     int x = 420;
     int szs[] = {12, 14, 16, 22, 32};
     for (int i = 0; i < 5; i++) { glyph_wifi(s, x, 100 - szs[i], szs[i], c, 3); x += szs[i] + 6; }
+    glyph_phone(s, 420, 4, 40, c);
+    glyph_phone(s, 470, 20, 20, c);
+    glyph_phone(s, 500, 24, 14, c);
     png_write(path, s);
     surface_free(s);
 }

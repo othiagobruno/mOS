@@ -407,15 +407,18 @@ static void g_al_l(surface_t *s, int x, int y, int sz, u32 c) { g_align(s, x, y,
 static void g_al_c(surface_t *s, int x, int y, int sz, u32 c) { g_align(s, x, y, sz, c, 1); }
 static void g_al_r(surface_t *s, int x, int y, int sz, u32 c) { g_align(s, x, y, sz, c, 2); }
 static void g_sort(surface_t *s, int x, int y, int sz, u32 c, bool desc) {
-    float t = MAX(1.4f, sz / 12.0f), ax = x + sz * 0.28f, top = y + sz * 0.16f, bot = y + sz * 0.84f;
-    gfx_line(s, ax, top, ax, bot, t, c);
-    float hy = desc ? bot : top, d = desc ? -1 : 1;
-    gfx_line(s, ax, hy, ax - sz * 0.16f, hy + d * sz * 0.18f, t, c);
-    gfx_line(s, ax, hy, ax + sz * 0.16f, hy + d * sz * 0.18f, t, c);
+    /* seta vertical (para cima ou para baixo) e três barras em escada */
+    gpath_t g;
+    gp_begin(&g, s, x, y, sz, c);
+    float top = 2.6f, bot = 13.4f, hy = desc ? bot : top, d = desc ? -1 : 1;
+    gp_line(&g, 4.4f, top, 4.4f, bot);
+    float h[] = {1.8f, hy + d * 2.8f, 4.4f, hy, 7.0f, hy + d * 2.8f};
+    gp_path(&g, h, 3, false);
     for (int i = 0; i < 3; i++) {
-        float w = sz * (desc ? 0.44f - i * 0.12f : 0.2f + i * 0.12f), yy = y + sz * (0.26f + i * 0.24f);
-        gfx_line(s, x + sz * 0.5f, yy, x + sz * 0.5f + w, yy, t, c);
+        float w = desc ? 7.0f - i * 1.9f : 3.2f + i * 1.9f, yy = 4.2f + i * 3.8f;
+        gp_line(&g, 8.8f, yy, 8.8f + w, yy);
     }
+    gp_end(&g);
 }
 static void g_sort_up(surface_t *s, int x, int y, int sz, u32 c) { g_sort(s, x, y, sz, c, false); }
 static void g_sort_dn(surface_t *s, int x, int y, int sz, u32 c) { g_sort(s, x, y, sz, c, true); }

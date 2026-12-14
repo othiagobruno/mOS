@@ -278,8 +278,16 @@ static void end_edit(void) {
 static void g_note(surface_t *s, int x, int y, int sz, u32 c) { gfx_round_rect_stroke(s, x + sz * 0.18f, y + sz * 0.18f, sz * 0.64f, sz * 0.64f, 2, 1.5f, c); gfx_line(s, x + sz * 0.6f, y + sz * 0.82f, x + sz * 0.82f, y + sz * 0.6f, 1.5f, c); }
 static void g_shape(surface_t *s, int x, int y, int sz, u32 c) { gfx_circle_stroke(s, x + sz * 0.62f, y + sz * 0.4f, sz * 0.22f, 1.5f, c); gfx_round_rect_stroke(s, x + sz * 0.16f, y + sz * 0.46f, sz * 0.36f, sz * 0.36f, 2, 1.5f, c); }
 static void g_text(surface_t *s, int x, int y, int sz, u32 c) { text_draw_center(s, font_get(FONT_SEMIBOLD), sz * 0.7f, rect_make(x, y, sz, sz), c, "A"); }
-static void g_pen(surface_t *s, int x, int y, int sz, u32 c) { gfx_line(s, x + sz * 0.2f, y + sz * 0.8f, x + sz * 0.78f, y + sz * 0.22f, 2, c); gfx_line(s, x + sz * 0.2f, y + sz * 0.8f, x + sz * 0.3f, y + sz * 0.62f, 2, c); }
-static void g_line(surface_t *s, int x, int y, int sz, u32 c) { gfx_line(s, x + sz * 0.2f, y + sz * 0.8f, x + sz * 0.8f, y + sz * 0.2f, 1.6f, c); gfx_line(s, x + sz * 0.8f, y + sz * 0.2f, x + sz * 0.56f, y + sz * 0.26f, 1.6f, c); gfx_line(s, x + sz * 0.8f, y + sz * 0.2f, x + sz * 0.74f, y + sz * 0.44f, 1.6f, c); }
+static void g_pen(surface_t *s, int x, int y, int sz, u32 c) { glyph_pencil(s, x, y, sz, c); }
+static void g_line(surface_t *s, int x, int y, int sz, u32 c) {
+    /* seta na diagonal: haste e ponta num traço só (motor de glifos) */
+    gpath_t g;
+    gp_begin(&g, s, x, y, sz, c);
+    gp_line(&g, 3.2f, 12.8f, 12.6f, 3.4f);
+    float h[] = {7.4f, 3.4f, 12.6f, 3.4f, 12.6f, 8.6f};
+    gp_path(&g, h, 3, false);
+    gp_end(&g);
+}
 static void g_cursor(surface_t *s, int x, int y, int sz, u32 c) { float t[] = {x + sz * 0.3f, y + sz * 0.16f, x + sz * 0.74f, y + sz * 0.56f, x + sz * 0.5f, y + sz * 0.58f, x + sz * 0.36f, y + sz * 0.84f}; gfx_polygon(s, t, 4, c); }
 
 static void paint(window_t *w, ui_t *u) {

@@ -117,7 +117,7 @@ static const u32 pane_colors[P_COUNT] = {
 static int pane_parent(int p) { return p >= P_SOBRE ? P_GERAL : p; }
 
 /* ------------------------------------------------------------------ símbolos (brancos, sobre o quadrado colorido) */
-static void g_wifi(surface_t *s, int x, int y, int z, u32 c) { glyph_wifi(s, x, y - z / 10, z, c, 0); }
+static void g_wifi(surface_t *s, int x, int y, int z, u32 c) { glyph_wifi(s, x, y, z, c, 0); }
 static void g_speaker(surface_t *s, int x, int y, int z, u32 c) { glyph_speaker(s, x + z / 10, y, z, c, 3); }
 static void g_gear(surface_t *s, int x, int y, int z, u32 c) { glyph_gear(s, x + z / 2.0f, y + z / 2.0f, z / 2.0f, c, RGB(142, 142, 147)); }
 static void g_bell(surface_t *s, int x, int y, int z, u32 c) {

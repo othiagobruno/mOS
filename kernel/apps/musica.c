@@ -268,11 +268,18 @@ static void g_album(surface_t *s, int x, int y, int sz, u32 c) { gfx_round_rect_
 static void g_clock(surface_t *s, int x, int y, int sz, u32 c) { glyph_sb_recents(s, x, y, sz, c); }
 static void g_list(surface_t *s, int x, int y, int sz, u32 c) { glyph_list(s, x, y, sz, c); }
 static void g_shuffle(surface_t *s, int x, int y, int sz, u32 c) {
-    gfx_line(s, x + sz * 0.15f, y + sz * 0.3f, x + sz * 0.75f, y + sz * 0.7f, 1.6f, c);
-    gfx_line(s, x + sz * 0.15f, y + sz * 0.7f, x + sz * 0.75f, y + sz * 0.3f, 1.6f, c);
-    float a[] = {x + sz * 0.9f, y + sz * 0.3f, x + sz * 0.7f, y + sz * 0.18f, x + sz * 0.7f, y + sz * 0.42f}, b[] = {x + sz * 0.9f, y + sz * 0.7f, x + sz * 0.7f, y + sz * 0.58f, x + sz * 0.7f, y + sz * 0.82f};
-    gfx_polygon(s, a, 3, c);
-    gfx_polygon(s, b, 3, c);
+    /* duas trilhas que se cruzam, cada uma com a ponta de seta à direita */
+    gpath_t g;
+    gp_begin(&g, s, x, y, sz, c);
+    float a[] = {2, 4.6f, 5, 4.6f, 10, 11.4f, 13.6f, 11.4f};
+    float b[] = {2, 11.4f, 5, 11.4f, 10, 4.6f, 13.6f, 4.6f};
+    gp_path(&g, a, 4, false);
+    gp_path(&g, b, 4, false);
+    float ha[] = {11.4f, 2.4f, 13.6f, 4.6f, 11.4f, 6.8f};
+    float hb[] = {11.4f, 9.2f, 13.6f, 11.4f, 11.4f, 13.6f};
+    gp_path(&g, ha, 3, false);
+    gp_path(&g, hb, 3, false);
+    gp_end(&g);
 }
 
 static void paint(window_t *w, ui_t *u) {
