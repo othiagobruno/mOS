@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-# mOS — gera kernel/web/web_stream_js.h (fonte JS dos Streams embutida como string C) a partir de kernel/web/web_stream.js.
-import os, sys
+# mOS — gera as fontes JS do motor web embutidas como string C: kernel/web/web_stream_js.h (de web_stream.js) e
+# kernel/web/web_cssom_js.h (de web_cssom.js). Rode depois de editar um dos .js.
+import os
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-src = open(os.path.join(root, 'kernel/web/web_stream.js'), encoding='utf-8').read()
-out = ['/* gerado por tools/gen_stream_js.py a partir de kernel/web/web_stream.js — não edite à mão */',
-       'static const char web_stream_src[] =']
-for line in src.split('\n'):
-    esc = line.replace('\\', '\\\\').replace('"', '\\"')
-    out.append('    "' + esc + '\\n"')
-out[-1] += ';'
-open(os.path.join(root, 'kernel/web/web_stream_js.h'), 'w', encoding='utf-8').write('\n'.join(out) + '\n')
+for base, var in (('web_stream', 'web_stream_src'), ('web_cssom', 'web_cssom_src')):
+    src = open(os.path.join(root, 'kernel/web/%s.js' % base), encoding='utf-8').read()
+    out = ['/* gerado por tools/gen_stream_js.py a partir de kernel/web/%s.js — não edite à mão */' % base,
+           'static const char %s[] =' % var]
+    for line in src.split('\n'):
+        esc = line.replace('\\', '\\\\').replace('"', '\\"')
+        out.append('    "' + esc + '\\n"')
+    out[-1] += ';'
+    open(os.path.join(root, 'kernel/web/%s_js.h' % base), 'w', encoding='utf-8').write('\n'.join(out) + '\n')

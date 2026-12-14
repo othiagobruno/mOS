@@ -2709,13 +2709,19 @@ static int layout_table(lay_t *L, box_t *t, int x, int y, int cw) {
 static void gather_css(doc_t *d, sbuf_t *css, node_t *n) {
     for (node_t *c = n->first; c; c = c->next) {
         if (c->type != N_ELEM) continue;
-        if (c->tag == T_LINK && c->text) {
-            /* folha externa já baixada pelo navegador (texto guardado no próprio nó) */
+        int ol;
+        const char *ov = (c->tag == T_LINK || c->tag == T_STYLE) ? web_cssom_text(c, &ol) : NULL;
+        if (c->tag == T_LINK && (c->text || ov)) {
+            /* folha externa já baixada pelo navegador (texto guardado no próprio nó), ou o que o CSSOM escreveu nela */
             const char *media = node_attr(c, "media");
-            if (!(media && strstr(media, "print") && !strstr(media, "screen") && !strstr(media, "all"))) { sb_putn(css, c->text, c->len); sb_putc(css, '\n'); }
+            if (!(media && strstr(media, "print") && !strstr(media, "screen") && !strstr(media, "all"))) {
+                if (ov) sb_putn(css, ov, ol); else sb_putn(css, c->text, c->len);
+                sb_putc(css, '\n');
+            }
         } else if (c->tag == T_STYLE) {
             const char *media = node_attr(c, "media");
             if (media && (strstr(media, "print") && !strstr(media, "screen"))) continue;
+            if (ov) { sb_putn(css, ov, ol); sb_putc(css, '\n'); continue; }
             for (node_t *t = c->first; t; t = t->next) if (t->type == N_TEXT) { sb_putn(css, t->text, t->len); sb_putc(css, '\n'); }
         } else if (c->tag != T_SVG && c->tag != T_SCRIPT) gather_css(d, css, c);
     }

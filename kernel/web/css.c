@@ -3620,7 +3620,10 @@ static node_t *style_pseudo(sctx_t *S, node_t *n, int pel, node_t *old) {
 static void gather_shadow_css(node_t *n, sbuf_t *css, int depth) {
     for (node_t *c = n->first; c && depth < 64; c = c->next) {
         if (c->type != N_ELEM) continue;
-        if (c->tag == T_STYLE) { for (node_t *t = c->first; t; t = t->next) if (t->type == N_TEXT) { sb_putn(css, t->text, t->len); sb_putc(css, '\n'); } }
+        int ol;
+        const char *ov = (c->tag == T_STYLE || c->tag == T_LINK) ? web_cssom_text(c, &ol) : NULL;
+        if (ov) { sb_putn(css, ov, ol); sb_putc(css, '\n'); }
+        else if (c->tag == T_STYLE) { for (node_t *t = c->first; t; t = t->next) if (t->type == N_TEXT) { sb_putn(css, t->text, t->len); sb_putc(css, '\n'); } }
         else if (c->tag == T_LINK && c->text) { sb_putn(css, c->text, c->len); sb_putc(css, '\n'); }
         else if (c->tag != T_SVG && c->tag != T_SCRIPT) gather_shadow_css(c, css, depth + 1);
     }

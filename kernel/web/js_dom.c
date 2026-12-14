@@ -309,6 +309,14 @@ static void set_focus(js_page_t *p, node_t *n) {
     if (n) { n->focus = 1; for (node_t *a = n->parent; a; a = a->parent) a->focus = 2; page_dirty(p, n); }
 }
 
+void js_dom_restyle(js_page_t *p) {
+    doc_t *d = p->doc;
+    if (d->sheet) { css_free(d->sheet); d->sheet = NULL; }
+    d->need_style = true;
+    d->need_layout = true;
+    p->dirty = true;
+}
+
 static void page_dirty(js_page_t *p, node_t *n) {
     doc_t *d = p->doc;
     d->need_style = true;
@@ -4384,6 +4392,7 @@ void js_dom_init(jsrealm *r) {
     js_obs_init(r);     /* MutationObserver, ResizeObserver, IntersectionObserver */
     js_worker_init(r);  /* Worker, BroadcastChannel */
     js_stream_init(r);  /* ReadableStream e companhia (carregados na primeira vez) */
+    js_cssom_init(r);   /* CSSOM (carregado na primeira vez) */
     jsobj *dpp = js_newobj(op);
     js_defnative(dpp, "parseFromString", domparser_parse, 2, 0);
     jsobj *xsp = js_newobj(op);
