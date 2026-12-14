@@ -51,7 +51,8 @@ static int prop_lookup(const char *n) {
 
 /* ============================================================ estruturas */
 enum { PS_LINK = 1, PS_FIRST = 2, PS_LAST = 4, PS_ROOT = 8, PS_NEVER = 16, PS_EMPTY = 32, PS_NTH = 64, PS_ONLY = 128,
-       PS_CHECKED = 256 };
+       PS_CHECKED = 256, PS_ENABLED = 512, PS_DISABLED = 1024, PS_NTH_LAST = 2048, PS_OF_TYPE = 4096, PS_REQUIRED = 8192,
+       PS_OPTIONAL = 16384 };
 enum { AOP_EXISTS, AOP_EQ, AOP_WORD, AOP_PREFIX, AOP_SUFFIX, AOP_SUBSTR, AOP_DASH };
 
 typedef struct { const char *name, *val; u8 op; } aselt_t;
@@ -66,8 +67,11 @@ typedef struct spart {
     u16 pseudo;
     short nth_a, nth_b;
     char comb;             /* combinador com a parte anterior */
-    struct spart *neg;     /* :not(...) */
+    struct spart *neg;     /* :not(...) de um seletor só (o caso comum) */
+    struct sgroup *grp;    /* :is()/:where()/:not() com lista: cada grupo é um "algum destes" (neg = nenhum) */
+    const char *lang;      /* :lang(x) */
 } spart_t;
+typedef struct sgroup { spart_t *v; int n; bool neg; struct sgroup *next; } sgroup_t;
 
 /* P_CUSTOM: propriedade personalizada (--nome); cname guarda o nome com a caixa original */
 #define P_CUSTOM P_COUNT
@@ -353,9 +357,23 @@ static bool parse_compound(sheet_t *s, const char **pp, const char *e, spart_t *
             else if (!strcmp(id, "root")) sp->pseudo |= PS_ROOT;
             else if (!strcmp(id, "empty")) sp->pseudo |= PS_EMPTY;
             else if (!strcmp(id, "checked")) sp->pseudo |= PS_CHECKED;
-            else if (!strcmp(id, "first-of-type")) sp->pseudo |= PS_FIRST;
-            else if (!strcmp(id, "last-of-type")) sp->pseudo |= PS_LAST;
-            else if (!strcmp(id, "nth-child") && args) {
+            else if (!strcmp(id, "first-of-type")) sp->pseudo |= PS_FIRST | PS_OF_TYPE;
+            else if (!strcmp(id, "last-of-type")) sp->pseudo |= PS_LAST | PS_OF_TYPE;
+            else if (!strcmp(id, "only-of-type")) sp->pseudo |= PS_ONLY | PS_OF_TYPE;
+            else if (!strcmp(id, "enabled")) sp->pseudo |= PS_ENABLED;
+            else if (!strcmp(id, "disabled")) sp->pseudo |= PS_DISABLED;
+            else if (!strcmp(id, "required")) sp->pseudo |= PS_REQUIRED;
+            else if (!strcmp(id, "optional")) sp->pseudo |= PS_OPTIONAL;
+            else if (!strcmp(id, "read-write") || !strcmp(id, "read-only") || !strcmp(id, "placeholder-shown") ||
+                     !strcmp(id, "hover") || !strcmp(id, "focus") || !strcmp(id, "active") || !strcmp(id, "focus-visible") ||
+                     !strcmp(id, "focus-within") || !strcmp(id, "target") || !strcmp(id, "indeterminate") || !strcmp(id, "invalid") ||
+                     !strcmp(id, "-moz-focusring") || !strcmp(id, "fullscreen") || !strcmp(id, "modal") || !strcmp(id, "popover-open"))
+                sp->pseudo |= PS_NEVER;   /* estados de interação: o layout estático não os tem */
+            else if (!strcmp(id, "valid") || !strcmp(id, "defined") || !strcmp(id, "scope")) {}
+            else if ((!strcmp(id, "nth-child") || !strcmp(id, "nth-last-child") || !strcmp(id, "nth-of-type") ||
+                      !strcmp(id, "nth-last-of-type")) && args) {
+                if (strstr(id, "last")) sp->pseudo |= PS_NTH_LAST;
+                if (strstr(id, "type")) sp->pseudo |= PS_OF_TYPE;
                 char a[24];
                 int k = 0;
                 for (const char *q = args; q < args_e && k < 23; q++) if (!isspace(*q)) a[k++] = (char)tolower(*q);
@@ -371,15 +389,50 @@ static bool parse_compound(sheet_t *s, const char **pp, const char *e, spart_t *
                         sp->nth_b = (short)atoi(nn + 1);
                     } else { sp->nth_a = 0; sp->nth_b = (short)atoi(a); }
                 }
-            } else if (!strcmp(id, "not") && args) {
-                spart_t *neg = arena_alloc(&s->a, sizeof(spart_t));
+            } else if ((!strcmp(id, "not") || !strcmp(id, "is") || !strcmp(id, "where") || !strcmp(id, "matches") ||
+                        !strcmp(id, "-webkit-any") || !strcmp(id, "-moz-any")) && args) {
+                /* lista de seletores compostos separados por vírgula */
+                bool neg = !strcmp(id, "not");
+                spart_t tmp[16];
+                int n = 0;
+                bool ok = true;
+                for (const char *q = args; q < args_e && ok;) {
+                    const char *ie = q;
+                    int dp = 0;
+                    while (ie < args_e && (dp || *ie != ',')) { if (*ie == '(') dp++; else if (*ie == ')') dp--; ie++; }
+                    const char *r = skip_ws(q, ie);
+                    int dummy = 0;
+                    if (n >= 16) ok = false;
+                    else {
+                        memset(&tmp[n], 0, sizeof tmp[n]);
+                        /* um item que não se entende (combinador, pseudo-elemento) nunca casa: some da lista */
+                        if (parse_compound(s, &r, ie, &tmp[n], &dummy) && skip_ws(r, ie) == ie) n++;
+                        else if (neg) ok = false;
+                    }
+                    q = ie < args_e ? ie + 1 : ie;
+                }
+                if (!strcmp(id, "where")) *spec -= 100;
+                if (!ok) sp->pseudo |= PS_NEVER;
+                else if (neg && n == 1 && !sp->neg) { sp->neg = arena_alloc(&s->a, sizeof(spart_t)); *sp->neg = tmp[0]; }
+                else if (!n) { if (!neg) sp->pseudo |= PS_NEVER; }
+                else {
+                    sgroup_t *g = arena_alloc(&s->a, sizeof(sgroup_t));
+                    g->v = arena_alloc(&s->a, sizeof(spart_t) * (usize)n);
+                    memcpy(g->v, tmp, sizeof(spart_t) * (usize)n);
+                    g->n = n;
+                    g->neg = neg;
+                    g->next = sp->grp;
+                    sp->grp = g;
+                }
+            } else if (!strcmp(id, "dir") && args) {
                 const char *q = skip_ws(args, args_e);
-                int dummy = 0;
-                if (parse_compound(s, &q, args_e, neg, &dummy) && skip_ws(q, args_e) == args_e) sp->neg = neg;
-                else sp->pseudo |= PS_NEVER;
-            } else if (!strcmp(id, "is") || !strcmp(id, "where") || !strcmp(id, "lang") || !strcmp(id, "dir")) {
-                sp->pseudo |= PS_NEVER;
-            } else sp->pseudo |= PS_NEVER; /* hover, focus, active, before, after... */
+                if (strncasecmp(q, "ltr", 3)) sp->pseudo |= PS_NEVER;
+            } else if (!strcmp(id, "lang") && args) {
+                const char *q = skip_ws(args, args_e), *qe = args_e;
+                while (qe > q && (isspace(qe[-1]) || qe[-1] == '"' || qe[-1] == '\'')) qe--;
+                while (q < qe && (*q == '"' || *q == '\'')) q++;
+                sp->lang = arena_strndup(&s->a, q, (int)(qe - q));
+            } else sp->pseudo |= PS_NEVER; /* before, after e o que não se conhece */
         } else break;
         any = true;
     }
@@ -794,6 +847,17 @@ static bool has_class(node_t *n, const char *c) {
 static node_t *prev_elem(node_t *n) { for (n = n->prev; n; n = n->prev) if (n->type == N_ELEM) return n; return NULL; }
 static node_t *next_elem(node_t *n) { for (n = n->next; n; n = n->next) if (n->type == N_ELEM) return n; return NULL; }
 
+static bool same_type(node_t *a, node_t *b) {
+    return a->tag == b->tag && (a->tag != T_UNKNOWN || !strcasecmp(a->name, b->name));
+}
+
+/* há irmão elemento antes (after = false) ou depois, do mesmo tipo se of_type */
+static bool sib_elem(node_t *n, bool after, bool of_type) {
+    for (node_t *q = after ? next_elem(n) : prev_elem(n); q; q = after ? next_elem(q) : prev_elem(q))
+        if (!of_type || same_type(q, n)) return true;
+    return false;
+}
+
 static bool attr_match(node_t *n, aselt_t *a) {
     const char *v = node_attr(n, a->name);
     if (!v) return false;
@@ -829,21 +893,44 @@ static bool match_part(spart_t *p, node_t *n) {
     for (int i = 0; i < p->nattrs; i++) if (!attr_match(n, &p->attrs[i])) return false;
     if (p->pseudo) {
         if ((p->pseudo & PS_LINK) && !((n->tag == T_A || n->tag == T_AREA) && node_attr(n, "href"))) return false;
-        if ((p->pseudo & PS_FIRST) && prev_elem(n)) return false;
-        if ((p->pseudo & PS_LAST) && next_elem(n)) return false;
-        if ((p->pseudo & PS_ONLY) && (prev_elem(n) || next_elem(n))) return false;
+        bool ot = p->pseudo & PS_OF_TYPE;
+        if ((p->pseudo & (PS_FIRST | PS_ONLY)) && sib_elem(n, false, ot)) return false;
+        if ((p->pseudo & (PS_LAST | PS_ONLY)) && sib_elem(n, true, ot)) return false;
+        if (p->pseudo & (PS_ENABLED | PS_DISABLED | PS_REQUIRED | PS_OPTIONAL)) {
+            bool form = n->tag == T_INPUT || n->tag == T_BUTTON || n->tag == T_SELECT || n->tag == T_TEXTAREA ||
+                        n->tag == T_OPTION || n->tag == T_OPTGROUP || n->tag == T_FIELDSET;
+            bool dis = form && node_attr(n, "disabled");
+            if ((p->pseudo & PS_ENABLED) && (!form || dis)) return false;
+            if ((p->pseudo & PS_DISABLED) && !dis) return false;
+            bool fld = n->tag == T_INPUT || n->tag == T_SELECT || n->tag == T_TEXTAREA;
+            if ((p->pseudo & PS_REQUIRED) && !(fld && node_attr(n, "required"))) return false;
+            if ((p->pseudo & PS_OPTIONAL) && !(fld && !node_attr(n, "required"))) return false;
+        }
         if ((p->pseudo & PS_ROOT) && n->tag != T_HTML) return false;
         if ((p->pseudo & PS_EMPTY) && n->first) return false;
         if ((p->pseudo & PS_CHECKED) && !node_attr(n, "checked") && !node_attr(n, "selected")) return false;
         if (p->pseudo & PS_NTH) {
             int idx = 1;
-            for (node_t *q = prev_elem(n); q; q = prev_elem(q)) idx++;
+            bool last = p->pseudo & PS_NTH_LAST;
+            for (node_t *q = last ? next_elem(n) : prev_elem(n); q; q = last ? next_elem(q) : prev_elem(q))
+                if (!(p->pseudo & PS_OF_TYPE) || same_type(q, n)) idx++;
             int k = idx - p->nth_b;
             if (p->nth_a == 0) { if (k) return false; }
             else if (k % p->nth_a || k / p->nth_a < 0) return false;
         }
     }
     if (p->neg && match_part(p->neg, n)) return false;
+    for (sgroup_t *g = p->grp; g; g = g->next) {
+        bool any = false;
+        for (int i = 0; i < g->n && !any; i++) any = match_part(&g->v[i], n);
+        if (any == g->neg) return false;
+    }
+    if (p->lang) {
+        const char *l = NULL;
+        for (node_t *q = n; q && !l; q = q->parent) if (q->type == N_ELEM) l = node_attr(q, "lang");
+        int ll = (int)strlen(p->lang);
+        if (!l || strncasecmp(l, p->lang, (usize)ll) || (l[ll] && l[ll] != '-')) return false;
+    }
     return true;
 }
 

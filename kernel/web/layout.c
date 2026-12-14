@@ -330,7 +330,7 @@ static void replaced_size(lay_t *L, box_t *b, int cw, int *w, int *h) {
         default: break;
         }
         if (st->width.u == U_PX || st->width.u == U_PCT) fw = rl(st->width, cw) - (int)(st->border_box ? 0 : 0);
-        if (st->height.u == U_PX && c->kind == C_TEXTAREA) fh = rl(st->height, 0);
+        if (st->height.u == U_PX && c->kind != C_CHECK && c->kind != C_RADIO) fh = rl(st->height, 0);
         *w = MAX(fw, 8);
         *h = fh;
         return;
@@ -2233,7 +2233,8 @@ static void layout_block(lay_t *L, box_t *b, int x, int y, int w) {
     if (st->height.u == U_PX && b->kind != B_REPLACED) {
         int eh = rl(st->height, 0);
         if (st->border_box) eh -= vt(b);
-        if (eh > h) h = eh;
+        /* altura declarada é exata: o que não couber transborda (ob continua cobrindo o conteúdo) */
+        h = MAX(0, eh);
     }
     if (st->min_h.u == U_PX) { int mh = rl(st->min_h, 0); if (mh > h) h = mh; }
     b->h = h + vt(b);

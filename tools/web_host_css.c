@@ -325,3 +325,23 @@ WEB_HOST_CASE(box_shadow_linha_e_deslocada) {
     CHECK(px(&p, 100, 80) == 0xFFFFFF, "inset ainda não desenha: %06x", px(&p, 100, 80));
     pg_free(&p);
 }
+
+/* ------------------------------------------------------------ pseudo-classes */
+WEB_HOST_CASE(pseudo_is_where_not_enabled) {
+    pg_t p = FLEXPG("<style>div{height:10px} :is(.x,.y) {background:#ff0000} :where(#w) {background:#00ff00} .q:not(.x,.y){background:#0000ff}"
+                    "button{display:block;width:100px;height:10px;border:0;padding:0;background:#000000}"
+                    "button:enabled{background:#ff0000} button:disabled{background:#00ff00}"
+                    "span{display:block;height:10px} span:nth-last-child(1){background:#0000ff} p{margin:0;height:10px}"
+                    "p:nth-of-type(2){background:#ff0000} :lang(pt) > i{display:block;height:10px;background:#00ff00}</style>"
+                    "<div class=y></div><div id=w></div><div class=q></div><div style='overflow:hidden'><button></button></div>"
+                    "<div style='overflow:hidden'><button disabled></button></div>"
+                    "<section><span></span><span></span></section><section><p></p><span></span><p></p></section><section lang=pt-BR><i></i></section>");
+    CHECK(px(&p, 5, 5) == 0xFF0000, ":is(.x,.y): %06x", px(&p, 5, 5));
+    CHECK(px(&p, 5, 15) == 0x00FF00, ":where(#w): %06x", px(&p, 5, 15));
+    CHECK(px(&p, 5, 25) == 0x0000FF, ":not(.x,.y): %06x", px(&p, 5, 25));
+    CHECK(px(&p, 5, 35) == 0xFF0000 && px(&p, 5, 45) == 0x00FF00, ":enabled e :disabled: %06x %06x", px(&p, 5, 35), px(&p, 5, 45));
+    CHECK(px(&p, 5, 55) == 0xFFFFFF && px(&p, 5, 65) == 0x0000FF, ":nth-last-child(1): %06x %06x", px(&p, 5, 55), px(&p, 5, 65));
+    CHECK(px(&p, 5, 75) == 0xFFFFFF && px(&p, 5, 95) == 0xFF0000, ":nth-of-type(2): %06x %06x", px(&p, 5, 75), px(&p, 5, 95));
+    CHECK(px(&p, 5, 105) == 0x00FF00, ":lang(pt): %06x", px(&p, 5, 105));
+    pg_free(&p);
+}
