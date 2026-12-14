@@ -125,6 +125,9 @@ gcc -O1 -w -I kernel/include tools/usb_host.c kernel/dev/usb.c kernel/dev/usb_hu
 $HT_TMP/usb_host
 gcc -O1 -w -Itools/rtc_host tools/rtc_host.c -o $HT_TMP/rtc_host
 $HT_TMP/rtc_host
+# HD Audio: caminhos, stream, mudo e troca pelos jacks com controlador e codec emulados (dev/hda.c)
+gcc -O1 -w -DMOS_HOST_TEST -Itools/hda_host tools/hda_host.c -o $HT_TMP/hda_host
+$HT_TMP/hda_host
 # DisplayServices: brilho por DDC/CI, avisos de mudança e luz ambiente (docs/gpu-amd.md, F4b-1)
 gcc -O1 -Wall -Wno-incompatible-library-redeclaration -I userland/libsystem tools/displayservices_host.c \
     userland/libsystem/displayservices.c -o $HT_TMP/displayservices_host
