@@ -428,7 +428,7 @@ static void paint_timer(window_t *w, ui_t *u, rect_t a) {
     float r = MIN(a.h * 0.34f, 150.0f), cy = a.y + 30 + r;
     float frac = C.t_total ? (float)left / C.t_total : 0;
     gfx_ring_arc(s, cx, cy, r, 8, 0, 2 * PI_F, T.dark ? RGBA(255, 255, 255, 30) : RGBA(0, 0, 0, 20));
-    if (frac > 0) gfx_ring_arc(s, cx, cy, r, 8, -PI_F / 2, -PI_F / 2 + frac * 2 * PI_F, RGB(255, 149, 0));
+    if (frac > 0) gfx_ring_arc(s, cx, cy, r, 8, 0, frac * 2 * PI_F, RGB(255, 149, 0));   /* 0 = topo, horário */
     char t[16];
     fmt_ms(t, sizeof t, left + 999, false);
     ui_label_center(u, rect_make((int)(cx - r), (int)(cy - 34), (int)(2 * r), 60), t, FONT_REGULAR, r * 0.36f, T.text);

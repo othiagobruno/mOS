@@ -305,7 +305,8 @@ static void kc_icon(surface_t *s, int x, int y, int sz) {
     float u = sz / 64.0f;
     kit_tile(s, x, y, sz, RGB(200, 200, 206), RGB(140, 140, 148));
     gfx_round_rect(s, x + 18 * u, y + 28 * u, 28 * u, 22 * u, 4 * u, RGB(240, 200, 80));
-    gfx_ring_arc(s, x + 32 * u, y + 28 * u, 9 * u, 4 * u, PI_F, 2 * PI_F, RGB(220, 220, 228));
+    gfx_ring_arc(s, x + 32 * u, y + 28 * u, 9 * u, 4 * u, 1.5f * PI_F, 2 * PI_F, RGB(220, 220, 228));   /* alça: metade de cima */
+    gfx_ring_arc(s, x + 32 * u, y + 28 * u, 9 * u, 4 * u, 0, 0.5f * PI_F, RGB(220, 220, 228));
     gfx_fill(s, (int)(x + 22 * u), (int)(y + 22 * u), (int)(3.5f * u), (int)(7 * u), RGB(220, 220, 228));
     gfx_fill(s, (int)(x + 38.5f * u), (int)(y + 22 * u), (int)(3.5f * u), (int)(7 * u), RGB(220, 220, 228));
     gfx_circle(s, x + 32 * u, y + 38 * u, 3 * u, RGB(120, 90, 20));

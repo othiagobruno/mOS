@@ -294,7 +294,9 @@ static void export_vcf(void) {
 /* ------------------------------------------------------------ desenho */
 static void g_person(surface_t *s, int x, int y, int sz, u32 c) {
     gfx_circle_stroke(s, x + sz * 0.5f, y + sz * 0.34f, sz * 0.16f, MAX(1.2f, sz * 0.08f), c);
-    gfx_ring_arc(s, x + sz * 0.5f, y + sz * 0.9f, sz * 0.32f, MAX(1.2f, sz * 0.08f), PI_F, 2 * PI_F, c);
+    /* ombros: metade de cima (o gfx_ring_arc conta do topo, no sentido horário) */
+    gfx_ring_arc(s, x + sz * 0.5f, y + sz * 0.9f, sz * 0.32f, MAX(1.2f, sz * 0.08f), 1.5f * PI_F, 2 * PI_F, c);
+    gfx_ring_arc(s, x + sz * 0.5f, y + sz * 0.9f, sz * 0.32f, MAX(1.2f, sz * 0.08f), 0, 0.5f * PI_F, c);
 }
 static void g_group(surface_t *s, int x, int y, int sz, u32 c) {
     g_person(s, x - sz * 0.14f, y + sz * 0.04f, (int)(sz * 0.9f), c);
@@ -628,7 +630,8 @@ static void icon(surface_t *s, int x, int y, int sz) {
     gfx_round_rect(s, x + 13 * u, y + 10 * u, 40 * u, 44 * u, 4 * u, RGB(250, 246, 238));
     gfx_fill(s, (int)(x + 13 * u), (int)(y + 10 * u), (int)(6 * u), (int)(44 * u), RGB(220, 200, 170));
     gfx_circle(s, x + 35 * u, y + 26 * u, 6.5f * u, RGB(140, 140, 150));
-    gfx_ring_arc(s, x + 35 * u, y + 47 * u, 11 * u, 5 * u, PI_F, 2 * PI_F, RGB(140, 140, 150));
+    gfx_ring_arc(s, x + 35 * u, y + 47 * u, 11 * u, 5 * u, 1.5f * PI_F, 2 * PI_F, RGB(140, 140, 150));
+    gfx_ring_arc(s, x + 35 * u, y + 47 * u, 11 * u, 5 * u, 0, 0.5f * PI_F, RGB(140, 140, 150));
 }
 
 app_t app_contatos = {.name = "Contatos", .exec = "contatos", .draw_icon = icon, .launch = launch, .tick = tick,

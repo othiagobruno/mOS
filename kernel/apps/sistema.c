@@ -454,7 +454,7 @@ static void dk_icon(surface_t *s, int x, int y, int sz) {
     gfx_fill(s, (int)(x + 16 * u), (int)(y + 38 * u), (int)(32 * u), MAX(1, (int)u), RGB(120, 120, 128));
     gfx_circle(s, x + 45 * u, y + 30 * u, 2 * u, RGB(80, 200, 120));
     /* estetoscópio */
-    gfx_ring_arc(s, x + 30 * u, y + 20 * u, 9 * u, 2 * u, 0, PI_F, RGB(60, 60, 66));
+    gfx_ring_arc(s, x + 30 * u, y + 20 * u, 9 * u, 2 * u, 0.5f * PI_F, 1.5f * PI_F, RGB(60, 60, 66));   /* metade de baixo */
     gfx_line(s, x + 39 * u, y + 20 * u, x + 39 * u, y + 12 * u, 2 * u, RGB(60, 60, 66));
     gfx_circle(s, x + 39 * u, y + 11 * u, 3 * u, RGB(150, 150, 160));
 }

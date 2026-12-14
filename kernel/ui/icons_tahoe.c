@@ -243,7 +243,8 @@ static void i_contatos(ic_t *c) {
     glass(c, 13, 10, 40, 44, 5, 210);
     gfx_fill(c->s, (int)X(13), (int)Y(14), (int)U(4), (int)U(36), RGBA(150, 110, 70, 120));
     disc(c, 35, 26, 6.6f, RGB(170, 174, 184), RGB(120, 124, 136));
-    gfx_ring_arc(c->s, X(35), Y(47), U(11), U(5), PI_F, 2 * PI_F, RGB(140, 144, 156));
+    gfx_ring_arc(c->s, X(35), Y(47), U(11), U(5), 1.5f * PI_F, 2 * PI_F, RGB(140, 144, 156));   /* ombros: metade de cima */
+    gfx_ring_arc(c->s, X(35), Y(47), U(11), U(5), 0, 0.5f * PI_F, RGB(140, 144, 156));
 }
 static void i_relogio(ic_t *c) {
     datetime_t d;
@@ -291,7 +292,7 @@ static void i_disco(ic_t *c) {
     solid(c, 11, 22, 42, 22, 5, RGB(220, 222, 228), RGB(150, 152, 162));
     line(c, 15, 38, 49, 38, 0.8f, RGBA(80, 80, 90, 120));
     disc(c, 45, 30, 2, RGB(100, 240, 130), RGB(40, 170, 80));
-    gfx_ring_arc(c->s, X(28), Y(22), U(9), U(2.2f), PI_F, 2 * PI_F, RGB(60, 60, 70));
+    gfx_ring_arc(c->s, X(28), Y(22), U(9), U(2.2f), 0.5f * PI_F, 1.5f * PI_F, RGB(60, 60, 70));   /* estetoscópio: metade de baixo */
     disc(c, 37, 15, 3, RGB(150, 150, 160), RGB(100, 100, 110));
 }
 static void i_captura(ic_t *c) {
@@ -409,7 +410,8 @@ static void i_dicionario(ic_t *c) {
 }
 static void i_chaves(ic_t *c) {
     base(c, RGB(200, 202, 210), RGB(120, 122, 132));
-    gfx_ring_arc(c->s, X(32), Y(28), U(9.5f), U(3.6f), PI_F, 2 * PI_F, RGB(230, 230, 236));
+    gfx_ring_arc(c->s, X(32), Y(28), U(9.5f), U(3.6f), 1.5f * PI_F, 2 * PI_F, RGB(230, 230, 236));   /* alça: metade de cima */
+    gfx_ring_arc(c->s, X(32), Y(28), U(9.5f), U(3.6f), 0, 0.5f * PI_F, RGB(230, 230, 236));
     line(c, 22.5f, 28, 22.5f, 31, 3.6f, RGB(230, 230, 236));
     line(c, 41.5f, 28, 41.5f, 31, 3.6f, RGB(230, 230, 236));
     solid(c, 17, 30, 30, 22, 4, RGB(255, 214, 100), RGB(230, 160, 30));
