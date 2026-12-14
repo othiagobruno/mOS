@@ -9,7 +9,7 @@ As regras estão em [coordenacao-sessoes.md](coordenacao-sessoes.md). Pegue a su
 | Coordenação de sessões para main | coordenação, merges e este quadro | `docs/coordenacao-*.md`, merges na main | ativa |
 | Navegador Safari completo e funcional | navegador | *a preencher pela sessão* | ativa |
 | Compatibilidade geral com aplicativos macOS | compat geral | *a preencher pela sessão* | ativa |
-| SwiftUI implementation completion | SwiftUI | *a preencher pela sessão* | ativa |
+| SwiftUI implementation completion | SwiftUI, CoreTransferable, Symbols | `userland/sdk/swift-objc/SwiftUI/**`, `userland/sdk/openswiftui/**`, `userland/frameworks/{CoreTransferable,Symbols}`, `tools/build-swiftui-objc.py`, `docs/frente-swiftui-uikit.md` | ativa (último: `238af039`; faltam 611 nomes pedidos ao SwiftUI) |
 | Tela de settings completa | Ajustes do Sistema | *a preencher pela sessão* | ativa |
 | 20 agentes implementação pendências | pendências (`claude/pend-*`) | *a preencher pela sessão* | ativa |
 | Cobertura compatibility gaps | lacunas da cobertura do SDK | *a preencher pela sessão* | ativa |
@@ -23,7 +23,6 @@ Em 2026-12-13, todos os branches `claude/*` já estavam na main. O `claude/pend-
 | Worktree | Branch | Arquivos sujos |
 |---|---|---|
 | `../mOS-openbot` | `claude/openbot-100` | 11 (kernel/proc, macho.c, syscall.h, libsystem) |
-| `../mOS-swiftui` | `claude/swiftui-completo` | 7 (SwiftUI: ShareLink, Refreshable, ContentTransitionSymbol...) |
 | `../mOS-compat` | `claude/compat-apps-terceiros` | 4 (macho.c, process.c, `tools/kernel-rapido.sh`) |
 | `../mOS-vsc` | `claude/vscode-claude` | 2 (`kernel/fs/dfs.c`, `pcache.c`) |
 | `../mOS-integracao` | `claude/pend-integracao` | `docs/rodada-pendencias-2026-12-13.md` |
