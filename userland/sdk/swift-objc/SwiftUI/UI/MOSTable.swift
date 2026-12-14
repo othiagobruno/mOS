@@ -8,7 +8,7 @@
 // compiladas contra o SwiftUI da Apple) e desenhada por _MOSTableView (MOSTableRender.swift): cabeçalho clicável que
 // muda o sortOrder (a tabela não ordena os dados, como na Apple), linhas com seleção simples ou múltipla, linhas
 // alternadas, seções, linhas hierárquicas com triângulo de abrir e fechar e colunas escondidas pela personalização.
-// Fora: inits com KeyPathComparator e String.StandardComparator (o Foundation do mOS ainda não tem esses tipos),
+// Fora:
 // LocalizedStringResource, arrastar e soltar (Transferable, NSItemProvider, UTType) e o redimensionamento de coluna
 // com o ponteiro.
 public import Foundation
@@ -213,6 +213,54 @@ extension TableColumn where Sort == Never, Label == Text {
     @available(macOS 13.5, *)
     nonisolated public init(_ text: Text, value: KeyPath<RowValue, String>) where Content == Text {
         self.init(label: text, comparator: nil, content: { Text(verbatim: $0[keyPath: value]) })
+    }
+}
+
+// colunas ordenáveis por um valor da linha (KeyPathComparator do Foundation)
+@available(macOS 12.0, *)
+extension TableColumn where Sort == KeyPathComparator<RowValue>, Label == Text {
+    nonisolated public init<V>(_ titleKey: LocalizedStringKey, value: KeyPath<RowValue, V>,
+                               @ViewBuilder content: @escaping (RowValue) -> Content) where V: Comparable {
+        self.init(label: Text(titleKey), comparator: KeyPathComparator(value), content: content)
+    }
+    @_disfavoredOverload
+    nonisolated public init<S, V>(_ title: S, value: KeyPath<RowValue, V>,
+                                  @ViewBuilder content: @escaping (RowValue) -> Content) where S: StringProtocol, V: Comparable {
+        self.init(label: Text(title), comparator: KeyPathComparator(value), content: content)
+    }
+    nonisolated public init<V>(_ text: Text, value: KeyPath<RowValue, V>,
+                               @ViewBuilder content: @escaping (RowValue) -> Content) where V: Comparable {
+        self.init(label: text, comparator: KeyPathComparator(value), content: content)
+    }
+    nonisolated public init<V, C>(_ titleKey: LocalizedStringKey, value: KeyPath<RowValue, V>, comparator: C,
+                                  @ViewBuilder content: @escaping (RowValue) -> Content) where V == C.Compared, C: SortComparator {
+        self.init(label: Text(titleKey), comparator: KeyPathComparator(value, comparator: comparator), content: content)
+    }
+    @_disfavoredOverload
+    nonisolated public init<S, V, C>(_ title: S, value: KeyPath<RowValue, V>, comparator: C,
+                                     @ViewBuilder content: @escaping (RowValue) -> Content)
+        where S: StringProtocol, V == C.Compared, C: SortComparator {
+        self.init(label: Text(title), comparator: KeyPathComparator(value, comparator: comparator), content: content)
+    }
+    nonisolated public init<V, C>(_ text: Text, value: KeyPath<RowValue, V>, comparator: C,
+                                  @ViewBuilder content: @escaping (RowValue) -> Content) where V == C.Compared, C: SortComparator {
+        self.init(label: text, comparator: KeyPathComparator(value, comparator: comparator), content: content)
+    }
+    nonisolated public init(_ titleKey: LocalizedStringKey, value: KeyPath<RowValue, String>,
+                            comparator: String.StandardComparator = .localizedStandard) where Content == Text {
+        self.init(label: Text(titleKey), comparator: KeyPathComparator(value, comparator: comparator),
+                  content: { Text(verbatim: $0[keyPath: value]) })
+    }
+    @_disfavoredOverload
+    nonisolated public init<S>(_ title: S, value: KeyPath<RowValue, String>,
+                               comparator: String.StandardComparator = .localizedStandard) where Content == Text, S: StringProtocol {
+        self.init(label: Text(title), comparator: KeyPathComparator(value, comparator: comparator),
+                  content: { Text(verbatim: $0[keyPath: value]) })
+    }
+    nonisolated public init(_ text: Text, value: KeyPath<RowValue, String>,
+                            comparator: String.StandardComparator = .localizedStandard) where Content == Text {
+        self.init(label: text, comparator: KeyPathComparator(value, comparator: comparator),
+                  content: { Text(verbatim: $0[keyPath: value]) })
     }
 }
 

@@ -858,4 +858,69 @@ private struct _MOSDragSessionModifier: ViewModifier {
         return content
     }
 }
+// MARK: - linhas de tabela
+
+@available(macOS 14.0, *)
+extension TableRowContent {
+    /// Arrasta a linha pelas representações Transferable do item.
+    @MainActor @preconcurrency public func draggable<T>(_ payload: @autoclosure @escaping () -> T) -> some TableRowContent<Self.TableRowValue>
+        where T: Transferable {
+        ModifiedContent(content: self, modifier: _MOSRowDecorationModifier { r in
+            r.decorations.append { AnyView($0.draggable(payload())) }
+        })
+    }
+}
+
+/// Insere nas linhas de uma tabela o que for solto sobre elas: acima da linha, ou abaixo dela quando o soltar cai na
+/// metade de baixo.
+@available(macOS 14.0, *)
+@MainActor @preconcurrency public struct OnInsertTableRowModifier: _TableRowContentModifier {
+    public typealias Body = Never
+    let tipos: [UTType]
+    let insere: (Int, [_MOSItemArrastado]) -> Void
+
+    public func _mosModifyRows(_ rows: [_MOSTableRowSpec]) -> [_MOSTableRowSpec] {
+        var indice = 0
+        let tipos = self.tipos, insere = self.insere
+        return rows.map { r in
+            guard case .value = r.kind else { return r }
+            var r = r
+            let i = indice
+            indice += 1
+            r.decorations.append { v in
+                AnyView(v.modifier(_MOSDropModifier(configura: { [tipos] a in
+                    a.tipos = tipos
+                    a.soObserva = false
+                    a.valida = { $0.hasItemsConforming(to: tipos) }
+                    a.entrou = { _ in }
+                    a.saiu = { _ in }
+                    a.mudou = { _ in DropProposal(operation: .copy) }
+                    a.solta = { [unowned a] info in
+                        let itens = _MOSPasteboardArrasto.itens(info._pasteboard)
+                        guard itens.contains(where: { $0.tipo(conformeA: tipos) != nil }) else { return false }
+                        insere(info.location.y > a.quadro.height / 2 ? i + 1 : i, itens)
+                        return true
+                    }
+                })))
+            }
+            return r
+        }
+    }
+}
+
+@available(macOS 14.0, *)
+extension DynamicTableRowContent {
+    /// Insere itens `T` soltos sobre as linhas no índice do soltar.
+    @MainActor @preconcurrency public func dropDestination<T>(for payloadType: T.Type = T.self,
+                                                              action: @escaping (Int, [T]) -> Void)
+        -> ModifiedContent<Self, OnInsertTableRowModifier> where T: Transferable {
+        ModifiedContent(content: self, modifier: OnInsertTableRowModifier(tipos: T.importedContentTypes()) { i, itens in
+            Task { @MainActor in
+                let v = await _MOSPasteboardArrasto.importa(itens, como: T.self)
+                if !v.isEmpty { action(i, v) }
+                _MOSHostingState.renderAll()
+            }
+        })
+    }
+}
 #endif
