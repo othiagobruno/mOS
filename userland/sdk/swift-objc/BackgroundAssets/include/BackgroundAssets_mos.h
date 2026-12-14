@@ -29,14 +29,20 @@ typedef NS_ENUM(NSInteger, NSURLSessionAuthChallengeDisposition) {
     NSURLSessionAuthChallengeRejectProtectionSpace = 3,
 };
 
+#ifndef MOS_NSURLCREDENTIAL_DECLARED
+#define MOS_NSURLCREDENTIAL_DECLARED
 NS_SWIFT_NAME(URLCredential)
 @interface NSURLCredential : NSObject <NSSecureCoding, NSCopying>
 @end
+#endif
 
+#ifndef MOS_NSURLAUTHENTICATIONCHALLENGE_DECLARED
+#define MOS_NSURLAUTHENTICATIONCHALLENGE_DECLARED
 NS_SWIFT_NAME(URLAuthenticationChallenge)
 @interface NSURLAuthenticationChallenge : NSObject <NSSecureCoding>
 @property (readonly) NSInteger previousFailureCount;
 @end
+#endif
 
 /* ---------------------------------------------------------------- BATypes.h */
 typedef NS_ENUM(NSInteger, BAContentRequest) {
