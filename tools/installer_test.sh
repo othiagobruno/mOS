@@ -173,6 +173,25 @@ rc, out = run(inst, '-pkg', pk, '-target', vol13)
 check(rc == 0 and os.path.exists(vol13 + '/js/base.txt'), 'allowed-os-versions e volume-check aceitam o 13.5: ' + out)
 rc, out = run(inst, '-pkg', pk, '-target', vjs)
 check(rc == 1 and 'não tem um sistema' in out, 'volume sem SystemVersion recusado: ' + out)
+# JavaScript mais novo na Distribution: regex, arrow function, template string, new e instanceof
+modern = """<script><![CDATA[
+function Versao(s) { var m = /^(\\d+)\\.(\\d+)/.exec(s); if (!m) throw new Error(`versão estranha: ${s}`); this.maj = parseInt(m[1]); this.min = parseInt(m[2]); }
+Versao.prototype.menorQue = function(o) { return this.maj < o.maj || (this.maj == o.maj && this.min < o.min); };
+function moderno(min) {
+    try {
+        var v = new Versao(my.target.systemVersion.ProductVersion), alvo = new Versao(min);
+        var ok = [v].filter(x => x instanceof Versao).every(x => !x.menorQue(alvo));
+        if (!ok) { my.result.type = 'Fatal'; my.result.message = `Precisa do ${min.replace(/\\.0$/, '')}; este volume tem ${v.maj}.${v.min}`; }
+        return ok;
+    } catch (e) { my.result.message = e.message; return false; }
+}
+]]></script>"""
+pk = js_pkg('js-moderno14.pkg', dist_js(modern + '<volume-check script="moderno(\'14.0\')"/>', CH, ''))
+rc, out = run(inst, '-pkg', pk, '-target', vol13)
+check(rc == 1 and 'Precisa do 14; este volume tem 13.5' in out, 'Distribution com regex/arrow/template/new recusa o 13.5: ' + out)
+pk = js_pkg('js-moderno13.pkg', dist_js(modern + '<volume-check script="moderno(\'13.0\')"/>', CH, ''))
+rc, out = run(inst, '-pkg', pk, '-target', vol13)
+check(rc == 0, 'Distribution com regex/arrow/template/new aceita o 13.5: ' + out)
 # pkg-ref active, escolha desabilitada que -applyChoiceChangesXML não muda, aviso (Warning) e erro de sintaxe
 CH2 = ('<choices-outline><line choice="base"/><line choice="extra"/></choices-outline>\n'
        '<choice id="base" title="Base" enabled="system.compareVersions(\'1\', \'2\') &gt; 0"><pkg-ref id="com.mos.teste.js"/></choice>\n'
