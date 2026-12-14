@@ -295,8 +295,14 @@ typedef struct cm_sync {
     void **timers;
     double *timer_at;
     int nt, ct;
+    int invalid;    /* CMClockInvalidate */
 } cm_sync_t;
 
+static void tb_note(const void *const *name, void *tb);
+extern const void *kCMTimebaseNotification_TimeJumped __attribute__((weak));
+extern const void *kCMTimebaseNotification_EffectiveRateChanged __attribute__((weak));
+void dispatch_source_set_timer(void *src, unsigned long long start, unsigned long long interval, unsigned long long leeway) __attribute__((weak));
+unsigned long long dispatch_time(unsigned long long when, long long delta) __attribute__((weak));
 static double sync_seconds(cm_sync_t *s) {
     if (!s) return dnan();
     if (s->kind == 1) return g_now ? g_now() : 0;
@@ -321,7 +327,7 @@ int CMAudioClockCreate(void *a, void **out) {
 }
 cm_time_t CMClockGetTime(void *clock) {
     cm_sync_t *c = clock;
-    if (!c) return T_BAD;
+    if (!c || c->invalid) return T_BAD;
     return CMTimeMakeWithSeconds(sync_seconds(c), 1000000000);
 }
 int CMTimebaseCreateWithSourceClock(void *a, void *clock, void **out) {
@@ -350,7 +356,9 @@ int CMTimebaseSetRate(void *tb, double rate) {
     double src = sync_seconds(t->source);
     t->anchor_tb = now;
     t->anchor_src = src;
+    double was = t->rate;
     t->rate = rate;
+    if (was != rate) tb_note(&kCMTimebaseNotification_EffectiveRateChanged ? &kCMTimebaseNotification_EffectiveRateChanged : 0, t);
     return 0;
 }
 int CMTimebaseSetTime(void *tb, cm_time_t time) {
@@ -358,6 +366,7 @@ int CMTimebaseSetTime(void *tb, cm_time_t time) {
     if (!t || t->kind != 2 || !is_num(time)) return -12752;
     t->anchor_src = sync_seconds(t->source);
     t->anchor_tb = CMTimeGetSeconds(time);
+    tb_note(&kCMTimebaseNotification_TimeJumped ? &kCMTimebaseNotification_TimeJumped : 0, t);
     return 0;
 }
 static int timer_slot(cm_sync_t *t, void *src, int make) {
@@ -399,6 +408,12 @@ int CMTimebaseSetTimerDispatchSourceNextFireTime(void *tb, void *src, cm_time_t 
     int i = timer_slot(t, src, 0);
     if (i < 0) return -12752;
     t->timer_at[i] = CMTimeGetSeconds(fire);
+    /* programa a fonte de dispatch pela distância no timebase / taxa (parada: nunca dispara) */
+    double now = sync_seconds(t), when = t->timer_at[i];
+    if (dispatch_source_set_timer && dispatch_time && t->rate > 0) {
+        double wall = when > now ? (when - now) / t->rate : 0;
+        dispatch_source_set_timer(src, dispatch_time(0, (long long)(wall * 1e9)), ~0ull, 0);
+    } else if (dispatch_source_set_timer) dispatch_source_set_timer(src, ~0ull, ~0ull, 0);
     return 0;
 }
 double cm_timebase_timer_seconds(void *tb, void *src) {
@@ -423,124 +438,372 @@ double CMSyncGetRelativeRate(void *of, void *relative) {
     return ra / rb;
 }
 
-typedef struct { unsigned version; void *refcon; void *gd, *gp, *gdur, *ready; int (*compare)(void *, void *, void *); void *note; } cm_qcb_t;
-/* gatilhos: CMBufferQueueInstallTriggerWithIntegerThreshold (contagem) e os sem limiar */
-typedef struct { void (*fn)(void *refcon, void *token); void *refcon; i32 cond; i64 threshold; int used, armed; } cm_trig_t;
-typedef struct { void **item; int n, cap; cm_qcb_t cb; cm_trig_t trig[8]; } cm_q_t;
-static void q_fire(cm_q_t *q, int changed_count, int reset);
-int CMBufferQueueCreate(void *a, int capacity, const void *callbacks, void **out) {
-    (void)a; (void)capacity;
-    if (!out) return -12757;
+/* ---- CMBufferQueue: fila de CMBuffer (CMSampleBuffer, CVPixelBuffer ou qualquer CFType) com as callbacks de tempo,
+ * duração, prontidão, comparação e tamanho (CMBufferCallbacks, versão 0 ou 1) ou os blocos equivalentes
+ * (CMBufferHandlers). A fila retém cada buffer no Enqueue; o Dequeue passa essa referência para quem chama. */
+const void *CFRetain(const void *o);
+void CFRelease(const void *o);
+void *_Block_copy(const void *b);
+void _Block_release(const void *b);
+enum {
+    BQ_ERR_ALLOC = -12760, BQ_ERR_PARAM = -12761, BQ_ERR_CALLBACKS = -12762, BQ_ERR_EOD = -12763, BQ_ERR_FULL = -12764,
+    BQ_ERR_TRIGTIME = -12765, BQ_ERR_FROMTRIG = -12766, BQ_ERR_COND = -12767, BQ_ERR_TOKEN = -12768
+};
+#define BQ_MAGIC 0x42514d43u
+#define BQ_TRIGS 16
+/* CMBufferCallbacks: version, refcon, getDecodeTimeStamp, getPresentationTimeStamp, getDuration, isDataReady,
+ * compare, dataBecameReadyNotification e, na versão 1, getSize */
+typedef struct { u32 version; void *refcon; void *gd, *gp, *gdur, *ready, *compare; const void *note; void *gsize; } cm_qcb_t;
+/* CMBufferHandlers: version, os mesmos papéis em blocos, a notificação e getSize */
+typedef struct { unsigned long version; void *gd, *gp, *gdur, *ready, *compare; const void *note; void *gsize; } cm_qhd_t;
+typedef struct {
+    void *fn, *blk, *refcon;
+    i32 cond;
+    i64 threshold;
+    cm_time_t time;
+    int used, armed;
+    cm_time_t last;     /* para os gatilhos de "PTS mínimo/máximo mudou" */
+} cm_trig_t;
+typedef struct {
+    u32 magic;
+    void **item;
+    int n, cap;
+    long capacity;      /* 0 = sem limite */
+    cm_qcb_t cb;
+    int blocks;         /* 1: os ponteiros de cb são blocos (CMBufferHandlers) */
+    int eod, in_trig;
+    void *val_fn, *val_ref, *val_blk;
+    cm_trig_t trig[BQ_TRIGS];
+} cm_q_t;
+static cm_q_t *bq(void *p) { cm_q_t *q = p; return q && !((unsigned long)q & 7) && q->magic == BQ_MAGIC ? q : 0; }
+#define BLK_FN(b) (((void **)(b))[2])
+static cm_time_t q_time(cm_q_t *q, void *f, void *buf) {
+    if (!f) return T_BAD;
+    if (q->blocks) return ((cm_time_t (*)(void *, void *))BLK_FN(f))(f, buf);
+    return ((cm_time_t (*)(void *, void *))f)(buf, q->cb.refcon);
+}
+static int q_ready(cm_q_t *q, void *buf) {
+    void *f = q->cb.ready;
+    if (!f) return 1;
+    if (q->blocks) return ((unsigned char (*)(void *, void *))BLK_FN(f))(f, buf) != 0;
+    return ((unsigned char (*)(void *, void *))f)(buf, q->cb.refcon) != 0;
+}
+static long q_cmp(cm_q_t *q, void *a, void *b) {
+    void *f = q->cb.compare;
+    if (q->blocks) return ((long (*)(void *, void *, void *))BLK_FN(f))(f, a, b);
+    return ((long (*)(void *, void *, void *))f)(a, b, q->cb.refcon);
+}
+static size_t q_size(cm_q_t *q, void *buf) {
+    void *f = q->cb.gsize;
+    if (!f) return 0;
+    if (q->blocks) return ((size_t (*)(void *, void *))BLK_FN(f))(f, buf);
+    return ((size_t (*)(void *, void *))f)(buf, q->cb.refcon);
+}
+static void q_fire(cm_q_t *q, int reset);
+
+int CMBufferQueueCreate(void *a, long capacity, const void *callbacks, void **out) {
+    (void)a;
+    if (!out || !callbacks) return BQ_ERR_PARAM;
+    const cm_qcb_t *cb = callbacks;
+    if (cb->version > 1) return BQ_ERR_CALLBACKS;
     cm_q_t *q = calloc(1, sizeof *q);
-    if (!q) return -12757;
-    if (callbacks) memcpy(&q->cb, callbacks, sizeof q->cb);
+    if (!q) return BQ_ERR_ALLOC;
+    q->magic = BQ_MAGIC;
+    q->capacity = capacity > 0 ? capacity : 0;
+    memcpy(&q->cb, cb, cb->version >= 1 ? sizeof q->cb : __builtin_offsetof(cm_qcb_t, gsize));
+    for (int i = 0; i < BQ_TRIGS; i++) q->trig[i].last = T_BAD;
     *out = q;
     return 0;
 }
-static void q_retain(void *p) { (void)p; }
+static void *blk_dup(void *b) { return b ? _Block_copy(b) : 0; }
+int CMBufferQueueCreateWithHandlers(void *a, long capacity, const void *handlers, void **out) {
+    (void)a;
+    if (!out || !handlers) return BQ_ERR_PARAM;
+    const cm_qhd_t *h = handlers;
+    if (h->version != 1) return BQ_ERR_CALLBACKS;
+    cm_q_t *q = calloc(1, sizeof *q);
+    if (!q) return BQ_ERR_ALLOC;
+    q->magic = BQ_MAGIC;
+    q->capacity = capacity > 0 ? capacity : 0;
+    q->blocks = 1;
+    q->cb.version = 1;
+    q->cb.gd = blk_dup(h->gd); q->cb.gp = blk_dup(h->gp); q->cb.gdur = blk_dup(h->gdur);
+    q->cb.ready = blk_dup(h->ready); q->cb.compare = blk_dup(h->compare); q->cb.gsize = blk_dup(h->gsize);
+    q->cb.note = h->note;
+    for (int i = 0; i < BQ_TRIGS; i++) q->trig[i].last = T_BAD;
+    *out = q;
+    return 0;
+}
 int CMBufferQueueEnqueue(void *q_, void *buf) {
-    cm_q_t *q = q_;
-    if (!q || !buf) return -12757;
+    cm_q_t *q = bq(q_);
+    if (!q || !buf) return BQ_ERR_PARAM;
+    if (q->in_trig) return BQ_ERR_FROMTRIG;
+    if (q->eod) return BQ_ERR_EOD;
+    if (q->capacity && q->n >= q->capacity) return BQ_ERR_FULL;
+    if (q->val_fn) { int rc = ((int (*)(void *, void *, void *))q->val_fn)(q, buf, q->val_ref); if (rc) return rc; }
+    if (q->val_blk) { int rc = ((int (*)(void *, void *, void *))BLK_FN(q->val_blk))(q->val_blk, q, buf); if (rc) return rc; }
     if (q->n == q->cap) {
         int n = q->cap ? q->cap * 2 : 8;
         void **p = realloc(q->item, (size_t)n * sizeof(void *));
-        if (!p) return -12757;
+        if (!p) return BQ_ERR_ALLOC;
         q->item = p; q->cap = n;
     }
     int at = q->n;
     if (q->cb.compare) {
         at = 0;
-        while (at < q->n && q->cb.compare(q->item[at], buf, q->cb.refcon) <= 0) at++;
+        while (at < q->n && q_cmp(q, q->item[at], buf) <= 0) at++;
         memmove(q->item + at + 1, q->item + at, (size_t)(q->n - at) * sizeof(void *));
     }
-    q->item[at] = buf;
+    q->item[at] = (void *)CFRetain(buf);
     q->n++;
-    q_retain(buf);
-    q_fire(q, 1, 0);
+    q_fire(q, 0);
     return 0;
 }
-void *CMBufferQueueDequeueAndRetain(void *q_) {
-    cm_q_t *q = q_;
-    if (!q || !q->n) return 0;
+static void *q_take_head(cm_q_t *q) {
     void *b = q->item[0];
     memmove(q->item, q->item + 1, (size_t)(q->n - 1) * sizeof(void *));
     q->n--;
-    q_fire(q, 1, 0);
+    q_fire(q, 0);
     return b;
 }
-int CMBufferQueueReset(void *q_) {
-    cm_q_t *q = q_;
-    if (!q) return -12757;
-    q->n = 0;
-    q_fire(q, 1, 1);
+void *CMBufferQueueDequeueAndRetain(void *q_) {
+    cm_q_t *q = bq(q_);
+    if (!q || !q->n || q->in_trig) return 0;
+    return q_take_head(q);
+}
+/* só tira a cabeça se ela estiver pronta (isDataReady; sem a callback, sempre pronta) */
+void *CMBufferQueueDequeueIfDataReadyAndRetain(void *q_) {
+    cm_q_t *q = bq(q_);
+    if (!q || !q->n || q->in_trig || !q_ready(q, q->item[0])) return 0;
+    return q_take_head(q);
+}
+void *CMBufferQueueCopyHead(void *q_) {
+    cm_q_t *q = bq(q_);
+    return q && q->n ? (void *)CFRetain(q->item[0]) : 0;
+}
+static int q_reset(cm_q_t *q, void (*each)(void *, void *), void *refcon) {
+    if (q->in_trig) return BQ_ERR_FROMTRIG;
+    while (q->n) {
+        void *b = q->item[--q->n];
+        if (each) each(b, refcon);
+        CFRelease(b);
+    }
+    q->eod = 0;
+    q_fire(q, 1);
     return 0;
 }
-static int cmp_unspec(void *a, void *b, void *ref) { (void)a; (void)b; (void)ref; return 0; }
-const void *CMBufferQueueGetCallbacksForUnsortedSampleBuffers(void) {
-    static cm_qcb_t cb;
-    cb.version = 0;
-    cb.compare = cmp_unspec;
-    return &cb;
+int CMBufferQueueReset(void *q_) { cm_q_t *q = bq(q_); return q ? q_reset(q, 0, 0) : BQ_ERR_PARAM; }
+int CMBufferQueueResetWithCallback(void *q_, void (*cb)(void *buf, void *refcon), void *refcon) {
+    cm_q_t *q = bq(q_);
+    if (!q || !cb) return BQ_ERR_PARAM;
+    /* a ordem da Apple é da cabeça para a cauda */
+    if (q->in_trig) return BQ_ERR_FROMTRIG;
+    for (int i = 0; i < q->n; i++) cb(q->item[i], refcon);
+    return q_reset(q, 0, 0);
 }
+int CMBufferQueueCallForEachBuffer(void *q_, int (*cb)(void *buf, void *refcon), void *refcon) {
+    cm_q_t *q = bq(q_);
+    if (!q || !cb) return BQ_ERR_PARAM;
+    for (int i = 0; i < q->n; i++) { int rc = cb(q->item[i], refcon); if (rc) return rc; }
+    return 0;
+}
+int CMBufferQueueSetValidationCallback(void *q_, int (*cb)(void *queue, void *buf, void *refcon), void *refcon) {
+    cm_q_t *q = bq(q_);
+    if (!q || !cb) return BQ_ERR_PARAM;
+    q->val_fn = (void *)cb; q->val_ref = refcon;
+    return 0;
+}
+int CMBufferQueueSetValidationHandler(void *q_, void *handler) {
+    cm_q_t *q = bq(q_);
+    if (!q || !handler) return BQ_ERR_PARAM;
+    if (q->val_blk) _Block_release(q->val_blk);
+    q->val_blk = _Block_copy(handler);
+    return 0;
+}
+int CMBufferQueueMarkEndOfData(void *q_) {
+    cm_q_t *q = bq(q_);
+    if (!q) return BQ_ERR_PARAM;
+    if (q->in_trig) return BQ_ERR_FROMTRIG;
+    q->eod = 1;
+    q_fire(q, 0);
+    return 0;
+}
+unsigned char CMBufferQueueContainsEndOfData(void *q_) { cm_q_t *q = bq(q_); return q && q->eod; }
+unsigned char CMBufferQueueIsAtEndOfData(void *q_) { cm_q_t *q = bq(q_); return q && q->eod && q->n == 0; }
+unsigned char CMBufferQueueIsEmpty(void *q_) { cm_q_t *q = bq(q_); return !q || q->n == 0; }
+const void *CMBufferQueueGetCallbacksForUnsortedSampleBuffers(void);
 
-/* Condições do CMBufferQueueTriggerCondition usadas com limiar inteiro, mais "reset" (9) e
- * "dados prontos" (7). O gatilho dispara na transição (estava falso, ficou verdadeiro). */
-enum { CMQ_DATA_READY = 7, CMQ_RESET = 9, CMQ_COUNT_LESS = 10, CMQ_COUNT_GREATER = 11 };
-static int q_cond(cm_q_t *q, cm_trig_t *g) {
-    switch (g->cond) {
-    case CMQ_COUNT_LESS: return q->n < g->threshold;
-    case CMQ_COUNT_GREATER: return q->n > g->threshold;
-    case CMQ_DATA_READY: return q->n > 0;
-    default: return 0;
-    }
-}
-static void q_fire(cm_q_t *q, int changed_count, int reset) {
-    (void)changed_count;
-    for (int i = 0; i < 8; i++) {
-        cm_trig_t *g = &q->trig[i];
-        if (!g->used) continue;
-        if (g->cond == CMQ_RESET) { if (reset && g->fn) g->fn(g->refcon, g); continue; }
-        int now = q_cond(q, g);
-        if (now && !g->armed && g->fn) g->fn(g->refcon, g);
-        g->armed = now;
-    }
-}
-int CMBufferQueueInstallTriggerWithIntegerThreshold(void *q_, void (*fn)(void *, void *), void *refcon, i32 cond, i64 threshold, void **token) {
-    cm_q_t *q = q_;
-    if (!q || !fn) return -12757;
-    for (int i = 0; i < 8; i++) {
-        cm_trig_t *g = &q->trig[i];
-        if (g->used) continue;
-        g->fn = fn; g->refcon = refcon; g->cond = cond; g->threshold = threshold; g->used = 1;
-        g->armed = q_cond(q, g);
-        if (token) *token = g;
-        return 0;
-    }
-    return -12757;
-}
-int CMBufferQueueRemoveTrigger(void *q_, void *token) {
-    cm_q_t *q = q_;
-    if (!q || !token) return -12757;
-    for (int i = 0; i < 8; i++) if (&q->trig[i] == token && q->trig[i].used) { memset(&q->trig[i], 0, sizeof q->trig[i]); return 0; }
-    return -12757;
-}
-i64 CMBufferQueueGetBufferCount(void *q_) { cm_q_t *q = q_; return q ? q->n : 0; }
-/* GetHead não transfere posse (o Dequeue é que retém). */
-void *CMBufferQueueGetHead(void *q_) { cm_q_t *q = q_; return q && q->n ? q->item[0] : 0; }
-/* o menor PTS da fila, pela callback getPresentationTimeStamp; kCMTimeInvalid se não houver */
-cm_time_t CMBufferQueueGetFirstPresentationTimeStamp(void *q_) {
-    cm_q_t *q = q_;
-    cm_time_t best = {0, 0, 0, 0};
-    cm_time_t (*gp)(void *, void *) = q ? (cm_time_t (*)(void *, void *))q->cb.gp : 0;
-    if (!q || !gp) return best;
+/* soma das durações (getDuration); kCMTimeZero na fila vazia e kCMTimeInvalid sem a callback */
+cm_time_t CMBufferQueueGetDuration(void *q_) {
+    cm_q_t *q = bq(q_);
+    if (!q || !q->cb.gdur) return T_BAD;
+    cm_time_t s = CMTimeMake(0, 1);
     for (int i = 0; i < q->n; i++) {
-        cm_time_t t = gp(q->item[i], q->cb.refcon);
+        cm_time_t d = q_time(q, q->cb.gdur, q->item[i]);
+        if (is_valid(d)) s = CMTimeAdd(s, d);
+    }
+    return s;
+}
+static cm_time_t q_extreme(cm_q_t *q, void *f, int want_max, int add_dur) {
+    cm_time_t best = T_BAD;
+    if (!q || !f) return best;
+    for (int i = 0; i < q->n; i++) {
+        cm_time_t t = q_time(q, f, q->item[i]);
         if (!is_valid(t)) continue;
-        if (!is_valid(best) || CMTimeCompare(t, best) < 0) best = t;
+        if (add_dur && q->cb.gdur) { cm_time_t d = q_time(q, q->cb.gdur, q->item[i]); if (is_valid(d)) t = CMTimeAdd(t, d); }
+        if (!is_valid(best) || (want_max ? CMTimeCompare(t, best) > 0 : CMTimeCompare(t, best) < 0)) best = t;
     }
     return best;
 }
+cm_time_t CMBufferQueueGetMinPresentationTimeStamp(void *q_) { cm_q_t *q = bq(q_); return q ? q_extreme(q, q->cb.gp, 0, 0) : T_BAD; }
+cm_time_t CMBufferQueueGetMaxPresentationTimeStamp(void *q_) { cm_q_t *q = bq(q_); return q ? q_extreme(q, q->cb.gp, 1, 0) : T_BAD; }
+/* fim da apresentação: o maior PTS + duração entre os buffers */
+cm_time_t CMBufferQueueGetEndPresentationTimeStamp(void *q_) { cm_q_t *q = bq(q_); return q ? q_extreme(q, q->cb.gp, 1, 1) : T_BAD; }
+cm_time_t CMBufferQueueGetMinDecodeTimeStamp(void *q_) { cm_q_t *q = bq(q_); return q ? q_extreme(q, q->cb.gd, 0, 0) : T_BAD; }
+cm_time_t CMBufferQueueGetFirstDecodeTimeStamp(void *q_) {
+    cm_q_t *q = bq(q_);
+    return q && q->n && q->cb.gd ? q_time(q, q->cb.gd, q->item[0]) : T_BAD;
+}
+/* o PTS da cabeça (a fila ordenada pelo compare já põe o menor na frente) */
+cm_time_t CMBufferQueueGetFirstPresentationTimeStamp(void *q_) {
+    cm_q_t *q = bq(q_);
+    return q && q->n && q->cb.gp ? q_time(q, q->cb.gp, q->item[0]) : T_BAD;
+}
+size_t CMBufferQueueGetTotalSize(void *q_) {
+    cm_q_t *q = bq(q_);
+    size_t s = 0;
+    for (int i = 0; q && i < q->n; i++) s += q_size(q, q->item[i]);
+    return s;
+}
+long CMBufferQueueGetBufferCount(void *q_) { cm_q_t *q = bq(q_); return q ? q->n : 0; }
+/* GetHead não transfere posse (o Dequeue é que passa a referência). */
+void *CMBufferQueueGetHead(void *q_) { cm_q_t *q = bq(q_); return q && q->n ? q->item[0] : 0; }
+unsigned long CMBufferQueueGetTypeID(void) { return 0x434D4104; }
 
+/* ---- gatilhos (CMBufferQueueTriggerCondition) */
+enum {
+    CMQ_DUR_LT = 1, CMQ_DUR_LE = 2, CMQ_DUR_GT = 3, CMQ_DUR_GE = 4, CMQ_MINPTS_CHANGES = 5, CMQ_MAXPTS_CHANGES = 6,
+    CMQ_DATA_READY = 7, CMQ_EOD = 8, CMQ_RESET = 9, CMQ_COUNT_LESS = 10, CMQ_COUNT_GREATER = 11, CMQ_DUR_GE_COUNT_GT = 12
+};
+static int q_cond(cm_q_t *q, cm_trig_t *g) {
+    cm_time_t d;
+    switch (g->cond) {
+    case CMQ_DUR_LT: d = CMBufferQueueGetDuration(q); return is_valid(d) && CMTimeCompare(d, g->time) < 0;
+    case CMQ_DUR_LE: d = CMBufferQueueGetDuration(q); return is_valid(d) && CMTimeCompare(d, g->time) <= 0;
+    case CMQ_DUR_GT: d = CMBufferQueueGetDuration(q); return is_valid(d) && CMTimeCompare(d, g->time) > 0;
+    case CMQ_DUR_GE: d = CMBufferQueueGetDuration(q); return is_valid(d) && CMTimeCompare(d, g->time) >= 0;
+    case CMQ_DATA_READY: return q->n > 0 && q_ready(q, q->item[0]);
+    case CMQ_EOD: return q->eod && q->n == 0;
+    case CMQ_COUNT_LESS: return q->n < g->threshold;
+    case CMQ_COUNT_GREATER: return q->n > g->threshold;
+    case CMQ_DUR_GE_COUNT_GT: d = CMBufferQueueGetDuration(q); return is_valid(d) && CMTimeCompare(d, g->time) >= 0 && q->n > g->threshold;
+    default: return 0;
+    }
+}
+static void q_call(cm_q_t *q, cm_trig_t *g) {
+    q->in_trig = 1;
+    if (g->fn) ((void (*)(void *, void *))g->fn)(g->refcon, g);
+    else if (g->blk) ((void (*)(void *, void *))BLK_FN(g->blk))(g->blk, g);
+    q->in_trig = 0;
+}
+static int same_time(cm_time_t a, cm_time_t b) { return is_valid(a) == is_valid(b) && (!is_valid(a) || CMTimeCompare(a, b) == 0); }
+static void q_fire(cm_q_t *q, int reset) {
+    for (int i = 0; i < BQ_TRIGS; i++) {
+        cm_trig_t *g = &q->trig[i];
+        if (!g->used) continue;
+        if (g->cond == CMQ_RESET) { if (reset) q_call(q, g); continue; }
+        if (g->cond == CMQ_MINPTS_CHANGES || g->cond == CMQ_MAXPTS_CHANGES) {
+            cm_time_t t = q_extreme(q, q->cb.gp, g->cond == CMQ_MAXPTS_CHANGES, 0);
+            if (!same_time(t, g->last)) { g->last = t; q_call(q, g); }
+            continue;
+        }
+        int now = q_cond(q, g);
+        if (now && !g->armed) q_call(q, g);
+        g->armed = now;
+    }
+}
+static int q_install(cm_q_t *q, void *fn, void *blk, void *refcon, i32 cond, cm_time_t time, i64 threshold, void **token) {
+    if (!q || (!fn && !blk)) return BQ_ERR_PARAM;
+    if (cond < CMQ_DUR_LT || cond > CMQ_DUR_GE_COUNT_GT) return BQ_ERR_COND;
+    int needs_time = cond <= CMQ_DUR_GE || cond == CMQ_DUR_GE_COUNT_GT;
+    if (needs_time && (!is_num(time) || time.epoch != 0)) return BQ_ERR_TRIGTIME;
+    for (int i = 0; i < BQ_TRIGS; i++) {
+        cm_trig_t *g = &q->trig[i];
+        if (g->used) continue;
+        g->fn = fn; g->blk = blk ? _Block_copy(blk) : 0; g->refcon = refcon; g->cond = cond;
+        g->time = time; g->threshold = threshold; g->used = 1;
+        g->armed = q_cond(q, g);
+        g->last = cond == CMQ_MINPTS_CHANGES || cond == CMQ_MAXPTS_CHANGES ? q_extreme(q, q->cb.gp, cond == CMQ_MAXPTS_CHANGES, 0) : T_BAD;
+        if (token) *token = g;
+        return 0;
+    }
+    return BQ_ERR_ALLOC;
+}
+int CMBufferQueueInstallTrigger(void *q_, void (*fn)(void *, void *), void *refcon, i32 cond, cm_time_t time, void **token) {
+    return q_install(bq(q_), (void *)fn, 0, refcon, cond, time, 0, token);
+}
+int CMBufferQueueInstallTriggerWithIntegerThreshold(void *q_, void (*fn)(void *, void *), void *refcon, i32 cond, long threshold, void **token) {
+    if (cond != CMQ_COUNT_LESS && cond != CMQ_COUNT_GREATER) return BQ_ERR_COND;
+    return q_install(bq(q_), (void *)fn, 0, refcon, cond, T_BAD, threshold, token);
+}
+int CMBufferQueueInstallTriggerHandler(void *q_, i32 cond, cm_time_t time, void **token, void *handler) {
+    return q_install(bq(q_), 0, handler, 0, cond, time, 0, token);
+}
+int CMBufferQueueInstallTriggerHandlerWithIntegerThreshold(void *q_, i32 cond, long threshold, void **token, void *handler) {
+    if (cond != CMQ_COUNT_LESS && cond != CMQ_COUNT_GREATER) return BQ_ERR_COND;
+    return q_install(bq(q_), 0, handler, 0, cond, T_BAD, threshold, token);
+}
+static cm_trig_t *q_token(cm_q_t *q, void *token) {
+    for (int i = 0; q && token && i < BQ_TRIGS; i++) if (&q->trig[i] == token && q->trig[i].used) return &q->trig[i];
+    return 0;
+}
+int CMBufferQueueRemoveTrigger(void *q_, void *token) {
+    cm_q_t *q = bq(q_);
+    cm_trig_t *g = q_token(q, token);
+    if (!q) return BQ_ERR_PARAM;
+    if (!g) return BQ_ERR_TOKEN;
+    if (g->blk) _Block_release(g->blk);
+    memset(g, 0, sizeof *g);
+    g->last = T_BAD;
+    return 0;
+}
+/* o estado atual da condição; para "mudou"/"reset" não há estado: falso */
+unsigned char CMBufferQueueTestTrigger(void *q_, void *token) {
+    cm_q_t *q = bq(q_);
+    cm_trig_t *g = q_token(q, token);
+    return g ? (unsigned char)q_cond(q, g) : 0;
+}
+
+/* callbacks prontas para CMSampleBuffer: tempos e duração de entrada ou de saída, prontidão e tamanho total */
+cm_time_t CMSampleBufferGetDecodeTimeStamp(void *s);
+cm_time_t CMSampleBufferGetPresentationTimeStamp(void *s);
+cm_time_t CMSampleBufferGetDuration(void *s);
+cm_time_t CMSampleBufferGetOutputDecodeTimeStamp(void *s);
+cm_time_t CMSampleBufferGetOutputPresentationTimeStamp(void *s);
+cm_time_t CMSampleBufferGetOutputDuration(void *s);
+unsigned char CMSampleBufferDataIsReady(void *s);
+size_t CMSampleBufferGetTotalSampleSize(void *s);
+static cm_time_t sb_gd(void *b, void *r) { (void)r; return CMSampleBufferGetDecodeTimeStamp(b); }
+static cm_time_t sb_gp(void *b, void *r) { (void)r; return CMSampleBufferGetPresentationTimeStamp(b); }
+static cm_time_t sb_gdur(void *b, void *r) { (void)r; return CMSampleBufferGetDuration(b); }
+static cm_time_t sb_ogd(void *b, void *r) { (void)r; return CMSampleBufferGetOutputDecodeTimeStamp(b); }
+static cm_time_t sb_ogp(void *b, void *r) { (void)r; return CMSampleBufferGetOutputPresentationTimeStamp(b); }
+static cm_time_t sb_ogdur(void *b, void *r) { (void)r; return CMSampleBufferGetOutputDuration(b); }
+static unsigned char sb_ready(void *b, void *r) { (void)r; return CMSampleBufferDataIsReady(b); }
+static size_t sb_size(void *b, void *r) { (void)r; return CMSampleBufferGetTotalSampleSize(b); }
+static long sb_cmp_opts(void *a, void *b, void *r) {
+    (void)r;
+    i32 c = CMTimeCompare(CMSampleBufferGetOutputPresentationTimeStamp(a), CMSampleBufferGetOutputPresentationTimeStamp(b));
+    return c < 0 ? -1 : c > 0 ? 1 : 0;
+}
+const void *CMBufferQueueGetCallbacksForUnsortedSampleBuffers(void) {
+    static const cm_qcb_t cb = {1, 0, (void *)sb_gd, (void *)sb_gp, (void *)sb_gdur, (void *)sb_ready, 0, 0, (void *)sb_size};
+    return &cb;
+}
+const void *CMBufferQueueGetCallbacksForSampleBuffersSortedByOutputPTS(void) {
+    static const cm_qcb_t cb = {1, 0, (void *)sb_ogd, (void *)sb_ogp, (void *)sb_ogdur, (void *)sb_ready, (void *)sb_cmp_opts, 0, (void *)sb_size};
+    return &cb;
+}
 /* ---- CMTimeRange: igualdade, construção pelo fim e mapeamento entre faixas ---- */
 int CMTimeRangeEqual(cm_range_t a, cm_range_t b) {
     return is_valid(a.start) == is_valid(b.start) && is_valid(a.duration) == is_valid(b.duration) &&
@@ -647,3 +910,184 @@ int CMTimebaseSetTimerNextFireTime(void *tb, void *timer, cm_time_t fire, u32 fl
     CFRunLoopTimerSetNextFireDate(timer, wall >= 1e299 ? 1e300 : CFAbsoluteTimeGetCurrent() + wall);
     return 0;
 }
+
+/* ---- CMTime com época, dobra num intervalo e CMTimeMapping (só valores; dicionário e descrição em cm_tempo_cf.c) */
+cm_time_t CMTimeMakeWithEpoch(i64 value, i32 timescale, i64 epoch) {
+    cm_time_t t = CMTimeMake(value, timescale);
+    if (is_valid(t)) t.epoch = epoch;
+    return t;
+}
+/* start + ((t - start) mod duration), na escala comum: serve tanto para tempos antes quanto depois do intervalo */
+cm_time_t CMTimeFoldIntoRange(cm_time_t t, cm_range_t r) {
+    if (!is_num(t) || !is_num(r.start) || !is_num(r.duration) || r.duration.value <= 0) return T_BAD;
+    cm_time_t off = CMTimeSubtract(t, r.start);
+    if (!is_num(off)) return T_BAD;
+    i32 sc = off.timescale > r.duration.timescale ? off.timescale : r.duration.timescale;
+    cm_time_t a = CMTimeConvertScale(off, sc, 0), d = CMTimeConvertScale(r.duration, sc, 0);
+    if (!is_num(a) || !is_num(d) || d.value <= 0) return T_BAD;
+    i64 m = a.value % d.value;
+    if (m < 0) m += d.value;
+    return CMTimeAdd(r.start, CMTimeMake(m, sc));
+}
+typedef struct { cm_range_t source, target; } cm_mapping_t;
+const cm_mapping_t kCMTimeMappingInvalid = {{{0, 0, 0, 0}, {0, 0, 0, 0}}, {{0, 0, 0, 0}, {0, 0, 0, 0}}};
+/* a duração tem de ter época 0; senão aquele lado fica inválido (como no CoreMedia) */
+static cm_range_t range_epoch0(cm_range_t r) { return r.duration.epoch == 0 ? r : kCMTimeRangeInvalid; }
+cm_mapping_t CMTimeMappingMake(cm_range_t source, cm_range_t target) {
+    cm_mapping_t m = {range_epoch0(source), range_epoch0(target)};
+    return m;
+}
+cm_mapping_t CMTimeMappingMakeEmpty(cm_range_t target) {
+    cm_mapping_t m = {kCMTimeRangeInvalid, range_epoch0(target)};
+    return m;
+}
+
+/* ---- relógios e timebases: identidade de tipo, cadeia de fontes, âncora, troca de fonte e notificações.
+ * As notificações vão para o CMNotificationCenter padrão (cm_notificacao.c); são fracas para o teste de host. */
+extern const void *kCMTimebaseNotification_SourceWillChange __attribute__((weak));
+extern const void *kCMTimebaseNotification_SourceDidChange __attribute__((weak));
+void *CMNotificationCenterGetDefaultLocalCenter(void) __attribute__((weak));
+int CMNotificationCenterPostNotification(void *center, const void *name, const void *object, const void *payload) __attribute__((weak));
+static void tb_note(const void *const *name, void *tb) {
+    if (!name || !*name || !CMNotificationCenterGetDefaultLocalCenter || !CMNotificationCenterPostNotification) return;
+    CMNotificationCenterPostNotification(CMNotificationCenterGetDefaultLocalCenter(), *name, tb, 0);
+}
+#define TB_NOTE(n, tb) tb_note(&n ? &n : 0, tb)
+static cm_sync_t *as_tb(void *p) { cm_sync_t *t = p; return t && t->kind == 2 ? t : 0; }
+static cm_sync_t *as_clock(void *p) { cm_sync_t *c = p; return c && c->kind == 1 ? c : 0; }
+unsigned long CMClockGetTypeID(void) { return 0x434D4105; }
+unsigned long CMTimebaseGetTypeID(void) { return 0x434D4106; }
+const void *CFRetain(const void *o);
+
+/* Get*: sem retenção; Copy*: +1 (relógios e timebases do mOS não têm contagem: CFRetain/CFRelease neles é inócuo) */
+void *CMTimebaseCopySource(void *tb) { cm_sync_t *t = as_tb(tb); return t && t->source ? (void *)CFRetain(t->source) : 0; }
+void *CMTimebaseCopySourceClock(void *tb) { cm_sync_t *t = as_tb(tb); return t && as_clock(t->source) ? (void *)CFRetain(t->source) : 0; }
+void *CMTimebaseCopySourceTimebase(void *tb) { cm_sync_t *t = as_tb(tb); return t && as_tb(t->source) ? (void *)CFRetain(t->source) : 0; }
+static cm_sync_t *ultimate_clock(cm_sync_t *s) {
+    for (int guard = 0; s && s->kind == 2 && guard < 64; guard++) s = s->source;
+    return s && s->kind == 1 ? s : 0;
+}
+void *CMTimebaseCopyUltimateSourceClock(void *tb) { cm_sync_t *c = as_tb(tb) ? ultimate_clock(tb) : 0; return c ? (void *)CFRetain(c) : 0; }
+void *CMTimebaseCopyMaster(void *tb) { return CMTimebaseCopySource(tb); }
+void *CMTimebaseCopyMasterClock(void *tb) { return CMTimebaseCopySourceClock(tb); }
+void *CMTimebaseCopyMasterTimebase(void *tb) { return CMTimebaseCopySourceTimebase(tb); }
+void *CMTimebaseCopyUltimateMasterClock(void *tb) { return CMTimebaseCopyUltimateSourceClock(tb); }
+void *CMTimebaseGetMasterClock(void *tb) { cm_sync_t *t = as_tb(tb); return t && as_clock(t->source) ? t->source : 0; }
+void *CMTimebaseGetMasterTimebase(void *tb) { cm_sync_t *t = as_tb(tb); return t && as_tb(t->source) ? t->source : 0; }
+void *CMTimebaseGetUltimateMasterClock(void *tb) { return as_tb(tb) ? ultimate_clock(tb) : 0; }
+int CMTimebaseCreateWithSourceTimebase(void *a, void *source, void **out) {
+    if (!out || !as_tb(source)) return -12748;
+    return CMTimebaseCreateWithSourceClock(a, source, out);
+}
+/* taxa efetiva: o produto das taxas da cadeia até o relógio */
+double CMTimebaseGetEffectiveRate(void *tb) {
+    cm_sync_t *t = as_tb(tb);
+    double r = 1;
+    if (!t) return 0;
+    for (int guard = 0; t && t->kind == 2 && guard < 64; guard++, t = t->source) r *= t->rate;
+    return r;
+}
+int CMTimebaseGetTimeAndRate(void *tb, cm_time_t *time, double *rate) {
+    cm_sync_t *t = as_tb(tb);
+    if (!t) return -12748;
+    if (time) *time = CMTimeMakeWithSeconds(sync_seconds(t), 1000000000);
+    if (rate) *rate = t->rate;
+    return 0;
+}
+/* âncora sem mudar a taxa: o timebase vale timebaseTime quando a fonte vale immediateSourceTime */
+int CMTimebaseSetAnchorTime(void *tb, cm_time_t timebase_time, cm_time_t source_time) {
+    cm_sync_t *t = as_tb(tb);
+    if (!t) return -12748;
+    if (!is_num(timebase_time) || !is_num(source_time)) return -12749;
+    t->anchor_tb = CMTimeGetSeconds(timebase_time);
+    t->anchor_src = CMTimeGetSeconds(source_time);
+    TB_NOTE(kCMTimebaseNotification_TimeJumped, t);
+    return 0;
+}
+/* troca de fonte preservando o tempo atual do timebase */
+static int tb_set_source(cm_sync_t *t, cm_sync_t *src) {
+    if (!t || !src) return -12748;
+    for (cm_sync_t *s = src; s; s = s->kind == 2 ? s->source : 0) if (s == t) return -12749;   /* ciclo */
+    if (t->source == src) return 0;
+    TB_NOTE(kCMTimebaseNotification_SourceWillChange, t);
+    double now = sync_seconds(t);
+    t->source = src;
+    t->anchor_src = sync_seconds(src);
+    t->anchor_tb = now;
+    TB_NOTE(kCMTimebaseNotification_SourceDidChange, t);
+    TB_NOTE(kCMTimebaseNotification_EffectiveRateChanged, t);
+    return 0;
+}
+int CMTimebaseSetSourceClock(void *tb, void *clock) { return as_clock(clock) ? tb_set_source(as_tb(tb), clock) : -12748; }
+int CMTimebaseSetSourceTimebase(void *tb, void *src) { return as_tb(src) ? tb_set_source(as_tb(tb), src) : -12748; }
+int CMTimebaseSetMasterClock(void *tb, void *clock) { return CMTimebaseSetSourceClock(tb, clock); }
+int CMTimebaseSetMasterTimebase(void *tb, void *src) { return CMTimebaseSetSourceTimebase(tb, src); }
+/* as notificações saem na hora (síncronas): não há nada pendente para esperar */
+int CMTimebaseNotificationBarrier(void *tb) { return as_tb(tb) ? 0 : -12748; }
+void CFRunLoopTimerSetNextFireDate(void *timer, double date);
+double CFAbsoluteTimeGetCurrent(void);
+int CMTimebaseSetTimerToFireImmediately(void *tb, void *timer) {
+    cm_sync_t *t = as_tb(tb);
+    if (!t || !timer) return -12748;
+    int i = timer_slot(t, timer, 0);
+    if (i < 0) return -12749;
+    t->timer_at[i] = sync_seconds(t);
+    CFRunLoopTimerSetNextFireDate(timer, CFAbsoluteTimeGetCurrent());
+    return 0;
+}
+int CMTimebaseSetTimerDispatchSourceToFireImmediately(void *tb, void *src) {
+    cm_sync_t *t = as_tb(tb);
+    if (!t || !src) return -12748;
+    int i = timer_slot(t, src, 0);
+    if (i < 0) return -12749;
+    t->timer_at[i] = sync_seconds(t);
+    if (dispatch_source_set_timer) dispatch_source_set_timer(src, 0 /* DISPATCH_TIME_NOW */, ~0ull /* DISPATCH_TIME_FOREVER */, 0);
+    return 0;
+}
+
+/* relógio: âncora (qualquer par simultâneo serve), invalidação, deriva e padrão de início */
+int CMClockGetAnchorTime(void *clock, cm_time_t *clock_time, cm_time_t *ref_time) {
+    cm_sync_t *c = as_clock(clock);
+    if (!c || !clock_time || !ref_time) return -12745;
+    cm_time_t now = CMClockGetTime(c);
+    *clock_time = now;
+    *ref_time = CMClockGetTime(CMClockGetHostTimeClock());
+    return 0;
+}
+void CMClockInvalidate(void *clock) { cm_sync_t *c = as_clock(clock); if (c && c != CMClockGetHostTimeClock()) c->invalid = 1; }
+/* todo relógio do mOS conta pelo mesmo mach_absolute_time: não há deriva entre eles */
+unsigned char CMClockMightDrift(void *a, void *b) { (void)a; (void)b; return 0; }
+unsigned char CMSyncMightDrift(void *a, void *b) {
+    cm_sync_t *x = a, *y = b;
+    if (!x || !y) return 0;
+    return CMClockMightDrift(ultimate_clock(x), ultimate_clock(y));
+}
+static double sync_eff_rate(cm_sync_t *s) {
+    double r = 1;
+    for (int guard = 0; s && s->kind == 2 && guard < 64; guard++, s = s->source) r *= s->rate;
+    return r;
+}
+int CMSyncGetRelativeRateAndAnchorTime(void *of, void *rel, double *rate, cm_time_t *of_anchor, cm_time_t *rel_anchor) {
+    cm_sync_t *a = of, *b = rel;
+    if (!a || !b) return -12752;
+    double rb = sync_eff_rate(b);
+    if (rate) *rate = rb != 0 ? sync_eff_rate(a) / rb : dnan();
+    if (of_anchor) *of_anchor = CMTimeMakeWithSeconds(sync_seconds(a), 1000000000);
+    if (rel_anchor) *rel_anchor = CMTimeMakeWithSeconds(sync_seconds(b), 1000000000);
+    return 0;
+}
+/* o relógio do host não tem padrão de início preferido (isso é de relógio de hardware de vídeo) */
+int CMClockGetPreferredStartTimePattern(void *clock, cm_time_t *start, cm_time_t *host_start, cm_time_t *delta) {
+    if (!as_clock(clock)) return -12746;
+    if (start) *start = T_BAD;
+    if (host_start) *host_start = T_BAD;
+    if (delta) *delta = T_BAD;
+    return -12756;   /* kCMClockError_UnsupportedOperation */
+}
+unsigned char CMClockImplementsGetPreferredStartTimePattern(void *clock) { (void)clock; return 0; }
+/* genlock: o mOS não tem entrada de genlock; o relógio segue o host, como o CoreMedia faz sem sinal travado */
+void *CMClockCreateGenlockClock(void) {
+    void *c = 0;
+    return CMAudioClockCreate(0, &c) == 0 ? c : 0;
+}
+unsigned char CMIsAnyDisplaySynchronizedToLockedGenlockSignal(void) { return 0; }

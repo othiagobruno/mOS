@@ -485,19 +485,7 @@ extension View {
     }
 }
 
-// MARK: - AnyShape
-
-/// Uma forma com o tipo apagado.
-@available(macOS 13.0, *)
-public struct AnyShape: Shape, @unchecked Sendable {
-    let pathIn: (CGRect) -> Path
-
-    public init<S>(_ shape: S) where S: Shape {
-        pathIn = { shape.path(in: $0) }
-    }
-
-    public func path(in rect: CGRect) -> Path { pathIn(rect) }
-}
+// (AnyShape mora no OpenSwiftUICore: SwiftUI/Core/MOSShapeTransforms.swift)
 
 // MARK: - acessibilidade e comandos
 

@@ -420,15 +420,17 @@ id LSSharedFileListCopyProperty(id list, id name) {
 }
 
 /* ================================================================ aliases */
-/* AliasHandle: "mOSa", u32 tamanho, bookmark (bookmark.c). GetAliasSizeFromPtr lê o tamanho do cabeçalho. */
+/* AliasHandle: "mOSa", u32 tamanho, bookmark (bookmark.c) e, se o bit 31 do tamanho estiver ligado, o OSType do
+ * usuário (Get/SetAliasUserType) nos 4 bytes depois do bookmark. GetAliasSizeFromPtr lê o tamanho do cabeçalho. */
+#define ALIAS_UT 0x80000000u
 static Handle alias_make(const char *target) {
     u8 *bk = 0;
     long n = cx_book_create(target, 0, 0, &bk);
     if (n <= 0) return 0;
-    Handle h = NewHandle(8 + n);
+    Handle h = NewHandle(8 + n + 4);
     if (!h) { free(bk); return 0; }
-    u32 len = (u32)n;
-    memcpy(*h, "mOSa", 4); memcpy(*h + 4, &len, 4); memcpy(*h + 8, bk, (size_t)n);
+    u32 len = (u32)n | ALIAS_UT, ut = 0;
+    memcpy(*h, "mOSa", 4); memcpy(*h + 4, &len, 4); memcpy(*h + 8, bk, (size_t)n); memcpy(*h + 8 + n, &ut, 4);
     free(bk);
     return h;
 }
@@ -446,6 +448,7 @@ OSErr FSResolveAliasWithMountFlags(const FSRef *from, Handle alias, FSRef *targe
     if (!alias_ok(alias) || !target) return paramErr;
     u32 len;
     memcpy(&len, *alias + 4, 4);
+    len &= ~ALIAS_UT;
     char p[1024];
     int stale = 0;
     if (cx_book_resolve((const u8 *)*alias + 8, len, 0, p, sizeof p, &stale) < 0) return fnfErr;
@@ -454,12 +457,15 @@ OSErr FSResolveAliasWithMountFlags(const FSRef *from, Handle alias, FSRef *targe
 }
 OSErr FSResolveAlias(const FSRef *from, Handle alias, FSRef *target, u8 *changed) { return FSResolveAliasWithMountFlags(from, alias, target, changed, 0); }
 OSErr FSFollowFinderAlias(FSRef *from, Handle alias, u8 logon, FSRef *target, u8 *changed) { (void)logon; return FSResolveAlias(from, alias, target, changed); }
+u32 GetAliasUserTypeFromPtr(const void *a);
+void SetAliasUserTypeWithPtr(void *a, u32 userType);
 OSErr FSUpdateAlias(const FSRef *from, const FSRef *target, Handle alias, u8 *changed) {
     (void)from;
     char p[1024];
     if (!alias_ok(alias) || ref_path(target, p, sizeof p)) return paramErr;
     Handle n = alias_make(p);
     if (!n) return fnfErr;
+    SetAliasUserTypeWithPtr(*n, GetAliasUserTypeFromPtr(*alias));          /* o tipo do usuário continua */
     long sz = GetHandleSize(n);
     if (changed) *changed = sz != GetHandleSize(alias) || memcmp(*n, *alias, (size_t)sz);
     SetHandleSize(alias, sz);
@@ -468,7 +474,89 @@ OSErr FSUpdateAlias(const FSRef *from, const FSRef *target, Handle alias, u8 *ch
     DisposeHandle(n);
     return 0;
 }
-u16 GetAliasSizeFromPtr(const void *a) { u32 len; if (!a || memcmp(a, "mOSa", 4)) return 0; memcpy(&len, (const u8 *)a + 4, 4); return (u16)(8 + len > 0xffff ? 0xffff : 8 + len); }
+u16 GetAliasSizeFromPtr(const void *a) {
+    u32 len;
+    if (!a || memcmp(a, "mOSa", 4)) return 0;
+    memcpy(&len, (const u8 *)a + 4, 4);
+    u32 n = 8 + (len & ~ALIAS_UT) + ((len & ALIAS_UT) ? 4 : 0);
+    return (u16)(n > 0xffff ? 0xffff : n);
+}
+long GetAliasSize(Handle alias) { return alias_ok(alias) ? GetAliasSizeFromPtr(*alias) : 0; }
+/* o OSType do usuário: 0 se o registro não tiver o campo */
+u32 GetAliasUserTypeFromPtr(const void *a) {
+    u32 len, ut = 0;
+    if (!a || memcmp(a, "mOSa", 4)) return 0;
+    memcpy(&len, (const u8 *)a + 4, 4);
+    if (len & ALIAS_UT) memcpy(&ut, (const u8 *)a + 8 + (len & ~ALIAS_UT), 4);
+    return ut;
+}
+u32 GetAliasUserType(Handle alias) { return alias_ok(alias) ? GetAliasUserTypeFromPtr(*alias) : 0; }
+/* pelo ponteiro o registro não cresce: só grava se já tiver o campo (todo alias criado aqui tem) */
+void SetAliasUserTypeWithPtr(void *a, u32 userType) {
+    u32 len;
+    if (!a || memcmp(a, "mOSa", 4)) return;
+    memcpy(&len, (const u8 *)a + 4, 4);
+    if (len & ALIAS_UT) memcpy((u8 *)a + 8 + (len & ~ALIAS_UT), &userType, 4);
+}
+void SetAliasUserType(Handle alias, u32 userType) {
+    if (!alias_ok(alias)) return;
+    u32 len;
+    memcpy(&len, *alias + 4, 4);
+    if (!(len & ALIAS_UT)) {                                                 /* registro antigo: abre o campo */
+        SetHandleSize(alias, 8 + (long)len + 4);
+        if (GetHandleSize(alias) < 8 + (long)len + 4) return;
+        len |= ALIAS_UT;
+        memcpy(*alias + 4, &len, 4);
+    }
+    SetAliasUserTypeWithPtr(*alias, userType);
+}
+/* alias a partir de caminhos POSIX; o alvo precisa existir (o bookmark guarda inodes do caminho) */
+OSStatus FSNewAliasFromPath(const char *fromFilePath, const char *targetPath, u32 flags, Handle *inAlias, u8 *isDirectory) {
+    (void)fromFilePath; (void)flags;
+    if (!targetPath || !inAlias) return paramErr;
+    st_buf s;
+    if (stat(targetPath, &s)) return fnfErr;
+    if (isDirectory) *isDirectory = (st_mode(&s) & 0170000) == 0040000;
+    *inAlias = alias_make(targetPath);
+    return *inAlias ? 0 : fnfErr;
+}
+id CFStringCreateWithCharacters(void *alloc, const u16 *chars, long n);
+static int alias_child(const FSRef *parent, UniCharCount n, const u16 *name, char *out, size_t cap) {
+    char d[1024];
+    if (!parent || ref_path(parent, d, sizeof d)) return -1;
+    if (!n || !name) return strlcpy(out, d, cap) < cap ? 0 : -1;
+    id s = CFStringCreateWithCharacters(0, name, (long)n);
+    const char *c = s ? cx_cstr(s) : 0;
+    int r = c && !strchr(c, '/') && snprintf(out, cap, "%s/%s", strcmp(d, "/") ? d : "", c) < (int)cap ? 0 : -1;
+    if (s) CFRelease(s);
+    return r;
+}
+/* alvo = pasta-mãe + nome. No macOS o alvo pode ainda não existir; aqui o bookmark exige o item, então fnfErr */
+OSErr FSNewAliasUnicode(const FSRef *fromFile, const FSRef *targetParentRef, UniCharCount targetNameLength, const u16 *targetName,
+                        Handle *inAlias, u8 *isDirectory) {
+    char p[1100];
+    if (!inAlias) return paramErr;
+    *inAlias = 0;
+    if (alias_child(targetParentRef, targetNameLength, targetName, p, sizeof p)) return paramErr;
+    char from[1024];
+    return (OSErr)FSNewAliasFromPath(fromFile && !ref_path(fromFile, from, sizeof from) ? from : 0, p, 0, inAlias, isDirectory);
+}
+OSErr FSNewAliasMinimalUnicode(const FSRef *targetParentRef, UniCharCount targetNameLength, const u16 *targetName, Handle *inAlias,
+                               u8 *isDirectory) {
+    return FSNewAliasUnicode(0, targetParentRef, targetNameLength, targetName, inAlias, isDirectory);
+}
+/* FSMatchAliasBulk: o bookmark resolve para um único candidato. A rotina de filtro recebe um CInfoPBRec do HFS
+ * antigo, que o mOS não monta: ela não é chamada (o mesmo que aceitar o candidato). */
+OSStatus FSMatchAliasBulk(const FSRef *fromFile, unsigned long rulesMask, Handle inAlias, short *aliasCount, FSRef *aliasList,
+                          u8 *needsUpdate, void *aliasFilter, void *yourDataPtr) {
+    (void)rulesMask; (void)aliasFilter; (void)yourDataPtr;
+    if (!aliasCount || !aliasList || *aliasCount < 1) return paramErr;
+    u8 changed = 0;
+    OSErr e = FSResolveAlias(fromFile, inAlias, &aliasList[0], &changed);
+    *aliasCount = e ? 0 : 1;
+    if (needsUpdate) *needsUpdate = changed;
+    return e;
+}
 /* FSAliasInfo e nomes: preenche o caminho (CFString) e o nome do alvo */
 OSStatus FSCopyAliasInfo(Handle alias, HFSUniStr255 *name, HFSUniStr255 *vol, id *path, u32 *which, void *info) {
     if (!alias_ok(alias)) return paramErr;
@@ -476,6 +564,7 @@ OSStatus FSCopyAliasInfo(Handle alias, HFSUniStr255 *name, HFSUniStr255 *vol, id
     if (info) memset(info, 0, 64);
     u32 len;
     memcpy(&len, *alias + 4, 4);
+    len &= ~ALIAS_UT;
     char p[1024];
     int stale;
     if (cx_book_resolve((const u8 *)*alias + 8, len, 0x100 /* sem montar */, p, sizeof p, &stale) < 0) return fnfErr;
@@ -551,10 +640,13 @@ OSStatus FSGetHFSUniStrFromString(id s, HFSUniStr255 *o) {
     o->length = (u16)n;
     return 0;
 }
-/* FSRefParam (Files.h, x86_64): só os campos que PBMakeFSRefUnicodeSync usa */
+/* FSRefParam (Files.h): o SDK declara os blocos com pack(2) e ioDirID de 32 bits (120 bytes no LP64) */
+#pragma pack(push, 2)
 typedef struct { void *qLink; short qType, ioTrap; void *ioCmdAddr, *ioCompletion; OSErr ioResult; const u8 *ioNamePtr; short ioVRefNum;
                  short reserved1; u8 reserved2, reserved3; const FSRef *ref; u32 whichInfo; void *catInfo; UniCharCount nameLength;
-                 const u16 *name; long ioDirID; void *spec; FSRef *parentRef; FSRef *newRef; u32 textEncodingHint; void *outName; } fsrefparam_t;
+                 const u16 *name; u32 ioDirID; void *spec; FSRef *parentRef; FSRef *newRef; u32 textEncodingHint; void *outName; } fsrefparam_t;
+#pragma pack(pop)
+_Static_assert(sizeof(fsrefparam_t) == 120, "FSRefParam");
 OSStatus FSMakeFSRefUnicode(const FSRef *parent, UniCharCount n, const u16 *name, u32 hint, FSRef *out);
 OSErr PBMakeFSRefUnicodeSync(fsrefparam_t *pb) {
     if (!pb) return paramErr;

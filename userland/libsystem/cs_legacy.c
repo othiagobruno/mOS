@@ -35,6 +35,12 @@ char *getenv(const char *n);
 long write(int fd, const void *b, size_t n);
 
 #include "cs_legacy_core.inc"
+/* ganchos definidos em cs_legacy_ext.inc (incluído no fim) */
+static void cs_reg_add(void *p, int kind);
+static void cs_reg_del(void *p);
+static int cs_gestalt_user(OSType sel, int *resp);
+static OSStatus cs_u2t_with_fallback(void *info, ByteCount n, const u16 *src, unsigned flags, ByteCount outCap, ByteCount *read,
+                                     ByteCount *outLen, u8 *out);
 
 /* ================================================================ constantes (CFString com o valor do macOS) */
 extern cx_class_t NSConstantString_c __asm__("__CFConstantStringClassReference");
@@ -133,12 +139,12 @@ id UTTypeCopyDeclaration(id uti) {
 /* ================================================================ UCCollator e LocaleRef */
 /* LocaleRef: ponteiro para o identificador ICU ("pt_BR"), guardado numa tabela que nunca se libera (como os
  * LocaleRef do Carbon, que valem enquanto o processo vive) */
-static char g_locales[32][32];
+static char g_locales[1024][32];
 static int g_nloc;
 OSStatus LocaleRefFromLocaleString(const char *s, void **ref) {
     if (!s || !ref) return cs_paramErr;
     for (int i = 0; i < g_nloc; i++) if (!strcmp(g_locales[i], s)) { *ref = g_locales[i]; return 0; }
-    if (g_nloc >= 32 || strlen(s) >= 32) return cs_paramErr;
+    if (g_nloc >= 1024 || strlen(s) >= 32) return cs_paramErr;
     strcpy(g_locales[g_nloc], s);
     for (char *p = g_locales[g_nloc]; *p; p++) if (*p == '-') *p = '_';
     *ref = g_locales[g_nloc++];
@@ -210,12 +216,13 @@ OSStatus GetTextEncodingFromScriptInfo(short script, short lang, short region, u
 OSStatus ResolveDefaultTextEncoding(unsigned enc) { return enc; }
 /* UnicodeMapping {unicodeEncoding, otherEncoding, mappingVersion} */
 typedef struct { unsigned unicode, other; int version; } umap_t;
-typedef struct { unsigned magic; unsigned other; } t2u_t;
+/* fb*: SetFallbackUnicodeToText (rotina, flags de sequência e o ponteiro de dados dela) */
+typedef struct { unsigned magic; unsigned other; int version; void *fb; unsigned fbflags; void *fbinfo; } t2u_t;
 #define T2U_MAGIC 0x54325521u
 static OSStatus t2u_new(unsigned other, void **info) {
     if (!info) return cs_paramErr;
     if (!enc_available(cs_cf_enc(other))) return kTextUnsupportedEncodingErr;
-    t2u_t *t = malloc(sizeof *t);
+    t2u_t *t = calloc(1, sizeof *t);
     if (!t) return cs_memFullErr;
     t->magic = T2U_MAGIC; t->other = other;
     *info = t;
@@ -251,6 +258,8 @@ OSStatus ConvertFromUnicodeToText(void *info, ByteCount n, const u16 *src, unsig
     t2u_t *t = info;
     if (noffOut) *noffOut = 0;
     if (!t || t->magic != T2U_MAGIC || (!src && n) || (!out && outCap)) return cs_paramErr;
+    if ((flags & 1) && t->fb && (t->fbflags & 3) != 0 /* kUnicodeFallbackDefaultOnly */)
+        return cs_u2t_with_fallback(t, n, src, flags, outCap, read, outLen, out);
     return cs_from_unicode(t->other, src, n, flags & 1, read, out, outCap, outLen);
 }
 OSStatus TECCreateConverter(void **conv, unsigned from, unsigned to) {
@@ -267,6 +276,7 @@ OSStatus TECDisposeConverter(void *conv) {
     cs_tec *t = conv;
     if (!t || t->magic != CS_TEC_MAGIC) return cs_paramErr;
     t->magic = 0;
+    free(t->multi);
     free(t);
     return 0;
 }
@@ -388,19 +398,19 @@ OSStatus TECSniffTextEncoding(void *s, const u8 *text, ByteCount n, unsigned *en
 }
 
 /* ================================================================ Memory Manager */
-Handle NewHandle(long size) { return size < 0 ? 0 : cs_new_handle((unsigned long)size, 0); }
-Handle NewHandleClear(long size) { return size < 0 ? 0 : cs_new_handle((unsigned long)size, 1); }
+Handle NewHandle(long size) { Handle h = size < 0 ? 0 : cs_new_handle((unsigned long)size, 0); if (h) cs_reg_add(h, 1); return h; }
+Handle NewHandleClear(long size) { Handle h = size < 0 ? 0 : cs_new_handle((unsigned long)size, 1); if (h) cs_reg_add(h, 1); return h; }
 Handle TempNewHandle(long size, OSErr *err) { Handle h = NewHandle(size); if (err) *err = cs_memerr; return h; }
-void DisposeHandle(Handle h) { cs_dispose_handle(h); }
+void DisposeHandle(Handle h) { if (h) cs_reg_del(h); cs_dispose_handle(h); }
 long GetHandleSize(Handle h) { return cs_handle_size(h); }
 void SetHandleSize(Handle h, long size) { cs_set_handle_size(h, size); }
 void HLock(Handle h) { if (h) cs_master_of(h)->state |= (signed char)0x80; cs_memerr = h ? 0 : cs_nilHandleErr; }
 void HUnlock(Handle h) { if (h) cs_master_of(h)->state &= 0x7f; cs_memerr = h ? 0 : cs_nilHandleErr; }
 signed char HGetState(Handle h) { cs_memerr = h ? 0 : cs_nilHandleErr; return h ? cs_master_of(h)->state : 0; }
 void HSetState(Handle h, signed char s) { if (h) cs_master_of(h)->state = s; cs_memerr = h ? 0 : cs_nilHandleErr; }
-Ptr NewPtr(long size) { return size < 0 ? 0 : cs_new_ptr((unsigned long)size, 0); }
-Ptr NewPtrClear(long size) { return size < 0 ? 0 : cs_new_ptr((unsigned long)size, 1); }
-void DisposePtr(Ptr p) { cs_dispose_ptr(p); }
+Ptr NewPtr(long size) { Ptr p = size < 0 ? 0 : cs_new_ptr((unsigned long)size, 0); if (p) cs_reg_add(p, 2); return p; }
+Ptr NewPtrClear(long size) { Ptr p = size < 0 ? 0 : cs_new_ptr((unsigned long)size, 1); if (p) cs_reg_add(p, 2); return p; }
+void DisposePtr(Ptr p) { if (p) cs_reg_del(p); cs_dispose_ptr(p); }
 long GetPtrSize(Ptr p) { return (long)cs_ptr_size(p); }
 OSErr PtrToHand(const void *src, Handle *dst, long size) {
     if (!dst || size < 0) return cs_paramErr;
@@ -427,6 +437,8 @@ static void os_version(int *maj, int *min, int *fix) {
 }
 OSErr Gestalt(OSType sel, int *resp) {
     if (!resp) return cs_paramErr;
+    int u = cs_gestalt_user(sel, resp);                     /* valores e funções instalados pelo processo valem primeiro */
+    if (u != gestaltUndefSelectorErr) return (OSErr)u;
     int maj, min, fix;
     os_version(&maj, &min, &fix);
     switch (sel) {
@@ -711,3 +723,5 @@ long GetScriptManagerVariable(short sel) {
     }
 }
 OSErr SetScriptManagerVariable(short sel, long v) { (void)sel; (void)v; return 0; }
+
+#include "cs_legacy_ext.inc"

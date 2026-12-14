@@ -233,6 +233,14 @@ int CGPDFPageGetRotationAngle(void *p) {
     int a = ((int)r % 360 + 360) % 360;
     return a - a % 90;
 }
+/* forma antiga (pré-10.3, ainda no CGPDFDocument.h como deprecated): caixa e rotação pelo número da página;
+ * página que não existe devolve o retângulo zero e o ângulo 0, como a CGPDFPage nula */
+CGRect CGPDFDocumentGetMediaBox(void *d, int page) { return CGPDFPageGetBoxRect(page > 0 ? CGPDFDocumentGetPage(d, (size_t)page) : 0, 0); }
+CGRect CGPDFDocumentGetCropBox(void *d, int page) { return CGPDFPageGetBoxRect(page > 0 ? CGPDFDocumentGetPage(d, (size_t)page) : 0, 1); }
+CGRect CGPDFDocumentGetBleedBox(void *d, int page) { return CGPDFPageGetBoxRect(page > 0 ? CGPDFDocumentGetPage(d, (size_t)page) : 0, 2); }
+CGRect CGPDFDocumentGetTrimBox(void *d, int page) { return CGPDFPageGetBoxRect(page > 0 ? CGPDFDocumentGetPage(d, (size_t)page) : 0, 3); }
+CGRect CGPDFDocumentGetArtBox(void *d, int page) { return CGPDFPageGetBoxRect(page > 0 ? CGPDFDocumentGetPage(d, (size_t)page) : 0, 4); }
+int CGPDFDocumentGetRotationAngle(void *d, int page) { return CGPDFPageGetRotationAngle(page > 0 ? CGPDFDocumentGetPage(d, (size_t)page) : 0); }
 static CGAffineTransform t_mul(CGAffineTransform a, CGAffineTransform b) {   /* a depois b */
     CGAffineTransform r = {a.a * b.a + a.b * b.c, a.a * b.b + a.b * b.d, a.c * b.a + a.d * b.c, a.c * b.b + a.d * b.d,
                            a.tx * b.a + a.ty * b.c + b.tx, a.tx * b.b + a.ty * b.d + b.ty};

@@ -2,14 +2,12 @@
 // /System/Library/Frameworks/Network.framework/Versions/A/Network; tools/build-swift-overlays-sdk.sh). As assinaturas
 // são as do overlay da Apple, para os nomes mangled ($s7Network13NWPathMonitorC...) que os apps importam saírem
 // iguais; por baixo, a API C nw_path_monitor_* / nw_path_* / nw_interface_* do libSystem (nwnet.c).
-// Este arquivo: NWPathMonitor, NWPath e NWInterface. NWConnection/NWListener/NWBrowser em NetworkConnection.swift,
-// NWEndpoint/NWError/endereços em NetworkAddress.swift, NWParameters em NetworkParameters.swift, as opções de
-// protocolo em NetworkProtocols.swift e o NWProtocolFramer em NetworkFramer.swift.
+// Este arquivo: NWInterface, NWPath e NWPathMonitor. Os outros tipos estão nos arquivos NW*.swift desta pasta.
 // Os == dos enums são explícitos: o sintetizado de enum sem payload sai como __derived_enum_equals, e os apps importam
 // o símbolo == ($s7Network6NWPathV6StatusO2eeoiySbAE_AEtFZ).
 @_exported import Network
 import Dispatch
-import _Concurrency
+import Foundation
 
 // ---------------------------------------------------------------- NWInterface
 
@@ -32,30 +30,113 @@ public struct NWInterface: Hashable, CustomDebugStringConvertible, Sendable {
         }
     }
 
+    public enum RadioType: Sendable {
+        public enum WiFi: Sendable {
+            case b
+            case a
+            case g
+            case n
+            case ac
+            case ax
+
+            public static func == (a: NWInterface.RadioType.WiFi, b: NWInterface.RadioType.WiFi) -> Bool {
+                switch (a, b) {
+                case (.b, .b), (.a, .a), (.g, .g), (.n, .n), (.ac, .ac), (.ax, .ax): return true
+                default: return false
+                }
+            }
+        }
+
+        public enum Cellular: Sendable {
+            public enum NewRadio5GVariant: Sendable {
+                case sub6GHz
+                case mmWave
+
+                public static func == (a: NWInterface.RadioType.Cellular.NewRadio5GVariant,
+                                       b: NWInterface.RadioType.Cellular.NewRadio5GVariant) -> Bool {
+                    switch (a, b) {
+                    case (.sub6GHz, .sub6GHz), (.mmWave, .mmWave): return true
+                    default: return false
+                    }
+                }
+            }
+
+            case lte
+            case dualConnectivity5G(NWInterface.RadioType.Cellular.NewRadio5GVariant)
+            case standalone5G(NWInterface.RadioType.Cellular.NewRadio5GVariant)
+            case wcdma
+            case gsm
+            case cdma
+            case evdo
+        }
+
+        case wifi(NWInterface.RadioType.WiFi)
+        case cell(NWInterface.RadioType.Cellular)
+
+        /// nw_interface_radio_type_t (1...6 Wi-Fi, 0x80... celular); 0 = desconhecido
+        internal init?(_nw t: Int32) {
+            switch t {
+            case 1: self = .wifi(.b)
+            case 2: self = .wifi(.a)
+            case 3: self = .wifi(.g)
+            case 4: self = .wifi(.n)
+            case 5: self = .wifi(.ac)
+            case 6: self = .wifi(.ax)
+            case 0x80: self = .cell(.lte)
+            case 0x81: self = .cell(.dualConnectivity5G(.sub6GHz))
+            case 0x82: self = .cell(.dualConnectivity5G(.mmWave))
+            case 0x83: self = .cell(.standalone5G(.sub6GHz))
+            case 0x84: self = .cell(.standalone5G(.mmWave))
+            case 0x85: self = .cell(.wcdma)
+            case 0x86: self = .cell(.gsm)
+            case 0x87: self = .cell(.cdma)
+            case 0x88: self = .cell(.evdo)
+            default: return nil
+            }
+        }
+    }
+
     internal let _type: InterfaceType
     internal let _name: String
     internal let _index: Int
+    /// o objeto do libSystem quando a interface veio dele (parâmetros com interface exigida precisam dele)
+    internal let _nw: nw_interface_t?
 
-    internal init(_type: InterfaceType, name: String, index: Int) {
+    internal init(_type: InterfaceType, name: String, index: Int, nw: nw_interface_t? = nil) {
         self._type = _type
         self._name = name
         self._index = index
+        self._nw = nw
     }
 
-    /// cópia dos campos de um nw_interface_t emprestado (o objeto não é retido)
-    internal init(_nw i: UnsafeMutableRawPointer) {
-        let n = nw_interface_get_name(i).map { String(cString: $0) } ?? ""
-        self.init(_type: InterfaceType(_nw: nw_interface_get_type(i)), name: n, index: Int(nw_interface_get_index(i)))
+    internal init(_ i: nw_interface_t) {
+        let n = _nwString(nw_interface_get_name(i)) ?? ""
+        self.init(_type: InterfaceType(_nw: nw_interface_get_type(i)), name: n, index: Int(nw_interface_get_index(i)), nw: i)
     }
 
+    /// interface pelo nome BSD (o %en0 de um endereço IPv6), pelo if_nametoindex do libSystem
+    internal init?(_name: String) {
+        let idx = Int(mos_nw_if_nametoindex(_name))
+        guard idx != 0 else { return nil }
+        self.init(_type: _name.hasPrefix("lo") ? .loopback : .other, name: _name, index: idx)
+    }
+
+    internal init?(_index: Int) {
+        var buf = [CChar](repeating: 0, count: 32)
+        let name: String? = buf.withUnsafeMutableBufferPointer { b in
+            mos_nw_if_indextoname(UInt32(truncatingIfNeeded: _index), b.baseAddress!).map { String(cString: $0) }
+        }
+        guard let name else { return nil }
+        self.init(_type: name.hasPrefix("lo") ? .loopback : .other, name: name, index: _index)
+    }
+
+    public var debugDescription: String { _name }
     public var type: InterfaceType { _type }
     public var name: String { _name }
     public var index: Int { _index }
 
-    public var debugDescription: String { _name }
-
     public static func == (a: NWInterface, b: NWInterface) -> Bool {
-        a._index == b._index && a._name == b._name && a._type == b._type
+        a._index == b._index && a._name == b._name
     }
     public func hash(into hasher: inout Hasher) {
         hasher.combine(_index)
@@ -65,25 +146,33 @@ public struct NWInterface: Hashable, CustomDebugStringConvertible, Sendable {
 
 extension NWInterface.InterfaceType {
     internal init(_nw t: Int32) {
-        switch Int(t) {
-        case mos_nw_interface_type_wifi: self = .wifi
-        case mos_nw_interface_type_cellular: self = .cellular
-        case mos_nw_interface_type_wired: self = .wiredEthernet
-        case mos_nw_interface_type_loopback: self = .loopback
+        switch t {
+        case 1: self = .wifi
+        case 2: self = .cellular
+        case 3: self = .wiredEthernet
+        case 4: self = .loopback
         default: self = .other
         }
     }
+    /// nw_interface_type_t
     internal var _nw: Int32 {
         switch self {
-        case .other: return Int32(mos_nw_interface_type_other)
-        case .wifi: return Int32(mos_nw_interface_type_wifi)
-        case .cellular: return Int32(mos_nw_interface_type_cellular)
-        case .wiredEthernet: return Int32(mos_nw_interface_type_wired)
-        case .loopback: return Int32(mos_nw_interface_type_loopback)
+        case .other: return 0
+        case .wifi: return 1
+        case .cellular: return 2
+        case .wiredEthernet: return 3
+        case .loopback: return 4
         }
     }
     internal static var _all: [NWInterface.InterfaceType] { [.other, .wifi, .cellular, .wiredEthernet, .loopback] }
 }
+
+extension NWInterface.InterfaceType: Equatable {}
+extension NWInterface.InterfaceType: Hashable {}
+extension NWInterface.RadioType.WiFi: Equatable {}
+extension NWInterface.RadioType.WiFi: Hashable {}
+extension NWInterface.RadioType.Cellular.NewRadio5GVariant: Equatable {}
+extension NWInterface.RadioType.Cellular.NewRadio5GVariant: Hashable {}
 
 // ---------------------------------------------------------------- NWPath
 
@@ -143,20 +232,21 @@ public struct NWPath: Equatable, CustomDebugStringConvertible, Sendable {
     public let supportsIPv4: Bool
     public let supportsIPv6: Bool
     public let supportsDNS: Bool
-
     public let localEndpoint: NWEndpoint?
     public let remoteEndpoint: NWEndpoint?
 
     internal let _reason: UnsatisfiedReason
     internal let _constrained: Bool
-    internal let _usedTypes: [NWInterface.InterfaceType]
+    internal let _ultraConstrained: Bool
+    internal let _quality: LinkQuality
     internal let _gateways: [NWEndpoint]
+    internal let _usedTypes: [NWInterface.InterfaceType]
 
-    /// foto de um nw_path_t emprestado (o do update handler): os valores são copiados, o objeto não fica retido
-    internal init(_nw p: UnsafeMutableRawPointer) {
-        switch Int(nw_path_get_status(p)) {
-        case mos_nw_path_status_satisfied: status = .satisfied
-        case mos_nw_path_status_satisfiable: status = .requiresConnection
+    /// foto de um nw_path_t (o do update handler): os valores são copiados, o objeto não fica retido
+    internal init(_ p: nw_path_t) {
+        switch nw_path_get_status(p) {
+        case 1: status = .satisfied
+        case 3: status = .requiresConnection
         default: status = .unsatisfied
         }
         switch nw_path_get_unsatisfied_reason(p) {
@@ -166,36 +256,33 @@ public struct NWPath: Equatable, CustomDebugStringConvertible, Sendable {
         case 4: _reason = .vpnInactive
         default: _reason = .notAvailable
         }
+        switch nw_path_get_link_quality(p) {
+        case 1: _quality = .minimal
+        case 2: _quality = .moderate
+        case 3: _quality = .good
+        default: _quality = .unknown
+        }
         var ifs: [NWInterface] = []
         nw_path_enumerate_interfaces(p) { i in
-            ifs.append(NWInterface(_nw: i))
+            ifs.append(NWInterface(i))
             return true
         }
         availableInterfaces = ifs
-        isExpensive = nw_path_is_expensive(p)
-        _constrained = nw_path_is_constrained(p)
-        supportsIPv4 = nw_path_has_ipv4(p)
-        supportsIPv6 = nw_path_has_ipv6(p)
-        supportsDNS = nw_path_has_dns(p)
-        _usedTypes = NWInterface.InterfaceType._all.filter { nw_path_uses_interface_type(p, $0._nw) }
         var gws: [NWEndpoint] = []
         nw_path_enumerate_gateways(p) { e in
-            if let g = NWEndpoint(_nw: e) { gws.append(g) }
+            gws.append(NWEndpoint(_nw: e))
             return true
         }
         _gateways = gws
-        if let e = nw_path_copy_effective_local_endpoint(p) {
-            localEndpoint = NWEndpoint(_nw: e)
-            nw_release(e)
-        } else {
-            localEndpoint = nil
-        }
-        if let e = nw_path_copy_effective_remote_endpoint(p) {
-            remoteEndpoint = NWEndpoint(_nw: e)
-            nw_release(e)
-        } else {
-            remoteEndpoint = nil
-        }
+        isExpensive = nw_path_is_expensive(p)
+        _constrained = nw_path_is_constrained(p)
+        _ultraConstrained = nw_path_is_ultra_constrained(p)
+        supportsIPv4 = nw_path_has_ipv4(p)
+        supportsIPv6 = nw_path_has_ipv6(p)
+        supportsDNS = nw_path_has_dns(p)
+        localEndpoint = nw_path_copy_effective_local_endpoint(p).map { NWEndpoint(_nw: $0) }
+        remoteEndpoint = nw_path_copy_effective_remote_endpoint(p).map { NWEndpoint(_nw: $0) }
+        _usedTypes = NWInterface.InterfaceType._all.filter { nw_path_uses_interface_type(p, $0._nw) }
     }
 
     /// o caminho antes da primeira atualização do monitor (como no macOS: insatisfeito, sem interfaces)
@@ -206,22 +293,21 @@ public struct NWPath: Equatable, CustomDebugStringConvertible, Sendable {
         supportsIPv4 = false
         supportsIPv6 = false
         supportsDNS = false
-        _reason = .notAvailable
-        _constrained = false
-        _usedTypes = []
-        _gateways = []
         localEndpoint = nil
         remoteEndpoint = nil
+        _reason = .notAvailable
+        _constrained = false
+        _ultraConstrained = false
+        _quality = .unknown
+        _gateways = []
+        _usedTypes = []
     }
-
-    /// roteadores padrão das interfaces do caminho
-    public var gateways: [NWEndpoint] { _gateways }
 
     public var unsatisfiedReason: UnsatisfiedReason { _reason }
     public var isConstrained: Bool { _constrained }
-    /// o mOS não tem o modo de dados ultrarrestrito nem a medida de qualidade do enlace
-    public var isUltraConstrained: Bool { false }
-    public var linkQuality: LinkQuality { .unknown }
+    public var isUltraConstrained: Bool { _ultraConstrained }
+    public var linkQuality: LinkQuality { _quality }
+    public var gateways: [NWEndpoint] { _gateways }
 
     public func usesInterfaceType(_ type: NWInterface.InterfaceType) -> Bool { _usedTypes.contains(type) }
 
@@ -240,21 +326,30 @@ public struct NWPath: Equatable, CustomDebugStringConvertible, Sendable {
         lhs.status == rhs.status && lhs.availableInterfaces == rhs.availableInterfaces &&
             lhs.isExpensive == rhs.isExpensive && lhs._constrained == rhs._constrained &&
             lhs.supportsIPv4 == rhs.supportsIPv4 && lhs.supportsIPv6 == rhs.supportsIPv6 &&
-            lhs.supportsDNS == rhs.supportsDNS && lhs._reason == rhs._reason && lhs._gateways == rhs._gateways &&
+            lhs.supportsDNS == rhs.supportsDNS && lhs._reason == rhs._reason &&
             lhs.localEndpoint == rhs.localEndpoint && lhs.remoteEndpoint == rhs.remoteEndpoint
     }
 }
 
+extension NWPath.Status: Equatable {}
+extension NWPath.Status: Hashable {}
+extension NWPath.UnsatisfiedReason: Equatable {}
+extension NWPath.UnsatisfiedReason: Hashable {}
+extension NWPath.LinkQuality: Equatable {}
+extension NWPath.LinkQuality: Hashable {}
+
 // ---------------------------------------------------------------- NWPathMonitor
 
-// não é final: os apps compilados com SDKs anteriores ao macOS 14 chamam os inits pelos dispatch thunks
-// ($s7Network13NWPathMonitorC21requiredInterfaceTypeAcA11NWInterfaceV0dE0O_tcfCTj)
-public class NWPathMonitor {
-    internal let _monitor: UnsafeMutableRawPointer   // nw_path_monitor_t, +1
-    internal let _state = DispatchQueue(label: "mos.network.path-monitor")
+@_objcRuntimeName(_TtC7Network14_NWPathMonitor)
+final public class NWPathMonitor {
+    internal let _monitor: nw_path_monitor_t
+    internal let _state = _NWLock()
     internal var _path = NWPath(_unsatisfied: ())
     internal var _handler: (@Sendable (_ newPath: NWPath) -> Void)?
     internal var _queue: DispatchQueue?
+    /// os iteradores de `for await path in monitor`
+    internal var _continuations: [Int: AsyncStream<NWPath>.Continuation] = [:]
+    internal var _nextContinuation = 0
 
     public init() { _monitor = nw_path_monitor_create() }
 
@@ -267,13 +362,15 @@ public class NWPathMonitor {
         for t in prohibitedInterfaceTypes { nw_path_monitor_prohibit_interface_type(_monitor, t._nw) }
     }
 
+    internal init(_ensuringEthernet: ()) { _monitor = nw_path_monitor_create_for_ethernet_channel() }
+
     deinit {
         nw_path_monitor_cancel(_monitor)
-        nw_release(_monitor)
+        for c in _continuations.values { c.finish() }
     }
 
     /// o canal Ethernet do macOS 13+ é um monitor restrito a interfaces cabeadas
-    public static var ethernetChannel: NWPathMonitor { NWPathMonitor(requiredInterfaceType: .wiredEthernet) }
+    public static var ethernetChannel: NWPathMonitor { NWPathMonitor(_ensuringEthernet: ()) }
 
     final public var currentPath: NWPath {
         get { _state.sync { _path } }
@@ -298,29 +395,26 @@ public class NWPathMonitor {
         nw_path_monitor_set_queue(_monitor, queue)
         nw_path_monitor_set_update_handler(_monitor) { [weak self] p in
             guard let self = self else { return }
-            let path = NWPath(_nw: p)
-            let (h, conts) = self._state.sync { () -> ((@Sendable (NWPath) -> Void)?, [AsyncStream<NWPath>.Continuation]) in
+            let path = NWPath(p)
+            let (h, cs) = self._state.sync { () -> ((@Sendable (NWPath) -> Void)?, [AsyncStream<NWPath>.Continuation]) in
                 self._path = path
-                return (self._handler, self._continuations)
+                return (self._handler, Array(self._continuations.values))
             }
             h?(path)
-            for c in conts { c.yield(path) }
+            for c in cs { c.yield(path) }
         }
         nw_path_monitor_start(_monitor)
     }
 
     final public func cancel() {
         nw_path_monitor_cancel(_monitor)
-        let c = _state.sync { () -> [AsyncStream<NWPath>.Continuation] in
-            let c = _continuations
-            _continuations = []
-            return c
+        let cs = _state.sync { () -> [AsyncStream<NWPath>.Continuation] in
+            let v = Array(_continuations.values)
+            _continuations.removeAll()
+            return v
         }
-        for k in c { k.finish() }
+        for c in cs { c.finish() }
     }
-
-    internal var _continuations: [AsyncStream<NWPath>.Continuation] = []
-    internal var _startedForIterator = false
 }
 
 extension NWPathMonitor: @unchecked Sendable, CustomDebugStringConvertible, AsyncSequence {
@@ -329,27 +423,36 @@ extension NWPathMonitor: @unchecked Sendable, CustomDebugStringConvertible, Asyn
 
     final public var debugDescription: String { "NWPathMonitor (\(currentPath.debugDescription))" }
 
-    /// cada iterador recebe os caminhos seguintes; o monitor começa (numa fila própria) se o app ainda não chamou start
     public struct Iterator: AsyncIteratorProtocol {
-        public typealias Element = NWPath
         internal var _it: AsyncStream<NWPath>.Iterator
-        public mutating func next() async -> NWPath? { await _it.next() }
+        internal let _monitor: NWPathMonitor
+
+        public mutating func next() async -> NWPathMonitor.Element? { await _it.next() }
     }
 
+    /// cada iterador recebe os caminhos novos; se o monitor ainda não começou, começa numa fila própria (como no
+    /// macOS, iterar basta para ligar o monitor)
     final public __consuming func makeAsyncIterator() -> NWPathMonitor.Iterator {
         var cont: AsyncStream<NWPath>.Continuation!
-        let stream = AsyncStream<NWPath> { cont = $0 }
-        let start = _state.sync { () -> Bool in
-            _continuations.append(cont)
-            if _queue == nil && !_startedForIterator {
-                _startedForIterator = true
-                return true
-            }
-            return false
+        let stream = AsyncStream<NWPath>(bufferingPolicy: .bufferingNewest(1)) { cont = $0 }
+        let (key, started) = _state.sync { () -> (Int, Bool) in
+            let k = _nextContinuation
+            _nextContinuation += 1
+            _continuations[k] = cont
+            return (k, _queue != nil)
         }
-        if start { self.start(queue: DispatchQueue(label: "mos.network.path-monitor.async")) }
-        return Iterator(_it: stream.makeAsyncIterator())
+        cont.onTermination = { [weak self] _ in
+            _ = self?._state.sync { self?._continuations.removeValue(forKey: key) }
+        }
+        if started {
+            let p = currentPath
+            if p.status != .unsatisfied || !p.availableInterfaces.isEmpty { cont.yield(p) }
+        } else {
+            start(queue: DispatchQueue(label: "mos.network.path-monitor.async"))
+        }
+        return Iterator(_it: stream.makeAsyncIterator(), _monitor: self)
     }
 }
 
-extension NWPathMonitor.Iterator: @unchecked Sendable {}
+@available(*, unavailable)
+extension NWPathMonitor.Iterator: Sendable {}

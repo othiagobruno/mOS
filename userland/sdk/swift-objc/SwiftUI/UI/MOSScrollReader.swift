@@ -1,13 +1,16 @@
 // mOS — ScrollViewReader/ScrollViewProxy e os modificadores de rolagem do macOS 13/14 (scrollIndicators, contentMargins,
 // defaultScrollAnchor, scrollPosition(id:), scrollBounceBehavior, scrollTargetLayout/Behavior), com as assinaturas da
-// Apple. O upstream OpenSwiftUI não os tem.
+// Apple. O upstream OpenSwiftUI não os tem. Como no SwiftUI.swiftinterface, o ScrollViewReader é @frozen com só o
+// closure `content` (o init é inline no app) e o proxy é opaco: o estado do leitor mora numa view interna do corpo.
 //
-// Como o scrollTo acha o alvo: o ScrollViewReader põe no ambiente um registro (_MOSScrollTargets, Core/MOSScrollTargets
-// .swift); cada `.id(_:)` dentro dele anota o próprio quadro global a cada render (IDView substituído) e cada ScrollView
-// do mOS anota o seu slot. O scrollTo escolhe o ScrollView mais interno que contém o alvo e muda o offset dele, como a
-// Apple: com âncora, alinha o ponto da âncora do alvo ao mesmo ponto do viewport; sem âncora, rola o mínimo para o alvo
-// ficar visível. Limites medidos só por compilação: só ids dados com `.id(_:)` viram alvo (os ids de ForEach sem
-// `.id(_:)` não), e o scrollTo antes do primeiro render não acha nada (o quadro ainda não foi anotado).
+// Como o scrollTo acha o alvo: o corpo do ScrollViewReader põe no ambiente um registro (_MOSScrollTargets,
+// Core/MOSScrollTargets.swift); cada `.id(_:)` dentro dele anota o próprio quadro global a cada render e cada ScrollView
+// do mOS anota o seu slot. O quadro também pode vir do registro global do IDView (MOSIDFrames, Core/MOSIDFrames.swift),
+// que vale para a janela inteira. O scrollTo escolhe o ScrollView mais interno que contém o alvo e muda o offset dele
+// (MOSScrollHub.scroll, UI/MOSContainers.swift), como a Apple: com âncora, alinha o ponto da âncora do alvo ao mesmo
+// ponto do viewport; sem âncora, rola o mínimo para o alvo ficar visível. Limites medidos só por compilação: só ids
+// dados com `.id(_:)` viram alvo (os ids de ForEach sem `.id(_:)` não), e o scrollTo antes do primeiro render não acha
+// nada (o quadro ainda não foi anotado).
 #if !OPENSWIFTUI_SWIFTUI_RENDERER
 public import OpenSwiftUICore
 public import CoreGraphics
@@ -19,83 +22,54 @@ import Foundation
 @available(macOS 11.0, *)
 public struct ScrollViewProxy {
     var targets: _MOSScrollTargets?
-    var bump: (() -> Void)?
+
+    init(targets: _MOSScrollTargets? = nil) {
+        self.targets = targets
+    }
 
     /// Rola a ScrollView que contém a view de id `id` até ela.
     /// - Parameter anchor: o ponto da view alvo alinhado ao mesmo ponto do viewport; `nil` rola o mínimo necessário.
     public func scrollTo<ID>(_ id: ID, anchor: UnitPoint? = nil) where ID: Hashable {
-        guard let targets, let frame = targets.frames[AnyHashable(id)] else { return }
-        guard let slot = mosScrollSlot(containing: frame, in: targets) else { return }
-        var next = slot.offset
-        let contentY = frame.minY - slot.frame.minY + slot.measuredOffset.y
-        let contentX = frame.minX - slot.frame.minX + slot.measuredOffset.x
-        if slot.vertical {
-            next.y = mosScrollTarget(contentY, frame.height, slot.viewport.height, slot.content.height, slot.offset.y, anchor?.y)
+        let key = AnyHashable(id)
+        if let targets, let frame = targets.frames[key] {
+            targets.slots.removeAll { $0.object == nil }
+            let slots = targets.slots.compactMap { $0.object as? MOSScrollSlot }
+            if MOSScrollHub.scroll(toGlobal: frame, anchor: anchor, in: slots.isEmpty ? nil : slots) { return }
         }
-        if slot.horizontal {
-            next.x = mosScrollTarget(contentX, frame.width, slot.viewport.width, slot.content.width, slot.offset.x, anchor?.x)
-        }
-        guard next != slot.offset else { return }
-        slot.offset = next
-        bump?()
+        guard let frame = MOSIDFrames.frames[key] else { return }
+        MOSScrollHub.scroll(toGlobal: frame, anchor: anchor)
     }
 }
 
 /// Uma view que dá ao conteúdo um ScrollViewProxy para rolar as ScrollView de dentro por programa.
 @available(macOS 11.0, *)
+@frozen
 public struct ScrollViewReader<Content>: View where Content: View {
     public var content: (ScrollViewProxy) -> Content
-    @State private var targets = _MOSScrollTargets()
-    @State private var generation = 0
 
+    @inlinable
     public init(@ViewBuilder content: @escaping (ScrollViewProxy) -> Content) {
         self.content = content
     }
 
     public var body: some View {
-        let gen = $generation
-        let proxy = ScrollViewProxy(targets: targets, bump: { gen.wrappedValue &+= 1 })
-        content(proxy)
+        _MOSScrollReaderBody(content: content)
+    }
+}
+
+/// O estado do ScrollViewReader (o registro de alvos), fora do layout @frozen da struct pública.
+private struct _MOSScrollReaderBody<Content: View>: View {
+    var content: (ScrollViewProxy) -> Content
+    @State private var targets = _MOSScrollTargets()
+
+    var body: some View {
+        content(ScrollViewProxy(targets: targets))
             .environment(\._mosScrollTargets, targets)
-            .environment(\._mosScrollGeneration, generation)
     }
-}
-
-/// A ScrollView mais interna cujo conteúdo (no último render) contém o centro do alvo.
-private func mosScrollSlot(containing frame: CGRect, in targets: _MOSScrollTargets) -> MOSScrollSlot? {
-    targets.slots.removeAll { $0.object == nil }
-    let slots = targets.slots.compactMap { $0.object as? MOSScrollSlot }
-    let center = CGPoint(x: frame.midX, y: frame.midY)
-    let hits = slots.filter { s in
-        let r = CGRect(x: s.frame.minX - s.measuredOffset.x, y: s.frame.minY - s.measuredOffset.y,
-                       width: max(s.content.width, s.viewport.width), height: max(s.content.height, s.viewport.height))
-        return r.contains(center)
-    }
-    return hits.min { $0.viewport.width * $0.viewport.height < $1.viewport.width * $1.viewport.height }
-        ?? (slots.count == 1 ? slots[0] : nil)
-}
-
-/// O offset novo num eixo (a mesma conta da Apple): com âncora, alinha `anchor` do alvo a `anchor` do viewport;
-/// sem âncora, o mínimo para o alvo caber. Sempre dentro de [0, conteúdo - viewport].
-func mosScrollTarget(_ pos: CGFloat, _ size: CGFloat, _ viewport: CGFloat, _ content: CGFloat,
-                     _ current: CGFloat, _ anchor: CGFloat?) -> CGFloat {
-    let maxOffset = max(content - viewport, 0)
-    var value: CGFloat
-    if let a = anchor {
-        value = pos + a * size - a * viewport
-    } else if pos < current {
-        value = pos
-    } else if pos + size > current + viewport {
-        value = min(pos, pos + size - viewport)
-    } else {
-        value = current
-    }
-    return min(max(value, 0), maxOffset)
 }
 
 // MARK: - ambiente das ScrollView do mOS
 
-private struct MOSScrollGenerationKey: EnvironmentKey { static var defaultValue: Int { 0 } }
 private struct MOSScrollIndicatorsKey: EnvironmentKey {
     static var defaultValue: (vertical: ScrollIndicatorVisibility, horizontal: ScrollIndicatorVisibility) { (.automatic, .automatic) }
 }
@@ -103,11 +77,6 @@ private struct MOSScrollMarginsKey: EnvironmentKey { static var defaultValue: Ed
 private struct MOSScrollAnchorKey: EnvironmentKey { static var defaultValue: UnitPoint? { nil } }
 
 extension EnvironmentValues {
-    /// muda a cada scrollTo, para o ScrollView de dentro do leitor ser avaliado de novo com o offset novo
-    var _mosScrollGeneration: Int {
-        get { self[MOSScrollGenerationKey.self] }
-        set { self[MOSScrollGenerationKey.self] = newValue }
-    }
     var _mosScrollIndicators: (vertical: ScrollIndicatorVisibility, horizontal: ScrollIndicatorVisibility) {
         get { self[MOSScrollIndicatorsKey.self] }
         set { self[MOSScrollIndicatorsKey.self] = newValue }

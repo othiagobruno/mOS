@@ -112,6 +112,12 @@ void vDSP_biquad_SetCoefficientsDouble(void *setup, const double *coeffs, vlen s
     if (!s || !coeffs || start + count > s->m) return;
     memcpy(s->c + 5 * start, coeffs, sizeof(double) * 5 * count);
 }
+/* os mesmos coeficientes vindos em float (b0, b1, b2, a1, a2 por seção) */
+void vDSP_biquad_SetCoefficientsSingle(void *setup, const float *coeffs, vlen start, vlen count) {
+    biquad_t *s = setup;
+    if (!s || !coeffs || start + count > s->m) return;
+    for (vlen i = 0; i < 5 * count; i++) s->c[5 * start + i] = coeffs[i];
+}
 void vDSP_biquad(void *setup, float *delay, const float *x, vstride ix, float *y, vstride iy, vlen n) {
     biquad_t *s = setup;
     if (!s || !delay) return;
@@ -130,7 +136,9 @@ void vDSP_biquad(void *setup, float *delay, const float *x, vstride ix, float *y
     }
 }
 /* biquad de vários canais: coeficientes [seção][canal][5]; estado próprio por canal */
-typedef struct { unsigned long m, ch; double *c, *st; } biquadm_t;
+/* off: canal desligado (vDSP_biquadm_SetActiveFilters: a saída repete a entrada); tgt: coeficientes-alvo que os atuais
+ * perseguem por amostra (vDSP_biquadm_SetTargets*: c += rate * (alvo - c), até a diferença ficar abaixo do limiar) */
+typedef struct { unsigned long m, ch; double *c, *st, *tgt; double rate, thr; unsigned char *off; } biquadm_t;
 void *vDSP_biquadm_CreateSetup(const double *coeffs, vlen m, vlen ch) {
     if (!coeffs || !m || !ch) return 0;
     biquadm_t *s = calloc(1, sizeof *s);
@@ -142,7 +150,7 @@ void *vDSP_biquadm_CreateSetup(const double *coeffs, vlen m, vlen ch) {
     memcpy(s->c, coeffs, sizeof(double) * 5 * m * ch);
     return s;
 }
-void vDSP_biquadm_DestroySetup(void *setup) { biquadm_t *s = setup; if (s) { free(s->c); free(s->st); free(s); } }
+void vDSP_biquadm_DestroySetup(void *setup) { biquadm_t *s = setup; if (s) { free(s->c); free(s->st); free(s->tgt); free(s->off); free(s); } }
 void vDSP_biquadm_ResetState(void *setup) { biquadm_t *s = setup; if (s) for (unsigned long i = 0; i < (2 * s->m + 2) * s->ch; i++) s->st[i] = 0; }
 void vDSP_biquadm_SetCoefficientsDouble(void *setup, const double *coeffs, vlen sec0, vlen ch0, vlen nsec, vlen nch) {
     biquadm_t *s = setup;
@@ -153,8 +161,33 @@ void vDSP_biquadm_SetCoefficientsDouble(void *setup, const double *coeffs, vlen 
 void vDSP_biquadm(void *setup, const float **x, vstride ix, float **y, vstride iy, vlen n) {
     biquadm_t *s = setup;
     if (!s || !x || !y) return;
+    if (s->tgt) {   /* com alvos, os coeficientes mudam a cada amostra: canais por dentro do laço de amostras */
+        unsigned long nc = 5 * s->m * s->ch;
+        for (vlen i = 0; i < n; i++) {
+            int moving = 0;
+            for (unsigned long j = 0; j < nc; j++) {
+                double d = s->tgt[j] - s->c[j];
+                if ((d < 0 ? -d : d) <= s->thr) s->c[j] = s->tgt[j]; else { s->c[j] += s->rate * d; moving = 1; }
+            }
+            for (unsigned long ch = 0; ch < s->ch; ch++) {
+                double in = x[ch][i * ix];
+                if (s->off && s->off[ch]) { y[ch][i * iy] = (float)in; continue; }
+                double *st = s->st + ch * (2 * s->m + 2), x1 = st[0], x2 = st[1];
+                st[1] = st[0]; st[0] = in;
+                for (unsigned long k = 0; k < s->m; k++) {
+                    const double *c = s->c + 5 * (k * s->ch + ch);
+                    double *d = st + 2 + 2 * k, out = c[0] * in + c[1] * x1 + c[2] * x2 - c[3] * d[0] - c[4] * d[1];
+                    x1 = d[0]; x2 = d[1]; d[1] = d[0]; d[0] = out; in = out;
+                }
+                y[ch][i * iy] = (float)in;
+            }
+            if (!moving) { free(s->tgt); s->tgt = 0; }
+        }
+        return;
+    }
     for (unsigned long ch = 0; ch < s->ch; ch++) {
         double *st = s->st + ch * (2 * s->m + 2);
+        if (s->off && s->off[ch]) { for (vlen i = 0; i < n; i++) y[ch][i * iy] = x[ch][i * ix]; continue; }
         for (vlen i = 0; i < n; i++) {
             double in = x[ch][i * ix], x1 = st[0], x2 = st[1];
             st[1] = st[0]; st[0] = in;
@@ -169,6 +202,43 @@ void vDSP_biquadm(void *setup, const float **x, vstride ix, float **y, vstride i
         }
     }
 }
+
+void vDSP_biquadm_CopyState(void *dest, const void *src) {
+    biquadm_t *d = dest; const biquadm_t *s = src;
+    if (!d || !s || d->m != s->m || d->ch != s->ch) return;
+    memcpy(d->st, s->st, sizeof(double) * (2 * s->m + 2) * s->ch);
+}
+/* um bool por canal: false desliga o canal */
+void vDSP_biquadm_SetActiveFilters(void *setup, const _Bool *states) {
+    biquadm_t *s = setup;
+    if (!s || !states) return;
+    if (!s->off && !(s->off = calloc(s->ch, 1))) return;
+    for (unsigned long c = 0; c < s->ch; c++) s->off[c] = !states[c];
+}
+static void biqm_put(biquadm_t *s, double *dst, const double *cd, const float *cf, vlen sec0, vlen ch0, vlen nsec, vlen nch) {
+    for (vlen k = 0; k < nsec; k++)
+        for (vlen c = 0; c < nch; c++)
+            for (int j = 0; j < 5; j++) {
+                vlen src = 5 * (k * nch + c) + j;
+                dst[5 * ((sec0 + k) * s->ch + ch0 + c) + j] = cd ? cd[src] : (double)cf[src];
+            }
+}
+void vDSP_biquadm_SetCoefficientsSingle(void *setup, const float *coeffs, vlen sec0, vlen ch0, vlen nsec, vlen nch) {
+    biquadm_t *s = setup;
+    if (!s || !coeffs || sec0 + nsec > s->m || ch0 + nch > s->ch) return;
+    biqm_put(s, s->c, 0, coeffs, sec0, ch0, nsec, nch);
+}
+static void biqm_targets(biquadm_t *s, const double *td, const float *tf, double rate, double thr, vlen sec0, vlen ch0, vlen nsec, vlen nch) {
+    if (!s || (!td && !tf) || sec0 + nsec > s->m || ch0 + nch > s->ch) return;
+    if (!s->tgt) {
+        if (!(s->tgt = malloc(sizeof(double) * 5 * s->m * s->ch))) return;
+        memcpy(s->tgt, s->c, sizeof(double) * 5 * s->m * s->ch);
+    }
+    biqm_put(s, s->tgt, td, tf, sec0, ch0, nsec, nch);
+    s->rate = rate; s->thr = thr;
+}
+void vDSP_biquadm_SetTargetsDouble(void *setup, const double *t, float rate, float thr, vlen sec0, vlen ch0, vlen nsec, vlen nch) { biqm_targets(setup, t, 0, rate, thr, sec0, ch0, nsec, nch); }
+void vDSP_biquadm_SetTargetsSingle(void *setup, const float *t, float rate, float thr, vlen sec0, vlen ch0, vlen nsec, vlen nch) { biqm_targets(setup, 0, t, rate, thr, sec0, ch0, nsec, nch); }
 
 /* FFT real empacotada em double, o mesmo layout do vDSP_fft_zrip: realp[0] DC, imagp[0] Nyquist, direta x2 */
 typedef struct { unsigned long log2n; } fftd_t;

@@ -5,16 +5,19 @@
 #if !OPENSWIFTUI_SWIFTUI_RENDERER
 public import OpenSwiftUICore
 public import CoreGraphics   // CGFloat/CGRect na API pública (InternalImportsByDefault)
+import Combine
 import Foundation
 import MOSBridge
 
 // MARK: - Rolagem
 
-final class MOSScrollSlot {
+/// O offset é @Published: a roda do mouse e o ScrollViewProxy.scrollTo mudam fora de uma ação de view, e o corpo
+/// que desenha (MOSScrollBody, @ObservedObject) só é refeito se o grafo souber da mudança.
+final class MOSScrollSlot: ObservableObject {
     var frame = CGRect.zero
     var viewport = CGSize.zero
     var content = CGSize.zero
-    var offset = CGPoint.zero
+    @Published var offset = CGPoint.zero
     /// o offset com que o conteúdo foi posto no último render (os quadros anotados para o scrollTo são desse render)
     var measuredOffset = CGPoint.zero
     /// a âncora de defaultScrollAnchor já foi aplicada
@@ -30,7 +33,7 @@ private final class MOSScrollLink {
 }
 
 enum MOSScrollHub {
-    nonisolated(unsafe) private static var links: [MOSScrollLink] = []
+    nonisolated(unsafe) fileprivate static var links: [MOSScrollLink] = []
     nonisolated(unsafe) private static var installed = false
 
     static func register(_ slot: MOSScrollSlot) {
@@ -59,6 +62,57 @@ enum MOSScrollHub {
             return true
         }
     }
+}
+
+extension MOSScrollHub {
+    /// Rola o menor ScrollView que contém `item` (quadro global medido no último render) para mostrá-lo: com
+    /// `anchor`, o ponto do item vai ao mesmo ponto do viewport; sem, rola o mínimo para o item ficar visível.
+    /// `candidates` restringe a busca (os ScrollView de dentro de um ScrollViewReader); `nil` procura em todos os vivos.
+    @discardableResult
+    static func scroll(toGlobal item: CGRect, anchor: UnitPoint?, in candidates: [MOSScrollSlot]? = nil) -> Bool {
+        links.removeAll { $0.slot == nil }
+        let pool = candidates ?? links.compactMap(\.slot)
+        let hits = pool.filter { slot in
+            let x = item.minX - slot.frame.minX + slot.measuredOffset.x
+            let y = item.minY - slot.frame.minY + slot.measuredOffset.y
+            return x >= -0.5 && y >= -0.5 && x < max(slot.content.width, slot.viewport.width) + 0.5
+                && y < max(slot.content.height, slot.viewport.height) + 0.5
+        }
+        guard let slot = hits.min(by: { mosScrollArea($0.frame) < mosScrollArea($1.frame) })
+            ?? (pool.count == 1 ? pool[0] : nil) else { return false }
+        var next = slot.offset
+        let ix = item.minX - slot.frame.minX + slot.measuredOffset.x
+        let iy = item.minY - slot.frame.minY + slot.measuredOffset.y
+        if slot.vertical {
+            next.y = mosScrollTarget(iy, item.height, slot.viewport.height, slot.content.height, slot.offset.y, anchor?.y)
+        }
+        if slot.horizontal {
+            next.x = mosScrollTarget(ix, item.width, slot.viewport.width, slot.content.width, slot.offset.x, anchor?.x)
+        }
+        if next != slot.offset {
+            slot.offset = next
+            _MOSHostingState.renderAll()
+        }
+        return true
+    }
+}
+
+/// O offset novo num eixo (a mesma conta da Apple): com âncora, alinha `anchor` do alvo a `anchor` do viewport;
+/// sem âncora, o mínimo para o alvo caber. Sempre dentro de [0, conteúdo - viewport].
+func mosScrollTarget(_ pos: CGFloat, _ size: CGFloat, _ viewport: CGFloat, _ content: CGFloat,
+                     _ current: CGFloat, _ anchor: CGFloat?) -> CGFloat {
+    let maxOffset = max(content - viewport, 0)
+    var value: CGFloat
+    if let a = anchor {
+        value = pos + a * size - a * viewport
+    } else if pos < current {
+        value = pos
+    } else if pos + size > current + viewport {
+        value = min(pos, pos + size - viewport)
+    } else {
+        value = current
+    }
+    return min(max(value, 0), maxOffset)
 }
 
 private func mosScrollContains(_ r: CGRect, _ p: CGPoint) -> Bool {
@@ -163,11 +217,6 @@ public struct ScrollView<Content>: View where Content: View {
     public var axes: Axis.Set
     public var showsIndicators: Bool
     @State private var slot = MOSScrollSlot()
-    @Environment(\._mosScrollTargets) private var scrollTargets
-    @Environment(\._mosScrollGeneration) private var scrollGeneration
-    @Environment(\._mosScrollIndicators) private var scrollIndicators
-    @Environment(\._mosScrollContentMargins) private var contentMargins
-    @Environment(\._mosDefaultScrollAnchor) private var defaultAnchor
 
     public init(_ axes: Axis.Set = .vertical, showsIndicators: Bool = true, @ViewBuilder content: () -> Content) {
         self.axes = axes
@@ -176,11 +225,26 @@ public struct ScrollView<Content>: View where Content: View {
     }
 
     public var body: some View {
+        MOSScrollBody(slot: slot, content: content, axes: axes, showsIndicators: showsIndicators)
+    }
+}
+
+private struct MOSScrollBody<Content: View>: View {
+    @ObservedObject var slot: MOSScrollSlot
+    var content: Content
+    var axes: Axis.Set
+    var showsIndicators: Bool
+    @Environment(\._mosScrollTargets) private var scrollTargets
+    @Environment(\._mosScrollIndicators) private var scrollIndicators
+    @Environment(\._mosScrollContentMargins) private var contentMargins
+    @Environment(\._mosDefaultScrollAnchor) private var defaultAnchor
+
+    var body: some View {
         let vertical = axes.contains(.vertical)
         let horizontal = axes.contains(.horizontal)
         let shows = showsIndicators
             && (!vertical || scrollIndicators.vertical.shows) && (!horizontal || scrollIndicators.horizontal.shows)
-        _ = scrollGeneration   // dependência: o scrollTo muda a geração e este corpo roda de novo com o offset novo
+        let offset = slot.offset
         return GeometryReader { proxy in
             ZStack(alignment: .topLeading) {
                 content
@@ -195,7 +259,7 @@ public struct ScrollView<Content>: View where Content: View {
                                          vertical: vertical, horizontal: horizontal, showsIndicators: shows,
                                          targets: scrollTargets, anchor: defaultAnchor)
                     )
-                    .offset(x: horizontal ? -slot.offset.x : 0, y: vertical ? -slot.offset.y : 0)
+                    .offset(x: horizontal ? -offset.x : 0, y: vertical ? -offset.y : 0)
                 MOSScrollThumb(slot: slot, viewport: proxy.size)
             }
         }

@@ -159,6 +159,7 @@ def stage_native():
            '-I' + s + '/Utilities/include', '-I' + s + '/ComputeCxx', '-I' + s + '/ComputeCxx/internalInclude',
            '-I' + s + '/ComputeCxx/include', '-I' + s + '/SwiftCorelibsCoreFoundation/include', '-isystem' + oag + '/SwiftCorelibs/include',
            '-DCOMPILED_WITH_SWIFT', '-DPURE_BRIDGING_MODE', '-DCOMPUTE_MOS', '-DSWIFT_INLINE_NAMESPACE=__runtime']
+    apply_patches(s, COMPUTE_PATCHES)
     files = walk([s + '/Platform', s + '/Utilities', s + '/ComputeCxx'], ('.c', '.cpp'), ('DebugServer.cpp', 'Connection.cpp'))
     files.append(os.path.join(NSDK, 'src', 'compute_mos.cpp'))
     build_files('Compute', files, inc + ['-std=c11'], inc + CXX)
@@ -255,7 +256,8 @@ def prepare_sdk():
               'NSTimeZone=Foundation.TimeZone', 'NSDateComponents=Foundation.DateComponents', 'NSIndexSet=Foundation.IndexSet',
               'NSNotification=Foundation.Notification', 'NSURLRequest=Foundation.URLRequest', 'NSIndexPath=Foundation.IndexPath']:
         k, v = b.split('=')
-        t = re.sub(r'(?m)^@interface %s([ <])' % k, lambda m: '__attribute__((swift_bridge("%s"))) @interface %s%s' % (v, k, m.group(1)), t)
+        # só a declaração da classe (`@interface NSArray<T> : NSObject`), não as categorias (`@interface NSLocale (Cat)`)
+        t = re.sub(r'(?m)^@interface %s(?=(?:\s*<[^>]*>)?\s*:)' % k, lambda m: '__attribute__((swift_bridge("%s"))) @interface %s' % (v, k), t)
     open(fh, 'w').write(t)
     shutil.copy(os.path.join(MINE, 'sdk', 'Foundation', 'NSFoundationSwiftUI.h'), os.path.join(SINC, 'Foundation'))
     mm = open(mmf).read()
@@ -417,13 +419,32 @@ def apply_patches(d, lst):
             log('  remendo: falta ' + rel)
             continue
         x = open(f).read()
+        if old not in x and new in x:
+            continue   # já aplicado (fontes compilados no lugar, como o Compute)
         if old not in x:
             log('  remendo não casou em %s: %s' % (rel, old))
             continue
         open(f, 'w').write(x.replace(old, new))
 
 
+# Compute (AttributeGraph): o util::vector guardava os elementos inline num `T _inline_buffer[N]`, que o compilador
+# constrói e destrói sozinho. Ao passar da capacidade inline, o realloc_vector copia os bytes para o heap com memcpy e
+# deixa as cópias no buffer inline; no fim, o destrutor implícito do array destrói de novo cada uma. Com util::cf_ptr
+# (a pilha de subgrafos do Subgraph::update, 32 inline) isso é um CFRelease a mais por entrada: com mais de 32
+# subgrafos filhos sujos (ForEach com 40 linhas), um subgrafo ainda em uso chegava a zero e era destruído, e o
+# próximo desenho gravava num DisplayList já liberado. Numa union anônima, só o vector cuida das entradas.
+COMPUTE_PATCHES = [
+    ('ComputeCxx/Vector/Vector.h',
+     '    T _inline_buffer[_inline_capacity];\n',
+     '    union {   // mOS: sem construção/destruição implícita (o realloc_vector move as entradas com memcpy)\n'
+     '        T _inline_buffer[_inline_capacity];\n'
+     '    };\n'),
+]
+
 CORE_PATCHES = [
+    # IDView: substituído por inteiro em SwiftUI/Replace/OpenSwiftUICore/View/DynamicView/IDView.swift (o conteúdo de
+    # um `.id(...)` ganha por trás a sonda _MOSScrollIDProbe, Core/MOSScrollTargets.swift, que anota o quadro no
+    # registro do ScrollViewReader e no global MOSIDFrames, Core/MOSIDFrames.swift); por isso não há remendo dele aqui
     # o NSLocalizedString do MOSFoundationExtras (-module-abi-name Foundation) não é achado pelo núcleo: o Bundle da
     # assinatura casa com o `package struct Bundle` do swift-foundation e a declaração cai. É o mesmo que ele faz:
     ('View/Text/Text/Text.swift', """        NSLocalizedString(
@@ -792,6 +813,15 @@ def stage_link():
         log('SwiftUI.framework: link FALHOU')
         sys.exit(1)
     log('SwiftUI.framework: ok (%d KB, %d objetos)' % (os.path.getsize(out) // 1024, len(objs)))
+    # nomes do SDK que diferem dos nossos só no contexto de extensão (o membro está declarado no módulo do tipo de um
+    # lado e numa extensão vinda do outro módulo do outro): apelidos na export trie (tools/swiftui-apelidos.py)
+    apel = os.path.join(ROOT, 'userland', 'sdk', 'swift-objc', 'SwiftUI', 'apelidos-sdk.txt')
+    if os.path.exists(apel):
+        code, txt = run([sys.executable, os.path.join(ROOT, 'tools', 'macho-alias.py'), out, apel])
+        log(txt.strip())
+        if code:
+            log('SwiftUI.framework: apelidos FALHARAM')
+            sys.exit(1)
     # Mac Catalyst: o app liga /System/iOSSupport/System/Library/Frameworks/SwiftUI.framework (o WhatsApp). O FAT da
     # imagem não tem links simbólicos, então vai uma cópia; o loader procura a imagem já carregada por todos os nomes.
     cat = dy + '/System/iOSSupport' + install

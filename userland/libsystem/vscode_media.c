@@ -207,6 +207,12 @@ static void vts_dealloc(id s, SEL c) {
     IMP sup = cx_lookup(cx_class_named("NSObject"), c);
     if (sup) ((void (*)(id, SEL))sup)(s, c);
 }
+/* CFGetTypeID: uma classe para as duas sessões, o tipo CF sai do tipo da sessão (vt_sessoes.c tem os outros) */
+#define VT_TYPEID_COMPRESSION 0x2E1
+#define VT_TYPEID_DECOMPRESSION 0x2E2
+static u64 vts_typeid(id s, SEL c) { (void)c; return ((vts_t *)s)->kind == VT_ENC ? VT_TYPEID_COMPRESSION : VT_TYPEID_DECOMPRESSION; }
+u64 VTCompressionSessionGetTypeID(void) { return VT_TYPEID_COMPRESSION; }
+u64 VTDecompressionSessionGetTypeID(void) { return VT_TYPEID_DECOMPRESSION; }
 static void vts_ensure(void) {
     if (vts_ready) return;
     cx_objc_boot(0, 0);
@@ -214,6 +220,7 @@ static void vts_ensure(void) {
     if (!ob) return;
     cx_define_class(&VTS_c, &VTS_m, "VTSession", ob, (u32)(sizeof(vts_t) - sizeof(void *)));
     cx_add_method(&VTS_c, "dealloc", (void *)vts_dealloc);
+    cx_add_method(&VTS_c, "_cfTypeID", (void *)vts_typeid);
     vts_ready = 1;
 }
 static vts_t *vts_new(int kind) {
@@ -228,6 +235,8 @@ static vts_t *vts_as(void *p, int kind) {
     if (s->isa != &VTS_c || s->kind != kind || s->dead) return 0;
     return s;
 }
+/* para vt_sessoes.c: 1 = compressão, 2 = descompressão, 0 = outra coisa ou sessão invalidada */
+int cx_vt_session_kind(void *p) { return vts_as(p, VT_ENC) ? VT_ENC : vts_as(p, VT_DEC) ? VT_DEC : 0; }
 static int h264_codec(u32 c) { return c == kCMVideoCodecType_H264 || c == 0x61766333u; }
 static int hevc_codec(u32 c) { return c == kCMVideoCodecType_HEVC || c == 0x68657631u; }
 
@@ -696,6 +705,7 @@ static int vt_bool(id v) { return v && MSG0(BOOL, v, "boolValue"); }
 static int vt_contains(const char *s, const char *w) { for (; s && *s; s++) if (!strncmp(s, w, strlen(w))) return 1; return 0; }
 OSStatus VTSessionSetProperty(void *s, id key, id val) {
     { int cx_vt_rot_property(void *s, id key, id val, int *rc), rc; if (cx_vt_rot_property(s, key, val, &rc)) return rc; }   /* openbot_vt.c */
+    { int cx_vt_px_property(void *s, id key, id val, int *rc), rc; if (cx_vt_px_property(s, key, val, &rc)) return rc; }   /* vt_sessoes.c */
     if (vts_as(s, VT_DEC)) return 0;   /* o decodificador não tem propriedade ajustável no mOS (formato vem dos atributos) */
     vts_t *v = vts_as(s, VT_ENC);
     if (!v) return kVTInvalidSessionErr;
@@ -726,7 +736,7 @@ OSStatus VTSessionSetProperty(void *s, id key, id val) {
     return kVTPropertyNotSupportedErr;
 }
 OSStatus VTSessionSetProperties(void *s, id props) {
-    if (!vts_as(s, VT_ENC) && !vts_as(s, VT_DEC)) return kVTInvalidSessionErr;
+    { int cx_vt_other_session(void *s); if (!vts_as(s, VT_ENC) && !vts_as(s, VT_DEC) && !cx_vt_other_session(s)) return kVTInvalidSessionErr; }
     if (!props) return 0;
     id keys = MSG0(id, props, "allKeys");
     u64 n = keys ? MSG0(u64, keys, "count") : 0;
@@ -739,6 +749,7 @@ OSStatus VTSessionSetProperties(void *s, id props) {
 OSStatus VTSessionCopyProperty(void *s, id key, void *a, void *out) {
     (void)a;
     if (out) *(void **)out = 0;
+    { int cx_vt_copy_property(void *s, id key, void **out, int *rc), rc; if (out && cx_vt_copy_property(s, key, (void **)out, &rc)) return rc; }   /* vt_sessoes.c */
     vts_t *v = vts_as(s, VT_ENC);
     if (!v || !out) return vts_as(s, VT_DEC) ? kVTPropertyNotSupportedErr : kVTInvalidSessionErr;
     const char *k = vt_key(key);
@@ -902,8 +913,7 @@ void VTCompressionSessionInvalidate(void *s) {
     if (v->henc) { cx_h264enc_close(v->henc); v->henc = 0; }
     v->dead = 1;
 }
-OSStatus VTSessionCopySupportedPropertyDictionary(void *s, id *out) { (void)s; if (out) *out = CFDictionaryCreateMutable(0, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks); return 0; }
-/* VTPixelTransferSession*: openbot_vt.c copia o quadro quando o formato coincide. */
+/* VTSessionCopySupportedPropertyDictionary e VTPixelTransferSession*: vt_sessoes.c */
 
 /* CoreAudio, AudioUnit, AudioQueue, AudioConverter, AudioFile e AudioServices: coreaudio.c */
 
@@ -1175,6 +1185,41 @@ UT(UTTypeVCard, "public.vcard") UT(UTTypeFont, "public.font") UT(UTTypeEPUB, "or
 UT(UTTypeCompositeContent, "public.composite-content") UT(UTTypeDatabase, "public.database") UT(UTTypeSymbolicLink, "public.symlink")
 UT(UTTypeAliasFile, "com.apple.alias-file") UT(UTTypeMessage, "public.message") UT(UTTypeEmailMessage, "public.email-message")
 UT(UTTypeContact, "public.contact") UT(UTTypeHEIF, "public.heif")
+/* o resto das constantes UTType* do UTCoreTypes.h (identificador lido do framework do sistema) */
+UT(UTType3DContent, "public.3d-content") UT(UTTypeAHAP, "com.apple.haptics.ahap")
+UT(UTTypeARReferenceObject, "com.apple.arobject") UT(UTTypeAppleArchive, "com.apple.archive")
+UT(UTTypeAppleProtectedMPEG4Audio, "com.apple.protected-mpeg-4-audio")
+UT(UTTypeAppleProtectedMPEG4Video, "com.apple.protected-mpeg-4-video")
+UT(UTTypeAppleScript, "com.apple.applescript.text")
+UT(UTTypeApplicationExtension, "com.apple.application-and-system-extension")
+UT(UTTypeAssemblyLanguageSource, "public.assembly-source") UT(UTTypeBZ2, "public.bzip2-archive")
+UT(UTTypeBinaryPropertyList, "com.apple.binary-property-list") UT(UTTypeBookmark, "public.bookmark")
+UT(UTTypeCHeader, "public.c-header") UT(UTTypeCPlusPlusHeader, "public.c-plus-plus-header")
+UT(UTTypeCPlusPlusSource, "public.c-plus-plus-source") UT(UTTypeCSS, "public.css")
+UT(UTTypeCSource, "public.c-source") UT(UTTypeCalendarEvent, "public.calendar-event")
+UT(UTTypeDNG, "com.adobe.raw-image") UT(UTTypeDelimitedText, "public.delimited-values-text")
+UT(UTTypeEXE, "com.microsoft.windows-executable") UT(UTTypeEXR, "com.ilm.openexr-image")
+UT(UTTypeGeoJSON, "public.geojson") UT(UTTypeHEICS, "public.heics") UT(UTTypeJPEGXL, "public.jpeg-xl")
+UT(UTTypeLinkPresentationMetadata, "com.apple.linkpresentation.metadata") UT(UTTypeLivePhoto, "com.apple.live-photo")
+UT(UTTypeLog, "public.log") UT(UTTypeM3UPlaylist, "public.m3u-playlist") UT(UTTypeMIDI, "public.midi-audio")
+UT(UTTypeMPEG, "public.mpeg") UT(UTTypeMPEG2TransportStream, "public.mpeg-2-transport-stream")
+UT(UTTypeMPEG2Video, "public.mpeg-2-video") UT(UTTypeMakefile, "public.make-source")
+UT(UTTypeMarkdown, "net.daringfireball.markdown") UT(UTTypeMountPoint, "com.apple.mount-point")
+UT(UTTypeOSAScript, "com.apple.applescript.script") UT(UTTypeOSAScriptBundle, "com.apple.applescript.script-bundle")
+UT(UTTypeObjectiveCPlusPlusSource, "public.objective-c-plus-plus-source")
+UT(UTTypeObjectiveCSource, "public.objective-c-source") UT(UTTypePHPScript, "public.php-script")
+UT(UTTypePKCS12, "com.rsa.pkcs-12") UT(UTTypePerlScript, "public.perl-script") UT(UTTypePlaylist, "public.playlist")
+UT(UTTypePluginBundle, "com.apple.plugin") UT(UTTypePresentation, "public.presentation")
+UT(UTTypeQuickLookGenerator, "com.apple.quicklook-generator") UT(UTTypeRAWImage, "public.camera-raw-image")
+UT(UTTypeRealityFile, "com.apple.reality") UT(UTTypeRubyScript, "public.ruby-script")
+UT(UTTypeSceneKitScene, "com.apple.scenekit.scene") UT(UTTypeSpotlightImporter, "com.apple.metadata-importer")
+UT(UTTypeSpreadsheet, "public.spreadsheet") UT(UTTypeSwiftSource, "public.swift-source")
+UT(UTTypeSystemPreferencesPane, "com.apple.systempreference.prefpane") UT(UTTypeTarArchive, "public.tar-archive")
+UT(UTTypeToDoItem, "public.to-do-item") UT(UTTypeURLBookmarkData, "com.apple.bookmark")
+UT(UTTypeUSD, "com.pixar.universal-scene-description") UT(UTTypeUSDZ, "com.pixar.universal-scene-description-mobile")
+UT(UTTypeUTF8TabSeparatedText, "public.utf8-tab-separated-values-text")
+UT(UTTypeX509Certificate, "public.x509-certificate") UT(UTTypeXMLPropertyList, "com.apple.xml-property-list")
+UT(UTTypeXPCService, "com.apple.xpc-service")
 
 int cx_ls_conforms(const char *a, const char *b);
 int cx_ls_type_for_tag(const char *cls_, const char *tag, const char *conf, char *out, size_t cap);

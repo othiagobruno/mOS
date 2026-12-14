@@ -37,7 +37,8 @@ extension EnvironmentValues {
     }
 }
 
-/// A sonda atrás do conteúdo de um `.id(_:)`: vazia fora de um ScrollViewReader; dentro, anota o quadro.
+/// A sonda atrás do conteúdo de um `.id(_:)`: anota o quadro global no registro global MOSIDFrames
+/// (Core/MOSIDFrames.swift, vale para a janela inteira) e, dentro de um ScrollViewReader, também no registro dele.
 package struct _MOSScrollIDProbe<ID>: View where ID: Hashable {
     var id: ID
     @Environment(\._mosScrollTargets) private var targets
@@ -45,17 +46,16 @@ package struct _MOSScrollIDProbe<ID>: View where ID: Hashable {
     package init(id: ID) { self.id = id }
 
     package var body: some View {
-        if let targets {
-            GeometryReader { proxy in
-                _MOSScrollIDNote(targets: targets, id: AnyHashable(id), frame: proxy.frame(in: .global))
-            }
+        GeometryReader { proxy in
+            _MOSScrollIDNote(targets: targets, id: AnyHashable(id), frame: proxy.frame(in: .global))
         }
     }
 }
 
 private struct _MOSScrollIDNote: View {
-    init(targets: _MOSScrollTargets, id: AnyHashable, frame: CGRect) {
-        targets.note(id, frame)
+    init(targets: _MOSScrollTargets?, id: AnyHashable, frame: CGRect) {
+        MOSIDFrames.frames[id] = frame
+        targets?.note(id, frame)
     }
 
     var body: some View { Color.clear }

@@ -117,7 +117,10 @@ static unsigned cs_cf_enc(unsigned te) {
     }
     return te & ~(0x3fu << 26);                                             /* o CF guarda variante, não formato */
 }
-typedef struct { unsigned magic, from, to; uint8_t pend[8]; int npend; } cs_tec;
+/* opts: TECSetBasicOptions (bit 31 = já chamada); multi: estado do conversor um-para-muitos (cs_legacy_ext.inc) */
+typedef struct { unsigned magic, from, to; uint8_t pend[8]; int npend; unsigned opts; void *multi; } cs_tec;
+#define CS_TEC_OPTS_SET 0x80000000u
+#define CS_TEC_NO_FALLBACKS (1u << 16)   /* kTECDisableFallbacksMask */
 #define CS_TEC_MAGIC 0x54454321u
 /* quantos bytes do fim podem ser o começo de um caractere incompleto (UTF-8, UTF-16, UTF-32 e multibyte ICU) */
 static int cs_tail_partial(const uint8_t *b, int32_t n, unsigned cf) {
@@ -210,7 +213,9 @@ static cs_status cs_tec_convert(cs_tec *t, const uint8_t *in, unsigned long n, u
     cs_status st = cs_to_unicode(t->from, buf, tot, &rd, u, (tot + 2) * 4, &ul);
     if (st == kTECPartialCharErr) st = 0;
     if (st) { free(buf); free(u); return st; }
-    st = cs_from_unicode(t->to, u, ul, 0, &ur, out, cap, &w);
+    /* estrito, a menos que TECSetBasicOptions tenha ligado os fallbacks (sem kTECDisableFallbacksMask) */
+    int lossy = (t->opts & CS_TEC_OPTS_SET) && !(t->opts & CS_TEC_NO_FALLBACKS);
+    st = cs_from_unicode(t->to, u, ul, lossy, &ur, out, cap, &w);
     if (st == kTECOutputBufferFullStatus || ur < ul) {
         rd = cs_src_bytes(u, (int32_t)(ur / 2), cs_cf_enc(t->from));   /* entrada gasta pelas unidades que saíram */
         st = kTECOutputBufferFullStatus;

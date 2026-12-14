@@ -8,7 +8,7 @@
 # (o Foundation; só os módulos que o importam esperam por ele).
 # Saída, como no SDK da Apple (o dono do símbolo no .tbd):
 #   /usr/lib/swift/libswift{CoreAudio,CoreLocation,AVFoundation,Network}.dylib
-#   /System/Library/Frameworks/{CoreMedia,Network,VideoToolbox,ScreenCaptureKit}.framework/Versions/A/<Fw>
+#   /System/Library/Frameworks/{CoreMedia,Network,VideoToolbox,ScreenCaptureKit,StoreKit}.framework/Versions/A/<Fw>
 # Um binário de framework no disco só entra na árvore se o carregador (kernel/compat/macho.c,
 # framework_has_libsystem_fallback) completa com o libSystem os símbolos C/ObjC que ele não tem; sem isso o app
 # perderia toda a API C do framework, então o script avisa e deixa o framework para o libSystem.
@@ -204,6 +204,21 @@ if tem_foundation && [ -f "$dest/libswiftFoundation.dylib" ]; then
             fi
         fi
     fi
+    # StoreKit: a parte Swift (StoreKit 2: VerificationResult, AppTransaction, StoreKitError) e a ObjC
+    # (userland/frameworks/StoreKit/StoreKit.m) no mesmo binário do framework, como no macOS. O tools/build.sh usa este
+    # binário como a fatia da arquitetura quando ele existe, em vez de ligar só o StoreKit.m
+    if want StoreKit; then
+        mapfile -t f < <(swift_of StoreKit)
+        if "$zig" cc -target "$zt" -O2 -c -fPIC -x objective-c -I"$root/userland/sdk/include" \
+                -Wno-objc-root-class -Wno-objc-method-access "$root/userland/frameworks/StoreKit/StoreKit.m" \
+                -o "$out/StoreKit_objc.o"; then
+            build_mod StoreKit -- -- "${f[@]}" &&
+                link_fw StoreKit "$out/StoreKit.o" "$out/StoreKit_objc.o" "$dest/libswiftFoundation.dylib"
+        else
+            echo "StoreKit.framework: o StoreKit.m não compilou"
+            fails=$((fails + 1))
+        fi
+    fi
     # AVFoundation: AVAsyncProperty e load/status(of:) sobre a KVL do libSystem; liga no CoreMedia de cima
     if want AVFoundation; then
         mapfile -t f < <(swift_of AVFoundation)
@@ -213,6 +228,6 @@ if tem_foundation && [ -f "$dest/libswiftFoundation.dylib" ]; then
             link_lib libswiftAVFoundation "$out/AVFoundation.o" "${cm[@]}" "$dest/libswiftFoundation.dylib"
     fi
 else
-    echo "aviso: sem o Foundation Swift (tools/build-swift-foundation-objc.sh): Network, ScreenCaptureKit e AVFoundation ficam de fora" >&2
+    echo "aviso: sem o Foundation Swift (tools/build-swift-foundation-objc.sh): Network, ScreenCaptureKit, StoreKit e AVFoundation ficam de fora" >&2
 fi
 exit $fails

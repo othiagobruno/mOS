@@ -22,27 +22,40 @@ nonisolated(unsafe) let _mosApp = _MOSAppState()
 func runMOSApp<Application>(_ app: Application) -> Never where Application: App {
     _mosApp.start = { content, size in
         var root: AnyView?
+        var sceneTitle: String?
         Update.dispatchImmediately(reason: nil) {
             let graph = AppGraph(app: app)
             graph.instantiate()
             AppGraph.shared = graph
             if let item = graph.rootSceneList?.items.first {
                 root = AnyView(item.value.view.environment(\.self, item.environment))
+                sceneTitle = item.title?._resolveText(in: item.environment)
             }
         }
         guard let root else { return }
+        // WindowGroup(title:) dá o título da janela; sem ele fica o nome do app (o do macOS)
+        if let sceneTitle, !sceneTitle.isEmpty { sceneTitle.withCString { mos_set_window_title($0) } }
         let hosting = NSHostingView(rootView: root)
         _mosApp.hosting = hosting
         mos_add_subview(content, Unmanaged.passUnretained(hosting).toOpaque())
         MOSFocusManager.shared.onChange = { _MOSHostingState.renderAll() }
     }
-    "App".withCString { title in
+    _mosAppName().withCString { title in
         mos_run_app(title, 640, 480, { _, content, w, h in
             if _mosApp.hosting == nil, let content { _mosApp.start?(content, CGSize(width: w, height: h)) }
             _mosApp.hosting?.frame = CGRect(x: 0, y: 0, width: w, height: h)
         }, nil)
     }
     exit(0)
+}
+
+/// Nome do app como o macOS o mostra no título de uma janela sem título próprio: CFBundleDisplayName,
+/// CFBundleName ou, fora de um bundle, o nome do processo.
+func _mosAppName() -> String {
+    for key in ["CFBundleDisplayName", "CFBundleName"] {
+        if let s = Bundle.main.object(forInfoDictionaryKey: key) as? String, !s.isEmpty { return s }
+    }
+    return ProcessInfo.processInfo.processName
 }
 
 // MARK: - NSApplicationDelegateAdaptor

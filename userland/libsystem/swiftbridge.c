@@ -91,6 +91,14 @@ void *mos_font(double size, int weight) {   /* weight: 0 normal, 1 semibold, 2 b
     return MSG(id, cls("NSFont"), "systemFontOfSize:", size);
 }
 void *mos_color(double r, double g, double b, double a) { return MSG(id, cls("NSColor"), "colorWithRed:green:blue:alpha:", r, g, b, a); }
+/* componentes RGBA de uma cor da plataforma (NSColor, que é também o CGColor do mOS); 0 se não for cor */
+int mos_color_rgba(const void *c, double *out) {
+    cx_class_t *k = cx_class_named("NSColor");
+    if (!c || !k || !cx_is_subclass(object_getClass((id)c), k)) return 0;
+    ((void (*)(id, SEL, double *, double *, double *, double *))objc_msgSend)((id)c, sel_registerName("getRed:green:blue:alpha:"),
+                                                                             &out[0], &out[1], &out[2], &out[3]);
+    return 1;
+}
 
 /* medida de texto (largura/altura) com a fonte do sistema */
 void mos_measure(const char *s, double size, int weight, double *w, double *h) {
@@ -182,6 +190,12 @@ static BOOL ad_last(id self, SEL c, id a) {
 void mos_set_app_delegate(void *d) { appcb.user = d ? MSG0(id, (id)d, "retain") : (id)0; }
 void mos_request_render(void) { render_now(); }
 void *mos_main_window(void) { return appcb.window; }
+/* troca o título da janela principal (WindowGroup(title:) só é conhecido depois que a janela abre) */
+void mos_set_window_title(const char *title) {
+    if (!appcb.window || !title) return;
+    id t = cx_str(title);
+    MSG(void, appcb.window, "setTitle:", t);
+}
 void mos_run_app(const char *title, double w, double h, void (*render)(void *, void *, double, double), void *ctx) {
     id app = MSG0(id, cls("NSApplication"), "sharedApplication");
     appdel_cls = cx_define_class(calloc(1, sizeof(cx_class_t)), calloc(1, sizeof(cx_class_t)), "_CXSwiftAppDelegate", (cx_class_t *)cls("NSObject"), 0);

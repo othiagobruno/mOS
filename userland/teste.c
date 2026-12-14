@@ -244,6 +244,10 @@ void _start(const char *arg) {
         int sr = spawn("swiftrtteste", 0);
         CHECK(sr > 0 && wait(sr) == 0, "swiftrtteste (Mach-O Swift): Core, Darwin, Dispatch, Concurrency, simd, Runtime e os");
     }
+    if (file_size("/Sistema/Programas/swiftuiteste") > 0) {   /* Mach-O SwiftUI do swiftc (userland/tests-swiftrt/swiftui) */
+        int su = spawn("swiftuiteste", 0);
+        CHECK(su > 0 && wait(su) == 0, "swiftuiteste (Mach-O SwiftUI): App, WindowGroup, estado e onAppear");
+    }
     if (file_size("/Sistema/Programas/unixipc") > 0) {   /* ELF: AF_UNIX entre processos (userland/unixipc.c) */
         int ux = spawn("unixipc", 0);
         CHECK(ux > 0 && wait(ux) == 0, "unixipc: bind/listen/accept, send/recv e SCM_RIGHTS");

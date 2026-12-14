@@ -77,6 +77,7 @@ struct _MOSMenuControl: View {
         } label: {
             HStack(spacing: 4) {
                 configuration.label
+                // .automatic e .visible mostram a seta no macOS; .hidden tira
                 if indicator != .hidden { Text("⌄") }
             }
             .padding(.horizontal, bordered ? 8 : 0).padding(.vertical, bordered ? 2 : 0)
@@ -268,3 +269,5 @@ extension View {
             .simultaneousGesture(TapGesture(count: 2).onEnded { primaryAction?([]) })
     }
 }
+
+// menuIndicator(_:) fica em MOSLote2.swift e EnvironmentValues.menuIndicatorVisibility em Core/MOSCoreEnvironment.swift.

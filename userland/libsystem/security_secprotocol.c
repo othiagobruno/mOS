@@ -205,3 +205,158 @@ u8 sec_identity_access_certificates(void *si, void *blk) {
     }
     return 1;
 }
+
+/* ================================================================ opções privadas (SecProtocolPriv.h)
+ * Como as de cima: guardadas no objeto de opções e devolvidas pelos getters. O handshake do kernel não usa nenhuma
+ * delas (sem 0-RTT, GREASE, credenciais delegadas, compressão de certificado, chaves cruas nem PSK externo); quem
+ * lê as opções de volta vê o que gravou. */
+id cx_num_i(i64 v);
+id objc_msgSend(id self, void *op, ...);
+void *sel_registerName(const char *name);
+static long long num_ll(id n) { return ((long long (*)(id, void *))objc_msgSend)(n, sel_registerName("longLongValue")); }
+static const char k_alpn_unknown, k_eddsa, k_ev, k_legacy_ats, k_certcomp, k_delegated, k_early, k_grease, k_nosni,
+    k_rawpsk, k_ats_policy, k_eap, k_pqtls, k_padding, k_compliance, k_ticket_count, k_new_ticket, k_resumed_ticket,
+    k_connid, k_quic_tp, k_quic_early, k_session_state, k_local_certs, k_server_rpk, k_client_rpk, k_ticket_info,
+    k_experiment, k_sessupd, k_sessupd_q, k_secupd, k_secupd_q, k_lvlupd, k_lvlupd_q, k_pake, k_pake_q, k_epsksel,
+    k_epsksel_q, k_outh, k_kex, k_epsk;
+/* cx_num_i e cx_str devolvem +1: o objeto associado retém e a referência daqui é solta */
+static void set_num(void *o, const char *k, i64 v) {
+    if (!is_opts(o)) return;
+    id n = cx_num_i(v);
+    objc_setAssociatedObject((id)o, k, n, RETAIN_NONATOMIC);
+    if (n) objc_release(n);
+}
+static i64 get_num(void *o, const char *k, i64 dflt) {
+    id n = is_opts(o) ? objc_getAssociatedObject((id)o, k) : 0;
+    return n ? (i64)num_ll(n) : dflt;
+}
+void sec_protocol_options_set_allow_unknown_alpn_protos(void *o, u8 v) { set_flag(o, &k_alpn_unknown, v); }
+void sec_protocol_options_set_eddsa_enabled(void *o, u8 v) { set_flag(o, &k_eddsa, v); }
+void sec_protocol_options_set_enforce_ev(void *o, u8 v) { set_flag(o, &k_ev, v); }
+void sec_protocol_options_set_legacy_ats_applicable(void *o, u8 v) { set_flag(o, &k_legacy_ats, v); }
+void sec_protocol_options_set_tls_certificate_compression_enabled(void *o, u8 v) { set_flag(o, &k_certcomp, v); }
+void sec_protocol_options_set_tls_delegated_credentials_enabled(void *o, u8 v) { set_flag(o, &k_delegated, v); }
+void sec_protocol_options_set_tls_early_data_enabled(void *o, u8 v) { set_flag(o, &k_early, v); }
+void sec_protocol_options_set_tls_grease_enabled(void *o, u8 v) { set_flag(o, &k_grease, v); }
+void sec_protocol_options_set_tls_sni_disabled(void *o, u8 v) { set_flag(o, &k_nosni, v); }
+void sec_protocol_options_set_use_raw_external_pre_shared_keys(void *o, u8 v) { set_flag(o, &k_rawpsk, v); }
+u8 sec_protocol_options_get_raw_external_pre_shared_keys_enabled(void *o) { return (u8)get_flag(o, &k_rawpsk, 0); }
+/* valores enumerados (sec_protocol_ats_trust_policy, eap_method, pqtls_mode, padding, compliance) e contadores */
+void sec_protocol_options_set_ats_trust_policy(void *o, u32 v) { set_num(o, &k_ats_policy, v); }
+u32 sec_protocol_options_get_ats_trust_policy(void *o) { return (u32)get_num(o, &k_ats_policy, 0); }
+void sec_protocol_options_set_eap_method(void *o, u32 v) { set_num(o, &k_eap, v); }
+u32 sec_protocol_options_get_eap_method(void *o) { return (u32)get_num(o, &k_eap, 0); }
+void sec_protocol_options_set_pqtls_mode(void *o, u32 v) { set_num(o, &k_pqtls, v); }
+u32 sec_protocol_options_get_pqtls_mode(void *o) { return (u32)get_num(o, &k_pqtls, 0); }
+void sec_protocol_options_set_tls_block_length_padding(void *o, u32 v) { set_num(o, &k_padding, v); }
+void sec_protocol_options_set_tls_compliance_policy(void *o, u32 v) { set_num(o, &k_compliance, v); }
+void sec_protocol_options_set_tls_ticket_request_count(void *o, u8 v) { set_num(o, &k_ticket_count, v); }
+void sec_protocol_options_set_new_session_ticket_request(void *o, u8 v) { set_num(o, &k_new_ticket, v); }
+void sec_protocol_options_set_resumed_session_ticket_request(void *o, u8 v) { set_num(o, &k_resumed_ticket, v); }
+/* objetos (dispatch_data_t, CFArray de certificados/chaves, informação do tíquete) */
+void sec_protocol_options_set_connection_id(void *o, void *d) { set_obj(o, &k_connid, (id)d); }
+void sec_protocol_options_set_quic_transport_parameters(void *o, void *d) { set_obj(o, &k_quic_tp, (id)d); }
+void sec_protocol_options_set_quic_early_data_context(void *o, void *d) { set_obj(o, &k_quic_early, (id)d); }
+void sec_protocol_options_set_session_state(void *o, void *d) { set_obj(o, &k_session_state, (id)d); }
+void sec_protocol_options_set_local_certificates(void *o, id certs) { set_obj(o, &k_local_certs, certs); }
+void sec_protocol_options_set_server_raw_public_key_certificates(void *o, id keys) { set_obj(o, &k_server_rpk, keys); }
+void sec_protocol_options_set_client_raw_public_key_certificates(void *o, id keys) { set_obj(o, &k_client_rpk, keys); }
+void sec_protocol_options_set_session_ticket_info(void *o, void *info) { set_obj(o, &k_ticket_info, (id)info); }
+void *sec_protocol_options_get_sec_session_ticket_info(void *o) { return is_opts(o) ? (void *)objc_getAssociatedObject((id)o, &k_ticket_info) : 0; }
+void sec_protocol_options_add_server_raw_public_key_certificate(void *o, id key) {
+    if (!is_opts(o) || !key) return;
+    id a = objc_getAssociatedObject((id)o, &k_server_rpk);
+    id m = CFArrayCreateMutable(0, 0, &kCFTypeArrayCallBacks);
+    if (!m) return;
+    for (long i = 0; a && CFGetTypeID(a) == CFArrayGetTypeID() && i < CFArrayGetCount(a); i++) CFArrayAppendValue(m, CFArrayGetValueAtIndex(a, i));
+    CFArrayAppendValue(m, key);
+    set_obj(o, &k_server_rpk, m);
+    CFRelease(m);
+}
+id cx_str(const char *s);
+void sec_protocol_options_set_experiment_identifier(void *o, const char *ident) {
+    id s = ident ? cx_str(ident) : 0;
+    set_obj(o, &k_experiment, s);
+    if (s) objc_release(s);
+}
+/* blocos com fila */
+void sec_protocol_options_set_session_update_block(void *o, void *blk, void *queue) { set_block(o, &k_sessupd, &k_sessupd_q, blk, queue); }
+void *sec_protocol_options_get_session_update_block(void *o) { return is_opts(o) ? (void *)objc_getAssociatedObject((id)o, &k_sessupd) : 0; }
+void *sec_protocol_options_get_session_update_queue(void *o) { return is_opts(o) ? (void *)objc_getAssociatedObject((id)o, &k_sessupd_q) : 0; }
+void sec_protocol_options_set_tls_encryption_secret_update_block(void *o, void *blk, void *queue) { set_block(o, &k_secupd, &k_secupd_q, blk, queue); }
+void sec_protocol_options_set_tls_encryption_level_update_block(void *o, void *blk, void *queue) { set_block(o, &k_lvlupd, &k_lvlupd_q, blk, queue); }
+void sec_protocol_options_set_pake_challenge_block(void *o, void *blk, void *queue) { set_block(o, &k_pake, &k_pake_q, blk, queue); }
+void sec_protocol_options_set_external_pre_shared_key_selection_block(void *o, void *blk, void *queue) { set_block(o, &k_epsksel, &k_epsksel_q, blk, queue); }
+void sec_protocol_options_set_output_handler_access_block(void *o, void *blk) {
+    if (!is_opts(o)) return;
+    void *b = blk ? _Block_copy(blk) : 0;
+    objc_setAssociatedObject((id)o, &k_outh, (id)b, RETAIN_NONATOMIC);
+    if (b) _Block_release(b);
+}
+/* grupos de troca de chave (tls_key_exchange_group_t) e conjuntos (tls_key_exchange_group_set_t), em ordem */
+static void kex_add(void *o, i64 v) {
+    if (!is_opts(o)) return;
+    id a = objc_getAssociatedObject((id)o, &k_kex);
+    if (!a) {
+        a = CFArrayCreateMutable(0, 0, &kCFTypeArrayCallBacks);
+        if (!a) return;
+        set_obj(o, &k_kex, a);
+        CFRelease(a);
+    }
+    id n = cx_num_i(v);
+    if (n) { CFArrayAppendValue(a, n); objc_release(n); }
+}
+void sec_protocol_options_add_tls_key_exchange_group(void *o, u16 g) { kex_add(o, g); }
+void sec_protocol_options_append_tls_key_exchange_group(void *o, u16 g) { kex_add(o, g); }
+void sec_protocol_options_add_tls_key_exchange_group_set(void *o, u32 set) { kex_add(o, (i64)set << 32 | 0xffffffffLL); }
+void sec_protocol_options_append_tls_key_exchange_group_set(void *o, u32 set) { kex_add(o, (i64)set << 32 | 0xffffffffLL); }
+/* PSK externo: guardado (par chave, identidade); o TLS do kernel não o oferece */
+void sec_protocol_options_add_external_pre_shared_key(void *o, void *psk, void *identity) {
+    if (!is_opts(o) || !psk || !identity) return;
+    id a = objc_getAssociatedObject((id)o, &k_epsk);
+    if (!a) {
+        a = CFArrayCreateMutable(0, 0, &kCFTypeArrayCallBacks);
+        if (!a) return;
+        set_obj(o, &k_epsk, a);
+        CFRelease(a);
+    }
+    CFArrayAppendValue(a, (id)psk);
+    CFArrayAppendValue(a, (id)identity);
+}
+u8 sec_protocol_options_get_external_pre_shared_keys_enabled(void *o) {
+    id a = is_opts(o) ? objc_getAssociatedObject((id)o, &k_epsk) : 0;
+    return a && CFArrayGetCount(a) > 0;
+}
+
+/* ================================================================ ajudantes de suítes (IANA) */
+typedef struct { u16 id; const char *name; u16 min; } suite_info_t;
+static const suite_info_t k_suites[] = {
+    {0x1301, "TLS_AES_128_GCM_SHA256", 0x0304}, {0x1302, "TLS_AES_256_GCM_SHA384", 0x0304},
+    {0x1303, "TLS_CHACHA20_POLY1305_SHA256", 0x0304}, {0x1304, "TLS_AES_128_CCM_SHA256", 0x0304},
+    {0x1305, "TLS_AES_128_CCM_8_SHA256", 0x0304},
+    {0xc02b, "TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256", 0x0303}, {0xc02c, "TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384", 0x0303},
+    {0xc02f, "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256", 0x0303}, {0xc030, "TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384", 0x0303},
+    {0xcca8, "TLS_ECDHE_RSA_WITH_CHACHA20_POLY1305_SHA256", 0x0303},
+    {0xcca9, "TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256", 0x0303},
+    {0xc023, "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA256", 0x0303}, {0xc024, "TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA384", 0x0303},
+    {0xc027, "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA256", 0x0303}, {0xc028, "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA384", 0x0303},
+    {0xc009, "TLS_ECDHE_ECDSA_WITH_AES_128_CBC_SHA", 0x0301}, {0xc00a, "TLS_ECDHE_ECDSA_WITH_AES_256_CBC_SHA", 0x0301},
+    {0xc013, "TLS_ECDHE_RSA_WITH_AES_128_CBC_SHA", 0x0301}, {0xc014, "TLS_ECDHE_RSA_WITH_AES_256_CBC_SHA", 0x0301},
+    {0xc008, "TLS_ECDHE_ECDSA_WITH_3DES_EDE_CBC_SHA", 0x0301}, {0xc012, "TLS_ECDHE_RSA_WITH_3DES_EDE_CBC_SHA", 0x0301},
+    {0x009c, "TLS_RSA_WITH_AES_128_GCM_SHA256", 0x0303}, {0x009d, "TLS_RSA_WITH_AES_256_GCM_SHA384", 0x0303},
+    {0x003c, "TLS_RSA_WITH_AES_128_CBC_SHA256", 0x0303}, {0x003d, "TLS_RSA_WITH_AES_256_CBC_SHA256", 0x0303},
+    {0x002f, "TLS_RSA_WITH_AES_128_CBC_SHA", 0x0301}, {0x0035, "TLS_RSA_WITH_AES_256_CBC_SHA", 0x0301},
+    {0x000a, "TLS_RSA_WITH_3DES_EDE_CBC_SHA", 0x0301},
+};
+static const suite_info_t *suite_find(u16 s) {
+    for (unsigned i = 0; i < sizeof k_suites / sizeof k_suites[0]; i++) if (k_suites[i].id == s) return &k_suites[i];
+    return 0;
+}
+const char *sec_protocol_helper_get_ciphersuite_name(u16 suite) { const suite_info_t *s = suite_find(suite); return s ? s->name : 0; }
+/* versão mínima: a da definição da suíte (as de AEAD/SHA-2 nasceram no TLS 1.2, as do TLS 1.3 só valem nele);
+ * máxima: TLS 1.3 para as suítes do 1.3, TLS 1.2 para as outras. Suíte desconhecida: 0 (tls_protocol_version inválida). */
+u16 sec_protocol_helper_ciphersuite_minimum_TLS_version(u16 suite) { const suite_info_t *s = suite_find(suite); return s ? s->min : 0; }
+u16 sec_protocol_helper_ciphersuite_maximum_TLS_version(u16 suite) {
+    const suite_info_t *s = suite_find(suite);
+    return !s ? 0 : s->min == 0x0304 ? 0x0304 : 0x0303;
+}

@@ -829,7 +829,13 @@ sk_one() {
         -Wl,-install_name,/System/Library/Frameworks/StoreKit.framework/Versions/A/StoreKit \
         -Wl,-undefined,dynamic_lookup
 }
-if sk_one x86_64-macos "$SKOUT/StoreKit.x86" && sk_one aarch64-macos "$SKOUT/StoreKit.arm"; then
+# a fatia de cada arquitetura: o binário do tools/build-swift-overlays-sdk.sh (StoreKit.m + a parte Swift do
+# StoreKit 2) quando existe, senão só o StoreKit.m
+sk_slice() {
+    local ov="$ROOT/build/swift/$2/dylib/System/Library/Frameworks/StoreKit.framework/Versions/A/StoreKit"
+    if [ -f "$ov" ]; then cp -f "$ov" "$3"; else sk_one "$1" "$3"; fi
+}
+if sk_slice x86_64-macos objc "$SKOUT/StoreKit.x86" && sk_slice aarch64-macos objc-arm64 "$SKOUT/StoreKit.arm"; then
     python3 - "$SKDIR/StoreKit" "$SKOUT/StoreKit.x86" "$SKOUT/StoreKit.arm" <<'PY'
 import pathlib, struct, sys
 out, *srcs = sys.argv[1:]

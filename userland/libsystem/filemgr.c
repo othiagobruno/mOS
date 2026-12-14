@@ -787,9 +787,11 @@ OSErr FSFlushFork(FSIORefNum forkRefNum) {
     if (f->wr) fsync(f->fd);
     return noErr;
 }
+static void lock_drop(FSIORefNum ref);
 OSErr FSCloseFork(FSIORefNum forkRefNum) {
     fork_t *f = fork_get(forkRefNum);
     if (!f) return rfNumErr;
+    lock_drop(forkRefNum);                                       /* as faixas travadas por este fork se soltam */
     OSStatus s = rsrc_flush(f);
     if (f->fd >= 0) close(f->fd);
     free(f->buf);
@@ -983,11 +985,12 @@ static int mkdirs(const char *p) {
     for (char *s = b + 1; *s; s++) if (*s == '/') { *s = 0; mkdir(b, 0755); *s = '/'; }
     return mkdir(b, 0700) < 0 && cx_errno != 17 ? -1 : 0;
 }
+static OSErr folder_custom(s16_t vRefNum, u32 folderType, Boolean createFolder, FSRef *foundRef, int depth);
 OSErr FSFindFolder(s16_t vRefNum, u32 folderType, Boolean createFolder, FSRef *foundRef) {
     if (!foundRef) return paramErr;
     const folder_t *f = 0;
     for (unsigned i = 0; i < sizeof folders / sizeof *folders; i++) if (folders[i].type == folderType) f = &folders[i];
-    if (!f) return fnfErr;
+    if (!f) return folder_custom(vRefNum, folderType, createFolder, foundRef, 0);   /* AddFolderDescriptor */
     const char *t;
     switch (vRefNum) {
     case kUserDomain: t = f->user; break;
@@ -1034,3 +1037,384 @@ id CFURLCreateFromFSRef(void *alloc, const FSRef *fsRef) {
     return CFURLCreateFromFileSystemRepresentation(alloc, (const u8 *)p, (long)strlen(p), x.kind == 1);
 }
 #endif
+
+/* ======================================================================== travas de faixa (FSLockRange)
+ * Travas do processo, por fork aberto: uma faixa travada por um fork não pode ser travada por outro fork do mesmo
+ * arquivo. As travas de um fork se soltam no FSCloseFork. */
+enum { afpRangeNotLocked = -5020, afpRangeOverlap = -5021, afpNoMoreLocks = -5015, afpLockErr = -5013 };
+#define NLOCK 128
+typedef struct { int used; FSIORefNum ref; u64 ino; int rsrc; u64 start, len; } rlock_t;
+static rlock_t rlocks[NLOCK];
+static void lock_drop(FSIORefNum ref) { for (int i = 0; i < NLOCK; i++) if (rlocks[i].used && rlocks[i].ref == ref) rlocks[i].used = 0; }
+static OSStatus lock_range(FSIORefNum forkRefNum, u16 positionMode, i64 positionOffset, u64 requestCount, u64 *rangeStart, int lock) {
+    fork_t *f = fork_get(forkRefNum);
+    if (!f) return rfNumErr;
+    i64 start;
+    OSStatus s = seek_to(f, positionMode, positionOffset, &start);
+    if (s) return s;
+    if (rangeStart) *rangeStart = (u64)start;
+    u64 len = requestCount ? requestCount : 1;
+    u64 a = (u64)start, b = a + len;
+    if (!lock) {
+        for (int i = 0; i < NLOCK; i++)
+            if (rlocks[i].used && rlocks[i].ref == forkRefNum && rlocks[i].start == a && rlocks[i].len == len) { rlocks[i].used = 0; return noErr; }
+        return afpRangeNotLocked;
+    }
+    for (int i = 0; i < NLOCK; i++) {
+        rlock_t *l = &rlocks[i];
+        if (!l->used || l->ino != f->ino || l->rsrc != f->rsrc) continue;
+        if (a < l->start + l->len && l->start < b) return l->ref == forkRefNum ? afpRangeOverlap : afpLockErr;
+    }
+    for (int i = 0; i < NLOCK; i++)
+        if (!rlocks[i].used) {
+            rlocks[i] = (rlock_t){1, forkRefNum, f->ino, f->rsrc, a, len};
+            return noErr;
+        }
+    return afpNoMoreLocks;
+}
+OSStatus FSLockRange(FSIORefNum forkRefNum, u16 positionMode, i64 positionOffset, u64 requestCount, u64 *rangeStart) {
+    return lock_range(forkRefNum, positionMode, positionOffset, requestCount, rangeStart, 1);
+}
+OSStatus FSUnlockRange(FSIORefNum forkRefNum, u16 positionMode, i64 positionOffset, u64 requestCount, u64 *rangeStart) {
+    return lock_range(forkRefNum, positionMode, positionOffset, requestCount, rangeStart, 0);
+}
+
+/* ======================================================================== FSGetForkCBInfo: os forks abertos */
+#pragma pack(push, 2)
+typedef struct {
+    u8 flags;
+    s8_t permissions;
+    s16_t volume;
+    u32 reserved2, nodeID, forkID;
+    u64 currentPosition, logicalEOF, physicalEOF, process;
+} FSForkInfo;
+#pragma pack(pop)
+_Static_assert(sizeof(FSForkInfo) == 48, "FSForkInfo");
+static const UniChar rsrc_name2[13] = {'R', 'E', 'S', 'O', 'U', 'R', 'C', 'E', '_', 'F', 'O', 'R', 'K'};
+/* desiredRefNum != 0: aquele fork; senão itera (iterator = índice + 1, começa em 0) filtrando pelo volume */
+OSErr FSGetForkCBInfo(FSIORefNum desiredRefNum, s16_t volume, s16_t *iterator, FSIORefNum *actualRefNum, FSForkInfo *forkInfo, FSRef *ref,
+                      HFSUniStr255 *outForkName) {
+    fork_t *f = 0;
+    FSIORefNum r = 0;
+    char p[1024];
+    mos_statx_t x;
+    if (desiredRefNum) {
+        f = fork_get(desiredRefNum);
+        if (!f) return rfNumErr;
+        r = desiredRefNum;
+        if (fsgetpath(p, sizeof p, 0, f->ino) <= 0 || cx_statx(p, -1, &x) < 0) return fnfErr;
+    } else {
+        if (!iterator) return paramErr;
+        for (int i = *iterator; i < NFORK; i++) {
+            if (!forks[i].used) continue;
+            if (fsgetpath(p, sizeof p, 0, forks[i].ino) <= 0 || cx_statx(p, -1, &x) < 0) continue;
+            if (volume && vol_refnum((u32)x.dev) != volume) continue;
+            f = &forks[i]; r = FORK_BASE + i; *iterator = (s16_t)(i + 1);
+            break;
+        }
+        if (!f) return errFSNoMoreItems;
+    }
+    if (actualRefNum) *actualRefNum = r;
+    if (ref) ref_fill(ref, &x);
+    if (forkInfo) {
+        memset(forkInfo, 0, sizeof *forkInfo);
+        int locked = 0;
+        for (int i = 0; i < NLOCK; i++) locked |= rlocks[i].used && rlocks[i].ref == r;
+        forkInfo->flags = (u8)((f->wr ? 0x01 : 0) | (f->rsrc ? 0x02 : 0) | (locked ? 0x04 : 0) | 0x08 | (f->dirty ? 0x80 : 0));
+        forkInfo->permissions = (s8_t)(f->wr ? fsRdWrPerm : fsRdPerm);
+        forkInfo->volume = vol_refnum((u32)x.dev);
+        forkInfo->nodeID = strcmp(p, "/") ? (u32)x.ino : 2;
+        forkInfo->forkID = (u32)f->rsrc;
+        forkInfo->currentPosition = (u64)f->pos;
+        i64 n = fork_size(f);
+        forkInfo->logicalEOF = n < 0 ? 0 : (u64)n;
+        forkInfo->physicalEOF = ((u64)(n < 0 ? 0 : n) + 4095) & ~4095ull;
+    }
+    if (outForkName) {
+        if (f->rsrc) { outForkName->length = 13; memcpy(outForkName->unicode, rsrc_name2, sizeof rsrc_name2); }
+        else outForkName->length = 0;
+    }
+    return noErr;
+}
+
+/* ======================================================================== FSResolveNodeID, FSUnlinkObject, criar e abrir */
+OSStatus FSResolveNodeID(s16_t volume, u32 nodeID, FSRef *newRef) {
+    if (!newRef || !nodeID) return paramErr;
+    char p[1024];
+    if (nodeID == 2) strlcpy(p, "/", sizeof p);                          /* raiz (kHFSRootFolderID) */
+    else if (fsgetpath(p, sizeof p, 0, nodeID) <= 0) return fnfErr;
+    mos_statx_t x;
+    if (cx_statx(p, -1, &x) < 0) return err_of(cx_errno);
+    if (volume && vol_refnum((u32)x.dev) != volume) return fnfErr;     /* o nó é de outro volume */
+    ref_fill(newRef, &x);
+    return noErr;
+}
+/* como FSDeleteObject, mas apaga mesmo com o arquivo aberto (a semântica do unlink do POSIX) */
+OSErr FSUnlinkObject(const FSRef *ref) {
+    char p[1024];
+    OSStatus s = ref_path(ref, p, sizeof p);
+    if (s) return (OSErr)s;
+    mos_statx_t x;
+    if (cx_statx(p, -1, &x) < 0) return (OSErr)err_of(cx_errno);
+    if (x.flags & (UF_IMMUTABLE_ | 0x20000)) return fLckdErr;
+    if (x.kind == 1 && !x.link) return (OSErr)(rmdir(p) < 0 ? err_of(cx_errno) : noErr);
+    return (OSErr)(unlink(p) < 0 ? err_of(cx_errno) : noErr);
+}
+OSStatus FSCreateFileAndOpenForkUnicode(const FSRef *parentRef, UniCharCount nameLength, const UniChar *name, u32 whichInfo,
+                                        const FSCatalogInfo *catalogInfo, UniCharCount forkNameLength, const UniChar *forkName,
+                                        s8_t permissions, FSIORefNum *forkRefNum, FSRef *newRef) {
+    if (!forkRefNum) return paramErr;
+    if (fork_kind(forkNameLength, forkName) < 0) return errFSBadForkName;
+    FSRef r;
+    OSErr e = FSCreateFileUnicode(parentRef, nameLength, name, whichInfo, catalogInfo, &r, 0);
+    if (e) return e;
+    e = FSOpenFork(&r, forkNameLength, forkName, permissions, forkRefNum);
+    if (e) { FSDeleteObject(&r); return e; }                           /* não deixa o arquivo pela metade */
+    if (newRef) *newRef = r;
+    return noErr;
+}
+
+/* ======================================================================== FSCatalogSearch */
+typedef struct {
+    i32 searchTime;
+    u32 searchBits;
+    UniCharCount searchNameLength;
+    const UniChar *searchName;
+    FSCatalogInfo *searchInfo1, *searchInfo2;
+} FSSearchParams;
+enum {
+    fsSBPartialName = 0x01, fsSBFullName = 0x02, fsSBFlAttrib = 0x04, fsSBFlFndrInfo = 0x08, fsSBFlLgLen = 0x20,
+    fsSBFlPyLen = 0x40, fsSBFlRLgLen = 0x80, fsSBFlRPyLen = 0x0100, fsSBFlCrDat = 0x0200, fsSBFlMdDat = 0x0400,
+    fsSBFlBkDat = 0x0800, fsSBFlXFndrInfo = 0x1000, fsSBFlParID = 0x2000, fsSBNegate = 0x4000, fsSBDrNmFls = 0x10,
+    fsSBNodeID = 0x8000, fsSBAttributeModDate = 0x00010000, fsSBAccessDate = 0x00020000, fsSBPermissions = 0x00040000,
+    fsSBSkipPackageContents = 0x00080000, fsSBSkipHiddenItems = 0x00100000, fsSBUserID = 0x00200000, fsSBGroupID = 0x00400000,
+};
+static u16 fold16(u16 c) { return c >= 'a' && c <= 'z' ? (u16)(c - 32) : c; }
+static int name_match(const HFSUniStr255 *n, const UniChar *q, UniCharCount ql, int partial) {
+    if (!partial) {
+        if (n->length != ql) return 0;
+        for (UniCharCount i = 0; i < ql; i++) if (fold16(n->unicode[i]) != fold16(q[i])) return 0;
+        return 1;
+    }
+    if (!ql) return 1;
+    for (int i = 0; i + (int)ql <= n->length; i++) {
+        UniCharCount k = 0;
+        while (k < ql && fold16(n->unicode[i + k]) == fold16(q[k])) k++;
+        if (k == ql) return 1;
+    }
+    return 0;
+}
+static u64 utc64(const UTCDateTime *t) { return ((u64)t->highSeconds << 48) | ((u64)t->lowSeconds << 16) | t->fraction; }
+static int in_range64(u64 v, u64 lo, u64 hi) { return v >= lo && v <= hi; }
+char *strstr(const char *h, const char *n);
+static int pkg_path(const char *p) {
+    static const char *const ext[] = {".app/", ".bundle/", ".framework/", ".plugin/", ".kext/", ".pkg/", ".component/", ".prefPane/"};
+    for (unsigned i = 0; i < sizeof ext / sizeof ext[0]; i++) if (strstr(p, ext[i])) return 1;
+    return 0;
+}
+static int search_match(const char *p, const mos_statx_t *x, const HFSUniStr255 *nm, const FSSearchParams *sp) {
+    u32 bits = sp->searchBits;
+    const FSCatalogInfo *a = sp->searchInfo1, *b = sp->searchInfo2;
+    FSCatalogInfo ci;
+    fill_info(p, x, 0x3ffff & ~(u32)kFSCatInfoValence, &ci);
+    int dir = x->kind == 1, ok = 1;
+    if (bits & (fsSBPartialName | fsSBFullName)) ok &= name_match(nm, sp->searchName, sp->searchNameLength, !(bits & fsSBFullName));
+    if (a && b) {
+        if (bits & fsSBFlAttrib) ok &= (ci.nodeFlags & b->nodeFlags) == (a->nodeFlags & b->nodeFlags);
+        if (bits & fsSBFlFndrInfo) for (int i = 0; i < 16 && ok; i++) ok &= (ci.finderInfo[i] & b->finderInfo[i]) == (a->finderInfo[i] & b->finderInfo[i]);
+        if (bits & fsSBFlXFndrInfo) for (int i = 0; i < 16 && ok; i++) ok &= (ci.extFinderInfo[i] & b->extFinderInfo[i]) == (a->extFinderInfo[i] & b->extFinderInfo[i]);
+        if ((bits & fsSBFlLgLen) && !dir) ok &= in_range64(ci.dataLogicalSize, a->dataLogicalSize, b->dataLogicalSize);
+        if ((bits & fsSBFlPyLen) && !dir) ok &= in_range64(ci.dataPhysicalSize, a->dataPhysicalSize, b->dataPhysicalSize);
+        if ((bits & fsSBFlRLgLen) && !dir) ok &= in_range64(ci.rsrcLogicalSize, a->rsrcLogicalSize, b->rsrcLogicalSize);
+        if ((bits & fsSBFlRPyLen) && !dir) ok &= in_range64(ci.rsrcPhysicalSize, a->rsrcPhysicalSize, b->rsrcPhysicalSize);
+        if ((bits & fsSBDrNmFls) && dir) ok &= in_range64(dir_count(p), a->valence, b->valence);
+        if (bits & fsSBFlCrDat) ok &= in_range64(utc64(&ci.createDate), utc64(&a->createDate), utc64(&b->createDate));
+        if (bits & fsSBFlMdDat) ok &= in_range64(utc64(&ci.contentModDate), utc64(&a->contentModDate), utc64(&b->contentModDate));
+        if (bits & fsSBFlBkDat) ok &= in_range64(utc64(&ci.backupDate), utc64(&a->backupDate), utc64(&b->backupDate));
+        if (bits & fsSBAttributeModDate) ok &= in_range64(utc64(&ci.attributeModDate), utc64(&a->attributeModDate), utc64(&b->attributeModDate));
+        if (bits & fsSBAccessDate) ok &= in_range64(utc64(&ci.accessDate), utc64(&a->accessDate), utc64(&b->accessDate));
+        if (bits & fsSBFlParID) ok &= in_range64(ci.parentDirID, a->parentDirID, b->parentDirID);
+        if (bits & fsSBNodeID) ok &= in_range64(ci.nodeID, a->nodeID, b->nodeID);
+        if (bits & fsSBUserID) ok &= ci.permissions.userID == a->permissions.userID;
+        if (bits & fsSBGroupID) ok &= ci.permissions.groupID == a->permissions.groupID;
+        if (bits & fsSBPermissions)
+            ok &= (ci.permissions.userID & b->permissions.userID) == (a->permissions.userID & b->permissions.userID) &&
+                  (ci.permissions.groupID & b->permissions.groupID) == (a->permissions.groupID & b->permissions.groupID) &&
+                  (ci.permissions.mode & b->permissions.mode) == (a->permissions.mode & b->permissions.mode);
+    }
+    if (bits & fsSBNegate) ok = !ok;
+    return ok;
+}
+/* percorre o iterador (criado com kFSIterateSubtree) e devolve só o que casa com os critérios */
+OSErr FSCatalogSearch(void *iterator, const FSSearchParams *searchCriteria, ItemCount maximumObjects, ItemCount *actualObjects,
+                      Boolean *containerChanged, u32 whichInfo, FSCatalogInfo *catalogInfos, FSRef *refs, void *specs, HFSUniStr255 *names) {
+    fsiter_t *it = iterator;
+    if (actualObjects) *actualObjects = 0;
+    if (containerChanged) *containerChanged = 0;
+    if (!it || it->magic != IT_MAGIC) return errFSIteratorNotFound;
+    if (!(it->flags & kFSIterateSubtree)) return errFSBadIteratorFlags;
+    if (!searchCriteria) return paramErr;
+    if (!maximumObjects || !actualObjects) return errFSBadItemCount;
+    u32 bits = searchCriteria->searchBits;
+    if ((bits & (fsSBPartialName | fsSBFullName)) && !searchCriteria->searchName && searchCriteria->searchNameLength) return paramErr;
+    ItemCount k = 0;
+    char p[1024];
+    mos_statx_t x;
+    while (k < maximumObjects && it_next(it, p, sizeof p, &x)) {
+        const char *bn = base_name(p);
+        if ((bits & fsSBSkipHiddenItems) && bn[0] == '.') continue;
+        if ((bits & fsSBSkipPackageContents) && pkg_path(p)) continue;
+        HFSUniStr255 nm;
+        utf8_to_hfs(bn, &nm);
+        if (!search_match(p, &x, &nm, searchCriteria)) continue;
+        if (catalogInfos) fill_info(p, &x, whichInfo, &catalogInfos[k]);
+        if (refs) ref_fill(&refs[k], &x);
+        if (specs) memset((u8 *)specs + k * 70, 0, 70);
+        if (names) names[k] = nm;
+        k++;
+    }
+    *actualObjects = k;
+    return k < maximumObjects ? errFSNoMoreItems : noErr;
+}
+
+/* ======================================================================== Folder Manager: descritores e o legado */
+enum { badFolderDescErr = -4270, duplicateFolderDescErr = -4271, noMoreFolderDescErr = -4272, invalidFolderTypeErr = -4273 };
+#define kRelativeFolder FOUR('r', 'e', 'l', 'f')
+#define kRedirectedRelativeFolder FOUR('r', 'r', 'e', 'l')
+#define kSpecialFolder FOUR('s', 'p', 'c', 'f')
+#define kRootFolder FOUR('r', 'o', 't', 'f')
+#define kBlessedFolder FOUR('b', 'l', 's', 'f')
+#define kCreateFolderAtBoot 0x2
+/* descritores que o processo acrescentou: tipo -> "nome" dentro da pasta foldLocation */
+typedef struct { u32 type, flags, cls, location, badgeSig, badgeType; char name[64 * 3 + 1]; } fdesc_t;
+#define NFDESC 64
+static fdesc_t fdescs[NFDESC];
+static int nfdesc;
+static int fdesc_find(u32 t) { for (int i = 0; i < nfdesc; i++) if (fdescs[i].type == t) return i; return -1; }
+static int builtin_folder(u32 t) { for (unsigned i = 0; i < sizeof folders / sizeof *folders; i++) if (folders[i].type == t) return 1; return 0; }
+static OSErr folder_custom(s16_t vRefNum, u32 folderType, Boolean createFolder, FSRef *foundRef, int depth) {
+    int i = fdesc_find(folderType);
+    if (i < 0 || depth > 8) return fnfErr;
+    fdesc_t *d = &fdescs[i];
+    char p[1024];
+    if (d->cls == kRootFolder) strlcpy(p, "/", sizeof p);
+    else if (d->cls == kRelativeFolder || d->cls == kRedirectedRelativeFolder) {
+        FSRef up;
+        OSErr e = builtin_folder(d->location) ? FSFindFolder(vRefNum, d->location, createFolder, &up)
+                                              : folder_custom(vRefNum, d->location, createFolder, &up, depth + 1);
+        if (e) return e;
+        char base[1024];
+        if (ref_path(&up, base, sizeof base) || join(p, sizeof p, base, d->name)) return fnfErr;
+    } else return fnfErr;                                               /* especial/abençoada: não há uma no mOS */
+    mos_statx_t x;
+    if (cx_statx(p, -1, &x) < 0) {
+        if (!createFolder) return fnfErr;
+        if (mkdirs(p) < 0) return (OSErr)err_of(cx_errno);
+    }
+    return (OSErr)ref_of_path(p, foundRef, 0);
+}
+OSErr AddFolderDescriptor(u32 foldType, u32 flags, u32 foldClass, u32 foldLocation, u32 badgeSignature, u32 badgeType, const u8 *name,
+                          Boolean replaceFlag) {
+    if (!name || name[0] == 0 || name[0] > 63) return badFolderDescErr;
+    if (foldClass != kRelativeFolder && foldClass != kRedirectedRelativeFolder && foldClass != kSpecialFolder) return badFolderDescErr;
+    if (builtin_folder(foldType)) return replaceFlag ? badFolderDescErr : duplicateFolderDescErr;   /* os do sistema não mudam */
+    int i = fdesc_find(foldType);
+    if (i >= 0 && !replaceFlag) return duplicateFolderDescErr;
+    if (i < 0) {
+        if (nfdesc >= NFDESC) return noMoreFolderDescErr;
+        i = nfdesc++;
+    }
+    fdesc_t *d = &fdescs[i];
+    memset(d, 0, sizeof *d);
+    d->type = foldType; d->flags = flags; d->cls = foldClass; d->location = foldLocation;
+    d->badgeSig = badgeSignature; d->badgeType = badgeType;
+    /* nome Mac Roman (Str63): o ASCII passa igual; acima de 0x7f vira '?' para não gerar UTF-8 inválido */
+    for (int k = 0; k < name[0]; k++) d->name[k] = name[1 + k] < 0x80 ? (char)(name[1 + k] == '/' ? ':' : name[1 + k]) : '?';
+    if (flags & kCreateFolderAtBoot) { FSRef r; folder_custom(kUserDomain, foldType, 1, &r, 0); }
+    return noErr;
+}
+OSErr RemoveFolderDescriptor(u32 foldType) {
+    int i = fdesc_find(foldType);
+    if (i < 0) return builtin_folder(foldType) ? badFolderDescErr : invalidFolderTypeErr;
+    fdescs[i] = fdescs[--nfdesc];
+    return noErr;
+}
+OSErr GetFolderTypes(u32 requestedTypeCount, u32 *totalTypeCount, u32 *theTypes) {
+    u32 nb = (u32)(sizeof folders / sizeof *folders), total = nb + (u32)nfdesc;
+    if (totalTypeCount) *totalTypeCount = total;
+    if (requestedTypeCount && !theTypes) return paramErr;
+    for (u32 i = 0; i < requestedTypeCount && i < total; i++) theTypes[i] = i < nb ? folders[i].type : fdescs[i - nb].type;
+    return noErr;
+}
+/* sem cache de pastas: nada a invalidar */
+OSErr InvalidateFolderDescriptorCache(s16_t vRefNum, i32 dirID) { (void)vRefNum; (void)dirID; return noErr; }
+/* no Mac OS X ReleaseFolder não faz nada (a pasta não fica "presa" pelo FindFolder) */
+OSErr ReleaseFolder(s16_t vRefNum, u32 folderType) { (void)vRefNum; (void)folderType; return noErr; }
+OSErr FindFolder(s16_t vRefNum, u32 folderType, Boolean createFolder, s16_t *foundVRefNum, i32 *foundDirID) {
+    FSRef r;
+    OSErr e = FSFindFolder(vRefNum, folderType, createFolder, &r);
+    if (e) return e;
+    FSCatalogInfo ci;
+    e = FSGetCatalogInfo(&r, kFSCatInfoVolume | kFSCatInfoNodeID, &ci, 0, 0, 0);
+    if (e) return e;
+    if (foundVRefNum) *foundVRefNum = ci.volume;
+    if (foundDirID) *foundDirID = (i32)ci.nodeID;
+    return noErr;
+}
+static const s16_t domains[] = {kUserDomain, kLocalDomain, kSystemDomain};
+/* o tipo de pasta cujo caminho é o desta pasta (nos domínios do usuário, local e do sistema) */
+OSErr IdentifyFolder(s16_t vRefNum, i32 dirID, u32 *foldType) {
+    if (!foldType) return paramErr;
+    FSRef r;
+    OSStatus s = FSResolveNodeID(vRefNum, (u32)dirID, &r);
+    if (s) return (OSErr)s;
+    u32 total = 0, types[256];
+    GetFolderTypes(256, &total, types);
+    if (total > 256) total = 256;
+    for (unsigned d = 0; d < sizeof domains / sizeof domains[0]; d++)
+        for (u32 i = 0; i < total; i++) {
+            FSRef f;
+            if (FSFindFolder(domains[d], types[i], 0, &f) == noErr && FSCompareFSRefs(&f, &r) == noErr) { *foldType = types[i]; return noErr; }
+        }
+    return fnfErr;
+}
+OSStatus GetFolderNameUnicode(s16_t vRefNum, u32 foldType, s16_t *foundVRefNum, HFSUniStr255 *name) {
+    if (!name) return paramErr;
+    FSRef r;
+    OSErr e = FSFindFolder(vRefNum, foldType, 0, &r);
+    if (e) return e;
+    char p[1024];
+    if (ref_path(&r, p, sizeof p)) return fnfErr;
+    name_of(p, name);
+    if (foundVRefNum) { mos_statx_t x; *foundVRefNum = cx_statx(p, -1, &x) == 0 ? vol_refnum((u32)x.dev) : 0; }
+    return noErr;
+}
+OSErr DetermineIfPathIsEnclosedByFolder(s16_t domainOrVRefNum, u32 folderType, const u8 *utf8Path, Boolean pathIsRealPath, Boolean *outResult) {
+    if (!utf8Path || !outResult) return paramErr;
+    *outResult = 0;
+    char real[1024], fp[1024];
+    const char *p = (const char *)utf8Path;
+    if (!pathIsRealPath) {                                              /* resolve links e "..": compara caminhos reais */
+        if (cx_follow_path(p, real, sizeof real) < 0) strlcpy(real, p, sizeof real);
+        p = real;
+    }
+    FSRef f;
+    if (FSFindFolder(domainOrVRefNum, folderType, 0, &f) != noErr || ref_path(&f, fp, sizeof fp)) return noErr;   /* a pasta não existe: falso */
+    size_t n = strlen(fp);
+    if (n > 1 && fp[n - 1] == '/') fp[--n] = 0;
+    *outResult = !strncmp(p, fp, n) && (p[n] == '/' || p[n] == 0 || n == 1);
+    return noErr;
+}
+OSErr FSDetermineIfRefIsEnclosedByFolder(s16_t domainOrVRefNum, u32 folderType, const FSRef *inRef, Boolean *outResult) {
+    if (!inRef || !outResult) return paramErr;
+    char p[1024];
+    OSStatus s = ref_path(inRef, p, sizeof p);
+    if (s) return (OSErr)s;
+    return DetermineIfPathIsEnclosedByFolder(domainOrVRefNum, folderType, (const u8 *)p, 1, outResult);
+}
+typedef OSStatus (*FolderManagerNotificationProcPtr)(u32 message, void *arg, void *userRefCon);
+FolderManagerNotificationProcPtr NewFolderManagerNotificationUPP(FolderManagerNotificationProcPtr r) { return r; }
+void DisposeFolderManagerNotificationUPP(FolderManagerNotificationProcPtr u) { (void)u; }
+OSStatus InvokeFolderManagerNotificationUPP(u32 message, void *arg, void *userRefCon, FolderManagerNotificationProcPtr u) {
+    return u ? u(message, arg, userRefCon) : paramErr;
+}

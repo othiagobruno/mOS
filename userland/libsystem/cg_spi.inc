@@ -404,3 +404,6 @@ void *CGDataProviderCreateWithCopyOfData(const void *data, size_t size) {
     if (!p) free(copy);
     return p;
 }
+
+/* API pública recente e SPI com semântica clara (CGContext, CGPattern, CGShading, CGPath, CGDataProvider...) */
+#include "cg_spi2.inc"

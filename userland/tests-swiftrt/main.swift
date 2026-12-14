@@ -122,6 +122,23 @@ if let bt = try? Backtrace.capture() {
     confere(false, "Backtrace.capture")
 }
 
+// MARK: - metadados por nome mangled (o que o AttributeGraph/Compute e o Mirror fazem)
+typealias TipoPorNome = @convention(c) (UnsafePointer<CChar>, Int, UnsafeRawPointer?, UnsafeRawPointer?) -> UnsafeRawPointer?
+let _mosTipoPorNome = unsafeBitCast(dlsym(UnsafeMutableRawPointer(bitPattern: -2), "swift_getTypeByMangledNameInContext"), to: TipoPorNome.self)
+confere(_typeByName("Si") == Int.self && _typeByName("SS") == String.self, "_typeByName de substituições padrão (Si, SS)")
+confere(_typeByName("SaySiG") == [Int].self, "_typeByName de genérico (SaySiG)")
+let porNome = "Si".withCString { _mosTipoPorNome($0, 2, nil, nil) }
+confere(porNome == unsafeBitCast(Int.self, to: UnsafeRawPointer.self), "swift_getTypeByMangledNameInContext(\"Si\", sem contexto)")
+
+final class Reflexo { var a = 1; var b = "x"; var c: [Double] = [] }
+struct ReflexoS<T> { var v: T; var n: Int }
+let espelho = Mirror(reflecting: Reflexo())
+confere(espelho.children.map { $0.label ?? "" } == ["a", "b", "c"] && String(describing: Reflexo.self) == "Reflexo",
+        "Mirror de classe Swift (campos e nome)")
+let espelhoS = Mirror(reflecting: ReflexoS(v: "s", n: 2))
+confere(espelhoS.children.map { $0.label ?? "" } == ["v", "n"] && "\(ReflexoS<String>.self)" == "ReflexoS<String>",
+        "Mirror de struct genérica (campos e nome)")
+
 // MARK: - os (Logger e os_log: o app serializa o buffer inline, como no SDK; o _os_log_impl do mOS formata)
 setenv("OS_ACTIVITY_DT_MODE", "YES", 1)   // como o Xcode: o log também ecoa no stderr (sai no serial da VM)
 let registro = Logger(subsystem: "com.mos.teste", category: "swiftrt")

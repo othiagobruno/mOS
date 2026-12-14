@@ -336,6 +336,10 @@ typedef struct task {
     u32 weight;
     volatile int notified;
     void *storage[16];
+    u32 type;                                                                    /* MPSetTaskType */
+    void *exc_queue;                                                             /* MPSetExceptionHandler */
+    volatile int exc_pending;
+    u64 created;
 } task_t;
 static unsigned long g_key;
 static int g_key_ok;
@@ -360,6 +364,7 @@ OSStatus MPCreateTask(TaskProc entry, void *param, size_t stack, void *notifyQue
     if (!t) return kMPInsufficientResourcesErr;
     id_add(t);
     t->magic = MAGIC_T; t->entry = entry; t->param = param; t->t1 = t1; t->t2 = t2; t->notify = notifyQueue; t->weight = 100;
+    { extern u64 mach_absolute_time(void); t->created = mach_absolute_time(); }
     u8 attr[64] __attribute__((aligned(16)));
     pthread_attr_init(attr);
     if (stack) pthread_attr_setstacksize(attr, stack < 65536 ? 65536 : stack);
@@ -436,3 +441,373 @@ void MPFree(void *p) { if (p) free(((void **)p)[-1]); }
 void MPBlockCopy(const void *s, void *d, size_t n) { memmove(d, s, n); }
 void MPBlockClear(void *d, size_t n) { memset(d, 0, n); }
 void MPDataToCode(void *a, size_t n) { (void)a; (void)n; }
+
+/* ================================================================ notificações
+ * Uma notificação junta até três alvos: uma fila (com os três parâmetros), um semáforo e um evento (o parâmetro 1
+ * são os bits). MPCauseNotification aciona todos. O tipo do alvo sai do próprio ID. */
+#define MAGIC_N 0x4d504e6fu
+#define MAGIC_M 0x4d50546du
+enum { kOpaqueAnyID = 0, kOpaqueTaskID = 2, kOpaqueTimerID = 3, kOpaqueQueueID = 4, kOpaqueSemaphoreID = 5,
+       kOpaqueEventID = 9, kOpaqueNotificationID = 12 };
+typedef struct { u32 magic; void *q, *qp[3]; void *sem; void *ev; u32 evflags; volatile int dead; } notif_t;
+static notif_t *n_of(void *id) { return id_ok(id, MAGIC_N) ? id : 0; }
+static int kind_of(void *id) {
+    if (id_ok(id, MAGIC_Q)) return kOpaqueQueueID;
+    if (id_ok(id, MAGIC_S)) return kOpaqueSemaphoreID;
+    if (id_ok(id, MAGIC_E)) return kOpaqueEventID;
+    if (id_ok(id, MAGIC_N)) return kOpaqueNotificationID;
+    return kOpaqueAnyID;
+}
+OSStatus MPCreateNotification(void **notificationID) {
+    if (!notificationID) return paramErr;
+    notif_t *n = calloc(1, sizeof *n);
+    if (!n) return kMPInsufficientResourcesErr;
+    n->magic = MAGIC_N;
+    if (id_add(n)) { free(n); return kMPInsufficientResourcesErr; }
+    *notificationID = n;
+    return noErr;
+}
+OSStatus MPDeleteNotification(void *notificationID) {
+    notif_t *n = n_of(notificationID);
+    if (!n) return kMPInvalidIDErr;
+    id_del(n);
+    n->magic = 0;
+    free(n);
+    return noErr;
+}
+OSStatus MPModifyNotification(void *notificationID, void *anID, void *p1, void *p2, void *p3) {
+    notif_t *n = n_of(notificationID);
+    if (!n) return kMPInvalidIDErr;
+    switch (kind_of(anID)) {
+    case kOpaqueQueueID: n->q = anID; n->qp[0] = p1; n->qp[1] = p2; n->qp[2] = p3; return noErr;
+    case kOpaqueSemaphoreID: n->sem = anID; return noErr;
+    case kOpaqueEventID: n->ev = anID; n->evflags = (u32)(uintptr_t)p1; return noErr;
+    default: return kMPInvalidIDErr;
+    }
+}
+OSStatus MPModifyNotificationParameters(void *notificationID, u32 kind, void *p1, void *p2, void *p3) {
+    notif_t *n = n_of(notificationID);
+    if (!n) return kMPInvalidIDErr;
+    switch (kind) {
+    case kOpaqueQueueID: if (!n->q) return kMPInvalidIDErr; n->qp[0] = p1; n->qp[1] = p2; n->qp[2] = p3; return noErr;
+    case kOpaqueEventID: if (!n->ev) return kMPInvalidIDErr; n->evflags = (u32)(uintptr_t)p1; return noErr;
+    case kOpaqueSemaphoreID: return n->sem ? noErr : kMPInvalidIDErr;      /* semáforo não leva parâmetros */
+    default: return paramErr;
+    }
+}
+OSStatus MPCauseNotification(void *notificationID) {
+    notif_t *n = n_of(notificationID);
+    if (!n) return kMPInvalidIDErr;
+    OSStatus r = noErr, e;
+    if (n->q && (e = MPNotifyQueue(n->q, n->qp[0], n->qp[1], n->qp[2]))) r = e;
+    if (n->sem && (e = MPSignalSemaphore(n->sem)) && !r) r = e;
+    if (n->ev && (e = MPSetEvent(n->ev, n->evflags)) && !r) r = e;
+    return r;
+}
+
+/* ================================================================ temporizadores
+ * Uma pthread de fundo dorme até o próximo prazo e entrega ao alvo (fila, semáforo, evento ou notificação).
+ * Sem kMPPreserveTimerIDMask o temporizador é apagado ao disparar, como no Mac. */
+typedef u64 AbsoluteTime;
+typedef struct { u32 numer, denom; } tbase_t;
+u64 mach_absolute_time(void);
+int mach_timebase_info(tbase_t *t);
+int mach_wait_until(u64 deadline);
+static u64 abs_to_ns(u64 a) {
+    static tbase_t tb;
+    if (!tb.denom) { mach_timebase_info(&tb); if (!tb.denom) { tb.numer = tb.denom = 1; } }
+    if (tb.numer == tb.denom) return a;
+    return a / tb.denom * tb.numer + a % tb.denom * tb.numer / tb.denom;
+}
+static u64 ns_to_abs(u64 ns) {
+    static tbase_t tb;
+    if (!tb.denom) { mach_timebase_info(&tb); if (!tb.denom) { tb.numer = tb.denom = 1; } }
+    if (tb.numer == tb.denom) return ns;
+    return ns / tb.numer * tb.denom + ns % tb.numer * tb.denom / tb.numer;
+}
+enum { kMPPreserveTimerIDMask = 1, kMPTimeIsDeltaMask = 2, kMPTimeIsDurationMask = 4 };
+typedef struct mptimer { u32 magic; struct mptimer *next; void *target; void *p[3]; u64 due; int armed, preserve; } mptimer_t;
+static sync_t g_tsync;
+static int g_tsync_ok, g_tthread;
+static mptimer_t *g_timers;
+static void t_lock(void) {
+    static volatile int once, ready;
+    if (!__atomic_exchange_n(&once, 1, __ATOMIC_SEQ_CST)) { sync_init(&g_tsync); __atomic_store_n(&ready, 1, __ATOMIC_RELEASE); g_tsync_ok = 1; }
+    else while (!__atomic_load_n(&ready, __ATOMIC_ACQUIRE)) { }
+    pthread_mutex_lock(g_tsync.m);
+}
+static void t_unlock(void) { pthread_mutex_unlock(g_tsync.m); }
+static mptimer_t *tm_of(void *id) { return id_ok(id, MAGIC_M) ? id : 0; }
+static void deliver(void *target, void *const p[3]) {
+    switch (kind_of(target)) {
+    case kOpaqueQueueID: MPNotifyQueue(target, p[0], p[1], p[2]); break;
+    case kOpaqueSemaphoreID: MPSignalSemaphore(target); break;
+    case kOpaqueEventID: MPSetEvent(target, (u32)(uintptr_t)p[0]); break;
+    case kOpaqueNotificationID: MPCauseNotification(target); break;
+    }
+}
+static void timer_free_locked(mptimer_t *t) {
+    for (mptimer_t **pp = &g_timers; *pp; pp = &(*pp)->next) if (*pp == t) { *pp = t->next; break; }
+    id_del(t);
+    t->magic = 0;
+    free(t);
+}
+static void *timer_thread(void *arg) {
+    (void)arg;
+    t_lock();
+    for (;;) {
+        u64 now = abs_to_ns(mach_absolute_time()), next = ~0ULL;
+        for (mptimer_t *t = g_timers, *nx; t; t = nx) {
+            nx = t->next;
+            if (!t->armed) continue;
+            if (t->due <= now) {
+                void *target = t->target, *p[3] = {t->p[0], t->p[1], t->p[2]};
+                t->armed = 0;
+                if (!t->preserve) timer_free_locked(t);
+                t_unlock();
+                if (target) deliver(target, p);
+                t_lock();
+                nx = g_timers;                                                   /* a lista pode ter mudado */
+                now = abs_to_ns(mach_absolute_time());
+                next = ~0ULL;
+                continue;
+            }
+            if (t->due < next) next = t->due;
+        }
+        if (next == ~0ULL) { pthread_cond_wait(g_tsync.c, g_tsync.m); continue; }
+        u64 d = next - now;
+        struct { long sec, nsec; } ts = {(long)(d / 1000000000ULL), (long)(d % 1000000000ULL)};
+        pthread_cond_timedwait_relative_np(g_tsync.c, g_tsync.m, &ts);
+    }
+    return 0;
+}
+OSStatus MPCreateTimer(void **timerID) {
+    if (!timerID) return paramErr;
+    mptimer_t *t = calloc(1, sizeof *t);
+    if (!t) return kMPInsufficientResourcesErr;
+    t->magic = MAGIC_M;
+    if (id_add(t)) { free(t); return kMPInsufficientResourcesErr; }
+    t_lock();
+    t->next = g_timers; g_timers = t;
+    if (!g_tthread) {
+        unsigned long th;
+        if (!pthread_create(&th, 0, timer_thread, 0)) { pthread_detach(th); g_tthread = 1; }
+    }
+    int ok = g_tthread;
+    t_unlock();
+    if (!ok) { t_lock(); timer_free_locked(t); t_unlock(); return kMPInsufficientResourcesErr; }
+    *timerID = t;
+    return noErr;
+}
+OSStatus MPDeleteTimer(void *timerID) {
+    t_lock();
+    mptimer_t *t = tm_of(timerID);
+    if (t) timer_free_locked(t);
+    t_unlock();
+    return t ? noErr : kMPInvalidIDErr;
+}
+OSStatus MPSetTimerNotify(void *timerID, void *anID, void *p1, void *p2, void *p3) {
+    if (anID && kind_of(anID) == kOpaqueAnyID) return kMPInvalidIDErr;
+    t_lock();
+    mptimer_t *t = tm_of(timerID);
+    if (t) { t->target = anID; t->p[0] = p1; t->p[1] = p2; t->p[2] = p3; }
+    t_unlock();
+    return t ? noErr : kMPInvalidIDErr;
+}
+/* prazo em ns do relógio de mach_absolute_time; Duration: positivo em ms, negativo em µs */
+static u64 due_of(const AbsoluteTime *when, u32 options) {
+    u64 now = abs_to_ns(mach_absolute_time());
+    if (options & kMPTimeIsDurationMask) {
+        i32 d = *(const i32 *)when;
+        if (d == 0x7FFFFFFF) return ~0ULL - 1;
+        u64 ns = d >= 0 ? (u64)d * 1000000ULL : (u64)(-(i64)d) * 1000ULL;
+        return now + ns;
+    }
+    if (options & kMPTimeIsDeltaMask) return now + abs_to_ns(*when);
+    return abs_to_ns(*when);
+}
+OSStatus MPArmTimer(void *timerID, AbsoluteTime *expirationTime, u32 options) {
+    if (!expirationTime) return paramErr;
+    t_lock();
+    mptimer_t *t = tm_of(timerID);
+    if (t) {
+        t->due = due_of(expirationTime, options);
+        t->preserve = (options & kMPPreserveTimerIDMask) != 0;
+        t->armed = 1;
+        pthread_cond_broadcast(g_tsync.c);
+    }
+    t_unlock();
+    return t ? noErr : kMPInvalidIDErr;
+}
+/* já disparado (ou nunca armado): kMPTimeoutErr */
+OSStatus MPCancelTimer(void *timerID, AbsoluteTime *timeRemaining) {
+    t_lock();
+    mptimer_t *t = tm_of(timerID);
+    OSStatus r = kMPInvalidIDErr;
+    if (t) {
+        u64 now = abs_to_ns(mach_absolute_time());
+        if (t->armed) {
+            if (timeRemaining) *timeRemaining = t->due > now ? ns_to_abs(t->due - now) : 0;
+            t->armed = 0;
+            r = noErr;
+        } else {
+            if (timeRemaining) *timeRemaining = 0;
+            r = kMPTimeoutErr;
+        }
+    }
+    t_unlock();
+    return r;
+}
+OSStatus MPDelayUntil(AbsoluteTime *expirationTime) {
+    if (!expirationTime) return paramErr;
+    mach_wait_until(*expirationTime);
+    return noErr;
+}
+
+/* ================================================================ tarefas: tipo, enumeração, exceções, estado */
+OSStatus MPSetTaskType(void *task, u32 taskType) {
+    task_t *t = task == MPCurrentTaskID() ? task : t_of(task);
+    if (!t) return kMPInvalidIDErr;
+    t->type = taskType;
+    return noErr;
+}
+/* percorre as tarefas vivas do processo; *taskID = 0 começa, kMPInvalidIDErr depois da última */
+OSStatus MPGetNextTaskID(void *owningProcessID, void **taskID) {
+    (void)owningProcessID;
+    if (!taskID) return paramErr;
+    (void)MPCurrentTaskID();                                                     /* registra a tarefa principal */
+    ids_lock();
+    int seen = *taskID == 0;
+    void *found = 0;
+    for (int i = 0; i < g_nids && !found; i++) {
+        void *p = g_ids[i];
+        if (*(u32 *)p != MAGIC_T) continue;
+        if (seen) found = p;
+        else if (p == *taskID) seen = 1;
+    }
+    pthread_mutex_unlock(g_idlock);
+    if (!found) return kMPInvalidIDErr;
+    *taskID = found;
+    return noErr;
+}
+OSStatus MPSetExceptionHandler(void *task, void *exceptionQ) {
+    task_t *t = task == MPCurrentTaskID() ? task : t_of(task);
+    if (!t) return kMPInvalidIDErr;
+    if (exceptionQ && !q_of(exceptionQ)) return kMPInvalidIDErr;
+    t->exc_queue = exceptionQ;
+    return noErr;
+}
+/* a exceção vai como mensagem (tarefa, tipo, 0) para a fila de exceções. O mOS não suspende a pthread alvo de
+ * fora: a tarefa segue rodando e a exceção fica pendente até MPDisposeTaskException. Sem fila, a tarefa é
+ * encerrada com kMPTaskAbortedErr, que é o destino de uma exceção não tratada. */
+OSStatus MPThrowException(void *task, u32 kind) {
+    task_t *t = task == MPCurrentTaskID() ? task : t_of(task);
+    if (!t) return kMPInvalidIDErr;
+    if (t->exc_pending) return kMPInsufficientResourcesErr;                       /* já há uma pendente */
+    if (!t->exc_queue || !q_of(t->exc_queue)) return t == &g_main_task ? paramErr : MPTerminateTask(t, kMPTaskAbortedErr);
+    t->exc_pending = 1;
+    return MPNotifyQueue(t->exc_queue, t, (void *)(uintptr_t)kind, 0);
+}
+OSStatus MPDisposeTaskException(void *task, u32 action) {
+    task_t *t = task == MPCurrentTaskID() ? task : t_of(task);
+    if (!t) return kMPInvalidIDErr;
+    if (!t->exc_pending) return kMPInvalidIDErr;                                  /* nenhuma exceção para resolver */
+    t->exc_pending = 0;
+    if (action & 1 /* kMPTaskPropagateMask */ && t != &g_main_task) return MPTerminateTask(t, kMPTaskAbortedErr);
+    return noErr;                                                                /* passo a passo não existe: só retoma */
+}
+typedef struct {
+    u32 version, name, queueName;
+    u16 runState, lastCPU;
+    u32 weight;
+    void *processID;
+    AbsoluteTime cpuTime, schedTime, creationTime;
+    unsigned long codePageFaults, dataPageFaults, preemptions;
+    void *cpuID, *blockedObject, *spaceID;
+    void *stackBase, *stackLimit, *stackCurr;
+} MPTaskInfo;
+void *pthread_get_stackaddr_np(unsigned long t);
+size_t pthread_get_stacksize_np(unsigned long t);
+/* só kMPTaskStateTaskInfo tem sentido aqui; registradores de outra tarefa não são expostos pelo mOS (unimpErr) */
+OSStatus MPExtractTaskState(void *task, u32 kind, void *info) {
+    task_t *t = task == MPCurrentTaskID() ? task : t_of(task);
+    if (!t) return kMPInvalidIDErr;
+    if (!info) return paramErr;
+    if (kind != 5 /* kMPTaskStateTaskInfo */) return kind <= 4 ? -4 /* unimpErr */ : paramErr;
+    MPTaskInfo *mi = info;
+    if (mi->version < 3) return paramErr;
+    memset(mi, 0, sizeof *mi);
+    mi->version = 3;
+    mi->name = t->type;
+    mi->runState = t == MPCurrentTaskID() ? 2 : 1;                                /* kMPTaskRunning / kMPTaskReady */
+    mi->weight = t->weight;
+    mi->creationTime = t->created;
+    unsigned long th = t == &g_main_task ? pthread_self() : t->thread;
+    if (th) {
+        char *top = pthread_get_stackaddr_np(th);
+        size_t sz = pthread_get_stacksize_np(th);
+        mi->stackLimit = top;
+        mi->stackBase = top - sz;
+        if (t == MPCurrentTaskID()) { char here; mi->stackCurr = &here; }
+    }
+    return noErr;
+}
+OSStatus MPSetTaskState(void *task, u32 kind, void *info) {
+    task_t *t = task == MPCurrentTaskID() ? task : t_of(task);
+    if (!t) return kMPInvalidIDErr;
+    if (!info) return paramErr;
+    return kind <= 4 ? -4 /* unimpErr: o mOS não escreve registradores de outra tarefa */ : paramErr;
+}
+static void *g_dbg_queue;
+OSStatus MPRegisterDebugger(void *queue, u32 level) {
+    (void)level;
+    if (!q_of(queue)) return kMPInvalidIDErr;
+    g_dbg_queue = queue;
+    return noErr;
+}
+OSStatus MPUnregisterDebugger(void *queue) {
+    if (!queue || queue != g_dbg_queue) return kMPInvalidIDErr;
+    g_dbg_queue = 0;
+    return noErr;
+}
+
+/* ================================================================ chamada remota: roda na thread principal e espera */
+typedef void *(*MPRemoteProcedure)(void *parameter);
+int pthread_main_np(void);
+void dispatch_sync_f(void *queue, void *ctx, void (*fn)(void *));
+extern u8 _dispatch_main_q[];
+typedef struct { MPRemoteProcedure proc; void *param, *result; } rcall_t;
+static void rcall_tramp(void *c) { rcall_t *r = c; r->result = r->proc(r->param); }
+void *MPRemoteCall(MPRemoteProcedure remoteProc, void *parameter, u8 context) {
+    (void)context;                                                               /* todo contexto cai na thread principal */
+    if (!remoteProc) return 0;
+    if (pthread_main_np()) return remoteProc(parameter);
+    rcall_t r = {remoteProc, parameter, 0};
+    dispatch_sync_f(_dispatch_main_q, &r, rcall_tramp);
+    return r.result;
+}
+void *MPRemoteCallCFM(MPRemoteProcedure remoteProc, void *parameter, u8 context) { return MPRemoteCall(remoteProc, parameter, context); }
+
+/* ================================================================ memória e versão */
+size_t malloc_size(const void *p);
+unsigned long MPGetAllocatedBlockSize(void *object) {
+    if (!object) return 0;
+    u8 *raw = ((void **)object)[-1];
+    size_t total = malloc_size(raw);
+    size_t off = (size_t)((u8 *)object - raw);
+    return total > off ? total - off : 0;
+}
+/* versão 2.3.1.1 (MPLibrary_MajorVersion...) */
+void _MPLibraryVersion(const char **versionCString, u32 *major, u32 *minor, u32 *release, u32 *revision) {
+    if (versionCString) *versionCString = "MPLibrary 2.3.1d1";
+    if (major) *major = 2;
+    if (minor) *minor = 3;
+    if (release) *release = 1;
+    if (revision) *revision = 1;
+}
+u8 _MPLibraryIsCompatible(const char *versionCString, u32 major, u32 minor, u32 release, u32 revision) {
+    (void)versionCString; (void)revision;
+    if (major != 2) return 0;
+    if (minor != 3) return minor < 3;
+    return release <= 1;
+}

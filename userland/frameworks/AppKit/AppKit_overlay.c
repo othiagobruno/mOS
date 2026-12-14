@@ -40,3 +40,34 @@ __attribute__((swiftcall)) void ak_effect_show(double px, double py, double w, d
     NSShowAnimationEffect(effect, (ak_point){px, py}, (ak_size){w, h}, 0, 0, 0);
     if (fn) fn(ctx);
 }
+
+/* Arquivamento dos valores NSSecureCoding dos atributos do AppKit (AttributeScopes.AppKitAttributes, AppKit_Modern.swift):
+ * NSKeyedArchiver/NSKeyedUnarchiver do libSystem (foundation_more.c), chamados pelo objc_msgSend porque o módulo
+ * Foundation do overlay não declara o NSKeyedArchiver. Os dois devolvem o objeto sem posse (+0), como os métodos de classe. */
+void *objc_getClass(const char *name);
+void *sel_registerName(const char *name);
+void objc_msgSend(void);
+
+void *mos_ak_arquivar(void *obj) {
+    void *err = 0;
+    if (!obj) return 0;
+    void *cls = objc_getClass("NSKeyedArchiver");
+    if (!cls) return 0;
+    return ((void *(*)(void *, void *, void *, signed char, void **))objc_msgSend)(
+        cls, sel_registerName("archivedDataWithRootObject:requiringSecureCoding:error:"), obj, 1, &err);
+}
+
+void *mos_ak_desarquivar(void *data, void *of_class) {
+    void *err = 0;
+    if (!data || !of_class) return 0;
+    void *cls = objc_getClass("NSKeyedUnarchiver");
+    if (!cls) return 0;
+    return ((void *(*)(void *, void *, void *, void *, void **))objc_msgSend)(
+        cls, sel_registerName("unarchivedObjectOfClass:fromData:error:"), of_class, data, &err);
+}
+
+/* objetos associados (retain, não atômico): o NSToolbarItem.badge do Swift guarda o selo no próprio item */
+void objc_setAssociatedObject(void *obj, const void *key, void *value, unsigned long policy);
+void *objc_getAssociatedObject(void *obj, const void *key);
+void *mos_ak_assoc_get(void *obj, const void *key) { return obj ? objc_getAssociatedObject(obj, key) : 0; }
+void mos_ak_assoc_set(void *obj, const void *key, void *value) { if (obj) objc_setAssociatedObject(obj, key, value, 1); }

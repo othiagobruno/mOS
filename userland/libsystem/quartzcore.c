@@ -96,7 +96,7 @@ u8 CATransform3DIsIdentity(T3 t) { return !memcmp(&t, &CATransform3DIdentity, si
 u8 CATransform3DEqualToTransform(T3 a, T3 b) { return !memcmp(&a, &b, sizeof a); }
 typedef struct { double a, b, c, d, tx, ty; } AT;
 T3 CATransform3DMakeAffineTransform(AT a) { T3 t = CATransform3DIdentity; t.m[0] = a.a; t.m[1] = a.b; t.m[4] = a.c; t.m[5] = a.d; t.m[12] = a.tx; t.m[13] = a.ty; return t; }
-u8 CATransform3DIsAffine(T3 t) { return t.m[2] == 0 && t.m[3] == 0 && t.m[6] == 0 && t.m[7] == 0 && t.m[8] == 0 && t.m[9] == 0 && t.m[11] == 0 && t.m[14] == 0 && t.m[15] == 1; }
+u8 CATransform3DIsAffine(T3 t) { return t.m[2] == 0 && t.m[3] == 0 && t.m[6] == 0 && t.m[7] == 0 && t.m[8] == 0 && t.m[9] == 0 && t.m[10] == 1 && t.m[11] == 0 && t.m[14] == 0 && t.m[15] == 1; }   /* m33 = 1 também (medido no macOS) */
 AT CATransform3DGetAffineTransform(T3 t) { AT a = {t.m[0], t.m[1], t.m[4], t.m[5], t.m[12], t.m[13]}; return a; }
 
 /* mach_absolute_time está em nanossegundos (timebase 1/1) */

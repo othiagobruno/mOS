@@ -1,6 +1,6 @@
 // mOS — cópia do IDView.swift do OpenSwiftUI (MIT). Única mudança: o conteúdo de um `.id(_:)` ganha por trás uma
-// sonda (_MOSScrollIDProbe, SwiftUI/Core/MOSScrollTargets.swift) que, dentro de um ScrollViewReader, anota o quadro
-// da view com aquele id para o ScrollViewProxy.scrollTo(_:anchor:) achar. Fora de um ScrollViewReader a sonda é vazia.
+// sonda (_MOSScrollIDProbe, SwiftUI/Core/MOSScrollTargets.swift) que anota o quadro da view com aquele id, no registro
+// global (MOSIDFrames) e, dentro de um ScrollViewReader, no dele, para o ScrollViewProxy.scrollTo(_:anchor:) achar.
 //
 //  IDView.swift
 //  OpenSwiftUICore

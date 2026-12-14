@@ -1401,7 +1401,7 @@ id_ SecPolicyCreateWithProperties(id_ type, id_ props) {
     return policy_new("x509", 0);
 }
 static struct { id_ p; char host[256]; } g_pol_host[32];   /* SecPolicySetValue: nome do servidor trocado */
-static int policy_kind(id_ p, char *host, size_t hn) {   /* -1 = não é política; 0 x509, 1 ssl, 2 sslc, 3 rev */
+static int policy_kind(id_ p, char *host, size_t hn) {   /* -1 = não é política; 0 x509, 1 ssl, 2 sslc, 3 rev, 4 oid Apple */
     int k0 = -1;
     for (int i = 0; p && i < 32; i++) if (g_pol_host[i].p == p) { k0 = i; break; }
     if (k0 >= 0 && host && hn) {
@@ -1416,18 +1416,47 @@ static int policy_kind(id_ p, char *host, size_t hn) {   /* -1 = não é políti
     if (host && hn) host[0] = 0;
     if (!s || memcmp(s, "mOS-policy:", 11)) return -1;
     s += 11;
+    /* "oid:<OID>:<nome>": política de um OID kSecPolicyApple* que exige as raízes da Apple (secpolicy_spi.c) */
+    if (!memcmp(s, "oid:", 4)) {
+        const char *c = s + 4;
+        while (*c && *c != ':') c++;
+        if (*c == ':' && host && hn) { size_t i = 0; for (c++; *c && i + 1 < hn; c++) host[i++] = *c; host[i] = 0; }
+        return 4;
+    }
     int k = !memcmp(s, "sslc:", 5) ? 2 : !memcmp(s, "ssl:", 4) ? 1 : !memcmp(s, "rev:", 4) ? 3 : 0;
     const char *c = s;
     while (*c && *c != ':') c++;
     if (*c == ':' && host) { size_t i = 0; for (c++; *c && i + 1 < hn; c++) host[i++] = *c; host[i] = 0; }
     return k;
 }
+/* ---- para secpolicy_spi.c: política de um OID (CFString) com o nome do servidor/serviço opcional */
+id_ cx_secpolicy_new_oid(id_ oid, id_ name) {
+    char b[400];
+    const char *o = oid ? utf8(oid) : 0, *h = name ? utf8(name) : 0;
+    if (!o || !*o) return 0;
+    int n = cx_snprintf(b, sizeof b, "mOS-policy:oid:%s:%s", o, h ? h : "");
+    return str_n(b, (u64)n);
+}
+int cx_secpolicy_kind(id_ p, char *host, size_t hn) { return policy_kind(p, host, hn); }
+/* o OID da política (+1): o da string para o tipo 4, a constante kSecPolicyApple* para os outros */
+id_ cx_secpolicy_copy_oid(id_ p) {
+    int k = policy_kind(p, 0, 0);
+    if (k < 0) return 0;
+    if (k != 4) return CFRetain(K_(k == 1 || k == 2 ? kSecPolicyAppleSSL : k == 3 ? kSecPolicyAppleRevocation : kSecPolicyAppleX509Basic));
+    const char *s = utf8(p) + 15, *e = s;                     /* depois de "mOS-policy:oid:" */
+    while (*e && *e != ':') e++;
+    return str_n(s, (u64)(e - s));
+}
 id_ SecPolicyCopyProperties(id_ policy) {
     id_ d = CFDictionaryCreateMutable(0, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
     char host[256];
     int k = policy_kind(policy, host, sizeof host);
-    CFDictionarySetValue(d, K_(kSecPolicyOid), k == 1 || k == 2 ? K_(kSecPolicyAppleSSL) : k == 3 ? K_(kSecPolicyAppleRevocation)
-                                                                                             : K_(kSecPolicyAppleX509Basic));
+    if (k == 4) {
+        id_ o = cx_secpolicy_copy_oid(policy);
+        if (o) { CFDictionarySetValue(d, K_(kSecPolicyOid), o); CFRelease(o); }
+    } else
+        CFDictionarySetValue(d, K_(kSecPolicyOid), k == 1 || k == 2 ? K_(kSecPolicyAppleSSL) : k == 3 ? K_(kSecPolicyAppleRevocation)
+                                                                                                 : K_(kSecPolicyAppleX509Basic));
     if (host[0]) { id_ h = str_n(host, strlen(host)); CFDictionarySetValue(d, K_(kSecPolicyName), h); CFRelease(h); }
     if (k == 2) CFDictionarySetValue(d, K_(kSecPolicyClient), (id_)kCFBooleanTrue);
     return d;
@@ -1479,7 +1508,8 @@ static void ts_apply_policies(tstate_t *st, id_ policies) {
         id_ p = n < 0 ? policies : CFArrayGetValueAtIndex(policies, i);
         char h[256];
         int k = policy_kind(p, h, sizeof h);
-        if (k == 1 || k == 2) {
+        if (st->policy == 4) continue;                       /* uma política presa às raízes da Apple decide */
+        if (k == 1 || k == 2 || k == 4) {
             st->policy = k;
             memcpy(st->host, h, sizeof h);
         }
@@ -1749,6 +1779,13 @@ static void trust_run(id_ trust, tstate_t *snap) {
     snap->msg[0] = 0;
     if (trust_verified(trust)) { snap->result = kSecTrustResultUnspecified; snap->xerr = 0; return; }
     if (n <= 0 || n > 10) { snap->result = kSecTrustResultInvalid; snap->xerr = X_PARSE; return; }
+    /* políticas kSecPolicyApple* (SecPolicyCreateApple*, secpolicy_spi.c) exigem uma cadeia até as raízes da Apple e
+     * marcadores de folha dela. O mOS não embute essas raízes (só as da Mozilla): nenhuma cadeia passa. */
+    if (snap->policy == 4) {
+        snap->xerr = X_UNTRUSTED_ROOT;
+        cx_snprintf(snap->msg, sizeof snap->msg, "a política exige as raízes da Apple, que o mOS não tem");
+        return;
+    }
     const u8 *ders[10]; u32 lens[10];
     for (long i = 0; i < n; i++) {
         id_ c = CFArrayGetValueAtIndex(trust, i);
@@ -2467,6 +2504,7 @@ id_ SecPolicyCreateWithOID(id_ oid) {
 OSStatus SecPolicyGetOID(id_ policy, cssm_data_t *oid) {
     int k = policy_kind(policy, 0, 0);
     if (k < 0 || !oid) return errSecParam;
+    if (k == 4) { oid->Length = 0; oid->Data = 0; return errSecUnimplemented; }   /* OIDs Apple novos: sem OID CDSA */
     const cssm_oid_t *o = k == 1 || k == 2 ? &CSSMOID_APPLE_TP_SSL : k == 3 ? &CSSMOID_APPLE_TP_REVOCATION_CRL : &CSSMOID_APPLE_X509_BASIC;
     oid->Length = o->Length;
     oid->Data = (u8 *)o->Data;

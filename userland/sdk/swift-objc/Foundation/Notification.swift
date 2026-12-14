@@ -34,6 +34,7 @@ public struct Notification: Hashable, Equatable, CustomStringConvertible {
 }
 
 extension Notification: _ObjectiveCBridgeable {
+    public static func _getObjectiveCType() -> Any.Type { NSNotification.self }
     @_semantics("convertToObjectiveC")
     public func _bridgeToObjectiveC() -> NSNotification {
         let info: NSDictionary? = userInfo.map { $0._bridgeToObjectiveC() }
@@ -69,6 +70,30 @@ public struct URLRequest: Hashable, Equatable, CustomStringConvertible {
     public var httpShouldHandleCookies = true
     /// o cliente HTTP do mOS não fala HTTP/3: a dica fica guardada e não muda a conexão
     public var assumesHTTP3Capable = false
+    public typealias NetworkServiceType = NSURLRequest.NetworkServiceType
+    public typealias Attribution = NSURLRequest.Attribution
+    // as dicas de rede abaixo ficam guardadas como no macOS; o cliente HTTP do mOS (nsurlsession.c) não tem
+    // celular, rede cara/restrita, DNSSEC nem pipelining, então elas não mudam a conexão
+    public var networkServiceType: NetworkServiceType = .default
+    public var allowsCellularAccess = true
+    public var allowsExpensiveNetworkAccess = true
+    public var allowsConstrainedNetworkAccess = true
+    @available(macOS 26.1, iOS 26.1, tvOS 26.1, watchOS 26.1, visionOS 26.1, *)
+    public var allowsUltraConstrainedNetworkAccess: Bool {
+        get { _allowsUltraConstrained }
+        set { _allowsUltraConstrained = newValue }
+    }
+    internal var _allowsUltraConstrained = true
+    public var attribution: Attribution = .developer
+    public var requiresDNSSECValidation = false
+    public var allowsPersistentDNS = false
+    @available(macOS 15.2, iOS 18.2, watchOS 11.2, tvOS 18.2, visionOS 2.2, *)
+    public var cookiePartitionIdentifier: String? {
+        get { _cookiePartitionIdentifier }
+        set { _cookiePartitionIdentifier = newValue }
+    }
+    internal var _cookiePartitionIdentifier: String?
+    public var httpShouldUsePipelining = false
 
     public init(url: URL, cachePolicy: CachePolicy = .useProtocolCachePolicy, timeoutInterval: Double = 60.0) {
         self.url = url
@@ -102,6 +127,7 @@ public struct URLRequest: Hashable, Equatable, CustomStringConvertible {
 }
 
 extension URLRequest: _ObjectiveCBridgeable {
+    public static func _getObjectiveCType() -> Any.Type { NSURLRequest.self }
     @_semantics("convertToObjectiveC")
     public func _bridgeToObjectiveC() -> NSURLRequest {
         let r = NSMutableURLRequest(url: (url ?? URL(fileURLWithPath: "/"))._bridgeToObjectiveC())
@@ -185,3 +211,11 @@ extension URLSessionWebSocketTask {
     }
 }
 
+
+extension NSURLRequest: _HasCustomAnyHashableRepresentation {
+    @nonobjc public func _toCustomAnyHashable() -> AnyHashable? { AnyHashable(URLRequest._unconditionallyBridgeFromObjectiveC(self)) }
+}
+
+extension NSNotification: _HasCustomAnyHashableRepresentation {
+    @nonobjc public func _toCustomAnyHashable() -> AnyHashable? { AnyHashable(Notification._unconditionallyBridgeFromObjectiveC(self)) }
+}

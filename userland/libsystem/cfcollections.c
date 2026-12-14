@@ -395,7 +395,8 @@ u64 CFGetTypeID(id o) {
     if (kind_of(o, "NSURL")) return TID_URL;
     if (kind_of(o, "NSNull")) return TID_NULL;
     if (kind_of(o, "NSUUID")) return TID_UUID;
-    if (kind_of(o, "NSColor")) return 0x2A2;           /* CGColor = NSColor do mOS (coregraphics.c) */
+    if (kind_of(o, "NSColor")) return 0x2A2;
+    if (kind_of(o, "NSFont")) return 0x4354464E;          /* CTFont = NSFont do mOS: o mesmo valor de CTFontGetTypeID() */           /* CGColor = NSColor do mOS (coregraphics.c) */
     if (cx_responds(object_getClass(o), sel_registerName("_cfTypeID"))) return MSG0(u64, o, "_cfTypeID");
     return 1;
 }

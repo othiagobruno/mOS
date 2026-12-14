@@ -201,6 +201,21 @@ void *CFRunLoopTimerCreateWithHandler(void *alloc, double fire, double interval,
     return CFRunLoopTimerCreate(alloc, fire, interval, flags, order, timer_from_block, &ctx);
 }
 unsigned char CFRunLoopContainsTimer(void *rl, void *t, void *mode) { (void)mode; return (unsigned char)contains(rl, t); }
+long CFRunLoopSourceGetOrder(void *s) { return s ? ((cf_obj_t *)s)->order : 0; }
+/* a hora do timer válido mais próximo do loop (todos os modos são um só aqui); 0 se não há timer */
+double CFRunLoopGetNextTimerFireDate(void *rl, void *mode) {
+    cf_obj_t *l = rl;
+    double next = 0;
+    (void)mode;
+    if (!l) return 0;
+    lk();
+    for (int i = 0; i < l->nitems; i++) {
+        cf_obj_t *t = l->items[i];
+        if (t->type == T_TIMER && t->valid && (next == 0 || t->fire < next)) next = t->fire;
+    }
+    ulk();
+    return next;
+}
 
 /* ---- observadores */
 void *CFRunLoopObserverCreate(void *alloc, unsigned long activities, unsigned char repeats, long order,

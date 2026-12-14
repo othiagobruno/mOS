@@ -365,9 +365,12 @@ short GetResFileAttrs(ResFileRefNum ref) { rfile_t *f = file_of(ref); g_err = f 
 void SetResFileAttrs(ResFileRefNum ref, short a) { rfile_t *f = file_of(ref); if (!f) { g_err = resFNotFound; return; } f->fattr = (u16)a; f->dirty = 1; g_err = noErr; }
 
 /* ---- busca */
+static int g_tmpload = -1;                                                       /* LMSetTmpResLoad: vale para uma carga só */
 static Handle load(res_t *r) {
+    int ld = g_tmpload >= 0 ? g_tmpload : g_load;
+    g_tmpload = -1;
     if (r->h) return r->h;
-    if (!g_load) {                                                               /* SetResLoad(false): handle vazio */
+    if (!ld) {                                                                   /* SetResLoad(false): handle vazio */
         r->h = NewHandle(0);
         return r->h;
     }
@@ -591,5 +594,81 @@ Handle GetNextFOND(Handle fond) {
     for (short i = 1; i <= n; i++)
         if (GetIndResource(FOND, i) == fond) return i < n ? GetIndResource(FOND, (short)(i + 1)) : 0;
     g_err = resNotFound;
+    return 0;
+}
+
+/* ---- variáveis de baixa memória do Resource Manager (LowMem.h): as do próprio processo */
+static short g_sysmap;                                                           /* não há arquivo de recursos do sistema */
+short LMGetResErr(void) { return g_err; }
+void LMSetResErr(short value) { g_err = value; }
+u8 LMGetResLoad(void) { return (u8)g_load; }
+void LMSetResLoad(u8 value) { g_load = value != 0; }
+u8 LMGetTmpResLoad(void) { return (u8)(g_tmpload >= 0 ? g_tmpload : g_load); }
+void LMSetTmpResLoad(u8 value) { g_tmpload = value != 0; }
+short LMGetSysMap(void) { return g_sysmap; }
+void LMSetSysMap(short value) { g_sysmap = value; }
+
+/* ---- rotina de erro (ResErrProc): no Mac OS X é um ponteiro de função comum */
+typedef void (*ResErrProcPtr)(OSErr thErr);
+ResErrProcPtr NewResErrUPP(ResErrProcPtr r) { return r; }
+void DisposeResErrUPP(ResErrProcPtr u) { (void)u; }
+void InvokeResErrUPP(OSErr thErr, ResErrProcPtr u) { if (u) u(thErr); }
+
+/* ---- leitura e gravação de um trecho, sem carregar o recurso inteiro */
+enum { resourceInMemory = -188, writingPastEnd = -189, inputOutOfBounds = -190 };
+static res_t *res_any(Handle h, rfile_t **owner) {
+    res_t *r = res_of(h, owner);
+    if (r) return r;
+    for (rfile_t *f = g_detached; f; f = f->next)
+        for (int i = 0; i < f->n; i++) if (f->res[i].h == h) { if (owner) *owner = f; return &f->res[i]; }
+    return 0;
+}
+void ReadPartialResource(Handle h, long offset, void *buffer, long count) {
+    res_t *r = res_any(h, 0);
+    if (!r) { g_err = resNotFound; return; }
+    if (offset < 0 || count < 0 || (!buffer && count)) { g_err = paramErr; return; }
+    long hn = r->h ? GetHandleSize(r->h) : 0;
+    int mem = r->h && hn > 0 && (r->changed || hn == (long)r->len);
+    long len = mem ? hn : (long)r->len;
+    if (offset + count > len) { g_err = inputOutOfBounds; return; }
+    if (count) memcpy(buffer, (mem ? (const u8 *)*r->h : r->data) + offset, (size_t)count);
+    g_err = mem ? resourceInMemory : noErr;                                     /* aviso: veio da cópia na memória */
+}
+void WritePartialResource(Handle h, long offset, const void *buffer, long count) {
+    rfile_t *f;
+    res_t *r = res_any(h, &f);
+    if (!r) { g_err = resNotFound; return; }
+    if (offset < 0 || count < 0 || (!buffer && count)) { g_err = paramErr; return; }
+    if (!f->writable) { g_err = wrPermErr; return; }
+    if (offset + count > (long)r->len) { g_err = writingPastEnd; return; }   /* o tamanho muda com SetResourceSize */
+    if (count) memcpy(r->data + offset, buffer, (size_t)count);
+    if (r->h && GetHandleSize(r->h) == (long)r->len && count) memcpy(*r->h + offset, buffer, (size_t)count);
+    if (r->h && GetHandleSize(r->h) != (long)r->len && !r->changed) { DisposeHandle(r->h); r->h = 0; }   /* handle vazio: grava dos bytes */
+    f->dirty = 1;
+    g_err = save(f);
+}
+
+/* ---- arquivo "órfão": aberto fora da cadeia (não entra na busca do GetResource) */
+OSErr FSOpenOrphanResFile(const FSRef *ref, i8 permission, ResFileRefNum *refNum) {
+    ResFileRefNum r = -1;
+    rfile_t *was = g_cur;
+    OSErr e = open_res(ref, 1, permission, &r);
+    if (!e) { DetachResourceFile(r); g_cur = was && file_of(was->ref) ? was : g_cur; }
+    if (refNum) *refNum = e ? -1 : r;
+    return g_err = e;
+}
+u8 FSResourceFileAlreadyOpen(const FSRef *resourceFileRef, u8 *inChain, ResFileRefNum *refNum) {
+    char path[1024];
+    if (inChain) *inChain = 0;
+    if (refNum) *refNum = 0;
+    if (!resourceFileRef || FSRefMakePath(resourceFileRef, (u8 *)path, sizeof path)) { g_err = paramErr; return 0; }
+    g_err = noErr;
+    for (int pass = 0; pass < 2; pass++)
+        for (rfile_t *f = pass ? g_detached : g_top; f; f = f->next)
+            if (f->rsrc_fork && !strcmp(f->path, path)) {
+                if (inChain) *inChain = pass == 0;
+                if (refNum) *refNum = f->ref;
+                return 1;
+            }
     return 0;
 }

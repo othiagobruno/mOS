@@ -1,7 +1,7 @@
 /*
  * VideoToolbox que o OpenBot importa além das sessões que já devolvem erro.
- * Codificar e decodificar H.264/HEVC continua sem codec (o Create em vscode_media.c
- * devolve -12908). Copiar um CVPixelBuffer para outro, no mesmo formato e tamanho, é real.
+ * Codificar e decodificar H.264 fica em vscode_media.c (HEVC devolve -12908). A sessão de rotação de pixels está
+ * aqui; a de transferência de pixels (escala e conversão de formato), em vt_sessoes.c.
  * Não há plugin profissional: o registro não instala encoder nenhum.
  */
 #include "foundation.h"
@@ -71,17 +71,7 @@ void VTRegisterProfessionalVideoWorkflowVideoEncoders(void) {}
 /* Os plug-ins profissionais (ProRes RAW e afins) vêm de pacotes da Apple que o mOS não tem: não há o que registrar. */
 void VTRegisterProfessionalVideoWorkflowVideoDecoders(void) {}
 
-typedef struct { int live; } vtpx_t;
-int VTPixelTransferSessionCreate(void *a, void **out) {
-    (void)a;
-    if (!out) return kVTPropertyNotSupportedErr;
-    vtpx_t *s = malloc(sizeof *s);
-    if (!s) return -108;
-    s->live = 1;
-    *out = s;
-    return 0;
-}
-void VTPixelTransferSessionInvalidate(void *s) { if (s) ((vtpx_t *)s)->live = 0; }
+/* VTPixelTransferSession (escala, formato e propriedades): vt_sessoes.c */
 
 int CVPixelBufferLockBaseAddress(void *p, u64 flags);
 int CVPixelBufferUnlockBaseAddress(void *p, u64 flags);
@@ -90,27 +80,6 @@ u64 CVPixelBufferGetBytesPerRow(void *p);
 u64 CVPixelBufferGetWidth(void *p);
 u64 CVPixelBufferGetHeight(void *p);
 u32 CVPixelBufferGetPixelFormatType(void *p);
-
-int VTPixelTransferSessionTransferImage(void *s, void *src, void *dst) {
-    vtpx_t *x = s;
-    if (!x || !x->live || !src || !dst) return kVTPropertyNotSupportedErr;
-    if (CVPixelBufferGetPixelFormatType(src) != CVPixelBufferGetPixelFormatType(dst)) return kVTPropertyNotSupportedErr;
-    u64 w = CVPixelBufferGetWidth(src), h = CVPixelBufferGetHeight(src);
-    if (!w || w != CVPixelBufferGetWidth(dst) || h != CVPixelBufferGetHeight(dst)) return kVTPropertyNotSupportedErr;
-    if (CVPixelBufferLockBaseAddress(src, 1) || CVPixelBufferLockBaseAddress(dst, 0)) return kVTPropertyNotSupportedErr;
-    u8 *from = CVPixelBufferGetBaseAddress(src);
-    u8 *to = CVPixelBufferGetBaseAddress(dst);
-    u64 sb = CVPixelBufferGetBytesPerRow(src), db = CVPixelBufferGetBytesPerRow(dst);
-    int rc = 0;
-    if (!from || !to || sb < w * 4 || db < w * 4) rc = kVTPropertyNotSupportedErr;
-    else {
-        u64 row = w * 4;
-        for (u64 r = 0; r < h; r++) memcpy(to + r * db, from + r * sb, (size_t)row);
-    }
-    CVPixelBufferUnlockBaseAddress(src, 1);
-    CVPixelBufferUnlockBaseAddress(dst, 0);
-    return rc;
-}
 
 /* ---- lacunas do corpus: perfis H.264, chaves de decodificação e a lista de codificadores */
 CFCONST(kVTProfileLevel_H264_Baseline_4_0, "H264_Baseline_4_0") CFCONST(kVTProfileLevel_H264_Baseline_4_2, "H264_Baseline_4_2")
@@ -192,6 +161,22 @@ int cx_vt_rot_property(void *s, id key, id val, int *rc) {
     else *rc = kVTPropertyNotSupportedErr;
     return 1;
 }
+/* VTSessionCopyProperty de uma sessão de rotação (vt_sessoes.c chama): 1 = era sessão de rotação */
+id objc_retain(id o);
+extern const void *kCFBooleanTrue, *kCFBooleanFalse;
+int cx_vt_rot_copy(void *s, id key, void **out, int *rc) {
+    vtrot_t *r = s;
+    if (!r || r->magic != ROT_MAGIC) return 0;
+    const char *k = key ? cx_cstr(key) : "";
+    static const char *names[4] = {"Rotation_0", "Rotation_CW90", "Rotation_180", "Rotation_CCW90"};
+    *rc = 0;
+    if (!strcmp(k, "Rotation")) *out = objc_retain(cx_str(names[r->quarter & 3]));
+    else if (!strcmp(k, "FlipHorizontalOrientation")) *out = (void *)(r->fliph ? kCFBooleanTrue : kCFBooleanFalse);
+    else if (!strcmp(k, "FlipVerticalOrientation")) *out = (void *)(r->flipv ? kCFBooleanTrue : kCFBooleanFalse);
+    else { *out = 0; *rc = kVTPropertyNotSupportedErr; }
+    return 1;
+}
+int cx_vt_is_rot(void *s) { vtrot_t *r = s; return r && !((u64)r & 7) && r->magic == ROT_MAGIC && r->live; }
 int VTPixelRotationSessionRotateImage(void *s, void *src, void *dst) {
     vtrot_t *r = s;
     if (!r || r->magic != ROT_MAGIC || !r->live || !src || !dst) return kVTPropertyNotSupportedErr;

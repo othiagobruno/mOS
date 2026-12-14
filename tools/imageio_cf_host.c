@@ -157,6 +157,7 @@ void *CGImageSourceCopyTypeIdentifiers(void);
 u64 CGImageSourceGetTypeID(void);
 const void *CGImageSourceGetTypeWithData(void *, void *, bool *);
 int CGImageSourceSetAllowableTypes(void *);
+extern const void *kCGImageSourceAllowableTypes;
 extern const void *kCGImagePropertyPixelWidth, *kCGImagePropertyPixelHeight, *kCGImagePropertyHasAlpha, *kCGImagePropertyOrientation,
     *kCGImagePropertyGIFDictionary, *kCGImagePropertyGIFDelayTime, *kCGImagePropertyGIFLoopCount, *kCGImagePropertyDPIWidth,
     *kCGImageDestinationLossyCompressionQuality, *kCGImageSourceCreateThumbnailFromImageAlways, *kCGImageSourceThumbnailMaxPixelSize,
@@ -317,11 +318,12 @@ int main(void) {
         const void *ty = CGImageSourceGetTypeWithData(data, 0, &comp);
         CHECK(ty && !strcmp(cx_cstr((id)ty), "public.jpeg") && comp, "GetTypeWithData: public.jpeg, completo");
         CHECK(!CGImageSourceGetTypeWithData(CFDataCreate(0, (const u8 *)"ab", 2), 0, &comp) && !comp, "2 bytes: sem tipo, incompleto");
+        /* lista da fonte (kCGImageSourceAllowableTypes); a do processo vale até o fim, então fica no fim do teste */
         const void *only_png[] = {S("public.png")};
-        CHECK(CGImageSourceSetAllowableTypes(CFArrayCreate(0, only_png, 1, 0)) == 0, "SetAllowableTypes(png)");
-        CHECK(CGImageSourceGetCount(CGImageSourceCreateWithData(data, 0)) == 0, "JPEG fora da lista não decodifica");
-        CGImageSourceSetAllowableTypes(0);
-        CHECK(CGImageSourceGetCount(CGImageSourceCreateWithData(data, 0)) == 1, "lista NULL: aceita de novo");
+        void *ao = mkdict();
+        CFDictionarySetValue(ao, kCGImageSourceAllowableTypes, CFArrayCreate(0, only_png, 1, 0));
+        CHECK(CGImageSourceGetCount(CGImageSourceCreateWithData(data, ao)) == 0, "JPEG fora da lista da fonte não decodifica");
+        CHECK(CGImageSourceGetCount(CGImageSourceCreateWithData(data, 0)) == 1, "sem lista: decodifica");
     }
 
     /* 4. TIFF por URL, duas páginas, LZW pedido em {TIFF} */
@@ -441,6 +443,15 @@ int main(void) {
         char fn[64];
         snprintf(fn, sizeof fn, "/tmp/mariana-meta%d.bin", f);
         FILE *fo = fopen(fn, "wb"); fwrite(((data_t *)od)->b, 1, (size_t)((data_t *)od)->n, fo); fclose(fo);
+    }
+    /* lista do processo: NULL é paramErr; só a primeira chamada vale, depois não muda mais */
+    {
+        const void *only_png[] = {S("public.png")}, *only_jpeg[] = {S("public.jpeg")};
+        CHECK(CGImageSourceSetAllowableTypes(0) == -50, "SetAllowableTypes(NULL): paramErr");
+        CHECK(CGImageSourceSetAllowableTypes(CFArrayCreate(0, only_png, 1, 0)) == 0, "SetAllowableTypes(png)");
+        CHECK(CGImageSourceGetCount(CGImageSourceCreateWithData(data, 0)) == 0, "JPEG fora da lista do processo não decodifica");
+        CGImageSourceSetAllowableTypes(CFArrayCreate(0, only_jpeg, 1, 0));
+        CHECK(CGImageSourceGetCount(CGImageSourceCreateWithData(data, 0)) == 0, "a segunda chamada não troca a lista");
     }
     printf("imageio_cf_host: %s (%d falhas)\n", fails ? "FALHOU" : "ok", fails);
     return fails != 0;

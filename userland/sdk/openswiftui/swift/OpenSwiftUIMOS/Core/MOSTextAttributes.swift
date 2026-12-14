@@ -13,6 +13,7 @@ package import OpenCoreGraphicsShims
 #if canImport(CoreText)
 package import CoreText   // mesmo nível de acesso dos outros arquivos do OpenSwiftUICore
 #endif
+import MOSBridge
 
 /// Opções de desenho (o NSString.DrawingOptions do UIFoundation). O mOS sempre faz o layout completo
 /// a partir da origem do retângulo; as opções ficam pela compatibilidade de código com o caminho Darwin.
@@ -59,6 +60,27 @@ enum MOSTextAttributes {
             return (Double(c.red), Double(c.green), Double(c.blue), Double(c.alpha))
         }
         #endif
+        // NDColor do shim quando este arquivo é compilado sem vê-lo (variante com interop ObjC: o shim entra pelo
+        // modo de conversão do OpenSwiftUICore e este arquivo pelo do -mos): os quatro componentes por reflexão
+        var comp: [String: Double] = [:]
+        for child in Mirror(reflecting: value).children {
+            guard let label = child.label else { continue }
+            switch child.value {
+            case let d as Double: comp[label] = d
+            case let d as CGFloat: comp[label] = Double(d)
+            case let d as Float: comp[label] = Double(d)
+            default: break
+            }
+        }
+        if let r = comp["red"], let g = comp["green"], let b = comp["blue"], let a = comp["alpha"] ?? comp["opacity"] {
+            return (r, g, b, a)
+        }
+        // cor da plataforma (o NSColor do AppKit do mOS)
+        var v = [Double](repeating: 0, count: 4)
+        let object = value as AnyObject
+        if mos_color_rgba(Unmanaged.passUnretained(object).toOpaque(), &v) != 0 {
+            return (v[0], v[1], v[2], v[3])
+        }
         return nil
     }
 

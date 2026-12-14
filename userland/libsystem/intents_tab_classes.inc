@@ -1,0 +1,1062 @@
+/* Intents: classes públicas do SDK — gerado das assinaturas do SDK (nomes, tipos e nomes de parâmetro). Não edite à mão: o gerador
+ * fica descrito no cabeçalho de intents_classes.c. */
+cx_class_t INAccountTypeResolutionResult_c __asm__("OBJC_CLASS_$_INAccountTypeResolutionResult"), INAccountTypeResolutionResult_m __asm__("OBJC_METACLASS_$_INAccountTypeResolutionResult");
+cx_class_t INActivateCarSignalIntent_c __asm__("OBJC_CLASS_$_INActivateCarSignalIntent"), INActivateCarSignalIntent_m __asm__("OBJC_METACLASS_$_INActivateCarSignalIntent");
+cx_class_t INActivateCarSignalIntentResponse_c __asm__("OBJC_CLASS_$_INActivateCarSignalIntentResponse"), INActivateCarSignalIntentResponse_m __asm__("OBJC_METACLASS_$_INActivateCarSignalIntentResponse");
+cx_class_t INAddMediaIntent_c __asm__("OBJC_CLASS_$_INAddMediaIntent"), INAddMediaIntent_m __asm__("OBJC_METACLASS_$_INAddMediaIntent");
+cx_class_t INAddMediaIntentResponse_c __asm__("OBJC_CLASS_$_INAddMediaIntentResponse"), INAddMediaIntentResponse_m __asm__("OBJC_METACLASS_$_INAddMediaIntentResponse");
+cx_class_t INMediaDestinationResolutionResult_c __asm__("OBJC_CLASS_$_INMediaDestinationResolutionResult"), INMediaDestinationResolutionResult_m __asm__("OBJC_METACLASS_$_INMediaDestinationResolutionResult");
+cx_class_t INAddMediaMediaDestinationResolutionResult_c __asm__("OBJC_CLASS_$_INAddMediaMediaDestinationResolutionResult"), INAddMediaMediaDestinationResolutionResult_m __asm__("OBJC_METACLASS_$_INAddMediaMediaDestinationResolutionResult");
+cx_class_t INMediaItemResolutionResult_c __asm__("OBJC_CLASS_$_INMediaItemResolutionResult"), INMediaItemResolutionResult_m __asm__("OBJC_METACLASS_$_INMediaItemResolutionResult");
+cx_class_t INAddMediaMediaItemResolutionResult_c __asm__("OBJC_CLASS_$_INAddMediaMediaItemResolutionResult"), INAddMediaMediaItemResolutionResult_m __asm__("OBJC_METACLASS_$_INAddMediaMediaItemResolutionResult");
+cx_class_t INAddTasksIntent_c __asm__("OBJC_CLASS_$_INAddTasksIntent"), INAddTasksIntent_m __asm__("OBJC_METACLASS_$_INAddTasksIntent");
+cx_class_t INAddTasksIntentResponse_c __asm__("OBJC_CLASS_$_INAddTasksIntentResponse"), INAddTasksIntentResponse_m __asm__("OBJC_METACLASS_$_INAddTasksIntentResponse");
+cx_class_t INTaskListResolutionResult_c __asm__("OBJC_CLASS_$_INTaskListResolutionResult"), INTaskListResolutionResult_m __asm__("OBJC_METACLASS_$_INTaskListResolutionResult");
+cx_class_t INAddTasksTargetTaskListResolutionResult_c __asm__("OBJC_CLASS_$_INAddTasksTargetTaskListResolutionResult"), INAddTasksTargetTaskListResolutionResult_m __asm__("OBJC_METACLASS_$_INAddTasksTargetTaskListResolutionResult");
+cx_class_t INTemporalEventTriggerResolutionResult_c __asm__("OBJC_CLASS_$_INTemporalEventTriggerResolutionResult"), INTemporalEventTriggerResolutionResult_m __asm__("OBJC_METACLASS_$_INTemporalEventTriggerResolutionResult");
+cx_class_t INAddTasksTemporalEventTriggerResolutionResult_c __asm__("OBJC_CLASS_$_INAddTasksTemporalEventTriggerResolutionResult"), INAddTasksTemporalEventTriggerResolutionResult_m __asm__("OBJC_METACLASS_$_INAddTasksTemporalEventTriggerResolutionResult");
+cx_class_t INAirline_c __asm__("OBJC_CLASS_$_INAirline"), INAirline_m __asm__("OBJC_METACLASS_$_INAirline");
+cx_class_t INAirport_c __asm__("OBJC_CLASS_$_INAirport"), INAirport_m __asm__("OBJC_METACLASS_$_INAirport");
+cx_class_t INAirportGate_c __asm__("OBJC_CLASS_$_INAirportGate"), INAirportGate_m __asm__("OBJC_METACLASS_$_INAirportGate");
+cx_class_t INAnswerCallIntent_c __asm__("OBJC_CLASS_$_INAnswerCallIntent"), INAnswerCallIntent_m __asm__("OBJC_METACLASS_$_INAnswerCallIntent");
+cx_class_t INAnswerCallIntentResponse_c __asm__("OBJC_CLASS_$_INAnswerCallIntentResponse"), INAnswerCallIntentResponse_m __asm__("OBJC_METACLASS_$_INAnswerCallIntentResponse");
+cx_class_t INAppendToNoteIntent_c __asm__("OBJC_CLASS_$_INAppendToNoteIntent"), INAppendToNoteIntent_m __asm__("OBJC_METACLASS_$_INAppendToNoteIntent");
+cx_class_t INAppendToNoteIntentResponse_c __asm__("OBJC_CLASS_$_INAppendToNoteIntentResponse"), INAppendToNoteIntentResponse_m __asm__("OBJC_METACLASS_$_INAppendToNoteIntentResponse");
+cx_class_t INBalanceAmount_c __asm__("OBJC_CLASS_$_INBalanceAmount"), INBalanceAmount_m __asm__("OBJC_METACLASS_$_INBalanceAmount");
+cx_class_t INBalanceTypeResolutionResult_c __asm__("OBJC_CLASS_$_INBalanceTypeResolutionResult"), INBalanceTypeResolutionResult_m __asm__("OBJC_METACLASS_$_INBalanceTypeResolutionResult");
+cx_class_t INBillDetails_c __asm__("OBJC_CLASS_$_INBillDetails"), INBillDetails_m __asm__("OBJC_METACLASS_$_INBillDetails");
+cx_class_t INBillPayee_c __asm__("OBJC_CLASS_$_INBillPayee"), INBillPayee_m __asm__("OBJC_METACLASS_$_INBillPayee");
+cx_class_t INBillPayeeResolutionResult_c __asm__("OBJC_CLASS_$_INBillPayeeResolutionResult"), INBillPayeeResolutionResult_m __asm__("OBJC_METACLASS_$_INBillPayeeResolutionResult");
+cx_class_t INBillTypeResolutionResult_c __asm__("OBJC_CLASS_$_INBillTypeResolutionResult"), INBillTypeResolutionResult_m __asm__("OBJC_METACLASS_$_INBillTypeResolutionResult");
+cx_class_t INReservation_c __asm__("OBJC_CLASS_$_INReservation"), INReservation_m __asm__("OBJC_METACLASS_$_INReservation");
+cx_class_t INBoatReservation_c __asm__("OBJC_CLASS_$_INBoatReservation"), INBoatReservation_m __asm__("OBJC_METACLASS_$_INBoatReservation");
+cx_class_t INBoatTrip_c __asm__("OBJC_CLASS_$_INBoatTrip"), INBoatTrip_m __asm__("OBJC_METACLASS_$_INBoatTrip");
+cx_class_t INBookRestaurantReservationIntent_c __asm__("OBJC_CLASS_$_INBookRestaurantReservationIntent"), INBookRestaurantReservationIntent_m __asm__("OBJC_METACLASS_$_INBookRestaurantReservationIntent");
+cx_class_t INBookRestaurantReservationIntentResponse_c __asm__("OBJC_CLASS_$_INBookRestaurantReservationIntentResponse"), INBookRestaurantReservationIntentResponse_m __asm__("OBJC_METACLASS_$_INBookRestaurantReservationIntentResponse");
+cx_class_t INBooleanResolutionResult_c __asm__("OBJC_CLASS_$_INBooleanResolutionResult"), INBooleanResolutionResult_m __asm__("OBJC_METACLASS_$_INBooleanResolutionResult");
+cx_class_t INBusReservation_c __asm__("OBJC_CLASS_$_INBusReservation"), INBusReservation_m __asm__("OBJC_METACLASS_$_INBusReservation");
+cx_class_t INBusTrip_c __asm__("OBJC_CLASS_$_INBusTrip"), INBusTrip_m __asm__("OBJC_METACLASS_$_INBusTrip");
+cx_class_t INCallCapabilityResolutionResult_c __asm__("OBJC_CLASS_$_INCallCapabilityResolutionResult"), INCallCapabilityResolutionResult_m __asm__("OBJC_METACLASS_$_INCallCapabilityResolutionResult");
+cx_class_t INCallDestinationTypeResolutionResult_c __asm__("OBJC_CLASS_$_INCallDestinationTypeResolutionResult"), INCallDestinationTypeResolutionResult_m __asm__("OBJC_METACLASS_$_INCallDestinationTypeResolutionResult");
+cx_class_t INCallGroup_c __asm__("OBJC_CLASS_$_INCallGroup"), INCallGroup_m __asm__("OBJC_METACLASS_$_INCallGroup");
+cx_class_t INCallRecordFilter_c __asm__("OBJC_CLASS_$_INCallRecordFilter"), INCallRecordFilter_m __asm__("OBJC_METACLASS_$_INCallRecordFilter");
+cx_class_t INCallRecordResolutionResult_c __asm__("OBJC_CLASS_$_INCallRecordResolutionResult"), INCallRecordResolutionResult_m __asm__("OBJC_METACLASS_$_INCallRecordResolutionResult");
+cx_class_t INCallRecordTypeOptionsResolutionResult_c __asm__("OBJC_CLASS_$_INCallRecordTypeOptionsResolutionResult"), INCallRecordTypeOptionsResolutionResult_m __asm__("OBJC_METACLASS_$_INCallRecordTypeOptionsResolutionResult");
+cx_class_t INCallRecordTypeResolutionResult_c __asm__("OBJC_CLASS_$_INCallRecordTypeResolutionResult"), INCallRecordTypeResolutionResult_m __asm__("OBJC_METACLASS_$_INCallRecordTypeResolutionResult");
+cx_class_t INCancelRideIntent_c __asm__("OBJC_CLASS_$_INCancelRideIntent"), INCancelRideIntent_m __asm__("OBJC_METACLASS_$_INCancelRideIntent");
+cx_class_t INCancelRideIntentResponse_c __asm__("OBJC_CLASS_$_INCancelRideIntentResponse"), INCancelRideIntentResponse_m __asm__("OBJC_METACLASS_$_INCancelRideIntentResponse");
+cx_class_t INCancelWorkoutIntent_c __asm__("OBJC_CLASS_$_INCancelWorkoutIntent"), INCancelWorkoutIntent_m __asm__("OBJC_METACLASS_$_INCancelWorkoutIntent");
+cx_class_t INCancelWorkoutIntentResponse_c __asm__("OBJC_CLASS_$_INCancelWorkoutIntentResponse"), INCancelWorkoutIntentResponse_m __asm__("OBJC_METACLASS_$_INCancelWorkoutIntentResponse");
+cx_class_t INCar_c __asm__("OBJC_CLASS_$_INCar"), INCar_m __asm__("OBJC_METACLASS_$_INCar");
+cx_class_t INCarAirCirculationModeResolutionResult_c __asm__("OBJC_CLASS_$_INCarAirCirculationModeResolutionResult"), INCarAirCirculationModeResolutionResult_m __asm__("OBJC_METACLASS_$_INCarAirCirculationModeResolutionResult");
+cx_class_t INCarAudioSourceResolutionResult_c __asm__("OBJC_CLASS_$_INCarAudioSourceResolutionResult"), INCarAudioSourceResolutionResult_m __asm__("OBJC_METACLASS_$_INCarAudioSourceResolutionResult");
+cx_class_t INCarDefrosterResolutionResult_c __asm__("OBJC_CLASS_$_INCarDefrosterResolutionResult"), INCarDefrosterResolutionResult_m __asm__("OBJC_METACLASS_$_INCarDefrosterResolutionResult");
+cx_class_t INCarHeadUnit_c __asm__("OBJC_CLASS_$_INCarHeadUnit"), INCarHeadUnit_m __asm__("OBJC_METACLASS_$_INCarHeadUnit");
+cx_class_t INCarSeatResolutionResult_c __asm__("OBJC_CLASS_$_INCarSeatResolutionResult"), INCarSeatResolutionResult_m __asm__("OBJC_METACLASS_$_INCarSeatResolutionResult");
+cx_class_t INCarSignalOptionsResolutionResult_c __asm__("OBJC_CLASS_$_INCarSignalOptionsResolutionResult"), INCarSignalOptionsResolutionResult_m __asm__("OBJC_METACLASS_$_INCarSignalOptionsResolutionResult");
+cx_class_t INCreateNoteIntent_c __asm__("OBJC_CLASS_$_INCreateNoteIntent"), INCreateNoteIntent_m __asm__("OBJC_METACLASS_$_INCreateNoteIntent");
+cx_class_t INCreateNoteIntentResponse_c __asm__("OBJC_CLASS_$_INCreateNoteIntentResponse"), INCreateNoteIntentResponse_m __asm__("OBJC_METACLASS_$_INCreateNoteIntentResponse");
+cx_class_t INCreateTaskListIntent_c __asm__("OBJC_CLASS_$_INCreateTaskListIntent"), INCreateTaskListIntent_m __asm__("OBJC_METACLASS_$_INCreateTaskListIntent");
+cx_class_t INCreateTaskListIntentResponse_c __asm__("OBJC_CLASS_$_INCreateTaskListIntentResponse"), INCreateTaskListIntentResponse_m __asm__("OBJC_METACLASS_$_INCreateTaskListIntentResponse");
+cx_class_t INCurrencyAmount_c __asm__("OBJC_CLASS_$_INCurrencyAmount"), INCurrencyAmount_m __asm__("OBJC_METACLASS_$_INCurrencyAmount");
+cx_class_t INCurrencyAmountResolutionResult_c __asm__("OBJC_CLASS_$_INCurrencyAmountResolutionResult"), INCurrencyAmountResolutionResult_m __asm__("OBJC_METACLASS_$_INCurrencyAmountResolutionResult");
+cx_class_t INDailyRoutineRelevanceProvider_c __asm__("OBJC_CLASS_$_INDailyRoutineRelevanceProvider"), INDailyRoutineRelevanceProvider_m __asm__("OBJC_METACLASS_$_INDailyRoutineRelevanceProvider");
+cx_class_t INDateComponentsRange_c __asm__("OBJC_CLASS_$_INDateComponentsRange"), INDateComponentsRange_m __asm__("OBJC_METACLASS_$_INDateComponentsRange");
+cx_class_t INDateComponentsResolutionResult_c __asm__("OBJC_CLASS_$_INDateComponentsResolutionResult"), INDateComponentsResolutionResult_m __asm__("OBJC_METACLASS_$_INDateComponentsResolutionResult");
+cx_class_t INDateSearchTypeResolutionResult_c __asm__("OBJC_CLASS_$_INDateSearchTypeResolutionResult"), INDateSearchTypeResolutionResult_m __asm__("OBJC_METACLASS_$_INDateSearchTypeResolutionResult");
+cx_class_t INDefaultCardTemplate_c __asm__("OBJC_CLASS_$_INDefaultCardTemplate"), INDefaultCardTemplate_m __asm__("OBJC_METACLASS_$_INDefaultCardTemplate");
+cx_class_t INDeleteTasksIntent_c __asm__("OBJC_CLASS_$_INDeleteTasksIntent"), INDeleteTasksIntent_m __asm__("OBJC_METACLASS_$_INDeleteTasksIntent");
+cx_class_t INDeleteTasksIntentResponse_c __asm__("OBJC_CLASS_$_INDeleteTasksIntentResponse"), INDeleteTasksIntentResponse_m __asm__("OBJC_METACLASS_$_INDeleteTasksIntentResponse");
+cx_class_t INDeleteTasksTaskListResolutionResult_c __asm__("OBJC_CLASS_$_INDeleteTasksTaskListResolutionResult"), INDeleteTasksTaskListResolutionResult_m __asm__("OBJC_METACLASS_$_INDeleteTasksTaskListResolutionResult");
+cx_class_t INTaskResolutionResult_c __asm__("OBJC_CLASS_$_INTaskResolutionResult"), INTaskResolutionResult_m __asm__("OBJC_METACLASS_$_INTaskResolutionResult");
+cx_class_t INDeleteTasksTaskResolutionResult_c __asm__("OBJC_CLASS_$_INDeleteTasksTaskResolutionResult"), INDeleteTasksTaskResolutionResult_m __asm__("OBJC_METACLASS_$_INDeleteTasksTaskResolutionResult");
+cx_class_t INDoubleResolutionResult_c __asm__("OBJC_CLASS_$_INDoubleResolutionResult"), INDoubleResolutionResult_m __asm__("OBJC_METACLASS_$_INDoubleResolutionResult");
+cx_class_t INEditMessageIntent_c __asm__("OBJC_CLASS_$_INEditMessageIntent"), INEditMessageIntent_m __asm__("OBJC_METACLASS_$_INEditMessageIntent");
+cx_class_t INEditMessageIntentResponse_c __asm__("OBJC_CLASS_$_INEditMessageIntentResponse"), INEditMessageIntentResponse_m __asm__("OBJC_METACLASS_$_INEditMessageIntentResponse");
+cx_class_t INEndWorkoutIntent_c __asm__("OBJC_CLASS_$_INEndWorkoutIntent"), INEndWorkoutIntent_m __asm__("OBJC_METACLASS_$_INEndWorkoutIntent");
+cx_class_t INEndWorkoutIntentResponse_c __asm__("OBJC_CLASS_$_INEndWorkoutIntentResponse"), INEndWorkoutIntentResponse_m __asm__("OBJC_METACLASS_$_INEndWorkoutIntentResponse");
+cx_class_t INEnergyResolutionResult_c __asm__("OBJC_CLASS_$_INEnergyResolutionResult"), INEnergyResolutionResult_m __asm__("OBJC_METACLASS_$_INEnergyResolutionResult");
+cx_class_t INFileResolutionResult_c __asm__("OBJC_CLASS_$_INFileResolutionResult"), INFileResolutionResult_m __asm__("OBJC_METACLASS_$_INFileResolutionResult");
+cx_class_t INFlight_c __asm__("OBJC_CLASS_$_INFlight"), INFlight_m __asm__("OBJC_METACLASS_$_INFlight");
+cx_class_t INFlightReservation_c __asm__("OBJC_CLASS_$_INFlightReservation"), INFlightReservation_m __asm__("OBJC_METACLASS_$_INFlightReservation");
+cx_class_t INFocusStatus_c __asm__("OBJC_CLASS_$_INFocusStatus"), INFocusStatus_m __asm__("OBJC_METACLASS_$_INFocusStatus");
+cx_class_t INGetAvailableRestaurantReservationBookingDefaultsIntent_c __asm__("OBJC_CLASS_$_INGetAvailableRestaurantReservationBookingDefaultsIntent"), INGetAvailableRestaurantReservationBookingDefaultsIntent_m __asm__("OBJC_METACLASS_$_INGetAvailableRestaurantReservationBookingDefaultsIntent");
+cx_class_t INGetAvailableRestaurantReservationBookingDefaultsIntentResponse_c __asm__("OBJC_CLASS_$_INGetAvailableRestaurantReservationBookingDefaultsIntentResponse"), INGetAvailableRestaurantReservationBookingDefaultsIntentResponse_m __asm__("OBJC_METACLASS_$_INGetAvailableRestaurantReservationBookingDefaultsIntentResponse");
+cx_class_t INGetAvailableRestaurantReservationBookingsIntent_c __asm__("OBJC_CLASS_$_INGetAvailableRestaurantReservationBookingsIntent"), INGetAvailableRestaurantReservationBookingsIntent_m __asm__("OBJC_METACLASS_$_INGetAvailableRestaurantReservationBookingsIntent");
+cx_class_t INGetAvailableRestaurantReservationBookingsIntentResponse_c __asm__("OBJC_CLASS_$_INGetAvailableRestaurantReservationBookingsIntentResponse"), INGetAvailableRestaurantReservationBookingsIntentResponse_m __asm__("OBJC_METACLASS_$_INGetAvailableRestaurantReservationBookingsIntentResponse");
+cx_class_t INGetCarLockStatusIntent_c __asm__("OBJC_CLASS_$_INGetCarLockStatusIntent"), INGetCarLockStatusIntent_m __asm__("OBJC_METACLASS_$_INGetCarLockStatusIntent");
+cx_class_t INGetCarLockStatusIntentResponse_c __asm__("OBJC_CLASS_$_INGetCarLockStatusIntentResponse"), INGetCarLockStatusIntentResponse_m __asm__("OBJC_METACLASS_$_INGetCarLockStatusIntentResponse");
+cx_class_t INGetCarPowerLevelStatusIntent_c __asm__("OBJC_CLASS_$_INGetCarPowerLevelStatusIntent"), INGetCarPowerLevelStatusIntent_m __asm__("OBJC_METACLASS_$_INGetCarPowerLevelStatusIntent");
+cx_class_t INGetCarPowerLevelStatusIntentResponse_c __asm__("OBJC_CLASS_$_INGetCarPowerLevelStatusIntentResponse"), INGetCarPowerLevelStatusIntentResponse_m __asm__("OBJC_METACLASS_$_INGetCarPowerLevelStatusIntentResponse");
+cx_class_t INGetReservationDetailsIntent_c __asm__("OBJC_CLASS_$_INGetReservationDetailsIntent"), INGetReservationDetailsIntent_m __asm__("OBJC_METACLASS_$_INGetReservationDetailsIntent");
+cx_class_t INGetReservationDetailsIntentResponse_c __asm__("OBJC_CLASS_$_INGetReservationDetailsIntentResponse"), INGetReservationDetailsIntentResponse_m __asm__("OBJC_METACLASS_$_INGetReservationDetailsIntentResponse");
+cx_class_t INGetRestaurantGuestIntent_c __asm__("OBJC_CLASS_$_INGetRestaurantGuestIntent"), INGetRestaurantGuestIntent_m __asm__("OBJC_METACLASS_$_INGetRestaurantGuestIntent");
+cx_class_t INGetRestaurantGuestIntentResponse_c __asm__("OBJC_CLASS_$_INGetRestaurantGuestIntentResponse"), INGetRestaurantGuestIntentResponse_m __asm__("OBJC_METACLASS_$_INGetRestaurantGuestIntentResponse");
+cx_class_t INGetRideStatusIntent_c __asm__("OBJC_CLASS_$_INGetRideStatusIntent"), INGetRideStatusIntent_m __asm__("OBJC_METACLASS_$_INGetRideStatusIntent");
+cx_class_t INGetRideStatusIntentResponse_c __asm__("OBJC_CLASS_$_INGetRideStatusIntentResponse"), INGetRideStatusIntentResponse_m __asm__("OBJC_METACLASS_$_INGetRideStatusIntentResponse");
+cx_class_t INGetUserCurrentRestaurantReservationBookingsIntent_c __asm__("OBJC_CLASS_$_INGetUserCurrentRestaurantReservationBookingsIntent"), INGetUserCurrentRestaurantReservationBookingsIntent_m __asm__("OBJC_METACLASS_$_INGetUserCurrentRestaurantReservationBookingsIntent");
+cx_class_t INGetUserCurrentRestaurantReservationBookingsIntentResponse_c __asm__("OBJC_CLASS_$_INGetUserCurrentRestaurantReservationBookingsIntentResponse"), INGetUserCurrentRestaurantReservationBookingsIntentResponse_m __asm__("OBJC_METACLASS_$_INGetUserCurrentRestaurantReservationBookingsIntentResponse");
+cx_class_t INGetVisualCodeIntent_c __asm__("OBJC_CLASS_$_INGetVisualCodeIntent"), INGetVisualCodeIntent_m __asm__("OBJC_METACLASS_$_INGetVisualCodeIntent");
+cx_class_t INGetVisualCodeIntentResponse_c __asm__("OBJC_CLASS_$_INGetVisualCodeIntentResponse"), INGetVisualCodeIntentResponse_m __asm__("OBJC_METACLASS_$_INGetVisualCodeIntentResponse");
+cx_class_t INHangUpCallIntent_c __asm__("OBJC_CLASS_$_INHangUpCallIntent"), INHangUpCallIntent_m __asm__("OBJC_METACLASS_$_INHangUpCallIntent");
+cx_class_t INHangUpCallIntentResponse_c __asm__("OBJC_CLASS_$_INHangUpCallIntentResponse"), INHangUpCallIntentResponse_m __asm__("OBJC_METACLASS_$_INHangUpCallIntentResponse");
+cx_class_t INNoteContent_c __asm__("OBJC_CLASS_$_INNoteContent"), INNoteContent_m __asm__("OBJC_METACLASS_$_INNoteContent");
+cx_class_t INImageNoteContent_c __asm__("OBJC_CLASS_$_INImageNoteContent"), INImageNoteContent_m __asm__("OBJC_METACLASS_$_INImageNoteContent");
+cx_class_t INIntentDonationMetadata_c __asm__("OBJC_CLASS_$_INIntentDonationMetadata"), INIntentDonationMetadata_m __asm__("OBJC_METACLASS_$_INIntentDonationMetadata");
+cx_class_t INLengthResolutionResult_c __asm__("OBJC_CLASS_$_INLengthResolutionResult"), INLengthResolutionResult_m __asm__("OBJC_METACLASS_$_INLengthResolutionResult");
+cx_class_t INListCarsIntent_c __asm__("OBJC_CLASS_$_INListCarsIntent"), INListCarsIntent_m __asm__("OBJC_METACLASS_$_INListCarsIntent");
+cx_class_t INListCarsIntentResponse_c __asm__("OBJC_CLASS_$_INListCarsIntentResponse"), INListCarsIntentResponse_m __asm__("OBJC_METACLASS_$_INListCarsIntentResponse");
+cx_class_t INListRideOptionsIntent_c __asm__("OBJC_CLASS_$_INListRideOptionsIntent"), INListRideOptionsIntent_m __asm__("OBJC_METACLASS_$_INListRideOptionsIntent");
+cx_class_t INListRideOptionsIntentResponse_c __asm__("OBJC_CLASS_$_INListRideOptionsIntentResponse"), INListRideOptionsIntentResponse_m __asm__("OBJC_METACLASS_$_INListRideOptionsIntentResponse");
+cx_class_t INLocationRelevanceProvider_c __asm__("OBJC_CLASS_$_INLocationRelevanceProvider"), INLocationRelevanceProvider_m __asm__("OBJC_METACLASS_$_INLocationRelevanceProvider");
+cx_class_t INLocationSearchTypeResolutionResult_c __asm__("OBJC_CLASS_$_INLocationSearchTypeResolutionResult"), INLocationSearchTypeResolutionResult_m __asm__("OBJC_METACLASS_$_INLocationSearchTypeResolutionResult");
+cx_class_t INLodgingReservation_c __asm__("OBJC_CLASS_$_INLodgingReservation"), INLodgingReservation_m __asm__("OBJC_METACLASS_$_INLodgingReservation");
+cx_class_t INMassResolutionResult_c __asm__("OBJC_CLASS_$_INMassResolutionResult"), INMassResolutionResult_m __asm__("OBJC_METACLASS_$_INMassResolutionResult");
+cx_class_t INMediaAffinityTypeResolutionResult_c __asm__("OBJC_CLASS_$_INMediaAffinityTypeResolutionResult"), INMediaAffinityTypeResolutionResult_m __asm__("OBJC_METACLASS_$_INMediaAffinityTypeResolutionResult");
+cx_class_t INMediaDestination_c __asm__("OBJC_CLASS_$_INMediaDestination"), INMediaDestination_m __asm__("OBJC_METACLASS_$_INMediaDestination");
+cx_class_t INMediaItem_c __asm__("OBJC_CLASS_$_INMediaItem"), INMediaItem_m __asm__("OBJC_METACLASS_$_INMediaItem");
+cx_class_t INMediaSearch_c __asm__("OBJC_CLASS_$_INMediaSearch"), INMediaSearch_m __asm__("OBJC_METACLASS_$_INMediaSearch");
+cx_class_t INUserContext_c __asm__("OBJC_CLASS_$_INUserContext"), INUserContext_m __asm__("OBJC_METACLASS_$_INUserContext");
+cx_class_t INMediaUserContext_c __asm__("OBJC_CLASS_$_INMediaUserContext"), INMediaUserContext_m __asm__("OBJC_METACLASS_$_INMediaUserContext");
+cx_class_t INMessageAttributeOptionsResolutionResult_c __asm__("OBJC_CLASS_$_INMessageAttributeOptionsResolutionResult"), INMessageAttributeOptionsResolutionResult_m __asm__("OBJC_METACLASS_$_INMessageAttributeOptionsResolutionResult");
+cx_class_t INMessageAttributeResolutionResult_c __asm__("OBJC_CLASS_$_INMessageAttributeResolutionResult"), INMessageAttributeResolutionResult_m __asm__("OBJC_METACLASS_$_INMessageAttributeResolutionResult");
+cx_class_t INMessageLinkMetadata_c __asm__("OBJC_CLASS_$_INMessageLinkMetadata"), INMessageLinkMetadata_m __asm__("OBJC_METACLASS_$_INMessageLinkMetadata");
+cx_class_t INMessageReaction_c __asm__("OBJC_CLASS_$_INMessageReaction"), INMessageReaction_m __asm__("OBJC_METACLASS_$_INMessageReaction");
+cx_class_t INNote_c __asm__("OBJC_CLASS_$_INNote"), INNote_m __asm__("OBJC_METACLASS_$_INNote");
+cx_class_t INNoteContentResolutionResult_c __asm__("OBJC_CLASS_$_INNoteContentResolutionResult"), INNoteContentResolutionResult_m __asm__("OBJC_METACLASS_$_INNoteContentResolutionResult");
+cx_class_t INNoteContentTypeResolutionResult_c __asm__("OBJC_CLASS_$_INNoteContentTypeResolutionResult"), INNoteContentTypeResolutionResult_m __asm__("OBJC_METACLASS_$_INNoteContentTypeResolutionResult");
+cx_class_t INNoteResolutionResult_c __asm__("OBJC_CLASS_$_INNoteResolutionResult"), INNoteResolutionResult_m __asm__("OBJC_METACLASS_$_INNoteResolutionResult");
+cx_class_t INNotebookItemTypeResolutionResult_c __asm__("OBJC_CLASS_$_INNotebookItemTypeResolutionResult"), INNotebookItemTypeResolutionResult_m __asm__("OBJC_METACLASS_$_INNotebookItemTypeResolutionResult");
+cx_class_t INObjectSection_c __asm__("OBJC_CLASS_$_INObjectSection"), INObjectSection_m __asm__("OBJC_METACLASS_$_INObjectSection");
+cx_class_t INOutgoingMessageTypeResolutionResult_c __asm__("OBJC_CLASS_$_INOutgoingMessageTypeResolutionResult"), INOutgoingMessageTypeResolutionResult_m __asm__("OBJC_METACLASS_$_INOutgoingMessageTypeResolutionResult");
+cx_class_t INParameter_c __asm__("OBJC_CLASS_$_INParameter"), INParameter_m __asm__("OBJC_METACLASS_$_INParameter");
+cx_class_t INPauseWorkoutIntent_c __asm__("OBJC_CLASS_$_INPauseWorkoutIntent"), INPauseWorkoutIntent_m __asm__("OBJC_METACLASS_$_INPauseWorkoutIntent");
+cx_class_t INPauseWorkoutIntentResponse_c __asm__("OBJC_CLASS_$_INPauseWorkoutIntentResponse"), INPauseWorkoutIntentResponse_m __asm__("OBJC_METACLASS_$_INPauseWorkoutIntentResponse");
+cx_class_t INPayBillIntent_c __asm__("OBJC_CLASS_$_INPayBillIntent"), INPayBillIntent_m __asm__("OBJC_METACLASS_$_INPayBillIntent");
+cx_class_t INPayBillIntentResponse_c __asm__("OBJC_CLASS_$_INPayBillIntentResponse"), INPayBillIntentResponse_m __asm__("OBJC_METACLASS_$_INPayBillIntentResponse");
+cx_class_t INPaymentAccount_c __asm__("OBJC_CLASS_$_INPaymentAccount"), INPaymentAccount_m __asm__("OBJC_METACLASS_$_INPaymentAccount");
+cx_class_t INPaymentAccountResolutionResult_c __asm__("OBJC_CLASS_$_INPaymentAccountResolutionResult"), INPaymentAccountResolutionResult_m __asm__("OBJC_METACLASS_$_INPaymentAccountResolutionResult");
+cx_class_t INPaymentAmount_c __asm__("OBJC_CLASS_$_INPaymentAmount"), INPaymentAmount_m __asm__("OBJC_METACLASS_$_INPaymentAmount");
+cx_class_t INPaymentAmountResolutionResult_c __asm__("OBJC_CLASS_$_INPaymentAmountResolutionResult"), INPaymentAmountResolutionResult_m __asm__("OBJC_METACLASS_$_INPaymentAmountResolutionResult");
+cx_class_t INPaymentMethod_c __asm__("OBJC_CLASS_$_INPaymentMethod"), INPaymentMethod_m __asm__("OBJC_METACLASS_$_INPaymentMethod");
+cx_class_t INPaymentMethodResolutionResult_c __asm__("OBJC_CLASS_$_INPaymentMethodResolutionResult"), INPaymentMethodResolutionResult_m __asm__("OBJC_METACLASS_$_INPaymentMethodResolutionResult");
+cx_class_t INPaymentRecord_c __asm__("OBJC_CLASS_$_INPaymentRecord"), INPaymentRecord_m __asm__("OBJC_METACLASS_$_INPaymentRecord");
+cx_class_t INPaymentStatusResolutionResult_c __asm__("OBJC_CLASS_$_INPaymentStatusResolutionResult"), INPaymentStatusResolutionResult_m __asm__("OBJC_METACLASS_$_INPaymentStatusResolutionResult");
+cx_class_t INPlacemarkResolutionResult_c __asm__("OBJC_CLASS_$_INPlacemarkResolutionResult"), INPlacemarkResolutionResult_m __asm__("OBJC_METACLASS_$_INPlacemarkResolutionResult");
+cx_class_t INPlayMediaIntent_c __asm__("OBJC_CLASS_$_INPlayMediaIntent"), INPlayMediaIntent_m __asm__("OBJC_METACLASS_$_INPlayMediaIntent");
+cx_class_t INPlayMediaIntentResponse_c __asm__("OBJC_CLASS_$_INPlayMediaIntentResponse"), INPlayMediaIntentResponse_m __asm__("OBJC_METACLASS_$_INPlayMediaIntentResponse");
+cx_class_t INPlayMediaMediaItemResolutionResult_c __asm__("OBJC_CLASS_$_INPlayMediaMediaItemResolutionResult"), INPlayMediaMediaItemResolutionResult_m __asm__("OBJC_METACLASS_$_INPlayMediaMediaItemResolutionResult");
+cx_class_t INPlayMediaPlaybackSpeedResolutionResult_c __asm__("OBJC_CLASS_$_INPlayMediaPlaybackSpeedResolutionResult"), INPlayMediaPlaybackSpeedResolutionResult_m __asm__("OBJC_METACLASS_$_INPlayMediaPlaybackSpeedResolutionResult");
+cx_class_t INPlaybackQueueLocationResolutionResult_c __asm__("OBJC_CLASS_$_INPlaybackQueueLocationResolutionResult"), INPlaybackQueueLocationResolutionResult_m __asm__("OBJC_METACLASS_$_INPlaybackQueueLocationResolutionResult");
+cx_class_t INPlaybackRepeatModeResolutionResult_c __asm__("OBJC_CLASS_$_INPlaybackRepeatModeResolutionResult"), INPlaybackRepeatModeResolutionResult_m __asm__("OBJC_METACLASS_$_INPlaybackRepeatModeResolutionResult");
+cx_class_t INPreferences_c __asm__("OBJC_CLASS_$_INPreferences"), INPreferences_m __asm__("OBJC_METACLASS_$_INPreferences");
+cx_class_t INPriceRange_c __asm__("OBJC_CLASS_$_INPriceRange"), INPriceRange_m __asm__("OBJC_METACLASS_$_INPriceRange");
+cx_class_t INRadioTypeResolutionResult_c __asm__("OBJC_CLASS_$_INRadioTypeResolutionResult"), INRadioTypeResolutionResult_m __asm__("OBJC_METACLASS_$_INRadioTypeResolutionResult");
+cx_class_t INRecurrenceRule_c __asm__("OBJC_CLASS_$_INRecurrenceRule"), INRecurrenceRule_m __asm__("OBJC_METACLASS_$_INRecurrenceRule");
+cx_class_t INRelativeReferenceResolutionResult_c __asm__("OBJC_CLASS_$_INRelativeReferenceResolutionResult"), INRelativeReferenceResolutionResult_m __asm__("OBJC_METACLASS_$_INRelativeReferenceResolutionResult");
+cx_class_t INRelativeSettingResolutionResult_c __asm__("OBJC_CLASS_$_INRelativeSettingResolutionResult"), INRelativeSettingResolutionResult_m __asm__("OBJC_METACLASS_$_INRelativeSettingResolutionResult");
+cx_class_t INRentalCar_c __asm__("OBJC_CLASS_$_INRentalCar"), INRentalCar_m __asm__("OBJC_METACLASS_$_INRentalCar");
+cx_class_t INRentalCarReservation_c __asm__("OBJC_CLASS_$_INRentalCarReservation"), INRentalCarReservation_m __asm__("OBJC_METACLASS_$_INRentalCarReservation");
+cx_class_t INRequestPaymentCurrencyAmountResolutionResult_c __asm__("OBJC_CLASS_$_INRequestPaymentCurrencyAmountResolutionResult"), INRequestPaymentCurrencyAmountResolutionResult_m __asm__("OBJC_METACLASS_$_INRequestPaymentCurrencyAmountResolutionResult");
+cx_class_t INRequestPaymentIntent_c __asm__("OBJC_CLASS_$_INRequestPaymentIntent"), INRequestPaymentIntent_m __asm__("OBJC_METACLASS_$_INRequestPaymentIntent");
+cx_class_t INRequestPaymentIntentResponse_c __asm__("OBJC_CLASS_$_INRequestPaymentIntentResponse"), INRequestPaymentIntentResponse_m __asm__("OBJC_METACLASS_$_INRequestPaymentIntentResponse");
+cx_class_t INRequestPaymentPayerResolutionResult_c __asm__("OBJC_CLASS_$_INRequestPaymentPayerResolutionResult"), INRequestPaymentPayerResolutionResult_m __asm__("OBJC_METACLASS_$_INRequestPaymentPayerResolutionResult");
+cx_class_t INRequestRideIntent_c __asm__("OBJC_CLASS_$_INRequestRideIntent"), INRequestRideIntent_m __asm__("OBJC_METACLASS_$_INRequestRideIntent");
+cx_class_t INRequestRideIntentResponse_c __asm__("OBJC_CLASS_$_INRequestRideIntentResponse"), INRequestRideIntentResponse_m __asm__("OBJC_METACLASS_$_INRequestRideIntentResponse");
+cx_class_t INReservationAction_c __asm__("OBJC_CLASS_$_INReservationAction"), INReservationAction_m __asm__("OBJC_METACLASS_$_INReservationAction");
+cx_class_t INRestaurant_c __asm__("OBJC_CLASS_$_INRestaurant"), INRestaurant_m __asm__("OBJC_METACLASS_$_INRestaurant");
+cx_class_t INRestaurantGuest_c __asm__("OBJC_CLASS_$_INRestaurantGuest"), INRestaurantGuest_m __asm__("OBJC_METACLASS_$_INRestaurantGuest");
+cx_class_t INRestaurantGuestDisplayPreferences_c __asm__("OBJC_CLASS_$_INRestaurantGuestDisplayPreferences"), INRestaurantGuestDisplayPreferences_m __asm__("OBJC_METACLASS_$_INRestaurantGuestDisplayPreferences");
+cx_class_t INRestaurantGuestResolutionResult_c __asm__("OBJC_CLASS_$_INRestaurantGuestResolutionResult"), INRestaurantGuestResolutionResult_m __asm__("OBJC_METACLASS_$_INRestaurantGuestResolutionResult");
+cx_class_t INRestaurantOffer_c __asm__("OBJC_CLASS_$_INRestaurantOffer"), INRestaurantOffer_m __asm__("OBJC_METACLASS_$_INRestaurantOffer");
+cx_class_t INRestaurantReservation_c __asm__("OBJC_CLASS_$_INRestaurantReservation"), INRestaurantReservation_m __asm__("OBJC_METACLASS_$_INRestaurantReservation");
+cx_class_t INRestaurantReservationBooking_c __asm__("OBJC_CLASS_$_INRestaurantReservationBooking"), INRestaurantReservationBooking_m __asm__("OBJC_METACLASS_$_INRestaurantReservationBooking");
+cx_class_t INRestaurantReservationUserBooking_c __asm__("OBJC_CLASS_$_INRestaurantReservationUserBooking"), INRestaurantReservationUserBooking_m __asm__("OBJC_METACLASS_$_INRestaurantReservationUserBooking");
+cx_class_t INRestaurantResolutionResult_c __asm__("OBJC_CLASS_$_INRestaurantResolutionResult"), INRestaurantResolutionResult_m __asm__("OBJC_METACLASS_$_INRestaurantResolutionResult");
+cx_class_t INResumeWorkoutIntent_c __asm__("OBJC_CLASS_$_INResumeWorkoutIntent"), INResumeWorkoutIntent_m __asm__("OBJC_METACLASS_$_INResumeWorkoutIntent");
+cx_class_t INResumeWorkoutIntentResponse_c __asm__("OBJC_CLASS_$_INResumeWorkoutIntentResponse"), INResumeWorkoutIntentResponse_m __asm__("OBJC_METACLASS_$_INResumeWorkoutIntentResponse");
+cx_class_t INRideCompletionStatus_c __asm__("OBJC_CLASS_$_INRideCompletionStatus"), INRideCompletionStatus_m __asm__("OBJC_METACLASS_$_INRideCompletionStatus");
+cx_class_t INRideDriver_c __asm__("OBJC_CLASS_$_INRideDriver"), INRideDriver_m __asm__("OBJC_METACLASS_$_INRideDriver");
+cx_class_t INRideFareLineItem_c __asm__("OBJC_CLASS_$_INRideFareLineItem"), INRideFareLineItem_m __asm__("OBJC_METACLASS_$_INRideFareLineItem");
+cx_class_t INRideOption_c __asm__("OBJC_CLASS_$_INRideOption"), INRideOption_m __asm__("OBJC_METACLASS_$_INRideOption");
+cx_class_t INRidePartySizeOption_c __asm__("OBJC_CLASS_$_INRidePartySizeOption"), INRidePartySizeOption_m __asm__("OBJC_METACLASS_$_INRidePartySizeOption");
+cx_class_t INRideStatus_c __asm__("OBJC_CLASS_$_INRideStatus"), INRideStatus_m __asm__("OBJC_METACLASS_$_INRideStatus");
+cx_class_t INRideVehicle_c __asm__("OBJC_CLASS_$_INRideVehicle"), INRideVehicle_m __asm__("OBJC_METACLASS_$_INRideVehicle");
+cx_class_t INSaveProfileInCarIntent_c __asm__("OBJC_CLASS_$_INSaveProfileInCarIntent"), INSaveProfileInCarIntent_m __asm__("OBJC_METACLASS_$_INSaveProfileInCarIntent");
+cx_class_t INSaveProfileInCarIntentResponse_c __asm__("OBJC_CLASS_$_INSaveProfileInCarIntentResponse"), INSaveProfileInCarIntentResponse_m __asm__("OBJC_METACLASS_$_INSaveProfileInCarIntentResponse");
+cx_class_t INSearchCallHistoryIntent_c __asm__("OBJC_CLASS_$_INSearchCallHistoryIntent"), INSearchCallHistoryIntent_m __asm__("OBJC_METACLASS_$_INSearchCallHistoryIntent");
+cx_class_t INSearchCallHistoryIntentResponse_c __asm__("OBJC_CLASS_$_INSearchCallHistoryIntentResponse"), INSearchCallHistoryIntentResponse_m __asm__("OBJC_METACLASS_$_INSearchCallHistoryIntentResponse");
+cx_class_t INSearchForAccountsIntent_c __asm__("OBJC_CLASS_$_INSearchForAccountsIntent"), INSearchForAccountsIntent_m __asm__("OBJC_METACLASS_$_INSearchForAccountsIntent");
+cx_class_t INSearchForAccountsIntentResponse_c __asm__("OBJC_CLASS_$_INSearchForAccountsIntentResponse"), INSearchForAccountsIntentResponse_m __asm__("OBJC_METACLASS_$_INSearchForAccountsIntentResponse");
+cx_class_t INSearchForBillsIntent_c __asm__("OBJC_CLASS_$_INSearchForBillsIntent"), INSearchForBillsIntent_m __asm__("OBJC_METACLASS_$_INSearchForBillsIntent");
+cx_class_t INSearchForBillsIntentResponse_c __asm__("OBJC_CLASS_$_INSearchForBillsIntentResponse"), INSearchForBillsIntentResponse_m __asm__("OBJC_METACLASS_$_INSearchForBillsIntentResponse");
+cx_class_t INSearchForMediaIntent_c __asm__("OBJC_CLASS_$_INSearchForMediaIntent"), INSearchForMediaIntent_m __asm__("OBJC_METACLASS_$_INSearchForMediaIntent");
+cx_class_t INSearchForMediaIntentResponse_c __asm__("OBJC_CLASS_$_INSearchForMediaIntentResponse"), INSearchForMediaIntentResponse_m __asm__("OBJC_METACLASS_$_INSearchForMediaIntentResponse");
+cx_class_t INSearchForMediaMediaItemResolutionResult_c __asm__("OBJC_CLASS_$_INSearchForMediaMediaItemResolutionResult"), INSearchForMediaMediaItemResolutionResult_m __asm__("OBJC_METACLASS_$_INSearchForMediaMediaItemResolutionResult");
+cx_class_t INSearchForNotebookItemsIntent_c __asm__("OBJC_CLASS_$_INSearchForNotebookItemsIntent"), INSearchForNotebookItemsIntent_m __asm__("OBJC_METACLASS_$_INSearchForNotebookItemsIntent");
+cx_class_t INSearchForNotebookItemsIntentResponse_c __asm__("OBJC_CLASS_$_INSearchForNotebookItemsIntentResponse"), INSearchForNotebookItemsIntentResponse_m __asm__("OBJC_METACLASS_$_INSearchForNotebookItemsIntentResponse");
+cx_class_t INSearchForPhotosIntent_c __asm__("OBJC_CLASS_$_INSearchForPhotosIntent"), INSearchForPhotosIntent_m __asm__("OBJC_METACLASS_$_INSearchForPhotosIntent");
+cx_class_t INSearchForPhotosIntentResponse_c __asm__("OBJC_CLASS_$_INSearchForPhotosIntentResponse"), INSearchForPhotosIntentResponse_m __asm__("OBJC_METACLASS_$_INSearchForPhotosIntentResponse");
+cx_class_t INSeat_c __asm__("OBJC_CLASS_$_INSeat"), INSeat_m __asm__("OBJC_METACLASS_$_INSeat");
+cx_class_t INSendPaymentCurrencyAmountResolutionResult_c __asm__("OBJC_CLASS_$_INSendPaymentCurrencyAmountResolutionResult"), INSendPaymentCurrencyAmountResolutionResult_m __asm__("OBJC_METACLASS_$_INSendPaymentCurrencyAmountResolutionResult");
+cx_class_t INSendPaymentIntent_c __asm__("OBJC_CLASS_$_INSendPaymentIntent"), INSendPaymentIntent_m __asm__("OBJC_METACLASS_$_INSendPaymentIntent");
+cx_class_t INSendPaymentIntentResponse_c __asm__("OBJC_CLASS_$_INSendPaymentIntentResponse"), INSendPaymentIntentResponse_m __asm__("OBJC_METACLASS_$_INSendPaymentIntentResponse");
+cx_class_t INSendPaymentPayeeResolutionResult_c __asm__("OBJC_CLASS_$_INSendPaymentPayeeResolutionResult"), INSendPaymentPayeeResolutionResult_m __asm__("OBJC_METACLASS_$_INSendPaymentPayeeResolutionResult");
+cx_class_t INSendRideFeedbackIntent_c __asm__("OBJC_CLASS_$_INSendRideFeedbackIntent"), INSendRideFeedbackIntent_m __asm__("OBJC_METACLASS_$_INSendRideFeedbackIntent");
+cx_class_t INSendRideFeedbackIntentResponse_c __asm__("OBJC_CLASS_$_INSendRideFeedbackIntentResponse"), INSendRideFeedbackIntentResponse_m __asm__("OBJC_METACLASS_$_INSendRideFeedbackIntentResponse");
+cx_class_t INSetAudioSourceInCarIntent_c __asm__("OBJC_CLASS_$_INSetAudioSourceInCarIntent"), INSetAudioSourceInCarIntent_m __asm__("OBJC_METACLASS_$_INSetAudioSourceInCarIntent");
+cx_class_t INSetAudioSourceInCarIntentResponse_c __asm__("OBJC_CLASS_$_INSetAudioSourceInCarIntentResponse"), INSetAudioSourceInCarIntentResponse_m __asm__("OBJC_METACLASS_$_INSetAudioSourceInCarIntentResponse");
+cx_class_t INSetCarLockStatusIntent_c __asm__("OBJC_CLASS_$_INSetCarLockStatusIntent"), INSetCarLockStatusIntent_m __asm__("OBJC_METACLASS_$_INSetCarLockStatusIntent");
+cx_class_t INSetCarLockStatusIntentResponse_c __asm__("OBJC_CLASS_$_INSetCarLockStatusIntentResponse"), INSetCarLockStatusIntentResponse_m __asm__("OBJC_METACLASS_$_INSetCarLockStatusIntentResponse");
+cx_class_t INSetClimateSettingsInCarIntent_c __asm__("OBJC_CLASS_$_INSetClimateSettingsInCarIntent"), INSetClimateSettingsInCarIntent_m __asm__("OBJC_METACLASS_$_INSetClimateSettingsInCarIntent");
+cx_class_t INSetClimateSettingsInCarIntentResponse_c __asm__("OBJC_CLASS_$_INSetClimateSettingsInCarIntentResponse"), INSetClimateSettingsInCarIntentResponse_m __asm__("OBJC_METACLASS_$_INSetClimateSettingsInCarIntentResponse");
+cx_class_t INSetDefrosterSettingsInCarIntent_c __asm__("OBJC_CLASS_$_INSetDefrosterSettingsInCarIntent"), INSetDefrosterSettingsInCarIntent_m __asm__("OBJC_METACLASS_$_INSetDefrosterSettingsInCarIntent");
+cx_class_t INSetDefrosterSettingsInCarIntentResponse_c __asm__("OBJC_CLASS_$_INSetDefrosterSettingsInCarIntentResponse"), INSetDefrosterSettingsInCarIntentResponse_m __asm__("OBJC_METACLASS_$_INSetDefrosterSettingsInCarIntentResponse");
+cx_class_t INSetProfileInCarIntent_c __asm__("OBJC_CLASS_$_INSetProfileInCarIntent"), INSetProfileInCarIntent_m __asm__("OBJC_METACLASS_$_INSetProfileInCarIntent");
+cx_class_t INSetProfileInCarIntentResponse_c __asm__("OBJC_CLASS_$_INSetProfileInCarIntentResponse"), INSetProfileInCarIntentResponse_m __asm__("OBJC_METACLASS_$_INSetProfileInCarIntentResponse");
+cx_class_t INSetRadioStationIntent_c __asm__("OBJC_CLASS_$_INSetRadioStationIntent"), INSetRadioStationIntent_m __asm__("OBJC_METACLASS_$_INSetRadioStationIntent");
+cx_class_t INSetRadioStationIntentResponse_c __asm__("OBJC_CLASS_$_INSetRadioStationIntentResponse"), INSetRadioStationIntentResponse_m __asm__("OBJC_METACLASS_$_INSetRadioStationIntentResponse");
+cx_class_t INSetSeatSettingsInCarIntent_c __asm__("OBJC_CLASS_$_INSetSeatSettingsInCarIntent"), INSetSeatSettingsInCarIntent_m __asm__("OBJC_METACLASS_$_INSetSeatSettingsInCarIntent");
+cx_class_t INSetSeatSettingsInCarIntentResponse_c __asm__("OBJC_CLASS_$_INSetSeatSettingsInCarIntentResponse"), INSetSeatSettingsInCarIntentResponse_m __asm__("OBJC_METACLASS_$_INSetSeatSettingsInCarIntentResponse");
+cx_class_t INSetTaskAttributeIntent_c __asm__("OBJC_CLASS_$_INSetTaskAttributeIntent"), INSetTaskAttributeIntent_m __asm__("OBJC_METACLASS_$_INSetTaskAttributeIntent");
+cx_class_t INSetTaskAttributeIntentResponse_c __asm__("OBJC_CLASS_$_INSetTaskAttributeIntentResponse"), INSetTaskAttributeIntentResponse_m __asm__("OBJC_METACLASS_$_INSetTaskAttributeIntentResponse");
+cx_class_t INSetTaskAttributeTemporalEventTriggerResolutionResult_c __asm__("OBJC_CLASS_$_INSetTaskAttributeTemporalEventTriggerResolutionResult"), INSetTaskAttributeTemporalEventTriggerResolutionResult_m __asm__("OBJC_METACLASS_$_INSetTaskAttributeTemporalEventTriggerResolutionResult");
+cx_class_t INShareFocusStatusIntent_c __asm__("OBJC_CLASS_$_INShareFocusStatusIntent"), INShareFocusStatusIntent_m __asm__("OBJC_METACLASS_$_INShareFocusStatusIntent");
+cx_class_t INShareFocusStatusIntentResponse_c __asm__("OBJC_CLASS_$_INShareFocusStatusIntentResponse"), INShareFocusStatusIntentResponse_m __asm__("OBJC_METACLASS_$_INShareFocusStatusIntentResponse");
+cx_class_t INShortcut_c __asm__("OBJC_CLASS_$_INShortcut"), INShortcut_m __asm__("OBJC_METACLASS_$_INShortcut");
+cx_class_t INSnoozeTasksIntent_c __asm__("OBJC_CLASS_$_INSnoozeTasksIntent"), INSnoozeTasksIntent_m __asm__("OBJC_METACLASS_$_INSnoozeTasksIntent");
+cx_class_t INSnoozeTasksIntentResponse_c __asm__("OBJC_CLASS_$_INSnoozeTasksIntentResponse"), INSnoozeTasksIntentResponse_m __asm__("OBJC_METACLASS_$_INSnoozeTasksIntentResponse");
+cx_class_t INSnoozeTasksTaskResolutionResult_c __asm__("OBJC_CLASS_$_INSnoozeTasksTaskResolutionResult"), INSnoozeTasksTaskResolutionResult_m __asm__("OBJC_METACLASS_$_INSnoozeTasksTaskResolutionResult");
+cx_class_t INSpatialEventTrigger_c __asm__("OBJC_CLASS_$_INSpatialEventTrigger"), INSpatialEventTrigger_m __asm__("OBJC_METACLASS_$_INSpatialEventTrigger");
+cx_class_t INSpatialEventTriggerResolutionResult_c __asm__("OBJC_CLASS_$_INSpatialEventTriggerResolutionResult"), INSpatialEventTriggerResolutionResult_m __asm__("OBJC_METACLASS_$_INSpatialEventTriggerResolutionResult");
+cx_class_t INSpeakableStringResolutionResult_c __asm__("OBJC_CLASS_$_INSpeakableStringResolutionResult"), INSpeakableStringResolutionResult_m __asm__("OBJC_METACLASS_$_INSpeakableStringResolutionResult");
+cx_class_t INSpeedResolutionResult_c __asm__("OBJC_CLASS_$_INSpeedResolutionResult"), INSpeedResolutionResult_m __asm__("OBJC_METACLASS_$_INSpeedResolutionResult");
+cx_class_t INStartCallCallRecordToCallBackResolutionResult_c __asm__("OBJC_CLASS_$_INStartCallCallRecordToCallBackResolutionResult"), INStartCallCallRecordToCallBackResolutionResult_m __asm__("OBJC_METACLASS_$_INStartCallCallRecordToCallBackResolutionResult");
+cx_class_t INStartPhotoPlaybackIntent_c __asm__("OBJC_CLASS_$_INStartPhotoPlaybackIntent"), INStartPhotoPlaybackIntent_m __asm__("OBJC_METACLASS_$_INStartPhotoPlaybackIntent");
+cx_class_t INStartPhotoPlaybackIntentResponse_c __asm__("OBJC_CLASS_$_INStartPhotoPlaybackIntentResponse"), INStartPhotoPlaybackIntentResponse_m __asm__("OBJC_METACLASS_$_INStartPhotoPlaybackIntentResponse");
+cx_class_t INStartWorkoutIntent_c __asm__("OBJC_CLASS_$_INStartWorkoutIntent"), INStartWorkoutIntent_m __asm__("OBJC_METACLASS_$_INStartWorkoutIntent");
+cx_class_t INStartWorkoutIntentResponse_c __asm__("OBJC_CLASS_$_INStartWorkoutIntentResponse"), INStartWorkoutIntentResponse_m __asm__("OBJC_METACLASS_$_INStartWorkoutIntentResponse");
+cx_class_t INSticker_c __asm__("OBJC_CLASS_$_INSticker"), INSticker_m __asm__("OBJC_METACLASS_$_INSticker");
+cx_class_t INTask_c __asm__("OBJC_CLASS_$_INTask"), INTask_m __asm__("OBJC_METACLASS_$_INTask");
+cx_class_t INTaskList_c __asm__("OBJC_CLASS_$_INTaskList"), INTaskList_m __asm__("OBJC_METACLASS_$_INTaskList");
+cx_class_t INTaskPriorityResolutionResult_c __asm__("OBJC_CLASS_$_INTaskPriorityResolutionResult"), INTaskPriorityResolutionResult_m __asm__("OBJC_METACLASS_$_INTaskPriorityResolutionResult");
+cx_class_t INTaskStatusResolutionResult_c __asm__("OBJC_CLASS_$_INTaskStatusResolutionResult"), INTaskStatusResolutionResult_m __asm__("OBJC_METACLASS_$_INTaskStatusResolutionResult");
+cx_class_t INTemperatureResolutionResult_c __asm__("OBJC_CLASS_$_INTemperatureResolutionResult"), INTemperatureResolutionResult_m __asm__("OBJC_METACLASS_$_INTemperatureResolutionResult");
+cx_class_t INTemporalEventTrigger_c __asm__("OBJC_CLASS_$_INTemporalEventTrigger"), INTemporalEventTrigger_m __asm__("OBJC_METACLASS_$_INTemporalEventTrigger");
+cx_class_t INTemporalEventTriggerTypeOptionsResolutionResult_c __asm__("OBJC_CLASS_$_INTemporalEventTriggerTypeOptionsResolutionResult"), INTemporalEventTriggerTypeOptionsResolutionResult_m __asm__("OBJC_METACLASS_$_INTemporalEventTriggerTypeOptionsResolutionResult");
+cx_class_t INTermsAndConditions_c __asm__("OBJC_CLASS_$_INTermsAndConditions"), INTermsAndConditions_m __asm__("OBJC_METACLASS_$_INTermsAndConditions");
+cx_class_t INTextNoteContent_c __asm__("OBJC_CLASS_$_INTextNoteContent"), INTextNoteContent_m __asm__("OBJC_METACLASS_$_INTextNoteContent");
+cx_class_t INTicketedEvent_c __asm__("OBJC_CLASS_$_INTicketedEvent"), INTicketedEvent_m __asm__("OBJC_METACLASS_$_INTicketedEvent");
+cx_class_t INTicketedEventReservation_c __asm__("OBJC_CLASS_$_INTicketedEventReservation"), INTicketedEventReservation_m __asm__("OBJC_METACLASS_$_INTicketedEventReservation");
+cx_class_t INTrainReservation_c __asm__("OBJC_CLASS_$_INTrainReservation"), INTrainReservation_m __asm__("OBJC_METACLASS_$_INTrainReservation");
+cx_class_t INTrainTrip_c __asm__("OBJC_CLASS_$_INTrainTrip"), INTrainTrip_m __asm__("OBJC_METACLASS_$_INTrainTrip");
+cx_class_t INTransferMoneyIntent_c __asm__("OBJC_CLASS_$_INTransferMoneyIntent"), INTransferMoneyIntent_m __asm__("OBJC_METACLASS_$_INTransferMoneyIntent");
+cx_class_t INTransferMoneyIntentResponse_c __asm__("OBJC_CLASS_$_INTransferMoneyIntentResponse"), INTransferMoneyIntentResponse_m __asm__("OBJC_METACLASS_$_INTransferMoneyIntentResponse");
+cx_class_t INURLResolutionResult_c __asm__("OBJC_CLASS_$_INURLResolutionResult"), INURLResolutionResult_m __asm__("OBJC_METACLASS_$_INURLResolutionResult");
+cx_class_t INUnsendMessagesIntent_c __asm__("OBJC_CLASS_$_INUnsendMessagesIntent"), INUnsendMessagesIntent_m __asm__("OBJC_METACLASS_$_INUnsendMessagesIntent");
+cx_class_t INUnsendMessagesIntentResponse_c __asm__("OBJC_CLASS_$_INUnsendMessagesIntentResponse"), INUnsendMessagesIntentResponse_m __asm__("OBJC_METACLASS_$_INUnsendMessagesIntentResponse");
+cx_class_t INUpdateMediaAffinityIntent_c __asm__("OBJC_CLASS_$_INUpdateMediaAffinityIntent"), INUpdateMediaAffinityIntent_m __asm__("OBJC_METACLASS_$_INUpdateMediaAffinityIntent");
+cx_class_t INUpdateMediaAffinityIntentResponse_c __asm__("OBJC_CLASS_$_INUpdateMediaAffinityIntentResponse"), INUpdateMediaAffinityIntentResponse_m __asm__("OBJC_METACLASS_$_INUpdateMediaAffinityIntentResponse");
+cx_class_t INUpdateMediaAffinityMediaItemResolutionResult_c __asm__("OBJC_CLASS_$_INUpdateMediaAffinityMediaItemResolutionResult"), INUpdateMediaAffinityMediaItemResolutionResult_m __asm__("OBJC_METACLASS_$_INUpdateMediaAffinityMediaItemResolutionResult");
+cx_class_t INVisualCodeTypeResolutionResult_c __asm__("OBJC_CLASS_$_INVisualCodeTypeResolutionResult"), INVisualCodeTypeResolutionResult_m __asm__("OBJC_METACLASS_$_INVisualCodeTypeResolutionResult");
+cx_class_t INVoiceShortcut_c __asm__("OBJC_CLASS_$_INVoiceShortcut"), INVoiceShortcut_m __asm__("OBJC_METACLASS_$_INVoiceShortcut");
+cx_class_t INVoiceShortcutCenter_c __asm__("OBJC_CLASS_$_INVoiceShortcutCenter"), INVoiceShortcutCenter_m __asm__("OBJC_METACLASS_$_INVoiceShortcutCenter");
+cx_class_t INVolumeResolutionResult_c __asm__("OBJC_CLASS_$_INVolumeResolutionResult"), INVolumeResolutionResult_m __asm__("OBJC_METACLASS_$_INVolumeResolutionResult");
+cx_class_t INWorkoutGoalUnitTypeResolutionResult_c __asm__("OBJC_CLASS_$_INWorkoutGoalUnitTypeResolutionResult"), INWorkoutGoalUnitTypeResolutionResult_m __asm__("OBJC_METACLASS_$_INWorkoutGoalUnitTypeResolutionResult");
+cx_class_t INWorkoutLocationTypeResolutionResult_c __asm__("OBJC_CLASS_$_INWorkoutLocationTypeResolutionResult"), INWorkoutLocationTypeResolutionResult_m __asm__("OBJC_METACLASS_$_INWorkoutLocationTypeResolutionResult");
+
+static const char *const P_INAccountTypeResolutionResult[] = {0};
+static const inc_meth_t M_INAccountTypeResolutionResult[] = {{"+successWithResolvedAccountType:", TH_n_q}, {"+successWithResolvedValue:", TH_n_q}, {"+confirmationRequiredWithAccountTypeToConfirm:", TH_n_q}, {"+confirmationRequiredWithValueToConfirm:", TH_n_q}, {0, 0}};
+static const char *const P_INActivateCarSignalIntent[] = {"rco:carName", "r-q:signals", 0};
+static const inc_meth_t M_INActivateCarSignalIntent[] = {{"-initWithCarName:signals:", TH_i_oq}, {0, 0}};
+static const char *const P_INActivateCarSignalIntentResponse[] = {"r-q:code", "w-q:signals", 0};
+static const inc_meth_t M_INActivateCarSignalIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INAddMediaIntent[] = {"rco:mediaItems", "rco:mediaSearch", "rco:mediaDestination", 0};
+static const inc_meth_t M_INAddMediaIntent[] = {{"-initWithMediaItems:mediaSearch:mediaDestination:", TH_i_ooo}, {0, 0}};
+static const char *const P_INAddMediaIntentResponse[] = {"r-q:code", 0};
+static const inc_meth_t M_INAddMediaIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INMediaDestinationResolutionResult[] = {0};
+static const inc_meth_t M_INMediaDestinationResolutionResult[] = {{"+successWithResolvedMediaDestination:", TH_n_o}, {"+disambiguationWithMediaDestinationsToDisambiguate:", TH_n_o}, {"+confirmationRequiredWithMediaDestinationToConfirm:", TH_n_o}, {0, 0}};
+static const char *const P_INAddMediaMediaDestinationResolutionResult[] = {0};
+static const inc_meth_t M_INAddMediaMediaDestinationResolutionResult[] = {{"+unsupportedForReason:", TH_n_q}, {"-initWithMediaDestinationResolutionResult:", TH_i_o}, {0, 0}};
+static const char *const P_INMediaItemResolutionResult[] = {0};
+static const inc_meth_t M_INMediaItemResolutionResult[] = {{"+successWithResolvedMediaItem:", TH_n_o}, {"+disambiguationWithMediaItemsToDisambiguate:", TH_n_o}, {"+confirmationRequiredWithMediaItemToConfirm:", TH_n_o}, {0, 0}};
+static const char *const P_INAddMediaMediaItemResolutionResult[] = {0};
+static const inc_meth_t M_INAddMediaMediaItemResolutionResult[] = {{"+unsupportedForReason:", TH_n_q}, {"-initWithMediaItemResolutionResult:", TH_i_o}, {0, 0}};
+static const char *const P_INAddTasksIntent[] = {"rco:targetTaskList", "rco:taskTitles", "rco:spatialEventTrigger", "rco:temporalEventTrigger", "r-q:priority", 0};
+static const inc_meth_t M_INAddTasksIntent[] = {{"-initWithTargetTaskList:taskTitles:spatialEventTrigger:temporalEventTrigger:priority:", TH_i_ooooq}, {"-initWithTargetTaskList:taskTitles:spatialEventTrigger:temporalEventTrigger:", TH_i_oooo}, {0, 0}};
+static const char *const P_INAddTasksIntentResponse[] = {"r-q:code", "wco:modifiedTaskList", "wco:addedTasks", 0};
+static const inc_meth_t M_INAddTasksIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INTaskListResolutionResult[] = {0};
+static const inc_meth_t M_INTaskListResolutionResult[] = {{"+successWithResolvedTaskList:", TH_n_o}, {"+disambiguationWithTaskListsToDisambiguate:", TH_n_o}, {"+confirmationRequiredWithTaskListToConfirm:", TH_n_o}, {0, 0}};
+static const char *const P_INAddTasksTargetTaskListResolutionResult[] = {0};
+static const inc_meth_t M_INAddTasksTargetTaskListResolutionResult[] = {{"+confirmationRequiredWithTaskListToConfirm:forReason:", TH_n_oq}, {"-initWithTaskListResolutionResult:", TH_i_o}, {0, 0}};
+static const char *const P_INTemporalEventTriggerResolutionResult[] = {0};
+static const inc_meth_t M_INTemporalEventTriggerResolutionResult[] = {{"+successWithResolvedTemporalEventTrigger:", TH_n_o}, {"+disambiguationWithTemporalEventTriggersToDisambiguate:", TH_n_o}, {"+confirmationRequiredWithTemporalEventTriggerToConfirm:", TH_n_o}, {0, 0}};
+static const char *const P_INAddTasksTemporalEventTriggerResolutionResult[] = {0};
+static const inc_meth_t M_INAddTasksTemporalEventTriggerResolutionResult[] = {{"+unsupportedForReason:", TH_n_q}, {"-initWithTemporalEventTriggerResolutionResult:", TH_i_o}, {0, 0}};
+static const char *const P_INAirline[] = {"rco:name", "rco:iataCode", "rco:icaoCode", 0};
+static const inc_meth_t M_INAirline[] = {{"-initWithName:iataCode:icaoCode:", TH_i_ooo}, {0, 0}};
+static const char *const P_INAirport[] = {"rco:name", "rco:iataCode", "rco:icaoCode", 0};
+static const inc_meth_t M_INAirport[] = {{"-initWithName:iataCode:icaoCode:", TH_i_ooo}, {0, 0}};
+static const char *const P_INAirportGate[] = {"rco:airport", "rco:terminal", "rco:gate", 0};
+static const inc_meth_t M_INAirportGate[] = {{"-initWithAirport:terminal:gate:", TH_i_ooo}, {0, 0}};
+static const char *const P_INAnswerCallIntent[] = {"r-q:audioRoute", "rco:callIdentifier", 0};
+static const inc_meth_t M_INAnswerCallIntent[] = {{"-initWithAudioRoute:callIdentifier:", TH_i_qo}, {0, 0}};
+static const char *const P_INAnswerCallIntentResponse[] = {"r-q:code", "wco:callRecords", 0};
+static const inc_meth_t M_INAnswerCallIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INAppendToNoteIntent[] = {"rco:targetNote", "rco:content", 0};
+static const inc_meth_t M_INAppendToNoteIntent[] = {{"-initWithTargetNote:content:", TH_i_oo}, {0, 0}};
+static const char *const P_INAppendToNoteIntentResponse[] = {"r-q:code", "wco:note", 0};
+static const inc_meth_t M_INAppendToNoteIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INBalanceAmount[] = {"rco:amount", "r-q:balanceType", "rco:currencyCode", 0};
+static const inc_meth_t M_INBalanceAmount[] = {{"-initWithAmount:balanceType:", TH_i_oq}, {"-initWithAmount:currencyCode:", TH_i_oo}, {0, 0}};
+static const char *const P_INBalanceTypeResolutionResult[] = {0};
+static const inc_meth_t M_INBalanceTypeResolutionResult[] = {{"+successWithResolvedBalanceType:", TH_n_q}, {"+confirmationRequiredWithBalanceTypeToConfirm:", TH_n_q}, {0, 0}};
+static const char *const P_INBillDetails[] = {"wco:billPayee", "wco:amountDue", "wco:minimumDue", "wco:lateFee", "wco:dueDate", "wco:paymentDate", "w-q:billType", "w-q:paymentStatus", 0};
+static const inc_meth_t M_INBillDetails[] = {{"-initWithBillType:paymentStatus:billPayee:amountDue:minimumDue:lateFee:dueDate:paymentDate:", TH_i_qqoooooo}, {0, 0}};
+static const char *const P_INBillPayee[] = {"rco:nickname", "rco:accountNumber", "rco:organizationName", 0};
+static const inc_meth_t M_INBillPayee[] = {{"-initWithNickname:number:organizationName:", TH_i_ooo}, {0, 0}};
+static const char *const P_INBillPayeeResolutionResult[] = {0};
+static const inc_meth_t M_INBillPayeeResolutionResult[] = {{"+successWithResolvedBillPayee:", TH_n_o}, {"+disambiguationWithBillPayeesToDisambiguate:", TH_n_o}, {"+confirmationRequiredWithBillPayeeToConfirm:", TH_n_o}, {0, 0}};
+static const char *const P_INBillTypeResolutionResult[] = {0};
+static const inc_meth_t M_INBillTypeResolutionResult[] = {{"+successWithResolvedBillType:", TH_n_q}, {"+successWithResolvedValue:", TH_n_q}, {"+confirmationRequiredWithBillTypeToConfirm:", TH_n_q}, {"+confirmationRequiredWithValueToConfirm:", TH_n_q}, {0, 0}};
+static const char *const P_INReservation[] = {"rco:itemReference", "rco:reservationNumber", "rco:bookingTime", "r-q:reservationStatus", "rco:reservationHolderName", "rco:actions", "rco:URL", 0};
+static const inc_meth_t M_INReservation[] = {{0, 0}};
+static const char *const P_INBoatReservation[] = {"rco:reservedSeat", "rco:boatTrip", 0};
+static const inc_meth_t M_INBoatReservation[] = {{"-initWithItemReference:reservationNumber:bookingTime:reservationStatus:reservationHolderName:actions:URL:reservedSeat:boatTrip:", TH_i_oooqooooo}, {0, 0}};
+static const char *const P_INBoatTrip[] = {"rco:provider", "rco:boatName", "rco:boatNumber", "rco:tripDuration", "rco:departureBoatTerminalLocation", "rco:arrivalBoatTerminalLocation", 0};
+static const inc_meth_t M_INBoatTrip[] = {{"-initWithProvider:boatName:boatNumber:tripDuration:departureBoatTerminalLocation:arrivalBoatTerminalLocation:", TH_i_oooooo}, {0, 0}};
+static const char *const P_INBookRestaurantReservationIntent[] = {"wco:restaurant", "wco:bookingDateComponents", "w-q:partySize", "wco:bookingIdentifier", "wco:guest", "wco:selectedOffer", "wco:guestProvidedSpecialRequestText", 0};
+static const inc_meth_t M_INBookRestaurantReservationIntent[] = {{"-initWithRestaurant:bookingDateComponents:partySize:bookingIdentifier:guest:selectedOffer:guestProvidedSpecialRequestText:", TH_i_ooqoooo}, {0, 0}};
+static const char *const P_INBookRestaurantReservationIntentResponse[] = {"r-q:code", "wco:userBooking", 0};
+static const inc_meth_t M_INBookRestaurantReservationIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INBooleanResolutionResult[] = {0};
+static const inc_meth_t M_INBooleanResolutionResult[] = {{"+successWithResolvedValue:", TH_n_B}, {"+confirmationRequiredWithValueToConfirm:", TH_n_o}, {0, 0}};
+static const char *const P_INBusReservation[] = {"rco:reservedSeat", "rco:busTrip", 0};
+static const inc_meth_t M_INBusReservation[] = {{"-initWithItemReference:reservationNumber:bookingTime:reservationStatus:reservationHolderName:actions:URL:reservedSeat:busTrip:", TH_i_oooqooooo}, {0, 0}};
+static const char *const P_INBusTrip[] = {"rco:provider", "rco:busName", "rco:busNumber", "rco:tripDuration", "rco:departureBusStopLocation", "rco:departurePlatform", "rco:arrivalBusStopLocation", "rco:arrivalPlatform", 0};
+static const inc_meth_t M_INBusTrip[] = {{"-initWithProvider:busName:busNumber:tripDuration:departureBusStopLocation:departurePlatform:arrivalBusStopLocation:arrivalPlatform:", TH_i_oooooooo}, {0, 0}};
+static const char *const P_INCallCapabilityResolutionResult[] = {0};
+static const inc_meth_t M_INCallCapabilityResolutionResult[] = {{"+successWithResolvedCallCapability:", TH_n_q}, {"+confirmationRequiredWithCallCapabilityToConfirm:", TH_n_q}, {0, 0}};
+static const char *const P_INCallDestinationTypeResolutionResult[] = {0};
+static const inc_meth_t M_INCallDestinationTypeResolutionResult[] = {{"+successWithResolvedCallDestinationType:", TH_n_q}, {"+confirmationRequiredWithCallDestinationTypeToConfirm:", TH_n_q}, {0, 0}};
+static const char *const P_INCallGroup[] = {"rco:groupName", "rco:groupId", 0};
+static const inc_meth_t M_INCallGroup[] = {{"-initWithGroupName:groupId:", TH_i_oo}, {0, 0}};
+static const char *const P_INCallRecordFilter[] = {"rco:participants", "r-q:callTypes", "r-q:callCapability", 0};
+static const inc_meth_t M_INCallRecordFilter[] = {{"-initWithParticipants:callTypes:callCapability:", TH_i_oqq}, {0, 0}};
+static const char *const P_INCallRecordResolutionResult[] = {0};
+static const inc_meth_t M_INCallRecordResolutionResult[] = {{"+successWithResolvedCallRecord:", TH_n_o}, {"+disambiguationWithCallRecordsToDisambiguate:", TH_n_o}, {"+confirmationRequiredWithCallRecordToConfirm:", TH_n_o}, {0, 0}};
+static const char *const P_INCallRecordTypeOptionsResolutionResult[] = {0};
+static const inc_meth_t M_INCallRecordTypeOptionsResolutionResult[] = {{"+successWithResolvedCallRecordTypeOptions:", TH_n_q}, {"+confirmationRequiredWithCallRecordTypeOptionsToConfirm:", TH_n_q}, {0, 0}};
+static const char *const P_INCallRecordTypeResolutionResult[] = {0};
+static const inc_meth_t M_INCallRecordTypeResolutionResult[] = {{"+successWithResolvedCallRecordType:", TH_n_q}, {"+confirmationRequiredWithCallRecordTypeToConfirm:", TH_n_q}, {0, 0}};
+static const char *const P_INCancelRideIntent[] = {"rco:rideIdentifier", 0};
+static const inc_meth_t M_INCancelRideIntent[] = {{"-initWithRideIdentifier:", TH_i_o}, {0, 0}};
+static const char *const P_INCancelRideIntentResponse[] = {"r-q:code", "wco:cancellationFee", "wco:cancellationFeeThreshold", 0};
+static const inc_meth_t M_INCancelRideIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INCancelWorkoutIntent[] = {"rco:workoutName", 0};
+static const inc_meth_t M_INCancelWorkoutIntent[] = {{"-initWithWorkoutName:", TH_i_o}, {0, 0}};
+static const char *const P_INCancelWorkoutIntentResponse[] = {"r-q:code", 0};
+static const inc_meth_t M_INCancelWorkoutIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INCar[] = {"rco:carIdentifier", "rco:displayName", "rco:year", "rco:make", "rco:model", "r-o:color", "rco:headUnit", "rco:supportedChargingConnectors", 0};
+static const inc_meth_t M_INCar[] = {{"-initWithCarIdentifier:displayName:year:make:model:color:headUnit:supportedChargingConnectors:", TH_i_oooooooo}, {0, 0}};
+static const char *const P_INCarAirCirculationModeResolutionResult[] = {0};
+static const inc_meth_t M_INCarAirCirculationModeResolutionResult[] = {{"+successWithResolvedCarAirCirculationMode:", TH_n_q}, {"+successWithResolvedValue:", TH_n_q}, {"+confirmationRequiredWithCarAirCirculationModeToConfirm:", TH_n_q}, {"+confirmationRequiredWithValueToConfirm:", TH_n_q}, {0, 0}};
+static const char *const P_INCarAudioSourceResolutionResult[] = {0};
+static const inc_meth_t M_INCarAudioSourceResolutionResult[] = {{"+successWithResolvedCarAudioSource:", TH_n_q}, {"+successWithResolvedValue:", TH_n_q}, {"+confirmationRequiredWithCarAudioSourceToConfirm:", TH_n_q}, {"+confirmationRequiredWithValueToConfirm:", TH_n_q}, {0, 0}};
+static const char *const P_INCarDefrosterResolutionResult[] = {0};
+static const inc_meth_t M_INCarDefrosterResolutionResult[] = {{"+successWithResolvedCarDefroster:", TH_n_q}, {"+successWithResolvedValue:", TH_n_q}, {"+confirmationRequiredWithCarDefrosterToConfirm:", TH_n_q}, {"+confirmationRequiredWithValueToConfirm:", TH_n_q}, {0, 0}};
+static const char *const P_INCarHeadUnit[] = {"rco:bluetoothIdentifier", "rco:iAP2Identifier", 0};
+static const inc_meth_t M_INCarHeadUnit[] = {{"-initWithBluetoothIdentifier:iAP2Identifier:", TH_i_oo}, {0, 0}};
+static const char *const P_INCarSeatResolutionResult[] = {0};
+static const inc_meth_t M_INCarSeatResolutionResult[] = {{"+successWithResolvedCarSeat:", TH_n_q}, {"+successWithResolvedValue:", TH_n_q}, {"+confirmationRequiredWithCarSeatToConfirm:", TH_n_q}, {"+confirmationRequiredWithValueToConfirm:", TH_n_q}, {0, 0}};
+static const char *const P_INCarSignalOptionsResolutionResult[] = {0};
+static const inc_meth_t M_INCarSignalOptionsResolutionResult[] = {{"+successWithResolvedCarSignalOptions:", TH_n_q}, {"+successWithResolvedValue:", TH_n_q}, {"+confirmationRequiredWithCarSignalOptionsToConfirm:", TH_n_q}, {"+confirmationRequiredWithValueToConfirm:", TH_n_q}, {0, 0}};
+static const char *const P_INCreateNoteIntent[] = {"rco:title", "rco:content", "rco:groupName", 0};
+static const inc_meth_t M_INCreateNoteIntent[] = {{"-initWithTitle:content:groupName:", TH_i_ooo}, {0, 0}};
+static const char *const P_INCreateNoteIntentResponse[] = {"r-q:code", "wco:createdNote", 0};
+static const inc_meth_t M_INCreateNoteIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INCreateTaskListIntent[] = {"rco:title", "rco:taskTitles", "rco:groupName", 0};
+static const inc_meth_t M_INCreateTaskListIntent[] = {{"-initWithTitle:taskTitles:groupName:", TH_i_ooo}, {0, 0}};
+static const char *const P_INCreateTaskListIntentResponse[] = {"r-q:code", "wco:createdTaskList", 0};
+static const inc_meth_t M_INCreateTaskListIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INCurrencyAmount[] = {"rco:amount", "rco:currencyCode", 0};
+static const inc_meth_t M_INCurrencyAmount[] = {{"-initWithAmount:currencyCode:", TH_i_oo}, {0, 0}};
+static const char *const P_INCurrencyAmountResolutionResult[] = {0};
+static const inc_meth_t M_INCurrencyAmountResolutionResult[] = {{"+successWithResolvedCurrencyAmount:", TH_n_o}, {"+disambiguationWithCurrencyAmountsToDisambiguate:", TH_n_o}, {"+confirmationRequiredWithCurrencyAmountToConfirm:", TH_n_o}, {0, 0}};
+static const char *const P_INDailyRoutineRelevanceProvider[] = {"r-q:situation", 0};
+static const inc_meth_t M_INDailyRoutineRelevanceProvider[] = {{"-initWithSituation:", TH_i_q}, {0, 0}};
+static const char *const P_INDateComponentsRange[] = {"rco:startDateComponents", "rco:endDateComponents", "rco:recurrenceRule", 0};
+static const inc_meth_t M_INDateComponentsRange[] = {{"-initWithStartDateComponents:endDateComponents:", TH_i_oo}, {"-initWithStartDateComponents:endDateComponents:recurrenceRule:", TH_i_ooo}, {0, 0}};
+static const char *const P_INDateComponentsResolutionResult[] = {0};
+static const inc_meth_t M_INDateComponentsResolutionResult[] = {{"+successWithResolvedDateComponents:", TH_n_o}, {"+disambiguationWithDateComponentsToDisambiguate:", TH_n_o}, {"+confirmationRequiredWithDateComponentsToConfirm:", TH_n_o}, {0, 0}};
+static const char *const P_INDateSearchTypeResolutionResult[] = {0};
+static const inc_meth_t M_INDateSearchTypeResolutionResult[] = {{"+successWithResolvedDateSearchType:", TH_n_q}, {"+confirmationRequiredWithDateSearchTypeToConfirm:", TH_n_q}, {0, 0}};
+static const char *const P_INDefaultCardTemplate[] = {"wco:title", "wco:subtitle", "wco:image", 0};
+static const inc_meth_t M_INDefaultCardTemplate[] = {{"-initWithTitle:", TH_i_o}, {0, 0}};
+static const char *const P_INDeleteTasksIntent[] = {"rco:taskList", "rco:tasks", "rco:all", 0};
+static const inc_meth_t M_INDeleteTasksIntent[] = {{"-initWithTaskList:tasks:all:", TH_i_ooo}, {0, 0}};
+static const char *const P_INDeleteTasksIntentResponse[] = {"r-q:code", "wco:deletedTasks", 0};
+static const inc_meth_t M_INDeleteTasksIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INDeleteTasksTaskListResolutionResult[] = {0};
+static const inc_meth_t M_INDeleteTasksTaskListResolutionResult[] = {{"+unsupportedForReason:", TH_n_q}, {"-initWithTaskListResolutionResult:", TH_i_o}, {0, 0}};
+static const char *const P_INTaskResolutionResult[] = {0};
+static const inc_meth_t M_INTaskResolutionResult[] = {{"+successWithResolvedTask:", TH_n_o}, {"+disambiguationWithTasksToDisambiguate:", TH_n_o}, {"+confirmationRequiredWithTaskToConfirm:", TH_n_o}, {0, 0}};
+static const char *const P_INDeleteTasksTaskResolutionResult[] = {0};
+static const inc_meth_t M_INDeleteTasksTaskResolutionResult[] = {{"+unsupportedForReason:", TH_n_q}, {"-initWithTaskResolutionResult:", TH_i_o}, {0, 0}};
+static const char *const P_INDoubleResolutionResult[] = {0};
+static const inc_meth_t M_INDoubleResolutionResult[] = {{"+successWithResolvedValue:", TH_n_d}, {"+confirmationRequiredWithValueToConfirm:", TH_n_o}, {0, 0}};
+static const char *const P_INEditMessageIntent[] = {"rco:messageIdentifier", "rco:editedContent", 0};
+static const inc_meth_t M_INEditMessageIntent[] = {{"-initWithMessageIdentifier:editedContent:", TH_i_oo}, {0, 0}};
+static const char *const P_INEditMessageIntentResponse[] = {"r-q:code", 0};
+static const inc_meth_t M_INEditMessageIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INEndWorkoutIntent[] = {"rco:workoutName", 0};
+static const inc_meth_t M_INEndWorkoutIntent[] = {{"-initWithWorkoutName:", TH_i_o}, {0, 0}};
+static const char *const P_INEndWorkoutIntentResponse[] = {"r-q:code", 0};
+static const inc_meth_t M_INEndWorkoutIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INEnergyResolutionResult[] = {0};
+static const inc_meth_t M_INEnergyResolutionResult[] = {{"+successWithResolvedEnergy:", TH_n_o}, {"+disambiguationWithEnergyToDisambiguate:", TH_n_o}, {"+confirmationRequiredWithEnergyToConfirm:", TH_n_o}, {0, 0}};
+static const char *const P_INFileResolutionResult[] = {0};
+static const inc_meth_t M_INFileResolutionResult[] = {{"+successWithResolvedFile:", TH_n_o}, {"+disambiguationWithFilesToDisambiguate:", TH_n_o}, {"+confirmationRequiredWithFileToConfirm:", TH_n_o}, {0, 0}};
+static const char *const P_INFlight[] = {"rco:airline", "rco:flightNumber", "rco:boardingTime", "rco:flightDuration", "rco:departureAirportGate", "rco:arrivalAirportGate", 0};
+static const inc_meth_t M_INFlight[] = {{"-initWithAirline:flightNumber:boardingTime:flightDuration:departureAirportGate:arrivalAirportGate:", TH_i_oooooo}, {0, 0}};
+static const char *const P_INFlightReservation[] = {"rco:reservedSeat", "rco:flight", 0};
+static const inc_meth_t M_INFlightReservation[] = {{"-initWithItemReference:reservationNumber:bookingTime:reservationStatus:reservationHolderName:actions:URL:reservedSeat:flight:", TH_i_oooqooooo}, {"-initWithItemReference:reservationNumber:bookingTime:reservationStatus:reservationHolderName:actions:reservedSeat:flight:", TH_i_oooqoooo}, {0, 0}};
+static const char *const P_INFocusStatus[] = {"rco:isFocused", 0};
+static const inc_meth_t M_INFocusStatus[] = {{"-initWithIsFocused:", TH_i_o}, {0, 0}};
+static const char *const P_INGetAvailableRestaurantReservationBookingDefaultsIntent[] = {"wco:restaurant", 0};
+static const inc_meth_t M_INGetAvailableRestaurantReservationBookingDefaultsIntent[] = {{"-initWithRestaurant:", TH_i_o}, {0, 0}};
+static const char *const P_INGetAvailableRestaurantReservationBookingDefaultsIntentResponse[] = {"r-q:defaultPartySize", "rco:defaultBookingDate", "wco:maximumPartySize", "wco:minimumPartySize", "wco:providerImage", "r-q:code", 0};
+static const inc_meth_t M_INGetAvailableRestaurantReservationBookingDefaultsIntentResponse[] = {{"-initWithDefaultPartySize:defaultBookingDate:code:userActivity:", TH_i_qoqo}, {0, 0}};
+static const char *const P_INGetAvailableRestaurantReservationBookingsIntent[] = {"wco:restaurant", "w-q:partySize", "wco:preferredBookingDateComponents", "wco:maximumNumberOfResults", "wco:earliestBookingDateForResults", "wco:latestBookingDateForResults", 0};
+static const inc_meth_t M_INGetAvailableRestaurantReservationBookingsIntent[] = {{"-initWithRestaurant:partySize:preferredBookingDateComponents:maximumNumberOfResults:earliestBookingDateForResults:latestBookingDateForResults:", TH_i_oqoooo}, {0, 0}};
+static const char *const P_INGetAvailableRestaurantReservationBookingsIntentResponse[] = {"r-q:code", "wco:localizedRestaurantDescriptionText", "wco:localizedBookingAdvisementText", "wco:termsAndConditions", "r-o:availableBookings", 0};
+static const inc_meth_t M_INGetAvailableRestaurantReservationBookingsIntentResponse[] = {{"-initWithAvailableBookings:code:userActivity:", TH_i_oqo}, {0, 0}};
+static const char *const P_INGetCarLockStatusIntent[] = {"rco:carName", 0};
+static const inc_meth_t M_INGetCarLockStatusIntent[] = {{"-initWithCarName:", TH_i_o}, {0, 0}};
+static const char *const P_INGetCarLockStatusIntentResponse[] = {"r-q:code", "wco:locked", 0};
+static const inc_meth_t M_INGetCarLockStatusIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INGetCarPowerLevelStatusIntent[] = {"rco:carName", 0};
+static const inc_meth_t M_INGetCarPowerLevelStatusIntent[] = {{"-initWithCarName:", TH_i_o}, {0, 0}};
+static const char *const P_INGetCarPowerLevelStatusIntentResponse[] = {"r-q:code", "wco:carIdentifier", "wco:fuelPercentRemaining", "wco:chargePercentRemaining", "wco:distanceRemaining", "wco:charging", "wco:minutesToFull", "wco:maximumDistance", "wco:distanceRemainingElectric", "wco:maximumDistanceElectric", "wco:distanceRemainingFuel", "wco:maximumDistanceFuel", "wco:consumptionFormulaArguments", "wco:chargingFormulaArguments", "wco:dateOfLastStateUpdate", "wco:activeConnector", "wco:maximumBatteryCapacity", "wco:currentBatteryCapacity", "wco:minimumBatteryCapacity", 0};
+static const inc_meth_t M_INGetCarPowerLevelStatusIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INGetReservationDetailsIntent[] = {"rco:reservationContainerReference", "rco:reservationItemReferences", 0};
+static const inc_meth_t M_INGetReservationDetailsIntent[] = {{"-initWithReservationContainerReference:reservationItemReferences:", TH_i_oo}, {0, 0}};
+static const char *const P_INGetReservationDetailsIntentResponse[] = {"r-q:code", "wco:reservations", 0};
+static const inc_meth_t M_INGetReservationDetailsIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INGetRestaurantGuestIntent[] = {0};
+static const inc_meth_t M_INGetRestaurantGuestIntent[] = {{0, 0}};
+static const char *const P_INGetRestaurantGuestIntentResponse[] = {"wco:guest", "wco:guestDisplayPreferences", "r-q:code", 0};
+static const inc_meth_t M_INGetRestaurantGuestIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INGetRideStatusIntent[] = {0};
+static const inc_meth_t M_INGetRideStatusIntent[] = {{0, 0}};
+static const char *const P_INGetRideStatusIntentResponse[] = {"r-q:code", "wco:rideStatus", 0};
+static const inc_meth_t M_INGetRideStatusIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INGetUserCurrentRestaurantReservationBookingsIntent[] = {"wco:restaurant", "wco:reservationIdentifier", "wco:maximumNumberOfResults", "wco:earliestBookingDateForResults", 0};
+static const inc_meth_t M_INGetUserCurrentRestaurantReservationBookingsIntent[] = {{"-initWithRestaurant:reservationIdentifier:maximumNumberOfResults:earliestBookingDateForResults:", TH_i_oooo}, {0, 0}};
+static const char *const P_INGetUserCurrentRestaurantReservationBookingsIntentResponse[] = {"r-q:code", "wco:userCurrentBookings", 0};
+static const inc_meth_t M_INGetUserCurrentRestaurantReservationBookingsIntentResponse[] = {{"-initWithUserCurrentBookings:code:userActivity:", TH_i_oqo}, {0, 0}};
+static const char *const P_INGetVisualCodeIntent[] = {"r-q:visualCodeType", 0};
+static const inc_meth_t M_INGetVisualCodeIntent[] = {{"-initWithVisualCodeType:", TH_i_q}, {0, 0}};
+static const char *const P_INGetVisualCodeIntentResponse[] = {"r-q:code", "wco:visualCodeImage", 0};
+static const inc_meth_t M_INGetVisualCodeIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INHangUpCallIntent[] = {"rco:callIdentifier", 0};
+static const inc_meth_t M_INHangUpCallIntent[] = {{"-initWithCallIdentifier:", TH_i_o}, {0, 0}};
+static const char *const P_INHangUpCallIntentResponse[] = {"r-q:code", 0};
+static const inc_meth_t M_INHangUpCallIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INNoteContent[] = {0};
+static const inc_meth_t M_INNoteContent[] = {{0, 0}};
+static const char *const P_INImageNoteContent[] = {"rco:image", 0};
+static const inc_meth_t M_INImageNoteContent[] = {{"-initWithImage:", TH_i_o}, {0, 0}};
+static const char *const P_INIntentDonationMetadata[] = {0};
+static const inc_meth_t M_INIntentDonationMetadata[] = {{0, 0}};
+static const char *const P_INLengthResolutionResult[] = {0};
+static const inc_meth_t M_INLengthResolutionResult[] = {{"+successWithResolvedLength:", TH_n_o}, {"+disambiguationWithLengthsToDisambiguate:", TH_n_o}, {"+confirmationRequiredWithLengthToConfirm:", TH_n_o}, {0, 0}};
+static const char *const P_INListCarsIntent[] = {0};
+static const inc_meth_t M_INListCarsIntent[] = {{0, 0}};
+static const char *const P_INListCarsIntentResponse[] = {"r-q:code", "wco:cars", 0};
+static const inc_meth_t M_INListCarsIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INListRideOptionsIntent[] = {"rco:pickupLocation", "rco:dropOffLocation", 0};
+static const inc_meth_t M_INListRideOptionsIntent[] = {{"-initWithPickupLocation:dropOffLocation:", TH_i_oo}, {0, 0}};
+static const char *const P_INListRideOptionsIntentResponse[] = {"r-q:code", "wco:rideOptions", "wco:paymentMethods", "wco:expirationDate", 0};
+static const inc_meth_t M_INListRideOptionsIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INLocationRelevanceProvider[] = {"rco:region", 0};
+static const inc_meth_t M_INLocationRelevanceProvider[] = {{"-initWithRegion:", TH_i_o}, {0, 0}};
+static const char *const P_INLocationSearchTypeResolutionResult[] = {0};
+static const inc_meth_t M_INLocationSearchTypeResolutionResult[] = {{"+successWithResolvedLocationSearchType:", TH_n_q}, {"+confirmationRequiredWithLocationSearchTypeToConfirm:", TH_n_q}, {0, 0}};
+static const char *const P_INLodgingReservation[] = {"rco:lodgingBusinessLocation", "rco:reservationDuration", "rco:numberOfAdults", "rco:numberOfChildren", 0};
+static const inc_meth_t M_INLodgingReservation[] = {{"-initWithItemReference:reservationNumber:bookingTime:reservationStatus:reservationHolderName:actions:URL:lodgingBusinessLocation:reservationDuration:numberOfAdults:numberOfChildren:", TH_i_oooqooooooo}, {"-initWithItemReference:reservationNumber:bookingTime:reservationStatus:reservationHolderName:actions:lodgingBusinessLocation:reservationDuration:numberOfAdults:numberOfChildren:", TH_i_oooqoooooo}, {0, 0}};
+static const char *const P_INMassResolutionResult[] = {0};
+static const inc_meth_t M_INMassResolutionResult[] = {{"+successWithResolvedMass:", TH_n_o}, {"+disambiguationWithMassToDisambiguate:", TH_n_o}, {"+confirmationRequiredWithMassToConfirm:", TH_n_o}, {0, 0}};
+static const char *const P_INMediaAffinityTypeResolutionResult[] = {0};
+static const inc_meth_t M_INMediaAffinityTypeResolutionResult[] = {{"+successWithResolvedMediaAffinityType:", TH_n_q}, {"+confirmationRequiredWithMediaAffinityTypeToConfirm:", TH_n_q}, {0, 0}};
+static const char *const P_INMediaDestination[] = {"r-q:mediaDestinationType", "rco:playlistName", 0};
+static const inc_meth_t M_INMediaDestination[] = {{"+libraryDestination", TH_n_v}, {"+playlistDestinationWithName:", TH_n_o}, {0, 0}};
+static const char *const P_INMediaItem[] = {"rco:identifier", "rco:title", "r-q:type", "rco:artwork", "rco:artist", 0};
+static const inc_meth_t M_INMediaItem[] = {{"-initWithIdentifier:title:type:artwork:artist:", TH_i_ooqoo}, {"-initWithIdentifier:title:type:artwork:", TH_i_ooqo}, {0, 0}};
+static const char *const P_INMediaSearch[] = {"r-q:mediaType", "r-q:sortOrder", "rco:mediaName", "rco:artistName", "rco:albumName", "rco:genreNames", "rco:moodNames", "rco:releaseDate", "r-q:reference", "rco:mediaIdentifier", "rco:activityNames", 0};
+static const inc_meth_t M_INMediaSearch[] = {{"-initWithMediaType:sortOrder:mediaName:artistName:albumName:genreNames:moodNames:releaseDate:reference:mediaIdentifier:", TH_i_qqooooooqo}, {0, 0}};
+static const char *const P_INUserContext[] = {0};
+static const inc_meth_t M_INUserContext[] = {{0, 0}};
+static const char *const P_INMediaUserContext[] = {"w-q:subscriptionStatus", "wco:numberOfLibraryItems", 0};
+static const inc_meth_t M_INMediaUserContext[] = {{0, 0}};
+static const char *const P_INMessageAttributeOptionsResolutionResult[] = {0};
+static const inc_meth_t M_INMessageAttributeOptionsResolutionResult[] = {{"+successWithResolvedMessageAttributeOptions:", TH_n_q}, {"+successWithResolvedValue:", TH_n_q}, {"+confirmationRequiredWithMessageAttributeOptionsToConfirm:", TH_n_q}, {"+confirmationRequiredWithValueToConfirm:", TH_n_q}, {0, 0}};
+static const char *const P_INMessageAttributeResolutionResult[] = {0};
+static const inc_meth_t M_INMessageAttributeResolutionResult[] = {{"+successWithResolvedMessageAttribute:", TH_n_q}, {"+successWithResolvedValue:", TH_n_q}, {"+confirmationRequiredWithMessageAttributeToConfirm:", TH_n_q}, {"+confirmationRequiredWithValueToConfirm:", TH_n_q}, {0, 0}};
+static const char *const P_INMessageLinkMetadata[] = {"wco:siteName", "wco:summary", "wco:title", "wco:openGraphType", "wco:linkURL", 0};
+static const inc_meth_t M_INMessageLinkMetadata[] = {{"-initWithSiteName:summary:title:openGraphType:linkURL:", TH_i_ooooo}, {0, 0}};
+static const char *const P_INMessageReaction[] = {"r-q:reactionType", "rco:reactionDescription", "rco:emoji", 0};
+static const inc_meth_t M_INMessageReaction[] = {{"-initWithReactionType:reactionDescription:emoji:", TH_i_qoo}, {0, 0}};
+static const char *const P_INNote[] = {"rco:title", "rco:contents", "rco:groupName", "rco:createdDateComponents", "rco:modifiedDateComponents", "rco:identifier", 0};
+static const inc_meth_t M_INNote[] = {{"-initWithTitle:contents:groupName:createdDateComponents:modifiedDateComponents:identifier:", TH_i_oooooo}, {0, 0}};
+static const char *const P_INNoteContentResolutionResult[] = {0};
+static const inc_meth_t M_INNoteContentResolutionResult[] = {{"+successWithResolvedNoteContent:", TH_n_o}, {"+disambiguationWithNoteContentsToDisambiguate:", TH_n_o}, {"+confirmationRequiredWithNoteContentToConfirm:", TH_n_o}, {0, 0}};
+static const char *const P_INNoteContentTypeResolutionResult[] = {0};
+static const inc_meth_t M_INNoteContentTypeResolutionResult[] = {{"+successWithResolvedNoteContentType:", TH_n_q}, {"+confirmationRequiredWithNoteContentTypeToConfirm:", TH_n_q}, {0, 0}};
+static const char *const P_INNoteResolutionResult[] = {0};
+static const inc_meth_t M_INNoteResolutionResult[] = {{"+successWithResolvedNote:", TH_n_o}, {"+disambiguationWithNotesToDisambiguate:", TH_n_o}, {"+confirmationRequiredWithNoteToConfirm:", TH_n_o}, {0, 0}};
+static const char *const P_INNotebookItemTypeResolutionResult[] = {0};
+static const inc_meth_t M_INNotebookItemTypeResolutionResult[] = {{"+successWithResolvedNotebookItemType:", TH_n_q}, {"+disambiguationWithNotebookItemTypesToDisambiguate:", TH_n_o}, {"+confirmationRequiredWithNotebookItemTypeToConfirm:", TH_n_q}, {0, 0}};
+static const char *const P_INObjectSection[] = {"rco:title", "rco:items", 0};
+static const inc_meth_t M_INObjectSection[] = {{"-initWithTitle:items:", TH_i_oo}, {0, 0}};
+static const char *const P_INOutgoingMessageTypeResolutionResult[] = {0};
+static const inc_meth_t M_INOutgoingMessageTypeResolutionResult[] = {{"+successWithResolvedOutgoingMessageType:", TH_n_q}, {"+confirmationRequiredWithOutgoingMessageTypeToConfirm:", TH_n_q}, {0, 0}};
+static const char *const P_INParameter[] = {"r-o:parameterClass", "rco:parameterKeyPath", 0};
+static const inc_meth_t M_INParameter[] = {{0, 0}};
+static const char *const P_INPauseWorkoutIntent[] = {"rco:workoutName", 0};
+static const inc_meth_t M_INPauseWorkoutIntent[] = {{"-initWithWorkoutName:", TH_i_o}, {0, 0}};
+static const char *const P_INPauseWorkoutIntentResponse[] = {"r-q:code", 0};
+static const inc_meth_t M_INPauseWorkoutIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INPayBillIntent[] = {"rco:billPayee", "rco:fromAccount", "rco:transactionAmount", "rco:transactionScheduledDate", "rco:transactionNote", "r-q:billType", "rco:dueDate", 0};
+static const inc_meth_t M_INPayBillIntent[] = {{"-initWithBillPayee:fromAccount:transactionAmount:transactionScheduledDate:transactionNote:billType:dueDate:", TH_i_oooooqo}, {0, 0}};
+static const char *const P_INPayBillIntentResponse[] = {"r-q:code", "wco:fromAccount", "wco:billDetails", "wco:transactionAmount", "wco:transactionScheduledDate", "wco:transactionNote", 0};
+static const inc_meth_t M_INPayBillIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INPaymentAccount[] = {"rco:nickname", "rco:accountNumber", "r-q:accountType", "rco:organizationName", "rco:balance", "rco:secondaryBalance", 0};
+static const inc_meth_t M_INPaymentAccount[] = {{"-initWithNickname:number:accountType:organizationName:balance:secondaryBalance:", TH_i_ooqooo}, {"-initWithNickname:number:accountType:organizationName:", TH_i_ooqo}, {0, 0}};
+static const char *const P_INPaymentAccountResolutionResult[] = {0};
+static const inc_meth_t M_INPaymentAccountResolutionResult[] = {{"+successWithResolvedPaymentAccount:", TH_n_o}, {"+disambiguationWithPaymentAccountsToDisambiguate:", TH_n_o}, {"+confirmationRequiredWithPaymentAccountToConfirm:", TH_n_o}, {0, 0}};
+static const char *const P_INPaymentAmount[] = {"rco:amount", "r-q:amountType", 0};
+static const inc_meth_t M_INPaymentAmount[] = {{"-initWithAmountType:amount:", TH_i_qo}, {0, 0}};
+static const char *const P_INPaymentAmountResolutionResult[] = {0};
+static const inc_meth_t M_INPaymentAmountResolutionResult[] = {{"+successWithResolvedPaymentAmount:", TH_n_o}, {"+disambiguationWithPaymentAmountsToDisambiguate:", TH_n_o}, {"+confirmationRequiredWithPaymentAmountToConfirm:", TH_n_o}, {0, 0}};
+static const char *const P_INPaymentMethod[] = {"r-q:type", "rco:name", "rco:icon", "rco:identificationHint", 0};
+static const inc_meth_t M_INPaymentMethod[] = {{"-initWithType:name:identificationHint:icon:", TH_i_qooo}, {"+applePayPaymentMethod", TH_n_v}, {0, 0}};
+static const char *const P_INPaymentMethodResolutionResult[] = {0};
+static const inc_meth_t M_INPaymentMethodResolutionResult[] = {{"+successWithResolvedPaymentMethod:", TH_n_o}, {"+disambiguationWithPaymentMethodsToDisambiguate:", TH_n_o}, {"+confirmationRequiredWithPaymentMethodToConfirm:", TH_n_o}, {0, 0}};
+static const char *const P_INPaymentRecord[] = {"rco:payee", "rco:payer", "rco:currencyAmount", "rco:note", "r-q:status", "rco:paymentMethod", "rco:feeAmount", 0};
+static const inc_meth_t M_INPaymentRecord[] = {{"-initWithPayee:payer:currencyAmount:paymentMethod:note:status:feeAmount:", TH_i_oooooqo}, {"-initWithPayee:payer:currencyAmount:paymentMethod:note:status:", TH_i_oooooq}, {0, 0}};
+static const char *const P_INPaymentStatusResolutionResult[] = {0};
+static const inc_meth_t M_INPaymentStatusResolutionResult[] = {{"+successWithResolvedPaymentStatus:", TH_n_q}, {"+successWithResolvedValue:", TH_n_q}, {"+confirmationRequiredWithPaymentStatusToConfirm:", TH_n_q}, {"+confirmationRequiredWithValueToConfirm:", TH_n_q}, {0, 0}};
+static const char *const P_INPlacemarkResolutionResult[] = {0};
+static const inc_meth_t M_INPlacemarkResolutionResult[] = {{"+successWithResolvedPlacemark:", TH_n_o}, {"+disambiguationWithPlacemarksToDisambiguate:", TH_n_o}, {"+confirmationRequiredWithPlacemarkToConfirm:", TH_n_o}, {0, 0}};
+static const char *const P_INPlayMediaIntent[] = {"rco:mediaItems", "rco:mediaContainer", "rco:playShuffled", "r-q:playbackRepeatMode", "rco:resumePlayback", "r-q:playbackQueueLocation", "rco:playbackSpeed", "rco:mediaSearch", 0};
+static const inc_meth_t M_INPlayMediaIntent[] = {{"-initWithMediaItems:mediaContainer:playShuffled:playbackRepeatMode:resumePlayback:playbackQueueLocation:playbackSpeed:mediaSearch:", TH_i_oooqoqoo}, {"-initWithMediaItems:mediaContainer:playShuffled:playbackRepeatMode:resumePlayback:", TH_i_oooqo}, {0, 0}};
+static const char *const P_INPlayMediaIntentResponse[] = {"r-q:code", "wco:nowPlayingInfo", 0};
+static const inc_meth_t M_INPlayMediaIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INPlayMediaMediaItemResolutionResult[] = {0};
+static const inc_meth_t M_INPlayMediaMediaItemResolutionResult[] = {{"+unsupportedForReason:", TH_n_q}, {"-initWithMediaItemResolutionResult:", TH_i_o}, {0, 0}};
+static const char *const P_INPlayMediaPlaybackSpeedResolutionResult[] = {0};
+static const inc_meth_t M_INPlayMediaPlaybackSpeedResolutionResult[] = {{"+unsupportedForReason:", TH_n_q}, {"-initWithDoubleResolutionResult:", TH_i_o}, {0, 0}};
+static const char *const P_INPlaybackQueueLocationResolutionResult[] = {0};
+static const inc_meth_t M_INPlaybackQueueLocationResolutionResult[] = {{"+successWithResolvedPlaybackQueueLocation:", TH_n_q}, {"+confirmationRequiredWithPlaybackQueueLocationToConfirm:", TH_n_q}, {0, 0}};
+static const char *const P_INPlaybackRepeatModeResolutionResult[] = {0};
+static const inc_meth_t M_INPlaybackRepeatModeResolutionResult[] = {{"+successWithResolvedPlaybackRepeatMode:", TH_n_q}, {"+confirmationRequiredWithPlaybackRepeatModeToConfirm:", TH_n_q}, {0, 0}};
+static const char *const P_INPreferences[] = {0};
+static const inc_meth_t M_INPreferences[] = {{0, 0}};
+static const char *const P_INPriceRange[] = {"r-o:minimumPrice", "r-o:maximumPrice", "r-o:currencyCode", 0};
+static const inc_meth_t M_INPriceRange[] = {{"-initWithMaximumPrice:currencyCode:", TH_i_oo}, {"-initWithMinimumPrice:currencyCode:", TH_i_oo}, {"-initWithPrice:currencyCode:", TH_i_oo}, {0, 0}};
+static const char *const P_INRadioTypeResolutionResult[] = {0};
+static const inc_meth_t M_INRadioTypeResolutionResult[] = {{"+successWithResolvedRadioType:", TH_n_q}, {"+successWithResolvedValue:", TH_n_q}, {"+confirmationRequiredWithRadioTypeToConfirm:", TH_n_q}, {"+confirmationRequiredWithValueToConfirm:", TH_n_q}, {0, 0}};
+static const char *const P_INRecurrenceRule[] = {"r-q:interval", "r-q:frequency", "r-q:weeklyRecurrenceDays", 0};
+static const inc_meth_t M_INRecurrenceRule[] = {{"-initWithInterval:frequency:", TH_i_qq}, {"-initWithInterval:frequency:weeklyRecurrenceDays:", TH_i_qqq}, {0, 0}};
+static const char *const P_INRelativeReferenceResolutionResult[] = {0};
+static const inc_meth_t M_INRelativeReferenceResolutionResult[] = {{"+successWithResolvedRelativeReference:", TH_n_q}, {"+successWithResolvedValue:", TH_n_q}, {"+confirmationRequiredWithRelativeReferenceToConfirm:", TH_n_q}, {"+confirmationRequiredWithValueToConfirm:", TH_n_q}, {0, 0}};
+static const char *const P_INRelativeSettingResolutionResult[] = {0};
+static const inc_meth_t M_INRelativeSettingResolutionResult[] = {{"+successWithResolvedRelativeSetting:", TH_n_q}, {"+successWithResolvedValue:", TH_n_q}, {"+confirmationRequiredWithRelativeSettingToConfirm:", TH_n_q}, {"+confirmationRequiredWithValueToConfirm:", TH_n_q}, {0, 0}};
+static const char *const P_INRentalCar[] = {"rco:rentalCompanyName", "rco:type", "rco:make", "rco:model", "rco:rentalCarDescription", 0};
+static const inc_meth_t M_INRentalCar[] = {{"-initWithRentalCompanyName:type:make:model:rentalCarDescription:", TH_i_ooooo}, {0, 0}};
+static const char *const P_INRentalCarReservation[] = {"rco:rentalCar", "rco:rentalDuration", "rco:pickupLocation", "rco:dropOffLocation", 0};
+static const inc_meth_t M_INRentalCarReservation[] = {{"-initWithItemReference:reservationNumber:bookingTime:reservationStatus:reservationHolderName:actions:URL:rentalCar:rentalDuration:pickupLocation:dropOffLocation:", TH_i_oooqooooooo}, {"-initWithItemReference:reservationNumber:bookingTime:reservationStatus:reservationHolderName:actions:rentalCar:rentalDuration:pickupLocation:dropOffLocation:", TH_i_oooqoooooo}, {0, 0}};
+static const char *const P_INRequestPaymentCurrencyAmountResolutionResult[] = {0};
+static const inc_meth_t M_INRequestPaymentCurrencyAmountResolutionResult[] = {{"+unsupportedForReason:", TH_n_q}, {"-initWithCurrencyAmountResolutionResult:", TH_i_o}, {0, 0}};
+static const char *const P_INRequestPaymentIntent[] = {"rco:payer", "rco:currencyAmount", "rco:note", 0};
+static const inc_meth_t M_INRequestPaymentIntent[] = {{"-initWithPayer:currencyAmount:note:", TH_i_ooo}, {0, 0}};
+static const char *const P_INRequestPaymentIntentResponse[] = {"r-q:code", "wco:paymentRecord", 0};
+static const inc_meth_t M_INRequestPaymentIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INRequestPaymentPayerResolutionResult[] = {0};
+static const inc_meth_t M_INRequestPaymentPayerResolutionResult[] = {{"+unsupportedForReason:", TH_n_q}, {"-initWithPersonResolutionResult:", TH_i_o}, {0, 0}};
+static const char *const P_INRequestRideIntent[] = {"rco:pickupLocation", "rco:dropOffLocation", "rco:rideOptionName", "rco:partySize", "rco:paymentMethod", "rco:scheduledPickupTime", 0};
+static const inc_meth_t M_INRequestRideIntent[] = {{"-initWithPickupLocation:dropOffLocation:rideOptionName:partySize:paymentMethod:scheduledPickupTime:", TH_i_oooooo}, {"-initWithPickupLocation:dropOffLocation:rideOptionName:partySize:paymentMethod:", TH_i_ooooo}, {0, 0}};
+static const char *const P_INRequestRideIntentResponse[] = {"r-q:code", "wco:rideStatus", 0};
+static const inc_meth_t M_INRequestRideIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INReservationAction[] = {"r-q:type", "rco:validDuration", "rco:userActivity", 0};
+static const inc_meth_t M_INReservationAction[] = {{"-initWithType:validDuration:userActivity:", TH_i_qoo}, {0, 0}};
+static const char *const P_INRestaurant[] = {"wco:location", "wco:name", "wco:vendorIdentifier", "wco:restaurantIdentifier", 0};
+static const inc_meth_t M_INRestaurant[] = {{"-initWithLocation:name:vendorIdentifier:restaurantIdentifier:", TH_i_oooo}, {0, 0}};
+static const char *const P_INRestaurantGuest[] = {"wco:phoneNumber", "wco:emailAddress", 0};
+static const inc_meth_t M_INRestaurantGuest[] = {{"-initWithNameComponents:phoneNumber:emailAddress:", TH_i_ooo}, {0, 0}};
+static const char *const P_INRestaurantGuestDisplayPreferences[] = {"w-B:nameFieldFirstNameOptional", "w-B:nameFieldLastNameOptional", "w-B:nameFieldShouldBeDisplayed", "w-B:emailAddressFieldShouldBeDisplayed", "w-B:phoneNumberFieldShouldBeDisplayed", "w-B:nameEditable", "w-B:emailAddressEditable", "w-B:phoneNumberEditable", 0};
+static const inc_meth_t M_INRestaurantGuestDisplayPreferences[] = {{0, 0}};
+static const char *const P_INRestaurantGuestResolutionResult[] = {0};
+static const inc_meth_t M_INRestaurantGuestResolutionResult[] = {{"+successWithResolvedRestaurantGuest:", TH_n_o}, {"+disambiguationWithRestaurantGuestsToDisambiguate:", TH_n_o}, {"+confirmationRequiredWithRestaurantGuestToConfirm:", TH_n_o}, {0, 0}};
+static const char *const P_INRestaurantOffer[] = {"wco:offerTitleText", "wco:offerDetailText", "wco:offerIdentifier", 0};
+static const inc_meth_t M_INRestaurantOffer[] = {{0, 0}};
+static const char *const P_INRestaurantReservation[] = {"rco:reservationDuration", "rco:partySize", "rco:restaurantLocation", 0};
+static const inc_meth_t M_INRestaurantReservation[] = {{"-initWithItemReference:reservationNumber:bookingTime:reservationStatus:reservationHolderName:actions:URL:reservationDuration:partySize:restaurantLocation:", TH_i_oooqoooooo}, {"-initWithItemReference:reservationNumber:bookingTime:reservationStatus:reservationHolderName:actions:reservationDuration:partySize:restaurantLocation:", TH_i_oooqooooo}, {0, 0}};
+static const char *const P_INRestaurantReservationBooking[] = {"wco:restaurant", "wco:bookingDescription", "wco:bookingDate", "w-q:partySize", "wco:bookingIdentifier", "w-B:bookingAvailable", "wco:offers", "w-B:requiresManualRequest", "w-B:requiresEmailAddress", "w-B:requiresName", "w-B:requiresPhoneNumber", 0};
+static const inc_meth_t M_INRestaurantReservationBooking[] = {{"-initWithRestaurant:bookingDate:partySize:bookingIdentifier:", TH_i_ooqo}, {0, 0}};
+static const char *const P_INRestaurantReservationUserBooking[] = {"wco:guest", "wco:advisementText", "wco:selectedOffer", "wco:guestProvidedSpecialRequestText", "w-q:status", "wco:dateStatusModified", 0};
+static const inc_meth_t M_INRestaurantReservationUserBooking[] = {{"-initWithRestaurant:bookingDate:partySize:bookingIdentifier:guest:status:dateStatusModified:", TH_i_ooqooqo}, {0, 0}};
+static const char *const P_INRestaurantResolutionResult[] = {0};
+static const inc_meth_t M_INRestaurantResolutionResult[] = {{"+successWithResolvedRestaurant:", TH_n_o}, {"+disambiguationWithRestaurantsToDisambiguate:", TH_n_o}, {"+confirmationRequiredWithRestaurantToConfirm:", TH_n_o}, {0, 0}};
+static const char *const P_INResumeWorkoutIntent[] = {"rco:workoutName", 0};
+static const inc_meth_t M_INResumeWorkoutIntent[] = {{"-initWithWorkoutName:", TH_i_o}, {0, 0}};
+static const char *const P_INResumeWorkoutIntentResponse[] = {"r-q:code", 0};
+static const inc_meth_t M_INResumeWorkoutIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INRideCompletionStatus[] = {"w-o:completionUserActivity", "r-B:completed:isCompleted", "r-B:canceled:isCanceled", "r-B:missedPickup:isMissedPickup", "r-o:paymentAmount", "r-q:feedbackType", "r-B:outstanding:isOutstanding", "w-o:defaultTippingOptions", 0};
+static const inc_meth_t M_INRideCompletionStatus[] = {{"+completed", TH_n_v}, {"+completedWithSettledPaymentAmount:", TH_n_o}, {"+completedWithOutstandingPaymentAmount:", TH_n_o}, {"+completedWithOutstandingFeedbackType:", TH_n_q}, {"+canceledByService", TH_n_v}, {"+canceledByUser", TH_n_v}, {"+canceledMissedPickup", TH_n_v}, {0, 0}};
+static const char *const P_INRideDriver[] = {"rco:rating", "rco:phoneNumber", 0};
+static const inc_meth_t M_INRideDriver[] = {{"-initWithPhoneNumber:nameComponents:displayName:image:rating:", TH_i_ooooo}, {"-initWithPersonHandle:nameComponents:displayName:image:rating:phoneNumber:", TH_i_oooooo}, {0, 0}};
+static const char *const P_INRideFareLineItem[] = {"r-o:title", "r-o:price", "r-o:currencyCode", 0};
+static const inc_meth_t M_INRideFareLineItem[] = {{"-initWithTitle:price:currencyCode:", TH_i_ooo}, {0, 0}};
+static const char *const P_INRideOption[] = {"wco:name", "wco:estimatedPickupDate", "wco:priceRange", "wco:usesMeteredFare", "wco:disclaimerMessage", "wco:availablePartySizeOptions", "wco:availablePartySizeOptionsSelectionPrompt", "wco:specialPricing", "wco:specialPricingBadgeImage", "wco:fareLineItems", "w-o:userActivityForBookingInApplication", "wco:identifier", 0};
+static const inc_meth_t M_INRideOption[] = {{"-initWithName:estimatedPickupDate:", TH_i_oo}, {0, 0}};
+static const char *const P_INRidePartySizeOption[] = {"r-R:partySizeRange", "r-o:sizeDescription", "r-o:priceRange", 0};
+static const inc_meth_t M_INRidePartySizeOption[] = {{"-initWithPartySizeRange:sizeDescription:priceRange:", TH_i_Roo}, {0, 0}};
+static const char *const P_INRideStatus[] = {"wco:rideIdentifier", "w-q:phase", "wco:completionStatus", "wco:vehicle", "wco:driver", "wco:estimatedPickupDate", "wco:estimatedDropOffDate", "wco:estimatedPickupEndDate", "wco:scheduledPickupTime", "wco:pickupLocation", "wco:waypoints", "wco:dropOffLocation", "wco:rideOption", "w-o:userActivityForCancelingInApplication", "wco:additionalActionActivities", 0};
+static const inc_meth_t M_INRideStatus[] = {{0, 0}};
+static const char *const P_INRideVehicle[] = {"wco:location", "wco:registrationPlate", "wco:manufacturer", "wco:model", "wco:mapAnnotationImage", 0};
+static const inc_meth_t M_INRideVehicle[] = {{0, 0}};
+static const char *const P_INSaveProfileInCarIntent[] = {"rco:profileNumber", "rco:profileName", "rco:profileLabel", 0};
+static const inc_meth_t M_INSaveProfileInCarIntent[] = {{"-initWithProfileNumber:profileName:", TH_i_oo}, {"-initWithProfileNumber:profileLabel:", TH_i_oo}, {0, 0}};
+static const char *const P_INSaveProfileInCarIntentResponse[] = {"r-q:code", 0};
+static const inc_meth_t M_INSaveProfileInCarIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INSearchCallHistoryIntent[] = {"rco:dateCreated", "rco:recipient", "r-q:callCapabilities", "r-q:callTypes", "rco:unseen", "r-q:callType", 0};
+static const inc_meth_t M_INSearchCallHistoryIntent[] = {{"-initWithDateCreated:recipient:callCapabilities:callTypes:unseen:", TH_i_ooqqo}, {"-initWithCallType:dateCreated:recipient:callCapabilities:", TH_i_qooq}, {0, 0}};
+static const char *const P_INSearchCallHistoryIntentResponse[] = {"r-q:code", "wco:callRecords", 0};
+static const inc_meth_t M_INSearchCallHistoryIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INSearchForAccountsIntent[] = {"rco:accountNickname", "r-q:accountType", "rco:organizationName", "r-q:requestedBalanceType", 0};
+static const inc_meth_t M_INSearchForAccountsIntent[] = {{"-initWithAccountNickname:accountType:organizationName:requestedBalanceType:", TH_i_oqoq}, {0, 0}};
+static const char *const P_INSearchForAccountsIntentResponse[] = {"r-q:code", "wco:accounts", 0};
+static const inc_meth_t M_INSearchForAccountsIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INSearchForBillsIntent[] = {"rco:billPayee", "rco:paymentDateRange", "r-q:billType", "r-q:status", "rco:dueDateRange", 0};
+static const inc_meth_t M_INSearchForBillsIntent[] = {{"-initWithBillPayee:paymentDateRange:billType:status:dueDateRange:", TH_i_ooqqo}, {0, 0}};
+static const char *const P_INSearchForBillsIntentResponse[] = {"r-q:code", "wco:bills", 0};
+static const inc_meth_t M_INSearchForBillsIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INSearchForMediaIntent[] = {"rco:mediaItems", "rco:mediaSearch", 0};
+static const inc_meth_t M_INSearchForMediaIntent[] = {{"-initWithMediaItems:mediaSearch:", TH_i_oo}, {0, 0}};
+static const char *const P_INSearchForMediaIntentResponse[] = {"r-q:code", "wco:mediaItems", 0};
+static const inc_meth_t M_INSearchForMediaIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INSearchForMediaMediaItemResolutionResult[] = {0};
+static const inc_meth_t M_INSearchForMediaMediaItemResolutionResult[] = {{"+unsupportedForReason:", TH_n_q}, {"-initWithMediaItemResolutionResult:", TH_i_o}, {0, 0}};
+static const char *const P_INSearchForNotebookItemsIntent[] = {"rco:title", "rco:content", "r-q:itemType", "r-q:status", "rco:location", "r-q:locationSearchType", "rco:dateTime", "r-q:dateSearchType", "r-q:temporalEventTriggerTypes", "r-q:taskPriority", "rco:notebookItemIdentifier", 0};
+static const inc_meth_t M_INSearchForNotebookItemsIntent[] = {{"-initWithTitle:content:itemType:status:location:locationSearchType:dateTime:dateSearchType:temporalEventTriggerTypes:taskPriority:notebookItemIdentifier:", TH_i_ooqqoqoqqqo}, {"-initWithTitle:content:itemType:status:location:locationSearchType:dateTime:dateSearchType:", TH_i_ooqqoqoq}, {"-initWithTitle:content:itemType:status:location:locationSearchType:dateTime:dateSearchType:notebookItemIdentifier:", TH_i_ooqqoqoqo}, {0, 0}};
+static const char *const P_INSearchForNotebookItemsIntentResponse[] = {"r-q:code", "wco:notes", "wco:taskLists", "wco:tasks", "w-q:sortType", 0};
+static const inc_meth_t M_INSearchForNotebookItemsIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INSearchForPhotosIntent[] = {"rco:dateCreated", "rco:locationCreated", "rco:albumName", "rco:searchTerms", "r-q:searchTermsOperator", "r-q:includedAttributes", "r-q:excludedAttributes", "rco:peopleInPhoto", "r-q:peopleInPhotoOperator", 0};
+static const inc_meth_t M_INSearchForPhotosIntent[] = {{"-initWithDateCreated:locationCreated:albumName:searchTerms:includedAttributes:excludedAttributes:peopleInPhoto:", TH_i_ooooqqo}, {0, 0}};
+static const char *const P_INSearchForPhotosIntentResponse[] = {"r-q:code", "wco:searchResultsCount", 0};
+static const inc_meth_t M_INSearchForPhotosIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INSeat[] = {"rco:seatSection", "rco:seatRow", "rco:seatNumber", "rco:seatingType", 0};
+static const inc_meth_t M_INSeat[] = {{"-initWithSeatSection:seatRow:seatNumber:seatingType:", TH_i_oooo}, {0, 0}};
+static const char *const P_INSendPaymentCurrencyAmountResolutionResult[] = {0};
+static const inc_meth_t M_INSendPaymentCurrencyAmountResolutionResult[] = {{"+unsupportedForReason:", TH_n_q}, {"-initWithCurrencyAmountResolutionResult:", TH_i_o}, {0, 0}};
+static const char *const P_INSendPaymentIntent[] = {"rco:payee", "rco:currencyAmount", "rco:note", 0};
+static const inc_meth_t M_INSendPaymentIntent[] = {{"-initWithPayee:currencyAmount:note:", TH_i_ooo}, {0, 0}};
+static const char *const P_INSendPaymentIntentResponse[] = {"r-q:code", "wco:paymentRecord", 0};
+static const inc_meth_t M_INSendPaymentIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INSendPaymentPayeeResolutionResult[] = {0};
+static const inc_meth_t M_INSendPaymentPayeeResolutionResult[] = {{"+unsupportedForReason:", TH_n_q}, {"-initWithPersonResolutionResult:", TH_i_o}, {0, 0}};
+static const char *const P_INSendRideFeedbackIntent[] = {"rco:rideIdentifier", "wco:rating", "wco:tip", 0};
+static const inc_meth_t M_INSendRideFeedbackIntent[] = {{"-initWithRideIdentifier:", TH_i_o}, {0, 0}};
+static const char *const P_INSendRideFeedbackIntentResponse[] = {"r-q:code", 0};
+static const inc_meth_t M_INSendRideFeedbackIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INSetAudioSourceInCarIntent[] = {"r-q:audioSource", "r-q:relativeAudioSourceReference", 0};
+static const inc_meth_t M_INSetAudioSourceInCarIntent[] = {{"-initWithAudioSource:relativeAudioSourceReference:", TH_i_qq}, {0, 0}};
+static const char *const P_INSetAudioSourceInCarIntentResponse[] = {"r-q:code", 0};
+static const inc_meth_t M_INSetAudioSourceInCarIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INSetCarLockStatusIntent[] = {"rco:locked", "rco:carName", 0};
+static const inc_meth_t M_INSetCarLockStatusIntent[] = {{"-initWithLocked:carName:", TH_i_oo}, {0, 0}};
+static const char *const P_INSetCarLockStatusIntentResponse[] = {"r-q:code", 0};
+static const inc_meth_t M_INSetCarLockStatusIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INSetClimateSettingsInCarIntent[] = {"rco:enableFan", "rco:enableAirConditioner", "rco:enableClimateControl", "rco:enableAutoMode", "r-q:airCirculationMode", "rco:fanSpeedIndex", "rco:fanSpeedPercentage", "r-q:relativeFanSpeedSetting", "rco:temperature", "r-q:relativeTemperatureSetting", "r-q:climateZone", "rco:carName", 0};
+static const inc_meth_t M_INSetClimateSettingsInCarIntent[] = {{"-initWithEnableFan:enableAirConditioner:enableClimateControl:enableAutoMode:airCirculationMode:fanSpeedIndex:fanSpeedPercentage:relativeFanSpeedSetting:temperature:relativeTemperatureSetting:climateZone:carName:", TH_i_ooooqooqoqqo}, {"-initWithEnableFan:enableAirConditioner:enableClimateControl:enableAutoMode:airCirculationMode:fanSpeedIndex:fanSpeedPercentage:relativeFanSpeedSetting:temperature:relativeTemperatureSetting:climateZone:", TH_i_ooooqooqoqq}, {0, 0}};
+static const char *const P_INSetClimateSettingsInCarIntentResponse[] = {"r-q:code", 0};
+static const inc_meth_t M_INSetClimateSettingsInCarIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INSetDefrosterSettingsInCarIntent[] = {"rco:enable", "r-q:defroster", "rco:carName", 0};
+static const inc_meth_t M_INSetDefrosterSettingsInCarIntent[] = {{"-initWithEnable:defroster:carName:", TH_i_oqo}, {"-initWithEnable:defroster:", TH_i_oq}, {0, 0}};
+static const char *const P_INSetDefrosterSettingsInCarIntentResponse[] = {"r-q:code", 0};
+static const inc_meth_t M_INSetDefrosterSettingsInCarIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INSetProfileInCarIntent[] = {"rco:profileNumber", "rco:profileName", "rco:defaultProfile", "rco:carName", "rco:profileLabel", 0};
+static const inc_meth_t M_INSetProfileInCarIntent[] = {{"-initWithProfileNumber:profileName:defaultProfile:carName:", TH_i_oooo}, {"-initWithProfileNumber:profileLabel:defaultProfile:", TH_i_ooo}, {"-initWithProfileNumber:profileName:defaultProfile:", TH_i_ooo}, {0, 0}};
+static const char *const P_INSetProfileInCarIntentResponse[] = {"r-q:code", 0};
+static const inc_meth_t M_INSetProfileInCarIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INSetRadioStationIntent[] = {"r-q:radioType", "rco:frequency", "rco:stationName", "rco:channel", "rco:presetNumber", 0};
+static const inc_meth_t M_INSetRadioStationIntent[] = {{"-initWithRadioType:frequency:stationName:channel:presetNumber:", TH_i_qoooo}, {0, 0}};
+static const char *const P_INSetRadioStationIntentResponse[] = {"r-q:code", 0};
+static const inc_meth_t M_INSetRadioStationIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INSetSeatSettingsInCarIntent[] = {"rco:enableHeating", "rco:enableCooling", "rco:enableMassage", "r-q:seat", "rco:level", "r-q:relativeLevelSetting", "rco:carName", 0};
+static const inc_meth_t M_INSetSeatSettingsInCarIntent[] = {{"-initWithEnableHeating:enableCooling:enableMassage:seat:level:relativeLevelSetting:carName:", TH_i_oooqoqo}, {"-initWithEnableHeating:enableCooling:enableMassage:seat:level:relativeLevelSetting:", TH_i_oooqoq}, {0, 0}};
+static const char *const P_INSetSeatSettingsInCarIntentResponse[] = {"r-q:code", 0};
+static const inc_meth_t M_INSetSeatSettingsInCarIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INSetTaskAttributeIntent[] = {"rco:targetTask", "rco:taskTitle", "r-q:status", "r-q:priority", "rco:spatialEventTrigger", "rco:temporalEventTrigger", 0};
+static const inc_meth_t M_INSetTaskAttributeIntent[] = {{"-initWithTargetTask:taskTitle:status:priority:spatialEventTrigger:temporalEventTrigger:", TH_i_ooqqoo}, {"-initWithTargetTask:status:spatialEventTrigger:temporalEventTrigger:", TH_i_oqoo}, {0, 0}};
+static const char *const P_INSetTaskAttributeIntentResponse[] = {"r-q:code", "wco:modifiedTask", 0};
+static const inc_meth_t M_INSetTaskAttributeIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INSetTaskAttributeTemporalEventTriggerResolutionResult[] = {0};
+static const inc_meth_t M_INSetTaskAttributeTemporalEventTriggerResolutionResult[] = {{"+unsupportedForReason:", TH_n_q}, {"-initWithTemporalEventTriggerResolutionResult:", TH_i_o}, {0, 0}};
+static const char *const P_INShareFocusStatusIntent[] = {"rco:focusStatus", 0};
+static const inc_meth_t M_INShareFocusStatusIntent[] = {{"-initWithFocusStatus:", TH_i_o}, {0, 0}};
+static const char *const P_INShareFocusStatusIntentResponse[] = {"r-q:code", 0};
+static const inc_meth_t M_INShareFocusStatusIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INShortcut[] = {"rco:intent", "r-o:userActivity", 0};
+static const inc_meth_t M_INShortcut[] = {{"-initWithIntent:", TH_i_o}, {"-initWithUserActivity:", TH_i_o}, {0, 0}};
+static const char *const P_INSnoozeTasksIntent[] = {"rco:tasks", "rco:nextTriggerTime", "rco:all", 0};
+static const inc_meth_t M_INSnoozeTasksIntent[] = {{"-initWithTasks:nextTriggerTime:all:", TH_i_ooo}, {0, 0}};
+static const char *const P_INSnoozeTasksIntentResponse[] = {"r-q:code", "wco:snoozedTasks", 0};
+static const inc_meth_t M_INSnoozeTasksIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INSnoozeTasksTaskResolutionResult[] = {0};
+static const inc_meth_t M_INSnoozeTasksTaskResolutionResult[] = {{"+unsupportedForReason:", TH_n_q}, {"-initWithTaskResolutionResult:", TH_i_o}, {0, 0}};
+static const char *const P_INSpatialEventTrigger[] = {"rco:placemark", "r-q:event", 0};
+static const inc_meth_t M_INSpatialEventTrigger[] = {{"-initWithPlacemark:event:", TH_i_oq}, {0, 0}};
+static const char *const P_INSpatialEventTriggerResolutionResult[] = {0};
+static const inc_meth_t M_INSpatialEventTriggerResolutionResult[] = {{"+successWithResolvedSpatialEventTrigger:", TH_n_o}, {"+disambiguationWithSpatialEventTriggersToDisambiguate:", TH_n_o}, {"+confirmationRequiredWithSpatialEventTriggerToConfirm:", TH_n_o}, {0, 0}};
+static const char *const P_INSpeakableStringResolutionResult[] = {0};
+static const inc_meth_t M_INSpeakableStringResolutionResult[] = {{"+successWithResolvedString:", TH_n_o}, {"+disambiguationWithStringsToDisambiguate:", TH_n_o}, {"+confirmationRequiredWithStringToConfirm:", TH_n_o}, {0, 0}};
+static const char *const P_INSpeedResolutionResult[] = {0};
+static const inc_meth_t M_INSpeedResolutionResult[] = {{"+successWithResolvedSpeed:", TH_n_o}, {"+disambiguationWithSpeedToDisambiguate:", TH_n_o}, {"+confirmationRequiredWithSpeedToConfirm:", TH_n_o}, {0, 0}};
+static const char *const P_INStartCallCallRecordToCallBackResolutionResult[] = {0};
+static const inc_meth_t M_INStartCallCallRecordToCallBackResolutionResult[] = {{"+unsupportedForReason:", TH_n_q}, {"-initWithCallRecordResolutionResult:", TH_i_o}, {0, 0}};
+static const char *const P_INStartPhotoPlaybackIntent[] = {"rco:dateCreated", "rco:locationCreated", "rco:albumName", "rco:searchTerms", "r-q:searchTermsOperator", "r-q:includedAttributes", "r-q:excludedAttributes", "rco:peopleInPhoto", "r-q:peopleInPhotoOperator", 0};
+static const inc_meth_t M_INStartPhotoPlaybackIntent[] = {{"-initWithDateCreated:locationCreated:albumName:searchTerms:includedAttributes:excludedAttributes:peopleInPhoto:", TH_i_ooooqqo}, {0, 0}};
+static const char *const P_INStartPhotoPlaybackIntentResponse[] = {"r-q:code", "wco:searchResultsCount", 0};
+static const inc_meth_t M_INStartPhotoPlaybackIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INStartWorkoutIntent[] = {"rco:workoutName", "rco:goalValue", "r-q:workoutGoalUnitType", "r-q:workoutLocationType", "rco:isOpenEnded", 0};
+static const inc_meth_t M_INStartWorkoutIntent[] = {{"-initWithWorkoutName:goalValue:workoutGoalUnitType:workoutLocationType:isOpenEnded:", TH_i_ooqqo}, {0, 0}};
+static const char *const P_INStartWorkoutIntentResponse[] = {"r-q:code", 0};
+static const inc_meth_t M_INStartWorkoutIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INSticker[] = {"r-q:type", "rco:emoji", 0};
+static const inc_meth_t M_INSticker[] = {{"-initWithType:emoji:", TH_i_qo}, {0, 0}};
+static const char *const P_INTask[] = {"rco:title", "r-q:status", "rco:spatialEventTrigger", "rco:temporalEventTrigger", "rco:createdDateComponents", "rco:modifiedDateComponents", "rco:identifier", "r-q:taskType", "r-q:priority", 0};
+static const inc_meth_t M_INTask[] = {{"-initWithTitle:status:taskType:spatialEventTrigger:temporalEventTrigger:createdDateComponents:modifiedDateComponents:identifier:priority:", TH_i_oqqoooooq}, {"-initWithTitle:status:taskType:spatialEventTrigger:temporalEventTrigger:createdDateComponents:modifiedDateComponents:identifier:", TH_i_oqqooooo}, {0, 0}};
+static const char *const P_INTaskList[] = {"rco:title", "rco:tasks", "rco:groupName", "rco:createdDateComponents", "rco:modifiedDateComponents", "rco:identifier", 0};
+static const inc_meth_t M_INTaskList[] = {{"-initWithTitle:tasks:groupName:createdDateComponents:modifiedDateComponents:identifier:", TH_i_oooooo}, {0, 0}};
+static const char *const P_INTaskPriorityResolutionResult[] = {0};
+static const inc_meth_t M_INTaskPriorityResolutionResult[] = {{"+successWithResolvedTaskPriority:", TH_n_q}, {"+confirmationRequiredWithTaskPriorityToConfirm:", TH_n_q}, {0, 0}};
+static const char *const P_INTaskStatusResolutionResult[] = {0};
+static const inc_meth_t M_INTaskStatusResolutionResult[] = {{"+successWithResolvedTaskStatus:", TH_n_q}, {"+confirmationRequiredWithTaskStatusToConfirm:", TH_n_q}, {0, 0}};
+static const char *const P_INTemperatureResolutionResult[] = {0};
+static const inc_meth_t M_INTemperatureResolutionResult[] = {{"+successWithResolvedTemperature:", TH_n_o}, {"+disambiguationWithTemperaturesToDisambiguate:", TH_n_o}, {"+confirmationRequiredWithTemperatureToConfirm:", TH_n_o}, {0, 0}};
+static const char *const P_INTemporalEventTrigger[] = {"rco:dateComponentsRange", 0};
+static const inc_meth_t M_INTemporalEventTrigger[] = {{"-initWithDateComponentsRange:", TH_i_o}, {0, 0}};
+static const char *const P_INTemporalEventTriggerTypeOptionsResolutionResult[] = {0};
+static const inc_meth_t M_INTemporalEventTriggerTypeOptionsResolutionResult[] = {{"+successWithResolvedTemporalEventTriggerTypeOptions:", TH_n_q}, {"+confirmationRequiredWithTemporalEventTriggerTypeOptionsToConfirm:", TH_n_q}, {0, 0}};
+static const char *const P_INTermsAndConditions[] = {"r-o:localizedTermsAndConditionsText", "r-o:privacyPolicyURL", "r-o:termsAndConditionsURL", 0};
+static const inc_meth_t M_INTermsAndConditions[] = {{"-initWithLocalizedTermsAndConditionsText:privacyPolicyURL:termsAndConditionsURL:", TH_i_ooo}, {0, 0}};
+static const char *const P_INTextNoteContent[] = {"rco:text", 0};
+static const inc_meth_t M_INTextNoteContent[] = {{"-initWithText:", TH_i_o}, {0, 0}};
+static const char *const P_INTicketedEvent[] = {"r-q:category", "rco:name", "rco:eventDuration", "rco:location", 0};
+static const inc_meth_t M_INTicketedEvent[] = {{"-initWithCategory:name:eventDuration:location:", TH_i_qooo}, {0, 0}};
+static const char *const P_INTicketedEventReservation[] = {"rco:event", "rco:reservedSeat", 0};
+static const inc_meth_t M_INTicketedEventReservation[] = {{"-initWithItemReference:reservationNumber:bookingTime:reservationStatus:reservationHolderName:actions:URL:reservedSeat:event:", TH_i_oooqooooo}, {"-initWithItemReference:reservationNumber:bookingTime:reservationStatus:reservationHolderName:actions:reservedSeat:event:", TH_i_oooqoooo}, {0, 0}};
+static const char *const P_INTrainReservation[] = {"rco:reservedSeat", "rco:trainTrip", 0};
+static const inc_meth_t M_INTrainReservation[] = {{"-initWithItemReference:reservationNumber:bookingTime:reservationStatus:reservationHolderName:actions:URL:reservedSeat:trainTrip:", TH_i_oooqooooo}, {"-initWithItemReference:reservationNumber:bookingTime:reservationStatus:reservationHolderName:actions:reservedSeat:trainTrip:", TH_i_oooqoooo}, {0, 0}};
+static const char *const P_INTrainTrip[] = {"rco:provider", "rco:trainName", "rco:trainNumber", "rco:tripDuration", "rco:departureStationLocation", "rco:departurePlatform", "rco:arrivalStationLocation", "rco:arrivalPlatform", 0};
+static const inc_meth_t M_INTrainTrip[] = {{"-initWithProvider:trainName:trainNumber:tripDuration:departureStationLocation:departurePlatform:arrivalStationLocation:arrivalPlatform:", TH_i_oooooooo}, {0, 0}};
+static const char *const P_INTransferMoneyIntent[] = {"rco:fromAccount", "rco:toAccount", "rco:transactionAmount", "rco:transactionScheduledDate", "rco:transactionNote", 0};
+static const inc_meth_t M_INTransferMoneyIntent[] = {{"-initWithFromAccount:toAccount:transactionAmount:transactionScheduledDate:transactionNote:", TH_i_ooooo}, {0, 0}};
+static const char *const P_INTransferMoneyIntentResponse[] = {"r-q:code", "wco:fromAccount", "wco:toAccount", "wco:transactionAmount", "wco:transactionScheduledDate", "wco:transactionNote", "wco:transferFee", 0};
+static const inc_meth_t M_INTransferMoneyIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INURLResolutionResult[] = {0};
+static const inc_meth_t M_INURLResolutionResult[] = {{"+successWithResolvedURL:", TH_n_o}, {"+disambiguationWithURLsToDisambiguate:", TH_n_o}, {"+confirmationRequiredWithURLToConfirm:", TH_n_o}, {0, 0}};
+static const char *const P_INUnsendMessagesIntent[] = {"rco:messageIdentifiers", 0};
+static const inc_meth_t M_INUnsendMessagesIntent[] = {{"-initWithMessageIdentifiers:", TH_i_o}, {0, 0}};
+static const char *const P_INUnsendMessagesIntentResponse[] = {"r-q:code", 0};
+static const inc_meth_t M_INUnsendMessagesIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INUpdateMediaAffinityIntent[] = {"rco:mediaItems", "rco:mediaSearch", "r-q:affinityType", 0};
+static const inc_meth_t M_INUpdateMediaAffinityIntent[] = {{"-initWithMediaItems:mediaSearch:affinityType:", TH_i_ooq}, {0, 0}};
+static const char *const P_INUpdateMediaAffinityIntentResponse[] = {"r-q:code", 0};
+static const inc_meth_t M_INUpdateMediaAffinityIntentResponse[] = {{"-initWithCode:userActivity:", TH_i_qo}, {0, 0}};
+static const char *const P_INUpdateMediaAffinityMediaItemResolutionResult[] = {0};
+static const inc_meth_t M_INUpdateMediaAffinityMediaItemResolutionResult[] = {{"+unsupportedForReason:", TH_n_q}, {"-initWithMediaItemResolutionResult:", TH_i_o}, {0, 0}};
+static const char *const P_INVisualCodeTypeResolutionResult[] = {0};
+static const inc_meth_t M_INVisualCodeTypeResolutionResult[] = {{"+successWithResolvedVisualCodeType:", TH_n_q}, {"+confirmationRequiredWithVisualCodeTypeToConfirm:", TH_n_q}, {0, 0}};
+static const char *const P_INVoiceShortcut[] = {"r-o:identifier", "rco:invocationPhrase", "rco:shortcut", 0};
+static const inc_meth_t M_INVoiceShortcut[] = {{0, 0}};
+static const char *const P_INVoiceShortcutCenter[] = {0};
+static const inc_meth_t M_INVoiceShortcutCenter[] = {{0, 0}};
+static const char *const P_INVolumeResolutionResult[] = {0};
+static const inc_meth_t M_INVolumeResolutionResult[] = {{"+successWithResolvedVolume:", TH_n_o}, {"+disambiguationWithVolumeToDisambiguate:", TH_n_o}, {"+confirmationRequiredWithVolumeToConfirm:", TH_n_o}, {0, 0}};
+static const char *const P_INWorkoutGoalUnitTypeResolutionResult[] = {0};
+static const inc_meth_t M_INWorkoutGoalUnitTypeResolutionResult[] = {{"+successWithResolvedWorkoutGoalUnitType:", TH_n_q}, {"+successWithResolvedValue:", TH_n_q}, {"+confirmationRequiredWithWorkoutGoalUnitTypeToConfirm:", TH_n_q}, {"+confirmationRequiredWithValueToConfirm:", TH_n_q}, {0, 0}};
+static const char *const P_INWorkoutLocationTypeResolutionResult[] = {0};
+static const inc_meth_t M_INWorkoutLocationTypeResolutionResult[] = {{"+successWithResolvedWorkoutLocationType:", TH_n_q}, {"+successWithResolvedValue:", TH_n_q}, {"+confirmationRequiredWithWorkoutLocationTypeToConfirm:", TH_n_q}, {"+confirmationRequiredWithValueToConfirm:", TH_n_q}, {0, 0}};
+
+static const inc_class_t IN_TAB[] = {
+    {&INAccountTypeResolutionResult_c, &INAccountTypeResolutionResult_m, "INAccountTypeResolutionResult", "INIntentResolutionResult", P_INAccountTypeResolutionResult, M_INAccountTypeResolutionResult, 0},
+    {&INActivateCarSignalIntent_c, &INActivateCarSignalIntent_m, "INActivateCarSignalIntent", "INIntent", P_INActivateCarSignalIntent, M_INActivateCarSignalIntent, 1},
+    {&INActivateCarSignalIntentResponse_c, &INActivateCarSignalIntentResponse_m, "INActivateCarSignalIntentResponse", "INIntentResponse", P_INActivateCarSignalIntentResponse, M_INActivateCarSignalIntentResponse, 1},
+    {&INAddMediaIntent_c, &INAddMediaIntent_m, "INAddMediaIntent", "INIntent", P_INAddMediaIntent, M_INAddMediaIntent, 1},
+    {&INAddMediaIntentResponse_c, &INAddMediaIntentResponse_m, "INAddMediaIntentResponse", "INIntentResponse", P_INAddMediaIntentResponse, M_INAddMediaIntentResponse, 1},
+    {&INMediaDestinationResolutionResult_c, &INMediaDestinationResolutionResult_m, "INMediaDestinationResolutionResult", "INIntentResolutionResult", P_INMediaDestinationResolutionResult, M_INMediaDestinationResolutionResult, 0},
+    {&INAddMediaMediaDestinationResolutionResult_c, &INAddMediaMediaDestinationResolutionResult_m, "INAddMediaMediaDestinationResolutionResult", "INMediaDestinationResolutionResult", P_INAddMediaMediaDestinationResolutionResult, M_INAddMediaMediaDestinationResolutionResult, 0},
+    {&INMediaItemResolutionResult_c, &INMediaItemResolutionResult_m, "INMediaItemResolutionResult", "INIntentResolutionResult", P_INMediaItemResolutionResult, M_INMediaItemResolutionResult, 0},
+    {&INAddMediaMediaItemResolutionResult_c, &INAddMediaMediaItemResolutionResult_m, "INAddMediaMediaItemResolutionResult", "INMediaItemResolutionResult", P_INAddMediaMediaItemResolutionResult, M_INAddMediaMediaItemResolutionResult, 0},
+    {&INAddTasksIntent_c, &INAddTasksIntent_m, "INAddTasksIntent", "INIntent", P_INAddTasksIntent, M_INAddTasksIntent, 1},
+    {&INAddTasksIntentResponse_c, &INAddTasksIntentResponse_m, "INAddTasksIntentResponse", "INIntentResponse", P_INAddTasksIntentResponse, M_INAddTasksIntentResponse, 1},
+    {&INTaskListResolutionResult_c, &INTaskListResolutionResult_m, "INTaskListResolutionResult", "INIntentResolutionResult", P_INTaskListResolutionResult, M_INTaskListResolutionResult, 0},
+    {&INAddTasksTargetTaskListResolutionResult_c, &INAddTasksTargetTaskListResolutionResult_m, "INAddTasksTargetTaskListResolutionResult", "INTaskListResolutionResult", P_INAddTasksTargetTaskListResolutionResult, M_INAddTasksTargetTaskListResolutionResult, 0},
+    {&INTemporalEventTriggerResolutionResult_c, &INTemporalEventTriggerResolutionResult_m, "INTemporalEventTriggerResolutionResult", "INIntentResolutionResult", P_INTemporalEventTriggerResolutionResult, M_INTemporalEventTriggerResolutionResult, 0},
+    {&INAddTasksTemporalEventTriggerResolutionResult_c, &INAddTasksTemporalEventTriggerResolutionResult_m, "INAddTasksTemporalEventTriggerResolutionResult", "INTemporalEventTriggerResolutionResult", P_INAddTasksTemporalEventTriggerResolutionResult, M_INAddTasksTemporalEventTriggerResolutionResult, 0},
+    {&INAirline_c, &INAirline_m, "INAirline", "NSObject", P_INAirline, M_INAirline, 1},
+    {&INAirport_c, &INAirport_m, "INAirport", "NSObject", P_INAirport, M_INAirport, 1},
+    {&INAirportGate_c, &INAirportGate_m, "INAirportGate", "NSObject", P_INAirportGate, M_INAirportGate, 1},
+    {&INAnswerCallIntent_c, &INAnswerCallIntent_m, "INAnswerCallIntent", "INIntent", P_INAnswerCallIntent, M_INAnswerCallIntent, 1},
+    {&INAnswerCallIntentResponse_c, &INAnswerCallIntentResponse_m, "INAnswerCallIntentResponse", "INIntentResponse", P_INAnswerCallIntentResponse, M_INAnswerCallIntentResponse, 1},
+    {&INAppendToNoteIntent_c, &INAppendToNoteIntent_m, "INAppendToNoteIntent", "INIntent", P_INAppendToNoteIntent, M_INAppendToNoteIntent, 1},
+    {&INAppendToNoteIntentResponse_c, &INAppendToNoteIntentResponse_m, "INAppendToNoteIntentResponse", "INIntentResponse", P_INAppendToNoteIntentResponse, M_INAppendToNoteIntentResponse, 1},
+    {&INBalanceAmount_c, &INBalanceAmount_m, "INBalanceAmount", "NSObject", P_INBalanceAmount, M_INBalanceAmount, 1},
+    {&INBalanceTypeResolutionResult_c, &INBalanceTypeResolutionResult_m, "INBalanceTypeResolutionResult", "INIntentResolutionResult", P_INBalanceTypeResolutionResult, M_INBalanceTypeResolutionResult, 0},
+    {&INBillDetails_c, &INBillDetails_m, "INBillDetails", "NSObject", P_INBillDetails, M_INBillDetails, 1},
+    {&INBillPayee_c, &INBillPayee_m, "INBillPayee", "NSObject", P_INBillPayee, M_INBillPayee, 1},
+    {&INBillPayeeResolutionResult_c, &INBillPayeeResolutionResult_m, "INBillPayeeResolutionResult", "INIntentResolutionResult", P_INBillPayeeResolutionResult, M_INBillPayeeResolutionResult, 0},
+    {&INBillTypeResolutionResult_c, &INBillTypeResolutionResult_m, "INBillTypeResolutionResult", "INIntentResolutionResult", P_INBillTypeResolutionResult, M_INBillTypeResolutionResult, 0},
+    {&INReservation_c, &INReservation_m, "INReservation", "NSObject", P_INReservation, M_INReservation, 1},
+    {&INBoatReservation_c, &INBoatReservation_m, "INBoatReservation", "INReservation", P_INBoatReservation, M_INBoatReservation, 1},
+    {&INBoatTrip_c, &INBoatTrip_m, "INBoatTrip", "NSObject", P_INBoatTrip, M_INBoatTrip, 1},
+    {&INBookRestaurantReservationIntent_c, &INBookRestaurantReservationIntent_m, "INBookRestaurantReservationIntent", "INIntent", P_INBookRestaurantReservationIntent, M_INBookRestaurantReservationIntent, 1},
+    {&INBookRestaurantReservationIntentResponse_c, &INBookRestaurantReservationIntentResponse_m, "INBookRestaurantReservationIntentResponse", "INIntentResponse", P_INBookRestaurantReservationIntentResponse, M_INBookRestaurantReservationIntentResponse, 1},
+    {&INBooleanResolutionResult_c, &INBooleanResolutionResult_m, "INBooleanResolutionResult", "INIntentResolutionResult", P_INBooleanResolutionResult, M_INBooleanResolutionResult, 0},
+    {&INBusReservation_c, &INBusReservation_m, "INBusReservation", "INReservation", P_INBusReservation, M_INBusReservation, 1},
+    {&INBusTrip_c, &INBusTrip_m, "INBusTrip", "NSObject", P_INBusTrip, M_INBusTrip, 1},
+    {&INCallCapabilityResolutionResult_c, &INCallCapabilityResolutionResult_m, "INCallCapabilityResolutionResult", "INIntentResolutionResult", P_INCallCapabilityResolutionResult, M_INCallCapabilityResolutionResult, 0},
+    {&INCallDestinationTypeResolutionResult_c, &INCallDestinationTypeResolutionResult_m, "INCallDestinationTypeResolutionResult", "INIntentResolutionResult", P_INCallDestinationTypeResolutionResult, M_INCallDestinationTypeResolutionResult, 0},
+    {&INCallGroup_c, &INCallGroup_m, "INCallGroup", "NSObject", P_INCallGroup, M_INCallGroup, 1},
+    {&INCallRecordFilter_c, &INCallRecordFilter_m, "INCallRecordFilter", "NSObject", P_INCallRecordFilter, M_INCallRecordFilter, 1},
+    {&INCallRecordResolutionResult_c, &INCallRecordResolutionResult_m, "INCallRecordResolutionResult", "INIntentResolutionResult", P_INCallRecordResolutionResult, M_INCallRecordResolutionResult, 0},
+    {&INCallRecordTypeOptionsResolutionResult_c, &INCallRecordTypeOptionsResolutionResult_m, "INCallRecordTypeOptionsResolutionResult", "INIntentResolutionResult", P_INCallRecordTypeOptionsResolutionResult, M_INCallRecordTypeOptionsResolutionResult, 0},
+    {&INCallRecordTypeResolutionResult_c, &INCallRecordTypeResolutionResult_m, "INCallRecordTypeResolutionResult", "INIntentResolutionResult", P_INCallRecordTypeResolutionResult, M_INCallRecordTypeResolutionResult, 0},
+    {&INCancelRideIntent_c, &INCancelRideIntent_m, "INCancelRideIntent", "INIntent", P_INCancelRideIntent, M_INCancelRideIntent, 1},
+    {&INCancelRideIntentResponse_c, &INCancelRideIntentResponse_m, "INCancelRideIntentResponse", "INIntentResponse", P_INCancelRideIntentResponse, M_INCancelRideIntentResponse, 1},
+    {&INCancelWorkoutIntent_c, &INCancelWorkoutIntent_m, "INCancelWorkoutIntent", "INIntent", P_INCancelWorkoutIntent, M_INCancelWorkoutIntent, 1},
+    {&INCancelWorkoutIntentResponse_c, &INCancelWorkoutIntentResponse_m, "INCancelWorkoutIntentResponse", "INIntentResponse", P_INCancelWorkoutIntentResponse, M_INCancelWorkoutIntentResponse, 1},
+    {&INCar_c, &INCar_m, "INCar", "NSObject", P_INCar, M_INCar, 1},
+    {&INCarAirCirculationModeResolutionResult_c, &INCarAirCirculationModeResolutionResult_m, "INCarAirCirculationModeResolutionResult", "INIntentResolutionResult", P_INCarAirCirculationModeResolutionResult, M_INCarAirCirculationModeResolutionResult, 0},
+    {&INCarAudioSourceResolutionResult_c, &INCarAudioSourceResolutionResult_m, "INCarAudioSourceResolutionResult", "INIntentResolutionResult", P_INCarAudioSourceResolutionResult, M_INCarAudioSourceResolutionResult, 0},
+    {&INCarDefrosterResolutionResult_c, &INCarDefrosterResolutionResult_m, "INCarDefrosterResolutionResult", "INIntentResolutionResult", P_INCarDefrosterResolutionResult, M_INCarDefrosterResolutionResult, 0},
+    {&INCarHeadUnit_c, &INCarHeadUnit_m, "INCarHeadUnit", "NSObject", P_INCarHeadUnit, M_INCarHeadUnit, 1},
+    {&INCarSeatResolutionResult_c, &INCarSeatResolutionResult_m, "INCarSeatResolutionResult", "INIntentResolutionResult", P_INCarSeatResolutionResult, M_INCarSeatResolutionResult, 0},
+    {&INCarSignalOptionsResolutionResult_c, &INCarSignalOptionsResolutionResult_m, "INCarSignalOptionsResolutionResult", "INIntentResolutionResult", P_INCarSignalOptionsResolutionResult, M_INCarSignalOptionsResolutionResult, 0},
+    {&INCreateNoteIntent_c, &INCreateNoteIntent_m, "INCreateNoteIntent", "INIntent", P_INCreateNoteIntent, M_INCreateNoteIntent, 1},
+    {&INCreateNoteIntentResponse_c, &INCreateNoteIntentResponse_m, "INCreateNoteIntentResponse", "INIntentResponse", P_INCreateNoteIntentResponse, M_INCreateNoteIntentResponse, 1},
+    {&INCreateTaskListIntent_c, &INCreateTaskListIntent_m, "INCreateTaskListIntent", "INIntent", P_INCreateTaskListIntent, M_INCreateTaskListIntent, 1},
+    {&INCreateTaskListIntentResponse_c, &INCreateTaskListIntentResponse_m, "INCreateTaskListIntentResponse", "INIntentResponse", P_INCreateTaskListIntentResponse, M_INCreateTaskListIntentResponse, 1},
+    {&INCurrencyAmount_c, &INCurrencyAmount_m, "INCurrencyAmount", "NSObject", P_INCurrencyAmount, M_INCurrencyAmount, 1},
+    {&INCurrencyAmountResolutionResult_c, &INCurrencyAmountResolutionResult_m, "INCurrencyAmountResolutionResult", "INIntentResolutionResult", P_INCurrencyAmountResolutionResult, M_INCurrencyAmountResolutionResult, 0},
+    {&INDailyRoutineRelevanceProvider_c, &INDailyRoutineRelevanceProvider_m, "INDailyRoutineRelevanceProvider", "INRelevanceProvider", P_INDailyRoutineRelevanceProvider, M_INDailyRoutineRelevanceProvider, 0},
+    {&INDateComponentsRange_c, &INDateComponentsRange_m, "INDateComponentsRange", "NSObject", P_INDateComponentsRange, M_INDateComponentsRange, 1},
+    {&INDateComponentsResolutionResult_c, &INDateComponentsResolutionResult_m, "INDateComponentsResolutionResult", "INIntentResolutionResult", P_INDateComponentsResolutionResult, M_INDateComponentsResolutionResult, 0},
+    {&INDateSearchTypeResolutionResult_c, &INDateSearchTypeResolutionResult_m, "INDateSearchTypeResolutionResult", "INIntentResolutionResult", P_INDateSearchTypeResolutionResult, M_INDateSearchTypeResolutionResult, 0},
+    {&INDefaultCardTemplate_c, &INDefaultCardTemplate_m, "INDefaultCardTemplate", "NSObject", P_INDefaultCardTemplate, M_INDefaultCardTemplate, 1},
+    {&INDeleteTasksIntent_c, &INDeleteTasksIntent_m, "INDeleteTasksIntent", "INIntent", P_INDeleteTasksIntent, M_INDeleteTasksIntent, 1},
+    {&INDeleteTasksIntentResponse_c, &INDeleteTasksIntentResponse_m, "INDeleteTasksIntentResponse", "INIntentResponse", P_INDeleteTasksIntentResponse, M_INDeleteTasksIntentResponse, 1},
+    {&INDeleteTasksTaskListResolutionResult_c, &INDeleteTasksTaskListResolutionResult_m, "INDeleteTasksTaskListResolutionResult", "INTaskListResolutionResult", P_INDeleteTasksTaskListResolutionResult, M_INDeleteTasksTaskListResolutionResult, 0},
+    {&INTaskResolutionResult_c, &INTaskResolutionResult_m, "INTaskResolutionResult", "INIntentResolutionResult", P_INTaskResolutionResult, M_INTaskResolutionResult, 0},
+    {&INDeleteTasksTaskResolutionResult_c, &INDeleteTasksTaskResolutionResult_m, "INDeleteTasksTaskResolutionResult", "INTaskResolutionResult", P_INDeleteTasksTaskResolutionResult, M_INDeleteTasksTaskResolutionResult, 0},
+    {&INDoubleResolutionResult_c, &INDoubleResolutionResult_m, "INDoubleResolutionResult", "INIntentResolutionResult", P_INDoubleResolutionResult, M_INDoubleResolutionResult, 0},
+    {&INEditMessageIntent_c, &INEditMessageIntent_m, "INEditMessageIntent", "INIntent", P_INEditMessageIntent, M_INEditMessageIntent, 1},
+    {&INEditMessageIntentResponse_c, &INEditMessageIntentResponse_m, "INEditMessageIntentResponse", "INIntentResponse", P_INEditMessageIntentResponse, M_INEditMessageIntentResponse, 1},
+    {&INEndWorkoutIntent_c, &INEndWorkoutIntent_m, "INEndWorkoutIntent", "INIntent", P_INEndWorkoutIntent, M_INEndWorkoutIntent, 1},
+    {&INEndWorkoutIntentResponse_c, &INEndWorkoutIntentResponse_m, "INEndWorkoutIntentResponse", "INIntentResponse", P_INEndWorkoutIntentResponse, M_INEndWorkoutIntentResponse, 1},
+    {&INEnergyResolutionResult_c, &INEnergyResolutionResult_m, "INEnergyResolutionResult", "INIntentResolutionResult", P_INEnergyResolutionResult, M_INEnergyResolutionResult, 0},
+    {&INFileResolutionResult_c, &INFileResolutionResult_m, "INFileResolutionResult", "INIntentResolutionResult", P_INFileResolutionResult, M_INFileResolutionResult, 0},
+    {&INFlight_c, &INFlight_m, "INFlight", "NSObject", P_INFlight, M_INFlight, 1},
+    {&INFlightReservation_c, &INFlightReservation_m, "INFlightReservation", "INReservation", P_INFlightReservation, M_INFlightReservation, 1},
+    {&INFocusStatus_c, &INFocusStatus_m, "INFocusStatus", "NSObject", P_INFocusStatus, M_INFocusStatus, 1},
+    {&INGetAvailableRestaurantReservationBookingDefaultsIntent_c, &INGetAvailableRestaurantReservationBookingDefaultsIntent_m, "INGetAvailableRestaurantReservationBookingDefaultsIntent", "INIntent", P_INGetAvailableRestaurantReservationBookingDefaultsIntent, M_INGetAvailableRestaurantReservationBookingDefaultsIntent, 1},
+    {&INGetAvailableRestaurantReservationBookingDefaultsIntentResponse_c, &INGetAvailableRestaurantReservationBookingDefaultsIntentResponse_m, "INGetAvailableRestaurantReservationBookingDefaultsIntentResponse", "INIntentResponse", P_INGetAvailableRestaurantReservationBookingDefaultsIntentResponse, M_INGetAvailableRestaurantReservationBookingDefaultsIntentResponse, 1},
+    {&INGetAvailableRestaurantReservationBookingsIntent_c, &INGetAvailableRestaurantReservationBookingsIntent_m, "INGetAvailableRestaurantReservationBookingsIntent", "INIntent", P_INGetAvailableRestaurantReservationBookingsIntent, M_INGetAvailableRestaurantReservationBookingsIntent, 1},
+    {&INGetAvailableRestaurantReservationBookingsIntentResponse_c, &INGetAvailableRestaurantReservationBookingsIntentResponse_m, "INGetAvailableRestaurantReservationBookingsIntentResponse", "INIntentResponse", P_INGetAvailableRestaurantReservationBookingsIntentResponse, M_INGetAvailableRestaurantReservationBookingsIntentResponse, 1},
+    {&INGetCarLockStatusIntent_c, &INGetCarLockStatusIntent_m, "INGetCarLockStatusIntent", "INIntent", P_INGetCarLockStatusIntent, M_INGetCarLockStatusIntent, 1},
+    {&INGetCarLockStatusIntentResponse_c, &INGetCarLockStatusIntentResponse_m, "INGetCarLockStatusIntentResponse", "INIntentResponse", P_INGetCarLockStatusIntentResponse, M_INGetCarLockStatusIntentResponse, 1},
+    {&INGetCarPowerLevelStatusIntent_c, &INGetCarPowerLevelStatusIntent_m, "INGetCarPowerLevelStatusIntent", "INIntent", P_INGetCarPowerLevelStatusIntent, M_INGetCarPowerLevelStatusIntent, 1},
+    {&INGetCarPowerLevelStatusIntentResponse_c, &INGetCarPowerLevelStatusIntentResponse_m, "INGetCarPowerLevelStatusIntentResponse", "INIntentResponse", P_INGetCarPowerLevelStatusIntentResponse, M_INGetCarPowerLevelStatusIntentResponse, 1},
+    {&INGetReservationDetailsIntent_c, &INGetReservationDetailsIntent_m, "INGetReservationDetailsIntent", "INIntent", P_INGetReservationDetailsIntent, M_INGetReservationDetailsIntent, 1},
+    {&INGetReservationDetailsIntentResponse_c, &INGetReservationDetailsIntentResponse_m, "INGetReservationDetailsIntentResponse", "INIntentResponse", P_INGetReservationDetailsIntentResponse, M_INGetReservationDetailsIntentResponse, 1},
+    {&INGetRestaurantGuestIntent_c, &INGetRestaurantGuestIntent_m, "INGetRestaurantGuestIntent", "INIntent", P_INGetRestaurantGuestIntent, M_INGetRestaurantGuestIntent, 1},
+    {&INGetRestaurantGuestIntentResponse_c, &INGetRestaurantGuestIntentResponse_m, "INGetRestaurantGuestIntentResponse", "INIntentResponse", P_INGetRestaurantGuestIntentResponse, M_INGetRestaurantGuestIntentResponse, 1},
+    {&INGetRideStatusIntent_c, &INGetRideStatusIntent_m, "INGetRideStatusIntent", "INIntent", P_INGetRideStatusIntent, M_INGetRideStatusIntent, 1},
+    {&INGetRideStatusIntentResponse_c, &INGetRideStatusIntentResponse_m, "INGetRideStatusIntentResponse", "INIntentResponse", P_INGetRideStatusIntentResponse, M_INGetRideStatusIntentResponse, 1},
+    {&INGetUserCurrentRestaurantReservationBookingsIntent_c, &INGetUserCurrentRestaurantReservationBookingsIntent_m, "INGetUserCurrentRestaurantReservationBookingsIntent", "INIntent", P_INGetUserCurrentRestaurantReservationBookingsIntent, M_INGetUserCurrentRestaurantReservationBookingsIntent, 1},
+    {&INGetUserCurrentRestaurantReservationBookingsIntentResponse_c, &INGetUserCurrentRestaurantReservationBookingsIntentResponse_m, "INGetUserCurrentRestaurantReservationBookingsIntentResponse", "INIntentResponse", P_INGetUserCurrentRestaurantReservationBookingsIntentResponse, M_INGetUserCurrentRestaurantReservationBookingsIntentResponse, 1},
+    {&INGetVisualCodeIntent_c, &INGetVisualCodeIntent_m, "INGetVisualCodeIntent", "INIntent", P_INGetVisualCodeIntent, M_INGetVisualCodeIntent, 1},
+    {&INGetVisualCodeIntentResponse_c, &INGetVisualCodeIntentResponse_m, "INGetVisualCodeIntentResponse", "INIntentResponse", P_INGetVisualCodeIntentResponse, M_INGetVisualCodeIntentResponse, 1},
+    {&INHangUpCallIntent_c, &INHangUpCallIntent_m, "INHangUpCallIntent", "INIntent", P_INHangUpCallIntent, M_INHangUpCallIntent, 1},
+    {&INHangUpCallIntentResponse_c, &INHangUpCallIntentResponse_m, "INHangUpCallIntentResponse", "INIntentResponse", P_INHangUpCallIntentResponse, M_INHangUpCallIntentResponse, 1},
+    {&INNoteContent_c, &INNoteContent_m, "INNoteContent", "NSObject", P_INNoteContent, M_INNoteContent, 1},
+    {&INImageNoteContent_c, &INImageNoteContent_m, "INImageNoteContent", "INNoteContent", P_INImageNoteContent, M_INImageNoteContent, 1},
+    {&INIntentDonationMetadata_c, &INIntentDonationMetadata_m, "INIntentDonationMetadata", "NSObject", P_INIntentDonationMetadata, M_INIntentDonationMetadata, 1},
+    {&INLengthResolutionResult_c, &INLengthResolutionResult_m, "INLengthResolutionResult", "INIntentResolutionResult", P_INLengthResolutionResult, M_INLengthResolutionResult, 0},
+    {&INListCarsIntent_c, &INListCarsIntent_m, "INListCarsIntent", "INIntent", P_INListCarsIntent, M_INListCarsIntent, 1},
+    {&INListCarsIntentResponse_c, &INListCarsIntentResponse_m, "INListCarsIntentResponse", "INIntentResponse", P_INListCarsIntentResponse, M_INListCarsIntentResponse, 1},
+    {&INListRideOptionsIntent_c, &INListRideOptionsIntent_m, "INListRideOptionsIntent", "INIntent", P_INListRideOptionsIntent, M_INListRideOptionsIntent, 1},
+    {&INListRideOptionsIntentResponse_c, &INListRideOptionsIntentResponse_m, "INListRideOptionsIntentResponse", "INIntentResponse", P_INListRideOptionsIntentResponse, M_INListRideOptionsIntentResponse, 1},
+    {&INLocationRelevanceProvider_c, &INLocationRelevanceProvider_m, "INLocationRelevanceProvider", "INRelevanceProvider", P_INLocationRelevanceProvider, M_INLocationRelevanceProvider, 0},
+    {&INLocationSearchTypeResolutionResult_c, &INLocationSearchTypeResolutionResult_m, "INLocationSearchTypeResolutionResult", "INIntentResolutionResult", P_INLocationSearchTypeResolutionResult, M_INLocationSearchTypeResolutionResult, 0},
+    {&INLodgingReservation_c, &INLodgingReservation_m, "INLodgingReservation", "INReservation", P_INLodgingReservation, M_INLodgingReservation, 1},
+    {&INMassResolutionResult_c, &INMassResolutionResult_m, "INMassResolutionResult", "INIntentResolutionResult", P_INMassResolutionResult, M_INMassResolutionResult, 0},
+    {&INMediaAffinityTypeResolutionResult_c, &INMediaAffinityTypeResolutionResult_m, "INMediaAffinityTypeResolutionResult", "INIntentResolutionResult", P_INMediaAffinityTypeResolutionResult, M_INMediaAffinityTypeResolutionResult, 0},
+    {&INMediaDestination_c, &INMediaDestination_m, "INMediaDestination", "NSObject", P_INMediaDestination, M_INMediaDestination, 1},
+    {&INMediaItem_c, &INMediaItem_m, "INMediaItem", "NSObject", P_INMediaItem, M_INMediaItem, 1},
+    {&INMediaSearch_c, &INMediaSearch_m, "INMediaSearch", "NSObject", P_INMediaSearch, M_INMediaSearch, 1},
+    {&INUserContext_c, &INUserContext_m, "INUserContext", "NSObject", P_INUserContext, M_INUserContext, 1},
+    {&INMediaUserContext_c, &INMediaUserContext_m, "INMediaUserContext", "INUserContext", P_INMediaUserContext, M_INMediaUserContext, 0},
+    {&INMessageAttributeOptionsResolutionResult_c, &INMessageAttributeOptionsResolutionResult_m, "INMessageAttributeOptionsResolutionResult", "INIntentResolutionResult", P_INMessageAttributeOptionsResolutionResult, M_INMessageAttributeOptionsResolutionResult, 0},
+    {&INMessageAttributeResolutionResult_c, &INMessageAttributeResolutionResult_m, "INMessageAttributeResolutionResult", "INIntentResolutionResult", P_INMessageAttributeResolutionResult, M_INMessageAttributeResolutionResult, 0},
+    {&INMessageLinkMetadata_c, &INMessageLinkMetadata_m, "INMessageLinkMetadata", "NSObject", P_INMessageLinkMetadata, M_INMessageLinkMetadata, 1},
+    {&INMessageReaction_c, &INMessageReaction_m, "INMessageReaction", "NSObject", P_INMessageReaction, M_INMessageReaction, 1},
+    {&INNote_c, &INNote_m, "INNote", "NSObject", P_INNote, M_INNote, 1},
+    {&INNoteContentResolutionResult_c, &INNoteContentResolutionResult_m, "INNoteContentResolutionResult", "INIntentResolutionResult", P_INNoteContentResolutionResult, M_INNoteContentResolutionResult, 0},
+    {&INNoteContentTypeResolutionResult_c, &INNoteContentTypeResolutionResult_m, "INNoteContentTypeResolutionResult", "INIntentResolutionResult", P_INNoteContentTypeResolutionResult, M_INNoteContentTypeResolutionResult, 0},
+    {&INNoteResolutionResult_c, &INNoteResolutionResult_m, "INNoteResolutionResult", "INIntentResolutionResult", P_INNoteResolutionResult, M_INNoteResolutionResult, 0},
+    {&INNotebookItemTypeResolutionResult_c, &INNotebookItemTypeResolutionResult_m, "INNotebookItemTypeResolutionResult", "INIntentResolutionResult", P_INNotebookItemTypeResolutionResult, M_INNotebookItemTypeResolutionResult, 0},
+    {&INObjectSection_c, &INObjectSection_m, "INObjectSection", "NSObject", P_INObjectSection, M_INObjectSection, 1},
+    {&INOutgoingMessageTypeResolutionResult_c, &INOutgoingMessageTypeResolutionResult_m, "INOutgoingMessageTypeResolutionResult", "INIntentResolutionResult", P_INOutgoingMessageTypeResolutionResult, M_INOutgoingMessageTypeResolutionResult, 0},
+    {&INParameter_c, &INParameter_m, "INParameter", "NSObject", P_INParameter, M_INParameter, 1},
+    {&INPauseWorkoutIntent_c, &INPauseWorkoutIntent_m, "INPauseWorkoutIntent", "INIntent", P_INPauseWorkoutIntent, M_INPauseWorkoutIntent, 1},
+    {&INPauseWorkoutIntentResponse_c, &INPauseWorkoutIntentResponse_m, "INPauseWorkoutIntentResponse", "INIntentResponse", P_INPauseWorkoutIntentResponse, M_INPauseWorkoutIntentResponse, 1},
+    {&INPayBillIntent_c, &INPayBillIntent_m, "INPayBillIntent", "INIntent", P_INPayBillIntent, M_INPayBillIntent, 1},
+    {&INPayBillIntentResponse_c, &INPayBillIntentResponse_m, "INPayBillIntentResponse", "INIntentResponse", P_INPayBillIntentResponse, M_INPayBillIntentResponse, 1},
+    {&INPaymentAccount_c, &INPaymentAccount_m, "INPaymentAccount", "NSObject", P_INPaymentAccount, M_INPaymentAccount, 1},
+    {&INPaymentAccountResolutionResult_c, &INPaymentAccountResolutionResult_m, "INPaymentAccountResolutionResult", "INIntentResolutionResult", P_INPaymentAccountResolutionResult, M_INPaymentAccountResolutionResult, 0},
+    {&INPaymentAmount_c, &INPaymentAmount_m, "INPaymentAmount", "NSObject", P_INPaymentAmount, M_INPaymentAmount, 1},
+    {&INPaymentAmountResolutionResult_c, &INPaymentAmountResolutionResult_m, "INPaymentAmountResolutionResult", "INIntentResolutionResult", P_INPaymentAmountResolutionResult, M_INPaymentAmountResolutionResult, 0},
+    {&INPaymentMethod_c, &INPaymentMethod_m, "INPaymentMethod", "NSObject", P_INPaymentMethod, M_INPaymentMethod, 1},
+    {&INPaymentMethodResolutionResult_c, &INPaymentMethodResolutionResult_m, "INPaymentMethodResolutionResult", "INIntentResolutionResult", P_INPaymentMethodResolutionResult, M_INPaymentMethodResolutionResult, 0},
+    {&INPaymentRecord_c, &INPaymentRecord_m, "INPaymentRecord", "NSObject", P_INPaymentRecord, M_INPaymentRecord, 1},
+    {&INPaymentStatusResolutionResult_c, &INPaymentStatusResolutionResult_m, "INPaymentStatusResolutionResult", "INIntentResolutionResult", P_INPaymentStatusResolutionResult, M_INPaymentStatusResolutionResult, 0},
+    {&INPlacemarkResolutionResult_c, &INPlacemarkResolutionResult_m, "INPlacemarkResolutionResult", "INIntentResolutionResult", P_INPlacemarkResolutionResult, M_INPlacemarkResolutionResult, 0},
+    {&INPlayMediaIntent_c, &INPlayMediaIntent_m, "INPlayMediaIntent", "INIntent", P_INPlayMediaIntent, M_INPlayMediaIntent, 1},
+    {&INPlayMediaIntentResponse_c, &INPlayMediaIntentResponse_m, "INPlayMediaIntentResponse", "INIntentResponse", P_INPlayMediaIntentResponse, M_INPlayMediaIntentResponse, 1},
+    {&INPlayMediaMediaItemResolutionResult_c, &INPlayMediaMediaItemResolutionResult_m, "INPlayMediaMediaItemResolutionResult", "INMediaItemResolutionResult", P_INPlayMediaMediaItemResolutionResult, M_INPlayMediaMediaItemResolutionResult, 0},
+    {&INPlayMediaPlaybackSpeedResolutionResult_c, &INPlayMediaPlaybackSpeedResolutionResult_m, "INPlayMediaPlaybackSpeedResolutionResult", "INDoubleResolutionResult", P_INPlayMediaPlaybackSpeedResolutionResult, M_INPlayMediaPlaybackSpeedResolutionResult, 0},
+    {&INPlaybackQueueLocationResolutionResult_c, &INPlaybackQueueLocationResolutionResult_m, "INPlaybackQueueLocationResolutionResult", "INIntentResolutionResult", P_INPlaybackQueueLocationResolutionResult, M_INPlaybackQueueLocationResolutionResult, 0},
+    {&INPlaybackRepeatModeResolutionResult_c, &INPlaybackRepeatModeResolutionResult_m, "INPlaybackRepeatModeResolutionResult", "INIntentResolutionResult", P_INPlaybackRepeatModeResolutionResult, M_INPlaybackRepeatModeResolutionResult, 0},
+    {&INPreferences_c, &INPreferences_m, "INPreferences", "NSObject", P_INPreferences, M_INPreferences, 0},
+    {&INPriceRange_c, &INPriceRange_m, "INPriceRange", "NSObject", P_INPriceRange, M_INPriceRange, 1},
+    {&INRadioTypeResolutionResult_c, &INRadioTypeResolutionResult_m, "INRadioTypeResolutionResult", "INIntentResolutionResult", P_INRadioTypeResolutionResult, M_INRadioTypeResolutionResult, 0},
+    {&INRecurrenceRule_c, &INRecurrenceRule_m, "INRecurrenceRule", "NSObject", P_INRecurrenceRule, M_INRecurrenceRule, 1},
+    {&INRelativeReferenceResolutionResult_c, &INRelativeReferenceResolutionResult_m, "INRelativeReferenceResolutionResult", "INIntentResolutionResult", P_INRelativeReferenceResolutionResult, M_INRelativeReferenceResolutionResult, 0},
+    {&INRelativeSettingResolutionResult_c, &INRelativeSettingResolutionResult_m, "INRelativeSettingResolutionResult", "INIntentResolutionResult", P_INRelativeSettingResolutionResult, M_INRelativeSettingResolutionResult, 0},
+    {&INRentalCar_c, &INRentalCar_m, "INRentalCar", "NSObject", P_INRentalCar, M_INRentalCar, 1},
+    {&INRentalCarReservation_c, &INRentalCarReservation_m, "INRentalCarReservation", "INReservation", P_INRentalCarReservation, M_INRentalCarReservation, 1},
+    {&INRequestPaymentCurrencyAmountResolutionResult_c, &INRequestPaymentCurrencyAmountResolutionResult_m, "INRequestPaymentCurrencyAmountResolutionResult", "INCurrencyAmountResolutionResult", P_INRequestPaymentCurrencyAmountResolutionResult, M_INRequestPaymentCurrencyAmountResolutionResult, 0},
+    {&INRequestPaymentIntent_c, &INRequestPaymentIntent_m, "INRequestPaymentIntent", "INIntent", P_INRequestPaymentIntent, M_INRequestPaymentIntent, 1},
+    {&INRequestPaymentIntentResponse_c, &INRequestPaymentIntentResponse_m, "INRequestPaymentIntentResponse", "INIntentResponse", P_INRequestPaymentIntentResponse, M_INRequestPaymentIntentResponse, 1},
+    {&INRequestPaymentPayerResolutionResult_c, &INRequestPaymentPayerResolutionResult_m, "INRequestPaymentPayerResolutionResult", "INPersonResolutionResult", P_INRequestPaymentPayerResolutionResult, M_INRequestPaymentPayerResolutionResult, 0},
+    {&INRequestRideIntent_c, &INRequestRideIntent_m, "INRequestRideIntent", "INIntent", P_INRequestRideIntent, M_INRequestRideIntent, 1},
+    {&INRequestRideIntentResponse_c, &INRequestRideIntentResponse_m, "INRequestRideIntentResponse", "INIntentResponse", P_INRequestRideIntentResponse, M_INRequestRideIntentResponse, 1},
+    {&INReservationAction_c, &INReservationAction_m, "INReservationAction", "NSObject", P_INReservationAction, M_INReservationAction, 1},
+    {&INRestaurant_c, &INRestaurant_m, "INRestaurant", "NSObject", P_INRestaurant, M_INRestaurant, 1},
+    {&INRestaurantGuest_c, &INRestaurantGuest_m, "INRestaurantGuest", "INPerson", P_INRestaurantGuest, M_INRestaurantGuest, 0},
+    {&INRestaurantGuestDisplayPreferences_c, &INRestaurantGuestDisplayPreferences_m, "INRestaurantGuestDisplayPreferences", "NSObject", P_INRestaurantGuestDisplayPreferences, M_INRestaurantGuestDisplayPreferences, 1},
+    {&INRestaurantGuestResolutionResult_c, &INRestaurantGuestResolutionResult_m, "INRestaurantGuestResolutionResult", "INIntentResolutionResult", P_INRestaurantGuestResolutionResult, M_INRestaurantGuestResolutionResult, 0},
+    {&INRestaurantOffer_c, &INRestaurantOffer_m, "INRestaurantOffer", "NSObject", P_INRestaurantOffer, M_INRestaurantOffer, 1},
+    {&INRestaurantReservation_c, &INRestaurantReservation_m, "INRestaurantReservation", "INReservation", P_INRestaurantReservation, M_INRestaurantReservation, 1},
+    {&INRestaurantReservationBooking_c, &INRestaurantReservationBooking_m, "INRestaurantReservationBooking", "NSObject", P_INRestaurantReservationBooking, M_INRestaurantReservationBooking, 1},
+    {&INRestaurantReservationUserBooking_c, &INRestaurantReservationUserBooking_m, "INRestaurantReservationUserBooking", "INRestaurantReservationBooking", P_INRestaurantReservationUserBooking, M_INRestaurantReservationUserBooking, 1},
+    {&INRestaurantResolutionResult_c, &INRestaurantResolutionResult_m, "INRestaurantResolutionResult", "INIntentResolutionResult", P_INRestaurantResolutionResult, M_INRestaurantResolutionResult, 0},
+    {&INResumeWorkoutIntent_c, &INResumeWorkoutIntent_m, "INResumeWorkoutIntent", "INIntent", P_INResumeWorkoutIntent, M_INResumeWorkoutIntent, 1},
+    {&INResumeWorkoutIntentResponse_c, &INResumeWorkoutIntentResponse_m, "INResumeWorkoutIntentResponse", "INIntentResponse", P_INResumeWorkoutIntentResponse, M_INResumeWorkoutIntentResponse, 1},
+    {&INRideCompletionStatus_c, &INRideCompletionStatus_m, "INRideCompletionStatus", "NSObject", P_INRideCompletionStatus, M_INRideCompletionStatus, 1},
+    {&INRideDriver_c, &INRideDriver_m, "INRideDriver", "INPerson", P_INRideDriver, M_INRideDriver, 1},
+    {&INRideFareLineItem_c, &INRideFareLineItem_m, "INRideFareLineItem", "NSObject", P_INRideFareLineItem, M_INRideFareLineItem, 1},
+    {&INRideOption_c, &INRideOption_m, "INRideOption", "NSObject", P_INRideOption, M_INRideOption, 1},
+    {&INRidePartySizeOption_c, &INRidePartySizeOption_m, "INRidePartySizeOption", "NSObject", P_INRidePartySizeOption, M_INRidePartySizeOption, 1},
+    {&INRideStatus_c, &INRideStatus_m, "INRideStatus", "NSObject", P_INRideStatus, M_INRideStatus, 1},
+    {&INRideVehicle_c, &INRideVehicle_m, "INRideVehicle", "NSObject", P_INRideVehicle, M_INRideVehicle, 1},
+    {&INSaveProfileInCarIntent_c, &INSaveProfileInCarIntent_m, "INSaveProfileInCarIntent", "INIntent", P_INSaveProfileInCarIntent, M_INSaveProfileInCarIntent, 1},
+    {&INSaveProfileInCarIntentResponse_c, &INSaveProfileInCarIntentResponse_m, "INSaveProfileInCarIntentResponse", "INIntentResponse", P_INSaveProfileInCarIntentResponse, M_INSaveProfileInCarIntentResponse, 1},
+    {&INSearchCallHistoryIntent_c, &INSearchCallHistoryIntent_m, "INSearchCallHistoryIntent", "INIntent", P_INSearchCallHistoryIntent, M_INSearchCallHistoryIntent, 1},
+    {&INSearchCallHistoryIntentResponse_c, &INSearchCallHistoryIntentResponse_m, "INSearchCallHistoryIntentResponse", "INIntentResponse", P_INSearchCallHistoryIntentResponse, M_INSearchCallHistoryIntentResponse, 1},
+    {&INSearchForAccountsIntent_c, &INSearchForAccountsIntent_m, "INSearchForAccountsIntent", "INIntent", P_INSearchForAccountsIntent, M_INSearchForAccountsIntent, 1},
+    {&INSearchForAccountsIntentResponse_c, &INSearchForAccountsIntentResponse_m, "INSearchForAccountsIntentResponse", "INIntentResponse", P_INSearchForAccountsIntentResponse, M_INSearchForAccountsIntentResponse, 1},
+    {&INSearchForBillsIntent_c, &INSearchForBillsIntent_m, "INSearchForBillsIntent", "INIntent", P_INSearchForBillsIntent, M_INSearchForBillsIntent, 1},
+    {&INSearchForBillsIntentResponse_c, &INSearchForBillsIntentResponse_m, "INSearchForBillsIntentResponse", "INIntentResponse", P_INSearchForBillsIntentResponse, M_INSearchForBillsIntentResponse, 1},
+    {&INSearchForMediaIntent_c, &INSearchForMediaIntent_m, "INSearchForMediaIntent", "INIntent", P_INSearchForMediaIntent, M_INSearchForMediaIntent, 1},
+    {&INSearchForMediaIntentResponse_c, &INSearchForMediaIntentResponse_m, "INSearchForMediaIntentResponse", "INIntentResponse", P_INSearchForMediaIntentResponse, M_INSearchForMediaIntentResponse, 1},
+    {&INSearchForMediaMediaItemResolutionResult_c, &INSearchForMediaMediaItemResolutionResult_m, "INSearchForMediaMediaItemResolutionResult", "INMediaItemResolutionResult", P_INSearchForMediaMediaItemResolutionResult, M_INSearchForMediaMediaItemResolutionResult, 0},
+    {&INSearchForNotebookItemsIntent_c, &INSearchForNotebookItemsIntent_m, "INSearchForNotebookItemsIntent", "INIntent", P_INSearchForNotebookItemsIntent, M_INSearchForNotebookItemsIntent, 1},
+    {&INSearchForNotebookItemsIntentResponse_c, &INSearchForNotebookItemsIntentResponse_m, "INSearchForNotebookItemsIntentResponse", "INIntentResponse", P_INSearchForNotebookItemsIntentResponse, M_INSearchForNotebookItemsIntentResponse, 1},
+    {&INSearchForPhotosIntent_c, &INSearchForPhotosIntent_m, "INSearchForPhotosIntent", "INIntent", P_INSearchForPhotosIntent, M_INSearchForPhotosIntent, 1},
+    {&INSearchForPhotosIntentResponse_c, &INSearchForPhotosIntentResponse_m, "INSearchForPhotosIntentResponse", "INIntentResponse", P_INSearchForPhotosIntentResponse, M_INSearchForPhotosIntentResponse, 1},
+    {&INSeat_c, &INSeat_m, "INSeat", "NSObject", P_INSeat, M_INSeat, 1},
+    {&INSendPaymentCurrencyAmountResolutionResult_c, &INSendPaymentCurrencyAmountResolutionResult_m, "INSendPaymentCurrencyAmountResolutionResult", "INCurrencyAmountResolutionResult", P_INSendPaymentCurrencyAmountResolutionResult, M_INSendPaymentCurrencyAmountResolutionResult, 0},
+    {&INSendPaymentIntent_c, &INSendPaymentIntent_m, "INSendPaymentIntent", "INIntent", P_INSendPaymentIntent, M_INSendPaymentIntent, 1},
+    {&INSendPaymentIntentResponse_c, &INSendPaymentIntentResponse_m, "INSendPaymentIntentResponse", "INIntentResponse", P_INSendPaymentIntentResponse, M_INSendPaymentIntentResponse, 1},
+    {&INSendPaymentPayeeResolutionResult_c, &INSendPaymentPayeeResolutionResult_m, "INSendPaymentPayeeResolutionResult", "INPersonResolutionResult", P_INSendPaymentPayeeResolutionResult, M_INSendPaymentPayeeResolutionResult, 0},
+    {&INSendRideFeedbackIntent_c, &INSendRideFeedbackIntent_m, "INSendRideFeedbackIntent", "INIntent", P_INSendRideFeedbackIntent, M_INSendRideFeedbackIntent, 1},
+    {&INSendRideFeedbackIntentResponse_c, &INSendRideFeedbackIntentResponse_m, "INSendRideFeedbackIntentResponse", "INIntentResponse", P_INSendRideFeedbackIntentResponse, M_INSendRideFeedbackIntentResponse, 1},
+    {&INSetAudioSourceInCarIntent_c, &INSetAudioSourceInCarIntent_m, "INSetAudioSourceInCarIntent", "INIntent", P_INSetAudioSourceInCarIntent, M_INSetAudioSourceInCarIntent, 1},
+    {&INSetAudioSourceInCarIntentResponse_c, &INSetAudioSourceInCarIntentResponse_m, "INSetAudioSourceInCarIntentResponse", "INIntentResponse", P_INSetAudioSourceInCarIntentResponse, M_INSetAudioSourceInCarIntentResponse, 1},
+    {&INSetCarLockStatusIntent_c, &INSetCarLockStatusIntent_m, "INSetCarLockStatusIntent", "INIntent", P_INSetCarLockStatusIntent, M_INSetCarLockStatusIntent, 1},
+    {&INSetCarLockStatusIntentResponse_c, &INSetCarLockStatusIntentResponse_m, "INSetCarLockStatusIntentResponse", "INIntentResponse", P_INSetCarLockStatusIntentResponse, M_INSetCarLockStatusIntentResponse, 1},
+    {&INSetClimateSettingsInCarIntent_c, &INSetClimateSettingsInCarIntent_m, "INSetClimateSettingsInCarIntent", "INIntent", P_INSetClimateSettingsInCarIntent, M_INSetClimateSettingsInCarIntent, 1},
+    {&INSetClimateSettingsInCarIntentResponse_c, &INSetClimateSettingsInCarIntentResponse_m, "INSetClimateSettingsInCarIntentResponse", "INIntentResponse", P_INSetClimateSettingsInCarIntentResponse, M_INSetClimateSettingsInCarIntentResponse, 1},
+    {&INSetDefrosterSettingsInCarIntent_c, &INSetDefrosterSettingsInCarIntent_m, "INSetDefrosterSettingsInCarIntent", "INIntent", P_INSetDefrosterSettingsInCarIntent, M_INSetDefrosterSettingsInCarIntent, 1},
+    {&INSetDefrosterSettingsInCarIntentResponse_c, &INSetDefrosterSettingsInCarIntentResponse_m, "INSetDefrosterSettingsInCarIntentResponse", "INIntentResponse", P_INSetDefrosterSettingsInCarIntentResponse, M_INSetDefrosterSettingsInCarIntentResponse, 1},
+    {&INSetProfileInCarIntent_c, &INSetProfileInCarIntent_m, "INSetProfileInCarIntent", "INIntent", P_INSetProfileInCarIntent, M_INSetProfileInCarIntent, 1},
+    {&INSetProfileInCarIntentResponse_c, &INSetProfileInCarIntentResponse_m, "INSetProfileInCarIntentResponse", "INIntentResponse", P_INSetProfileInCarIntentResponse, M_INSetProfileInCarIntentResponse, 1},
+    {&INSetRadioStationIntent_c, &INSetRadioStationIntent_m, "INSetRadioStationIntent", "INIntent", P_INSetRadioStationIntent, M_INSetRadioStationIntent, 1},
+    {&INSetRadioStationIntentResponse_c, &INSetRadioStationIntentResponse_m, "INSetRadioStationIntentResponse", "INIntentResponse", P_INSetRadioStationIntentResponse, M_INSetRadioStationIntentResponse, 1},
+    {&INSetSeatSettingsInCarIntent_c, &INSetSeatSettingsInCarIntent_m, "INSetSeatSettingsInCarIntent", "INIntent", P_INSetSeatSettingsInCarIntent, M_INSetSeatSettingsInCarIntent, 1},
+    {&INSetSeatSettingsInCarIntentResponse_c, &INSetSeatSettingsInCarIntentResponse_m, "INSetSeatSettingsInCarIntentResponse", "INIntentResponse", P_INSetSeatSettingsInCarIntentResponse, M_INSetSeatSettingsInCarIntentResponse, 1},
+    {&INSetTaskAttributeIntent_c, &INSetTaskAttributeIntent_m, "INSetTaskAttributeIntent", "INIntent", P_INSetTaskAttributeIntent, M_INSetTaskAttributeIntent, 1},
+    {&INSetTaskAttributeIntentResponse_c, &INSetTaskAttributeIntentResponse_m, "INSetTaskAttributeIntentResponse", "INIntentResponse", P_INSetTaskAttributeIntentResponse, M_INSetTaskAttributeIntentResponse, 1},
+    {&INSetTaskAttributeTemporalEventTriggerResolutionResult_c, &INSetTaskAttributeTemporalEventTriggerResolutionResult_m, "INSetTaskAttributeTemporalEventTriggerResolutionResult", "INTemporalEventTriggerResolutionResult", P_INSetTaskAttributeTemporalEventTriggerResolutionResult, M_INSetTaskAttributeTemporalEventTriggerResolutionResult, 0},
+    {&INShareFocusStatusIntent_c, &INShareFocusStatusIntent_m, "INShareFocusStatusIntent", "INIntent", P_INShareFocusStatusIntent, M_INShareFocusStatusIntent, 1},
+    {&INShareFocusStatusIntentResponse_c, &INShareFocusStatusIntentResponse_m, "INShareFocusStatusIntentResponse", "INIntentResponse", P_INShareFocusStatusIntentResponse, M_INShareFocusStatusIntentResponse, 1},
+    {&INShortcut_c, &INShortcut_m, "INShortcut", "NSObject", P_INShortcut, M_INShortcut, 1},
+    {&INSnoozeTasksIntent_c, &INSnoozeTasksIntent_m, "INSnoozeTasksIntent", "INIntent", P_INSnoozeTasksIntent, M_INSnoozeTasksIntent, 1},
+    {&INSnoozeTasksIntentResponse_c, &INSnoozeTasksIntentResponse_m, "INSnoozeTasksIntentResponse", "INIntentResponse", P_INSnoozeTasksIntentResponse, M_INSnoozeTasksIntentResponse, 1},
+    {&INSnoozeTasksTaskResolutionResult_c, &INSnoozeTasksTaskResolutionResult_m, "INSnoozeTasksTaskResolutionResult", "INTaskResolutionResult", P_INSnoozeTasksTaskResolutionResult, M_INSnoozeTasksTaskResolutionResult, 0},
+    {&INSpatialEventTrigger_c, &INSpatialEventTrigger_m, "INSpatialEventTrigger", "NSObject", P_INSpatialEventTrigger, M_INSpatialEventTrigger, 1},
+    {&INSpatialEventTriggerResolutionResult_c, &INSpatialEventTriggerResolutionResult_m, "INSpatialEventTriggerResolutionResult", "INIntentResolutionResult", P_INSpatialEventTriggerResolutionResult, M_INSpatialEventTriggerResolutionResult, 0},
+    {&INSpeakableStringResolutionResult_c, &INSpeakableStringResolutionResult_m, "INSpeakableStringResolutionResult", "INIntentResolutionResult", P_INSpeakableStringResolutionResult, M_INSpeakableStringResolutionResult, 0},
+    {&INSpeedResolutionResult_c, &INSpeedResolutionResult_m, "INSpeedResolutionResult", "INIntentResolutionResult", P_INSpeedResolutionResult, M_INSpeedResolutionResult, 0},
+    {&INStartCallCallRecordToCallBackResolutionResult_c, &INStartCallCallRecordToCallBackResolutionResult_m, "INStartCallCallRecordToCallBackResolutionResult", "INCallRecordResolutionResult", P_INStartCallCallRecordToCallBackResolutionResult, M_INStartCallCallRecordToCallBackResolutionResult, 0},
+    {&INStartPhotoPlaybackIntent_c, &INStartPhotoPlaybackIntent_m, "INStartPhotoPlaybackIntent", "INIntent", P_INStartPhotoPlaybackIntent, M_INStartPhotoPlaybackIntent, 1},
+    {&INStartPhotoPlaybackIntentResponse_c, &INStartPhotoPlaybackIntentResponse_m, "INStartPhotoPlaybackIntentResponse", "INIntentResponse", P_INStartPhotoPlaybackIntentResponse, M_INStartPhotoPlaybackIntentResponse, 1},
+    {&INStartWorkoutIntent_c, &INStartWorkoutIntent_m, "INStartWorkoutIntent", "INIntent", P_INStartWorkoutIntent, M_INStartWorkoutIntent, 1},
+    {&INStartWorkoutIntentResponse_c, &INStartWorkoutIntentResponse_m, "INStartWorkoutIntentResponse", "INIntentResponse", P_INStartWorkoutIntentResponse, M_INStartWorkoutIntentResponse, 1},
+    {&INSticker_c, &INSticker_m, "INSticker", "NSObject", P_INSticker, M_INSticker, 1},
+    {&INTask_c, &INTask_m, "INTask", "NSObject", P_INTask, M_INTask, 1},
+    {&INTaskList_c, &INTaskList_m, "INTaskList", "NSObject", P_INTaskList, M_INTaskList, 1},
+    {&INTaskPriorityResolutionResult_c, &INTaskPriorityResolutionResult_m, "INTaskPriorityResolutionResult", "INIntentResolutionResult", P_INTaskPriorityResolutionResult, M_INTaskPriorityResolutionResult, 0},
+    {&INTaskStatusResolutionResult_c, &INTaskStatusResolutionResult_m, "INTaskStatusResolutionResult", "INIntentResolutionResult", P_INTaskStatusResolutionResult, M_INTaskStatusResolutionResult, 0},
+    {&INTemperatureResolutionResult_c, &INTemperatureResolutionResult_m, "INTemperatureResolutionResult", "INIntentResolutionResult", P_INTemperatureResolutionResult, M_INTemperatureResolutionResult, 0},
+    {&INTemporalEventTrigger_c, &INTemporalEventTrigger_m, "INTemporalEventTrigger", "NSObject", P_INTemporalEventTrigger, M_INTemporalEventTrigger, 1},
+    {&INTemporalEventTriggerTypeOptionsResolutionResult_c, &INTemporalEventTriggerTypeOptionsResolutionResult_m, "INTemporalEventTriggerTypeOptionsResolutionResult", "INIntentResolutionResult", P_INTemporalEventTriggerTypeOptionsResolutionResult, M_INTemporalEventTriggerTypeOptionsResolutionResult, 0},
+    {&INTermsAndConditions_c, &INTermsAndConditions_m, "INTermsAndConditions", "NSObject", P_INTermsAndConditions, M_INTermsAndConditions, 1},
+    {&INTextNoteContent_c, &INTextNoteContent_m, "INTextNoteContent", "INNoteContent", P_INTextNoteContent, M_INTextNoteContent, 1},
+    {&INTicketedEvent_c, &INTicketedEvent_m, "INTicketedEvent", "NSObject", P_INTicketedEvent, M_INTicketedEvent, 1},
+    {&INTicketedEventReservation_c, &INTicketedEventReservation_m, "INTicketedEventReservation", "INReservation", P_INTicketedEventReservation, M_INTicketedEventReservation, 1},
+    {&INTrainReservation_c, &INTrainReservation_m, "INTrainReservation", "INReservation", P_INTrainReservation, M_INTrainReservation, 1},
+    {&INTrainTrip_c, &INTrainTrip_m, "INTrainTrip", "NSObject", P_INTrainTrip, M_INTrainTrip, 1},
+    {&INTransferMoneyIntent_c, &INTransferMoneyIntent_m, "INTransferMoneyIntent", "INIntent", P_INTransferMoneyIntent, M_INTransferMoneyIntent, 1},
+    {&INTransferMoneyIntentResponse_c, &INTransferMoneyIntentResponse_m, "INTransferMoneyIntentResponse", "INIntentResponse", P_INTransferMoneyIntentResponse, M_INTransferMoneyIntentResponse, 1},
+    {&INURLResolutionResult_c, &INURLResolutionResult_m, "INURLResolutionResult", "INIntentResolutionResult", P_INURLResolutionResult, M_INURLResolutionResult, 0},
+    {&INUnsendMessagesIntent_c, &INUnsendMessagesIntent_m, "INUnsendMessagesIntent", "INIntent", P_INUnsendMessagesIntent, M_INUnsendMessagesIntent, 1},
+    {&INUnsendMessagesIntentResponse_c, &INUnsendMessagesIntentResponse_m, "INUnsendMessagesIntentResponse", "INIntentResponse", P_INUnsendMessagesIntentResponse, M_INUnsendMessagesIntentResponse, 1},
+    {&INUpdateMediaAffinityIntent_c, &INUpdateMediaAffinityIntent_m, "INUpdateMediaAffinityIntent", "INIntent", P_INUpdateMediaAffinityIntent, M_INUpdateMediaAffinityIntent, 1},
+    {&INUpdateMediaAffinityIntentResponse_c, &INUpdateMediaAffinityIntentResponse_m, "INUpdateMediaAffinityIntentResponse", "INIntentResponse", P_INUpdateMediaAffinityIntentResponse, M_INUpdateMediaAffinityIntentResponse, 1},
+    {&INUpdateMediaAffinityMediaItemResolutionResult_c, &INUpdateMediaAffinityMediaItemResolutionResult_m, "INUpdateMediaAffinityMediaItemResolutionResult", "INMediaItemResolutionResult", P_INUpdateMediaAffinityMediaItemResolutionResult, M_INUpdateMediaAffinityMediaItemResolutionResult, 0},
+    {&INVisualCodeTypeResolutionResult_c, &INVisualCodeTypeResolutionResult_m, "INVisualCodeTypeResolutionResult", "INIntentResolutionResult", P_INVisualCodeTypeResolutionResult, M_INVisualCodeTypeResolutionResult, 0},
+    {&INVoiceShortcut_c, &INVoiceShortcut_m, "INVoiceShortcut", "NSObject", P_INVoiceShortcut, M_INVoiceShortcut, 1},
+    {&INVoiceShortcutCenter_c, &INVoiceShortcutCenter_m, "INVoiceShortcutCenter", "NSObject", P_INVoiceShortcutCenter, M_INVoiceShortcutCenter, 0},
+    {&INVolumeResolutionResult_c, &INVolumeResolutionResult_m, "INVolumeResolutionResult", "INIntentResolutionResult", P_INVolumeResolutionResult, M_INVolumeResolutionResult, 0},
+    {&INWorkoutGoalUnitTypeResolutionResult_c, &INWorkoutGoalUnitTypeResolutionResult_m, "INWorkoutGoalUnitTypeResolutionResult", "INIntentResolutionResult", P_INWorkoutGoalUnitTypeResolutionResult, M_INWorkoutGoalUnitTypeResolutionResult, 0},
+    {&INWorkoutLocationTypeResolutionResult_c, &INWorkoutLocationTypeResolutionResult_m, "INWorkoutLocationTypeResolutionResult", "INIntentResolutionResult", P_INWorkoutLocationTypeResolutionResult, M_INWorkoutLocationTypeResolutionResult, 0},
+};

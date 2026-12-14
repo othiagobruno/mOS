@@ -661,6 +661,8 @@ void cx_intents_auth_init(void) {
     pk_init();
     extern void cx_small2_init(void);
     cx_small2_init();
+    extern void cx_intents_classes_init(void);   /* intents_classes.c: as outras classes públicas do Intents e do Core Spotlight */
+    cx_intents_classes_init();
 }
 
 /* para os outros frameworks pequenos (fw_small2.c): a mesma mecânica de classe com propriedades */

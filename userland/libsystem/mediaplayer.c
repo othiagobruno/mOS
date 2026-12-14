@@ -3,7 +3,9 @@
  * posição...), os eventos de comando, MPMediaItemArtwork e MPVolumeView.
  * O app registra handlers (bloco devolvendo MPRemoteCommandHandlerStatus, ou alvo/ação) e publica o "tocando agora".
  * Quem recebe a tecla de mídia ou o controle do sistema chama cx_mp_remote_command(); a área de trabalho lê o estado por
- * cx_mp_now_playing(). Código original do mOS (MIT).
+ * cx_mp_now_playing(). MPRatingCommand e os eventos de avaliação, feedback (like/dislike/bookmark, com isNegative) e
+ * troca de idioma (MPChangeLanguageOptionCommandEvent) também saem daqui; a biblioteca e o tocador ficam em mp_library.c.
+ * Código original do mOS (MIT).
  */
 #include "foundation.h"
 
@@ -29,11 +31,11 @@ SAME(MPNowPlayingInfoPropertyPlaybackProgress)
 
 /* comandos: o índice é o tipo usado por cx_mp_remote_command */
 enum { C_PLAY, C_PAUSE, C_STOP, C_TOGGLE, C_NEXT, C_PREV, C_RATE, C_SKIP_FWD, C_SKIP_BACK, C_POSITION, C_SEEK_FWD, C_SEEK_BACK,
-       C_REPEAT, C_SHUFFLE, C_LIKE, C_DISLIKE, C_BOOKMARK, C_LANG_ON, C_LANG_OFF, C_COUNT };
+       C_REPEAT, C_SHUFFLE, C_LIKE, C_DISLIKE, C_BOOKMARK, C_LANG_ON, C_LANG_OFF, C_RATING, C_COUNT };
 static const char *const k_cmd_sel[C_COUNT] = {"playCommand", "pauseCommand", "stopCommand", "togglePlayPauseCommand", "nextTrackCommand",
     "previousTrackCommand", "changePlaybackRateCommand", "skipForwardCommand", "skipBackwardCommand", "changePlaybackPositionCommand",
     "seekForwardCommand", "seekBackwardCommand", "changeRepeatModeCommand", "changeShuffleModeCommand", "likeCommand", "dislikeCommand",
-    "bookmarkCommand", "enableLanguageOptionCommand", "disableLanguageOptionCommand"};
+    "bookmarkCommand", "enableLanguageOptionCommand", "disableLanguageOptionCommand", "ratingCommand"};
 typedef struct { id target; SEL action; void *block; } mp_target;
 typedef struct {
     cx_class_t *isa;
@@ -44,8 +46,9 @@ typedef struct {
     id rates, intervals, title;   /* supportedPlaybackRates / preferredIntervals / localizedTitle */
     i64 mode;                     /* repeat/shuffle atuais */
     BOOL active;                  /* like/dislike/bookmark */
+    float min_rating, max_rating; /* MPRatingCommand */
 } mpcmd_t;
-typedef struct { cx_class_t *isa; id command; double ts, value; i64 type; } mpev_t;
+typedef struct { cx_class_t *isa; id command; double ts, value; i64 type; id obj; } mpev_t;
 typedef struct { cx_class_t *isa; double bw, bh; void *handler; id image; } mpart_t;
 #define CMD(o) ((mpcmd_t *)(o))
 #define EV(o) ((mpev_t *)(o))
@@ -64,6 +67,10 @@ cx_class_t MPSkipIntervalCommandEvent_c __asm__("OBJC_CLASS_$_MPSkipIntervalComm
 cx_class_t MPSeekCommandEvent_c __asm__("OBJC_CLASS_$_MPSeekCommandEvent"), MPSeekCommandEvent_m __asm__("OBJC_METACLASS_$_MPSeekCommandEvent");
 cx_class_t MPChangeRepeatModeCommandEvent_c __asm__("OBJC_CLASS_$_MPChangeRepeatModeCommandEvent"), MPChangeRepeatModeCommandEvent_m __asm__("OBJC_METACLASS_$_MPChangeRepeatModeCommandEvent");
 cx_class_t MPChangeShuffleModeCommandEvent_c __asm__("OBJC_CLASS_$_MPChangeShuffleModeCommandEvent"), MPChangeShuffleModeCommandEvent_m __asm__("OBJC_METACLASS_$_MPChangeShuffleModeCommandEvent");
+cx_class_t MPRatingCommand_c __asm__("OBJC_CLASS_$_MPRatingCommand"), MPRatingCommand_m __asm__("OBJC_METACLASS_$_MPRatingCommand");
+cx_class_t MPRatingCommandEvent_c __asm__("OBJC_CLASS_$_MPRatingCommandEvent"), MPRatingCommandEvent_m __asm__("OBJC_METACLASS_$_MPRatingCommandEvent");
+cx_class_t MPFeedbackCommandEvent_c __asm__("OBJC_CLASS_$_MPFeedbackCommandEvent"), MPFeedbackCommandEvent_m __asm__("OBJC_METACLASS_$_MPFeedbackCommandEvent");
+cx_class_t MPChangeLanguageOptionCommandEvent_c __asm__("OBJC_CLASS_$_MPChangeLanguageOptionCommandEvent"), MPChangeLanguageOptionCommandEvent_m __asm__("OBJC_METACLASS_$_MPChangeLanguageOptionCommandEvent");
 cx_class_t MPVolumeView_c __asm__("OBJC_CLASS_$_MPVolumeView"), MPVolumeView_m __asm__("OBJC_METACLASS_$_MPVolumeView");
 /* as três abaixo moram em vscode_fwclasses.c (casca); este init roda antes e as define com o tamanho certo */
 extern cx_class_t MPNowPlayingInfoCenter_c __asm__("OBJC_CLASS_$_MPNowPlayingInfoCenter"), MPNowPlayingInfoCenter_m __asm__("OBJC_METACLASS_$_MPNowPlayingInfoCenter");
@@ -85,6 +92,7 @@ static cx_class_t *cmd_class(int k) {
     case C_REPEAT: return &MPChangeRepeatModeCommand_c;
     case C_SHUFFLE: return &MPChangeShuffleModeCommand_c;
     case C_LIKE: case C_DISLIKE: case C_BOOKMARK: return &MPFeedbackCommand_c;
+    case C_RATING: return &MPRatingCommand_c;
     default: return &MPRemoteCommand_c;
     }
 }
@@ -147,6 +155,10 @@ static i64 cmd_mode(id s, SEL c) { (void)c; return CMD(s)->mode; }
 static void cmd_set_mode(id s, SEL c, i64 v) { (void)c; CMD(s)->mode = v; }
 static BOOL cmd_active(id s, SEL c) { (void)c; return CMD(s)->active; }
 static void cmd_set_active(id s, SEL c, BOOL v) { (void)c; CMD(s)->active = v; }
+static float cmd_min_rating(id s, SEL c) { (void)c; return CMD(s)->min_rating; }
+static void cmd_set_min_rating(id s, SEL c, float v) { (void)c; CMD(s)->min_rating = v; }
+static float cmd_max_rating(id s, SEL c) { (void)c; return CMD(s)->max_rating; }
+static void cmd_set_max_rating(id s, SEL c, float v) { (void)c; CMD(s)->max_rating = v; }
 static id cmd_title(id s, SEL c) { (void)c; return CMD(s)->title; }
 static void cmd_set_title(id s, SEL c, id v) { (void)c; setobj(&CMD(s)->title, v); }
 
@@ -157,10 +169,19 @@ static double ev_value(id s, SEL c) { (void)c; return EV(s)->value; }
 static float ev_value_f(id s, SEL c) { (void)c; return (float)EV(s)->value; }
 static i64 ev_type(id s, SEL c) { (void)c; return EV(s)->type; }
 static BOOL ev_should_negate(id s, SEL c) { (void)s; (void)c; return NO; }
+static BOOL ev_negative(id s, SEL c) { (void)c; return EV(s)->type != 0; }
+static id ev_obj(id s, SEL c) { (void)c; return EV(s)->obj; }
+static void ev_dealloc(id s, SEL c) {
+    if (EV(s)->obj) { objc_release(EV(s)->obj); EV(s)->obj = 0; }
+    IMP d = class_getMethodImplementation(cx_class_named("NSObject"), c);
+    if (d) ((void (*)(id, SEL))d)(s, c);
+}
 
 /* despacha um comando: devolve o MPRemoteCommandHandlerStatus do último handler (0 sucesso, 100 sem conteúdo,
- * 120 sem ação, 200 falha; 120 também quando não há handler ou o comando está desligado) */
-long cx_mp_remote_command(int kind, double value, long type) {
+ * 120 sem ação, 200 falha; 120 também quando não há handler ou o comando está desligado).
+ * value: posição, taxa, intervalo ou nota (rating); type: tipo do seek/repeat/shuffle, isNegative do feedback (0/1) ou
+ * MPChangeLanguageOptionSetting; obj: a MPNowPlayingInfoLanguageOption dos comandos de idioma */
+long cx_mp_remote_command_obj(int kind, double value, long type, id obj) {
     if (kind < 0 || kind >= C_COUNT) return 200;
     id c = cmd_get(kind);
     mpcmd_t *m = CMD(c);
@@ -172,7 +193,15 @@ long cx_mp_remote_command(int kind, double value, long type) {
     else if (kind == C_SEEK_FWD || kind == C_SEEK_BACK) ec = &MPSeekCommandEvent_c;
     else if (kind == C_REPEAT) ec = &MPChangeRepeatModeCommandEvent_c;
     else if (kind == C_SHUFFLE) ec = &MPChangeShuffleModeCommandEvent_c;
+    else if (kind == C_LIKE || kind == C_DISLIKE || kind == C_BOOKMARK) ec = &MPFeedbackCommandEvent_c;
+    else if (kind == C_RATING) ec = &MPRatingCommandEvent_c;
+    else if (kind == C_LANG_ON || kind == C_LANG_OFF) ec = &MPChangeLanguageOptionCommandEvent_c;
+    if (kind == C_RATING) {   /* a nota chega dentro de [minimumRating, maximumRating] */
+        if (value < m->min_rating) value = m->min_rating;
+        if (m->max_rating > m->min_rating && value > m->max_rating) value = m->max_rating;
+    }
     id ev = cx_alloc_instance(ec);
+    if (obj) EV(ev)->obj = objc_retain(obj);
     EV(ev)->command = c;
     EV(ev)->ts = cx_now();
     EV(ev)->value = value;
@@ -190,6 +219,7 @@ long cx_mp_remote_command(int kind, double value, long type) {
     objc_release(ev);
     return st;
 }
+long cx_mp_remote_command(int kind, double value, long type) { return cx_mp_remote_command_obj(kind, value, type, 0); }
 
 /* ---------------------------------------------------------------- centros */
 static id rcc_shared(id k, SEL c) {
@@ -261,6 +291,10 @@ void cx_mediaplayer_init(void) {
     DEF(MPSeekCommandEvent, "MPSeekCommandEvent", &MPRemoteCommandEvent_c, 0);
     DEF(MPChangeRepeatModeCommandEvent, "MPChangeRepeatModeCommandEvent", &MPRemoteCommandEvent_c, 0);
     DEF(MPChangeShuffleModeCommandEvent, "MPChangeShuffleModeCommandEvent", &MPRemoteCommandEvent_c, 0);
+    DEF(MPRatingCommand, "MPRatingCommand", &MPRemoteCommand_c, 0);
+    DEF(MPRatingCommandEvent, "MPRatingCommandEvent", &MPRemoteCommandEvent_c, 0);
+    DEF(MPFeedbackCommandEvent, "MPFeedbackCommandEvent", &MPRemoteCommandEvent_c, 0);
+    DEF(MPChangeLanguageOptionCommandEvent, "MPChangeLanguageOptionCommandEvent", &MPRemoteCommandEvent_c, 0);
     cx_class_t *nsview = cx_class_named("NSView");
     if (nsview) DEF(MPVolumeView, "MPVolumeView", nsview, 0);
 #undef DEF
@@ -275,6 +309,12 @@ void cx_mediaplayer_init(void) {
     M(MPFeedbackCommand, "isActive", cmd_active); M(MPFeedbackCommand, "setActive:", cmd_set_active);
     M(MPFeedbackCommand, "localizedTitle", cmd_title); M(MPFeedbackCommand, "setLocalizedTitle:", cmd_set_title);
     M(MPRemoteCommandEvent, "command", ev_command); M(MPRemoteCommandEvent, "timestamp", ev_ts);
+    M(MPRemoteCommandEvent, "dealloc", ev_dealloc);
+    M(MPRatingCommand, "minimumRating", cmd_min_rating); M(MPRatingCommand, "setMinimumRating:", cmd_set_min_rating);
+    M(MPRatingCommand, "maximumRating", cmd_max_rating); M(MPRatingCommand, "setMaximumRating:", cmd_set_max_rating);
+    M(MPRatingCommandEvent, "rating", ev_value_f);
+    M(MPFeedbackCommandEvent, "isNegative", ev_negative);
+    M(MPChangeLanguageOptionCommandEvent, "languageOption", ev_obj); M(MPChangeLanguageOptionCommandEvent, "setting", ev_type);
     M(MPChangePlaybackPositionCommandEvent, "positionTime", ev_value);
     M(MPChangePlaybackRateCommandEvent, "playbackRate", ev_value_f);
     M(MPSkipIntervalCommandEvent, "interval", ev_value);
@@ -306,4 +346,5 @@ void cx_mediaplayer_init(void) {
         cx_add_method(&MPVolumeView_c, "showsRouteButton", (void *)vv_no); cx_add_method(&MPVolumeView_c, "setShowsRouteButton:", (void *)vv_set);
         cx_add_method(&MPVolumeView_c, "areWirelessRoutesAvailable", (void *)vv_no); cx_add_method(&MPVolumeView_c, "isWirelessRouteActive", (void *)vv_no);
     }
+    { extern void cx_mp_library_init(void); cx_mp_library_init(); }   /* biblioteca, consultas e tocador: mp_library.c */
 }
