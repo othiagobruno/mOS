@@ -5164,14 +5164,38 @@ NATIVE(el_rect) {
     return jv_obj(o);
 }
 
+/* passos de atualização do foco (HTML 6.6.4): blur e focusout no antigo (o foco já saiu dele), depois focus e
+   focusin no novo; FocusEvent com relatedTarget, blur/focus sem borbulhar */
+static void fire_focus(js_page_t *p, node_t *t, const char *type, bool bubbles, node_t *rel) {
+    jsobj *ev = new_event(p, js_intern(type, -1), bubbles);
+    ev_set_iface(p, ev, 8);
+    js_defprop(ev, js_intern("cancelable", -1), JS_FALSE, 0);
+    js_defn(ev, "relatedTarget", wrapv(p, rel), 0);
+    dispatch(p, t, ev);
+}
+static void focus_move(js_page_t *p, node_t *n) {
+    node_t *old = p->focus;
+    if (old == n) return;
+    if (old) {
+        set_focus(p, NULL);
+        fire_focus(p, old, "blur", false, n);
+        fire_focus(p, old, "focusout", true, n);
+        if (p->focus) return;   /* um ouvinte do blur moveu o foco: vale o dele */
+    }
+    if (!n) return;
+    set_focus(p, n);
+    fire_focus(p, n, "focus", false, old);
+    if (p->focus == n) fire_focus(p, n, "focusin", true, old);
+}
+
 NATIVE(el_misc) {
     UNUSED_ARGS;
     js_page_t *p = page_of(thisv);
     node_t *n = this_node(thisv, "focus");
     if (!n) return JS_EXC;
     switch (self->u.nat.magic) {
-    case 0: if (focusable(n)) set_focus(p, n); break;            /* focus */
-    case 1: if (p->focus == n) set_focus(p, NULL); break;         /* blur */
+    case 0: if (focusable(n)) focus_move(p, n); break;           /* focus */
+    case 1: if (p->focus == n) focus_move(p, NULL); break;        /* blur */
     case 2: {                                                     /* click */
         jsobj *ev = new_event(p, js_intern("click", -1), true);
         ev_set_iface(p, ev, 5);   /* HTML "click()": um PointerEvent sintético */
@@ -6790,6 +6814,12 @@ bool js_page_event(js_page_t *p, node_t *target, int type, int key, u16 mods) {
     if (type == JSE_CLICK) {
         js_defn(ev, "button", jv_int(0), 0);
         js_defn(ev, "detail", jv_int(1), 0);
+    }
+    if (type == JSE_FOCUS && p->focus && p->focus != target) {
+        node_t *old = p->focus;
+        set_focus(p, NULL);
+        fire_focus(p, old, "blur", false, target);
+        fire_focus(p, old, "focusout", true, target);
     }
     if (type == JSE_FOCUS) set_focus(p, target);
     if (type == JSE_BLUR && p->focus == target) set_focus(p, NULL);
