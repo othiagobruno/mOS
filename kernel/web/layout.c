@@ -1016,6 +1016,7 @@ static int build_grid(lay_t *L, box_t *t, gcell_t **out, int *nrows, int *ncols)
 }
 
 static float table_spacing(box_t *t) { return t->st->collapse ? 0 : t->st->spacing; }
+static float table_spacing_v(box_t *t) { return t->st->collapse ? 0 : t->st->spacing_v; }
 
 static void table_columns(lay_t *L, box_t *t, gcell_t *g, int n, int ncols, int *cmin, int *cmax, int *cfix, float *cpct) {
     for (int c = 0; c < ncols; c++) { cmin[c] = cmax[c] = 0; cfix[c] = -1; cpct[c] = 0; }
@@ -2308,7 +2309,8 @@ static int layout_table(lay_t *L, box_t *t, int x, int y, int cw) {
     int *rowh = kcalloc((usize)nr + 1, sizeof(int));
     int *rowy = kcalloc((usize)nr + 1, sizeof(int));
     if (!rowh || !rowy) { kfree(rowh); kfree(rowy); kfree(g); return cy - y; }
-    int ry = cy + sp;
+    int spv = (int)table_spacing_v(t);
+    int ry = cy + spv;
     int gi = 0;
     box_t *rbox = t->first;
     for (int r = 0; r < nr; r++) {
@@ -2330,7 +2332,7 @@ static int layout_table(lay_t *L, box_t *t, int x, int y, int cw) {
         rowh[r] = rh;
         if (rbox) { rbox->x = x + sp; rbox->y = ry; rbox->w = cw - 2 * sp; rbox->h = rh; rbox->ob = ry + rh; }
         (void)g0;
-        ry += rh + sp;
+        ry += rh + spv;
         if (rbox) rbox = rbox->next;
     }
     /* altura final das células e alinhamento vertical */
@@ -2338,7 +2340,7 @@ static int layout_table(lay_t *L, box_t *t, int x, int y, int cw) {
         box_t *c = g[i].cell;
         int r = g[i].row, rs = MIN(c->rowspan, nr - r);
         int h = 0;
-        for (int k = 0; k < rs; k++) h += rowh[r + k] + (k ? sp : 0);
+        for (int k = 0; k < rs; k++) h += rowh[r + k] + (k ? spv : 0);
         int content = c->h;
         if (h < content) h = content;
         int dy = 0;

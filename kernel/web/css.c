@@ -1934,7 +1934,21 @@ static void apply_decl(style_t *st, const style_t *ps, int prop, const char *v, 
     }
     case P_BOX_SHADOW: box_shadow(st, v, c); break;
     case P_CONTENT: x->content = v; break;
-    case P_BORDER_SPACING: if (parse_len(v, c, &l, false) && l.u == U_PX) st->spacing = l.v; break;
+    case P_BORDER_SPACING: {
+        /* um valor: os dois eixos; dois: horizontal e vertical */
+        char a[64];
+        const char *q = v;
+        int k = 0;
+        while (*q && !isspace(*q) && k < 63) a[k++] = *q++;
+        a[k] = 0;
+        len_t l2;
+        if (parse_len(a, c, &l, false) && l.u == U_PX) {
+            st->spacing = st->spacing_v = l.v;
+            while (isspace(*q)) q++;
+            if (*q && parse_len(q, c, &l2, false) && l2.u == U_PX) st->spacing_v = l2.v;
+        }
+        break;
+    }
     case P_BORDER_COLLAPSE: st->collapse = !strcasecmp(v, "collapse"); break;
     case P_POSITION:
         x->position = !strcasecmp(v, "relative") ? 1 : !strcasecmp(v, "absolute") ? 2 : !strcasecmp(v, "fixed") ? 3 : 0;
@@ -2323,7 +2337,7 @@ static void presentational(sctx_t *S, node_t *n, style_t *st, const style_t *ps,
         if (attr_len(node_attr(n, "height"), &l, z)) st->height = l;
         st->cellpad = -1;
         st->border_attr = 0;
-        if ((v = node_attr(n, "cellspacing"))) st->spacing = (float)atoi(v) * z;
+        if ((v = node_attr(n, "cellspacing"))) st->spacing = st->spacing_v = (float)atoi(v) * z;
         if ((v = node_attr(n, "cellpadding"))) st->cellpad = (float)atoi(v) * z;
         if ((v = node_attr(n, "border"))) {
             int b = *v ? atoi(v) : 1;
@@ -2739,7 +2753,7 @@ void css_style_tree(node_t *root, sheet_t *ua, sheet_t *author, arena_t *a, floa
     init.weight = FONT_REGULAR;
     init.list = LS_DISC;
     init.cellpad = -1;
-    init.spacing = 2 * zoom;
+    init.spacing = init.spacing_v = 0;          /* valor inicial do css; o 2px de <table> vem da folha do agente */
     reset_noninherited(&init);
     init.display = D_BLOCK;
     for (node_t *c = root->first; c; c = c->next) if (c->type == N_ELEM) style_rec(&S, c, &init, NULL, 0);

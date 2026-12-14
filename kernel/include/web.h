@@ -124,7 +124,8 @@ typedef struct style {
     u32 bc[4];
     len_t width, height, min_w, max_w, min_h, indent;
     float radius;
-    float spacing;                 /* border-spacing */
+    float spacing;                 /* border-spacing (horizontal) */
+    float spacing_v;               /* border-spacing vertical (o segundo valor) */
     u8 shadow;                     /* box-shadow (a primeira sombra externa da lista) */
     short sh_dx, sh_dy, sh_blur, sh_spread;
     u32 sh_color;
