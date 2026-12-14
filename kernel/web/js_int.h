@@ -723,7 +723,8 @@ void   js_page_viewport_rect(struct js_page *p, int *x, int *y, int *w, int *h);
 void   js_mark_page(struct js_page *p);
 extern void (*js_host_finalize_hook)(jsobj *o);
 extern int  (*js_host_delete_hook)(jsobj *o, jsstr *k);
-extern void (*js_host_keys_hook)(jsobj *o, jsobj *out);
+extern void (*js_host_keys_hook)(jsobj *o, jsobj *out, bool only_enum);
+extern jsv (*js_host_desc_hook)(jsobj *o, jsstr *k);   /* descritor de uma propriedade virtual de host; JS_UNDEF = nenhuma */
 /* objetos de classe do JavaScriptCore: convertToType (ToPrimitive) e hasInstance (instanceof). *handled = false
  * deixa o motor seguir o caminho normal */
 extern jsv (*js_host_toprim_hook)(jsobj *o, int hint, bool *handled);

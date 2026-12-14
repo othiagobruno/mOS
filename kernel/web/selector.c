@@ -1118,10 +1118,14 @@ static bool has_rel(const sel_cx *x, node_t *anchor, const sel_ctx *c) {
 
 static bool match_simple(const simple_t *s, node_t *n, const sel_ctx *c) {
     switch (s->kind) {
-    case K_TYPE:
+    case K_TYPE: {
         if (s->nsk == 2 && !(n->ns == 2 && (!n->nsuri || !*n->nsuri))) return false;
         if (!n->name) return false;
-        return html_el(n) ? !strcmp(n->name, s->lname) : !strcmp(n->name, s->name);
+        /* compara o localName: num elemento XML com prefixo o nome guardado é o qualificado */
+        const char *local = n->name;
+        if (!n->pfx && n->ns == 2 && !n->noprefix) { const char *cc = strchr(n->name, ':'); if (cc) local = cc + 1; }
+        return html_el(n) ? !strcmp(local, s->lname) : !strcmp(local, s->name);
+    }
     case K_UNIV:
         if (s->nsk == 2 && !(n->ns == 2 && (!n->nsuri || !*n->nsuri))) return false;
         return true;

@@ -1,0 +1,6 @@
+// mOS — módulo clang subjacente do DiskImageKit: o framework da Apple é só Swift (DiskImageKitOnda14*.swift);
+// tools/build-frameworks-objc.sh compila com -import-underlying-module
+module DiskImageKit [system] {
+    header "DiskImageKit_mos.h"
+    export *
+}

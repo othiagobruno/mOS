@@ -402,6 +402,7 @@ static jsv ordinary_desc(jsobj *o, jsstr *k) {
     }
 named:;
     jsprop *p = js_ownprop(o, k);
+    if (!p && (o->cls == CL_HOST || o->cls == CL_DATASET) && js_host_desc_hook) return js_host_desc_hook(o, k);
     if (!p) return JS_UNDEF;
     if (p->flags & PF_ACCESSOR) {
         js_defprop(d, A[A_get], p->v, 0);

@@ -1,0 +1,7 @@
+// mOS — módulo clang subjacente do overlay Swift do CompositorServices (../CompositorServicesOnda14*.swift): a API C
+// cp_* do libSystem (userland/libsystem/compositor_onda14.c), com os nomes e os nomes Swift do SDK.
+// tools/build-swift-overlays-sdk.sh passa esta pasta com -I.
+module CompositorServices [system] [extern_c] {
+    header "CompositorServices_mos.h"
+    export *
+}

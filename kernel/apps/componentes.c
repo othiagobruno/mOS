@@ -286,6 +286,19 @@ static void paint_more(ui_t *u, int y0) {
         gfx_glass(u->s, x + 6 + i * 84, my + 8, 72, 54, 10, &G[mk[i]]);
         ui_label(u, x + 6 + i * 84, my + 76, mn[i], FONT_REGULAR, 11, T.text2);
     }
+    /* moldura de aparelho (o kit traz fotos de notebook em "Product Bezels"; esta é um desenho original e genérico:
+     * tampa escura arredondada com borda fina, tela com o fundo da janela e uma base em trapézio) */
+    int bx = 24, by = y0 + 488;
+    section(u, bx, by, "Moldura de aparelho");
+    by += 24;
+    int lw = 150, lh = 94;
+    gfx_round_rect(u->s, bx + 20, by, lw, lh, 12, RGB(28, 28, 30));
+    gfx_round_rect_stroke(u->s, bx + 20.5f, by + 0.5f, lw - 1, lh - 1, 11.5f, 1, RGB(90, 90, 96));
+    gfx_round_rect(u->s, bx + 28, by + 8, lw - 16, lh - 14, 4, T.dark ? RGB(30, 30, 30) : RGB(236, 236, 240));
+    gfx_round_rect(u->s, bx + 28, by + 8, lw - 16, 12, 4, T.dark ? RGB(50, 50, 52) : RGB(250, 250, 252));
+    for (int i = 0; i < 3; i++) gfx_circle(u->s, bx + 36 + i * 9, by + 14, 2.5f, (u32[]){RGB(255, 95, 87), RGB(254, 188, 46), RGB(40, 200, 64)}[i]);
+    gfx_polygon(u->s, (float[]){bx, by + lh, bx + lw + 40, by + lh, bx + lw + 30, by + lh + 10, bx + 10, by + lh + 10}, 4, RGB(160, 160, 166));
+    gfx_fill(u->s, bx + 20 + lw / 2 - 24, by + lh, 48, 3, RGB(120, 120, 126));
 }
 
 /* switches (5 tamanhos × normal/pressionado/desativado, desligado e ligado) e checkboxes */

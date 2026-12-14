@@ -1,0 +1,6 @@
+// mOS — módulo clang subjacente do overlay Swift do MatterSupport (../*.swift): o pouco do Matter que a API Swift do
+// MatterSupport cita (MTRSetupPayload e os tipos de rede Wi-Fi). tools/build-swift-overlays-sdk.sh passa esta pasta com -I.
+module MatterSupport [system] [extern_c] {
+    header "MatterSupport_mos.h"
+    export *
+}

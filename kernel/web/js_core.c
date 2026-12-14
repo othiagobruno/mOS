@@ -168,7 +168,8 @@ static void consider(uptr w) {
 /* ganchos dos objetos hospedeiros fora do DOM (JavaScriptCore.framework); NULL/0 no kernel */
 void (*js_host_finalize_hook)(jsobj *o);
 int  (*js_host_delete_hook)(jsobj *o, jsstr *k);      /* 1 apagou, 0 não é dele, -1 exceção */
-void (*js_host_keys_hook)(jsobj *o, jsobj *out);
+void (*js_host_keys_hook)(jsobj *o, jsobj *out, bool only_enum);
+jsv (*js_host_desc_hook)(jsobj *o, jsstr *k);
 jsv (*js_host_toprim_hook)(jsobj *o, int hint, bool *handled);
 int (*js_host_hasinstance_hook)(jsobj *ctor, jsv v, bool *handled);
 u64 js_ref_xor;                                        /* referências que o hospedeiro guarda codificadas */
@@ -1186,7 +1187,7 @@ jsobj *js_keylist(jsobj *o, bool only_enum, bool include_proto) {
         } else if (ob->cls == CL_TYPED) {
             for (u32 i = 0, n = js_typed_length(ob); i < n; i++) js_arr_push(out, jv_str(idx_str(i)));
         } else if ((ob->cls == CL_HOST || ob->cls == CL_DATASET) && js_host_keys_hook) {
-            js_host_keys_hook(ob, out);
+            js_host_keys_hook(ob, out, only_enum);
         } else if (ob->cls == CL_STRING) {
             jsstr *s = jv_s(ob->u.prim);
             for (u32 i = 0; i < s->ulen; i++) js_arr_push(out, jv_str(idx_str(i)));

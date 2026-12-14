@@ -1,0 +1,7 @@
+// mOS — módulo clang subjacente do overlay Swift do IdentityDocumentServices (../*.swift): o SecCertificate do
+// Security e as funções do libSystem que o validador de pedidos usa. tools/build-swift-overlays-sdk.sh passa esta
+// pasta com -I.
+module IdentityDocumentServices [system] [extern_c] {
+    header "IdentityDocumentServices_mos.h"
+    export *
+}

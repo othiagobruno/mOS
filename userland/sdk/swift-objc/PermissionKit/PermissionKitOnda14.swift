@@ -5,7 +5,7 @@
 // No macOS a pergunta segue pelo Compartilhamento Familiar até o aparelho do responsável, e a resposta volta pelo
 // AskCenter. O mOS não tem Compartilhamento Familiar nem Tempo de Uso: nenhuma resposta chega (os fluxos de respostas
 // ficam abertos e vazios, como numa conta sem responsável), e os contatos conhecidos são só os que uma resposta de
-// aprovação já liberou neste usuário (guardados nas preferências, domínio com.apple.PermissionKit). Os tipos de valor
+// aprovação já liberou neste usuário (em ~/Library/Application Support/com.apple.PermissionKit). Os tipos de valor
 // são completos, com a mesma codificação JSON do macOS (as chaves e a forma de cada tipo foram conferidas no Mac).
 import Foundation
 import CoreGraphics
@@ -345,8 +345,10 @@ public struct PermissionResponse<Topic> where Topic: QuestionTopic {
 
 /// trava simples para o estado compartilhado do AskCenter
 internal final class _PKTrava: @unchecked Sendable {
-    private let l = NSLock()
-    func com<T>(_ f: () throws -> T) rethrows -> T { l.lock(); defer { l.unlock() }; return try f() }
+    private let m: UnsafeMutablePointer<pthread_mutex_t>
+    init() { m = .allocate(capacity: 1); pthread_mutex_init(m, nil) }
+    deinit { pthread_mutex_destroy(m); m.deallocate() }
+    func com<T>(_ f: () throws -> T) rethrows -> T { pthread_mutex_lock(m); defer { pthread_mutex_unlock(m) }; return try f() }
 }
 
 final public class AskCenter {
@@ -394,7 +396,13 @@ final public class CommunicationLimits {
     public static let current: CommunicationLimits = CommunicationLimits()
 
     private let trava = _PKTrava()
-    private static let chave = "mOS.PermissionKit.knownHandles"
+
+    /// ~/Library/Application Support/com.apple.PermissionKit/knownHandles.json
+    private static var arquivo: URL? {
+        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
+            .appendingPathComponent("com.apple.PermissionKit", isDirectory: true)
+            .appendingPathComponent("knownHandles.json", isDirectory: false)
+    }
 
     private init() {}
 
@@ -415,7 +423,7 @@ final public class CommunicationLimits {
 
     private func _conhecidos() -> Set<CommunicationHandle> {
         trava.com {
-            guard let d = UserDefaults.standard.data(forKey: Self.chave),
+            guard let a = Self.arquivo, let d = try? Data(contentsOf: a),
                   let l = try? JSONDecoder().decode([CommunicationHandle].self, from: d) else { return [] }
             return Set(l)
         }
@@ -425,7 +433,9 @@ final public class CommunicationLimits {
         var todos = _conhecidos()
         for h in novos { todos.insert(h) }
         trava.com {
-            if let d = try? JSONEncoder().encode(Array(todos)) { UserDefaults.standard.set(d, forKey: Self.chave) }
+            guard let a = Self.arquivo, let d = try? JSONEncoder().encode(Array(todos)) else { return }
+            try? FileManager.default.createDirectory(at: a.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? d.write(to: a, options: .atomic)
         }
     }
 

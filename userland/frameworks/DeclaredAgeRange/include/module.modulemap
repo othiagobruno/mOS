@@ -1,0 +1,5 @@
+// mOS — módulo clang subjacente do DeclaredAgeRange (o framework é só Swift; ver ../DeclaredAgeRangeOnda14.swift)
+module DeclaredAgeRange [system] {
+    header "DeclaredAgeRange_mos.h"
+    export *
+}

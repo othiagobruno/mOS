@@ -1,0 +1,6 @@
+// mOS — módulo clang subjacente do _PhotosUI_SwiftUI (o overlay cruzado PhotosUI + SwiftUI é só Swift; ver
+// ../PhotosUISwiftUIOnda14*.swift)
+module _PhotosUI_SwiftUI [system] {
+    header "_PhotosUI_SwiftUI_mos.h"
+    export *
+}

@@ -4015,11 +4015,12 @@ static jsv attrs_get(jsobj *o, jsstr *k, bool *found) {
 }
 
 /* chaves próprias de element.attributes (DOM 4.9.1): os índices e os nomes qualificados suportados, sem repetir */
-static void dom_host_keys(jsobj *o, jsobj *out) {
+static void dom_host_keys(jsobj *o, jsobj *out, bool only_enum) {
     if (o->cls != CL_DATASET || o->u.host.extra != JS_TRUE) return;
     node_t *n = o->u.host.node;
     char b[16];
     for (int i = 0; i < n->nattrs; i++) { snprintf(b, sizeof b, "%d", i); js_arr_push(out, jv_str(js_strz(b))); }
+    if (only_enum) return;   /* [LegacyUnenumerableNamedProperties]: os nomes não entram no for-in nem no Object.keys */
     bool hc = attr_html_case(n);
     for (int i = 0; i < n->nattrs; i++) {
         const char *nm = n->attrs[i].name;
@@ -4028,6 +4029,22 @@ static void dom_host_keys(jsobj *o, jsobj *out) {
         for (int j = 0; j < i && !dup; j++) dup = !strcmp(n->attrs[j].name, nm);
         if (!up && !dup) js_arr_push(out, jv_str(js_strz(nm)));
     }
+}
+
+/* descritor das propriedades de element.attributes (WebIDL 3.9.1): índices enumeráveis, nomes não */
+static jsv dom_host_desc(jsobj *o, jsstr *k) {
+    if (o->cls != CL_DATASET || o->u.host.extra != JS_TRUE) return JS_UNDEF;
+    bool found;
+    jsv v = attrs_get(o, k, &found);
+    if (!found || v == JS_EXC) return JS_UNDEF;
+    bool num = k->len > 0;
+    for (u32 i = 0; i < k->len && num; i++) num = k->d[i] >= '0' && k->d[i] <= '9';
+    jsobj *d = js_newobj(J.realm->p_object);
+    js_defprop(d, A[A_value], v, 0);
+    js_defprop(d, A[A_writable], JS_FALSE, 0);
+    js_defprop(d, A[A_enumerable], jv_bool(num), 0);
+    js_defprop(d, A[A_configurable], JS_TRUE, 0);
+    return jv_obj(d);
 }
 
 static jsv dataset_get(jsobj *o, jsstr *k, bool *found) {
@@ -5994,6 +6011,7 @@ NATIVE(w_matchmedia) {
 
 void js_dom_init(jsrealm *r) {
     js_host_keys_hook = dom_host_keys;
+    js_host_desc_hook = dom_host_desc;
     js_page_t *p = r->page;
     jsobj *g = r->global, *op = r->p_object;
     jsobj *et = js_newobj(op);   /* EventTarget */

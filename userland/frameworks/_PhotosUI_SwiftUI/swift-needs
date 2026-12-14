@@ -1,0 +1,7 @@
+# Foundation (URL, Data, Progress), o UTType, o CoreTransferable (Transferable) e o PhotosUI do mOS (PHPickerFilter,
+# PHPickerResult, PHPhotoLibrary; ele importa o UIKit)
+Foundation
+UniformTypeIdentifiers
+CoreTransferable
+UIKit
+PhotosUI

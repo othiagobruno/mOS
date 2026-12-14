@@ -162,15 +162,21 @@ static u64 a_index_pass_at(id s, SEL c, id ixs, u64 o, void *b) { (void)c; u64 f
 static id a_indexes_pass(id s, SEL c, void *b) { (void)c; id r = iset_new(); each(s, 0, 0, b, 1, r, 0); return ar(r); }
 static id a_indexes_pass_opts(id s, SEL c, u64 o, void *b) { (void)c; id r = iset_new(); each(s, 0, o, b, 1, r, 0); return ar(r); }
 static id a_indexes_pass_at(id s, SEL c, id ixs, u64 o, void *b) { (void)c; id r = iset_new(); each(s, ixs, o, b, 1, r, 0); return ar(r); }
+/* -initWithArray:copyItems: do NSArray e do NSMutableArray: monta os itens e entra pelo -initWithObjects:count:, que as
+ * duas classes têm. Antes ia por -addObject:, que o NSArray imutável não tem: [[NSArray alloc] initWithArray:a
+ * copyItems:YES] saía vazio (o WhatsApp pedia -[NSArray addObject:] numa fila do GCD) */
 static id a_init_copy_items(id s, SEL c, id o, BOOL deep) {
     (void)c;
     u64 n = cnt(o);
+    id *v = n ? malloc(n * sizeof *v) : 0;
     for (u64 i = 0; i < n; i++) {
         id x = at(o, i);
-        if (deep) { x = MSG(id, x, "copyWithZone:", (void *)0); add(s, x); objc_release(x); }
-        else add(s, x);
+        v[i] = deep ? MSG(id, x, "copyWithZone:", (void *)0) : x;
     }
-    return s;
+    id r = MSG(id, s, "initWithObjects:count:", v, n);
+    if (deep) for (u64 i = 0; i < n; i++) objc_release(v[i]);
+    free(v);
+    return r;
 }
 static id a_filtered(id s, SEL c, id pred) {
     (void)c;
