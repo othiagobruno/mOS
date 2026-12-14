@@ -45,6 +45,7 @@ typedef struct {
     const u8 *cms; u32 cmslen;        /* o conteúdo do blob, sem o cabeçalho de 8 bytes; 0 = ad hoc */
     u32 cputype, cpusubtype, filetype;
     u64 slice_len;
+    u64 sig_end;                      /* fim da assinatura (LC_CODE_SIGNATURE dataoff + datasize) na fatia */
     const u8 *cd0; u32 cd0len;        /* o CodeDirectory do tipo 0: é o conteúdo que o CMS assina */
     u8 cdhashes[5][20]; u32 ncdhash;  /* o cdhash de cada CodeDirectory; o primeiro é o do mais forte */
 } sc_info;
@@ -203,6 +204,7 @@ static int sc_parse(const u8 *m, u64 len, sc_info *o) {
     }
     if (!sigoff) return SC_UNSIGNED;
     if ((u64)sigoff + sigsize > len || sigsize < 12) return SC_BAD;
+    o->sig_end = (u64)sigoff + sigsize;
     const u8 *sb = m + sigoff;
     if (sc_be32(sb) != SC_MAGIC_SUPER) return SC_BAD;
     u32 sblen = sc_be32(sb + 4), count = sc_be32(sb + 8);
@@ -243,6 +245,39 @@ static int sc_parse(const u8 *m, u64 len, sc_info *o) {
     for (u32 i = 0; i < nh; i++)
         if (memcmp(hs[i], o->cdhash, 20)) memcpy(o->cdhashes[o->ncdhash++], hs[i], 20);
     return SC_OK;
+}
+
+/* a forma que o kSecCSStrictValidate exige: cada fatia termina na própria assinatura, o arquivo termina na última
+ * fatia e o enchimento entre as fatias é zero (senão -67010 no macOS). 1 = ok */
+static int sc_strict_layout(const u8 *b, u64 n) {
+    u32 ns = sc_fat_count(b, n);
+    if (!ns) return 0;
+    u64 fim = 0;
+    for (u32 i = 0; i < ns; i++) {
+        u64 sl;
+        const u8 *m = sc_fat_slice_at(b, n, i, &sl);
+        sc_info o;
+        if (!m || sc_parse(m, sl, &o) != SC_OK || o.sig_end != sl) return 0;
+        u64 e = (u64)(m - b) + sl;
+        if (e > fim) fim = e;
+    }
+    if (fim != n) return 0;
+    if (ns == 1 && sc_fat_slice_at(b, n, 0, &fim) == b) return 1;      /* fino */
+    /* universal: os bytes fora das fatias (o enchimento do alinhamento) têm de ser zero */
+    u32 es = sc_be32(b) == 0xcafebabfu ? 32 : 20;
+    for (u64 p = 8 + (u64)ns * es; p < n;) {
+        u64 prox = n, sl;
+        int dentro = 0;
+        for (u32 i = 0; i < ns; i++) {
+            const u8 *m = sc_fat_slice_at(b, n, i, &sl);
+            u64 o = (u64)(m - b);
+            if (p >= o && p < o + sl) { p = o + sl; dentro = 1; break; }
+            if (o > p && o < prox) prox = o;
+        }
+        if (dentro) continue;
+        for (; p < prox; p++) if (b[p]) return 0;
+    }
+    return 1;
 }
 
 /* confere as páginas: devolve -1 se tudo bate, ou o número da primeira página que não bate (o limite fora do

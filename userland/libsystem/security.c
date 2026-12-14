@@ -1263,12 +1263,24 @@ u64 SecTrustedApplicationGetTypeID(void) { return 0x5EC0C; }
  * (sectrust.c/sectrust_cms.inc: messageDigest = hash do CodeDirectory, assinatura do SignerInfo, cada certificado
  * assinado pelo seguinte) e a cadeia que vem nele é a usada pelos requisitos. Requisitos: a linguagem inteira, compilada
  * e avaliada por secreq_core.inc (anchor apple [generic], anchor trusted, certificate N[...], info[...],
- * entitlement[...], identifier, cdhash, platform); as datas, "notarized" e "legacy" dão não satisfeito. O que não é
- * conferido: cada arquivo listado em CodeResources (só o hash do próprio CodeResources) e as datas da cadeia. */
+ * entitlement[...], identifier, cdhash, platform); as datas, "notarized" e "legacy" dão não satisfeito. Os recursos
+ * selados (cada arquivo de files2 no CodeResources, os acrescentados, os links e o código aninhado) são conferidos
+ * por secres_core.inc, com os flags kSecCSDoNotValidateExecutable/Resources e kSecCSStrictValidate/CheckNestedCode.
+ * O que não é conferido: as datas da cadeia. */
 #include "kshim/crypto.h"
 void *memset(void *d, int c, size_t n);
 void *memchr(const void *s, int c, size_t n);
 #include "seccode_core.inc"
+void *calloc(size_t n, size_t s);
+char *strchr(const char *s, int c);
+char *strrchr(const char *s, int c);
+int stat(const char *p, void *st);
+int lstat(const char *p, void *st);
+long readlink(const char *p, char *b, size_t n);
+void *opendir(const char *);
+void *readdir(void *);
+int closedir(void *);
+#include "secres_core.inc"
 void *memmove(void *d, const void *s, size_t n);
 #include "secreq_core.inc"
 int cx_seccms_verify(const u8 *cms, unsigned len, const u8 *content, unsigned clen, const u8 **chain, unsigned *lens,
@@ -1290,6 +1302,10 @@ extern const void *kCFErrorDomainOSStatus;
 #define errSecCSReqFailed (-67050)
 #define errSecCSInfoPlistFailed (-67030)
 #define errSecCSBadResource (-67054)
+#define kSecCSDoNotValidateExecutable (1u << 1)
+#define kSecCSDoNotValidateResources (1u << 2)
+#define kSecCSCheckNestedCode (1u << 3)
+#define kSecCSStrictValidate (1u << 4)
 #define kSecCSSigningInformation 2u
 #define kSecCSRequirementInformation 4u
 extern const void *kSecCodeInfoUnique, *kSecCodeInfoMainExecutable, *kSecCodeInfoCertificates;
@@ -1356,6 +1372,7 @@ static void sc_resolve(char *path, size_t n, char *bundle, size_t bn) {
 
 typedef struct {
     char path[1024], bundle[1024];
+    char base[1024];                /* pasta dos recursos (X.app/Contents, X.framework/Versions/A); vazia sem bundle */
     u8 *file;
     u64 flen;
     const u8 *m;
@@ -1392,6 +1409,14 @@ static OSStatus sc_open(id_ code, sc_obj *c) {
     c->cms = -1;
     if (!sc_code_path(code, c->path, sizeof c->path)) return errSecCSStaticCodeNotFound;
     sc_resolve(c->path, sizeof c->path, c->bundle, sizeof c->bundle);
+    if (c->bundle[0]) {                       /* a pasta do executável; a de cima se ela é MacOS */
+        size_t l = strlen(c->path);
+        memcpy(c->base, c->path, l + 1);
+        char *s = strrchr(c->base, '/');
+        if (s) *s = 0;
+        s = strrchr(c->base, '/');
+        if (s && !strcmp(s + 1, "MacOS")) *s = 0;
+    }
     c->file = sc_slurp(c->path, &c->flen);
     if (!c->file) return errSecCSStaticCodeNotFound;
     c->nslices = sc_fat_count(c->file, c->flen);
@@ -1402,11 +1427,19 @@ static OSStatus sc_open(id_ code, sc_obj *c) {
     return r == SC_OK ? errSecSuccess : r == SC_UNSIGNED ? errSecCSUnsigned : errSecCSSignatureInvalid;
 }
 
-/* confere um arquivo do bundle contra o slot especial k; o arquivo ausente com slot preenchido também reprova */
+/* o Info.plist do bundle: base/Info.plist (app) ou base/Resources/Info.plist (framework) */
+static void sc_info_path(const sc_obj *c, char *p, size_t n) {
+    cx_snprintf(p, n, "%s/Info.plist", c->base);
+    u8 st[256];
+    if (lstat(p, st)) cx_snprintf(p, n, "%s/Resources/Info.plist", c->base);
+}
+/* confere um arquivo do bundle (relativo à base, ou o Info.plist com rel = 0) contra o slot especial k; o arquivo
+ * ausente com slot preenchido também reprova */
 static int sc_bundle_slot(const sc_obj *c, u32 k, const char *rel) {
     if (!c->bundle[0]) return 1;
     char p[1200];
-    cx_snprintf(p, sizeof p, "%s/%s", c->bundle, rel);
+    if (rel) cx_snprintf(p, sizeof p, "%s/%s", c->base, rel);
+    else sc_info_path(c, p, sizeof p);
     u64 n = 0;
     u8 *b = sc_slurp(p, &n);
     int r = sc_check_slot(&c->o, k, b, n);
@@ -1437,7 +1470,7 @@ static int sc_lookup(void *u, int which, const char *key, const sr_match *m) {
     sc_obj *c = u;
     if (!which && !c->info && c->bundle[0]) {
         char p[1200];
-        cx_snprintf(p, sizeof p, "%s/Contents/Info.plist", c->bundle);
+        sc_info_path(c, p, sizeof p);
         u64 n = 0;
         u8 *b = sc_slurp(p, &n);
         if (b) { c->info = sc_plist(b, n); free(b); }
@@ -1480,14 +1513,103 @@ static u32 sc_req_blob(id_ req, u8 *out, u32 cap) {
     return n && sr_be32(out) == SR_MAGIC_REQ ? n : 0;
 }
 
-static OSStatus sc_validate(id_ code, id_ req) {
+/* ---- recursos selados: o rs_io de secres_core.inc sobre o sistema de arquivos do mOS */
+typedef struct { u32 flags; int depth; } sc_res_u;
+static OSStatus sc_validate(id_ code, id_ req, u32 flags, int depth);
+static OSStatus sc_check_resources(sc_obj *c, u32 flags, int depth);
+static u8 *sc_io_slurp(void *u, const char *p, u64 *n) {
+    (void)u;
+    u8 st[256];
+    if (lstat(p, st)) return 0;
+    u16 mode;
+    memcpy(&mode, st + 4, 2);                                  /* st_mode do struct stat do macOS */
+    if ((mode & 0170000) == 0120000) {                         /* link: segue (o macOS lê o alvo) */
+        if (stat(p, st)) return 0;
+        memcpy(&mode, st + 4, 2);
+    }
+    if ((mode & 0170000) != 0100000) return 0;
+    return sc_slurp(p, n);
+}
+static int sc_io_kind(void *u, const char *p) {
+    (void)u;
+    u8 st[256];
+    if (lstat(p, st)) return RS_K_NONE;
+    u16 mode;
+    memcpy(&mode, st + 4, 2);
+    return (mode & 0170000) == 0120000 ? RS_K_LINK : (mode & 0170000) == 0040000 ? RS_K_DIR : RS_K_FILE;
+}
+static int sc_io_readlink(void *u, const char *p, char *b, u32 cap) { (void)u; return (int)readlink(p, b, cap); }
+static int sc_io_list(void *u, const char *dir, char **names) {
+    (void)u;
+    *names = 0;
+    void *d = opendir(dir);
+    if (!d) return -1;
+    size_t cap = 4096, l = 0;
+    char *o = malloc(cap);
+    int n = 0;
+    void *e;
+    while (o && (e = readdir(d))) {
+        const char *nm = (const char *)e + 21;                 /* d_name do struct dirent do macOS */
+        if (!strcmp(nm, ".") || !strcmp(nm, "..")) continue;
+        size_t k = strlen(nm) + 1;
+        if (l + k > cap) { cap = (l + k) * 2; char *no = realloc(o, cap); if (!no) { free(o); o = 0; break; } o = no; }
+        memcpy(o + l, nm, k);
+        l += k;
+        n++;
+    }
+    closedir(d);
+    *names = o;
+    return o ? n : -1;
+}
+/* o requisito do CodeResources contra o código aninhado (quando o cdhash gravado é de outra fatia) */
+static int sc_io_req_ok(void *u, const char *exe, const char *req) {
+    (void)u;
+    id_ p = str_n(exe, strlen(exe)), r = str_n(req, strlen(req));
+    int ok = p && r && sc_validate(p, r, kSecCSDoNotValidateExecutable | kSecCSDoNotValidateResources, 0) == errSecSuccess;
+    if (p) CFRelease(p);
+    if (r) CFRelease(r);
+    return ok;
+}
+static int sc_io_deep(void *u, const char *path) {
+    sc_res_u *x = u;
+    if (x->depth >= 8) return 0;
+    id_ p = str_n(path, strlen(path));
+    int r = p ? sc_validate(p, 0, x->flags, x->depth + 1) : 0;
+    if (p) CFRelease(p);
+    return r;
+}
+
+/* o hash do CodeResources (slot -3; ausente ou mexido = -67023) e depois cada recurso */
+static OSStatus sc_check_resources(sc_obj *c, u32 flags, int depth) {
+    char p[1200];
+    cx_snprintf(p, sizeof p, "%s/_CodeSignature/CodeResources", c->base);
+    u64 n = 0;
+    u8 *b = sc_slurp(p, &n);
+    OSStatus r = 0;
+    if (!sc_check_slot(&c->o, SC_SLOT_RES, b, n)) r = RS_ERR_DIR_FAILED;
+    else if (b) {
+        sc_res_u u = {flags, depth};
+        rs_io io = {&u, sc_io_slurp, sc_io_kind, sc_io_readlink, sc_io_list, sc_io_req_ok, sc_io_deep};
+        int strict = (flags & (kSecCSStrictValidate | kSecCSCheckNestedCode)) != 0;
+        r = rs_verify(b, n, c->base, c->path + strlen(c->base) + 1, strict, &io);
+        if (!r && strict) r = rs_strict_root(c->base, &io);
+    }
+    free(b);
+    return r;
+}
+
+static OSStatus sc_validate(id_ code, id_ req, u32 flags, int depth) {
     sc_obj c;
     OSStatus r = sc_open(code, &c);
+    int strict = (flags & (kSecCSStrictValidate | kSecCSCheckNestedCode)) != 0;
     if (r == errSecSuccess) {
         int e;
-        if (sc_check_pages(c.m, c.mlen, &c.o) != -1 || !sc_check_internal(&c.o)) r = errSecCSSignatureFailed;
-        else if (!sc_bundle_slot(&c, SC_SLOT_INFO, "Contents/Info.plist")) r = errSecCSInfoPlistFailed;
-        else if (!sc_bundle_slot(&c, SC_SLOT_RES, "Contents/_CodeSignature/CodeResources")) r = errSecCSBadResource;
+        if (!(flags & kSecCSDoNotValidateExecutable) &&
+            (sc_check_pages(c.m, c.mlen, &c.o) != -1 || !sc_check_internal(&c.o))) r = errSecCSSignatureFailed;
+        else if (flags & kSecCSDoNotValidateExecutable && !sc_check_internal(&c.o)) r = errSecCSSignatureFailed;
+        else if (strict && !sc_strict_layout(c.file, c.flen)) r = RS_ERR_STRICT;
+        else if (!sc_bundle_slot(&c, SC_SLOT_INFO, 0)) r = errSecCSInfoPlistFailed;
+        else if (!(flags & kSecCSDoNotValidateResources) && c.bundle[0] && (r = sc_check_resources(&c, flags, depth)) != 0) {}
         /* CMS adulterado ou cadeia quebrada reprova; formato que o leitor não entende (SHA-1) só deixa a cadeia
          * de fora (os requisitos de certificado não são satisfeitos) */
         else if ((e = sc_chain(&c)) != 0 && e != SC_CMS_UNSUPPORTED) r = errSecCSSignatureFailed;
@@ -1525,13 +1647,17 @@ OSStatus SecStaticCodeCreateWithPath(id_ url, u32 flags, id_ *st) {
 }
 /* o convidado (processo filho, sem caminho conhecido) continua "não assinado", como antes */
 OSStatus SecCodeCheckValidity(id_ code, u32 flags, id_ req) {
-    (void)flags;
     if (code && CFGetTypeID(code) == CFStringGetTypeID() && utf8(code) && !strcmp(utf8(code), "mOS-code:guest")) return errSecCSUnsigned;
-    return sc_validate(code, req);
+    return sc_validate(code, req, flags, 0);
 }
-OSStatus SecCodeCheckValidityWithErrors(id_ code, u32 flags, id_ req, id_ *err) { if (err) *err = 0; return SecCodeCheckValidity(code, flags, req); }
-OSStatus SecStaticCodeCheckValidity(id_ code, u32 flags, id_ req) { (void)flags; return sc_validate(code, req); }
-OSStatus SecStaticCodeCheckValidityWithErrors(id_ code, u32 flags, id_ req, id_ *err) { if (err) *err = 0; return sc_validate(code, req); }
+/* *err: o CFError do domínio OSStatus com o código, como o macOS (que também põe a URL e o detalhe no userInfo) */
+static OSStatus sc_err(OSStatus r, id_ *err) {
+    if (err) *err = r ? CFErrorCreate(0, K_(kCFErrorDomainOSStatus), r, 0) : 0;
+    return r;
+}
+OSStatus SecCodeCheckValidityWithErrors(id_ code, u32 flags, id_ req, id_ *err) { return sc_err(SecCodeCheckValidity(code, flags, req), err); }
+OSStatus SecStaticCodeCheckValidity(id_ code, u32 flags, id_ req) { return sc_validate(code, req, flags, 0); }
+OSStatus SecStaticCodeCheckValidityWithErrors(id_ code, u32 flags, id_ req, id_ *err) { return sc_err(sc_validate(code, req, flags, 0), err); }
 /* requisito designado (texto, em c->o já aberto): o explícito da assinatura, descompilado; sem ele, o implícito do
  * macOS (ad hoc = o cdhash; Apple = identificador e "anchor apple"; Developer ID = identificador, os OIDs e o time) */
 static id_ sc_dr_text(sc_obj *c, int implicit_only) {
