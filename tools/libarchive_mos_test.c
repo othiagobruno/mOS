@@ -495,14 +495,14 @@ static void testes_rodada5(const char *dir) {
     if (have("xar")) {
         snprintf(cmd, sizeof cmd, "cd '%s' && rm -rf xout && mkdir xout && cd xout && xar -xf ../mos.xar >/dev/null 2>&1; cmp -s x/sub/b.bin ../arv/x/sub/b.bin"
                  " && cmp -s x/a.txt ../arv/x/a.txt && [ \"$(readlink x/ln)\" = a.txt ]"
-                 " && [ \"$(xattr -p user.mos x/a.txt)\" = v1 ] && [ \"$(stat -f %%Lp x/sub)\" = 750 ]", dir);
+                 " && [ \"$(xattr -p user.mos x/a.txt)\" = v1 ] && [ \"$(/usr/bin/stat -f %%Lp x/sub)\" = 750 ]", dir);
         /* o hard link fica de fora: o xar(1) do macOS não extrai hard link de xar do libarchive (nem do bsdtar do
            próprio sistema, que ele recusa inteiro com "Unable to find file") */
         CK(run(cmd) == 0, "xar do mOS: o xar -x do host extrai (dados, link, xattr, modo)");
     }
 #ifdef __APPLE__
     snprintf(cmd, sizeof cmd, "cd '%s' && rm -rf bout && mkdir bout && /usr/bin/bsdtar -xf mos.xar -C bout && cmp -s bout/x/sub/b.bin arv/x/sub/b.bin"
-             " && cmp -s bout/x/hl arv/x/a.txt && [ \"$(stat -f %%i bout/x/a.txt)\" = \"$(stat -f %%i bout/x/hl)\" ]", dir);
+             " && cmp -s bout/x/hl arv/x/a.txt && [ \"$(/usr/bin/stat -f %%i bout/x/a.txt)\" = \"$(/usr/bin/stat -f %%i bout/x/hl)\" ]", dir);
     CK(run(cmd) == 0, "xar do mOS: o bsdtar -x do host extrai (dados e hard link)");
 #endif
     /* ---- ISO 9660: o bsdtar do host escreve (Rock Ridge + Joliet, só Joliet), o mOS lê pelo nome e por callback */
