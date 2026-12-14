@@ -311,3 +311,17 @@ WEB_HOST_CASE(pagina_salva) {
     if (o) host_write_ppm(o, p.s->px, p.s->w, p.s->h, p.s->stride);
     pg_free(&p);
 }
+
+/* ------------------------------------------------------------ box-shadow */
+WEB_HOST_CASE(box_shadow_linha_e_deslocada) {
+    pg_t p = FLEXPG("<div style='height:20px;box-shadow:0 1px #ff0000'></div><div style='height:20px'></div>"
+                    "<div style='width:50px;height:20px;margin-left:20px;box-shadow:10px 5px 0 2px rgba(0,0,255,1),0 0 9px red'></div>"
+                    "<div style='height:20px;margin-top:10px;box-shadow:inset 0 0 0 5px red'></div>");
+    CHECK(px(&p, 100, 10) == 0xFFFFFF, "o miolo não leva a sombra: %06x", px(&p, 100, 10));
+    CHECK(px(&p, 100, 20) == 0xFF0000 && px(&p, 100, 21) == 0xFFFFFF, "linha de 1px embaixo: %06x %06x", px(&p, 100, 20), px(&p, 100, 21));
+    /* caixa em x 20..70, y 40..60; sombra em x 28..82, y 43..67 */
+    CHECK(px(&p, 75, 50) == 0x0000FF && px(&p, 50, 64) == 0x0000FF, "deslocada com spread: %06x %06x", px(&p, 75, 50), px(&p, 50, 64));
+    CHECK(px(&p, 84, 50) == 0xFFFFFF && px(&p, 25, 41) == 0xFFFFFF, "fora dela: %06x %06x", px(&p, 84, 50), px(&p, 25, 41));
+    CHECK(px(&p, 100, 80) == 0xFFFFFF, "inset ainda não desenha: %06x", px(&p, 100, 80));
+    pg_free(&p);
+}

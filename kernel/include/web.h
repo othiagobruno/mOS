@@ -124,7 +124,9 @@ typedef struct style {
     len_t width, height, min_w, max_w, min_h, indent;
     float radius;
     float spacing;                 /* border-spacing */
-    u8 shadow;
+    u8 shadow;                     /* box-shadow (a primeira sombra externa da lista) */
+    short sh_dx, sh_dy, sh_blur, sh_spread;
+    u32 sh_color;
     u8 border_attr;                /* <table border> (bordas nas células) */
     float cellpad;                 /* cellpadding (-1 = não definido) */
     u8 clip_overflow;              /* overflow diferente de visible (IntersectionObserver recorta por ele) */

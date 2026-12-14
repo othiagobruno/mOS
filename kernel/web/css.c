@@ -1631,6 +1631,51 @@ static void flex_short(style_t *st, const char *v, lctx_t *c) {
     st->basis = b;
 }
 
+/* ============================================================ box-shadow
+ * Guarda a primeira sombra externa da lista: <dx> <dy> [blur] [spread] e a cor (currentcolor sem cor). */
+static void box_shadow(style_t *st, const char *v, lctx_t *c) {
+    st->shadow = 0;
+    if (!v || !strcasecmp(v, "none")) return;
+    const char *p = v;
+    while (*p) {
+        /* uma sombra vai até a próxima vírgula fora de parênteses */
+        const char *s = p;
+        int lvl = 0;
+        while (*p && (lvl || *p != ',')) { if (*p == '(') lvl++; else if (*p == ')' && lvl) lvl--; p++; }
+        const char *e = p;
+        if (*p == ',') p++;
+        float num[4];
+        int nn = 0;
+        u32 col = 0;
+        bool has_col = false, inset = false;
+        for (const char *q = s; q < e;) {
+            while (q < e && isspace(*q)) q++;
+            if (q >= e) break;
+            const char *ts = q;
+            int l2 = 0;
+            while (q < e && (l2 || !isspace(*q))) { if (*q == '(') l2++; else if (*q == ')' && l2) l2--; q++; }
+            char tok[160];
+            int tl = (int)(q - ts);
+            if (tl <= 0 || tl >= (int)sizeof tok) continue;
+            memcpy(tok, ts, (usize)tl);
+            tok[tl] = 0;
+            len_t ln;
+            if (!strcasecmp(tok, "inset")) inset = true;
+            else if (nn < 4 && (isdigit(tok[0]) || tok[0] == '-' || tok[0] == '.' || tok[0] == '+' || !strncasecmp(tok, "calc(", 5)) &&
+                     parse_len(tok, c, &ln, true) && (ln.u == U_PX || (ln.u == U_NONE && ln.v == 0))) num[nn++] = ln.v;
+            else if (css_color(tok, &col)) has_col = true;
+        }
+        if (inset || nn < 2) continue;
+        st->shadow = 1;
+        st->sh_dx = (short)num[0];
+        st->sh_dy = (short)num[1];
+        st->sh_blur = nn > 2 ? (short)MAX(0, num[2]) : 0;
+        st->sh_spread = nn > 3 ? (short)num[3] : 0;
+        st->sh_color = has_col ? col : st->color;
+        return;
+    }
+}
+
 static void apply_decl(style_t *st, const style_t *ps, int prop, const char *v, lctx_t *c, extra_t *x) {
     bool inherit = !strcasecmp(v, "inherit");
     bool initial = !strcasecmp(v, "initial") || !strcasecmp(v, "unset") || !strcasecmp(v, "revert");
@@ -1782,7 +1827,7 @@ static void apply_decl(style_t *st, const style_t *ps, int prop, const char *v, 
         if (split_tokens(v, tok, 4) >= 1 && parse_len(tok[0], c, &l, false)) st->radius = l.u == U_PCT ? (l.v >= 50 ? 9999 : l.v * 0.4f) : l.v;
         break;
     }
-    case P_BOX_SHADOW: st->shadow = strcasecmp(v, "none") != 0 && !strstr(v, "inset"); break;
+    case P_BOX_SHADOW: box_shadow(st, v, c); break;
     case P_BORDER_SPACING: if (parse_len(v, c, &l, false) && l.u == U_PX) st->spacing = l.v; break;
     case P_BORDER_COLLAPSE: st->collapse = !strcasecmp(v, "collapse"); break;
     case P_POSITION:

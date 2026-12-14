@@ -2518,6 +2518,33 @@ static void layer_paint(pctx_t *P, const struct bglayer *ly, img_t *im, int x, i
     surface_pop_clip(P->s, pc);
 }
 
+/* box-shadow externa: fica só fora da caixa de borda */
+static void paint_shadow(pctx_t *P, style_t *st, int x, int y, int w, int h, float r) {
+    u32 c = st->sh_color;
+    if (!C_A(c)) return;
+    int sp = st->sh_spread;
+    int sx = x + st->sh_dx - sp, sy = y + st->sh_dy - sp, sw = w + 2 * sp, sh = h + 2 * sp;
+    if (sw <= 0 || sh <= 0) return;
+    if (st->sh_blur <= 0) {
+        /* sem desfoque: a faixa da sombra que sobra fora da caixa, em até 4 retângulos */
+        int ax0 = sx, ay0 = sy, ax1 = sx + sw, ay1 = sy + sh;
+        int bx0 = x, by0 = y, bx1 = x + w, by1 = y + h;
+        if (ay0 < by0) gfx_fill(P->s, ax0, ay0, ax1 - ax0, MIN(by0, ay1) - ay0, c);
+        if (ay1 > by1) gfx_fill(P->s, ax0, MAX(by1, ay0), ax1 - ax0, ay1 - MAX(by1, ay0), c);
+        int my0 = MAX(ay0, by0), my1 = MIN(ay1, by1);
+        if (my1 > my0) {
+            if (ax0 < bx0) gfx_fill(P->s, ax0, my0, MIN(bx0, ax1) - ax0, my1 - my0, c);
+            if (ax1 > bx1) gfx_fill(P->s, MAX(bx1, ax0), my0, ax1 - MAX(bx1, ax0), my1 - my0, c);
+        }
+        return;
+    }
+    /* com desfoque: a máscara de sombra do gfx (preta), com o alfa da cor pesado pelo quanto ela é escura */
+    int lum = (int)((((c >> 16) & 255) * 3 + ((c >> 8) & 255) * 6 + (c & 255)) / 10);
+    int a = (int)C_A(c) * (255 - lum) / 255;
+    if (a <= 0) return;
+    gfx_shadow(P->s, sx, sy, sw, sh, r + MAX(0, sp), st->sh_blur, a, 0);
+}
+
 static void paint_bg(pctx_t *P, box_t *b) {
     style_t *st = b->st;
     if (!st || st->hidden) return;
@@ -2529,7 +2556,7 @@ static void paint_bg(pctx_t *P, box_t *b) {
     float r = st->radius;
     if (r > MIN(w, h) / 2.0f) r = MIN(w, h) / 2.0f;
     bool is_root = b->node && (b->node->tag == T_HTML || b->node->tag == T_BODY);
-    if (st->shadow) gfx_shadow(P->s, x, y, w, h, r, 10, 46, 3);
+    if (st->shadow) paint_shadow(P, st, x, y, w, h, r);
     if (st->mask.url) {
         /* mask-image: o fundo só aparece pelo alfa da máscara (o caso dos ícones: cor de fundo + SVG de máscara) */
         if (C_A(st->bg)) layer_paint(P, &st->mask, b->maskim, x, y, w, h, st->bg);
