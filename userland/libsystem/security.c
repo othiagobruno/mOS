@@ -22,10 +22,10 @@
  *    A versão 1 (texto) ainda é lida e, na gravação seguinte, vira versão 2.
  *  - SecCertificateCreateWithData/CopyData (o certificado é o DER num CFData), SecCopyErrorMessageString.
  * O que responde "indisponível" com o erro que a API documenta (regra de chrome.c: nunca 0/sucesso sem preencher):
- *  - assinatura de código: o mOS não verifica assinaturas; todo código é "não assinado" (errSecCSUnsigned). As
- *    funções que só criam objetos (SecCodeCopySelf, SecStaticCodeCreateWithPath, SecRequirementCreateWithString)
- *    funcionam, e SecCodeCopySigningInformation devolve um dicionário só com o identificador (como o macOS faz
- *    para código não assinado). O rendezvous do Chromium está em modo "só validar", então isso não o bloqueia.
+ *  - assinatura de código: a assinatura embutida é lida e conferida (seccode_core.inc: páginas, slots, cdhash);
+ *    SecCodeCopySigningInformation dá identificador, time, cdhash, flags, certificados do CMS e entitlements. A
+ *    cadeia do CMS não é verificada e os requisitos só entendem identifier/cdhash (o resto reprova). O convidado
+ *    do rendezvous do Chromium (sem caminho) continua "não assinado"; o rendezvous está em modo "só validar".
  *  - SecTrust: avaliação devolve "não confiável"; o Chromium/Electron usa o próprio verificador (Chrome Root
  *    Store). As confianças do SecureTransport (securetransport.c), já validadas pelo kernel, avaliam como válidas.
  *  - SecIdentityCreateWithCertificate acha um item kSecClassIdentity ("idnt") cujo segredo é o DER do
@@ -1256,8 +1256,188 @@ u64 SecACLGetTypeID(void) { return 0x5EC0B; }
 u64 SecTrustedApplicationGetTypeID(void) { return 0x5EC0C; }
 
 /* ================================================================ assinatura de código
- * O mOS não verifica assinaturas: todo código é "não assinado". Os objetos SecCode/SecStaticCode/SecRequirement
- * são NSString (caminho, ou o texto do requisito), que CFRelease aceita. */
+ * Os objetos SecCode/SecStaticCode são NSString (caminho, ou "mOS-code:self"/"mOS-code:guest") ou o CFURL que o app
+ * passou; SecRequirement é o texto do requisito. A assinatura embutida (LC_CODE_SIGNATURE) é lida de verdade por
+ * seccode_core.inc: o CodeDirectory mais forte dá o identificador, o time, as flags e o cdhash; as páginas do código e
+ * os slots dos requisitos, entitlements, Info.plist e CodeResources são conferidos contra os hashes. O que não é
+ * conferido: a cadeia do CMS (os certificados são lidos e devolvidos, a assinatura deles não é verificada) e cada
+ * arquivo listado em CodeResources (só o hash do próprio CodeResources). Requisitos: só `identifier "x"` e
+ * `cdhash H"..."` (com "and"/"designated =>"); qualquer outro (anchor apple, certificate...) reprova com
+ * errSecCSReqFailed, como reprovaria no macOS para código ad hoc. */
+#include "kshim/crypto.h"
+void *memset(void *d, int c, size_t n);
+void *memchr(const void *s, int c, size_t n);
+#include "seccode_core.inc"
+#define errSecCSSignatureFailed (-67061)
+#define errSecCSSignatureInvalid (-67045)
+#define errSecCSBadObjectFormat (-67049)
+#define errSecCSReqFailed (-67050)
+#define errSecCSInfoPlistFailed (-67030)
+#define errSecCSBadResource (-67054)
+#define kSecCSSigningInformation 2u
+#define kSecCSRequirementInformation 4u
+extern const void *kSecCodeInfoUnique, *kSecCodeInfoMainExecutable, *kSecCodeInfoCertificates;
+int _NSGetExecutablePath(char *buf, u32 *size);
+u8 CFURLGetFileSystemRepresentation(id_ url, u8 resolve, u8 *buf, long max);
+id_ CFURLCreateFromFileSystemRepresentation(void *alloc, const u8 *buf, long len, Boolean isDir);
+id_ SecCertificateCreateWithData(void *alloc, id_ der);
+id_ CFNumberCreate(void *alloc, long type, const void *p);
+id_ CFPropertyListCreateWithData(void *alloc, id_ data, unsigned long opt, long *fmt, id_ *err);
+#if defined(__aarch64__)
+#define SC_CPU_PROPRIA 0x0100000cu
+#else
+#define SC_CPU_PROPRIA 0x01000007u
+#endif
+
+/* o caminho do código no disco; 0 se não há (o convidado de SecCodeCopyGuestWithAttributes) */
+static int sc_code_path(id_ code, char *out, size_t n) {
+    if (!code) return 0;
+    if (CFGetTypeID(code) == CFStringGetTypeID()) {
+        const char *t = utf8(code);
+        if (!t) return 0;
+        if (!strcmp(t, "mOS-code:self")) { u32 k = (u32)n; return _NSGetExecutablePath(out, &k) == 0; }
+        if (!memcmp(t, "mOS-code:", 9)) return 0;
+        size_t l = strlen(t);
+        if (l + 1 > n) return 0;
+        memcpy(out, t, l + 1);
+        return 1;
+    }
+    return CFURLGetFileSystemRepresentation(code, 1, (u8 *)out, (long)n) != 0;
+}
+
+static u8 *sc_slurp(const char *path, u64 *len) {
+    int fd = open(path, MAC_O_RDONLY);
+    if (fd < 0) return 0;
+    u8 *buf = 0;
+    size_t l = 0, cap = 0;
+    for (;;) {
+        if (l + 65536 > cap) { cap = (l + 65536) * 2; u8 *nb = realloc(buf, cap); if (!nb) { free(buf); close(fd); return 0; } buf = nb; }
+        ssize_t k = read(fd, buf + l, cap - l);
+        if (k <= 0) break;
+        l += (size_t)k;
+    }
+    close(fd);
+    if (!buf) buf = malloc(1);
+    *len = l;
+    return buf;
+}
+
+/* um .app (ou outro bundle): o executável principal; bundle = a raiz (vazio se o caminho já é o executável) */
+static void sc_resolve(char *path, size_t n, char *bundle, size_t bn) {
+    bundle[0] = 0;
+    id_ ps = str_n(path, strlen(path));
+    id_ b = ps ? MSG1(id_, CLS("NSBundle"), "bundleWithPath:", ps) : 0;
+    id_ ex = b ? MSG0(id_, b, "executablePath") : 0;
+    const char *e = ex ? utf8(ex) : 0;
+    if (e && *e && strcmp(e, path)) {
+        size_t l = strlen(path);
+        if (l + 1 <= bn) memcpy(bundle, path, l + 1);
+        l = strlen(e);
+        if (l + 1 <= n) memcpy(path, e, l + 1);
+    }
+    if (ps) objc_release(ps);
+}
+
+typedef struct {
+    char path[1024], bundle[1024];
+    u8 *file;
+    u64 flen;
+    const u8 *m;
+    u64 mlen;
+    u32 nslices;
+    sc_info o;
+} sc_obj;
+
+static void sc_close(sc_obj *c) { free(c->file); c->file = 0; }
+
+/* abre e lê a assinatura da fatia desta arquitetura (ou da única) */
+static OSStatus sc_open(id_ code, sc_obj *c) {
+    memset(c, 0, sizeof *c);
+    if (!sc_code_path(code, c->path, sizeof c->path)) return errSecCSStaticCodeNotFound;
+    sc_resolve(c->path, sizeof c->path, c->bundle, sizeof c->bundle);
+    c->file = sc_slurp(c->path, &c->flen);
+    if (!c->file) return errSecCSStaticCodeNotFound;
+    c->nslices = sc_fat_count(c->file, c->flen);
+    if (!c->nslices) return errSecCSBadObjectFormat;
+    c->m = sc_fat_slice(c->file, c->flen, c->nslices > 1 ? SC_CPU_PROPRIA : 0, &c->mlen);
+    if (!c->m) return errSecCSBadObjectFormat;
+    int r = sc_parse(c->m, c->mlen, &c->o);
+    return r == SC_OK ? errSecSuccess : r == SC_UNSIGNED ? errSecCSUnsigned : errSecCSSignatureInvalid;
+}
+
+/* confere um arquivo do bundle contra o slot especial k; o arquivo ausente com slot preenchido também reprova */
+static int sc_bundle_slot(const sc_obj *c, u32 k, const char *rel) {
+    if (!c->bundle[0]) return 1;
+    char p[1200];
+    cx_snprintf(p, sizeof p, "%s/%s", c->bundle, rel);
+    u64 n = 0;
+    u8 *b = sc_slurp(p, &n);
+    int r = sc_check_slot(&c->o, k, b, n);
+    free(b);
+    return r != 0;
+}
+
+/* requisito: "identifier \"x\"", "cdhash H\"...\"", ligados por "and", com "designated =>" opcional */
+static int sc_req_ok(const sc_info *o, id_ req) {
+    char t[1024];
+    const char *s = 0;
+    u64 n = 0;
+    if (CFGetTypeID(req) == CFStringGetTypeID()) { s = utf8(req); n = s ? strlen(s) : 0; }
+    else if (CFGetTypeID(req) == CFDataGetTypeID()) { s = (const char *)CFDataGetBytePtr(req); n = (u64)CFDataGetLength(req); }
+    if (!s || n >= sizeof t) return 0;
+    memcpy(t, s, n);
+    t[n] = 0;
+    char *p = t;
+    int clauses = 0;
+    for (;;) {
+        while (*p == ' ' || *p == '\t' || *p == '\n') p++;
+        if (!memcmp(p, "designated", 10)) { p += 10; while (*p == ' ') p++; if (memcmp(p, "=>", 2)) return 0; p += 2; continue; }
+        if (!*p) break;
+        if (clauses && !memcmp(p, "and", 3)) { p += 3; continue; }
+        if (!memcmp(p, "identifier", 10)) {
+            p += 10;
+            while (*p == ' ') p++;
+            if (*p != '"') return 0;
+            char *q = memchr(p + 1, '"', strlen(p + 1));
+            if (!q) return 0;
+            *q = 0;
+            if (strcmp(p + 1, o->ident)) return 0;
+            p = q + 1;
+        } else if (!memcmp(p, "cdhash", 6)) {
+            p += 6;
+            while (*p == ' ') p++;
+            if (p[0] != 'H' || p[1] != '"') return 0;
+            p += 2;
+            for (int k = 0; k < 20; k++) {
+                int v = 0;
+                for (int j = 0; j < 2; j++) {
+                    char ch = *p++;
+                    int d = ch >= '0' && ch <= '9' ? ch - '0' : ch >= 'a' && ch <= 'f' ? ch - 'a' + 10 : ch >= 'A' && ch <= 'F' ? ch - 'A' + 10 : -1;
+                    if (d < 0) return 0;
+                    v = v * 16 + d;
+                }
+                if (v != o->cdhash[k]) return 0;
+            }
+            if (*p++ != '"') return 0;
+        } else return 0;
+        clauses++;
+    }
+    return clauses > 0;
+}
+
+static OSStatus sc_validate(id_ code, id_ req) {
+    sc_obj c;
+    OSStatus r = sc_open(code, &c);
+    if (r == errSecSuccess) {
+        if (sc_check_pages(c.m, c.mlen, &c.o) != -1 || !sc_check_internal(&c.o)) r = errSecCSSignatureFailed;
+        else if (!sc_bundle_slot(&c, SC_SLOT_INFO, "Contents/Info.plist")) r = errSecCSInfoPlistFailed;
+        else if (!sc_bundle_slot(&c, SC_SLOT_RES, "Contents/_CodeSignature/CodeResources")) r = errSecCSBadResource;
+        else if (req && !sc_req_ok(&c.o, req)) r = errSecCSReqFailed;
+    }
+    sc_close(&c);
+    return r;
+}
+
 OSStatus SecCodeCopySelf(u32 flags, id_ *code) { (void)flags; if (!code) return errSecParam; *code = str_n("mOS-code:self", 13); return errSecSuccess; }
 OSStatus SecCodeCopyGuestWithAttributes(id_ host, id_ attrs, u32 flags, id_ *guest) {
     (void)host; (void)attrs; (void)flags;
@@ -1274,30 +1454,96 @@ OSStatus SecStaticCodeCreateWithPath(id_ url, u32 flags, id_ *st) {
     *st = CFRetain(url);
     return errSecSuccess;
 }
-OSStatus SecCodeCheckValidity(id_ code, u32 flags, id_ req) { (void)code; (void)flags; (void)req; return errSecCSUnsigned; }
+/* o convidado (processo filho, sem caminho conhecido) continua "não assinado", como antes */
+OSStatus SecCodeCheckValidity(id_ code, u32 flags, id_ req) {
+    (void)flags;
+    if (code && CFGetTypeID(code) == CFStringGetTypeID() && utf8(code) && !strcmp(utf8(code), "mOS-code:guest")) return errSecCSUnsigned;
+    return sc_validate(code, req);
+}
 OSStatus SecCodeCheckValidityWithErrors(id_ code, u32 flags, id_ req, id_ *err) { if (err) *err = 0; return SecCodeCheckValidity(code, flags, req); }
-OSStatus SecStaticCodeCheckValidity(id_ code, u32 flags, id_ req) { (void)code; (void)flags; (void)req; return errSecCSUnsigned; }
-OSStatus SecStaticCodeCheckValidityWithErrors(id_ code, u32 flags, id_ req, id_ *err) { if (err) *err = 0; return errSecCSUnsigned; }
-/* requisito designado: o macOS dá um a todo app distribuído (até aos assinados ad hoc). Devolver "não assinado" aqui
- * fazia o Squirrel (autoUpdater do Electron) lançar NSException ao criar o SQRLUpdater (SQRLCodeSignature); o Electron
- * tem @try/@catch em volta, mas o mOS ainda não desenrola exceções, e o VS Code abortava logo depois de abrir o workbench,
- * ao configurar o feed de atualização. As verificações (SecCodeCheckValidity...) continuam dizendo "não assinado". */
+OSStatus SecStaticCodeCheckValidity(id_ code, u32 flags, id_ req) { (void)flags; return sc_validate(code, req); }
+OSStatus SecStaticCodeCheckValidityWithErrors(id_ code, u32 flags, id_ req, id_ *err) { if (err) *err = 0; return sc_validate(code, req); }
+/* requisito designado: o explícito da assinatura não é decompilado; o implícito do macOS para código sem cadeia
+ * conhecida é o identificador mais o cdhash. Sem assinatura, o texto antigo: devolver "não assinado" aqui fazia o
+ * Squirrel (autoUpdater do Electron) lançar NSException ao criar o SQRLUpdater (SQRLCodeSignature), e o mOS ainda
+ * não desenrola exceções. */
 OSStatus SecCodeCopyDesignatedRequirement(id_ code, u32 flags, id_ *req) {
-    (void)code; (void)flags;
+    (void)flags;
     if (!req) return errSecParam;
-    *req = str_n("designated => identifier \"mOS.unsigned\"", 39);
+    sc_obj c;
+    char t[400];
+    if (sc_open(code, &c) == errSecSuccess) {
+        int k = cx_snprintf(t, sizeof t, "identifier \"%s\" and cdhash H\"", c.o.ident);
+        for (int i = 0; i < 20 && k + 3 < (int)sizeof t; i++) k += cx_snprintf(t + k, sizeof t - k, "%02x", c.o.cdhash[i]);
+        cx_snprintf(t + k, sizeof t - k, "\"");
+        *req = str_n(t, strlen(t));
+    } else *req = str_n("designated => identifier \"mOS.unsigned\"", 39);
+    sc_close(&c);
     return errSecSuccess;
 }
 OSStatus SecCodeCopyPath(id_ code, u32 flags, id_ *path) {
-    (void)code; (void)flags;
-    if (path) *path = 0;
-    return errSecCSStaticCodeNotFound;
+    (void)flags;
+    if (!path) return errSecParam;
+    *path = 0;
+    char p[1024];
+    if (!sc_code_path(code, p, sizeof p)) return errSecCSStaticCodeNotFound;
+    *path = CFURLCreateFromFileSystemRepresentation(0, (const u8 *)p, (long)strlen(p), 0);
+    return *path ? errSecSuccess : errSecCSStaticCodeNotFound;
 }
-/* código não assinado no macOS: sucesso, com um dicionário sem identidade de assinatura */
+
+static void sc_put_cert(void *ctx, const u8 *der, u32 n) {
+    id_ d = cx_data_new(der, n);
+    id_ c = d ? SecCertificateCreateWithData(0, d) : 0;
+    if (c) { CFArrayAppendValue((id_)ctx, c); CFRelease(c); }
+    if (d) CFRelease(d);
+}
+
+static void sc_set_num(id_ d, const void *key, int v) {
+    id_ n = CFNumberCreate(0, 9 /* kCFNumberIntType */, &v);
+    if (n) { CFDictionarySetValue(d, K_(key), n); CFRelease(n); }
+}
+static void sc_set(id_ d, const void *key, id_ v) { if (v) { CFDictionarySetValue(d, K_(key), v); CFRelease(v); } }
+
+/* código não assinado: sucesso, com um dicionário sem identidade (só o executável); assinado: o que a assinatura diz */
 OSStatus SecCodeCopySigningInformation(id_ code, u32 flags, id_ *info) {
-    (void)code; (void)flags;
     if (!info) return errSecParam;
-    *info = CFDictionaryCreateMutable(0, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    id_ d = CFDictionaryCreateMutable(0, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    *info = d;
+    sc_obj c;
+    OSStatus r = sc_open(code, &c);
+    if (c.path[0]) sc_set(d, kSecCodeInfoMainExecutable, CFURLCreateFromFileSystemRepresentation(0, (const u8 *)c.path, (long)strlen(c.path), 0));
+    if (r == errSecSuccess) {
+        const sc_info *o = &c.o;
+        sc_set(d, kSecCodeInfoIdentifier, str_n(o->ident, strlen(o->ident)));
+        if (o->team) sc_set(d, kSecCodeInfoTeamIdentifier, str_n(o->team, strlen(o->team)));
+        sc_set(d, kSecCodeInfoUnique, cx_data_new(o->cdhash, 20));
+        id_ hs = CFArrayCreateMutable(0, 0, &kCFTypeArrayCallBacks);
+        id_ h = cx_data_new(o->cdhash, 20);
+        if (hs && h) CFArrayAppendValue(hs, h);
+        if (h) CFRelease(h);
+        sc_set(d, kSecCodeInfoCdHashes, hs);
+        sc_set_num(d, kSecCodeInfoFlags, (int)o->flags);
+        sc_set_num(d, kSecCodeInfoDigestAlgorithm, o->hash_type);
+        sc_set(d, kSecCodeInfoSource, str_n("embedded", 8));
+        const char *fmt = c.nslices > 1 ? "Mach-O universal" : "Mach-O thin";
+        sc_set(d, kSecCodeInfoFormat, str_n(fmt, strlen(fmt)));
+        if (flags & kSecCSSigningInformation) {
+            id_ certs = CFArrayCreateMutable(0, 0, &kCFTypeArrayCallBacks);
+            if (o->cms && certs) sc_cms_certs(o->cms, o->cmslen, sc_put_cert, certs);
+            if (certs && CFArrayGetCount(certs)) sc_set(d, kSecCodeInfoCertificates, certs);
+            else if (certs) CFRelease(certs);
+            if (o->cms) sc_set(d, kSecCodeInfoCMS, cx_data_new(o->cms, o->cmslen));
+        }
+        if ((flags & kSecCSRequirementInformation) && o->ents && o->entslen > 8) {
+            sc_set(d, kSecCodeInfoEntitlements, cx_data_new(o->ents, o->entslen));
+            id_ x = cx_data_new(o->ents + 8, o->entslen - 8);
+            long f = 0;
+            id_ pl = x ? CFPropertyListCreateWithData(0, x, 0, &f, 0) : 0;
+            if (x) CFRelease(x);
+            sc_set(d, kSecCodeInfoEntitlementsDict, pl);
+        }
+    }
+    sc_close(&c);
     return errSecSuccess;
 }
 OSStatus SecRequirementCreateWithString(id_ text, u32 flags, id_ *req) { (void)flags; if (!req) return errSecParam; *req = text ? CFRetain(text) : 0; return text ? errSecSuccess : errSecParam; }
