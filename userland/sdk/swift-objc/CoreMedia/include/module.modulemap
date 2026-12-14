@@ -4,5 +4,6 @@ module CoreMedia [system] [extern_c] {
     header "CoreMedia_mos.h"
     header "CoreMedia_onda5.h"
     header "CoreMedia_onda7.h"
+    header "CoreMedia_onda8.h"
     export *
 }
