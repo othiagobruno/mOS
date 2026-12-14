@@ -566,7 +566,10 @@ static bool parse_compound(sheet_t *s, const char **pp, const char *e, spart_t *
                 } else if (slt) sp->pseudo |= PS_NEVER;
             }
             else if (elem) sp->pseudo |= PS_NEVER;
-            else if (!strcmp(id, "link") || !strcmp(id, "any-link") || !strcmp(id, "visited")) sp->pseudo |= PS_LINK;
+            else if (!strcmp(id, "link") || !strcmp(id, "any-link")) sp->pseudo |= PS_LINK;
+            /* sem histórico, todo link é não visitado: :visited nunca casa (Selectors 4, 9.2, e a regra de
+               privacidade que os navegadores seguem para o querySelector) */
+            else if (!strcmp(id, "visited")) sp->pseudo |= PS_NEVER;
             else if (!strcmp(id, "first-child")) sp->pseudo |= PS_FIRST;
             else if (!strcmp(id, "last-child")) sp->pseudo |= PS_LAST;
             else if (!strcmp(id, "only-child")) sp->pseudo |= PS_ONLY;

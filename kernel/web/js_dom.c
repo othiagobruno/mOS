@@ -674,7 +674,8 @@ static const char *parse_simple(const char *s, csimple *c, bool *ok) {
                 c->notsel = idx;
                 any = true;
                 continue;
-            } else if (!strcmp(nm, "hover") || !strcmp(nm, "focus") || !strcmp(nm, "active") || !strcmp(nm, "visited") || !strcmp(nm, "link")) ps = 99;
+            } else if (!strcmp(nm, "hover") || !strcmp(nm, "focus") || !strcmp(nm, "active") || !strcmp(nm, "visited")) ps = 99;
+            else if (!strcmp(nm, "link") || !strcmp(nm, "any-link")) ps = 8;   /* sem histórico: todo link é :link */
             else { *ok = false; return s; }
             if (c->npseudo < 4) { c->pseudo[c->npseudo] = ps; c->nth_a[c->npseudo] = a; c->nth_b[c->npseudo] = b; c->npseudo++; }
             any = true;
@@ -746,6 +747,7 @@ static bool match_simple(csimple *c, node_t *n) {
             else { int k = idx - b; if (k % a != 0 || k / a < 0) return false; }
             break;
         }
+        case 8: if (!((n->tag == T_A || n->tag == T_AREA) && node_attr(n, "href"))) return false; break;
         case 99: return false;
         }
     }
@@ -2440,6 +2442,10 @@ static jsv style_obj_get(jsobj *o, jsstr *k, bool *found) {
         char b[64];
         if (keyis(k, "display")) {
             static const char *dn[] = {"inline", "block", "inline-block", "list-item", "none", "table", "inline-table", "table-row-group", "table-row", "table-cell", "table-caption", "table-column"};
+            if (st && st->display != D_NONE && st->contents) return jv_str(js_strz("contents"));
+            /* flex e grid guardam o lado externo em display (block ou inline-block) */
+            if (st && (st->grid || st->flex) && (st->display == D_BLOCK || st->display == D_INLINE_BLOCK))
+                return jv_str(js_strz(st->display == D_INLINE_BLOCK ? (st->grid ? "inline-grid" : "inline-flex") : (st->grid ? "grid" : "flex")));
             return jv_str(js_strz(st && st->display < ARRAY_LEN(dn) ? dn[st->display] : "inline"));
         }
         if (keyis(k, "color") || keyis(k, "backgroundColor")) {
