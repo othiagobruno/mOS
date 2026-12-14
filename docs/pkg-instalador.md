@@ -41,8 +41,10 @@ O Installer da Apple roda JavaScript na Distribution. O mOS agora também roda, 
   ternário, `typeof`, `in`, `delete`, `++`/`--`, atribuições compostas, bits), literais de objeto e de array, métodos de
   String (`indexOf`, `split`, `substring`, `substr`, `slice`, `toLowerCase`... ) e de Array (`push`, `join`, `indexOf`,
   `slice`, `concat`...), `Math`, `parseInt`/`parseFloat`, `Object.keys`, `Array.isArray`. Limite de 2 milhões de passos e
-  200 chamadas aninhadas. **Fora**: regex, `new`, protótipos, classes, arrow functions e template strings; um script
-  com isso dá `SyntaxError` e a instalação é recusada (como um script quebrado no macOS).
+  200 chamadas aninhadas. Desde 14 dez. 2026 também (ver a seção abaixo): regex, `new` com protótipos e `instanceof`,
+  arrow functions, template strings, `Error`/`Date`/`RegExp` e os métodos de Array com função. **Fora**: classes,
+  getters/setters, desestruturação, spread, parâmetros com valor padrão e generators; um script com isso dá
+  `SyntaxError` e a instalação é recusada (como um script quebrado no macOS).
 - **Objetos do Installer**: `system.version` (do `kern.osproductversion`/`kern.osversion`, os mesmos do resto do
   sistema), `system.compareVersions`, `system.sysctl` (string ou número, pelo `sysctlbyname`), `system.log` (com
   `-verbose`), `system.env`, `system.files.fileExistsAtPath`/`bundleAtPath`/`plistAtPath`, `system.localizedString`,
@@ -61,12 +63,40 @@ O Installer da Apple roda JavaScript na Distribution. O mOS agora também roda, 
   o final, cada um literal ou JavaScript; `pkg-ref active` desliga um pacote. Um pacote citado por escolhas vai se
   alguma delas está marcada; um pacote que nenhuma escolha cita vai sempre. O `-applyChoiceChangesXML` não muda uma
   escolha desabilitada, e o `-showChoicesXML` mostra o estado avaliado.
-- **Stubs honestos**: `system.applications.fromIdentifier`/`fromPID` devolvem `null` e `all()` devolve `[]` (o
-  installer não enumera processos); `system.ioregistry.*` devolve vazio; de um plist binário,
+- **Stubs honestos**: `system.ioregistry.*` devolve vazio; de um plist binário,
   `plistAtPath`/`bundleAtPath` só leem o dicionário de cima com valores simples.
 - **Textos**: `system.localizedString` e os `...WithFormat` procuram a chave no
   `Resources/<idioma>.lproj/Localizable.strings` do pacote (o idioma do `LANG`, depois `pt_BR`, `pt`, `en`,
   `English`, `Base`), em UTF-8 ou UTF-16 com BOM; sem a chave, devolvem a própria chave.
+
+## JavaScript mais novo e system.applications (14 dez. 2026)
+
+- **Regex** (`userland/pkg/minire.c`, motor próprio por retrocesso): literal `/.../flags` (o léxico separa regex de
+  divisão pelo token anterior) e `RegExp(padrão, flags)`, com `.`, classes com faixas e negação (`[]` e `[^]` como no
+  JavaScript), `\d \w \s \b` e negações, âncoras, grupos com e sem captura, grupos nomeados, alternância,
+  quantificadores gulosos e preguiçosos, `\1` e `\k<nome>`, lookahead, flags `g i m s y`. Métodos: `test`, `exec`
+  (com `index`, `input`, `groups` e `lastIndex`), `match`, `replace`/`replaceAll` (`$$`, `$&`, `$1`, `$<nome>`, `` $` ``, `$'` e função),
+  `search` e `split` com o algoritmo do ECMAScript (capturas entram no resultado). Limites: o casamento é por byte
+  (um caractere UTF-8 de vários bytes conta como vários), não há lookbehind nem `\p{...}`, e um padrão que passa de
+  4 milhões de passos ou 6.000 níveis de recursão lança `RangeError` (o JavaScriptCore responderia; o installer recusa
+  o pacote em vez de travar ou responder errado).
+- **`new`**: `F.prototype` criado na primeira leitura, cadeia de protótipos na leitura de propriedade, `constructor`,
+  construtor que devolve objeto, `instanceof` (próprios e nativos), `call`/`apply`. Nativos: `RegExp`, `Array(n)`,
+  `Object`, `Error`/`TypeError`/`RangeError`/`SyntaxError`/`ReferenceError` (`name`, `message`, `String(e)`) e `Date`
+  (`now`, `getTime`, os `get*` locais e `getUTC*` de ano/mês/dia, `getTimezoneOffset`, `toISOString`, subtração).
+  Os erros que o próprio interpretador lança (TypeError, ReferenceError...) agora são objetos `Error`, como no
+  JavaScriptCore: `e instanceof TypeError` e `e.message` funcionam, e `e.indexOf` não (era string antes).
+- **Arrow functions** com corpo de expressão ou bloco e `this`/`arguments` de fora; **template strings**, desmontadas
+  no léxico em `("texto" + (expr) + "texto")`, com `${}` aninhado.
+- **Array**: `forEach`, `map`, `filter`, `some`, `every`, `find`, `findIndex`, `reduce`, `sort` (estável, com ou sem
+  comparador), `reverse`, `unshift`, `lastIndexOf`, `splice`. **String**: `repeat`, `padStart`, `padEnd`.
+- **`system.applications`**: `fromIdentifier(id)` devolve a lista dos aplicativos em execução com aquele bundle id
+  (vazia se nenhum), `fromPID(pid)` o dicionário ou `null`, `all()` todos. Os processos vêm de
+  `proc_listpids`/`proc_pidpath`; um processo é aplicativo quando o executável está em `X.app/Contents/MacOS/`, e o
+  dicionário traz `pid`, `processIdentifier`, `bundleIdentifier`, `CFBundleIdentifier`, `CFBundleName`, `bundlePath`
+  e `executablePath`. A Apple não documenta as chaves além de `pid` (as listas de discussão do installer-dev mostram
+  `lista[0].pid`); o resto é escolha do mOS.
+- Diferença conhecida: `this` no nível de cima (fora de função) é `undefined`, não o objeto global.
 
 ## Bundles relocáveis e plist binário (13 dez. 2026)
 
@@ -92,14 +122,27 @@ O Installer da Apple roda JavaScript na Distribution. O mOS agora também roda, 
 
 ## O que não faz
 
-- O JavaScript da Distribution tem os limites listados acima (sem regex, `new`, classes; `system.applications` e
-  `system.ioregistry` vazios).
+- O JavaScript da Distribution tem os limites listados acima (sem classes, desestruturação e spread; regex por byte,
+  sem lookbehind; `system.ioregistry` vazio).
 - Sem root de verdade no mOS (a conta é 501), o dono dos arquivos do Payload fica com quem instala, e um script que
   exige root (chown, launchctl de sistema) pode falhar; quem resolve privilégios é a frente da Renata/Natalia.
 - A relocação só procura o bundle em `Applications`, `Aplicativos` e `Users/*/Applications` do volume, até três
   níveis (o macOS usa o Spotlight no volume inteiro).
 
 ## Testes
+
+14 dez. 2026, no macOS do host (clang da Apple, ASan/UBSan): `tools/minijs_test.c` com 190 casos, 190 ok. Os 100 casos
+novos (regex, `new`, arrow functions, template strings, `Date`, métodos de Array) têm o esperado tirado do `jsc` do
+próprio macOS (`JavaScriptCore.framework/.../Helpers/jsc`), não escrito à mão. `sh tools/installer_test.sh`: 49/49.
+Os 4 novos: uma Distribution com regex, arrow function, template string, `new` e `instanceof` no `volume-check` recusa
+um volume 13.5 contra o mínimo 14.0 (com a mensagem montada no template) e aceita contra 13.0; e um `.app` de teste em
+execução faz um `installation-check` com `system.applications.fromIdentifier`/`fromPID`/`all` recusar, e fechado
+deixa instalar (esse par só roda em macOS: no Linux o `libproc` não existe e `system.applications` devolve lista vazia).
+O `installer` compila com o `zig cc -target x86_64-macos` do build e todos os imports dele (`nm -u`, inclusive
+`clock_gettime`, `localtime_r`, `gmtime_r`, `mktime`, `strftime`, `proc_listpids`, `proc_pidpath`) existem no
+`build/libSystem.mos` local (o `machocheck` não lê os imports desse binário e mostrou 0, por isso a conferência
+foi com `nm`). Não rodou na VM; `system.applications` no mOS depende do `proc_listpids`/`proc_pidpath` do libSystem,
+que não foi medido aqui.
 
 `sh tools/installer_test.sh` (45 verificações, ASan/UBSan; 13 dez. 2026 no macOS do host, clang da Apple: 45/45).
 Os 11 casos novos cobrem a Distribution com JavaScript: `installation-check` falso recusa com a mensagem do script e
