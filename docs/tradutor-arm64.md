@@ -519,6 +519,57 @@ Rodada de 2026-12-14 no macOS (Apple M5 Max, macOS 27.2, harness x86_64 no Roset
   `fp.fixed`), por isso os testes dirigidos. O `a64rt.mos` compila com o comando do `tools/build.sh` sem aviso.
   Fora: VM do mOS, apps reais e medição de tempo (o benefício em MIPS não foi medido).
 
+Rodada de 2026-12-14, madrugada (o `brk #0` do VS Code arm64 em Electron Framework+0xEAC368, achado pela frente de
+compat no QEMU/TCG com o JIT; com o interpretador o app passava do ponto):
+- **Causa: o CLZ do JIT com `lzcnt` sem CPUID, executado como `bsr` no Nehalem do TCG** (o erro de cima, já
+  corrigido no `emit_clz`). O `a64rt.mos` da imagem em que o erro foi medido (`build/frentes/compat/out/esp` e
+  `build/esp`, de 13 dez. 23:14; a `vm-vscode/mOS.img` é de 14 dez. 01:08) é anterior à correção, que entrou no
+  30106988 (02:26): o `llvm-objdump` dele só tem `cpuid` das folhas 1, 7, 0 e 0x15, sem a 0x80000001 que o
+  `jit_cpuid` de hoje lê. O CHECK é o do índice de balde do PartitionAlloc: com o CLZ trocado por `bsr`, todo
+  tamanho acima de 0x100 dá o balde 0x6f (o valor do `csel` de limite). O `jit_bucket_clz_ror` não pegava o erro no
+  Mac porque o Rosetta executa `lzcnt` de verdade.
+- **Teste:** `tools/a64tests/jit_bucket_prelude.c` refaz o trecho do binário num bloco só (`ldr q2,[x20,#0x20]`,
+  `stp q1,q2,[x19,#0x90]`, `str q0,[x19,#0x80]`, `stlur x8,[x19,#0x70]`, três `ldrb`/`strb`, `ldr x8,[x20,#0x10]` e
+  o balde com `clz`, `ror` por registrador, `cinc` e `csel`), com 27 tamanhos fixos de alocador e 20 mil aleatórios.
+  Confere o balde contra uma referência em C sem a instrução CLZ (tabela de bytes), cada byte das stores de Q, do
+  `stlur` e dos `strb`, e que de 0x101 a 0xF0000 o balde fica abaixo de 0x6f. O `A64JIT_LZCNT=bsr` (só no harness)
+  faz o JIT emitir o `bsr` cru, como o de antes no TCG: o teste sai com 1 e `balde 0x6f` desde 0x101, e
+  `jit_bucket_clz_ror`, `jit_fixgpr` e `int_dpreg` também falham. Sem a sabotagem: saída 0 nos três modos.
+- **Hipóteses descartadas, com evidência:** as stores de Q e o `stlur` saem byte a byte iguais nos dois motores e na
+  referência do teste (com `A64JIT_LZCNT` 0, 1 e `A64JIT_CPU=nehalem`). A divergência do `a64fuzz_host` K=1
+  `simd.ls_uimm` caso 2993 (`str q29,[x26,#0x3830]`) se repete em toda rodada com `todos` (o `--caso` sozinho de um
+  grupo gera outra série) e é uma store de Q que cruza o fim do rascunho de 16 KiB: os dois motores dão FAULT no
+  mesmo pc, e só o hash do rascunho difere, ou seja, um motor grava a parte mapeada e o outro não (qual dos dois
+  não foi conferido; o interpretador grava o `a64_u128` em C e o JIT usa `movdqu`). O ARM deixa esses bytes UNKNOWN quando a store falha (mesmo caso do `jit_fault_pair`), e não é o que o
+  VS Code fazia: ele não teve FAULT. Igual no `simd.ls_pair` com `stnp q8,q31,[x23,#0x180]`. A divergência K=8
+  `sys.hint` caso 1278 (`ldrsh x11,[x27,w22,uxtw]`) mudou de campo entre rodadas (tipo de saída numa, `x11` na
+  outra) e não apareceu com `A64JIT_CPU=nehalem`: o índice de 32 bits chega à janela da pilha do Rosetta
+  (descrita acima), ruído do harness no Mac.
+- **Auditoria do que o JIT emite sem CPUID:** fora o `lzcnt` (corrigido), nada. Não há `popcnt`, `tzcnt` (o
+  `x_tzcnt` existe e não é usado), BMI1/BMI2 (`andn`, `shlx`, `rorx`...), `movbe` nem ADX; o ROR por registrador é
+  `ror cl` e o CSEL é `cmov`. Os VEX (FMA3, F16C) dependem de `jit_g.fma`/`jit_g.f16c`, que já exigem OSXSAVE e XCR0;
+  AES-NI e PCLMULQDQ de `jit_g.aes`/`jit_g.pclmul`; `crc32` de `jit_g.sse42`; `pshufb`/`pmaddubsw` de SSSE3;
+  `roundps`/`pmulld`/`pmovsx`/`pmuldq`/`pcmpeqq` de SSE4.1 e `pcmpgtq` de SSE4.2 (lidos sítio a sítio em
+  `jit_simd.h`). O `cmpxchg16b` (`-mcx16`) o Nehalem tem.
+- **Harness:** o `a64host-testes.sh` compila o `a64host` com `-DA64_HOST_TOOL` (antes não compilava, então as
+  variáveis `A64JIT_*` não tinham efeito no host dele nem no `a64fuzz_host` que usa esse host) e roda cada teste
+  três vezes: interpretador, JIT com a CPU do host e JIT com `A64JIT_CPU=nehalem` (sem LZCNT, AES, PCLMUL,
+  AVX/FMA/F16C/AVX2, os recursos do `-cpu Nehalem-v2` do `qemu-mac.sh`). O `a64fuzz_host` passa a reconhecer o
+  Rosetta pelo `hw.optional.arm64` quando ele mesmo roda nativo (o filho `a64host` é sempre x86_64): antes, com o
+  fuzzer nativo, os FAULT com só o NZCV do RFLAGS diferente contavam como divergência (11 numa rodada K=8).
+- **Placar (Apple M5 Max, macOS 27.2, Rosetta 2):** `a64host-testes.sh` 66/66 antes; depois **67/67** com a CPU
+  padrão do Rosetta, com `ROSETTA_ADVERTISE_AVX=1` e com `A64JIT_LZCNT=0` (cada um com a terceira rodada Nehalem);
+  com `A64JIT_LZCNT=bsr`, 63/67 (de propósito). `a64fuzz_host --casos 3000 todos`, antes: K=1 1 divergência (a do
+  `str q29`), K=8 1 (`sys.hint`, acima) mais 11 FAULT só com o NZCV do Rosetta; depois: K=1 1 (a mesma `str q29`),
+  K=8 1 (`sys.hint`) mais 11; com `A64JIT_CPU=nehalem`, K=1 1 (a mesma) e K=8 0 mais 11. O `a64rt.mos` compila
+  com o comando do `tools/build.sh` sem aviso e tem a folha 0x80000001 do CPUID.
+- **VM: não executado.** `mosctl.py --nome jit-vscode boot --frio --mem 4096 --smp 2` com a `mOS.img` e o
+  `apps.img` de `build/frentes/compat/out/vm-vscode` subiu (o serial mostra o `zz-abrir-app` da imagem), mas o canal
+  do `mosctl` não respondeu em 300 s: a imagem de 01:08 não tem o lado do harness, então nem o `abrir` nem o
+  `enviar` do `a64rt.mos` novo (compilado à parte, 458 KB) foram possíveis. Uma imagem nova pede o build completo,
+  que não foi feito. Falta: abrir o VS Code arm64 com o `a64rt.mos` de agora no QEMU/TCG e conferir que o `brk` em
+  Electron Framework+0xEAC368 sumiu.
+
 Testes: `jit_fault_{mid,sub,pair,ldp,q,ld1}` (falha no meio do bloco, STP/LDP/LDP Q/ST1
 parciais), `jit_sa0`, `jit_ldar`, `jit_pairs`, `jit_smc` (IC IVAU e só rede de segurança),
 `jit_smc_wp`, `jit_v8` (duas funções na mesma página; reescrita parcial), `jit_badpc`, `jit_udf_first`, `jit_atomics`, `jit_xpair`, `jit_fp`, `jit_fcmp`, `jit_cvt`, `jit_fpv`, `jit_fpsr`, `jit_neon`, `jit_neon2`, `jit_neon3`, `jit_neon4`, `jit_ldn`, `jit_crypto`, `jit_sha`, `jit_f16`, `jit_fpv_fma`, `jit_xpair_tam`, `jit_bench_int`, `jit_bench_mem`, `jit_bench_call`.
