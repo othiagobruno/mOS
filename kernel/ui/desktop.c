@@ -2650,22 +2650,24 @@ typedef struct { rect_t r, name, tags, fmt, where, more, bdel, bcancel, bsave; i
 
 static sd_geo_t sd_layout(void) {
     sd_geo_t g;
-    int w = MIN(480, SW - 32), tw = w - 96 - 28;
-    g.title_h = text_wrap(NULL, font_get(FONT_BOLD), 14, rect_make(0, 0, tw, 0), 18, 0, SD.title, false);
-    g.msg_h = SD.msg[0] ? text_wrap(NULL, font_get(FONT_REGULAR), 12.5f, rect_make(0, 0, tw, 0), 16, 0, SD.msg, false) : 0;
-    int head = MAX(56, g.title_h + 6 + g.msg_h);
-    int h = 24 + head + 20 + 4 * 36 + 14 + 28 + 22;
+    /* kit do macOS 27 (Dialogs > Save Dialog, Small): 390 de largura, texto e campos a 125 pt da borda, campos de 24
+     * com passo de 36 e margem direita de 39, botões de 74 x 24 a 20 pt das bordas e 8 pt entre si */
+    int w = MIN(390, SW - 32), tw = w - 125 - 20;
+    g.title_h = text_wrap(NULL, font_get(FONT_BOLD), TS_HEADLINE, rect_make(0, 0, tw, 0), TS_BODY_LH, 0, SD.title, false);
+    g.msg_h = SD.msg[0] ? text_wrap(NULL, font_get(FONT_REGULAR), TS_CALLOUT, rect_make(0, 0, tw, 0), TS_CALLOUT_LH, 0, SD.msg, false) : 0;
+    int head = g.title_h + 6 + g.msg_h;
+    int h = 22 + head + 20 + 3 * 36 + 24 + 24 + 24 + 19;
     g.r = rect_make((SW - w) / 2, MAX(MENUBAR_H + 10, (SH - h) / 2 - SH / 12), w, h);
-    int cx = g.r.x + 144, cw = w - 144 - 28, y = g.r.y + 24 + head + 20;
-    g.name = rect_make(cx, y, cw, 26);
-    g.tags = rect_make(cx, y + 36, cw, 26);
-    g.fmt = rect_make(cx, y + 72, cw, 26);
-    g.where = rect_make(cx, y + 108, cw - 36, 26);
-    g.more = rect_make(cx + cw - 28, y + 108, 28, 26);
-    int by = g.r.y + h - 22 - 28;
-    g.bsave = rect_make(g.r.x + w - 28 - 92, by, 92, 28);
-    g.bcancel = rect_make(g.bsave.x - 10 - 92, by, 92, 28);
-    g.bdel = rect_make(g.r.x + 28, by, 92, 28);
+    int cx = g.r.x + 125, cw = w - 125 - 39, y = g.r.y + 22 + head + 20;
+    g.name = rect_make(cx, y, cw, 24);
+    g.tags = rect_make(cx, y + 36, cw, 24);
+    g.fmt = rect_make(cx, y + 72, cw, 24);
+    g.where = rect_make(cx, y + 108, cw - 32, 24);
+    g.more = rect_make(cx + cw - 24, y + 108, 24, 24);
+    int by = g.r.y + h - 19 - 24;
+    g.bsave = rect_make(g.r.x + w - 20 - 74, by, 74, 24);
+    g.bcancel = rect_make(g.bsave.x - 8 - 74, by, 74, 24);
+    g.bdel = rect_make(g.r.x + 20, by, 74, 24);
     return g;
 }
 
@@ -2701,9 +2703,9 @@ static void sd_field(surface_t *s, rect_t r, const char *text, bool focused, boo
     gfx_round_rect(s, r.x + 1, r.y + 1, r.w - 2, r.h - 2, CTRL_RADIUS - 1, T.dark ? RGB(24, 24, 26) : RGB(255, 255, 255));
     font_t *f = font_get(FONT_REGULAR);
     rect_t prev = surface_push_clip(s, rect_make(r.x + 2, r.y, r.w - 4, r.h));
-    int bl = r.y + (r.h - (text_ascent(f, 14) + text_descent(f, 14))) / 2 + text_ascent(f, 14);
-    if (selected && text[0]) gfx_round_rect(s, r.x + 6, r.y + 4, text_width(f, 14, text) + 4, r.h - 8, 3, T.selection);
-    int tw = text_draw(s, f, 14, r.x + 8, bl, T.glass_text, text);
+    int bl = r.y + (r.h - (text_ascent(f, TS_BODY) + text_descent(f, TS_BODY))) / 2 + text_ascent(f, TS_BODY);
+    if (selected && text[0]) gfx_round_rect(s, r.x + 6, r.y + 4, text_width(f, TS_BODY, text) + 4, r.h - 8, 3, T.selection);
+    int tw = text_draw(s, f, TS_BODY, r.x + 8, bl, T.text, text);
     if (focused && !selected && (timer_ticks() / 530) % 2 == 0) gfx_fill(s, r.x + 9 + tw, r.y + 5, 2, r.h - 10, T.accent);
     surface_pop_clip(s, prev);
 }
@@ -2711,9 +2713,9 @@ static void sd_field(surface_t *s, rect_t r, const char *text, bool focused, boo
 static void sd_popup(surface_t *s, rect_t r, const char *text) {
     gfx_round_rect(s, r.x, r.y, r.w, r.h, CTRL_RADIUS, T.dark ? RGBA(255, 255, 255, 30) : RGB(232, 232, 235));
     font_t *f = font_get(FONT_REGULAR);
-    int bl = r.y + (r.h - (text_ascent(f, 14) + text_descent(f, 14))) / 2 + text_ascent(f, 14);
-    text_draw_ellipsis(s, f, 14, r.x + 12, bl, r.w - 40, T.glass_text, text);
-    glyph_updown(s, r.x + r.w - 22, r.y + r.h / 2 - 6, 12, T.glass_text);
+    int bl = r.y + (r.h - (text_ascent(f, TS_BODY) + text_descent(f, TS_BODY))) / 2 + text_ascent(f, TS_BODY);
+    text_draw_ellipsis(s, f, TS_BODY, r.x + 12, bl, r.w - 40, T.text, text);
+    glyph_updown(s, r.x + r.w - 22, r.y + r.h / 2 - 6, 12, T.text);
 }
 
 static void draw_save_dialog(surface_t *s) {
@@ -2723,27 +2725,27 @@ static void draw_save_dialog(surface_t *s) {
     if (popup_take_result(NULL, SD_POP_WHERE, &v)) SD.where = CLAMP(v, 0, 4);
     sd_geo_t g = sd_layout();
     rect_t r = g.r;
-    gfx_shadow(s, r.x, r.y, r.w, r.h, 24, 40, T.dark ? 150 : 70, 14);
-    gfx_glass(s, r.x, r.y, r.w, r.h, 24, &G[GLASS_THICK]);
-    gfx_round_rect_stroke(s, r.x - 0.5f, r.y - 0.5f, r.w + 1, r.h + 1, 24.5f, 1, T.glass_hairline);
-    icon_document(s, r.x + 28, r.y + 24, 52, "txt");
+    /* kit: fundo opaco da janela (Window Background), raio 16, sombra projetada */
+    gfx_shadow(s, r.x, r.y, r.w, r.h, 16, 40, T.dark ? 150 : 70, 14);
+    gfx_round_rect(s, r.x, r.y, r.w, r.h, 16, T.window_bg);
+    gfx_round_rect_stroke(s, r.x - 0.5f, r.y - 0.5f, r.w + 1, r.h + 1, 16.5f, 1, T.dark ? RGBA(255, 255, 255, 30) : RGBA(0, 0, 0, 20));
     font_t *fb = font_get(FONT_BOLD), *fr = font_get(FONT_REGULAR);
-    int tw = r.w - 96 - 28;
-    text_wrap(s, fb, 14, rect_make(r.x + 96, r.y + 24, tw, 200), 18, T.glass_text, SD.title, true);
-    text_wrap(s, fr, 12.5f, rect_make(r.x + 96, r.y + 24 + g.title_h + 6, tw, 200), 16, T.glass_text, SD.msg, true);
+    int tw = r.w - 125 - 20;
+    text_wrap(s, fb, TS_HEADLINE, rect_make(r.x + 125, r.y + 22, tw, 200), TS_BODY_LH, T.text, SD.title, true);
+    text_wrap(s, fr, TS_CALLOUT, rect_make(r.x + 125, r.y + 22 + g.title_h + 6, tw, 200), TS_CALLOUT_LH, T.text, SD.msg, true);
     static const char *labels[] = {"Salvar como:", "Etiquetas:", "Formato:", "Onde:"};
     rect_t rows[4] = {g.name, g.tags, g.fmt, g.where};
     for (int i = 0; i < 4; i++) {
-        int lw = text_width(fr, 14, labels[i]);
-        int bl = rows[i].y + (rows[i].h - (text_ascent(fr, 14) + text_descent(fr, 14))) / 2 + text_ascent(fr, 14);
-        text_draw(s, fr, 14, g.name.x - 10 - lw, bl, T.glass_text2, labels[i]);
+        int lw = text_width(fr, TS_BODY, labels[i]);
+        int bl = rows[i].y + (rows[i].h - (text_ascent(fr, TS_BODY) + text_descent(fr, TS_BODY))) / 2 + text_ascent(fr, TS_BODY);
+        text_draw(s, fr, TS_BODY, g.name.x - 6 - lw, bl, T.text2, labels[i]);
     }
     sd_field(s, g.name, SD.name, SD.focus == 0, SD.focus == 0 && SD.sel_all);
     sd_field(s, g.tags, SD.tags, SD.focus == 1, false);
     sd_popup(s, g.fmt, SD.nf ? SD.fmts[SD.fmt] : "Texto Simples");
     sd_popup(s, g.where, sd_where_names[SD.where]);
     gfx_round_rect(s, g.more.x, g.more.y, g.more.w, g.more.h, CTRL_RADIUS, T.dark ? RGBA(255, 255, 255, 30) : RGB(232, 232, 235));
-    glyph_chevron_down(s, g.more.x + 7, g.more.y + 6, 14, T.glass_text);
+    glyph_chevron_down(s, g.more.x + 6, g.more.y + 6, 12, T.text);
     if (SD.del) ui_draw_button(s, g.bdel, "Apagar", BTN_TINTED_RED, SD.pressed == 0 ? 1 : 0, true);
     ui_draw_button(s, g.bcancel, "Cancelar", BTN_GRAY, SD.pressed == 1 ? 1 : 0, true);
     ui_draw_button(s, g.bsave, "Salvar", BTN_FILLED, !SD.name[0] ? 2 : SD.pressed == 2 ? 1 : 0, true);
