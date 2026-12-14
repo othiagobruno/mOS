@@ -1,0 +1,6 @@
+// mOS — módulo clang MediaIntents vazio: o MediaIntents da Apple é só Swift, e o build-frameworks-objc.sh compila com
+// -import-underlying-module
+module MediaIntents [system] {
+    header "MediaIntents_mos.h"
+    export *
+}

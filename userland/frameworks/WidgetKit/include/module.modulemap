@@ -4,3 +4,7 @@ module WidgetKit [system] [extern_c] {
     header "WidgetKit_mos.h"
     export *
 }
+
+// o módulo clang vazio do AppIntents (o overlay importa o AppIntents Swift, que tem -import-underlying-module): o ramo
+// swiftui-needs do build-frameworks-objc.sh só passa -I desta pasta, não a dos outros frameworks
+extern module AppIntents "../../AppIntents/include/module.modulemap"

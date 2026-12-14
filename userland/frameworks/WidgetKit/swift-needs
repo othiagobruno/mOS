@@ -1,2 +1,6 @@
 # Date, URL, Data e LocalizedStringResource
 Foundation
+# WidgetConfigurationIntent/ControlConfigurationIntent do AppIntents (userland/frameworks/AppIntents) e o
+# ActivityAttributes do ActivityKit (tools/build-swift-overlays-sdk.sh), na onda 8
+AppIntents
+ActivityKit
