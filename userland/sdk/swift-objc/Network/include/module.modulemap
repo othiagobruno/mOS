@@ -2,5 +2,6 @@
 // (userland/libsystem/nwnet.c). tools/build-swift-overlays-sdk.sh passa esta pasta com -I.
 module Network [system] [extern_c] {
     header "Network_mos.h"
+    header "Network_mos_onda6.h"
     export *
 }
