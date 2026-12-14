@@ -28,6 +28,7 @@ bool blk_flush(blkdev_t *d) { return !d->flush || d->flush(d); }
 
 dmount_t *dfs_attach(const dfs_ops_t *o, blkdev_t *d, const char *v, const char *s, const char *f, void *p, u64 r) { return NULL; }
 dnode_t *dfs_new_child(dnode_t *dir, const char *name, u8 type, u64 size) { return NULL; }
+dnode_t *dfs_first_child(dnode_t *dir) { (void)dir; return NULL; }
 
 static FILE *img;
 static u64 part_off;

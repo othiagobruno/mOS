@@ -200,14 +200,19 @@ static bool fs_iter(vol_t *vl, u64 id, u32 type, fs_cb cb, void *ctx) {
 }
 
 /* ------------------------------------------------------------ inodes e xattrs */
-typedef struct { u64 private_id, size, mtime; u32 bsd_flags; u16 mode; bool found; } inode_t;
+typedef struct { u64 private_id, size, mtime, btime, ctime, atime; u32 bsd_flags, uid, gid; u16 mode; bool found; } inode_t;
 
 static int inode_cb(vol_t *vl, const u8 *k, u32 kl, const u8 *v, u32 vlen, void *ctx) {
     inode_t *in = ctx;
     if (vlen < 92) return 1;
     in->private_id = le64(v + 8);
+    in->btime = le64(v + 16);
     in->mtime = le64(v + 24);
+    in->ctime = le64(v + 32);
+    in->atime = le64(v + 40);
     in->bsd_flags = le32(v + 68);
+    in->uid = le32(v + 72);
+    in->gid = le32(v + 76);
     in->mode = le16(v + 80);
     in->size = 0;
     /* campos estendidos: procura o dstream (tipo 8) */
@@ -357,7 +362,14 @@ static bool apfs_readdir(dmount_t *m, dnode_t *dir) {
         inode_t in;
         if (!get_inode(vl, c->ino, &in)) continue;
         c->mtime = (i64)(in.mtime / 1000000000ull);
+        c->btime = (i64)(in.btime / 1000000000ull);
+        c->ctime = (i64)(in.ctime / 1000000000ull);
+        c->atime = (i64)(in.atime / 1000000000ull);
         c->mode = in.mode & 07777;
+        c->uid = in.uid;
+        c->gid = in.gid;
+        c->flags = in.bsd_flags;
+        c->has_owner = true;
         if (c->type == DN_DIR) continue;
         afile_t *f = kcalloc(1, sizeof(*f));
         if (!f) return false;
@@ -447,6 +459,68 @@ static i64 apfs_read(dmount_t *m, dnode_t *v, u64 off, void *buf, u64 len) {
     return ext_read(vl, f->ext, f->n, off, buf, len) ? (i64)len : -1;
 }
 
+/* ---- atributos estendidos (leitura), como o getxattr/listxattr do macOS: com.apple.decmpfs e com.apple.fs.symlink
+ * são internos, e o resource fork de um arquivo comprimido (onde mora o conteúdo) não aparece */
+static bool xattr_hidden(dnode_t *n, const char *name) {
+    if (!strcmp(name, "com.apple.decmpfs") || !strcmp(name, "com.apple.fs.symlink")) return true;
+    return !strcmp(name, "com.apple.ResourceFork") && (n->flags & 0x20);   /* UF_COMPRESSED */
+}
+
+static i64 apfs_getxattr(dmount_t *m, dnode_t *n, const char *name, void *buf, u64 cap) {
+    vol_t *vl = m->priv;
+    if (xattr_hidden(n, name)) return -1;
+    xattr_ctx_t x = {name, (u32)strlen(name), NULL, 0, 0, 0, false};
+    if (!fs_iter(vl, n->ino, T_XATTR, xattr_cb, &x) || !x.found) return -1;
+    u64 len = x.data ? x.len : x.stream_size;
+    if (!len && !strcmp(name, "com.apple.ResourceFork")) { kfree(x.data); return -1; }   /* fork vazio = ausente */
+    i64 r = (i64)len;
+    if (buf) {
+        if (cap < len) r = -2;
+        else if (x.data) memcpy(buf, x.data, len);
+        else {
+            fext_t *ext;
+            u32 ne;
+            if (!load_extents(vl, x.stream_id, &ext, &ne)) r = -1;
+            else {
+                if (!ext_read(vl, ext, ne, 0, buf, len)) r = -1;
+                kfree(ext);
+            }
+        }
+    }
+    kfree(x.data);
+    return r;
+}
+
+typedef struct { dnode_t *n; char *buf; u64 cap, o; bool small; } xlist_ctx_t;
+static int xlist_cb(vol_t *vl, const u8 *k, u32 kl, const u8 *v, u32 vlen, void *ctx) {
+    (void)vl;
+    xlist_ctx_t *x = ctx;
+    u16 nl = le16(k + 8);
+    if (kl < 10u + nl || !nl) return 0;
+    char name[256];
+    u32 l = MIN((u32)nl, (u32)sizeof(name) - 1);
+    memcpy(name, k + 10, l);
+    name[l] = 0;
+    l = (u32)strlen(name);
+    if (!l || xattr_hidden(x->n, name)) return 0;
+    if (!strcmp(name, "com.apple.ResourceFork") && vlen >= 4) {   /* fork de recurso vazio não existe (como no HFS+) */
+        u16 fl = le16(v);
+        u64 sz = (fl & 2) ? le16(v + 2) : vlen >= 20 ? le64(v + 12) : 0;
+        if (!sz) return 0;
+    }
+    if (x->buf) {
+        if (x->o + l + 1 > x->cap) { x->small = true; return 1; }
+        memcpy(x->buf + x->o, name, l + 1);
+    }
+    x->o += l + 1;
+    return 0;
+}
+static i64 apfs_listxattr(dmount_t *m, dnode_t *n, char *buf, u64 cap) {
+    xlist_ctx_t x = {n, buf, cap, 0, false};
+    if (!fs_iter(m->priv, n->ino, T_XATTR, xlist_cb, &x)) return -1;
+    return x.small ? -2 : (i64)x.o;
+}
+
 static void apfs_unmount(dmount_t *m) {
     vol_t *vl = m->priv;
     nx_t *nx = vl->nx;
@@ -474,7 +548,8 @@ static void apfs_trim(dmount_t *m) {
     for (int i = 0; i < NCACHE; i++) { kfree(nx->cache[i].buf); nx->cache[i].buf = NULL; nx->cache[i].addr = ~0ull; }
 }
 
-static const dfs_ops_t APFS_OPS = {"APFS", apfs_readdir, apfs_read, apfs_unmount, apfs_free_node, apfs_trim};
+static const dfs_ops_t APFS_OPS = {"APFS", apfs_readdir, apfs_read, apfs_unmount, apfs_free_node, apfs_trim,
+                                   .getxattr = apfs_getxattr, .listxattr = apfs_listxattr};
 
 int apfs_probe(blkdev_t *dev, const char *source, const char *fmt) {
     u8 sb0[4096];

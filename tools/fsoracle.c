@@ -1,7 +1,8 @@
 /*
  * mOS — leitura de volumes feitos pelo macOS com os drivers do kernel (kernel/fs: HFS+, APFS, FAT, .dmg), para
  * comparar com a árvore de origem (tools/fs_macos_oracle_test.sh).
- *   fsoracle <imagem>     imagem crua (GPT/MBR/volume sem tabela) ou .dmg; imprime um manifesto por entrada:
+ *   fsoracle <imagem> [--com-volume]   imagem crua (GPT/MBR/volume sem tabela) ou .dmg; imprime um manifesto por
+ *   entrada (com --com-volume, os caminhos começam por /<nome do volume>, como num -mountroot do hdiutil):
  *     D <caminho> <modo> <st_flags>
  *     F <caminho> <modo> <tamanho> <crc32> <mtime> <st_flags>
  *     L <caminho> <alvo>
@@ -87,7 +88,8 @@ static void walk(dmount_t *m, dnode_t *dir, const char *rel) {
 }
 
 int main(int argc, char **argv) {
-    if (argc < 2) { fprintf(stderr, "uso: fsoracle <imagem>\n"); return 2; }
+    if (argc < 2) { fprintf(stderr, "uso: fsoracle <imagem> [--com-volume]\n"); return 2; }
+    bool por_volume = argc > 2 && !strcmp(argv[2], "--com-volume");
     FILE *f = fopen(argv[1], "rb");
     if (!f) { perror(argv[1]); return 2; }
     fseek(f, 0, SEEK_END);
@@ -96,6 +98,11 @@ int main(int argc, char **argv) {
     img = malloc(img_size);
     if (fread(img, 1, img_size, f) != img_size) { fprintf(stderr, "leitura falhou\n"); return 2; }
     fclose(f);
+    extern int fat_host_tz_min;          /* o FAT guarda hora local: o fuso do host, como o msdosfs do macOS */
+    time_t now = time(NULL);
+    struct tm lt;
+    localtime_r(&now, &lt);
+    fat_host_tz_min = (int)(lt.tm_gmtoff / 60);
     dfs_init();
     int n;
     size_t al = strlen(argv[1]);
@@ -108,7 +115,9 @@ int main(int argc, char **argv) {
     if (!n) { fprintf(stderr, "nenhum volume montado\n"); return 1; }
     for (dmount_t *m = dfs_mounts(); m; m = m->next) {
         printf("== %s %s\n", m->ops->name, m->volname);
-        walk(m, m->root, "");
+        char rel[800] = "";
+        if (por_volume) snprintf(rel, sizeof rel, "/%s", m->volname);
+        walk(m, m->root, rel);
     }
     return errors ? 1 : 0;
 }

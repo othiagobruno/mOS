@@ -376,6 +376,15 @@ static u8 sfn_checksum(const u8 *n) {
 
 static const u8 LFN_POS[13] = {1, 3, 5, 7, 9, 14, 16, 18, 20, 22, 24, 28, 30};
 
+/* O FAT guarda hora local (como o Windows e o msdosfs do macOS gravam e leem); o mOS grava com rtc_now (local) e
+ * entrega ao VFS segundos Unix em UTC, então a leitura desconta o fuso do sistema. */
+#ifdef MOS_HOST_TEST
+int fat_host_tz_min;                    /* testes de host: minutos a leste de UTC */
+#define FAT_TZ_MIN fat_host_tz_min
+#else
+extern int g_tz_offset_min;
+#define FAT_TZ_MIN g_tz_offset_min
+#endif
 static i64 fat_time(const u8 *e) {
     u16 t = le16(e + 22), d = le16(e + 24);
     int y = 1980 + (d >> 9), m = (d >> 5) & 15, dd = d & 31;
@@ -384,7 +393,7 @@ static i64 fat_time(const u8 *e) {
     int yy = y - (m <= 2), era = yy / 400, yoe = yy - era * 400;
     int doy = (153 * (m + (m > 2 ? -3 : 9)) + 2) / 5 + dd - 1, doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     i64 days = (i64)era * 146097 + doe - 719468;
-    return days * 86400 + (t >> 11) * 3600 + ((t >> 5) & 63) * 60 + (t & 31) * 2;
+    return days * 86400 + (t >> 11) * 3600 + ((t >> 5) & 63) * 60 + (t & 31) * 2 - (i64)FAT_TZ_MIN * 60;
 }
 
 static void stamp(u8 *e, bool created) {
@@ -1134,7 +1143,8 @@ static bool dfat_readdir(dmount_t *m, dnode_t *dir) {
         if (!c) break;
         c->ino = f->clus;
         c->mtime = f->mtime;
-        if (f->attr & ATTR_HIDDEN) c->hidden = true;
+        if (f->attr & ATTR_HIDDEN) { c->hidden = true; c->flags |= 0x8000; }   /* UF_HIDDEN, como o msdosfs */
+        if (f->attr & ATTR_RO) c->flags |= 0x2;                               /* UF_IMMUTABLE (chflags uchg) */
     }
     kfree(f);
     kfree(d.buf);
@@ -1155,6 +1165,121 @@ static void dfat_unmount(dmount_t *m) {
     m->priv = NULL;
 }
 
+/* ---- atributos estendidos no AppleDouble (leitura): o macOS guarda os xattrs, o FinderInfo e o resource fork de "x"
+ * num volume FAT no arquivo vizinho "._x" (formato AppleDouble v2 com o cabeçalho "ATTR" do xnu, big-endian).
+ * O "._x" continua aparecendo na listagem, como no macOS. */
+#define AD_MAX (16u << 20)
+static u8 *ad_load(dmount_t *m, dnode_t *n, u64 *len) {
+    if (!n->parent || n == m->root || (n->name[0] == '.' && n->name[1] == '_')) return NULL;
+    char want[800];
+    snprintf(want, sizeof want, "._%s", n->name);
+    for (dnode_t *c = dfs_first_child(n->parent); c; c = c->next) {
+        if (c->type != DN_FILE || strcmp(c->name, want) || c->size < 26 || c->size > AD_MAX) continue;
+        u8 *b = kmalloc(c->size);
+        if (b && dfat_read(m, c, 0, b, c->size) == (i64)c->size && be32(b) == 0x00051607 && be32(b + 4) == 0x00020000) {
+            *len = c->size;
+            return b;
+        }
+        kfree(b);
+        return NULL;
+    }
+    return NULL;
+}
+/* entrada do AppleDouble (2 = resource fork, 9 = FinderInfo) */
+static bool ad_entry(const u8 *b, u64 len, u32 id, u32 *off, u32 *elen) {
+    u32 ne = be16(b + 24);
+    for (u32 i = 0; i < ne && 26 + (i + 1) * 12 <= len; i++) {
+        const u8 *e = b + 26 + i * 12;
+        if (be32(e) != id) continue;
+        *off = be32(e + 4); *elen = be32(e + 8);
+        return *off <= len && *elen <= len - *off;
+    }
+    return false;
+}
+/* percorre os xattrs do cabeçalho ATTR; cb devolve true para parar */
+typedef bool (*ad_cb)(const char *name, const u8 *val, u32 vlen, void *ctx);
+static void ad_attrs(const u8 *b, u64 len, ad_cb cb, void *ctx) {
+    u32 fo, fl;
+    if (!ad_entry(b, len, 9, &fo, &fl) || fl < 32 + 2 + 36 || fo + 34 + 36 > len) return;
+    const u8 *h = b + fo + 34;
+    if (be32(h) != 0x41545452) return;                    /* "ATTR" */
+    u32 na = be16(h + 34);
+    u64 p = (u64)(h - b) + 36;
+    for (u32 i = 0; i < na && p + 11 <= len; i++) {
+        const u8 *e = b + p;
+        u32 off = be32(e), vl = be32(e + 4), nl = e[10];
+        if (p + 11 + nl > len || !nl || off > len || vl > len - off) return;
+        char name[260];
+        memcpy(name, e + 11, nl);
+        name[nl] = 0;
+        if (cb(name, b + off, vl, ctx)) return;
+        p = (p + 11 + nl + 3) & ~3ull;
+    }
+}
+typedef struct { const char *want; const u8 *val; u32 len; bool found; } ad_find_t;
+static bool ad_find_cb(const char *name, const u8 *val, u32 vlen, void *ctx) {
+    ad_find_t *f = ctx;
+    if (strcmp(name, f->want)) return false;
+    f->val = val; f->len = vlen; f->found = true;
+    return true;
+}
+/* o macOS escreve em todo "._x" um resource fork vazio de 286 bytes com a marca abaixo: para ele, o fork não existe */
+static bool ad_rsrc_empty(const u8 *r, u32 len) {
+    static const char tag[] = "This resource fork intentionally left blank";
+    if (!len) return true;
+    if (len != 286) return false;
+    for (u32 i = 0; i + sizeof tag - 1 <= len; i++) if (!memcmp(r + i, tag, sizeof tag - 1)) return true;
+    return false;
+}
+static bool finfo_empty(const u8 *fi) { for (int i = 0; i < 32; i++) if (fi[i]) return false; return true; }
+static i64 ad_copy(const u8 *v, u64 n, void *buf, u64 cap) {
+    if (!buf) return (i64)n;
+    if (cap < n) return -2;
+    memcpy(buf, v, n);
+    return (i64)n;
+}
+static i64 dfat_getxattr(dmount_t *m, dnode_t *n, const char *name, void *buf, u64 cap) {
+    u64 len = 0;
+    u8 *b = ad_load(m, n, &len);
+    if (!b) return -1;
+    i64 r = -1;
+    u32 off, el;
+    if (!strcmp(name, "com.apple.FinderInfo")) {
+        if (ad_entry(b, len, 9, &off, &el) && el >= 32 && !finfo_empty(b + off)) r = ad_copy(b + off, 32, buf, cap);
+    } else if (!strcmp(name, "com.apple.ResourceFork")) {
+        if (ad_entry(b, len, 2, &off, &el) && !ad_rsrc_empty(b + off, el)) r = ad_copy(b + off, el, buf, cap);
+    } else {
+        ad_find_t f = {name, NULL, 0, false};
+        ad_attrs(b, len, ad_find_cb, &f);
+        if (f.found) r = ad_copy(f.val, f.len, buf, cap);
+    }
+    kfree(b);
+    return r;
+}
+typedef struct { char *buf; u64 cap, o; bool small; } ad_list_t;
+static void ad_put(ad_list_t *l, const char *s) {
+    u64 k = strlen(s) + 1;
+    if (l->buf) { if (l->o + k > l->cap) { l->small = true; return; } memcpy(l->buf + l->o, s, k); }
+    l->o += k;
+}
+static bool ad_list_cb(const char *name, const u8 *val, u32 vlen, void *ctx) {
+    (void)val; (void)vlen;
+    ad_put(ctx, name);
+    return false;
+}
+static i64 dfat_listxattr(dmount_t *m, dnode_t *n, char *buf, u64 cap) {
+    u64 len = 0;
+    u8 *b = ad_load(m, n, &len);
+    if (!b) return 0;
+    ad_list_t l = {buf, cap, 0, false};
+    u32 off, el;
+    if (ad_entry(b, len, 9, &off, &el) && el >= 32 && !finfo_empty(b + off)) ad_put(&l, "com.apple.FinderInfo");
+    if (ad_entry(b, len, 2, &off, &el) && !ad_rsrc_empty(b + off, el)) ad_put(&l, "com.apple.ResourceFork");
+    ad_attrs(b, len, ad_list_cb, &l);
+    kfree(b);
+    return l.small ? -2 : (i64)l.o;
+}
+
 /* escrita em /Volumes: as funções de caminho acima já deixam o volume consistente a cada chamada */
 static bool dfat_write(dmount_t *m, const char *p, const void *data, u64 len) { return fat_write_file(m->priv, p, data, len); }
 static bool dfat_mkdir(dmount_t *m, const char *p) { return fat_mkdir(m->priv, p); }
@@ -1164,7 +1289,8 @@ static bool dfat_sync(dmount_t *m) { return fat_sync(m->priv); }
 
 static bool dfat_enable_write(dmount_t *m);
 static const dfs_ops_t FAT_OPS = {"FAT", dfat_readdir, dfat_read, dfat_unmount, NULL, NULL,
-                                  dfat_write, dfat_mkdir, dfat_remove, dfat_rename, dfat_sync, dfat_enable_write};
+                                  dfat_write, dfat_mkdir, dfat_remove, dfat_rename, dfat_sync, dfat_enable_write,
+                                  .getxattr = dfat_getxattr, .listxattr = dfat_listxattr};
 
 /* partição de sistema EFI (a do Windows/macOS/Linux de outro disco): fica só leitura para não
  * estragar o boot de outro sistema por engano. Critério: rótulo típico e pasta /EFI na raiz. */

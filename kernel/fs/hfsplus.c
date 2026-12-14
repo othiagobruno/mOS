@@ -346,11 +346,18 @@ static bool prepare(hfs_t *h, dnode_t *v, hfs_file_t *f) {
         snprintf(fc.want, sizeof(fc.want), "iNode%u", f->link_ino);
         cat_iterate(h, h->priv_dir, find_inode, &fc);
         if (fc.found) {
+            /* o que o stat e o getxattr mostram de um hard link é o inode (modo, dono, flags, datas, FinderInfo,
+             * xattrs), como no xnu; o registro do link só guarda tipo/criador hlnk/hfs+ e a cadeia */
             memcpy(f->data, fc.rec + 88, 80);
             memcpy(f->rsrc, fc.rec + 168, 80);
+            memcpy(f->finfo, fc.rec + 48, 32);
             f->file_id = be32(fc.rec + 8);
             f->compressed = (fc.rec[41] & 0x20) != 0;
             v->size = be64(fc.rec + 88);
+            v->ino = f->file_id;
+            v->mtime = (i64)be32(fc.rec + 16) - HFS_EPOCH_DELTA;
+            v->mode = be16(fc.rec + 42) & 07777;
+            bsd_of(v, fc.rec);
         }
         f->link_ino = 0;
     }
@@ -472,15 +479,26 @@ static u32 xattr_owner(dnode_t *n) {
     if (!f) return (u32)n->ino;
     return f->link_ino ? f->link_ino : f->file_id;
 }
-static bool finfo_set(const u8 *fi) { for (int i = 0; i < 32; i++) if (fi[i]) return true; return false; }
+/* FinderInfo como o getxattr do macOS o entrega (hfs_zero_hidden_fields no xnu): document_id, date_added e
+ * write_gen_counter da parte estendida (bytes 16..23 e 28..31) são do sistema e saem zerados; num link simbólico,
+ * o tipo/criador privados (slnk/rhap) também. Tudo zero = o atributo não existe. */
+static bool finfo_visible(const hfs_file_t *f, const dnode_t *n, u8 out[32]) {
+    memcpy(out, f->finfo, 32);
+    memset(out + 16, 0, 8);
+    memset(out + 28, 0, 4);
+    if (n->type == DN_LINK) memset(out, 0, 8);
+    for (int i = 0; i < 32; i++) if (out[i]) return true;
+    return false;
+}
 static i64 hfs_getxattr(dmount_t *m, dnode_t *n, const char *name, void *buf, u64 cap) {
     hfs_t *h = m->priv;
     hfs_file_t *f = n->priv;
     if (!strcmp(name, "com.apple.FinderInfo")) {
-        if (!f || !finfo_set(f->finfo)) return -1;
+        u8 fi[32];
+        if (!f || !finfo_visible(f, n, fi)) return -1;
         if (!buf) return 32;
         if (cap < 32) return -2;
-        memcpy(buf, f->finfo, 32);
+        memcpy(buf, fi, 32);
         return 32;
     }
     if (!strcmp(name, "com.apple.ResourceFork")) {
@@ -509,7 +527,8 @@ static i64 hfs_listxattr(dmount_t *m, dnode_t *n, char *buf, u64 cap) {
     hfs_file_t *f = n->priv;
     u64 o = 0;
 #define PUTNAME(s) do { u64 _k = strlen(s) + 1; if (buf) { if (o + _k > cap) return -2; memcpy(buf + o, s, _k); } o += _k; } while (0)
-    if (f && finfo_set(f->finfo)) PUTNAME("com.apple.FinderInfo");
+    u8 fi[32];
+    if (f && finfo_visible(f, n, fi)) PUTNAME("com.apple.FinderInfo");
     if (f && n->type != DN_DIR && !f->compressed && be64(f->rsrc)) PUTNAME("com.apple.ResourceFork");
     if (h->attr_root) {
         u32 id = xattr_owner(n);

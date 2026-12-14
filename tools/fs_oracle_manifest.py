@@ -61,21 +61,28 @@ def gerar(raiz):
     print('\n'.join(linhas))
 
 
-def ler(arq):
+def ler(arq, sem_modo=False, sem_mtime=False):
     s = set()
     for l in open(arq, encoding='utf-8', errors='replace'):
         l = l.rstrip('\n')
         if not l or l.startswith('==') or l.startswith('dfs:') or l.startswith('apfs:') or l.startswith('hfs'):
             continue
         partes = l.split(' ')
-        if len(partes) > 1 and partes[1].lstrip('/').split('/')[0] in IGNORAR:
+        comp = partes[1].lstrip('/').split('/') if len(partes) > 1 else []
+        if any(c in IGNORAR for c in comp[:2]):     # na raiz do volume (ou de cada volume, com --com-volume)
             continue
+        if sem_modo and partes[0] in ('D', 'F') and len(partes) > 2:
+            partes[-5 if partes[0] == 'F' else -2] = '*'   # modo (o msdosfs do macOS mostra a máscara da montagem)
+            l = ' '.join(partes)
+        if sem_mtime and partes[0] == 'F' and len(partes) > 6:
+            partes[-2] = '*'   # FAT: hora local; o voltest grava com o relógio do teste, o macOS lê no fuso dele
+            l = ' '.join(partes)
         s.add(l)
     return s
 
 
-def comparar(a, b):
-    ma, mb = ler(a), ler(b)
+def comparar(a, b, sem_modo=False, sem_mtime=False):
+    ma, mb = ler(a, sem_modo, sem_mtime), ler(b, sem_modo, sem_mtime)
     so_mac, so_mos = sorted(ma - mb), sorted(mb - ma)
     for l in so_mac:
         print('  macOS: ' + l)
@@ -89,4 +96,4 @@ if __name__ == '__main__':
     if sys.argv[1] == 'gerar':
         gerar(sys.argv[2])
     else:
-        sys.exit(comparar(sys.argv[2], sys.argv[3]))
+        sys.exit(comparar(sys.argv[2], sys.argv[3], '--sem-modo' in sys.argv[4:], '--sem-mtime' in sys.argv[4:]))

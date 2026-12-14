@@ -5,7 +5,8 @@ set -e
 cd "$(dirname "$0")/.."
 D=$(mktemp -d)
 S="kernel/fs/apfs.c kernel/fs/blkdev.c kernel/fs/bzip2.c kernel/fs/dfs.c kernel/fs/dmg.c kernel/fs/hfsplus.c kernel/fs/hfsplus_wr.c kernel/fs/inflate.c kernel/fs/lzfse.c kernel/fs/xz.c kernel/fs/fat.c kernel/fs/vfs_bridge.c kernel/lib/vfs.c kernel/lib/vfsmeta.c kernel/lib/vfsperm.c kernel/lib/vfsevents.c kernel/lib/vfsops.c kernel/proc/cred.c"
-gcc -std=gnu11 -O1 -g -fsanitize=address,undefined -DUDIF_HOST -w -Iuserland/pkg userland/cli-macos/hdiutil.c -o "$D/hdiutil" -lz -llzma
+LZ=; [ -d /opt/homebrew/include ] && LZ="-I/opt/homebrew/include -L/opt/homebrew/lib"   # liblzma do Homebrew no macOS
+gcc -std=gnu11 -O1 -g -fsanitize=address,undefined -DUDIF_HOST -w -Iuserland/pkg $LZ userland/cli-macos/hdiutil.c -o "$D/hdiutil" -lz -llzma
 gcc -O1 -g -fsanitize=address,undefined -D_FILE_OFFSET_BITS=64 -DMOS_HOST_TEST -Itools/vfsmeta_host -Ikernel/include -Itools tools/dmgrw_test.c $S -o "$D/t"
 gcc -O1 -w -D_FILE_OFFSET_BITS=64 tools/volimg.c -o "$D/volimg"
 export ASAN_OPTIONS=detect_leaks=0

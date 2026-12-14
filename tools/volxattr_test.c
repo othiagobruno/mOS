@@ -14,6 +14,9 @@ static u64 fake_ms = 1000;
 u64 timer_ticks(void) { return fake_ms; }
 void rtc_now(datetime_t *dt) { time_t t = time(NULL); struct tm *m = gmtime(&t); dt->year = m->tm_year + 1900; dt->month = m->tm_mon + 1; dt->day = m->tm_mday; dt->hour = m->tm_hour; dt->minute = m->tm_min; dt->second = m->tm_sec; dt->weekday = m->tm_wday; }
 uint32_t rand32(void) { return 4; }
+/* o vfs.c usa estes como símbolos fracos; o Mach-O do host não aceita fraco indefinido, então ficam aqui vazios */
+const char *account_home(void) { return NULL; }
+bool macho_is_macho(const u8 *data, usize len) { (void)data; (void)len; return false; }
 static boot_info_t boot0;
 boot_info_t *g_boot = &boot0;
 bool blk_read(blkdev_t *d, u64 off, void *buf, u64 len) { return d->read(d, off, buf, len); }
