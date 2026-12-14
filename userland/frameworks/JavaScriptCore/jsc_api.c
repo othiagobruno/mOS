@@ -374,14 +374,15 @@ static int host_delete(jsobj *o, jsstr *k) {
     return 0;
 }
 
-static void host_keys(jsobj *o, jsobj *out) {
+/* only_enum: Object.keys/for-in pulam os DontEnum; getOwnPropertyNames (only_enum falso) lista todos, como no JSC */
+static void host_keys(jsobj *o, jsobj *out, bool only_enum) {
     hostdata_t *h = hdata(o);
     if (!h) return;
     for (JSClassRef c = h->cls; c; c = c->parent) {
         for (int i = 0; i < c->nvalues; i++)
-            if (!(c->values[i].attributes & kJSPropertyAttributeDontEnum)) js_arr_push(out, jv_str(js_intern(c->values[i].name, -1)));
+            if (!only_enum || !(c->values[i].attributes & kJSPropertyAttributeDontEnum)) js_arr_push(out, jv_str(js_intern(c->values[i].name, -1)));
         for (int i = 0; i < c->nfuncs; i++)
-            if (!(c->funcs[i].attributes & kJSPropertyAttributeDontEnum) && !js_ownprop(o, js_intern(c->funcs[i].name, -1)))
+            if ((!only_enum || !(c->funcs[i].attributes & kJSPropertyAttributeDontEnum)) && !js_ownprop(o, js_intern(c->funcs[i].name, -1)))
                 js_arr_push(out, jv_str(js_intern(c->funcs[i].name, -1)));
         if (c->def.getPropertyNames) {
             struct OpaqueJSPropertyNameAccumulator acc = {out};
