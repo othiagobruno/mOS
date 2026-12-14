@@ -133,7 +133,8 @@ Cada item sai com teste de host e PR próprio. Ao fechar um, o inventário é re
    `NSPredicate(_:)`/`NSExpression(_:)`, `NSExpression(format:_:)` e `(forKeyPath:)`. Falta o arquivamento Codable.
 9. Operadores de coleção do KVC ✅ (mesma seção). KVO do Swift ✅ em parte (mesma seção nova): `observe` com
    `kind`/`indexes`/`isPrior`, `willChange`/`didChange` por KeyPath (simples, de índice e de conjunto),
-   `changes(for:options:)`. Falta `NSUserDefaults` com KVO por chave e o `NSKeyValueObservingCustomization` de verdade.
+   `changes(for:options:)`, `NSKeyValueObservingCustomization` ligado ao KVO (seção "Rodada 5", abaixo). Falta
+   `NSUserDefaults` com KVO por chave.
 10. `NSString`/`CFString` completos (UTF-16 de verdade, comparação com locale, `rangeOfString:options:`, normalização,
     transformações pelo ICU), `NSScanner` (10), `NSAttributedString`/`AttributedString` e `AttributeScopes`.
 11. `NSFileManager` (enumeração, cópia/movimento, atributos, `URLsForDirectory`), `NSFileHandle` (9), `NSTask`/`NSPipe`,
@@ -249,6 +250,57 @@ não foi compilado; o `tools/build-swift-foundation-objc.ps1` (Windows) não gan
 lá (são de outra frente; não foi conferido se o carregador prefere o stub do libSystem ao símbolo do dylib). Saíram
 depois, no `feacd493` (seção "KVO em C").
 
+## Rodada 5 do overlay Swift (14 dez. 2026)
+
+Entrou:
+
+- `47ced3e9`: o `tools/build-swift-foundation-objc.ps1` ganhou o mesmo preparo do `#Predicate` do `.sh`: a lista
+  `pred_blocks` (os mesmos 5 arquivos e o mesmo bloco de cada um), o `LocalizedString.swift` do
+  `FoundationInternationalization`, a troca do `#if !FOUNDATION_FRAMEWORK` do `Bundle+Stub.swift` e `-D MOS_PREDICATE`.
+- `5ff986e2`: `Foundation/KVOCustomization.swift` liga o `NSKeyValueObservingCustomization` ao `kvo.c`, como a
+  `_KVOKeyPathBridgeMachinery` da Apple. O `_mosKVCPath` (usado por `observe`, `will/didChangeValue(for:)` e pelas
+  variantes) registra cada KeyPath numa tabela global caminho → `AnyKeyPath`. No primeiro uso, os IMPs de
+  `+keyPathsForValuesAffectingValueForKey:` e `+automaticallyNotifiesObserversForKey:` do `NSObject` são trocados por
+  uma ponte (`class_replaceMethod` na metaclasse, com o IMP de antes guardado). Se a classe adota o protocolo e a chave
+  está na tabela, vale o método Swift, e só ele: `+keyPathsForValuesAffecting<Chave>` e
+  `+automaticallyNotifiesObserversOf<Chave>` deixam de ser consultados. Senão, vale o IMP de antes (o do `kvo.c`). O
+  `kvo.c` não mudou: ele já chama os dois métodos pelo `objc_msgSend` na classe do objeto. O protocolo e o `_mosKVCPath`
+  saíram do `KVO.swift`.
+
+Medido (host macOS, Darwin 27.2, Xcode com swift-frontend 6.4.2):
+
+- `tools/fdn_kvocustom_hosttest.sh` (no `tools/build.sh`; só roda no macOS): o `KVOCustomization.swift` compilado contra
+  o Foundation do sistema, com o protocolo do módulo de teste escondendo o da Apple. O mesmo cenário roda duas vezes,
+  uma com o protocolo e o `observe` da Apple e outra com a ponte do overlay. O cenário tem dependente por KeyPath,
+  dependente transitivo por um `+keyPathsForValuesAffecting<Chave>` intermediário, automático desligado pelo protocolo,
+  um protocolo que vence os dois métodos ObjC, chaves só por String e will/did manual. Resultado: **12/12 notificações
+  iguais** linha a linha (chave, kind, new, prior).
+- Overlay compilado só com `MOS_SWIFT_BUILD=build/frentes/r5-fdnswift/swift tools/build-swift-foundation-objc.sh
+  Foundation`, em x86_64 e em arm64 (`MOS_ARCH=arm64`, primeira vez com `-D MOS_PREDICATE`): 0 erros nos dois,
+  `libswiftFoundation.dylib` ligado nos dois (o zig cai no clang++ do Xcode, como já acontecia).
+- Símbolos contra o `Foundation.tbd` do MacOSX.sdk (`llvm-nm -gU` do `Foundation.o`): x86_64 e arm64 dão os mesmos
+  números: ausentes com `Predicate` no nome 159 de 1175, com `Expression` 136 de 1122, com `KeyValue` 3 de 76 (os 3 são
+  `protocol requirements base descriptor` dos protocolos vazios `_KeyValueCodingAndObserving*`). No arm64 eram
+  249/226/36 no `build/swift/objc-arm64` anterior (sem `MOS_PREDICATE`). Os nomes com `Predicate`, `Expression` ou
+  `KeyValue` definidos são os mesmos nos dois `.o` (`comm`: 0 diferenças).
+- Cliente com `NSKeyValueObservingCustomization`, `observe(.prior)` e `will/didChangeValue(for:)`, compilado pelo SDK da
+  Apple para `x86_64-apple-macos27` e `arm64-apple-macos27`: **9/9 imports do Foundation definidos** no `Foundation.o`
+  de cada arquitetura. Os 11 nomes de `PredicateExpressions`/`_KeyValueCodingAndObserving`/`NSExpression` que o
+  `feacd493` tirou do `sys_zerados.c` estão definidos no `libswiftFoundation.dylib` arm64.
+
+Stub ou parcial: `Predicate`/`Expression` `Codable` continuam lançando erro. O arquivamento de verdade é o código de
+`Predicate/Archiving` do swift-foundation (`PredicateCodableConfiguration`, `PredicateExpressionConstruction`,
+`EncodingContainers+PredicateExpression`, ~950 linhas), e ele pede o módulo privado `ReflectionInternal`: `Type`,
+`PartialType`, `GenericArguments` e a montagem de um tipo genérico a partir do descritor e dos argumentos. Pede também
+os blocos `FOUNDATION_FRAMEWORK` do `_ThreadLocal[.predicateArchivingState]` em `PredicateExpressions.Variable` e
+`.KeyPath`. Escrever esse módulo de reflexão por cima dos metadados do runtime Swift não coube nesta rodada. Na tabela da
+ponte do KVO, a chave é só o caminho, então dois tipos com uma propriedade de mesmo nome dividem a entrada, como na
+Apple.
+
+Não executado: nada rodou na VM nem num app. O `.ps1` não rodou (não há PowerShell neste Mac). A ponte do KVO só rodou
+sobre o KVO da Apple, no host; sobre o `kvo.c` do mOS ela não foi executada (só compilada no overlay das duas
+arquiteturas). O `libswiftFoundation.dylib` arm64 não foi carregado por um processo traduzido.
+
 ## KVO em C (`kvo.c`, 14 dez. 2026)
 
 Entrou (`fc8d5753`, teste em `0e08fc90`):
@@ -294,7 +346,7 @@ observa `a.b` com kind 1; mudança dentro do objeto `b` não notifica); um camin
 `keyPathsForValuesAffecting<Chave>` vale só pelo primeiro componente; setter com argumento struct (`CGRect`...) não é
 interceptado; os proxies `mutableArrayValueForKey:`/`mutableSetValueForKey:` não mandam will/did de índice ou de
 conjunto (não foi conferido o que o proxy do libSystem faz); a pilha de mudanças em curso é global, não por thread;
-`NSKeyValueObservingCustomization` do overlay Swift continua sem ligação com o `kvo.c`; o KVO por chave do
+`NSKeyValueObservingCustomization` do overlay Swift passa pelo `kvo.c` desde a rodada 5 (seção acima); o KVO por chave do
 `NSUserDefaults` (`foundation.c`) é outro código e não ganhou nada disto.
 
 Não executado: nada rodou na VM nem num app; o libSystem inteiro não foi ligado com o `kvo.c` novo (só o objeto
