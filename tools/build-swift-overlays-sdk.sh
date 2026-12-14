@@ -8,7 +8,7 @@
 # (o Foundation; só os módulos que o importam esperam por ele).
 # Saída, como no SDK da Apple (o dono do símbolo no .tbd):
 #   /usr/lib/swift/libswift{CoreAudio,CoreLocation,AVFoundation,Network,Accelerate,Spatial,ARKit}.dylib
-#   /System/Library/Frameworks/{CoreMedia,ImageIO,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation,RealityKit,Vision,GroupActivities,ActivityKit,CoreHID,ManagedSettings,MetricKit,Speech,SoundAnalysis,TabularData,CreateML,CreateMLComponents,CoreTelephony,TelephonyMessagingKit,DeviceActivity,ImmersiveMediaSupport,SensitiveContentAnalysis,ManagedAppDistribution}.framework/Versions/A/<Fw>
+#   /System/Library/Frameworks/{CoreMedia,CoreVideo,ImageIO,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation,RealityKit,Vision,GroupActivities,ActivityKit,CoreHID,ManagedSettings,MetricKit,Speech,SoundAnalysis,TabularData,CreateML,CreateMLComponents,CoreTelephony,TelephonyMessagingKit,DeviceActivity,ImmersiveMediaSupport,SensitiveContentAnalysis,ManagedAppDistribution}.framework/Versions/A/<Fw>
 # Um binário de framework no disco só entra na árvore se o carregador (kernel/compat/macho.c,
 # framework_has_libsystem_fallback) completa com o libSystem os símbolos C/ObjC que ele não tem; sem isso o app
 # perderia toda a API C do framework, então o script avisa e deixa o framework para o libSystem.
@@ -336,10 +336,18 @@ if tem_foundation && [ -f "$dest/libswiftFoundation.dylib" ]; then
     # -D__CLANG_TGMATH_H (Vision, RealityFoundation): quem importa o simd traria o <tgmath.h> do clang (resource-dir)
     # junto do da Apple (Darwin.C.tgmath) e os __tg_* seriam redefinidos; o tools/build-libswift-real.sh faz o mesmo
     # Vision: as structs Swift do macOS 15+ (pedidos, observações, executores) sobre as classes VN* do libSystem
+    # CoreVideo: CVReadOnlyPixelBuffer/CVMutablePixelBuffer, o pool, anexos tipados, atributos e descrições de formato
+    # sobre o C do libSystem (corevideo.c, cv_onda7.c); antes do Vision, que liga nele
+    if want CoreVideo; then
+        mapfile -t f < <(swift_of CoreVideo)
+        build_mod CoreVideo -- -import-underlying-module -enable-experimental-feature Lifetimes -- "${f[@]}" &&
+            link_fw CoreVideo "$out/CoreVideo.o" "$dest/libswiftFoundation.dylib"
+    fi
     if want Vision; then
         mapfile -t f < <(swift_of Vision)
         vi_libs=()
         [ -e "$out/CoreMedia.dylib" ] && vi_libs+=("$out/CoreMedia.dylib")
+        [ -e "$out/CoreVideo.dylib" ] && vi_libs+=("$out/CoreVideo.dylib")
         build_mod Vision -- -import-underlying-module -Xcc -D__CLANG_TGMATH_H -- "${f[@]}" &&
             link_fw Vision "$out/Vision.o" "${vi_libs[@]}" "$dest/libswiftFoundation.dylib"
     fi

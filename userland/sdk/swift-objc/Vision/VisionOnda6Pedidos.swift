@@ -59,6 +59,7 @@ public struct DetectFaceRectanglesRequest : ImageProcessingRequest {
     public typealias Result = [FaceObservation]
     public enum Revision : Comparable, Sendable, Equatable, Codable, Hashable {
         case revision3
+        case revision4
     }
     public init(_ revision: DetectFaceRectanglesRequest.Revision? = nil) { self.revision = revision ?? .revision3 }
     public var regionOfInterest: NormalizedRect = .fullImage
@@ -80,6 +81,7 @@ public struct DetectFaceLandmarksRequest : ImageProcessingRequest {
     public typealias Result = [FaceObservation]
     public enum Revision : Comparable, Sendable, Equatable, Codable, Hashable {
         case revision3
+        case revision4
     }
     public init(_ revision: DetectFaceLandmarksRequest.Revision? = nil) { self.revision = revision ?? .revision3 }
     public var inputFaceObservations: [FaceObservation]? = nil
@@ -130,6 +132,7 @@ public struct DetectHumanRectanglesRequest : ImageProcessingRequest {
     public typealias Result = [HumanObservation]
     public enum Revision : Comparable, Sendable, Equatable, Codable, Hashable {
         case revision2
+        case revision3
     }
     public init(_ revision: DetectHumanRectanglesRequest.Revision? = nil) { self.revision = revision ?? .revision2 }
     public var upperBodyOnly: Bool = true
@@ -282,6 +285,7 @@ public struct RecognizeAnimalsRequest : ImageProcessingRequest {
     public typealias Result = [RecognizedObjectObservation]
     public enum Revision : Comparable, Sendable, Equatable, Codable, Hashable {
         case revision2
+        case revision3
     }
     public init(_ revision: RecognizeAnimalsRequest.Revision? = nil) { self.revision = revision ?? .revision2 }
     public enum Animal : String, Sendable, Equatable, Codable, Hashable {

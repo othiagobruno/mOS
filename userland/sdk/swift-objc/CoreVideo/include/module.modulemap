@@ -1,0 +1,7 @@
+// mOS — módulo clang subjacente do overlay Swift do CoreVideo (../CoreVideoOnda9*.swift): os tipos e as funções C do
+// CoreVideo do libSystem (userland/libsystem/corevideo.c, cv_onda7.c). tools/build-swift-overlays-sdk.sh passa esta
+// pasta com -I.
+module CoreVideo [system] [extern_c] {
+    header "CoreVideo_mos.h"
+    export *
+}

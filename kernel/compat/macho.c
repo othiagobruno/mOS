@@ -663,6 +663,7 @@ static bool framework_has_libsystem_fallback(const char *n) {
         "/System/Library/Frameworks/ActivityKit.framework/",
         "/System/Library/Frameworks/GroupActivities.framework/",
         "/System/Library/Frameworks/Vision.framework/",
+        "/System/Library/Frameworks/CoreVideo.framework/",
         "/System/Library/Frameworks/RealityFoundation.framework/",
         "/System/Library/Frameworks/RealityKit.framework/",
         "/System/Library/Frameworks/SwiftData.framework/",
