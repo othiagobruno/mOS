@@ -21,4 +21,29 @@ int cts_kern(const cts_font_t *f, unsigned script, const unsigned short *g, long
  * dx (unidades da fonte). kern_off[i] != 0 (kCTKernAttributeName == 0 no caractere) desliga o kerning dos pares de que
  * o glifo i faz parte. kern_off pode ser NULL. Devolve 1 se algum glifo ou avanço mudou. */
 int cts_line(const cts_font_t *f, unsigned script, int liga, unsigned short *g, long n, const unsigned char *kern_off, int *dx);
+/* ---- shaping completo de um trecho (cts_shape): junção do árabe, substituição múltipla e marcas */
+#define CTS_FORM_NONE 0
+#define CTS_FORM_ISOL 1
+#define CTS_FORM_FINA 2
+#define CTS_FORM_MEDI 3
+#define CTS_FORM_INIT 4
+#define CTS_ALL 0x80u
+/* formas posicionais (UAX #9 não; é o "Arabic Joining" do capítulo 9 do Unicode) para os caracteres cp[0..n) na ordem
+ * lógica: cada letra que junta recebe isol/fina/medi/init; as que não juntam e as transparentes ficam NONE. */
+void cts_join(const unsigned *cp, long n, unsigned char *form);
+typedef struct {
+    unsigned short *g;      /* entrada: os glifos do cmap, um por caractere; saída: os glifos finais */
+    long *cl;               /* entrada: o índice do caractere (0..n); saída: o caractere de origem de cada glifo */
+    int *adv, *ox, *oy;     /* saída: avanço e deslocamento de cada glifo (unidades da fonte) */
+    long n, cap;            /* n glifos; cap = espaço dos vetores (g, cl, adv, ox, oy e os internos) */
+    unsigned short space;   /* glifo do espaço: os invisíveis (ZWJ, ZWNJ, marcas de direção...) viram ele, com avanço
+                             * zero, como no CoreText; 0 = mantém o glifo e só zera o avanço */
+} cts_buf_t;
+/* Shaping de um trecho de mesma fonte e script, como o CTLine do macOS: análise de junção (se join), GSUB padrão
+ * (as features do cts_line e as formas posicionais), GPOS kern, mark e mkmk, marcas com avanço zero. rtl = o trecho é
+ * da direita para a esquerda (o deslocamento das marcas conta os avanços no outro sentido). cp: os caracteres
+ * (n deles, um por glifo da entrada); kern_off por caractere (ou NULL). Os componentes de ligadura saem do vetor.
+ * hmtx/nhm: a tabela de avanços. Devolve o número de glifos (ou -1 sem memória). */
+long cts_shape(const cts_font_t *f, unsigned script, int liga, int join, int rtl, const unsigned *cp,
+               const unsigned char *kern_off, const unsigned char *hmtx, long nhmtx, unsigned nhm, cts_buf_t *b);
 #endif

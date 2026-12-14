@@ -30,6 +30,12 @@ typedef struct {
     u16 *g; long len;
     int *dx;                           /* GPOS: ajustes de avanço */
     int gpos;
+    /* só no cts_shape: */
+    long cap;                          /* GSUB: espaço do vetor (a substituição múltipla cresce até aqui) */
+    long *cl;                          /* caractere de origem de cada glifo (anda junto com g) */
+    u8 *mk;                            /* forma posicional de cada glifo (CTS_FORM_*), anda junto com g */
+    int *ox, *oy;                      /* GPOS: deslocamentos (XPlacement/YPlacement e âncoras) */
+    long *att;                         /* GPOS: glifo ao qual a marca se prende (-1 = nenhum) */
 } sh_t;
 
 static unsigned r16(const u8 *t, long n, long o) { return (o >= 0 && o + 2 <= n) ? (unsigned)(t[o] << 8 | t[o + 1]) : 0; }
@@ -203,6 +209,25 @@ static long gsub_single(sh_t *s, long so, long i) {
     else return -1;
     return i;
 }
+/* substituição múltipla (tipo 2): o glifo vira uma sequência; os novos herdam o caractere e a forma do original.
+ * Sem espaço no vetor (cap), não aplica (o chamador de contagem fixa passa cap = n). */
+static long gsub_multiple(sh_t *s, long so, long i) {
+    long c = cov_at(s->t, s->n, so + R16(so + 2), s->g[i]);
+    if (c < 0 || R16(so) != 1 || c >= (long)R16(so + 4)) return -1;
+    long sq = so + R16(so + 6 + 2 * c);
+    long k = (long)R16(sq);
+    if (k < 1) return -1;
+    if (k == 1) { s->g[i] = (u16)R16(sq + 2); return i; }
+    if (!s->cl || !s->mk || s->len + k - 1 > s->cap) return -1;
+    for (long j = s->len - 1; j > i; j--) {
+        s->g[j + k - 1] = s->g[j]; s->cl[j + k - 1] = s->cl[j]; s->mk[j + k - 1] = s->mk[j];
+    }
+    for (long j = 0; j < k; j++) {
+        s->g[i + j] = (u16)R16(sq + 2 + 2 * j); s->cl[i + j] = s->cl[i]; s->mk[i + j] = s->mk[i];
+    }
+    s->len += k - 1;
+    return i + k - 1;
+}
 static long gsub_liga(sh_t *s, long so, unsigned flag, long mfs, long i) {
     long c = cov_at(s->t, s->n, so + R16(so + 2), s->g[i]);
     if (c < 0 || R16(so) != 1 || c >= (long)R16(so + 4)) return -1;
@@ -273,9 +298,14 @@ static long ctx_sub(sh_t *s, int chain, long so, unsigned flag, long mfs, long i
     return -1;
 }
 
-/* GPOS: XAdvance de um ValueRecord (bit 0x4 do ValueFormat) */
+/* GPOS: ValueRecord (XPlacement 0x1, YPlacement 0x2, XAdvance 0x4; YAdvance e as tabelas de dispositivo não entram) */
 static int popc(unsigned v) { int c = 0; for (; v; v &= v - 1) c++; return c; }
 static int vr_xadv(const sh_t *s, long rec, unsigned vf) { return (vf & 4) ? (int)(short)R16(rec + 2 * popc(vf & 3)) : 0; }
+static void vr_apply(sh_t *s, long rec, unsigned vf, long i) {
+    s->dx[i] += vr_xadv(s, rec, vf);
+    if (s->ox && (vf & 1)) s->ox[i] += (int)(short)R16(rec);
+    if (s->oy && (vf & 2)) s->oy[i] += (int)(short)R16(rec + 2 * popc(vf & 1));
+}
 static long gpos_pair(sh_t *s, long so, unsigned flag, long mfs, long i) {
     unsigned fmt = R16(so), vf1 = R16(so + 4), vf2 = R16(so + 6);
     long c = cov_at(s->t, s->n, so + R16(so + 2), s->g[i]);
@@ -289,8 +319,8 @@ static long gpos_pair(sh_t *s, long so, unsigned flag, long mfs, long i) {
             long m = (lo + hi) / 2, rec = ps + 2 + m * rs;
             unsigned g2 = R16(rec);
             if (g2 == s->g[j]) {
-                s->dx[i] += vr_xadv(s, rec + 2, vf1);
-                s->dx[j] += vr_xadv(s, rec + 2 + s1, vf2);
+                vr_apply(s, rec + 2, vf1, i);
+                vr_apply(s, rec + 2 + s1, vf2, j);
                 return vf2 ? j : i;
             }
             if (g2 < s->g[j]) lo = m + 1; else hi = m - 1;
@@ -303,17 +333,84 @@ static long gpos_pair(sh_t *s, long so, unsigned flag, long mfs, long i) {
         unsigned c1 = class_at(s->t, s->n, cd1, s->g[i]), c2 = class_at(s->t, s->n, cd2, s->g[j]);
         if (c1 >= n1 || c2 >= n2) return -1;
         long rec = so + 16 + ((long)c1 * n2 + c2) * (s1 + s2);
-        s->dx[i] += vr_xadv(s, rec, vf1);
-        s->dx[j] += vr_xadv(s, rec + s1, vf2);
+        vr_apply(s, rec, vf1, i);
+        vr_apply(s, rec + s1, vf2, j);
         return vf2 ? j : i;
     }
     return -1;
 }
 
+/* posicionamento simples (tipo 1, formatos 1 e 2) */
+static long gpos_single(sh_t *s, long so, long i) {
+    unsigned fmt = R16(so), vf = R16(so + 4);
+    long c = cov_at(s->t, s->n, so + R16(so + 2), s->g[i]);
+    if (c < 0) return -1;
+    if (fmt == 1) vr_apply(s, so + 6, vf, i);
+    else if (fmt == 2) { if (c >= (long)R16(so + 6)) return -1; vr_apply(s, so + 8 + c * 2 * popc(vf & 0xFF), vf, i); }
+    else return -1;
+    return i;
+}
+/* âncora (formatos 1 a 3; o ponto de contorno e as tabelas de dispositivo não entram) */
+static int anchor(const sh_t *s, long a, int *x, int *y) {
+    unsigned fmt = R16(a);
+    if (a <= 0 || fmt < 1 || fmt > 3) return 0;
+    *x = (int)(short)R16(a + 2);
+    *y = (int)(short)R16(a + 4);
+    return 1;
+}
+static int is_mark(const sh_t *s, unsigned g) { return g != CTS_DELETED && gdef_class(s, g) == 3; }
+/* marca em i presa ao glifo j: ancora a da base (bx, by) e a da marca (MarkArray, registro c) */
+static long attach(sh_t *s, long i, long j, long markarr, long c, int bx, int by) {
+    if (c >= (long)R16(markarr)) return -1;
+    int mx, my;
+    if (!anchor(s, markarr + R16(markarr + 2 + 4 * c + 2), &mx, &my)) return -1;
+    s->ox[i] = bx - mx;
+    s->oy[i] = by - my;
+    s->att[i] = j;
+    return i;
+}
+/* marca-base (4), marca-ligadura (5) e marca-marca (6), formato 1. A base é o glifo anterior que não é marca (no 4 e
+ * no 5) ou a marca imediatamente anterior pelas regras da lookup (no 6). Na ligadura a marca vai no último componente
+ * (o mOS não guarda de qual componente a marca veio). */
+static long gpos_mark(sh_t *s, unsigned type, long so, unsigned flag, long mfs, long i) {
+    if (!s->ox || !s->oy || !s->att || R16(so) != 1) return -1;
+    long mc = cov_at(s->t, s->n, so + R16(so + 2), s->g[i]);
+    if (mc < 0) return -1;
+    unsigned ncls = R16(so + 6);
+    long markarr = so + R16(so + 8), barr = so + R16(so + 10), j;
+    if (type == 6) {
+        j = prev_pos(s, flag, mfs, i);
+        if (j < 0 || !is_mark(s, s->g[j])) return -1;
+    } else {
+        for (j = i - 1; j >= 0 && (s->g[j] == CTS_DELETED || is_mark(s, s->g[j])); j--) {}
+        if (j < 0) return -1;
+    }
+    long bc = cov_at(s->t, s->n, so + R16(so + 4), s->g[j]);
+    if (bc < 0) return -1;
+    unsigned cls = R16(markarr + 2 + 4 * mc);
+    if (cls >= ncls) return -1;
+    long a;
+    if (type == 5) {
+        if (bc >= (long)R16(barr)) return -1;
+        long la = barr + R16(barr + 2 + 2 * bc);
+        unsigned comps = R16(la);
+        if (!comps) return -1;
+        long rec = la + 2 + (long)(comps - 1) * 2 * ncls + 2 * cls;
+        a = R16(rec) ? la + R16(rec) : 0;
+    } else {
+        if (bc >= (long)R16(barr)) return -1;
+        long rec = barr + 2 + (bc * ncls + cls) * 2;
+        a = R16(rec) ? barr + R16(rec) : 0;
+    }
+    int bx, by;
+    if (!anchor(s, a, &bx, &by)) return -1;
+    return attach(s, i, j, markarr, mc, bx, by);
+}
 static long apply_sub(sh_t *s, unsigned type, long so, unsigned flag, long mfs, long i, int depth) {
     if (!s->gpos) {
         switch (type) {
         case 1: return gsub_single(s, so, i);
+        case 2: return gsub_multiple(s, so, i);
         case 4: return gsub_liga(s, so, flag, mfs, i);
         case 5: return ctx_sub(s, 0, so, flag, mfs, i, depth);
         case 6: return ctx_sub(s, 1, so, flag, mfs, i, depth);
@@ -322,7 +419,9 @@ static long apply_sub(sh_t *s, unsigned type, long so, unsigned flag, long mfs, 
         }
     } else {
         switch (type) {
+        case 1: return gpos_single(s, so, i);
         case 2: return gpos_pair(s, so, flag, mfs, i);
+        case 4: case 5: case 6: return gpos_mark(s, type, so, flag, mfs, i);
         case 7: return ctx_sub(s, 0, so, flag, mfs, i, depth);
         case 8: return ctx_sub(s, 1, so, flag, mfs, i, depth);
         case 9: if (R16(so) == 1 && R16(so + 2) != 9) return apply_sub(s, R16(so + 2), so + (long)r32(s->t, s->n, so + 4), flag, mfs, i, depth);
@@ -349,14 +448,22 @@ static long collect(const sh_t *s, unsigned script, const unsigned *feats, int n
         if (fi >= nfeat) continue;
         long fr = fl + 2 + 6 * (long)fi;
         unsigned tag = r32(s->t, s->n, fr);
-        int on = q < 0;
-        for (int f = 0; f < nf && !on; f++) on = feats[f] == tag;
-        if (!on) continue;
+        u8 bit = 0;
+        if (q < 0) bit = CTS_ALL;
+        for (int f = 0; f < nf && !bit; f++) if (feats[f] == tag) bit = CTS_ALL;
+        /* formas posicionais: só valem com a análise de junção (s->mk) e só nos glifos da forma */
+        if (!bit && s->mk) {
+            if (tag == CTS_TAG('i', 's', 'o', 'l')) bit = 1u << (CTS_FORM_ISOL - 1);
+            else if (tag == CTS_TAG('f', 'i', 'n', 'a')) bit = 1u << (CTS_FORM_FINA - 1);
+            else if (tag == CTS_TAG('m', 'e', 'd', 'i')) bit = 1u << (CTS_FORM_MEDI - 1);
+            else if (tag == CTS_TAG('i', 'n', 'i', 't')) bit = 1u << (CTS_FORM_INIT - 1);
+        }
+        if (!bit) continue;
         long fo = fl + R16(fr + 4);
         unsigned nl = R16(fo + 2);
         for (unsigned j = 0; j < nl; j++) {
             unsigned li = R16(fo + 4 + 2 * (long)j);
-            if ((long)li < nlook && !mark[li]) { mark[li] = 1; got++; }
+            if ((long)li < nlook) { if (!mark[li]) got++; mark[li] |= bit; }
         }
     }
     return got;
@@ -376,9 +483,10 @@ static long run_lookups(sh_t *s, unsigned script, const unsigned *feats, int nf)
         if (!lo) continue;
         unsigned type = R16(lo), flag = R16(lo + 2), sc = R16(lo + 4);
         long mfs = (flag & 0x10) ? (long)R16(lo + 6 + 2 * (long)sc) : -1;
+        u8 m = mark[li];
         for (long i = 0; i < s->len;) {
             long r = -1;
-            if (!skipped(s, flag, mfs, s->g[i]))
+            if (!skipped(s, flag, mfs, s->g[i]) && ((m & CTS_ALL) || (s->mk && s->mk[i] && (m & (1u << (s->mk[i] - 1))))))
                 for (unsigned k = 0; k < sc && r < 0; k++) r = apply_sub(s, type, lo + R16(lo + 6 + 2 * (long)k), flag, mfs, i, 0);
             i = r >= i ? r + 1 : i + 1;
         }
@@ -392,7 +500,7 @@ long cts_substitute(const cts_font_t *f, unsigned script, const unsigned *feats,
     u16 *orig = malloc((size_t)n * sizeof *orig);
     if (!orig) return 0;
     for (long i = 0; i < n; i++) orig[i] = g[i];
-    sh_t s = {f->gsub, f->ngsub, f->gdef, f->ngdef, 0, g, n, 0, 0};
+    sh_t s = {f->gsub, f->ngsub, f->gdef, f->ngdef, 0, g, n, 0, 0, n, 0, 0, 0, 0, 0};
     run_lookups(&s, script, feats, nfeats);
     long ch = 0;
     for (long i = 0; i < n; i++) ch += orig[i] != g[i];
@@ -444,7 +552,7 @@ int cts_kern(const cts_font_t *f, unsigned script, const unsigned short *g, long
         int *before = malloc((size_t)n * sizeof *before);
         if (before) {
             for (long i = 0; i < n; i++) before[i] = dx[i];
-            sh_t s = {f->gpos, f->ngpos, f->gdef, f->ngdef, 0, (u16 *)g, n, dx, 1};
+            sh_t s = {f->gpos, f->ngpos, f->gdef, f->ngdef, 0, (u16 *)g, n, dx, 1, n, 0, 0, 0, 0, 0};
             long got = run_lookups(&s, script, kf, 1);
             int any = 0;
             for (long i = 0; i < n; i++) any |= before[i] != dx[i];
@@ -473,4 +581,166 @@ int cts_line(const cts_font_t *f, unsigned script, int liga, unsigned short *g, 
         }
     }
     return ch;
+}
+
+/* ---------------------------------------------------------------- junção do árabe (Unicode, capítulo 9.2)
+ * Joining_Type por faixa: U não junta, R junta com o anterior, D com os dois lados, C causa junção (tatweel, ZWJ),
+ * T transparente (marcas e formatação). Fora das faixas: as marcas combinantes comuns são T, o resto é U. Tabela
+ * escrita a partir do ArabicShaping.txt e conferida no host contra o CoreText do macOS em todos os caracteres que a
+ * Noto Sans Arabic cobre (tools/ct_shape_host.c). */
+enum { JT_U, JT_R, JT_D, JT_C, JT_T, JT_L };
+static const struct { unsigned short a, b; unsigned char t; } jt_tab[] = {
+    {0x0600, 0x0605, JT_U}, {0x0610, 0x061A, JT_T}, {0x061C, 0x061C, JT_T}, {0x0620, 0x0620, JT_D}, {0x0621, 0x0621, JT_U},
+    {0x0622, 0x0625, JT_R}, {0x0626, 0x0626, JT_D}, {0x0627, 0x0627, JT_R}, {0x0628, 0x0628, JT_D}, {0x0629, 0x0629, JT_R},
+    {0x062A, 0x062E, JT_D}, {0x062F, 0x0632, JT_R}, {0x0633, 0x063F, JT_D}, {0x0640, 0x0640, JT_C}, {0x0641, 0x0647, JT_D},
+    {0x0648, 0x0648, JT_R}, {0x0649, 0x064A, JT_D}, {0x064B, 0x065F, JT_T}, {0x066E, 0x066F, JT_D}, {0x0670, 0x0670, JT_T},
+    {0x0671, 0x0673, JT_R}, {0x0674, 0x0674, JT_U}, {0x0675, 0x0677, JT_R}, {0x0678, 0x0687, JT_D}, {0x0688, 0x0699, JT_R},
+    {0x069A, 0x06BF, JT_D}, {0x06C0, 0x06C0, JT_R}, {0x06C1, 0x06C2, JT_D}, {0x06C3, 0x06CB, JT_R}, {0x06CC, 0x06CC, JT_D},
+    {0x06CD, 0x06CD, JT_R}, {0x06CE, 0x06CE, JT_D}, {0x06CF, 0x06CF, JT_R}, {0x06D0, 0x06D1, JT_D}, {0x06D2, 0x06D3, JT_R},
+    {0x06D5, 0x06D5, JT_R}, {0x06D6, 0x06DC, JT_T}, {0x06DD, 0x06DD, JT_U}, {0x06DF, 0x06E4, JT_T}, {0x06E7, 0x06E8, JT_T},
+    {0x06EA, 0x06ED, JT_T}, {0x06EE, 0x06EF, JT_R}, {0x06FA, 0x06FC, JT_D}, {0x06FF, 0x06FF, JT_D},
+    {0x0710, 0x0710, JT_R}, {0x0711, 0x0711, JT_T}, {0x0712, 0x0714, JT_D}, {0x0715, 0x0719, JT_R}, {0x071A, 0x071D, JT_D},
+    {0x071E, 0x071E, JT_R}, {0x071F, 0x0727, JT_D}, {0x0728, 0x0728, JT_R}, {0x0729, 0x0729, JT_D}, {0x072A, 0x072A, JT_R},
+    {0x072B, 0x072B, JT_D}, {0x072C, 0x072C, JT_R}, {0x072D, 0x072E, JT_D}, {0x072F, 0x072F, JT_R}, {0x0730, 0x074A, JT_T},
+    {0x074D, 0x074D, JT_R}, {0x074E, 0x0758, JT_D}, {0x0759, 0x075B, JT_R}, {0x075C, 0x076A, JT_D}, {0x076B, 0x076C, JT_R},
+    {0x076D, 0x0770, JT_D}, {0x0771, 0x0771, JT_R}, {0x0772, 0x0772, JT_D}, {0x0773, 0x0774, JT_R}, {0x0775, 0x0777, JT_D},
+    {0x0778, 0x0779, JT_R}, {0x077A, 0x077F, JT_D}, {0x07CA, 0x07EA, JT_D}, {0x07EB, 0x07F3, JT_T}, {0x07FA, 0x07FA, JT_C},
+    {0x07FD, 0x07FD, JT_T}, {0x0860, 0x0860, JT_D}, {0x0861, 0x0861, JT_U}, {0x0862, 0x0865, JT_D}, {0x0866, 0x0866, JT_U},
+    {0x0867, 0x0867, JT_R}, {0x0868, 0x0868, JT_D}, {0x0869, 0x086A, JT_R}, {0x0870, 0x0882, JT_R}, {0x0883, 0x0885, JT_C},
+    {0x0886, 0x0886, JT_D}, {0x0889, 0x088D, JT_D}, {0x088E, 0x088E, JT_R}, {0x0890, 0x0891, JT_U}, {0x0897, 0x089F, JT_T},
+    {0x08A0, 0x08A9, JT_D}, {0x08AA, 0x08AC, JT_R}, {0x08AD, 0x08AD, JT_U}, {0x08AE, 0x08AE, JT_R}, {0x08AF, 0x08B0, JT_D},
+    {0x08B1, 0x08B2, JT_R}, {0x08B3, 0x08B8, JT_D}, {0x08B9, 0x08B9, JT_R}, {0x08BA, 0x08C8, JT_D}, {0x08CA, 0x08E1, JT_T},
+    {0x08E2, 0x08E2, JT_U}, {0x08E3, 0x08FF, JT_T}, {0x1885, 0x1886, JT_T}, {0x200B, 0x200B, JT_T}, {0x200C, 0x200C, JT_U},
+    {0x200D, 0x200D, JT_C}, {0x200E, 0x200F, JT_T}, {0x202A, 0x202E, JT_T}, {0x2060, 0x2064, JT_T}, {0xFE00, 0xFE0F, JT_T},
+    {0xFE20, 0xFE2F, JT_T}, {0xFEFF, 0xFEFF, JT_T},
+};
+static int jtype(unsigned c) {
+    if ((c >= 0x0300 && c < 0x0370) || (c >= 0x1AB0 && c < 0x1B00) || (c >= 0x1DC0 && c < 0x1E00) || (c >= 0x20D0 && c < 0x2100))
+        return JT_T;
+    if (c >= 0x10000 || c < 0x0600) return JT_U;
+    long lo = 0, hi = (long)(sizeof jt_tab / sizeof jt_tab[0]) - 1;
+    while (lo <= hi) {
+        long m = (lo + hi) / 2;
+        if (c < jt_tab[m].a) hi = m - 1;
+        else if (c > jt_tab[m].b) lo = m + 1;
+        else return jt_tab[m].t;
+    }
+    return JT_U;
+}
+void cts_join(const unsigned *cp, long n, unsigned char *form) {
+    long prev = -1;                          /* último caractere não transparente que pode juntar com o seguinte */
+    for (long i = 0; i < n; i++) {
+        int t = jtype(cp[i]);
+        form[i] = CTS_FORM_NONE;
+        if (t == JT_T) continue;
+        int joins_prev = (t == JT_R || t == JT_D || t == JT_C) && prev >= 0;
+        if (joins_prev) {
+            /* o anterior passa a juntar com o seguinte: isol vira init, fina vira medi */
+            if (form[prev] == CTS_FORM_ISOL) form[prev] = CTS_FORM_INIT;
+            else if (form[prev] == CTS_FORM_FINA) form[prev] = CTS_FORM_MEDI;
+        }
+        if (t == JT_R || t == JT_D || t == JT_C || t == JT_L) form[i] = joins_prev ? CTS_FORM_FINA : CTS_FORM_ISOL;
+        prev = (t == JT_D || t == JT_C || t == JT_L) ? i : -1;
+    }
+}
+
+/* ---------------------------------------------------------------- shaping completo (cts_shape) */
+static int hadv(const unsigned char *hmtx, long nhmtx, unsigned nhm, unsigned g) {
+    if (!hmtx || !nhm) return 0;
+    long o = 4L * (g < nhm ? g : nhm - 1);
+    return o + 2 <= nhmtx ? (int)(hmtx[o] << 8 | hmtx[o + 1]) : 0;
+}
+long cts_shape(const cts_font_t *f, unsigned script, int liga, int join, int rtl, const unsigned *cp,
+               const unsigned char *kern_off, const unsigned char *hmtx, long nhmtx, unsigned nhm, cts_buf_t *b) {
+    static const unsigned gsubf[] = {CTS_TAG('c', 'c', 'm', 'p'), CTS_TAG('l', 'o', 'c', 'l'), CTS_TAG('r', 'l', 'i', 'g'),
+                                     CTS_TAG('c', 'a', 'l', 't'), CTS_TAG('r', 'c', 'l', 't'), CTS_TAG('m', 's', 'e', 't'),
+                                     CTS_TAG('l', 'i', 'g', 'a'), CTS_TAG('c', 'l', 'i', 'g'), CTS_TAG('d', 'l', 'i', 'g')};
+    static const unsigned gposf[] = {CTS_TAG('k', 'e', 'r', 'n'), CTS_TAG('m', 'a', 'r', 'k'), CTS_TAG('m', 'k', 'm', 'k'),
+                                     CTS_TAG('d', 'i', 's', 't'), CTS_TAG('a', 'b', 'v', 'm'), CTS_TAG('b', 'l', 'w', 'm')};
+    if (!b || !b->g || !b->cl || !b->adv || !b->ox || !b->oy || b->n <= 0 || b->cap < b->n) return b ? b->n : 0;
+    long n0 = b->n, cap = b->cap;
+    u8 *mk = calloc((size_t)cap, 1);
+    long *att = malloc((size_t)cap * sizeof *att);
+    if (!mk || !att) { free(mk); free(att); return -1; }
+    if (join && cp) {
+        u8 *fm = malloc((size_t)n0);
+        if (!fm) { free(mk); free(att); return -1; }
+        cts_join(cp, n0, fm);
+        for (long i = 0; i < n0; i++) mk[i] = fm[b->cl[i] >= 0 && b->cl[i] < n0 ? b->cl[i] : i];
+        free(fm);
+    }
+    /* GSUB */
+    if (f && f->gsub) {
+        /* mk anda junto com os glifos mesmo sem junção (fica zerado: as formas posicionais não se aplicam) */
+        sh_t s = {f->gsub, f->ngsub, f->gdef, f->ngdef, 0, b->g, b->n, 0, 0, cap, b->cl, mk, 0, 0, 0};
+        int nf = liga <= 0 ? 6 : liga == 1 ? 8 : 9;
+        run_lookups(&s, script, gsubf, nf);
+        b->n = s.len;
+    }
+    /* avanços do hmtx; as marcas (classe 3 do GDEF) ficam com avanço zero */
+    sh_t q = {f ? f->gpos : 0, f ? f->ngpos : 0, f ? f->gdef : 0, f ? f->ngdef : 0, 0, b->g, b->n, b->adv, 1, cap, b->cl, 0, b->ox, b->oy, att};
+    for (long i = 0; i < b->n; i++) {
+        b->ox[i] = b->oy[i] = 0;
+        att[i] = -1;
+        b->adv[i] = b->g[i] == CTS_DELETED ? 0 : hadv(hmtx, nhmtx, nhm, b->g[i]);
+        if (b->g[i] != CTS_DELETED && is_mark(&q, b->g[i])) b->adv[i] = 0;
+    }
+    /* GPOS (o kerning entra por cima dos avanços; kern_off desliga o kerning dos pares marcados) */
+    if (f && f->gpos) {
+        int *before = malloc((size_t)b->n * sizeof *before);
+        if (before) for (long i = 0; i < b->n; i++) before[i] = b->adv[i];
+        run_lookups(&q, script, gposf, 6);
+        if (before && kern_off)
+            for (long i = 0; i < b->n; i++) {
+                if (b->adv[i] == before[i]) continue;
+                long c = b->cl[i];
+                long j = i + 1;
+                while (j < b->n && (b->g[j] == CTS_DELETED || b->cl[j] == c)) j++;
+                if ((c >= 0 && c < n0 && kern_off[c]) || (j < b->n && b->cl[j] >= 0 && b->cl[j] < n0 && kern_off[b->cl[j]]))
+                    b->adv[i] = before[i];
+            }
+        free(before);
+    } else if (f && f->kern) {
+        int *dx = calloc((size_t)b->n, sizeof *dx);
+        if (dx && kern_old(f, b->g, b->n, dx))
+            for (long i = 0; i < b->n; i++) {
+                long j = i + 1;
+                while (j < b->n && b->g[j] == CTS_DELETED) j++;
+                if (kern_off && ((b->cl[i] >= 0 && b->cl[i] < n0 && kern_off[b->cl[i]]) ||
+                                 (j < b->n && b->cl[j] >= 0 && b->cl[j] < n0 && kern_off[b->cl[j]]))) continue;
+                b->adv[i] += dx[i];
+            }
+        free(dx);
+    }
+    /* marcas: a posição da base mais os avanços entre a base e a marca (HarfBuzz, propagate_attachment_offsets) */
+    for (long i = 0; i < b->n; i++) {
+        long j = att[i];
+        if (j < 0 || j >= i) continue;
+        b->ox[i] += b->ox[j];
+        b->oy[i] += b->oy[j];
+        if (!rtl) for (long k = j; k < i; k++) b->ox[i] -= b->adv[k];
+        else for (long k = j + 1; k <= i; k++) b->ox[i] += b->adv[k];
+    }
+    /* invisíveis (Default_Ignorable_Code_Point mais usados): o glifo do espaço sem avanço */
+    if (cp)
+        for (long i = 0; i < b->n; i++) {
+            if (b->g[i] == CTS_DELETED || b->cl[i] < 0 || b->cl[i] >= n0) continue;
+            unsigned c = cp[b->cl[i]];
+            if (c == 0xAD || c == 0x34F || c == 0x61C || (c >= 0x180B && c <= 0x180F) || (c >= 0x200B && c <= 0x200F) ||
+                (c >= 0x202A && c <= 0x202E) || (c >= 0x2060 && c <= 0x206F) || (c >= 0xFE00 && c <= 0xFE0F) || c == 0xFEFF) {
+                if (b->space) b->g[i] = b->space;
+                b->adv[i] = 0;
+            }
+        }
+    /* tira os componentes absorvidos pelas ligaduras */
+    long k = 0;
+    for (long i = 0; i < b->n; i++) {
+        if (b->g[i] == CTS_DELETED) continue;
+        if (k != i) { b->g[k] = b->g[i]; b->cl[k] = b->cl[i]; b->adv[k] = b->adv[i]; b->ox[k] = b->ox[i]; b->oy[k] = b->oy[i]; }
+        k++;
+    }
+    b->n = k;
+    free(mk);
+    free(att);
+    return k;
 }
