@@ -13,7 +13,7 @@ oficiais `*.sonoma.bottle.tar.gz` (Intel). Este documento é o inventário (6 no
 | atualização | `git` (fetch do `Homebrew/brew` e do tap via API JSON) | Xcode CLT | **falta**. Com `HOMEBREW_NO_INSTALL_FROM_API` desligado, o git só é usado no `brew update` |
 | download | `curl` (`/usr/bin/curl`, HTTPS, redirects, ghcr.io com token anônimo) | sistema | **falta** binário. O kernel já tem TCP/DNS (`SYS_NET`) e há TLS em `build-tls` |
 | extração | `tar` + gzip (bottles), `unzip`, `xz` | sistema | **falta** |
-| relocação | `install_name_tool`, `codesign` (ad-hoc), `otool` | Xcode CLT | **falta**. O brew reescreve `@@HOMEBREW_PREFIX@@` nos Mach-O; dá para fazer em Ruby puro com `HOMEBREW_RELOCATE_BUILD_PREFIX`, mas `codesign` é chamado sempre |
+| relocação | `install_name_tool`, `codesign` (ad-hoc), `otool` | Xcode CLT | `codesign` ad-hoc: Mach-O de verdade desde 14 dez. 2026 (ver [Assinatura, Bom e ditto](#assinatura-bom-e-ditto-14-dez-2026)). `install_name_tool` e `otool`: **falta**. O brew reescreve `@@HOMEBREW_PREFIX@@` nos Mach-O; dá para fazer em Ruby puro com `HOMEBREW_RELOCATE_BUILD_PREFIX` |
 | sistema | `sw_vers`, `sysctl hw.*`, `/usr/bin/xcode-select`, `pkgutil` | sistema | **falta**. O brew lê a versão do macOS daqui para escolher o bottle |
 
 ## Lacunas do kernel e do libSystem
@@ -173,6 +173,31 @@ Faltam, na ordem em que o bash e o ruby tropeçam. Situação revista em 13 dez.
 7. **Ambiente de usuário**: `getpwuid` existe (`extra.c`), mas `getpwnam` devolve sempre o usuário 501.
 8. ~~**`sysctl`/`uname`**~~: o `tools/brew-shims/sysctl` e o `sw_vers` respondem como um macOS 14.7.6 Intel.
 
+### Assinatura, Bom e ditto (14 dez. 2026)
+
+O `codesign`, o `mkbom`, o `lsbom` e o `ditto` passaram a ser Mach-O de verdade em `userland/cli-macos` (o build os
+põe em `/usr/bin`). O `tools/stage-brew.ps1` não copia mais os shims de `tools/brew-shims` por cima deles; só o `sudo`
+continua shim.
+
+| Programa | Fonte | O que faz | Teste de host (macOS 27, o programa da Apple como oráculo) |
+|---|---|---|---|
+| `codesign` | `codesign.c` + `userland/pkg/machosign.c` | `-s -` ad-hoc (fino e universal; SHA-1 + SHA-256 em alvo antigo), `-f`, `-i`, `-o` (runtime, kill, hard, library...), `--entitlements` (XML e DER), `--preserve-metadata=`, `--remove-signature`, `-d` com `-v` a `-vvvv`, `-r-`, `--entitlements -`, `--verify` | `tools/codesign_test.sh`: assinatura **byte a byte igual** à da Apple. 444 ok, 0 falhas com 120 binários de `/usr/bin` e `/bin` sem assinatura; 204/0 com o corpus padrão de 40 |
+| `lsbom` | `lsbom.c` + `userland/pkg/bom.c` | `-s`, `-f`, `-d`, `-l`, `-b`, `-c`, `-m`, `-x`, `-p` (todos os campos), `--arch` | `tools/bom_test.sh`: saída igual à da Apple nos 57 recibos do sistema (`/var/db/receipts` e `/Library/Apple/System/Library/Receipts`), com 13 combinações de opções |
+| `mkbom` | `mkbom.c` + `userland/pkg/bom.c` | `mkbom [-s] pasta bom` e `mkbom [-s] -i lista bom`, com as mensagens de erro da Apple | `tools/bom_test.sh`: o `lsbom` da Apple lê o Bom do mOS com a mesma saída do Bom do `mkbom` da Apple (4 árvores, uma com 1.300 arquivos, com e sem `-s`); o `ditto --bom` da Apple copia com ele. Total do teste: 895 ok, 0 falhas |
+| `ditto` | `ditto.c` (inflate de `kernel/fs/inflate.c`) | cópia de pastas e arquivos (modo, datas, links; fora do root tira setuid/setgid/sticky, como no macOS), várias origens, `--bom`, `-c -k [--keepParent]` (zip deflate com o campo "UX" do ditto), `-x -k` (stored e deflate, zip64, pula o AppleDouble `._x` e o `__MACOSX`) | `tools/ditto_test.sh`: 28 ok, 0 falhas. Árvore de destino comparada por caminho, tipo, modo, tamanho, conteúdo, alvo do link e mtime |
+
+O que é stub ou falta:
+- `codesign`: só ad-hoc (`-s -`); outra identidade responde "no identity found". Não sela bundles (assinar um `.app`
+  dá "bundle format unrecognized"), não põe carimbo de tempo, e o `-d` de um Info.plist mostra `entries=?`.
+- `mkbom`: não grava a lista de fatias de um Mach-O universal (o `lsbom --arch` não acha a fatia num Bom do mOS), nem
+  links físicos (`HLIndex` vazio), nem tamanhos acima de 4 GiB (`Size64` vazio). As folhas da árvore B têm 400
+  entradas, e as da Apple têm de 255 a 457. Por isso o Bom não sai byte a byte igual, mas o `lsbom` o lê igual.
+- `ditto`: sem arquivos cpio (`-c`/`-x` sem `-k` saem com erro), sem recursos e atributos estendidos (`--rsrc`,
+  `--extattr`), sem `--arch` e sem compressão HFS. No zip o deflate usa só o Huffman fixo: o arquivo sai maior que o da
+  Apple, mas a Apple o lê. Um zip acima de 4 GiB na criação dá erro (sem zip64 na escrita).
+- **Nada disso rodou na VM.** Os quatro compilam com `zig cc -target x86_64-macos`, e todos os imports existem no
+  `build/libSystem.mos` (conferido com `nm -u`). O `brew install` com eles no lugar dos shims não foi repetido.
+
 ## Ordem de ataque
 
 1. **Medir**: baixar `portable-ruby`, o `bash` e os utilitários de um macOS Intel (ou os bottles `bash`, `coreutils`, `gnu-sed`,
@@ -182,7 +207,8 @@ Faltam, na ordem em que o bash e o ruby tropeçam. Situação revista em 13 dez.
 3. **bash**: rodar o `bash` Mach-O no harness até `bash -c 'echo $((1+1)); ls | wc -l'` passar. Depois coreutils/sed/grep/awk.
 4. **ruby**: `portable-ruby -e 'puts RUBY_VERSION; system("true"); File.symlink(...)'`, depois `require "openssl"`, `"socket"`.
 5. **rede**: `curl -L https://formulae.brew.sh/api/formula.jws.json` e um download de ghcr.io.
-6. **tar/xz/gzip** e o comando `codesign`/`install_name_tool` (stubs que reescrevem load commands, sem assinatura real).
+6. **tar/xz/gzip** e o comando `codesign`/`install_name_tool`. O `codesign` ad-hoc já é real (14 dez. 2026); o
+   `install_name_tool` falta.
 7. **`sw_vers`/`sysctl`/`xcode-select`** devolvendo macOS 14.x Intel com CLT "instalado".
 8. **Ponta a ponta**: instalar o brew em `/usr/local/Homebrew`, `brew --version`, `brew install hello`, `brew install wget`,
    `brew upgrade`, `brew uninstall`, `brew doctor` sem erros. Fórmulas a partir do código-fonte (que precisam de `clang`) ficam

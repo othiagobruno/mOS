@@ -120,6 +120,14 @@ O Installer da Apple roda JavaScript na Distribution. O mOS agora também roda, 
 `--pkgs[=regex]`, `--pkg-info`, `--pkg-info-plist`/`--export-plist`, `--files` (com `--only-files`/`--only-dirs`),
 `--forget`, `--expand`, `--payload-files`, `--check-signature`, `--file-info`, `--volume`.
 
+## lsbom e mkbom (14 dez. 2026)
+
+O `/usr/bin/lsbom` lê o `<id>.bom` que o `installer` grava no recibo (`lsbom -fls /var/db/receipts/<id>.bom`, o
+que os scripts de desinstalação usam), e o `/usr/bin/mkbom` cria um Bom de uma pasta ou de uma lista. O leitor e o
+gravador ficam em `userland/pkg/bom.c`, à parte do leitor do `pkgengine.c`. O teste de host `tools/bom_test.sh` usa
+o `lsbom` e o `mkbom` do macOS como oráculo: 895 ok, 0 falhas no macOS 27, com os 57 recibos do sistema. Os limites
+e o que não rodou na VM estão em [porte-brew.md](porte-brew.md#assinatura-bom-e-ditto-14-dez-2026).
+
 ## O que não faz
 
 - O JavaScript da Distribution tem os limites listados acima (sem classes, desestruturação e spread; regex por byte,
