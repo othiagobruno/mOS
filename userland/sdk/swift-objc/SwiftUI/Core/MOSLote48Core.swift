@@ -12,6 +12,7 @@
 public import Foundation
 public import CoreGraphics
 public import AppKit
+import ObjectiveC
 
 @available(macOS 26.0, *)
 extension EdgeInsets {
@@ -126,8 +127,8 @@ extension ImageRenderer {
     /// A imagem renderizada como UIImage, quando o processo carrega o UIKit do mOS; sem ele, nil.
     final public var uiImage: UIImage? { _uiImage }
     final public var _uiImage: UIImage? {
-        guard NSClassFromString("UIImage") != nil, let cg = cgImage else { return nil }
-        return UIImage.imageWithCGImage(Unmanaged.passUnretained(cg).toOpaque(), scale: scale, orientation: 0)
+        guard objc_lookUpClass("UIImage") != nil, let cg = cgImage else { return nil }
+        return UIImage(cgImage: Unmanaged.passUnretained(cg).toOpaque(), scale: scale, orientation: 0)
     }
 }
 
