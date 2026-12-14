@@ -133,7 +133,7 @@ class Mos:
             h = ((h ^ x) * 16777619) & 0xFFFFFFFF
         drop = os.path.join(self.dir, "drop.raw")
         if os.path.exists(drop) and 4096 + len(dados) <= os.path.getsize(drop):
-            seq = int(time.time() * 1000)
+            seq = int(time.time() * 1000) % 1000000000      # cabe no strtol de 32 bits do kernel
             with open(drop, "r+b") as f:
                 f.seek(4096)
                 f.write(dados)
@@ -435,7 +435,16 @@ def iniciar_vm(nome, img, apps, janela=False, smp=None, mem=None, vars_=None, lo
 # build/harness/snapshot/: desktop.qcow2 (sobre o mOS.img), vars.qcow2 (o estado salvo fica nele), apps.qcow2 (sobre o
 # disco de apps, se houver) e info.json. O savevm pede todos os discos graváveis em qcow2. Cada boot clona os três com
 # cp -c (APFS: cópia por referência, instantânea) e grava só na cópia dele.
-SNAP = os.path.join(BASE, "snapshot")
+# imagem e snapshot são de cada nome (frente): BASE/_img/<nome>/mOS.img e .../snapshot. Antes eram um par só em BASE,
+# e uma sessão trocava a imagem da outra no meio do teste.
+def img_de(nome):
+    return os.path.join(BASE, "_img", nome, "mOS.img")
+
+
+def snap_de(img):
+    return os.path.join(os.path.dirname(img), "snapshot")
+
+
 SNAP_TAG = "desktop"
 CLONES = ("desktop.qcow2", "vars.qcow2", "apps.qcow2")
 
@@ -463,17 +472,18 @@ def assinatura(img, apps):
 
 def snapshot_valido(img, apps):
     try:
-        info = json.load(open(os.path.join(SNAP, "info.json")))
+        info = json.load(open(os.path.join(snap_de(img), "info.json")))
     except (OSError, ValueError):
         return False
     return info.get("assinatura") == assinatura(img, apps) and all(
-        os.path.exists(os.path.join(SNAP, f)) for f in CLONES[:2])
+        os.path.exists(os.path.join(snap_de(img), f)) for f in CLONES[:2])
 
 
 def snapshot(a):
-    img = os.path.abspath(a.img or os.path.join(BASE, "mOS.img"))
+    img = os.path.abspath(a.img or img_de(a.nome))
+    SNAP = snap_de(img)
     if not os.path.exists(img):
-        die(f"snapshot: falta {img} (tools/mosctl.py preparar)")
+        die(f"snapshot: falta {img}: rode tools/build-rapido.sh --out build/frentes/{a.nome}")
     apps = apps_de(a)
     subprocess.run(["rm", "-rf", SNAP])
     os.makedirs(SNAP)
@@ -482,7 +492,7 @@ def snapshot(a):
     qemu_img("convert", "-O", "qcow2", edk2_vars(), vars_)
     if apps:
         qemu_img("create", "-q", "-f", "qcow2", "-b", apps, "-F", "raw", appsq)
-    nome = "_snapshot"
+    nome = f"_snap-{a.nome}"            # a VM do snapshot também é por nome: dois snapshots ao mesmo tempo
     a.smp, a.mem = a.smp or SMP, a.mem or MEM
     p, t0, log = iniciar_vm(nome, desk, appsq if apps else "", smp=a.smp, mem=a.mem, vars_=vars_, efemera=False)
     try:
@@ -524,9 +534,10 @@ def clonar(src, dst):
 
 def boot(a):
     soltar(a.nome)
-    img = os.path.abspath(a.img or os.path.join(BASE, "mOS.img"))
+    img = os.path.abspath(a.img or img_de(a.nome))
+    SNAP = snap_de(img)
     if not os.path.exists(img):
-        die(f"boot: falta {img} (tools/mosctl.py preparar)")
+        die(f"boot: falta {img}: rode tools/build-rapido.sh --out build/frentes/{a.nome} (ou mosctl.py --nome {a.nome} preparar --out <build>)")
     apps = apps_de(a)
     d = run_dir(a.nome)
     usar = not a.frio and snapshot_valido(img, apps)
@@ -800,6 +811,138 @@ def smoke_terceiros(mos, nome, o):
             "s": round(time.time() - t_ini, 1), "problemas": [i for i in res if i["resultado"] != "ok"], "apps": res}
 
 
+# ------------------------------------------------------------------ recarregar / vigiar (hot reload)
+def _args_recarregar(argv, prog):
+    p = argparse.ArgumentParser(prog=prog)
+    p.add_argument("--build", help="comando do host que recompila o que mudou (ex.: make -C userland/x)")
+    p.add_argument("--enviar", action="append", default=[], metavar="LOCAL:/CAMINHO",
+                   help="arquivo a mandar para a VM depois do build (repita para vários)")
+    p.add_argument("--app", help="exec, nome ou caminho do app a fechar e abrir de novo")
+    p.add_argument("--captura", help="PNG da janela nova")
+    p.add_argument("--timeout", type=float, default=30)
+    if prog == "vigiar":
+        p.add_argument("--fontes", action="append", default=[], metavar="CAMINHO",
+                       help="arquivo ou pasta a observar (repita); kernel/ muda o kernel: reinício a frio da VM")
+        p.add_argument("--intervalo", type=float, default=0.3)
+    return p.parse_args(argv)
+
+
+def recarregar(mos, nome, o, kernel=False):
+    """um ciclo de hot reload: build no host, envio dos arquivos (disco de troca), fecha e abre o app, captura.
+    kernel=True: o código mudou dentro do kernel (não há como trocar a quente): build-rapido e boot a frio (~10 s)"""
+    t, fase = time.time(), {}
+    est = os.path.join(run_dir(nome), "recarregar.json")
+    if o.build:
+        t0 = time.time()
+        r = subprocess.run(o.build, shell=True, cwd=ROOT, capture_output=True, text=True)
+        fase["build_s"] = round(time.time() - t0, 2)
+        if r.returncode:
+            return {"ok": False, "erro": "build falhou", "saida": (r.stdout + r.stderr)[-1500:], **fase}
+    if kernel:
+        t0 = time.time()
+        r = subprocess.run(["bash", os.path.join(ROOT, "tools", "build-rapido.sh"), "--out",
+                            os.path.join(ROOT, "build", "frentes", nome)],
+                           cwd=ROOT, capture_output=True, text=True, env={**os.environ, "MOS_HARNESS_NOME": nome})
+        fase["kernel_s"] = round(time.time() - t0, 2)
+        if r.returncode:
+            return {"ok": False, "erro": "kernel não compilou", "saida": (r.stdout + r.stderr)[-1500:], **fase}
+        t0 = time.time()
+        soltar(nome)
+        subprocess.run([sys.executable, os.path.abspath(__file__), "--nome", nome, "parar"], capture_output=True)
+        r = subprocess.run([sys.executable, os.path.abspath(__file__), "--nome", nome, "boot", "--frio"],
+                           capture_output=True, text=True)
+        fase["boot_s"] = round(time.time() - t0, 2)
+        if '"ok": true' not in r.stdout:
+            return {"ok": False, "erro": "boot falhou", "saida": r.stdout[-800:], **fase}
+        mos = mos_de(nome)
+    t0 = time.time()
+    for par in o.enviar:
+        local, _, remoto = par.rpartition(":")
+        r = mos.enviar(os.path.join(ROOT, local) if not os.path.isabs(local) else local, remoto)
+        if not r.get("ok"):
+            return {"ok": False, "erro": f"envio de {local}: {r.get('erro')}", **fase}
+    if o.enviar:
+        fase["envio_s"] = round(time.time() - t0, 2)
+    if o.app:
+        t0 = time.time()
+        try:
+            velhas = set(json.load(open(est)).get("janelas", []))
+        except (OSError, ValueError):
+            velhas = set()
+        js = mos.janelas()
+        fechar = [w for w in js if w["id"] in velhas or w["exec"] == o.app or w["app"] == o.app]
+        for w in fechar[:1]:
+            mos.cmd(f"sair {w['id']}")
+        fim = time.time() + 5
+        while time.time() < fim and any(w["id"] in {x["id"] for x in fechar} and not w.get("fechando")
+                                        for w in mos.janelas()):
+            time.sleep(0.05)
+        resto = [w for w in mos.janelas() if w["id"] in {x["id"] for x in fechar} and not w.get("fechando")]
+        if resto:
+            mos.cmd(f"forcar-sair {resto[0]['id']}")
+        antes = {w["id"] for w in mos.janelas()}
+        ab = mos.cmd(f"abrir {o.app}", timeout=max(o.timeout, 60))
+        if not ab.get("ok"):
+            return {"ok": False, "erro": ab.get("erro"), "alerta": ab.get("alerta"), **fase}
+        fim, w = time.time() + o.timeout, None
+        while time.time() < fim and not w:
+            w = next((j for j in mos.janelas() if j["id"] not in antes and not j.get("fechando")), None)
+            if not w:
+                time.sleep(0.05)
+        fase["app_s"] = round(time.time() - t0, 2)
+        if not w:
+            return {"ok": False, "erro": "o app não abriu janela", **fase}
+        json.dump({"janelas": [w["id"]]}, open(est, "w"))
+        fase.update(janela=w["id"], titulo=w["titulo"])
+        if o.captura:
+            mos.ocioso()
+            captura(nome, o.captura, w["id"], mos)
+            fase["captura"] = o.captura
+    return {"ok": True, "s": round(time.time() - t, 2), **fase}
+
+
+def vigiar(mos, nome, o):
+    """observa as fontes e roda um recarregar a cada mudança (uma linha JSON por ciclo, até Ctrl-C)"""
+    if not o.fontes:
+        die("vigiar: falta --fontes (arquivos ou pastas)")
+
+    def estado():
+        m = {}
+        for f in o.fontes:
+            f = f if os.path.isabs(f) else os.path.join(ROOT, f)
+            if os.path.isdir(f):
+                for dp, ds, fs in os.walk(f):
+                    ds[:] = [d for d in ds if not d.startswith(".")]
+                    for x in fs:
+                        if not x.startswith("."):
+                            q = os.path.join(dp, x)
+                            try:
+                                m[q] = os.stat(q).st_mtime_ns
+                            except OSError:
+                                pass
+            elif os.path.exists(f):
+                m[f] = os.stat(f).st_mtime_ns
+        return m
+    ant = estado()
+    print(json.dumps({"ok": True, "vigiando": len(ant), "arquivos": "Ctrl-C para parar"}, ensure_ascii=False),
+          flush=True)
+    kdir = os.path.join(ROOT, "kernel") + os.sep
+    try:
+        while True:
+            time.sleep(o.intervalo)
+            agora = estado()
+            mud = [f for f in agora if agora[f] != ant.get(f)] + [f for f in ant if f not in agora]
+            if not mud:
+                continue
+            time.sleep(0.15)                       # o editor costuma gravar em mais de um passo
+            ant = estado()
+            r = recarregar(mos_de(nome), nome, o, kernel=any(f.startswith(kdir) for f in mud))
+            r["mudou"] = [os.path.relpath(f, ROOT) for f in mud[:5]]
+            print(json.dumps(r, ensure_ascii=False), flush=True)
+    except KeyboardInterrupt:
+        return {"ok": True, "parado": True}
+
+
 # ------------------------------------------------------------------ passos (CLI e roteiro)
 def passo(mos, nome, argv):
     """um passo: comandos do próprio harness (esperar, captura, dormir) ou um comando do mOS, passado direto"""
@@ -832,6 +975,10 @@ def passo(mos, nome, argv):
         return {"ok": True}
     if c == "ocioso":
         return {"ok": mos.ocioso()}
+    if c == "recarregar":
+        return recarregar(mos, nome, _args_recarregar(argv[1:], "recarregar"))
+    if c == "vigiar":
+        return vigiar(mos, nome, _args_recarregar(argv[1:], "vigiar"))
     if c == "enviar":
         if len(argv) != 3:
             die("uso: enviar <arquivo do host> </caminho/na/vm>")
@@ -854,9 +1001,9 @@ def main():
     if c == "preparar":
         p = argparse.ArgumentParser(prog="preparar")
         p.add_argument("--out", default=os.path.join(ROOT, "build"))
-        p.add_argument("--img", default=os.path.join(BASE, "mOS.img"))
+        p.add_argument("--img")
         o = p.parse_args(argv[1:])
-        preparar(o.out, os.path.abspath(o.img))
+        preparar(o.out, os.path.abspath(o.img or img_de(nome)))
     elif c == "boot":
         p = argparse.ArgumentParser(prog="boot")
         p.add_argument("--img")
@@ -879,7 +1026,9 @@ def main():
         p.add_argument("--mem", type=int)
         p.add_argument("--calmo", type=float, default=6, help="segundos sem mudança nas janelas antes do savevm")
         p.add_argument("--timeout", type=float, default=180)
-        snapshot(p.parse_args(argv[1:]))
+        o = p.parse_args(argv[1:])
+        o.nome = nome
+        snapshot(o)
     elif c == "parar":
         parar(nome)
     elif c == "serial":

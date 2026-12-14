@@ -411,7 +411,13 @@ static void env_disco(char *q) {
     if (!d) { reply_err("env-disco: sem disco de troca (VM sem --drop?)"); return; }
     u64 s2, n; u32 h0;
     memcpy(&s2, cab + 8, 8); memcpy(&n, cab + 16, 8); memcpy(&h0, cab + 24, 4);
-    if (s2 != seq) { reply_err("env-disco: o disco tem outro envio (seq diferente)"); return; }
+    if (s2 != seq) {
+        char m[160];
+        snprintf(m, sizeof m, "env-disco: o disco tem outro envio (seq %llu, pedido %llu)", (unsigned long long)s2,
+                 (unsigned long long)seq);
+        reply_err(m);
+        return;
+    }
     if (4096 + n > d->size) { reply_err("env-disco: tamanho maior que o disco"); return; }
     u64 nb = (n + 4095) & ~4095ull;
     u8 *buf = kmalloc(nb ? nb : 4096);

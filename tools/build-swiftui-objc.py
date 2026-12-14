@@ -480,46 +480,6 @@ CORE_PATCHES = [
     ('Util/AccessibilityShims.swift', 'coder.decodeObject(of: NSAttributedString.self, forKey: "attributedValue")?.copy() as? NSAttributedString', 'nil'),
     ('Util/AccessibilityShims.swift', 'coder.encode(attributedLabel, forKey: "attributedLabel")', '_ = attributedLabel'),
     ('Util/AccessibilityShims.swift', 'coder.encode(attributedValue, forKey: "attributedValue")', '_ = attributedValue'),
-    # AXChartDescriptor: o protocolo AXChartDescriptorRepresentable usa a classe ObjC do Accessibility (nome mangled
-    # So17AXChartDescriptorC, como na Apple), não uma classe Swift do SwiftUI. O shim do upstream vira uma extensão dela
-    # com o init(dictionary:) e o dictionaryRepresentation() que o arquivamento do upstream usa (título e resumo).
-    ('Accessibility/AccessibilityChartDescriptor.swift', '#if false\npublic import Accessibility\n#endif', 'public import Accessibility'),
-    ('Util/AccessibilityShims.swift', """public final class AXChartDescriptor: NSObject {
-    private let dictionary: [AnyHashable: Any]
-
-    init(dictionary: [AnyHashable: Any]) {
-        self.dictionary = dictionary
-        super.init()
-    }
-
-    func dictionaryRepresentation() -> [AnyHashable: Any] {
-        dictionary
-    }
-}""", """extension Accessibility.AXChartDescriptor {
-    convenience init(dictionary: [AnyHashable: Any]) {
-        self.init(title: dictionary["title"] as? String, summary: dictionary["summary"] as? String,
-                  xAxis: AXCategoricalDataAxisDescriptor(title: "", categoryOrder: []), series: [])
-    }
-
-    func dictionaryRepresentation() -> [AnyHashable: Any] {
-        var d: [AnyHashable: Any] = [:]
-        if let title { d["title"] = title }
-        if let summary { d["summary"] = summary }
-        return d
-    }
-}"""),
-    ('Util/AccessibilityShims.swift', 'public import MOSFoundationExtras\n', 'public import MOSFoundationExtras\npublic import Accessibility\n'),
-    # AXCustomContent.Importance é o NS_ENUM AXCustomContentImportance do Accessibility (Accessibility_mos.h), como na
-    # Apple: os nomes que levam a importância saem __C.AXCustomContentImportance. A classe AXCustomContent continua a do
-    # shim (o libSystem não tem a classe ObjC com os métodos).
-    ('Util/AccessibilityShims.swift', """extension AXCustomContent {
-    public enum Importance: UInt, @unchecked Sendable {
-        case `default` = 0
-        case high = 1
-    }
-}""", """extension AXCustomContent {
-    public typealias Importance = AXCustomContentImportance
-}"""),
     ('Accessibility/AccessibilityValue.swift', ').map { $0 as NSNumber }', ').map { NSNumber(value: Double("\\($0)") ?? 0) }'),
     ('View/Image/GraphicsImage.swift', 'case ioSurface(IOSurfaceRef)', 'case ioSurface(IOSurface)'),
     ('Log/Logging.swift', '@usableFromInline\npackage enum Log {', 'public enum Log {'),
@@ -559,6 +519,53 @@ extension AttributeScopes.FoundationAttributes {
 ''', '// mOS: InlinePresentationIntent e o InlinePresentationIntentAttribute vêm do Foundation (Markdown.swift).\n'),
 ]
 
+
+# Remendos que dependem do módulo Accessibility (overlay Swift + módulo clang de userland/frameworks/Accessibility).
+# Só valem quando o Accessibility.swiftmodule desta arquitetura já existe em OV: num build completo o SwiftUI arm64 pode
+# compilar antes dele, e aí o Core fica com os shims do upstream (os nomes saem com SwiftUI.AXChartDescriptor).
+ACCESSIBILITY_PATCHES = [
+    # AXChartDescriptor: o protocolo AXChartDescriptorRepresentable usa a classe ObjC do Accessibility (nome mangled
+    # So17AXChartDescriptorC, como na Apple), não uma classe Swift do SwiftUI. O shim do upstream vira uma extensão dela
+    # com o init(dictionary:) e o dictionaryRepresentation() que o arquivamento do upstream usa (título e resumo).
+    ('Accessibility/AccessibilityChartDescriptor.swift', '#if false\npublic import Accessibility\n#endif', 'public import Accessibility'),
+    ('Util/AccessibilityShims.swift', """public final class AXChartDescriptor: NSObject {
+    private let dictionary: [AnyHashable: Any]
+
+    init(dictionary: [AnyHashable: Any]) {
+        self.dictionary = dictionary
+        super.init()
+    }
+
+    func dictionaryRepresentation() -> [AnyHashable: Any] {
+        dictionary
+    }
+}""", """extension Accessibility.AXChartDescriptor {
+    convenience init(dictionary: [AnyHashable: Any]) {
+        self.init()
+        title = dictionary["title"] as? String
+        summary = dictionary["summary"] as? String
+    }
+
+    func dictionaryRepresentation() -> [AnyHashable: Any] {
+        var d: [AnyHashable: Any] = [:]
+        if let title { d["title"] = title }
+        if let summary { d["summary"] = summary }
+        return d
+    }
+}"""),
+    ('Util/AccessibilityShims.swift', 'public import MOSFoundationExtras\n', 'public import MOSFoundationExtras\npublic import Accessibility\n'),
+    # AXCustomContent.Importance é o NS_ENUM AXCustomContentImportance do Accessibility (Accessibility_mos.h), como na
+    # Apple: os nomes que levam a importância saem __C.AXCustomContentImportance. A classe AXCustomContent continua a do
+    # shim (o libSystem não tem a classe ObjC com os métodos).
+    ('Util/AccessibilityShims.swift', """extension AXCustomContent {
+    public enum Importance: UInt, @unchecked Sendable {
+        case `default` = 0
+        case high = 1
+    }
+}""", """extension AXCustomContent {
+    public typealias Importance = AXCustomContentImportance
+}"""),
+]
 
 UI_PATCHES = [
     # no SDK o SceneBuilder é struct; enum muda o nome mangled (…12SceneBuilderO… em vez de …V…) e o
@@ -690,6 +697,8 @@ def stage_core():
     core = prepare_src('OpenSwiftUICore', OSUI + '/OpenSwiftUICore',
                        [mos + '/Replace/Sources/OpenSwiftUICore', os.path.join(NSDK, 'overlay', 'OpenSwiftUICore'), os.path.join(MINE, 'Replace', 'OpenSwiftUICore')])
     apply_patches(core, CORE_PATCHES)
+    if os.path.exists(os.path.join(OV, 'Accessibility.swiftmodule')):
+        apply_patches(core, ACCESSIBILITY_PATCHES)
     for p in swift_files(core):
         t = open(p).read()
         if '#isolation' in t:

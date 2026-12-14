@@ -32,6 +32,8 @@ struct fatfs {
     u32 fat_bytes, nfats;
     u32 root, nclus;             /* clusters válidos: 2 .. nclus+1; FAT12/16: root = 0 (região fixa) */
     u32 fsinfo_sec, hint;
+    u32 freec;                   /* clusters livres, exato quando freec_ok (contado uma vez e mantido por fat_set) */
+    bool freec_ok;
     int type;                    /* 12, 16 ou 32 */
     u64 root_off;                /* FAT12/16: deslocamento e tamanho da raiz fixa */
     u32 root_bytes;
@@ -113,6 +115,11 @@ static u32 fat_get(fatfs_t *fs, u32 c) {
 static bool fat_set(fatfs_t *fs, u32 c, u32 v) {
     if (c < 2 || c > fs->nclus + 1) return false;
     memset(fs->seek, 0, sizeof fs->seek);
+    if (fs->freec_ok) {                     /* contagem do FSInfo: livre -> usado e usado -> livre */
+        bool was_free = fat_get(fs, c) == 0, now_free = (v & FAT_MASK) == 0;
+        if (was_free && !now_free && fs->freec) fs->freec--;
+        else if (!was_free && now_free) fs->freec++;
+    }
     if (fs->type == 32) {
         u32 blk = c * 4 / FBLK;
         u8 *b = fat_block(fs, blk);
@@ -602,11 +609,18 @@ bool fat_sync(fatfs_t *fs) {
             ok &= blk_write(fs->dev, fs->fat_off + (u64)f * fs->fat_bytes + off, fs->cache[s].data, n);
         fs->cache[s].dirty = false;
     }
-    if (fs->fsinfo_sec) {                 /* contagem livre = desconhecida, dica do próximo livre */
+    if (fs->fsinfo_sec) {                 /* contagem livre exata (o fsck_msdos e o chkdsk conferem) e dica do próximo livre */
+        if (!fs->freec_ok) {              /* 1ª gravação da montagem: conta a FAT atual uma vez */
+            u32 n = 0;
+            for (u32 c = 2; c < fs->nclus + 2; c++) if (fat_get(fs, c) == 0) n++;
+            fs->freec = n;
+            fs->freec_ok = true;
+        }
         u8 *s = kmalloc(fs->bps);
         if (s && blk_read(fs->dev, (u64)fs->fsinfo_sec * fs->bps, s, fs->bps) &&
-            le32(s) == 0x41615252 && le32(s + 484) == 0x61417272) {
-            memset(s + 488, 0xFF, 4);
+            le32(s) == 0x41615252 && le32(s + 484) == 0x61417272 && le32(s + 508) == 0xAA550000) {
+            u32 fc = fs->freec;
+            s[488] = (u8)fc; s[489] = (u8)(fc >> 8); s[490] = (u8)(fc >> 16); s[491] = (u8)(fc >> 24);
             s[492] = (u8)fs->hint; s[493] = (u8)(fs->hint >> 8); s[494] = (u8)(fs->hint >> 16); s[495] = (u8)(fs->hint >> 24);
             ok &= blk_write(fs->dev, (u64)fs->fsinfo_sec * fs->bps, s, fs->bps);
         }
@@ -1200,8 +1214,13 @@ bool fat_space(fatfs_t *fs, u64 *total, u64 *freeb) {
     if (!fs) return false;
     if (total) *total = (u64)fs->nclus * fs->clus;
     if (!freeb) return true;
+    if (fs->freec_ok) { *freeb = (u64)fs->freec * fs->clus; return true; }
+#ifdef MOS_HOST_TEST
+    u64 now = 0;   /* no host (Mach-O não aceita símbolo fraco indefinido): sem cache, recontado a cada chamada */
+#else
     extern u64 timer_ticks(void) __attribute__((weak));
     u64 now = timer_ticks ? timer_ticks() : 0;
+#endif
     if (last_fs != fs || !last_ms || now - last_ms > 5000) {
         u64 n = 0;
         for (u32 c = 2; c < fs->nclus + 2; c++) if (fat_get(fs, c) == 0) n++;

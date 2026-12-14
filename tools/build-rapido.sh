@@ -50,6 +50,9 @@ cp "$OUT/BOOTX64.EFI" "$OUT/esp/EFI/BOOT/BOOTX64.EFI"
 echo "kernel: $(( $(date +%s) - t0 )) s"
 
 if [ "$IMAGEM" = 1 ]; then
-    python3 "$ROOT/tools/mosctl.py" preparar --out "$OUT"
+    # a imagem é do nome (frente): MOS_HARNESS_NOME, ou o nome da pasta do --out; o boot usa o mesmo nome
+    NOME=${MOS_HARNESS_NOME:-$(basename "$OUT")}
+    python3 "$ROOT/tools/mosctl.py" --nome "$NOME" preparar --out "$OUT"
+    echo "build-rapido: agora tools/mosctl.py --nome $NOME snapshot (uma vez por kernel novo) e --nome $NOME boot"
 fi
 echo "build-rapido: pronto em $(( $(date +%s) - t0 )) s ($OUT)"

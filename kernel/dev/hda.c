@@ -24,6 +24,15 @@
  * é mantida em silêncio, então se o laço principal travar o DMA toca
  * silêncio em vez de repetir áudio velho.
  *
+ * Jacks (como o macOS): os pinos de conector com detecção de presença são
+ * consultados a cada JACK_POLL_MS no hda_service (sem interrupções, então
+ * sem respostas não solicitadas). Fone presente desliga os alto-falantes e a
+ * saída de linha; saída de linha presente desliga os alto-falantes. A troca
+ * só acontece com a mesma leitura em duas consultas seguidas. A entrada faz o
+ * mesmo: um microfone plugado num jack passa na frente do interno e volta
+ * para ele quando sai, no mesmo stream de captura. hda_output_port() diz qual
+ * saída está tocando; o sound.c guarda um volume por saída.
+ *
  * Todas as esperas de hardware têm tempo limite: sem dispositivo (ou com um
  * dispositivo que não responde) o boot simplesmente segue sem áudio.
  */
@@ -90,6 +99,7 @@ void hdmi_audio_set_mute(bool mute);
 #define V_SET_EAPD     0x70C
 #define V_GET_CFGDEF   0xF1C
 #define V_GET_SENSE    0xF09
+#define V_EXEC_SENSE   0x709
 #define V4_SET_FMT     0x2
 #define V4_SET_AMP     0x3
 /* parâmetros */
@@ -123,6 +133,9 @@ enum { WT_OUT = 0, WT_IN, WT_MIX, WT_SEL, WT_PIN, WT_POWER, WT_KNOB, WT_BEEP, WT
 #define FMT_48K_16_2   0x0011             /* base 48 kHz, 16 bits, 2 canais */
 #define FMT_48K_16_1   0x0010             /* o mesmo, 1 canal */
 
+#define JACK_POLL_MS 250                  /* consulta dos jacks */
+#define MAX_IN_CAND  8
+
 #define MAX_NID   128
 #define MAX_CONN  16
 #define MAX_DACS  4
@@ -153,6 +166,13 @@ static struct {
     int           ndacs;
     u8            outpins[8];
     int           noutpins;
+    /* jacks de saída: tipo do pino, controle quando ligado, presença confirmada e a última leitura */
+    u8            out_dev[8], out_ctl[8];
+    bool          out_jack[8], out_on[8], out_here[8], out_raw[8];
+    int           port;
+    bool          jack_out, jack_in, jack_off;
+    u64           jack_last;
+    int           jack_fail;
     u8            on_play[MAX_NID];       /* widgets do caminho de saída: a captura não os mexe */
     /* stream de entrada */
     u32           in_sd;
@@ -161,6 +181,8 @@ static struct {
     u32           in_rpos, in_first;
     bool          in_running, in_saw, in_mono;
     const char   *in_name;
+    u8            in_pin, in_adc, in_cand[MAX_IN_CAND], in_next;
+    int           in_ncand;
     /* stream */
     u32           sd;
     i16          *ring;

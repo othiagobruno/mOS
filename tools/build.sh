@@ -38,6 +38,21 @@ mkdir -p "$OUT/host-tmp"
 # libc++ (build-libcxx.sh) também no --out: três builds ao mesmo tempo corrompiam os .o de build/libcxx
 export MOS_LIBCXX_BUILD="${MOS_LIBCXX_BUILD:-$OUT}"
 HT_TMP=$(cd "$OUT/host-tmp" && pwd)   # absoluto: alguns testes rodam com outro diretório corrente
+# Os scripts de tools/ rodam de uma cópia tirada agora, como o próprio build.sh. O bash lê o script aos poucos: um
+# commit no build-libswift-real.sh no meio de um build fez a parte x86_64 ler metade de cada versão ("erro de
+# sintaxe") e sair stub. Na cópia, a raiz do repositório vem de MOS_RAIZ (não da pasta da cópia) e as chamadas
+# entre scripts vão para MOS_TOOLS, a própria cópia. Os .c e .h de tools/ continuam lidos do repositório.
+MOS_TOOLS="$OUT/tools-copia"
+rm -rf "$MOS_TOOLS.novo"
+cp -a "$ROOT/tools" "$MOS_TOOLS.novo"
+find "$MOS_TOOLS.novo" -type f \( -name '*.sh' -o -name '*.py' \) -print0 | xargs -0 perl -pi -e '
+    s{"\$\(dirname "\$0"\)/\.\."}{"\${MOS_RAIZ:-\$(dirname "\$0")/..}"}g;
+    s{os\.path\.dirname\(os\.path\.dirname\(os\.path\.abspath\(__file__\)\)\)}{(os.environ.get("MOS_RAIZ") or os.path.dirname(os.path.dirname(os.path.abspath(__file__))))}g;
+    s{\$\{?(?:ROOT|root)\}?/tools/([A-Za-z0-9_.-]+\.(?:sh|py))\b}{\$MOS_TOOLS/$1}g;
+'
+rm -rf "$MOS_TOOLS"
+mv "$MOS_TOOLS.novo" "$MOS_TOOLS"
+export MOS_RAIZ="$ROOT" MOS_TOOLS
 
 mkdir -p "$OUT"
 cd "$ROOT"
@@ -412,7 +427,7 @@ fi
 
 echo "==> libc++ (LLVM, dylib Mach-O)"
 export ZIG
-bash "$ROOT/tools/build-libcxx.sh"
+bash "$MOS_TOOLS/build-libcxx.sh"
 
 echo "==> libunwind ($ZIG)"
 UWO="$OUT/libunwind-x86"
@@ -468,14 +483,14 @@ else
 fi
 
 echo "==> libdispatch, runtime de blocos e Unicode do libSystem (testes de host)"
-sh "$ROOT/tools/dispatch_hosttest.sh"
-sh "$ROOT/tools/blocks_hosttest.sh"
-sh "$ROOT/tools/objcrt_hosttest.sh"
+sh "$MOS_TOOLS/dispatch_hosttest.sh"
+sh "$MOS_TOOLS/blocks_hosttest.sh"
+sh "$MOS_TOOLS/objcrt_hosttest.sh"
 cc -DMOS_HOST_TEST -O1 "$ROOT/userland/libsystem/swiftrt.c" "$ROOT/tools/swiftrt_hosttest.c" -o "$OUT/swiftrt_hosttest"
 "$OUT/swiftrt_hosttest"
 
 echo "==> runtime Swift do Grok (teste de host)"
-bash "$ROOT/tools/swift-rt-grok-teste.sh" "$ZIG" "$OUT/swift-rt-grok"
+bash "$MOS_TOOLS/swift-rt-grok-teste.sh" "$ZIG" "$OUT/swift-rt-grok"
 
 echo "==> libSystem.mos"
 # x86_64: _Unwind_* fica em cxx_unwind.c. UnwindLevel1.c repete esses nomes; o resto do libunwind fica.
@@ -496,7 +511,7 @@ done
     -I"$ROOT/userland/host-audio/shim" -I"$ROOT/userland/libsystem" \
     -c "$ROOT/userland/host-audio/audiodec.c" -o "$OUT/audiodec.o"
 # Opus (libopus) e AAC (FDK AAC) com as cascas: docs/midia-plano.md
-bash "$ROOT/tools/build-midia.sh" "$OUT" "$ZIG" "$ZIGDIR" "$(( JOBS < 2 ? JOBS : 2 ))" x86_64
+bash "$MOS_TOOLS/build-midia.sh" "$OUT" "$ZIG" "$ZIGDIR" "$(( JOBS < 2 ? JOBS : 2 ))" x86_64
 mapfile -t MIDIA_OBJS < "$OUT/midia-x86_64/objs.txt"
 "$ZIG" cc -target x86_64-freestanding-none -O2 -g0 -ffreestanding -fno-stack-protector -fno-builtin -nostdlib \
     -fpie -mno-red-zone -Wall -Wno-unused-parameter -Wno-incompatible-library-redeclaration -Wno-builtin-requires-header \
@@ -571,58 +586,58 @@ else
     echo "compression no ELF: pulado (host $(uname -s) $(uname -m); os objetos são ELF x86_64)"
 fi
 echo "==> libcompression contra o /usr/lib/libcompression.dylib (teste de host, só no macOS)"
-ht "$ROOT/tools/compression_mac_test.sh" ht_bash "$OUT/compression-mac-test"
+ht "$MOS_TOOLS/compression_mac_test.sh" ht_bash "$OUT/compression-mac-test"
 echo "==> libm (musl 1.2.5, MIT; teste de host contra a glibc)"
-bash "$ROOT/tools/build-libm-musl.sh" "$ZIG" x86_64 "$OUT/libm-x86" "$JOBS"
+bash "$MOS_TOOLS/build-libm-musl.sh" "$ZIG" x86_64 "$OUT/libm-x86" "$JOBS"
 mapfile -t LIBM_OBJS < "$OUT/libm-x86/objs.txt"
-ht "$ROOT/tools/libm_hosttest.sh" ht_bash "$OUT/libm-hosttest" "$OUT/libm-x86"
+ht "$MOS_TOOLS/libm_hosttest.sh" ht_bash "$OUT/libm-hosttest" "$OUT/libm-x86"
 echo "==> libc_bsd (random BSD, ffs/fls, lldiv, NXArchInfo, backtrace; teste de host)"
-ht "$ROOT/tools/libc_bsd_hosttest.sh" ht_bash "$OUT/libc-bsd-hosttest"
+ht "$MOS_TOOLS/libc_bsd_hosttest.sh" ht_bash "$OUT/libc-bsd-hosttest"
 echo "==> compiler-rt __int128 <-> ponto flutuante, libmacho swap_*, SPI de blocos (testes de host)"
-ht "$ROOT/tools/int128_fp_hosttest.sh" ht_bash "$OUT/int128-fp-hosttest"
-ht "$ROOT/tools/macho_swap_hosttest.sh" ht_bash "$OUT/macho-swap-hosttest"
-ht "$ROOT/tools/blocks_spi_hosttest.sh" ht_bash "$OUT/blocks-spi-hosttest"
-ht "$ROOT/tools/getopt_hosttest.sh" ht_bash "$OUT/getopt-hosttest"
-ht "$ROOT/tools/wprintf_hosttest.sh" ht_bash "$OUT/wprintf-hosttest"
-ht "$ROOT/tools/wstdio_hosttest.sh" ht_bash "$OUT/wstdio-hosttest"
-ht "$ROOT/tools/locale_hosttest.sh" ht_bash "$OUT/locale-hosttest"
+ht "$MOS_TOOLS/int128_fp_hosttest.sh" ht_bash "$OUT/int128-fp-hosttest"
+ht "$MOS_TOOLS/macho_swap_hosttest.sh" ht_bash "$OUT/macho-swap-hosttest"
+ht "$MOS_TOOLS/blocks_spi_hosttest.sh" ht_bash "$OUT/blocks-spi-hosttest"
+ht "$MOS_TOOLS/getopt_hosttest.sh" ht_bash "$OUT/getopt-hosttest"
+ht "$MOS_TOOLS/wprintf_hosttest.sh" ht_bash "$OUT/wprintf-hosttest"
+ht "$MOS_TOOLS/wstdio_hosttest.sh" ht_bash "$OUT/wstdio-hosttest"
+ht "$MOS_TOOLS/locale_hosttest.sh" ht_bash "$OUT/locale-hosttest"
 echo "==> strtod/strtof/strtold/wcstod (floatscan do musl) e %f/%e/%g/%a (fmt_fp do musl): testes de host contra o macOS"
-ht "$ROOT/tools/strtod_hosttest.sh" ht_bash "$OUT/strtod-hosttest"
-ht "$ROOT/tools/printf_fp_hosttest.sh" ht_bash "$OUT/printf-fp-hosttest"
+ht "$MOS_TOOLS/strtod_hosttest.sh" ht_bash "$OUT/strtod-hosttest"
+ht "$MOS_TOOLS/printf_fp_hosttest.sh" ht_bash "$OUT/printf-fp-hosttest"
 echo "==> multibyte (UTF-8 estrito, estado parcial; teste de host)"
-ht "$ROOT/tools/multibyte_hosttest.sh" ht_bash "$OUT/multibyte-hosttest"
+ht "$MOS_TOOLS/multibyte_hosttest.sh" ht_bash "$OUT/multibyte-hosttest"
 echo "==> wctype largo (tabelas Unicode do musl; teste de host)"
-ht "$ROOT/tools/wctype_hosttest.sh" ht_bash "$OUT/wctype-hosttest"
+ht "$MOS_TOOLS/wctype_hosttest.sh" ht_bash "$OUT/wctype-hosttest"
 echo "==> rand48 (família drand48 vs glibc; teste de host)"
-ht "$ROOT/tools/rand48_hosttest.sh" ht_bash "$OUT/rand48-hosttest"
+ht "$MOS_TOOLS/rand48_hosttest.sh" ht_bash "$OUT/rand48-hosttest"
 echo "==> libc de apps (swab/putenv/getproto/getloadavg...; teste de host)"
-ht "$ROOT/tools/libc_apps_hosttest.sh" ht_bash "$OUT/libc-apps-hosttest"
+ht "$MOS_TOOLS/libc_apps_hosttest.sh" ht_bash "$OUT/libc-apps-hosttest"
 echo "==> libc do corpus (wide wcs*/pthread attr/getsect*fromheader_64/swap_fat; teste de host)"
-ht "$ROOT/tools/libc_corpus_hosttest.sh" ht_bash "$OUT/libc-corpus-hosttest"
+ht "$MOS_TOOLS/libc_corpus_hosttest.sh" ht_bash "$OUT/libc-corpus-hosttest"
 echo "==> libc do corpus 2 (complex cexp/clog/cpow/catanh/OSAtomicEnqueue/tmpnam; teste de host)"
-ht "$ROOT/tools/libc_corpus2_hosttest.sh" ht_bash "$OUT/libc-corpus2-hosttest"
+ht "$MOS_TOOLS/libc_corpus2_hosttest.sh" ht_bash "$OUT/libc-corpus2-hosttest"
 echo "==> funopen (fluxo stdio por callbacks de cookie; teste de host)"
-ht "$ROOT/tools/funopen_hosttest.sh" ht_bash "$OUT/funopen-hosttest"
+ht "$MOS_TOOLS/funopen_hosttest.sh" ht_bash "$OUT/funopen-hosttest"
 echo "==> libc do corpus 3 (getpass/readpassphrase + wide stdio swprintf/fwprintf/fputws; teste de host)"
-ht "$ROOT/tools/libc_corpus3_hosttest.sh" ht_bash "$OUT/libc-corpus3-hosttest"
+ht "$MOS_TOOLS/libc_corpus3_hosttest.sh" ht_bash "$OUT/libc-corpus3-hosttest"
 echo "==> libc do corpus 4 (ndbm, memstream, hash, strfmon, inet_net_pton, simd, complexos; teste de host)"
-ht "$ROOT/tools/libc_corpus4_hosttest.sh" ht_bash "$OUT/libc-corpus4-hosttest"
+ht "$MOS_TOOLS/libc_corpus4_hosttest.sh" ht_bash "$OUT/libc-corpus4-hosttest"
 echo "==> readline do libedit e opções do CUPS (teste de host)"
-ht "$ROOT/tools/readline_cups_hosttest.sh" ht_bash "$OUT/readline-cups-hosttest"
+ht "$MOS_TOOLS/readline_cups_hosttest.sh" ht_bash "$OUT/readline-cups-hosttest"
 echo "==> libedit nativo: history, el_*, tok_* contra a saída do libedit do macOS (teste de host)"
-ht "$ROOT/tools/libedit_hosttest.sh" ht_bash "$OUT/libedit-hosttest"
+ht "$MOS_TOOLS/libedit_hosttest.sh" ht_bash "$OUT/libedit-hosttest"
 echo "==> serviços ausentes e libc pequena (vis, wordexp, TXT do DNS-SD, GLU; teste de host)"
-ht "$ROOT/tools/services_corpus_hosttest.sh" ht_bash "$OUT/services-corpus-hosttest"
+ht "$MOS_TOOLS/services_corpus_hosttest.sh" ht_bash "$OUT/services-corpus-hosttest"
 echo "==> Security: hash da assinatura do certificado (SecCertificateGetSignatureHashAlgorithm; teste de host)"
-ht "$ROOT/tools/sighashtest.sh" ht_bash "$OUT/sighash-test"
+ht "$MOS_TOOLS/sighashtest.sh" ht_bash "$OUT/sighash-test"
 echo "==> StoreKit 2 em Swift: sem loja, payload JWS, VerificationResult (teste de host)"
-ht "$ROOT/tools/storekit2test.sh" ht_bash "$OUT/storekit2-test"
+ht "$MOS_TOOLS/storekit2test.sh" ht_bash "$OUT/storekit2-test"
 echo "==> Security: assinatura de código (CodeDirectory, páginas, cdhash, CMS) contra o codesign (teste de host)"
-ht "$ROOT/tools/seccodetest.sh" ht_bash "$OUT/seccode-test"
-ht "$ROOT/tools/secreqtest.sh" ht_bash "$OUT/secreq-test"
+ht "$MOS_TOOLS/seccodetest.sh" ht_bash "$OUT/seccode-test"
+ht "$MOS_TOOLS/secreqtest.sh" ht_bash "$OUT/secreq-test"
 echo "==> Foundation: NSPredicate/NSExpression e KVC de coleção (@sum, @avg...) contra o macOS (teste de host)"
-ht "$ROOT/tools/fdn_pred_hosttest.sh" ht_bash "$OUT/fdn-pred-hosttest"
-ht "$ROOT/tools/fdn_predconv_hosttest.sh" ht_bash "$OUT/fdn-predconv-hosttest"   # #Predicate -> NSPredicate (só no macOS)
+ht "$MOS_TOOLS/fdn_pred_hosttest.sh" ht_bash "$OUT/fdn-pred-hosttest"
+ht "$MOS_TOOLS/fdn_predconv_hosttest.sh" ht_bash "$OUT/fdn-predconv-hosttest"   # #Predicate -> NSPredicate (só no macOS)
 echo "==> Accelerate: vImage (inclui YpCbCr de tom médio), vDSP, vBigNum, posv/gels (testes de host)"
 cc -O1 -w -o "$OUT/accelerate_vimage_test" "$ROOT/tools/accelerate_vimage_test.c" "$ROOT/userland/libsystem/accelerate_vimage.c" -lm
 "$OUT/accelerate_vimage_test"
@@ -661,30 +676,30 @@ cc -std=gnu11 -O1 -w -fno-builtin -I"$ROOT/userland/libsystem/kshim" -I"$ROOT/us
     -c "$ROOT/userland/libsystem/avaudio_layout.c" -o "$OUT/avaudio_layout_t.o"
 cc -O1 -w -DMOS_HOST_TEST -o "$OUT/avaudio_layout_test" "$ROOT/tools/avaudio_layout_test.c" "$OUT/avaudio_layout_t.o" "$ROOT/userland/libsystem/audio_layout.c"
 "$OUT/avaudio_layout_test"
-ht "$ROOT/tools/accelerate_corpus_test.sh" ht_bash "$OUT/accelerate-corpus-test"
+ht "$MOS_TOOLS/accelerate_corpus_test.sh" ht_bash "$OUT/accelerate-corpus-test"
 echo "==> Accelerate do corpus (2 apps): vImage de rotação/composição/convolução, CVPixelBuffer e FFT complexa (teste de host)"
-ht "$ROOT/tools/accelerate_corpus2_test.sh" ht_bash "$OUT/accelerate-corpus2-test"
+ht "$MOS_TOOLS/accelerate_corpus2_test.sh" ht_bash "$OUT/accelerate-corpus2-test"
 echo "==> libffi do mOS (teste de host; só roda em macOS arm64, o mesmo PCS do libSystem arm64)"
-ht "$ROOT/tools/ffi_mos_test.sh" ht_bash "$OUT/ffi-mos-test"
+ht "$MOS_TOOLS/ffi_mos_test.sh" ht_bash "$OUT/ffi-mos-test"
 echo "==> NaturalLanguage: NLTokenizer/NLTagger (teste de host; só no macOS, contra o Foundation de verdade)"
-ht "$ROOT/tools/naturallanguage_host_test.sh" ht_bash "$OUT/naturallanguage-host-test"
+ht "$MOS_TOOLS/naturallanguage_host_test.sh" ht_bash "$OUT/naturallanguage-host-test"
 echo "==> libresolv: ns_initparse/ns_parserr (teste de host)"
-ht "$ROOT/tools/resolv_ns_test.sh" ht_bash "$OUT/resolv-ns-test"
+ht "$MOS_TOOLS/resolv_ns_test.sh" ht_bash "$OUT/resolv-ns-test"
 echo "==> libarchive do mOS: tar/zip/cpio/ar, filtros (zstd, compress, lzip, uu...), disco e match, contra o libarchive e as ferramentas do host (teste de host)"
-ht "$ROOT/tools/libarchive_mos_test.sh" ht_bash "$OUT/libarchive-mos-test"
+ht "$MOS_TOOLS/libarchive_mos_test.sh" ht_bash "$OUT/libarchive-mos-test"
 echo "==> FSEvents (varredura e journal do kernel) e DiskArbitration (testes de host)"
 gcc -std=c11 -O1 -DFSE_HOST "$ROOT/tools/fseventstest.c" -o "$HT_TMP/fseventstest" -pthread
 (cd "$HT_TMP" && ./fseventstest)
-ht "$ROOT/tools/fsevents_kernel_test.sh" sh
-ht "$ROOT/tools/diskarb_test.sh" sh
+ht "$MOS_TOOLS/fsevents_kernel_test.sh" sh
+ht "$MOS_TOOLS/diskarb_test.sh" sh
 echo "==> libbz2 do mOS: compressor (bzip2_enc.c) contra o libbz2 do host (teste de host)"
-ht "$ROOT/tools/bzip2_enc_hosttest.sh" ht_bash "$OUT/bzip2-enc-hosttest"
+ht "$MOS_TOOLS/bzip2_enc_hosttest.sh" ht_bash "$OUT/bzip2-enc-hosttest"
 echo "==> GLU do mOS: tesselador, gluProject e quádricas (teste de host)"
-ht "$ROOT/tools/glu_mos_test.sh" ht_bash "$OUT/glu-mos-test"
+ht "$MOS_TOOLS/glu_mos_test.sh" ht_bash "$OUT/glu-mos-test"
 echo "==> expat (parse de XML real; teste de host)"
-ht "$ROOT/tools/expat_hosttest.sh" ht_bash "$OUT/expat-hosttest"
+ht "$MOS_TOOLS/expat_hosttest.sh" ht_bash "$OUT/expat-hosttest"
 echo "==> gethostbyname/gethostbyname2 sobre getaddrinfo (teste de host)"
-ht "$ROOT/tools/gethostby_hosttest.sh" ht_bash "$OUT/gethostby-hosttest"
+ht "$MOS_TOOLS/gethostby_hosttest.sh" ht_bash "$OUT/gethostby-hosttest"
 # UnwindLevel1.c, UnwindLevel1-gcc-ext.c, UnwindRegistersSave.S e libunwind.cpp repetem cxx_unwind.c.
 "$ZIG" cc -target x86_64-freestanding-none -O2 -g0 -ffreestanding -fno-stack-protector -fno-builtin -nostdlib -static -no-pie \
     -fpie -mno-red-zone -Wall -Wno-unused-parameter -Wno-incompatible-library-redeclaration -Wno-builtin-requires-header \
@@ -697,7 +712,7 @@ ht "$ROOT/tools/gethostby_hosttest.sh" ht_bash "$OUT/gethostby-hosttest"
     "$OUT/lzfse_encode_base.o" "$OUT/lzfse_fse.o" "$OUT/lzvn_decode_base.o" "$OUT/lzvn_encode_base.o" \
     "${LZMA_OBJS[@]}" "${BR_OBJS[@]}" "${LIBM_OBJS[@]}" \
     -o "$OUT/libSystem.mos"
-python3 "$ROOT/tools/patch-ehframe.py" "$OUT/libSystem.mos"
+python3 "$MOS_TOOLS/patch-ehframe.py" "$OUT/libSystem.mos"
 HASH=$(sha256sum "$OUT/libSystem.mos" | cut -c1-16)
 BLOB="$ROOT/kernel/compat/libsystem_blob.S"
 python3 - "$BLOB" "$HASH" <<'PY'
@@ -715,13 +730,13 @@ if [ "$(readlink -f "$OUT/libSystem.mos")" != "$(readlink -f "$ROOT/build/libSys
 fi
 
 echo "==> overlay Darwin (teste de host)"
-bash "$ROOT/tools/darwin-swift-teste.sh" "$ZIG" "$OUT/darwin-swift"
+bash "$MOS_TOOLS/darwin-swift-teste.sh" "$ZIG" "$OUT/darwin-swift"
 
 echo "==> dispatch_block e swift_task (teste de host)"
-bash "$ROOT/tools/runtime-block-task-teste.sh" "$ZIG" "$OUT/runtime-block-task"
+bash "$MOS_TOOLS/runtime-block-task-teste.sh" "$ZIG" "$OUT/runtime-block-task"
 
 echo "==> Foundation sobre a ICU: locale, fuso, calendário e formatters (teste de host)"
-bash "$ROOT/tools/fdn-i18n-teste.sh" "$OUT/fdn-i18n"
+bash "$MOS_TOOLS/fdn-i18n-teste.sh" "$OUT/fdn-i18n"
 
 echo "==> compositor: sombra em cache igual à direta e tempo por quadro (teste de host)"
 # o gfx.c do kernel usa SSE (emmintrin.h): o teste só compila num host x86_64
@@ -794,22 +809,22 @@ mkdir -p "$ESP/mOS/Sistema/Biblioteca/a64"
     -Wl,--image-base=0x400041000000 -Wl,-e,_start \
     "${A64SRC[@]}" -o "$ESP/mOS/Sistema/Biblioteca/a64/a64rt.mos"
 echo "==> libSystem arm64 (tools/build-libsystem-arm64.sh)"
-MOS_A64_OUT="$OUT" bash "$ROOT/tools/build-libsystem-arm64.sh"   # pelo bash do PATH: no macOS o /bin/bash é o 3.2, sem mapfile
+MOS_A64_OUT="$OUT" bash "$MOS_TOOLS/build-libsystem-arm64.sh"   # pelo bash do PATH: no macOS o /bin/bash é o 3.2, sem mapfile
 cp -f "$OUT/libSystem-arm64.mos" "$ESP/mOS/Sistema/Biblioteca/a64/libSystem.mos"
 
 echo "==> /usr/lib (libc++ do LLVM, zlib 1.3.2, SQLite e libcurl 8.23.0; não são stub)"
 # O mesmo do build.ps1: libsqlite3 (WhatsApp, Core Data), libz e libcurl (/usr/lib/libcurl.4.dylib, sem
 # libcurl.dylib) e o bundle de CAs em /usr/share/curl/cacert.pem (CURL_CA_BUNDLE de tools/libcurl/curl_config.h).
-MOS_ZIG="$ZIG" bash "$ROOT/tools/build-libcxx.sh"
-MOS_ZIG="$ZIG" sh "$ROOT/tools/build-libz.sh"
-MOS_ZIG="$ZIG" sh "$ROOT/tools/build-sqlite.sh"
-MOS_ZIG="$ZIG" bash "$ROOT/tools/build-libcurl.sh"
+MOS_ZIG="$ZIG" bash "$MOS_TOOLS/build-libcxx.sh"
+MOS_ZIG="$ZIG" sh "$MOS_TOOLS/build-libz.sh"
+MOS_ZIG="$ZIG" sh "$MOS_TOOLS/build-sqlite.sh"
+MOS_ZIG="$ZIG" bash "$MOS_TOOLS/build-libcurl.sh"
 mkdir -p "$ESP/mOS/usr/lib" "$ESP/mOS/usr/share/zlib" "$ESP/mOS/usr/share/curl"
 cp -f "$MOS_LIBCXX_BUILD/libcxx/libc++.1.dylib" "$ESP/mOS/usr/lib/libc++.1.dylib"
 cp -f "$ROOT/build/zlib-x86_64/libz.1.dylib" "$ESP/mOS/usr/lib/libz.1.dylib"
 cp -f "$ROOT/build/sqlite/libsqlite3.dylib" "$ESP/mOS/usr/lib/libsqlite3.dylib"
 # libxml2 2.13.8 (MIT): o WhatsApp liga htmlReadMemory, xmlReadMemory e xmlXPath* em /usr/lib/libxml2.2.dylib.
-if MOS_ZIG="$ZIG" bash "$ROOT/tools/build-libxml2.sh" "$ROOT/build/libxml2/libxml2.2.dylib"; then
+if MOS_ZIG="$ZIG" bash "$MOS_TOOLS/build-libxml2.sh" "$ROOT/build/libxml2/libxml2.2.dylib"; then
     mkdir -p "$ESP/mOS/usr/share/libxml2"
     cp -f "$ROOT/build/libxml2/libxml2.2.dylib" "$ESP/mOS/usr/lib/libxml2.2.dylib"
     cp -f "$ROOT/.tools/libxml2-2.13.8/Copyright" "$ESP/mOS/usr/share/libxml2/Copyright"
@@ -817,7 +832,7 @@ else
     echo "aviso: libxml2 não compilou; /usr/lib/libxml2.2.dylib fica de fora" >&2
 fi
 # expat 2.6.4 (MIT): apps do corpus ligam XML_ParserCreate/XML_Parse/XML_Set*Handler em /usr/lib/libexpat.1.dylib.
-if MOS_ZIG="$ZIG" bash "$ROOT/tools/build-expat.sh" "$ROOT/build/expat/libexpat.1.dylib"; then
+if MOS_ZIG="$ZIG" bash "$MOS_TOOLS/build-expat.sh" "$ROOT/build/expat/libexpat.1.dylib"; then
     mkdir -p "$ESP/mOS/usr/share/expat"
     cp -f "$ROOT/build/expat/libexpat.1.dylib" "$ESP/mOS/usr/lib/libexpat.1.dylib"
     cp -f "$ROOT/.tools/expat-2.6.4/COPYING" "$ESP/mOS/usr/share/expat/COPYING"
@@ -831,7 +846,7 @@ cp -f "$ROOT/build/curl-x86_64/LICENSE.mbedtls" "$ESP/mOS/usr/share/curl/LICENSE
 cp -f "$ROOT/assets/certs/cacert.pem" "$ESP/mOS/usr/share/curl/cacert.pem"
 # ICU4C 74.2 como /usr/lib/libicucore.A.dylib e os dados em /usr/share/icu (tools/build-icu.sh, porte do build-icu.ps1):
 # NSLocale, NSCalendar, formatters e transformações de NSString do libSystem, e o Intl do Claude Code.
-if MOS_ZIG="$ZIG" bash "$ROOT/tools/build-icu.sh" --jobs 2; then
+if MOS_ZIG="$ZIG" bash "$MOS_TOOLS/build-icu.sh" --jobs 2; then
     mkdir -p "$ESP/mOS/usr/share/icu"
     cp -f "$ROOT/build/icu/libicucore.A.dylib" "$ESP/mOS/usr/lib/libicucore.A.dylib"
     cp -f "$ROOT/build/icu/icudt74l.dat" "$ESP/mOS/usr/share/icu/icudt74l.dat"
@@ -841,7 +856,7 @@ else
 fi
 
 echo "==> git (/usr/bin/git, /usr/libexec/git-core; do fonte, com a libz e a libcurl acima)"
-MOS_ZIG="$ZIG" MOS_JOBS="$(( JOBS < 2 ? JOBS : 2 ))" bash "$ROOT/tools/build-git.sh"
+MOS_ZIG="$ZIG" MOS_JOBS="$(( JOBS < 2 ? JOBS : 2 ))" bash "$MOS_TOOLS/build-git.sh"
 cp -a "$ROOT/build/git-x86_64/mos/." "$ESP/mOS/"
 
 echo "==> libswift"
@@ -849,45 +864,45 @@ echo "==> libswift"
 # Fora do CI, baixa a toolchain e o fonte (SHA-256 conferido) se faltarem: sem eles a imagem saía com as
 # libswift* stub e sem Combine.framework. MOS_SWIFT_FETCH=0 desliga; no CI só com MOS_SWIFT_FETCH=1.
 if [ "${MOS_SWIFT_FETCH:-}" = 1 ] || { [ -z "${MOS_SWIFT_FETCH:-}" ] && [ -z "${CI:-}" ]; }; then
-    bash "$ROOT/tools/fetch-swift-toolchain.sh" || echo "aviso: toolchain Swift 6.4.2 não baixou; as libswift* continuam stub" >&2
+    bash "$MOS_TOOLS/fetch-swift-toolchain.sh" || echo "aviso: toolchain Swift 6.4.2 não baixou; as libswift* continuam stub" >&2
 fi
-if [ -f "$ROOT/tools/build-libswift-real.sh" ]; then
-    MOS_ZIG="$ZIG" bash "$ROOT/tools/build-libswift-real.sh" || echo "aviso: build-libswift-real.sh falhou; o que faltar continua stub" >&2
+if [ -f "$MOS_TOOLS/build-libswift-real.sh" ]; then
+    MOS_ZIG="$ZIG" bash "$MOS_TOOLS/build-libswift-real.sh" || echo "aviso: build-libswift-real.sh falhou; o que faltar continua stub" >&2
 fi
 # Frameworks ObjC do mOS (UIKit do Catalyst, CoreData, ImageIO...) e o Combine (OpenCombine como módulo
 # "Combine") na mesma raiz das dylibs Swift; o cp -a abaixo leva tudo para a imagem.
-MOS_ZIG="$ZIG" bash "$ROOT/tools/build-frameworks-objc.sh" || echo "aviso: algum framework ObjC não compilou" >&2
+MOS_ZIG="$ZIG" bash "$MOS_TOOLS/build-frameworks-objc.sh" || echo "aviso: algum framework ObjC não compilou" >&2
 if [ -f "$MOS_SWIFT_BUILD/objc/dylib/usr/lib/swift/libswiftCore.dylib" ]; then
-    MOS_ZIG="$ZIG" bash "$ROOT/tools/build-swift-combine.sh" || echo "aviso: Combine.framework não compilou" >&2
+    MOS_ZIG="$ZIG" bash "$MOS_TOOLS/build-swift-combine.sh" || echo "aviso: Combine.framework não compilou" >&2
 fi
 # Foundation Swift real (swift-foundation; libswiftFoundation, _StringProcessing, UniformTypeIdentifiers, Observation):
 # sem ele URL, Data, Date... dos apps caem nos stubs zerados do libSystem. Depois do Combine: com o módulo Combine o
 # swift-foundation conforma JSONEncoder/JSONDecoder a TopLevelEncoder/Decoder, como na Apple, e liga o Combine.framework
 if [ -f "$MOS_SWIFT_BUILD/objc/dylib/usr/lib/swift/libswiftCore.dylib" ]; then
-    MOS_ZIG="$ZIG" bash "$ROOT/tools/build-swift-foundation-objc.sh" || echo "aviso: Foundation Swift não compilou; continua o stub" >&2
+    MOS_ZIG="$ZIG" bash "$MOS_TOOLS/build-swift-foundation-objc.sh" || echo "aviso: Foundation Swift não compilou; continua o stub" >&2
 fi
 # overlays Swift dos frameworks fechados (Network, CoreMedia, CoreAudio, AVFoundation, ScreenCaptureKit...): depois do Foundation
 if [ -f "$MOS_SWIFT_BUILD/objc/dylib/usr/lib/swift/libswiftCore.dylib" ]; then
-    MOS_ZIG="$ZIG" bash "$ROOT/tools/build-swift-overlays-sdk.sh" || echo "aviso: overlays Swift do SDK (Network, CoreMedia, AVFoundation...) não compilaram" >&2
+    MOS_ZIG="$ZIG" bash "$MOS_TOOLS/build-swift-overlays-sdk.sh" || echo "aviso: overlays Swift do SDK (Network, CoreMedia, AVFoundation...) não compilaram" >&2
 fi
 # frameworks cujo overlay Swift importa o Foundation acima (arquivo swift-needs, ex.: CloudKit): segunda passada.
 # Antes dela, o DeveloperToolsSupport sozinho: o overlay do AppKit e o SwiftUI importam o módulo dele e a passada
 # segue a ordem alfabética (o AppKit viria antes e ficaria adiado)
 if [ -e "$MOS_SWIFT_BUILD/objc/overlays/Foundation.swiftmodule" ]; then
-    MOS_ZIG="$ZIG" bash "$ROOT/tools/build-frameworks-objc.sh" "" "DeveloperToolsSupport" || echo "aviso: DeveloperToolsSupport não compilou" >&2
+    MOS_ZIG="$ZIG" bash "$MOS_TOOLS/build-frameworks-objc.sh" "" "DeveloperToolsSupport" || echo "aviso: DeveloperToolsSupport não compilou" >&2
     precisa=$(cd "$ROOT/userland/frameworks" && grep -l . */swift-needs 2>/dev/null | cut -d/ -f1 | paste -sd, -)
-    [ -n "$precisa" ] && { MOS_ZIG="$ZIG" bash "$ROOT/tools/build-frameworks-objc.sh" "" "$precisa" || echo "aviso: overlay Swift de $precisa não compilou" >&2; }
+    [ -n "$precisa" ] && { MOS_ZIG="$ZIG" bash "$MOS_TOOLS/build-frameworks-objc.sh" "" "$precisa" || echo "aviso: overlay Swift de $precisa não compilou" >&2; }
 fi
 # overlay Swift do UIKit do Catalyst (/System/iOSSupport/usr/lib/swift/libswiftUIKit.dylib): importa o Foundation acima
 if [ -e "$MOS_SWIFT_BUILD/objc/overlays/Foundation.swiftmodule" ]; then
-    MOS_ZIG="$ZIG" bash "$ROOT/tools/build-swift-uikit-objc.sh" || echo "aviso: libswiftUIKit não compilou" >&2
+    MOS_ZIG="$ZIG" bash "$MOS_TOOLS/build-swift-uikit-objc.sh" || echo "aviso: libswiftUIKit não compilou" >&2
 fi
 # SwiftUI.framework (OpenSwiftUI e dependências fixados por commit e SHA-256): depois do Foundation e do Combine acima
 if [ -e "$MOS_SWIFT_BUILD/objc/overlays/Foundation.swiftmodule" ]; then
-    MOS_ZIG="$ZIG" python3 "$ROOT/tools/build-swiftui-objc.py" || echo "aviso: SwiftUI.framework não compilou" >&2
+    MOS_ZIG="$ZIG" python3 "$MOS_TOOLS/build-swiftui-objc.py" || echo "aviso: SwiftUI.framework não compilou" >&2
     # frameworks que importam o SwiftUI (arquivo swiftui-needs, ex.: TipKit): terceira passada, depois dele
     precisa=$(cd "$ROOT/userland/frameworks" && ls */swiftui-needs 2>/dev/null | cut -d/ -f1 | paste -sd, -)
-    [ -n "$precisa" ] && { MOS_ZIG="$ZIG" bash "$ROOT/tools/build-frameworks-objc.sh" "" "$precisa" || echo "aviso: $precisa não compilou" >&2; }
+    [ -n "$precisa" ] && { MOS_ZIG="$ZIG" bash "$MOS_TOOLS/build-frameworks-objc.sh" "" "$precisa" || echo "aviso: $precisa não compilou" >&2; }
 fi
 if [ -f "$ROOT/build/universal-swift/usr/lib/swift/libswiftCore.dylib" ]; then
     cp -a "$ROOT/build/universal-swift/." "$ESP/mOS/"
@@ -896,7 +911,7 @@ elif [ -d "$MOS_SWIFT_BUILD/objc/dylib" ]; then
     # antes só iam junto com ele e, sem toolchain Swift, a imagem ficava sem nenhum
     cp -a "$MOS_SWIFT_BUILD/objc/dylib/." "$ESP/mOS/"
 fi
-sh "$ROOT/tools/stage-libswift.sh" "$ESP/mOS/usr/lib/swift"
+sh "$MOS_TOOLS/stage-libswift.sh" "$ESP/mOS/usr/lib/swift"
 
 echo "==> Virtualization.framework"
 VZSRC="$ROOT/userland/frameworks/Virtualization/Virtualization.m"
@@ -1002,7 +1017,7 @@ else
 fi
 
 echo "==> CoreImage.framework"
-bash "$ROOT/tools/build-coreimage.sh" "$ZIG" "$ESP/mOS"
+bash "$MOS_TOOLS/build-coreimage.sh" "$ZIG" "$ESP/mOS"
 
 # WebKit.framework do mOS (userland/frameworks/WebKit): WKWebView sobre o motor web do sistema e o WebKit
 # legado (WebView, WebPreferences, WebArchive...). O mesmo que o build.ps1 põe na imagem.
@@ -1063,22 +1078,22 @@ cp -f "$MOS_LIBCXX_BUILD/libcxx/libc++.1.dylib" "$ESP/mOS/usr/lib/libc++.1.dylib
 # vai universal (x86_64 + arm64) e o carregador escolhe a fatia. As fatias arm64 saem dos mesmos scripts com
 # MOS_ARCH=arm64; a libc++ arm64 já sai do build-libcxx.sh (build/libcxx-arm64).
 echo "==> /usr/lib universal (x86_64 + arm64)"
-MOS_ZIG="$ZIG" MOS_ARCH=arm64 sh "$ROOT/tools/build-libz.sh"
-MOS_ZIG="$ZIG" MOS_ARCH=arm64 sh "$ROOT/tools/build-sqlite.sh"
-MOS_ZIG="$ZIG" MOS_ARCH=arm64 bash "$ROOT/tools/build-libcurl.sh"
-LIPO=(python3 -I "$ROOT/tools/lipo-mos.py")
+MOS_ZIG="$ZIG" MOS_ARCH=arm64 sh "$MOS_TOOLS/build-libz.sh"
+MOS_ZIG="$ZIG" MOS_ARCH=arm64 sh "$MOS_TOOLS/build-sqlite.sh"
+MOS_ZIG="$ZIG" MOS_ARCH=arm64 bash "$MOS_TOOLS/build-libcurl.sh"
+LIPO=(python3 -I "$MOS_TOOLS/lipo-mos.py")
 "${LIPO[@]}" -o "$ESP/mOS/usr/lib/libc++.1.dylib" "$MOS_LIBCXX_BUILD/libcxx/libc++.1.dylib" "$MOS_LIBCXX_BUILD/libcxx-arm64/libc++.1.dylib"
 "${LIPO[@]}" -o "$ESP/mOS/usr/lib/libz.1.dylib" "$ROOT/build/zlib-x86_64/libz.1.dylib" "$ROOT/build/zlib-arm64/libz.1.dylib"
 "${LIPO[@]}" -o "$ESP/mOS/usr/lib/libsqlite3.dylib" "$ROOT/build/sqlite/libsqlite3.dylib" "$ROOT/build/sqlite-arm64/libsqlite3.dylib"
 "${LIPO[@]}" -o "$ESP/mOS/usr/lib/libcurl.4.dylib" "$ROOT/build/curl-x86_64/libcurl.4.dylib" "$ROOT/build/curl-arm64/libcurl.4.dylib"
-MOS_ZIG="$ZIG" MOS_ARCH=arm64 bash "$ROOT/tools/build-icu.sh" --jobs 2
+MOS_ZIG="$ZIG" MOS_ARCH=arm64 bash "$MOS_TOOLS/build-icu.sh" --jobs 2
 "${LIPO[@]}" -o "$ESP/mOS/usr/lib/libicucore.A.dylib" "$ROOT/build/icu/libicucore.A.dylib" "$ROOT/build/icu-arm64/libicucore.A.dylib"
 if [ -f "$ESP/mOS/usr/lib/libexpat.1.dylib" ]; then
-    MOS_ZIG="$ZIG" MOS_ARCH=arm64 bash "$ROOT/tools/build-expat.sh" "$ROOT/build/expat-arm64/libexpat.1.dylib"
+    MOS_ZIG="$ZIG" MOS_ARCH=arm64 bash "$MOS_TOOLS/build-expat.sh" "$ROOT/build/expat-arm64/libexpat.1.dylib"
     "${LIPO[@]}" -o "$ESP/mOS/usr/lib/libexpat.1.dylib" "$ROOT/build/expat/libexpat.1.dylib" "$ROOT/build/expat-arm64/libexpat.1.dylib"
 fi
 if [ -f "$ESP/mOS/usr/lib/libxml2.2.dylib" ]; then
-    MOS_ZIG="$ZIG" MOS_ARCH=arm64 bash "$ROOT/tools/build-libxml2.sh" "$ROOT/build/libxml2-arm64/libxml2.2.dylib"
+    MOS_ZIG="$ZIG" MOS_ARCH=arm64 bash "$MOS_TOOLS/build-libxml2.sh" "$ROOT/build/libxml2-arm64/libxml2.2.dylib"
     "${LIPO[@]}" -o "$ESP/mOS/usr/lib/libxml2.2.dylib" "$ROOT/build/libxml2/libxml2.2.dylib" "$ROOT/build/libxml2-arm64/libxml2.2.dylib"
 fi
 # Frameworks do mOS (userland/frameworks: UIKit, CoreData, WebKit, CoreImage...) com a fatia arm64: a mesma árvore do
@@ -1086,25 +1101,25 @@ fi
 echo "==> frameworks universais (x86_64 + arm64)"
 A64FW="$MOS_SWIFT_BUILD/objc-arm64/dylib"
 # runtime Swift, overlays, Foundation Swift e Combine arm64 (as mesmas etapas do x86_64 acima, MOS_ARCH=arm64)
-MOS_ZIG="$ZIG" MOS_ARCH=arm64 bash "$ROOT/tools/build-libswift-real.sh" || echo "aviso: runtime Swift arm64 falhou" >&2
+MOS_ZIG="$ZIG" MOS_ARCH=arm64 bash "$MOS_TOOLS/build-libswift-real.sh" || echo "aviso: runtime Swift arm64 falhou" >&2
 rm -rf "$A64FW/System"
 if [ -f "$A64FW/usr/lib/swift/libswiftCore.dylib" ]; then
-    MOS_ZIG="$ZIG" MOS_ARCH=arm64 bash "$ROOT/tools/build-swift-combine.sh" || echo "aviso: Combine arm64 não compilou" >&2
-    MOS_ZIG="$ZIG" MOS_ARCH=arm64 bash "$ROOT/tools/build-swift-foundation-objc.sh" || echo "aviso: Foundation Swift arm64 não compilou" >&2
-    MOS_ZIG="$ZIG" MOS_ARCH=arm64 bash "$ROOT/tools/build-swift-overlays-sdk.sh" || echo "aviso: overlays Swift do SDK arm64 não compilaram" >&2
-    MOS_ZIG="$ZIG" MOS_ARCH=arm64 bash "$ROOT/tools/build-frameworks-objc.sh" "$A64FW" "DeveloperToolsSupport,Symbols,UniformTypeIdentifiers" || echo "aviso: DeveloperToolsSupport/Symbols/UniformTypeIdentifiers arm64 não compilaram" >&2
+    MOS_ZIG="$ZIG" MOS_ARCH=arm64 bash "$MOS_TOOLS/build-swift-combine.sh" || echo "aviso: Combine arm64 não compilou" >&2
+    MOS_ZIG="$ZIG" MOS_ARCH=arm64 bash "$MOS_TOOLS/build-swift-foundation-objc.sh" || echo "aviso: Foundation Swift arm64 não compilou" >&2
+    MOS_ZIG="$ZIG" MOS_ARCH=arm64 bash "$MOS_TOOLS/build-swift-overlays-sdk.sh" || echo "aviso: overlays Swift do SDK arm64 não compilaram" >&2
+    MOS_ZIG="$ZIG" MOS_ARCH=arm64 bash "$MOS_TOOLS/build-frameworks-objc.sh" "$A64FW" "DeveloperToolsSupport,Symbols,UniformTypeIdentifiers" || echo "aviso: DeveloperToolsSupport/Symbols/UniformTypeIdentifiers arm64 não compilaram" >&2
     # o SwiftUI importa o CoreTransferable (swift-needs: UniformTypeIdentifiers, logo acima): sem o módulo Swift arm64,
     # o módulo clang vazio dele faz o canImport do upstream dar certo e o Never perde o Body
-    MOS_ZIG="$ZIG" MOS_ARCH=arm64 bash "$ROOT/tools/build-frameworks-objc.sh" "$A64FW" "CoreTransferable" || echo "aviso: CoreTransferable arm64 não compilou" >&2
-    MOS_ZIG="$ZIG" MOS_ARCH=arm64 python3 "$ROOT/tools/build-swiftui-objc.py" || echo "aviso: SwiftUI.framework arm64 não compilou" >&2
+    MOS_ZIG="$ZIG" MOS_ARCH=arm64 bash "$MOS_TOOLS/build-frameworks-objc.sh" "$A64FW" "CoreTransferable" || echo "aviso: CoreTransferable arm64 não compilou" >&2
+    MOS_ZIG="$ZIG" MOS_ARCH=arm64 python3 "$MOS_TOOLS/build-swiftui-objc.py" || echo "aviso: SwiftUI.framework arm64 não compilou" >&2
 fi
-MOS_ZIG="$ZIG" MOS_ARCH=arm64 bash "$ROOT/tools/build-frameworks-objc.sh" "$A64FW" || echo "aviso: algum framework arm64 não compilou" >&2
+MOS_ZIG="$ZIG" MOS_ARCH=arm64 bash "$MOS_TOOLS/build-frameworks-objc.sh" "$A64FW" || echo "aviso: algum framework arm64 não compilou" >&2
 # overlays Swift do UIKit/PhotosUI do Catalyst (/System/iOSSupport/usr/lib/swift) e o JavaScriptCore, fatia arm64
 if [ -e "$MOS_SWIFT_BUILD/objc-arm64/overlays/Foundation.swiftmodule" ]; then
-    MOS_ZIG="$ZIG" MOS_ARCH=arm64 bash "$ROOT/tools/build-swift-uikit-objc.sh" || echo "aviso: libswiftUIKit arm64 não compilou" >&2
+    MOS_ZIG="$ZIG" MOS_ARCH=arm64 bash "$MOS_TOOLS/build-swift-uikit-objc.sh" || echo "aviso: libswiftUIKit arm64 não compilou" >&2
 fi
 jsc_build aarch64-macos "$A64FW" || echo "aviso: JavaScriptCore.framework arm64 não compilou" >&2
-bash "$ROOT/tools/build-coreimage.sh" "$ZIG" "$A64FW" arm64
+bash "$MOS_TOOLS/build-coreimage.sh" "$ZIG" "$A64FW" arm64
 "${LIPO[@]}" --arvore "$ESP/mOS" "$A64FW" || echo "aviso: fatia arm64 sem par x86_64 na ESP (verificar-imagem-arm64.py lista)" >&2
 # libswift* sem nenhum símbolo exportado (AppKit, UIKit, WebKit, CoreData, Network...): só existem para o LC_LOAD_DYLIB
 # do app achar o arquivo. A fatia arm64 é a mesma dylib vazia, com o mesmo install_name, feita pelo zig.
@@ -1134,6 +1149,6 @@ rm -f "$OUT/mOS.img"
 "$OUT/mkimg" "$OUT/mOS.img" "$ESP" "$MIB" --live-overlay "$ROOT/root-live" --key "$KEY" --manifest-out "$OUT/manifesto.txt" --versao "$VER"
 echo "OK: $OUT/mOS.img"
 ls -lh "$OUT/BOOTX64.EFI" "$OUT/mOS.img"
-python3 "$ROOT/tools/verificar-imagem-apps.py" "$ESP"
+python3 "$MOS_TOOLS/verificar-imagem-apps.py" "$ESP"
 # processo arm64 (docs/runtime-arm64-plano.md): toda biblioteca do sistema com fatia arm64 e dependências arm64 resolvidas
-python3 -I "$ROOT/tools/verificar-imagem-arm64.py" "$ESP" || { echo "imagem sem o runtime arm64 completo (lista acima)" >&2; exit 1; }
+python3 -I "$MOS_TOOLS/verificar-imagem-arm64.py" "$ESP" || { echo "imagem sem o runtime arm64 completo (lista acima)" >&2; exit 1; }

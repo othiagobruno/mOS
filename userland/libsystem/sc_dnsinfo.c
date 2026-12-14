@@ -8,7 +8,7 @@
  *   - nwi: as interfaces de cx_netif_list (netif.c) que estão ativas e têm endereço, na ordem que o kernel lista
  *     (a primeira não-loopback é a "primária").
  * Os agentes de rede (config_agent_*) dependem do netagent do kernel do macOS, que o mOS não tem.
- * Não compilado nem rodado nesta onda.
+ * As structs seguem o pack(4) do dnsinfo.h (sem ele, o c-ares do Electron caía lendo o vetor de resolvedores).
  */
 #include "sys.h"
 
@@ -28,6 +28,9 @@ void xpc_release(void *);
 int res_9_getservers(void *state, void *set, int cnt);
 
 /* ======================================================================== dnsinfo.h */
+/* o dnsinfo.h da Apple declara as três structs em #pragma pack(4): o ponteiro que segue um int32 fica no offset
+ * 4, não no 8. Quem lê a foto (o c-ares do Node/Electron, o mDNSResponder) usa esse leiaute. */
+#pragma pack(push, 4)
 typedef struct { u32 address, mask; } dns_sortaddr_t;
 typedef struct {
     char *domain;
@@ -58,6 +61,9 @@ typedef struct {
     dns_resolver_t **service_specific_resolver;
     u32 version;
 } dns_config_t;
+#pragma pack(pop)
+_Static_assert(__builtin_offsetof(dns_config_t, resolver) == 4, "dns_config_t no leiaute do dnsinfo.h");
+_Static_assert(__builtin_offsetof(dns_resolver_t, n_search) == 24, "dns_resolver_t no leiaute do dnsinfo.h");
 #define DNSINFO_VERSION 20170629
 #define DNS_RESOLVER_FLAGS_REQUEST_A_RECORDS 0x0002
 #define DNS_RESOLVER_FLAGS_REQUEST_AAAA_RECORDS 0x0004
