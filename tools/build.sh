@@ -290,11 +290,6 @@ gcc -std=gnu11 -O1 -w -fno-builtin "${HOSTMATH[@]}" -I tools/hostinc -I $L -o $H
     $L/metalexec.c $L/mtltex.c $L/mtlshader.c $L/mtlexec.c $L/mslspirv.c -lm -lpthread
 $HT_TMP/metal_deriv > $HT_TMP/metal_deriv.log || { cat $HT_TMP/metal_deriv.log; exit 1; }
 tail -1 $HT_TMP/metal_deriv.log
-# Metal por software: derivadas no fragmento (dfdx/dfdy/fwidth e lod implícita) por reexecução nos vizinhos
-gcc -std=gnu11 -O1 -w -fno-builtin "${HOSTMATH[@]}" -I tools/hostinc -I $L -o $HT_TMP/metal_deriv tools/metal_deriv_host.c \
-    $L/metalexec.c $L/mtltex.c $L/mtlshader.c $L/mtlexec.c $L/mslspirv.c -lm -lpthread
-$HT_TMP/metal_deriv > $HT_TMP/metal_deriv.log || { cat $HT_TMP/metal_deriv.log; exit 1; }
-tail -1 $HT_TMP/metal_deriv.log
 
 kind_of() {
     local b
