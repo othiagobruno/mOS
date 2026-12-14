@@ -1359,11 +1359,53 @@ static void vex_fma_m(T *t, unsigned op, int dbl, int x, int v, int32_t disp) {
 /* FCMP/FCMPE (S, D): sem NaN o ARM e o x86 não sinalizam nada (FZ = 0); NaN → interpretador.
  * Depois de ucomis: CF = menor, ZF = igual. NZCV: menor 1000, igual 0110, maior 0010.
  * Monta o formato x86 de reserved[14] direto: AH = N<<7 | Z<<6 | 2 | C, AL = V = 0. */
+/* half de V[v] → S (dbl = 0, em eax) ou D (dbl = 1, em rax) sem F16C, exato: normal e inf/NaN pelo expoente
+ * (+112 / +1008; 31 → 255 / 2047, a mantissa desloca, então o NaN continua quieto ou sinalizador como no
+ * vcvtph2ps), subnormal por cvtsi2ss/sd da mantissa vezes 2^-24 (exatos), zero com sinal. *nan (se não NULL)
+ * recebe o salto tomado quando a entrada é NaN. Usa rcx, rdx, xmm6 e xmm7; muda o EFLAGS. */
+static void h2f_int(T *t, int v, int dbl, a64_u8 **nan) {
+    x_movzx16(B, XAX, VO(v));
+    x_mov_rr(B, 0, XDX, XAX);
+    x_alu_ri(B, 0, A_AND, XR(XDX), 0x8000);
+    x_shift_ri(B, dbl, S_SHL, XDX, dbl ? 48 : 16);  /* sinal */
+    x_alu_ri(B, 0, A_AND, XR(XAX), 0x7FFF);
+    if (nan) { x_alu_ri(B, 0, A_CMP, XR(XAX), 0x7C00); *nan = x_jcc32(B, CC_A); }
+    x_alu_ri(B, 0, A_CMP, XR(XAX), 0x400);
+    a64_u8 *jsub = x_jcc32(B, CC_B);
+    x_alu_ri(B, 0, A_CMP, XR(XAX), 0x7C00);
+    a64_u8 *jinf = x_jcc32(B, CC_AE);
+    a64_u8 *jfim[3];
+    for (int k = 0; k < 2; k++) {                   /* k = 0: normal; k = 1: inf/NaN */
+        if (k && !t->b.ovf) x_patch32(jinf, t->b.p);
+        if (dbl) {
+            x_shift_ri(B, 1, S_SHL, XAX, 42);
+            x_mov_ri(B, XCX, (a64_u64)(k ? 2016 : 1008) << 52);
+            x_alu_rr(B, 1, A_ADD, XAX, XCX);
+        } else {
+            x_shift_ri(B, 0, S_SHL, XAX, 13);
+            x_alu_ri(B, 0, A_ADD, XR(XAX), k ? 0x70000000 : 0x38000000);
+        }
+        jfim[k] = x_jmp32(B);
+    }
+    if (!t->b.ovf) x_patch32(jsub, t->b.p);
+    x_test_rr(B, 0, XAX, XAX);
+    jfim[2] = x_jcc32(B, CC_E);                     /* zero: rax = 0 */
+    xop2(B, dbl ? XF_F2 : XF_F3, 0x2A, 7, XR(XAX)); /* cvtsi2ss/sd da mantissa (1..1023): exato */
+    x_mov_ri(B, XCX, dbl ? 0x3E70000000000000ull : 0x33800000ull);   /* 2^-24 */
+    xop2(B, XF_66 | XF_W, 0x6E, 6, XR(XCX));
+    xop2(B, dbl ? XF_F2 : XF_F3, 0x59, 7, XR(6));   /* exato e normal */
+    if (dbl) xop2(B, XF_66 | XF_W, 0x7E, 7, XR(XAX));
+    else x_movd_st(B, XR(XAX), 7);                  /* só os 32 bits: o resto do xmm7 é lixo */
+    if (!t->b.ovf) for (int k = 0; k < 3; k++) x_patch32(jfim[k], t->b.p);
+    x_alu_rr(B, 1, A_OR, XAX, XDX);
+}
 static void fcmp_core(T *t, int ty, int n, int m, int zero) {   /* ty: 0 S, 1 D, 3 H (convertido para S: exato) */
     int dbl = ty == 1;
-    if (ty == 3) { x_movzx16(B, XAX, VO(n)); x_movd_ld(B, 0, XR(XAX)); vcvtph2ps_r(t, 0, 0); }
+    if (ty == 3 && !jit_g.f16c) { h2f_int(t, n, 0, NULL); x_movd_ld(B, 0, XR(XAX)); }
+    else if (ty == 3) { x_movzx16(B, XAX, VO(n)); x_movd_ld(B, 0, XR(XAX)); vcvtph2ps_r(t, 0, 0); }
     else if (dbl) x_movq_ld(B, 0, VO(n)); else x_movd_ld(B, 0, VO(n));
     if (zero) s_zero(t, 1);
+    else if (ty == 3 && !jit_g.f16c) { h2f_int(t, m, 0, NULL); x_movd_ld(B, 1, XR(XAX)); }
     else if (ty == 3) { x_movzx16(B, XAX, VO(m)); x_movd_ld(B, 1, XR(XAX)); vcvtph2ps_r(t, 1, 1); }
     else if (dbl) x_movq_ld(B, 1, VO(m)); else x_movd_ld(B, 1, VO(m));
     xop2(B, dbl ? XF_66 : 0, 0x2E, 0, XR(1));      /* ucomisd/ucomiss xmm0, xmm1 */
@@ -1399,7 +1441,7 @@ static int s_fcmp(T *t, a64_u32 w) {
         s_wsc_rax(t, d);
         return 1;
     }
-    if (type == 2 || (type == 3 && !jit_g.f16c)) return 0;   /* half via F16C */
+    if (type == 2) return 0;                        /* half: F16C ou h2f_int */
     a64_u32 fzb = type == 3 ? (1u << 19) : (1u << 24);    /* FZ16 / FZ: denormais viram zero → interp */
     if ((w & 0xFF203C00) == 0x1E202000) {          /* FCMP / FCMPE */
         if (BITS(w, 15, 14) || (w & 7)) return 0;
@@ -1448,9 +1490,22 @@ static int s_cvt(T *t, a64_u32 w) {
     if (BIT(w, 29) || type == 2) return 0;
     if ((w & 0xFF3E7C00) == 0x1E224000 && (type == 3 || BITS(w, 16, 15) == 3)) {   /* FCVT com half */
         int to = (int)BITS(w, 16, 15);
-        if (!jit_g.f16c || to == type || to == 2 || (type == 1 && to == 3)) return 0;   /* D → H: dois arredondamentos */
+        if (to == type || to == 2 || (type == 1 && to == 3)) return 0;   /* D → H: dois arredondamentos */
+        if (!jit_g.f16c && type != 3) return 0;     /* S → H arredonda: só com F16C */
         fl_clobber(t);
         mx_clean(t);
+        if (type == 3 && !jit_g.f16c) {             /* H → S/D sem F16C: inteiros (h2f_int); NaN, FZ16 e AHP → interp */
+            x_test_ri(B, 0, XM(RCPU, OFF_FPCR), (1u << 19) | (1u << 26));
+            slow_if(t, CC_NE);
+            a64_u8 *jnan;
+            h2f_int(t, n, to == 1, &jnan);
+            a64_u8 *jok = x_jmp32(B);
+            if (!t->b.ovf) x_patch32(jnan, t->b.p);
+            emit_slow_interp(t);                    /* sai do bloco */
+            if (!t->b.ovf) x_patch32(jok, t->b.p);
+            s_wsc_rax(t, d);
+            return 1;
+        }
         if (type == 3) {                            /* H → S/D: exato; NaN, FZ16 e AHP → interp */
             x_test_ri(B, 0, XM(RCPU, OFF_FPCR), (1u << 19) | (1u << 26));
             slow_if(t, CC_NE);
