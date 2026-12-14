@@ -22,7 +22,7 @@ internal func osLogInternal(_ message: OSLogMessage, log logObject: OSLog, type 
     guard os_log_type_enabled(logObject, logLevel) != 0 else { return }
 
     let bufferMemory = UnsafeMutablePointer<UInt8>.allocate(capacity: bufferSize)
-    let objectArguments = createStorage(capacity: objectCount, type: NSObject.self)
+    let objectArguments = createStorage(capacity: objectCount, type: NSObject?.self)
     let stringArgumentOwners = createStorage(capacity: stringCount, type: Any.self)
 
     var currentBufferPosition = bufferMemory
@@ -100,7 +100,7 @@ internal func osSignpostEmit(_ type: os_signpost_type_t, _ logObject: OSLog, _ n
     guard os_signpost_enabled(logObject) else { return }
 
     let bufferMemory = UnsafeMutablePointer<UInt8>.allocate(capacity: bufferSize)
-    let objectArguments = createStorage(capacity: objectCount, type: NSObject.self)
+    let objectArguments = createStorage(capacity: objectCount, type: NSObject?.self)
     let stringArgumentOwners = createStorage(capacity: stringCount, type: Any.self)
 
     var currentBufferPosition = bufferMemory

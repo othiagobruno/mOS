@@ -8,7 +8,13 @@ O layout dos tipos `@frozen` é o mesmo do overlay `os` do SDK do macOS: os mesm
 compilado com o SDK embute esse código (`@_transparent`) e monta sozinho o buffer de argumentos. Por isso a cópia
 precisa manter o layout.
 
-- Os 10 arquivos são cópia sem mudança. O `OSLogTestHelper.swift` do protótipo ficou de fora.
+- Os 10 arquivos são cópias. O `OSLogTestHelper.swift` do protótipo ficou de fora. As mudanças do mOS estão marcadas
+  com `// mOS` e seguem a ABI do SDK do macOS 12+:
+  - `OSLogPrivacy.swift`: o caso `sensitive` (`PrivacyOption` e os `sensitive`/`sensitive(mask:)`) e as máscaras de
+    e-mail (`Mask._mail*`, o `_MailMask`, o `mail(_:)`), na ordem dos casos do SDK. Também o `maskSpecifier`, e o
+    `maskValue` e o `privacySpecifier` agora cobrem essas máscaras.
+  - `OSLogMessage.swift` e `OSLogNSObjectType.swift`: os objetos vão como `NSObject?` nos closures e no buffer
+    (nil sai como ponteiro zero), como no SDK. Isso muda o tipo do `argumentClosures`.
 - Entram no overlay `os` (`tools/build-libswift-real.sh`), com `userland/sdk/swift-objc/os/OSLogInternal.swift`. Esse
   arquivo, que é do mOS, leva a mensagem pronta ao `_os_log_impl` e ao `_os_signpost_emit_with_name_impl` do libSystem
   (`userland/libsystem/oslog.c`).

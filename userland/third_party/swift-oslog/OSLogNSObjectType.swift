@@ -101,7 +101,7 @@ extension OSLogArguments {
   @_semantics("constant_evaluable")
   @inlinable
   @_optimize(none)
-  internal mutating func append(_ value: @escaping () -> NSObject) {
+  internal mutating func append(_ value: @escaping () -> NSObject?) {   // mOS: NSObject? como no SDK
     argumentClosures.append({ (position, objectArguments, _) in
       serialize(value(), at: &position, storingObjectsIn: &objectArguments)
     })
@@ -113,19 +113,20 @@ extension OSLogArguments {
 @_alwaysEmitIntoClient
 @inline(__always)
 internal func serialize(
-  _ object: NSObject,
+  _ object: NSObject?,
   at bufferPosition: inout ByteBufferPointer,
-  storingObjectsIn objectArguments: inout ObjectStorage<NSObject>
+  storingObjectsIn objectArguments: inout ObjectStorage<NSObject?>
 ) {
   let byteCount = pointerSizeInBytes();
   let dest =
     UnsafeMutableRawBufferPointer(start: bufferPosition, count: byteCount)
-  // Get the address of this NSObject as an UnsafeRawPointer.
-  let objectAddress = Unmanaged.passUnretained(object).toOpaque()
-  // Copy the address into the destination buffer. Note that the input NSObject
-  // is kept alive until the os_log ABI call completes by storing in the
-  // objectArguments.
-  withUnsafeBytes(of: objectAddress) { dest.copyMemory(from: $0) }
+  // mOS: o objeto pode ser nil (como no SDK); nil vai ao buffer como ponteiro zero.
+  if let object = object {
+    let objectAddress = Unmanaged.passUnretained(object).toOpaque()
+    withUnsafeBytes(of: objectAddress) { dest.copyMemory(from: $0) }
+  } else {
+    withUnsafeBytes(of: 0) { dest.copyMemory(from: $0) }
+  }
   bufferPosition += byteCount
   // This object could be newly created by the auto-closure. Therefore, make
   // sure it is alive until the log call completes.

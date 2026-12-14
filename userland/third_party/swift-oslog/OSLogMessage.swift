@@ -265,7 +265,7 @@ internal typealias ObjectStorage<T> = UnsafeMutablePointer<T>?
 @usableFromInline
 internal typealias ArgumentClosures =
   [(inout ByteBufferPointer,
-    inout ObjectStorage<NSObject>,
+    inout ObjectStorage<NSObject?>,   // mOS: NSObject? como no SDK
     inout ObjectStorage<Any>) -> ()]
 
 /// A representation of a sequence of arguments and headers (of possibly

@@ -22,6 +22,8 @@ public struct OSLogPrivacy {
   internal enum PrivacyOption {
     case `private`
     case `public`
+    // mOS: os casos que o SDK do macOS 12+ tem, na mesma ordem (o layout é @frozen)
+    case sensitive
     case auto
   }
 
@@ -32,6 +34,27 @@ public struct OSLogPrivacy {
     /// without revealing the value itself.
     case hash
     case none
+    // mOS: as máscaras de e-mail do SDK do macOS 12+, na ordem do SDK
+    case _mailName
+    case _mailAddress
+    case _mailSubject
+    case _mailSummary
+    case _mailAccount
+    case _mailbox
+    case _mailboxPath
+    case _mailAttachmentFileName
+  }
+
+  // mOS: o _MailMask do SDK (SPI do macOS 12+), que o mail(_:) traduz para a Mask
+  public enum _MailMask {
+    case name
+    case address
+    case subject
+    case summary
+    case account
+    case mailbox
+    case mailboxPath
+    case attachmentFileName
   }
 
   @usableFromInline
@@ -92,6 +115,37 @@ public struct OSLogPrivacy {
   ///
   /// The system will automatically decide whether the value should
   /// be captured fully in the logs or should be redacted.
+  // mOS: sensitive (macOS 12+): como private, e o log unificado o trata como dado sensível
+  @_semantics("constant_evaluable")
+  @_optimize(none)
+  @inlinable
+  public static var sensitive: OSLogPrivacy {
+    OSLogPrivacy(privacy: .sensitive, mask: .none)
+  }
+
+  @_semantics("constant_evaluable")
+  @_optimize(none)
+  @inlinable
+  public static func sensitive(mask: Mask) -> OSLogPrivacy {
+    OSLogPrivacy(privacy: .sensitive, mask: mask)
+  }
+
+  // mOS: mail(_:) leva o _MailMask à Mask de mesmo nome, com privacidade private
+  public static func mail(_ m: _MailMask) -> OSLogPrivacy {
+    let mask: Mask
+    switch m {
+    case .name: mask = ._mailName
+    case .address: mask = ._mailAddress
+    case .subject: mask = ._mailSubject
+    case .summary: mask = ._mailSummary
+    case .account: mask = ._mailAccount
+    case .mailbox: mask = ._mailbox
+    case .mailboxPath: mask = ._mailboxPath
+    case .attachmentFileName: mask = ._mailAttachmentFileName
+    }
+    return OSLogPrivacy(privacy: .private, mask: mask)
+  }
+
   @_semantics("constant_evaluable")
   @_optimize(none)
   @inlinable
@@ -130,6 +184,8 @@ public struct OSLogPrivacy {
       return 0x1
     case .public:
       return 0x2
+    case .sensitive:
+      return 0x5   // mOS: private | sensível, o valor do SDK
     default:
       return 0
     }
@@ -167,22 +223,51 @@ public struct OSLogPrivacy {
   @inlinable
   @_transparent
   internal var hasMask: Bool {
-    if case .hash = mask {
-      return true
+    // mOS: qualquer máscara além de none (hash e as de e-mail)
+    if case .none = mask {
+      return false
     }
-    return false
+    return true
   }
+
 
   /// A 64-bit value obtained by interpreting the mask name as a little-endian unsigned
   /// integer.
   @inlinable
   @_transparent
   internal var maskValue: UInt64 {
-    // Return the value of
-    // 'h' | 'a' << 8 | 's' << 16 | 'h' << 24 which equals
-    // 104  |  (97 << 8) | (115 << 16) | (104 << 24)
-    1752392040
+    // mOS: o nome da máscara (o texto do maskSpecifier, até 8 bytes) lido como inteiro little-endian:
+    // "hash" = 'h' | 'a' << 8 | 's' << 16 | 'h' << 24
+    switch mask {
+    case ._mailName: return 0x656d616e6c69616d                // "mailname"
+    case ._mailAddress: return 0x726464616c69616d             // "mailaddr"
+    case ._mailSubject: return 0x6a6275736c69616d             // "mailsubj"
+    case ._mailSummary: return 0x6d6d75736c69616d             // "mailsumm"
+    case ._mailAccount: return 0x6f6363616c69616d             // "mailacco"
+    case ._mailbox: return 0x786f626c69616d                   // "mailbox"
+    case ._mailboxPath: return 0x7075626d6c69616d             // "mailmbup"
+    case ._mailAttachmentFileName: return 0x617474616c69616d  // "mailatta"
+    case .hash, .none: return 0x68736168                      // "hash"
+    }
   }
+
+  // mOS: o texto da máscara no especificador (%{private,mask.mailname}s)
+  @inlinable
+  @_transparent
+  internal var maskSpecifier: String {
+    switch mask {
+    case ._mailName: return "mailname"
+    case ._mailAddress: return "mailaddr"
+    case ._mailSubject: return "mailsubj"
+    case ._mailSummary: return "mailsumm"
+    case ._mailAccount: return "mailacco"
+    case ._mailbox: return "mailbox"
+    case ._mailboxPath: return "mailmbup"
+    case ._mailAttachmentFileName: return "mailatta"
+    case .hash, .none: return "hash"
+    }
+  }
+
 
   /// Return an os log format specifier for this `privacy` level. The
   /// format specifier goes within curly braces e.g. %{private} in the format
@@ -205,6 +290,8 @@ public struct OSLogPrivacy {
       specifier = "public"
     case .private:
       specifier = "private"
+    case .sensitive:
+      specifier = "sensitive"   // mOS
     default:
       specifier = ""
     }
@@ -212,7 +299,8 @@ public struct OSLogPrivacy {
       if !isAuto {
         specifier += ","
       }
-      specifier += "mask.hash"
+      specifier += "mask."
+      specifier += maskSpecifier   // mOS: hash ou a máscara de e-mail
     }
     return specifier
   }
