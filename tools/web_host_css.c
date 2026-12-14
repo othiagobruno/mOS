@@ -175,3 +175,18 @@ WEB_HOST_CASE(position_relativa_e_oculta) {
     CHECK(larg < 120, "botão sem o rótulo escondido: até x=%d", larg);
     pg_free(&p);
 }
+
+WEB_HOST_CASE(media_calc_e_intervalo) {
+    /* a página do host tem 300px de largura */
+    pg_t p = FLEXPG("<style>.a,.b,.c,.d{height:10px;background:#ff0000}"
+                    "@media screen and (max-width:calc(320px - 1px)){.a{background:#00ff00}}"
+                    "@media screen and (min-width:calc(20rem)){.b{background:#00ff00}}"
+                    "@media (width < 301px){.c{background:#00ff00}}"
+                    "@media (200px <= width <= 250px){.d{background:#00ff00}}</style>"
+                    "<div class=a></div><div class=b></div><div class=c></div><div class=d></div>");
+    CHECK(px(&p, 5, 5) == 0x00FF00, "max-width:calc(): %06x", px(&p, 5, 5));
+    CHECK(px(&p, 5, 15) == 0xFF0000, "min-width:calc(20rem) não vale em 300px: %06x", px(&p, 5, 15));
+    CHECK(px(&p, 5, 25) == 0x00FF00, "width < 301px: %06x", px(&p, 5, 25));
+    CHECK(px(&p, 5, 35) == 0xFF0000, "200px <= width <= 250px não vale: %06x", px(&p, 5, 35));
+    pg_free(&p);
+}

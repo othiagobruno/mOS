@@ -2,7 +2,7 @@
  * mOS libSystem — lacunas pedidas por 2 apps do corpus (docs/lacunas-rodada-2026-11-22.md):
  *   - libSystem: link_ntoa, lfind, sys_siglist, swap_* do Mach-O, statx_np/fstatx_np, filesec_*, clock_get_attributes,
  *     malloc_printf, DNSServiceConstructFullName, chave AES embrulhada (RFC 3394: CCSymmetricKeyWrap/Unwrap) e o resto
- *     pequeno (unmount/acct sem suporte, __truncdfhf2, __floatuntixf, _Unwind_Resume_or_Rethrow, xpc_shmem_*);
+ *     pequeno (unmount/acct sem suporte, __truncdfhf2, __floatuntixf, _Unwind_Resume_or_Rethrow);
  *   - CoreFoundation: CFTree, kCFAllocatorUseContext; Foundation: NSZoneName, chaves do NSMetadata;
  *   - CoreGraphics: regiões do CGS, modos de tela do CGS, CGContextGetType; IOKit: I2C, HID e kexts sem nada a mostrar;
  *   - libpcap: pcap_open_dead e os arquivos .pcap (pcap_dump_*), nomes de DLT e de carimbo de tempo, filtro vazio;
@@ -174,24 +174,7 @@ int fstatx_np(int fd, void *st, void *fsec) { int r = fstat(fd, st); if (!r) fse
 int fstatfs(int fd, void *s);
 int fstatfs64(int fd, void *s) { return fstatfs(fd, s); }
 
-/* ---- xpc_shmem: o mOS entrega a XPC dentro do processo; a região vira uma cópia mapeada no xpc_shmem_map */
-typedef void *xpc_object_t;
-xpc_object_t xpc_data_create(const void *p, size_t n);
-const void *xpc_data_get_bytes_ptr(xpc_object_t o);
-size_t xpc_data_get_length(xpc_object_t o);
-void *mmap(void *a, size_t n, int prot, int flags, int fd, long off);
-xpc_object_t xpc_shmem_create(void *region, size_t len) { return region && len ? xpc_data_create(region, len) : 0; }
-size_t xpc_shmem_map(xpc_object_t o, void **region) {
-    if (!o || !region) return 0;
-    size_t n = xpc_data_get_length(o);
-    const void *src = xpc_data_get_bytes_ptr(o);
-    if (!n || !src) return 0;
-    void *m = mmap(0, n, 3, 0x1002, -1, 0);                             /* PROT_READ|WRITE, MAP_ANON|MAP_PRIVATE */
-    if (m == (void *)-1) return 0;
-    memcpy(m, src, n);
-    *region = m;
-    return n;
-}
+/* xpc_shmem_*: xpc.c (entrada de memória Mach, memória compartilhada de verdade) */
 
 /* ---- compiler-rt: double -> half (só no x86_64; no arm64 o compilador usa a instrução) e u128 -> long double (x87) */
 #if defined(__x86_64__)

@@ -37,8 +37,8 @@ typedef struct {
     CMTime duration;
 } CMTimeRange;
 
-typedef uint32_t CMTimeRoundingMethod;
-enum {
+/* CF_ENUM como no SDK: o Swift importa CMTimeRoundingMethod como struct (So20CMTimeRoundingMethodV) */
+typedef enum __attribute__((enum_extensibility(open))) CMTimeRoundingMethod : uint32_t {
     kCMTimeRoundingMethod_RoundHalfAwayFromZero = 1,
     kCMTimeRoundingMethod_RoundTowardZero = 2,
     kCMTimeRoundingMethod_RoundAwayFromZero = 3,
@@ -46,7 +46,7 @@ enum {
     kCMTimeRoundingMethod_RoundTowardPositiveInfinity = 5,
     kCMTimeRoundingMethod_RoundTowardNegativeInfinity = 6,
     kCMTimeRoundingMethod_Default = kCMTimeRoundingMethod_RoundHalfAwayFromZero,
-};
+} CMTimeRoundingMethod;
 
 /* CMFormatDescriptionRef: tipo CF (objeto com isa), mangado como So22CMFormatDescriptionRefa */
 typedef const struct __attribute__((objc_bridge(id))) opaqueCMFormatDescription *CMFormatDescriptionRef;

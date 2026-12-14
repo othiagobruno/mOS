@@ -199,4 +199,38 @@ typedef NS_ENUM(NSInteger, NSDraggingContext) {
 @property (nullable, readonly, strong) NSEvent *currentEvent;
 @end
 
+/* documentos (FileDocument, fileExporter): NSFileWrapper do Foundation (libSystem fdn_classes2.c) e o painel de
+   salvar do AppKit (appkit_extra.c). O Foundation.h do SDK Swift não declara o NSFileWrapper. */
+@class NSFileWrapper;
+typedef NS_OPTIONS(NSUInteger, NSFileWrapperReadingOptions) __attribute__((swift_name("FileWrapper.ReadingOptions"))) {
+    NSFileWrapperReadingImmediate = 1 << 0, NSFileWrapperReadingWithoutMapping = 1 << 1
+};
+typedef NS_OPTIONS(NSUInteger, NSFileWrapperWritingOptions) __attribute__((swift_name("FileWrapper.WritingOptions"))) {
+    NSFileWrapperWritingAtomic = 1 << 0, NSFileWrapperWritingWithNameUpdating = 1 << 1
+};
+__attribute__((swift_name("FileWrapper")))
+@interface NSFileWrapper : NSObject
+- (nullable instancetype)initWithURL:(NSURL *)url options:(NSFileWrapperReadingOptions)options error:(NSError **)outError;
+- (instancetype)initDirectoryWithFileWrappers:(NSDictionary<NSString *, NSFileWrapper *> *)childrenByPreferredName;
+- (instancetype)initRegularFileWithContents:(NSData *)contents;
+@property (readonly, getter=isDirectory) BOOL directory;
+@property (readonly, getter=isRegularFile) BOOL regularFile;
+@property (nullable, copy) NSString *preferredFilename;
+@property (nullable, readonly, copy) NSString *filename;
+@property (nullable, readonly, copy) NSData *regularFileContents;
+@property (nullable, readonly, copy) NSDictionary<NSString *, NSFileWrapper *> *fileWrappers;
+- (BOOL)writeToURL:(NSURL *)url options:(NSFileWrapperWritingOptions)options
+    originalContentsURL:(nullable NSURL *)originalContentsURL error:(NSError **)outError;
+@end
+typedef NSInteger NSModalResponse;
+@interface NSSavePanel : NSObject
++ (NSSavePanel *)savePanel;
+@property (nullable, readonly, copy) NSURL *URL;
+@property (copy) NSString *nameFieldStringValue;
+@property (nullable, copy) NSString *title;
+@property (nullable, copy) NSString *message;
+@property BOOL canCreateDirectories;
+- (NSModalResponse)runModal;
+@end
+
 NS_ASSUME_NONNULL_END

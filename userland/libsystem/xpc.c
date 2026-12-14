@@ -137,6 +137,7 @@ struct xo {
         struct { char **k; xo_t **v; size_t n, cap; } dict;
         xconn_t *conn;
         int fd;
+        struct { u32 port, prot; u64 len, msize; } shm;   /* xpc_shmem: entrada de memória Mach (direito de envio) */
         /* rich_error, transação, peer_requirement, string sem cópia: s/n sobrepõem str (aux = flags) */
         struct { char *s; size_t n; xo_t *sub; u64 aux; } x;
         xsess_t *sess;
@@ -231,11 +232,14 @@ static void xtrans_free(xo_t *o);
 static void xpub_free(xo_t *o);
 static void xbundle_free(xo_t *o);
 static void xft_free(xo_t *o);
+extern unsigned mach_task_self_;
+int mach_port_deallocate(unsigned task, unsigned name);
 static void xo_free_contents(xo_t *o) {
     if (!o || is_static(o)) return;
     if (o->type == &_xpc_type_data) free(o->u.data.p);
     else if (o->type == &_xpc_type_string) { if (!(o->u.x.aux & XSTR_NOFREE)) free(o->u.str.s); }
-    else if (o->type == &_xpc_type_fd) close(o->u.fd);            /* o objeto é dono da cópia (dup) do descritor */
+    else if (o->type == &_xpc_type_fd) { if (o->u.fd >= 0) close(o->u.fd); }   /* o objeto é dono da cópia (dup) do descritor */
+    else if (o->type == &_xpc_type_shmem) { if (o->u.shm.port) mach_port_deallocate(mach_task_self_, o->u.shm.port); }
     else if (o->type == &_xpc_type_bundle) xbundle_free(o);
     else if (o->type == &_xpc_type_file_transfer) xft_free(o);
     else if (o->type == &_xpc_type_rich_error || o->type == &x_type_peer_req) {
@@ -347,6 +351,53 @@ xpc_object_t xpc_fd_create(int fd) {
     return o;
 }
 int xpc_fd_dup(xpc_object_t o) { return o && o->type == &_xpc_type_fd ? dup(o->u.fd) : -1; }
+
+/* ---- memória compartilhada (xpc_shmem_*). Como no macOS, o objeto guarda uma entrada de memória Mach feita
+ * sobre a região do chamador (mmap MAP_SHARED): mach_make_memory_entry_64 com o endereço, sem MAP_MEM_NAMED_CREATE,
+ * pega as MESMAS páginas (o kernel do mOS faz isso em machipc.c, MACH_VM_MAKE_ENTRY). xpc_shmem_map mapeia a entrada
+ * num endereço novo com mach_vm_map: quem escreve num lado vê no outro. No fio a entrada vai num descritor de porta
+ * (xp_collect_ports), então o processo que recebe mapeia a mesma memória. A versão readonly cria a entrada só com
+ * VM_PROT_READ: o mach_vm_map com escrita é recusado pelo kernel (KERN_INVALID_RIGHT). */
+int mach_make_memory_entry_64(unsigned task, u64 *size, u64 offset, int perm, unsigned *handle, unsigned parent);
+int mach_vm_map(unsigned task, u64 *addr, u64 size, u64 mask, int flags, unsigned object, u64 offset, int copy,
+                int cur, int max, unsigned inherit);
+#define XSHM_VM_SHARE 0x400000          /* MAP_MEM_VM_SHARE: compartilhar as páginas já mapeadas, não copiar */
+static xo_t *shm_wrap(unsigned port, u32 prot, u64 len, u64 msize) {
+    fix_statics();
+    xo_t *o = xnew(&_xpc_type_shmem);
+    if (!o) return 0;
+    o->u.shm.port = port;
+    o->u.shm.prot = prot;
+    o->u.shm.len = len;
+    o->u.shm.msize = msize;
+    return o;
+}
+static xo_t *shm_create(void *region, size_t len, u32 prot) {
+    fix_statics();
+    if (!region || !len) return 0;
+    u64 size = len;
+    unsigned port = 0;
+    if (mach_make_memory_entry_64(mach_task_self_, &size, (u64)(uintptr_t)region, (int)(prot | XSHM_VM_SHARE), &port, 0) != 0 || !port)
+        return 0;
+    xo_t *o = shm_wrap(port, prot, len, size);   /* size volta arredondado para páginas */
+    if (!o) mach_port_deallocate(mach_task_self_, port);
+    return o;
+}
+xpc_object_t xpc_shmem_create(void *region, size_t len) { return shm_create(region, len, 3 /* VM_PROT_READ|WRITE */); }
+xpc_object_t xpc_shmem_create_readonly(void *region, size_t len) { return shm_create(region, len, 1 /* VM_PROT_READ */); }
+size_t xpc_shmem_map(xpc_object_t o, void **region) {
+    if (!o || o->type != &_xpc_type_shmem || !region || !o->u.shm.port || !o->u.shm.msize) return 0;
+    u64 addr = 0;
+    int prot = (int)o->u.shm.prot;
+    if (mach_vm_map(mach_task_self_, &addr, o->u.shm.msize, 0, 1 /* VM_FLAGS_ANYWHERE */, o->u.shm.port, 0, 0, prot, prot,
+                    2 /* VM_INHERIT_NONE */) != 0 || !addr)
+        return 0;
+    *region = (void *)(uintptr_t)addr;
+    return (size_t)o->u.shm.msize;                /* múltiplo da página, como o macOS documenta */
+}
+size_t xpc_shmem_get_length(xpc_object_t o) { return o && o->type == &_xpc_type_shmem ? (size_t)o->u.shm.len : 0; }
+/* SPI: a porta da entrada (sem referência nova; o objeto continua dono) */
+unsigned _xpc_shmem_get_mach_port(xpc_object_t o) { return o && o->type == &_xpc_type_shmem ? o->u.shm.port : 0; }
 
 /* ---------------------------------------------------------------- array */
 static void arr_push(xo_t *a, xo_t *v) {
@@ -634,7 +685,7 @@ xpc_object_t xpc_copy(xpc_object_t o) {
     if (o->type == &_xpc_type_session || o->type == &x_type_listener || o->type == &_xpc_type_activity ||
         o->type == &x_type_transaction || o->type == &_xpc_type_rich_error || o->type == &x_type_peer_req ||
         o->type == &_xpc_type_bundle || o->type == &_xpc_type_string_cache || o->type == &_xpc_type_file_transfer ||
-        o->type == &x_type_event_publisher)
+        o->type == &x_type_event_publisher || o->type == &_xpc_type_shmem)
         return xpc_retain(o);
     if (o->type == &_xpc_type_data) return xpc_data_create(o->u.data.p, o->u.data.n);
     if (o->type == &_xpc_type_string) return str_new(o->u.str.s, o->u.str.n);
@@ -662,6 +713,7 @@ Boolean xpc_equal(xpc_object_t a, xpc_object_t b) {
     if (t == &_xpc_type_double) return a->u.d == b->u.d;
     if (t == &_xpc_type_bool) return a->u.b == b->u.b;
     if (t == &_xpc_type_null) return 1;
+    if (t == &_xpc_type_shmem) return a->u.shm.port == b->u.shm.port && a->u.shm.prot == b->u.shm.prot;
     if (t == &_xpc_type_uuid) return !memcmp(a->u.uuid, b->u.uuid, 16);
     if (t == &_xpc_type_data) return a->u.data.n == b->u.data.n && !memcmp(a->u.data.p, b->u.data.p, a->u.data.n);
     if (t == &_xpc_type_string) return a->u.str.n == b->u.str.n && !memcmp(a->u.str.s, b->u.str.s, a->u.str.n);
@@ -752,6 +804,8 @@ static void describe(sb_t *s, xo_t *o, int depth) {
     } else if (t == &_xpc_type_mach_send || t == &_xpc_type_mach_recv || t == &_xpc_type_mach_send_once)
         sb_fmt(s, "<%s: { name = 0x%x }>", t->name, (unsigned)o->u.u);
     else if (t == &_xpc_type_fd) sb_fmt(s, "<fd: %d>", o->u.fd);
+    else if (t == &_xpc_type_shmem)
+        sb_fmt(s, "<shmem: { length = %llu, %s }>", (unsigned long long)o->u.shm.len, o->u.shm.prot & 2 ? "read-write" : "read-only");
     else if (t == &_xpc_type_pointer) sb_fmt(s, "<pointer: %p>", o->u.ptr);
     else sb_fmt(s, "<%s>", t ? t->name : "?");
 }
@@ -943,6 +997,13 @@ static void xp_enc(xpbuf_t *b, xo_t *o, int depth) {
             xp_enc(b, o->u.dict.v[i], depth + 1);
         }
     } else if (t == &_xpc_type_mach_send) { xp_u8(b, 13); xp_u32(b, (u32)o->u.u); }
+    else if (t == &_xpc_type_shmem) {
+        /* a porta da entrada vai no descritor (xp_collect_ports); aqui, tamanhos e proteção */
+        xp_u8(b, 15);
+        xp_u64(b, o->u.shm.len);
+        xp_u64(b, o->u.shm.msize);
+        xp_u8(b, (u8)o->u.shm.prot);
+    } else if (t == &_xpc_type_fd) xp_u8(b, 16);   /* o descritor vai como fileport no descritor de porta */
     else if ((t == &_xpc_type_endpoint && o->u.str.s) || (t == &_xpc_type_connection && o->u.conn && o->u.conn->name)) {
         /* endpoint (ou conexão com nome) vai como o nome do serviço: do outro lado vira um endpoint, e
          * xpc_connection_create_from_endpoint / xpc_dictionary_create_connection abrem a conexão por ele */
@@ -1026,6 +1087,17 @@ static xo_t *xp_dec(xprd_t *r, int depth) {
     }
     case 12: { u32 n = xp_r32(r); char *s = xp_rstr(r, n); xo_t *e = xp_err_singleton(s); free(s); return e ? e : xpc_null_create(); }
     case 13: return xpc_mach_send_create(xp_r32(r));
+    case 15: {
+        u64 len = xp_r64(r), msize = xp_r64(r);
+        u8 prot = xp_r8(r);
+        if (r->err) return 0;
+        return shm_wrap(0, prot & 3, len, msize);   /* a porta chega no descritor (xp_apply_ports) */
+    }
+    case 16: {
+        xo_t *f = xnew(&_xpc_type_fd);           /* -1 até o xp_apply_ports trocar o fileport por um descritor */
+        if (f) f->u.fd = -1;
+        return f;
+    }
     case 14: {
         u32 n = xp_r32(r);
         char *nm = xp_rstr(r, n);
@@ -1073,18 +1145,39 @@ static void *xp_pend_take(xconn_t *k, u32 id, void **queue) {
 #define XP_PIPE 4
 #define XP_PIPE_REPLY 5
 #define XP_MAX_PORTS 8
-/* percorre na mesma ordem do xp_enc: o descritor i corresponde ao mach_send i */
-static void xp_collect_ports(xo_t *o, unsigned *ports, int *n, int depth) {
+/* percorre na mesma ordem do xp_enc: o descritor i corresponde ao i-ésimo mach_send, shmem ou fd. Um fd vira um
+ * fileport (fileport_makeport, como a libxpc do macOS faz): a porta é temporária e quem envia a solta depois do
+ * mach_msg (bit em *tmp); quem recebe faz fileport_makefd e solta a porta. */
+int fileport_makeport(int fd, unsigned *port);
+int fileport_makefd(unsigned port);
+static void xp_collect_ports(xo_t *o, unsigned *ports, int *n, int depth, u32 *tmp) {
     if (!o || depth > 16 || *n >= XP_MAX_PORTS) return;
     if (o->type == &_xpc_type_mach_send) { ports[(*n)++] = (unsigned)o->u.u; return; }
+    if (o->type == &_xpc_type_shmem) { ports[(*n)++] = o->u.shm.port; return; }
+    if (o->type == &_xpc_type_fd) {
+        unsigned fp = 0;
+        if (o->u.fd < 0 || fileport_makeport(o->u.fd, &fp) != 0) fp = 0;   /* sem fileport: chega como fd -1 */
+        if (fp && tmp) *tmp |= 1u << *n;
+        ports[(*n)++] = fp;
+        return;
+    }
     if (o->type == &_xpc_type_array)
-        for (size_t i = 0; i < o->u.arr.n; i++) xp_collect_ports(o->u.arr.v[i], ports, n, depth + 1);
+        for (size_t i = 0; i < o->u.arr.n; i++) xp_collect_ports(o->u.arr.v[i], ports, n, depth + 1, tmp);
     else if (o->type == &_xpc_type_dictionary)
-        for (size_t i = 0; i < o->u.dict.n; i++) xp_collect_ports(o->u.dict.v[i], ports, n, depth + 1);
+        for (size_t i = 0; i < o->u.dict.n; i++) xp_collect_ports(o->u.dict.v[i], ports, n, depth + 1, tmp);
 }
 static void xp_apply_ports(xo_t *o, const unsigned *ports, int nports, int *i, int depth) {
     if (!o || depth > 16 || *i >= nports) return;
     if (o->type == &_xpc_type_mach_send) { o->u.u = ports[(*i)++]; return; }
+    if (o->type == &_xpc_type_shmem) { o->u.shm.port = ports[(*i)++]; return; }
+    if (o->type == &_xpc_type_fd) {
+        unsigned fp = ports[(*i)++];
+        if (fp) {
+            o->u.fd = fileport_makefd(fp);
+            mach_port_deallocate(mach_task_self_, fp);
+        }
+        return;
+    }
     if (o->type == &_xpc_type_array)
         for (size_t k = 0; k < o->u.arr.n; k++) xp_apply_ports(o->u.arr.v[k], ports, nports, i, depth + 1);
     else if (o->type == &_xpc_type_dictionary)
@@ -1126,13 +1219,17 @@ static int xp_msg_send(unsigned dest, int dest_disp, unsigned local, int local_d
     if (!dest || !obj) return -1;
     unsigned ports[XP_MAX_PORTS];
     int np = 0;
-    xp_collect_ports(obj, ports, &np, 0);
+    u32 tmp = 0;
+    xp_collect_ports(obj, ports, &np, 0, &tmp);
     xpbuf_t b = { 0, 0, 0, 0 };
     xp_enc(&b, obj, 0);
-    if (b.err || !b.p) { free(b.p); return -1; }
     u32 total = 24u + (np ? 4u + (u32)np * 12u : 0) + 12u + b.n;
-    u8 *buf = calloc(1, total);
-    if (!buf) { free(b.p); return -1; }
+    u8 *buf = b.err || !b.p ? 0 : calloc(1, total);
+    if (!buf) {
+        for (int i = 0; i < np; i++) if (tmp & (1u << i)) mach_port_deallocate(mach_task_self_, ports[i]);
+        free(b.p);
+        return -1;
+    }
     u32 bits = (u32)dest_disp;
     if (local && local_disp) bits |= (u32)local_disp << 8;
     if (np) bits |= XP_COMPLEX;
@@ -1157,6 +1254,7 @@ static int xp_msg_send(unsigned dest, int dest_disp, unsigned local, int local_d
     w32p(buf, base + 8, b.n);
     memcpy(buf + base + 12, b.p, b.n);
     int kr = mach_msg(buf, 1 /* MACH_SEND_MSG */, total, 0, 0, 0, 0);
+    for (int i = 0; i < np; i++) if (tmp & (1u << i)) mach_port_deallocate(mach_task_self_, ports[i]);   /* fileports */
     free(buf);
     free(b.p);
     return kr;
@@ -2308,7 +2406,6 @@ unsigned getuid(void);
 int proc_pidpath(int pid, void *buf, u32 size);
 void *SecTaskCreateFromSelf(void *allocator);
 void *SecTaskCopyValueForEntitlement(void *task, void *entitlement, void **error);
-xpc_object_t xpc_shmem_create(void *region, size_t len);
 id cx_plist_parse(const u8 *b, u64 n);
 void *vproc_transaction_begin(void *vp);
 void vproc_transaction_end(void *vp, void *t);
@@ -3230,9 +3327,6 @@ void xpc_dictionary_set_mach_recv(xpc_object_t d, const char *k, unsigned port) 
 unsigned xpc_dictionary_extract_mach_recv(xpc_object_t d, const char *k) { return x_right_take(xpc_dictionary_get_value(d, k), &_xpc_type_mach_recv); }
 unsigned _xpc_dictionary_extract_mach_send(xpc_object_t d, const char *k) { return x_right_take(xpc_dictionary_get_value(d, k), &_xpc_type_mach_send); }
 
-/* shmem: corpus2.c representa a região como uma cópia em xpc_data; a versão só leitura é a mesma cópia */
-xpc_object_t xpc_shmem_create_readonly(void *region, size_t len) { return xpc_shmem_create(region, len); }
-size_t xpc_shmem_get_length(xpc_object_t o) { return xpc_data_get_length(o); }
 
 /* apply com ponteiro de função (sem bloco) */
 Boolean xpc_array_apply_f(xpc_object_t a, void *ctx, Boolean (*fn)(void *, size_t, xpc_object_t)) {

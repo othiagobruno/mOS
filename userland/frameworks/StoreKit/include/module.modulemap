@@ -1,0 +1,5 @@
+// mOS — módulo clang StoreKit para compilar o overlay Swift (StoreKit.swift, StoreKit 2) com os nomes da Apple
+module StoreKit [system] {
+    header "StoreKit_mos.h"
+    export *
+}

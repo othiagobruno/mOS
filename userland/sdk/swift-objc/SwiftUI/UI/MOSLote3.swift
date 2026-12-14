@@ -243,14 +243,46 @@ extension View {
     public func navigationBarBackButtonHidden(_ hidesBackButton: Bool = true) -> some View { self }
 }
 
+/// O selo de uma linha: o texto vai à direita, como nas listas do macOS. O destaque (badgeProminence) muda a cor.
+private struct _MOSBadge: ViewModifier {
+    var rotulo: Text?
+    @Environment(\.badgeProminence) private var destaque
+
+    func body(content: Content) -> some View {
+        if let rotulo {
+            HStack(spacing: 6) {
+                content
+                Spacer(minLength: 4)
+                rotulo.font(.callout).monospacedDigit()
+                    .foregroundColor(destaque._mosNivel > 0 ? .white : (destaque._mosNivel < 0 ? Color.secondary.opacity(0.6) : .secondary))
+                    .padding(.horizontal, destaque._mosNivel > 0 ? 6 : 0)
+                    .background(Capsule().fill(destaque._mosNivel > 0 ? Color.red : Color.clear))
+            }
+        } else {
+            content
+        }
+    }
+}
+
 @available(macOS 12.0, *)
 extension View {
-    /// A contagem de uma linha de lista (o mOS não a desenha).
-    public func badge(_ count: Int) -> some View { self }
-    public func badge(_ label: Text?) -> some View { self }
-    public func badge(_ key: LocalizedStringKey) -> some View { self }
+    /// A contagem de uma linha de lista; zero não mostra nada, como na Apple.
+    public func badge(_ count: Int) -> some View {
+        modifier(_MOSBadge(rotulo: count == 0 ? nil : Text(verbatim: "\(count)")))
+    }
+    public func badge(_ label: Text?) -> some View { modifier(_MOSBadge(rotulo: label)) }
+    public func badge(_ key: LocalizedStringKey?) -> some View { modifier(_MOSBadge(rotulo: key.map { Text($0) })) }
     @_disfavoredOverload
-    public func badge<S>(_ label: S) -> some View where S: StringProtocol { self }
+    public func badge<S>(_ label: S?) -> some View where S: StringProtocol { modifier(_MOSBadge(rotulo: label.map { Text($0) })) }
+}
+
+/// As formas antigas (rótulo não opcional), que os apps compilados com SDKs anteriores chamam.
+@available(macOS 12.0, *)
+extension View {
+    @usableFromInline
+    func badge(_ key: LocalizedStringKey) -> some View { badge(Optional(key)) }
+    @usableFromInline
+    func badge<S>(_ label: S) -> some View where S: StringProtocol { badge(Optional(label)) }
 }
 
 @available(macOS 10.15, *)

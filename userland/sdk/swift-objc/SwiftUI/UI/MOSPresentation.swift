@@ -94,6 +94,29 @@ extension View {
         alert(Text(title), isPresented: isPresented, actions: actions) { EmptyView() }
     }
 
+    public func alert<A>(_ title: Text, isPresented: Binding<Bool>, @ViewBuilder actions: () -> A) -> some View where A: View {
+        alert(title, isPresented: isPresented, actions: actions) { EmptyView() }
+    }
+
+    public func alert<A, T>(_ titleKey: LocalizedStringKey, isPresented: Binding<Bool>, presenting data: T?,
+                            @ViewBuilder actions: (T) -> A) -> some View where A: View {
+        let a = data.map(actions)
+        return alert(Text(titleKey), isPresented: isPresented, actions: { a }) { EmptyView() }
+    }
+
+    @_disfavoredOverload
+    public func alert<S, A, T>(_ title: S, isPresented: Binding<Bool>, presenting data: T?,
+                               @ViewBuilder actions: (T) -> A) -> some View where S: StringProtocol, A: View {
+        let a = data.map(actions)
+        return alert(Text(title), isPresented: isPresented, actions: { a }) { EmptyView() }
+    }
+
+    public func alert<A, T>(_ title: Text, isPresented: Binding<Bool>, presenting data: T?,
+                            @ViewBuilder actions: (T) -> A) -> some View where A: View {
+        let a = data.map(actions)
+        return alert(title, isPresented: isPresented, actions: { a }) { EmptyView() }
+    }
+
     public func alert<A, M>(_ title: Text, isPresented: Binding<Bool>, @ViewBuilder actions: () -> A,
                             @ViewBuilder message: () -> M) -> some View where A: View, M: View {
         let a = actions(), m = message()

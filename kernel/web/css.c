@@ -477,11 +477,50 @@ static int parse_decls(arena_t *a, const char *p, const char *e, decl_t **out) {
     return n;
 }
 
-static float mq_len(const char *p) {
-    bool ok;
-    float v = parse_num(&p, &ok);
-    if (!strncmp(p, "em", 2) || !strncmp(p, "rem", 3)) v *= 16;
+static float mq_term(const char **pp) {
+    const char *p = *pp;
+    while (isspace(*p)) p++;
+    float v;
+    if (!strncmp(p, "calc(", 5) || *p == '(') {
+        p += *p == '(' ? 1 : 5;
+        /* calc() de media query: soma e subtração de comprimentos, produto e divisão por números */
+        v = mq_term(&p);
+        for (;;) {
+            while (isspace(*p)) p++;
+            char op = *p;
+            if (op != '+' && op != '-' && op != '*' && op != '/') break;
+            p++;
+            float w = mq_term(&p);
+            v = op == '+' ? v + w : op == '-' ? v - w : op == '*' ? v * w : w ? v / w : v;
+        }
+        if (*p == ')') p++;
+    } else {
+        bool ok;
+        v = parse_num(&p, &ok);
+        if (!ok) v = 0;
+        if (!strncmp(p, "rem", 3)) { v *= 16; p += 3; }
+        else if (!strncmp(p, "em", 2)) { v *= 16; p += 2; }
+        else if (!strncmp(p, "px", 2)) p += 2;
+    }
+    *pp = p;
     return v;
+}
+static float mq_len(const char *p) { return mq_term(&p); }
+
+/* primeiro de < ou > em p (o kernel não tem strpbrk) */
+static char *mq_cmp(char *p) {
+    for (; *p; p++) if (*p == '<' || *p == '>') return p;
+    return NULL;
+}
+
+/* fecha o parêntese que abre em p[-1], respeitando os aninhados (calc) */
+static char *mq_close(char *p) {
+    int d = 1;
+    for (; *p; p++) {
+        if (*p == '(') d++;
+        else if (*p == ')' && --d == 0) return p;
+    }
+    return NULL;
 }
 
 /* avalia uma media query simples */
@@ -504,8 +543,31 @@ static bool media_ok(const char *p, const char *e, int vw) {
         char *f = part;
         while ((f = strchr(f, '(')) != NULL) {
             f++;
-            char *cl = strchr(f, ')');
+            char *cl = mq_close(f);
             if (cl) *cl = 0;
+            /* sintaxe de intervalo: (width >= 1120px), (width < 40em), (400px <= width <= 700px) */
+            if (mq_cmp(f) && strstr(f, "width") && !strchr(f, ':')) {
+                char *w = strstr(f, "width");
+                for (char *x = f; x && *x; ) {
+                    char *o = mq_cmp(x);
+                    if (!o) break;
+                    bool lt = *o == '<', eq = o[1] == '=';
+                    char *after = o + 1 + eq;
+                    /* o lado com número é o outro operando de width */
+                    float v;
+                    bool width_left = o > w;
+                    if (width_left) v = mq_len(after);
+                    else { char *b = x; while (isspace(*b)) b++; v = mq_len(b); }
+                    float a = width_left ? (float)vw : v, b2 = width_left ? v : (float)vw;
+                    bool ok = lt ? (eq ? a <= b2 : a < b2) : (eq ? a >= b2 : a > b2);
+                    if (!ok) res = false;
+                    x = after;
+                    if (!width_left) x = w + 5;
+                }
+                if (!cl) break;
+                f = cl + 1;
+                continue;
+            }
             char *colon = strchr(f, ':');
             char feat[48] = {0};
             int k = 0;

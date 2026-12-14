@@ -311,23 +311,42 @@ public struct SearchFieldPlacement: Sendable {
 struct _MOSSearchable: ViewModifier {
     var text: Binding<String>
     var prompt: Text?
+    /// sugestões (searchable(text:suggestions:)): aparecem embaixo do campo enquanto há texto
+    var sugestoes: AnyView? = nil
+    @Environment(\._mosSearchFocus) private var foco
+
     func body(content: Content) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: 4) {
                 Text("⌕").foregroundColor(.secondary)
-                TextField(text: text, prompt: prompt) { prompt ?? Text("Buscar") }
-                    .environment(\._mosSubmitTrigger, .search)   // Return roda os onSubmit(of: .search)
+                let campo = AnyView(TextField(text: text, prompt: prompt) { prompt ?? Text("Buscar") }
+                    .environment(\._mosSubmitTrigger, .search))   // Return roda os onSubmit(of: .search)
+                foco.map { $0(campo) } ?? campo
             }
             .padding(.horizontal, 8).padding(.vertical, 4)
             .background(RoundedRectangle(cornerRadius: 6).fill(Color.gray.opacity(0.12)))
             .padding(8)
+            if let sugestoes, !text.wrappedValue.isEmpty {
+                VStack(alignment: .leading, spacing: 4) { sugestoes }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 12).padding(.bottom, 6)
+            }
             content.frame(maxWidth: .infinity, maxHeight: .infinity)
                 .environment(\._mosIsSearching, !text.wrappedValue.isEmpty)   // EnvironmentValues.isSearching
         }
     }
 }
 
+private struct _MOSSearchFocusKey: EnvironmentKey {
+    static var defaultValue: ((AnyView) -> AnyView)? { nil }
+}
+
 extension EnvironmentValues {
+    /// searchFocused: liga o FocusState ao campo de busca do searchable de dentro
+    var _mosSearchFocus: ((AnyView) -> AnyView)? {
+        get { self[_MOSSearchFocusKey.self] }
+        set { self[_MOSSearchFocusKey.self] = newValue }
+    }
     var _mosIsSearching: Bool {
         get { self[_MOSIsSearchingKey.self] }
         set { self[_MOSIsSearchingKey.self] = newValue }
@@ -357,6 +376,31 @@ extension View {
     public func searchable<S>(text: Binding<String>, isPresented: Binding<Bool>, placement: SearchFieldPlacement = .automatic,
                               prompt: S) -> some View where S: StringProtocol {
         modifier(_MOSSearchable(text: text, prompt: Text(prompt)))
+    }
+    // com sugestões
+    public func searchable<S>(text: Binding<String>, placement: SearchFieldPlacement = .automatic, prompt: Text? = nil,
+                              @ViewBuilder suggestions: () -> S) -> some View where S: View {
+        modifier(_MOSSearchable(text: text, prompt: prompt, sugestoes: AnyView(suggestions())))
+    }
+    public func searchable<S>(text: Binding<String>, placement: SearchFieldPlacement = .automatic, prompt: LocalizedStringKey,
+                              @ViewBuilder suggestions: () -> S) -> some View where S: View {
+        modifier(_MOSSearchable(text: text, prompt: Text(prompt), sugestoes: AnyView(suggestions())))
+    }
+    @_disfavoredOverload
+    public func searchable<V, S>(text: Binding<String>, placement: SearchFieldPlacement = .automatic, prompt: S,
+                                 @ViewBuilder suggestions: () -> V) -> some View where V: View, S: StringProtocol {
+        modifier(_MOSSearchable(text: text, prompt: Text(prompt), sugestoes: AnyView(suggestions())))
+    }
+}
+
+@available(macOS 15.0, *)
+extension View {
+    /// Liga o foco do campo de busca de um searchable de dentro a um FocusState.
+    public func searchFocused(_ binding: FocusState<Bool>.Binding) -> some View {
+        environment(\._mosSearchFocus, { AnyView($0.focused(binding)) })
+    }
+    public func searchFocused<V>(_ binding: FocusState<V>.Binding, equals value: V) -> some View where V: Hashable {
+        environment(\._mosSearchFocus, { AnyView($0.focused(binding, equals: value)) })
     }
 }
 

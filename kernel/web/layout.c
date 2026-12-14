@@ -191,6 +191,8 @@ static void visible_text(node_t *n, sbuf_t *out, int depth) {
     for (node_t *k = n->first; k; k = k->next) {
         if (k->type == N_TEXT) { sb_putn(out, k->text, k->len); continue; }
         if (k->type != N_ELEM || (k->st && k->st->display == D_NONE) || k->tag == T_SCRIPT || k->tag == T_STYLE) continue;
+        /* fora do fluxo (absolute/fixed): não faz parte do rótulo; é assim que o "visually hidden" esconde texto */
+        if (k->st && (k->st->position == 2 || k->st->position == 3)) continue;
         visible_text(k, out, depth + 1);
     }
 }
