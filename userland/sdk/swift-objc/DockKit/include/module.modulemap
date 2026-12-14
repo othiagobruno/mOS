@@ -1,0 +1,7 @@
+// mOS — módulo clang subjacente do overlay Swift do DockKit (../*.swift): os tipos do AVFoundation que a API do
+// DockKit cita e que o módulo AVFoundation do mOS ainda não declara. tools/build-swift-overlays-sdk.sh passa as
+// pastas include/ de todos os overlays com -I.
+module DockKit [system] [extern_c] {
+    header "DockKit_mos.h"
+    export *
+}

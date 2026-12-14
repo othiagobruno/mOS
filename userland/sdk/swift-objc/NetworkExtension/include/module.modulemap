@@ -1,0 +1,7 @@
+// mOS — módulo clang subjacente do overlay Swift do NetworkExtension (../*.swift): as classes ObjC do NetworkExtension
+// do libSystem (classes_corpus.c, netext_onda5.c, networkextension_onda13.c). tools/build-swift-overlays-sdk.sh passa
+// esta pasta com -I.
+module NetworkExtension [system] [extern_c] {
+    header "NetworkExtension_mos.h"
+    export *
+}

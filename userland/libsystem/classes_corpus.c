@@ -235,6 +235,7 @@ void cx_corpus_classes_init(void) {
     /* classes_sdk_tab.c: as classes públicas do SDK da cauda dos frameworks pequenos (algumas herdam das daqui) */
     { extern void cx_sdk_tab_classes_init(void); cx_sdk_tab_classes_init(); }
     { extern void cx_netext_onda5_init(void); cx_netext_onda5_init(); }   /* herdam por nome das classes NE acima */
+    { extern void cx_networkextension_onda13_init(void); cx_networkextension_onda13_init(); }   /* networkextension_onda13.c: preferências de VPN reais e os métodos do overlay Swift */
     { extern void cx_intents_onda5_init(void); cx_intents_onda5_init(); }  /* chama o cx_intents_classes_init antes */
     /* Foundation da onda 7: depois da tabela (precisam de NSScriptObjectSpecifier, NSUserScriptTask, NSPort,
      * NSPortNameServer, NSCoder e NSXMLNode registrados); os três são idempotentes */

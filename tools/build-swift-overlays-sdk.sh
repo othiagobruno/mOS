@@ -8,7 +8,7 @@
 # (o Foundation; só os módulos que o importam esperam por ele).
 # Saída, como no SDK da Apple (o dono do símbolo no .tbd):
 #   /usr/lib/swift/libswift{CoreAudio,CoreLocation,AVFoundation,Network,Accelerate,Spatial,ARKit,AppleArchive}.dylib
-#   /System/Library/Frameworks/{CoreMedia,CoreVideo,ImageIO,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation,RealityKit,Vision,GroupActivities,ActivityKit,CoreHID,ManagedSettings,MetricKit,Speech,SoundAnalysis,TabularData,CreateML,CreateMLComponents,CoreTelephony,TelephonyMessagingKit,DeviceActivity,ImmersiveMediaSupport,SensitiveContentAnalysis,ManagedAppDistribution,CoreML,AVFAudio,MusicUnderstanding,USDKit,WorkoutKit,WiFiAware,GameController,SensorKit,CoreSpotlight,DataDetection}.framework/Versions/A/<Fw>
+#   /System/Library/Frameworks/{CoreMedia,CoreVideo,ImageIO,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation,RealityKit,Vision,GroupActivities,ActivityKit,CoreHID,ManagedSettings,MetricKit,Speech,SoundAnalysis,TabularData,CreateML,CreateMLComponents,CoreTelephony,TelephonyMessagingKit,DeviceActivity,ImmersiveMediaSupport,SensitiveContentAnalysis,ManagedAppDistribution,CoreML,AVFAudio,MusicUnderstanding,USDKit,WorkoutKit,WiFiAware,GameController,SensorKit,CoreSpotlight,DataDetection,NetworkExtension,DockKit}.framework/Versions/A/<Fw>
 # Um binário de framework no disco só entra na árvore se o carregador (kernel/compat/macho.c,
 # framework_has_libsystem_fallback) completa com o libSystem os símbolos C/ObjC que ele não tem; sem isso o app
 # perderia toda a API C do framework, então o script avisa e deixa o framework para o libSystem.
@@ -479,6 +479,13 @@ if tem_foundation && [ -f "$dest/libswiftFoundation.dylib" ]; then
         build_mod WiFiAware -- -- "${f[@]}" &&
             link_fw WiFiAware "$out/WiFiAware.o" "$dest/libswiftFoundation.dylib" "$out/Network.dylib"
     fi
+    # NetworkExtension: filtro de URL, hotspot e as extensões Swift das classes NE* (as preferências de VPN são do
+    # libSystem, networkextension_onda13.c); os protocolos AppExtension vêm do ExtensionFoundation
+    if want NetworkExtension; then
+        mapfile -t f < <(swift_of NetworkExtension)
+        build_mod NetworkExtension -- -import-underlying-module -I "$root/userland/frameworks/ExtensionFoundation/include" -- "${f[@]}" &&
+            link_fw NetworkExtension "$out/NetworkExtension.o" "$dest/libswiftFoundation.dylib" "$out/Network.dylib"
+    fi
     # StoreKit: a parte Swift (StoreKit 2: VerificationResult, AppTransaction, StoreKitError) e a ObjC
     # (userland/frameworks/StoreKit/StoreKit.m) no mesmo binário do framework, como no macOS. O tools/build.sh usa este
     # binário como a fatia da arquitetura quando ele existe, em vez de ligar só o StoreKit.m
@@ -502,6 +509,14 @@ if tem_foundation && [ -f "$dest/libswiftFoundation.dylib" ]; then
         [ -e "$out/CoreVideo.dylib" ] && cm+=("$out/CoreVideo.dylib")
         build_mod AVFoundation -- -import-underlying-module -- "${f[@]}" &&
             link_lib libswiftAVFoundation "$out/AVFoundation.o" "${cm[@]}" "$dest/libswiftFoundation.dylib"
+    fi
+    # DockKit: DockAccessoryManager e DockAccessory como num Mac sem acessório (depois do AVFoundation e do Spatial)
+    if want DockKit; then
+        mapfile -t f < <(swift_of DockKit)
+        dk=("$dest/libswiftFoundation.dylib" "$dest/libswiftAVFoundation.dylib" "$dest/libswiftSpatial.dylib" "$dest/libswiftsimd.dylib")
+        [ -e "$out/CoreVideo.dylib" ] && dk+=("$out/CoreVideo.dylib")
+        build_mod DockKit -- -import-underlying-module -Xcc -D__CLANG_TGMATH_H -- "${f[@]}" &&
+            link_fw DockKit "$out/DockKit.o" "${dk[@]}"
     fi
     # USDKit: stage USD em memória (camadas, prims, atributos, relações, composição, tempo, variantes, xform), .usda
     # lido e escrito aqui e .usdz como zip sem compressão; .usdc não. Importa Spatial e simd: depois do Spatial
