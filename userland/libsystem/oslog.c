@@ -162,14 +162,20 @@ static size_t format_oslog(char *out, size_t cap, const char *fmt, const unsigne
         const char *tag = oslog_tag_of(annot, tagb, sizeof tagb);
         int tn = 0;
         if (conv == 's' || conv == 'S') {
+            /* só o tipo 2 (string) leva um ponteiro de texto; 7 é mask (privacy: .private(mask: .hash), 8 bytes de
+             * hash) e o resto não é texto: ler como char* derrubava o processo no strlen */
             const char *s = 0;
-            if (n == 8) memcpy(&s, d, 8);
-            if (!s) s = "(null)";
+            char hb[40];
+            if (t == 7 && n == 8) { unsigned long long h; memcpy(&h, d, 8); snprintf(hb, sizeof hb, "<mask.hash: %llx>", h); s = hb; }
+            else if (t != 2) s = "<private>";
+            else if (n == 8) memcpy(&s, d, 8);
+            if (!s || (unsigned long long)(unsigned long)s < 4096) s = "(null)";
             spec[sn++] = 's'; spec[sn] = 0;
             tn = snprintf(tmp, sizeof tmp, spec, s);
         } else if (conv == '@') {
             id obj = 0;
-            if (n == 8) memcpy(&obj, d, 8);
+            if (n == 8 && t == 4) memcpy(&obj, d, 8);   /* tipo 4: objeto; outro tipo é privado ou mask */
+            if ((unsigned long long)(unsigned long)obj < 4096) obj = 0;
             const char *s = "(null)";
             if (obj) { id desc = MSG0(id, obj, "description"); const char *c = desc ? cx_cstr(desc) : 0; if (c) s = c; }
             tn = snprintf(tmp, sizeof tmp, "%s", s);

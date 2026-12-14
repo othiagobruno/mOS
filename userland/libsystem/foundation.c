@@ -32,11 +32,43 @@ id cx_str(const char *s) { return s ? cx_str_n(s, strlen(s)) : 0; }
 
 BOOL cx_is_str(id o) { return o && cx_is_subclass(o->isa, &NSString_c); }
 
+/* Subclasse de NSString com outro leiaute (a string do Swift ponteada para o ObjC, __StringStorage/_SwiftNSString, ou
+ * a de um app): troca o -length, então o campo s do nsstr_t não vale. Lê pelo UTF8String da própria classe ou, se
+ * ela herdou o nosso, monta o UTF-8 com length/characterAtIndex:. O buffer fica com o processo (caminho raro). */
+IMP class_getMethodImplementation(cx_class_t *c, SEL s);
+static u64 i_length(id self, SEL c);
+static const char *i_utf8(id self, SEL c);
+static const char *cx_cstr_alheia(id o) {
+    if (class_getMethodImplementation(o->isa, sel_registerName("UTF8String")) != (IMP)i_utf8) {
+        const char *u = MSG0(const char *, o, "UTF8String");
+        return u && (u64)(unsigned long)u >= 4096 ? u : "";
+    }
+    u64 n = MSG0(u64, o, "length");
+    char *b = malloc(n * 3 + 1), *w = b;
+    if (!b) return "";
+    for (u64 i = 0; i < n; i++) {
+        unsigned c = MSG(unsigned short, o, "characterAtIndex:", i);
+        if (c >= 0xD800 && c < 0xDC00 && i + 1 < n) {
+            unsigned d = MSG(unsigned short, o, "characterAtIndex:", i + 1);
+            if (d >= 0xDC00 && d < 0xE000) { c = 0x10000 + ((c - 0xD800) << 10) + (d - 0xDC00); i++; }
+        }
+        if (c < 0x80) *w++ = (char)c;
+        else if (c < 0x800) { *w++ = (char)(0xC0 | c >> 6); *w++ = (char)(0x80 | (c & 63)); }
+        else if (c < 0x10000) { *w++ = (char)(0xE0 | c >> 12); *w++ = (char)(0x80 | (c >> 6 & 63)); *w++ = (char)(0x80 | (c & 63)); }
+        else { *w++ = (char)(0xF0 | c >> 18); *w++ = (char)(0x80 | (c >> 12 & 63)); *w++ = (char)(0x80 | (c >> 6 & 63)); *w++ = (char)(0x80 | (c & 63)); }
+    }
+    *w = 0;
+    return b;
+}
+static const char *cx_cstr_str(id o) {
+    if (class_getMethodImplementation(o->isa, sel_registerName("length")) != (IMP)i_length) return cx_cstr_alheia(o);
+    return ((nsstr_t *)o)->s ? ((nsstr_t *)o)->s : "";
+}
 const char *cx_cstr(id o) {
     if (!o) return "(null)";
-    if (cx_is_str(o)) return ((nsstr_t *)o)->s ? ((nsstr_t *)o)->s : "";
+    if (cx_is_str(o)) return cx_cstr_str(o);
     id d = MSG0(id, o, "description");
-    return cx_is_str(d) ? ((nsstr_t *)d)->s : "?";
+    return cx_is_str(d) ? cx_cstr_str(d) : "?";
 }
 
 /* usado pelo printf para "%@" */
