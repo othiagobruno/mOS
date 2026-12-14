@@ -10,9 +10,9 @@
 //  tem o que compilar e os três efeitos desenham a view como ela é. Os nomes com o RBShader/RBShaderLibrary do
 //  RenderBox da Apple (classes ObjC) ficam de fora.
 
-package import Foundation
+public import Foundation
 package import MOSFoundationExtras
-package import OpenCoreGraphicsShims
+public import OpenCoreGraphicsShims
 
 // MARK: - ShaderLibrary
 
