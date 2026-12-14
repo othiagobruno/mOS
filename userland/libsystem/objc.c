@@ -931,15 +931,75 @@ static id new_obj(cx_class_t *cls, u64 size) {
 id cx_alloc_instance(cx_class_t *cls) { u32 sz = cx_instance_size(cls); return new_obj(cls, sz < 16 ? 16 : sz); }
 id class_createInstance(cx_class_t *c, u64 extra) { return new_obj(c, cx_instance_size(c) + extra); }
 
-/* referências weak que zeram no dealloc */
-typedef struct { id *loc; id obj; } weakref_t;
+/* referências weak que zeram no dealloc. Duas tabelas de hash sobre um vetor de entradas: por endereço da referência
+ * (storeWeak troca o alvo de uma referência) e por objeto (o dealloc zera as do objeto). Antes era um vetor varrido
+ * inteiro sob a trava: cada dealloc de qualquer objeto e cada storeWeak percorria todas as referências fracas do
+ * processo (milhares com SwiftUI/Combine/Observation), e as outras threads giravam na trava. */
+typedef struct { id *loc; id obj; u32 nloc, nobj; } weakref_t;   /* nloc/nobj: próximo na cadeia (índice + 1) */
 static weakref_t *weaks;
-static u32 nweaks, capweaks;
+static u32 nweaks, capweaks, wfree;            /* wfree: lista livre de entradas (índice + 1, encadeada por nloc) */
+static u32 *wb_loc, *wb_obj, wbits;            /* baldes (índice + 1), 2^wbits de cada */
 static volatile int weak_lock;
-static void wl(void) { while (__sync_lock_test_and_set(&weak_lock, 1)) SYS0(SYS_YIELD); }
-static void wu(void) { __sync_lock_release(&weak_lock); }
+/* a trava no protocolo do heap (libc.c) e do pthread_mutex: 0 livre, 1 travada, 2 travada com alguém no futex.
+ * Girar com SYS_YIELD fazia comboio: todo dealloc passa por aqui (weak_clear) e, com o dono preemptado segurando a
+ * trava, as outras threads (Swift concurrency, dispatch) gastavam a fatia inteira girando; com 1 núcleo a interface
+ * de um app SwiftUI ficava minutos sem responder. */
+int cx_futex_wait(volatile int *w, int expected, long ms);
+int cx_futex_wake(volatile int *w, int n);
+static void wl(void) {
+    int c = __sync_val_compare_and_swap(&weak_lock, 0, 1);
+    if (!c) return;
+    if (c != 2) c = __sync_lock_test_and_set(&weak_lock, 2);
+    while (c) { cx_futex_wait(&weak_lock, 2, -1); c = __sync_lock_test_and_set(&weak_lock, 2); }
+}
+static void wu(void) { if (__sync_fetch_and_sub(&weak_lock, 1) != 1) { weak_lock = 0; cx_futex_wake(&weak_lock, 1); } }
+static u32 wh(const void *p) { u64 x = (u64)p >> 3; x *= 0x9E3779B97F4A7C15ull; return (u32)(x >> (64 - wbits)); }
+static void weak_rehash(u32 bits) {
+    u32 n = 1u << bits;
+    u32 *bl = calloc(n, sizeof *bl), *bo = calloc(n, sizeof *bo);
+    if (!bl || !bo) { free(bl); free(bo); return; }
+    free(wb_loc); free(wb_obj);
+    wb_loc = bl; wb_obj = bo; wbits = bits;
+    for (u32 i = 0; i < nweaks; i++) {
+        weakref_t *e = &weaks[i];
+        if (!e->loc) continue;
+        u32 hl = wh(e->loc), ho = wh(e->obj);
+        e->nloc = wb_loc[hl]; wb_loc[hl] = i + 1;
+        e->nobj = wb_obj[ho]; wb_obj[ho] = i + 1;
+    }
+}
+/* tira a entrada i da cadeia por objeto */
+static void weak_unlink_obj(u32 i) {
+    for (u32 *pp = &wb_obj[wh(weaks[i].obj)]; *pp; pp = &weaks[*pp - 1].nobj)
+        if (*pp == i + 1) { *pp = weaks[i].nobj; return; }
+}
+static void weak_free_entry(u32 i) { weaks[i].loc = 0; weaks[i].obj = 0; weaks[i].nloc = wfree; wfree = i + 1; }
 static void weak_unregister(id *loc) {
-    for (u32 i = 0; i < nweaks; i++) if (weaks[i].loc == loc) { weaks[i] = weaks[--nweaks]; return; }
+    if (!wbits) return;
+    for (u32 *pp = &wb_loc[wh(loc)]; *pp; pp = &weaks[*pp - 1].nloc) {
+        u32 i = *pp - 1;
+        if (weaks[i].loc == loc) { *pp = weaks[i].nloc; weak_unlink_obj(i); weak_free_entry(i); return; }
+    }
+}
+static void weak_register(id *loc, id v) {
+    u32 i;
+    if (wfree) { i = wfree - 1; wfree = weaks[i].nloc; }
+    else {
+        if (nweaks == capweaks) {
+            u32 nc = capweaks ? capweaks * 2 : 64;
+            weakref_t *nw = realloc(weaks, nc * sizeof *nw);
+            if (!nw) return;
+            weaks = nw; capweaks = nc;
+        }
+        i = nweaks++;
+    }
+    weaks[i].loc = 0;                          /* o rehash pula a entrada ainda vazia */
+    if (!wbits || nweaks > (1u << wbits)) weak_rehash(wbits ? wbits + 1 : 8);
+    if (!wbits) return;
+    weaks[i].loc = loc; weaks[i].obj = v;
+    u32 hl = wh(loc), ho = wh(v);
+    weaks[i].nloc = wb_loc[hl]; wb_loc[hl] = i + 1;
+    weaks[i].nobj = wb_obj[ho]; wb_obj[ho] = i + 1;
 }
 id objc_storeWeak(id *loc, id v) {
     wl();
@@ -954,11 +1014,7 @@ id objc_storeWeak(id *loc, id v) {
         wl();
         if (!ok) { *loc = 0; wu(); return 0; }
     }
-    if (v && (hdr(v) || crr)) {
-        if (nweaks == capweaks) { capweaks = capweaks ? capweaks * 2 : 64; weaks = realloc(weaks, capweaks * sizeof *weaks); }
-        weaks[nweaks].loc = loc;
-        weaks[nweaks++].obj = v;
-    }
+    if (v && (hdr(v) || crr)) weak_register(loc, v);
     *loc = v;
     wu();
     return v;
@@ -973,10 +1029,17 @@ void objc_destroyWeak(id *loc) { objc_storeWeak(loc, 0); }
 void objc_copyWeak(id *dst, id *src) { objc_initWeak(dst, *src); }
 void objc_moveWeak(id *dst, id *src) { objc_initWeak(dst, *src); objc_storeWeak(src, 0); }
 static void weak_clear(id o) {
+    if (!wbits) return;
     wl();
-    for (u32 i = 0; i < nweaks;) {
-        if (weaks[i].obj == o) { *weaks[i].loc = 0; weaks[i] = weaks[--nweaks]; }
-        else i++;
+    for (u32 *pp = &wb_obj[wh(o)]; *pp;) {
+        u32 i = *pp - 1;
+        if (weaks[i].obj != o) { pp = &weaks[i].nobj; continue; }
+        *pp = weaks[i].nobj;
+        /* tira da cadeia por endereço */
+        for (u32 *ql = &wb_loc[wh(weaks[i].loc)]; *ql; ql = &weaks[*ql - 1].nloc)
+            if (*ql == i + 1) { *ql = weaks[i].nloc; break; }
+        *weaks[i].loc = 0;
+        weak_free_entry(i);
     }
     wu();
 }

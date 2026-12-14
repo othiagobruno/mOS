@@ -209,9 +209,41 @@ static void bin_refill(size_t need) {
         else { b->next = (blk_t *)MAGIC_USED; insert_free(b); }
     }
 }
+/* caixas médias (de SMALL_MAX a MED_MAX, com o cabeçalho): quatro classes por potência de 2 (sobra de até 25%), LIFO,
+ * O(1) e sem coalescer. O malloc arredonda para cima e o free devolve à classe de baixo: todo bloco numa caixa tem
+ * ao menos o tamanho da classe. Antes, todo bloco acima de 1 KiB ia para a lista geral, com first-fit e inserção
+ * ordenada em O(n): um app que monta um JSON de dezenas de MB (Data/Array/String crescendo por realloc) fragmentava a
+ * lista e cada malloc/free a percorria com a trava presa, e a interface parava minutos. */
+#define MED_MAX ((size_t)1 << 20)
+#define NMED 41
+static blk_t *mbins[NMED];
+static int med_lg2(size_t s) { return 63 - __builtin_clzll(s); }
+static size_t med_ceil(size_t s, int *ix) {
+    int p = med_lg2(s);
+    size_t step = (size_t)1 << (p - 2), c = (s + step - 1) & ~(step - 1);
+    if (c >> p >= 2) { p++; step <<= 1; }
+    *ix = (p - 10) * 4 + (int)((c - ((size_t)1 << p)) / step);
+    return c;
+}
+static int med_floor(size_t s) {
+    int p = med_lg2(s);
+    size_t step = (size_t)1 << (p - 2);
+    return (p - 10) * 4 + (int)((s - ((size_t)1 << p)) / step);
+}
 static void *malloc_unlocked(size_t n) {
     size_t need = (n + HDR + 15) & ~(size_t)15;
     if (need < 32) need = 32;
+    if (need > SMALL_MAX && need <= MED_MAX) {
+        int ix;
+        size_t c = med_ceil(need, &ix);
+        blk_t *b = mbins[ix];
+        if (b) {
+            mbins[ix] = b->next;
+            b->next = (blk_t *)MAGIC_USED;
+            return (char *)b + HDR;
+        }
+        return general_alloc(c);
+    }
     if (need <= SMALL_MAX) {
         blk_t *b = bins[need / 16];
         if (!b) { bin_refill(need); b = bins[need / 16]; }
@@ -252,6 +284,7 @@ static void free_unlocked(void *p) {
     if (b->next == (blk_t *)MAGIC_ALIGNED) { free_unlocked((void *)b->size); return; }
     if (b->next != (blk_t *)MAGIC_USED) { hu(); cx_fdprintf(2, "malloc: *** error for object %p: pointer being freed was not allocated\n", p); abort(); }
     if (b->size <= SMALL_MAX) { size_t idx = b->size / 16; b->next = bins[idx]; bins[idx] = b; return; }
+    if (b->size <= MED_MAX) { int ix = med_floor(b->size); b->next = mbins[ix]; mbins[ix] = b; return; }
     insert_free(b);
 }
 
