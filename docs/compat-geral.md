@@ -186,7 +186,7 @@ O que rodou na VM está na subseção seguinte.
 | libswiftObjectiveC | 81 / 81 |
 | libswift_Builtin_float | 23 / 23 |
 | libswift_Volatile | 13 / 13 |
-| libswiftDispatch | 749 / 749 numa dylib de teste ligada no host em 13 dez. 2026 (com o religamento do `build-swift-combine.sh`, que traz o `Scheduler`); o build completo com os commits `a9e20461` e `1b1cd858` ainda não foi rodado |
+| libswiftDispatch | 749 / 749 no build completo do host em 13 dez. 2026 (`build-libswift-real.sh` e o religamento do `build-swift-combine.sh`, que traz o `Scheduler`); não rodou na VM |
 
 O que entrou para isso:
 - **libswiftCore**: as pré-especializações `Ts5` (`userland/sdk/swift-objc/Swift/Prespecializations.swift`), os tipos
@@ -235,11 +235,18 @@ O que falta no Swift:
   - Em `os/mos_os_compat.c`: os `_swift_os_log*` do `os_log` antigo com `va_list` e as entradas `fc` dos inits de
     conveniência.
 
-  Medido só no host, numa dylib de teste: dos nomes do `.tbd` faltavam 609 e agora faltam 149. Desses, 142 são
-  `OSMetric*` (macOS 26) e 7 são restos `@_alwaysEmitIntoClient` que um app novo não chama. Um cliente compilado contra o
+  Medido no host, no build completo: dos nomes do `.tbd` faltavam 609 e agora faltam 146. Desses, 142 são `OSMetric*`
+  (macOS 26). O `OSMetric` é SPI, sem `.swiftinterface` pública no SDK, então um app de terceiros não chega a ele. Os
+  outros 4 são descritores de propriedade, que só um key path usaria. Um cliente compilado contra o
   overlay gera formatos constantes, como `b=%{bool}d e=%{darwin.errno}d p=%{public,uuid_t}.*P n=%{bytes}ld` e
-  `quadro %d isAnimation=YES`. Não rodaram o build completo do `build-libswift-real.sh`, o overlay arm64, os outros
-  overlays compilados contra o `OSLog` renomeado (o SwiftUI usa `OSLog` em dois lugares, já trocados) nem a VM.
+  `quadro %d isAnimation=YES`. 
+  Em 13 dez. 2026 rodou no host a cadeia inteira, com `MOS_SWIFT_BUILD=build/frentes/compat/swift`:
+  `build-libswift-real.sh`, `build-frameworks-objc.sh`, `build-swift-combine.sh`, `build-swiftui-objc.py` e o TipKit.
+  - O SwiftUI compila contra o `OSLog` renomeado: OpenSwiftUICore com 692 fontes e OpenSwiftUI com 491, 0 erros.
+  - O SwiftUI.framework, o SwiftUICore.framework e o TipKit ligam.
+  - Do `os`, o SwiftUI só importa o `os_log_create`, que é C.
+
+  Não rodaram o overlay arm64 nem a VM.
 - **Overlays dos frameworks de mídia e de sistema**: ficam com `tools/build-swift-overlays-sdk.sh`.
 
 #### Rodado na VM em 13 dez. 2026 (QEMU/TCG no Mac)
