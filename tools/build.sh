@@ -616,6 +616,11 @@ else
     cc -O1 -w -DMOS_HOST_TEST -o "$OUT/audio_layout_test" "$ROOT/tools/audio_layout_test.c" "$ROOT/userland/libsystem/audio_layout.c"
 fi
 "$OUT/audio_layout_test"
+echo "==> AVFAudio: AVAudioChannelLayout (teste de host com runtime mínimo)"
+cc -std=gnu11 -O1 -w -fno-builtin -I"$ROOT/userland/libsystem/kshim" -I"$ROOT/userland/libsystem" -I"$ROOT/kernel/include" \
+    -c "$ROOT/userland/libsystem/avaudio_layout.c" -o "$OUT/avaudio_layout_t.o"
+cc -O1 -w -DMOS_HOST_TEST -o "$OUT/avaudio_layout_test" "$ROOT/tools/avaudio_layout_test.c" "$OUT/avaudio_layout_t.o" "$ROOT/userland/libsystem/audio_layout.c"
+"$OUT/avaudio_layout_test"
 ht "$ROOT/tools/accelerate_corpus_test.sh" ht_bash "$OUT/accelerate-corpus-test"
 echo "==> Accelerate do corpus (2 apps): vImage de rotação/composição/convolução, CVPixelBuffer e FFT complexa (teste de host)"
 ht "$ROOT/tools/accelerate_corpus2_test.sh" ht_bash "$OUT/accelerate-corpus2-test"

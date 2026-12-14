@@ -64,7 +64,7 @@ extern cx_class_t NSConstantString_c __asm__("__CFConstantStringClassReference")
     X(AVOutputSettingsAssistant, "NSObject") X(AVMetadataObject, "NSObject") X(AVMetadataFaceObject, "AVMetadataObject") \
     X(AVMetadataMachineReadableCodeObject, "AVMetadataObject") X(AVCaptureMultiCamSession, "AVCaptureSession") \
     X(AVCaptureMetadataOutput, "AVCaptureOutput") X(AVCaptureInputPort, "NSObject") \
-    X(AVAudioRecorder, "NSObject") X(AVAudioChannelLayout, "NSObject") X(AVAudioConnectionPoint, "NSObject") \
+    X(AVAudioRecorder, "NSObject") X(AVAudioConnectionPoint, "NSObject") \
     X(AVAudioCompressedBuffer, "AVAudioBuffer") X(AVAssetTrackSegment, "NSObject") X(AVAssetSegmentTrackReport, "NSObject") \
     X(AVAssetResourceLoadingDataRequest, "NSObject") X(AVAggregateAssetDownloadTask, "NSURLSessionTask") \
     X(AVPictureInPictureControllerContentSource, "NSObject") X(AVPictureInPictureVideoCallViewController, "NSViewController") \

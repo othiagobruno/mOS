@@ -126,7 +126,7 @@ static void on_main(void (*fn)(void *), void *a) {
 
 /* ================================================================ AVAudioFormat */
 enum { CF_OTHER = 0, CF_F32 = 1, CF_F64 = 2, CF_I16 = 3, CF_I32 = 4 };
-typedef struct { cx_class_t *isa; asbd_t d; u32 common; BOOL inter; id settings; } avfmt_t;
+typedef struct { cx_class_t *isa; asbd_t d; u32 common; BOOL inter; id settings; id layout; } avfmt_t;
 cx_class_t AVAudioFormat_c __asm__("OBJC_CLASS_$_AVAudioFormat"), AVAudioFormat_m __asm__("OBJC_METACLASS_$_AVAudioFormat");
 #define FMT(o) ((avfmt_t *)(o))
 
@@ -148,40 +148,81 @@ static u32 common_of(const asbd_t *d) {
     if (d->mFormatFlags & 1) return d->mBitsPerChannel == 32 ? CF_F32 : d->mBitsPerChannel == 64 ? CF_F64 : CF_OTHER;
     return d->mBitsPerChannel == 16 ? CF_I16 : d->mBitsPerChannel == 32 ? CF_I32 : CF_OTHER;
 }
+/* avaudio_layout.c: AVAudioChannelLayout */
+int cx_avlayout_is(id o);
+u32 cx_avlayout_count(id l);
+const void *cx_avlayout_acl(id l, u32 *size);
+int cx_avlayout_equal(id a, id b);
+id cx_avlayout_new(const void *acl);
+id cx_avlayout_new_tag(u32 tag);
+/* formatos que o próprio libSystem monta (arquivo, player, buffers): acima de 2 canais levam um layout
+ * kAudioChannelLayoutTag_DiscreteInOrder, porque um AVAudioFormat de mais de 2 canais sem layout não existe */
+#define TAG_DISCRETE (147u << 16)
 static id fmt_new(u32 common, double rate, u32 ch, BOOL inter) {
     avfmt_t *f = (avfmt_t *)cx_alloc_instance(&AVAudioFormat_c);
     fmt_fill(f, common, rate, ch, inter);
+    if (ch > 2) f->layout = cx_avlayout_new_tag(TAG_DISCRETE | ch);
     return (id)f;
 }
-static id fmt_init_std(id s, SEL c, double rate, u32 ch) { (void)c; if (!ch || ch > 32 || rate <= 0) return 0; fmt_fill(FMT(s), CF_F32, rate, ch, NO); return s; }
-static id fmt_init_std_layout(id s, SEL c, double rate, id layout) { (void)c; (void)layout; fmt_fill(FMT(s), CF_F32, rate, 2, NO); return s; }
+/* Medido num macOS 27.2: sem layout, um formato de mais de 2 canais não existe (init devolve nil); com layout, o
+ * número de canais é o do layout, e um ASBD ou settings com outro número de canais é recusado. */
+#define FMT_MAX_SEM_LAYOUT 2
+static id fmt_nil(id s) { objc_release(s); return 0; }
+static void fmt_set_layout(id s, id layout) { setobj(&FMT(s)->layout, layout); }
+static id fmt_init_std(id s, SEL c, double rate, u32 ch) { (void)c; if (!ch || ch > FMT_MAX_SEM_LAYOUT || rate <= 0) return fmt_nil(s); fmt_fill(FMT(s), CF_F32, rate, ch, NO); return s; }
+static id fmt_init_std_layout(id s, SEL c, double rate, id layout) {
+    (void)c;
+    if (!cx_avlayout_is(layout) || rate <= 0) return fmt_nil(s);
+    fmt_fill(FMT(s), CF_F32, rate, cx_avlayout_count(layout), NO);
+    fmt_set_layout(s, layout);
+    return s;
+}
 static id fmt_init_common(id s, SEL c, u64 common, double rate, u32 ch, BOOL inter) {
     (void)c;
-    if (!ch || ch > 32 || rate <= 0 || common < 1 || common > 4) return 0;
+    if (!ch || ch > FMT_MAX_SEM_LAYOUT || rate <= 0 || common < 1 || common > 4) return fmt_nil(s);
     fmt_fill(FMT(s), (u32)common, rate, ch, inter);
     return s;
 }
-static id fmt_init_asbd(id s, SEL c, const asbd_t *d) {
+static id fmt_init_common_layout(id s, SEL c, u64 common, double rate, BOOL inter, id layout) {
     (void)c;
-    if (!d || !d->mChannelsPerFrame) return 0;
+    if (!cx_avlayout_is(layout) || rate <= 0 || common < 1 || common > 4) return fmt_nil(s);
+    fmt_fill(FMT(s), (u32)common, rate, cx_avlayout_count(layout), inter);
+    fmt_set_layout(s, layout);
+    return s;
+}
+static id fmt_init_asbd_l(id s, const asbd_t *d, id layout) {
+    if (!d || !d->mChannelsPerFrame) return fmt_nil(s);
+    if (layout ? (!cx_avlayout_is(layout) || cx_avlayout_count(layout) != d->mChannelsPerFrame) : d->mChannelsPerFrame > FMT_MAX_SEM_LAYOUT)
+        return fmt_nil(s);
     FMT(s)->d = *d;
     FMT(s)->common = common_of(d);
     FMT(s)->inter = !(d->mFormatFlags & 32);
+    fmt_set_layout(s, layout);
     return s;
 }
-static id fmt_init_asbd_layout(id s, SEL c, const asbd_t *d, id layout) { (void)layout; return fmt_init_asbd(s, c, d); }
+static id fmt_init_asbd(id s, SEL c, const asbd_t *d) { (void)c; return fmt_init_asbd_l(s, d, 0); }
+static id fmt_init_asbd_layout(id s, SEL c, const asbd_t *d, id layout) { (void)c; return layout ? fmt_init_asbd_l(s, d, layout) : fmt_nil(s); }
+static id fmt_from_asbd(const asbd_t *d) {   /* +1; nil só para ASBD sem canais */
+    id l = d && d->mChannelsPerFrame > 2 ? objc_autorelease(cx_avlayout_new_tag(TAG_DISCRETE | d->mChannelsPerFrame)) : 0;
+    return fmt_init_asbd_l(cx_alloc_instance(&AVAudioFormat_c), d, l);
+}
 static id fmt_init_settings(id s, SEL c, id st) {
     (void)c;
     double rate = dnum(st, "AVSampleRateKey", 44100);
+    if (!dget(st, "AVNumberOfChannelsKey")) return fmt_nil(s);   /* medido: só o AVChannelLayoutKey não basta */
     u32 ch = (u32)dnum(st, "AVNumberOfChannelsKey", 2);
+    id ld = dget(st, "AVChannelLayoutKey"), layout = 0;
+    if (ld && resp(ld, "bytes") && MSG0(u64, ld, "length") >= 12) layout = objc_autorelease(cx_avlayout_new(MSG0(const void *, ld, "bytes")));
+    if (layout ? cx_avlayout_count(layout) != ch : ch > FMT_MAX_SEM_LAYOUT) return fmt_nil(s);
     u32 bits = (u32)dnum(st, "AVLinearPCMBitDepthKey", 32);
     BOOL isfloat = dnum(st, "AVLinearPCMIsFloatKey", 1) != 0;
     BOOL nonint = dnum(st, "AVLinearPCMIsNonInterleaved", 0) != 0;
     u32 id_ = (u32)dnum(st, "AVFormatIDKey", FCC('l', 'p', 'c', 'm'));
-    if (id_ != FCC('l', 'p', 'c', 'm') || !ch) return 0;
+    if (id_ != FCC('l', 'p', 'c', 'm') || !ch) return fmt_nil(s);
     u32 common = isfloat ? (bits == 64 ? CF_F64 : CF_F32) : (bits == 16 ? CF_I16 : CF_I32);
     fmt_fill(FMT(s), common, rate, ch, !nonint);
     setobj(&FMT(s)->settings, st);
+    fmt_set_layout(s, layout);
     return s;
 }
 static double fmt_rate(id s, SEL c) { (void)c; return FMT(s)->d.mSampleRate; }
@@ -200,16 +241,27 @@ static id fmt_settings(id s, SEL c) {
     dset(d, "AVLinearPCMIsFloatKey", cx_num_i((FMT(s)->d.mFormatFlags & 1) != 0));
     dset(d, "AVLinearPCMIsBigEndianKey", cx_num_i(0));
     dset(d, "AVLinearPCMIsNonInterleaved", cx_num_i(!FMT(s)->inter));
+    u32 lsz = 0;
+    const void *acl = cx_avlayout_acl(FMT(s)->layout, &lsz);
+    if (acl) dset(d, "AVChannelLayoutKey", MSG(id, cls("NSData"), "dataWithBytes:length:", acl, (u64)lsz));
     return d;
 }
 static BOOL fmt_equal(id s, SEL c, id o) {
     (void)c;
     if (!o || object_getClass(o) != object_getClass(s)) return NO;
     const asbd_t *a = &FMT(s)->d, *b = &FMT(o)->d;
+    if (FMT(s)->layout && FMT(o)->layout && !cx_avlayout_equal(FMT(s)->layout, FMT(o)->layout)) return NO;   /* medido: sem layout de um lado, vale o ASBD */
     return a->mSampleRate == b->mSampleRate && a->mFormatFlags == b->mFormatFlags && a->mChannelsPerFrame == b->mChannelsPerFrame &&
            a->mBitsPerChannel == b->mBitsPerChannel && a->mFormatID == b->mFormatID;
 }
-static id fmt_layout(id s, SEL c) { (void)s; (void)c; return 0; }
+static id fmt_layout(id s, SEL c) { (void)c; return FMT(s)->layout; }
+static void fmt_dealloc(id s, SEL c) {
+    (void)c;
+    setobj(&FMT(s)->settings, 0);
+    setobj(&FMT(s)->layout, 0);
+    struct { id r; cx_class_t *s; } sup = {s, cx_class_named("NSObject")};
+    ((void (*)(void *, SEL))objc_msgSendSuper)(&sup, sel_registerName("dealloc"));
+}
 static id fmt_copy(id s, SEL c, void *z) { (void)c; (void)z; return objc_retain(s); }
 
 /* ================================================================ AVAudioPCMBuffer */
@@ -329,7 +381,7 @@ static id file_init_read_common(id s, SEL c, id url, u64 common, BOOL inter, id 
     avfile_t *f = AVF(s);
     f->dec = d;
     setobj(&f->url, url);
-    f->file_fmt = objc_retain(fmt_init_asbd(cx_alloc_instance(&AVAudioFormat_c), 0, cx_audio_asbd(d)));
+    f->file_fmt = objc_retain(fmt_from_asbd(cx_audio_asbd(d)));
     f->proc_fmt = objc_retain(fmt_new((u32)common, cx_audio_rate(d), cx_audio_channels(d), inter));
     return s;
 }
@@ -1055,7 +1107,7 @@ static id plr_setup(id s, void *dec, id *err) {
     p->dec = dec;
     p->volume = 1;
     p->rate = 1;
-    p->fmt = objc_retain(fmt_init_asbd(cx_alloc_instance(&AVAudioFormat_c), 0, cx_audio_asbd(dec)));
+    p->fmt = objc_retain(fmt_from_asbd(cx_audio_asbd(dec)));
     (void)err;
     return s;
 }
@@ -2082,6 +2134,7 @@ static id ckey_token(id s, SEL c, id date, id *err) {
 }
 void cx_avfaudio_init(void) {
     cx_class_t *obj = cx_class_named("NSObject");
+    { extern void cx_avaudio_layout_init(void); cx_avaudio_layout_init(); }   /* avaudio_layout.c: AVAudioChannelLayout */
     K(&AVAudioFormat_c, &AVAudioFormat_m, "AVAudioFormat", obj, sizeof(avfmt_t) - 8);
     M(AVAudioFormat, "initStandardFormatWithSampleRate:channels:", fmt_init_std);
     M(AVAudioFormat, "initStandardFormatWithSampleRate:channelLayout:", fmt_init_std_layout);
@@ -2094,6 +2147,8 @@ void cx_avfaudio_init(void) {
     M(AVAudioFormat, "isStandard", fmt_standard); M(AVAudioFormat, "streamDescription", fmt_asbd);
     M(AVAudioFormat, "settings", fmt_settings); M(AVAudioFormat, "isEqual:", fmt_equal);
     M(AVAudioFormat, "channelLayout", fmt_layout); M(AVAudioFormat, "copyWithZone:", fmt_copy);
+    M(AVAudioFormat, "initWithCommonFormat:sampleRate:interleaved:channelLayout:", fmt_init_common_layout);
+    M(AVAudioFormat, "dealloc", fmt_dealloc);
 
     K(&AVAudioBuffer_c, &AVAudioBuffer_m, "AVAudioBuffer", obj, sizeof(avbuf_t) - 8);
     K(&AVAudioPCMBuffer_c, &AVAudioPCMBuffer_m, "AVAudioPCMBuffer", &AVAudioBuffer_c, 0);
