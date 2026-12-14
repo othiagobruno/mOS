@@ -117,8 +117,9 @@ static void rescan(void) {
                 memset(x, 0, sizeof *x);
                 x->kind = NK_VOL; x->disk = d; x->pi = i;
                 x->vol = mounted_at(d, t->p[i].first * 512);
-                if (x->vol) snprintf(x->name, sizeof x->name, "%s", x->vol->name);
-                else if (t->p[i].name[0]) snprintf(x->name, sizeof x->name, "%s", t->p[i].name);
+                /* o nome da GPT é o que o usuário digitou; o rótulo FAT (pasta em /Volumes) é maiúsculo e curto */
+                if (t->p[i].name[0]) snprintf(x->name, sizeof x->name, "%s", t->p[i].name);
+                else if (x->vol) snprintf(x->name, sizeof x->name, "%s", x->vol->name);
                 else snprintf(x->name, sizeof x->name, "Volume %d", t->p[i].number);
             }
         }
@@ -195,6 +196,18 @@ static bool tb_button(ui_t *u, int id, int cx, int w, glyph_fn g, int gsz, const
     if (g) g(u->s, cx - gsz / 2, r.y + (r.h - gsz) / 2, gsz, c);
     text_draw_center(u->s, font_get(FONT_REGULAR), 11.5f, rect_make(cx - 50, 47, 100, 16), en ? T.text2 : T.text3, label);
     return en && ui_clicked(u, id, r);
+}
+
+/* folha como a do macOS: desce da barra de ferramentas sem escurecer a janela (escurecer só o conteúdo deixava a
+ * faixa do cabeçalho, que é do WM, mais clara que o resto); bloqueia o que está embaixo como a ui_sheet */
+static rect_t dk_sheet(ui_t *u, int w, int h, int top) {
+    rect_t r = rect_make((u->cw - w) / 2, top, w, h);
+    gfx_shadow(u->s, r.x, r.y, r.w, r.h, 18, 30, T.dark ? 160 : 70, 10);
+    gfx_round_rect(u->s, r.x - 0.5f, r.y - 0.5f, r.w + 1, r.h + 1, 18.5f, T.dark ? RGBA(255, 255, 255, 30) : RGBA(0, 0, 0, 30));
+    gfx_round_rect(u->s, r.x, r.y, r.w, r.h, 18, T.dark ? RGB(40, 40, 44) : RGB(255, 255, 255));
+    u->modal_next = rect_make(0, 0, u->cw, u->ch);
+    u->in_overlay = true;
+    return r;
 }
 
 /* ------------------------------------------------------------------ operações */
@@ -492,7 +505,7 @@ static void paint_sheet(ui_t *u) {
     switch (D.sheet) {
     case SH_ERASE: {
         bool disk = x->kind == NK_DISK;
-        rect_t p = ui_sheet(u, 500, disk ? 268 : 232, TB_H);
+        rect_t p = dk_sheet(u, 500, disk ? 268 : 232, TB_H);
         snprintf(t, sizeof t, "Apagar \xE2\x80\x9C%s\xE2\x80\x9D vai excluir permanentemente todos os dados armazenados nele. Não é possível desfazer esta ação.", disk ? dn : x->name);
         char ti[120];
         snprintf(ti, sizeof ti, "Apagar \xE2\x80\x9C%s\xE2\x80\x9D?", disk ? dn : x->name);
@@ -516,7 +529,7 @@ static void paint_sheet(ui_t *u) {
         break;
     }
     case SH_PART: {
-        rect_t p = ui_sheet(u, 640, 400, TB_H);
+        rect_t p = dk_sheet(u, 640, 400, TB_H);
         snprintf(t, sizeof t, "Particionar \xE2\x80\x9C%s\xE2\x80\x9D?", dn);
         text_draw(u->s, font_get(FONT_BOLD), 14, p.x + 20, p.y + 30, T.text, t);
         text_wrap(u->s, font_get(FONT_REGULAR), 12.5f, rect_make(p.x + 20, p.y + 40, p.w - 40, 36), 17, T.text2,
@@ -563,7 +576,7 @@ static void paint_sheet(ui_t *u) {
         break;
     }
     case SH_ADD: {
-        rect_t p = ui_sheet(u, 500, 250, TB_H);
+        rect_t p = dk_sheet(u, 500, 250, TB_H);
         ptable_t *tb = D.tab[d];
         gap_t gs[8];
         int ng = tb && tb->kind == PT_GPT ? part_free_gaps(tb, gs, 8, 64 * MIB / 512) : 0;
@@ -595,7 +608,7 @@ static void paint_sheet(ui_t *u) {
         break;
     }
     case SH_DEL: {
-        rect_t p = ui_sheet(u, 500, 170, TB_H);
+        rect_t p = dk_sheet(u, 500, 170, TB_H);
         char ti[120];
         snprintf(ti, sizeof ti, "Apagar o volume \xE2\x80\x9C%s\xE2\x80\x9D?", x->name);
         sheet_head(u, p, ti, "O volume sai da tabela de partições e os dados dele deixam de estar acessíveis. Os outros volumes do disco não mudam.");
@@ -605,7 +618,7 @@ static void paint_sheet(ui_t *u) {
         break;
     }
     case SH_AID: {
-        rect_t p = ui_sheet(u, 500, 160, TB_H);
+        rect_t p = dk_sheet(u, 500, 160, TB_H);
         char ti[120];
         snprintf(ti, sizeof ti, "Executar Primeiros Socorros em \xE2\x80\x9C%s\xE2\x80\x9D?", x->name);
         sheet_head(u, p, ti, "A tabela de partições e o sistema de arquivos são lidos e conferidos. Nada é gravado.");
@@ -614,7 +627,7 @@ static void paint_sheet(ui_t *u) {
         break;
     }
     case SH_BUSY: {
-        rect_t p = ui_sheet(u, 440, 110, TB_H);
+        rect_t p = dk_sheet(u, 440, 110, TB_H);
         ui_spinner(u, p.x + 36, p.y + 55, 12);
         text_draw(u->s, font_get(FONT_SEMIBOLD), 13.5f, p.x + 64, p.y + 60, T.text, D.op == OP_AID ? "Verificando…" : "Gravando no disco…");
         u->repaint = true;
@@ -624,7 +637,7 @@ static void paint_sheet(ui_t *u) {
     }
     case SH_RESULT: {
         int h = 150 + text_wrap(u->s, font_get(FONT_REGULAR), 12.5f, rect_make(0, 0, 440, 1000), 18, 0, D.res_log, false);
-        rect_t p = ui_sheet(u, 500, MIN(h, u->ch - TB_H - 20), TB_H);
+        rect_t p = dk_sheet(u, 500, MIN(h, u->ch - TB_H - 20), TB_H);
         u32 c = D.res_ok ? RGB(52, 199, 89) : RGB(230, 80, 60);
         gfx_circle(u->s, p.x + 36, p.y + 36, 14, c);
         if (D.res_ok) glyph_checkmark(u->s, p.x + 28, p.y + 28, 16, RGB(255, 255, 255));
@@ -688,8 +701,6 @@ static void dk_paint(window_t *w, ui_t *u) {
 
     /* ---- barra de ferramentas */
     gfx_fill(s, sb, 0, u->cw - sb, TB_H, T.dark ? RGB(36, 36, 40) : RGB(255, 255, 255));
-    /* a faixa de cima (do WM) acompanha a barra; com uma folha aberta, escurece junto com o resto da janela */
-    w->title_bg = D.sheet != SH_NONE ? (T.dark ? RGB(23, 23, 26) : RGB(215, 215, 215)) : (T.dark ? RGB(36, 36, 40) : RGB(255, 255, 255));
     /* Vista: mostra/oculta a barra lateral (o botão é do app; a janela pede ao WM para não desenhar o dele) */
     int vx = sb ? sb + 16 : 96;
     {
@@ -805,8 +816,8 @@ static void dk_paint(window_t *w, ui_t *u) {
                 if (nl < 3) {
                     static char ln[3][64];
                     vnode_t *mv = mounted_at(d, t->p[i].first * 512);
-                    if (mv) snprintf(ln[nl], 64, "%s", mv->name);
-                    else if (t->p[i].name[0]) snprintf(ln[nl], 64, "%s", t->p[i].name);
+                    if (t->p[i].name[0]) snprintf(ln[nl], 64, "%s", t->p[i].name);
+                    else if (mv) snprintf(ln[nl], 64, "%s", mv->name);
                     else snprintf(ln[nl], 64, "Volume %d", t->p[i].number);
                     leg[nl] = ln[nl]; lc[nl] = vol_cols[i % 4]; lv[nl++] = b;
                 }

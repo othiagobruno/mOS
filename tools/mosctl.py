@@ -87,7 +87,7 @@ class Mos:
         self.timeout = timeout
         self.s = None
         self.buf = b""
-        self.n = 0
+        self.n = int(time.time() * 1000) % 1000000000   # ids não se repetem entre conexões (resposta atrasada de outra)
         self.eventos = []
 
     def conectar(self, espera=0, levantar=False):
@@ -163,7 +163,7 @@ class Mos:
                 return {"ok": True, "janela": ws[0]}
             if time.time() >= fim:
                 return {"ok": False, "erro": f"esperar: o tempo acabou ({timeout} s)"}
-            time.sleep(0.2)
+            time.sleep(0.05)
 
     def ocioso(self, timeout=10):
         """espera a fila de entrada sintética esvaziar (clique, texto) e mais dois quadros"""
@@ -174,6 +174,23 @@ class Mos:
                 return True
             time.sleep(0.03)
         return False
+
+
+_CONEXOES = {}
+
+
+def mos_de(nome):
+    """a conexão com a VM, reaproveitada no mesmo processo (o servidor MCP chama várias vezes)"""
+    m = _CONEXOES.get(nome)
+    if m is None or m.s is None:
+        m = _CONEXOES[nome] = Mos(nome).conectar()
+    return m
+
+
+def soltar(nome):
+    m = _CONEXOES.pop(nome, None)
+    if m and m.s:
+        m.s.close()
 
 
 # ------------------------------------------------------------------ QMP e capturas
@@ -230,7 +247,7 @@ def ppm_png(ppm, png, crop=None):
         return c + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
     with open(png, "wb") as f:
         f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
-                + chunk(b"IDAT", zlib.compress(b"".join(rows), 6)) + chunk(b"IEND", b""))
+                + chunk(b"IDAT", zlib.compress(b"".join(rows), 1)) + chunk(b"IEND", b""))
     return w, h
 
 
@@ -241,6 +258,18 @@ def captura(nome, png, janela=None, mos=None):
         if not ws:
             die(f"captura: a janela {janela} não existe")
         crop = ws[0]["quadro"]
+    if crop is None:                           # tela inteira: o próprio QEMU grava o PNG (C, sem passar pelo Python)
+        png = os.path.abspath(png)
+        if os.path.exists(png):
+            os.remove(png)
+        r = qmp(nome, "screendump", filename=png, format="png")
+        if "error" not in r:
+            for _ in range(100):
+                if os.path.exists(png) and os.path.getsize(png) > 0:
+                    with open(png, "rb") as f:
+                        w, h = struct.unpack(">II", f.read(24)[16:24])
+                    return {"ok": True, "arquivo": png, "w": w, "h": h}
+                time.sleep(0.02)
     ppm = os.path.join(run_dir(nome), "captura.ppm")
     if os.path.exists(ppm):
         os.remove(ppm)
@@ -250,7 +279,7 @@ def captura(nome, png, janela=None, mos=None):
     for _ in range(50):
         if os.path.exists(ppm) and os.path.getsize(ppm) > 0:
             break
-        time.sleep(0.05)
+        time.sleep(0.02)
     w, h = ppm_png(ppm, png, crop)
     os.remove(ppm)
     return {"ok": True, "arquivo": os.path.abspath(png), "w": w, "h": h}
@@ -430,6 +459,7 @@ def clonar(src, dst):
 
 
 def boot(a):
+    soltar(a.nome)
     img = os.path.abspath(a.img or os.path.join(BASE, "mOS.img"))
     if not os.path.exists(img):
         die(f"boot: falta {img} (tools/mosctl.py preparar)")
@@ -453,6 +483,7 @@ def boot(a):
 
 
 def parar(nome):
+    soltar(nome)
     d = run_dir(nome)
     pid = ler_pid(d)
     if pid and pid_vivo(pid) and os.path.exists(os.path.join(d, "qmp.sock")):
@@ -499,6 +530,118 @@ def serial(nome, n, padrao):
     print("\n".join(ls[-n:]))
 
 
+# ------------------------------------------------------------------ árvore de controles e smoke test
+def tocar(mos, argv):
+    """tocar <id> <texto> [--direito|--duplo]: clica no centro do controle cujo rótulo é o texto (o ax dá os controles)"""
+    p = argparse.ArgumentParser(prog="tocar")
+    p.add_argument("janela", type=int)
+    p.add_argument("texto")
+    p.add_argument("--direito", action="store_true")
+    p.add_argument("--duplo", action="store_true")
+    o = p.parse_args(argv)
+    ax = mos.cmd(f"ax {o.janela}")
+    if not ax.get("ok"):
+        return ax
+    alvo = o.texto.casefold()
+    cs = ax["controles"]
+    c = next((c for c in cs if c["texto"].casefold() == alvo), None) \
+        or next((c for c in cs if alvo in c["texto"].casefold()), None)
+    if not c:                                  # texto solto (link, célula de lista sem controle próprio)
+        c = next((t for t in ax["textos"] if t["texto"].casefold() == alvo), None) \
+            or next((t for t in ax["textos"] if alvo in t["texto"].casefold()), None)
+    if not c:
+        return {"ok": False, "erro": f"tocar: nada com o texto '{o.texto}' na janela {o.janela}",
+                "rotulos": [c["texto"] for c in cs if c["texto"]][:40]}
+    modo = " direito" if o.direito else " duplo" if o.duplo else ""
+    r = mos.cmd(f"clicar {o.janela} {c['x'] + c['w'] // 2} {c['y'] + c['h'] // 2}{modo}")
+    r["alvo"] = c
+    return r
+
+
+FALHAS_SERIAL = re.compile(r"appguard|p[aâ]nico|panic|SIGSEGV|SIGBUS|SIGILL|exce[cç][aã]o|#PF|#GP|abort", re.I)
+
+
+def smoke(mos, nome, argv):
+    """smoke [--apps a,b] [--timeout s] [--capturas DIR] [--pular a,b]: abre cada app do registro, espera a janela,
+    lê a árvore de controles, procura falhas no serial e fecha. Uma linha JSON por app no stderr; no fim, o resumo."""
+    p = argparse.ArgumentParser(prog="smoke")
+    p.add_argument("--apps", help="só estes (exec ou nome, separados por vírgula)")
+    p.add_argument("--pular", default="", help="exec ou nome a pular")
+    p.add_argument("--timeout", type=float, default=8, help="segundos para a janela aparecer")
+    p.add_argument("--capturas", help="pasta: grava a janela de cada app em PNG")
+    o = p.parse_args(argv)
+    r = mos.cmd("apps")
+    if not r.get("ok"):
+        return r
+    pular = {x.strip().casefold() for x in o.pular.split(",") if x.strip()}
+    so = {x.strip().casefold() for x in o.apps.split(",")} if o.apps else None
+    apps = [a for a in r["apps"] if not ({a["exec"].casefold(), a["nome"].casefold()} & pular)
+            and (so is None or {a["exec"].casefold(), a["nome"].casefold()} & so)
+            and (so is not None or not a["rodando"])]  # os que já rodam no boot (Finder, barra de status) ficam
+    log = os.path.join(run_dir(nome), "serial.log")
+    if o.capturas:
+        os.makedirs(o.capturas, exist_ok=True)
+    res = []
+    t_ini = time.time()
+    for a in apps:
+        t0 = time.time()
+        pos = os.path.getsize(log) if os.path.exists(log) else 0
+        antes = {w["id"] for w in mos.janelas()}
+        item = {"app": a["exec"], "nome": a["nome"]}
+        ab = mos.cmd(f"abrir {a['exec']}")
+        if not ab.get("ok"):
+            item.update(resultado="erro-abrir", erro=ab.get("erro"))
+        else:
+            fim = time.time() + o.timeout
+            w = None
+            while time.time() < fim and not w:
+                w = next((j for j in mos.janelas() if j["id"] not in antes and j["exec"] == a["exec"]
+                          and not j.get("aba_oculta")), None)
+                if not w:
+                    time.sleep(0.05)
+            if not w:
+                item["resultado"] = "sem-janela"
+            else:
+                item.update(resultado="ok", janela=w["id"], titulo=w["titulo"], abriu_s=round(time.time() - t0, 2))
+                mos.ocioso()
+                ax = mos.cmd(f"ax {w['id']}")
+                if ax.get("ok"):
+                    item["controles"] = len(ax["controles"])
+                    item["textos"] = len(ax["textos"])
+                else:
+                    item.update(resultado="sem-pintura", erro=ax.get("erro"))
+                if o.capturas:
+                    captura(nome, os.path.join(o.capturas, f"{a['exec']}.png"), w["id"], mos)
+            mos.cmd(f"sair {a['exec']}")
+            sumiu = mos.esperar(app=a["exec"], sumir=True, timeout=3)
+            if not sumiu.get("ok"):
+                mos.cmd(f"forcar-sair {a['exec']}")
+                sumiu = mos.esperar(app=a["exec"], sumir=True, timeout=3)
+                item["forcado"] = True
+                if not sumiu.get("ok"):
+                    item["nao_fechou"] = True
+        time.sleep(0.1)                        # o serial do QEMU chega ao arquivo um pouco depois
+        if os.path.exists(log):
+            with open(log, "rb") as f:
+                f.seek(pos)
+                novas = f.read().decode("utf-8", "replace").splitlines()
+            falhas = [l for l in novas if FALHAS_SERIAL.search(l)]
+            if falhas:
+                item["serial"] = falhas[:8]
+                if item.get("resultado") == "ok":
+                    item["resultado"] = "falha-serial"
+        if item.get("nao_fechou") and item.get("resultado") == "ok":
+            item["resultado"] = "nao-fechou"
+        item["s"] = round(time.time() - t0, 2)
+        print(json.dumps(item, ensure_ascii=False), file=sys.stderr, flush=True)
+        res.append(item)
+    cont = {}
+    for i in res:
+        cont[i["resultado"]] = cont.get(i["resultado"], 0) + 1
+    return {"ok": cont.get("ok", 0) == len(res), "total": len(res), "placar": cont, "s": round(time.time() - t_ini, 1),
+            "problemas": [i for i in res if i["resultado"] != "ok"], "apps": res}
+
+
 # ------------------------------------------------------------------ passos (CLI e roteiro)
 def passo(mos, nome, argv):
     """um passo: comandos do próprio harness (esperar, captura, dormir) ou um comando do mOS, passado direto"""
@@ -518,6 +661,10 @@ def passo(mos, nome, argv):
         o = p.parse_args(argv[1:])
         mos.ocioso()
         return captura(nome, o.arquivo, o.janela, mos)
+    if c == "tocar":
+        return tocar(mos, argv[1:])
+    if c == "smoke":
+        return smoke(mos, nome, argv[1:])
     if c == "dormir":
         time.sleep(int(argv[1]) / 1000)
         return {"ok": True}
@@ -576,7 +723,7 @@ def main():
         serial(nome, o.n, o.grep)
     elif c == "roteiro":
         import shlex
-        mos = Mos(nome).conectar()
+        mos = mos_de(nome)
         falhou = False
         for num, l in enumerate(open(argv[1], encoding="utf-8"), 1):
             l = l.strip()
@@ -591,7 +738,7 @@ def main():
                 break
         sys.exit(1 if falhou else 0)
     else:
-        mos = Mos(nome).conectar()
+        mos = mos_de(nome)
         r = passo(mos, nome, argv)
         if mos.eventos and os.environ.get("MOS_HARNESS_EVENTOS"):
             r["eventos"] = mos.eventos

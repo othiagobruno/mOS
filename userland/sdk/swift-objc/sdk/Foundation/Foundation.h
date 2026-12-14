@@ -994,6 +994,8 @@ FOUNDATION_EXPORT void NSLogv(NSString *format, va_list args) NS_FORMAT_FUNCTION
 + (NSPredicate *)predicateWithFormat:(NSString *)predicateFormat argumentArray:(nullable NSArray *)arguments;
 + (NSPredicate *)predicateWithValue:(BOOL)value;
 - (BOOL)evaluateWithObject:(nullable id)object;
+- (BOOL)evaluateWithObject:(nullable id)object substitutionVariables:(nullable NSDictionary *)bindings;
+@property (readonly, copy) NSString *predicateFormat;
 @end
 
 /* NSExpression (fdn_predicate.c): o init(format:_:) com CVarArg e o init(forKeyPath:) com KeyPath são do overlay

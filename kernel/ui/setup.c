@@ -100,9 +100,10 @@ static int SH_(void) { return display_rect(0).h; }
 static const char *lang_code(void) { return g_lang == LANG_EN ? "en" : "pt"; }
 static const char *kbd_code(void) { return g_kbd_layout == 1 ? "us" : "abnt2"; }
 
+/* unidades decimais, como o Utilitário de Disco (e o macOS) */
 static void fmt_size(u64 b, char *o, usize n) {
-    if (b >= (1ull << 30)) snprintf(o, n, "%llu,%llu GB", b >> 30, ((b % (1ull << 30)) * 10) >> 30);
-    else snprintf(o, n, "%llu MB", b >> 20);
+    if (b >= 1000000000ull) snprintf(o, n, "%llu,%llu GB", b / 1000000000ull, (b % 1000000000ull) / 100000000ull);
+    else snprintf(o, n, "%llu MB", b / 1000000ull);
 }
 
 static void free_tabs(void) {
@@ -405,7 +406,11 @@ static void disk_tile(surface_t *s, rect_t r, const trow_t *row, const char *lin
     char *pa = strstr(dn, " (");
     if (pa && pa > dn) *pa = 0;
     if (line2 && line2[0]) text_wrap(s, font_get(FONT_REGULAR), 11.5f, rect_make(r.x + 8, ty + 26, r.w - 16, 34), 15, c2, line2, true);
-    else text_draw_ellipsis(s, font_get(FONT_REGULAR), 11.5f, r.x + 8, ty + 38, r.w - 16, T.text3, dn);
+    else {
+        int dw = text_width(font_get(FONT_REGULAR), 11.5f, dn);
+        if (dw <= r.w - 16) text_draw(s, font_get(FONT_REGULAR), 11.5f, r.x + (r.w - dw) / 2, ty + 38, T.text3, dn);
+        else text_draw_ellipsis(s, font_get(FONT_REGULAR), 11.5f, r.x + 8, ty + 38, r.w - 16, T.text3, dn);
+    }
 }
 
 static void para(surface_t *s, rect_t r, const char *t, float size, u32 col) { text_wrap(s, font_get(FONT_REGULAR), size, r, (int)(size * 1.45f), col, t, true); }

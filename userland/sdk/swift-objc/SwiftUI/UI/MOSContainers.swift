@@ -371,7 +371,7 @@ final class MOSTabBuild {
     }
 }
 
-private struct MOSTabPage<Content: View>: View {
+struct MOSTabPage<Content: View>: View {
     var index: Int
     var content: Content
     @Environment(\.mosTabSelection) private var selection: Int
@@ -403,39 +403,55 @@ private struct MOSTabBar: View {
     }
 }
 
+/// A seleção de uma TabView guardada como Binding não opcional: só assim o Binding entra como DynamicProperty e o corpo
+/// da TabView vê a troca feita por fora (um botão que muda o @State do app). Sem binding, fica um constante nil.
+extension Hashable {
+    var _mosOpcional: Self? {
+        get { self }
+        set { if let novo = newValue { self = novo } }
+    }
+}
+
 @available(macOS 10.15, *)
 public struct TabView<SelectionValue, Content>: View where SelectionValue: Hashable, Content: View {
     var content: Content
     var labels: [AnyView]
-    var selection: Binding<SelectionValue>?
+    var selecao: Binding<SelectionValue?>
+    var temSelecao: Bool
     /// o valor de cada aba, na ordem da barra (abas criadas com `Tab(value:)`); vazio nas abas por índice
     var valores: [AnyHashable?] = []
     @State private var local = 0
 
+    static func _mosSelecao(_ b: Binding<SelectionValue>?) -> (Binding<SelectionValue?>, Bool) {
+        guard let b else { return (.constant(nil), false) }
+        return (b[dynamicMember: \SelectionValue._mosOpcional], true)
+    }
+
     init(_mosContent content: Content, labels: [AnyView], selection: Binding<SelectionValue>?, valores: [AnyHashable?]) {
         self.content = content
         self.labels = labels
-        self.selection = selection
+        (self.selecao, self.temSelecao) = Self._mosSelecao(selection)
         self.valores = valores
     }
 
     private var current: Int {
-        if let selection, !valores.isEmpty {
-            let atual = AnyHashable(selection.wrappedValue)
-            return valores.firstIndex { $0 == atual } ?? local
+        let l = local
+        guard temSelecao, let atual = selecao.wrappedValue else { return l }
+        if !valores.isEmpty {
+            let a = AnyHashable(atual)
+            return valores.firstIndex { $0 == a } ?? l
         }
-        if let selection, let value = selection.wrappedValue as? Int { return value }
-        return local
+        if let value = atual as? Int { return value }
+        return l
     }
 
     private func select(_ i: Int) {
-        if let selection, !valores.isEmpty {
-            if i < valores.count, let v = valores[i]?.base as? SelectionValue { selection.wrappedValue = v }
-            local = i
-        } else if let selection, let value = i as? SelectionValue {
-            selection.wrappedValue = value
-        } else {
-            local = i
+        local = i
+        guard temSelecao else { return }
+        if !valores.isEmpty {
+            if i < valores.count, let v = valores[i]?.base as? SelectionValue { selecao.wrappedValue = v }
+        } else if let value = i as? SelectionValue {
+            selecao.wrappedValue = value
         }
     }
 
@@ -457,7 +473,7 @@ extension TabView where SelectionValue == Int {
         self.content = content()
         MOSTabBuild.stack.removeLast()
         self.labels = build.labels
-        self.selection = nil
+        (self.selecao, self.temSelecao) = Self._mosSelecao(nil)
     }
 
     public init(selection: Binding<Int>, @ViewBuilder content: () -> Content) {
@@ -466,7 +482,7 @@ extension TabView where SelectionValue == Int {
         self.content = content()
         MOSTabBuild.stack.removeLast()
         self.labels = build.labels
-        self.selection = selection
+        (self.selecao, self.temSelecao) = Self._mosSelecao(selection)
     }
 }
 
@@ -480,7 +496,7 @@ extension TabView {
         self.content = content()
         MOSTabBuild.stack.removeLast()
         self.labels = build.labels
-        self.selection = selection
+        (self.selecao, self.temSelecao) = Self._mosSelecao(selection)
     }
 }
 

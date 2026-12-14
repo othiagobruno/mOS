@@ -43,8 +43,7 @@ static void o_fmt(const char *fmt, ...) {
     }
     va_end(ap);
 }
-static void o_str(const char *s) {              /* string JSON (UTF-8 passa direto) */
-    o_raw("\"");
+static void o_esc(const char *s) {              /* conteúdo de string JSON, sem as aspas (UTF-8 passa direto) */
     for (; s && *s && nout < (int)sizeof out - 8; s++) {
         u8 c = (u8)*s;
         if (c == '"' || c == '\\') { out[nout++] = '\\'; out[nout++] = (char)c; }
@@ -53,8 +52,8 @@ static void o_str(const char *s) {              /* string JSON (UTF-8 passa dire
         else if (c < 0x20) o_fmt("\\u%04x", c);
         else out[nout++] = (char)c;
     }
-    o_raw("\"");
 }
+static void o_str(const char *s) { o_raw("\""); o_esc(s); o_raw("\""); }
 static void o_rect(const char *k, rect_t r) { o_fmt("\"%s\":{\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d}", k, r.x, r.y, r.w, r.h); }
 static void o_send(void) {
     out[nout++] = '\n';
@@ -339,10 +338,13 @@ static void cmd_ajuda(void) {
     o_raw(",\"comandos\":[\"ping\",\"estado\",\"janelas\",\"apps\",\"abrir <exec|nome|caminho|url>\",\"sair <exec|nome>\","
           "\"forcar-sair <exec|nome>\",\"fechar <id>\",\"focar <id>\",\"mover <id> <x> <y>\","
           "\"clicar <id> <x> <y> [direito|duplo]\",\"arrastar <id> <x1> <y1> <x2> <y2>\",\"rolar <id> <x> <y> <n>\","
-          "\"tecla <combo>\",\"texto <utf-8>\",\"ocioso\"],"
+          "\"tecla <combo>\",\"texto <utf-8>\",\"ocioso\",\"ax <id>\"],"
           "\"nota\":\"id 0 = coordenadas de tela; senao, relativas ao conteudo da janela\"}");
     o_send();
 }
+
+static void cmd_ax(int id);
+static void ax_poll(void);
 
 static void run_line(char *s) {
     req_id = -1;
@@ -438,7 +440,103 @@ static void run_line(char *s) {
         while ((c = mc_utf8_next(&t))) { enq_key(c == '\n' ? KEY_ENTER : c, 0, n ? 10 : 40); n++; }
         o_begin(true); o_fmt(",\"caracteres\":%d}", n); o_send();
     }
+    else if (!strcmp(cmd, "ax")) {
+        if (!tok_int(&p, &id)) { reply_err("ax: falta o id da janela"); return; }
+        cmd_ax(id);
+    }
     else reply_err("comando desconhecido (ajuda lista os comandos)");
+}
+
+/* ------------------------------------------------------------ árvore de controles (ax <id>)
+ * Os widgets são de modo imediato: não há árvore guardada. O ax arma g_ax_surf com a superfície da janela, pede uma
+ * pintura e, durante ela, text_draw_n (gfx/font.c) e behave (ui/widgets.c) anotam cada texto e cada controle clicável.
+ * A resposta sai no mosctl_poll seguinte à pintura. Desarmado, o custo nos dois ganchos é uma comparação. */
+#define AX_NT 384
+#define AX_NC 256
+extern void *g_ax_surf;
+extern void (*g_ax_text)(int x, int y, int w, int h, const char *t, int bytes);
+extern void (*g_ax_ctl)(int id, int x, int y, int w, int h);
+static struct { short x, y, w, h; char t[80]; } ax_t[AX_NT];
+static struct { int id; short x, y, w, h; } ax_c[AX_NC];
+static int ax_nt, ax_nc, ax_win;
+static long ax_req = -1;
+static u64 ax_t0;
+
+static void ax_on_text(int x, int y, int w, int h, const char *t, int bytes) {
+    if (ax_nt >= AX_NT || !t || !*t) return;
+    int n = bytes < 0 ? (int)strlen(t) : bytes;
+    while (n && t[0] == ' ') t++, n--;
+    if (!n) return;
+    if (n > (int)sizeof ax_t[0].t - 1) n = sizeof ax_t[0].t - 1;
+    while (n && (t[n] & 0xC0) == 0x80) n--;            /* não corta um caractere UTF-8 no meio */
+    ax_t[ax_nt].x = x; ax_t[ax_nt].y = y; ax_t[ax_nt].w = w; ax_t[ax_nt].h = h;
+    memcpy(ax_t[ax_nt].t, t, n);
+    ax_t[ax_nt].t[n] = 0;
+    ax_nt++;
+}
+static void ax_on_ctl(int id, int x, int y, int w, int h) {
+    for (int i = 0; i < ax_nc; i++) if (ax_c[i].id == id && ax_c[i].x == x && ax_c[i].y == y) return;  /* 2ª pintura */
+    if (ax_nc < AX_NC) { ax_c[ax_nc].id = id; ax_c[ax_nc].x = x; ax_c[ax_nc].y = y; ax_c[ax_nc].w = w; ax_c[ax_nc].h = h; ax_nc++; }
+}
+static void ax_disarm(void) { g_ax_surf = NULL; g_ax_text = NULL; g_ax_ctl = NULL; ax_win = 0; }
+
+static void cmd_ax(int id) {
+    if (ax_win) { reply_err("ax: outro ax em andamento"); return; }
+    window_t *w = win_by_id(id);
+    if (!w) { reply_err("janela não existe"); return; }
+    if (w->minimized || !w->surf) { reply_err("ax: janela minimizada"); return; }
+    ax_nt = ax_nc = 0;
+    ax_win = id;
+    ax_req = req_id;
+    ax_t0 = timer_ticks();
+    g_ax_text = ax_on_text;
+    g_ax_ctl = ax_on_ctl;
+    g_ax_surf = w->surf;
+    wm_invalidate(w);
+}
+
+/* coordenadas de superfície → de conteúdo (as do clicar); o texto dentro de um controle vira o rótulo dele */
+static void ax_poll(void) {
+    if (!ax_win) return;
+    window_t *w = win_by_id(ax_win);
+    bool pronto = w && !w->needs_paint && (ax_nt || ax_nc || timer_ticks() - ax_t0 > 100);
+    if (w && !pronto && timer_ticks() - ax_t0 < 1000) return;
+    long keep = req_id;
+    req_id = ax_req;
+    if (!w || !pronto) { ax_disarm(); reply_err(w ? "ax: a janela não pintou em 1 s" : "janela não existe"); req_id = keep; return; }
+    ax_disarm();
+    rect_t c = wm_content_rect(w);
+    int dx = w->x - c.x, dy = w->y - c.y;              /* superfície começa no quadro; o clicar usa o conteúdo */
+    static bool usado[AX_NT];
+    memset(usado, 0, sizeof usado);
+    o_begin(true);
+    o_fmt(",\"janela\":%d,\"controles\":[", w->id);
+    for (int i = 0; i < ax_nc; i++) {
+        o_fmt("%s{\"id\":%d,\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d,\"texto\":\"", i ? "," : "", ax_c[i].id,
+              ax_c[i].x + dx, ax_c[i].y + dy, ax_c[i].w, ax_c[i].h);
+        int n = 0;
+        for (int k = 0; k < ax_nt; k++) {
+            int cx = ax_t[k].x + ax_t[k].w / 2, cy = ax_t[k].y + ax_t[k].h / 2;
+            if (cx < ax_c[i].x || cx >= ax_c[i].x + ax_c[i].w || cy < ax_c[i].y || cy >= ax_c[i].y + ax_c[i].h) continue;
+            usado[k] = true;
+            if (n++) o_raw(" ");
+            o_esc(ax_t[k].t);
+        }
+        o_raw("\"}");
+    }
+    o_raw("],\"textos\":[");
+    for (int k = 0, n = 0; k < ax_nt; k++) {
+        if (usado[k]) continue;
+        bool dup = false;                              /* uma 2ª pintura no mesmo quadro repete os textos */
+        for (int j = 0; j < k && !dup; j++) dup = ax_t[j].x == ax_t[k].x && ax_t[j].y == ax_t[k].y && !strcmp(ax_t[j].t, ax_t[k].t);
+        if (dup) continue;
+        o_fmt("%s{\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d,\"texto\":", n++ ? "," : "", ax_t[k].x + dx, ax_t[k].y + dy, ax_t[k].w, ax_t[k].h);
+        o_str(ax_t[k].t);
+        o_raw("}");
+    }
+    o_raw("]}");
+    o_send();
+    req_id = keep;
 }
 
 /* ------------------------------------------------------------ ligação com o desktop */
@@ -464,5 +562,6 @@ void mosctl_poll(void) {
             nline = 0;
         } else if (nline < (int)sizeof line - 1) line[nline++] = (char)c;
     }
+    ax_poll();
     watch_windows();
 }

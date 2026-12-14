@@ -17,7 +17,11 @@ bool ui_hit(ui_t *u, rect_t r) {
 }
 
 /* lógica comum de botão: devolve true no clique (soltar dentro) */
+extern void *g_ax_surf;                         /* árvore de controles do harness: ver text_draw_n (gfx/font.c) */
+extern void (*g_ax_ctl)(int id, int x, int y, int w, int h);
+
 static bool behave(ui_t *u, int id, rect_t r, bool *held) {
+    if (__builtin_expect(g_ax_surf == (void *)u->s, 0) && g_ax_ctl) g_ax_ctl(id, r.x, r.y, r.w, r.h);
     bool hover = ui_hit(u, r);
     if (hover && u->pressed) { u->active = id; u->drag_x = u->mx; u->drag_y = u->my; }
     bool click = false;

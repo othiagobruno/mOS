@@ -194,11 +194,22 @@ public struct Tab<Value, Content, Label> {
     let papel: TabRole?
     let conteudo: Content
     let rotulo: Label
+    /// A posição da aba na barra da TabView em montagem, tomada aqui no init: os inits rodam na ordem da árvore, e o
+    /// `_identifiedView` não (uma TabSection avalia as abas dela antes de o buildBlock de fora pedir a primeira aba).
+    /// -1 quando a aba nasce fora de uma montagem (no `body` de um TabContent do app, avaliado depois).
+    let indice: Int
     init(_mosValor valor: AnyHashable?, papel: TabRole?, conteudo: Content, rotulo: Label) {
         self.valor = valor
         self.papel = papel
         self.conteudo = conteudo
         self.rotulo = rotulo
+        if let build = MOSTabBuild.stack.last, let r = rotulo as? any View {
+            indice = build.take()
+            build.labels.append(AnyView(r))
+            if !_MOSTabValores.pilha.isEmpty { _MOSTabValores.pilha[_MOSTabValores.pilha.count - 1].append(valor) }
+        } else {
+            indice = -1
+        }
     }
 }
 
@@ -207,7 +218,8 @@ extension Tab: TabContent where Value: Hashable, Content: View, Label: View {
     public typealias TabValue = Value
 
     @MainActor @preconcurrency public var _identifiedView: some View {
-        _mosPaginaDeAba(valor: valor, conteudo: conteudo) { rotulo }
+        if indice >= 0 { return AnyView(MOSTabPage(index: indice, content: conteudo)) }
+        return AnyView(_mosPaginaDeAba(valor: valor, conteudo: conteudo) { rotulo })
     }
     @MainActor @preconcurrency public var body: Tab<Value, Content, Label> { return self }
 }

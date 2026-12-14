@@ -880,7 +880,17 @@ int text_width(font_t *f, float size, const char *s) { return text_width_n(f, si
 int text_ascent(font_t *f, float size) { return (int)(f->ascender * size / f->upem + 0.5f); }
 int text_descent(font_t *f, float size) { return (int)(-f->descender * size / f->upem + 0.5f); }
 
+/* árvore de controles do harness (ui/mosctl.c, comando ax): enquanto g_ax_surf aponta para a superfície de uma
+ * janela, cada texto desenhado nela vai para g_ax_text. Fora do comando é nulo: o custo é um desvio por texto. */
+void *g_ax_surf;
+void (*g_ax_text)(int x, int y, int w, int h, const char *t, int bytes);
+void (*g_ax_ctl)(int id, int x, int y, int w, int h);          /* chamado por behave (ui/widgets.c) */
+
 int text_draw_n(surface_t *s, font_t *f, float size, int x, int baseline, u32 color, const char *t, int bytes) {
+    if (__builtin_expect(g_ax_surf == (void *)s, 0) && g_ax_text) {
+        int asc = text_ascent(f, size);
+        g_ax_text(x, baseline - asc, text_width_n(f, size, t, bytes), asc + text_descent(f, size), t, bytes);
+    }
     float pen = (float)x;
     const char *e = bytes < 0 ? NULL : t + bytes;
     u16 prev = 0;
