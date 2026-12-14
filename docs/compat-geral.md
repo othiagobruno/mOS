@@ -653,7 +653,11 @@ Medido:
   `.zoom(sourceID:in:)`. Cada um desenha como o equivalente do mOS: lista com recuo, picker inline, menu, a barra
   de abas e a troca de tela sem animação.
   - Os 50 `WP` que os apps importam existem todos agora.
-  - Dos 4323 símbolos únicos do SwiftUI que os 65 apps importam, faltam 803 (eram 823).
+  - Dos 4323 símbolos únicos com prefixo `$s7SwiftUI` que os 65 apps importam, faltam 803 (eram 823). Desses, 413
+    são extensões de outros módulos (os frameworks privados dos apps) e não são do SwiftUI. Os **390** que faltam de
+    fato estão em [swiftui-imports-faltam.tsv](swiftui-imports-faltam.tsv): 71 de `View`, 38 de
+    `EnvironmentValues`, o `UIViewControllerRepresentable` e o `UIHostingConfiguration` do iOSSupport, o
+    `LazyLayout_V1` e o `ImageRenderer`.
   - O `swiftui-rolagem` ganhou 5 verificações (o picker em roda, a lista agrupada e as abas em páginas montadas numa
     janela) e deu 25/25 na VM x86_64.
 - VM (QEMU/TCG, harness, boot novo): `userland/tests-swiftobjc/swiftui-rolagem` (montado por

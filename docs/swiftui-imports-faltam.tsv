@@ -1,0 +1,395 @@
+# Símbolos do SwiftUI que apps do macOS importam (nm -u) e o SwiftUI.framework do mOS não exporta.
+# Medido em 14 dez. 2026: 65 apps de /System/Applications e /Applications de um Mac (macOS 27), contra o SwiftUI x86_64
+# da árvore build/frentes/fi (commit 152319b1). Fora as extensões de outros módulos sobre tipos do SwiftUI (ex.: as
+# EnvironmentValues dos frameworks privados dos apps), que aparecem com prefixo $s7SwiftUI mas não são do SwiftUI.
+# Colunas: símbolo mangled, nome demangled. Total:      390.
+$s7SwiftUI10EdgeInsetsVSH17WeatherAppSupportMc	protocol conformance descriptor for SwiftUI.EdgeInsets : Swift.Hashable in WeatherAppSupport
+$s7SwiftUI10EditButtonVAA4ViewAAMc	protocol conformance descriptor for SwiftUI.EditButton : SwiftUI.View in SwiftUI
+$s7SwiftUI10EditButtonVACycfC	SwiftUI.EditButton.init() -> SwiftUI.EditButton
+$s7SwiftUI10EditButtonVMa	type metadata accessor for SwiftUI.EditButton
+$s7SwiftUI10EditButtonVMn	nominal type descriptor for SwiftUI.EditButton
+$s7SwiftUI10LazyState2V12wrappedValueACyxGxyXA_tcfC	SwiftUI.LazyState2.init(wrappedValue: @autoclosure () -> A) -> SwiftUI.LazyState2<A>
+$s7SwiftUI10LazyState2V12wrappedValuexvg	SwiftUI.LazyState2.wrappedValue.getter : A
+$s7SwiftUI10LazyState2V14projectedValueAA7BindingVyxGvg	SwiftUI.LazyState2.projectedValue.getter : SwiftUI.Binding<A>
+$s7SwiftUI10LazyState2VMa	type metadata accessor for SwiftUI.LazyState2
+$s7SwiftUI10LazyState2VMn	nominal type descriptor for SwiftUI.LazyState2
+$s7SwiftUI10ScrollViewV032scrollsContentToBeginningInRightG4LeftSbvs	SwiftUI.ScrollView.scrollsContentToBeginningInRightToLeft.setter : Swift.Bool
+$s7SwiftUI11PPTTestCaseV10ScrollModeO9oscillateyA2EmFWC	enum case for SwiftUI.PPTTestCase.ScrollMode.oscillate(SwiftUI.PPTTestCase.ScrollMode.Type) -> SwiftUI.PPTTestCase.ScrollMode
+$s7SwiftUI11PPTTestCaseV10ScrollModeOMa	type metadata accessor for SwiftUI.PPTTestCase.ScrollMode
+$s7SwiftUI11PPTTestCaseV10finishTestyyF	SwiftUI.PPTTestCase.finishTest() -> ()
+$s7SwiftUI11PPTTestCaseV10parametersSDys11AnyHashableVypGvg	SwiftUI.PPTTestCase.parameters.getter : [Swift.AnyHashable : Any]
+$s7SwiftUI11PPTTestCaseV17performResizeTest10onCompleteyyACcSg_tF	SwiftUI.PPTTestCase.performResizeTest(onComplete: ((SwiftUI.PPTTestCase) -> ())?) -> ()
+$s7SwiftUI11PPTTestCaseV17performScrollTest_10onCompleteyAA0F9ViewProxyV_yACcSgtF	SwiftUI.PPTTestCase.performScrollTest(_: SwiftUI.ScrollViewProxy, onComplete: ((SwiftUI.PPTTestCase) -> ())?) -> ()
+$s7SwiftUI11PPTTestCaseV17performScrollTest_10scrollModeyAA0F9ViewProxyV_AC0fI0OtF	SwiftUI.PPTTestCase.performScrollTest(_: SwiftUI.ScrollViewProxy, scrollMode: SwiftUI.PPTTestCase.ScrollMode) -> ()
+$s7SwiftUI11PPTTestCaseV17performScrollTestyyAA0F9ViewProxyVF	SwiftUI.PPTTestCase.performScrollTest(SwiftUI.ScrollViewProxy) -> ()
+$s7SwiftUI11PPTTestCaseV4NameVMa	type metadata accessor for SwiftUI.PPTTestCase.Name
+$s7SwiftUI11PPTTestCaseV4NameVyAESScfC	SwiftUI.PPTTestCase.Name.init(Swift.String) -> SwiftUI.PPTTestCase.Name
+$s7SwiftUI11PPTTestCaseV8failTest6reasonySSSg_tF	SwiftUI.PPTTestCase.failTest(reason: Swift.String?) -> ()
+$s7SwiftUI11PPTTestCaseV9startTestyyF	SwiftUI.PPTTestCase.startTest() -> ()
+$s7SwiftUI11PPTTestCaseVMa	type metadata accessor for SwiftUI.PPTTestCase
+$s7SwiftUI11PPTTestCaseVMn	nominal type descriptor for SwiftUI.PPTTestCase
+$s7SwiftUI11TransactionV22addAnimationCompletion8criteria_yAA0eF8CriteriaV_yyctF	SwiftUI.Transaction.addAnimationCompletion(criteria: SwiftUI.AnimationCompletionCriteria, _: () -> ()) -> ()
+$s7SwiftUI12FocusedValueVyACyxGxmcRlzC11Observation10ObservableRzlufC	SwiftUI.FocusedValue.init<A where A: AnyObject, A: Observation.Observable>(A.Type) -> SwiftUI.FocusedValue<A>
+$s7SwiftUI12PickerOptionV15_identifiedViewQrvpQOMQ	opaque type descriptor for <<opaque return type of SwiftUI.PickerOption._identifiedView : some>>
+$s7SwiftUI12PickerOptionV5value7contentACyxq_Gx_q_yXEtcfC	SwiftUI.PickerOption.init(value: A, content: () -> B) -> SwiftUI.PickerOption<A, B>
+$s7SwiftUI12PickerOptionVMn	nominal type descriptor for SwiftUI.PickerOption
+$s7SwiftUI12PickerOptionVyxq_GAA0C7ContentAAMc	protocol conformance descriptor for SwiftUI.PickerOption<A, B> : SwiftUI.PickerContent in SwiftUI
+$s7SwiftUI12SceneStorageVAASeRzSERzlE12wrappedValue_ACyxGx_SStcfC	(extension in SwiftUI):SwiftUI.SceneStorage<A where A: Swift.Decodable, A: Swift.Encodable>.init(wrappedValue: A, _: Swift.String) -> SwiftUI.SceneStorage<A>
+$s7SwiftUI12SharePreviewVAAs5NeverORszAERs_rlE8metadataACyA2EGyp_tcfC	(extension in SwiftUI):SwiftUI.SharePreview< where A == Swift.Never, B == Swift.Never>.init(metadata: Any) -> SwiftUI.SharePreview<Swift.Never, Swift.Never>
+$s7SwiftUI12TupleContentVMa	type metadata accessor for SwiftUI.TupleContent
+$s7SwiftUI12TupleContentVMn	nominal type descriptor for SwiftUI.TupleContent
+$s7SwiftUI12TupleContentVyxxQp_QPG6Charts05ChartD0AERvzAeFRzlMc	protocol conformance descriptor for <each A where A: Charts.ChartContent> SwiftUI.TupleContent<Pack{repeat A}> : Charts.ChartContent in Charts
+$s7SwiftUI12TupleContentVyxxQp_QPGAA07ToolbarD0AARvzAaERzlMc	protocol conformance descriptor for <each A where A: SwiftUI.ToolbarContent> SwiftUI.TupleContent<Pack{repeat A}> : SwiftUI.ToolbarContent in SwiftUI
+$s7SwiftUI12TupleContentVyxxQp_QPGAA4ViewAARvzAaERzlMc	protocol conformance descriptor for <each A where A: SwiftUI.View> SwiftUI.TupleContent<Pack{repeat A}> : SwiftUI.View in SwiftUI
+$s7SwiftUI12TupleContentVyxxQp_QPGAA8CommandsAARvzAaERzlMc	protocol conformance descriptor for <each A where A: SwiftUI.Commands> SwiftUI.TupleContent<Pack{repeat A}> : SwiftUI.Commands in SwiftUI
+$s7SwiftUI13GeometryProxyVAAE21containerCornerInsetsAA09RectanglefG0Vvg	(extension in SwiftUI):SwiftUI.GeometryProxy.containerCornerInsets.getter : SwiftUI.RectangleCornerInsets
+$s7SwiftUI13ImageRendererC02uiC0So7UIImageCSgvg	SwiftUI.ImageRenderer.uiImage.getter : __C.UIImage?
+$s7SwiftUI13ImageRendererC03_uiC0So7UIImageCSgvg	SwiftUI.ImageRenderer._uiImage.getter : __C.UIImage?
+$s7SwiftUI13ImageRendererC8_contentACyxGx_tcfC	SwiftUI.ImageRenderer.__allocating_init(_content: A) -> SwiftUI.ImageRenderer<A>
+$s7SwiftUI13ImageRendererCAAE10_colorModeAA014ColorRenderingF0Ovs	(extension in SwiftUI):SwiftUI.ImageRenderer._colorMode.setter : SwiftUI.ColorRenderingMode
+$s7SwiftUI13ImageRendererCAAE13_proposedSizeAA012ProposedViewF0Vvs	(extension in SwiftUI):SwiftUI.ImageRenderer._proposedSize.setter : SwiftUI.ProposedViewSize
+$s7SwiftUI13ImageRendererCAAE6_scale12CoreGraphics7CGFloatVvs	(extension in SwiftUI):SwiftUI.ImageRenderer._scale.setter : CoreGraphics.CGFloat
+$s7SwiftUI13ImageRendererCAAE9_isOpaqueSbvs	(extension in SwiftUI):SwiftUI.ImageRenderer._isOpaque.setter : Swift.Bool
+$s7SwiftUI13LayoutSubviewV15containerValuesAA09ContainerF0Vvg	SwiftUI.LayoutSubview.containerValues.getter : SwiftUI.ContainerValues
+$s7SwiftUI13LazyLayout_V1Mp	protocol descriptor for SwiftUI.LazyLayout_V1
+$s7SwiftUI13LazyLayout_V1P12boundingRect2at8subviews7context5cacheSo6CGRectVSgSi_AA01_cd10_Subviews_E0VAA01_cd18_PlacementContext_E0V5CacheQztFTq	method descriptor for SwiftUI.LazyLayout_V1.boundingRect(at: Swift.Int, subviews: SwiftUI._LazyLayout_Subviews_V1, context: SwiftUI._LazyLayout_PlacementContext_V1, cache: A.Cache) -> __C.CGRect?
+$s7SwiftUI13LazyLayout_V1P12initialCache0G0QzvgZTq	method descriptor for static SwiftUI.LazyLayout_V1.initialCache.getter : A.Cache
+$s7SwiftUI13LazyLayout_V1P12proposeSizes2at8subviews7context5cache2inySi_AA01_cd10_Subviews_E0VAA01_cd18_PlacementContext_E0V5CacheQzAA01_cd9_Proposedg1_E0VztFTq	method descriptor for SwiftUI.LazyLayout_V1.proposeSizes(at: Swift.Int, subviews: SwiftUI._LazyLayout_Subviews_V1, context: SwiftUI._LazyLayout_PlacementContext_V1, cache: A.Cache, in: inout SwiftUI._LazyLayout_ProposedSizes_V1) -> ()
+$s7SwiftUI13LazyLayout_V1P12sizeThatFits12proposedSize8subviews7context5cacheSo6CGSizeVAA012ProposedViewJ0V_AA01_cd10_Subviews_E0VAA01_cd1_j18AndSpacingContext_E0V5CacheQztFTq	method descriptor for SwiftUI.LazyLayout_V1.sizeThatFits(proposedSize: SwiftUI.ProposedViewSize, subviews: SwiftUI._LazyLayout_Subviews_V1, context: SwiftUI._LazyLayout_SizeAndSpacingContext_V1, cache: A.Cache) -> __C.CGSize
+$s7SwiftUI13LazyLayout_V1P14finalPlacement8oldIndex0H14PlacedSubviews03newjK0014wasRemovedFromK07context8subviews5cacheAA01_cd1_g1_E0VSi_SayAA01_cd1_j8Subview_E0VGAPSbAA01_cd1_g8Context_E0VAA01_cd1_k1_E0V5CacheQztFTq	method descriptor for SwiftUI.LazyLayout_V1.finalPlacement(oldIndex: Swift.Int, oldPlacedSubviews: [SwiftUI._LazyLayout_PlacedSubview_V1], newPlacedSubviews: [SwiftUI._LazyLayout_Plac
+$s7SwiftUI13LazyLayout_V1P16initialPlacement8newIndex0H14PlacedSubviews03oldjK0013wasInsertedToK07context8subviews5cacheAA01_cd1_g1_E0VSi_SayAA01_cd1_j8Subview_E0VGAPSbAA01_cd1_g8Context_E0VAA01_cd1_k1_E0V5CacheQztFTq	method descriptor for SwiftUI.LazyLayout_V1.initialPlacement(newIndex: Swift.Int, newPlacedSubviews: [SwiftUI._LazyLayout_PlacedSubview_V1], oldPlacedSubviews: [SwiftUI._LazyLayout_P
+$s7SwiftUI13LazyLayout_V1P16layoutPropertiesAA01_cd1_g1_E0VvgZTq	method descriptor for static SwiftUI.LazyLayout_V1.layoutProperties.getter : SwiftUI._LazyLayout_Properties_V1
+$s7SwiftUI13LazyLayout_V1P18estimatedPlacement8subviews7context5cache2inyAA01_cd10_Subviews_E0V_AA01_cd10_Estimatedg8Context_E0V5CacheQzAA01_cd1_m11Placements_E0VztFTq	method descriptor for SwiftUI.LazyLayout_V1.estimatedPlacement(subviews: SwiftUI._LazyLayout_Subviews_V1, context: SwiftUI._LazyLayout_EstimatedPlacementContext_V1, cache: A.Cache, in: inout SwiftUI._LazyLayout_EstimatedPlacements_V
+$s7SwiftUI13LazyLayout_V1P5place8subviews7context5cache2inyAA01_cd10_Subviews_E0V_AA01_cd18_PlacementContext_E0V5CacheQzzAA01_cd12_Placements_E0VztFTq	method descriptor for SwiftUI.LazyLayout_V1.place(subviews: SwiftUI._LazyLayout_Subviews_V1, context: SwiftUI._LazyLayout_PlacementContext_V1, cache: inout A.Cache, in: inout SwiftUI._LazyLayout_Placements_V1) -> ()
+$s7SwiftUI13LazyLayout_V1P7spacing8subviews7context5cacheAA11ViewSpacingVAA01_cd10_Subviews_E0V_AA01_cd8_SizeAndk8Context_E0V5CacheQztFTq	method descriptor for SwiftUI.LazyLayout_V1.spacing(subviews: SwiftUI._LazyLayout_Subviews_V1, context: SwiftUI._LazyLayout_SizeAndSpacingContext_V1, cache: A.Cache) -> SwiftUI.ViewSpacing
+$s7SwiftUI13LazyLayout_V1PAA10AnimatableTb	base conformance descriptor for SwiftUI.LazyLayout_V1: SwiftUI.Animatable
+$s7SwiftUI13LazyLayout_V1PAAE14finalPlacement8oldIndex0H14PlacedSubviews03newjK0014wasRemovedFromK07context8subviews5cacheAA01_cd1_g1_E0VSi_SayAA01_cd1_j8Subview_E0VGAPSbAA01_cd1_g8Context_E0VAA01_cd1_k1_E0V5CacheQztF	(extension in SwiftUI):SwiftUI.LazyLayout_V1.finalPlacement(oldIndex: Swift.Int, oldPlacedSubviews: [SwiftUI._LazyLayout_PlacedSubview_V1], newPlacedSubviews: [SwiftUI._LazyLayout_Pl
+$s7SwiftUI13LazyLayout_V1PAAE16initialPlacement8newIndex0H14PlacedSubviews03oldjK0013wasInsertedToK07context8subviews5cacheAA01_cd1_g1_E0VSi_SayAA01_cd1_j8Subview_E0VGAPSbAA01_cd1_g8Context_E0VAA01_cd1_k1_E0V5CacheQztF	(extension in SwiftUI):SwiftUI.LazyLayout_V1.initialPlacement(newIndex: Swift.Int, newPlacedSubviews: [SwiftUI._LazyLayout_PlacedSubview_V1], oldPlacedSubviews: [SwiftUI._LazyLayout
+$s7SwiftUI13LazyLayout_V1PAAE16layoutPropertiesAA01_cd1_g1_E0VvgZ	static (extension in SwiftUI):SwiftUI.LazyLayout_V1.layoutProperties.getter : SwiftUI._LazyLayout_Properties_V1
+$s7SwiftUI13NSHostingViewC7runTest_7optionsySS_SDys11AnyHashableVypGtF	SwiftUI.NSHostingView.runTest(_: Swift.String, options: [Swift.AnyHashable : Any]) -> ()
+$s7SwiftUI13PickerBuilderV7ContentVMn	nominal type descriptor for SwiftUI.PickerBuilder.Content
+$s7SwiftUI13PickerContentP15_identifiedView011_IdentifiedF0QzvgTj	dispatch thunk of SwiftUI.PickerContent._identifiedView.getter : A._IdentifiedView
+$s7SwiftUI13PickerContentPAAE16keyboardShortcut_9modifiersAA09_KeyboardfcD0VyxGAA13KeyEquivalentV_AA14EventModifiersVtF	(extension in SwiftUI):SwiftUI.PickerContent.keyboardShortcut(_: SwiftUI.KeyEquivalent, modifiers: SwiftUI.EventModifiers) -> SwiftUI._KeyboardShortcutPickerContent<A>
+$s7SwiftUI13PickerContentPAAE8disabledyAA09_DisabledcD0VyxGSbF	(extension in SwiftUI):SwiftUI.PickerContent.disabled(Swift.Bool) -> SwiftUI._DisabledPickerContent<A>
+$s7SwiftUI13PreferenceKeyP22_preferenceValuesEqualySb5ValueQz_AFtFZTq	method descriptor for static SwiftUI.PreferenceKey._preferenceValuesEqual(A.Value, A.Value) -> Swift.Bool
+$s7SwiftUI13PreferenceKeyPAAE22_preferenceValuesEqualySb5ValueQz_AFtFZ	static (extension in SwiftUI):SwiftUI.PreferenceKey._preferenceValuesEqual(A.Value, A.Value) -> Swift.Bool
+$s7SwiftUI13PreferenceKeyPAASQ5ValueRpzrlE22_preferenceValuesEqualySbAE_AEtFZ	static (extension in SwiftUI):SwiftUI.PreferenceKey< where A.Value: Swift.Equatable>._preferenceValuesEqual(A.Value, A.Value) -> Swift.Bool
+$s7SwiftUI14InterfaceIdiomV11macCatalystACvgZ	static SwiftUI.InterfaceIdiom.macCatalyst.getter : SwiftUI.InterfaceIdiom
+$s7SwiftUI14InterfaceIdiomV2eeoiySbAC_ACtFZ	static SwiftUI.InterfaceIdiom.== infix(SwiftUI.InterfaceIdiom, SwiftUI.InterfaceIdiom) -> Swift.Bool
+$s7SwiftUI14InterfaceIdiomV3macACvgZ	static SwiftUI.InterfaceIdiom.mac.getter : SwiftUI.InterfaceIdiom
+$s7SwiftUI14InterfaceIdiomV3padACvgZ	static SwiftUI.InterfaceIdiom.pad.getter : SwiftUI.InterfaceIdiom
+$s7SwiftUI14InterfaceIdiomV5phoneACvgZ	static SwiftUI.InterfaceIdiom.phone.getter : SwiftUI.InterfaceIdiom
+$s7SwiftUI14InterfaceIdiomV6visionACvgZ	static SwiftUI.InterfaceIdiom.vision.getter : SwiftUI.InterfaceIdiom
+$s7SwiftUI14InterfaceIdiomVMa	type metadata accessor for SwiftUI.InterfaceIdiom
+$s7SwiftUI14InterfaceIdiomVMn	nominal type descriptor for SwiftUI.InterfaceIdiom
+$s7SwiftUI14InterfaceIdiomVSQAAMc	protocol conformance descriptor for SwiftUI.InterfaceIdiom : Swift.Equatable in SwiftUI
+$s7SwiftUI14OpenURLOptionsV07uiScenecD0So07UIScenecD0Cvg	SwiftUI.OpenURLOptions.uiSceneOpenURLOptions.getter : __C.UISceneOpenURLOptions
+$s7SwiftUI14OpenURLOptionsV11referrerURL10Foundation0F0VSgvg	SwiftUI.OpenURLOptions.referrerURL.getter : Foundation.URL?
+$s7SwiftUI14OpenURLOptionsV17sourceApplicationSSSgvg	SwiftUI.OpenURLOptions.sourceApplication.getter : Swift.String?
+$s7SwiftUI14OpenURLOptionsV18originatingProcessSo15BSProcessHandleCSgvg	SwiftUI.OpenURLOptions.originatingProcess.getter : __C.BSProcessHandle?
+$s7SwiftUI14OpenURLOptionsVMa	type metadata accessor for SwiftUI.OpenURLOptions
+$s7SwiftUI14OpenURLOptionsVMn	nominal type descriptor for SwiftUI.OpenURLOptions
+$s7SwiftUI14_TaskModifier2V4name18executorPreference8priority6actionACSS_Sch_pSgScPyyYaYAcntcfC	SwiftUI._TaskModifier2.init(name: Swift.String, executorPreference: Swift.TaskExecutor?, priority: Swift.TaskPriority, action: __owned @isolated(any) () async -> ()) -> SwiftUI._TaskModifier2
+$s7SwiftUI14_TaskModifier2VAA12ViewModifierAAMc	protocol conformance descriptor for SwiftUI._TaskModifier2 : SwiftUI.ViewModifier in SwiftUI
+$s7SwiftUI14_TaskModifier2VMa	type metadata accessor for SwiftUI._TaskModifier2
+$s7SwiftUI14_TaskModifier2VMn	nominal type descriptor for SwiftUI._TaskModifier2
+$s7SwiftUI14_UIHostingViewC038invalidatesIntrinsicContentSizeOnIdealH6ChangeSbvsTj	dispatch thunk of SwiftUI._UIHostingView.invalidatesIntrinsicContentSizeOnIdealSizeChange.setter : Swift.Bool
+$s7SwiftUI14_UIHostingViewC04rootD0ACyxGx_tcfCTq	method descriptor for SwiftUI._UIHostingView.__allocating_init(rootView: A) -> SwiftUI._UIHostingView<A>
+$s7SwiftUI14_UIHostingViewC04rootD0ACyxGx_tcfc	SwiftUI._UIHostingView.init(rootView: A) -> SwiftUI._UIHostingView<A>
+$s7SwiftUI14_UIHostingViewC04rootD0xvsTj	dispatch thunk of SwiftUI._UIHostingView.rootView.setter : A
+$s7SwiftUI14_UIHostingViewC15safeAreaRegionsAA04SafefG0VvsTj	dispatch thunk of SwiftUI._UIHostingView.safeAreaRegions.setter : SwiftUI.SafeAreaRegions
+$s7SwiftUI14_UIHostingViewCMn	nominal type descriptor for SwiftUI._UIHostingView
+$s7SwiftUI15DynamicPropertyP20_propertyStorageSizeSiSgvgZTq	method descriptor for static SwiftUI.DynamicProperty._propertyStorageSize.getter : Swift.Int?
+$s7SwiftUI15DynamicPropertyPAAE20_propertyStorageSizeSiSgvgZ	static (extension in SwiftUI):SwiftUI.DynamicProperty._propertyStorageSize.getter : Swift.Int?
+$s7SwiftUI15DynamicTypeSizeOyACSgSo09UIContentE8CategoryacfC	SwiftUI.DynamicTypeSize.init(__C.UIContentSizeCategory) -> SwiftUI.DynamicTypeSize?
+$s7SwiftUI15LayoutDirectionOyACSgSo018UITraitEnvironmentcD0VcfC	SwiftUI.LayoutDirection.init(__C.UITraitEnvironmentLayoutDirection) -> SwiftUI.LayoutDirection?
+$s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE019accessibilityCustomD0yACyxAEGSayAA0eiD5EntryVGF	(extension in SwiftUI):SwiftUI.ModifiedContent< where B == SwiftUI.AccessibilityAttachmentModifier>.accessibilityCustomContent([SwiftUI.AccessibilityCustomContentEntry]) -> SwiftUI.ModifiedContent<A, SwiftUI.AccessibilityAttachmentModifier>
+$s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE27accessibilityAutomationTypeyACyxAEGs6UInt64VF	(extension in SwiftUI):SwiftUI.ModifiedContent< where B == SwiftUI.AccessibilityAttachmentModifier>.accessibilityAutomationType(Swift.UInt64) -> SwiftUI.ModifiedContent<A, SwiftUI.AccessibilityAttachmentModifier>
+$s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE28accessibilityCustomAttribute_5valueACyxAEGSS_SStF	(extension in SwiftUI):SwiftUI.ModifiedContent< where B == SwiftUI.AccessibilityAttachmentModifier>.accessibilityCustomAttribute(_: Swift.String, value: Swift.String) -> SwiftUI.ModifiedContent<A, SwiftUI.AccessibilityAttachmentModifier>
+$s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE28accessibilityCustomAttribute_5valueACyxAEGSS_SbtF	(extension in SwiftUI):SwiftUI.ModifiedContent< where B == SwiftUI.AccessibilityAttachmentModifier>.accessibilityCustomAttribute(_: Swift.String, value: Swift.Bool) -> SwiftUI.ModifiedContent<A, SwiftUI.AccessibilityAttachmentModifier>
+$s7SwiftUI15ModifiedContentVA2A31AccessibilityAttachmentModifierVRs_rlE28accessibilityCustomAttribute_5valueACyxAEGSS_So8NSObjectCtF	(extension in SwiftUI):SwiftUI.ModifiedContent< where B == SwiftUI.AccessibilityAttachmentModifier>.accessibilityCustomAttribute(_: Swift.String, value: __C.NSObject) -> SwiftUI.ModifiedContent<A, SwiftUI.AccessibilityAttachmentModifier>
+$s7SwiftUI15ScrollViewProxyV16setContentOffsetyySo7CGPointVF	SwiftUI.ScrollViewProxy.setContentOffset(__C.CGPoint) -> ()
+$s7SwiftUI15ScrollViewProxyV8scrollTo4rect6anchorySo6CGRectV_AA9UnitPointVSgtF	SwiftUI.ScrollViewProxy.scrollTo(rect: __C.CGRect, anchor: SwiftUI.UnitPoint?) -> ()
+$s7SwiftUI16LegibilityWeightOyACSgSo012UILegibilityD0VcfC	SwiftUI.LegibilityWeight.init(__C.UILegibilityWeight) -> SwiftUI.LegibilityWeight?
+$s7SwiftUI16PresentationKindV2eeoiySbAC_ACtFZ	static SwiftUI.PresentationKind.== infix(SwiftUI.PresentationKind, SwiftUI.PresentationKind) -> Swift.Bool
+$s7SwiftUI16PresentationKindV7popoverACvgZ	static SwiftUI.PresentationKind.popover.getter : SwiftUI.PresentationKind
+$s7SwiftUI16PresentationKindVMa	type metadata accessor for SwiftUI.PresentationKind
+$s7SwiftUI16PrintingCommandsVAA0D0AAMc	protocol conformance descriptor for SwiftUI.PrintingCommands : SwiftUI.Commands in SwiftUI
+$s7SwiftUI16PrintingCommandsVACycfC	SwiftUI.PrintingCommands.init() -> SwiftUI.PrintingCommands
+$s7SwiftUI16PrintingCommandsVMa	type metadata accessor for SwiftUI.PrintingCommands
+$s7SwiftUI16PrintingCommandsVMn	nominal type descriptor for SwiftUI.PrintingCommands
+$s7SwiftUI16ScrollEventStateV11isScrollingSbvg	SwiftUI.ScrollEventState.isScrolling.getter : Swift.Bool
+$s7SwiftUI16ScrollEventStateVMa	type metadata accessor for SwiftUI.ScrollEventState
+$s7SwiftUI16ScrollEventStateVMn	nominal type descriptor for SwiftUI.ScrollEventState
+$s7SwiftUI17ContentTransitionV13symbolReplaceyAcA12SymbolEffectV0F13ConfigurationVFZ	static SwiftUI.ContentTransition.symbolReplace(SwiftUI.SymbolEffect.ReplaceConfiguration) -> SwiftUI.ContentTransition
+$s7SwiftUI17EnvironmentValuesV13dismissSearchAA07DismissF6ActionVvg	SwiftUI.EnvironmentValues.dismissSearch.getter : SwiftUI.DismissSearchAction
+$s7SwiftUI17EnvironmentValuesV13dismissSearchAA07DismissF6ActionVvpMV	property descriptor for SwiftUI.EnvironmentValues.dismissSearch : SwiftUI.DismissSearchAction
+$s7SwiftUI17EnvironmentValuesV14listRowSpacing12CoreGraphics7CGFloatVSgvg	SwiftUI.EnvironmentValues.listRowSpacing.getter : CoreGraphics.CGFloat?
+$s7SwiftUI17EnvironmentValuesV14listRowSpacing12CoreGraphics7CGFloatVSgvpMV	property descriptor for SwiftUI.EnvironmentValues.listRowSpacing : CoreGraphics.CGFloat?
+$s7SwiftUI17EnvironmentValuesV14listRowSpacing12CoreGraphics7CGFloatVSgvs	SwiftUI.EnvironmentValues.listRowSpacing.setter : CoreGraphics.CGFloat?
+$s7SwiftUI17EnvironmentValuesV14sidebarRowSizeAA07SidebarfG0Ovg	SwiftUI.EnvironmentValues.sidebarRowSize.getter : SwiftUI.SidebarRowSize
+$s7SwiftUI17EnvironmentValuesV14sidebarRowSizeAA07SidebarfG0OvpMV	property descriptor for SwiftUI.EnvironmentValues.sidebarRowSize : SwiftUI.SidebarRowSize
+$s7SwiftUI17EnvironmentValuesV14sidebarRowSizeAA07SidebarfG0Ovs	SwiftUI.EnvironmentValues.sidebarRowSize.setter : SwiftUI.SidebarRowSize
+$s7SwiftUI17EnvironmentValuesV16finishLaunchTestAA06FinishfG6ActionVvg	SwiftUI.EnvironmentValues.finishLaunchTest.getter : SwiftUI.FinishLaunchTestAction
+$s7SwiftUI17EnvironmentValuesV16finishLaunchTestAA06FinishfG6ActionVvpMV	property descriptor for SwiftUI.EnvironmentValues.finishLaunchTest : SwiftUI.FinishLaunchTestAction
+$s7SwiftUI17EnvironmentValuesV16isSheetPresentedSbvg	SwiftUI.EnvironmentValues.isSheetPresented.getter : Swift.Bool
+$s7SwiftUI17EnvironmentValuesV16isSheetPresentedSbvpMV	property descriptor for SwiftUI.EnvironmentValues.isSheetPresented : Swift.Bool
+$s7SwiftUI17EnvironmentValuesV16presentationKindAA012PresentationF0Vvg	SwiftUI.EnvironmentValues.presentationKind.getter : SwiftUI.PresentationKind
+$s7SwiftUI17EnvironmentValuesV17withCurrentWindowAA04WithfG6ActionVvg	SwiftUI.EnvironmentValues.withCurrentWindow.getter : SwiftUI.WithCurrentWindowAction
+$s7SwiftUI17EnvironmentValuesV17withCurrentWindowAA04WithfG6ActionVvpMV	property descriptor for SwiftUI.EnvironmentValues.withCurrentWindow : SwiftUI.WithCurrentWindowAction
+$s7SwiftUI17EnvironmentValuesV18listSectionSpacingAA04ListfG0VSgvg	SwiftUI.EnvironmentValues.listSectionSpacing.getter : SwiftUI.ListSectionSpacing?
+$s7SwiftUI17EnvironmentValuesV18listSectionSpacingAA04ListfG0VSgvpMV	property descriptor for SwiftUI.EnvironmentValues.listSectionSpacing : SwiftUI.ListSectionSpacing?
+$s7SwiftUI17EnvironmentValuesV18listSectionSpacingAA04ListfG0VSgvs	SwiftUI.EnvironmentValues.listSectionSpacing.setter : SwiftUI.ListSectionSpacing?
+$s7SwiftUI17EnvironmentValuesV24effectiveForegroundStyleAA08AnyShapeG0Vvg	SwiftUI.EnvironmentValues.effectiveForegroundStyle.getter : SwiftUI.AnyShapeStyle
+$s7SwiftUI17EnvironmentValuesV24effectiveForegroundStyleAA08AnyShapeG0VvpMV	property descriptor for SwiftUI.EnvironmentValues.effectiveForegroundStyle : SwiftUI.AnyShapeStyle
+$s7SwiftUI17EnvironmentValuesV28withCurrentHostingControllerAA04WithfgH6ActionVvg	SwiftUI.EnvironmentValues.withCurrentHostingController.getter : SwiftUI.WithCurrentHostingControllerAction
+$s7SwiftUI17EnvironmentValuesV28withCurrentHostingControllerAA04WithfgH6ActionVvpMV	property descriptor for SwiftUI.EnvironmentValues.withCurrentHostingController : SwiftUI.WithCurrentHostingControllerAction
+$s7SwiftUI17EnvironmentValuesV32accessibilityVoiceControlEnabledSbvg	SwiftUI.EnvironmentValues.accessibilityVoiceControlEnabled.getter : Swift.Bool
+$s7SwiftUI17EnvironmentValuesV32accessibilityVoiceControlEnabledSbvpMV	property descriptor for SwiftUI.EnvironmentValues.accessibilityVoiceControlEnabled : Swift.Bool
+$s7SwiftUI17EnvironmentValuesV38accessibilityFullKeyboardAccessEnabledSbvg	SwiftUI.EnvironmentValues.accessibilityFullKeyboardAccessEnabled.getter : Swift.Bool
+$s7SwiftUI17EnvironmentValuesV38accessibilityFullKeyboardAccessEnabledSbvpMV	property descriptor for SwiftUI.EnvironmentValues.accessibilityFullKeyboardAccessEnabled : Swift.Bool
+$s7SwiftUI17EnvironmentValuesV8editModeAA7BindingVyAA04EditF0OGSgvg	SwiftUI.EnvironmentValues.editMode.getter : SwiftUI.Binding<SwiftUI.EditMode>?
+$s7SwiftUI17EnvironmentValuesV8editModeAA7BindingVyAA04EditF0OGSgvpMV	property descriptor for SwiftUI.EnvironmentValues.editMode : SwiftUI.Binding<SwiftUI.EditMode>?
+$s7SwiftUI17EnvironmentValuesV8editModeAA7BindingVyAA04EditF0OGSgvs	SwiftUI.EnvironmentValues.editMode.setter : SwiftUI.Binding<SwiftUI.EditMode>?
+$s7SwiftUI17EnvironmentValuesV9isFocusedSbvg	SwiftUI.EnvironmentValues.isFocused.getter : Swift.Bool
+$s7SwiftUI17EnvironmentValuesV9isFocusedSbvpMV	property descriptor for SwiftUI.EnvironmentValues.isFocused : Swift.Bool
+$s7SwiftUI17EnvironmentValuesVAAE14interfaceIdiomAA09InterfaceF0Vvg	(extension in SwiftUI):SwiftUI.EnvironmentValues.interfaceIdiom.getter : SwiftUI.InterfaceIdiom
+$s7SwiftUI17EnvironmentValuesVAAE14interfaceIdiomAA09InterfaceF0VvpMV	property descriptor for (extension in SwiftUI):SwiftUI.EnvironmentValues.interfaceIdiom : SwiftUI.InterfaceIdiom
+$s7SwiftUI17EnvironmentValuesVAAE23symbolVariableValueModeAA06SymbolfgH0VSgvg	(extension in SwiftUI):SwiftUI.EnvironmentValues.symbolVariableValueMode.getter : SwiftUI.SymbolVariableValueMode?
+$s7SwiftUI17EnvironmentValuesVAAE23symbolVariableValueModeAA06SymbolfgH0VSgvpMV	property descriptor for (extension in SwiftUI):SwiftUI.EnvironmentValues.symbolVariableValueMode : SwiftUI.SymbolVariableValueMode?
+$s7SwiftUI17EnvironmentValuesVAAE23symbolVariableValueModeAA06SymbolfgH0VSgvs	(extension in SwiftUI):SwiftUI.EnvironmentValues.symbolVariableValueMode.setter : SwiftUI.SymbolVariableValueMode?
+$s7SwiftUI17EnvironmentValuesVy5ValueQzxmcAA014UITraitBridgedC3KeyRzluig	SwiftUI.EnvironmentValues.subscript.getter : <A where A: SwiftUI.UITraitBridgedEnvironmentKey>(A.Type) -> A.Value
+$s7SwiftUI17EnvironmentValuesVy5ValueQzxmcAA014UITraitBridgedC3KeyRzluis	SwiftUI.EnvironmentValues.subscript.setter : <A where A: SwiftUI.UITraitBridgedEnvironmentKey>(A.Type) -> A.Value
+$s7SwiftUI17SwipeActionsStyleV7rounded6radiusAC12CoreGraphics7CGFloatV_tFZ	static SwiftUI.SwipeActionsStyle.rounded(radius: CoreGraphics.CGFloat) -> SwiftUI.SwipeActionsStyle
+$s7SwiftUI17SwipeActionsStyleVMa	type metadata accessor for SwiftUI.SwipeActionsStyle
+$s7SwiftUI17VerticalAlignmentV19firstTextLineCenterACvgZ	static SwiftUI.VerticalAlignment.firstTextLineCenter.getter : SwiftUI.VerticalAlignment
+$s7SwiftUI18_LazyLayoutRoot_V1VMn	nominal type descriptor for SwiftUI._LazyLayoutRoot_V1
+$s7SwiftUI18_LazyLayoutRoot_V1VyxGAA014_VariadicView_hE0AAMc	protocol conformance descriptor for SwiftUI._LazyLayoutRoot_V1<A> : SwiftUI._VariadicView_ViewRoot in SwiftUI
+$s7SwiftUI19BarMagicPocketStyleV8floatingACvgZ	static SwiftUI.BarMagicPocketStyle.floating.getter : SwiftUI.BarMagicPocketStyle
+$s7SwiftUI19BarMagicPocketStyleV9automaticACvgZ	static SwiftUI.BarMagicPocketStyle.automatic.getter : SwiftUI.BarMagicPocketStyle
+$s7SwiftUI19BarMagicPocketStyleVMa	type metadata accessor for SwiftUI.BarMagicPocketStyle
+$s7SwiftUI19NSHostingControllerC7runTest_7optionsySS_SDys11AnyHashableVypGtF	SwiftUI.NSHostingController.runTest(_: Swift.String, options: [Swift.AnyHashable : Any]) -> ()
+$s7SwiftUI19PrintingHostingViewC04rootE0ACyxGx_tcfc	SwiftUI.PrintingHostingView.init(rootView: A) -> SwiftUI.PrintingHostingView<A>
+$s7SwiftUI19PrintingHostingViewCMn	nominal type descriptor for SwiftUI.PrintingHostingView
+$s7SwiftUI19UIHostingControllerC13sizingOptionsAA0cd6SizingF0VvsTj	dispatch thunk of SwiftUI.UIHostingController.sizingOptions.setter : SwiftUI.UIHostingControllerSizingOptions
+$s7SwiftUI19UIHostingControllerC15safeAreaRegionsAA04SafefG0Vvs	SwiftUI.UIHostingController.safeAreaRegions.setter : SwiftUI.SafeAreaRegions
+$s7SwiftUI19UIViewRepresentableP06_resetC0_11coordinator7destroyy0C4TypeQz_11CoordinatorQzyyXEtFTq	method descriptor for SwiftUI.UIViewRepresentable._resetUIView(_: A.UIViewType, coordinator: A.Coordinator, destroy: () -> ()) -> ()
+$s7SwiftUI19_ConditionalContentVyxq_G6Charts05ChartD0A2eFRzAeFR_rlMc	protocol conformance descriptor for < where A: Charts.ChartContent, B: Charts.ChartContent> SwiftUI._ConditionalContent<A, B> : Charts.ChartContent in Charts
+$s7SwiftUI19_TaskValueModifier2V2id4name18executorPreference8priority6actionACyxGx_SSSch_pSgScPyyYaYAcntcfC	SwiftUI._TaskValueModifier2.init(id: A, name: Swift.String, executorPreference: Swift.TaskExecutor?, priority: Swift.TaskPriority, action: __owned @isolated(any) () async -> ()) -> SwiftUI._TaskValueModifier2<A>
+$s7SwiftUI19_TaskValueModifier2VMa	type metadata accessor for SwiftUI._TaskValueModifier2
+$s7SwiftUI19_TaskValueModifier2VMn	nominal type descriptor for SwiftUI._TaskValueModifier2
+$s7SwiftUI19_TaskValueModifier2VyxGAA12ViewModifierAAMc	protocol conformance descriptor for SwiftUI._TaskValueModifier2<A> : SwiftUI.ViewModifier in SwiftUI
+$s7SwiftUI19_TuplePickerContentVMn	nominal type descriptor for SwiftUI._TuplePickerContent
+$s7SwiftUI19_TuplePickerContentVyxq_GAA0dE0AAMc	protocol conformance descriptor for SwiftUI._TuplePickerContent<A, B> : SwiftUI.PickerContent in SwiftUI
+$s7SwiftUI20PrimitiveButtonStylePA2A014NavigationLinkdE0Vys5NeverOGRszrlE010navigationG0AHvgZ	static (extension in SwiftUI):SwiftUI.PrimitiveButtonStyle< where A == SwiftUI.NavigationLinkButtonStyle<Swift.Never>>.navigationLink.getter : SwiftUI.NavigationLinkButtonStyle<Swift.Never>
+$s7SwiftUI20_BackdropGroupEffectVAA12ViewModifierAAMc	protocol conformance descriptor for SwiftUI._BackdropGroupEffect : SwiftUI.ViewModifier in SwiftUI
+$s7SwiftUI20_BackdropGroupEffectVMn	nominal type descriptor for SwiftUI._BackdropGroupEffect
+$s7SwiftUI20_BackdropGroupEffectVN	type metadata for SwiftUI._BackdropGroupEffect
+$s7SwiftUI21WindowCascadeBehaviorV6alwaysACvgZ	static SwiftUI.WindowCascadeBehavior.always.getter : SwiftUI.WindowCascadeBehavior
+$s7SwiftUI21WindowCascadeBehaviorVMa	type metadata accessor for SwiftUI.WindowCascadeBehavior
+$s7SwiftUI22DynamicTableRowContentPAAE8onInsert2of7performAA08ModifiedF0VyxAA02OnhdE8ModifierVGSay22UniformTypeIdentifiers6UTTypeVG_ySi_SaySo14NSItemProviderCGtctF	(extension in SwiftUI):SwiftUI.DynamicTableRowContent.onInsert(of: [UniformTypeIdentifiers.UTType], perform: (Swift.Int, [__C.NSItemProvider]) -> ()) -> SwiftUI.ModifiedContent<A, SwiftUI.OnInsertTableRowModifier>
+$s7SwiftUI22ScrollEventStateReaderV7contentACyxGxAA0cdE0Vc_tcfC	SwiftUI.ScrollEventStateReader.init(content: (SwiftUI.ScrollEventState) -> A) -> SwiftUI.ScrollEventStateReader<A>
+$s7SwiftUI22ScrollEventStateReaderVMn	nominal type descriptor for SwiftUI.ScrollEventStateReader
+$s7SwiftUI22ScrollEventStateReaderVyxGAA4ViewAAMc	protocol conformance descriptor for SwiftUI.ScrollEventStateReader<A> : SwiftUI.View in SwiftUI
+$s7SwiftUI22UIHostingConfigurationV15makeContentView5UIKit09UIContentG0_So6UIViewCXcyF	SwiftUI.UIHostingConfiguration.makeContentView() -> __C.UIView & UIKit.UIContentView
+$s7SwiftUI22UIHostingConfigurationV7marginsyACyxq_GAA4EdgeO3SetV_12CoreGraphics7CGFloatVtF	SwiftUI.UIHostingConfiguration.margins(SwiftUI.Edge.Set, CoreGraphics.CGFloat) -> SwiftUI.UIHostingConfiguration<A, B>
+$s7SwiftUI22UIHostingConfigurationVA2A9EmptyViewVRs_rlE7contentACyxAEGxyXE_tcfC	(extension in SwiftUI):SwiftUI.UIHostingConfiguration< where B == SwiftUI.EmptyView>.init(content: () -> A) -> SwiftUI.UIHostingConfiguration<A, SwiftUI.EmptyView>
+$s7SwiftUI22UIHostingConfigurationVMn	nominal type descriptor for SwiftUI.UIHostingConfiguration
+$s7SwiftUI22UIHostingConfigurationVyxq_G5UIKit09UIContentD0AAMc	protocol conformance descriptor for SwiftUI.UIHostingConfiguration<A, B> : UIKit.UIContentConfiguration in SwiftUI
+$s7SwiftUI22UIHostingSceneDelegateMp	protocol descriptor for SwiftUI.UIHostingSceneDelegate
+$s7SwiftUI22UIHostingSceneDelegateP04RootD0AC_AA0D0Tn	associated conformance descriptor for SwiftUI.UIHostingSceneDelegate.SwiftUI.UIHostingSceneDelegate.RootScene: SwiftUI.Scene
+$s7SwiftUI22UIHostingSceneDelegateP04rootD004RootD0QzvgZTq	method descriptor for static SwiftUI.UIHostingSceneDelegate.rootScene.getter : A.RootScene
+$s7SwiftUI22UserInterfaceSizeClassOyACSgSo06UIUserdeF0VcfC	SwiftUI.UserInterfaceSizeClass.init(__C.UIUserInterfaceSizeClass) -> SwiftUI.UserInterfaceSizeClass?
+$s7SwiftUI22_DisabledPickerContentV15_identifiedViewQrvpQOMQ	opaque type descriptor for <<opaque return type of SwiftUI._DisabledPickerContent._identifiedView : some>>
+$s7SwiftUI22_DisabledPickerContentVMn	nominal type descriptor for SwiftUI._DisabledPickerContent
+$s7SwiftUI22_DisabledPickerContentVyxGAA0dE0AAMc	protocol conformance descriptor for SwiftUI._DisabledPickerContent<A> : SwiftUI.PickerContent in SwiftUI
+$s7SwiftUI22_GridCellRangeModifierVMn	nominal type descriptor for SwiftUI._GridCellRangeModifier
+$s7SwiftUI22_LazyLayout_Subview_V1V0E6ResultO5valuexSgvg	SwiftUI._LazyLayout_Subview_V1.SubviewResult.value.getter : A?
+$s7SwiftUI22_LazyLayout_Subview_V1V0E6ResultO5valueyAEy_xGxcAGmlFWC	enum case for SwiftUI._LazyLayout_Subview_V1.SubviewResult.value<A>(SwiftUI._LazyLayout_Subview_V1.SubviewResult<A>.Type) -> (A) -> SwiftUI._LazyLayout_Subview_V1.SubviewResult<A>
+$s7SwiftUI22_LazyLayout_Subview_V1V0E6ResultO9cancelledyAEy_xGAGmlFWC	enum case for SwiftUI._LazyLayout_Subview_V1.SubviewResult.cancelled<A>(SwiftUI._LazyLayout_Subview_V1.SubviewResult<A>.Type) -> SwiftUI._LazyLayout_Subview_V1.SubviewResult<A>
+$s7SwiftUI22_LazyLayout_Subview_V1V0E6ResultOMn	nominal type descriptor for SwiftUI._LazyLayout_Subview_V1.SubviewResult
+$s7SwiftUI22_LazyLayout_Subview_V1V11proposeSizeyAA01_cd9_Proposede1_F0VAA0i4ViewH0VF	SwiftUI._LazyLayout_Subview_V1.proposeSize(SwiftUI.ProposedViewSize) -> SwiftUI._LazyLayout_ProposedSubview_V1
+$s7SwiftUI22_LazyLayout_Subview_V1V8place_v22at6anchor8proposalAC0E6ResultOy_AA01_cd7_Placede1_F0VGSo7CGPointV_AA9UnitPointVAA16ProposedViewSizeVtF	SwiftUI._LazyLayout_Subview_V1.place_v2(at: __C.CGPoint, anchor: SwiftUI.UnitPoint, proposal: SwiftUI.ProposedViewSize) -> SwiftUI._LazyLayout_Subview_V1.SubviewResult<SwiftUI._LazyLayout_PlacedSubview_V1>
+$s7SwiftUI22_LazyLayout_Subview_V1VAAE12sizeThatFitsySo6CGSizeVAA16ProposedViewSizeVF	(extension in SwiftUI):SwiftUI._LazyLayout_Subview_V1.sizeThatFits(SwiftUI.ProposedViewSize) -> __C.CGSize
+$s7SwiftUI22_LazyLayout_Subview_V1VMa	type metadata accessor for SwiftUI._LazyLayout_Subview_V1
+$s7SwiftUI22_LazyLayout_Subview_V1VMn	nominal type descriptor for SwiftUI._LazyLayout_Subview_V1
+$s7SwiftUI23SymbolVariableValueModeV4drawACvgZ	static SwiftUI.SymbolVariableValueMode.draw.getter : SwiftUI.SymbolVariableValueMode
+$s7SwiftUI23SymbolVariableValueModeVMa	type metadata accessor for SwiftUI.SymbolVariableValueMode
+$s7SwiftUI23SymbolVariableValueModeVMn	nominal type descriptor for SwiftUI.SymbolVariableValueMode
+$s7SwiftUI23WithCurrentWindowActionV14callAsFunctionyyySo8NSWindowCSgXEF	SwiftUI.WithCurrentWindowAction.callAsFunction((__C.NSWindow?) -> ()) -> ()
+$s7SwiftUI23WithCurrentWindowActionVMa	type metadata accessor for SwiftUI.WithCurrentWindowAction
+$s7SwiftUI23WithCurrentWindowActionVMn	nominal type descriptor for SwiftUI.WithCurrentWindowAction
+$s7SwiftUI23_LazyLayout_Subviews_V1V0E8IteratorV4nextAA01_cd9_Subview_F0VSgyF	SwiftUI._LazyLayout_Subviews_V1.SubviewsIterator.next() -> SwiftUI._LazyLayout_Subview_V1?
+$s7SwiftUI23_LazyLayout_Subviews_V1V0E8IteratorVMa	type metadata accessor for SwiftUI._LazyLayout_Subviews_V1.SubviewsIterator
+$s7SwiftUI23_LazyLayout_Subviews_V1V0E8IteratorVStAAMc	protocol conformance descriptor for SwiftUI._LazyLayout_Subviews_V1.SubviewsIterator : Swift.IteratorProtocol in SwiftUI
+$s7SwiftUI23_LazyLayout_Subviews_V1V0E8SequenceV12makeIteratorAC0eI0VyF	SwiftUI._LazyLayout_Subviews_V1.SubviewsSequence.makeIterator() -> SwiftUI._LazyLayout_Subviews_V1.SubviewsIterator
+$s7SwiftUI23_LazyLayout_Subviews_V1V0E8SequenceVMa	type metadata accessor for SwiftUI._LazyLayout_Subviews_V1.SubviewsSequence
+$s7SwiftUI23_LazyLayout_Subviews_V1V0E8SequenceVMn	nominal type descriptor for SwiftUI._LazyLayout_Subviews_V1.SubviewsSequence
+$s7SwiftUI23_LazyLayout_Subviews_V1V0E8SequenceVSTAAMc	protocol conformance descriptor for SwiftUI._LazyLayout_Subviews_V1.SubviewsSequence : Swift.Sequence in SwiftUI
+$s7SwiftUI23_LazyLayout_Subviews_V1V5views4fromAC0E8SequenceVSi_tF	SwiftUI._LazyLayout_Subviews_V1.views(from: Swift.Int) -> SwiftUI._LazyLayout_Subviews_V1.SubviewsSequence
+$s7SwiftUI25NavigationLinkButtonStyleVMn	nominal type descriptor for SwiftUI.NavigationLinkButtonStyle
+$s7SwiftUI25NavigationLinkButtonStyleVyxGAA09PrimitiveeF0AAMc	protocol conformance descriptor for SwiftUI.NavigationLinkButtonStyle<A> : SwiftUI.PrimitiveButtonStyle in SwiftUI
+$s7SwiftUI25_LazyLayout_Placements_V1V8subviewsSayAA01_cd15_PlacedSubview_F0VGvM	SwiftUI._LazyLayout_Placements_V1.subviews.modify : [SwiftUI._LazyLayout_PlacedSubview_V1]
+$s7SwiftUI25_LazyLayout_Placements_V1V9validRectSo6CGRectVvg	SwiftUI._LazyLayout_Placements_V1.validRect.getter : __C.CGRect
+$s7SwiftUI25_LazyLayout_Placements_V1V9validRectSo6CGRectVvs	SwiftUI._LazyLayout_Placements_V1.validRect.setter : __C.CGRect
+$s7SwiftUI26_BackdropEffectPlaceholderVMn	nominal type descriptor for SwiftUI._BackdropEffectPlaceholder
+$s7SwiftUI27TextInputAutocapitalizationV5neverACvgZ	static SwiftUI.TextInputAutocapitalization.never.getter : SwiftUI.TextInputAutocapitalization
+$s7SwiftUI27TextInputAutocapitalizationVMa	type metadata accessor for SwiftUI.TextInputAutocapitalization
+$s7SwiftUI27TextInputAutocapitalizationVMn	nominal type descriptor for SwiftUI.TextInputAutocapitalization
+$s7SwiftUI28UIApplicationDelegateAdaptorV12wrappedValuexvg	SwiftUI.UIApplicationDelegateAdaptor.wrappedValue.getter : A
+$s7SwiftUI28UIApplicationDelegateAdaptorVMa	type metadata accessor for SwiftUI.UIApplicationDelegateAdaptor
+$s7SwiftUI28UIApplicationDelegateAdaptorVMn	nominal type descriptor for SwiftUI.UIApplicationDelegateAdaptor
+$s7SwiftUI28UIApplicationDelegateAdaptorVyACyxGxmcfC	SwiftUI.UIApplicationDelegateAdaptor.init(A.Type) -> SwiftUI.UIApplicationDelegateAdaptor<A>
+$s7SwiftUI28UITraitBridgedEnvironmentKeyMp	protocol descriptor for SwiftUI.UITraitBridgedEnvironmentKey
+$s7SwiftUI28UITraitBridgedEnvironmentKeyP4read4from5ValueQzSo0C10CollectionC_tFZTq	method descriptor for static SwiftUI.UITraitBridgedEnvironmentKey.read(from: __C.UITraitCollection) -> A.Value
+$s7SwiftUI28UITraitBridgedEnvironmentKeyP5write2to5valuey5UIKit15UIMutableTraits_pz_5ValueQztFZTq	method descriptor for static SwiftUI.UITraitBridgedEnvironmentKey.write(to: inout UIKit.UIMutableTraits, value: A.Value) -> ()
+$s7SwiftUI28UITraitBridgedEnvironmentKeyPAA0eF0Tb	base conformance descriptor for SwiftUI.UITraitBridgedEnvironmentKey: SwiftUI.EnvironmentKey
+$s7SwiftUI28_LazyLayout_PlacedSubview_V1VMa	type metadata accessor for SwiftUI._LazyLayout_PlacedSubview_V1
+$s7SwiftUI28_LazyLayout_PlacedSubview_V1VMn	nominal type descriptor for SwiftUI._LazyLayout_PlacedSubview_V1
+$s7SwiftUI28_LazyLayout_ProposedSizes_V1V8subviewsSayAA01_cd1_e8Subview_G0VGvs	SwiftUI._LazyLayout_ProposedSizes_V1.subviews.setter : [SwiftUI._LazyLayout_ProposedSubview_V1]
+$s7SwiftUI29UIViewControllerRepresentableMp	protocol descriptor for SwiftUI.UIViewControllerRepresentable
+$s7SwiftUI29UIViewControllerRepresentableP04makecD07context0cD4TypeQzAA0cdE7ContextVyxG_tFTq	method descriptor for SwiftUI.UIViewControllerRepresentable.makeUIViewController(context: SwiftUI.UIViewControllerRepresentableContext<A>) -> A.UIViewControllerType
+$s7SwiftUI29UIViewControllerRepresentableP06_resetcD0_11coordinator7destroyy0cD4TypeQz_11CoordinatorQzyyXEtFTq	method descriptor for SwiftUI.UIViewControllerRepresentable._resetUIViewController(_: A.UIViewControllerType, coordinator: A.Coordinator, destroy: () -> ()) -> ()
+$s7SwiftUI29UIViewControllerRepresentableP06updatecD0_7contexty0cD4TypeQz_AA0cdE7ContextVyxGtFTq	method descriptor for SwiftUI.UIViewControllerRepresentable.updateUIViewController(_: A.UIViewControllerType, context: SwiftUI.UIViewControllerRepresentableContext<A>) -> ()
+$s7SwiftUI29UIViewControllerRepresentableP09dismantlecD0_11coordinatory0cD4TypeQz_11CoordinatorQztFZTq	method descriptor for static SwiftUI.UIViewControllerRepresentable.dismantleUIViewController(_: A.UIViewControllerType, coordinator: A.Coordinator) -> ()
+$s7SwiftUI29UIViewControllerRepresentableP12sizeThatFits_06uiViewD07contextSo6CGSizeVSgAA08ProposedJ4SizeV_0cD4TypeQzAA0cdE7ContextVyxGtFTq	method descriptor for SwiftUI.UIViewControllerRepresentable.sizeThatFits(_: SwiftUI.ProposedViewSize, uiViewController: A.UIViewControllerType, context: SwiftUI.UIViewControllerRepresentableContext<A>) -> __C.CGSize?
+$s7SwiftUI29UIViewControllerRepresentableP14_layoutOptionsyAA013_PlatformViewe6LayoutG0V0cD4TypeQzFZTq	method descriptor for static SwiftUI.UIViewControllerRepresentable._layoutOptions(A.UIViewControllerType) -> SwiftUI._PlatformViewRepresentableLayoutOptions
+$s7SwiftUI29UIViewControllerRepresentableP15makeCoordinator0G0QzyFTq	method descriptor for SwiftUI.UIViewControllerRepresentable.makeCoordinator() -> A.Coordinator
+$s7SwiftUI29UIViewControllerRepresentableP19_identifiedViewTree2inAA011_IdentifiedgH0O0cD4TypeQz_tFTq	method descriptor for SwiftUI.UIViewControllerRepresentable._identifiedViewTree(in: A.UIViewControllerType) -> SwiftUI._IdentifiedViewTree
+$s7SwiftUI29UIViewControllerRepresentablePAA4ViewTb	base conformance descriptor for SwiftUI.UIViewControllerRepresentable: SwiftUI.View
+$s7SwiftUI29UIViewControllerRepresentablePAAE06_resetcD0_11coordinator7destroyy0cD4TypeQz_11CoordinatorQzyyXEtF	(extension in SwiftUI):SwiftUI.UIViewControllerRepresentable._resetUIViewController(_: A.UIViewControllerType, coordinator: A.Coordinator, destroy: () -> ()) -> ()
+$s7SwiftUI29UIViewControllerRepresentablePAAE09dismantlecD0_11coordinatory0cD4TypeQz_11CoordinatorQztFZ	static (extension in SwiftUI):SwiftUI.UIViewControllerRepresentable.dismantleUIViewController(_: A.UIViewControllerType, coordinator: A.Coordinator) -> ()
+$s7SwiftUI29UIViewControllerRepresentablePAAE12sizeThatFits_06uiViewD07contextSo6CGSizeVSgAA08ProposedJ4SizeV_0cD4TypeQzAA0cdE7ContextVyxGtF	(extension in SwiftUI):SwiftUI.UIViewControllerRepresentable.sizeThatFits(_: SwiftUI.ProposedViewSize, uiViewController: A.UIViewControllerType, context: SwiftUI.UIViewControllerRepresentableContext<A>) -> __C.CGSize?
+$s7SwiftUI29UIViewControllerRepresentablePAAE13_makeViewList4view6inputsAA01_gH7OutputsVAA11_GraphValueVyxG_AA01_gH6InputsVtFZ	static (extension in SwiftUI):SwiftUI.UIViewControllerRepresentable._makeViewList(view: SwiftUI._GraphValue<A>, inputs: SwiftUI._ViewListInputs) -> SwiftUI._ViewListOutputs
+$s7SwiftUI29UIViewControllerRepresentablePAAE14_layoutOptionsyAA013_PlatformViewe6LayoutG0V0cD4TypeQzFZ	static (extension in SwiftUI):SwiftUI.UIViewControllerRepresentable._layoutOptions(A.UIViewControllerType) -> SwiftUI._PlatformViewRepresentableLayoutOptions
+$s7SwiftUI29UIViewControllerRepresentablePAAE19_identifiedViewTree2inAA011_IdentifiedgH0O0cD4TypeQz_tF	(extension in SwiftUI):SwiftUI.UIViewControllerRepresentable._identifiedViewTree(in: A.UIViewControllerType) -> SwiftUI._IdentifiedViewTree
+$s7SwiftUI29UIViewControllerRepresentablePAAE4bodys5NeverOvg	(extension in SwiftUI):SwiftUI.UIViewControllerRepresentable.body.getter : Swift.Never
+$s7SwiftUI29UIViewControllerRepresentablePAAE9_makeView4view6inputsAA01_G7OutputsVAA11_GraphValueVyxG_AA01_G6InputsVtFZ	static (extension in SwiftUI):SwiftUI.UIViewControllerRepresentable._makeView(view: SwiftUI._GraphValue<A>, inputs: SwiftUI._ViewInputs) -> SwiftUI._ViewOutputs
+$s7SwiftUI29UIViewControllerRepresentablePAAyt11CoordinatorRtzrlE04makeF0yyF	(extension in SwiftUI):SwiftUI.UIViewControllerRepresentable< where A.Coordinator == ()>.makeCoordinator() -> ()
+$s7SwiftUI30_KeyboardShortcutPickerContentV15_identifiedViewQrvpQOMQ	opaque type descriptor for <<opaque return type of SwiftUI._KeyboardShortcutPickerContent._identifiedView : some>>
+$s7SwiftUI30_KeyboardShortcutPickerContentVMn	nominal type descriptor for SwiftUI._KeyboardShortcutPickerContent
+$s7SwiftUI30_KeyboardShortcutPickerContentVyxGAA0eF0AAMc	protocol conformance descriptor for SwiftUI._KeyboardShortcutPickerContent<A> : SwiftUI.PickerContent in SwiftUI
+$s7SwiftUI30_LazyLayout_ProposedSubview_V1VMa	type metadata accessor for SwiftUI._LazyLayout_ProposedSubview_V1
+$s7SwiftUI30_LazyLayout_ProposedSubview_V1VMn	nominal type descriptor for SwiftUI._LazyLayout_ProposedSubview_V1
+$s7SwiftUI31_DefaultForegroundStyleModifierVMn	nominal type descriptor for SwiftUI._DefaultForegroundStyleModifier
+$s7SwiftUI31_DefaultForegroundStyleModifierVyxGAA04ViewF0AAMc	protocol conformance descriptor for SwiftUI._DefaultForegroundStyleModifier<A> : SwiftUI.ViewModifier in SwiftUI
+$s7SwiftUI31_LazyLayout_PlacementContext_V1V11visibleRectSo6CGRectVvg	SwiftUI._LazyLayout_PlacementContext_V1.visibleRect.getter : __C.CGRect
+$s7SwiftUI31_LazyLayout_PlacementContext_V1V4sizeSo6CGSizeVvg	SwiftUI._LazyLayout_PlacementContext_V1.size.getter : __C.CGSize
+$s7SwiftUI31_LazyLayout_PlacementContext_V1VMa	type metadata accessor for SwiftUI._LazyLayout_PlacementContext_V1
+$s7SwiftUI32UIHostingControllerSizingOptionsV20intrinsicContentSizeACvgZ	static SwiftUI.UIHostingControllerSizingOptions.intrinsicContentSize.getter : SwiftUI.UIHostingControllerSizingOptions
+$s7SwiftUI32UIHostingControllerSizingOptionsV20preferredContentSizeACvgZ	static SwiftUI.UIHostingControllerSizingOptions.preferredContentSize.getter : SwiftUI.UIHostingControllerSizingOptions
+$s7SwiftUI32UIHostingControllerSizingOptionsVMa	type metadata accessor for SwiftUI.UIHostingControllerSizingOptions
+$s7SwiftUI32UIHostingControllerSizingOptionsVMn	nominal type descriptor for SwiftUI.UIHostingControllerSizingOptions
+$s7SwiftUI32UIHostingControllerSizingOptionsVs10SetAlgebraAAMc	protocol conformance descriptor for SwiftUI.UIHostingControllerSizingOptions : Swift.SetAlgebra in SwiftUI
+$s7SwiftUI34WithCurrentHostingControllerActionV14callAsFunctionyyySo06UIViewF0CSgXEF	SwiftUI.WithCurrentHostingControllerAction.callAsFunction((__C.UIViewController?) -> ()) -> ()
+$s7SwiftUI34WithCurrentHostingControllerActionVMa	type metadata accessor for SwiftUI.WithCurrentHostingControllerAction
+$s7SwiftUI34WithCurrentHostingControllerActionVMn	nominal type descriptor for SwiftUI.WithCurrentHostingControllerAction
+$s7SwiftUI34_LazyLayout_EstimatedPlacements_V1V8subviewsSayAA01_cd15_PlacedSubview_G0VGvM	SwiftUI._LazyLayout_EstimatedPlacements_V1.subviews.modify : [SwiftUI._LazyLayout_PlacedSubview_V1]
+$s7SwiftUI36UIViewControllerRepresentableContextV11coordinator11CoordinatorQzvg	SwiftUI.UIViewControllerRepresentableContext.coordinator.getter : A.Coordinator
+$s7SwiftUI36UIViewControllerRepresentableContextVMn	nominal type descriptor for SwiftUI.UIViewControllerRepresentableContext
+$s7SwiftUI40_LazyLayout_EstimatedPlacementContext_V1V11visibleRectSo6CGRectVvg	SwiftUI._LazyLayout_EstimatedPlacementContext_V1.visibleRect.getter : __C.CGRect
+$s7SwiftUI40_LazyLayout_EstimatedPlacementContext_V1VMa	type metadata accessor for SwiftUI._LazyLayout_EstimatedPlacementContext_V1
+$s7SwiftUI4FontVAAE7resolve2inAcAE8ResolvedVAC7ContextV_tF	(extension in SwiftUI):SwiftUI.Font.resolve(in: SwiftUI.Font.Context) -> (extension in SwiftUI):SwiftUI.Font.Resolved
+$s7SwiftUI4FontVAAE8ResolvedV02ctC0So9CTFontRefavg	(extension in SwiftUI):SwiftUI.Font.Resolved.ctFont.getter : __C.CTFontRef
+$s7SwiftUI4FontVAAE8ResolvedV9pointSize12CoreGraphics7CGFloatVvg	(extension in SwiftUI):SwiftUI.Font.Resolved.pointSize.getter : CoreGraphics.CGFloat
+$s7SwiftUI4FontVAAE8ResolvedVMa	type metadata accessor for (extension in SwiftUI):SwiftUI.Font.Resolved
+$s7SwiftUI4TextV12MeasurementsV4size2of2in7contextSo6CGSizeVAC_AkE7ContextVtF	SwiftUI.Text.Measurements.size(of: SwiftUI.Text, in: __C.CGSize, context: SwiftUI.Text.Measurements.Context) -> __C.CGSize
+$s7SwiftUI4TextV12MeasurementsV7ContextV11writingMode10textSuffixAgC07WritingG0VSg_AC0I0VSgtcfC	SwiftUI.Text.Measurements.Context.init(writingMode: SwiftUI.Text.WritingMode?, textSuffix: SwiftUI.Text.Suffix?) -> SwiftUI.Text.Measurements.Context
+$s7SwiftUI4TextV12MeasurementsV7ContextVMa	type metadata accessor for SwiftUI.Text.Measurements.Context
+$s7SwiftUI4TextV12MeasurementsVAEycfC	SwiftUI.Text.Measurements.init() -> SwiftUI.Text.Measurements
+$s7SwiftUI4TextV12MeasurementsVMa	type metadata accessor for SwiftUI.Text.Measurements
+$s7SwiftUI4TextV12MeasurementsVMn	nominal type descriptor for SwiftUI.Text.Measurements
+$s7SwiftUI4TextVAAE_6formatAcA14TimeDataSourceVyxG_q_tc11FormatInputQy_Rsz10Foundation08DiscreteH5StyleR_SS0H6OutputRt_r0_lufC	(extension in SwiftUI):SwiftUI.Text.init<A, B where A == B.FormatInput, B: Foundation.DiscreteFormatStyle, B.FormatOutput == Swift.String>(_: SwiftUI.TimeDataSource<A>, format: B) -> SwiftUI.Text
+$s7SwiftUI4ViewPAAE10formInsetsyQrAA4EdgeO3SetV_12CoreGraphics7CGFloatVtF	(extension in SwiftUI):SwiftUI.View.formInsets(SwiftUI.Edge.Set, CoreGraphics.CGFloat) -> some
+$s7SwiftUI4ViewPAAE10formInsetsyQrAA4EdgeO3SetV_12CoreGraphics7CGFloatVtFQOMQ	opaque type descriptor for <<opaque return type of (extension in SwiftUI):SwiftUI.View.formInsets(SwiftUI.Edge.Set, CoreGraphics.CGFloat) -> some>>
+$s7SwiftUI4ViewPAAE10lineHeightyQr10Foundation16AttributedStringV8CoreTextE04LineE0VSgF	(extension in SwiftUI):SwiftUI.View.lineHeight((extension in CoreText):Foundation.AttributedString.LineHeight?) -> some
+$s7SwiftUI4ViewPAAE10lineHeightyQr10Foundation16AttributedStringV8CoreTextE04LineE0VSgFQOMQ	opaque type descriptor for <<opaque return type of (extension in SwiftUI):SwiftUI.View.lineHeight((extension in CoreText):Foundation.AttributedString.LineHeight?) -> some>>
+$s7SwiftUI4ViewPAAE10onReselect9isEnabled7performQrSb_yycSgtF	(extension in SwiftUI):SwiftUI.View.onReselect(isEnabled: Swift.Bool, perform: (() -> ())?) -> some
+$s7SwiftUI4ViewPAAE10onReselect9isEnabled7performQrSb_yycSgtFQOMQ	opaque type descriptor for <<opaque return type of (extension in SwiftUI):SwiftUI.View.onReselect(isEnabled: Swift.Bool, perform: (() -> ())?) -> some>>
+$s7SwiftUI4ViewPAAE10textSizingyQrAA4TextV0E0VF	(extension in SwiftUI):SwiftUI.View.textSizing(SwiftUI.Text.Sizing) -> some
+$s7SwiftUI4ViewPAAE10textSizingyQrAA4TextV0E0VFQOMQ	opaque type descriptor for <<opaque return type of (extension in SwiftUI):SwiftUI.View.textSizing(SwiftUI.Text.Sizing) -> some>>
+$s7SwiftUI4ViewPAAE11listPaddingyQrAA4EdgeO3SetV_12CoreGraphics7CGFloatVtF	(extension in SwiftUI):SwiftUI.View.listPadding(SwiftUI.Edge.Set, CoreGraphics.CGFloat) -> some
+$s7SwiftUI4ViewPAAE11listPaddingyQrAA4EdgeO3SetV_12CoreGraphics7CGFloatVtFQOMQ	opaque type descriptor for <<opaque return type of (extension in SwiftUI):SwiftUI.View.listPadding(SwiftUI.Edge.Set, CoreGraphics.CGFloat) -> some>>
+$s7SwiftUI4ViewPAAE12barPocket_v15styleQrAA08BarMagicE5StyleV_tF	(extension in SwiftUI):SwiftUI.View.barPocket_v1(style: SwiftUI.BarMagicPocketStyle) -> some
+$s7SwiftUI4ViewPAAE12barPocket_v15styleQrAA08BarMagicE5StyleV_tFQOMQ	opaque type descriptor for <<opaque return type of (extension in SwiftUI):SwiftUI.View.barPocket_v1(style: SwiftUI.BarMagicPocketStyle) -> some>>
+$s7SwiftUI4ViewPAAE12fixedSidebaryQrSbF	(extension in SwiftUI):SwiftUI.View.fixedSidebar(Swift.Bool) -> some
+$s7SwiftUI4ViewPAAE12fixedSidebaryQrSbFQOMQ	opaque type descriptor for <<opaque return type of (extension in SwiftUI):SwiftUI.View.fixedSidebar(Swift.Bool) -> some>>
+$s7SwiftUI4ViewPAAE12swipeActions4edge15allowsFullSwipe11isPresented7contentQrAA14HorizontalEdgeO_SbAA7BindingVySbGSgqd__yXEtAaBRd__lF	(extension in SwiftUI):SwiftUI.View.swipeActions<A where A1: SwiftUI.View>(edge: SwiftUI.HorizontalEdge, allowsFullSwipe: Swift.Bool, isPresented: SwiftUI.Binding<Swift.Bool>?, content: () -> A1) -> some
+$s7SwiftUI4ViewPAAE12swipeActions4edge15allowsFullSwipe11isPresented7contentQrAA14HorizontalEdgeO_SbAA7BindingVySbGSgqd__yXEtAaBRd__lFQOMQ	opaque type descriptor for <<opaque return type of (extension in SwiftUI):SwiftUI.View.swipeActions<A where A1: SwiftUI.View>(edge: SwiftUI.HorizontalEdge, allowsFullSwipe: Swift.Bool, isPresented: SwiftUI.Binding<Swift.Bool>?, content: () -> A1) -> some>>
+$s7SwiftUI4ViewPAAE12swipeActions4edge15allowsFullSwipe5style7contentQrAA14HorizontalEdgeO_SbAA0iE5StyleVqd__yXEtAaBRd__lF	(extension in SwiftUI):SwiftUI.View.swipeActions<A where A1: SwiftUI.View>(edge: SwiftUI.HorizontalEdge, allowsFullSwipe: Swift.Bool, style: SwiftUI.SwipeActionsStyle, content: () -> A1) -> some
+$s7SwiftUI4ViewPAAE12swipeActions4edge15allowsFullSwipe5style7contentQrAA14HorizontalEdgeO_SbAA0iE5StyleVqd__yXEtAaBRd__lFQOMQ	opaque type descriptor for <<opaque return type of (extension in SwiftUI):SwiftUI.View.swipeActions<A where A1: SwiftUI.View>(edge: SwiftUI.HorizontalEdge, allowsFullSwipe: Swift.Bool, style: SwiftUI.SwipeActionsStyle, content: () -> A1) -> some>>
+$s7SwiftUI4ViewPAAE13contextAction16forSelectionType6actionQrqd__m_yShyqd__GctSHRd__lF	(extension in SwiftUI):SwiftUI.View.contextAction<A where A1: Swift.Hashable>(forSelectionType: A1.Type, action: (Swift.Set<A1>) -> ()) -> some
+$s7SwiftUI4ViewPAAE13contextAction16forSelectionType6actionQrqd__m_yShyqd__GctSHRd__lFQOMQ	opaque type descriptor for <<opaque return type of (extension in SwiftUI):SwiftUI.View.contextAction<A where A1: Swift.Hashable>(forSelectionType: A1.Type, action: (Swift.Set<A1>) -> ()) -> some>>
+$s7SwiftUI4ViewPAAE15sharingServicesyQrSaySo16NSSharingServiceCGSayypG_AGtcF	(extension in SwiftUI):SwiftUI.View.sharingServices(([Any], [__C.NSSharingService]) -> [__C.NSSharingService]) -> some
+$s7SwiftUI4ViewPAAE15sharingServicesyQrSaySo16NSSharingServiceCGSayypG_AGtcFQOMQ	opaque type descriptor for <<opaque return type of (extension in SwiftUI):SwiftUI.View.sharingServices(([Any], [__C.NSSharingService]) -> [__C.NSSharingService]) -> some>>
+$s7SwiftUI4ViewPAAE17gestureRecognizeryQrqd__AA09UIGestureE13RepresentableRd__lF	(extension in SwiftUI):SwiftUI.View.gestureRecognizer<A where A1: SwiftUI.UIGestureRecognizerRepresentable>(A1) -> some
+$s7SwiftUI4ViewPAAE17gestureRecognizeryQrqd__AA09UIGestureE13RepresentableRd__lFQOMQ	opaque type descriptor for <<opaque return type of (extension in SwiftUI):SwiftUI.View.gestureRecognizer<A where A1: SwiftUI.UIGestureRecognizerRepresentable>(A1) -> some>>
+$s7SwiftUI4ViewPAAE17onSearchTextClearyQryycF	(extension in SwiftUI):SwiftUI.View.onSearchTextClear(() -> ()) -> some
+$s7SwiftUI4ViewPAAE17onSearchTextClearyQryycFQOMQ	opaque type descriptor for <<opaque return type of (extension in SwiftUI):SwiftUI.View.onSearchTextClear(() -> ()) -> some>>
+$s7SwiftUI4ViewPAAE18scrollPocketTag_v15styleQrAA08BarMagicE5StyleV_tF	(extension in SwiftUI):SwiftUI.View.scrollPocketTag_v1(style: SwiftUI.BarMagicPocketStyle) -> some
+$s7SwiftUI4ViewPAAE18scrollPocketTag_v15styleQrAA08BarMagicE5StyleV_tFQOMQ	opaque type descriptor for <<opaque return type of (extension in SwiftUI):SwiftUI.View.scrollPocketTag_v1(style: SwiftUI.BarMagicPocketStyle) -> some>>
+$s7SwiftUI4ViewPAAE20accessibilitySubroleyAA15ModifiedContentVyxAA31AccessibilityAttachmentModifierVGSo015NSAccessibilityE0aF	(extension in SwiftUI):SwiftUI.View.accessibilitySubrole(__C.NSAccessibilitySubrole) -> SwiftUI.ModifiedContent<A, SwiftUI.AccessibilityAttachmentModifier>
+$s7SwiftUI4ViewPAAE20listHasStackBehaviorQryF	(extension in SwiftUI):SwiftUI.View.listHasStackBehavior() -> some
+$s7SwiftUI4ViewPAAE20listHasStackBehaviorQryFQOMQ	opaque type descriptor for <<opaque return type of (extension in SwiftUI):SwiftUI.View.listHasStackBehavior() -> some>>
+$s7SwiftUI4ViewPAAE21searchVibrancyEnabledyQrSbF	(extension in SwiftUI):SwiftUI.View.searchVibrancyEnabled(Swift.Bool) -> some
+$s7SwiftUI4ViewPAAE21searchVibrancyEnabledyQrSbFQOMQ	opaque type descriptor for <<opaque return type of (extension in SwiftUI):SwiftUI.View.searchVibrancyEnabled(Swift.Bool) -> some>>
+$s7SwiftUI4ViewPAAE22_textSelectionGroup_v1QryF	(extension in SwiftUI):SwiftUI.View._textSelectionGroup_v1() -> some
+$s7SwiftUI4ViewPAAE22_textSelectionGroup_v1QryFQOMQ	opaque type descriptor for <<opaque return type of (extension in SwiftUI):SwiftUI.View._textSelectionGroup_v1() -> some>>
+$s7SwiftUI4ViewPAAE23listSectionCornerRadiusyQr12CoreGraphics7CGFloatVSgF	(extension in SwiftUI):SwiftUI.View.listSectionCornerRadius(CoreGraphics.CGFloat?) -> some
+$s7SwiftUI4ViewPAAE23listSectionCornerRadiusyQr12CoreGraphics7CGFloatVSgFQOMQ	opaque type descriptor for <<opaque return type of (extension in SwiftUI):SwiftUI.View.listSectionCornerRadius(CoreGraphics.CGFloat?) -> some>>
+$s7SwiftUI4ViewPAAE23scrollContentBackgroundyQrqd__SgAA10ShapeStyleRd__lF	(extension in SwiftUI):SwiftUI.View.scrollContentBackground<A where A1: SwiftUI.ShapeStyle>(A1?) -> some
+$s7SwiftUI4ViewPAAE23scrollContentBackgroundyQrqd__SgAA10ShapeStyleRd__lFQOMQ	opaque type descriptor for <<opaque return type of (extension in SwiftUI):SwiftUI.View.scrollContentBackground<A where A1: SwiftUI.ShapeStyle>(A1?) -> some>>
+$s7SwiftUI4ViewPAAE24listHasLazyStackBehaviorQryF	(extension in SwiftUI):SwiftUI.View.listHasLazyStackBehavior() -> some
+$s7SwiftUI4ViewPAAE24listHasLazyStackBehaviorQryFQOMQ	opaque type descriptor for <<opaque return type of (extension in SwiftUI):SwiftUI.View.listHasLazyStackBehavior() -> some>>
+$s7SwiftUI4ViewPAAE24scrollEdgeEffectDisabled_3forQrSb_AA0E0O3SetVtF	(extension in SwiftUI):SwiftUI.View.scrollEdgeEffectDisabled(_: Swift.Bool, for: SwiftUI.Edge.Set) -> some
+$s7SwiftUI4ViewPAAE24scrollEdgeEffectDisabled_3forQrSb_AA0E0O3SetVtFQOMQ	opaque type descriptor for <<opaque return type of (extension in SwiftUI):SwiftUI.View.scrollEdgeEffectDisabled(_: Swift.Bool, for: SwiftUI.Edge.Set) -> some>>
+$s7SwiftUI4ViewPAAE24scrollEdgeEffectDisabledyQrSbF	(extension in SwiftUI):SwiftUI.View.scrollEdgeEffectDisabled(Swift.Bool) -> some
+$s7SwiftUI4ViewPAAE24scrollEdgeEffectDisabledyQrSbFQOMQ	opaque type descriptor for <<opaque return type of (extension in SwiftUI):SwiftUI.View.scrollEdgeEffectDisabled(Swift.Bool) -> some>>
+$s7SwiftUI4ViewPAAE25interactiveResizeDisabledyQrSbF	(extension in SwiftUI):SwiftUI.View.interactiveResizeDisabled(Swift.Bool) -> some
+$s7SwiftUI4ViewPAAE25interactiveResizeDisabledyQrSbFQOMQ	opaque type descriptor for <<opaque return type of (extension in SwiftUI):SwiftUI.View.interactiveResizeDisabled(Swift.Bool) -> some>>
+$s7SwiftUI4ViewPAAE26navigationDestinationScopeQryF	(extension in SwiftUI):SwiftUI.View.navigationDestinationScope() -> some
+$s7SwiftUI4ViewPAAE26navigationDestinationScopeQryFQOMQ	opaque type descriptor for <<opaque return type of (extension in SwiftUI):SwiftUI.View.navigationDestinationScope() -> some>>
+$s7SwiftUI4ViewPAAE27accessibilityAutomationTypeyAA15ModifiedContentVyxAA31AccessibilityAttachmentModifierVGs6UInt64VF	(extension in SwiftUI):SwiftUI.View.accessibilityAutomationType(Swift.UInt64) -> SwiftUI.ModifiedContent<A, SwiftUI.AccessibilityAttachmentModifier>
+$s7SwiftUI4ViewPAAE27textInputAutocapitalizationyQrAA04TexteF0VSgF	(extension in SwiftUI):SwiftUI.View.textInputAutocapitalization(SwiftUI.TextInputAutocapitalization?) -> some
+$s7SwiftUI4ViewPAAE27textInputAutocapitalizationyQrAA04TexteF0VSgFQOMQ	opaque type descriptor for <<opaque return type of (extension in SwiftUI):SwiftUI.View.textInputAutocapitalization(SwiftUI.TextInputAutocapitalization?) -> some>>
+$s7SwiftUI4ViewPAAE28accessibilityCustomAttribute_5valueAA15ModifiedContentVyxAA31AccessibilityAttachmentModifierVGSS_SbtF	(extension in SwiftUI):SwiftUI.View.accessibilityCustomAttribute(_: Swift.String, value: Swift.Bool) -> SwiftUI.ModifiedContent<A, SwiftUI.AccessibilityAttachmentModifier>
+$s7SwiftUI4ViewPAAE36scrollIndicatorsAlwaysOverlayContentyQrSbF	(extension in SwiftUI):SwiftUI.View.scrollIndicatorsAlwaysOverlayContent(Swift.Bool) -> some
+$s7SwiftUI4ViewPAAE36scrollIndicatorsAlwaysOverlayContentyQrSbFQOMQ	opaque type descriptor for <<opaque return type of (extension in SwiftUI):SwiftUI.View.scrollIndicatorsAlwaysOverlayContent(Swift.Bool) -> some>>
+$s7SwiftUI4ViewPAAE5alert_11isPresented7actions7message16auxiliaryContentQrAA4TextV_AA7BindingVySbGqd__yXEqd_0_yXEqd_1_yXEtAaBRd__AaBRd_0_AaBRd_1_r1_lF	(extension in SwiftUI):SwiftUI.View.alert<A, B, C where A1: SwiftUI.View, B1: SwiftUI.View, C1: SwiftUI.View>(_: SwiftUI.Text, isPresented: SwiftUI.Binding<Swift.Bool>, actions: () -> A1, message: () -> B1, auxiliaryContent: () -> C1) -> some
+$s7SwiftUI4ViewPAAE5alert_11isPresented7actions7message16auxiliaryContentQrAA4TextV_AA7BindingVySbGqd__yXEqd_0_yXEqd_1_yXEtAaBRd__AaBRd_0_AaBRd_1_r1_lFQOMQ	opaque type descriptor for <<opaque return type of (extension in SwiftUI):SwiftUI.View.alert<A, B, C where A1: SwiftUI.View, B1: SwiftUI.View, C1: SwiftUI.View>(_: SwiftUI.Text, isPresented: SwiftUI.Binding<Swift.Bool>, actions: () -> A1, messa
+$s7SwiftUI4ViewPAAE6bar_v14edge9alignment7spacing7contentQrAA12VerticalEdgeO_AA19HorizontalAlignmentV12CoreGraphics7CGFloatVSgqd__yXEtAaBRd__lF	(extension in SwiftUI):SwiftUI.View.bar_v1<A where A1: SwiftUI.View>(edge: SwiftUI.VerticalEdge, alignment: SwiftUI.HorizontalAlignment, spacing: CoreGraphics.CGFloat?, content: () -> A1) -> some
+$s7SwiftUI4ViewPAAE6bar_v14edge9alignment7spacing7contentQrAA12VerticalEdgeO_AA19HorizontalAlignmentV12CoreGraphics7CGFloatVSgqd__yXEtAaBRd__lFQOMQ	opaque type descriptor for <<opaque return type of (extension in SwiftUI):SwiftUI.View.bar_v1<A where A1: SwiftUI.View>(edge: SwiftUI.VerticalEdge, alignment: SwiftUI.HorizontalAlignment, spacing: CoreGraphics.CGFloat?, content: () -> A1) -> some>>
+$s7SwiftUI4ViewPAAE6onTest_7handlerQrAA11PPTTestCaseV4NameV_yAGctF	(extension in SwiftUI):SwiftUI.View.onTest(_: SwiftUI.PPTTestCase.Name, handler: (SwiftUI.PPTTestCase) -> ()) -> some
+$s7SwiftUI4ViewPAAE6onTest_7handlerQrAA11PPTTestCaseV4NameV_yAGctFQOMQ	opaque type descriptor for <<opaque return type of (extension in SwiftUI):SwiftUI.View.onTest(_: SwiftUI.PPTTestCase.Name, handler: (SwiftUI.PPTTestCase) -> ()) -> some>>
+$s7SwiftUI4ViewPAAE7gestureyQrqd__AA32UIGestureRecognizerRepresentableRd__lF	(extension in SwiftUI):SwiftUI.View.gesture<A where A1: SwiftUI.UIGestureRecognizerRepresentable>(A1) -> some
+$s7SwiftUI4ViewPAAE7gestureyQrqd__AA32UIGestureRecognizerRepresentableRd__lFQOMQ	opaque type descriptor for <<opaque return type of (extension in SwiftUI):SwiftUI.View.gesture<A where A1: SwiftUI.UIGestureRecognizerRepresentable>(A1) -> some>>
+$s7SwiftUI4ViewPAAE8staticIf_4then4elseQrqd___qd_0_xXEqd_1_xXEtAA0C14InputPredicateRd__AaBRd_0_AaBRd_1_r1_lF	(extension in SwiftUI):SwiftUI.View.staticIf<A, B, C where A1: SwiftUI.ViewInputPredicate, B1: SwiftUI.View, C1: SwiftUI.View>(_: A1, then: (A) -> B1, else: (A) -> C1) -> some
+$s7SwiftUI4ViewPAAE8staticIf_4then4elseQrqd___qd_0_xXEqd_1_xXEtAA0C14InputPredicateRd__AaBRd_0_AaBRd_1_r1_lFQOMQ	opaque type descriptor for <<opaque return type of (extension in SwiftUI):SwiftUI.View.staticIf<A, B, C where A1: SwiftUI.ViewInputPredicate, B1: SwiftUI.View, C1: SwiftUI.View>(_: A1, then: (A) -> B1, else: (A) -> C1) -> some>>
+$s7SwiftUI4ViewPAAE8staticIf_4thenQrqd___qd_0_xXEtAA0C14InputPredicateRd__AaBRd_0_r0_lF	(extension in SwiftUI):SwiftUI.View.staticIf<A, B where A1: SwiftUI.ViewInputPredicate, B1: SwiftUI.View>(_: A1, then: (A) -> B1) -> some
+$s7SwiftUI4ViewPAAE8staticIf_4thenQrqd___qd_0_xXEtAA0C14InputPredicateRd__AaBRd_0_r0_lFQOMQ	opaque type descriptor for <<opaque return type of (extension in SwiftUI):SwiftUI.View.staticIf<A, B where A1: SwiftUI.ViewInputPredicate, B1: SwiftUI.View>(_: A1, then: (A) -> B1) -> some>>
+$s7SwiftUI4ViewPAAE9formSheet11isPresented7contentQrAA7BindingVySbG_qd__yctAaBRd__lF	(extension in SwiftUI):SwiftUI.View.formSheet<A where A1: SwiftUI.View>(isPresented: SwiftUI.Binding<Swift.Bool>, content: () -> A1) -> some
+$s7SwiftUI4ViewPAAE9formSheet11isPresented7contentQrAA7BindingVySbG_qd__yctAaBRd__lFQOMQ	opaque type descriptor for <<opaque return type of (extension in SwiftUI):SwiftUI.View.formSheet<A where A1: SwiftUI.View>(isPresented: SwiftUI.Binding<Swift.Bool>, content: () -> A1) -> some>>
+$s7SwiftUI4ViewPAAE9onOpenURL7performQry10Foundation0F0V_AA0E10URLOptionsVSgtc_tF	(extension in SwiftUI):SwiftUI.View.onOpenURL(perform: (Foundation.URL, SwiftUI.OpenURLOptions?) -> ()) -> some
+$s7SwiftUI4ViewPAAE9onOpenURL7performQry10Foundation0F0V_AA0E10URLOptionsVSgtc_tFQOMQ	opaque type descriptor for <<opaque return type of (extension in SwiftUI):SwiftUI.View.onOpenURL(perform: (Foundation.URL, SwiftUI.OpenURLOptions?) -> ()) -> some>>
+$s7SwiftUI5GlassV8flexibleyACSbF	SwiftUI.Glass.flexible(Swift.Bool) -> SwiftUI.Glass
+$s7SwiftUI5ScenePAAE17defaultVisibilityyQrAA0E0OF	(extension in SwiftUI):SwiftUI.Scene.defaultVisibility(SwiftUI.Visibility) -> some
+$s7SwiftUI5ScenePAAE17defaultVisibilityyQrAA0E0OFQOMQ	opaque type descriptor for <<opaque return type of (extension in SwiftUI):SwiftUI.Scene.defaultVisibility(SwiftUI.Visibility) -> some>>
+$s7SwiftUI5ScenePAAE17windowShouldCloseyQrSbycF	(extension in SwiftUI):SwiftUI.Scene.windowShouldClose(() -> Swift.Bool) -> some
+$s7SwiftUI5ScenePAAE17windowShouldCloseyQrSbycFQOMQ	opaque type descriptor for <<opaque return type of (extension in SwiftUI):SwiftUI.Scene.windowShouldClose(() -> Swift.Bool) -> some>>
+$s7SwiftUI5ScenePAAE21windowCascadeBehavioryQrAA06WindoweF0VF	(extension in SwiftUI):SwiftUI.Scene.windowCascadeBehavior(SwiftUI.WindowCascadeBehavior) -> some
+$s7SwiftUI5ScenePAAE21windowCascadeBehavioryQrAA06WindoweF0VFQOMQ	opaque type descriptor for <<opaque return type of (extension in SwiftUI):SwiftUI.Scene.windowCascadeBehavior(SwiftUI.WindowCascadeBehavior) -> some>>
+$s7SwiftUI5ScenePAAE23accessibilityIdentifier_9isEnabledQrSS_SbtF	(extension in SwiftUI):SwiftUI.Scene.accessibilityIdentifier(_: Swift.String, isEnabled: Swift.Bool) -> some
+$s7SwiftUI5ScenePAAE23accessibilityIdentifier_9isEnabledQrSS_SbtFQOMQ	opaque type descriptor for <<opaque return type of (extension in SwiftUI):SwiftUI.Scene.accessibilityIdentifier(_: Swift.String, isEnabled: Swift.Bool) -> some>>
+$s7SwiftUI6CanvasV31rendersFirstFrameAsynchronouslySbvs	SwiftUI.Canvas.rendersFirstFrameAsynchronously.setter : Swift.Bool
+$s7SwiftUI6PickerV9selection7content5labelACyxq_AA0C7BuilderV7ContentVyq__qd__GGAA7BindingVyq_G_qd__yXExyXEtcAKRs0_AA0cH0Rd__lufC	SwiftUI.Picker.init<A where C == SwiftUI.PickerBuilder<B>.Content<A1>, A1: SwiftUI.PickerContent>(selection: SwiftUI.Binding<B>, content: () -> A1, label: () -> A) -> SwiftUI.Picker<A, B, SwiftUI.PickerBuilder<B>.Content<A1>>
+$s7SwiftUI6PickerVA2A4TextVRszrlE_9selection7contentACyAEq_AA0C7BuilderV7ContentVyq__qd__GGAA18LocalizedStringKeyV_AA7BindingVyq_Gqd__yXEtcALRs0_AA0cH0Rd__lufC	(extension in SwiftUI):SwiftUI.Picker< where A == SwiftUI.Text>.init<A where C == SwiftUI.PickerBuilder<B>.Content<A1>, A1: SwiftUI.PickerContent>(_: SwiftUI.LocalizedStringKey, selection: SwiftUI.Binding<B>, content: () -> A1) -> SwiftUI.P
+$s7SwiftUI7ForEachVyxq_q0_G6Charts12ChartContentA2eFR0_rlMc	protocol conformance descriptor for < where C: Charts.ChartContent> SwiftUI.ForEach<A, B, C> : Charts.ChartContent in Charts
+$s7SwiftUI7ForEachVyxq_q0_GAA13PickerContentA2aER0_rlMc	protocol conformance descriptor for < where C: SwiftUI.PickerContent> SwiftUI.ForEach<A, B, C> : SwiftUI.PickerContent in SwiftUI
+$s7SwiftUI8GridItemVSQAAMc	protocol conformance descriptor for SwiftUI.GridItem : Swift.Equatable in SwiftUI
+$s7SwiftUI8SolariumVAAE9isEnabledSbvgZ	static (extension in SwiftUI):SwiftUI.Solarium.isEnabled.getter : Swift.Bool
+$s7SwiftUI8StaticIfVA2A18ViewInputPredicateRzAA0E0R_AaER0_rlE_4then4elseACyxq_q0_Gx_q_yXEq0_yXEtcfC	(extension in SwiftUI):SwiftUI.StaticIf< where A: SwiftUI.ViewInputPredicate, B: SwiftUI.View, C: SwiftUI.View>.init(_: A, then: () -> B, else: () -> C) -> SwiftUI.StaticIf<A, B, C>
+$s7SwiftUI8StaticIfVA2A18ViewInputPredicateRzAA0E0R_AaER0_rlE_4thenACyxq_AA05EmptyE0VGx_q_yXEtcAHRs0_rlufC	(extension in SwiftUI):SwiftUI.StaticIf< where A: SwiftUI.ViewInputPredicate, B: SwiftUI.View, C: SwiftUI.View>.init< where C == SwiftUI.EmptyView>(_: A, then: () -> B) -> SwiftUI.StaticIf<A, B, SwiftUI.EmptyView>
+$s7SwiftUI8StaticIfVyxq_q0_GAA4ViewA2A0E14InputPredicateRzAaER_AaER0_rlMc	protocol conformance descriptor for < where A: SwiftUI.ViewInputPredicate, B: SwiftUI.View, C: SwiftUI.View> SwiftUI.StaticIf<A, B, C> : SwiftUI.View in SwiftUI
+$s7SwiftUI9PathTokenO2eeoiySbAC_ACtFZ	static SwiftUI.PathToken.== infix(SwiftUI.PathToken, SwiftUI.PathToken) -> Swift.Bool
+$s7SwiftUI9PathTokenOMa	type metadata accessor for SwiftUI.PathToken
+$s7SwiftUI9ShareLinkVA2A07DefaultcD5LabelVRs1_rlE5items7subject7message7preview21onPresentationChangedACyxq_q0_AEGx_AA4TextVSgAnA0C7PreviewVyq_q0_G7ElementQzcySbcSgtcfC	(extension in SwiftUI):SwiftUI.ShareLink< where D == SwiftUI.DefaultShareLinkLabel>.init(items: A, subject: SwiftUI.Text?, message: SwiftUI.Text?, preview: (A.Element) -> SwiftUI.SharePreview<B, C>, onPresentationChanged: ((Swift.B
