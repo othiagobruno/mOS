@@ -80,7 +80,7 @@ testes de host no macOS arm64.
 
 | Biblioteca | Arquivo | O que faz | Medido |
 |---|---|---|---|
-| libarchive.2.dylib | `userland/libsystem/libarchive_mos.c` | os 427 símbolos do `.tbd` do SDK. Leitura em fluxo de tar (ustar/pax/GNU), zip (diretório central ou cabeçalhos locais sem seek), cpio newc/odc, ar e raw, com filtros gzip/bzip2/xz/lzma/lz4/zstd/compress (.Z)/lzip/uu (uuencode e begin-base64) em pilha. Leitura de 7-Zip (`libarchive_7z.inc`). Escrita dos mesmos formatos (menos 7-Zip) e filtros, mais b64encode. `archive_write_disk` (modo, datas, dono, flags, xattr, quarentena, AppleDouble, SECURE_*), `archive_read_disk`, `archive_match` | `tools/libarchive_mos_test.sh`: **677/677** no macOS arm64 (14/dez/2026), com a matriz formato × filtro nos quatro sentidos contra o `/usr/lib/libarchive.2.dylib` e com tar/zip/unzip/ditto/cpio/ar/compress/uuencode/zstd/bsdtar do host; 13 combinações puladas porque o libarchive do sistema não escreve lz4/b64encode/zstd. No Linux só compilou (não ligou nem rodou) |
+| libarchive.2.dylib | `userland/libsystem/libarchive_mos.c` | os 427 símbolos do `.tbd` do SDK. Leitura em fluxo de tar (ustar/pax/GNU), zip (diretório central ou cabeçalhos locais sem seek), cpio newc/odc, ar e raw, com filtros gzip/bzip2/xz/lzma/lz4/zstd/compress (.Z)/lzip/uu (uuencode e begin-base64) em pilha. Leitura de 7-Zip (`libarchive_7z.inc`) e de ISO 9660 (`libarchive_iso.inc`), leitura e escrita de xar (`libarchive_xar.inc`). Escrita dos mesmos formatos (menos 7-Zip e ISO 9660) e filtros, mais b64encode. `archive_write_disk` (modo, datas, dono, flags, xattr, quarentena, AppleDouble, SECURE_*), `archive_read_disk`, `archive_match` | `tools/libarchive_mos_test.sh`: **724/724** no macOS arm64 (14/dez/2026; eram 677 antes do xar e do ISO 9660), com a matriz formato × filtro nos quatro sentidos contra o `/usr/lib/libarchive.2.dylib` e com tar/zip/unzip/ditto/cpio/ar/compress/uuencode/zstd/bsdtar/xar/hdiutil do host; 13 combinações puladas porque o libarchive do sistema não escreve lz4/b64encode/zstd. No Linux só compilou (não ligou nem rodou) |
 | libcompression | `userland/frameworks/libcompression/compression.c` | LZ4 no quadro `bv41` da Apple, stream em pedaços, retorno com dst pequeno igual ao do macOS | `tools/compression_mac_test.sh`: **208/208** contra o `/usr/lib/libcompression.dylib` |
 | DiskArbitration | `userland/libsystem/diskarb.c` | todos os símbolos do `.tbd`: variantes com bloco, Idle/DiskListComplete, `DACopyAllDiskDescriptions`, `DADissenterGetProcessID`, as constantes novas com os textos do macOS (lidos no DiskArbitration do host) | `tools/diskarb_test.sh`: **32/32** no host (CF e volumes falsos) |
 | NetFS | `userland/libsystem/netfs.c` | stub honesto: sem SMB/AFP/NFS/WebDAV no mOS, `NetFSMountURLSync/Async` devolvem ENOTSUP e não chamam o bloco; `NetFSGetSupportedSchemes` é a lista vazia | só compilação; o carregador passou a aceitar `NetFS.framework` (`kernel/compat/macho.c`) |
@@ -105,8 +105,30 @@ testes de host no macOS arm64.
   por callback sem seek, e um byte trocado acusado pelo CRC. **Não exercitados**: BCJ e Delta (o `bsdtar` não os
   escreve), cabeçalho não comprimido além do modo store, arquivos do 7-Zip/p7zip. PPMd, BCJ2 e AES falham com
   mensagem.
+- **xar, leitura e escrita** (`libarchive_xar.inc`): cabeçalho de 28 bytes, TOC em XML comprimido com zlib e o
+  checksum dele (sha1 ou md5) conferido no começo do heap; dados em zlib, bzip2, xz/lzma ou crus; modo, dono,
+  nomes de usuário e grupo, datas, flags, inode, links simbólicos, dispositivos, hard links pelo id e xattrs
+  (`<ea>`). Se o heap está em ordem (dados e eas na ordem dos arquivos), lê em fluxo; senão junta o heap na
+  memória. A escrita guarda os dados de cada entrada em zlib com o sha1 arquivado e extraído, os xattrs como
+  `<ea>`, os hard links como `<type link="id">`, e o heap inteiro na memória até o `close`. Medido: o mOS lê os
+  xar do `xar(1)` do host em gzip, bzip2 e sem compressão (pelo caminho e por callback) e os do `bsdtar
+  --format xar`; o `xar -x` e o `bsdtar -x` do host extraem o que o mOS escreve (dados, link simbólico, xattr,
+  modo; o `bsdtar` também o hard link); um byte trocado no TOC é recusado. Na matriz contra o libarchive do
+  sistema entram pastas, links, xattrs e dono. **De fora ou não exercitado**: o `xar -x` não recria o hard link
+  do mOS (e também falha nos xar do próprio `bsdtar`); no modo em fluxo o checksum dos dados não é conferido (só
+  no modo na memória); assinaturas (`<signature>`) são ignoradas; o leitor de xar do libarchive do sistema
+  devolve 4 bytes a mais (o adler32) no fim dos arquivos, e o teste corta no tamanho para ele.
+- **ISO 9660, só leitura** (`libarchive_iso.inc`): descritores de volume, diretórios, Rock Ridge (PX, PN, SL, NM,
+  TF curto e longo, CE, CL/RE, SP com salto) e Joliet (UCS-2 com pares substitutos). Joliet com Rock Ridge
+  ganha do primário; sem Rock Ridge, o Joliet; sem os dois, os nomes ISO sem o `;1`. Os metadados ficam na
+  memória até o último diretório e os dados saem em fluxo depois; arquivos com o mesmo extent viram hard links,
+  como no libarchive. Medido: ISOs do `bsdtar --format iso9660` com Rock Ridge e só Joliet (pelo caminho e por
+  callback), um nome de 240 caracteres que passa para a área CE, e um ISO híbrido do `hdiutil makehybrid -iso
+  -joliet` (Joliet com Rock Ridge: modo da pasta e tipo do link conferidos). **De fora**: zisofs (ZF), arquivos
+  em vários extents e setor lógico diferente de 2048 dão erro com mensagem; El Torito e UDF são ignorados; CL/RE
+  e PN não foram exercitados (os gravadores do host não os geram nesse teste).
 
-Ficam de fora, com falha explícita: os formatos rar/rar5/xar/iso9660/cab/lha/warc/mtree/shar e a escrita de
+Ficam de fora, com falha explícita: os formatos rar/rar5/cab/lha/warc/mtree/shar, a escrita de ISO 9660 e de
 7-Zip, os filtros lzop/lrzip/grzip/rpm/program no libarchive, zip criptografado e `archive_seek_data`; os callbacks de aprovação,
 peek e saída do DiskArbitration (não há `diskarbitrationd`, então ninguém pede aprovação); o probe e o FSKit
 (`DADiskProbeWithBlock`/`DADiskSetFSKitAdditions` devolvem `kDAReturnUnsupported`). As classes e o protocolo
