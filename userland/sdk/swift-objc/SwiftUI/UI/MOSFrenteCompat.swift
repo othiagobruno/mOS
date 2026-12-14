@@ -1457,3 +1457,357 @@ extension DocumentGroupLaunchScene {
         self.init(_vista: _MOSTelaDeAbertura(titulo: title, acoes: AnyView(actions()), fundo: AnyView(Rectangle().fill(backgroundStyle)), acessorioFundo: nil, acessorioFrente: nil))
     }
 }
+
+// MARK: - AttributedTextSelection
+//
+// A seleção num TextEditor de AttributedString (macOS 26): um ponto de inserção (com os atributos de digitação) ou um
+// conjunto de faixas, sobre os índices do AttributedString do Foundation. As operações de edição seguem a
+// documentação: substituir a seleção põe o texto novo no lugar das faixas e deixa o ponto de inserção no fim dele;
+// os atributos da seleção são os dos trechos dentro das faixas (ou os de digitação, no ponto de inserção).
+
+@available(macOS 26.0, *)
+public struct AttributedTextSelection: Equatable, Sendable {
+    @frozen public enum Indices: Equatable, Sendable {
+        case insertionPoint(AttributedString.Index)
+        case ranges(RangeSet<AttributedString.Index>)
+        public static func == (a: AttributedTextSelection.Indices, b: AttributedTextSelection.Indices) -> Bool {
+            switch (a, b) {
+            case let (.insertionPoint(x), .insertionPoint(y)): return x == y
+            case let (.ranges(x), .ranges(y)): return x == y
+            default: return false
+            }
+        }
+    }
+
+    var _indices: Indices?
+    var _digitacao: AttributeContainer?
+    init(_indices: Indices?, _digitacao: AttributeContainer?) { self._indices = _indices; self._digitacao = _digitacao }
+
+    public static func == (a: AttributedTextSelection, b: AttributedTextSelection) -> Bool {
+        a._indices == b._indices && a._digitacao == b._digitacao
+    }
+}
+
+@available(macOS 26.0, *)
+extension AttributedTextSelection {
+    /// Sem seleção: o ponto de inserção no fim do texto.
+    public init() { self.init(_indices: nil, _digitacao: nil) }
+    public init(insertionPoint: AttributedString.Index, typingAttributes: AttributeContainer? = nil) {
+        self.init(_indices: .insertionPoint(insertionPoint), _digitacao: typingAttributes)
+    }
+    public init(ranges: RangeSet<AttributedString.Index>) { self.init(_indices: .ranges(ranges), _digitacao: nil) }
+    public init(range: Range<AttributedString.Index>) { self.init(ranges: RangeSet(range)) }
+
+    public func indices(in text: AttributedString) -> AttributedTextSelection.Indices {
+        switch _indices {
+        case nil: return .insertionPoint(text.endIndex)
+        case let .insertionPoint(i)?: return .insertionPoint(min(max(i, text.startIndex), text.endIndex))
+        case let .ranges(r)?:
+            return r.isEmpty ? .insertionPoint(text.endIndex) : .ranges(r)
+        }
+    }
+
+    /// A seleção cola no texto de antes (o padrão do macOS para o ponto de inserção).
+    public func affinity(in text: AttributedString) -> TextSelectionAffinity { .upstream }
+
+    /// Os atributos com que o próximo caractere digitado entra: os dados, ou os do caractere antes do ponto.
+    public func typingAttributes(in text: AttributedString) -> AttributeContainer {
+        if let _digitacao { return _digitacao }
+        let i: AttributedString.Index
+        switch indices(in: text) {
+        case let .insertionPoint(p): i = p
+        case let .ranges(r): i = r.ranges.first?.lowerBound ?? text.endIndex
+        }
+        guard !text.characters.isEmpty else { return AttributeContainer() }
+        let antes = i > text.startIndex ? text.index(beforeCharacter: i) : text.startIndex
+        return text[antes ..< text.index(afterCharacter: antes)].runs.first?.attributes ?? AttributeContainer()
+    }
+
+    public func attributes(in text: AttributedString) -> AttributedTextSelection.Attributes<AttributedString> {
+        var lista: [AttributeContainer] = []
+        switch indices(in: text) {
+        case .insertionPoint: lista = [typingAttributes(in: text)]
+        case let .ranges(r):
+            for faixa in r.ranges { for run in text[faixa].runs { lista.append(run.attributes) } }
+        }
+        return Attributes(_lista: lista)
+    }
+
+    /// Os atributos dos trechos da seleção, um contêiner por trecho.
+    public struct Attributes<Text>: Sequence {
+        let _lista: [AttributeContainer]
+        public typealias Element = AttributeContainer
+
+        public func makeIterator() -> some IteratorProtocol<AttributeContainer> { _lista.makeIterator() }
+
+        public subscript<K>(type: KeyPath<AttributeDynamicLookup, K>) -> some Sequence<Optional<K.Value>>
+            where K: AttributedStringKey, K.Value: Sendable {
+            _lista.map { $0[K.self] }
+        }
+        public subscript<K>(type: K.Type) -> some Sequence<Optional<K.Value>>
+            where K: AttributedStringKey, K.Value: Sendable {
+            _lista.map { $0[K.self] }
+        }
+    }
+}
+
+@available(macOS 26.0, *)
+extension AttributedString {
+    /// Troca o texto da seleção pelos caracteres dados; a seleção vira o ponto de inserção depois deles.
+    public mutating func replaceSelection(_ selection: inout AttributedTextSelection,
+                                          withCharacters newContent: some Collection<Character>) {
+        let novo = AttributedString(String(newContent), attributes: selection.typingAttributes(in: self))
+        replaceSelection(&selection, with: novo)
+    }
+
+    /// Troca o texto da seleção pelo texto dado; a seleção vira o ponto de inserção depois dele.
+    public mutating func replaceSelection(_ selection: inout AttributedTextSelection, with newContent: AttributedString) {
+        switch selection.indices(in: self) {
+        case let .insertionPoint(i):
+            let deslocamento = characters.distance(from: startIndex, to: i)
+            insert(newContent, at: i)
+            let fim = characters.index(startIndex, offsetBy: deslocamento + newContent.characters.count)
+            selection = AttributedTextSelection(insertionPoint: fim)
+        case let .ranges(r):
+            let faixas = r.ranges
+            guard let primeira = faixas.first else { return }
+            let deslocamento = characters.distance(from: startIndex, to: primeira.lowerBound)
+            for faixa in faixas.reversed().dropLast() { removeSubrange(faixa) }
+            replaceSubrange(primeira, with: newContent)
+            let fim = characters.index(startIndex, offsetBy: deslocamento + newContent.characters.count)
+            selection = AttributedTextSelection(insertionPoint: fim)
+        }
+    }
+
+    /// Muda os atributos dos trechos da seleção (ou os de digitação, no ponto de inserção).
+    public mutating func transformAttributes<E>(in selection: inout AttributedTextSelection,
+                                                body: (inout AttributeContainer) throws(E) -> Void) throws(E) where E: Error {
+        switch selection.indices(in: self) {
+        case .insertionPoint:
+            var c = selection.typingAttributes(in: self)
+            try body(&c)
+            selection._digitacao = c
+        case let .ranges(r):
+            for faixa in r.ranges {
+                for run in self[faixa].runs {
+                    var c = run.attributes
+                    try body(&c)
+                    self[run.range].setAttributes(c)
+                }
+            }
+        }
+    }
+
+    /// Edita o texto inteiro e reposiciona a seleção pelo deslocamento em caracteres.
+    public mutating func transform<E>(updating selection: inout AttributedTextSelection,
+                                      body: (inout AttributedString) throws(E) -> Void) throws(E) where E: Error {
+        func desl(_ i: AttributedString.Index) -> Int { characters.distance(from: startIndex, to: i) }
+        let antes = selection.indices(in: self)
+        var faixasDesl: [Range<Int>] = []
+        var ponto: Int?
+        switch antes {
+        case let .insertionPoint(i): ponto = desl(i)
+        case let .ranges(r): faixasDesl = r.ranges.map { desl($0.lowerBound) ..< desl($0.upperBound) }
+        }
+        try body(&self)
+        let n = characters.count
+        func idx(_ k: Int) -> AttributedString.Index { characters.index(startIndex, offsetBy: min(k, n)) }
+        if let ponto {
+            selection = AttributedTextSelection(insertionPoint: idx(ponto), typingAttributes: selection._digitacao)
+        } else {
+            var rs = RangeSet<AttributedString.Index>()
+            for f in faixasDesl where f.lowerBound <= n { rs.insert(contentsOf: idx(f.lowerBound) ..< idx(f.upperBound)) }
+            selection = AttributedTextSelection(ranges: rs)
+        }
+    }
+}
+
+// MARK: - AlertScene
+//
+// O alerta como cena (macOS 15): aparece sozinho, sem janela de app por trás, quando `isPresented` vira verdadeiro.
+// O mOS só abre a janela da primeira cena (UI/MOSApp.swift) e não monta cenas soltas: a cena guarda o título, o
+// estado e as ações e não aparece. As formas com `item:` são @export(implementation) no SDK e chamam os inits
+// `_item:` abaixo, que existem para o código do app que foi compilado contra o SDK.
+
+@available(macOS 15.0, *)
+nonisolated public struct AlertScene<Actions, Message>: Scene where Actions: View, Message: View {
+    var _titulo: Text
+    var _apresentado: Binding<Bool>
+    var _acoes: Actions?
+    var _mensagem: Message?
+
+    public var body: some Scene { _EmptyScene() }
+}
+
+@available(macOS 15.0, *)
+extension AlertScene {
+    nonisolated public init(_ titleKey: LocalizedStringKey, isPresented: Binding<Bool>,
+                            @ViewBuilder actions: () -> Actions) where Message == EmptyView {
+        self.init(_titulo: Text(titleKey), _apresentado: isPresented, _acoes: actions(), _mensagem: nil)
+    }
+    @_disfavoredOverload
+    nonisolated public init<S>(_ title: S, isPresented: Binding<Bool>,
+                               @ViewBuilder actions: () -> Actions) where Message == EmptyView, S: StringProtocol {
+        self.init(_titulo: Text(title), _apresentado: isPresented, _acoes: actions(), _mensagem: nil)
+    }
+    nonisolated public init(_ title: Text, isPresented: Binding<Bool>,
+                            @ViewBuilder actions: () -> Actions) where Message == EmptyView {
+        self.init(_titulo: title, _apresentado: isPresented, _acoes: actions(), _mensagem: nil)
+    }
+
+    nonisolated public init(_ titleKey: LocalizedStringKey, isPresented: Binding<Bool>,
+                            @ViewBuilder actions: () -> Actions, @ViewBuilder message: () -> Message) {
+        self.init(_titulo: Text(titleKey), _apresentado: isPresented, _acoes: actions(), _mensagem: message())
+    }
+    @_disfavoredOverload
+    nonisolated public init<S>(_ title: S, isPresented: Binding<Bool>,
+                               @ViewBuilder actions: () -> Actions, @ViewBuilder message: () -> Message) where S: StringProtocol {
+        self.init(_titulo: Text(title), _apresentado: isPresented, _acoes: actions(), _mensagem: message())
+    }
+    nonisolated public init(_ title: Text, isPresented: Binding<Bool>,
+                            @ViewBuilder actions: () -> Actions, @ViewBuilder message: () -> Message) {
+        self.init(_titulo: title, _apresentado: isPresented, _acoes: actions(), _mensagem: message())
+    }
+
+    nonisolated public init<T>(_ titleKey: LocalizedStringKey, isPresented: Binding<Bool>, presenting data: T?,
+                               @ViewBuilder actions: (T) -> Actions) where Message == EmptyView {
+        self.init(_titulo: Text(titleKey), _apresentado: isPresented, _acoes: data.map(actions), _mensagem: nil)
+    }
+    @_disfavoredOverload
+    nonisolated public init<S, T>(_ title: S, isPresented: Binding<Bool>, presenting data: T?,
+                                  @ViewBuilder actions: (T) -> Actions) where Message == EmptyView, S: StringProtocol {
+        self.init(_titulo: Text(title), _apresentado: isPresented, _acoes: data.map(actions), _mensagem: nil)
+    }
+    nonisolated public init<T>(_ title: Text, isPresented: Binding<Bool>, presenting data: T?,
+                               @ViewBuilder actions: (T) -> Actions) where Message == EmptyView {
+        self.init(_titulo: title, _apresentado: isPresented, _acoes: data.map(actions), _mensagem: nil)
+    }
+
+    nonisolated public init<T>(_ titleKey: LocalizedStringKey, isPresented: Binding<Bool>, presenting data: T?,
+                               @ViewBuilder actions: (T) -> Actions, @ViewBuilder message: (T) -> Message) {
+        self.init(_titulo: Text(titleKey), _apresentado: isPresented, _acoes: data.map(actions), _mensagem: data.map(message))
+    }
+    @_disfavoredOverload
+    nonisolated public init<S, T>(_ title: S, isPresented: Binding<Bool>, presenting data: T?,
+                                  @ViewBuilder actions: (T) -> Actions, @ViewBuilder message: (T) -> Message) where S: StringProtocol {
+        self.init(_titulo: Text(title), _apresentado: isPresented, _acoes: data.map(actions), _mensagem: data.map(message))
+    }
+    nonisolated public init<T>(_ title: Text, isPresented: Binding<Bool>, presenting data: T?,
+                               @ViewBuilder actions: (T) -> Actions, @ViewBuilder message: (T) -> Message) {
+        self.init(_titulo: title, _apresentado: isPresented, _acoes: data.map(actions), _mensagem: data.map(message))
+    }
+
+    // as formas `_item:` (chamadas pelos inits `item:` do SDK, que ficam no app)
+    static func _mosApresentado<T>(_ b: Binding<T?>) -> Binding<Bool> {
+        Binding(get: { b.wrappedValue != nil }, set: { if !$0 { b.wrappedValue = nil } })
+    }
+    @usableFromInline
+    nonisolated init<T>(_ titleKey: LocalizedStringKey, _item data: Binding<T?>,
+                        @ViewBuilder actions: (T) -> Actions) where Message == EmptyView {
+        self.init(_titulo: Text(titleKey), _apresentado: Self._mosApresentado(data), _acoes: data.wrappedValue.map(actions), _mensagem: nil)
+    }
+    @usableFromInline
+    nonisolated init<T>(_ titleResource: LocalizedStringResource, _item data: Binding<T?>,
+                        @ViewBuilder actions: (T) -> Actions) where Message == EmptyView {
+        self.init(_titulo: Text(titleResource), _apresentado: Self._mosApresentado(data), _acoes: data.wrappedValue.map(actions), _mensagem: nil)
+    }
+    @usableFromInline
+    nonisolated init<S, T>(_ title: S, _item data: Binding<T?>,
+                           @ViewBuilder actions: (T) -> Actions) where Message == EmptyView, S: StringProtocol {
+        self.init(_titulo: Text(title), _apresentado: Self._mosApresentado(data), _acoes: data.wrappedValue.map(actions), _mensagem: nil)
+    }
+    @usableFromInline
+    nonisolated init<T>(_ title: Text, _item data: Binding<T?>,
+                        @ViewBuilder actions: (T) -> Actions) where Message == EmptyView {
+        self.init(_titulo: title, _apresentado: Self._mosApresentado(data), _acoes: data.wrappedValue.map(actions), _mensagem: nil)
+    }
+    @usableFromInline
+    nonisolated init<T>(_ titleKey: LocalizedStringKey, _item data: Binding<T?>,
+                        @ViewBuilder actions: (T) -> Actions, @ViewBuilder message: (T) -> Message) {
+        self.init(_titulo: Text(titleKey), _apresentado: Self._mosApresentado(data), _acoes: data.wrappedValue.map(actions),
+                  _mensagem: data.wrappedValue.map(message))
+    }
+    @usableFromInline
+    nonisolated init<T>(_ titleResource: LocalizedStringResource, _item data: Binding<T?>,
+                        @ViewBuilder actions: (T) -> Actions, @ViewBuilder message: (T) -> Message) {
+        self.init(_titulo: Text(titleResource), _apresentado: Self._mosApresentado(data), _acoes: data.wrappedValue.map(actions),
+                  _mensagem: data.wrappedValue.map(message))
+    }
+    @usableFromInline
+    nonisolated init<S, T>(_ title: S, _item data: Binding<T?>,
+                           @ViewBuilder actions: (T) -> Actions, @ViewBuilder message: (T) -> Message) where S: StringProtocol {
+        self.init(_titulo: Text(title), _apresentado: Self._mosApresentado(data), _acoes: data.wrappedValue.map(actions),
+                  _mensagem: data.wrappedValue.map(message))
+    }
+    @usableFromInline
+    nonisolated init<T>(_ title: Text, _item data: Binding<T?>,
+                        @ViewBuilder actions: (T) -> Actions, @ViewBuilder message: (T) -> Message) {
+        self.init(_titulo: title, _apresentado: Self._mosApresentado(data), _acoes: data.wrappedValue.map(actions),
+                  _mensagem: data.wrappedValue.map(message))
+    }
+}
+
+// MARK: - AccessibilityRotorEntry
+//
+// Uma entrada de rotor de acessibilidade (o protocolo está em UI/MOSFrenteRotor.swift). O mOS não tem leitor de tela
+// com rotor: a entrada guarda o rótulo, o id, a faixa de texto e a ação de preparo, e conta como uma entrada.
+
+@available(macOS 12.0, *)
+public struct AccessibilityRotorEntry<ID> where ID: Hashable {
+    var _rotulo: Text?
+    var _id: ID?
+    var _faixa: Range<String.Index>?
+    var _preparar: () -> Void
+
+    init(_rotulo: Text?, _id: ID?, _faixa: Range<String.Index>?, _preparar: @escaping () -> Void) {
+        self._rotulo = _rotulo; self._id = _id; self._faixa = _faixa; self._preparar = _preparar
+    }
+
+    public init(_ label: Text, id: ID, textRange: Range<String.Index>? = nil, prepare: @escaping () -> Void = {}) {
+        self.init(_rotulo: label, _id: id, _faixa: textRange, _preparar: prepare)
+    }
+    public init(_ label: Text, id: ID, in namespace: Namespace.ID, textRange: Range<String.Index>? = nil,
+                prepare: @escaping () -> Void = {}) {
+        self.init(_rotulo: label, _id: id, _faixa: textRange, _preparar: prepare)
+    }
+    public init(_ label: Text? = nil, textRange: Range<String.Index>, prepare: @escaping () -> Void = {}) where ID == Never {
+        self.init(_rotulo: label, _id: nil, _faixa: textRange, _preparar: prepare)
+    }
+    public init(_ labelKey: LocalizedStringKey, id: ID, textRange: Range<String.Index>? = nil,
+                prepare: @escaping () -> Void = {}) {
+        self.init(_rotulo: Text(labelKey), _id: id, _faixa: textRange, _preparar: prepare)
+    }
+    @_disfavoredOverload
+    public init<L>(_ label: L, id: ID, textRange: Range<String.Index>? = nil,
+                   prepare: @escaping () -> Void = {}) where L: StringProtocol {
+        self.init(_rotulo: Text(label), _id: id, _faixa: textRange, _preparar: prepare)
+    }
+    public init(_ labelKey: LocalizedStringKey, id: ID, in namespace: Namespace.ID, textRange: Range<String.Index>? = nil,
+                prepare: @escaping () -> Void = {}) {
+        self.init(_rotulo: Text(labelKey), _id: id, _faixa: textRange, _preparar: prepare)
+    }
+    @_disfavoredOverload
+    public init<L>(_ label: L, _ id: ID, in namespace: Namespace.ID, textRange: Range<String.Index>? = nil,
+                   prepare: @escaping () -> Void = {}) where L: StringProtocol {
+        self.init(_rotulo: Text(label), _id: id, _faixa: textRange, _preparar: prepare)
+    }
+    public init(_ labelKey: LocalizedStringKey, textRange: Range<String.Index>, prepare: @escaping () -> Void = {})
+        where ID == Never {
+        self.init(_rotulo: Text(labelKey), _id: nil, _faixa: textRange, _preparar: prepare)
+    }
+    @_disfavoredOverload
+    public init<L>(_ label: L, textRange: Range<String.Index>, prepare: @escaping () -> Void = {})
+        where ID == Never, L: StringProtocol {
+        self.init(_rotulo: Text(label), _id: nil, _faixa: textRange, _preparar: prepare)
+    }
+}
+
+@available(macOS 12.0, *)
+extension AccessibilityRotorEntry: AccessibilityRotorContent {
+    @MainActor @preconcurrency public var body: Never { return fatalError("AccessibilityRotorEntry não tem corpo") }
+    nonisolated public static func _makeEntries(content: _GraphValue<AccessibilityRotorEntry<ID>>,
+                                                inputs: _AccessibilityRotorEntryInputs) -> _AccessibilityRotorEntryOutputs {
+        _AccessibilityRotorEntryOutputs()
+    }
+    nonisolated public static func _entryCount(inputs: _AccessibilityRotorEntryInputs) -> Int? { 1 }
+}
