@@ -871,7 +871,7 @@ internal func _vnImagem(_ pb: CVPixelBuffer) throws -> CGImage {
         destino.deallocate()
         throw VisionError.outOfMemory("Sem memória para a imagem.")
     }
-    let espaco = canais == 1 ? CGColorSpaceCreateDeviceGray() : CGColorSpaceCreateDeviceRGB()
+    let espaco = canais == 1 ? VNMOSCGColorSpaceCreateDeviceGray() : VNMOSCGColorSpaceCreateDeviceRGB()
     // BGRA: alfa pré-multiplicado primeiro, ordem de 32 bits little-endian; cinza: sem alfa
     let info: UInt32 = canais == 1 ? 0 : (2 | (2 << 12))
     guard let img = VNMOSCGImageCreate(w, h, 8, 8 * canais, saidaBpr, espaco, info, prov, nil, false, 0) else {
@@ -1068,7 +1068,7 @@ internal func _vnImagemDoHandler(_ h: ImageRequestHandler) throws -> (Int, Int, 
         defer { _ = CVPixelBufferUnlockBaseAddress(pb, 0) }
         guard let base = CVPixelBufferGetBaseAddress(pb),
               let ctx = VNMOSCGBitmapContextCreate(base, w, h, 8, CVPixelBufferGetBytesPerRow(pb),
-                                                   CGColorSpaceCreateDeviceRGB(), 2 | (2 << 12)) else {
+                                                   VNMOSCGColorSpaceCreateDeviceRGB(), 2 | (2 << 12)) else {
             throw VisionError.operationFailed("Não foi possível desenhar a imagem.")
         }
         ctx.draw(img, in: CGRect(x: 0, y: 0, width: Double(w), height: Double(h)))

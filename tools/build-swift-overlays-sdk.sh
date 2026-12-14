@@ -194,18 +194,20 @@ if tem_foundation && [ -f "$dest/libswiftFoundation.dylib" ]; then
         build_mod HealthKit -- -import-underlying-module -- "${f[@]}" &&
             link_fw HealthKit "$out/HealthKit.o" "$dest/libswiftFoundation.dylib" "$dest/libswiftUniformTypeIdentifiers.dylib"
     fi
+    # -D__CLANG_TGMATH_H (Vision, RealityFoundation): quem importa o simd traria o <tgmath.h> do clang (resource-dir)
+    # junto do da Apple (Darwin.C.tgmath) e os __tg_* seriam redefinidos; o tools/build-libswift-real.sh faz o mesmo
     # Vision: as structs Swift do macOS 15+ (pedidos, observações, executores) sobre as classes VN* do libSystem
     if want Vision; then
         mapfile -t f < <(swift_of Vision)
         vi_libs=()
         [ -e "$out/CoreMedia.dylib" ] && vi_libs+=("$out/CoreMedia.dylib")
-        build_mod Vision -- -import-underlying-module -- "${f[@]}" &&
+        build_mod Vision -- -import-underlying-module -Xcc -D__CLANG_TGMATH_H -- "${f[@]}" &&
             link_fw Vision "$out/Vision.o" "${vi_libs[@]}" "$dest/libswiftFoundation.dylib"
     fi
     # RealityFoundation (base do RealityKit): cena em memória, malhas, materiais, colisão e física, sem GPU nem motor
     if want RealityFoundation; then
         mapfile -t f < <(swift_of RealityFoundation)
-        build_mod RealityFoundation -- -- "${f[@]}" &&
+        build_mod RealityFoundation -- -Xcc -D__CLANG_TGMATH_H -- "${f[@]}" &&
             link_fw RealityFoundation "$out/RealityFoundation.o" "$dest/libswiftFoundation.dylib"
     fi
     # MusicKit: itens do catálogo, pedidos, biblioteca e players; sem conta nem serviço, a autorização vai a .denied e

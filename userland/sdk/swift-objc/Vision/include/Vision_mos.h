@@ -66,7 +66,7 @@ extern CVReturn CVPixelBufferUnlockBaseAddress(CVPixelBufferRef pixelBuffer, uin
 extern void *_Nullable CVPixelBufferGetBaseAddress(CVPixelBufferRef pixelBuffer);
 extern CVReturn CVPixelBufferCreate(CFAllocatorRef _Nullable allocator, size_t width, size_t height, OSType pixelFormatType,
                                     CFDictionaryRef _Nullable pixelBufferAttributes,
-                                    CVPixelBufferRef _Nullable *_Nonnull pixelBufferOut);
+                                    CVPixelBufferRef _Nullable *_Nonnull pixelBufferOut __attribute__((cf_returns_retained)));
 /* CoreMedia do libSystem: o quadro de uma amostra de vídeo */
 extern CVImageBufferRef _Nullable CMSampleBufferGetImageBuffer(CMSampleBufferRef sbuf) CF_RETURNS_NOT_RETAINED;
 
@@ -75,6 +75,9 @@ extern CVImageBufferRef _Nullable CMSampleBufferGetImageBuffer(CMSampleBufferRef
 extern id _Nullable VNMOSCGDataProviderCreateWithData(void *_Nullable info, const void *data, size_t size,
                                                       void (*_Nullable release)(void *_Nullable info, const void *data, size_t size))
     __asm__("_CGDataProviderCreateWithData") __attribute__((ns_returns_retained));
+/* os espaços de cor com a regra Create (+1); o CoreGraphics do mOS os importa como Unmanaged */
+extern CGColorSpaceRef VNMOSCGColorSpaceCreateDeviceRGB(void) __asm__("_CGColorSpaceCreateDeviceRGB") CF_RETURNS_RETAINED;
+extern CGColorSpaceRef VNMOSCGColorSpaceCreateDeviceGray(void) __asm__("_CGColorSpaceCreateDeviceGray") CF_RETURNS_RETAINED;
 extern CGImageRef _Nullable VNMOSCGImageCreate(size_t width, size_t height, size_t bitsPerComponent, size_t bitsPerPixel,
                                                size_t bytesPerRow, CGColorSpaceRef _Nullable space, uint32_t bitmapInfo,
                                                id _Nullable provider, const CGFloat *_Nullable decode, bool shouldInterpolate,
