@@ -120,7 +120,7 @@ struct sheet {
     bool indexed;
     bool has_pel;          /* alguma regra de ::before/::after */
     /* @property (CSS Properties and Values API 1, 3): nome, valor inicial, herda */
-    struct preg { const char *name, *init; bool inherits; } *preg;
+    struct preg { const char *name, *init, *syntax; bool inherits; } *preg;
     int npreg, cpreg;
 };
 
@@ -2946,7 +2946,7 @@ typedef struct {
 /* ------------------------------------------------------------ propriedades personalizadas (var())
  * Cada nó vê a lista do pai mais as que ele declara, na ordem da cascata (a mais recente esconde as outras).
  * O valor de uma variável é resolvido no nó que a declara, como manda a especificação. */
-typedef struct cvar { const char *name, *val; struct cvar *next; node_t *own; } cvar_t;
+typedef struct cvar { const char *name, *val, *raw; struct cvar *next; node_t *own; } cvar_t;
 
 /* propriedade registrada com @property (NULL se não é); procura em todas as folhas do documento, a última vence */
 static sheet_t *g_preg_sheet;
@@ -2958,6 +2958,7 @@ static const struct preg *preg_find(const char *name, int nl) {
     return NULL;
 }
 static node_t *g_cvar_node;   /* nó cujas variáveis estão sendo lidas (para as registradas que não herdam) */
+static const char *reg_value(const struct preg *pr, const char *v, lctx_t *c, arena_t *a);
 
 static const char *cvar_get(cvar_t *v, const char *name, int nl) {
     const struct preg *pr = g_preg_sheet && g_preg_sheet->npreg ? preg_find(name, nl) : NULL;
@@ -2965,9 +2966,26 @@ static const char *cvar_get(cvar_t *v, const char *name, int nl) {
         if (v->name[2] == name[2] && !strncmp(v->name, name, (usize)nl) && !v->name[nl]) {
             /* registrada sem herança: o valor de um ancestral não chega aqui (vale o inicial) */
             if (pr && !pr->inherits && g_cvar_node && v->own != g_cvar_node) break;
+            /* registrada inválida no cálculo: herda (se herda) ou vale o inicial */
+            if (pr && pr->syntax && !v->val) { if (pr->inherits) continue; break; }
             return v->val;
         }
     return pr ? pr->init : NULL;
+}
+
+/* tipa as registradas declaradas neste nó (entre vl e pv) pela sintaxe, com o font-size fs para em */
+static void reg_type_list(sctx_t *S, cvar_t *vl, cvar_t *pv, float fs, bool only_rel) {
+    if (!g_preg_sheet || !g_preg_sheet->npreg) return;
+    float sfs = S->c.fs;
+    S->c.fs = fs;
+    for (cvar_t *c = vl; c && c != pv; c = c->next) {
+        const struct preg *pr = preg_find(c->name, (int)strlen(c->name));
+        if (!pr || !pr->syntax) continue;
+        if (!c->raw) { if (only_rel) continue; c->raw = c->val ? c->val : ""; }
+        if (only_rel && !strstr(c->raw, "em") && !strstr(c->raw, "ex") && !strstr(c->raw, "ch")) continue;
+        c->val = *c->raw ? reg_value(pr, c->raw, &S->c, &S->scratch) : NULL;
+    }
+    S->c.fs = sfs;
 }
 
 /* troca var(--x[, reserva]) pelo valor; NULL = inválido no momento do cálculo (variável ausente sem reserva, ciclo) */
@@ -3059,6 +3077,7 @@ static cvar_t *cvar_push(sctx_t *S, cvar_t *list, decl_t *d, int nd, bool import
         if (!c) break;
         c->name = d[k].cname;
         c->val = d[k].val;
+        c->raw = NULL;
         c->own = g_cvar_node;
         c->next = list;
         list = c;
@@ -3336,8 +3355,10 @@ static void style_node(sctx_t *S, node_t *n, const style_t *ps, cvar_t *pv) {
     vl = cvar_push(S, vl, sd, nsd, true);
     for (cvar_t *c = vl; c != pv; c = c->next)
         if (c->val && strstr(c->val, "var(")) c->val = var_subst(S, vl, c->val, 1);
+    reg_type_list(S, vl, pv, ps->size, false);
     S->vars = vl;
     for (int pass = 1; pass >= 0; pass--) {
+        if (pass == 0 && st->size != ps->size) reg_type_list(S, vl, pv, st->size, true);
         bool fp = pass == 1;
         S->c.fs = fp ? ps->size : st->size;
         apply_phase(S, n, st, ps, mu, nu, false, fp, &x);
@@ -3599,6 +3620,7 @@ static node_t *style_pseudo(sctx_t *S, node_t *n, int pel, node_t *old) {
     vl = cvar_rules(S, vl, ma, na, true);
     for (cvar_t *c = vl; c != pv; c = c->next)
         if (c->val && strstr(c->val, "var(")) c->val = var_subst(S, vl, c->val, 1);
+    reg_type_list(S, vl, pv, ps->size, false);
     cvar_t *saved = S->vars;
     S->vars = vl;
     for (int pass = 1; pass >= 0; pass--) {
@@ -3937,7 +3959,7 @@ static bool side_value(const char *v, int side, char *out, int cap) {
 /* variáveis em vigor no nó: as declarações personalizadas da raiz até ele, na ordem da cascata */
 static cvar_t *vars_for(sctx_t *S, node_t *n, int depth) {
     if (!n || n->type != N_ELEM || depth > 200) return NULL;
-    cvar_t *vl = vars_for(S, n->parent, depth + 1);
+    cvar_t *vl = vars_for(S, n->parent, depth + 1), *vars_parent_end = vl;
     g_cvar_node = n;
     int nu = collect(S->ua, n, S->match, S->maxmatch / 4, NULL, 0);
     int na = collect(S->author, n, S->match + nu, S->maxmatch - nu, NULL, 0);
@@ -3950,6 +3972,12 @@ static cvar_t *vars_for(sctx_t *S, node_t *n, int depth) {
     vl = cvar_push(S, vl, sd, nsd, false);
     vl = cvar_rules(S, vl, S->match + nu, na, true);
     vl = cvar_push(S, vl, sd, nsd, true);
+    if (g_preg_sheet && g_preg_sheet->npreg) {
+        cvar_t *pv = vars_parent_end;
+        for (cvar_t *c = vl; c != pv; c = c->next)
+            if (c->val && strstr(c->val, "var(")) c->val = var_subst(S, vl, c->val, 1);
+        reg_type_list(S, vl, pv, n->st ? n->st->size : 16, false);
+    }
     return vl;
 }
 
@@ -4072,6 +4100,21 @@ int css_cascaded(node_t *n, sheet_t *author, const char *name, char *out, int ca
     S.match = kmalloc(sizeof(rule_t *) * (usize)S.maxmatch);
     if (!S.match) return 0;
     g_preg_sheet = author;
+    S.c.rootfs = 16;
+    for (node_t *r = n; r; r = r->parent) if (r->type == N_ELEM && r->tag == T_HTML && r->st) S.c.rootfs = r->st->size;
+    const struct preg *rpr = name[0] == '-' && name[1] == '-' && author && author->npreg ? preg_find(name, (int)strlen(name)) : NULL;
+    if (rpr && rpr->syntax) {
+        /* registrada com sintaxe: o valor calculado (tipado), resolvido como na cascata */
+        cvar_t *vl = vars_for(&S, n, 0);
+        g_cvar_node = n;
+        const char *v = cvar_get(vl, name, (int)strlen(name));
+        snprintf(out, (usize)cap, "%s", v ? v : (rpr->init ? rpr->init : ""));
+        kfree(S.match);
+        arena_free(&S.scratch);
+        g_preg_sheet = NULL;
+        g_cvar_node = NULL;
+        return 1;
+    }
     bool ok = cascaded_rec(&S, n, name, out, cap, 0);
     if (!ok) {
         const struct preg *pr = name[0] == '-' && name[1] == '-' ? preg_find(name, (int)strlen(name)) : NULL;
@@ -4533,7 +4576,7 @@ static bool supports_cond(const char *p, const char *e) {
 bool css_supports(const char *cond) { return cond && supports_cond(cond, cond + strlen(cond)); }
 
 /* ============================================================ @property (CSS Properties and Values API 1, 3) */
-static void preg_add(sheet_t *s, const char *name, int nl, const char *init, int il, bool inherits) {
+static void preg_add(sheet_t *s, const char *name, int nl, const char *init, int il, bool inherits, const char *syn, int synl) {
     if (s->npreg == s->cpreg) {
         int nc = s->cpreg ? s->cpreg * 2 : 16;
         struct preg *np = kmalloc(sizeof(struct preg) * (usize)nc);
@@ -4546,6 +4589,24 @@ static void preg_add(sheet_t *s, const char *name, int nl, const char *init, int
     r->name = arena_strndup(&s->a, name, nl);
     r->init = init ? arena_strndup(&s->a, init, il) : NULL;
     r->inherits = inherits;
+    /* sintaxe sem as aspas; "*" = universal (NULL) */
+    if (synl >= 2 && (syn[0] == '"' || syn[0] == '\'') && syn[synl - 1] == syn[0]) { syn++; synl -= 2; }
+    while (synl > 0 && isspace(*syn)) syn++, synl--;
+    while (synl > 0 && isspace(syn[synl - 1])) synl--;
+    r->syntax = synl == 1 && syn[0] == '*' ? NULL : arena_strndup(&s->a, syn, synl);
+    /* o valor inicial precisa casar com a sintaxe e ser independente do contexto (Properties and Values 3.1) */
+    if (r->syntax && r->init) {
+        lctx_t c = {0};
+        c.fs = 16; c.rootfs = 16; c.zoom = 1; c.vw = 0; c.vh = 0;
+        const char *iv = reg_value(r, r->init, &c, &s->a);
+        if (!iv || strstr(r->init, "em") || strstr(r->init, "var(")) {
+            /* em/rem/var() dependem do contexto: a regra é inválida */
+            bool rel = false;
+            for (const char *q = r->init; *q; q++) if (isdigit(*q) && (!strncmp(q + 1, "em", 2) || !strncmp(q + 1, "rem", 3) || !strncmp(q + 1, "ex", 2) || !strncmp(q + 1, "ch", 2))) rel = true;
+            if (!iv || rel || strstr(r->init, "var(")) { s->npreg--; return; }
+        }
+        r->init = iv;
+    }
 }
 
 static void property_rule(sheet_t *s, const char *ns, const char *ne, const char *b, const char *e) {
@@ -4583,5 +4644,213 @@ static void property_rule(sheet_t *s, const char *ns, const char *ne, const char
     if (!syn || inh < 0) return;
     bool universal = synl >= 3 && (syn[0] == '"' || syn[0] == '\'') && syn[1] == '*' && syn[2] == syn[0];
     if (!ini && !universal) return;
-    preg_add(s, ns, (int)(ne - ns), ini, inil, inh == 1);
+    preg_add(s, ns, (int)(ne - ns), ini, inil, inh == 1, syn, synl);
+}
+
+/* ============================================================ valores tipados de @property (Properties and Values 1, 2.5 e 4) */
+static void num_str(char *b, int cap, double v, int dec) {
+    char t[48];
+    snprintf(t, sizeof t, dec == 6 ? "%.6f" : "%.3f", v);
+    int l = (int)strlen(t);
+    if (strchr(t, '.')) { while (l > 0 && t[l - 1] == '0') t[--l] = 0; if (l > 0 && t[l - 1] == '.') t[--l] = 0; }
+    if (!strcmp(t, "-0")) strcpy(t, "0");
+    snprintf(b, (usize)cap, "%s", t);
+}
+
+/* um termo contra um componente da sintaxe; escreve o valor calculado em out */
+static bool reg_term(const char *ty, int tl, const char *t, lctx_t *c, char *out, int cap) {
+    char ty0[32];
+    if (tl >= (int)sizeof ty0) return false;
+    memcpy(ty0, ty, (usize)tl);
+    ty0[tl] = 0;
+    const char *u;
+    if (ty0[0] != '<') {   /* palavra literal */
+        if (strcmp(t, ty0)) return false;
+        snprintf(out, (usize)cap, "%s", t);
+        return true;
+    }
+    bool math = is_math_fn(t);
+    if (!strcmp(ty0, "<length>") || !strcmp(ty0, "<length-percentage>")) {
+        bool lp = ty0[7] == '-';
+        if (!math && !typed_tok(t, VT_LEN | (lp ? VT_PCT : 0))) return false;
+        if (math && lp && strchr(t, '%')) {
+            /* calc() simples (soma de termos): junta os semelhantes, a porcentagem antes do px (CSS Values 4, 10.12) */
+            if (!strncasecmp(t, "calc(", 5)) {
+                double pct = 0, px = 0;
+                bool ok = true, hp = false, hx = false;
+                const char *q = t + 5;
+                int sign = 1;
+                while (ok && *q && *q != ')') {
+                    while (isspace(*q)) q++;
+                    if (*q == '+' && isspace(q[1])) { sign = 1; q++; continue; }
+                    if (*q == '-' && isspace(q[1])) { sign = -1; q++; continue; }
+                    bool nk;
+                    const char *s0 = q;
+                    float v = parse_num(&q, &nk);
+                    if (!nk || q == s0) { ok = false; break; }
+                    char un[8];
+                    int k = 0;
+                    while ((isalpha(*q) || *q == '%') && k < 7) un[k++] = (char)tolower(*q++);
+                    un[k] = 0;
+                    if (!strcmp(un, "%")) { pct += sign * v; hp = true; }
+                    else { len_t L; if (!*un || !unit_len(v, un, c, &L) || L.u != U_PX) { ok = false; break; } px += sign * L.v / (c->zoom > 0 ? c->zoom : 1); hx = true; }
+                    sign = 1;
+                }
+                if (ok && *q == ')' && !q[1]) {
+                    char a1[32], a2[32];
+                    num_str(a1, sizeof a1, pct, 6);
+                    num_str(a2, sizeof a2, px < 0 ? -px : px, 6);
+                    if (hp && hx && px != 0) snprintf(out, (usize)cap, "calc(%s%% %c %spx)", a1, px < 0 ? '-' : '+', a2);
+                    else if (hp) snprintf(out, (usize)cap, "%s%%", a1);
+                    else { num_str(a2, sizeof a2, px, 6); snprintf(out, (usize)cap, "%spx", a2); }
+                    return true;
+                }
+            }
+            snprintf(out, (usize)cap, "%s", t);
+            return true;
+        }
+        len_t L;
+        if (!parse_len(t, c, &L, true)) return false;
+        if (L.u == U_PCT) { if (!lp) return false; char nb[32]; num_str(nb, sizeof nb, L.v, 6); snprintf(out, (usize)cap, "%s%%", nb); return true; }
+        if (L.u != U_PX) return false;
+        char nb[32];
+        num_str(nb, sizeof nb, L.v / (c->zoom > 0 ? c->zoom : 1), 6);
+        snprintf(out, (usize)cap, "%spx", nb);
+        return true;
+    }
+    if (!strcmp(ty0, "<percentage>")) {
+        if (!typed_tok(t, VT_PCT) || math) { if (!math) return false; snprintf(out, (usize)cap, "%s", t); return true; }
+        num_tok(t, &u);
+        bool ok;
+        const char *p = t;
+        float v = parse_num(&p, &ok);
+        char nb[32];
+        num_str(nb, sizeof nb, v, 6);
+        snprintf(out, (usize)cap, "%s%%", nb);
+        return true;
+    }
+    if (!strcmp(ty0, "<number>") || !strcmp(ty0, "<integer>")) {
+        bool in = ty0[1] == 'i';
+        if (math) { snprintf(out, (usize)cap, "%s", t); return true; }
+        if (!typed_tok(t, in ? VT_INT : VT_NUM)) return false;
+        bool ok;
+        const char *p = t;
+        float v = parse_num(&p, &ok);
+        if (in) snprintf(out, (usize)cap, "%d", (int)(v < 0 ? v - 0.5f : v + 0.5f));
+        else num_str(out, cap, v, 6);
+        return true;
+    }
+    if (!strcmp(ty0, "<angle>") || !strcmp(ty0, "<time>") || !strcmp(ty0, "<resolution>")) {
+        if (math) { snprintf(out, (usize)cap, "%s", t); return true; }
+        if (!num_tok(t, &u)) return false;
+        bool ok;
+        const char *p = t;
+        double v = parse_num(&p, &ok);
+        const char *su = "deg";
+        if (ty0[1] == 'a') {
+            if (!strcasecmp(u, "deg")) ;
+            else if (!strcasecmp(u, "rad")) v = v * 180.0 / 3.14159265358979;
+            else if (!strcasecmp(u, "grad")) v = v * 0.9;
+            else if (!strcasecmp(u, "turn")) v = v * 360;
+            else if (!*u && v == 0) ;
+            else return false;
+        } else if (ty0[1] == 't') {
+            su = "s";
+            if (!strcasecmp(u, "s")) ;
+            else if (!strcasecmp(u, "ms")) v = v / 1000;
+            else return false;
+        } else {
+            su = "dppx";
+            if (!strcasecmp(u, "dppx") || !strcasecmp(u, "x")) ;
+            else if (!strcasecmp(u, "dpi")) v = v / 96;
+            else if (!strcasecmp(u, "dpcm")) v = v * 2.54 / 96;
+            else return false;
+        }
+        char nb[32];
+        num_str(nb, sizeof nb, v, 6);
+        snprintf(out, (usize)cap, "%s%s", nb, su);
+        return true;
+    }
+    if (!strcmp(ty0, "<color>")) {
+        u32 col;
+        if (!strcasecmp(t, "currentcolor")) { snprintf(out, (usize)cap, "currentcolor"); return true; }
+        if (!css_color(t, &col)) return false;
+        if (C_A(col) == 255) snprintf(out, (usize)cap, "rgb(%u, %u, %u)", C_R(col), C_G(col), C_B(col));
+        else {
+            /* alfa: o menor número de casas que volta ao mesmo byte (CSS Color 4, 15.2) */
+            char nb[16];
+            u32 a2 = (C_A(col) * 100 + 127) / 255;
+            if ((a2 * 255 + 50) / 100 == C_A(col)) num_str(nb, sizeof nb, a2 / 100.0, 3);
+            else num_str(nb, sizeof nb, C_A(col) / 255.0, 3);
+            snprintf(out, (usize)cap, "rgba(%u, %u, %u, %s)", C_R(col), C_G(col), C_B(col), nb);
+        }
+        return true;
+    }
+    if (!strcmp(ty0, "<custom-ident>")) {
+        if (!isalpha((u8)t[0]) && t[0] != '-' && t[0] != '_' && (u8)t[0] < 0x80) return false;
+        if (strchr(t, '(') || kw_in(t, "inherit|initial|unset|default|revert|revert-layer")) return false;
+        snprintf(out, (usize)cap, "%s", t);
+        return true;
+    }
+    if (!strcmp(ty0, "<url>")) { if (strncasecmp(t, "url(", 4)) return false; snprintf(out, (usize)cap, "%s", t); return true; }
+    if (!strcmp(ty0, "<image>")) {
+        if (strncasecmp(t, "url(", 4) && !strstr(t, "gradient(") && strncasecmp(t, "image-set(", 10) && strncasecmp(t, "cross-fade(", 11)) return false;
+        snprintf(out, (usize)cap, "%s", t);
+        return true;
+    }
+    if (!strcmp(ty0, "<transform-function>")) {
+        if (!fn_list_ok(t, "matrix|matrix3d|translate|translate3d|translatex|translatey|translatez|scale|scale3d|scalex|scaley|scalez|rotate|rotate3d|rotatex|rotatey|rotatez|skew|skewx|skewy|perspective")) return false;
+        snprintf(out, (usize)cap, "%s", t);
+        return true;
+    }
+    if (!strcmp(ty0, "<string>")) { if (t[0] != '"' && t[0] != '\'') return false; snprintf(out, (usize)cap, "%s", t); return true; }
+    return false;
+}
+
+/* valor de uma propriedade registrada no tipo da sua sintaxe; NULL se não casa (inválido no cálculo) */
+static const char *reg_value(const struct preg *pr, const char *v, lctx_t *c, arena_t *a) {
+    if (!pr || !pr->syntax || !v) return v;
+    while (isspace(*v)) v++;
+    if (!strcmp(pr->syntax, "<transform-list>")) return !strcasecmp(v, "none") || fn_list_ok(v, "matrix|matrix3d|translate|translate3d|translatex|translatey|translatez|scale|scale3d|scalex|scaley|scalez|rotate|rotate3d|rotatex|rotatey|rotatez|skew|skewx|skewy|perspective") ? v : NULL;
+    /* alternativas separadas por | ; cada uma é um tipo com multiplicador opcional (+ lista com espaço, # com vírgula) */
+    const char *alt = pr->syntax;
+    while (*alt) {
+        const char *ae = strchr(alt, '|');
+        int al = ae ? (int)(ae - alt) : (int)strlen(alt);
+        while (al > 0 && isspace(*alt)) alt++, al--;
+        while (al > 0 && isspace(alt[al - 1])) al--;
+        char mult = al > 0 && (alt[al - 1] == '+' || alt[al - 1] == '#') ? alt[al - 1] : 0;
+        int tl = mult ? al - 1 : al;
+        /* divide o valor em termos */
+        char t[16][64];
+        bool comma = false;
+        int n = vterms(v, t, 16, &comma);
+        bool ok = n >= 1 && (n == 1 || mult) && (!comma || mult == '#') && (mult != '#' || n == 1 || comma);
+        if (mult == '+' && comma) ok = false;
+        sbuf_t b = {0};
+        for (int i = 0; ok && i < n; i++) {
+            char one[128];
+            if (t[i][0] == '/') { ok = false; break; }
+            if (!reg_term(alt, tl, t[i], c, one, sizeof one)) { ok = false; break; }
+            if (i) sb_puts(&b, mult == '#' ? ", " : " ");
+            sb_puts(&b, one);
+        }
+        if (ok) {
+            char *r = arena_strndup(a, b.p ? b.p : "", b.len);
+            sb_free(&b);
+            return r;
+        }
+        sb_free(&b);
+        if (!ae) break;
+        alt = ae + 1;
+    }
+    return NULL;
+}
+
+/* variável registrada já resolvida (var() substituído) no nó: tipada, ou o inicial/herdado se não casa */
+static const char *reg_resolve(sctx_t *S, const char *name, const char *v) {
+    const struct preg *pr = g_preg_sheet && g_preg_sheet->npreg ? preg_find(name, (int)strlen(name)) : NULL;
+    if (!pr || !pr->syntax || !v) return v;
+    const char *r = reg_value(pr, v, &S->c, &S->scratch);
+    return r;   /* NULL: inválido no cálculo; quem chama cai no herdado ou no inicial */
 }
