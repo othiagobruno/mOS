@@ -42,16 +42,21 @@ HT_TMP=$(cd "$OUT/host-tmp" && pwd)   # absoluto: alguns testes rodam com outro 
 # commit no build-libswift-real.sh no meio de um build fez a parte x86_64 ler metade de cada versão ("erro de
 # sintaxe") e sair stub. Na cópia, a raiz do repositório vem de MOS_RAIZ (não da pasta da cópia) e as chamadas
 # entre scripts vão para MOS_TOOLS, a própria cópia. Os .c e .h de tools/ continuam lidos do repositório.
-MOS_TOOLS="$OUT/tools-copia"
-rm -rf "$MOS_TOOLS.novo"
-cp -a "$ROOT/tools" "$MOS_TOOLS.novo"
-find "$MOS_TOOLS.novo" -type f \( -name '*.sh' -o -name '*.py' \) -print0 | xargs -0 perl -pi -e '
-    s{"\$\(dirname "\$0"\)/\.\."}{"\${MOS_RAIZ:-\$(dirname "\$0")/..}"}g;
-    s{os\.path\.dirname\(os\.path\.dirname\(os\.path\.abspath\(__file__\)\)\)}{(os.environ.get("MOS_RAIZ") or os.path.dirname(os.path.dirname(os.path.abspath(__file__))))}g;
-    s{\$\{?(?:ROOT|root)\}?/tools/([A-Za-z0-9_.-]+\.(?:sh|py))\b}{\$MOS_TOOLS/$1}g;
-'
-rm -rf "$MOS_TOOLS"
-mv "$MOS_TOOLS.novo" "$MOS_TOOLS"
+# MOS_TOOLS_COPIA=0 desliga a cópia: os scripts rodam direto do repositório, como antes.
+if [ "${MOS_TOOLS_COPIA:-1}" = 0 ]; then
+    MOS_TOOLS="$ROOT/tools"
+else
+    MOS_TOOLS="$OUT/tools-copia"
+    rm -rf "$MOS_TOOLS.novo"
+    cp -a "$ROOT/tools" "$MOS_TOOLS.novo"
+    find "$MOS_TOOLS.novo" -type f \( -name '*.sh' -o -name '*.py' \) -print0 | xargs -0 perl -pi -e '
+        s{"\$\(dirname "\$0"\)/\.\."}{"\${MOS_RAIZ:-\$(dirname "\$0")/..}"}g;
+        s{os\.path\.dirname\(os\.path\.dirname\(os\.path\.abspath\(__file__\)\)\)}{(os.environ.get("MOS_RAIZ") or os.path.dirname(os.path.dirname(os.path.abspath(__file__))))}g;
+        s{\$\{?(?:ROOT|root)\}?/tools/([A-Za-z0-9_.-]+\.(?:sh|py))\b}{\$MOS_TOOLS/$1}g;
+    '
+    rm -rf "$MOS_TOOLS"
+    mv "$MOS_TOOLS.novo" "$MOS_TOOLS"
+fi
 export MOS_RAIZ="$ROOT" MOS_TOOLS
 
 mkdir -p "$OUT"
