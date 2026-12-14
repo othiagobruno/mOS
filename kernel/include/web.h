@@ -105,7 +105,11 @@ void node_xml(node_t *n, sbuf_t *out);   /* serializa uma subárvore SVG como XM
 
 /* ============================================================ CSS */
 enum { U_NONE, U_PX, U_PCT, U_AUTO, U_FR, U_MINC, U_MAXC };   /* fr/min-content/max-content: só em trilhas de grid */
-typedef struct { float v; u8 u; float px; } len_t;   /* px: parte absoluta de um calc() com % (U_PCT: v% + px) */
+typedef struct { float v; u8 u; float px; u16 cx; } len_t;   /* px: parte absoluta de um calc() com % (U_PCT: v% + px);
+                                                               cx: expressão adiada (min/max/clamp com %), 1-based */
+float css_calc_resolve(u16 cx, float basis);
+int css_calc_spec(const char *in, int len, char *out, int cap);
+bool css_calc_text(const char *v, float fs, float rootfs, float vw, float vh, char *out, int cap);
 /* CSS Grid: trilha (mínimo e máximo), modelo de trilhas com um repeat() automático, e linha de posicionamento */
 typedef struct { len_t mn, mx; } gtrack_t;
 typedef struct { gtrack_t *t; short n, rep_at, rep_n; u8 rep_mode; } gtmpl_t;   /* rep_mode: 0 nenhum, 1 auto-fill, 2 auto-fit */

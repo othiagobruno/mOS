@@ -990,6 +990,12 @@ static bool style_find(const char *s, const char *prop, int *vs, int *ve, int *d
     return false;
 }
 
+static bool memmem_ci(const char *s, int n, const char *w) {
+    int wl = (int)strlen(w);
+    for (int i = 0; i + wl <= n; i++) if (!strncasecmp(s + i, w, (usize)wl)) return true;
+    return false;
+}
+
 static jsv style_get(node_t *n, const char *prop) {
     const char *s = node_attr(n, "style");
     int vs, ve, ds, de;
@@ -998,6 +1004,11 @@ static jsv style_get(node_t *n, const char *prop) {
     const char *imp = NULL;
     for (int i = vs; i + 9 < ve + 1; i++) if (s[i] == '!') { imp = s + i; break; }
     if (imp) { e = (int)(imp - s); while (e > vs && isspace((u8)s[e - 1])) e--; }
+    if (e - vs > 5 && memmem_ci(s + vs, e - vs, "calc(")) {   /* calc() simplificado, como o valor especificado do CSSOM */
+        char tb[1024];
+        int tl = css_calc_spec(s + vs, e - vs, tb, sizeof tb);
+        return jv_str(js_strn(tb, tl));
+    }
     return jv_str(js_strn(s + vs, e - vs));
 }
 
@@ -2511,7 +2522,10 @@ static jsv computed_cascade(js_page_t *p, node_t *n, const char *prop) {
         float px;
         bool unit = tl > 0 && tl < (int)sizeof t && isalpha((u8)s[tl - 1]) && (isdigit((u8)s[0]) || s[0] == '.' || s[0] == '-');
         if (unit) { memcpy(t, s, (usize)tl); t[tl] = 0; }
+        bool mathf = tl > 4 && tl < (int)sizeof t && (!strncasecmp(s, "calc(", 5) || !strncasecmp(s, "min(", 4) || !strncasecmp(s, "max(", 4) || !strncasecmp(s, "clamp(", 6));
+        if (mathf) { memcpy(t, s, (usize)tl); t[tl] = 0; }
         if (unit && css_len_px(t, fs, rfs, vw, vh, &px)) { fmt_px(t, sizeof t, px); sb_puts(&sb, t); }
+        else if (mathf && css_calc_text(t, fs, rfs, vw, vh, t, sizeof t)) sb_puts(&sb, t);
         else if (tl > 1 && (s[0] == '.' || (s[0] == '-' && s[1] == '.'))) {   /* .5 -> 0.5 (serialização de <number>) */
             if (s[0] == '-') { sb_puts(&sb, "-0"); sb_putn(&sb, s + 1, tl - 1); }
             else { sb_putc(&sb, '0'); sb_putn(&sb, s, tl); }

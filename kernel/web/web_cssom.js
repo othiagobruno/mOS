@@ -89,6 +89,7 @@
         name = name.toLowerCase();
         v = v.replace(/\s+/g, ' ');
         if (LEN_PROP.test(name)) v = v.replace(/(^|[\s,(])0(?=$|[\s,)])/g, '$10px');   /* comprimento 0 sem unidade: 0px, como o valor especificado do CSSOM */
+        if (N.calcSpec && /calc\(/i.test(v)) v = N.calcSpec(v);   /* calc() simplificado (CSS Values 4, 10.12) */
       }
       out.push([name, v, imp]);
     }

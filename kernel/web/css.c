@@ -1436,6 +1436,9 @@ typedef struct {
     float fs, rootfs, zoom;
     int vw, vh;
     arena_t *a;
+    float basis;     /* base das % quando conhecida (has_basis) */
+    bool has_basis;
+    bool defer;      /* saída: min/max/clamp com % que só o layout resolve */
 } lctx_t;
 
 #define BC_CURRENT 0x00000001u
@@ -1475,6 +1478,8 @@ static bool cv_expr(const char **pp, lctx_t *c, cval_t *o, int depth);
 static void cv_skip(const char **pp) { while (isspace(**pp)) (*pp)++; }
 
 static bool cv_func(const char **pp, lctx_t *c, cval_t *o, int depth, int kind) {
+    const char *fstart = *pp;
+    (void)fstart;
     /* kind 0 min, 1 max, 2 clamp; os argumentos têm que ser do mesmo tipo de resultado */
     cval_t a[8];
     int n = 0;
@@ -1490,8 +1495,9 @@ static bool cv_func(const char **pp, lctx_t *c, cval_t *o, int depth, int kind) 
     bool mixed = false;
     for (int i = 0; i < n; i++) if (a[i].has_pct) mixed = true;
     if (mixed) {
-        /* com %, só dá para comparar sem a largura do bloco: fica com o valor de referência (o do meio no clamp) */
+        /* com %, só dá para comparar com a base: o layout avalia a expressão guardada (cx); aqui fica a de referência */
         *o = a[kind == 2 ? 1 : 0];
+        c->defer = true;
         return true;
     }
     float r = a[kind == 2 ? 1 : 0].px + a[kind == 2 ? 1 : 0].num;
@@ -1531,7 +1537,10 @@ static bool cv_factor(const char **pp, lctx_t *c, cval_t *o, int depth) {
     u[n] = 0;
     *pp = p;
     if (!n) { o->num = v; o->has_num = true; return true; }
-    if (!strcmp(u, "%")) { o->pct = v; o->has_pct = true; return true; }
+    if (!strcmp(u, "%")) {
+        if (c->has_basis) { o->px = v * c->basis / 100.0f; o->has_len = true; return true; }
+        o->pct = v; o->has_pct = true; return true;
+    }
     len_t l;
     if (!unit_len(v, u, c, &l)) return false;
     o->px = l.v;
@@ -1578,10 +1587,74 @@ static bool cv_expr(const char **pp, lctx_t *c, cval_t *o, int depth) {
 }
 
 /* calc()/min()/max()/clamp() em s; false se não for uma dessas funções ou não fizer sentido */
+/* expressões adiadas: o texto com os comprimentos já em px (só ficam %, números e px), internado */
+static char **g_cx;
+static int g_ncx, g_ccx;
+static u16 cx_intern(const char *s, lctx_t *c) {
+    sbuf_t b = {0};
+    for (const char *p = s; *p;) {
+        bool start = (isdigit(*p) || (*p == '.' && isdigit(p[1])) || ((*p == '-' || *p == '+') && (isdigit(p[1]) || p[1] == '.'))) &&
+                     (p == s || !(isalnum(p[-1]) || p[-1] == '-' || p[-1] == '_'));
+        if (!start) { sb_putn(&b, p, 1); p++; continue; }
+        const char *q = p;
+        bool ok;
+        float v = parse_num(&q, &ok);
+        char u[8];
+        int n = 0;
+        const char *ue = q;
+        while ((isalpha(*ue) || *ue == '%') && n < 7) u[n++] = (char)tolower(*ue++);
+        u[n] = 0;
+        len_t L;
+        if (ok && n && strcmp(u, "%") && unit_len(v, u, c, &L) && L.u == U_PX) {
+            char nb[40];
+            snprintf(nb, sizeof nb, "%.4fpx", (double)L.v);
+            sb_puts(&b, nb);
+            p = ue;
+        } else { sb_putn(&b, p, (int)(ue - p)); p = ue; }
+    }
+    const char *t = b.p ? b.p : "";
+    for (int i = 0; i < g_ncx; i++) if (!strcmp(g_cx[i], t)) { sb_free(&b); return (u16)(i + 1); }
+    if (g_ncx >= 60000) { sb_free(&b); return 0; }
+    if (g_ncx == g_ccx) {
+        int nc = g_ccx ? g_ccx * 2 : 64;
+        char **nn = kmalloc(sizeof(char *) * (usize)nc);
+        if (!nn) { sb_free(&b); return 0; }
+        if (g_cx) { memcpy(nn, g_cx, sizeof(char *) * (usize)g_ncx); kfree(g_cx); }
+        g_cx = nn; g_ccx = nc;
+    }
+    usize l = strlen(t);
+    char *cp = kmalloc(l + 1);
+    if (!cp) { sb_free(&b); return 0; }
+    memcpy(cp, t, l + 1);
+    sb_free(&b);
+    g_cx[g_ncx++] = cp;
+    return (u16)g_ncx;
+}
+
+/* avalia a expressão adiada cx com a base das % (px já com o zoom aplicado) */
+float css_calc_resolve(u16 cx, float basis) {
+    if (!cx || cx > g_ncx) return 0;
+    lctx_t c = {0};
+    c.fs = 16; c.rootfs = 16; c.zoom = 1; c.basis = basis; c.has_basis = true;
+    const char *p = g_cx[cx - 1];
+    cval_t v;
+    if (!cv_factor(&p, &c, &v, 0)) return 0;
+    return v.px + v.pct * basis / 100.0f + (v.has_len ? 0 : v.num);
+}
+
 static bool parse_calc(const char *s, lctx_t *c, len_t *out, bool allow_neg) {
     const char *p = s;
     cval_t v;
-    if (!cv_factor(&p, c, &v, 0)) return false;
+    out->cx = 0;
+    bool sdef = c->defer;
+    c->defer = false;
+    if (!cv_factor(&p, c, &v, 0)) { c->defer = sdef; return false; }
+    bool dfr = c->defer;
+    c->defer = sdef;
+    if (dfr && !c->has_basis) {
+        u16 id = cx_intern(s, c);
+        if (id) { out->u = U_PCT; out->v = v.has_pct ? v.pct : 0; out->px = v.has_pct ? v.px : v.px; out->cx = id; return true; }
+    }
     if (v.has_num && (v.has_len || v.has_pct) && v.num != 0) return false;   /* 10px + 2: tipos misturados */
     if (v.has_pct && (v.pct != 0 || !v.has_len)) { out->u = U_PCT; out->v = v.pct; out->px = v.px; return true; }
     out->u = U_PX;
@@ -1594,6 +1667,7 @@ static bool parse_calc(const char *s, lctx_t *c, len_t *out, bool allow_neg) {
 static bool parse_len(const char *s, lctx_t *c, len_t *out, bool allow_neg) {
     while (isspace(*s)) s++;
     out->px = 0;
+    out->cx = 0;
     if (!strncasecmp(s, "auto", 4)) { out->u = U_AUTO; out->v = 0; return true; }
     if (!strncasecmp(s, "none", 4)) { out->u = U_NONE; out->v = 0; return true; }
     if (!strncasecmp(s, "calc(", 5) || !strncasecmp(s, "min(", 4) || !strncasecmp(s, "max(", 4) || !strncasecmp(s, "clamp(", 6))
@@ -1676,8 +1750,10 @@ static bool set_font_size(style_t *st, const char *v, lctx_t *c, float parent_fs
     return true;
 }
 
+static bool calc_num_of(const char *v, lctx_t *c, float *num, bool *is_num);
 static void set_lh(style_t *st, const char *v, lctx_t *c) {
     if (!strcasecmp(v, "normal")) { st->lh_mode = 0; return; }
+    { float r; bool isn; if (calc_num_of(v, c, &r, &isn)) { if (r < 0) return; if (isn) { st->lh_mode = 1; st->lh = r; } else { st->lh_mode = 2; st->lh = r; } return; } }
     const char *p = v;
     bool ok;
     float x = parse_num(&p, &ok);
@@ -2734,7 +2810,7 @@ static void apply_decl(style_t *st, const style_t *ps, int prop, const char *v, 
     }
     case P_TRANSFORM: case P_TRANSLATE: transform_decl(st, v, c, prop == P_TRANSLATE); break;
     case P_BACKDROP_FILTER: filter_decl(st, v, c); break;
-    case P_OPACITY: { const char *p = v; bool ok; float o = parse_num(&p, &ok); x->opacity0 = ok && o < 0.05f; break; }
+    case P_OPACITY: { const char *p = v; bool ok, isn; float o = parse_num(&p, &ok); if (!ok && calc_num_of(v, c, &o, &isn)) ok = isn; x->opacity0 = ok && o < 0.05f; break; }
     case P_FLOAT:
         x->flt = !strcasecmp(v, "left") || !strcasecmp(v, "inline-start") ? 1 : !strcasecmp(v, "right") || !strcasecmp(v, "inline-end") ? 2 : 0;
         break;
@@ -4130,6 +4206,40 @@ int css_cascaded(node_t *n, sheet_t *author, const char *name, char *out, int ca
 }
 
 /* comprimento simples (número + unidade absoluta ou relativa à fonte/janela) em px; false se não é um */
+/* função matemática sem %: número puro (is_num) ou comprimento em px; false se não é uma ou tem % */
+static bool calc_num_of(const char *v, lctx_t *c, float *num, bool *is_num) {
+    while (isspace(*v)) v++;
+    if (strncasecmp(v, "calc(", 5) && strncasecmp(v, "min(", 4) && strncasecmp(v, "max(", 4) && strncasecmp(v, "clamp(", 6)) return false;
+    const char *p = v;
+    cval_t r;
+    bool sd = c->defer;
+    c->defer = false;
+    bool ok = cv_factor(&p, c, &r, 0) && !c->defer;
+    c->defer = sd;
+    while (isspace(*p)) p++;
+    if (!ok || *p || r.has_pct || (r.has_len && r.has_num && r.num != 0)) return false;
+    *is_num = !r.has_len;
+    *num = r.has_len ? r.px : r.num;
+    return true;
+}
+
+/* texto de getComputedStyle para uma função matemática: número ou px; false se fica como está */
+bool css_calc_text(const char *v, float fs, float rootfs, float vw, float vh, char *out, int cap) {
+    lctx_t c = {0};
+    c.fs = fs; c.rootfs = rootfs; c.zoom = 1; c.vw = (int)vw; c.vh = (int)vh;
+    float r;
+    bool isn;
+    if (!calc_num_of(v, &c, &r, &isn)) return false;
+    char nb[40];
+    snprintf(nb, sizeof nb, "%.3f", (double)r);
+    int l = (int)strlen(nb);
+    while (l > 0 && nb[l - 1] == '0') nb[--l] = 0;
+    if (l > 0 && nb[l - 1] == '.') nb[--l] = 0;
+    if (!strcmp(nb, "-0")) strcpy(nb, "0");
+    snprintf(out, (usize)cap, isn ? "%s" : "%spx", nb);
+    return true;
+}
+
 bool css_len_px(const char *v, float fs, float rootfs, float vw, float vh, float *px) {
     lctx_t c = {0};
     c.fs = fs; c.rootfs = rootfs; c.zoom = 1; c.vw = (int)vw; c.vh = (int)vh;
@@ -4962,4 +5072,162 @@ static const char *reg_resolve(sctx_t *S, const char *name, const char *v) {
     if (!pr || !pr->syntax || !v) return v;
     const char *r = reg_value(pr, v, &S->c, &S->scratch);
     return r;   /* NULL: inválido no cálculo; quem chama cai no herdado ou no inicial */
+}
+
+/* ============================================================ calc() especificado (CSS Values 4, 10.10 e 10.12)
+ * Para o valor que o CSSOM devolve: unidades absolutas em px, as relativas ficam; termos semelhantes juntos;
+ * ordem número, %, e as unidades em ordem alfabética. Sem var()/env() e com min/max/clamp só quando resolvem. */
+typedef struct { char u[8][8]; double v[8]; int n; } smap_t;
+static bool sp_sum(const char **pp, smap_t *o, int d);
+static bool sm_add(smap_t *m, const char *u, double v) {
+    for (int i = 0; i < m->n; i++) if (!strcmp(m->u[i], u)) { m->v[i] += v; return true; }
+    if (m->n >= 8) return false;
+    snprintf(m->u[m->n], 8, "%s", u);
+    m->v[m->n++] = v;
+    return true;
+}
+static bool sm_isnum(const smap_t *m) { return m->n == 1 && !m->u[0][0]; }
+static bool sp_atom(const char **pp, smap_t *o, int d) {
+    const char *p = *pp;
+    memset(o, 0, sizeof *o);
+    while (isspace(*p)) p++;
+    if (d > 16) return false;
+    if (*p == '(' || !strncasecmp(p, "calc(", 5)) {
+        p += *p == '(' ? 1 : 5;
+        if (!sp_sum(&p, o, d + 1)) return false;
+        while (isspace(*p)) p++;
+        if (*p != ')') return false;
+        *pp = p + 1;
+        return true;
+    }
+    int fk = !strncasecmp(p, "min(", 4) ? 0 : !strncasecmp(p, "max(", 4) ? 1 : !strncasecmp(p, "clamp(", 6) ? 2 : -1;
+    if (fk >= 0) {
+        p += fk == 2 ? 6 : 4;
+        smap_t a[8];
+        int n = 0;
+        for (;;) {
+            if (n >= 8 || !sp_sum(&p, &a[n], d + 1)) return false;
+            n++;
+            while (isspace(*p)) p++;
+            if (*p == ',') { p++; continue; }
+            if (*p == ')') { p++; break; }
+            return false;
+        }
+        if (fk == 2 && n != 3) return false;
+        for (int i = 0; i < n; i++) if (a[i].n != 1 || strcmp(a[i].u[0], a[0].u[0])) return false;
+        double v = a[fk == 2 ? 1 : 0].v[0];
+        if (fk == 0) for (int i = 1; i < n; i++) v = MIN(v, a[i].v[0]);
+        else if (fk == 1) for (int i = 1; i < n; i++) v = MAX(v, a[i].v[0]);
+        else v = MAX(a[0].v[0], MIN(v, a[2].v[0]));
+        *o = a[0];
+        o->v[0] = v;
+        *pp = p;
+        return true;
+    }
+    bool ok;
+    const char *s0 = p;
+    float v = parse_num(&p, &ok);
+    if (!ok || p == s0) return false;
+    char u[8];
+    int k = 0;
+    while ((isalpha(*p) || *p == '%') && k < 7) u[k++] = (char)tolower(*p++);
+    if (isalpha(*p)) return false;
+    u[k] = 0;
+    double f = 1;
+    if (!strcmp(u, "in")) f = 96; else if (!strcmp(u, "cm")) f = 96 / 2.54; else if (!strcmp(u, "mm")) f = 9.6 / 2.54;
+    else if (!strcmp(u, "q")) f = 2.4 / 2.54; else if (!strcmp(u, "pt")) f = 4.0 / 3.0; else if (!strcmp(u, "pc")) f = 16;
+    if (f != 1 || !strcmp(u, "px")) { strcpy(u, "px"); }
+    else if (!strcmp(u, "ms")) { strcpy(u, "s"); f = 0.001; }
+    else if (!strcmp(u, "turn")) { strcpy(u, "deg"); f = 360; } else if (!strcmp(u, "grad")) { strcpy(u, "deg"); f = 0.9; }
+    else if (!strcmp(u, "rad")) { strcpy(u, "deg"); f = 180 / 3.14159265358979; }
+    o->n = 1;
+    snprintf(o->u[0], 8, "%s", u);
+    o->v[0] = v * f;
+    *pp = p;
+    return true;
+}
+static bool sp_prod(const char **pp, smap_t *o, int d) {
+    if (!sp_atom(pp, o, d)) return false;
+    for (;;) {
+        const char *p = *pp;
+        while (isspace(*p)) p++;
+        if (*p != '*' && *p != '/') return true;
+        char op = *p++;
+        smap_t b;
+        if (!sp_atom(&p, &b, d)) return false;
+        *pp = p;
+        double k;
+        if (op == '/') { if (!sm_isnum(&b) || b.v[0] == 0) return false; k = 1 / b.v[0]; }
+        else if (sm_isnum(&b)) k = b.v[0];
+        else if (sm_isnum(o)) { k = o->v[0]; *o = b; }
+        else return false;
+        for (int i = 0; i < o->n; i++) o->v[i] *= k;
+    }
+}
+static bool sp_sum(const char **pp, smap_t *o, int d) {
+    if (!sp_prod(pp, o, d)) return false;
+    for (;;) {
+        const char *p = *pp;
+        while (isspace(*p)) p++;
+        if ((*p != '+' && *p != '-') || !isspace(p[1])) return true;
+        double sg = *p == '-' ? -1 : 1;
+        p++;
+        smap_t b;
+        if (!sp_prod(&p, &b, d)) return false;
+        *pp = p;
+        for (int i = 0; i < b.n; i++) if (!sm_add(o, b.u[i], sg * b.v[i])) return false;
+    }
+}
+static int sm_rank(const char *u) { return !u[0] ? 0 : !strcmp(u, "%") ? 1 : 2; }
+/* reescreve cada calc() de [in, in+len) em out; devolve o tamanho */
+int css_calc_spec(const char *in, int len, char *out, int cap) {
+    sbuf_t b = {0};
+    int i = 0;
+    while (i < len) {
+        if ((i == 0 || !(isalnum((u8)in[i - 1]) || in[i - 1] == '-')) && len - i > 5 && !strncasecmp(in + i, "calc(", 5)) {
+            int lvl = 0, j = i + 4;
+            for (; j < len; j++) { if (in[j] == '(') lvl++; else if (in[j] == ')' && --lvl == 0) break; }
+            if (j < len) {
+                char tmp[512];
+                int tl = j + 1 - i;
+                if (tl < (int)sizeof tmp) {
+                    memcpy(tmp, in + i, (usize)tl);
+                    tmp[tl] = 0;
+                    const char *q = tmp;
+                    smap_t m;
+                    if (sp_atom(&q, &m, 0) && !*q && m.n > 0) {
+                        /* ordena: número, %, dimensões por unidade */
+                        for (int a = 1; a < m.n; a++)
+                            for (int c2 = a; c2 > 0; c2--) {
+                                int r1 = sm_rank(m.u[c2 - 1]), r2 = sm_rank(m.u[c2]);
+                                if (r1 < r2 || (r1 == r2 && strcmp(m.u[c2 - 1], m.u[c2]) <= 0)) break;
+                                char tu[8]; double tv = m.v[c2];
+                                memcpy(tu, m.u[c2], 8); memcpy(m.u[c2], m.u[c2 - 1], 8); memcpy(m.u[c2 - 1], tu, 8);
+                                m.v[c2] = m.v[c2 - 1]; m.v[c2 - 1] = tv;
+                            }
+                        sb_puts(&b, "calc(");
+                        for (int a = 0; a < m.n; a++) {
+                            char nb[40];
+                            double v = m.v[a];
+                            if (a) { sb_puts(&b, v < 0 ? " - " : " + "); if (v < 0) v = -v; }
+                            num_str(nb, sizeof nb, v, 6);
+                            sb_puts(&b, nb);
+                            sb_puts(&b, m.u[a]);
+                        }
+                        sb_putc(&b, ')');
+                        i = j + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        sb_putn(&b, in + i, 1);
+        i++;
+    }
+    int n = (int)b.len;
+    if (n >= cap) n = cap - 1;
+    if (n > 0) memcpy(out, b.p, (usize)n);
+    out[n < 0 ? 0 : n] = 0;
+    sb_free(&b);
+    return n;
 }

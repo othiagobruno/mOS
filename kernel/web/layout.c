@@ -24,7 +24,7 @@ typedef struct {
 
 static int rl(len_t l, int cw) {
     if (l.u == U_PX) return (int)(l.v + (l.v >= 0 ? 0.5f : -0.5f));
-    if (l.u == U_PCT) { float r = l.v * cw / 100.0f + l.px; return (int)(r + (r >= 0 ? 0.5f : -0.5f)); }
+    if (l.u == U_PCT) { float r = l.cx ? css_calc_resolve(l.cx, (float)cw) : l.v * cw / 100.0f + l.px; return (int)(r + (r >= 0 ? 0.5f : -0.5f)); }
     return 0;
 }
 static int pxo(len_t l) { return l.u == U_PX ? (int)(l.v + 0.5f) : 0; }
@@ -2184,7 +2184,7 @@ typedef struct { box_t *b; int r0, r1, c0, c1; int h, mt, mb, ml, mr; } gitem_t;
 
 static int g_def(len_t l, int avail) {
     if (l.u == U_PX) return (int)l.v;
-    if (l.u == U_PCT) return avail >= 0 ? (int)(l.v * avail / 100.0f + l.px) : -1;
+    if (l.u == U_PCT) return avail >= 0 ? (int)(l.cx ? css_calc_resolve(l.cx, (float)avail) : l.v * avail / 100.0f + l.px) : -1;
     return -1;
 }
 

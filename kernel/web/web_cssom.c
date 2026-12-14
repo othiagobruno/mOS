@@ -115,6 +115,17 @@ NATIVE(n_hash) {
     return jv_num((double)h);
 }
 
+/* N.calcSpec(valor): calc() simplificado como valor especificado (CSS Values 4, 10.12) */
+NATIVE(n_calcspec) {
+    UNUSED_ARGS;
+    jsstr *s = js_tostr(ARG(0));
+    if (!s) return JS_EXC;
+    if (s->len > 1000) return jv_str(s);
+    char b[1024];
+    int l = css_calc_spec(s->d, (int)s->len, b, sizeof b);
+    return jv_str(js_strn(b, l));
+}
+
 NATIVE(n_set) {
     UNUSED_ARGS;
     struct js_page *pg = NULL;
@@ -232,6 +243,7 @@ static jsv bundle(void) {
     js_defnative(nat, "setText", n_set, 2, 0);
     js_defnative(nat, "split", n_split, 1, 0);
     js_defnative(nat, "hashOf", n_hash, 1, 0);
+    js_defnative(nat, "calcSpec", n_calcspec, 1, 0);
     jsv a[2] = { jv_obj(g), jv_obj(nat) };
     jsv b = js_call(fn, JS_UNDEF, 2, a);
     if (b == JS_EXC) return JS_EXC;
