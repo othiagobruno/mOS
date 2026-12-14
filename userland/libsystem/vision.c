@@ -948,6 +948,26 @@ static pt_t ob_tl(id s, SEL c) { (void)c; return OB(s)->tl; }
 static pt_t ob_tr(id s, SEL c) { (void)c; return OB(s)->tr; }
 static pt_t ob_br(id s, SEL c) { (void)c; return OB(s)->br; }
 static pt_t ob_bl(id s, SEL c) { (void)c; return OB(s)->bl; }
+/* +observationWithBoundingBox:, +observationWithRequestRevision:boundingBox: e
+ * +rectangleObservationWithRequestRevision:topLeft:bottomLeft:bottomRight:topRight: (API pública do Vision: observações
+ * criadas pelo próprio app, por exemplo a entrada do VNTrackObjectRequest / VNTrackRectangleRequest) */
+static id ob_with_box(id k, SEL c, rc_t box) { (void)c; return obs_new((cx_class_t *)k, box); }
+static id ob_with_rev_box(id k, SEL c, u64 rev, rc_t box) { (void)rev; return ob_with_box(k, c, box); }
+static id ro_with_points(id k, SEL c, u64 rev, pt_t tl, pt_t bl, pt_t br, pt_t tr) {
+    (void)c; (void)rev;
+    double x0 = tl.x, x1 = tl.x, y0 = tl.y, y1 = tl.y;
+    const pt_t q[3] = {bl, br, tr};
+    for (int i = 0; i < 3; i++) {
+        if (q[i].x < x0) x0 = q[i].x;
+        if (q[i].x > x1) x1 = q[i].x;
+        if (q[i].y < y0) y0 = q[i].y;
+        if (q[i].y > y1) y1 = q[i].y;
+    }
+    rc_t box = {x0, y0, x1 - x0, y1 - y0};
+    id o = obs_new((cx_class_t *)k, box);
+    OB(o)->tl = tl; OB(o)->bl = bl; OB(o)->br = br; OB(o)->tr = tr;
+    return o;
+}
 static id ob_payload(id s, SEL c) { (void)c; return OB(s)->payload; }
 static id ob_symbology(id s, SEL c) { (void)c; return OB(s)->symbology; }
 static id ob_nil(id s, SEL c) { (void)s; (void)c; return 0; }
@@ -1260,9 +1280,12 @@ void cx_vision_init(void) {
     A(&VNObservation_c, "confidence", ob_conf); A(&VNObservation_c, "uuid", ob_uuid); A(&VNObservation_c, "timeRange", ob_time);
     K(&VNDetectedObjectObservation_c, &VNDetectedObjectObservation_m, "VNDetectedObjectObservation", &VNObservation_c, 0);
     A(&VNDetectedObjectObservation_c, "boundingBox", ob_box);
+    AC(&VNDetectedObjectObservation_c, "observationWithBoundingBox:", ob_with_box);
+    AC(&VNDetectedObjectObservation_c, "observationWithRequestRevision:boundingBox:", ob_with_rev_box);
     K(&VNRectangleObservation_c, &VNRectangleObservation_m, "VNRectangleObservation", &VNDetectedObjectObservation_c, 0);
     cx_class_t *ro = &VNRectangleObservation_c;
     A(ro, "topLeft", ob_tl); A(ro, "topRight", ob_tr); A(ro, "bottomRight", ob_br); A(ro, "bottomLeft", ob_bl);
+    AC(ro, "rectangleObservationWithRequestRevision:topLeft:bottomLeft:bottomRight:topRight:", ro_with_points);
     K(&VNBarcodeObservation_c, &VNBarcodeObservation_m, "VNBarcodeObservation", ro, 0);
     A(&VNBarcodeObservation_c, "payloadStringValue", ob_payload); A(&VNBarcodeObservation_c, "symbology", ob_symbology);
     A(&VNBarcodeObservation_c, "barcodeDescriptor", ob_nil); A(&VNBarcodeObservation_c, "payloadData", ob_nil);

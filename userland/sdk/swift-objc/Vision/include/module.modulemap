@@ -1,0 +1,4 @@
+module Vision [system] [extern_c] {
+    header "Vision_mos.h"
+    export *
+}
