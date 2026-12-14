@@ -499,6 +499,9 @@ void cx_coredata_init(void) {
     cx_add_method(&NSPersistentStoreCoordinator_c, "addPersistentStoreWithType:configuration:URL:options:error:", (void *)coord_add);
     cx_add_method(&NSPersistentStoreCoordinator_c, "managedObjectModel", (void *)coord_model);
     cx_add_method(&NSPersistentStoreCoordinator_c, "persistentStores", (void *)coord_stores);
+    /* macOS 10.10+: a fila do coordenador; aqui o bloco roda na hora, como o performBlock* do contexto */
+    cx_add_method(&NSPersistentStoreCoordinator_c, "performBlockAndWait:", (void *)ctx_block_wait);
+    cx_add_method(&NSPersistentStoreCoordinator_c, "performBlock:", (void *)ctx_block);
     cx_add_method(&NSManagedObjectContext_c, "init", (void *)ctx_init);
     cx_add_method(&NSManagedObjectContext_c, "initWithConcurrencyType:", (void *)ctx_init_type);
     cx_add_method(&NSManagedObjectContext_c, "setPersistentStoreCoordinator:", (void *)ctx_set_coord);

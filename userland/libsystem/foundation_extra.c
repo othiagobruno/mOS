@@ -692,7 +692,103 @@ static void ma_sort_desc(id self, SEL c, id descs) {
     MSG(void, self, "setArray:", s);
 }
 /* classes que sobem depois do cx_foundation_extra_init (nsurl.c, foundation_more.c): chamado por cx_foundation_gaps */
+/* ---- lacunas gerais do Foundation achadas pelos apps Swift/Catalyst (o comportamento do macOS, para todos) */
+void *class_getInstanceMethod(cx_class_t *c, SEL s);
+const char *method_getTypeEncoding(void *m);
+void objc_setAssociatedObject(id obj, const void *key, id value, u64 policy);
+id objc_getAssociatedObject(id obj, const void *key);
+static id lx_data_empty(id cls, SEL c) { (void)c; return MSG(id, cls, "dataWithBytes:length:", (const void *)"", (u64)0); }
+static id lx_data_b64(id self, SEL c, id data, u64 opt) {
+    (void)c;
+    id s = data ? MSG(id, MSG0(id, cx_class_named("NSString"), "alloc"), "initWithData:encoding:", data, (u64)4) : 0;
+    id r = s ? MSG(id, self, "initWithBase64EncodedString:options:", s, opt) : 0;
+    if (s) objc_release(s);
+    return r;
+}
+static void lx_set_array(id self, SEL c, id other) {
+    (void)c;
+    if (other == self) return;
+    id keep = other ? objc_retain(other) : 0;
+    MSG0(void, self, "removeAllObjects");
+    if (keep) { MSG(void, self, "addObjectsFromArray:", keep); objc_release(keep); }
+}
+/* o setter do subscript que o Swift usa no NSMutableDictionary: nil remove a chave */
+static void lx_dict_subscript(id self, SEL c, id obj, id key) {
+    (void)c;
+    if (!key) return;
+    if (obj) MSG(void, self, "setObject:forKey:", obj, key); else MSG(void, self, "removeObjectForKey:", key);
+}
+static id lx_pa_weak(id cls, SEL c) { (void)c; return MSG0(id, cls, "strongObjectsPointerArray"); }
+static id lx_pa_init_opts(id self, SEL c, u64 opt) { (void)c; (void)opt; return self; }
+/* domínios voláteis de NSUserDefaults: guardados no próprio objeto, nunca no disco */
+static char lx_vol_key;
+static id lx_vol_dict(id self) {
+    id d = objc_getAssociatedObject(self, &lx_vol_key);
+    if (!d) { d = MSG0(id, cx_class_named("NSMutableDictionary"), "dictionary"); objc_setAssociatedObject(self, &lx_vol_key, d, 1); }
+    return d;
+}
+static id lx_vol_get(id self, SEL c, id name) {
+    (void)c;
+    id d = name ? MSG(id, lx_vol_dict(self), "objectForKey:", name) : 0;
+    return d ? d : MSG0(id, cx_class_named("NSDictionary"), "dictionary");
+}
+static void lx_vol_set(id self, SEL c, id dom, id name) { (void)c; if (name && dom) MSG(void, lx_vol_dict(self), "setObject:forKey:", MSG0(id, dom, "copy"), name); }
+static void lx_vol_del(id self, SEL c, id name) { (void)c; if (name) MSG(void, lx_vol_dict(self), "removeObjectForKey:", name); }
+static id lx_vol_names(id self, SEL c) { (void)c; return MSG0(id, lx_vol_dict(self), "allKeys"); }
+/* -[NSURL pathComponents]: os componentes do caminho ("/" primeiro, como no macOS) */
+static id lx_url_comps(id self, SEL c) {
+    (void)c;
+    id p = MSG0(id, self, "path");
+    if (!p || !MSG0(u64, p, "length")) return 0;
+    return MSG0(id, p, "pathComponents");
+}
+/* +[NSKeyedArchiver setClassName:forClass:] e companhia: a tabela global de nomes do arquivador */
+static id lx_arch_names;
+static void lx_arch_set(id cls, SEL c, id name, id k) {
+    (void)cls; (void)c;
+    if (!k) return;
+    if (!lx_arch_names) lx_arch_names = objc_retain(MSG0(id, cx_class_named("NSMutableDictionary"), "dictionary"));
+    id key = MSG0(id, k, "description");
+    if (name) MSG(void, lx_arch_names, "setObject:forKey:", name, key); else MSG(void, lx_arch_names, "removeObjectForKey:", key);
+}
+static id lx_arch_get(id cls, SEL c, id k) { (void)cls; (void)c; return k && lx_arch_names ? MSG(id, lx_arch_names, "objectForKey:", MSG0(id, k, "description")) : 0; }
+/* +instanceMethodSignatureForSelector: a assinatura a partir dos tipos do método de instância */
+static id lx_inst_sig(id cls, SEL c, SEL sel) {
+    (void)c;
+    void *m = sel ? class_getInstanceMethod((cx_class_t *)cls, sel) : 0;
+    const char *t = m ? method_getTypeEncoding(m) : 0;
+    return t ? MSG(id, cx_class_named("NSMethodSignature"), "signatureWithObjCTypes:", t) : 0;
+}
+/* +version / +setVersion: (class_getVersion): 0 até alguém mudar */
+static char lx_ver_key;
+static i64 lx_version(id cls, SEL c) { (void)c; id n = objc_getAssociatedObject(cls, &lx_ver_key); return n ? MSG0(i64, n, "longLongValue") : 0; }
+static void lx_set_version(id cls, SEL c, i64 v) { (void)c; objc_setAssociatedObject(cls, &lx_ver_key, MSG(id, cx_class_named("NSNumber"), "numberWithLongLong:", v), 1); }
+static void foundation_lacunas_init(void) {
+    cx_class_t *k;
+    if ((k = cx_class_named("NSData"))) { cx_add_cmethod(k, "data", (void *)lx_data_empty); cx_add_method(k, "initWithBase64EncodedData:options:", (void *)lx_data_b64); }
+    if ((k = cx_class_named("NSMutableArray"))) cx_add_method(k, "setArray:", (void *)lx_set_array);
+    if ((k = cx_class_named("NSMutableDictionary"))) cx_add_method(k, "__swift_setObject:forKeyedSubscript:", (void *)lx_dict_subscript);
+    if ((k = cx_class_named("NSPointerArray"))) {
+        cx_add_cmethod(k, "weakObjectsPointerArray", (void *)lx_pa_weak);
+        cx_add_cmethod(k, "pointerArrayWithOptions:", (void *)lx_pa_weak);
+        cx_add_method(k, "initWithOptions:", (void *)lx_pa_init_opts);
+    }
+    if ((k = cx_class_named("NSUserDefaults"))) {
+        cx_add_method(k, "volatileDomainForName:", (void *)lx_vol_get); cx_add_method(k, "setVolatileDomain:forName:", (void *)lx_vol_set);
+        cx_add_method(k, "removeVolatileDomainForName:", (void *)lx_vol_del); cx_add_method(k, "volatileDomainNames", (void *)lx_vol_names);
+    }
+    if ((k = cx_class_named("NSURL"))) cx_add_method(k, "pathComponents", (void *)lx_url_comps);
+    if ((k = cx_class_named("NSKeyedArchiver"))) {
+        cx_add_cmethod(k, "setClassName:forClass:", (void *)lx_arch_set); cx_add_cmethod(k, "classNameForClass:", (void *)lx_arch_get);
+    }
+    if ((k = cx_class_named("NSObject"))) {
+        cx_add_cmethod(k, "instanceMethodSignatureForSelector:", (void *)lx_inst_sig);
+        cx_add_cmethod(k, "version", (void *)lx_version); cx_add_cmethod(k, "setVersion:", (void *)lx_set_version);
+    }
+}
+
 void cx_foundation_extra_late(void) {
+    foundation_lacunas_init();
     cx_class_t *ku = cx_class_named("NSKeyedUnarchiver"), *s = cx_class_named("NSString");
     { cx_class_t *nn = cx_class_named("NSNumber"), *aa = cx_class_named("NSArray"), *ma = cx_class_named("NSMutableArray");
       if (nn) { cx_add_method(nn, "unsignedLongLongValue", (void *)n_ull); cx_add_method(nn, "unsignedLongValue", (void *)n_ull);

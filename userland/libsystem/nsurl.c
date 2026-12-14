@@ -35,6 +35,11 @@ static id url_make(id path, BOOL file, id string) {
 
 static id u_file_path(id cls, SEL c, id path) { (void)cls; (void)c; return path ? objc_autorelease(url_make(path, YES, 0)) : 0; }
 static id u_file_path_dir(id cls, SEL c, id path, BOOL dir) { (void)dir; return u_file_path(cls, c, path); }
+/* +fileURLWithPathComponents: os componentes juntados como no +[NSString pathWithComponents:]; nil sem componentes */
+static id u_file_path_comps(id cls, SEL c, id comps) {
+    if (!comps || !MSG0(u64, comps, "count")) return 0;
+    return u_file_path(cls, c, MSG(id, (id)cx_class_named("NSString"), "pathWithComponents:", comps));
+}
 static id u_with_string(id cls, SEL c, id s) {
     (void)cls; (void)c;
     if (!s) return 0;
@@ -605,6 +610,7 @@ void cx_darwin_init(void) {
     cx_define_class(&NSURL_c, &NSURL_m, "NSURL", cx_class_named("NSObject"), sizeof(nsurl_t) - 8);
     cx_add_cmethod(&NSURL_c, "fileURLWithPath:", (void *)u_file_path);
     cx_add_cmethod(&NSURL_c, "fileURLWithPath:isDirectory:", (void *)u_file_path_dir);
+    cx_add_cmethod(&NSURL_c, "fileURLWithPathComponents:", (void *)u_file_path_comps);
     cx_add_cmethod(&NSURL_c, "URLWithString:", (void *)u_with_string);
     cx_add_method(&NSURL_c, "path", (void *)u_path);
     cx_add_method(&NSURL_c, "isFileURL", (void *)u_is_file);

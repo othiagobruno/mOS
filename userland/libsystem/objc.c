@@ -117,14 +117,32 @@ static void add_meth(cx_rw_t *rw, SEL sel, IMP imp, const char *types) {
     rw->nm++;
 }
 
+typedef struct { SEL sel; IMP imp; } cache_ent_t;
+static volatile int cache_trava;
+static inline void cache_pausa(void) {
+#if defined(__x86_64__)
+    __builtin_ia32_pause();
+#elif defined(__aarch64__)
+    __asm__ volatile("yield");
+#endif
+}
+static void cache_lock(void) { while (__atomic_exchange_n(&cache_trava, 1, __ATOMIC_ACQUIRE)) while (__atomic_load_n(&cache_trava, __ATOMIC_RELAXED)) cache_pausa(); }
+static void cache_unlock(void) { __atomic_store_n(&cache_trava, 0, __ATOMIC_RELEASE); }
+static inline u32 cache_mask_of(const cache_ent_t *t) { return (u32)(u64)t[-1].sel; }
 static void flush_caches(void) {
+    cache_lock();
     for (u32 i = 0; i < nclasses; i++) {
         cx_class_t *cls[2] = {all_classes[i], all_classes[i]->isa};
         for (int k = 0; k < 2; k++) {
             cx_rw_t *rw = rw_of(cls[k]);
-            if (rw && rw->cache) { memset(rw->cache, 0, (rw->cache_mask + 1) * sizeof *rw->cache); rw->cache_used = 0; }
+            if (rw && rw->cache) {   /* só os seletores: quem já leu um par segue com um IMP válido */
+                cache_ent_t *t = (cache_ent_t *)rw->cache;
+                for (u32 j = 0, m = cache_mask_of(t); j <= m; j++) __atomic_store_n(&t[j].sel, (SEL)0, __ATOMIC_RELAXED);
+                rw->cache_used = 0;
+            }
         }
     }
+    cache_unlock();
 }
 
 static void load_methods(cx_rw_t *rw, const u8 *ml) {
@@ -270,10 +288,14 @@ static void push_ptr(void ***arr, u32 *n, u32 *cap, void *p) {
     if (*n == *cap) { *cap = *cap ? *cap * 2 : 64; *arr = realloc(*arr, *cap * sizeof **arr); }
     (*arr)[(*n)++] = p;
 }
-static void attach_lazy_cats(cx_class_t *c) {
+static void attach_category_to(const u8 *cat, cx_class_t *c);
+/* categorias à espera da classe `was` (o endereço estático da classe Swift) vão para c: a mesma classe ou a metadata que
+ * o runtime Swift recolocou noutro endereço (superclasse resiliente) */
+static void attach_lazy_cats_from(cx_class_t *c, cx_class_t *was) {
     for (u32 i = 0; i < nlazy_cats; i++)
-        if (lazy_cats[i] && *(cx_class_t *const *)(lazy_cats[i] + 8) == c) { const u8 *cat = lazy_cats[i]; lazy_cats[i] = 0; attach_category(cat); }
+        if (lazy_cats[i] && *(cx_class_t *const *)(lazy_cats[i] + 8) == was) { const u8 *cat = lazy_cats[i]; lazy_cats[i] = 0; attach_category_to(cat, c); }
 }
+static void attach_lazy_cats(cx_class_t *c) { attach_lazy_cats_from(c, c); }
 static void realize(cx_class_t *c) {
     if (!c || rw_of(c)) return;
     if (needs_swift_init(c) && nswift_init_busy < 16) {
@@ -359,27 +381,42 @@ static IMP find_method(cx_class_t *c, SEL sel) {
     return 0;
 }
 
+/* cache de métodos lido sem trava por todas as threads (objc_msgSend): a tabela é uma alocação só, com a máscara
+ * na entrada [-1], e é publicada inteira (store release) — o leitor usa a máscara da tabela que leu, nunca uma
+ * tabela já liberada (a velha fica: no máximo dobra a memória do cache) nem um seletor sem o IMP (o IMP é gravado
+ * antes). Escritores (cache_put, flush) se revezam numa trava de giro. Antes, com o Swift Concurrency e o GCD em
+ * várias threads, o leitor via o seletor com IMP 0 ("ainda não implementado" falso) ou caía no vetor liberado. */
 static void cache_put(cx_rw_t *rw, SEL sel, IMP imp) {
-    if (!rw->cache || (rw->cache_used + 1) * 4 > (rw->cache_mask + 1) * 3) {
-        u32 nm = rw->cache ? (rw->cache_mask + 1) * 2 : 16;
-        void *old = rw->cache;
-        u32 om = rw->cache_mask;
-        rw->cache = calloc(nm, sizeof *rw->cache);
-        rw->cache_mask = nm - 1;
-        rw->cache_used = 0;
-        if (old) {
-            for (u32 i = 0; i <= om; i++) {
-                struct { SEL sel; IMP imp; } *o = (void *)((u8 *)old + i * 16);
-                if (o->sel) cache_put(rw, o->sel, o->imp);
-            }
-            free(old);
-        }
+    cache_lock();
+    cache_ent_t *t = (cache_ent_t *)rw->cache;
+    u32 m = t ? cache_mask_of(t) : 0;
+    if (t) {                                              /* outra thread já pôs */
+        for (u32 i = (u32)((u64)sel >> 3) & m; t[i].sel; i = (i + 1) & m)
+            if (t[i].sel == sel) { cache_unlock(); return; }
     }
-    u32 i = (u32)((u64)sel >> 3) & rw->cache_mask;
-    while (rw->cache[i].sel) i = (i + 1) & rw->cache_mask;
-    rw->cache[i].sel = sel;
-    rw->cache[i].imp = imp;
+    if (!t || (rw->cache_used + 1) * 4 > (m + 1) * 3) {
+        u32 nm = t ? (m + 1) * 2 : 16, used = 0;
+        cache_ent_t *n = (cache_ent_t *)calloc(nm + 1, sizeof *n) + 1;
+        n[-1].sel = (SEL)(u64)(nm - 1);
+        if (t)
+            for (u32 k = 0; k <= m; k++) {
+                SEL s2 = __atomic_load_n(&t[k].sel, __ATOMIC_ACQUIRE);
+                if (!s2) continue;
+                u32 i = (u32)((u64)s2 >> 3) & (nm - 1);
+                while (n[i].sel) i = (i + 1) & (nm - 1);
+                n[i].imp = t[k].imp; n[i].sel = s2; used++;
+            }
+        rw->cache_used = used;
+        rw->cache_mask = nm - 1;
+        __atomic_store_n(&rw->cache, (void *)n, __ATOMIC_RELEASE);
+        t = n; m = nm - 1;
+    }
+    u32 i = (u32)((u64)sel >> 3) & m;
+    while (t[i].sel) i = (i + 1) & m;
+    t[i].imp = imp;
+    __atomic_store_n(&t[i].sel, sel, __ATOMIC_RELEASE);
     rw->cache_used++;
+    cache_unlock();
 }
 
 static id missing_imp(id self, SEL sel);
@@ -391,11 +428,13 @@ IMP cx_lookup(cx_class_t *c, SEL sel) {
     cx_rw_t *rw = rw_of(c);
     if (!rw) { realize(c); rw = rw_of(c); if (!rw) return (IMP)missing_imp; }
     if (rw->meta && !(rw->magic & 0)) maybe_initialize(c);
-    if (rw->cache) {
-        u32 i = (u32)((u64)sel >> 3) & rw->cache_mask;
-        while (rw->cache[i].sel) {
-            if (rw->cache[i].sel == sel) return rw->cache[i].imp;
-            i = (i + 1) & rw->cache_mask;
+    const cache_ent_t *t = __atomic_load_n((cache_ent_t *const *)&rw->cache, __ATOMIC_ACQUIRE);
+    if (t) {
+        u32 m = cache_mask_of(t);
+        for (u32 i = (u32)((u64)sel >> 3) & m;; i = (i + 1) & m) {
+            SEL s2 = __atomic_load_n(&t[i].sel, __ATOMIC_ACQUIRE);
+            if (!s2) break;
+            if (s2 == sel) { IMP r = t[i].imp; if (r) return r; break; }
         }
     }
     IMP imp = find_method(c, sel);
@@ -528,20 +567,25 @@ void _objc_addWillInitializeClassFunc(cx_willinit_t f, void *ctx) {
     }
 }
 
-/* +initialize: chamado uma vez, na primeira mensagem à classe */
+/* +initialize: uma vez por classe, na primeira mensagem a ela, como no libobjc: a superclasse antes, e o método pode
+ * ser herdado (a raiz do Kotlin/Native define +initialize e é nele que cada subclasse ganha os métodos dela) */
 static void maybe_initialize(cx_class_t *meta) {
     cx_rw_t *mrw = rw_of(meta);
-    if (!mrw || mrw->magic != RW_MAGIC || (mrw->meta & 2)) return;
+    if (!mrw || mrw->magic != RW_MAGIC || !(mrw->meta & 1) || (mrw->meta & 2)) return;
     mrw->meta |= 2;
+    if (meta->super) maybe_initialize(meta->super);      /* metaclasse da superclasse (a da raiz aponta à classe: sai) */
     if (nwillinit) will_initialize(meta);
     SEL s = sel_registerName("initialize");
-    for (u32 i = mrw->nm; i-- > 0;)
-        if (mrw->m[i].sel == s) {
-            /* o objeto-classe é a instância cujo isa é esta metaclasse */
-            for (u32 k = 0; k < nclasses; k++)
-                if (all_classes[k]->isa == meta) { ((void (*)(id, SEL))mrw->m[i].imp)((id)all_classes[k], s); break; }
-            break;
-        }
+    IMP imp = 0;
+    for (cx_class_t *m = meta; m && !imp; m = m->super) {
+        cx_rw_t *r = rw_of(m);
+        if (!r || !(r->meta & 1)) break;
+        for (u32 i = r->nm; i-- > 0;) if (r->m[i].sel == s) { imp = r->m[i].imp; break; }
+    }
+    if (!imp) return;
+    /* o objeto-classe é a instância cujo isa é esta metaclasse */
+    for (u32 k = 0; k < nclasses; k++)
+        if (all_classes[k]->isa == meta) { ((void (*)(id, SEL))imp)((id)all_classes[k], s); break; }
 }
 
 static const char *warned[256];
@@ -717,11 +761,16 @@ const u8 *class_getWeakIvarLayout(cx_class_t *c) { const u8 *ro = class_ro_of(c)
 /* classe Swift (estática ou instanciada pelo runtime, ex. genéricas) que o Swift entrega para realizar;
  * a realização desliza as variáveis de offset dos campos (as mesmas que a lista de ivars aponta) */
 cx_class_t *_objc_realizeClassFromSwift(cx_class_t *c, const void *previously) {
-    (void)previously;
     if (!c) return 0;
     /* o Swift já calculou o layout (é ele que chama, de dentro do inicializador): realiza direto; passar por
      * realize() chamaria o inicializador de novo e o Swift esperaria por ele mesmo */
     if (!rw_of(c)) { realize_ro(c); if (nlazy_cats) attach_lazy_cats(c); flush_caches(); }
+    /* metadata recolocada (previously = o endereço estático, como no libobjc): as categorias do binário apontam para
+     * o endereço antigo e ficavam à espera dele para sempre; os métodos delas sumiam da classe */
+    if (previously && previously != (const void *)c && nlazy_cats && rw_of(c)) {
+        attach_lazy_cats_from(c, (cx_class_t *)previously);
+        flush_caches();
+    }
     return c;
 }
 cx_class_t *objc_readClassPair(cx_class_t *c, const void *image_info) { (void)image_info; return _objc_realizeClassFromSwift(c, 0); }
@@ -1413,8 +1462,10 @@ static void fix_cfstrings(u8 *a, u64 size) {
     }
 }
 
-static void attach_category(const u8 *cat) {
-    cx_class_t *c = *(cx_class_t *const *)(cat + 8);
+static void attach_category_to(const u8 *cat, cx_class_t *c);
+static void attach_category(const u8 *cat) { attach_category_to(cat, *(cx_class_t *const *)(cat + 8)); }
+/* c: a classe da categoria, ou a metadata nova quando o runtime Swift recolocou a classe (_objc_realizeClassFromSwift) */
+static void attach_category_to(const u8 *cat, cx_class_t *c) {
     if (!c) return;
     if (!rw_of(c) && needs_swift_init(c)) { push_ptr((void ***)&lazy_cats, &nlazy_cats, &caplazy_cats, (void *)cat); return; }   /* espera a classe */
     realize(c);

@@ -1078,6 +1078,50 @@ static u64 fh_seek_end(id s, SEL c) { (void)c; return (u64)lseek((int)BOX(s)->i,
 static u64 fh_offset(id s, SEL c) { (void)c; return (u64)lseek((int)BOX(s)->i, 0, 1); }
 static void fh_seek(id s, SEL c, u64 off) { (void)c; lseek((int)BOX(s)->i, (off_t)off, 0); }
 static int fh_fd(id s, SEL c) { (void)c; return (int)BOX(s)->i; }
+/* variantes com NSError** (macOS 10.15+; FileHandle.write(contentsOf:), read(upToCount:) e companhia no Swift):
+ * erro no domínio NSPOSIXErrorDomain com o errno */
+extern int *__error(void);
+static BOOL fh_fail(id *err) {
+    if (err) *err = MSG(id, (id)cx_class_named("NSError"), "errorWithDomain:code:userInfo:", cx_str("NSPOSIXErrorDomain"), (i64)*__error(), (id)0);
+    return 0;
+}
+static BOOL fh_write_err(id s, SEL c, id data, id *err) {
+    (void)c;
+    const u8 *b = MSG0(const u8 *, data, "bytes");
+    u64 n = MSG0(u64, data, "length"), o = 0;
+    while (o < n) { long k = write((int)BOX(s)->i, b + o, n - o); if (k <= 0) return fh_fail(err); o += (u64)k; }
+    return 1;
+}
+static BOOL fh_sync_err(id s, SEL c, id *err) { (void)c; extern int fsync(int); return fsync((int)BOX(s)->i) == 0 ? 1 : fh_fail(err); }
+static BOOL fh_close_err(id s, SEL c, id *err) {
+    (void)c;
+    if (BOX(s)->fl && BOX(s)->i > 2 && close((int)BOX(s)->i) != 0) { BOX(s)->fl = 0; return fh_fail(err); }
+    BOX(s)->fl = 0;
+    return 1;
+}
+static id fh_read_all_err(id s, SEL c, id *err) { (void)err; return fh_read_all(s, c); }
+static id fh_read_n_err(id s, SEL c, u64 len, id *err) { (void)err; return fh_read_n(s, c, len); }
+static BOOL fh_seek_err(id s, SEL c, u64 off, id *err) { (void)c; return lseek((int)BOX(s)->i, (off_t)off, 0) >= 0 ? 1 : fh_fail(err); }
+static BOOL fh_seek_end_err(id s, SEL c, u64 *out, id *err) {
+    (void)c;
+    off_t r = lseek((int)BOX(s)->i, 0, 2);
+    if (r < 0) return fh_fail(err);
+    if (out) *out = (u64)r;
+    return 1;
+}
+static BOOL fh_offset_err(id s, SEL c, u64 *out, id *err) {
+    (void)c;
+    off_t r = lseek((int)BOX(s)->i, 0, 1);
+    if (r < 0) return fh_fail(err);
+    if (out) *out = (u64)r;
+    return 1;
+}
+static BOOL fh_trunc_err(id s, SEL c, u64 off, id *err) {
+    (void)c;
+    extern int ftruncate(int, off_t);
+    if (ftruncate((int)BOX(s)->i, (off_t)off) != 0) return fh_fail(err);
+    return lseek((int)BOX(s)->i, (off_t)off, 0) >= 0 ? 1 : fh_fail(err);
+}
 
 static id pipe_new(id cls, SEL c) {
     (void)c;
@@ -2558,6 +2602,11 @@ void cx_foundation_more_init(void) {
     M(NSFileHandle, "availableData", fh_avail); M(NSFileHandle, "writeData:", fh_write); M(NSFileHandle, "closeFile", fh_close);
     M(NSFileHandle, "seekToEndOfFile", fh_seek_end); M(NSFileHandle, "offsetInFile", fh_offset);
     M(NSFileHandle, "seekToFileOffset:", fh_seek); M(NSFileHandle, "fileDescriptor", fh_fd);
+    M(NSFileHandle, "writeData:error:", fh_write_err); M(NSFileHandle, "synchronizeAndReturnError:", fh_sync_err);
+    M(NSFileHandle, "closeAndReturnError:", fh_close_err); M(NSFileHandle, "readDataToEndOfFileAndReturnError:", fh_read_all_err);
+    M(NSFileHandle, "readDataUpToLength:error:", fh_read_n_err); M(NSFileHandle, "seekToOffset:error:", fh_seek_err);
+    M(NSFileHandle, "seekToEndReturningOffset:error:", fh_seek_end_err); M(NSFileHandle, "getOffset:error:", fh_offset_err);
+    M(NSFileHandle, "truncateAtOffset:error:", fh_trunc_err);
     DEF(&NSPipe_c, &NSPipe_m, "NSPipe", ob, BEX);
     CM(NSPipe, "pipe", pipe_new); M(NSPipe, "init", pipe_init); M(NSPipe, "fileHandleForReading", pipe_rd); M(NSPipe, "fileHandleForWriting", pipe_wr);
     DEF(&NSTask_c, &NSTask_m, "NSTask", ob, BEX);
@@ -2802,7 +2851,10 @@ void cx_foundation_more_init(void) {
 
     /* NSAttributedString/NSMutableAttributedString: fdn_astr.c */
 
-    DEF(&NSPurgeableData_c, &NSPurgeableData_m, "NSPurgeableData", &NSData_c, 0);
+    {   /* subclasse de NSMutableData, como no macOS (+dataWithLength:, -mutableBytes, -setLength:) */
+        cx_class_t *md = cx_class_named("NSMutableData");
+        DEF(&NSPurgeableData_c, &NSPurgeableData_m, "NSPurgeableData", md ? md : &NSData_c, 0);
+    }
     M(NSPurgeableData, "beginContentAccess", yes_m); M(NSPurgeableData, "endContentAccess", noop);
     M(NSPurgeableData, "discardContentIfPossible", noop);
 

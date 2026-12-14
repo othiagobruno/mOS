@@ -102,6 +102,27 @@ static void s_get_chars(id self, SEL c, UChar *buf) {
     free(u);
 }
 
+/* -componentsSeparatedByCharactersInSet: cada caractere do conjunto separa (vizinhos geram componentes vazios, como
+ * no macOS); pares substitutos testam o ponto de código inteiro */
+static id s_split_set(id self, SEL c, id set) {
+    (void)c;
+    int32_t n;
+    UChar *u = U16(self, &n);
+    id arr = MSG0(id, cls("NSMutableArray"), "array");
+    int32_t start = 0;
+    for (int32_t i = 0; i < n; i++) {
+        u32 ch = u[i];
+        int32_t w = 1;
+        if (ch >= 0xD800 && ch < 0xDC00 && i + 1 < n && u[i + 1] >= 0xDC00 && u[i + 1] < 0xE000) { ch = 0x10000 + ((ch - 0xD800) << 10) + (u[i + 1] - 0xDC00u); w = 2; }
+        BOOL hit = set ? (ch > 0xFFFF ? MSG(BOOL, set, "longCharacterIsMember:", ch) : MSG(BOOL, set, "characterIsMember:", (u16)ch)) : 0;
+        if (hit) { MSG(void, arr, "addObject:", NS(u + start, i - start)); start = i + w; }
+        i += w - 1;
+    }
+    MSG(void, arr, "addObject:", NS(u + start, n - start));
+    free(u);
+    return arr;
+}
+
 /* ---------------------------------------------------------------- comparação */
 static i64 cmp(id self, id other, u64 opts, rng_t r, const char *loc, const char *what) {
     int32_t an, bn;
@@ -489,6 +510,7 @@ static BOOL m_apply_transform(id self, SEL c, id name, BOOL reverse, rng_t r, rn
 void cx_fdn_string_init(void) {
     cx_class_t *k = &NSString_c, *mk = &NSMutableString_c;
 #define M(s, f) cx_add_method(k, s, (void *)(f))
+    M("componentsSeparatedByCharactersInSet:", s_split_set);
     M("characterAtIndex:", s_char_at); M("getCharacters:range:", s_get_chars_range); M("getCharacters:", s_get_chars);
     M("compare:", s_cmp); M("compare:options:", s_cmp_opts); M("compare:options:range:", s_cmp_range);
     M("compare:options:range:locale:", s_cmp_locale); M("caseInsensitiveCompare:", s_casecmp);

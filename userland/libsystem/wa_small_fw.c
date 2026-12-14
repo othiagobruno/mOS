@@ -312,6 +312,11 @@ static id tx_at(id self, SEL c, unsigned long i) {
 
 static id ct_info(id self, SEL c) { (void)c; return self; }
 static id ct_nil(id self, SEL c) { (void)self; (void)c; return 0; }
+void objc_setAssociatedObject(id o, const void *k, id v, unsigned long policy);
+id objc_getAssociatedObject(id o, const void *k);
+static char ct_notifier_key;
+static void ct_set_notifier(id self, SEL c, id blk) { (void)c; objc_setAssociatedObject(self, &ct_notifier_key, blk, 3); }   /* COPY_NONATOMIC */
+static id ct_get_notifier(id self, SEL c) { (void)c; return objc_getAssociatedObject(self, &ct_notifier_key); }
 static id ct_empty(id self, SEL c) {
     (void)self; (void)c;
     return MSG0(id, (id)cx_class_named("NSDictionary"), "dictionary");
@@ -637,6 +642,11 @@ void cx_wa_frameworks_init(void) {
     cx_add_method(&CTTelephonyNetworkInfo_c, "currentRadioAccessTechnology", (void *)ct_nil);
     cx_add_method(&CTTelephonyNetworkInfo_c, "serviceSubscriberCellularProviders", (void *)ct_empty);
     cx_add_method(&CTTelephonyNetworkInfo_c, "serviceCurrentRadioAccessTechnology", (void *)ct_empty);
+    /* o aviso de troca de operadora nunca dispara num Mac sem rádio celular: guardar o bloco basta */
+    cx_add_method(&CTTelephonyNetworkInfo_c, "setServiceSubscriberCellularProvidersDidUpdateNotifier:", (void *)ct_set_notifier);
+    cx_add_method(&CTTelephonyNetworkInfo_c, "serviceSubscriberCellularProvidersDidUpdateNotifier", (void *)ct_get_notifier);
+    cx_add_method(&CTTelephonyNetworkInfo_c, "setSubscriberCellularProviderDidUpdateNotifier:", (void *)ct_set_notifier);
+    cx_add_method(&CTTelephonyNetworkInfo_c, "subscriberCellularProviderDidUpdateNotifier", (void *)ct_get_notifier);
     cx_add_cmethod(&CLLocationManager_c, "authorizationStatus", (void *)cl_status);
     cx_add_method(&CLLocationManager_c, "authorizationStatus", (void *)cl_status);
     cx_add_method(&CLLocationManager_c, "requestWhenInUseAuthorization", (void *)cl_ask);

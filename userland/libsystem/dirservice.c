@@ -110,7 +110,7 @@ static int load_all(rec_t **out) {
         else snprintf(home, sizeof home, "/Users/%s", a.name);
         add_val(u, A_HOME, home);
         const char *sh = getenv("SHELL");
-        add_val(u, A_SHELL, sh ? sh : "/bin/msh");
+        add_val(u, A_SHELL, sh ? sh : "/bin/sh");
         guid_of("user", a.name, g);
         add_val(u, A_GUID, g);
         add_val(u, A_META, NODE);

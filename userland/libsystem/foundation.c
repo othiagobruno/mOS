@@ -529,6 +529,7 @@ extern void cx_kvo_forget(id self);
 static void o_dealloc(id self, SEL c) { (void)c; nc_remove_all(self); cx_kvo_forget(self); cx_object_free(self); }
 static void o_void(id self, SEL c) { (void)self; (void)c; }
 static void *o_zone(id self, SEL c) { (void)self; (void)c; return 0; }
+static BOOL pi_no(id self, SEL c) { (void)self; (void)c; return NO; }
 static IMP o_method_for(id self, SEL c, SEL s) { (void)c; return cx_lookup(self->isa, s); }
 
 /* KVC simples: getter/setter ou ivar "_chave"/"chave" */
@@ -1432,8 +1433,24 @@ static void b_res_dir(id self, char *out, u64 cap) {
 }
 static id b_path(id self, SEL c) { (void)c; char p[1024]; b_root(self, p, sizeof p); return cx_str(p); }
 static id b_resources(id self, SEL c) { (void)c; char p[1100]; b_res_dir(self, p, sizeof p); return cx_str(p); }
+/* X.framework/Versions/<versão>[/...] que não existe: no disco do mOS (FAT, sem links) a versão de um framework fica
+ * sempre em Versions/A (tools/stage-image.sh); o carregador (kernel/compat/macho.c) faz a mesma troca no caminho
+ * da imagem, e é ele que o bundleForClass/bundleWithPath recebem (o Codex Framework: Versions/157.0.8103.39) */
+static id b_versao_a(id path) {
+    if (!path || !N(path) || access(S(path), 0) == 0) return path;
+    const char *p = S(path), *v = strstr(p, ".framework/Versions/");
+    if (!v) return path;
+    v += 20;
+    const char *fim = strchr(v, '/');
+    u64 n = fim ? (u64)(fim - v) : strlen(v);
+    if (n == 1 && v[0] == 'A') return path;
+    char out[1024];
+    snprintf(out, sizeof out, "%.*sA%s", (int)(v - p), p, fim ? fim : "");
+    return access(out, 0) == 0 ? cx_str(out) : path;
+}
 static id b_with_path(id cls, SEL c, id path) {
     (void)c;
+    path = b_versao_a(path);
     if (path && N(path) && access(S(path), 0) != 0) {
         /* app do sistema (openurl.c): bundle sem pasta, com o Info.plist do banco do Launch Services */
         extern id cx_system_app_info(const char *path);
@@ -1455,6 +1472,7 @@ static id b_with_path(id cls, SEL c, id path) {
 }
 static id b_init_path(id self, SEL c, id path) {
     (void)c;
+    path = b_versao_a(path);
     if (path && N(path) && access(S(path), 0) != 0) {
         extern id cx_system_app_info(const char *path);
         id info = cx_system_app_info(S(path));                   /* app do sistema (ver b_with_path) */
@@ -1828,6 +1846,7 @@ void cx_foundation_init(void) {
     CM(NSProcessInfo, "processInfo", g_singleton);
     M(NSProcessInfo, "processName", pi_name); M(NSProcessInfo, "arguments", pi_args); M(NSProcessInfo, "environment", pi_env);
     M(NSProcessInfo, "processIdentifier", pi_pid); M(NSProcessInfo, "operatingSystemVersionString", pi_osver); M(NSProcessInfo, "systemUptime", pi_uptime);
+    M(NSProcessInfo, "isMacCatalystApp", pi_no); M(NSProcessInfo, "isiOSAppOnMac", pi_no);   /* app nativo do Mac */
     M(NSProcessInfo, "processorCount", pi_cpus); M(NSProcessInfo, "activeProcessorCount", pi_cpus); M(NSProcessInfo, "physicalMemory", pi_mem);
 
     cx_define_class(&NSDate_c, &NSDate_m, "NSDate", &NSObject_c, 8);

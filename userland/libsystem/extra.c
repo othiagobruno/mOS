@@ -1270,7 +1270,7 @@ typedef struct {
 } mac_passwd_t;
 int getpwuid_r(unsigned uid, mac_passwd_t *pw, char *buf, size_t len, mac_passwd_t **res) {
     (void)uid;
-    const char *s[] = {"visitante", "*", "", "Visitante", "/Users/Visitante", "/bin/msh"};
+    const char *s[] = {"visitante", "*", "", "Visitante", "/Users/Visitante", "/bin/sh"};
     size_t o = 0;
     char *ptr[6];
     for (int i = 0; i < 6; i++) {
