@@ -15,5 +15,7 @@ extension View {
     // O SDK espelha só as formas e os desenhos que pedem isso. O mOS ainda não espelha o conteúdo num layout
     // da direita para a esquerda, então a view fica como está.
     @available(macOS 14.0, *)
-    nonisolated public func layoutDirectionBehavior(_ behavior: LayoutDirectionBehavior) -> some View { self }
+    nonisolated public func layoutDirectionBehavior(_ behavior: LayoutDirectionBehavior) -> some View {
+        modifier(_LayoutDirectionBehaviorEffect(behavior: behavior))   // MOSLote40Core.swift
+    }
 }
