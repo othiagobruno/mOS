@@ -284,13 +284,6 @@ void login_draw(surface_t *s) {
     avatar(s, ux, L.av_cy, L.av_r, full, false);
     gfx_circle_stroke(s, ux, L.av_cy, L.av_r + 0.5f, 1, RGBA(255, 255, 255, 110));
     text_sombra(s, font_get(FONT_SEMIBOLD), L.name_sz, rect_make(0, (int)(L.name_cy - 10 * L.k), W, (int)(20 * L.k)), RGB(255, 255, 255), full);
-    /* voltar à lista de contas: seta à esquerda da cápsula */
-    if (janela && n > 1) {
-        float br = L.fh / 2.0f, bx = L.fx - 8 * L.k - br, by = L.fy + br;
-        gfx_circle(s, bx, by, br, RGBA(255, 255, 255, 70));
-        int gs = (int)(br * 1.3f);
-        glyph_chevron(s, (int)(bx - gs / 2.0f - 1), (int)(by - gs / 2.0f), gs, RGB(255, 255, 255), 1);
-    }
 
     int fx = L.fx + shake, fy = L.fy, fw = L.fw, fh = L.fh;
     float rr = fh / 2.0f;
@@ -360,7 +353,6 @@ bool login_handle_event(input_event_t *e) {
                     if (rect_contains(rect_make((int)user_x(&L, i, n) - bw / 2, top, bw, bh), x, y)) { sel = i; escolhendo = false; pw[0] = 0; msg[0] = 0; }
             } else {
                 if (rect_contains(rect_make(L.fx + L.fw - L.fh, L.fy, L.fh, L.fh), x, y)) try_login();
-                if (janela && n > 1 && rect_contains(rect_make(L.fx - (int)(8 * L.k) - L.fh, L.fy, L.fh, L.fh), x, y)) { escolhendo = true; pw[0] = 0; msg[0] = 0; }
             }
             if (janela) {
                 int d = (int)(64 * L.k), hw = (int)(40 * L.k), hh = (int)(56 * L.k), py = L.py - (int)(20 * L.k);
