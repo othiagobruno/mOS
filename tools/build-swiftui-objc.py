@@ -58,6 +58,10 @@ MINE = os.path.join(ROOT, 'userland', 'sdk', 'swift-objc', 'SwiftUI')
 SHIM = os.path.join(NSDK, 'include')
 # módulo clang por baixo do overlay DeveloperToolsSupport (userland/frameworks/DeveloperToolsSupport, da Beatriz)
 DTS_INC = os.path.join(ROOT, 'userland', 'frameworks', 'DeveloperToolsSupport', 'include')
+# frameworks só Swift que o SwiftUI da Apple importa e liga (userland/frameworks/<Nome>, compilados antes deste script
+# por tools/build-frameworks-objc.sh): cada um tem um módulo clang vazio por baixo, que o importador precisa achar
+FW_SWIFT = ['DeveloperToolsSupport', 'Symbols', 'CoreTransferable']
+FW_INCS = [os.path.join(ROOT, 'userland', 'frameworks', n, 'include') for n in FW_SWIFT]
 CTINC = os.path.join(ROOT, 'userland', 'sdk', 'swift-objc', 'SwiftUI', 'CoreText', 'include')
 SDKSWIFT = os.path.join(NSDK, 'swift')
 IMPORTER = os.path.join(NSDK, 'importer')
@@ -284,9 +288,14 @@ def build_swift(name, files, extra, lang='5', evolution=True):
     out = os.path.join(SUI, name)
     os.makedirs(out, exist_ok=True)
     a = ['-target', TRIPLE, '-resource-dir', RES, '-module-name', name, '-parse-as-library', '-swift-version', lang, '-O',
-         '-I', OBJC, '-I', OV, '-Xcc', '-I' + DTS_INC, '-module-cache-path', MCACHE, '-I', os.path.join(SWSRC, 'stdlib/public/SwiftShims/swift/shims'),
-         '-disable-implicit-concurrency-module-import', '-enable-experimental-feature', 'Extern',
+         '-I', OBJC, '-I', OV] + [x for d in FW_INCS for x in ('-Xcc', '-I' + d)] + ['-module-cache-path', MCACHE, '-I', os.path.join(SWSRC, 'stdlib/public/SwiftShims/swift/shims'),
+         '-enable-experimental-feature', 'Extern',
          '-Xcc', '-isystem' + SINC, '-Xcc', '-nostdlibinc', '-Xcc', '-DMOS_SWIFT_OBJC=1', '-Xcc', '-Wno-nullability-completeness']
+    # o módulo de UI usa o _Concurrency de verdade (Task, TaskPriority, AsyncStream): o `.task` roda a ação async num
+    # Task e o cancela ao sumir, e os nomes mangled levam _Concurrency.TaskPriority (ScP) como os da Apple. O Core segue
+    # sem ele (os fontes do Core tiram o async e o canImport(_Concurrency))
+    if name != 'OpenSwiftUI':
+        a.append('-disable-implicit-concurrency-module-import')
     if TYPECHECK:
         a = ['-typecheck'] + a
     else:
@@ -507,6 +516,26 @@ UI_PATCHES = [
     # no SDK o SceneBuilder é struct; enum muda o nome mangled (…12SceneBuilderO… em vez de …V…) e o
     # SceneBuilder.buildBlock que os apps chamam não acha o símbolo
     ('App/Scene/SceneBuilder.swift', 'public enum SceneBuilder {', 'public struct SceneBuilder {'),
+    # ContentTransition.symbolEffect(_:options:) mora no core (Core/MOSContentTransitionSymbol.swift): declarado aqui,
+    # o nome mangled ganharia contexto de extensão e não casaria com o da Apple
+    ('Render/SymbolEffect/SymbolEffectAPI.swift',
+     '''    public static func symbolEffect<T>(
+        _ effect: T,
+        options: SymbolEffectOptions = .default
+    ) -> ContentTransition where T: ContentTransitionSymbolEffect, T: Symbols.SymbolEffect {
+        guard let config = _SymbolEffect.ReplaceConfiguration(effect.configuration, options: options) else {
+            return .default
+        }
+        return ContentTransition(storage: .symbolReplace(config))
+    }
+
+    /// A content transition that applies the default symbol effect
+    /// transition to symbol images within the inserted or removed view
+    /// hierarchy. Other views are unaffected by this transition.
+    @_alwaysEmitIntoClient
+    public static var symbolEffect: ContentTransition {
+        symbolEffect(.automatic)
+    }''', ''),
 ]
 
 def swift_files(d):
@@ -543,6 +572,10 @@ def osui_flags():
         f += ['-Xcc', a]
     for d in OSUI_DEFS:
         f += ['-D', d]
+    # symbolEffect, SymbolEffectTransition e ContentTransition.symbolEffect: o código do OpenSwiftUI atrás deste #if usa
+    # o módulo Symbols (userland/frameworks/Symbols); sem ele (build antigo), os nomes ficam de fora
+    if os.path.exists(os.path.join(OV, 'Symbols.swiftmodule')):
+        f += ['-D', 'OPENSWIFTUI_LINK_SYMBOLS']
     for ft in ['BareSlashRegexLiterals', 'InternalImportsByDefault', 'InferSendableFromCaptures']:
         f += ['-enable-upcoming-feature', ft]
     f += ['-package-name', 'OpenSwiftUI', '-module-abi-name', 'SwiftUI', '-experimental-spi-only-imports', '-unavailable-decl-optimization=stub']
@@ -624,6 +657,12 @@ def stage_core():
     build_swift('OpenSwiftUICore', files, osui_flags(), '5', True)
 
 
+# arquivos do módulo de UI que ficam com o async: a assinatura entra no nome mangled e no tipo da closure que o app passa
+# (`.task(id:)` chama _TaskValueModifier.init(value:priority:action:) com uma `@Sendable () async -> ()`). Sem o async, o
+# nome não casa com o da Apple e a closure seria chamada como síncrona.
+ASYNC_KEEP = {'TaskModifier.swift'}
+
+
 def stage_ui():
     mos = os.path.join(SDKSWIFT, 'OpenSwiftUIMOS')
     ui = prepare_src('OpenSwiftUI', OSUI + '/OpenSwiftUI', [mos + '/Replace/Sources/OpenSwiftUI', os.path.join(MINE, 'Replace', 'OpenSwiftUI')], 'up')
@@ -631,6 +670,10 @@ def stage_ui():
     for p in swift_files(ui):
         txt = open(p).read()
         o = txt.replace('#isolation', 'nil')
+        if os.path.basename(p) in ASYNC_KEEP:
+            if o != txt:
+                open(p, 'w').write(o)
+            continue
         lines = o.split('\n')
         for i, l in enumerate(lines):
             if re.match(r'^\s*#', l):
@@ -786,26 +829,37 @@ def stage_link():
     os.symlink(dy + '/System/Library/Frameworks/Combine.framework/Versions/A/Combine', cmb)
     libs = [cmb]
     # DeveloperToolsSupport (ImageResource/ColorResource; userland/frameworks/DeveloperToolsSupport): o SwiftUI da Apple liga nele
-    dts = dy + '/System/Library/Frameworks/DeveloperToolsSupport.framework/Versions/A/DeveloperToolsSupport'
-    if os.path.exists(dts):
-        lnk = os.path.join(SUI, 'c', 'DeveloperToolsSupport.dylib')   # o zig só aceita dylib com extensão (como o Combine)
-        if os.path.lexists(lnk):
-            os.remove(lnk)
-        os.symlink(dts, lnk)
-        libs.append(lnk)
+    # (e os outros frameworks só Swift de FW_SWIFT: Symbols, CoreTransferable)
+    for n in FW_SWIFT:
+        fwp = dy + '/System/Library/Frameworks/%s.framework/Versions/A/%s' % (n, n)
+        if os.path.exists(fwp):
+            lnk = os.path.join(SUI, 'c', n + '.dylib')   # o zig só aceita dylib com extensão (como o Combine)
+            if os.path.lexists(lnk):
+                os.remove(lnk)
+            os.symlink(fwp, lnk)
+            libs.append(lnk)
     for m in ['Core', 'Foundation', 'Dispatch', 'ObjectiveC', 'Darwin', 'CoreFoundation', 'CoreGraphics', 'os', 'Observation',
               '_Concurrency', '_StringProcessing']:
         p = os.path.join(dy, 'usr/lib/swift/libswift%s.dylib' % m)
         if os.path.exists(p):
             libs.append(p)
     code, txt = run([ZIG, 'c++', '-target', ZIGT, '-shared', '-o', out, '-Wl,-install_name,' + install, '-Wl,-undefined,dynamic_lookup'] + objs + libs)
+    # no macOS o link vai sempre pelo clang do Xcode quando há o CoreTransferable: só ele reexporta (acima)
+    if not code and sys.platform == 'darwin' and shutil.which('xcrun') and any(os.path.basename(l) == 'CoreTransferable.dylib' for l in libs):
+        code = -1
     if code and sys.platform == 'darwin' and shutil.which('xcrun'):
         # o linker Mach-O do zig 0.17.1 cai com SIGSEGV no macOS (tools/zig-link.sh): o mesmo link pelo clang do Xcode
         log('SwiftUI.framework: o zig falhou (%d); repetindo com o clang++ do Xcode' % code)
         arch = 'arm64' if ZIGT.startswith(('aarch64', 'arm64')) else 'x86_64'
+        # o CoreTransferable vai reexportado, como no SwiftUI da Apple: o Never.body ($ss5NeverO7SwiftUIE4bodyABvg) mudou
+        # para lá com @_originallyDefinedIn(module: "SwiftUI") e os apps o pedem ao SwiftUI. O linker do zig não tem
+        # -reexport_library; sem ele o carregador acha o símbolo no CoreTransferable pela busca plana (kernel/compat/macho.c)
+        stubs = xcode_link_stubs(libs)
+        stubs = ['-Wl,-reexport_library,' + st if os.path.basename(lb) == 'CoreTransferable.dylib' else st
+                 for lb, st in zip(libs, stubs)]
         code, txt = run(['xcrun', 'clang++', '-arch', arch, '-mmacosx-version-min=11', '-w', '-Wl,-not_for_dyld_shared_cache',
                          '-shared', '-o', out, '-Wl,-install_name,' + install, '-Wl,-undefined,dynamic_lookup'] + objs
-                        + xcode_link_stubs(libs))
+                        + stubs)
         if code and os.path.exists(out):
             os.remove(out)
     if code:

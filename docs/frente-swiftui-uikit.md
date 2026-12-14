@@ -37,6 +37,56 @@ O caminho que importa é o do **Linux** (`tools/build.sh`, o que o `build-final.
 - [ ] 6 UIKit Catalyst completo
 - [ ] 7 Apps e build final
 
+## SwiftUI: terceiro lote (13 dez., branch `claude/swiftui-completo`)
+
+Medida: `nm -gU` do `SwiftUI.framework` gerado no worktree (o `SwiftUICore` do mOS só reexporta o SwiftUI) contra os
+`.tbd` x86_64 do MacOSX.sdk 27.2 (lidos com o `ler_tbd` do `tools/sdk-cobertura.py`) e contra os símbolos que o
+corpus pede em `docs/lacunas/ricardo.md`. Só compilado com `tools/build-swiftui-objc.py` no macOS; nenhum app rodou na
+VM e os testes de host Swift (`tools/test-swiftui.sh`, `tools/test-frameworks-swift.sh`) não rodaram: dependem do
+`build/machotest`, que só existe no Linux. O `docs/compat-cobertura.md` não foi regerado (falta um libSystem do mesmo
+build); os números abaixo são desta medida.
+
+| Framework | Nomes do SDK presentes | Antes (placar) | Pedidos pelo corpus que faltam |
+|---|---:|---:|---:|
+| SwiftUI | 5868 / 21337 (27.5%) | 20.1% | 611 de 4394 (antes 673) |
+| SwiftUICore | 24291 / 46072 (52.7%) | 50.7% | (contados no SwiftUI) |
+| CoreTransferable | 245 / 256 (95.7%) | 0.8% | 0 de 33 |
+| Symbols | 609 / 692 (88.0%) | 2.6% | 0 de 37 |
+
+O que entrou:
+
+- `.task(id:)` e `.task(priority:)` de verdade: o módulo de UI deixou de usar um `Task` síncrono próprio
+  (`OpenSwiftUIMOS/App/MOSConcurrency.swift`, que rodava a ação na hora e não cancelava) e passou a compilar com o
+  `_Concurrency` real. O `_TaskValueModifier` roda a ação async num `Task`, cancela ao sumir e recomeça quando o `id`
+  muda, e os nomes levam `_Concurrency.TaskPriority` como os da Apple. Os 4 nomes pedidos estão exportados;
+- `Symbols.framework` (Swift, `userland/frameworks/Symbols`): a API dos efeitos de símbolo com os nomes da Apple. Com
+  ele o build liga `OPENSWIFTUI_LINK_SYMBOLS` e o `symbolEffect` do upstream entra; `ContentTransition.symbolEffect`
+  foi para o core (no módulo de UI o nome mangled ganhava contexto de extensão). Faltam os nomes de ponte ObjC do
+  Symbols e o `rbAnimation`/`rbOptions`;
+- `CoreTransferable.framework` (Swift, `userland/frameworks/CoreTransferable`): `Transferable`,
+  `TransferRepresentation` e as representações (`DataRepresentation`, `FileRepresentation`, `ProxyRepresentation`,
+  `CodableRepresentation`, tupla, condicional, `visibility`, `suggestedFileName`), `TransferableError`, as
+  conformidades de `Data`/`String`/`URL`/`AttributedString` e a extensão do `NSItemProvider`. O `Never.body` vai com
+  `@_originallyDefinedIn(module: "SwiftUI")`, e o SwiftUI reexporta o CoreTransferable (`LC_REEXPORT_DYLIB`), como na
+  Apple. Faltam 12 nomes do `.tbd` (tabelas de testemunha genéricas e um requisito oculto);
+- `NSItemProvider` no libSystem (`foundation_more.c`): guarda as representações registradas (dados, arquivo, objeto),
+  responde `registeredTypeIdentifiers`/`hasItemConformingToTypeIdentifier:` e carrega dados, arquivo (cópia em
+  `/tmp/NSItemProvider`) e `NSString`. Compilado sozinho com o zig freestanding; o libSystem inteiro não foi gerado;
+- `ShareLink` (todos os inits do SDK), `SharePreview` e `DefaultShareLinkLabel`. O mOS não tem serviços de
+  compartilhamento: o botão exporta cada item pelo `Transferable` e põe o resultado na área de transferência geral
+  (texto e URL como texto, o resto pelos dados do primeiro tipo exportável). Assunto, mensagem e prévia ficam guardados
+  e não aparecem;
+- `refreshable` e `RefreshAction`/`EnvironmentValues.refresh`: a ação vai para o ambiente, como no macOS (sem gesto
+  de puxar na lista);
+- duplicatas que a main ganhou no Foundation (`ReferenceConvertible`, `IndexSet.integerLessThan`) saíram do
+  `SwiftUI/Extras`.
+
+Os 611 que faltam são uma cauda longa (o maior grupo tem 10 nomes): `draggable`/`dropDestination` (agora possíveis,
+com o CoreTransferable), `TableColumn`, `searchable` e `searchFocused`, `fileExporter`, `alert` com `presenting:`,
+keyframes (`KeyframesBuilder`, `keyframeAnimator`), `containerBackground`, `badge`, `Tab`/`TabBarOnlyTabViewStyle`,
+`SceneStorage`, `WindowGroup.init` novos, `onScrollPhaseChange`, os estilos de vidro (`GlassButtonStyle`...),
+`LabeledContent`, `HelpLink`, `MagnificationGesture`, `WindowDragGesture`, `WidgetBundleBuilder`.
+
 ## SwiftUI: o que entrou em 13 dez. (branch `claude/pend-ricardo`)
 
 Medida: exports do `SwiftUI.framework` gerado no worktree (`nm`) contra os símbolos SwiftUI de `docs/lacunas/ricardo.md`
@@ -100,10 +150,10 @@ por `count`/`span`), `badge`, `navigationBarBackButtonHidden`, `accessibilityInp
 `KeyPathComparator` (o Foundation do mOS não tem), sem personalização de colunas, linhas com filhos nem largura
 ajustável com o mouse.
 
-Falta (maiores no placar): `_TaskValueModifier` (`.task(id:)`, 18 apps: a ação async some no build),
-`Text(LocalizedStringResource)` (16, depende do Foundation), `ContentTransition.symbolEffect` (14), WidgetKit
-(`Widget`/`WidgetBundle`, 10), `ShareLink`/`SharePreview` e `dropDestination`/`draggable` (dependem de
-`CoreTransferable`), `containerBackground`, keyframes (`keyframeAnimator`, `KeyframeTrack`), leitura atrasada de
-preferência (`overlayPreferenceValue`, `_PreferenceValue`, `_DelayedPreferenceView`), `TabViewStyle`,
-`ControlGroupStyle`, `FileDocument`, `refreshable`, `presentationBackground`/`CompactAdaptation`, Charts.
+Falta (maiores no placar, na medida do segundo lote; o terceiro lote acima fechou `.task(id:)`,
+`ContentTransition.symbolEffect`, `ShareLink`/`SharePreview` e `refreshable`): `Text(LocalizedStringResource)` (16,
+depende do Foundation), WidgetKit (`Widget`/`WidgetBundle`, 10), `dropDestination`/`draggable`, `containerBackground`,
+keyframes (`keyframeAnimator`, `KeyframeTrack`), leitura atrasada de preferência (`overlayPreferenceValue`,
+`_PreferenceValue`, `_DelayedPreferenceView`), `TabViewStyle`, `ControlGroupStyle`, `FileDocument`,
+`presentationBackground`/`CompactAdaptation`, Charts.
 
