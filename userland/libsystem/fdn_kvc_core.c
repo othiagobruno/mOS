@@ -98,7 +98,7 @@ fv_t fkvc_coll_path(const fv_ops *o, fv_t coll, const char *path, ferr_t *e) {
     const char *dot = strchr(path, '.');
     size_t fl = dot ? (size_t)(dot - path) : strlen(path);
     const char *rest = dot ? dot + 1 : 0;
-    char first[128];
+    char first[256];
     if (fl >= sizeof first) fl = sizeof first - 1;
     memcpy(first, path, fl);
     first[fl] = 0;
@@ -194,7 +194,7 @@ fv_t fkvc_obj_path(const fv_ops *o, fv_t obj, const char *path, ferr_t *e) {
     if (!obj) return 0;
     const char *dot = strchr(path, '.');
     if (!dot) return o->value_for_key(obj, path, e);
-    char first[128];
+    char first[256];
     size_t fl = (size_t)(dot - path);
     if (fl >= sizeof first) fl = sizeof first - 1;
     memcpy(first, path, fl);

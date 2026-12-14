@@ -137,6 +137,8 @@ int fp_scan_args(const char *fmt, char *conv, int *lmod, int max);
 fp_node *fp_parse_predicate(const fv_ops *o, const char *fmt, const farg_t *args, int nargs, ferr_t *e);
 fp_node *fp_parse_expression(const fv_ops *o, const char *fmt, const farg_t *args, int nargs, ferr_t *e);
 
+/* o nome é de uma função do _NSPredicateUtilities ("sum:", "add:to:", "now"...) */
+int fp_known_function(const char *name);
 /* texto (predicateFormat / description); devolve malloc */
 char *fp_format(const fv_ops *o, const fp_node *n);
 

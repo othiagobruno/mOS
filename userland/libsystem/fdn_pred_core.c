@@ -335,6 +335,19 @@ static fp_node *arg_node(px_t *p) {
     }
 }
 
+static const char *const known[] = {
+    "sum:", "count:", "min:", "max:", "average:", "median:", "mode:", "stddev:", "add:to:", "from:subtract:",
+    "multiply:by:", "divide:by:", "modulus:by:", "sqrt:", "log:", "ln:", "raise:toPower:", "exp:", "floor:",
+    "ceiling:", "abs:", "trunc:", "uppercase:", "lowercase:", "random", "random:", "now", "bitwiseAnd:with:",
+    "bitwiseOr:with:", "bitwiseXor:with:", "leftshift:by:", "rightshift:by:", "onesComplement:", "noindex:",
+    "castObject:toType:", "objectFrom:withIndex:", "distanceToLocation:fromLocation:", "length:", 0
+};
+static int known_fn(const char *s, size_t k) {
+    for (int j = 0; known[j]; j++) if (strlen(known[j]) == k && !memcmp(known[j], s, k)) return 1;
+    return 0;
+}
+int fp_known_function(const char *name) { return name && known_fn(name, strlen(name)); }
+
 /* nome de função do _NSPredicateUtilities: ident(:ident)*: seguido de '(' */
 static char *func_name(px_t *p) {
     const char *s = p->s + p->i;
@@ -349,16 +362,7 @@ static char *func_name(px_t *p) {
     if (!k || s[k] != '(') return 0;
     if (!(s[0] >= 'a' && s[0] <= 'z') && !(s[0] >= 'A' && s[0] <= 'Z')) return 0;
     /* "now(" e "sum:(", mas não um caminho reservado */
-    static const char *const known[] = {
-        "sum:", "count:", "min:", "max:", "average:", "median:", "mode:", "stddev:", "add:to:", "from:subtract:",
-        "multiply:by:", "divide:by:", "modulus:by:", "sqrt:", "log:", "ln:", "raise:toPower:", "exp:", "floor:",
-        "ceiling:", "abs:", "trunc:", "uppercase:", "lowercase:", "random", "random:", "now", "bitwiseAnd:with:",
-        "bitwiseOr:with:", "bitwiseXor:with:", "leftshift:by:", "rightshift:by:", "onesComplement:", "noindex:",
-        "castObject:toType:", "objectFrom:withIndex:", "distanceToLocation:fromLocation:", "length:", 0
-    };
-    int ok = 0;
-    for (int j = 0; known[j] && !ok; j++) ok = strlen(known[j]) == k && !memcmp(known[j], s, k);
-    if (!ok) return 0;   /* função que o _NSPredicateUtilities não tem: o macOS recusa o formato */
+    if (!known_fn(s, k)) return 0;   /* função que o _NSPredicateUtilities não tem: o macOS recusa o formato */
     char *n = xstrndup(s, k);
     p->i += k;
     return n;
