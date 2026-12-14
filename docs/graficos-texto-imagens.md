@@ -483,3 +483,64 @@ Fica para depois: HEIC/HEIF/AVIF; a família `CGPDFPageLayout*` (35 nomes no `.t
 `ct_shape.c` ao `CTLine` (kerning e ligaduras padrão do Core Text, com cache por face e o mapa glifo → caractere com
 0xFFFF removido); `IKPictureTaker*Key` (ficam no `imagekit_chaves_sdk.c`, da frente de cobertura); `CPSGetWindowOwner`
 (frente de processos).
+
+### Passo 11 — shaping no CTLine: kerning, ligaduras, cursores e árabe (main, 14 dez. 2026)
+
+Fecha o "ligar o `ct_shape.c` ao `CTLine`" e as formas de junção do árabe que o Passo 10 deixou para depois. O
+comportamento foi medido no CoreText do macOS 27 do host (programas de oráculo fora do repositório, que imprimem os
+glifos, os índices, os avanços e as posições de cada `CTRun`); só os valores de saída viraram casos de teste.
+
+- **Motor** (`ct_shape.c`/`.h`):
+  - `cts_line`: as features padrão do CTLine (ccmp, locl, rlig, calt, rclt; liga e clig com `kCTLigatureAttributeName`
+    1, o padrão; dlig com 2; nenhuma das duas com 0) e o kerning mascarado por glifo.
+  - `cts_join`: o Joining_Type do Unicode por faixa (U, R, D, C, T) e as formas isol/fina/medi/init.
+  - GSUB tipo 2 (substituição múltipla, que cresce o vetor e leva o caractere de origem), e as formas posicionais
+    aplicadas por máscara de glifo.
+  - GPOS tipo 1, ValueRecord completo (XPlacement/YPlacement viram deslocamento), tipos 4, 5 e 6 (mark-to-base,
+    mark-to-ligature pelo último componente, mark-to-mark) com âncoras formato 1 a 3. O deslocamento das marcas soma
+    os avanços entre a base e a marca como no HarfBuzz, nos dois sentidos.
+  - `cts_shape`: o trecho inteiro (junção, GSUB, avanços do hmtx, marcas do GDEF com avanço zero, GPOS, invisíveis
+    como ZWJ/ZWNJ no glifo do espaço sem avanço, componentes de ligadura tirados do vetor).
+- **CTLine** (`coretext.c`, `coretext_frame.inc`, `coretext_spi.inc`):
+  - O shaping roda por trecho de mesma fonte (mesmo objeto, ou mesma face e corpo), mesmo script e mesmo nível de
+    ligadura. Como no macOS, ele atravessa troca de cor e para na troca de fonte ou de corpo.
+  - A ligadura fica com o índice do primeiro caractere e os componentes somem da linha. `kCTKernAttributeName` = 0
+    num dos dois glifos desliga o kerning do par; outro valor soma ao avanço sem desligar o kerning da fonte.
+  - `CTLineGetOffsetForStringIndex`, `GetStringIndexForPosition` e `EnumerateCaretOffsets` dividem o avanço da
+    ligadura por igual entre os caracteres, como o macOS.
+  - Um caractere que vira vários glifos (o esqueleto e o ponto do árabe) tem um cluster por glifo: os extras têm
+    `units` 0 e, no RTL, ficam na ordem visual do `CTRun` do macOS (o ponto antes do esqueleto).
+  - As marcas têm deslocamento próprio (`CTRunGetPositions` e o desenho). Os glifos sem avanço com tinta são
+    desenhados.
+  - O avanço base continua vindo do `CTFontGetAdvancesForGlyphs`; do motor entra só a diferença para o hmtx.
+
+Medido, no macOS (host arm64, Apple clang), `tools/ct_shape_host.c` (já no `tools/build.sh`): **74 ok, 0 falhas**, também
+com ASan+UBSan.
+- Os 23 casos do Passo 10.
+- 28 linhas (23 com a Inter, 5 com a JetBrains Mono) com os glifos, os índices, os avanços e a largura iguais aos do
+  CTLine do macOS. Elas cobrem kerning, ligaduras, `kCTKernAttributeName` 0 e diferente de 0, e
+  `kCTLigatureAttributeName`. Rodam pelo `cts_line` e de novo pelo `cts_shape`, que é o que o CTLine chama.
+- A junção dos **405 caracteres** que a Noto Sans Arabic cobre, cada um entre dois beh, igual ao macOS nos 405.
+- **19 frases em árabe** com a Noto Sans Arabic (`بِسْمِ`, `ببب`, `بـب`, `لا`, `لأ`, `كتاب`, `مرحبا`, `السلام عليكم`,
+  `بسم الله الرحمن الرحيم`, `قرآن`, `اللّٰه`, `ی‌ها` com ZWNJ, letras persas e outras). Os glifos, os índices e as
+  posições x/y saem iguais aos do CTRun do macOS, com tolerância de 0,002 pt no corpo 12.
+- 2 casos de marcas latinas sem forma composta na fonte (`q̣́`, `x̄́y`, Inter), com a posição do GPOS mark/mkmk.
+
+`ct_shape.c` e `coretext.c` foram compilados com as flags x86_64 e aarch64 freestanding, sem erro.
+
+**Não rodados**: o build completo, o QEMU e o `coretext_host` (que só liga em Linux ELF). A cola do CTLine
+(`ct_line_shape`/`ct_line_segment`) **só foi compilada**: os testes exercitam o motor com as tabelas lidas do arquivo, não o
+CTLine com o CTFont do kernel. Os níveis 0 e 2 do `kCTLigatureAttributeName` seguem o header, mas não foram conferidos,
+porque nenhuma fonte do mOS tem `liga`/`dlig` latino que mude o resultado.
+
+**Diferenças e limites conhecidos**:
+- O macOS compõe pelo cmap uma letra seguida de acento quando a fonte tem a forma pronta (`é` = 1 glifo). O mOS não
+  normaliza e desenha a letra e a marca, posicionada pelo GPOS.
+- Uma frase com várias fontes ou vários níveis de bidi sai em vários runs no macOS (`مُحَمَّد` deu 3 runs com status
+  diferentes). Esse caso ficou fora dos testes.
+- Sem fallback por caractere dentro do CTLine: o árabe só tem shaping se a fonte atribuída tiver os glifos.
+- Sem GSUB 3 (alternada) e 8 (encadeado reverso), sem AAT (`morx`/`kerx`) e sem os scripts índicos (reordenação).
+- O hebraico e o siríaco passam pelo `cts_shape` (o siríaco com junção), mas não foram medidos.
+
+Fica para depois: HEIC/HEIF/AVIF; `CGPDFPageLayout*`; GSUB 3/8; normalização (composição pelo cmap); fallback de fonte
+por caractere no CTLine; scripts índicos.
