@@ -8,7 +8,7 @@
 # (o Foundation; só os módulos que o importam esperam por ele).
 # Saída, como no SDK da Apple (o dono do símbolo no .tbd):
 #   /usr/lib/swift/libswift{CoreAudio,CoreLocation,AVFoundation,Network,Accelerate,Spatial,ARKit}.dylib
-#   /System/Library/Frameworks/{CoreMedia,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation,RealityKit,Vision,GroupActivities,ActivityKit,CoreHID,ManagedSettings,MetricKit,Speech,SoundAnalysis,TabularData,CreateML,CreateMLComponents,CoreTelephony,TelephonyMessagingKit,DeviceActivity,ImmersiveMediaSupport,SensitiveContentAnalysis}.framework/Versions/A/<Fw>
+#   /System/Library/Frameworks/{CoreMedia,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation,RealityKit,Vision,GroupActivities,ActivityKit,CoreHID,ManagedSettings,MetricKit,Speech,SoundAnalysis,TabularData,CreateML,CreateMLComponents,CoreTelephony,TelephonyMessagingKit,DeviceActivity,ImmersiveMediaSupport,SensitiveContentAnalysis,ManagedAppDistribution}.framework/Versions/A/<Fw>
 # Um binário de framework no disco só entra na árvore se o carregador (kernel/compat/macho.c,
 # framework_has_libsystem_fallback) completa com o libSystem os símbolos C/ObjC que ele não tem; sem isso o app
 # perderia toda a API C do framework, então o script avisa e deixa o framework para o libSystem.
@@ -209,6 +209,12 @@ if tem_foundation && [ -f "$dest/libswiftFoundation.dylib" ]; then
         mapfile -t f < <(swift_of HealthKit)
         build_mod HealthKit -- -import-underlying-module -- "${f[@]}" &&
             link_fw HealthKit "$out/HealthKit.o" "$dest/libswiftFoundation.dylib" "$dest/libswiftUniformTypeIdentifiers.dylib"
+    fi
+    # ManagedAppDistribution: bibliotecas de apps e pacotes gerenciados, como num Mac sem MDM (Swift puro)
+    if want ManagedAppDistribution; then
+        mapfile -t f < <(swift_of ManagedAppDistribution)
+        build_mod ManagedAppDistribution -- -- "${f[@]}" &&
+            link_fw ManagedAppDistribution "$out/ManagedAppDistribution.o" "$dest/libswiftFoundation.dylib"
     fi
     # SensitiveContentAnalysis: VideoAnalysisHandler e as análises sobre as classes SC* do libSystem
     # (sensitivecontentanalysis_onda8.c), com os erros de um app sem o entitlement
