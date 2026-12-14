@@ -1,5 +1,8 @@
 /* Host: substituição GSUB e kerning do ct_shape.c contra a saída do CoreText do macOS 27
  * (CTFontTransformGlyphsWithLanguage com as opções padrão, corpo 12) nas fontes da árvore (Inter e JetBrains Mono).
+ * A segunda parte ("linha") confere o cts_line, que o CTLine do mOS usa, contra o CTLineCreateWithAttributedString do
+ * macOS: glifos, avanços e índices de cada run depois das ligaduras (os componentes somem) e do kerning, com
+ * kCTKernAttributeName (0 desliga o par, outro valor soma ao avanço) e kCTLigatureAttributeName.
  * Os valores esperados foram medidos chamando o CoreText no host; aqui só entram o ct_shape.c e as tabelas das fontes.
  *   cc -std=c11 -O1 -Wall -DCT_SHAPE_HOST -Iuserland/libsystem tools/ct_shape_host.c userland/libsystem/ct_shape.c \
  *      -o /tmp/ct_shape_host && /tmp/ct_shape_host assets/fonts/Inter-Regular.ttf \
@@ -101,11 +104,99 @@ static void rodar(const char *arq, const caso_t *cs, int ncs) {
     }
     free(f);
 }
+/* ---------------------------------------------------------------- linha: cts_line contra o CTLine do macOS
+ * kern: por caractere, 'k' = kCTKernAttributeName = kv nesse caractere; liga = kCTLigatureAttributeName (-1 = ausente).
+ * Saída do macOS: os glifos de todos os runs, na ordem, com avanço e índice no texto. */
+typedef struct {
+    const char *txt; int n; const char *kern; double kv; int liga;
+    unsigned short in[16]; int nout; unsigned short out[16]; double aout[16]; long iout[16]; double w;
+} linha_t;
+static const linha_t linha_inter[] = {
+    {"AV", 2, "", 0.0, -1, {2,456,}, 2, {2,456,}, {7.4590,8.2793,}, {0,1,}, 15.7383},
+    {"WAVE", 4, "", 0.0, -1, {459,2,456,95,}, 4, {459,2,456,95,}, {11.1445,7.4590,8.2793,7.2129,}, {0,1,2,3,}, 34.0957},
+    {"office", 6, "", 0.0, -1, {790,647,647,689,586,614,}, 6, {790,647,647,689,586,614,}, {7.1953,3.9727,4.4414,2.9062,6.8555,6.9961,}, {0,1,2,3,4,5,}, 32.3672},
+    {"To", 2, "", 0.0, -1, {411,790,}, 2, {411,790,}, {6.8086,7.1953,}, {0,1,}, 14.0039},
+    {"-->", 3, "", 0.0, -1, {1459,1459,1517,}, 1, {1806,}, {16.0898,}, {0,}, 16.0898},
+    {"x->y", 4, "", 0.0, -1, {993,1459,1517,998,}, 3, {993,1805,998,}, {6.2812,11.4492,6.7441,}, {0,1,3,}, 24.4746},
+    {"Type --> x", 10, "", 0.0, -1, {411,998,843,614,1777,1459,1459,1517,1777,993,}, 8, {411,998,843,614,1777,1806,1777,993,}, {6.9961,6.7441,7.3477,6.9961,3.3750,16.0898,3.3750,6.5508,}, {0,1,2,3,4,5,8,9,}, 57.4746},
+    {"AVA", 3, "", 0.0, -1, {2,456,2,}, 3, {2,456,2,}, {7.4590,7.4590,8.2793,}, {0,1,2,}, 23.1973},
+    {"A V", 3, "", 0.0, -1, {2,1777,456,}, 3, {2,1777,456,}, {8.2793,3.3750,8.2793,}, {0,1,2,}, 19.9336},
+    {"LTAV.", 5, "", 0.0, -1, {281,411,2,456,1502,}, 5, {281,411,2,456,1502,}, {5.6309,6.7266,7.4590,7.1250,3.4570,}, {0,1,2,3,4,}, 30.3984},
+    {"AV", 2, "k.", 0.0, -1, {2,456,}, 2, {2,456,}, {8.2793,8.2793,}, {0,1,}, 16.5586},
+    {"AV", 2, ".k", 0.0, -1, {2,456,}, 2, {2,456,}, {8.2793,8.2793,}, {0,1,}, 16.5586},
+    {"AVA", 3, ".k.", 0.0, -1, {2,456,2,}, 3, {2,456,2,}, {8.2793,8.2793,8.2793,}, {0,1,2,}, 24.8379},
+    {"AVA", 3, "k..", 0.0, -1, {2,456,2,}, 3, {2,456,2,}, {8.2793,7.4590,8.2793,}, {0,1,2,}, 24.0176},
+    {"x->y", 4, ".k..", 0.0, -1, {993,1459,1517,998,}, 3, {993,1805,998,}, {6.5508,11.4492,6.7441,}, {0,1,3,}, 24.7441},
+    {"AV", 2, "kk", 2.0, -1, {2,456,}, 2, {2,456,}, {9.4590,10.2793,}, {0,1,}, 19.7383},
+    {"x->y", 4, "kkkk", 2.0, -1, {993,1459,1517,998,}, 3, {993,1805,998,}, {8.2812,13.4492,8.7441,}, {0,1,3,}, 30.4746},
+    {"WAVE", 4, "kkkk", -1.0, -1, {459,2,456,95,}, 4, {459,2,456,95,}, {10.1445,6.4590,7.2793,6.2129,}, {0,1,2,3,}, 30.0957},
+    {"x->y", 4, "", 0.0, 0, {993,1459,1517,998,}, 3, {993,1805,998,}, {6.2812,11.4492,6.7441,}, {0,1,3,}, 24.4746},
+    {"x->y", 4, "", 0.0, 2, {993,1459,1517,998,}, 3, {993,1805,998,}, {6.2812,11.4492,6.7441,}, {0,1,3,}, 24.4746},
+    {"ΑΥΛΑ", 4, "", 0.0, -1, {33,484,60,33,}, 4, {33,484,60,33,}, {7.3945,7.2598,8.4551,8.2793,}, {0,1,2,3,}, 31.3887},
+    {"ГАЛЯ", 4, "", 0.0, -1, {2429,48,1078,1099,}, 4, {2429,48,1078,1099,}, {5.9238,8.2793,8.9766,7.7227,}, {0,1,2,3,}, 30.9023},
+    {"Yes, AWAY", 9, "", 0.0, -1, {472,614,871,1501,1777,2,459,2,472,}, 9, {472,614,871,1501,1777,2,459,2,472,}, {7.2246,6.9961,6.3340,3.4570,3.3750,7.5996,11.1445,7.3945,8.1445,}, {0,1,2,3,4,5,6,7,8,}, 61.6699},
+};
+static const linha_t linha_jbm[] = {
+    {"a->b", 4, "", 0.0, -1, {189,855,1051,214,}, 4, {189,1742,881,214,}, {7.2000,7.2000,7.2000,7.2000,}, {0,1,2,3,}, 28.8000},
+    {"!==", 3, "", 0.0, -1, {814,1049,1049,}, 3, {1742,1742,913,}, {7.2000,7.2000,7.2000,}, {0,1,2,}, 21.6000},
+    {"www", 3, "", 0.0, -1, {362,362,362,}, 3, {362,362,362,}, {7.2000,7.2000,7.2000,}, {0,1,2,}, 21.6000},
+    {"x => y", 6, "", 0.0, -1, {367,958,1049,1051,958,368,}, 6, {367,958,1742,1574,958,368,}, {7.2000,7.2000,7.2000,7.2000,7.2000,7.2000,}, {0,1,2,3,4,5,}, 43.2000},
+    {"->", 2, "kk", 1.0, -1, {855,1051,}, 2, {1742,881,}, {8.2000,8.2000,}, {0,1,}, 16.4000},
+};
+static void rodar_linha(const char *arq, const linha_t *cs, int ncs) {
+    long n = 0, l;
+    unsigned char *f = ler(arq, &n);
+    if (!f) { printf("FALHA: não abriu %s\n", arq); falhas++; return; }
+    cts_font_t ft = {0};
+    ft.gsub = tab(f, n, "GSUB", &ft.ngsub); ft.gpos = tab(f, n, "GPOS", &ft.ngpos);
+    ft.gdef = tab(f, n, "GDEF", &ft.ngdef); ft.kern = tab(f, n, "kern", &ft.nkern);
+    const unsigned char *head = tab(f, n, "head", &l), *hhea = tab(f, n, "hhea", &l), *hmtx = tab(f, n, "hmtx", &l);
+    double upem = be16(head + 18), k = 12.0 / upem;
+    unsigned nhm = be16(hhea + 34);
+    for (int c = 0; c < ncs; c++) {
+        const linha_t *t = &cs[c];
+        unsigned short g[16];
+        int dx[16] = {0};
+        unsigned char off[16] = {0};
+        double track[16], adv[16];
+        /* o script que o coretext_spi.inc tira do primeiro caractere com script (grego e cirílico nos casos) */
+        unsigned char b0 = (unsigned char)t->txt[0];
+        unsigned script = (b0 == 0xCE || b0 == 0xCF) ? CTS_TAG('g', 'r', 'e', 'k') : (b0 == 0xD0 || b0 == 0xD1) ? CTS_TAG('c', 'y', 'r', 'l') : 0;
+        for (int i = 0; i < t->n; i++) {
+            int has = t->kern[0] && t->kern[i] == 'k';
+            track[i] = has ? t->kv : 0;
+            off[i] = has && t->kv == 0;
+            g[i] = t->in[i];
+            adv[i] = be16(hmtx + 4 * (g[i] < nhm ? g[i] : nhm - 1)) * k + track[i];
+        }
+        cts_line(&ft, script, t->liga < 0 ? 1 : t->liga, g, t->n, off, dx);
+        unsigned short og[16]; double oa[16]; long oi[16]; int no = 0;
+        double w = 0;
+        for (int i = 0; i < t->n; i++) {
+            if (g[i] == CTS_DELETED) continue;
+            if (g[i] != t->in[i]) adv[i] = be16(hmtx + 4 * (g[i] < nhm ? g[i] : nhm - 1)) * k + track[i];
+            adv[i] += dx[i] * k;
+            og[no] = g[i]; oa[no] = adv[i]; oi[no] = i; no++;
+            w += adv[i];
+        }
+        int ok = no == t->nout && fabs(w - t->w) < 0.002;
+        for (int i = 0; ok && i < no; i++) ok = og[i] == t->out[i] && oi[i] == t->iout[i] && fabs(oa[i] - t->aout[i]) < 0.0006;
+        const char *nome = strrchr(arq, '/') ? strrchr(arq, '/') + 1 : arq;
+        if (ok) { oks++; printf("ok   linha %s \"%s\" kern=\"%s\"/%.0f liga=%d\n", nome, t->txt, t->kern, t->kv, t->liga); continue; }
+        falhas++;
+        printf("FALHA: linha %s \"%s\" kern=\"%s\" liga=%d: %d glifos, largura %.4f (esperado %d, %.4f):", nome, t->txt, t->kern, t->liga, no, w, t->nout, t->w);
+        for (int i = 0; i < no; i++) printf(" %u/%.4f/i%ld", og[i], oa[i], oi[i]);
+        printf("\n");
+    }
+    free(f);
+}
 int main(int argc, char **argv) {
     const char *in = argc > 1 ? argv[1] : "assets/fonts/Inter-Regular.ttf";
     const char *jb = argc > 2 ? argv[2] : "root/mOS/Sistema/Biblioteca/Fontes/JetBrainsMono-Regular.ttf";
     rodar(in, inter, (int)(sizeof inter / sizeof inter[0]));
     rodar(jb, jbm, (int)(sizeof jbm / sizeof jbm[0]));
+    rodar_linha(in, linha_inter, (int)(sizeof linha_inter / sizeof linha_inter[0]));
+    rodar_linha(jb, linha_jbm, (int)(sizeof linha_jbm / sizeof linha_jbm[0]));
     printf("ct_shape: %d ok, %d falha(s)\n", oks, falhas);
     return falhas ? 1 : 0;
 }
