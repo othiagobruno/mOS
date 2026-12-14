@@ -39,7 +39,14 @@ static void read_raw(raw_t *r) {
     if (!(b & 4)) { s = BCD(s); mi = BCD(mi); h = BCD(h); d = BCD(d); mo = BCD(mo); y = BCD(y); if (cidx) c = BCD(c); }
     if (!(b & 2)) { if (h == 12) h = 0; if (pm) h += 12; }
     int century = (cidx && c >= 19 && c <= 30) ? c : 20;
-    r->Y = century * 100 + y; r->M = mo ? mo : 1; r->D = d ? d : 1; r->h = h; r->m = mi; r->s = s;
+    r->Y = century * 100 + (y <= 99 ? y : 0); r->M = mo; r->D = d; r->h = h; r->m = mi; r->s = s;
+    /* CMOS sem bateria ou nunca ajustado guarda lixo (mês 0x13, dia 0x45, hora 0x29): o campo fora da faixa
+     * vira o mínimo dele, senão days_in_month leria fora da tabela e o fuso andaria dias à toa */
+    if (r->M < 1 || r->M > 12) r->M = 1;
+    if (r->D < 1 || r->D > days_in_month(r->Y, r->M)) r->D = 1;
+    if (r->h > 23) r->h = 0;
+    if (r->m > 59) r->m = 0;
+    if (r->s > 59) r->s = 0;
 }
 
 static void add_minutes(raw_t *r, int delta) {

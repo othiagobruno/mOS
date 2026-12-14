@@ -138,6 +138,20 @@ int main(void) {
     poke(2026, 1, 1, 0, 0, 0, 1, 1);                         /* binário, 24 h */
     ok(rtc_alarm_set_utc(0, 7, 8, true) && g_cmos[1] == 8 && g_cmos[3] == 7 && g_cmos[5] == 0, "alarme 00:07:08 binário 24 h");
 
+    /* CMOS com lixo (bateria fraca): cada campo fora da faixa vira o mínimo, sem ler fora da tabela de meses */
+    poke(2026, 1, 1, 0, 0, 0, 0, 1);                         /* BCD, 24 h */
+    g_cmos[8] = 0x13; g_cmos[7] = 0x45; g_cmos[4] = 0x29; g_cmos[2] = 0x61; g_cmos[0] = 0x99;
+    rtc_now_utc(&d);
+    ok(is(&d, 2026, 1, 1, 0, 0, 0), "lixo no CMOS: mês, dia, hora, minuto e segundo no mínimo");
+    poke(2026, 1, 1, 0, 0, 0, 0, 1);
+    g_cmos[8] = 0x00; g_cmos[7] = 0x01; g_cmos[9] = 0xFA;     /* mês 0, ano BCD inválido */
+    rtc_now(&d);                                              /* UTC-3 recua o dia: precisa de mês válido */
+    ok(d.month == 12 && d.day == 31 && d.year == 1999 && d.hour == 21, "mês 0 e ano inválido: 2000-01-01 menos 3 h");
+    poke(2026, 2, 1, 12, 0, 0, 1, 1);                         /* binário: 31/02 não existe */
+    g_cmos[7] = 31;
+    rtc_now_utc(&d);
+    ok(d.month == 2 && d.day == 1, "31 de fevereiro vira 1º de fevereiro");
+
     if (fails) { printf("rtc: %d de %d verificações falharam\n", fails, checks); return 1; }
     printf("rtc: ok (%d verificações)\n", checks);
     return 0;
