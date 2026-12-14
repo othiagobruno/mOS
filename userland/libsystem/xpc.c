@@ -1577,13 +1577,20 @@ void xpc_connection_resume(xpc_connection_t c) {
 }
 void xpc_connection_activate(xpc_connection_t c) { xpc_connection_resume(c); }
 void xpc_connection_suspend(xpc_connection_t c) { (void)c; }
+int mach_port_mod_refs(unsigned task, unsigned name, int right, int delta);
 void xpc_connection_cancel(xpc_connection_t c) {
     if (!IS_CONN(c) || c->u.conn->canceled) return;
     xconn_t *k = c->u.conn;
     k->canceled = 1;
     k->live = 0;
     k->sync_done = 1;
-    if (k->recv) mach_port_deallocate(0x103u, k->recv);
+    /* a recepção sai com mod_refs(RECEIVE, -1): mach_port_deallocate não solta direito de recepção (KERN_INVALID_RIGHT,
+     * no XNU e no kernel do mOS). Com a porta morta, a thread de recepção acorda e sai, e o outro lado recebe o aviso
+     * de nome morto (o par do serviço vira XPC_ERROR_CONNECTION_INVALID). */
+    unsigned r = k->recv;
+    k->recv = 0;
+    if (r) mach_port_mod_refs(0x103u, r, 1 /* MACH_PORT_RIGHT_RECEIVE */, -1);
+    if (k->send) { mach_port_deallocate(0x103u, k->send); k->send = 0; }
     conn_invalidate(c);
 }
 void xpc_connection_send_message(xpc_connection_t c, xpc_object_t msg) {

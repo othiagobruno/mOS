@@ -259,6 +259,7 @@ extern struct _xpc_dummy _xpc_error_connection_invalid;
 xpc_connection_t xpc_connection_create_mach_service(const char *name, void *q, uint64_t flags);
 void xpc_connection_set_event_handler(xpc_connection_t c, void (^h)(xpc_object_t));
 void xpc_connection_resume(xpc_connection_t c);
+void xpc_connection_cancel(xpc_connection_t c);
 void xpc_connection_send_message(xpc_connection_t c, xpc_object_t m);
 xpc_object_t xpc_connection_send_message_with_reply_sync(xpc_connection_t c, xpc_object_t m);
 int xpc_connection_get_pid(xpc_connection_t c);
@@ -413,13 +414,14 @@ static void test_wire(void) {
 }
 
 /* conexão de serviço Mach: ouvinte e cliente no mesmo processo, por mach_msg de verdade */
-static volatile int peers, invalid_seen;
+static volatile int peers, invalid_seen, peer_invalid;
 static void test_connection(void) {
     xpc_connection_t lis = xpc_connection_create_mach_service("org.mos.teste.xpc", 0, 1 /* LISTENER */);
     xpc_connection_set_event_handler(lis, ^(xpc_object_t peer) {
         if (xpc_get_type(peer) != &_xpc_type_connection) return;
         peers++;
         xpc_connection_set_event_handler(peer, ^(xpc_object_t m) {
+            if (m == (void *)&_xpc_error_connection_invalid) { peer_invalid++; return; }
             if (xpc_get_type(m) != &_xpc_type_dictionary) return;
             xpc_object_t rep = xpc_dictionary_create_reply(m);
             xpc_dictionary_set_int64(rep, "soma", xpc_dictionary_get_int64(m, "a") + xpc_dictionary_get_int64(m, "b"));
@@ -453,6 +455,10 @@ static void test_connection(void) {
     if (rep) xpc_release(rep);
     xpc_release(m);
     munmap(r, pgsz);
+    /* cancel do cliente: a recepção dele morre, o serviço recebe o aviso de nome morto e o par vira INVALID */
+    xpc_connection_cancel(c);
+    for (int i = 0; i < 200 && !peer_invalid; i++) usleep(10000);
+    CHECK(peer_invalid == 1, "cancel do cliente: o par do serviço recebe XPC_ERROR_CONNECTION_INVALID (%d)", peer_invalid);
 
     xpc_connection_t nx = xpc_connection_create_mach_service("org.mos.nao.existe", 0, 0);
     xpc_connection_set_event_handler(nx, ^(xpc_object_t e) { if (e == (void *)&_xpc_error_connection_invalid) invalid_seen++; });
