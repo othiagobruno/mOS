@@ -4,13 +4,13 @@
  * Leitura (fluxo: fonte -> filtros -> formato, com janela e sem carregar o arquivo inteiro):
  *   fontes: arquivo, fd, FILE*, memória, callbacks (open/read/skip/seek/close/switch, vários volumes em sequência);
  *   filtros detectados pelo começo: gzip (vários membros), bzip2, xz, lzma (.lzma), lz4 (quadro LZ4F), compress (.Z),
- *            lzip (vários membros) e uu (uuencode e base64), em pilha (libarchive_filtros.inc);
+ *            lzip (vários membros), uu (uuencode e base64) e zstd (libarchive_zstd.inc, sem dicionário), em pilha;
  *   formatos: tar (ustar, pax com path/linkpath/size/tempos/ids/xattr/fflags, GNU com nome longo), zip (com o diretório
  *             central quando a fonte é buscável: modo, links simbólicos e __MACOSX como mac_metadata; senão fluxo pelos
  *             cabeçalhos locais; stored, deflate, bzip2 e xz; zip64; descritor de dados; CRC conferido), cpio (newc e
  *             odc), ar (BSD e GNU), raw e vazio.
  * Escrita: tar (ustar, pax, pax restrito, gnutar, v7), zip (deflate ou store, zip64), cpio (newc, odc), ar (BSD, SVR4)
- *          e raw; filtros gzip, bzip2, xz, lzma, lz4, compress, lzip, uuencode e b64encode em cadeia; saída em arquivo, fd, FILE*, memória ou callbacks, com
+ *          e raw; filtros gzip, bzip2, xz, lzma, lz4, zstd, compress, lzip, uuencode e b64encode em cadeia; saída em arquivo, fd, FILE*, memória ou callbacks, com
  *          o bloco final de 10240 bytes como o libarchive (sem preencher em arquivo comum e memória).
  * Disco: archive_write_disk (arquivos, pastas, links, hard links, fifos; modo, datas, dono, flags, xattrs, quarentena,
  *        AppleDouble do mac_metadata; opções SECURE_*, NO_OVERWRITE, UNLINK, NO_AUTODIR; pastas ajustadas no close) e
@@ -18,7 +18,7 @@
  * Entradas: todos os campos, variantes _w (UTF-32) e _utf8, xattrs, esparsos, ACL (POSIX.1e e NFSv4 em texto),
  *           linkresolver, strmode, fflags em texto. archive_match: padrões, datas, donos.
  * NÃO implementado (falha com mensagem, como um libarchive sem o módulo): 7zip, rar, rar5, xar, iso9660, cab, lha,
- * warc, mtree e shar; filtros zstd, lrzip, lzop, grzip, rpm e programa externo; criptografia
+ * warc, mtree e shar; filtros lrzip, lzop, grzip, rpm e programa externo; criptografia
  * de zip; archive_seek_data.
  * Teste: tools/libarchive_mos_test.sh (contra o bsdtar/libarchive do host).
  */
@@ -1111,6 +1111,7 @@ static long gz_header(const u8 *b, size_t n) {
 }
 
 #include "libarchive_filtros.inc"
+#include "libarchive_zstd.inc"
 
 /* produz mais bytes no nível i; <0 erro, 0 ok (pode ter ficado eof) */
 static int lev_fill(archive *a, int i) {
@@ -1192,6 +1193,10 @@ static int lev_fill(archive *a, int i) {
         if (lzw_fill(a, l->fs, in, avail, in_eof, out, room, &used, &made)) return -1;
         lev_consume(a, i - 1, used);
         if (((lzw_rd *)l->fs)->done && !((lzw_rd *)l->fs)->sp) l->eof = 1;
+    } else if (l->code == F_ZSTD) {
+        int e = 0;
+        if (zs_fill(a, i, l->fs, out, room, &made, &e)) return -1;
+        if (e) l->eof = 1;
     } else if (l->code == F_UU) {
         int e = 0;
         if (uu_fill(a, l->fs, in, avail, in_eof, out, room, &used, &made, &e)) return -1;
@@ -1228,6 +1233,7 @@ static void lev_free(rlev *l) {
     if (l->code == F_BZIP2 && l->gz) BZ2_bzDecompressEnd(&l->bz);
     if (l->code == F_XZ || l->code == F_LZMA || l->code == F_LZIP) lzma_end(&l->x);
     if (l->code == F_LZ4 && l->lz4) LZ4F_freeDecompressionContext(l->lz4);
+    if (l->code == F_ZSTD) zs_free(l->fs);
     free(l->fs);
     free(l->buf);
     memset(l, 0, sizeof *l);
@@ -1271,6 +1277,7 @@ static int push_filter(archive *a, int code) {
     else if (code == F_LZIP) ok = lzma_lzip_decoder(&l->x, (u64)-1, 0x08) == 0;   /* LZMA_CONCATENATED: vários membros */
     else if (code == F_COMPRESS) ok = (l->fs = calloc(1, sizeof(lzw_rd))) != 0;
     else if (code == F_UU) ok = (l->fs = calloc(1, sizeof(uu_rd))) != 0;
+    else if (code == F_ZSTD) ok = (l->fs = calloc(1, sizeof(zs_rd))) != 0;
     else if (code != F_BZIP2) { a_err(a, E_FTYPE, "filtro %s não suportado no mOS", filter_name(code)); return ARCHIVE_FATAL; }
     if (!ok) { a_err(a, E_NOMEM, "não foi possível iniciar o filtro %s", filter_name(code)); return ARCHIVE_FATAL; }
     a->nlev++;
@@ -1290,7 +1297,7 @@ REG_OK(format_7zip) REG_OK(format_rar) REG_OK(format_rar5) REG_OK(format_xar) RE
 REG_OK(format_lha) REG_OK(format_warc) REG_OK(format_mtree)
 int archive_read_support_format_raw(archive *a) { if (!a) return ARCHIVE_FATAL; a->raw_ok = 1; return ARCHIVE_OK; }
 static int no_filter(archive *a, const char *n) { a_err(a, E_NOTSUP, "filtro %s não suportado no mOS", n); return ARCHIVE_WARN; }
-int archive_read_support_filter_zstd(archive *a) { return no_filter(a, "zstd"); }
+REG_OK(filter_zstd)
 REG_OK(filter_compress) REG_OK(filter_lzip) REG_OK(filter_uu)
 int archive_read_support_filter_lrzip(archive *a) { return no_filter(a, "lrzip"); }
 int archive_read_support_filter_lzop(archive *a) { return no_filter(a, "lzop"); }
@@ -1305,14 +1312,14 @@ int archive_read_support_compression_program_signature(archive *a, const char *c
 int archive_read_append_filter_program(archive *a, const char *c) { return archive_read_support_filter_program(a, c); }
 int archive_read_append_filter_program_signature(archive *a, const char *c, const void *s, size_t n) { return archive_read_support_filter_program_signature(a, c, s, n); }
 int archive_read_support_filter_by_code(archive *a, int c) {
-    if (c == F_NONE || c == F_GZIP || c == F_BZIP2 || c == F_XZ || c == F_LZMA || c == F_LZ4 || c == F_COMPRESS || c == F_LZIP || c == F_UU) return ARCHIVE_OK;
+    if (c == F_NONE || c == F_GZIP || c == F_BZIP2 || c == F_XZ || c == F_LZMA || c == F_LZ4 || c == F_COMPRESS || c == F_LZIP || c == F_UU || c == F_ZSTD) return ARCHIVE_OK;
     return no_filter(a, filter_name(c));
 }
 int archive_read_support_format_by_code(archive *a, int c) { (void)c; return a ? ARCHIVE_OK : ARCHIVE_FATAL; }
 int archive_read_set_format(archive *a, int c) { if (!a) return ARCHIVE_FATAL; a->fmt_forced = c; return ARCHIVE_OK; }
 int archive_read_append_filter(archive *a, int c) {
     if (!a || a->nff >= 6) return ARCHIVE_FATAL;
-    if (c != F_NONE && c != F_GZIP && c != F_BZIP2 && c != F_XZ && c != F_LZMA && c != F_LZ4 && c != F_COMPRESS && c != F_LZIP && c != F_UU) return no_filter(a, filter_name(c)) ? ARCHIVE_FATAL : 0;
+    if (c != F_NONE && c != F_GZIP && c != F_BZIP2 && c != F_XZ && c != F_LZMA && c != F_LZ4 && c != F_COMPRESS && c != F_LZIP && c != F_UU && c != F_ZSTD) return no_filter(a, filter_name(c)) ? ARCHIVE_FATAL : 0;
     a->filt_forced[a->nff++] = c;
     return ARCHIVE_OK;
 }
@@ -2508,6 +2515,7 @@ static int filt_write(archive *a, int i, const u8 *b, size_t n, int fin) {
     if (code == F_COMPRESS) return lzw_write(a, i, a->wst[i], b, n, fin);
     if (code == F_UU || code == F_B64) return uu_write(a, i, a->wst[i], b, n, fin);
     if (code == F_LZIP) return lzip_write(a, i, a->wst[i], b, n, fin);
+    if (code == F_ZSTD) return zs_write(a, i, a->wst[i], b, n, fin);
     return filt_write(a, i + 1, b, n, fin);
 }
 static int wout(archive *a, const void *b, size_t n) { return n ? filt_write(a, 0, b, n, 0) : ARCHIVE_OK; }
@@ -2577,6 +2585,7 @@ static int add_wfilter(archive *a, int code) {
     else if (code == F_COMPRESS) { st = calloc(1, sizeof(lzw_wr)); ok = st != 0; }
     else if (code == F_UU || code == F_B64) { uu_wr *g = calloc(1, sizeof *g); ok = g != 0; if (g) g->b64 = code == F_B64; st = g; }
     else if (code == F_LZIP) { lz_wr *g = calloc(1, sizeof *g); ok = g && lzip_init(g); st = g; }
+    else if (code == F_ZSTD) { zs_wr *g = calloc(1, sizeof *g); ok = g && zs_winit(g); if (!ok) { zs_wfree(g); } st = g; }
     else { a_err(a, E_NOTSUP, "filtro %s não suportado no mOS", filter_name(code)); return ARCHIVE_FATAL; }
     if (!ok) { free(st); a_err(a, E_NOMEM, "não foi possível iniciar o filtro"); return ARCHIVE_FATAL; }
     a->wfil[a->nwf] = code; a->wst[a->nwf] = st; a->nwf++;
@@ -2621,7 +2630,7 @@ int archive_write_set_format_filter_by_ext(archive *a, const char *fn) {
     static const struct { const char *ext; int fmt, f; } T[] = {
         {".tar.gz", FMT_PAXR, F_GZIP}, {".tgz", FMT_PAXR, F_GZIP}, {".tar.bz2", FMT_PAXR, F_BZIP2}, {".tbz2", FMT_PAXR, F_BZIP2},
         {".tar.xz", FMT_PAXR, F_XZ}, {".txz", FMT_PAXR, F_XZ}, {".tar.lzma", FMT_PAXR, F_LZMA}, {".tar.lz4", FMT_PAXR, F_LZ4},
-        {".tar.Z", FMT_PAXR, F_COMPRESS}, {".taz", FMT_PAXR, F_COMPRESS}, {".tar.lz", FMT_PAXR, F_LZIP},
+        {".tar.zst", FMT_PAXR, F_ZSTD}, {".tzst", FMT_PAXR, F_ZSTD}, {".tar.Z", FMT_PAXR, F_COMPRESS}, {".taz", FMT_PAXR, F_COMPRESS}, {".tar.lz", FMT_PAXR, F_LZIP},
         {".tar", FMT_PAXR, F_NONE}, {".zip", FMT_ZIP, F_NONE}, {".jar", FMT_ZIP, F_NONE}, {".cpio", FMT_CPIO_ODC, F_NONE},
         {".a", FMT_AR_GNU, F_NONE}, {".ar", FMT_AR_GNU, F_NONE}};
     for (unsigned i = 0; i < sizeof T / sizeof T[0]; i++) {
@@ -3224,6 +3233,7 @@ int archive_write_close(archive *a) {
         else if (a->wfil[i] == F_XZ || a->wfil[i] == F_LZMA) lzma_end(&((wxz *)a->wst[i])->x);
         else if (a->wfil[i] == F_LZ4) LZ4F_freeCompressionContext(((wlz4 *)a->wst[i])->ctx);
         else if (a->wfil[i] == F_LZIP) lzma_end(&((lz_wr *)a->wst[i])->x);
+        else if (a->wfil[i] == F_ZSTD) zs_wfree(a->wst[i]);
         free(a->wst[i]); a->wst[i] = 0;
     }
     a->nwf = 0;

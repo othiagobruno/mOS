@@ -377,7 +377,7 @@ int main(int argc, char **argv) {
         {"ar-svr4", 0x70001, SHORT_NAMES},
     };
     static const struct { const char *nome; int code; } FI[] = {{"", 0}, {"gzip", 1}, {"bzip2", 2}, {"xz", 6}, {"lzma", 5}, {"lz4", 13},
-                                                                 {"compress", 3}, {"lzip", 9}, {"uu", 7}, {"b64encode", 15}};
+                                                                 {"compress", 3}, {"lzip", 9}, {"uu", 7}, {"b64encode", 15}, {"zstd", 14}};
     static unsigned char buf[4 << 20];
     impl *W[2] = {&mos, &sys}, *R[2] = {&mos, &sys};
     for (unsigned f = 0; f < sizeof F / sizeof F[0]; f++)
@@ -474,6 +474,7 @@ int main(int argc, char **argv) {
             {"uuencode", 7, "uuencode", "uuencode -", "uudecode -p"},
             {"base64", 15, "uuencode", "uuencode -m -", "uudecode -p"},
             {"lzip", 9, "lzip", "lzip -c", "lzip -dc"},
+            {"zstd", 14, "zstd", "zstd -q -c", "zstd -q -dc"},
         };
         snprintf(p, sizeof p, "%s/plano.bin", dir);
         write_file(p, big, sizeof big);
@@ -534,6 +535,77 @@ int main(int argc, char **argv) {
             CK(!r && x == 0 && k == sizeof mix && !memcmp(g2, mix, k), "compress com CLEAR: r=%d x=%ld %zu bytes: %s", r, x, k, mos_archive_error_string(a));
             mos_archive_read_free(a);
         }
+    }
+    /* zstd do host em vários níveis e modos: Huffman de 1 e 4 fluxos, tabelas FSE descritas, repetidas e RLE,
+       quadros seguidos, quadro pulável, sem checksum, janela grande */
+    if (have("zstd")) {
+        static unsigned char txt[2 << 20];
+        static const char *W[] = {"arquivo", "pasta", "libarchive", "mOS", "zstd", "o", "de", "que", "volume", "bloco", "janela", "\n"};
+        size_t tn = 0;
+        unsigned s3 = 99;
+        while (tn < sizeof txt - 16) { s3 = s3 * 1103515245u + 12345u; const char *w = W[(s3 >> 16) % 12]; size_t l = strlen(w); memcpy(txt + tn, w, l); tn += l; txt[tn++] = ' '; }
+        snprintf(p, sizeof p, "%s/texto.bin", dir);
+        write_file(p, txt, tn);
+        static const char *M[] = {"-1", "-3", "-9", "-19", "--fast=3", "--no-check -5", "-3 --long=24", "-19 --single-thread -B65536"};
+        static unsigned char g3[(4 << 20) + 16];
+        for (unsigned m = 0; m < sizeof M / sizeof M[0]; m++)
+            for (int src = 0; src < 3; src++) {
+                const char *fn = src == 0 ? "texto.bin" : src == 1 ? "plano.bin" : "mix.bin";
+                snprintf(cmd, sizeof cmd, "cd '%s' && [ -f %s ] && zstd -q -f %s -c %s > z.zst", dir, fn, M[m], fn);
+                if (run(cmd)) { skipped++; continue; }
+                snprintf(p, sizeof p, "%s/z.zst", dir);
+                archive *a = mos_archive_read_new();
+                mos_archive_read_support_filter_all(a); mos_archive_read_support_format_raw(a);
+                archive_entry *e;
+                int r = mos_archive_read_open_filename(a, p, 10240);
+                if (!r) r = mos_archive_read_next_header(a, &e);
+                size_t k = 0; long x = 0;
+                while (!r && (x = mos_archive_read_data(a, g3 + k, sizeof g3 - k)) > 0) k += (size_t)x;
+                snprintf(p, sizeof p, "%s/%s", dir, fn);
+                size_t on = 0;
+                unsigned char *orig = read_file(p, &on);
+                CK(!r && x == 0 && orig && k == on && !memcmp(g3, orig, k), "zstd %s %s: r=%d x=%ld %zu de %zu bytes: %s", M[m], fn, r, x, k, on,
+                   mos_archive_error_string(a));
+                free(orig);
+                mos_archive_read_free(a);
+            }
+        /* dois quadros seguidos com um quadro pulável no meio */
+        snprintf(cmd, sizeof cmd, "cd '%s' && zstd -q -c plano.bin > a.zst && printf '\\120\\052\\115\\030\\003\\000\\000\\000xyz' > pula.bin && "
+                 "zstd -q -c texto.bin > b.zst && cat a.zst pula.bin b.zst > ab.zst && cat plano.bin texto.bin > ab.bin", dir);
+        CK(run(cmd) == 0, "montar ab.zst");
+        snprintf(p, sizeof p, "%s/ab.zst", dir);
+        archive *a = mos_archive_read_new();
+        mos_archive_read_support_filter_all(a); mos_archive_read_support_format_raw(a);
+        archive_entry *e;
+        int r = mos_archive_read_open_filename(a, p, 10240);
+        if (!r) r = mos_archive_read_next_header(a, &e);
+        size_t k = 0; long x = 0;
+        while (!r && (x = mos_archive_read_data(a, g3 + k, sizeof g3 - k)) > 0) k += (size_t)x;
+        snprintf(p, sizeof p, "%s/ab.bin", dir);
+        size_t on = 0;
+        unsigned char *orig = read_file(p, &on);
+        CK(!r && x == 0 && orig && k == on && !memcmp(g3, orig, k), "zstd em dois quadros + pulável: %zu de %zu: %s", k, on, mos_archive_error_string(a));
+        free(orig);
+        mos_archive_read_free(a);
+        /* o mOS comprime texto: o zstd do host descomprime e o tamanho cai */
+        snprintf(p, sizeof p, "%s/mos.zst", dir);
+        a = mos_archive_write_new();
+        mos_archive_write_set_format_by_name(a, "raw");
+        mos_archive_write_add_filter(a, 14);
+        mos_archive_write_open_filename(a, p);
+        e = mos_archive_entry_new();
+        mos_archive_entry_set_pathname(e, "texto.bin"); mos_archive_entry_set_filetype(e, 0100000); mos_archive_entry_set_size(e, (long long)tn);
+        mos_archive_write_header(a, e);
+        for (size_t off = 0; off < tn; off += 50000) mos_archive_write_data(a, txt + off, tn - off < 50000 ? tn - off : 50000);
+        CK(mos_archive_write_close(a) == 0, "zstd texto: close");
+        mos_archive_write_free(a); mos_archive_entry_free(e);
+        size_t zn = 0;
+        unsigned char *zz = read_file(p, &zn);
+        free(zz);
+        snprintf(cmd, sizeof cmd, "cd '%s' && zstd -q -dc mos.zst | cmp -s - texto.bin", dir);
+        CK(run(cmd) == 0, "zstd texto: o host lê o que o mOS comprime");
+        CK(zn < tn / 2, "zstd texto: %zu -> %zu bytes", tn, zn);
+        printf("  zstd do mOS: texto %zu -> %zu bytes\n", tn, zn);
     }
     /* entrada: strmode, ACL e flags em texto */
     {
