@@ -82,6 +82,12 @@ typedef struct { int used, pid; u32 id, seq, flags; } fen_t;
 typedef struct {
     int used, pid;
     u32 id, token, bo, width, height, stride, format;
+    /* órfã: o dono destruiu uma superfície que já tinha token (IOSURF_EXPORT). No macOS a porta Mach mantém a
+     * IOSurface viva; aqui a memória fica com a órfã por alguns segundos, para o outro processo que recebeu o
+     * token ainda conseguir abri-la (o processo da GPU do Chromium cria, manda a porta e solta a dele na hora). */
+    int orphan;
+    u32 bo_flags;
+    u64 phys, size, t;
 } io_t;
 
 static ctx_t ctxs[GPU_N];
@@ -125,6 +131,40 @@ static ctx_t *ctx_of(int pid, u32 id) {
     for (int i = 0; i < GPU_N; i++) if (ctxs[i].used && ctxs[i].pid == pid && ctxs[i].id == id) return &ctxs[i];
     return 0;
 }
+#ifndef MOS_GPU_HOST
+static u64 gpu_now(void) { return timer_ticks(); }
+#else
+static u64 host_now;
+static u64 gpu_now(void) { return host_now; }
+#endif
+#define GPU_ORPHAN_MS 10000u
+/* quem usa a página física: BOs vivos e superfícies órfãs */
+static int phys_users(u64 phys) {
+    int n = 0;
+    for (int i = 0; i < GPU_N; i++) if (bos[i].used && bos[i].phys == phys) n++;
+    for (int i = 0; i < GPU_N; i++) if (ios[i].used && ios[i].orphan && ios[i].phys == phys) n++;
+    return n;
+}
+static void phys_free(u64 phys, u64 size) {
+    if (vram_is(phys, size)) vram_put(phys, size);
+    else pmm_free(phys, size / 4096);
+}
+static void orphan_drop(io_t *s) {
+    s->used = 0;
+    s->orphan = 0;
+    if (!phys_users(s->phys)) phys_free(s->phys, s->size);
+}
+/* solta as órfãs velhas; com all, também as novas (tabela cheia), da mais antiga para a mais nova */
+static void orphan_reap(bool all) {
+    u64 now = gpu_now();
+    for (int i = 0; i < GPU_N; i++)
+        if (ios[i].used && ios[i].orphan && now - ios[i].t > GPU_ORPHAN_MS) orphan_drop(&ios[i]);
+    if (!all) return;
+    io_t *old = 0;
+    for (int i = 0; i < GPU_N; i++) if (ios[i].used && ios[i].orphan && (!old || ios[i].t < old->t)) old = &ios[i];
+    if (old) orphan_drop(old);
+}
+
 static bo_t *bo_of(int pid, u32 id) {
     for (int i = 0; i < GPU_N; i++) if (bos[i].used && bos[i].pid == pid && bos[i].handle == id) return &bos[i];
     return 0;
@@ -422,7 +462,7 @@ void gpu_proc_exit(process_t *p) {
     if (!p) return;
     int pid = p->pid;
     amdgpu_abi_proc_exit(pid);
-    for (int i = 0; i < GPU_N; i++) if (ios[i].used && ios[i].pid == pid) ios[i].used = 0;
+    for (int i = 0; i < GPU_N; i++) if (ios[i].used && !ios[i].orphan && ios[i].pid == pid) ios[i].used = 0;
     for (int i = 0; i < GPU_N; i++) {
         bo_t *b = &bos[i];
         if (!b->used || b->pid != pid) continue;
@@ -430,8 +470,7 @@ void gpu_proc_exit(process_t *p) {
         if (b->mapped) { if (vram_is(b->phys, b->size)) gpu_user_unmap_io(p, b->map, b->size); else gpu_user_unmap(p, b->map, b->size); }
         if (b->ctx && !b->gpu_va && (caps_now() & (MOS_GPU_CAP_VIRGL | MOS_GPU_CAP_VENUS))) virtio_gpu_bo(b->ctx, b->handle, b->size, 0);
 #endif
-        int sharers = 0;
-        for (int j = 0; j < GPU_N; j++) if (bos[j].used && bos[j].phys == b->phys) sharers++;
+        int sharers = phys_users(b->phys);
         if (sharers == 1) { if (vram_is(b->phys, b->size)) vram_put(b->phys, b->size); else pmm_free(b->phys, b->size / 4096); }
         b->used = 0;
     }
@@ -545,8 +584,7 @@ i64 gpu_syscall(process_t *p, u64 op, u64 user, u64 len, thread_t *self, int *bl
         if (!b) return -MOS_ENOENT;
         if (b->mapped || b->ios || !amdgpu_abi_done(b->ticket)) return -MOS_EBUSY;
         if (b->gpu_va) amdgpu_abi_bo_unmap(pid, b->gpu_va, b->size);
-        int sharers = 0;
-        for (int i = 0; i < GPU_N; i++) if (bos[i].used && bos[i].phys == b->phys) sharers++;
+        int sharers = phys_users(b->phys);
 #ifndef MOS_GPU_HOST
         if (b->ctx && !b->gpu_va) virtio_gpu_bo(b->ctx, b->handle, b->size, 0);
 #endif
@@ -756,7 +794,9 @@ i64 gpu_syscall(process_t *p, u64 op, u64 user, u64 len, thread_t *self, int *bl
         if (in.format != MOS_GPU_FMT_BGRA8 && in.format != MOS_GPU_FMT_RGBA8) return -MOS_EINVAL;
         if ((u64)in.stride * in.height > b->size) return -MOS_EINVAL;
         io_t *s = 0;
+        orphan_reap(false);
         for (int i = 0; i < GPU_N; i++) if (!ios[i].used) { s = &ios[i]; break; }
+        if (!s) { orphan_reap(true); for (int i = 0; i < GPU_N; i++) if (!ios[i].used) { s = &ios[i]; break; } }
         if (!s) return -MOS_ENOMEM;
         memset(s, 0, sizeof *s);
         s->used = 1; s->pid = pid; s->id = seq_id++; s->bo = b->handle;
@@ -770,7 +810,7 @@ i64 gpu_syscall(process_t *p, u64 op, u64 user, u64 len, thread_t *self, int *bl
         int e = rd(p, &in, user, len, sizeof in);
         if (e) return e;
         io_t *s = 0;
-        for (int i = 0; i < GPU_N; i++) if (ios[i].used && ios[i].pid == pid && ios[i].id == in.id) { s = &ios[i]; break; }
+        for (int i = 0; i < GPU_N; i++) if (ios[i].used && !ios[i].orphan && ios[i].pid == pid && ios[i].id == in.id) { s = &ios[i]; break; }
         if (!s) return -MOS_ENOENT;
         if (!s->token) s->token = seq_id++;
         in.token = s->token;
@@ -781,25 +821,32 @@ i64 gpu_syscall(process_t *p, u64 op, u64 user, u64 len, thread_t *self, int *bl
         int e = rd(p, &in, user, len, sizeof in);
         if (e) return e;
         io_t *s = 0;
+        orphan_reap(false);
         for (int i = 0; i < GPU_N; i++) {
             if (!ios[i].used) continue;
             if (in.token && ios[i].token == in.token) { s = &ios[i]; break; }
-            if (!in.token && ios[i].pid == pid && ios[i].id == in.id) { s = &ios[i]; break; }
+            if (!in.token && !ios[i].orphan && ios[i].pid == pid && ios[i].id == in.id) { s = &ios[i]; break; }
         }
         if (!s) return -MOS_ENOENT;
         in.id = s->id; in.width = s->width; in.height = s->height; in.stride = s->stride; in.format = s->format; in.token = s->token;
-        if (s->pid == pid) in.bo = s->bo;
+        if (s->pid == pid && !s->orphan) in.bo = s->bo;
         else {
             bo_t *src = 0;
-            for (int i = 0; i < GPU_N; i++) if (bos[i].used && bos[i].pid == s->pid && bos[i].handle == s->bo) { src = &bos[i]; break; }
-            if (!src) return -MOS_ENOENT;
-            if (!src->token) src->token = seq_id++;
+            u64 phys, size;
+            u32 flags, token = 0;
+            if (s->orphan) { phys = s->phys; size = s->size; flags = s->bo_flags; }
+            else {
+                for (int i = 0; i < GPU_N; i++) if (bos[i].used && bos[i].pid == s->pid && bos[i].handle == s->bo) { src = &bos[i]; break; }
+                if (!src) return -MOS_ENOENT;
+                if (!src->token) src->token = seq_id++;
+                phys = src->phys; size = src->size; flags = src->flags; token = src->token;
+            }
             bo_t *b = 0;
             for (int i = 0; i < GPU_N; i++) if (!bos[i].used) { b = &bos[i]; break; }
             if (!b) return -MOS_ENOMEM;
             memset(b, 0, sizeof *b);
-            b->used = 1; b->pid = pid; b->handle = seq_id++; b->flags = src->flags | MOS_GPU_BO_SHARED;
-            b->token = src->token; b->size = src->size; b->phys = src->phys;
+            b->used = 1; b->pid = pid; b->handle = seq_id++; b->flags = flags | MOS_GPU_BO_SHARED;
+            b->token = token; b->size = size; b->phys = phys;
             in.bo = b->handle;
         }
         return wr(p, user, &in, sizeof in);
@@ -809,9 +856,17 @@ i64 gpu_syscall(process_t *p, u64 op, u64 user, u64 len, thread_t *self, int *bl
         int e = rd(p, &in, user, len, 4);
         if (e) return e;
         for (int i = 0; i < GPU_N; i++) {
-            if (!ios[i].used || ios[i].pid != pid || ios[i].id != in.id) continue;
+            if (!ios[i].used || ios[i].orphan || ios[i].pid != pid || ios[i].id != in.id) continue;
             bo_t *b = bo_of(pid, ios[i].bo);
             if (b && b->ios) b->ios--;
+            if (ios[i].token && b) {           /* já exportada: fica órfã com a memória do BO (veja io_t) */
+                ios[i].orphan = 1;
+                ios[i].phys = b->phys;
+                ios[i].size = b->size;
+                ios[i].bo_flags = b->flags;
+                ios[i].t = gpu_now();
+                return 0;
+            }
             ios[i].used = 0;
             return 0;
         }

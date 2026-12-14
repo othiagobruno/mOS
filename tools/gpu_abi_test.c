@@ -128,6 +128,31 @@ int main(void) {
     expect(gpu_syscall(&a, MOS_GPU_BO_DESTROY, (unsigned long long)&bo, sizeof bo, 0, &blocked) == 0, "bo fim");
     expect(gpu_syscall(&a, MOS_GPU_CTX_DESTROY, (unsigned long long)&ctx, sizeof ctx, 0, &blocked) == 0, "ctx fim");
 
+    {   /* superfície exportada que o dono destrói antes de o outro processo abrir: fica órfã e ainda abre */
+        mos_gpu_bo_t ob = {.size = 4096, .flags = MOS_GPU_BO_READ | MOS_GPU_BO_WRITE | MOS_GPU_BO_SHARED};
+        expect(gpu_syscall(&a, MOS_GPU_BO_CREATE, (unsigned long long)&ob, sizeof ob, 0, &blocked) == 0, "órfã: bo");
+        mos_gpu_map_t om = {.handle = ob.handle};
+        expect(gpu_syscall(&a, MOS_GPU_BO_MAP, (unsigned long long)&om, sizeof om, 0, &blocked) == 0, "órfã: map");
+        ((unsigned *)(uintptr_t)om.addr)[0] = 0xCAFEF00Du;
+        mos_gpu_iosurface_t oi = {.bo = ob.handle, .width = 16, .height = 16, .stride = 64, .format = MOS_GPU_FMT_BGRA8};
+        expect(gpu_syscall(&a, MOS_GPU_IOSURF_CREATE, (unsigned long long)&oi, sizeof oi, 0, &blocked) == 0, "órfã: iosurf");
+        expect(gpu_syscall(&a, MOS_GPU_IOSURF_EXPORT, (unsigned long long)&oi, sizeof oi, 0, &blocked) == 0, "órfã: export");
+        expect(gpu_syscall(&a, MOS_GPU_IOSURF_DESTROY, (unsigned long long)&oi, sizeof oi, 0, &blocked) == 0, "órfã: destroy");
+        expect(gpu_syscall(&a, MOS_GPU_BO_UNMAP, (unsigned long long)&om, sizeof om, 0, &blocked) == 0, "órfã: unmap");
+        expect(gpu_syscall(&a, MOS_GPU_BO_DESTROY, (unsigned long long)&ob, sizeof ob, 0, &blocked) == 0, "órfã: bo do dono sai");
+        mos_gpu_iosurface_t ol = {.token = oi.token};
+        expect(gpu_syscall(&b, MOS_GPU_IOSURF_LOOKUP, (unsigned long long)&ol, sizeof ol, 0, &blocked) == 0 && ol.bo, "órfã: lookup depois do destroy");
+        mos_gpu_map_t olm = {.handle = ol.bo};
+        expect(gpu_syscall(&b, MOS_GPU_BO_MAP, (unsigned long long)&olm, sizeof olm, 0, &blocked) == 0, "órfã: map no outro");
+        expect(olm.addr && ((unsigned *)(uintptr_t)olm.addr)[0] == 0xCAFEF00Du, "órfã: mesmos pixels");
+        host_now += GPU_ORPHAN_MS + 1;
+        mos_gpu_iosurface_t ol2 = {.token = oi.token};
+        expect(gpu_syscall(&b, MOS_GPU_IOSURF_LOOKUP, (unsigned long long)&ol2, sizeof ol2, 0, &blocked) == -MOS_ENOENT, "órfã: some depois do prazo");
+        expect(gpu_syscall(&b, MOS_GPU_BO_UNMAP, (unsigned long long)&olm, sizeof olm, 0, &blocked) == 0, "órfã: unmap no outro");
+        mos_gpu_bo_t ob2 = {.handle = ol.bo};
+        expect(gpu_syscall(&b, MOS_GPU_BO_DESTROY, (unsigned long long)&ob2, sizeof ob2, 0, &blocked) == 0, "órfã: bo do outro sai");
+    }
+
     {
         mos_gpu_ctx_t vc = {.kind = MOS_GPU_CTX_VENUS};
         mos_gpu_bo_t vb = {.size = 4096, .flags = MOS_GPU_BO_READ | MOS_GPU_BO_WRITE};
