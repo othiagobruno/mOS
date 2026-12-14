@@ -513,6 +513,7 @@ bool libsystem_dylib_ok(const char *n) {
                                "/System/Library/Frameworks/GameKit.framework/",
                                "/System/Library/Frameworks/GameplayKit.framework/",
                                "/System/Library/Frameworks/HealthKit.framework/",
+                               "/System/Library/Frameworks/WeatherKit.framework/",
                                "/System/Library/Frameworks/FinanceKit.framework/",
                                "/System/Library/Frameworks/ICADevices.framework/",
                                "/System/Library/Frameworks/IOUSBHost.framework/",
@@ -630,6 +631,7 @@ static bool framework_has_libsystem_fallback(const char *n) {
         "/System/Library/Frameworks/ScreenCaptureKit.framework/",
         "/System/Library/Frameworks/StoreKit.framework/",
         "/System/Library/Frameworks/HealthKit.framework/",
+        "/System/Library/Frameworks/WeatherKit.framework/",
         "/System/Library/Frameworks/FinanceKit.framework/",
         "/System/Library/Frameworks/CoreData.framework/",
         "/System/Library/Frameworks/WebKit.framework/",
@@ -2256,6 +2258,16 @@ void *macho_dyld_clone(void *v) {
     K->missing = NULL; K->nmissing = K->capmissing = 0;
     K->inits = NULL; K->ninits = K->capinits = 0;
     K->err = K->lasterr; K->errlen = sizeof K->lasterr;
+    /* os nomes dos stubs são do pai: o filho leva a própria cópia (antes os dois liberavam as mesmas strings
+     * no link_free, kfree duplo a cada fork/posix_spawn de um processo com stubs) */
+    K->stubs = NULL; K->nstub = K->capstub = 0;
+    if (S->nstub) {
+        K->stubs = kmalloc(S->nstub * sizeof(char *));
+        if (!K->stubs) { kfree(K); return NULL; }
+        K->capstub = S->nstub;
+        for (; K->nstub < S->nstub; K->nstub++)
+            if (!(K->stubs[K->nstub] = strdup(S->stubs[K->nstub]))) { K->n = 0; link_free(K); return NULL; }
+    }
     int ok = 0;
     for (; ok < S->n; ok++) {
         image_t *I = kmalloc(sizeof *I);

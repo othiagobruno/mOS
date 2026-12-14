@@ -1,0 +1,6 @@
+// mOS — módulo clang subjacente do overlay Swift do WidgetKit (../*.swift): a classe INIntent do Intents (os widgets
+// configuráveis por intenção) e a espera do ponto de entrada da extensão. Ver include/WidgetKit_mos.h.
+module WidgetKit [system] [extern_c] {
+    header "WidgetKit_mos.h"
+    export *
+}

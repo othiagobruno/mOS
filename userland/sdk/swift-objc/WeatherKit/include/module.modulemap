@@ -1,0 +1,7 @@
+// mOS — módulo clang subjacente do overlay Swift do WeatherKit (../*.swift): só a classe CLLocation do CoreLocation,
+// que o WeatherService recebe e o WeatherMetadata devolve (a classe existe no libSystem: vscode_fwclasses.c).
+// tools/build-swift-overlays-sdk.sh passa esta pasta com -I.
+module WeatherKit [system] [extern_c] {
+    header "WeatherKit_mos.h"
+    export *
+}
