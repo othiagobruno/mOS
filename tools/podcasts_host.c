@@ -61,7 +61,7 @@ static const char *feed_xml =
     "    <pubDate>Mon, 30 Sep 02 23:15:10 +0530</pubDate>\n"
     "    <enclosure url=\"https://cdn.exemplo.test/ep1.mp3\" length=\"999\" type=\"audio/mpeg\" />\n"
     "    <itunes:duration>3600</itunes:duration>\n"
-    "    <content:encoded><![CDATA[<div>Texto <i>longo</i><br/>em duas linhas &amp; uma entidade</div>]]></content:encoded>\n"
+    "    <content:encoded><![CDATA[<div>Texto <i>lon</i>go<br/>em duas linhas &amp; uma entidade</div>]]></content:encoded>\n"
     "  </item>\n"
     "  <item>\n"
     "    <title>Post sem áudio</title>\n"

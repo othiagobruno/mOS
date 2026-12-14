@@ -142,7 +142,16 @@ static inline int pod_strip_tags(char *s, int n) {
             const char *t = s + i + 1;
             bool brk = !strncasecmp(t, "br", 2) || !strncasecmp(t, "/p", 2) || !strncasecmp(t, "/div", 4) ||
                        !strncasecmp(t, "li", 2) || (t[0] == '/' && (t[1] == 'h' || t[1] == 'H') && pod_isdigit(t[2]));
-            s[o++] = brk ? '\n' : ' ';
+            /* tags de texto corrido (a, b, i, em, strong, span...) somem sem espaço: "pro<b>gra</b>ma" */
+            const char *nm = t[0] == '/' ? t + 1 : t;
+            int nl = 0;
+            while (pod_isalpha(nm[nl])) nl++;
+            static const char *const inl[] = {"a", "b", "i", "u", "s", "em", "strong", "span", "font", "small", "sup", "sub", "code", "mark", "abbr"};
+            bool inline_tag = false;
+            for (usize k = 0; k < sizeof inl / sizeof inl[0]; k++)
+                if ((int)strlen(inl[k]) == nl && !strncasecmp(nm, inl[k], (usize)nl)) inline_tag = true;
+            if (brk) s[o++] = '\n';
+            else if (!inline_tag) s[o++] = ' ';
             i = j < n ? j + 1 : n;
             continue;
         }
