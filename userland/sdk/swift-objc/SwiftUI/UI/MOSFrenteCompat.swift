@@ -1598,26 +1598,27 @@ extension AttributedString {
         }
     }
 
-    /// Edita o texto inteiro e reposiciona a seleção pelo deslocamento em caracteres.
+    /// Edita o texto e leva a seleção junto, pelo rastreamento de índices do AttributedString (Foundation): o ponto de
+    /// inserção é rastreado como uma faixa vazia. Se o corpo troca o texto inteiro e o rastreio se perde, a seleção vira
+    /// o ponto de inserção no fim.
     public mutating func transform<E>(updating selection: inout AttributedTextSelection,
                                       body: (inout AttributedString) throws(E) -> Void) throws(E) where E: Error {
-        func desl(_ i: AttributedString.Index) -> Int { characters.distance(from: startIndex, to: i) }
-        let antes = selection.indices(in: self)
-        var faixasDesl: [Range<Int>] = []
-        var ponto: Int?
-        switch antes {
-        case let .insertionPoint(i): ponto = desl(i)
-        case let .ranges(r): faixasDesl = r.ranges.map { desl($0.lowerBound) ..< desl($0.upperBound) }
+        let ponto: Bool
+        let faixas: [Range<AttributedString.Index>]
+        switch selection.indices(in: self) {
+        case let .insertionPoint(i): ponto = true; faixas = [i ..< i]
+        case let .ranges(r): ponto = false; faixas = r.ranges.isEmpty ? [endIndex ..< endIndex] : Array(r.ranges)
         }
-        try body(&self)
-        let n = characters.count
-        func idx(_ k: Int) -> AttributedString.Index { characters.index(startIndex, offsetBy: min(k, n)) }
-        if let ponto {
-            selection = AttributedTextSelection(insertionPoint: idx(ponto), typingAttributes: selection._digitacao)
+        guard let novas = try transform(updating: faixas, body: body) else {
+            selection = AttributedTextSelection(insertionPoint: endIndex, typingAttributes: selection._digitacao)
+            return
+        }
+        if ponto {
+            selection = AttributedTextSelection(insertionPoint: novas[0].lowerBound, typingAttributes: selection._digitacao)
         } else {
             var rs = RangeSet<AttributedString.Index>()
-            for f in faixasDesl where f.lowerBound <= n { rs.insert(contentsOf: idx(f.lowerBound) ..< idx(f.upperBound)) }
-            selection = AttributedTextSelection(ranges: rs)
+            for f in novas where !f.isEmpty { rs.insert(contentsOf: f) }
+            selection = rs.isEmpty ? AttributedTextSelection(insertionPoint: novas[0].lowerBound) : AttributedTextSelection(ranges: rs)
         }
     }
 }
