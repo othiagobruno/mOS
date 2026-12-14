@@ -398,6 +398,7 @@ static void builtin(node_t *n, fr_t *fr, reg_t *r) {
             case B_STEP: v = y < x ? 0 : 1; break;
             case B_COPYSIGN: v = copysign(x, y); break;
             case B_FDIM: v = x > y ? x - y : 0; break;
+            case B_LDEXP: v = x * exp2(y); break;
             case B_CLAMP: v = x < y ? y : x > z ? z : x; break;
             case B_MIX: v = x + (y - x) * z; break;
             case B_SMOOTHSTEP: { double t = y == x ? (z < x ? 0 : 1) : fclampd((z - x) / (y - x), 0, 1); v = t * t * (3 - 2 * t); break; }

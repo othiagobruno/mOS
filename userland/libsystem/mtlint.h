@@ -29,6 +29,7 @@ struct ty {
     fld_t *f;
     int nf;
     ty_t *next;
+    int idxop;                /* struct com operator[]: o índice vai ao primeiro membro array (tint_array e afins) */
 };
 
 #define IS_SCALAR(t) ((t)->k >= K_BOOL && (t)->k <= K_FLOAT)
@@ -68,6 +69,7 @@ struct node {
     struct msl_fn *fn;
     int bi;
     i64 *cases;               /* switch: valores (índice em v); default = -1 em sub */
+    const char *desig;        /* item de lista {.campo = valor}: o campo */
 };
 
 /* opções das chamadas de textura */
@@ -117,7 +119,7 @@ enum {
     B_SIN, B_COS, B_TAN, B_ASIN, B_ACOS, B_ATAN, B_SINH, B_COSH, B_TANH, B_ASINH, B_ACOSH, B_ATANH,
     B_EXP, B_EXP2, B_EXP10, B_LOG, B_LOG2, B_LOG10, B_SQRT, B_RSQRT, B_FLOOR, B_CEIL, B_ROUND, B_RINT, B_TRUNC,
     B_FRACT, B_SATURATE, B_SIGN, B_ABS, B_SINPI, B_COSPI, B_TANPI,
-    B_POW, B_ATAN2, B_FMOD, B_MIN, B_MAX, B_STEP, B_COPYSIGN, B_FDIM,
+    B_POW, B_ATAN2, B_FMOD, B_MIN, B_MAX, B_STEP, B_COPYSIGN, B_FDIM, B_LDEXP,
     B_CLAMP, B_MIX, B_SMOOTHSTEP, B_FMA, B_SELECT,
     B_LAST_GEN,
     /* resultado próprio */

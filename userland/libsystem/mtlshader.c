@@ -13,7 +13,9 @@
  * (sobrecarga por número/tipo de argumentos, recursão), todos os comandos de C (if, for, while, do,
  * switch, break, continue, return), operadores de C com swizzle de leitura e escrita, construtores
  * de vetor/matriz/struct, listas de inicialização, static_cast e as_type.
- * Fora: templates, lambdas, métodos em structs, argument buffers, mesh/tile shaders, raytracing.
+ * Templates de struct (template<typename T, size_t N> struct ...) são instanciados por argumento, com os métodos
+ * ignorados; operator[] indexa o primeiro membro array (o tint_array que o Tint gera).
+ * Fora: templates de função, lambdas, chamadas de método, argument buffers, mesh/tile shaders, raytracing.
  */
 #include "mtlint.h"
 
@@ -93,6 +95,14 @@ static ty_t *tarr(msl_lib_t *L, ty_t *e, int n) {
     t->size = e->size * n;
     t->align = e->align ? e->align : 1;
     return t;
+}
+/* mesmo tipo pela forma (arrays e ponteiros não são únicos) */
+static int ty_same(const ty_t *a, const ty_t *b) {
+    if (a == b) return 1;
+    if (!a || !b || a->k != b->k || a->n != b->n || a->packed != b->packed) return 0;
+    if (a->k == K_ARRAY || a->k == K_PTR || a->k == K_VEC || a->k == K_MAT || a->k == K_ATOMIC)
+        return a->space == b->space && ty_same(a->e, b->e);
+    return IS_SCALAR(a);
 }
 static ty_t *tptr(msl_lib_t *L, ty_t *e, int space) {
     ty_t *t = msl_alloc(L, sizeof *t);
@@ -507,6 +517,17 @@ static void preprocess(pp_t *P, tok_t *in, int n, tvec_t *out, int level) {
 
 /* ================================================================ parser */
 typedef struct sym { const char *name; ty_t *t; i64 ival; int kind; struct sym *next; } sym_t;   /* kind: 1 tipo, 2 constante de enum */
+/* template de struct: os parâmetros e o '{' do corpo, reparseado a cada instância */
+#define TMPL_MAXP 8
+typedef struct tinst { ty_t *at[TMPL_MAXP]; i64 av[TMPL_MAXP]; ty_t *t; struct tinst *next; } tinst_t;
+typedef struct tmpl {
+    const char *name;
+    int np, body;
+    const char *pn[TMPL_MAXP];
+    int pk[TMPL_MAXP];        /* 1 tipo, 2 valor */
+    tinst_t *inst;
+    struct tmpl *next;
+} tmpl_t;
 typedef struct {
     pp_t *pp;
     msl_lib_t *L;
@@ -524,6 +545,7 @@ typedef struct {
     node_t **ginit;           /* inicializadores de globais (avaliados no fim) */
     var_t **ginitv;
     int nginit, capginit;
+    tmpl_t *tmpls;
 } P_t;
 
 static tok_t *cur(P_t *P) { static tok_t eof; return P->pos < P->n ? &P->t[P->pos] : &eof; }
@@ -688,12 +710,16 @@ static int is_type_start(P_t *P) {
     for (int i = 0; tex_names[i]; i++) if (!strcmp(s, tex_names[i])) return 1;
     if (!strncmp(s, "depth2d", 7) || !strncmp(s, "depthcube", 9)) return 1;
     sym_t *y = sym_find(P, s);
-    return y && y->kind == 1;
+    if (y && y->kind == 1) return 1;
+    for (tmpl_t *m = P->tmpls; m; m = m->next) if (!strcmp(m->name, s) && tok_eq(peek(P, qual_len(P)), "<")) return 1;
+    return 0;
 }
 
 static i64 const_expr(P_t *P);
+static i64 targ_const(P_t *P);
 static ty_t *parse_type(P_t *P, int *space, int *isconst);
 static ty_t *parse_targ(P_t *P) { int sp, c; return parse_type(P, &sp, &c); }
+static ty_t *tmpl_inst(P_t *P, tmpl_t *m);
 static void skip_attr_paren(P_t *P) {
     int d = 0;
     do {
@@ -702,7 +728,14 @@ static void skip_attr_paren(P_t *P) {
         P->pos++;
     } while (d > 0 && cur(P)->k);
 }
+static ty_t *parse_type0(P_t *P, int *space, int *isconst);
+/* com o const depois do tipo (float const x, como o Tint escreve) */
 static ty_t *parse_type(P_t *P, int *space, int *isconst) {
+    ty_t *t = parse_type0(P, space, isconst);
+    while (accept(P, "const")) *isconst = 1;
+    return t;
+}
+static ty_t *parse_type0(P_t *P, int *space, int *isconst) {
     *space = SP_THREAD;
     *isconst = 0;
     int uns = 0, sgn = 0;
@@ -742,7 +775,7 @@ static ty_t *parse_type(P_t *P, int *space, int *isconst) {
         expect(P, "<");
         ty_t *e = parse_targ(P);
         expect(P, ",");
-        int n = (int)const_expr(P);
+        int n = (int)targ_const(P);
         expect_gt(P);
         return tarr(P->L, e, n);
     }
@@ -751,7 +784,7 @@ static ty_t *parse_type(P_t *P, int *space, int *isconst) {
         expect(P, "<");
         ty_t *e = parse_targ(P);
         expect(P, ",");
-        int n = (int)const_expr(P);
+        int n = (int)targ_const(P);
         expect_gt(P);
         return msl_tvec(e->k, n, s[0] == 'p');
     }
@@ -760,9 +793,9 @@ static ty_t *parse_type(P_t *P, int *space, int *isconst) {
         expect(P, "<");
         ty_t *e = parse_targ(P);
         expect(P, ",");
-        int c = (int)const_expr(P);
+        int c = (int)targ_const(P);
         expect(P, ",");
-        int r = (int)const_expr(P);
+        int r = (int)targ_const(P);
         expect_gt(P);
         return msl_tmat(e->k, c, r);
     }
@@ -800,6 +833,8 @@ static ty_t *parse_type(P_t *P, int *space, int *isconst) {
         }
         return t;
     }
+    for (tmpl_t *m = P->tmpls; m; m = m->next)
+        if (!strcmp(m->name, s) && tok_eq(peek(P, ql), "<")) { P->pos += ql; return tmpl_inst(P, m); }
     t = builtin_type(s);
     if (!t) {
         sym_t *y = sym_find(P, s);
@@ -938,6 +973,15 @@ static i64 const_expr(P_t *P) {
     if (!ok) perr(P, "esperava uma expressão constante");
     return v;
 }
+static node_t *binary(P_t *P, int prec);
+/* argumento de template: sem os relacionais, para o '>' fechar a lista (array<float, 3> x) */
+static i64 targ_const(P_t *P) {
+    node_t *n = binary(P, 7);
+    int ok = 1;
+    i64 v = msl_const_eval(P->L, n, &ok);
+    if (!ok) perr(P, "esperava uma expressão constante");
+    return v;
+}
 static ty_t *bool_shape(int n) { return msl_tvec(K_BOOL, n, 0); }
 static int shape(ty_t *t) { return t->k == K_VEC ? t->n : 1; }
 static int is_num(ty_t *t) { return t && (IS_NUM(t) || t->k == K_ATOMIC); }
@@ -1058,6 +1102,8 @@ static node_t *postfix(P_t *P, node_t *n) {
         if (accept(P, "[")) {
             node_t *i = expr(P);
             expect(P, "]");
+            if (n->t->k == K_STRUCT && n->t->idxop)
+                for (int k = 0; k < n->t->nf; k++) if (n->t->f[k].t->k == K_ARRAY) { n = member(P, n, n->t->f[k].name); break; }
             ty_t *t = n->t, *rt;
             if (t->k == K_ARRAY || t->k == K_PTR) rt = t->e;
             else if (t->k == K_VEC) rt = t->e;
@@ -1114,12 +1160,17 @@ static node_t *postfix(P_t *P, node_t *n) {
     }
 }
 
+static void fix_init(P_t *P, node_t *init, ty_t *t);
 static node_t *init_list(P_t *P) {
     node_t *n = mk(P, E_INIT, 0);
     int cap = 0;
     expect(P, "{");
     while (!is(P, "}")) {
-        push_list(P, &n->v, &n->nv, &cap, is(P, "{") ? init_list(P) : assign_expr(P));
+        const char *desig = 0;
+        if (is(P, ".") && peek(P, 1)->k == TK_ID && tok_eq(peek(P, 2), "=")) { P->pos++; desig = ident(P); P->pos++; }
+        node_t *c = is(P, "{") ? init_list(P) : assign_expr(P);
+        c->desig = desig;
+        push_list(P, &n->v, &n->nv, &cap, c);
         if (!accept(P, ",")) break;
     }
     expect(P, "}");
@@ -1196,7 +1247,7 @@ static node_t *primary(P_t *P) {
         }
         if (ct && is(P, "{")) {
             node_t *x = init_list(P);
-            x->t = ct;
+            fix_init(P, x, ct);
             return x;
         }
         P->pos = save;
@@ -1549,6 +1600,35 @@ static void fix_init(P_t *P, node_t *init, ty_t *t) {
     if (!init || init->op != E_INIT) return;
     if (!init->t) init->t = t;
     ty_t *it = init->t;
+    int desig = 0;
+    for (int i = 0; i < init->nv; i++) if (init->v[i]->desig) desig = 1;
+    if (desig && it->k == K_STRUCT) {           /* {.b = x, .a = y}: na ordem dos campos, os ausentes zerados */
+        node_t **nv = msl_alloc(P->L, (it->nf ? it->nf : 1) * sizeof *nv);
+        for (int j = 0, pos = 0; j < init->nv; j++) {
+            node_t *c = init->v[j];
+            int k = pos;
+            if (c->desig) { k = -1; for (int f = 0; f < it->nf; f++) if (!strcmp(it->f[f].name, c->desig)) k = f; }
+            if (k < 0 || k >= it->nf) perr2(P, "campo desconhecido na lista:", c->desig ? c->desig : "?");
+            nv[k] = c;
+            pos = k + 1;
+        }
+        for (int f = 0; f < it->nf; f++) if (!nv[f]) { nv[f] = mk(P, E_INIT, it->f[f].t); }
+        init->v = nv;
+        init->nv = it->nf;
+    }
+    /* struct de um array só (tint_array<T, N>{a, b, c}): as chaves do array podem faltar */
+    if (it->k == K_STRUCT && it->nf == 1 && it->f[0].t->k == K_ARRAY && init->nv &&
+        !(init->nv == 1 && (init->v[0]->op == E_INIT || ty_same(init->v[0]->t, it->f[0].t)))) {
+        node_t *inner = mk(P, E_INIT, it->f[0].t);
+        inner->v = init->v;
+        inner->nv = init->nv;
+        node_t **one = msl_alloc(P->L, sizeof *one);
+        one[0] = inner;
+        init->v = one;
+        init->nv = 1;
+        fix_init(P, inner, inner->t);
+        return;
+    }
     for (int i = 0; i < init->nv; i++) {
         node_t *c = init->v[i];
         if (c->op != E_INIT || c->t) continue;
@@ -1744,6 +1824,86 @@ static node_t *stmt(P_t *P) {
 }
 
 /* ================================================================ declarações de topo */
+static void skip_bal(P_t *P, const char *o, const char *c) {
+    int d = 0;
+    do {
+        if (!cur(P)->k) perr(P, "fim do fonte dentro de um bloco");
+        if (is(P, o)) d++;
+        else if (is(P, c)) d--;
+        P->pos++;
+    } while (d > 0);
+}
+/* (parâmetros) qualificadores { corpo } ou ; — pulados */
+static void skip_method(P_t *P) {
+    if (is(P, "(")) skip_bal(P, "(", ")");
+    while (cur(P)->k && !is(P, "{") && !is(P, ";")) P->pos++;
+    if (is(P, "{")) skip_bal(P, "{", "}");
+    accept(P, ";");
+}
+static void struct_body(P_t *P, ty_t *t);
+/* nome<arg, ...>: uma instância por lista de argumentos, com o corpo reparseado e os parâmetros como símbolos */
+static ty_t *tmpl_inst(P_t *P, tmpl_t *m) {
+    ty_t *at[TMPL_MAXP] = {0};
+    i64 av[TMPL_MAXP] = {0};
+    expect(P, "<");
+    for (int i = 0; i < m->np; i++) {
+        if (i) expect(P, ",");
+        if (m->pk[i] == 1) at[i] = parse_targ(P);
+        else av[i] = targ_const(P);
+    }
+    expect_gt(P);
+    for (tinst_t *x = m->inst; x; x = x->next) {
+        int eq = 1;
+        for (int i = 0; i < m->np && eq; i++) eq = m->pk[i] == 1 ? ty_same(x->at[i], at[i]) : x->av[i] == av[i];
+        if (eq) return x->t;
+    }
+    tinst_t *x = msl_alloc(P->L, sizeof *x);
+    memcpy(x->at, at, sizeof at);
+    memcpy(x->av, av, sizeof av);
+    x->t = msl_alloc(P->L, sizeof *x->t);
+    x->t->k = K_STRUCT;
+    x->t->name = m->name;
+    x->next = m->inst;
+    m->inst = x;
+    sym_t *saved = P->types;
+    for (int i = 0; i < m->np; i++) {
+        if (m->pk[i] == 1) sym_add(P, m->pn[i], at[i], 1, 0);
+        else sym_add(P, m->pn[i], msl_tscal(K_INT), 2, av[i]);
+    }
+    int pos = P->pos;
+    P->pos = m->body;
+    struct_body(P, x->t);
+    P->pos = pos;
+    P->types = saved;
+    return x->t;
+}
+/* template<...> struct X {...};  guarda para instanciar no uso; template de função: pulado (sem instâncias) */
+static void tmpl_decl(P_t *P) {
+    tmpl_t *m = msl_alloc(P->L, sizeof *m);
+    expect(P, "<");
+    while (!accept(P, ">")) {
+        if (!cur(P)->k) perr(P, "template sem '>'");
+        if (m->np) expect(P, ",");
+        if (m->np >= TMPL_MAXP) perr(P, "template com parâmetros demais");
+        if (accept(P, "typename") || accept(P, "class")) m->pk[m->np] = 1;
+        else { int sp, c; (void)parse_type(P, &sp, &c); m->pk[m->np] = 2; }
+        m->pn[m->np++] = ident(P);
+        if (accept(P, "=")) { while (cur(P)->k && !is(P, ",") && !is(P, ">")) P->pos++; }
+    }
+    if ((is(P, "struct") || is(P, "class")) && peek(P, 1)->k == TK_ID && tok_eq(peek(P, 2), "{")) {
+        P->pos++;
+        m->name = ident(P);
+        m->body = P->pos;
+        skip_bal(P, "{", "}");
+        accept(P, ";");
+        m->next = P->tmpls;
+        P->tmpls = m;
+        return;
+    }
+    while (cur(P)->k && !is(P, "{") && !is(P, ";")) { if (is(P, "(")) skip_bal(P, "(", ")"); else P->pos++; }
+    if (is(P, "{")) skip_bal(P, "{", "}");
+    accept(P, ";");
+}
 static void struct_body(P_t *P, ty_t *t) {
     int cap = 0, off = 0, al = 1;
     expect(P, "{");
@@ -1751,13 +1911,24 @@ static void struct_body(P_t *P, ty_t *t) {
         if (!cur(P)->k) perr(P, "struct sem '}'");
         if (accept(P, ";")) continue;
         int sp, c;
+        if (accept(P, "static_assert")) { skip_attr_paren(P); expect(P, ";"); continue; }
         ty_t *base = parse_type(P, &sp, &c);
         if (!base) perr(P, "membro sem tipo");
+        if (is(P, "(")) { skip_method(P); continue; }          /* construtor */
+        int meth = 0;
         do {
             ty_t *ft = base;
-            while (accept(P, "*")) ft = tptr(P->L, ft, sp);
+            while (accept(P, "*") || accept(P, "&")) if (P->t[P->pos - 1].p[0] == '*') ft = tptr(P->L, ft, sp);
+            if (accept(P, "operator")) {                       /* operator[], operator==...: só o [] tem efeito */
+                if (is(P, "[")) t->idxop = 1;
+                while (cur(P)->k && !is(P, "(")) P->pos++;
+                if (is(P, "(") && tok_eq(peek(P, 1), ")") && tok_eq(peek(P, 2), "(")) P->pos += 2;   /* operator() */
+                skip_method(P);
+                meth = 1;
+                break;
+            }
             char *name = ident(P);
-            if (is(P, "(")) perr(P, "métodos em struct não são suportados");
+            if (is(P, "(")) { skip_method(P); meth = 1; break; }   /* método: o corpo não é executado */
             int dims[8], nd = 0;
             while (!at_attr(P) && accept(P, "[")) { dims[nd++] = (int)const_expr(P); expect(P, "]"); if (nd >= 8) break; }
             for (int i = nd - 1; i >= 0; i--) ft = tarr(P->L, ft, dims[i]);
@@ -1783,6 +1954,7 @@ static void struct_body(P_t *P, ty_t *t) {
             off += ft->size;
             if (a > al) al = a;
         } while (accept(P, ","));
+        if (meth) continue;
         expect(P, ";");
     }
     t->align = al;
@@ -1934,7 +2106,7 @@ static void top(P_t *P) {
         while (!accept(P, "}")) { if (!cur(P)->k) perr(P, "namespace sem '}'"); top(P); }
         return;
     }
-    if (is(P, "template")) perr(P, "templates não são suportados");
+    if (accept(P, "template")) { tmpl_decl(P); return; }
     int td = accept(P, "typedef");
     if (is(P, "struct") && (peek(P, 1)->k == TK_ID || tok_eq(peek(P, 1), "{")) &&
         (tok_eq(peek(P, 2), "{") || tok_eq(peek(P, 1), "{") || tok_eq(peek(P, 2), ";"))) {
@@ -2191,7 +2363,7 @@ static int bi_lookup(const char *s, int *rule) {
         {"fabs", B_ABS, R_GENF}, {"sinpi", B_SINPI, R_GENF}, {"cospi", B_COSPI, R_GENF}, {"tanpi", B_TANPI, R_GENF},
         {"pow", B_POW, R_GENF}, {"powr", B_POW, R_GENF}, {"atan2", B_ATAN2, R_GENF}, {"fmod", B_FMOD, R_GENF},
         {"min", B_MIN, R_GEN}, {"max", B_MAX, R_GEN}, {"fmin", B_MIN, R_GENF}, {"fmax", B_MAX, R_GENF},
-        {"step", B_STEP, R_GENF}, {"copysign", B_COPYSIGN, R_GENF}, {"fdim", B_FDIM, R_GENF}, {"clamp", B_CLAMP, R_GEN},
+        {"step", B_STEP, R_GENF}, {"copysign", B_COPYSIGN, R_GENF}, {"fdim", B_FDIM, R_GENF}, {"ldexp", B_LDEXP, R_GENF}, {"clamp", B_CLAMP, R_GEN},
         {"mix", B_MIX, R_GENF}, {"smoothstep", B_SMOOTHSTEP, R_GENF}, {"fma", B_FMA, R_GENF}, {"mad", B_FMA, R_GENF},
         {"select", B_SELECT, R_GEN}, {"dot", B_DOT, R_SCALAR}, {"length", B_LENGTH, R_SCALAR},
         {"length_squared", B_LENGTH2, R_SCALAR}, {"distance", B_DISTANCE, R_SCALAR}, {"distance_squared", B_DISTANCE2, R_SCALAR},
