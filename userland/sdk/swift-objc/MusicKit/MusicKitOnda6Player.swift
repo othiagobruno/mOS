@@ -235,8 +235,10 @@ extension MusicPlayer {
 
         public var objectWillChange: Combine.AnyPublisher<Void, Never> { _mudanca.eraseToAnyPublisher() }
 
-        convenience required public init(arrayLiteral elements: any PlayableMusicItem...) {
-            self.init(elements.map { MusicPlayer.Queue.Entry($0) }, startingAt: nil)
+        // Designado (e não de conveniência) para emitir também o ponto de entrada de inicialização que o SDK exporta.
+        required public init(arrayLiteral elements: any PlayableMusicItem...) {
+            _entradas = elements.map { MusicPlayer.Queue.Entry($0) }
+            _indice = _entradas.isEmpty ? nil : 0
         }
 
         public typealias ArrayLiteralElement = any PlayableMusicItem

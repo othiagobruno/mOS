@@ -1099,13 +1099,12 @@ public class DefaultMusicTokenProvider: MusicTokenProvider, @unchecked Sendable 
     override public init() { super.init() }
 }
 
-extension MusicDataRequest {
-    public static var tokenProvider: any MusicUserTokenProvider & MusicDeveloperTokenProvider = DefaultMusicTokenProvider()
-}
 
 // MARK: - MusicDataRequest / MusicDataResponse
 
 public struct MusicDataRequest: Equatable, Hashable, @unchecked Sendable {
+    // No corpo do tipo (e não numa extensão) para emitir o descritor de propriedade que o SDK exporta.
+    public static var tokenProvider: any MusicUserTokenProvider & MusicDeveloperTokenProvider = DefaultMusicTokenProvider()
     public init(urlRequest: URLRequest) { self.urlRequest = urlRequest }
     public let urlRequest: URLRequest
 
