@@ -312,6 +312,8 @@ internal struct _CConfig {
     var rolagemInicialY: _CV? = nil
     var rolagemX: (get: () -> _CV, set: (_CV) -> Void)? = nil
     var rolagemY: (get: () -> _CV, set: (_CV) -> Void)? = nil
+    /// chartScrollTargetBehavior: ajusta o fim da rolagem (ChartsOnda13Rolagem.swift)
+    var alvoRolagem: _CAlvoRolagem? = nil
 
     var temSelecao: Bool {
         selecaoX != nil || selecaoXFaixa != nil || selecaoY != nil || selecaoYFaixa != nil || selecaoAngulo != nil

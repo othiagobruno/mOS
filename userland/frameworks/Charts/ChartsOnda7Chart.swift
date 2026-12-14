@@ -1110,7 +1110,10 @@ internal struct _CMontagem {
                 if let r = cfg.rolagemX, let val = proxy._g.x.valor(em: 0) { r.set(val) }
                 if let r = cfg.rolagemY, let val = proxy._g.y.valor(em: H) { r.set(val) }
             }
-            .onEnded { _ in inicio.wrappedValue = nil }
+            .onEnded { v in
+                inicio.wrappedValue = nil
+                _cAlinharRolagem(cfg, proxy, rolagem, W: W, H: H, fim: v)
+            }
         return AnyView(base.gesture(pan))
     }
 

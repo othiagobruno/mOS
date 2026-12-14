@@ -239,6 +239,7 @@ extension PointMark {
 extension PointMark {
     nonisolated public init(x: PlottableValue<some Plottable>, y: PlottableValue<some Plottable>, z: PlottableValue<some Plottable>) {
         self.init(x: x, y: y)
+        _m.z = .de(z)
     }
 }
 
@@ -332,6 +333,7 @@ extension RectangleMark {
 extension RectangleMark {
     nonisolated public init(x: PlottableValue<some Plottable>, y: PlottableValue<some Plottable>, z: PlottableValue<some Plottable>) {
         self.init(x: x, y: y)
+        _m.z = .de(z)
     }
 }
 
@@ -407,7 +409,7 @@ extension RuleMark {
 extension RuleMark {
     nonisolated public init(x: PlottableValue<some Plottable>, y: PlottableValue<some Plottable>, z: PlottableValue<some Plottable>) {
         var m = _CMarca(.regra)
-        m.x = .de(x); m.y = .de(y)
+        m.x = .de(x); m.y = .de(y); m.z = .de(z)
         _m = m
     }
 }

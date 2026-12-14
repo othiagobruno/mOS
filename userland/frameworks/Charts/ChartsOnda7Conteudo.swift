@@ -90,6 +90,8 @@ internal struct _CMarca {
     var x2: _CCanal? = nil
     var y: _CCanal? = nil
     var y2: _CCanal? = nil
+    /// a profundidade (Chart3D); o gráfico 2D não a usa
+    var z: _CCanal? = nil
     var serie: _CV? = nil
     var largura: MarkDimension = .automatic
     var altura: MarkDimension = .automatic

@@ -1,0 +1,4 @@
+# o include/Charts_mos.h inclui o simd/simd.h (SPRotation3D): sem isto os __tg_* do tgmath.h do clang e os do
+# sdk-include colidem (como no RealityFoundation)
+-Xcc
+-D__CLANG_TGMATH_H
