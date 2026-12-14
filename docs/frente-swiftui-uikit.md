@@ -129,6 +129,22 @@ x86_64 e arm64 (rc=0). Nada disto rodou na VM. A medida inclui a família `_Scro
   outro modificador do SwiftUI do mOS tem esse formato. O `tools/test-swiftui-mac.sh` monta o teste como .app do Mac
   para rodar na VM (o `test-swiftui.sh` só roda no Linux).
 
+### Lotes 39 a 41 do Core (14 dez.)
+
+Medido no host com o `tools/swiftui-api-publica.py`: **SwiftUICore 10237 → 10373 (94,9%)**, total **93,5%**
+(20317/21719). Cada lote compila em x86_64 e arm64.
+
+| Lote | Commit | O que entrou |
+|---|---|---|
+| 39 | `4b567ce2` | `_ShapeLineSubtraction` (sem operações booleanas no Path: devolve a primeira forma, ou vazio quando a segunda cobre o retângulo dela) e `_AligningSafeAreaRegionsIgnoringLayout2`, o `ignoresSafeArea(_:edges:alignment:)`, que antes ignorava o alinhamento |
+| 40 | `51f90269` | `_LayoutDirectionBehaviorEffect`: o `layoutDirectionBehavior(_:)` antes devolvia a view; agora `.fixed` força a ordem da esquerda para a direita e `.mirrors(in:)` espelha. `_ScrollClipEffect` recorta pela forma |
+| 41 | `7da00d48` | `_detached(with:_:)`: `_Detachable`, `_DetachableProperties`, `_DetachedView`, `_DetachedPlaceholder`, `_DetachedKey`, `_EmptyDetached`. O mOS não separa as propriedades de `detachedProperties` |
+
+**QEMU/TCG (harness, nome `swiftui`): swiftui 47/47 ok**, com três casos novos (`layoutDirectionBehavior(.fixed)`,
+`_detached` e `ignoresSafeArea(alignment:)`). O caso do `.fixed` não confere se, sem ele, o HStack do mOS inverte
+em `rightToLeft`. Fica de fora o `_ImpossibleActor`, porque o Core do mOS compila sem `_Concurrency`. O
+`SystemFormatStyle.DateOffset` espera o `Date.ComponentsFormatStyle` completo da frente de compat.
+
 Lacunas conhecidas:
 - O `task(name:executorPreference:)` não casa, porque o nosso swift-frontend tira o `@isolated(any)` do nome.
 - Faltam as witness tables das conformidades a protocolos do Core.
