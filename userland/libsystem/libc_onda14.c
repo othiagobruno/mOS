@@ -265,8 +265,8 @@ int wscanf(const wch_t *fmt, ...) { va_list ap; va_start(ap, fmt); int r = wscan
 int wscanf_l(void *loc, const wch_t *fmt, ...) { (void)loc; va_list ap; va_start(ap, fmt); int r = wscan_core(__stdinp, fmt, ap); va_end(ap); return r; }
 
 /* ================================================================== err(3): destino e saída */
-void *cx_err_file;                                   /* lidos pelo vwarn_impl/err* de stdio.c */
-void (*cx_err_exit)(int);
+extern void *cx_err_file;                            /* definidos em stdio.c, lidos pelo vwarn_impl/err* */
+extern void (*cx_err_exit)(int);
 static void *g_err_blk;
 static void err_blk_tramp(int code) { if (g_err_blk) BLK_FN(g_err_blk, void (*)(void *, int))(g_err_blk, code); }
 void err_set_file(void *fp) { cx_err_file = fp; }   /* NULL volta para o stderr */

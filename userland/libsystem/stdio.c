@@ -794,8 +794,8 @@ void cx_puts_fd(int fd, const char *s) { write(fd, s, strlen(s)); }
 
 /* err.h */
 extern const char *__progname;
-extern void *cx_err_file;                            /* err_set_file / err_set_exit(_b): libc_onda14.c */
-extern void (*cx_err_exit)(int);
+void *cx_err_file;                                   /* destino e gancho de saída do err(3); quem os muda é o */
+void (*cx_err_exit)(int);                            /* err_set_file / err_set_exit(_b) de libc_onda14.c */
 static void vwarn_impl(int with_errno, const char *fmt, va_list ap) {
     int e = cx_errno;
     FILE *o = cx_err_file ? (FILE *)cx_err_file : __stderrp;
