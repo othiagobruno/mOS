@@ -45,7 +45,7 @@ VM, então o arrasto e as animações não foram exercitados.
 
 | Framework | Nomes do SDK presentes | Pedidos pelo corpus que faltam |
 |---|---:|---:|
-| SwiftUI | 6415 / 21337 (30.1%) | 379 de 4394 (eram 611) |
+| SwiftUI | 6822 / 21337 (32.0%) | 330 de 4394 (eram 611; com as fatias da compat geral) |
 | SwiftUICore | 24406 / 46072 (53.0%) | (contados no SwiftUI) |
 
 O que entrou:
@@ -82,7 +82,14 @@ O que entrou:
   SwiftUI. O CoreTransferable arm64 sai antes do
   SwiftUI arm64; sem ele, o `Never` deixava de ser `View` no arm64.
 
-Os 379 que faltam ficaram, a partir de 14 dez., com as fatias da compat geral (`Core/Abi`, `UI/Abi`). Entre eles: `SceneStorage` (é `@frozen`, e o app lê os campos direto, então o layout tem de ser o da
+- `Shader`, `Shader.Argument`, `ShaderLibrary` e `ShaderFunction` com a API da Apple (19a81695), em
+  `Replace/OpenSwiftUICore/Graphic/Shader/Shader.swift`. O mOS não executa shaders Metal: `colorEffect`,
+  `distortionEffect` e `layerEffect` desenham a view como ela é, e `compile(as:)` volta sem erro. Os nomes com
+  `RBShader` do RenderBox da Apple ficam de fora.
+- `SceneStorage` com o layout `@frozen` e todos os inits da Apple (`UI/MOSFrenteSceneStorage.swift`). O valor dura
+  enquanto o processo vive: o mOS ainda não restaura cenas.
+
+Os 379 que faltavam ficaram, a partir de 14 dez., com as fatias da compat geral (`Core/Abi`, `UI/Abi`). Entre eles: `SceneStorage` (é `@frozen`, e o app lê os campos direto, então o layout tem de ser o da
 Apple), `WindowGroup(for:)` com `PresentedWindowContent`, `Shader`/`ShaderLibrary` e os efeitos de shader,
 `Tab`/`DefaultTabLabel`, `EditActions`, `Edge.Corner`/`ConcentricRectangle`, `dragContainer`/`dragConfiguration`, `UIViewRepresentable` (iOS) e `Color(uiColor:)`.
 
