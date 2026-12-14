@@ -253,20 +253,35 @@ static u64 map_elf(process_t *p, const u8 *e, usize elen, u64 base, u32 relative
     u64 dyn_va, dyn_sz, span = elf_span(e, &dyn_va, &dyn_sz);
     if (!span || span > maxspan) { snprintf(err, errlen, "%s com tamanho inválido", what); return 0; }
 #ifndef MOS_HOST_TEST
-    if (!*img_) {
+    /* Dois processos podem subir juntos em núcleos diferentes (um app e um agente do launchd) e achar a imagem ainda
+     * por montar. Cada um monta a sua, mas só a primeira é publicada (CAS): a outra volta ao heap na hora e o
+     * processo usa a publicada. Antes os dois gravavam *img_: ficavam duas imagens de 47 MiB, e o processo do meio
+     * mapeava páginas das duas. Com 2 núcleos e 512 MiB, a cópia na escrita do __DATA ficou sem página livre
+     * (cow_break → SIGBUS em cx_define_class, o Applite com --smp 2). */
+    u8 *pub = __atomic_load_n(img_, __ATOMIC_ACQUIRE);
+    if (!pub) {
         u8 *img = kmalloc_pages(span);
         if (img) {
             memset(img, 0, span);
             if (elf_build(e, elen, img, span, base, relative, dyn_va, dyn_sz)) {
-                *img_ = img; *ispan_ = span;
-                kprintf("macho: %s (%llu KiB) montado uma vez e compartilhado entre os processos (cópia na escrita)\n",
-                        what, (unsigned long long)(span >> 10));
+                u8 *nada = NULL;
+                if (__atomic_compare_exchange_n(img_, &nada, img, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+                    __atomic_store_n(ispan_, span, __ATOMIC_RELEASE);
+                    pub = img;
+                    kprintf("macho: %s (%llu KiB) montado uma vez e compartilhado entre os processos (cópia na escrita)\n",
+                            what, (unsigned long long)(span >> 10));
+                } else {
+                    kfree(img);
+                    pub = nada;
+                }
             } else kfree(img);
         }
     }
-    if (*img_ && *ispan_ == span) {
+    /* o span é publicado logo depois do ponteiro: quem chegou no meio espera essa escrita */
+    if (pub) while (__atomic_load_n(ispan_, __ATOMIC_ACQUIRE) == 0) __asm__ volatile("pause");
+    if (pub && __atomic_load_n(ispan_, __ATOMIC_ACQUIRE) == span) {
         for (u64 j = 0; j < span / 4096; j++)
-            if (!uvm_map_cow(p, base + j * 4096, (u64)*img_ + j * 4096)) {
+            if (!uvm_map_cow(p, base + j * 4096, (u64)pub + j * 4096)) {
                 snprintf(err, errlen, "sem memória para o %s", what);
                 return 0;
             }
