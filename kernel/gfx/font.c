@@ -430,7 +430,8 @@ int font_register(u8 *d, u32 n, bool *kept) {
             userfonts[i].cff ? ", CFF" : "");
     return FONT_USER_BASE + (int)i;
 }
-bool font_has_fallback(void) { return fallback.data != NULL; }
+static struct font *script_face_any(void);
+bool font_has_fallback(void) { return fallback.data != NULL || script_face_any() != NULL; }
 /* procura a fonte nos lugares de costume; chamado depois que o sistema de arquivos está montado */
 #include "vfs.h"
 bool font_load_fallback(void) {
@@ -449,6 +450,77 @@ bool font_load_fallback(void) {
         }
     }
     return false;
+}
+
+/* ------------------------------------------------------------ fallback por escrita
+ * Árabe, hebraico e CJK vêm das Noto Sans de /Sistema/Biblioteca/Fontes (OFL), as mesmas que o CoreText usa
+ * (userland/libsystem/coretext.c). Cada uma entra pelo registro das fontes dos apps (font_register) na primeira vez
+ * que um caractere da escrita dela aparece: nada é lido no boot, e o CoreText, ao registrar o mesmo arquivo, recebe o
+ * mesmo id (uma cópia só na memória). O mOS-CJK.ttf de font_load_fallback, se existir, continua na frente. */
+enum { SFB_AR, SFB_HE, SFB_SC, SFB_JP, SFB_KR, SFB_N };
+static const char *const sfb_file[SFB_N] = {"NotoSansArabic-Regular.ttf", "NotoSansHebrew-Regular.ttf", "NotoSansSC-Regular.otf",
+                                           "NotoSansJP-Regular.otf", "NotoSansKR-Regular.otf"};
+static int sfb_id[SFB_N];   /* 0 = ainda não tentou; -1 = falhou; senão o id em userfonts */
+
+/* escrita do caractere pela faixa Unicode; -1 = nenhuma das que o sistema tem */
+static int sfb_script(u32 cp) {
+    if (cp < 0x0590) return -1;
+    if (cp <= 0x05FF || (cp >= 0xFB1D && cp <= 0xFB4F)) return SFB_HE;
+    if (cp <= 0x06FF || (cp >= 0x0750 && cp <= 0x077F) || (cp >= 0x0870 && cp <= 0x08FF) || (cp >= 0xFB50 && cp <= 0xFDFF) ||
+        (cp >= 0xFE70 && cp <= 0xFEFF)) return SFB_AR;
+    if ((cp >= 0x1100 && cp <= 0x11FF) || (cp >= 0x3130 && cp <= 0x318F) || (cp >= 0xA960 && cp <= 0xA97F) ||
+        (cp >= 0xAC00 && cp <= 0xD7FF)) return SFB_KR;
+    if ((cp >= 0x3040 && cp <= 0x30FF) || (cp >= 0x31F0 && cp <= 0x31FF) || (cp >= 0xFF65 && cp <= 0xFF9F)) return SFB_JP;
+    if ((cp >= 0x2E80 && cp <= 0x2FFF) || (cp >= 0x3000 && cp <= 0x303F) || (cp >= 0x3100 && cp <= 0x312F) ||
+        (cp >= 0x31A0 && cp <= 0x31EF) || (cp >= 0x3200 && cp <= 0x9FFF) || (cp >= 0xF900 && cp <= 0xFAFF) ||
+        (cp >= 0xFE30 && cp <= 0xFE4F) || (cp >= 0xFF00 && cp <= 0xFFEF) || (cp >= 0x20000 && cp <= 0x3134F)) return SFB_SC;
+    return -1;
+}
+
+static struct font *sfb_face(int i) {
+    if (!sfb_id[i]) {
+        sfb_id[i] = -1;
+        char p[96];
+        snprintf(p, sizeof p, "/Sistema/Biblioteca/Fontes/%s", sfb_file[i]);
+        vnode_t *v = vfs_lookup(p);
+        if (v && !v->dir && v->size >= 12 && v->size <= (16u << 20) && vfs_ensure(v) && v->data) {
+            /* cópia própria: o arquivo do volume do sistema pode sair da memória (LRU do VFS sob demanda) */
+            u8 *c = kmalloc(v->size);
+            if (c) {
+                memcpy(c, v->data, v->size);
+                bool kept = false;
+                int id = font_register(c, (u32)v->size, &kept);
+                if (!kept) kfree(c);
+                if (id >= FONT_USER_BASE) sfb_id[i] = id;
+            }
+        }
+        if (sfb_id[i] < 0) kprintf("Fontes: %s não carregou (o texto dessa escrita fica sem glifo)\n", p);
+    }
+    return sfb_id[i] > 0 ? &userfonts[sfb_id[i] - FONT_USER_BASE] : NULL;
+}
+static struct font *script_face_any(void) { return sfb_face(SFB_SC); }
+
+/* fonte do sistema que desenha cp (sem a Inter); *g recebe o glifo. NULL se nenhuma tem. */
+static struct font *fallback_glyph(u32 cp, u16 *g) {
+    if (cp < 0x80) return NULL;
+    if (fallback.data && (*g = glyph_index(&fallback, cp))) return &fallback;
+    int s = sfb_script(cp);
+    if (s >= 0) {
+        struct font *f = sfb_face(s);
+        if (f && (*g = glyph_index(f, cp))) return f;
+        /* Han e pontuação CJK: SC, depois JP e KR */
+        if (s == SFB_SC || s == SFB_JP || s == SFB_KR)
+            for (int k = SFB_SC; k <= SFB_KR; k++) {
+                if (k == s) continue;
+                f = sfb_face(k);
+                if (f && (*g = glyph_index(f, cp))) return f;
+            }
+        return NULL;
+    }
+    /* fora das faixas: só as que já estão carregadas (símbolos que alguma Noto tenha) */
+    for (int k = 0; k < SFB_N; k++)
+        if (sfb_id[k] > 0 && (*g = glyph_index(&userfonts[sfb_id[k] - FONT_USER_BASE], cp))) return &userfonts[sfb_id[k] - FONT_USER_BASE];
+    return NULL;
 }
 
 static int advance_units(struct font *f, u16 g) {
@@ -684,10 +756,17 @@ static glyph_t *glyph_get(struct font *f, float size, u32 cp) {
     return glyph_cached(f, size, cp, glyph_index(f, cp));
 }
 
-bool font_has_glyph(font_t *f, u32 cp) { return glyph_index(f, cp) != 0 || (fallback.data && cp >= 0x80 && glyph_index(&fallback, cp) != 0); }
+bool font_has_glyph(font_t *f, u32 cp) {
+    u16 g = 0;
+    return glyph_index(f, cp) != 0 || fallback_glyph(cp, &g) != NULL;
+}
 
 static struct font *face(int weight) {
-    if (weight == FONT_FALLBACK_WEIGHT && fallback.data) return &fallback;
+    if (weight == FONT_FALLBACK_WEIGHT) {
+        if (fallback.data) return &fallback;
+        struct font *s = sfb_face(SFB_SC);           /* sem o mOS-CJK.ttf: a Noto Sans SC (CJK) */
+        if (s) return s;
+    }
     /* fonte de app; id que não foi registrado cai na regular (nunca numa face sem dados) */
     if (weight >= FONT_USER_BASE) return weight < FONT_USER_BASE + (int)nuser ? &userfonts[weight - FONT_USER_BASE] : &fonts[0];
     if (weight < 0) weight = 0;
@@ -772,11 +851,12 @@ static float kern_px(struct font *f, float size, u16 a, u16 b) {
 
 /* glifo que falta na Inter: vem da fonte de fallback (CJK, hangul, kana...) */
 static struct font *fallback_for(struct font *f, u32 cp, u16 *g) {
-    if (*g || cp < 0x80 || !fallback.data) return f;
-    u16 fg = glyph_index(&fallback, cp);
-    if (!fg) return f;
+    if (*g || cp < 0x80) return f;
+    u16 fg = 0;
+    struct font *ff = fallback_glyph(cp, &fg);
+    if (!ff) return f;
     *g = fg;
-    return &fallback;
+    return ff;
 }
 
 int text_width_n(font_t *f, float size, const char *s, int bytes) {
