@@ -692,6 +692,7 @@ WINDOW *initscr(void) {
     curscr = newwin(LINES, COLS, 0, 0);
     if (!stdscr || !newscr || !curscr) return 0;
     scr_alloc();
+    { extern void curses_onda6_initscr(void); curses_onda6_initscr(); }   /* ripoffline / slk_init (curses_onda6.c) */
     g_init = 1;
     ostr("\x1b[?1049h\x1b[H\x1b[2J");             /* tela alternativa (smcup) */
     oflush();
