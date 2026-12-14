@@ -69,6 +69,9 @@ gcc -O2 -Wall -Wextra -DMOS_HOST_TEST -I kernel/include -I tools tools/vmcomp_ho
 # filas de futex e prioridade do escalonador (docs/nucleo-plano.md)
 gcc -O2 -Wall -Wextra -DMOS_HOST_TEST -I kernel/include -I tools tools/futexq_host.c kernel/proc/futexq.c -o $HT_TMP/futexq_host
 gcc -O2 -Wall -Wextra -I kernel/include tools/vmpolicy_host.c -o $HT_TMP/vmpolicy_host
+# tags de valor do os_log no libSystem (%{bool}d, %{darwin.errno}d, %{bytes}ld, %{uuid_t}.*P...)
+gcc -O2 -Wall -Wextra tools/oslog_fmt_host.c -o $HT_TMP/oslog_fmt_host
+$HT_TMP/oslog_fmt_host > /dev/null
 $HT_TMP/vmpolicy_host
 $HT_TMP/futexq_host
 gcc -O2 -Wall -Wextra -fno-builtin -DMOS_HOST_TEST -I kernel/include -I kernel/ui tools/wmlevel_host.c -o $HT_TMP/wmlevel_host
@@ -282,6 +285,11 @@ gcc -std=gnu11 -O1 -w -fno-builtin "${HOSTMATH[@]}" -I tools/hostinc -I $L -o $H
     $L/metalexec.c $L/mtltex.c $L/mtlshader.c $L/mtlexec.c $L/mslspirv.c -lm -lpthread
 $HT_TMP/mps_filters > $HT_TMP/mps_filters.log || { cat $HT_TMP/mps_filters.log; exit 1; }
 tail -1 $HT_TMP/mps_filters.log
+# Metal por software: derivadas no fragmento (dfdx/dfdy/fwidth e lod implícita) por reexecução nos vizinhos
+gcc -std=gnu11 -O1 -w -fno-builtin "${HOSTMATH[@]}" -I tools/hostinc -I $L -o $HT_TMP/metal_deriv tools/metal_deriv_host.c \
+    $L/metalexec.c $L/mtltex.c $L/mtlshader.c $L/mtlexec.c $L/mslspirv.c -lm -lpthread
+$HT_TMP/metal_deriv > $HT_TMP/metal_deriv.log || { cat $HT_TMP/metal_deriv.log; exit 1; }
+tail -1 $HT_TMP/metal_deriv.log
 
 kind_of() {
     local b
