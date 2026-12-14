@@ -1,7 +1,6 @@
 // mOS — lote 14 do SwiftUI: modificadores públicos de View que o SwiftUICore do SDK exporta e o Core do mOS ainda
 // não tinha, com as assinaturas do x86_64-apple-macos.swiftinterface do SwiftUICore.
-//  - ignoresSafeArea(_:edges:alignment:): a mesma expansão da área segura do ignoresSafeArea(_:edges:); o
-//    alinhamento só decide onde fica o conteúdo quando a expansão não cabe, e o mOS mantém o do layout.
+//  - ignoresSafeArea(_:edges:alignment:): usa o _AligningSafeAreaRegionsIgnoringLayout2 do MOSLote39Core.swift.
 //  - controlSize(_:) com faixa: o tamanho do ambiente fica dentro da faixa (o mais próximo dos que ela contém).
 //  - _onBindingChange: chama a ação quando o valor do Binding muda.
 //  - Os de outras plataformas ou de recursos que o mOS não desenha devolvem a view: dobradiça, recentralização do
@@ -18,7 +17,7 @@ extension View {
     @available(macOS 26.0, *)
     nonisolated public func ignoresSafeArea(_ regions: SafeAreaRegions = .all, edges: Edge.Set = .all,
                                             alignment: Alignment?) -> some View {
-        ignoresSafeArea(regions, edges: edges)
+        modifier(_AligningSafeAreaRegionsIgnoringLayout2(regions: regions, edges: edges, alignment: alignment))
     }
 
     @available(macOS 15.0, *)
