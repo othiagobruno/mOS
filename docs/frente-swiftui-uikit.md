@@ -157,6 +157,24 @@ Medido no host: **SwiftUI 9944 → 10009 (92,8%)**, total **93,8%** (20382/21719
 | — | `d8b214b5` | `DropProposal(withinApplication:outsideApplication:)`, `operationOutsideApplication` e `debugDescription` |
 | 44 | `cde64c7f` | `TableRowContent.itemProvider(_:)` (onDrag em cada linha), `_TypeSelectEquivalentTableRowModifier` (a tabela não tem busca por digitação: o texto fica guardado) e `_DraggingModifier` |
 
+### Lote 47, TupleContent, texto com estilo e .task do SDK 26.4 (14 dez.)
+
+Medido no host: **SwiftUICore 10504 (96,1%)**, **SwiftUI 10033 (93,0%)**, total **94,6%** (20537/21719). Dos 390
+imports que os apps pedem (`docs/swiftui-imports-faltam.tsv`), faltam 331, lido na export trie do binário. O `nm -gU`
+não mostra os apelidos, e esse binário usa `LC_DYLD_INFO_ONLY`. x86_64 e arm64 compilam.
+**QEMU/TCG (harness, nome `swiftui`): swiftui 52/52 ok**, com dois casos novos: `TupleContent` num HStack, e `Text` com
+`foregroundStyle(LinearGradient)` desenhado pelo `ImageRenderer`.
+
+| Commit | O que entrou |
+|---|---|
+| `93dda1df` | `SymbolVariableValueMode` e `symbolVariableValueMode(_:)`, `LayoutSubview.containerValues` e `GeometryProxy.containerCornerInsets`. O `tools/swiftui-apelidos.py` passa a ler também o tsv dos imports |
+| `2f54abb1` | `TupleContent<each Content>`, o resultado do `buildBlock` do SDK do macOS 27, como View, ToolbarContent, CustomizableToolbarContent, Commands e AccessibilityRotorContent. O valor do grafo é convertido com `unsafeBitCast`: uma key path para o `TupleView` abortava com "Pack expansion count type should be a pack" (achado na VM) |
+| `1a618a07` | O texto com estilo que não é cor parava o processo em `makeRBDisplayList` (relatado pela frente applite). Agora vai pelo caminho comum, sem RenderBox: o `ShapeStyleRendering.swift` foi para o Replace. O estilo que não é cor fica de fora do desenho |
+| `0d1a67cf` | `_TaskModifier2` e `_TaskValueModifier2` (o `.task` com nome e executor do SDK 26.4), que repassam para o `_TaskModifier` do mOS. O `LabelStyle.swift` usa o `OpenSwiftUICore.InterfaceIdiom` qualificado, para a compat declarar a struct pública `InterfaceIdiom` |
+
+Ficam de fora dos imports, por ser SPI ou só do iOS: o hosting do UIKit, o `EditButton`, o `PPTTestCase` e o `StaticIf`.
+Também ficam de fora o `View.lineHeight`, que pede o `AttributedString.LineHeight`, e o `Font.resolve`.
+
 ### Lotes 45 e 46 do Core e os format styles do FI (14 dez.)
 
 Medido no host: **SwiftUICore 10373 → 10478 (95,9%)**, total **94,3%** (20487/21719). x86_64 e arm64 compilam.
