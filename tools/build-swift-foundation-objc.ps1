@@ -84,8 +84,20 @@ if (-not $Only -or $Only -contains 'Foundation') {
     $utf8 = New-Object Text.UTF8Encoding $false
     $base = "$sfs\FoundationEssentials"
     $patched = 0
-    foreach ($f in Get-ChildItem $base -Recurse -Filter *.swift -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch '\\(ProgressManager|NotificationCenter)\\' }) {
-        $dst = Join-Path $prep $f.FullName.Substring($base.Length + 1)
+    # #Predicate: os blocos `#if FOUNDATION_FRAMEWORK` que só dependem de API pública (PredicateEvaluate, as comparações
+    # de string, Predicate(all:)/(any:) e as descrições deles) entram com MOS_PREDICATE; o LocalizedString.swift (as
+    # comparações localizadas) vem do FoundationInternationalization, que este build não compila inteiro. Ficam de fora
+    # os blocos que pedem módulos privados da Apple (ReflectionInternal no Codable, Foundation_Private no NSPredicate).
+    # Mesma lista do tools/build-swift-foundation-objc.sh.
+    $predBlocks = @{ 'Predicate\Expressions\PredicateEvaluation.swift' = @(1); 'Predicate\Expressions\StringComparison.swift' = @(1)
+                     'Predicate\Predicate.swift' = @(1); 'Predicate\Predicate+Description.swift' = @(1); 'Predicate\LocalizedString.swift' = @(1) }
+    $items = @(Get-ChildItem $base -Recurse -Filter *.swift -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notmatch '\\(ProgressManager|NotificationCenter)\\' } |
+               ForEach-Object { [pscustomobject]@{ File = $_; Rel = $_.FullName.Substring($base.Length + 1) } })
+    $intl = "$sfs\FoundationInternationalization\Predicate\LocalizedString.swift"
+    if (Test-Path -LiteralPath $intl) { $items += [pscustomobject]@{ File = (Get-Item -LiteralPath $intl); Rel = 'Predicate\LocalizedString.swift' } }
+    foreach ($it in $items) {
+        $f = $it.File
+        $dst = Join-Path $prep $it.Rel
         New-Item -ItemType Directory -Force (Split-Path $dst) | Out-Null
         $lines = [Collections.Generic.List[string]]([IO.File]::ReadAllLines($f.FullName, $utf8))
         $touched = $false
@@ -128,6 +140,21 @@ if (-not $Only -or $Only -contains 'Foundation') {
                 $lines[$i] = $lines[$i].Replace('return NSCocoaErrorDomain', 'return _mosString(NSCocoaErrorDomain)').Replace('return NSPOSIXErrorDomain', 'return _mosString(NSPOSIXErrorDomain)').Replace('return (self as NSError).localizedDescription', 'return _mosString((self as NSError).localizedDescription)')
             }
         }
+        # Bundle: na variante ObjC é o NSBundle (swift_name "Bundle" no Foundation.h), como na Apple. O `package struct
+        # Bundle` do stub do swift-foundation, no mesmo módulo (-import-underlying-module), casava com as referências a
+        # "Bundle" lidas de outros .swiftmodule e derrubava as declarações com Bundle.
+        if ($f.Name -eq 'Bundle+Stub.swift') {
+            for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match '^\s*#\s*if\s+!FOUNDATION_FRAMEWORK\s*$') { $lines[$i] = '#if !FOUNDATION_FRAMEWORK && !MOS_NS_OPTIONS'; break } }
+        }
+        if ($predBlocks.ContainsKey($it.Rel)) {
+            $nth = 0
+            for ($i = 0; $i -lt $lines.Count; $i++) {
+                if ($lines[$i] -match '^\s*#\s*if\s+FOUNDATION_FRAMEWORK\s*$') {
+                    $nth++
+                    if ($predBlocks[$it.Rel] -contains $nth) { $lines[$i] = '#if FOUNDATION_FRAMEWORK || MOS_PREDICATE' }
+                }
+            }
+        }
         # ComparisonResult: na Apple é o NSComparisonResult do ObjC (módulo _MOSNSOptions); o enum Swift do pacote sai
         if ($f.Name -eq 'ComparisonResult.swift') {
             for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match '^\s*#\s*if\s+!FOUNDATION_FRAMEWORK\s*$') { $lines[$i] = '#if !FOUNDATION_FRAMEWORK && !MOS_NS_OPTIONS'; break } }
@@ -148,6 +175,6 @@ if (-not $Only -or $Only -contains 'Foundation') {
 $fnd = @(Get-ChildItem $prep -Recurse -Filter *.swift | ForEach-Object FullName) + @(Get-ChildItem "$root\userland\sdk\swift-objc\Foundation" -Filter *.swift | ForEach-Object FullName)
 foreach ($x in 'FoundationEssentials.swiftmodule', 'FoundationEssentials.o') { Remove-Item "$out\$x" -ErrorAction SilentlyContinue }   # da estrutura antiga
 if (-not $Only -or $Only -contains 'Foundation') {
-    Build-Mod 'Foundation' $fnd ($sfFlags + @('-import-underlying-module', '-autolink-force-load', '-D', 'DATA_LEGACY_ABI', '-D', 'MOS_NS_OPTIONS', '-D', 'MOS_NSERROR'))
+    Build-Mod 'Foundation' $fnd ($sfFlags + @('-import-underlying-module', '-autolink-force-load', '-D', 'DATA_LEGACY_ABI', '-D', 'MOS_NS_OPTIONS', '-D', 'MOS_NSERROR', '-D', 'MOS_PREDICATE'))
 }
 exit $fails
