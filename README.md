@@ -102,6 +102,23 @@ Se o firmware não entregar um caminho de boot que o mOS consiga amarrar ao disc
 | ⌘, | Preferências |
 | ⌥⌘Esc | Forçar encerrar |
 
+## Capturas
+
+Apps de terceiros abertos no mOS em 14 dez. 2026, no QEMU/TCG do Mac (2 núcleos, 4 GiB) pelo harness (`tools/mosctl.py`), sem login. Os pedidos de permissão (notificações, microfone) foram negados antes da captura, e os cookies, rejeitados. Cada legenda diz até onde o app chegou.
+
+<table>
+<tr>
+<td width="50%"><img src="docs/capturas/claude.jpg" alt="Claude no mOS"><br><b>Claude</b> (Electron): tela de boas-vindas "Claude for Mac" depois de rejeitar os cookies. O app avisa que a versão instalada está desatualizada.</td>
+<td width="50%"><img src="docs/capturas/cursor.jpg" alt="Cursor no mOS"><br><b>Cursor</b> (Electron, fork do VS Code): tela de entrada com Log In e Sign Up. O editor depois do login não foi testado.</td>
+</tr>
+<tr>
+<td><img src="docs/capturas/openbot.jpg" alt="OpenBot no mOS"><br><b>OpenBot</b> (Electron): escolha de idioma, com a ilha dinâmica do app sobre a barra de menus.</td>
+<td><img src="docs/capturas/grok.jpg" alt="Grok Bot no mOS"><br><b>Grok Bot</b> (Electron): o app abre e pede para ser movido para Aplicativos antes de atualizar ("Atualização obrigatória").</td>
+</tr>
+</table>
+
+O ChatGPT desktop e o WhatsApp ainda não chegam a uma janela nesta data: o WhatsApp sobe sem cair, mas não abre janela, e o ChatGPT não foi reexecutado.
+
 ## Compatibilidade com apps de macOS
 
 "Ausente" no `machocheck` (`tools/machocheck.c`) é um import que não está no `libSystem.mos` nem no próprio bundle, e não é weak. Os binários dos apps não estão no repositório. FairPlay e qualquer outro DRM ficam como limitação: o instalador recusa um bundle com `Contents/SC_Info` (`ls_install_app` devolve -2, PR #6) e não há descriptografia.
