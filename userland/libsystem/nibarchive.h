@@ -7,7 +7,8 @@
  */
 #pragma once
 
-enum { NV_I8, NV_I16, NV_I32, NV_I64, NV_TRUE, NV_FALSE, NV_FLOAT, NV_DOUBLE, NV_DATA, NV_NIL, NV_OBJ };
+/* tipos de valor do NIBArchive: 4 = NO, 5 = YES (conferido nos nibs do Xcode: NSEnabled só aparece como 5) */
+enum { NV_I8, NV_I16, NV_I32, NV_I64, NV_FALSE, NV_TRUE, NV_FLOAT, NV_DOUBLE, NV_DATA, NV_NIL, NV_OBJ };
 
 typedef struct { unsigned key; int type; long long i; double d; const unsigned char *data; unsigned len; unsigned obj; } nib_val_t;
 typedef struct { unsigned cls, first, count; } nib_obj_t;

@@ -6,17 +6,32 @@
  * sistemas pequenos (xLALN2), condição (xTRSNA), iteração inversa (xHSEIN, xLAEIN) e os drivers xGEES, xGEESX e
  * xGEEVX. Escrito do zero a partir da semântica documentada. Código original do mOS (MIT).
  *
- * Diferenças assumidas: xTRSYL não reescala contra estouro (scale = 1); xTRSNA, xTRSEN e xGEESX calculam SEP de
- * forma exata (1 / norma 1 da inversa do operador de Sylvester) em vez da estimativa iterativa do xLACN2; para um
- * par complexo, o xTRSNA real usa o operador de Sylvester do bloco 2 x 2 (a referência usa outra formulação real).
- * Na entrada Hessenberg complexa com subdiagonal não real, a fase das colunas de Z (e de T fora da diagonal) pode
- * diferir da do Accelerate: a forma de Schur continua válida (medido no host: |T| e autovalores iguais a 1e-15).
+ * Diferenças assumidas (medidas no host contra o Accelerate do macOS):
+ *  - xTRSYL não reescala contra estouro (scale = 1).
+ *  - SEP em xTRSNA/xTRSEN/xGEESX/xGEEVX: a mesma máquina de estados do xLACN2 (idêntica à do Accelerate em 20
+ *    casos aleatórios) sobre a solução exata do operador de Sylvester. Em empates do estimador o caminho pode
+ *    divergir: num caso de teste o Accelerate deu 0,0474 e aqui 0,0344 (o valor exato de 1/||inv||_1).
+ *  - QR de Hessenberg (real e complexo): a forma de Schur sai válida (resíduo ||HZ - ZT|| ~ 1e-15, Z ortogonal,
+ *    autovalores iguais aos do Accelerate a 1e-15), mas a sequência de iterações pode diferir; então os blocos
+ *    2 x 2 reais podem sair numa rotação diferente, e no complexo a fase de T fora da diagonal e das colunas de Z
+ *    difere (n >= 3). Os autovetores de xGEEVX coincidem com os do Accelerate a menos do sinal.
+ *  - xHSEIN/xLAEIN: para autovalor real o vetor coincide com o do Accelerate; para par complexo sai o mesmo
+ *    autovetor multiplicado por outro fator complexo (vetor inicial diferente), com resíduo ~1e-16 nos dois.
  */
 
 /* ---------------------------------------------------------------- real: rotações e o bloco 2 x 2 */
 static double sgn_(double a, double b) { return b >= 0 ? fabs(a) : -fabs(a); }
 static void r_rot(long n, double *x, long ix, double *y, long iy, double c, double s) {
     for (long i = 0; i < n; i++) { double a = x[i * ix], b = y[i * iy]; x[i * ix] = c * a + s * b; y[i * iy] = c * b - s * a; }
+}
+/* rotação de Givens com a convenção do xLARTG do LAPACK 3.9 (a do Accelerate, medida no host): r = +sqrt(f^2 + g^2),
+ * cs com o sinal de f, trocado só quando |f| > |g| e cs < 0 */
+static void r_lartg39(double f, double g, double *cs, double *sn, double *r) {
+    if (g == 0) { *cs = 1; *sn = 0; *r = f; return; }
+    if (f == 0) { *cs = 0; *sn = 1; *r = g; return; }
+    double rr = hypot(f, g);
+    *cs = f / rr; *sn = g / rr; *r = rr;
+    if (fabs(f) > fabs(g) && *cs < 0) { *cs = -*cs; *sn = -*sn; *r = -*r; }
 }
 /* xLANV2: forma padrão de [a b; c d] = [cs -sn; sn cs] [aa bb; cc dd] [cs sn; -sn cs] */
 static void r_lanv2(double *a, double *b, double *c, double *d, double *rt1r, double *rt1i, double *rt2r, double *rt2i,
@@ -81,7 +96,7 @@ static long r_lahqr(int wantt, int wantz, long n, long ilo, long ihi, double *h,
     if (ilo <= ihi - 2) H(ihi, ihi - 2) = 0;
     long nh = ihi - ilo + 1, nz = ihiz - iloz + 1, i1 = 1, i2 = n;
     double safmin = la_lamch("S", flt), ulp = la_lamch("P", flt), smlnum = safmin * ((double)nh / ulp);
-    long itmax = 30 * MAX(10, nh), kdefl = 0, i = ihi;
+    long itmax = 30 * MAX(10, nh), i = ihi;
     const long kexsh = 10;
     while (i >= ilo) {
         long l = ilo, its;
@@ -102,13 +117,12 @@ static long r_lahqr(int wantt, int wantz, long n, long ilo, long ihi, double *h,
             l = kk;
             if (l > ilo) H(l, l - 1) = 0;
             if (l >= i - 1) { conv = 1; break; }
-            kdefl++;
             if (!wantt) { i1 = l; i2 = i; }
             double h11, h12, h21, h22, s;
-            if (kdefl % (2 * kexsh) == 0) {
+            if (its == 2 * kexsh) {   /* deslocamentos excepcionais nas iterações 10 e 20, como o LAPACK 3.9 do Accelerate */
                 s = fabs(H(i, i - 1)) + fabs(H(i - 1, i - 2));
                 h11 = 0.75 * s + H(i, i); h12 = -0.4375 * s; h21 = s; h22 = h11;
-            } else if (kdefl % kexsh == 0) {
+            } else if (its == kexsh) {
                 s = fabs(H(l + 1, l)) + fabs(H(l + 2, l + 1));
                 h11 = 0.75 * s + H(l, l); h12 = -0.4375 * s; h21 = s; h22 = h11;
             } else { h11 = H(i - 1, i - 1); h21 = H(i, i - 1); h12 = H(i - 1, i); h22 = H(i, i); }
@@ -181,7 +195,6 @@ static long r_lahqr(int wantt, int wantz, long n, long ilo, long ihi, double *h,
             }
             if (wantz) r_rot(nz, &Z(iloz, i - 1), 1, &Z(iloz, i), 1, cs, sn);
         }
-        kdefl = 0;
         i = l - 1;
     }
     return 0;
@@ -217,7 +230,7 @@ static long z_lahqr(int wantt, int wantz, long n, long ilo, long ihi, cd *h, lon
         }
     long nh = ihi - ilo + 1, nz = ihiz - iloz + 1, i1 = 1, i2 = n;
     double safmin = la_lamch("S", flt), ulp = la_lamch("P", flt), smlnum = safmin * ((double)nh / ulp);
-    long itmax = 30 * MAX(10, nh), kdefl = 0, i = ihi;
+    long itmax = 30 * MAX(10, nh), i = ihi;
     const long kexsh = 10;
     while (i >= ilo) {
         long l = ilo;
@@ -238,11 +251,10 @@ static long z_lahqr(int wantt, int wantz, long n, long ilo, long ihi, cd *h, lon
             l = kk;
             if (l > ilo) H(l, l - 1) = 0;
             if (l >= i) { conv = 1; break; }
-            kdefl++;
             if (!wantt) { i1 = l; i2 = i; }
             cd t;
-            if (kdefl % (2 * kexsh) == 0) t = 0.75 * fabs(CR(H(i, i - 1))) + H(i, i);
-            else if (kdefl % kexsh == 0) t = 0.75 * fabs(CR(H(l + 1, l))) + H(l, l);
+            if (its == 2 * kexsh) t = 0.75 * fabs(CR(H(i, i - 1))) + H(i, i);
+            else if (its == kexsh) t = 0.75 * fabs(CR(H(l + 1, l))) + H(l, l);
             else {
                 t = H(i, i);
                 cd u = cmul(zsqrt_(H(i - 1, i)), zsqrt_(H(i, i - 1)));
@@ -316,7 +328,6 @@ static long z_lahqr(int wantt, int wantz, long n, long ilo, long ihi, cd *h, lon
         }
         if (!conv) return i;
         w[i - 1] = H(i, i);
-        kdefl = 0;
         i = l - 1;
     }
     (void)nz;
@@ -555,7 +566,7 @@ static int r_laexc(int wantq, long n, double *t, long ldt, double *q, long ldq, 
     long j2 = j1 + 1, j3 = j1 + 2;
     if (n1 == 1 && n2 == 1) {
         double t11 = T_(j1, j1), t22 = T_(j2, j2), cs, sn, r;
-        la_lartg(T_(j1, j2), t22 - t11, &cs, &sn, &r);
+        r_lartg39(T_(j1, j2), t22 - t11, &cs, &sn, &r);
         if (j3 < n) r_rot(n - j3, &T_(j1, j3), ldt, &T_(j2, j3), ldt, cs, sn);
         r_rot(j1, &T_(0, j1), 1, &T_(0, j2), 1, cs, sn);
         T_(j1, j1) = t22; T_(j2, j2) = t11;
@@ -1165,7 +1176,7 @@ static double trsna_sep(int k, long n, const cd *T, long b0, long p) {
                     else if (i == j) bv = mu;
                     M[i + j * m] = CM(tv, bv);
                 }
-            cx.md1 = 1; cx.stk = 1; ne = 2 * m;
+            cx.md1 = 2; cx.stk = 1; ne = 2 * m;   /* o xLAQTR transposto complexo usa a adjunta */
         }
 #undef W_
         if (lin_getrf(m, m, M, m, pv) == 0) {
@@ -1177,7 +1188,8 @@ static double trsna_sep(int k, long n, const cd *T, long b0, long p) {
     return r;
 }
 /* xLAQTR (ltran, lreal, n, t, ldt, b, w, scale, x, work, info): op(T) p = scale c (lreal) ou op(T + i B) (p + i q)
- * = scale (c + i d), com B = [b(1) ... b(n); w na diagonal das linhas 2..n]. Resolvido em complexo por LU (scale = 1);
+ * = scale (c + i d), com B = [b(1) ... b(n); w na diagonal das linhas 2..n]; no caso complexo, op transposto
+ * é a adjunta (T + i B)^H, que é a transposta da forma real 2n x 2n. Resolvido em complexo por LU (scale = 1);
  * pivô nulo vira eps |T| e info = 1, a perturbação da referência. */
 static void g_laqtr(int k, int w, void **a) {
     int lt = ig(VI(0), 0) != 0, lr = ig(VI(1), 0) != 0;
@@ -1199,7 +1211,7 @@ static void g_laqtr(int k, int w, void **a) {
         if (lin_getrf(n, n, M, n, pv)) is(VI(10), 0, 1);
         for (long i = 0; i < n; i++) if (cab(M[i + i * n]) < smin) { M[i + i * n] = smin; is(VI(10), 0, 1); }
         for (long i = 0; i < n; i++) z[i] = CM(grl(k, a[8], i), lr ? 0 : grl(k, a[8], n + i));
-        lin_getrs(lt ? 1 : 0, n, 1, M, n, pv, z, n);
+        lin_getrs(lt ? (lr ? 1 : 2) : 0, n, 1, M, n, pv, z, n);   /* complexo: op é a adjunta (medido no host) */
         for (long i = 0; i < n; i++) { srl(k, a[8], i, CR(z[i])); if (!lr) srl(k, a[8], n + i, CI(z[i])); }
     }
     free(M); free(z); free(pv);
@@ -1408,7 +1420,7 @@ static void g_hsein(int k, int w, void **a) {
     int c = KCPLX(k), o = c ? -1 : 0;
     INF(18);
     int sd = CH(0), es = CH(1), iv_ = CH(2);
-    long n = NI(4), ldh = NI(6), ldvl = NI(9 + o), ldvr = NI(11 + o), mm = NI(13 + o);
+    long n = NI(4), ldh = NI(6), ldvl = NI(10 + o), ldvr = NI(12 + o), mm = NI(13 + o);
     CK(sd != 'R' && sd != 'L' && sd != 'B', "HSEIN", 1); CK(es != 'Q' && es != 'N', "HSEIN", 2); CK(iv_ != 'N' && iv_ != 'U', "HSEIN", 3);
     CK(n < 0, "HSEIN", 5); CK(ldh < MAX(1, n), "HSEIN", 7);
     iv sv = VI(3), fl = VI(16), fr = VI(17);

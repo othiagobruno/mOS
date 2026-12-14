@@ -45,7 +45,7 @@ static double la_lapy3(double x, double y, double z) {
 /* ---------------------------------------------------------------- refletores de Householder */
 /* H^H [alpha; x] = [beta; 0], H = I - tau v v^H, v = [1; x']. Devolve tau; alpha vira beta (real). */
 static cd z_larfg(long n, cd *alpha, cd *x, long inc) {
-    if (n <= 1) return 0;
+    if (n <= 0) return 0;   /* n = 1 com alpha complexo ainda gera o refletor que deixa alpha real (como o ZLARFG) */
     double xnorm = lz_nrm2(n - 1, x, inc), ar = CR(*alpha), ai = CI(*alpha);
     if (xnorm == 0 && ai == 0) return 0;
     double beta = -__builtin_copysign(la_lapy3(ar, ai, xnorm), ar);
