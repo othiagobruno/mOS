@@ -179,7 +179,7 @@ class Mos:
 # perfil enxuto da VM de teste (o qemu-mac.sh, feito para uso interativo, sobe com 4 GiB, 6 núcleos e 2 GiB de cache
 # do TCG). Ajustável por ambiente; o snapshot guarda smp e mem, e o boot restaura com os mesmos.
 SMP = int(os.environ.get("MOS_HARNESS_SMP") or 2)
-MEM = int(os.environ.get("MOS_HARNESS_MEM") or 1024)
+MEM = int(os.environ.get("MOS_HARNESS_MEM") or 512)
 TB = int(os.environ.get("MOS_HARNESS_TB") or 256)
 
 _CONEXOES = {}
