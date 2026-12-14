@@ -61,7 +61,7 @@ SHIM = os.path.join(NSDK, 'include')
 DTS_INC = os.path.join(ROOT, 'userland', 'frameworks', 'DeveloperToolsSupport', 'include')
 # frameworks só Swift que o SwiftUI da Apple importa e liga (userland/frameworks/<Nome>, compilados antes deste script
 # por tools/build-frameworks-objc.sh): cada um tem um módulo clang vazio por baixo, que o importador precisa achar
-FW_SWIFT = ['DeveloperToolsSupport', 'Symbols', 'CoreTransferable']
+FW_SWIFT = ['DeveloperToolsSupport', 'Symbols', 'CoreTransferable', 'CoreData']   # CoreData: FetchRequest e FetchedResults
 # só os que já têm o módulo Swift desta arquitetura: o módulo clang vazio sozinho faz o `canImport(CoreTransferable)` do
 # upstream (Never+View.swift) dar certo sem o Never.Body do CoreTransferable Swift, e o Never deixa de ser View
 FW_INCS = [os.path.join(ROOT, 'userland', 'frameworks', n, 'include') for n in FW_SWIFT
