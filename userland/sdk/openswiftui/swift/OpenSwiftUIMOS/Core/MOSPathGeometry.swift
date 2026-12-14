@@ -50,8 +50,10 @@ package enum MOSPathGeometry {
 
     package static func cgPath(_ elements: [Path.Element]) -> CGMutablePath {
         let p = CGMutablePath()
-        p.elements.reserveCapacity(elements.count)
-        for e in elements { p.elements.append(cgElement(e)) }
+        // de uma vez (MOSCGPathRapido.swift): na variante com interop ObjC `elements` é computado, e um append por
+        // elemento relia e comparava o caminho inteiro — o hit-test de uma forma com traço (contorno com centenas de
+        // elementos) ficava minutos na thread principal
+        p.mosAcrescentar(elements.map(cgElement))
         return p
     }
 

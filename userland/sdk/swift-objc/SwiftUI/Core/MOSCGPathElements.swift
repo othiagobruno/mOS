@@ -5,6 +5,27 @@
 // CGPathAdd*. O setter de `elements` só acrescenta (é o uso do Path); outra mudança é ignorada.
 package import CoreGraphics
 
+@_silgen_name("CGPathGetNumberOfElements")
+private func _mosCGPathGetNumberOfElements(_ p: CGPath) -> Int
+@_silgen_name("CGPathApply")
+private func _mosCGPathApply(_ p: CGPath, _ info: UnsafeMutableRawPointer?, _ f: @convention(c) (UnsafeMutableRawPointer?, UnsafePointer<CGPathElement>?) -> Void)
+
+private final class _MOSElementosCaixa { var out: [CGPath.Element] = [] }
+
+private func _mosAcumularElemento(_ info: UnsafeMutableRawPointer?, _ p: UnsafePointer<CGPathElement>?) {
+    guard let p else { return }
+    let caixa = Unmanaged<_MOSElementosCaixa>.fromOpaque(info!).takeUnretainedValue()
+    let e = p.pointee
+    switch e.type {
+    case .moveToPoint: caixa.out.append(.moveToPoint(e.points[0]))
+    case .addLineToPoint: caixa.out.append(.addLineToPoint(e.points[0]))
+    case .addQuadCurveToPoint: caixa.out.append(.addQuadCurveToPoint(e.points[0], e.points[1]))
+    case .addCurveToPoint: caixa.out.append(.addCurveToPoint(e.points[0], e.points[1], e.points[2]))
+    case .closeSubpath: caixa.out.append(.closeSubpath)
+    @unknown default: break
+    }
+}
+
 extension CGPath {
     package enum Element: Equatable {
         case moveToPoint(CGPoint)
@@ -16,19 +37,14 @@ extension CGPath {
 
     package var elements: [Element] {
         get {
-            var out: [Element] = []
-            applyWithBlock { p in
-                let e = p.pointee
-                switch e.type {
-                case .moveToPoint: out.append(.moveToPoint(e.points[0]))
-                case .addLineToPoint: out.append(.addLineToPoint(e.points[0]))
-                case .addQuadCurveToPoint: out.append(.addQuadCurveToPoint(e.points[0], e.points[1]))
-                case .addCurveToPoint: out.append(.addCurveToPoint(e.points[0], e.points[1], e.points[2]))
-                case .closeSubpath: out.append(.closeSubpath)
-                @unknown default: break
-                }
+            // CGPathApply com função C e a capacidade reservada: o bloco do applyWithBlock e o array crescendo
+            // a cada elemento apareciam nas amostras de CPU de um app SwiftUI (o layout lê o caminho muitas vezes)
+            let caixa = _MOSElementosCaixa()
+            caixa.out.reserveCapacity(_mosCGPathGetNumberOfElements(self))
+            withExtendedLifetime(caixa) {
+                _mosCGPathApply(self, Unmanaged.passUnretained(caixa).toOpaque(), _mosAcumularElemento)
             }
-            return out
+            return caixa.out
         }
         set {
             let old = elements

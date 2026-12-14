@@ -3,8 +3,13 @@
 // (MOSCGPathElements.swift, sobre CGPathApply): o PathBox lia o caminho inteiro duas ou três vezes e o regravava a
 // cada move/addLine/addCurve, e montar um Path de n elementos custava O(n²) (minutos de CPU num app SwiftUI no TCG).
 // Estas três operações vão direto ao objeto: CGPathIsEmpty e CGPathGetCurrentPoint são O(1) no libSystem (o ponto
-// atual volta ao início do subcaminho depois de closeSubpath, como no macOS) e o acréscimo usa CGPathAdd*.
+// atual volta ao início do subcaminho depois de closeSubpath, como no macOS) e o acréscimo usa CGPathAdd*. Os
+// limites e a igualdade, que o layout e o diff do SwiftUI pedem a cada atualização, vão a CGPathGetPathBoundingBox e
+// CGPathEqualToPath (C), em vez de montar o array e achatar as curvas em Swift.
 package import CoreGraphics
+
+@_silgen_name("CGPathEqualToPath")
+private func _mosCGPathEqualToPath(_ a: CGPath, _ b: CGPath) -> Bool
 
 extension CGPath {
     /// sem elementos
@@ -12,6 +17,12 @@ extension CGPath {
 
     /// fim do último elemento; depois de closeSubpath, o início do subcaminho
     package var mosPontoAtual: CGPoint? { isEmpty ? nil : currentPoint }
+
+    /// caixa da geometria desenhada (sem os pontos de controle); .null se vazio
+    package var mosLimites: CGRect { boundingBoxOfPath }
+
+    /// mesmos elementos (CGPathEqualToPath)
+    package func mosIgual(_ outro: CGPath) -> Bool { self === outro || _mosCGPathEqualToPath(self, outro) }
 
     /// acrescenta no próprio objeto (no mOS CGPath e CGMutablePath são o mesmo objeto do libSystem)
     package func mosAcrescentar(_ novos: [CGPath.Element]) {

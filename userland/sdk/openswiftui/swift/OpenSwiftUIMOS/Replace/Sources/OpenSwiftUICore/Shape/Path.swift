@@ -195,7 +195,7 @@ public struct Path: Equatable, LosslessStringConvertible, @unchecked Sendable {
                 return data.cgPath.takeUnretainedValue().boundingBoxOfPath
                 #else
                 // mOS
-                return MOSPathGeometry.boundingRect(MOSPathGeometry.elements(of: data.cgPath.takeUnretainedValue()))
+                return data.cgPath.takeUnretainedValue().mosLimites   // MOSCGPathRapido.swift
                 #endif
             case .rbPath:
                 _openSwiftUIUnimplementedWarning()
@@ -220,7 +220,7 @@ public struct Path: Equatable, LosslessStringConvertible, @unchecked Sendable {
             // mOS: comparação pelos elementos do CGPath
             if lhs === rhs { return true }
             if lhs.kind == .cgPath, rhs.kind == .cgPath {
-                return lhs.data.cgPath.takeUnretainedValue().elements == rhs.data.cgPath.takeUnretainedValue().elements
+                return lhs.data.cgPath.takeUnretainedValue().mosIgual(rhs.data.cgPath.takeUnretainedValue())
             }
             #endif
             return lhs.rbPath.isEqual(to: rhs.rbPath)

@@ -2,7 +2,8 @@
 // sem montar o array `elements` do caminho inteiro. Variante nativa: o CGPath do OpenCoreGraphics guarda os
 // elementos num array, então tudo aqui é direto. A variante com interop ObjC tem um arquivo de mesmo nome em
 // swift-objc/SwiftUI/Core, sobre as funções C do CGPath do libSystem: lá `elements` é computado (CGPathApply), e
-// ler e regravar o caminho inteiro a cada acréscimo tornava a construção de um Path O(n²).
+// ler e regravar o caminho inteiro a cada acréscimo tornava a construção de um Path O(n²); os limites e a
+// igualdade, que o layout e o diff do SwiftUI pedem a cada atualização, também iam pelo array.
 package import OpenCoreGraphicsShims
 
 extension CGPath {
@@ -26,4 +27,10 @@ extension CGPath {
 
     /// acrescenta no próprio objeto
     package func mosAcrescentar(_ novos: [CGPath.Element]) { elements.append(contentsOf: novos) }
+
+    /// caixa da geometria desenhada (sem os pontos de controle); .null se vazio
+    package var mosLimites: CGRect { MOSPathGeometry.boundingRect(MOSPathGeometry.elements(of: self)) }
+
+    /// mesmos elementos
+    package func mosIgual(_ outro: CGPath) -> Bool { self === outro || elements == outro.elements }
 }
