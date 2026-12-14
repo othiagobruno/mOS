@@ -150,11 +150,6 @@ id_ SecCertificateCopyIssuerContent(id_ cert, id_ *err) { if (err) *err = 0; ret
 id_ SecCertificateCopySubjectContent(id_ cert, id_ *err) { if (err) *err = 0; return SecCertificateCopyNormalizedSubjectSequence(cert); }
 id_ SecCertificateCopyNotValidBeforeDate(id_ cert) { x509_cert_t x; return parse_cert(cert, &x) ? 0 : CFDateCreate(0, sc_abs_time(x.not_before)); }
 id_ SecCertificateCopyNotValidAfterDate(id_ cert) { x509_cert_t x; return parse_cert(cert, &x) ? 0 : CFDateCreate(0, sc_abs_time(x.not_after)); }
-/* SecSignatureHashAlgorithm (SPI do WebKit para avisar de certificado assinado com SHA-1/MD5) */
-int SecCertificateGetSignatureHashAlgorithm(id_ cert) {
-    if (!cert || CFGetTypeID(cert) != CFDataGetTypeID()) return 0;
-    return sc_sig_hash_alg(CFDataGetBytePtr(cert), (usize)CFDataGetLength(cert));
-}
 double SecCertificateNotValidBefore(id_ cert) { x509_cert_t x; return parse_cert(cert, &x) ? 0 : sc_abs_time(x.not_before); }
 double SecCertificateNotValidAfter(id_ cert) { x509_cert_t x; return parse_cert(cert, &x) ? 0 : sc_abs_time(x.not_after); }
 id_ SecCertificateCopyShortDescription(void *alloc, id_ cert, id_ *err) { (void)alloc; if (err) *err = 0; return SecCertificateCopySubjectSummary(cert); }

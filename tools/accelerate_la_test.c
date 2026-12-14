@@ -1,5 +1,5 @@
-/* Host: userland/libsystem/accelerate_la.c (LinearAlgebra, la_object_t) sem o runtime ObjC.
- * cc -O1 -DMOS_HOST_TEST -o /tmp/alat tools/accelerate_la_test.c userland/libsystem/accelerate_la.c && /tmp/alat
+/* Host (macOS): userland/libsystem/accelerate_linearalgebra.c (LinearAlgebra, la_object_t) com o libobjc do sistema.
+ * cc -O1 -DMOS_HOST_TEST -o /tmp/alat tools/accelerate_la_test.c userland/libsystem/accelerate_linearalgebra.c tools/accelerate_la_host_shim.c -lobjc && /tmp/alat
  * → "accelerate_la: N/N ok" */
 #include <math.h>
 #include <stdio.h>

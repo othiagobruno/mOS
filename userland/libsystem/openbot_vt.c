@@ -213,21 +213,3 @@ int VTPixelRotationSessionRotateImage(void *s, void *src, void *dst) {
  * passada, como um codificador de passada única no macOS. O VTMultiPassStorage é um objeto vazio (o arquivo não é
  * criado nem lido). */
 #define kVTInvalidSessionErr (-12903)
-int VTCompressionSessionBeginPass(void *s, u32 flags, u32 *reserved) {
-    (void)flags; (void)reserved;
-    return s ? 0 : kVTInvalidSessionErr;
-}
-int VTCompressionSessionEndPass(void *s, u8 *further, u32 *reserved) {
-    (void)reserved;
-    if (!s) return kVTInvalidSessionErr;
-    if (further) *further = 0;
-    return 0;
-}
-int VTMultiPassStorageCreate(void *alloc, id url, vt_range_t range, id options, id *out) {
-    (void)alloc; (void)url; (void)range; (void)options;
-    if (!out) return -12902;   /* kVTParameterErr */
-    id o = MSG0(id, (id)cx_class_named("NSObject"), "alloc");
-    *out = o ? MSG0(id, o, "init") : 0;
-    return *out ? 0 : -12904;  /* kVTAllocationFailedErr */
-}
-int VTMultiPassStorageClose(id storage) { return storage ? 0 : -12902; }

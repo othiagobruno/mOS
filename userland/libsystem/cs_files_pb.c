@@ -544,15 +544,6 @@ OSStatus FSPathMoveObjectSync(const char *sourcePath, const char *destDirPath, i
     if (targetPath) *targetPath = e ? 0 : strdup(out);          /* o chamador solta com free() */
     return e;
 }
-OSStatus FSPathCopyObjectSync(const char *sourcePath, const char *destDirPath, id destName, char **targetPath, u32 options) {
-    char nm[768], out[1200];
-    if (!sourcePath || !destDirPath) return paramErr;
-    int hn = name_of_str(destName, nm, sizeof nm);
-    if (hn < 0) return bdNamErr;
-    OSStatus e = copy_into(sourcePath, destDirPath, hn ? nm : 0, options & kFSFileOperationOverwrite, out, sizeof out);
-    if (targetPath) *targetPath = e ? 0 : strdup(out);
-    return e;
-}
 
 /* ---- substituição segura (FSReplaceObject) */
 #define kFSReplaceObjectReplaceMetadata 0x01

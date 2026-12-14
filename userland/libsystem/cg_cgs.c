@@ -61,13 +61,7 @@ static int conn_ok(u32 cid) { return cid == CGSMainConnectionID() || cid == 0; }
 
 /* ================================================================ conexão */
 CGError CGSInitialize(void) { return kCGErrorSuccess; }     /* a conexão já existe quando o processo começa */
-CGError CGSNewConnection(i32 attrs, u32 *cid) {
-    (void)attrs;
-    if (!cid) return kCGErrorIllegalArgument;
-    *cid = CGSMainConnectionID();
-    return kCGErrorSuccess;
-}
-CGError CGSReleaseConnection(u32 cid) { return conn_ok(cid) ? kCGErrorSuccess : kCGErrorInvalidConnection; }   /* a do processo não fecha */
+   /* a do processo não fecha */
 CGError CGSConnectionGetPID(u32 cid, int *pid) {
     if (!pid) return kCGErrorIllegalArgument;
     if (!conn_ok(cid)) { *pid = 0; return kCGErrorInvalidConnection; }
@@ -95,7 +89,6 @@ CGError CGSGetDisplayBounds(u32 d, CGRect *r) {
     return kCGErrorSuccess;
 }
 CGError CGSGetNumberOfDisplays(u32 cid, i32 *n) { (void)cid; if (!n) return kCGErrorIllegalArgument; *n = 1; return kCGErrorSuccess; }
-CGError CGSGetDisplayList(u32 max, u32 *ids, u32 *count) { return CGGetActiveDisplayList(max, ids, count); }
 CGError CGSGetActiveDisplayList(u32 max, u32 *ids, u32 *count) { return CGGetActiveDisplayList(max, ids, count); }
 CGError CGSGetOnlineDisplayList(u32 max, u32 *ids, u32 *count) { return CGGetOnlineDisplayList(max, ids, count); }
 /* a tela só entra se contém o ponto / cruza o retângulo (CGGetDisplaysWith* do mOS lista a tela sempre) */
@@ -180,15 +173,6 @@ static id own_window(u32 wid) {
     return 0;
 }
 #define MOS_SPACE 1
-CGError CGSGetWorkspace(u32 cid, i32 *ws) { (void)cid; if (!ws) return kCGErrorIllegalArgument; *ws = MOS_SPACE; return kCGErrorSuccess; }
-CGError CGSGetWindowWorkspace(u32 cid, u32 wid, i32 *ws) {
-    (void)cid;
-    gui_cgwindow_t w;
-    if (!ws) return kCGErrorIllegalArgument;
-    if (!find_window(wid, &w)) { *ws = 0; return kCGErrorIllegalArgument; }
-    *ws = MOS_SPACE;
-    return kCGErrorSuccess;
-}
 /* transformação da janela: do espaço global (origem em cima à esquerda) para o da janela */
 CGError CGSGetWindowTransform(u32 cid, u32 wid, CGAffineTransform *t) {
     (void)cid;
@@ -241,18 +225,6 @@ static CGError tags_change(u32 wid, const i32 *t, i32 size, int set) {
     u64 v = tags_in(t, size);
     *p = set ? *p | v : *p & ~v;
     tags_apply(w, *p);
-    return kCGErrorSuccess;
-}
-CGError CGSSetWindowTags(u32 cid, u32 wid, const i32 *tags, i32 size) { (void)cid; return tags_change(wid, tags, size, 1); }
-CGError CGSClearWindowTags(u32 cid, u32 wid, const i32 *tags, i32 size) { (void)cid; return tags_change(wid, tags, size, 0); }
-CGError CGSGetWindowTags(u32 cid, u32 wid, i32 *tags, i32 size) {
-    (void)cid;
-    gui_cgwindow_t gw;
-    if (!tags || size < 32) return kCGErrorIllegalArgument;
-    if (!own_window(wid) && !find_window(wid, &gw)) return kCGErrorIllegalArgument;
-    u64 *p = tags_of(wid, 0), v = p ? *p : 0;
-    tags[0] = (i32)(u32)v;
-    if (size >= 64) tags[1] = (i32)(u32)(v >> 32);
     return kCGErrorSuccess;
 }
 

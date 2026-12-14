@@ -193,6 +193,8 @@ la_count_t la_matrix_cols(la_object_t m) { return is_mat(m) && m->status >= 0 ? 
 la_count_t la_vector_length(la_object_t v) { return v && v->status >= 0 ? vlen(v) : 0; }
 static la_status_t to_buf(float *fb, double *db, unsigned long stride, la_object_t m) {
     if (!is_mat(m) || (!fb && !db)) return LA_INVALID_PARAMETER_ERROR;
+    /* como o macOS (medido no Accelerate do macOS 27): ler na precisão errada não escreve nada e dá -1003 */
+    if (m->status >= 0 && m->prec != (fb ? LA_SCALAR_TYPE_FLOAT : LA_SCALAR_TYPE_DOUBLE)) return LA_PRECISION_MISMATCH_ERROR;
     for (unsigned long r = 0; r < m->rows; r++)
         for (unsigned long c = 0; c < m->cols; c++) {
             double v = (m->status < 0 || !m->d) ? __builtin_nan("") : m->d[r * m->cols + c];

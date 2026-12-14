@@ -85,9 +85,6 @@ void vDSP_vsmsaD(const double *a, vstride ia, const double *b, const double *c, 
 void vDSP_vsmsmaD(const double *a, vstride ia, const double *b, const double *c, vstride ic, const double *d, double *e, vstride ie, vlen n) {
     double s = *b, t = *d; for (vlen i = 0; i < n; i++) e[i * ie] = a[i * ia] * s + c[i * ic] * t;
 }
-void vDSP_vclipD(const double *a, vstride ia, const double *lo, const double *hi, double *d, vstride id, vlen n) {
-    double l = *lo, h = *hi; for (vlen i = 0; i < n; i++) { double x = a[i * ia]; d[i * id] = x < l ? l : x > h ? h : x; }
-}
 void vDSP_vgenD(const double *a, const double *b, double *c, vstride ic, vlen n) {
     if (!n) return;
     if (n == 1) { c[0] = *a; return; }
@@ -218,7 +215,6 @@ void vDSP_vrampmuladd2D(const double *i0, const double *i1, vstride is, double *
 
 /* ---------------------------------------------------------------- inteiros */
 void vDSP_vabsi(const int *a, vstride ia, int *c, vstride ic, vlen n) { for (vlen i = 0; i < n; i++) { int x = a[i * ia]; c[i * ic] = x < 0 ? -x : x; } }
-void vDSP_vaddi(const int *a, vstride ia, const int *b, vstride ib, int *c, vstride ic, vlen n) { for (vlen i = 0; i < n; i++) c[i * ic] = a[i * ia] + b[i * ib]; }
 void vDSP_vsaddi(const int *a, vstride ia, const int *b, int *c, vstride ic, vlen n) { int s = *b; for (vlen i = 0; i < n; i++) c[i * ic] = a[i * ia] + s; }
 /* C = A / B; B é o primeiro argumento (como no vDSP_vdiv). Divisão por zero dá zero em vez de exceção. */
 void vDSP_vdivi(const int *b, vstride ib, const int *a, vstride ia, int *c, vstride ic, vlen n) { for (vlen i = 0; i < n; i++) { int d = b[i * ib]; c[i * ic] = d ? a[i * ia] / d : 0; } }

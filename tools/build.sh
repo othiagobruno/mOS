@@ -526,8 +526,12 @@ cc -O1 -w -o "$OUT/accelerate_blas_ref_test" "$ROOT/tools/accelerate_blas_ref_te
     "$ROOT/userland/libsystem/accelerate_blas_ref.c" "$ROOT/userland/libsystem/accelerate_blas.c" -lm
 "$OUT/accelerate_blas_ref_test"
 echo "==> Accelerate: LinearAlgebra (la_object_t; teste de host)"
-cc -O1 -w -DMOS_HOST_TEST -o "$OUT/accelerate_la_test" "$ROOT/tools/accelerate_la_test.c" "$ROOT/userland/libsystem/accelerate_la.c"
-"$OUT/accelerate_la_test"
+if [ "$(uname)" = Darwin ]; then   # o accelerate_linearalgebra.c cria classes ObjC: no host, as do libobjc do macOS
+    cc -O1 -w -DMOS_HOST_TEST -o "$OUT/accelerate_la_test" "$ROOT/tools/accelerate_la_test.c" "$ROOT/userland/libsystem/accelerate_linearalgebra.c" "$ROOT/tools/accelerate_la_host_shim.c" -lobjc
+    "$OUT/accelerate_la_test"
+else
+    echo "accelerate_la_test: pulado (precisa do libobjc do macOS)"
+fi
 echo "==> Accelerate: vImage/vDSP das lacunas (escala ARGBFFFF/16U, convolução com viés, vsort, vlint...; teste de host)"
 cc -O1 -w -o "$OUT/accelerate_vimage_vdsp2_test" "$ROOT/tools/accelerate_vimage_vdsp2_test.c" \
     "$ROOT/userland/libsystem/accelerate_mais.c" "$ROOT/userland/libsystem/accelerate_corpus.c" \
