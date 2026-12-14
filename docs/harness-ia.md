@@ -156,7 +156,7 @@ m.ocioso()
 quais 0,5 s de `savevm` (269 MiB de estado). Depois dele, `boot` até a primeira resposta do canal em 0,84 s e 0,97 s,
 contra 8,6 s do boot do zero. Duas VMs do mesmo snapshot ao mesmo tempo (`padrao` e `b`) ficaram independentes: a
 Calculadora aberta em `b` não apareceu nas janelas de `padrao`. Numa VM restaurada, abrir a Calculadora, digitar `7*6` e
-capturar funcionou (prévia `42` na captura). O snapshot com o disco de apps ligado não foi medido.
+capturar funcionou (prévia `42` na captura). O snapshot com o disco de apps ligado não foi medido. Com a tela bloqueada (`tecla ctrl+cmd+q`), o canal continua respondendo (`ping`, `estado`, `captura`): a tela de bloqueio roda dentro do laço do desktop.
 
 **Fase 1**: em 2026-12-14, no QEMU/TCG do Mac (M-series, `qemu-mac.sh` padrão, 1440x900), com o kernel deste commit compilado à parte
 e a ESP do build da main da véspera (o build completo com `tools/build-mac.sh` não terminou a tempo):
