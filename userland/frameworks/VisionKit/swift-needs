@@ -1,0 +1,4 @@
+# AttributedString, URL, Data e o NSDataDetector do Foundation Swift (tools/build-swift-foundation-objc.sh)
+Foundation
+# NSView, NSImage, NSImageView, NSMenu, NSEvent e NSFont: o módulo AppKit (userland/frameworks/AppKit)
+AppKit

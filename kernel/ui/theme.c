@@ -53,14 +53,14 @@ void theme_set(bool dark, int accent) {
         T.field_border = RGB(190, 190, 190);
         T.sidebar_bg = RGBA(226, 226, 230, 235);
         T.sidebar_text = RGB(38, 38, 38);
-        T.sidebar_head = RGB(140, 140, 144);
+        T.sidebar_head = RGB(135, 135, 135);   /* kit (Sidebar > Label - Inactive): #878787 */
         T.menu_bg = RGBA(240, 240, 240, 238);
         T.menu_text = RGB(20, 20, 20);
         T.menu_sep = RGB(214, 214, 214);
         T.menubar_tint = RGBA(244, 244, 246, 196);
         T.dock_tint = RGBA(255, 255, 255, 96);
         T.dock_border = RGBA(255, 255, 255, 140);
-        T.scroll_thumb = RGBA(0, 0, 0, 100);
+        T.scroll_thumb = RGBA(0, 0, 0, 128);      /* kit (Colors > Scrollbar): preto 50% */
         T.tooltip_bg = RGBA(252, 252, 252, 245);
     } else {
         T.selection = color_mix(a, RGB(30, 30, 30), 120);
@@ -84,14 +84,14 @@ void theme_set(bool dark, int accent) {
         T.field_border = RGB(82, 82, 82);
         T.sidebar_bg = RGBA(42, 42, 44, 230);
         T.sidebar_text = RGB(222, 222, 222);
-        T.sidebar_head = RGB(120, 120, 124);
+        T.sidebar_head = RGB(102, 102, 102);   /* kit: #666666 */
         T.menu_bg = RGBA(42, 42, 44, 240);
         T.menu_text = RGB(232, 232, 232);
         T.menu_sep = RGB(76, 76, 78);
         T.menubar_tint = RGBA(28, 28, 30, 184);
         T.dock_tint = RGBA(30, 30, 32, 120);
         T.dock_border = RGBA(255, 255, 255, 46);
-        T.scroll_thumb = RGBA(255, 255, 255, 90);
+        T.scroll_thumb = RGBA(255, 255, 255, 140); /* kit: branco 55% */
         T.tooltip_bg = RGBA(58, 58, 60, 245);
     }
     /* vidro líquido */
@@ -120,7 +120,7 @@ void theme_set(bool dark, int accent) {
         T.field_border = RGB(216, 216, 220);
         T.sidebar_bg = RGB(230, 230, 232);
         T.sidebar_text = RGB(28, 28, 30);
-        T.sidebar_head = RGB(140, 140, 146);
+        T.sidebar_head = RGB(135, 135, 135);
         T.tool_bg = RGB(255, 255, 255);
         T.tool_border = RGBA(0, 0, 0, 22);
         T.sidebar_sel = RGBA(0, 0, 0, 13);   /* kit (Sidebars): seleção #F2F2F2 sobre branco */
@@ -136,11 +136,11 @@ void theme_set(bool dark, int accent) {
         T.text = RGB(221, 221, 222);
         T.text2 = RGB(154, 154, 155);
         T.text3 = RGB(86, 86, 88);       /* terciário: branco 25% */
-        T.window_bg = RGB(30, 30, 32);
-        T.title_top = T.title_bot = RGB(30, 30, 32);
-        T.title_inactive = RGB(30, 30, 32);
+        T.window_bg = RGB(30, 30, 30);   /* kit (Colors > Window Background): #1E1E1E */
+        T.title_top = T.title_bot = RGB(30, 30, 30);
+        T.title_inactive = RGB(30, 30, 30);
         T.title_text = RGB(236, 236, 240);
-        T.content_bg = RGB(30, 30, 32);
+        T.content_bg = RGB(30, 30, 30);
         T.alt_row = RGBA(255, 255, 255, 12);
         T.separator = RGBA(255, 255, 255, 22);
         T.control_top = T.control_bot = RGBA(255, 255, 255, 34);

@@ -153,14 +153,15 @@
         if (a.namespaceURI !== b.namespaceURI || a.prefix !== b.prefix || a.localName !== b.localName) return false;
         var x = a.attributes, y = b.attributes;
         if (x.length !== y.length) return false;
-        for (var i = 0; i < x.length; i++) {
+        for (var i = 0; i < x.length; i++) {   /* cada atributo tem um igual no outro: namespace, localName e valor */
           var hit = false;
-          for (var j = 0; j < y.length; j++) if (x[i].name === y[j].name) { hit = x[i].value === y[j].value; break; }
+          for (var j = 0; j < y.length; j++)
+            if (x[i].namespaceURI === y[j].namespaceURI && x[i].localName === y[j].localName) { hit = x[i].value === y[j].value; break; }
           if (!hit) return false;
         }
         break;
       }
-      case ATTR: if (a.name !== b.name || a.value !== b.value) return false; return true;
+      case ATTR: if (a.namespaceURI !== b.namespaceURI || a.localName !== b.localName || a.value !== b.value) return false; return true;
       case PI: if (a.target !== b.target || a.data !== b.data) return false; break;
       case TEXT: case CDATA: case COMMENT: if (a.data !== b.data) return false; break;
     }
@@ -301,35 +302,6 @@
     if (pf === 'xmlns') return XMLNS;
     return locateNS(el, pf);
   }
-  function attrNS(el, ns, local) {
-    ns = optStr(ns); local = String(local);
-    var a = el.attributes;
-    for (var i = 0; i < a.length; i++) {
-      var nm = a[i].name, c = nm.indexOf(':'), ln = c < 0 ? nm : nm.slice(c + 1);
-      var ans = nm === 'xmlns' ? XMLNS : nsOfPrefix(el, c < 0 ? null : nm.slice(0, c));
-      if (ln === local && ans === ns) return a[i];
-    }
-    return null;
-  }
-  M['Element.getAttributeNames'] = function () { var a = this.attributes, r = []; for (var i = 0; i < a.length; i++) r.push(a[i].name); return r; };
-  M['Element.hasAttributes'] = function () { return this.attributes.length > 0; };
-  M['Element.getAttributeNS'] = function (ns, local) { args(arguments.length, 2, 'getAttributeNS'); var a = attrNS(this, ns, local); return a ? a.value : null; };
-  M['Element.hasAttributeNS'] = function (ns, local) { args(arguments.length, 2, 'hasAttributeNS'); return !!attrNS(this, ns, local); };
-  M['Element.removeAttributeNS'] = function (ns, local) { args(arguments.length, 2, 'removeAttributeNS'); var a = attrNS(this, ns, local); if (a) this.removeAttribute(a.name); };
-  M['Element.getAttributeNodeNS'] = function (ns, local) { args(arguments.length, 2, 'getAttributeNodeNS'); var a = attrNS(this, ns, local); return a ? this.getAttributeNode(a.name) : null; };
-  M['Element.setAttributeNS'] = function (ns, qname, value) {
-    args(arguments.length, 3, 'setAttributeNS');
-    qname = String(qname); ns = optStr(ns);
-    var c = qname.indexOf(':'), pf = c < 0 ? null : qname.slice(0, c), local = c < 0 ? qname : qname.slice(c + 1);
-    /* "validate and extract" (DOM 1.4) */
-    if ((pf !== null && ns === null) || (pf === 'xml' && ns !== XML) ||
-        ((qname === 'xmlns' || pf === 'xmlns') !== (ns === XMLNS)))
-      throw domErr("setAttributeNS: o nome '" + qname + "' não combina com o namespace", 'NamespaceError');
-    var a = attrNS(this, ns, local);
-    this.setAttribute(a ? a.name : qname, String(value));
-  };
-  M['Element.getElementsByTagNameNS'] = function (ns, local) { args(arguments.length, 2, 'getElementsByTagNameNS'); return this.getElementsByTagName(String(local)); };
-  M['Document.getElementsByTagNameNS'] = M['Element.getElementsByTagNameNS'];
   M['Element.webkitMatchesSelector'] = function (s) { return this.matches.apply(this, arguments); };
   function rectList(a) {
     var L = G.DOMRectList;
@@ -401,17 +373,6 @@
     if (node.parentNode) node.parentNode.removeChild(node);
     return node;
   };
-  M['Document.createAttribute'] = function (name) {
-    args(arguments.length, 1, 'createAttribute');
-    name = String(name);
-    if (!/^[^\s"'>\/=\0]+$/.test(name)) throw domErr("createAttribute: '" + name + "' não é um nome válido", 'InvalidCharacterError');
-    var e = this.createElement('div');
-    e.setAttribute(name.toLowerCase(), '');
-    var a = e.getAttributeNode(name.toLowerCase());
-    if (e.removeAttributeNode) e.removeAttributeNode(a);
-    return a;
-  };
-  M['Document.createAttributeNS'] = function (ns, qname) { args(arguments.length, 2, 'createAttributeNS'); return M['Document.createAttribute'].call(this, qname); };
   M['Document.createCDATASection'] = function (data) {
     args(arguments.length, 1, 'createCDATASection');
     if (G.HTMLDocument && this instanceof G.HTMLDocument) throw domErr('createCDATASection: documentos HTML não têm seções CDATA', 'NotSupportedError');

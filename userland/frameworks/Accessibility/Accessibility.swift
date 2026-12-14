@@ -8,6 +8,9 @@ import Foundation
 
 /// Um aviso de acessibilidade que o app pode mandar com post().
 public protocol _AccessibilityNotifications {
+    /// O tipo da informação que acompanha o aviso (o padrão serve aos tipos que não dizem; ver AccessibilityOnda14.swift).
+    associatedtype _Info = Any?
+    func post()
     func _mosPost()
 }
 
@@ -59,6 +62,11 @@ extension AttributeScopes {
         public let accessibilitySpeechPhoneticNotation: IPANotationAttribute
         public let accessibilitySpeechAnnouncementPriority: AnnouncementPriorityAttribute
         public let accessibilityTextCustom: TextCustomAttribute
+        // onda 14: as chaves do macOS 12/27 que faltavam (tipos em AccessibilityOnda14.swift)
+        public let accessibilityTextualContext: TextualContextAttribute
+        @available(*, deprecated, renamed: "accessibilitySpeechAnnouncementPriority")
+        public let accessibilitySpeechAnnouncementsQueued: QueueAnnouncementAttribute
+        public let accessibilitySpeechSSML: SpeechSSMLAttribute
     }
 }
 
@@ -76,26 +84,36 @@ extension AttributeScopes.AccessibilityAttributes {
         }
         public typealias Value = HeadingLevel
         public static var name: String { "AXHeadingLevel" }
+        /// O nome do atributo no Markdown (^[texto](accessibilityHeadingLevel: ...)), o do macOS.
+        public static let markdownName = "accessibilityHeadingLevel"
     }
     /// A fala lê a pontuação do trecho.
     @frozen public enum IncludesPunctuationAttribute: AttributedStringKey {
         public typealias Value = Bool
         public static var name: String { "AXSpeechIncludesPunctuation" }
+        /// O nome do atributo no Markdown (^[texto](accessibilitySpeechIncludesPunctuation: ...)), o do macOS.
+        public static let markdownName = "accessibilitySpeechIncludesPunctuation"
     }
     /// A fala soletra o trecho.
     @frozen public enum SpellOutAttribute: AttributedStringKey {
         public typealias Value = Bool
         public static var name: String { "AXSpeechSpellOut" }
+        /// O nome do atributo no Markdown (^[texto](accessibilitySpeechSpellsOutCharacters: ...)), o do macOS.
+        public static let markdownName = "accessibilitySpeechSpellsOutCharacters"
     }
     /// Altura da voz do trecho (0 a 2, 1 = normal).
     @frozen public enum AdjustedPitchAttribute: AttributedStringKey {
         public typealias Value = Double
         public static var name: String { "AXSpeechPitch" }
+        /// O nome do atributo no Markdown (^[texto](accessibilitySpeechAdjustedPitch: ...)), o do macOS.
+        public static let markdownName = "accessibilitySpeechAdjustedPitch"
     }
     /// A pronúncia do trecho em IPA.
     @frozen public enum IPANotationAttribute: AttributedStringKey {
         public typealias Value = String
         public static var name: String { "AXSpeechIPANotation" }
+        /// O nome do atributo no Markdown (^[texto](accessibilitySpeechPhoneticNotation: ...)), o do macOS.
+        public static let markdownName = "accessibilitySpeechPhoneticNotation"
     }
     /// A prioridade de um anúncio (AccessibilityNotification.Announcement com texto atribuído).
     @frozen public enum AnnouncementPriorityAttribute: AttributedStringKey {
@@ -106,11 +124,15 @@ extension AttributeScopes.AccessibilityAttributes {
         }
         public typealias Value = AnnouncementPriority
         public static var name: String { "AXSpeechAnnouncementPriority" }
+        /// O nome do atributo no Markdown (^[texto](accessibilitySpeechAnnouncementPriority: ...)), o do macOS.
+        public static let markdownName = "accessibilitySpeechAnnouncementPriority"
     }
     /// Rótulos próprios do app para o trecho.
     @frozen public enum TextCustomAttribute: AttributedStringKey {
         public typealias Value = [String]
         public static var name: String { "AXTextCustom" }
+        /// O nome do atributo no Markdown (^[texto](accessibilityTextCustom: ...)), o do macOS.
+        public static let markdownName = "accessibilityTextCustom"
     }
 }
 

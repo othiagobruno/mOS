@@ -171,7 +171,13 @@ static void put_decoded(sbuf_t *b, const char *s, const char *e, bool in_attr) {
 /* ============================================================ DOM helpers */
 const char *node_attr(node_t *n, const char *name) {
     if (!n || n->type != N_ELEM) return NULL;
-    for (int i = 0; i < n->nattrs; i++) if (!strcmp(n->attrs[i].name, name)) return n->attrs[i].value;
+    for (int i = 0; i < n->nattrs; i++) {
+        const attr_t *a = &n->attrs[i];
+        /* o nome é o qualificado; um atributo com namespace e sem prefixo (setAttributeNS(ns, "style")) não é o
+           atributo "style" do elemento: as regras do HTML só olham os atributos sem namespace */
+        if (a->ns && !a->pfx && strcmp(name, "xmlns")) continue;
+        if (!strcmp(a->name, name)) return a->value;
+    }
     return NULL;
 }
 
@@ -265,6 +271,20 @@ static void flush_text(parser_t *P) {
 }
 
 static void adjust_foreign_attr(attr_t *a);
+
+/* "adjust SVG attributes" (HTML 13.2.6.1): o tokenizador baixou a caixa; o SVG tem nomes em camelCase */
+static void adjust_svg_attr(attr_t *a) {
+    static const char *t[] = { "attributeName", "attributeType", "baseFrequency", "baseProfile", "calcMode", "clipPathUnits",
+        "diffuseConstant", "edgeMode", "filterUnits", "glyphRef", "gradientTransform", "gradientUnits", "kernelMatrix",
+        "kernelUnitLength", "keyPoints", "keySplines", "keyTimes", "lengthAdjust", "limitingConeAngle", "markerHeight",
+        "markerUnits", "markerWidth", "maskContentUnits", "maskUnits", "numOctaves", "pathLength", "patternContentUnits",
+        "patternTransform", "patternUnits", "pointsAtX", "pointsAtY", "pointsAtZ", "preserveAlpha", "preserveAspectRatio",
+        "primitiveUnits", "refX", "refY", "repeatCount", "repeatDur", "requiredExtensions", "requiredFeatures",
+        "specularConstant", "specularExponent", "spreadMethod", "startOffset", "stdDeviation", "stitchTiles", "surfaceScale",
+        "systemLanguage", "tableValues", "targetX", "targetY", "textLength", "viewBox", "viewTarget", "xChannelSelector",
+        "yChannelSelector", "zoomAndPan", NULL };
+    for (int i = 0; t[i]; i++) if (!strcasecmp(a->name, t[i])) { a->name = t[i]; return; }
+}
 
 static void add_attr(parser_t *P, node_t *n, const char *name, int nl, const char *val) {
     for (int i = 0; i < n->nattrs; i++) if ((int)strlen(n->attrs[i].name) == nl && !strncmp(n->attrs[i].name, name, (usize)nl)) return;
@@ -727,7 +747,7 @@ static void parse(parser_t *P) {
             n->text = arena_strndup(&P->d->arena, tag_start, (int)(after - tag_start));
             n->len = (int)(after - tag_start);
             n->ns = 1;
-            for (int i = 0; i < n->nattrs; i++) adjust_foreign_attr(&n->attrs[i]);
+            for (int i = 0; i < n->nattrs; i++) { adjust_svg_attr(&n->attrs[i]); adjust_foreign_attr(&n->attrs[i]); }
             handle_start(P, n, false);
             /* os filhos viram nós do DOM (XML: nomes e atributos com a caixa original) */
             if (!selfclose) {

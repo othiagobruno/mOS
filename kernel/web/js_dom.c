@@ -245,6 +245,7 @@ static jsobj *wrap(js_page_t *p, node_t *n) {
     bool xmld = n->type == N_DOC && n->odoc && n->odoc->xml && n->odoc != p->doc && r->p_xmldoc;
     jsobj *o = js_newobj_cls(CL_NODE, xmld ? r->p_xmldoc : n->type == N_DOC ? (r->p_htmldoc ? r->p_htmldoc : r->p_doc) :
                                       n->type == N_DOCTYPE && r->p_doctype ? r->p_doctype :
+                                      n->type == N_ATTR && r->p_attr ? r->p_attr :
                                       n->type == N_COMMENT && n->name && r->p_pi ? r->p_pi :
                                       n->type == N_COMMENT && r->p_comment ? r->p_comment :
                                       n->type == N_TEXT || n->type == N_COMMENT ? r->p_text :
@@ -2180,7 +2181,8 @@ static void dom_ifaces(jsrealm *r, js_page_t *p) {
     iface(r, "XMLDocument", r->p_xmldoc, docc, NULL, 0, 0);
     r->p_doctype = js_newobj(r->p_node);
     iface(r, "DocumentType", r->p_doctype, nodec, NULL, 0, 0);
-    iface(r, "Attr", js_newobj(r->p_node), nodec, NULL, 0, 0);
+    r->p_attr = js_newobj(r->p_node);
+    iface(r, "Attr", r->p_attr, nodec, NULL, 0, 0);
     jsobj *elc = ctor_of(r, "Element");
     if (elc && nodec) elc->proto = nodec;
     jsobj *fragc = ctor_of(r, "DocumentFragment");
@@ -3116,26 +3118,45 @@ static void adopt_tree(node_t *n, doc_t *d, int depth) {
     if (n->tcontent) adopt_tree(n->tcontent, d, depth + 1);
 }
 
-static jsv attr_node(js_page_t *p, jsv owner, const char *name, const char *value);
+static node_t *attr_arg(jsv v);
+static jsv set_attr_node(js_page_t *p, node_t *el, jsv av);
+static jsv ns_arg(jsv v, const char **out);
 
-/* NamedNodeMap.getNamedItem(name) / item(i) sobre o vetor de Attr de element.attributes */
+/* NamedNodeMap de element.attributes (DOM 4.9.1): item, getNamedItem(NS), setNamedItem(NS), removeNamedItem(NS) */
 NATIVE(nnm_item) {
     UNUSED_ARGS;
     if (!jv_isobj(thisv)) return JS_NULL;
     jsobj *a = jv_o(thisv);
-    if (a->cls != CL_DATASET || a->u.host.extra != JS_TRUE) return JS_NULL;
+    if (a->cls != CL_DATASET || a->u.host.extra != JS_TRUE) return js_throw_err(E_TYPE, "NamedNodeMap: objeto inválido");
     node_t *n = a->u.host.node;
     js_page_t *p = a->u.host.page;
-    if (self->u.nat.magic == 1) {
+    int m = self->u.nat.magic;
+    int need = m == 2 || m == 6 ? 2 : 1;
+    if (argc < need) return js_throw_err(E_TYPE, "NamedNodeMap: faltam argumentos");
+    if (m == 1) {
         double i = js_tonum(ARG(0));
         if (js_pending()) return JS_EXC;
-        return i >= 0 && i < n->nattrs ? attr_node(p, jv_obj(wrap(p, n)), n->attrs[(int)i].name, n->attrs[(int)i].value) : JS_NULL;
+        if (i != i) i = 0;
+        return i >= 0 && i < n->nattrs ? wrapv(p, attr_live(p, n, (int)i)) : JS_NULL;
     }
-    jsstr *k = js_tostr(ARG(0));
-    if (!k) return JS_EXC;
-    for (int i = 0; i < n->nattrs; i++)
-        if (!strcasecmp(n->attrs[i].name, k->d)) return attr_node(p, jv_obj(wrap(p, n)), n->attrs[i].name, n->attrs[i].value);
-    return JS_NULL;
+    if (m == 3 || m == 4) return set_attr_node(p, n, ARG(0));
+    int i;
+    if (m == 2 || m == 6) {
+        const char *ns;
+        if (ns_arg(ARG(0), &ns) == JS_EXC) return JS_EXC;
+        jsstr *l = js_tostr(ARG(1));
+        if (!l) return JS_EXC;
+        i = attr_by_ns(n, ns, l->d);
+    } else {
+        jsstr *k = js_tostr(ARG(0));
+        if (!k) return JS_EXC;
+        i = attr_by_qname(n, k->d);
+    }
+    if (m == 0 || m == 2) return i >= 0 ? wrapv(p, attr_live(p, n, i)) : JS_NULL;
+    if (i < 0) return js_throw_dom("NotFoundError", "removeNamedItem: o atributo não existe");
+    node_t *an = attr_live(p, n, i);
+    attr_remove_at(p, n, i);
+    return wrapv(p, an);
 }
 
 static jsv node_get(jsobj *o, jsstr *k, bool *found) {
@@ -3143,6 +3164,17 @@ static jsv node_get(jsobj *o, jsstr *k, bool *found) {
     node_t *n = o->u.host.node;
     doc_t *d = doc_for(p, n);
     *found = true;
+    if (n->type == N_ATTR) {   /* Attr (DOM 4.9.2) */
+        const char *local = n->pfx ? n->name + strlen(n->pfx) + 1 : n->name;
+        if (keyis(k, "name") || keyis(k, "nodeName")) return jv_str(js_strz(n->name));
+        if (keyis(k, "localName")) return jv_str(js_strz(local));
+        if (keyis(k, "namespaceURI")) return n->nsuri ? jv_str(js_strz(n->nsuri)) : JS_NULL;
+        if (keyis(k, "prefix")) return n->pfx ? jv_str(js_strz(n->pfx)) : JS_NULL;
+        if (keyis(k, "value") || keyis(k, "nodeValue") || keyis(k, "textContent")) return jv_str(js_strz(attr_value_of(n)));
+        if (keyis(k, "ownerElement")) return n->owner ? wrapv(p, n->owner) : JS_NULL;
+        if (keyis(k, "specified")) return JS_TRUE;
+        if (keyis(k, "nodeType")) return jv_int(2);
+    }
     if (keyis(k, "nodeValue") && (n->type == N_ELEM || n->type == N_DOC)) return JS_NULL;   /* DOM 4.4: só Attr e CharacterData têm */
     if (keyis(k, "nodeType")) return jv_int(n->type == N_DOC ? 9 : n->type == N_TEXT ? 3 : n->type == N_COMMENT ? (n->name ? 7 : 8) : n->type == N_DOCTYPE ? 10 : n->tag == T_UNKNOWN && n->name && !strcmp(n->name, "#fragment") ? 11 : 1);
     if (n->type == N_ELEM && n->tag == T_UNKNOWN && n->name && !strcmp(n->name, "#fragment")) {   /* DocumentFragment e ShadowRoot */
@@ -3436,6 +3468,21 @@ static int node_set(jsobj *o, jsstr *k, jsv v) {
     js_page_t *p = o->u.host.page;
     node_t *n = o->u.host.node;
     doc_t *d = p->doc;
+    if (n->type == N_ATTR && (keyis(k, "value") || keyis(k, "nodeValue") || keyis(k, "textContent"))) {
+        /* "set an existing attribute value": solto, guarda; com dono, "change an attribute" (DOM 4.9.2) */
+        jsstr *s = keyis(k, "value") ? js_tostr(v) : jv_isnullish(v) ? A[A_empty] : js_tostr(v);
+        if (!s) return -1;
+        int i = attr_index_of(n);
+        if (i >= 0) attr_change_at(p, n->owner, i, s->d, (int)s->len);
+        else {
+            doc_t *ad = n->odoc ? n->odoc : d;
+            n->text = arena_strndup(&ad->arena, s->d, (int)s->len);
+            n->len = (int)s->len;
+        }
+        return 1;
+    }
+    if (n->type == N_ATTR && (keyis(k, "name") || keyis(k, "localName") || keyis(k, "namespaceURI") || keyis(k, "prefix") ||
+                              keyis(k, "ownerElement") || keyis(k, "specified"))) return 1;   /* só leitura */
     if (k->len > 2 && k->d[0] == 'o' && k->d[1] == 'n' && n->type != N_TEXT && n->type != N_COMMENT) {
         set_prop_handler(p, jv_obj(o), js_strz(k->d + 2), v);
         return 1;
@@ -3953,16 +4000,34 @@ static jsv attrs_get(jsobj *o, jsstr *k, bool *found) {
     for (u32 i = 0; i < k->len && num; i++) num = k->d[i] >= '0' && k->d[i] <= '9';
     if (num) {
         int i = atoi(k->d);
-        if (i < n->nattrs) return attr_node(p, jv_obj(wrap(p, n)), n->attrs[i].name, n->attrs[i].value);
+        if (i < n->nattrs) return wrapv(p, attr_live(p, n, i));
         *found = false;
         return JS_UNDEF;
     }
-    if (!js_findprop(o->proto, k, NULL)) {
-        const char *v = node_attr(n, k->d);
-        if (v) return attr_node(p, jv_obj(wrap(p, n)), k->d, v);
+    if (!js_findprop(o->proto, k, NULL)) {   /* nomes suportados: os qualificados (sem maiúsculas num elemento HTML) */
+        bool up = false;
+        if (attr_html_case(n)) for (u32 i = 0; i < k->len; i++) if (k->d[i] >= 'A' && k->d[i] <= 'Z') up = true;
+        int i = up ? -1 : attr_by_qname(n, k->d);
+        if (i >= 0) return wrapv(p, attr_live(p, n, i));
     }
     *found = false;
     return JS_UNDEF;
+}
+
+/* chaves próprias de element.attributes (DOM 4.9.1): os índices e os nomes qualificados suportados, sem repetir */
+static void dom_host_keys(jsobj *o, jsobj *out) {
+    if (o->cls != CL_DATASET || o->u.host.extra != JS_TRUE) return;
+    node_t *n = o->u.host.node;
+    char b[16];
+    for (int i = 0; i < n->nattrs; i++) { snprintf(b, sizeof b, "%d", i); js_arr_push(out, jv_str(js_strz(b))); }
+    bool hc = attr_html_case(n);
+    for (int i = 0; i < n->nattrs; i++) {
+        const char *nm = n->attrs[i].name;
+        bool up = false, dup = false;
+        if (hc) for (const char *c = nm; *c; c++) if (*c >= 'A' && *c <= 'Z') up = true;
+        for (int j = 0; j < i && !dup; j++) dup = !strcmp(n->attrs[j].name, nm);
+        if (!up && !dup) js_arr_push(out, jv_str(js_strz(nm)));
+    }
 }
 
 static jsv dataset_get(jsobj *o, jsstr *k, bool *found) {
@@ -4554,9 +4619,19 @@ static node_t *clone(doc_t *d, node_t *n, bool deep) {
     c->odoc = d;
     c->started = n->started;   /* "cloning steps" do <script> (HTML 4.12.1) */
     if (n->type == N_TEXT || n->type == N_COMMENT) { c->text = arena_strndup(&d->arena, n->text, n->len); c->len = n->len; }
+    if (n->type == N_ATTR) {
+        const char *v = attr_value_of(n);
+        c->len = (int)strlen(v);
+        c->text = arena_strndup(&d->arena, v, c->len);
+        return c;
+    }
     if (n->nattrs) {
         c->attrs = arena_alloc(&d->arena, sizeof(attr_t) * (usize)n->nattrs);
-        if (c->attrs) { memcpy(c->attrs, n->attrs, sizeof(attr_t) * (usize)n->nattrs); c->nattrs = c->acap = n->nattrs; }
+        if (c->attrs) {
+            memcpy(c->attrs, n->attrs, sizeof(attr_t) * (usize)n->nattrs);
+            c->nattrs = c->acap = n->nattrs;
+            for (int i = 0; i < c->nattrs; i++) c->attrs[i].an = NULL;
+        }
     }
     if (deep) for (node_t *k = n->first; k; k = k->next) { node_t *kc = clone(d, k, true); if (kc) insert_before(c, kc, NULL); }
     if (deep && n->tag == T_TEMPLATE && n->tcontent && n->tcontent->first) {   /* "cloning steps" do template (HTML 4.12.3) */
@@ -4691,85 +4766,191 @@ NATIVE(nd_haschild) {
     return jv_bool(n->first != NULL);
 }
 
-static jsv attr_node(js_page_t *p, jsv owner, const char *name, const char *value) {
-    jsobj *at = js_newobj(p->realm->p_object);
-    jsv nm = jv_str(js_strz(name));
-    js_defprop(at, A[A_name], nm, 0);
-    js_defprop(at, A[A_value], jv_str(js_strz(value)), 0);
-    js_defn(at, "localName", nm, 0);
-    js_defn(at, "nodeName", nm, 0);
-    js_defn(at, "nodeValue", jv_str(js_strz(value)), 0);
-    js_defn(at, "nodeType", jv_int(2), 0);
-    js_defn(at, "specified", JS_TRUE, 0);
-    js_defn(at, "namespaceURI", JS_NULL, 0);
-    js_defn(at, "prefix", JS_NULL, 0);
-    js_defn(at, "ownerElement", owner, 0);
-    return jv_obj(at);
+static bool validate_extract(const char *ns, const char *q, u32 ql, int *pl, bool attr);
+
+/* "valid attribute local name" (DOM 1.4): não vazio, sem espaço ASCII, NUL, '/', '=' nem '>' */
+static bool valid_attr_local(const char *s, u32 n) {
+    if (!n) return false;
+    for (u32 i = 0; i < n; i++) {
+        u8 c = (u8)s[i];
+        if (!c || c == '/' || c == '=' || c == '>' || c == ' ' || c == '\t' || c == '\n' || c == '\f' || c == '\r') return false;
+    }
+    return true;
 }
 
+/* namespace de um argumento: null, undefined e "" viram NULL */
+static jsv ns_arg(jsv v, const char **out) {
+    *out = NULL;
+    if (jv_isnullish(v)) return JS_UNDEF;
+    jsstr *s = js_tostr(v);
+    if (!s) return JS_EXC;
+    if (s->len) *out = s->d;
+    return JS_UNDEF;
+}
+
+static node_t *attr_arg(jsv v) {
+    node_t *a = node_of(v);
+    return a && a->type == N_ATTR ? a : NULL;
+}
+
+/* "set an attribute" (DOM 4.9): setAttributeNode(NS) e setNamedItem(NS) */
+static jsv set_attr_node(js_page_t *p, node_t *el, jsv av) {
+    node_t *an = attr_arg(av);
+    if (!an) return js_throw_err(E_TYPE, "setAttributeNode: o argumento não é um Attr");
+    if (an->owner && an->owner != el) return js_throw_dom("InUseAttributeError", "o Attr já pertence a outro elemento");
+    const char *local = an->pfx ? an->name + strlen(an->pfx) + 1 : an->name;
+    int i = attr_by_ns(el, an->nsuri, local);
+    if (i >= 0 && el->attrs[i].an == an) return av;
+    if (i < 0) {
+        attr_append(p, el, an->name, an->nsuri, an->pfx, an->text ? an->text : "", an->text ? an->len : 0, an);
+        return JS_NULL;
+    }
+    /* "replace an attribute": o novo toma o lugar do antigo, que sai solto com o valor dele */
+    node_t *old = attr_live(p, el, i);
+    attr_t *a = &el->attrs[i];
+    const char *oldv = a->value;
+    js_mo_attr(el, a->name, oldv);
+    attr_detach(a);
+    doc_t *d = el->odoc ? el->odoc : p->doc;
+    *a = (attr_t){ .name = an->name, .value = arena_strndup(&d->arena, an->text ? an->text : "", an->text ? an->len : 0),
+                   .ns = an->nsuri, .pfx = an->pfx, .an = an };
+    an->owner = el;
+    if (el->ce_state == 1) ce_attr_changed(el, a->name, oldv, a->value, (int)strlen(a->value));
+    page_dirty(p, el);
+    attr_hooks(p, el, a->name, false);
+    return wrapv(p, old);
+}
+
+/* o nome do setAttribute/toggleAttribute: em minúsculas ASCII num elemento HTML de documento HTML */
+static char *attr_qname_for(node_t *n, jsstr *k, char *sb, usize sbn) {
+    char *b = k->len < sbn ? sb : kmalloc(k->len + 1);
+    if (!b) return NULL;
+    bool lc = attr_html_case(n);
+    for (u32 i = 0; i < k->len; i++) b[i] = lc && k->d[i] >= 'A' && k->d[i] <= 'Z' ? (char)(k->d[i] + 32) : k->d[i];
+    b[k->len] = 0;
+    return b;
+}
+
+/* Element: getAttribute(0) setAttribute(1) removeAttribute(2) hasAttribute(3) toggleAttribute(4) getAttributeNode(5)
+   setAttributeNode(6) removeAttributeNode(7) getAttributeNS(8) setAttributeNS(9) removeAttributeNS(10)
+   hasAttributeNS(11) getAttributeNodeNS(12) setAttributeNodeNS(13) getAttributeNames(14) hasAttributes(15) */
 NATIVE(el_attr) {
     UNUSED_ARGS;
     js_page_t *p = page_of(thisv);
     node_t *n = this_node(thisv, "getAttribute");
     if (!n) return JS_EXC;
-    if (n->type != N_ELEM) return JS_NULL;
-    jsv key = ARG(0);
-    if (self->u.nat.magic == 6 || self->u.nat.magic == 7) {   /* setAttributeNode / removeAttributeNode (Attr) */
-        if (!jv_isobj(key)) return js_throw_err(E_TYPE, "O argumento não é um Attr");
-        key = js_getn(key, "name");
-        if (key == JS_EXC) return JS_EXC;
+    int m = self->u.nat.magic;
+    static const u8 need[16] = { 1, 2, 1, 1, 1, 1, 1, 1, 2, 3, 2, 2, 2, 1, 0, 0 };
+    if (argc < need[m]) return js_throw_err(E_TYPE, "Element: faltam argumentos");
+    if (n->type != N_ELEM) return m == 14 ? jv_obj(js_newarr(0)) : m == 15 || m == 3 || m == 11 ? JS_FALSE : JS_NULL;
+    if (m == 14) {
+        jsobj *a = js_newarr(0);
+        for (int i = 0; i < n->nattrs; i++) js_arr_push(a, jv_str(js_strz(n->attrs[i].name)));
+        return jv_obj(a);
     }
-    jsstr *k = js_tostr(key);
-    if (!k) return JS_EXC;
-    char low[64];
-    int i = 0;
-    for (; i < (int)k->len && i < 63; i++) low[i] = n->ns ? k->d[i] : (char)tolower((u8)k->d[i]);   /* SVG/XML: caixa original */
-    low[i] = 0;
-    switch (self->u.nat.magic) {
-    case 0: {
-        const char *v = node_attr(n, low);
-        if (!v && n->ns) { for (int j = 0; low[j]; j++) low[j] = (char)tolower((u8)low[j]); v = node_attr(n, low); }   /* <svg> do parser HTML */
-        return v ? jv_str(js_strz(v)) : JS_NULL;
+    if (m == 15) return jv_bool(n->nattrs > 0);
+    if (m == 6 || m == 13) return set_attr_node(p, n, ARG(0));
+    if (m == 7) {
+        node_t *an = attr_arg(ARG(0));
+        if (!an) return js_throw_err(E_TYPE, "removeAttributeNode: o argumento não é um Attr");
+        int i = an->owner == n ? attr_index_of(an) : -1;
+        if (i < 0) return js_throw_dom("NotFoundError", "removeAttributeNode: o Attr não pertence a este elemento");
+        attr_remove_at(p, n, i);
+        return ARG(0);
     }
-    case 1: {
-        jsstr *v = js_tostr(ARG(1));
-        if (!v) return JS_EXC;
-        set_attr(p, n, low, v->d, (int)v->len);
-        if (!strcmp(low, "value") && n->ctrl && (n->ctrl->kind == C_BUTTON || n->ctrl->kind == C_SUBMIT || n->ctrl->kind == C_RESET)) {
-            strncpy(n->ctrl->label, v->d, sizeof n->ctrl->label - 1);
+    if (m >= 8) {   /* variantes com namespace */
+        const char *ns;
+        if (ns_arg(ARG(0), &ns) == JS_EXC) return JS_EXC;
+        jsstr *l = js_tostr(ARG(1));
+        if (!l) return JS_EXC;
+        if (m == 9) {
+            int pl;
+            if (!validate_extract(ns, l->d, l->len, &pl, true)) return JS_EXC;
+            jsstr *v = js_tostr(ARG(2));
+            if (!v) return JS_EXC;
+            const char *local = pl >= 0 ? l->d + pl + 1 : l->d;
+            int i = attr_by_ns(n, ns, local);
+            if (i >= 0) { attr_change_at(p, n, i, v->d, (int)v->len); return JS_UNDEF; }
+            char pb[64], *pfx = NULL;
+            if (pl >= 0) {
+                pfx = pl < (int)sizeof pb ? pb : kmalloc((usize)pl + 1);
+                if (!pfx) return js_throw_err(E_RANGE, "sem memória");
+                memcpy(pfx, l->d, (usize)pl);
+                pfx[pl] = 0;
+            }
+            attr_append(p, n, l->d, ns, pfx, v->d, (int)v->len, NULL);
+            if (pfx && pfx != pb) kfree(pfx);
+            return JS_UNDEF;
+        }
+        int i = attr_by_ns(n, ns, l->d);
+        switch (m) {
+        case 8: return i >= 0 ? jv_str(js_strz(n->attrs[i].value)) : JS_NULL;
+        case 10: if (i >= 0) attr_remove_at(p, n, i); return JS_UNDEF;
+        case 11: return jv_bool(i >= 0);
+        case 12: return i >= 0 ? wrapv(p, attr_live(p, n, i)) : JS_NULL;
         }
         return JS_UNDEF;
     }
-    case 2: remove_attr(p, n, low); return JS_UNDEF;
-    case 3: return jv_bool(node_attr(n, low) != NULL);
-    case 5: {   /* getAttributeNode: um Attr com o estado de agora (o mOS não guarda nós de atributo vivos) */
-        const char *v = node_attr(n, low);
-        return v ? attr_node(p, thisv, low, v) : JS_NULL;
-    }
-    case 6: {   /* setAttributeNode: devolve o Attr substituído ou null */
-        const char *old = node_attr(n, low);
-        jsv prev = old ? attr_node(p, thisv, low, old) : JS_NULL;
-        jsv v = js_getn(ARG(0), "value");
-        if (v == JS_EXC) return JS_EXC;
-        jsstr *vs = js_tostr(v);
-        if (!vs) return JS_EXC;
-        set_attr(p, n, low, vs->d, (int)vs->len);
-        js_setn(ARG(0), "ownerElement", thisv);
-        return prev;
-    }
-    case 7: {
-        if (!node_attr(n, low)) return js_throw_dom("NotFoundError", "o atributo não pertence a este elemento");
-        remove_attr(p, n, low);
-        js_setn(ARG(0), "ownerElement", JS_NULL);
-        return ARG(0);
-    }
-    case 4: {
-        bool on = argc > 1 ? js_truthy(argv[1]) : node_attr(n, low) == NULL;
-        if (on) set_attr(p, n, low, "", 0); else remove_attr(p, n, low);
-        return jv_bool(on);
+    jsstr *k = js_tostr(ARG(0));
+    if (!k) return JS_EXC;
+    int i = attr_by_qname(n, k->d);
+    switch (m) {
+    case 0: return i >= 0 ? jv_str(js_strz(n->attrs[i].value)) : JS_NULL;
+    case 2: if (i >= 0) attr_remove_at(p, n, i); return JS_UNDEF;
+    case 3: return jv_bool(i >= 0);
+    case 5: return i >= 0 ? wrapv(p, attr_live(p, n, i)) : JS_NULL;
+    case 1: case 4: {
+        if (!valid_attr_local(k->d, k->len))
+            return js_throw_dom("InvalidCharacterError", m == 1 ? "setAttribute: nome de atributo inválido" : "toggleAttribute: nome de atributo inválido");
+        if (m == 4) {
+            bool has_force = argc > 1 && argv[1] != JS_UNDEF, force = has_force && js_truthy(argv[1]);
+            if (i >= 0) { if (has_force && force) return JS_TRUE; attr_remove_at(p, n, i); return JS_FALSE; }
+            if (has_force && !force) return JS_FALSE;
+        }
+        jsstr *v = m == 1 ? js_tostr(ARG(1)) : A[A_empty];
+        if (!v) return JS_EXC;
+        if (i >= 0) attr_change_at(p, n, i, v->d, (int)v->len);
+        else {
+            char sb[64];
+            char *q = attr_qname_for(n, k, sb, sizeof sb);
+            if (!q) return js_throw_err(E_RANGE, "sem memória");
+            attr_append(p, n, q, NULL, NULL, v->d, (int)v->len, NULL);
+            if (q != sb) kfree(q);
+        }
+        if (m == 1 && !n->ns && !strcmp(n->attrs[i >= 0 ? i : n->nattrs - 1].name, "value") && n->ctrl &&
+            (n->ctrl->kind == C_BUTTON || n->ctrl->kind == C_SUBMIT || n->ctrl->kind == C_RESET))
+            strncpy(n->ctrl->label, v->d, sizeof n->ctrl->label - 1);
+        return m == 4 ? JS_TRUE : JS_UNDEF;
     }
     }
     return JS_UNDEF;
+}
+
+/* document.createAttribute(local) e createAttributeNS(ns, qname) (DOM 4.5): um Attr solto */
+NATIVE(doc_create_attr) {
+    UNUSED_ARGS;
+    js_page_t *p = page_of(thisv);
+    node_t *dn = node_of(thisv);
+    if (!p || !dn) return js_throw_err(E_TYPE, "createAttribute: não é um Document");
+    doc_t *d = doc_for(p, dn);
+    int m = self->u.nat.magic;
+    if (argc < (m ? 2 : 1)) return js_throw_err(E_TYPE, "createAttribute: faltam argumentos");
+    const char *ns = NULL;
+    if (m && ns_arg(ARG(0), &ns) == JS_EXC) return JS_EXC;
+    jsstr *q = js_tostr(ARG(m ? 1 : 0));
+    if (!q) return JS_EXC;
+    int pl = -1;
+    if (m) { if (!validate_extract(ns, q->d, q->len, &pl, true)) return JS_EXC; }
+    else if (!valid_attr_local(q->d, q->len)) return js_throw_dom("InvalidCharacterError", "createAttribute: nome inválido");
+    node_t *an = new_node(d, N_ATTR);
+    if (!an) return js_throw_err(E_RANGE, "sem memória");
+    char *nm = arena_strndup(&d->arena, q->d, (int)q->len);
+    if (!m && !d->xml) for (char *c = nm; *c; c++) if (*c >= 'A' && *c <= 'Z') *c = (char)(*c + 32);
+    an->name = nm;
+    an->nsuri = ns ? arena_strndup(&d->arena, ns, (int)strlen(ns)) : NULL;
+    an->pfx = pl >= 0 ? arena_strndup(&d->arena, q->d, pl) : NULL;
+    an->text = (char *)"";
+    return wrapv(p, an);
 }
 
 NATIVE(el_query) {
@@ -4781,26 +4962,102 @@ NATIVE(el_query) {
     return query(p, n, ARG(0), self->u.nat.magic == 1);
 }
 
+#define NS_HTML "http://www.w3.org/1999/xhtml"
+#define NS_SVG "http://www.w3.org/2000/svg"
+/* nome qualificado, localName e namespace de um elemento (as mesmas regras dos getters tagName/localName/namespaceURI) */
+static const char *el_local(node_t *n) {
+    if (n->pfx) return n->name;
+    if (n->ns == 2 && !n->noprefix) { const char *c = strchr(n->name, ':'); if (c) return c + 1; }
+    return n->name;
+}
+static const char *el_ns(node_t *n) {
+    if (n->nsuri) return *n->nsuri ? n->nsuri : NULL;
+    return n->ns == 1 ? NS_SVG : NS_HTML;
+}
+static bool el_qname_eq(node_t *n, const char *q, bool lower) {
+    if (!n->pfx) return qname_eq(n->name, q, lower);
+    usize pl = strlen(n->pfx);
+    for (usize i = 0; i < pl; i++) {
+        char c = q[i];
+        if (!c) return false;
+        if (lower && c >= 'A' && c <= 'Z') c = (char)(c + 32);
+        if (n->pfx[i] != c) return false;
+    }
+    return q[pl] == ':' && qname_eq(n->name, q + pl + 1, lower);
+}
+
+static bool ascii_ws(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\f' || c == '\r'; }
+
+/* o elemento tem todas as classes da lista (tokens separados por espaço ASCII); quirks: sem caixa */
+static bool has_classes(node_t *n, const char *want, bool ci) {
+    const char *cl = node_attr(n, "class");
+    if (!cl) return false;
+    for (const char *w = want; *w;) {
+        while (*w && ascii_ws(*w)) w++;
+        if (!*w) break;
+        const char *we = w;
+        while (*we && !ascii_ws(*we)) we++;
+        usize wl = (usize)(we - w);
+        bool hit = false;
+        for (const char *c = cl; *c && !hit;) {
+            while (*c && ascii_ws(*c)) c++;
+            const char *ce = c;
+            while (*ce && !ascii_ws(*ce)) ce++;
+            if ((usize)(ce - c) == wl) hit = ci ? !strncasecmp(c, w, wl) : !memcmp(c, w, wl);
+            c = ce;
+        }
+        if (!hit) return false;
+        w = we;
+    }
+    return true;
+}
+
+/* getElementsByTagName(0), getElementsByClassName(1), getElementsByName(2), getElementsByTagNameNS(3) (DOM 4.2.6, HTML
+   3.1.5): os descendentes em ordem da árvore */
 NATIVE(el_bytag) {
     UNUSED_ARGS;
     js_page_t *p = page_of(thisv);
     node_t *n = this_node(thisv, "getElementsByTagName");
     if (!n) return JS_EXC;
-    jsstr *s = js_tostr(ARG(0));
-    if (!s) return JS_EXC;
-    sbuf_t q = {0};
     int op = self->u.nat.magic;
-    if (op == 0) sb_puts(&q, s->len ? s->d : "*");
-    else if (op == 1) {
-        static char tok[16][64];
-        int nt = cls_tokens(s->d, tok, 16);
-        for (int i = 0; i < nt; i++) { sb_putc(&q, '.'); sb_puts(&q, tok[i]); }
-        if (!nt) { sb_free(&q); return jv_obj(js_newarr(0)); }
-    } else { sb_puts(&q, "[name=\""); sb_puts(&q, s->d); sb_puts(&q, "\"]"); }
-    jsv r = query(p, n, jv_str(js_strz(q.p)), true);
-    sb_free(&q);
-    if (op != 2 && jv_isobj(r) && p->realm->p_hcoll) jv_o(r)->proto = p->realm->p_hcoll;   /* byName é NodeList */
-    return r;
+    if (argc < (op == 3 ? 2 : 1)) return js_throw_err(E_TYPE, "getElementsBy*: faltam argumentos");
+    const char *ns = NULL;
+    bool anyns = false;
+    if (op == 3) {
+        if (!jv_isnullish(ARG(0))) {
+            jsstr *x = js_tostr(ARG(0));
+            if (!x) return JS_EXC;
+            if (x->len == 1 && x->d[0] == '*') anyns = true; else if (x->len) ns = x->d;
+        }
+    }
+    jsstr *s = js_tostr(ARG(op == 3 ? 1 : 0));
+    if (!s) return JS_EXC;
+    jsobj *a = js_newarr(0);
+    bool all = s->len == 1 && s->d[0] == '*';
+    bool quirks = op == 1 && sel_quirks(doc_for(p, n));
+    bool blank = true;
+    for (u32 i = 0; i < s->len; i++) if (!ascii_ws(s->d[i])) blank = false;
+    if (op == 1 && blank) goto out;
+    for (node_t *q = n->first; q;) {
+        if (q->type == N_ELEM) {
+            bool ok;
+            switch (op) {
+            case 0: ok = all || el_qname_eq(q, s->d, attr_html_case(q)); break;
+            case 1: ok = has_classes(q, s->d, quirks); break;
+            case 2: { const char *v = q->ns ? NULL : node_attr(q, "name"); ok = v && !strcmp(v, s->d); break; }
+            default: ok = (anyns || ns_eq(el_ns(q), ns)) && (all || !strcmp(el_local(q), s->d)); break;
+            }
+            if (ok) js_arr_push(a, jv_obj(wrap(p, q)));
+            if (q->first) { q = q->first; continue; }
+        }
+        while (q && q != n && !q->next) q = q->parent;
+        if (!q || q == n) break;
+        q = q->next;
+    }
+out:
+    if (op != 2 && p->realm->p_hcoll) a->proto = p->realm->p_hcoll;   /* byName é NodeList */
+    else if (op == 2 && p->realm->p_nodelist) a->proto = p->realm->p_nodelist;
+    return jv_obj(a);
 }
 
 NATIVE(el_matches) {
@@ -5093,14 +5350,14 @@ static bool valid_ns_prefix(const char *s, u32 n) {
 }
 
 /* devolve false com a exceção já lançada; *pl = tamanho do prefixo (-1 = sem prefixo) */
-static bool validate_extract(const char *ns, const char *q, u32 ql, int *pl) {
+static bool validate_extract(const char *ns, const char *q, u32 ql, int *pl, bool attr) {
     const char *c = NULL;
     for (u32 i = 0; i < ql && !c; i++) if (q[i] == ':') c = q + i;
     *pl = c ? (int)(c - q) : -1;
     const char *loc = c ? c + 1 : q;
     u32 ll = c ? ql - (u32)(c - q) - 1 : ql;
     if (*pl >= 0 && !valid_ns_prefix(q, (u32)*pl)) { js_throw_dom("InvalidCharacterError", "createElementNS: prefixo inválido"); return false; }
-    if (!valid_elem_local(loc, ll)) { js_throw_dom("InvalidCharacterError", "createElementNS: nome local inválido"); return false; }
+    if (attr ? !valid_attr_local(loc, ll) : !valid_elem_local(loc, ll)) { js_throw_dom("InvalidCharacterError", "nome local inválido"); return false; }
     bool pxml = *pl == 3 && !memcmp(q, "xml", 3), pxmlns = *pl == 5 && !memcmp(q, "xmlns", 5);
     bool qxmlns = ql == 5 && !memcmp(q, "xmlns", 5);
     const char *err = NULL;
@@ -5124,7 +5381,7 @@ NATIVE(doc_create_ns) {
     jsstr *q = js_tostr(ARG(1));
     if (!q) return JS_EXC;
     int pl;
-    if (!validate_extract(ns, q->d, q->len, &pl)) return JS_EXC;
+    if (!validate_extract(ns, q->d, q->len, &pl, false)) return JS_EXC;
     const char *loc = pl >= 0 ? q->d + pl + 1 : q->d;
     int ll = pl >= 0 ? (int)q->len - pl - 1 : (int)q->len;
     node_t *n = new_node(dd, N_ELEM);
@@ -5736,6 +5993,7 @@ NATIVE(w_matchmedia) {
 }
 
 void js_dom_init(jsrealm *r) {
+    js_host_keys_hook = dom_host_keys;
     js_page_t *p = r->page;
     jsobj *g = r->global, *op = r->p_object;
     jsobj *et = js_newobj(op);   /* EventTarget */
@@ -5762,6 +6020,7 @@ void js_dom_init(jsrealm *r) {
     js_defnative(np, "querySelectorAll", el_query, 1, 1);
     js_defnative(np, "getElementsByTagName", el_bytag, 1, 0);
     js_defnative(np, "getElementsByClassName", el_bytag, 1, 1);
+    js_defnative(np, "getElementsByTagNameNS", el_bytag, 2, 3);
     r->p_elem = js_newobj(np);
     jsobj *ep = r->p_elem;
     js_defnative(ep, "getAttribute", el_attr, 1, 0);
@@ -5772,6 +6031,14 @@ void js_dom_init(jsrealm *r) {
     js_defnative(ep, "getAttributeNode", el_attr, 1, 5);
     js_defnative(ep, "setAttributeNode", el_attr, 1, 6);
     js_defnative(ep, "removeAttributeNode", el_attr, 1, 7);
+    js_defnative(ep, "getAttributeNS", el_attr, 2, 8);
+    js_defnative(ep, "setAttributeNS", el_attr, 3, 9);
+    js_defnative(ep, "removeAttributeNS", el_attr, 2, 10);
+    js_defnative(ep, "hasAttributeNS", el_attr, 2, 11);
+    js_defnative(ep, "getAttributeNodeNS", el_attr, 2, 12);
+    js_defnative(ep, "setAttributeNodeNS", el_attr, 1, 13);
+    js_defnative(ep, "getAttributeNames", el_attr, 0, 14);
+    js_defnative(ep, "hasAttributes", el_attr, 0, 15);
     js_defnative(ep, "matches", el_matches, 1, 0);
     js_defnative(ep, "closest", el_matches, 1, 1);
     js_defnative(ep, "attachShadow", el_attach_shadow, 1, 0);
@@ -5803,6 +6070,8 @@ void js_dom_init(jsrealm *r) {
     js_defprop(dp, js_intern("\x01" "doctype", -1), jv_obj(js_newnative(doc_create, "createDocumentType", 3, 5)), PF_NOENUM);
     js_defprop(dp, js_intern("\x01" "seturl", -1), jv_obj(js_newnative(doc_seturl, "seturl", 2, 0)), PF_NOENUM);
     js_defnative(dp, "createElementNS", doc_create_ns, 2, 0);
+    js_defnative(dp, "createAttribute", doc_create_attr, 1, 0);
+    js_defnative(dp, "createAttributeNS", doc_create_attr, 2, 1);
     js_defnative(dp, "getElementsByName", el_bytag, 1, 2);
     js_defnative(dp, "write", doc_write, 1, 0);
     js_defnative(dp, "writeln", doc_write, 1, 1);
@@ -5869,6 +6138,11 @@ void js_dom_init(jsrealm *r) {
     r->p_nnm = js_newobj(r->p_object);
     js_defnative(r->p_nnm, "getNamedItem", nnm_item, 1, 0);
     js_defnative(r->p_nnm, "item", nnm_item, 1, 1);
+    js_defnative(r->p_nnm, "getNamedItemNS", nnm_item, 2, 2);
+    js_defnative(r->p_nnm, "setNamedItem", nnm_item, 1, 3);
+    js_defnative(r->p_nnm, "setNamedItemNS", nnm_item, 1, 4);
+    js_defnative(r->p_nnm, "removeNamedItem", nnm_item, 1, 5);
+    js_defnative(r->p_nnm, "removeNamedItemNS", nnm_item, 2, 6);
     js_defprop(r->p_nnm, A[A_sym_iterator], js_getn(jv_obj(r->p_array), "values"), PF_NOENUM);
     js_defprop(r->p_nnm, A[A_sym_toStringTag], jv_str(js_strz("NamedNodeMap")), PF_NOENUM | PF_RO);
     jsobj *nnmc = js_newctor(w_noop, "NamedNodeMap", 0, r->p_nnm);

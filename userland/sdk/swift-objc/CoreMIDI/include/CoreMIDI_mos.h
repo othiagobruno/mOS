@@ -34,7 +34,7 @@ typedef struct MIDIEventList MIDIEventList;
 struct MIDIPacket {
     MIDITimeStamp timeStamp;
     UInt16 length;
-    Byte data[256];
+    UInt8 data[256];
 };
 typedef struct MIDIPacket MIDIPacket;
 
@@ -47,7 +47,7 @@ typedef struct MIDIPacketList MIDIPacketList;
 
 extern MIDIPacket *MIDIPacketListInit(MIDIPacketList *pktlist);
 extern MIDIPacket *MIDIPacketListAdd(MIDIPacketList *pktlist, unsigned long listSize, MIDIPacket *curPacket,
-                                     MIDITimeStamp time, unsigned long nData, const Byte *data);
+                                     MIDITimeStamp time, unsigned long nData, const UInt8 *data);
 extern MIDIEventPacket *MIDIEventListInit(MIDIEventList *evtlist, MIDIProtocolID protocol);
 extern MIDIEventPacket *MIDIEventListAdd(MIDIEventList *evtlist, unsigned long listSize, MIDIEventPacket *curPacket,
                                          MIDITimeStamp time, unsigned long wordCount, const UInt32 *words);

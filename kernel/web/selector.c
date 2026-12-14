@@ -896,12 +896,12 @@ static bool attr_match(const simple_t *s, node_t *n) {
     bool hel = html_el(n);
     const char *want = hel ? s->lname : s->name;
     for (int i = 0; i < n->nattrs; i++) {
-        const char *an = n->attrs[i].name;
-        /* o mOS guarda o nome qualificado: sem namespace no seletor compara o nome inteiro; *| também o localName */
-        const char *colon = s->nsk == 1 ? strchr(an, ':') : NULL;
-        bool eq = hel ? ascii_ieq(an, want) : !strcmp(an, want);
-        if (!eq && colon) eq = hel ? ascii_ieq(colon + 1, want) : !strcmp(colon + 1, want);
-        if (!eq) continue;
+        const attr_t *at = &n->attrs[i];
+        /* [x] e [|x]: só atributos sem namespace (sem @namespace não há padrão); [*|x]: qualquer namespace.
+           Compara o localName; em elemento HTML de documento HTML, sem caixa */
+        if (s->nsk != 1 && at->ns) continue;
+        const char *local = at->pfx ? at->name + strlen(at->pfx) + 1 : at->name;
+        if (hel ? !ascii_ieq(local, want) : strcmp(local, want)) continue;
         bool ci = s->ci == 1;
         if (!s->ci && hel) for (int k = 0; ci_attrs[k]; k++) if (!strcmp(s->lname, ci_attrs[k])) { ci = true; break; }
         if (attr_value_match(s, n->attrs[i].value ? n->attrs[i].value : "", ci)) return true;

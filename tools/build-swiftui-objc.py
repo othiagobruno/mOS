@@ -185,7 +185,12 @@ def stage_native():
     inc = ['-I' + SHIM, '-include', os.path.join(SHIM, 'mos_openswiftui_prelude.h'), '-I' + s + '/OpenRenderBoxCxx',
            '-I' + s + '/OpenRenderBoxCxx/include', '-I' + s + '/OpenRenderBoxShimsCxx/include', '-I' + oag,
            '-isystem' + oag + '/SwiftCorelibs/include', '-isystem' + os.path.join(ROOT, 'userland', 'sdk', 'include'), '-fblocks',
-           '-DOPENRENDERBOX', '-DOPENRENDERBOX_CF_CGTYPES', '-DOPENRENDERBOX_MOS']
+           '-DOPENRENDERBOX', '-DOPENRENDERBOX_CF_CGTYPES', '-DOPENRENDERBOX_MOS',
+           # CFSTR no layout do CFString constante do mOS (isa ___CFConstantStringClassReference, 32 bytes). Com o
+           # DEPLOYMENT_RUNTIME_SWIFT do swift-corelibs ligado, a CFSTR saía com o isa do _NSCFConstantString do
+           # SwiftFoundation (40 bytes, com o contador de referências do Swift), um símbolo que o mOS não tem (achado
+           # pela frente compat no Applite).
+           '-DDEPLOYMENT_RUNTIME_SWIFT=0']
     build_files('OpenRenderBox', walk([s + '/OpenRenderBoxCxx', s + '/OpenRenderBoxShimsCxx'], ('.c', '.cpp', '.mm')), inc + ['-std=c11'], inc + CXX)
     # OpenSwiftUI_SPI (C do OpenSwiftUI): include próprio com o módulo principal e os Shims (menos o CoreText_Private,
     # que no mOS é módulo Swift); o mOS é plataforma não-Darwin (OPENSWIFTUI_MOS no OpenSwiftUITargetConditionals.h)

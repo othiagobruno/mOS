@@ -1,0 +1,6 @@
+// mOS — módulo clang subjacente do overlay Swift do PermissionKit (../*.swift): o ImageIO do libSystem que o overlay
+// usa para levar a foto do contato (avatarImage) no Codable. tools/build-swift-overlays-sdk.sh passa esta pasta com -I.
+module PermissionKit [system] [extern_c] {
+    header "PermissionKit_mos.h"
+    export *
+}

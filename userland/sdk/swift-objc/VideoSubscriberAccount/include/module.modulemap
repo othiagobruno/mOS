@@ -1,0 +1,6 @@
+// mOS — módulo clang subjacente do overlay Swift do VideoSubscriberAccount (../*.swift): as classes ObjC do
+// libSystem (a fachada de classes_sdk_tab.c com os métodos de videosubscriberaccount_onda14.c).
+module VideoSubscriberAccount [system] [extern_c] {
+    header "VideoSubscriberAccount_mos.h"
+    export *
+}

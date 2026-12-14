@@ -36,6 +36,7 @@ typedef struct {
 } ax_sub;
 
 static ax_sub g_sub[32];
+static int g_atendeu;   /* algum cliente AX já fez um pedido a este processo (cx_ax_server_tem_cliente) */
 static int g_listening;
 
 static int name_eq(const char *a, const char *b) {
@@ -138,6 +139,7 @@ int cx_ax_server_handle(int from_pid, const void *req, int n, void *reply, int c
         reply_status(&out, -25201);
         return ax_msg_encode(&out, reply, cap);
     }
+    g_atendeu = 1;
     out.op = AX_OP_REPLY;
     out.pid = in.pid;
     out.kind = in.kind;
@@ -296,4 +298,11 @@ void cx_ax_bind_xpc(void) {
 void cx_ax_server_start(void) {
     cx_ax_transport_on_bind(arm_listen);
     cx_ax_bind_xpc();
+}
+
+/* AXApplicationAccessibilityEnabled (accessibility_onda14.c): há uma tecnologia assistiva lendo este processo quando
+ * algum cliente AX já fez um pedido ou ainda assina avisos dele */
+int cx_ax_server_tem_cliente(void) {
+    for (int i = 0; i < 32; i++) if (g_sub[i].used) return 1;
+    return g_atendeu;
 }

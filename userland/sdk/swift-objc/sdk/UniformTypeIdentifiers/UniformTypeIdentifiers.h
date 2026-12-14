@@ -32,4 +32,9 @@ __attribute__((swift_name("_UTTypeObjC")))
 @property (readonly, copy) NSArray<UTType *> *supertypes;
 @end
 
+/* onda 14: a classe implementa copyWithZone: (vscode_media.c, devolve ela mesma, o tipo é imutável); a conformidade
+ * NSCopying é o que o ReferenceConvertible do overlay Swift pede (ReferenceType: NSObject, NSCopying) */
+@interface UTType (MOSCopia) <NSCopying>
+@end
+
 NS_ASSUME_NONNULL_END

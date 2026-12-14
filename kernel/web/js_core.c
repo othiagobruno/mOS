@@ -1185,7 +1185,7 @@ jsobj *js_keylist(jsobj *o, bool only_enum, bool include_proto) {
             for (u32 i = 0; i < ob->alen; i++) if (ob->arr[i] != JS_HOLE) js_arr_push(out, jv_str(idx_str(i)));
         } else if (ob->cls == CL_TYPED) {
             for (u32 i = 0, n = js_typed_length(ob); i < n; i++) js_arr_push(out, jv_str(idx_str(i)));
-        } else if (ob->cls == CL_HOST && js_host_keys_hook) {
+        } else if ((ob->cls == CL_HOST || ob->cls == CL_DATASET) && js_host_keys_hook) {
             js_host_keys_hook(ob, out);
         } else if (ob->cls == CL_STRING) {
             jsstr *s = jv_s(ob->u.prim);
@@ -1778,7 +1778,7 @@ void js_mark_realm(jsrealm *r) {
     gc_mark_ptr(r->p_nnm); gc_mark_ptr(r->p_frag); gc_mark_ptr(r->p_shadowroot);
     for (int i = 0; i < (int)ARRAY_LEN(r->p_evi); i++) gc_mark_ptr(r->p_evi[i]);
     for (int i = 0; i < (int)ARRAY_LEN(r->p_iterk); i++) gc_mark_ptr(r->p_iterk[i]);
-    gc_mark_ptr(r->p_chardata); gc_mark_ptr(r->p_comment); gc_mark_ptr(r->p_pi); gc_mark_ptr(r->p_doctype); gc_mark_ptr(r->p_htmldoc); gc_mark_ptr(r->p_xmldoc); gc_mark_ptr(r->p_nodelist); gc_mark_ptr(r->p_hcoll);
+    gc_mark_ptr(r->p_chardata); gc_mark_ptr(r->p_comment); gc_mark_ptr(r->p_pi); gc_mark_ptr(r->p_doctype); gc_mark_ptr(r->p_htmldoc); gc_mark_ptr(r->p_xmldoc); gc_mark_ptr(r->p_attr); gc_mark_ptr(r->p_nodelist); gc_mark_ptr(r->p_hcoll);
     gc_mark_ptr(r->p_window); gc_mark_ptr(r->p_domrectw); gc_mark_ptr(r->p_dompoint);
     for (int i = 0; i < r->ntag; i++) gc_mark_ptr(r->tagproto[i]);
 }

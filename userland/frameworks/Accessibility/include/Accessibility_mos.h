@@ -8,6 +8,11 @@
 void cx_ax_announce(const char *text, long priority);
 void cx_ax_post_named(const char *note);
 
+/* AXSettings.h (libSystem, accessibility_onda14.c): os ajustes de acessibilidade que o Swift lê pelas funções
+ * AXPrefersHorizontalTextLayout() e AXAnimatedImagesEnabled() do overlay (AccessibilityOnda14.swift). */
+BOOL AXPrefersHorizontalTextLayout(void) __attribute__((swift_private));
+BOOL AXAnimatedImagesEnabled(void) __attribute__((swift_private));
+
 /* a importância de um conteúdo personalizado de acessibilidade (no SDK, AXCustomContent.h). O SwiftUI do mOS usa este
  * enum como AXCustomContent.Importance, para o nome mangled sair __C.AXCustomContentImportance, como na Apple. */
 typedef NS_ENUM(NSUInteger, AXCustomContentImportance) {

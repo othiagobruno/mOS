@@ -1,0 +1,7 @@
+// mOS — módulo clang VisionKit para o VisionKit em Swift (VisionKitOnda14*.swift), com os nomes da Apple. O VisionKit
+// do macOS não tem API ObjC pública (o DocumentCamera é só do iOS): isto só declara o pouco do AppKit, do ImageIO, do
+// CoreImage e do CoreVideo que as assinaturas públicas usam e que o módulo AppKit mínimo não declara.
+module VisionKit [system] {
+    header "VisionKit_mos.h"
+    export *
+}
