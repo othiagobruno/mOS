@@ -5,8 +5,8 @@ para achar cada botão e só pode esperar um tempo fixo. O **mosctl** dá a um a
 server tem: a lista de janelas com id, app, título, quadro e foco. Com ela, o agente abre apps por nome, clica em
 coordenadas relativas ao conteúdo de uma janela e espera uma janela aparecer ou sumir.
 
-Esta é a fase 1. As fases seguintes (snapshot do desktop pronto, MCP, cenários e smoke test de todos os apps) estão no
-fim.
+Fases prontas: 1 (canal de controle e `mosctl.py`) e 2 (snapshot do desktop pronto, boot em ~1 s). As seguintes (MCP,
+cenários e smoke test de todos os apps) estão no fim.
 
 ## Peças
 
@@ -43,7 +43,11 @@ tools/mosctl.py preparar                 # build/harness/mOS.img, uma vez por bu
 ```
 
 ```bash
-tools/mosctl.py boot                     # sobe em segundo plano e espera o canal; --janela mostra a tela
+tools/mosctl.py snapshot                 # uma vez por imagem: boot, espera o desktop acalmar, savevm (~25 s)
+```
+
+```bash
+tools/mosctl.py boot                     # do snapshot em ~1 s (sem ele, boot do zero); --janela mostra a tela
 ```
 
 ```bash
@@ -63,8 +67,25 @@ tools/mosctl.py parar
 ```
 
 Cada VM tem nome (`--nome N` em qualquer posição, ou `MOS_HARNESS_NOME`) e pasta própria em `build/harness/<nome>/`:
-`ctl.sock`, `qmp.sock`, `pid`, `serial.log` e `qemu.log`. A imagem roda com `-snapshot`, então nada grava nela, e várias
-sessões podem subir VMs da mesma imagem ao mesmo tempo, cada uma com o seu nome.
+`ctl.sock`, `qmp.sock`, `pid`, `serial.log` e `qemu.log`. Nada grava na imagem, e várias sessões podem subir VMs da mesma
+imagem ao mesmo tempo, cada uma com o seu nome. **Use um nome seu** (o da sua frente): o `padrao` é de todo mundo.
+
+### Snapshot do desktop pronto
+
+O `snapshot` sobe a imagem sobre arquivos qcow2 em `build/harness/snapshot/` (`desktop.qcow2` por cima do `mOS.img`,
+`vars.qcow2` da UEFI e `apps.qcow2` por cima do disco de apps), espera a lista de janelas ficar parada por `--calmo`
+segundos (padrão 6), roda `savevm desktop` e desliga. O `savevm` exige todos os discos graváveis em qcow2; por isso o
+`qemu-mac.sh` trata como qcow2 todo disco e `--vars` terminado em `.qcow2`.
+
+O `boot` usa o snapshot quando ele casa com a imagem e com o disco de apps (caminho, tamanho e data, em `info.json`).
+Ele clona os três arquivos para a pasta da VM com `cp -c` (APFS: cópia por referência, instantânea), sobe com
+`--loadvm desktop` e grava só na cópia. O `parar` apaga as cópias. `--frio` força o boot do zero. O `preparar` apaga o
+snapshot, porque a imagem mudou. O snapshot guarda `--smp` e `--mem` da hora em que foi feito, e o `boot` usa os
+mesmos.
+
+O estado salvo é o da hora do snapshot: as janelas abertas (ex.: a "Status" do `statusbar-demo`, que fica listada em
+`info.json`), o relógio do convidado e a rede. Um teste que depende da hora certa ou de uma conexão já aberta precisa do
+boot do zero.
 
 Toda saída é uma linha JSON. O código de saída é 1 quando o mOS responde `"ok": false` ou quando o tempo de `esperar`
 acaba.
@@ -131,7 +152,13 @@ m.ocioso()
 
 ## O que foi medido
 
-Em 2026-12-14, no QEMU/TCG do Mac (M-series, `qemu-mac.sh` padrão, 1440x900), com o kernel deste commit compilado à parte
+**Fase 2** (2026-12-14, QEMU/TCG no Mac M-series, 6 núcleos, 4 GiB, sem disco de apps): `snapshot` em 22,8 s, dos
+quais 0,5 s de `savevm` (269 MiB de estado). Depois dele, `boot` até a primeira resposta do canal em 0,84 s e 0,97 s,
+contra 8,6 s do boot do zero. Duas VMs do mesmo snapshot ao mesmo tempo (`padrao` e `b`) ficaram independentes: a
+Calculadora aberta em `b` não apareceu nas janelas de `padrao`. Numa VM restaurada, abrir a Calculadora, digitar `7*6` e
+capturar funcionou (prévia `42` na captura). O snapshot com o disco de apps ligado não foi medido.
+
+**Fase 1**: em 2026-12-14, no QEMU/TCG do Mac (M-series, `qemu-mac.sh` padrão, 1440x900), com o kernel deste commit compilado à parte
 e a ESP do build da main da véspera (o build completo com `tools/build-mac.sh` não terminou a tempo):
 
 - `boot` até a primeira resposta do canal: 8,6 s (o `Desktop pronto` sai em ~1,7 s do kernel).
@@ -165,7 +192,7 @@ Observações dessas rodadas, ainda não explicadas:
 ## Próximas fases
 
 1. ~~canal de controle e `mosctl.py`~~ (este documento)
-2. **snapshot do desktop pronto**: overlay qcow2 e `savevm`/`loadvm`, para cada teste começar no desktop em menos de 1 s
+2. ~~snapshot do desktop pronto~~ (acima)
 3. **servidor MCP** em `.mcp.json` com as mesmas operações (`mos_janelas`, `mos_clicar`, `mos_captura`...) e uma skill
    em `.claude/skills/`
 4. **árvore de controles** no canal (`ax <id>`), cenários com verificação de captura e um smoke test que abre cada app
