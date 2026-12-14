@@ -701,6 +701,42 @@ Rodada de 2026-12-14, noite (frente vscode-spin; o VS Code arm64 parado sem jane
   derruba o app antes. Também ficaram de fora o `a64hostcheck` (só Linux), WHPX/KVM, a corrida entre duas threads
   do guest no `a64_align_cursor` (guest contra guest, não tratada) e uma rodada com o runtime antigo nesta mesma
   data para comparar o ponto dos 7 min.
+- **Causa da falta em `0x41788ca04000` (2026-12-14):** a memória Mach do kernel não conhecia a página de 16 KiB.
+  `MACH_VM_MAKE_ENTRY`, `MACH_VM_MAP` e a memória OOL de `mach_msg` (`kernel/proc/machipc.c`) mapeiam direto no
+  `mmap_next`, sem passar pelo `a64page.h` do libSystem arm64. A entrada de 0x28 bytes virava 4 KiB, ia para o cursor
+  em 0x41788ca06000, no meio da página guest 0x41788ca04000, e o `mach_vm_deallocate` do guest, que desce até 16 KiB,
+  desmapeava também os 8 KiB de baixo, que eram de outra faixa. O `make_memory_entry perm=0x1 ... tam=0x1000` do log
+  é essa entrada.
+- **Correção (`11308109`):** a página do processo vem de `macho_page_size` (`kernel/compat/macho.c`: 16 KiB quando o
+  link é arm64, `K->arch`, herdado no fork; essa função entrou no `3b725402`, um commit do checkout inteiro), e as contas ficam em `kernel/include/machpage.h`. No processo arm64, a
+  entrada nova sobe até 16 KiB, a entrada sobre memória já mapeada cobre as páginas guest do pedido, o `mach_vm_map`
+  começa e termina em página guest (`VM_FLAGS_ANYWHERE` arredonda o cursor para cima, endereço fixo fora de 16 KiB
+  é `KERN_INVALID_ADDRESS`), e a OOL recebida também começa em 16 KiB. Com 4 KiB as contas são as antigas, então o
+  x86_64 não muda. O contrato está em `docs/pagesize-arm64.md`. Nada no libSystem mudou.
+- **Teste de host:** `tools/machpage_host.c` (no `tools/build.sh`), **16/16**: compara as contas de 4 KiB com as
+  fórmulas antigas numa grade de tamanhos, deslocamentos e objetos, e cobre os casos de 16 KiB, inclusive a entrada
+  de 0x28 em 0x41788ca06000 e o `vm_deallocate` do guest ficando dentro do mapeamento.
+- **Na VM** (QEMU/TCG, `--smp 2 --mem 4096`, kernel do `build-rapido.sh` sobre a ESP da frente `pend`, o `apps.img` de
+  `build/frentes/compat/out/vm-vscode` e o `a64rt.mos` de `build/frentes/jitinval` mandado por `mosctl.py enviar`),
+  em duas rodadas a frio, a falta em `0x...a04000` **não voltou**. As 12 entradas de memória de cada rodada saíram em
+  múltiplos de 16 KiB (`tam=0x4000` para 0x4 e 0x28 bytes), e a de 0x28 ficou em 0x41788cc58000, alinhada. O VS Code
+  passou do ponto dos 7 min: o processo principal chegou ao JavaScript (`mainImpl.js`, um `ERR_MODULE_NOT_FOUND` de
+  `@vscode/policy-watcher` no `initServices`) e abriu os helpers `--type=gpu-process` e quatro
+  `--type=utility` do `network.mojom.NetworkService`. O serviço de rede morre três vezes e é reiniciado (`Network
+  service crashed`), sem linha de sinal no serial. Nenhuma janela do Code apareceu. O fim das duas rodadas foi
+  diferente. Na rodada 1, aos ~16 min, o `Code` caiu com `sem pilha para entregar o sinal 11 (rsp 0x400041304869)`,
+  um `rsp` ímpar dentro da faixa do runtime (`A64RT_BASE` + 0x304869). Na rodada 2, o processo de GPU recebeu sinal
+  15 depois dos avisos do Dawn (`GetDeviceIORegistryPCIInfo failed`), e o `Code` saiu com código 1, aos ~17 min.
+  Nenhuma das duas causas foi investigada. Logs: `scratchpad/vmmap16/serial-r1.log` e `serial-r2.log`, fora do
+  repositório.
+- **x86_64 na mesma VM:** o smoke do `mosctl` no kernel novo deu 49 ok, 1 ok-sem-janela (`captura`) e 1 sem janela
+  (`instalador`), o mesmo placar de antes. O `statusbar-demo` (Mach-O x86_64, `/usr/bin`) abriu a janela nas três
+  subidas. O `smoke --terceiros` com o `apps.img` da frente `applite` reprovou: SIGBUS em
+  `libSystem:cx_define_class+0x92`, endereço 0x400001e65e40. Com o kernel sem esta correção, montado do mesmo checkout
+  sobre a mesma ESP, deu o mesmo SIGBUS, no mesmo `rip` e no mesmo endereço. A falha já existia e não vem daqui.
+- **Não executado:** uma entrada de 4 KiB vinda de um processo x86_64 para um arm64 (o resto zerado da página guest
+  só tem teste de host); a OOL de `mach_msg` recebida por um processo arm64 com conferência de endereço (só passou
+  pelo boot do VS Code); a queda com `rsp` ímpar e a saída com código 1 acima; WHPX/KVM; o build completo.
 - **Não executado:** teste de host que reproduza a inversão (os harnesses do host têm escalonador justo; o caso só
   aparece no escalonador do mOS); comparação com o interpretador (motor 0) nesta situação, porque o laço não é de código
   do guest; WHPX/KVM; a leitura do QoS da thread que segurava a trava (o despejo não imprime); `a64csuite` e os testes

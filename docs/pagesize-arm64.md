@@ -33,6 +33,17 @@ A constante única é `A64_GUEST_PAGE` em `userland/a64rt/a64rt_abi.h`. O libSys
 
 O `mmap_next` do processo é um cursor só, em passos de 4 KiB, e o `rt_alloc` do tradutor também anda nele. As faixas do `rt_alloc` têm início e fim em 16 KiB e pelo menos 2 MiB (pedidos pequenos saem de um pool), e o `munmap` do guest é recortado contra elas (`userland/a64rt/rtmem.h`): o arredondamento a 16 KiB de uma faixa do guest não alcança o runtime. Cada `mmap` novo do guest realinha o cursor a 16 KiB (uma sonda de 28 KiB, abaixo do alinhamento de 2 MiB do kernel) e devolve os 4 KiB que o kernel soma depois da faixa. Um buraco de menos de 16 KiB abaixo do cursor não volta para o próximo `mmap`; só `MAP_FIXED` o reaproveita. Faixas a partir de 2 MiB continuam com o alinhamento de potência de 2 do kernel, que já é múltiplo de 16 KiB.
 
+### Memória Mach no kernel (`mach_make_memory_entry`, `mach_vm_map`, OOL)
+
+Estes caminhos mapeiam direto no cursor do kernel, sem passar pelo `a64page.h`, então o arredondamento é do kernel (`kernel/proc/machipc.c`). A página vem de `macho_page_size(p)` (`kernel/compat/macho.c`): 16 KiB quando o link do processo é arm64 (`K->arch`, que o fork copia), 4 KiB no resto. As contas ficam em `kernel/include/machpage.h`. Com 4 KiB, elas são as mesmas de antes, e o x86_64 não muda.
+
+- `mach_make_memory_entry` com `MAP_MEM_NAMED_CREATE`: o tamanho sobe até 16 KiB, e o objeto tem as 4 páginas de 4 KiB. O `*size` devolvido é o arredondado, como no Mach. Uma entrada de 0x28 bytes vale 0x4000.
+- `mach_make_memory_entry` sobre memória já mapeada: o objeto são as páginas guest inteiras de `[offset, offset + size)`, a partir da página guest de `offset`. O deslocamento dentro dela fica na entrada (`moff`), e a entrada vai até o fim da última página guest.
+- `mach_vm_map` com objeto: o mapeamento começa na página guest do byte pedido e cobre páginas guest inteiras. O endereço devolvido é a base mais o deslocamento. Com `VM_FLAGS_ANYWHERE`, a base é o cursor arredondado para cima até 16 KiB. Sem ele, um endereço fora de 16 KiB devolve `KERN_INVALID_ADDRESS`. Se o objeto acaba antes do fim da página guest (uma entrada de 4 KiB vinda de um processo x86_64), o resto sai zerado e privado.
+- Memória OOL e vetor de portas OOL de um `mach_msg` recebido: começam em 16 KiB, e o resto da página guest sai zerado.
+
+Sem isto, uma entrada pequena ficava em 4 KiB no meio de uma página guest, e o `mach_vm_deallocate` do guest, que desce até 16 KiB, desmapeava o vizinho de baixo (o caso do VS Code em `docs/tradutor-arm64.md`).
+
 `pthread_create` arm64 reserva a pilha mais uma guarda no começo da faixa. A guarda padrão é uma página guest. `pthread_attr_setguardsize(0)` pede pilha sem guarda; qualquer outro tamanho sobe até 16 KiB. `pthread_get_stacksize_np` não inclui a guarda. A pilha principal do processo fica abaixo de `USER_MMAP_BASE`: o kernel recusa `munmap` ali, então um `MAP_FIXED` sobre ela devolve o endereço e **não** cria uma guarda que falte.
 
 ## Carregador
@@ -45,7 +56,7 @@ Os segmentos arm64 da Apple já nascem alinhados a 16 KiB entre si. A base da im
 
 - Não muda a página do kernel nem a de um processo x86_64.
 - Não cria commpage. O endereço do Darwin arm64 (`_COMM_PAGE64_BASE_ADDRESS`, `0xFFFFFC000`) fica no mapa de identidade do kernel, abaixo de `USER_BASE`. Mapear uma página de usuário ali colide com o kernel. O carregador é o `macho.c`, não o dyld da Apple, e nada neste contrato lê a commpage.
-- `MAP_FIXED` de arquivo (`SYS_MMAP` b = 8 privado, b = 9 compartilhado) e `mach_vm_map` sem `VM_FLAGS_ANYWHERE` devolvem o endereço pedido. O de arquivo traz o conteúdo e o deslocamento; o `mach_vm_map` devolve `KERN_NO_SPACE` se a faixa está ocupada e não veio `VM_FLAGS_OVERWRITE` (`0x4000`). Pelo libSystem o endereço e o comprimento continuam em 16 KiB. Um `svc` direto segue em 4 KiB.
+- `MAP_FIXED` de arquivo (`SYS_MMAP` b = 8 privado, b = 9 compartilhado) e `mach_vm_map` sem `VM_FLAGS_ANYWHERE` devolvem o endereço pedido (no `mach_vm_map` arm64, só um endereço múltiplo de 16 KiB). O de arquivo traz o conteúdo e o deslocamento; o `mach_vm_map` devolve `KERN_NO_SPACE` se a faixa está ocupada e não veio `VM_FLAGS_OVERWRITE` (`0x4000`). Pelo libSystem o endereço e o comprimento continuam em 16 KiB. Um `svc` direto segue em 4 KiB.
 - A pilha principal não ganha guarda que falte. A das threads criadas por `pthread_create`, sim.
 - `PROT_NONE` na arena de `mmap` é o que tira o acesso de verdade. RW contra RX, quando o prot pede, vai para a PTE (NX e o bit de escrita). `mach_vm_region` continua lendo a proteção registrada, não o bit da PTE.
 - Um `mmap` feito pelo binário com `svc` direto, sem o libSystem, continua em 4 KiB. Os apps passam pelo libSystem.
@@ -58,6 +69,13 @@ No Linux, sem o kernel, a política de `a64page.h` roda contra um modelo do curs
 ```
 gcc -std=c11 -Wall -Wextra -Werror -O2 -o /tmp/a64page_test tools/a64page_test.c
 /tmp/a64page_test
+```
+
+As contas da memória Mach (`machpage.h`), com 4 KiB contra as fórmulas antigas e com 16 KiB, incluindo o caso da entrada de 0x28 bytes, rodam no `tools/build.sh`:
+
+```
+gcc -O2 -Wall -Wextra -Werror -I kernel/include tools/machpage_host.c -o /tmp/machpage_host
+/tmp/machpage_host
 ```
 
 Dentro do mOS (build PowerShell/zig, não roda nesta VM Linux): `userland/tests-a64rt/main.cpp`, argumento `pagina`. Cobre os valores de cada API, `mmap` alinhado, `MAP_FIXED`, `mprotect` parcial, `munmap`, `mach_vm_deallocate` e a guarda da pilha de uma thread. O `build.ps1` + `tools/build-a64rt-teste.ps1` colocam esse binário na imagem.
