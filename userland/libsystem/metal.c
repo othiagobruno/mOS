@@ -3169,6 +3169,8 @@ void cx_metal_init(void) {
     { void mtl_api_extra_register(cx_class_t *); mtl_api_extra_register(&MDev_c); }
     /* CARemoteLayerClient/Server, CAEAGLLayer, CAScrollLayer.scrollMode e as propriedades de EDR (ca_api_extra.c) */
     { void ca_api_extra_register(void); ca_api_extra_register(); }
+    /* CAOpenGLLayer e NSOpenGLLayer (ca_opengl_layer.c): depois do CAOpenGLLayer vazio do quartzcore.c */
+    { void ca_opengl_layer_register(void); ca_opengl_layer_register(); }
     mdev_t *d = (mdev_t *)cx_alloc_instance(&MDev_c);
     d->name = cx_str("mOS Software GPU");
     d->dev = (id)d;
