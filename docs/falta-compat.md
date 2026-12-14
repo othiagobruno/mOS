@@ -38,11 +38,11 @@ defasado. Os frameworks de `userland/frameworks` também ficaram de fora.
 0. **Rodar o merge na VM**: o autoteste e os apps de teste. Quase tudo das frentes de 13 dez. foi só compilado ou
    testado no host. Medir também o placar com o `SwiftUI.framework` novo e os frameworks de `userland/frameworks`.
 1. **SwiftUI**, a maior lacuna em nomes: faltam 22,7 mil do SwiftUICore e 17 mil do SwiftUI. Dos nomes SwiftUI que
-   os apps do corpus de 17 nov. pedem, faltam 673 (eram 1.256), contados só no compilado
-   ([frente-swiftui-uikit.md](frente-swiftui-uikit.md)). Os maiores:
-   - `.task(id:)`, `Text(LocalizedStringResource)`, `symbolEffect`, `ShareLink`/`draggable`, keyframes,
-     `refreshable`, `FileDocument` e `TabViewStyle`. O `ShareLink` e o `draggable` dependiam do CoreTransferable, que entrou em Swift no `176753d0`
-     (fora do placar).
+   os apps do corpus de 17 nov. pedem, faltam 611 (eram 1.256), contados só no compilado
+   ([frente-swiftui-uikit.md](frente-swiftui-uikit.md)). O `238af039` acrescentou `.task(id:)` (com o `_Concurrency`
+   real), `ShareLink`, `refreshable` e `symbolEffect`, sobre o CoreTransferable em Swift do `176753d0`. Nada disso
+   rodou na VM. Ainda faltam, entre os maiores: `Text(LocalizedStringResource)`, `draggable`/`dropDestination`,
+   keyframes, `FileDocument` e `TabViewStyle`.
    - Vários modificadores são stubs que só guardam o valor: `swipeActions`, `MenuBarExtra`, `ColorPicker`,
      `onDrop`/`onDrag` e `fileImporter`.
    - Defeitos vistos na VM: `List` sem o estilo do macOS e janela fixa em 640×480. O double free com muitas views tem
