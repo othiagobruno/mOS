@@ -1,5 +1,5 @@
-/* Host: userland/libsystem/accelerate_blas_ref.c (+ accelerate_blas.c para conferir float contra double).
- * cc -O1 -o /tmp/abr tools/accelerate_blas_ref_test.c userland/libsystem/accelerate_blas_ref.c \
+/* Host: userland/libsystem/accelerate_blasref.c (+ accelerate_blas.c para conferir float contra double).
+ * cc -O1 -o /tmp/abr tools/accelerate_blas_ref_test.c userland/libsystem/accelerate_blasref.c \
  *    userland/libsystem/accelerate_blas.c -lm && /tmp/abr   → "accelerate_blas_ref: N/N ok"
  * Confere cada rotina contra a conta direta em double, os três nomes (x_, x, x$NEWLAPACK) e o retorno float da
  * interface nova contra o double da clássica. */

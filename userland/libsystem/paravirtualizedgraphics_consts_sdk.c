@@ -10,7 +10,5 @@ typedef struct { void *isa; unsigned long long flags; const char *s; unsigned lo
 #define K(var, text) static cfk_t var##_s = {cx_cfconst_isa, 0x7c8, text, sizeof(text) - 1}; const void *var = &var##_s;
 
 /* headers públicos */
-K(PGResumeErrorDomain, "PGResumeErrorDomain")
-
 /* exportadas sem header */
 K(PGResumeErrorStringKey, "PGResumeErrorString")

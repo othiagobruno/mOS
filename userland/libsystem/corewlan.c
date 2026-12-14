@@ -55,8 +55,6 @@ KS(CWModeDidChangeNotification, "com.apple.coreWLAN.notification.mode")
 KS(CWCountryCodeDidChangeNotification, "com.apple.coreWLAN.notification.countryCode")
 KS(CWScanCacheDidUpdateNotification, "com.apple.coreWLAN.notification.scanCache")
 KS(CWLinkQualityDidChangeNotification, "com.apple.coreWLAN.notification.linkQuality")
-KS(CWLinkQualityNotificationRSSIKey, "rssi")
-KS(CWLinkQualityNotificationTransmitRateKey, "transmitRate")
 /* nomes antigos (10.6) com o prefixo k: mesmos textos */
 KS(kCWPowerDidChangeNotification, "com.apple.coreWLAN.notification.power")
 KS(kCWSSIDDidChangeNotification, "com.apple.coreWLAN.notification.ssid")

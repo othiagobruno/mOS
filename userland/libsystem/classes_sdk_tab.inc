@@ -137,19 +137,14 @@ static const char *const M_AXBrailleTranslationResult[] = {0};
 cx_class_t AXBrailleTranslator_c __asm__("OBJC_CLASS_$_AXBrailleTranslator"), AXBrailleTranslator_m __asm__("OBJC_METACLASS_$_AXBrailleTranslator");
 static const char *const P_AXBrailleTranslator[] = {0};
 static const char *const M_AXBrailleTranslator[] = {"-initWithBrailleTable:|o|brailleTable", 0};
-cx_class_t AXCategoricalDataAxisDescriptor_c __asm__("OBJC_CLASS_$_AXCategoricalDataAxisDescriptor"), AXCategoricalDataAxisDescriptor_m __asm__("OBJC_METACLASS_$_AXCategoricalDataAxisDescriptor");
 static const char *const P_AXCategoricalDataAxisDescriptor[] = {"wco:categoryOrder", 0};
 static const char *const M_AXCategoricalDataAxisDescriptor[] = {"-initWithTitle:categoryOrder:|oo|title,categoryOrder", "-initWithAttributedTitle:categoryOrder:|oo|attributedTitle,categoryOrder", 0};
-cx_class_t AXChartDescriptor_c __asm__("OBJC_CLASS_$_AXChartDescriptor"), AXChartDescriptor_m __asm__("OBJC_METACLASS_$_AXChartDescriptor");
 static const char *const P_AXChartDescriptor[] = {"wco:title", "wco:attributedTitle", "wco:summary", "w-q:contentDirection", "w-4:contentFrame", "wco:series", "w-o:xAxis", "w-o:yAxis", "wco:additionalAxes", 0};
 static const char *const M_AXChartDescriptor[] = {0};
-cx_class_t AXDataPoint_c __asm__("OBJC_CLASS_$_AXDataPoint"), AXDataPoint_m __asm__("OBJC_METACLASS_$_AXDataPoint");
 static const char *const P_AXDataPoint[] = {"wco:xValue", "wco:yValue", "wco:additionalValues", "wco:label", "wco:attributedLabel", 0};
 static const char *const M_AXDataPoint[] = {"-initWithX:y:|oo|xValue,yValue", "-initWithX:y:additionalValues:|ooo|xValue,yValue,additionalValues", "-initWithX:y:additionalValues:label:|oooo|xValue,yValue,additionalValues,label", 0};
-cx_class_t AXDataPointValue_c __asm__("OBJC_CLASS_$_AXDataPointValue"), AXDataPointValue_m __asm__("OBJC_METACLASS_$_AXDataPointValue");
 static const char *const P_AXDataPointValue[] = {"w-d:number", "wco:category", 0};
 static const char *const M_AXDataPointValue[] = {"+valueWithNumber:|d|number", "+valueWithCategory:|o|category", 0};
-cx_class_t AXDataSeriesDescriptor_c __asm__("OBJC_CLASS_$_AXDataSeriesDescriptor"), AXDataSeriesDescriptor_m __asm__("OBJC_METACLASS_$_AXDataSeriesDescriptor");
 static const char *const P_AXDataSeriesDescriptor[] = {"wco:name", "wco:attributedName", "w-B:isContinuous", "wco:dataPoints", 0};
 static const char *const M_AXDataSeriesDescriptor[] = {"-initWithName:isContinuous:dataPoints:|oBo|name,isContinuous,dataPoints", "-initWithAttributedName:isContinuous:dataPoints:|oBo|attributedName,isContinuous,dataPoints", 0};
 cx_class_t AXLiveAudioGraph_c __asm__("OBJC_CLASS_$_AXLiveAudioGraph"), AXLiveAudioGraph_m __asm__("OBJC_METACLASS_$_AXLiveAudioGraph");
@@ -200,7 +195,6 @@ static const char *const M_AXMathExpressionText[] = {"-initWithContent:|o|conten
 cx_class_t AXMathExpressionUnderOver_c __asm__("OBJC_CLASS_$_AXMathExpressionUnderOver"), AXMathExpressionUnderOver_m __asm__("OBJC_METACLASS_$_AXMathExpressionUnderOver");
 static const char *const P_AXMathExpressionUnderOver[] = {"r-o:baseExpression", "r-o:underExpression", "r-o:overExpression", 0};
 static const char *const M_AXMathExpressionUnderOver[] = {"-initWithBaseExpression:underExpression:overExpression:|ooo|baseExpression,underExpression,overExpression", 0};
-cx_class_t AXNumericDataAxisDescriptor_c __asm__("OBJC_CLASS_$_AXNumericDataAxisDescriptor"), AXNumericDataAxisDescriptor_m __asm__("OBJC_METACLASS_$_AXNumericDataAxisDescriptor");
 static const char *const P_AXNumericDataAxisDescriptor[] = {"w-q:scaleType", "w-d:lowerBound", "w-d:upperBound", "w-k:valueDescriptionProvider", "wco:gridlinePositions", 0};
 static const char *const M_AXNumericDataAxisDescriptor[] = {"-initWithTitle:lowerBound:upperBound:gridlinePositions:valueDescriptionProvider:|oddok|title,lowerbound,upperBound,gridlinePositions,valueDescriptionProvider", "-initWithAttributedTitle:lowerBound:upperBound:gridlinePositions:valueDescriptionProvider:|oddok|attributedTitle,lowerbound,upperBound,gridlinePositions,valueDescriptionProvider", 0};
 cx_class_t AXRequest_c __asm__("OBJC_CLASS_$_AXRequest"), AXRequest_m __asm__("OBJC_METACLASS_$_AXRequest");
@@ -3026,11 +3020,6 @@ static const ft_class_t FT_TAB[] = {
     {&AXBrailleTable_c, &AXBrailleTable_m, "AXBrailleTable", "NSObject", P_AXBrailleTable, M_AXBrailleTable, 0},
     {&AXBrailleTranslationResult_c, &AXBrailleTranslationResult_m, "AXBrailleTranslationResult", "NSObject", P_AXBrailleTranslationResult, M_AXBrailleTranslationResult, 0},
     {&AXBrailleTranslator_c, &AXBrailleTranslator_m, "AXBrailleTranslator", "NSObject", P_AXBrailleTranslator, M_AXBrailleTranslator, 0},
-    {&AXCategoricalDataAxisDescriptor_c, &AXCategoricalDataAxisDescriptor_m, "AXCategoricalDataAxisDescriptor", "NSObject", P_AXCategoricalDataAxisDescriptor, M_AXCategoricalDataAxisDescriptor, 0},
-    {&AXChartDescriptor_c, &AXChartDescriptor_m, "AXChartDescriptor", "NSObject", P_AXChartDescriptor, M_AXChartDescriptor, 0},
-    {&AXDataPoint_c, &AXDataPoint_m, "AXDataPoint", "NSObject", P_AXDataPoint, M_AXDataPoint, 0},
-    {&AXDataPointValue_c, &AXDataPointValue_m, "AXDataPointValue", "NSObject", P_AXDataPointValue, M_AXDataPointValue, 0},
-    {&AXDataSeriesDescriptor_c, &AXDataSeriesDescriptor_m, "AXDataSeriesDescriptor", "NSObject", P_AXDataSeriesDescriptor, M_AXDataSeriesDescriptor, 0},
     {&AXLiveAudioGraph_c, &AXLiveAudioGraph_m, "AXLiveAudioGraph", "NSObject", P_AXLiveAudioGraph, M_AXLiveAudioGraph, 0},
     {&AXMathExpression_c, &AXMathExpression_m, "AXMathExpression", "NSObject", P_AXMathExpression, M_AXMathExpression, 0},
     {&AXMathExpressionFenced_c, &AXMathExpressionFenced_m, "AXMathExpressionFenced", "AXMathExpression", P_AXMathExpressionFenced, M_AXMathExpressionFenced, 0},
@@ -3047,7 +3036,6 @@ static const ft_class_t FT_TAB[] = {
     {&AXMathExpressionTableRow_c, &AXMathExpressionTableRow_m, "AXMathExpressionTableRow", "AXMathExpression", P_AXMathExpressionTableRow, M_AXMathExpressionTableRow, 0},
     {&AXMathExpressionText_c, &AXMathExpressionText_m, "AXMathExpressionText", "AXMathExpression", P_AXMathExpressionText, M_AXMathExpressionText, 0},
     {&AXMathExpressionUnderOver_c, &AXMathExpressionUnderOver_m, "AXMathExpressionUnderOver", "AXMathExpression", P_AXMathExpressionUnderOver, M_AXMathExpressionUnderOver, 0},
-    {&AXNumericDataAxisDescriptor_c, &AXNumericDataAxisDescriptor_m, "AXNumericDataAxisDescriptor", "NSObject", P_AXNumericDataAxisDescriptor, M_AXNumericDataAxisDescriptor, 0},
     {&AXRequest_c, &AXRequest_m, "AXRequest", "NSObject", P_AXRequest, M_AXRequest, 0},
     {&ACAccount_c, &ACAccount_m, "ACAccount", "NSObject", P_ACAccount, M_ACAccount, 0},
     {&ACAccountCredential_c, &ACAccountCredential_m, "ACAccountCredential", "NSObject", P_ACAccountCredential, M_ACAccountCredential, 0},

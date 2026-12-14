@@ -41,44 +41,82 @@ python3 tools/sdk-cobertura.py --disco build/libcxx \
 O que o placar **não** mede: os métodos ObjC (o `.tbd` lista classes, não seletores), se a implementação está
 certa, e os símbolos privados que os apps não deveriam usar (mas usam, por isso o corpus).
 
-## Onde estamos (13 dez. 2026, build do Mac em `ac9eda02`)
+## Onde estamos (revisto em 13 dez. 2026, 22h)
 
-Este build não tinha a cadeia Swift real nem os frameworks de `userland/frameworks` no `build/esp`. Num build
-completo, os números de Swift e de CoreImage, por exemplo, sobem. Corpus: 3 pacotes Electron, 94 binários.
+### O `main` não liga o libSystem depois do merge das frentes
 
-| Medida | Presentes / total |
+O `main` em `c4691fc7` (merge do `claude/pend-integracao`, 132 commits das frentes) **não fecha o build**. O
+`tools/build-mac.sh --jobs 12` rodado nesse commit, numa árvore limpa, terminou com `rc=1` no link do `libSystem.mos`:
+1.113 `ld.lld: error: duplicate symbol`. A mesma API foi feita duas vezes, uma no `main` (as "ondas" de constantes e
+classes do SDK, arquivos `*_sdk.c`/`*_keys.c`) e outra numa frente. O `c4bddf23` ("uma definição só de cada api...")
+tirou parte das duplicatas, mas não estas:
+
+| Pares de arquivos (`userland/libsystem`) | Símbolos duplicados |
 |---|---:|
-| API x86_64 do SDK inteira | 19.625 / 671.995 (2,9%) |
-| ... C e ObjC | 19.353 / 245.001 (7,9%) |
-| ... Swift | 272 / 426.994 (0,1%) |
-| O que o corpus importa da API do SDK | 4.433 / 6.802 (65,2%) |
+| `imageio_chaves.c` × `imageio_keys.c` (+4 com `imageio.c`) | 565 |
+| `colorsync.c` × `colorsync_consts_sdk.c` | 114 |
+| `accelerate_blas_ref.c` × `accelerate_blasref.c` | 99 |
+| `imagekit.c` × `imagekit_chaves_sdk.c` | 86 |
+| `pdfkit.c` × `pdfkit_chaves_sdk.c` | 83 |
+| `corevideo.c` × `corevideo_chaves_sdk.c` | 25 |
+| `scenekit.c` × `scenekit_consts_sdk.c` | 23 |
+| `iousbhost.c` × `iousbhost_consts_sdk.c` | 21 |
+| `ca_api_extra.c` × `ca_spi_consts.c` | 19 |
+| `modelio.c` × `modelio_consts_sdk.c` | 15 |
+| `ax_chart.c` × `classes_sdk_tab.c` | 12 |
+| `openbot_vt.c` × `vt_chaves.c`, `openbot_cm.c` × `cm_constantes.c` | 11 + 9 |
+| `corewlan.c` × `corewlan_chaves_sdk.c` | 11 |
+| `diskarb.c`, `accelerate_mais.c`/`accelerate_vdsp_resto.c`, `coreml.c`, `paravirtgfx.c`, `avmetadata.c`, `mediaplayer.c`, `iosurface.c` com o par `*_sdk.c` | 20 |
 
-| Framework | API (C/ObjC) | Classes ObjC | Corpus |
-|---|---:|---:|---:|
-| libc++ | 99,9% | — | 407/407 |
-| libsystem_c | 54% | — | 280/281 |
-| libobjc | 43% | 2/3 | 99/99 |
-| AppKit | 41% | 236/701 | 339/340 |
-| CoreFoundation | 40% | 34/41 | 373/378 |
-| libdispatch | 40% | 14/25 | 55/55 |
-| Foundation | 38% | 212/398 | 134/424 |
-| libsystem_kernel | 33% | — | 293/293 |
-| Security | 22% | 1/57 | 309/309 |
-| IOSurface | 21% | 1/8 | 59/59 |
-| CoreGraphics | 19% | 4/8 | 219/236 |
-| Metal | 14% | 75/326 | 28/30 |
-| QuartzCore | 9% | 33/122 | 33/34 |
-| libswiftCore | 0% do Swift | 0/23 | 39/1.010 |
-| SwiftUI + SwiftUICore | 0% | 0/10 | 0/578 |
+Isso vem antes de qualquer frente nova: enquanto não liga, nada do merge foi medido no placar nem na VM. Ao tirar a
+duplicata, fica a versão com comportamento (o arquivo da frente, em geral) e sai a constante solta. Nos dois casos de
+`openbot_*`, a definição vai para o arquivo do framework (frente R1). Essa é a regra do R1 aplicada ao conserto.
+
+### Placar (último build que ligou: `98f4c5bf`, o `main` antes do merge)
+
+Fonte: [compat-cobertura.md](compat-cobertura.md), gerado pelo `tools/sdk-cobertura.py` às 22h de 13 dez. no build de
+`98f4c5bf` (worktree `mOS-build-onda1`, `tools/build.sh`): `libSystem.mos` com 70.550 nomes e 100 dylibs reais (a
+cadeia Swift, libc++, ICU, libxml2, sqlite, expat, zlib). A ESP desse build não tinha os frameworks de
+`userland/frameworks`, então os nomes que só eles exportam não entram. Corpus de peso: os mesmos 3 pacotes Electron (94 binários). O placar conta presença de nome
+exportado, não se a função funciona.
+
+| Medida | `ac9eda02` (manhã) | `98f4c5bf` (22h) |
+|---|---:|---:|
+| API x86_64 do SDK inteira | 19.625 / 671.995 (2,9%) | 141.257 / 671.995 (21,0%) |
+| ... C e ObjC | 19.353 / 245.001 (7,9%) | 73.707 / 245.001 (30,1%) |
+| ... Swift | 272 / 426.994 (0,1%) | 67.550 / 426.994 (15,8%) |
+| O que o corpus importa da API do SDK | 4.433 / 6.802 (65,2%) | 6.802 / 6.802 (100%) |
+
+O salto do Swift vem da cadeia real dentro do build (S1) e dos overlays ligados (S2). O de C/ObjC vem das três ondas de
+API do SDK (`66e18a51`, `3520f846` e as seguintes). Os 132 commits das frentes não estão nessa medida.
 
 Leitura:
 
-- **O lado C/ObjC que o corpus usa já está quase todo presente.** O que falta para esses apps está no Swift: dos
-  1.000 ausentes mais importados pelo corpus, 956 são símbolos Swift (`$s...`, `swift_*`, `__swift_FORCE_LOAD_$_*`).
-- **Fora do que o corpus usa, a API está longe do fim**: 8% do C/ObjC e quase nada do Swift. É essa distância que
-  separa "os apps que a gente testou" de "qualquer app".
-- O lado de AppKit e Foundation precisa de métrica de **métodos**. Uma classe presente com metade dos seletores
-  passa no placar e quebra o app (etapa C2).
+- **O corpus atual não mede mais nada.** Com 100% do que os 94 binários importam, o corpus de 3 pacotes Electron não
+  serve para ordenar os ausentes. A prioridade precisa do corpus amplo (C1, abaixo).
+- **O que falta, em nomes da API, por tamanho:**
+  - SwiftUICore (22,7 mil ausentes, 50,7%) e SwiftUI (17 mil, 20,1%). A frente SwiftUI fechou 583 dos 1.256 nomes
+    SwiftUI que os apps do corpus de 17 nov. pedem. Foi medido só no compilado, e faltam 673
+    ([frente-swiftui-uikit.md](frente-swiftui-uikit.md)).
+  - Frameworks só Swift sem nada no mOS: AppIntents (18,9 mil; a frente começou os tipos centrais em `965765f1`, fora
+    deste placar), MusicKit, WidgetKit, Charts, SwiftData, TabularData, CreateML, WeatherKit, FinanceKit,
+    RealityFoundation. O Charts e o AppIntents aparecem nos apps SwiftUI medidos (Usage for Claude, Tailscale).
+  - Overlays Swift dos frameworks de C: Network 2%,
+    AppKit 6%, CoreMedia 1,8%, CoreGraphics 10,9%, ImageIO 0%, CoreVideo 0%, VideoToolbox 0%.
+  - Do lado C/ObjC: Vision (9,5% do C), CoreMedia (13,9%), MediaToolbox (1%), HealthKit (5,5%), CoreML (1,7%),
+    CoreTelephony e Intents (13,4%) têm quase tudo ausente. AppKit tem 73% do C/ObjC, mas só 279 de 701 classes. Foundation tem 244 de 398 classes. Esses
+    números não dizem quantos métodos faltam dentro de cada classe (C2).
+  - LAPACK está em 75,4%.
+- **Código por app (R)**: não andou. Continuam 34 arquivos com nome de app no `userland/libsystem` (14.474 linhas pelo
+  `wc -l` no `c4691fc7`). O `kernel/compat/macho.c` tem 21 linhas que citam apps.
+
+### O que foi rodado de verdade (VM) e o que só compilou
+
+- Na VM (QEMU/TCG do Mac): o runtime Swift (`swiftrtteste`, 30 linhas ok), o Foundation Swift (`FDN-OK 34/34`), o
+  `swiftuiteste` e o Postico 2.3.5 abrindo com a janela "Servers". O detalhe está nas subseções da frente S, abaixo.
+- Só compilado ou só no host, sem VM: quase tudo o que entrou no merge. Entram aí os dois lotes de SwiftUI, o
+  AppIntents, o XPC de sessões, `System`/`os`/`Compression` em Swift, o overlay Network e o `nw_framer`, o libarchive,
+  o CoreWLAN e o CloudKit async. Cada frente diz isso na própria doc.
 
 ## Frentes
 
@@ -344,7 +382,8 @@ Na VM (QEMU/TCG, sessão do Visitante): o `Menu` com `.menuIndicator(.hidden)` s
 `scrollTo(30, anchor: .top)` achou 40 quadros e levou o offset do slot a 596 (conteúdo 796, viewport 200), medido por
 log. A tela não chegou a mostrar a rolagem, por causa do defeito abaixo.
 
-**Defeito aberto: atualização assíncrona de uma janela com muitas views derruba o app.** Basta mudar um `@Published` fora
+**Defeito (corrigido no fonte em `fd242b2d`, não reexecutado na VM): atualização assíncrona de uma janela com muitas
+views derruba o app.** Basta mudar um `@Published` fora
 de uma ação de view (por exemplo, num `DispatchQueue.main.asyncAfter`) com duas colunas de 20 `Text` em `ForEach` lado
 a lado. O app aborta com `malloc: *** error for object …: pointer being freed was not allocated`. A roda do mouse num
 `ScrollView` de 40 linhas também derruba, e às vezes a mensagem é `precondition failure: accessing attribute in a
@@ -367,6 +406,14 @@ medidos:
 Uma hipótese medida e descartada: a região de dados do AttributeGraph não cresce nesse caso (nenhuma chamada a
 `vm_remap`). A suspeita seguinte é a comparação de valores do Compute (`Comparison/Compare.cpp`, projeção de enum no
 lugar). Não confirmei.
+
+Causa achada depois, no `fd242b2d`: o `util::vector` do Compute guardava as entradas num array inline que o compilador
+destrói sozinho. Quando o vetor passa da capacidade inline, o `realloc_vector` copia os bytes para o heap com `memcpy`,
+e as cópias ficam no buffer inline. No fim, o destrutor implícito destrói essas cópias de novo. Com `util::cf_ptr` (a
+pilha de subgrafos do `Subgraph::update`, 32 inline), cada entrada recebe um `CFRelease` a mais. Com mais de 32
+subgrafos filhos sujos, um subgrafo em uso chegava a zero. O `COMPUTE_PATCHES` do `tools/build-swiftui-objc.py` põe o
+buffer numa union anônima. O caso mínimo (duas colunas de 20 `Text`) e a roda do mouse com 40 linhas **ainda precisam
+rodar de novo na VM**.
 
 Autoteste da VM com este SwiftUI (QEMU/TCG, `--smp 4`). Na primeira rodada o `swiftrtteste` parou no caso "fila
 concorrente, grupo e fila serial": nenhuma linha por mais de 20 min, apesar do `wait` de 10 s. A segunda rodada passou:
@@ -400,16 +447,16 @@ pede ao sistema. Quando estiver, todo app Electron (e o Chrome, e qualquer app c
 
 ### R. Tirar o código por app
 
-No libSystem há 34 arquivos com nome de app (14.352 linhas medidas com `wc -l`), além de 18 linhas do
-`kernel/compat/macho.c` que citam apps:
+No libSystem há 34 arquivos com nome de app (14.474 linhas medidas com `wc -l` em `c4691fc7`; eram 14.352), além de
+21 linhas do `kernel/compat/macho.c` que citam apps (eram 18). Nenhum arquivo saiu até agora:
 
 | Grupo | Arquivos | Linhas |
 |---|---|---:|
-| OpenBot | `libcxx_openbot.c` (+ 2 `.inc`), `openbot_cm.c`, `openbot_libc.c`, `openbot_vt.c`, `openbot_swift.c`, `openbot_audiotap.c`, `openbot_gap.c` | 4.542 |
-| VS Code | `vscode_media.c`, `vscode_libc.c`, `vscode_cf.c`, `vscode_frameworks.c`, `vscode_consts.c`, `vscode_consts2.c`, `vscode_fwclasses.c` | 4.129 |
-| WhatsApp | `wa_small_fw.c`, `accelerate_wa.c`, `wa_small_core.c`/`.h`, `wa_icu.c`, `wa_media_consts.c`, `wa_net.c`, `wa_media_funcs.c`, `wa_consts.c`, `wa_small_deliver.c` | 2.568 |
-| Postico | `appkit_postico.c`, `postico_cf.c` | 1.353 |
-| Electron/Chrome | `electron_compat.c`, `appkit_electron.c`/`.h`, `chrome.c` | 1.210 |
+| OpenBot | `libcxx_openbot.c` (+ 2 `.inc`), `openbot_cm.c`, `openbot_libc.c`, `openbot_vt.c`, `openbot_swift.c`, `openbot_audiotap.c`, `openbot_gap.c` | 4.642 |
+| VS Code | `vscode_media.c`, `vscode_libc.c`, `vscode_cf.c`, `vscode_frameworks.c`, `vscode_consts.c`, `vscode_consts2.c`, `vscode_fwclasses.c` | 4.113 |
+| WhatsApp | `wa_small_fw.c`, `accelerate_wa.c`, `wa_small_core.c`/`.h`, `wa_icu.c`, `wa_media_consts.c`, `wa_net.c`, `wa_media_funcs.c`, `wa_consts.c`, `wa_small_deliver.c` | 2.622 |
+| Postico | `appkit_postico.c`, `postico_cf.c` | 1.385 |
+| Electron/Chrome | `electron_compat.c`, `appkit_electron.c`/`.h`, `chrome.c` | 1.167 |
 | Slack | `slack_frameworks.c` | 438 |
 | Grok | `swift_rt_grok.c` | 107 |
 
@@ -423,7 +470,11 @@ No libSystem há 34 arquivos com nome de app (14.352 linhas medidas com `wc -l`)
 
 ### C. Medição
 
-1. **C1. Corpus amplo.** Hoje o peso vem de 3 pacotes Electron. Um corpus de dezenas de apps gratuitos e de
+1. **C1. Corpus amplo.** Hoje o peso vem de 3 pacotes Electron, e eles já estão em 100%. O corpus amplo já existe
+   para o `machocheck`: `tools/corpus/manifest.json` tem 300 apps com URL e SHA-256, e 294 foram medidos em 17 nov.
+   ([compat-gaps.md](compat-gaps.md), [lacunas-por-dono.md](lacunas-por-dono.md)). O `harness.py` baixa, mede e
+   apaga cada app, então não há cópia local para o `--apps` do `sdk-cobertura.py`. O próximo passo é o `harness.py`
+   guardar os imports de cada binário (só os nomes) e o `sdk-cobertura.py` ler esse arquivo como peso. Um corpus de dezenas de apps gratuitos e de
    código aberto, de tipos diferentes (AppKit puro, SwiftUI, Catalyst, Electron, Qt, Java, jogos, CLIs), com URL e
    SHA-256 fixados como no `tools/stage-apps-oficiais.sh`. Os apps só dão peso.
 2. **C2. Métodos ObjC.** Ler os `@interface`/`@property` dos headers do SDK (só os nomes) e comparar com os
@@ -433,6 +484,8 @@ No libSystem há 34 arquivos com nome de app (14.352 linhas medidas com `wc -l`)
 
 ## Ordem
 
+0. Fazer o `main` ligar de novo (as duplicatas da tabela em "Onde estamos"). Depois, um placar novo com os 132 commits
+   das frentes e o autoteste da VM.
 1. S1 (sem o runtime Swift real nada Swift roda de verdade) e C3 (o placar em todo build).
 2. R1 em paralelo, arquivo por arquivo: é mecânico e para o crescimento do código por app.
 3. S2 + S3, depois S4.

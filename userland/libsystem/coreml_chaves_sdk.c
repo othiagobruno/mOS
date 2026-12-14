@@ -10,8 +10,4 @@ typedef struct { void *isa; unsigned long long flags; const char *s; unsigned lo
 
 K(MLFeatureValueImageOptionCropAndScale, "MLFeatureValueImageOptionCropAndScale")
 K(MLFeatureValueImageOptionCropRect, "MLFeatureValueImageOptionCropRect")
-K(MLModelAuthorKey, "MLModelAuthorKey")
-K(MLModelDescriptionKey, "MLModelDescriptionKey")
 K(MLModelErrorDomain, "com.apple.CoreML")
-K(MLModelLicenseKey, "MLModelLicenseKey")
-K(MLModelVersionStringKey, "MLModelVersionStringKey")

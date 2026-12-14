@@ -24,8 +24,6 @@ CLS(PGDeviceDescriptor) CLS(PGDisplayDescriptor) CLS(PGDisplayMode)
 extern cx_class_t NSConstantString_c __asm__("__CFConstantStringClassReference");
 #define KS(sym, lit) static nsstr_t sym##_o = { &NSConstantString_c, 0, (char *)lit, sizeof(lit) - 1 }; id sym = (id)&sym##_o;
 KS(PGResumeErrorDomain, "PGResumeErrorDomain")
-KS(PGResumeErrorStringKey, "PGResumeErrorStringKey")
-
 id PGCreateDeviceWithDescriptor(id descriptor) { (void)descriptor; return 0; }
 id PGNewDeviceWithDescriptor(id descriptor) { (void)descriptor; return 0; }
 id PGCopyOptionROMURL(void) { return 0; }
