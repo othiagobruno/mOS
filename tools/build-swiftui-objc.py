@@ -415,6 +415,27 @@ def apply_patches(d, lst):
 
 
 CORE_PATCHES = [
+    # IDView: o conteúdo sai com um fundo que mede o quadro da view (SwiftUI/Core/MOSIDFrames.swift), para o
+    # ScrollViewProxy.scrollTo(id) achar a view marcada com .id(...)
+    ('View/DynamicView/IDView.swift',
+     "            return Content.makeDebuggableView(view: view[offset: { .of(&$0.content)}], inputs: inputs)",
+     "            return MOSIDWrapped<Content>.makeDebuggableView(view: _GraphValue(Attribute(MOSIDWrapRule(view: view.value))), inputs: inputs)"),
+    ('View/DynamicView/IDView.swift',
+     "        return Content.makeDebuggableViewList(view: view, inputs: inputs)",
+     "        return MOSIDWrapped<Content>.makeDebuggableViewList(view: view, inputs: inputs)"),
+    ('View/DynamicView/IDView.swift',
+     """    typealias Value = Content
+
+    func updateValue() {
+        if !hasValue || id == view.id {
+            value = view.content
+        }""",
+     """    typealias Value = MOSIDWrapped<Content>
+
+    func updateValue() {
+        if !hasValue || id == view.id {
+            value = mosIDWrap(view.content, view.id)
+        }"""),
     # o NSLocalizedString do MOSFoundationExtras (-module-abi-name Foundation) não é achado pelo núcleo: o Bundle da
     # assinatura casa com o `package struct Bundle` do swift-foundation e a declaração cai. É o mesmo que ele faz:
     ('View/Text/Text/Text.swift', """        NSLocalizedString(
@@ -751,6 +772,15 @@ def stage_link():
         log('SwiftUI.framework: link FALHOU')
         sys.exit(1)
     log('SwiftUI.framework: ok (%d KB, %d objetos)' % (os.path.getsize(out) // 1024, len(objs)))
+    # nomes do SDK que diferem dos nossos só no contexto de extensão (o membro está declarado no módulo do tipo de um
+    # lado e numa extensão vinda do outro módulo do outro): apelidos na export trie (tools/swiftui-apelidos.py)
+    apel = os.path.join(ROOT, 'userland', 'sdk', 'swift-objc', 'SwiftUI', 'apelidos-sdk.txt')
+    if os.path.exists(apel):
+        code, txt = run([sys.executable, os.path.join(ROOT, 'tools', 'macho-alias.py'), out, apel])
+        log(txt.strip())
+        if code:
+            log('SwiftUI.framework: apelidos FALHARAM')
+            sys.exit(1)
     # Mac Catalyst: o app liga /System/iOSSupport/System/Library/Frameworks/SwiftUI.framework (o WhatsApp). O FAT da
     # imagem não tem links simbólicos, então vai uma cópia; o loader procura a imagem já carregada por todos os nomes.
     cat = dy + '/System/iOSSupport' + install

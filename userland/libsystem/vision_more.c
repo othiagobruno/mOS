@@ -5,7 +5,8 @@
  *  - VNGenerateObjectnessBasedSaliencyImageRequest e VNGenerateAttentionBasedSaliencyImageRequest -> VNSaliencyImageObservation:
  *    mapa 68x68 em float (contraste de frequência, não a rede da Apple) e salientObjects.
  *  - VNTranslationalImageRegistrationRequest -> VNImageTranslationAlignmentObservation (alignmentTransform).
- *  - VNTrackObjectRequest (VNSequenceRequestHandler): correlação normalizada perto da última posição.
+ *  - VNTrackObjectRequest e VNTrackRectangleRequest (VNSequenceRequestHandler): correlação normalizada perto da última
+ *    posição; o retângulo leva os quatro cantos junto com a caixa (sem rotação nem perspectiva).
  *  - VNDetectHumanRectanglesRequest, VNRecognizedTextObservation/VNRecognizedText, VNHumanObservation,
  *    VNPixelBufferObservation: classes completas; humanos e texto dependem de modelo e saem sem resultados, como
  *    faces e texto no vision.c.
@@ -23,7 +24,9 @@ void free(void *p);
 void *memcpy(void *d, const void *s, size_t n);
 void *memset(void *d, int c, size_t n);
 typedef struct { double x, y, w, h; } rc_t;
+typedef struct { double x, y; } pt2_t;
 typedef struct { double a, b, c, d, tx, ty; } aff_t;
+void cx_vision_obs_set_corners(id o, const pt2_t *c);
 id cx_vision_obs_new(cx_class_t *k, rc_t box);
 id objc_msgSend_stret(id self, SEL op, ...);
 unsigned cx_vision_obs_size(void);
@@ -46,11 +49,11 @@ CLS(VNGenerateObjectnessBasedSaliencyImageRequest) CLS(VNGenerateAttentionBasedS
 CLS(VNPixelBufferObservation) CLS(VNSaliencyImageObservation)
 CLS(VNImageRegistrationRequest) CLS(VNTargetedImageRequest) CLS(VNTranslationalImageRegistrationRequest)
 CLS(VNImageAlignmentObservation) CLS(VNImageTranslationAlignmentObservation)
-CLS(VNTrackingRequest) CLS(VNTrackObjectRequest)
+CLS(VNTrackingRequest) CLS(VNTrackObjectRequest) CLS(VNTrackRectangleRequest)
 CLS(VNDetectHumanRectanglesRequest) CLS(VNHumanObservation) CLS(VNRecognizedTextObservation) CLS(VNRecognizedText)
 
 /* estado extra depois dos campos de VNRequest / VNObservation do vision.c */
-typedef struct { float contrast; int dark; i64 maxdim; int upper_only; u8 *tgt; int tw, th; rc_t box; u8 *tmpl; int tpw, tph; int level, last; id input; } rqx_t;
+typedef struct { float contrast; int dark; i64 maxdim; int upper_only; u8 *tgt; int tw, th; rc_t box; u8 *tmpl; int tpw, tph; int level, last; id input; double cr[8]; int has_cr; } rqx_t;
 typedef struct { vc_contours cs; float aspect; id *objs; void *pb; id salient; aff_t aff; int upper_only; } obx_t;
 #define RX(o) ((rqx_t *)((u8 *)(o) + cx_vision_req_size()))
 #define OX(o) ((obx_t *)((u8 *)(o) + cx_vision_obs_size()))
@@ -237,9 +240,10 @@ static aff_t al_transform(id s, SEL c) { (void)c; return OX(s)->aff; }
 
 /* ---------------------------------------------------------------- rastreamento */
 static rc_t box_of(id obs) { return ((rc_t (*)(id, SEL))objc_msgSend_stret)(obs, sel_registerName("boundingBox")); }
+static void tr_set_input(id s, SEL c, id obs);
 static id track_init(id s, id obs, void *h) {
     cx_vision_req_init(s, h);
-    if (obs) { RX(s)->box = box_of(obs); RX(s)->input = objc_retain(obs); }
+    tr_set_input(s, 0, obs);                                        /* caixa e, no retângulo, os cantos */
     return s;
 }
 static id tr_init(id s, SEL c, id obs) { (void)c; return track_init(s, obs, 0); }
@@ -251,6 +255,16 @@ static void tr_set_input(id s, SEL c, id obs) {
     if (RX(s)->input) objc_release(RX(s)->input);
     RX(s)->input = obs;
     if (obs) { RX(s)->box = box_of(obs); free(RX(s)->tmpl); RX(s)->tmpl = 0; }
+    /* VNTrackRectangleRequest: guarda os quatro cantos (TL, TR, BR, BL) para deslocá-los junto com a caixa */
+    RX(s)->has_cr = 0;
+    if (obs && is(s, &VNTrackRectangleRequest_c) && is(obs, &VNRectangleObservation_c)) {
+        const char *sel[4] = {"topLeft", "topRight", "bottomRight", "bottomLeft"};
+        for (int k = 0; k < 4; k++) {
+            pt2_t p = MSG0(pt2_t, obs, sel[k]);
+            RX(s)->cr[2 * k] = p.x; RX(s)->cr[2 * k + 1] = p.y;
+        }
+        RX(s)->has_cr = 1;
+    }
 }
 static i64 tr_level(id s, SEL c) { (void)c; return RX(s)->level; }
 static void tr_set_level(id s, SEL c, i64 v) { (void)c; RX(s)->level = (int)v; }
@@ -282,8 +296,15 @@ static void run_track(id q, const u8 *y, int w, int h, id results) {
         crop(x, y, w, h, bx, by);   /* o modelo acompanha a aparência */
     }
     rc_t nb = {(double)bx / w, 1 - (double)(by + bh) / h, (double)bw / w, (double)bh / h};
+    double ddx = nb.x - x->box.x, ddy = nb.y - x->box.y;
     x->box = nb;
-    id o = cx_vision_obs_new(&VNDetectedObjectObservation_c, nb);
+    int rect = is(q, &VNTrackRectangleRequest_c) && x->has_cr;
+    id o = cx_vision_obs_new(rect ? &VNRectangleObservation_c : &VNDetectedObjectObservation_c, nb);
+    if (rect) {                                                     /* os cantos andam com a caixa */
+        pt2_t c[4];
+        for (int k = 0; k < 4; k++) { c[k].x = x->cr[2 * k] + ddx; c[k].y = x->cr[2 * k + 1] + ddy; }
+        cx_vision_obs_set_corners(o, c);
+    }
     *(float *)((u8 *)o + 8 + sizeof(rc_t)) = score < 0 ? 0 : score;   /* confidence: logo depois de box no vnobs_t */
     tr_set_input(q, 0, o);
     MSG(void, results, "addObject:", o);
@@ -305,9 +326,19 @@ int cx_vision_more_run(id q, const u8 *y, int w, int h, id results) {
     if (is(q, &VNDetectContoursRequest_c)) { run_contours(q, y, w, h, results); return 1; }
     if (is(q, &VNGenerateObjectnessBasedSaliencyImageRequest_c) || is(q, &VNGenerateAttentionBasedSaliencyImageRequest_c)) { run_saliency(q, y, w, h, results); return 1; }
     if (is(q, &VNTranslationalImageRegistrationRequest_c)) { run_translation(q, y, w, h, results); return 1; }
-    if (is(q, &VNTrackObjectRequest_c)) { run_track(q, y, w, h, results); return 1; }
+    if (is(q, &VNTrackObjectRequest_c) || is(q, &VNTrackRectangleRequest_c)) { run_track(q, y, w, h, results); return 1; }
     return 0;
 }
+/* ---- para vision_req2.c: tamanhos do estado daqui e acesso à imagem alvo e ao buffer das observações */
+unsigned cx_vision_more_req_size(void) { return (unsigned)sizeof(rqx_t); }
+unsigned cx_vision_more_obs_size(void) { return (unsigned)sizeof(obx_t); }
+int cx_vision_target(id q, const u8 **y, int *w, int *h) {
+    if (!is(q, &VNTargetedImageRequest_c) || !RX(q)->tgt) return -1;
+    *y = RX(q)->tgt; *w = RX(q)->tw; *h = RX(q)->th;
+    return 0;
+}
+void cx_vision_pbo_set(id o, void *pb) { OX(o)->pb = pb; }
+void cx_vision_al_set(id o, aff_t t) { OX(o)->aff = t; }
 
 static void K(cx_class_t *k, cx_class_t *m, const char *name, cx_class_t *super, u32 size) { if (!cx_class_named(name)) cx_define_class(k, m, name, super, size); }
 #define A(k, s, f) cx_add_method(&k##_c, s, (void *)(f))
@@ -351,6 +382,8 @@ void cx_vision_more_init(void) {
     A(VNTrackingRequest, "isLastFrame", tr_last); A(VNTrackingRequest, "setLastFrame:", tr_set_last);
     K(&VNTrackObjectRequest_c, &VNTrackObjectRequest_m, "VNTrackObjectRequest", &VNTrackingRequest_c, 0);
     A(VNTrackObjectRequest, "initWithDetectedObjectObservation:", tr_init); A(VNTrackObjectRequest, "initWithDetectedObjectObservation:completionHandler:", tr_init_h);
+    K(&VNTrackRectangleRequest_c, &VNTrackRectangleRequest_m, "VNTrackRectangleRequest", &VNTrackingRequest_c, 0);
+    A(VNTrackRectangleRequest, "initWithRectangleObservation:", tr_init); A(VNTrackRectangleRequest, "initWithRectangleObservation:completionHandler:", tr_init_h);
 
     K(&VNDetectHumanRectanglesRequest_c, &VNDetectHumanRectanglesRequest_m, "VNDetectHumanRectanglesRequest", &VNImageBasedRequest_c, rx);
     A(VNDetectHumanRectanglesRequest, "upperBodyOnly", hu_upper); A(VNDetectHumanRectanglesRequest, "setUpperBodyOnly:", hu_set_upper);

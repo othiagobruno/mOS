@@ -940,7 +940,10 @@ static id obs_new(cx_class_t *k, rc_t box) {
 static rc_t ob_box(id s, SEL c) { (void)c; return OB(s)->box; }
 static float ob_conf(id s, SEL c) { (void)c; return OB(s)->confidence; }
 static id ob_uuid(id s, SEL c) { (void)c; return OB(s)->uuid; }
-static double ob_time(id s, SEL c) { (void)s; (void)c; return 0; }
+/* timeRange é CMTimeRange (48 bytes, volta por ponteiro escondido): imagem parada = kCMTimeRangeZero */
+typedef struct { i64 value; i32 scale; u32 flags; i64 epoch; } vcmtime_t;
+typedef struct { vcmtime_t start, duration; } vcmrange_t;
+static vcmrange_t ob_time(id s, SEL c) { (void)s; (void)c; vcmrange_t z = {{0, 1, 1, 0}, {0, 1, 1, 0}}; return z; }
 static pt_t ob_tl(id s, SEL c) { (void)c; return OB(s)->tl; }
 static pt_t ob_tr(id s, SEL c) { (void)c; return OB(s)->tr; }
 static pt_t ob_br(id s, SEL c) { (void)c; return OB(s)->br; }
@@ -1075,12 +1078,13 @@ static void run_feature(const luma_t *l, id results) {
 }
 static BOOL run_requests(const luma_t *l, id requests, id *err) {
     if (err) *err = 0;
+    id first_err = 0;
     for (u64 i = 0; i < cnt(requests); i++) {
         id q = at(requests, i);
         if (!object_getClass(q) || !cx_is_subclass(object_getClass(q), &VNRequest_c)) continue;
         vnreq_t *r = RQ(q);
         if (!r->kind) r->kind = kind_of(q);
-        id results = marr();
+        id results = marr(), rerr = 0;
         /* região de interesse: recorta a luminância */
         luma_t sub = *l, owned = {0};
         if (r->roi.w > 0 && r->roi.h > 0 && (r->roi.w < 1 || r->roi.h < 1 || r->roi.x > 0 || r->roi.y > 0)) {
@@ -1097,16 +1101,31 @@ static BOOL run_requests(const luma_t *l, id requests, id *err) {
         case RQ_RECT: run_rects(r, &sub, results); break;
         default: {                                                  /* vision_more.c: contornos, saliência, alinhamento, rastreamento */
             extern int cx_vision_more_run(id q, const u8 *y, int w, int h, id results);
-            cx_vision_more_run(q, sub.y, sub.w, sub.h, results);   /* faces, texto, humanos, classificação: sem modelo, sem resultado */
+            extern id cx_vision_req2_run(id q, const u8 *y, int w, int h, id results);
+            /* faces, texto, humanos, classificação: sem modelo, sem resultado; vision_req2.c devolve o NSError dos
+             * pedidos que ela conhece e não consegue atender (VNErrorUnsupportedRequest para os que pedem modelo) */
+            if (!cx_vision_more_run(q, sub.y, sub.w, sub.h, results)) rerr = cx_vision_req2_run(q, sub.y, sub.w, sub.h, results);
             break;
         }
         }
         luma_free(&owned);
-        setobj(&r->results, results);
-        if (r->completion) ((void (*)(void *, id, id))((blk_t *)r->completion)->invoke)(r->completion, q, (id)0);
+        if (rerr) {                                                 /* como no macOS: results nil, o erro vai ao bloco e ao chamador */
+            setobj(&r->results, 0);
+            if (!first_err) first_err = rerr;
+        } else setobj(&r->results, results);
+        if (r->completion) ((void (*)(void *, id, id))((blk_t *)r->completion)->invoke)(r->completion, q, rerr);
     }
+    if (first_err) { if (err) *err = first_err; return NO; }
     return YES;
 }
+/* para vision_req2.c: roda pedidos sobre uma luminância já pronta (detecção de documento, processador de vídeo) */
+BOOL cx_vision_run_luma(const u8 *y, int w, int h, id requests, id *err) {
+    luma_t l = {w, h, (u8 *)y};
+    return run_requests(&l, requests, err);
+}
+void cx_vision_obs_set_conf(id o, float c) { OB(o)->confidence = c; }
+void cx_vision_obs_set_uuid(id o, id u) { if (u) objc_retain(u); if (OB(o)->uuid) objc_release(OB(o)->uuid); OB(o)->uuid = u; }
+void cx_vision_obs_set_corners(id o, const pt_t *c) { OB(o)->tl = c[0]; OB(o)->tr = c[1]; OB(o)->br = c[2]; OB(o)->bl = c[3]; }
 
 /* ---- para vision_more.c */
 id cx_vision_obs_new(cx_class_t *k, rc_t box) { return obs_new(k, box); }
@@ -1127,7 +1146,7 @@ typedef struct { void *isa; luma_t l; id error; } vnhandler_t;
 static id err_image(void) {
     id info = MSG0(id, cls("NSMutableDictionary"), "dictionary");
     MSG(void, info, "setObject:forKey:", cx_str("Não foi possível ler a imagem"), cx_str("NSLocalizedDescription"));
-    return MSG(id, cls("NSError"), "errorWithDomain:code:userInfo:", VNErrorDomain, 3 /* VNErrorInvalidImage? */, info);
+    return MSG(id, cls("NSError"), "errorWithDomain:code:userInfo:", VNErrorDomain, 13 /* VNErrorInvalidImage */, info);
 }
 static id h_init_cg(id s, SEL c, void *img, id opts) { (void)c; (void)opts; if (!img || !luma_from_cgimage(&HD(s)->l, img)) HD(s)->error = ret(err_image()); return s; }
 static id h_init_cg_o(id s, SEL c, void *img, u32 orient, id opts) { (void)orient; return h_init_cg(s, c, img, opts); }
@@ -1157,6 +1176,12 @@ static BOOL h_perform(id s, SEL c, id requests, id *err) {
     return run_requests(&HD(s)->l, requests, err);
 }
 static void h_dealloc(id s, SEL c) { (void)c; luma_free(&HD(s)->l); }
+/* para vision_req2.c (máscaras na resolução da imagem do handler) */
+int cx_vision_handler_luma(id h, const u8 **y, int *w, int *hh) {
+    if (!h || !cx_is_subclass(object_getClass(h), &VNImageRequestHandler_c) || !HD(h)->l.y) return -1;
+    *y = HD(h)->l.y; *w = HD(h)->l.w; *hh = HD(h)->l.h;
+    return 0;
+}
 /* VNSequenceRequestHandler: performRequests:onCGImage:error: e afins */
 static BOOL sq_cg(id s, SEL c, id requests, void *img, id *err) {
     (void)s; (void)c;
@@ -1261,6 +1286,8 @@ void cx_vision_init(void) {
     A(sq, "performRequests:onCGImage:error:", sq_cg); A(sq, "performRequests:onCVPixelBuffer:error:", sq_pb);
     A(sq, "performRequests:onCGImage:orientation:error:", sq_cg_o); A(sq, "performRequests:onCVPixelBuffer:orientation:error:", sq_pb_o);
     { extern void cx_vision_more_init(void); cx_vision_more_init(); }   /* vision_more.c: contornos, saliência, alinhamento, rastreamento */
+    { extern void cx_vision_geom_init(void); cx_vision_geom_init(); }   /* vision_geom.c: VNPoint, VNVector, observações de pontos */
+    { extern void cx_vision_req2_init(void); cx_vision_req2_init(); }   /* vision_req2.c: horizonte, homografia, fluxo, vídeo... */
 }
 
 /* ================================================================ autoteste: gera um QR e um EAN-13 e lê de volta

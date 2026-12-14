@@ -238,6 +238,8 @@ static void ztrmm_r(int up, int md, int unit, long m, long n, const cd *T, long 
 #include "accelerate_lapackref_eig.h"
 #include "accelerate_lapackref_ent.h"
 #include "accelerate_lapackref_w.h"
+#include "accelerate_lapackref_x1.h"
+#include "accelerate_lapackref_w2.h"
 
 /* ---------------------------------------------------------------- nomes da Apple */
 #if defined(__MACH__)
@@ -253,3 +255,4 @@ static void ztrmm_r(int up, int md, int unit, long m, long n, const cd *T, long 
 # define MLA_NOME(id, n, t) extern __typeof(t) id __asm__(n) __attribute__((alias(#t)));
 #endif
 #include "accelerate_lapackref_nomes.h"
+#include "accelerate_lapackref_nomes2.h"

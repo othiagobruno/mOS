@@ -201,7 +201,177 @@ menos (libswiftCore 14.745/15.017, Runtime 1.925/1.940, `_DarwinFoundation1` 95/
 todas as arquiteturas do `.tbd`: os ausentes que olhei são do x86_64 (`Float80`, as sobrecargas do `tgmath` com
 `Float80`, especializações do unwinder do x86), mas isso não foi conferido arquitetura por arquitetura.
 
-Não testado: apps Swift reais de terceiros, SwiftUI, Foundation Swift neste teste, nada arm64 na VM.
+O teste ganhou depois metadados por nome mangled (`_typeByName("Si")`, `"SaySiG"`,
+`swift_getTypeByMangledNameInContext("Si")` sem contexto) e `Mirror` de classe e de struct genérica: 30 linhas
+`swiftrt: ok` na VM (`--smp 4`).
+
+#### Foundation Swift e SwiftUI na VM (13 dez. 2026, QEMU/TCG, `--smp 4`)
+
+Mesma ESP, com o `Foundation` Swift e o `SwiftUI.framework` (OpenSwiftUI, `tools/build-swiftui-objc.py`) do build
+completo:
+- **Foundation**: o `tools/fdnprobe/main.swift` compilado pelo `swiftc` do Xcode contra o SDK (não contra o
+  `build/swift/objc`) deu `FDN-OK 34/34` na VM.
+- **SwiftUI**: `userland/tests-swiftrt/swiftui/main.swift`, um app com `App`, `WindowGroup`, `@StateObject` com
+  `@Published`, `@State`, `VStack`/`HStack`/`List`/`Button` e `onAppear`, que sai sozinho. Na VM:
+
+  ```
+  swiftui: App.init
+  swiftui: onAppear
+  precondition failure: Swift metadata failure: "Si", context <<< invalid type >>> (0x0), args 0x0
+  swiftui: contagem 2
+  swiftui: APROVADO
+    ok  swiftuiteste (Mach-O SwiftUI): App, WindowGroup, estado e onAppear
+  ```
+
+  Isso prova que o app sobe, monta a cena, chama o `onAppear` e o estado muda. No autoteste não há sessão de usuário,
+  então a janela não aparece na tela (o desenho foi conferido à parte, mais abaixo). O `precondition failure` vem do `Metadata.cpp` do Compute
+  (o AttributeGraph do OpenSwiftUI), não é fatal e não foi investigado. Na mesma VM, o runtime acha `"Si"` sem contexto,
+  então a falha está no metadado que o Compute passa, não na busca.
+
+O que precisou mudar para o app subir:
+- **`SceneBuilder`**: no SDK é `struct`, no OpenSwiftUI é `enum`, e o tipo entra no nome mangled (`…SceneBuilderV…`
+  contra `…O…`). O `tools/build-swiftui-objc.py` agora troca para `struct` (`UI_PATCHES`). Comparei o tipo de todas as
+  declarações públicas dos `.swiftinterface` do SwiftUI e do SwiftUICore com o fonte: dos 496 nomes em comum, só esse
+  divergia.
+- **Entradas do código inline do SDK** (`@usableFromInline internal`): o `WindowGroup { }` do SDK chama
+  `WindowGroup.init(id:title:lazyContent:)`, e o `ForEach(...)` chama `ForEach.create(...)`. O OpenSwiftUI não tem
+  nenhum dos dois. Estão em `userland/sdk/swift-objc/SwiftUI/UI/MOSSDKInline.swift` e
+  `.../Core/MOSSDKInline.swift`. O `create(_:id:content:)` sem restrição fica no módulo UI porque o SDK o mangla como
+  extensão de outro módulo (`…ForEachVAAE6create…`).
+
+Cobertura dos nomes Swift do SDK pelo `SwiftUI.framework`: 4.274 de 21.332 do `SwiftUI.tbd` e 23.335 de 46.062 do
+`SwiftUICore.tbd` (presença de nome, medido no framework antes destas mudanças). É a maior lacuna da pilha Swift.
+
+Autoteste inteiro com os dois testes Swift na imagem: uma rodada deu `teste: 1 FALHA(S)` (o `limiteteste`, "a memória
+do encerrado voltou", que compara as páginas livres antes e depois do jetsam) e a seguinte deu
+`teste: TODOS OS TESTES OK`. Sem os testes Swift, uma rodada deu tudo ok. A relação com os processos Swift não foi
+provada nem descartada.
+
+Os dois testes Mach-O Swift não são compilados pelo `tools/build.sh`: saem do `swiftc` do Xcode à mão (comando no topo
+de cada `main.swift`) e entram em `/Sistema/Programas`.
+
+#### Desenho da janela SwiftUI numa sessão de usuário (13 dez. 2026, QEMU/TCG, `--smp 4`)
+
+Para ver a janela, a imagem de teste sobe sem autoteste e sem o assistente (`mkimg --test-overlay` com
+`com.mos.teste.sem-assistente`), e um `LaunchDaemon` com `RunAtLoad` abre o app na sessão do Visitante. A captura é o
+`screendump` do QMP e os cliques são eventos `input-send-event` absolutos (a VM usa `usb-tablet`).
+- O app de teste (variante de `swiftuiteste` que fica aberta 90 s) desenhou "Olá, mOS", a contagem, o botão "mais" e as
+  três linhas da `List`. Dois cliques no botão levaram a contagem de 2 a 4: ação do `Button`, `@Published` e novo
+  desenho funcionam.
+- Uma sonda de estilo (textos com `.font(.system(size: 40))`, `.largeTitle`, `.title`, `.headline`, `.bold()`,
+  `.foregroundColor(.red)`, `.foregroundStyle(.blue)`, um `Rectangle` e um `HStack` com `Spacer`) mostrou, antes das
+  correções, todo texto em 13 pt, regular e preto. O layout já estava certo. Depois das correções abaixo, cada linha sai
+  no tamanho, no peso e na cor pedidos.
+
+O que estava errado, todos casos gerais:
+- `CFGetTypeID` de um `NSFont` dava 1, então o `CTFont` gravado em `NSFont` nos atributos não era reconhecido como
+  `CTFont` (`CTFontGetTypeID()`): o `NSFont` agora devolve o mesmo id (`cfcollections.c`).
+- O libSystem não tinha `CTFontDescriptorCreateWithAttributesAndOptions` (o app saía com 127 ao pedir `.title`):
+  agora tem (`ct_textstyle.c`).
+- O `desc_weight` do CoreText lia o peso numérico antes do traço simbólico, então `.bold()` (peso regular + `.boldTrait`)
+  saía regular. O traço de negrito agora vale por cima (`coretext.c`).
+- A cor do texto chega como `NDColor` do shim do OpenSwiftUI, que o arquivo de atributos do mOS não enxerga nesta
+  variante; ele agora lê os componentes por reflexão e, para um `NSColor`, por `mos_color_rgba` (`swiftbridge.c`).
+- O título da janela era fixo em "App". Agora é o `title:` do `WindowGroup` ou o nome do app (`CFBundleDisplayName`,
+  `CFBundleName` ou o nome do processo), como no macOS.
+
+Com essas mudanças, o autoteste inteiro (com `swiftrtteste` e `swiftuiteste`) deu `teste: TODOS OS TESTES OK`.
+
+Ainda diferente do macOS na mesma captura: a `List` sai como texto empilhado (sem o estilo de lista do macOS), e a
+janela abre em 640×480 fixos em vez do tamanho ideal do conteúdo.
+
+#### Um app de terceiros com SwiftUI: Postico 2.3.5 (13 dez. 2026, QEMU/TCG, `--smp 4`)
+
+Para escolher o app, medi a fatia x86_64 de três apps instalados no Mac de desenvolvimento que ligam o SwiftUI, sem
+`SC_Info` nem `LC_ENCRYPTION_INFO` com `cryptid` ≠ 0. A conta compara os imports com a união do que a ESP de teste
+exporta: o `libSystem.mos` mais as dylibs Mach-O em `/usr/lib/swift` e `/System/Library/Frameworks`. O `machocheck`
+sozinho não serve aqui, porque não olha os overlays Swift.
+
+| App | imports | ausentes | maiores lacunas |
+|---|---|---|---|
+| Postico 2.3.5 | 2.098 | 12 → 5 | StoreKit 7 (resolvidos), 5 `$INODE64` que o carregador já resolve |
+| Usage for Claude | 3.615 | 374 | Charts 130, SwiftUI 98, StoreKit 75, Foundation 31 |
+| Tailscale | 2.746 | 418 | AppIntents 246, SwiftUI 100, Charts 40, Foundation 18 |
+
+Os 7 nomes do Postico são do StoreKit 2 (`AppTransaction.refresh()`, `VerificationResult`). Agora há a parte Swift do
+StoreKit (`userland/sdk/swift-objc/StoreKit/StoreKit.swift`: `VerificationResult`, `VerificationError`,
+`StoreKitError`, `AppTransaction`), ligada pelo `tools/build-swift-overlays-sdk.sh` no mesmo binário do framework que o
+`StoreKit.m`, como no macOS. O `tools/build.sh` usa esse binário como a fatia da arquitetura quando ele existe. Sem App
+Store no mOS, `AppTransaction.shared` e `refresh()` lançam `StoreKitError.unsupported`: nada aqui fabrica compra ou
+recibo.
+
+Na VM, numa sessão do Visitante (mesmo método da sonda SwiftUI, com o `.app` inteiro na imagem), o Postico abriu com a
+barra de menus (File, Edit, View, Navigate, Connection, Developer, Window, Help) e a janela "Servers". O app mostrou o
+próprio aviso de licença ("The license could not be verified… Postico will launch in Trial Mode"), e um clique em OK
+deixou a janela com o item "Untitled Server". Defeitos de desenho na mesma captura: o item da lista sai cortado ao meio,
+os três botões no pé da coluna esquerda se sobrepõem, e "App Store Version (…)" sai truncado. Não investiguei se essas
+partes são AppKit ou SwiftUI. Também não testei conectar a um servidor.
+
+Não testado: nada arm64 na VM. Os testes de host do CoreText (`tools/coretext_host.c`, `tools/ctrun_host.c`) não rodaram
+depois da mudança no `desc_weight`: só montam no Linux (o `objc_msg.S` é ELF), e o `tools/build.sh` não os chama.
+
+#### Nomes que só diferem pelo contexto de extensão (13 dez. 2026)
+
+A mesma declaração sai com dois nomes mangled conforme o módulo em que a extensão está. A Apple declara, por exemplo,
+`EnvironmentValues.dismiss` no módulo do tipo (`…EnvironmentValuesV7dismiss…`). O OpenSwiftUI declara numa extensão do
+outro módulo, que também tem o nome ABI `SwiftUI` (`…EnvironmentValuesVAAE7dismiss…`). O mesmo vale ao contrário.
+Sem um dos nomes, o app não carrega. Na build da época, 1.069 nomes do `.tbd` do SwiftUI/SwiftUICore do SDK faltavam
+só por um `AAE` (158 em que o nosso tem `AAE` e o SDK não, 911 o contrário).
+
+- `tools/swiftui-apelidos.py <SwiftUI> [MacOSX.sdk]` gera `userland/sdk/swift-objc/SwiftUI/apelidos-sdk.txt`. Só entram
+  pares em que um nome do `.tbd` que nos falta fica igual a um export nosso ao tirar ou pôr um `AAE`. O arquivo guarda só
+  nomes do `.tbd`.
+- `tools/macho-alias.py <dylib> <pares>` acrescenta os apelidos na export trie (LC_DYLD_INFO ou LC_DYLD_EXPORTS_TRIE),
+  apontando para o mesmo endereço. É a trie que o dyld e o `trie_find` do `kernel/compat/macho.c` leem. O linker do zig
+  0.17.1 não tem `-alias_list` e resolve `N_INDR` errado, por isso o passo é pós-link.
+- O `tools/build-swiftui-objc.py` aplica a lista no fim do link do SwiftUI.framework.
+
+Medido no host com `dyld_info -exports`: 1.073 apelidos na trie (43.577 exports). Cobertura do `.tbd` do SDK:
+SwiftUI 4.396/21.332 e SwiftUICore 24.293/60.223 (o `.tbd` do SwiftUICore conta 60.223 nomes `_$s` nesta leitura). Nomes
+do SwiftUI que faltam aos apps: Usage for Claude 98 → 85, Tailscale 100 → 82.
+
+Na mesma rodada:
+
+- `ScrollViewReader`/`ScrollViewProxy` (`SwiftUI/UI/MOSScrollReader.swift`) com o layout `@frozen` do
+  `.swiftinterface`. O `.id(...)` mede o quadro da view (patch do `IDView` em `CORE_PATCHES` mais
+  `SwiftUI/Core/MOSIDFrames.swift`), e o `scrollTo` rola o menor `ScrollView` do mOS que contém esse quadro. Diferente
+  da Apple: os ids de `ForEach` sem `.id` não entram, e a busca vale para a janela inteira.
+- `menuIndicator(_:)` e `EnvironmentValues.menuIndicatorVisibility`: o `Menu` do mOS tira a seta com `.hidden`.
+- O offset do `ScrollView` passou a ser `@Published` num `ObservableObject` lido por uma view filha. Antes a roda e o
+  `scrollTo` mudavam uma classe que o grafo não via.
+
+Na VM (QEMU/TCG, sessão do Visitante): o `Menu` com `.menuIndicator(.hidden)` sai sem a seta, e o outro sai com ela. O
+`scrollTo(30, anchor: .top)` achou 40 quadros e levou o offset do slot a 596 (conteúdo 796, viewport 200), medido por
+log. A tela não chegou a mostrar a rolagem, por causa do defeito abaixo.
+
+**Defeito aberto: atualização assíncrona de uma janela com muitas views derruba o app.** Basta mudar um `@Published` fora
+de uma ação de view (por exemplo, num `DispatchQueue.main.asyncAfter`) com duas colunas de 20 `Text` em `ForEach` lado
+a lado. O app aborta com `malloc: *** error for object …: pointer being freed was not allocated`. A roda do mouse num
+`ScrollView` de 40 linhas também derruba, e às vezes a mensagem é `precondition failure: accessing attribute in a
+different namespace`.
+
+Com um backtrace temporário no `free` do libSystem, só na build de rascunho, apareceram os quadros abaixo. Esse
+backtrace não foi para o repo.
+
+- O objeto liberado duas vezes é um `Swift._ContiguousArrayStorage<SwiftUI.DisplayList.Item>`.
+- A pilha passa por `ShapeStyledDisplayList.updateValue` → `StatefulRule.value.setter` → `IAG::Graph::value_set_internal`
+  (Compute, `Graph.cpp:1639`, o `assignWithCopy` do valor antigo).
+
+Não depende das mudanças desta rodada: o caso mínimo não usa `.id`, `ScrollView` nem `Menu`. Casos que não derrubam,
+medidos:
+
+- mudança assíncrona de `@State` ou de `@Published` em views pequenas;
+- um par de colunas com 3 `Text`;
+- uma coluna só com 20.
+
+Uma hipótese medida e descartada: a região de dados do AttributeGraph não cresce nesse caso (nenhuma chamada a
+`vm_remap`). A suspeita seguinte é a comparação de valores do Compute (`Comparison/Compare.cpp`, projeção de enum no
+lugar). Não confirmei.
+
+Autoteste da VM com este SwiftUI (QEMU/TCG, `--smp 4`). Na primeira rodada o `swiftrtteste` parou no caso "fila
+concorrente, grupo e fila serial": nenhuma linha por mais de 20 min, apesar do `wait` de 10 s. A segunda rodada passou:
+`swiftrt: APROVADO` e `swiftui: APROVADO` (App.init, onAppear, contagem 2). A linha final `teste: TODOS OS TESTES OK`
+não foi conferida nessa rodada. O travamento do Dispatch ficou registrado como intermitente, sem causa achada.
 
 ### E. Electron/Chromium: a superfície Darwin inteira
 

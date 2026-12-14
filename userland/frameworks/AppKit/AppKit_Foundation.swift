@@ -209,10 +209,30 @@ open class NSCollectionViewDiffableDataSource<SectionIdentifierType: Hashable, I
     open func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt nsIndexPath: NSIndexPath) -> NSCollectionViewItem {
         var idx: [Int] = []
         for p in 0..<Int(nsIndexPath.length) { idx.append(Int(nsIndexPath.index(atPosition: p))) }
-        let indexPath = IndexPath(indexes: idx)
+        return self.collectionView(collectionView, itemForRepresentedObjectAt: IndexPath(indexes: idx))
+    }
+
+    // As mesmas duas com os tipos Swift (IndexPath, String), como o AppKit da Apple as declara: as de cima, do protocolo
+    // ObjC, passam por elas.
+    open func collectionView(_ collectionView: NSCollectionView, itemForRepresentedObjectAt indexPath: IndexPath) -> NSCollectionViewItem {
         guard let id = itemIdentifier(for: indexPath), let item = _provider(collectionView, indexPath, id) else {
             fatalError("NSCollectionViewDiffableDataSource: o itemProvider não devolveu item para \(indexPath)")
         }
         return item
+    }
+    open func collectionView(_ collectionView: NSCollectionView, viewForSupplementaryElementOfKind kind: String, at indexPath: IndexPath) -> NSView {
+        guard let provider = supplementaryViewProvider, let v = provider(collectionView, kind, indexPath) else {
+            fatalError("NSCollectionViewDiffableDataSource: sem supplementaryViewProvider para \(kind)")
+        }
+        return v
+    }
+
+    /// Resumo do snapshot atual: seções e quantos itens cada uma tem.
+    public func description() -> String {
+        var parts: [String] = []
+        for (i, s) in _snapshot._sections.enumerated() {
+            parts.append("\(s): \(i < _snapshot._items.count ? _snapshot._items[i].count : 0) itens")
+        }
+        return "<NSCollectionViewDiffableDataSource: \(_snapshot._sections.count) seções [\(parts.joined(separator: ", "))]>"
     }
 }

@@ -26,6 +26,7 @@ void *mos_on_action(void *control, void (*fn)(void *), void *ctx);
 void *mos_on_text(void *field, void (*fn)(void *, const char *), void *ctx);
 void mos_request_render(void);
 void *mos_main_window(void);
+void mos_set_window_title(const char *title);
 void mos_run_app(const char *title, double w, double h, void (*render)(void *, void *, double, double), void *ctx);
 void mos_log(const char *s);
 /* delegate do @NSApplicationDelegateAdaptor: o delegate interno do mos_run_app repassa a ele o que não trata */
@@ -67,6 +68,8 @@ void mos_draw_rect(double x, double y, double w, double h, double radius, double
 void mos_draw_ellipse(double x, double y, double w, double h, double r, double g, double b, double a, int fill, double lw);
 void mos_draw_path(const double *xy, int n, int closed, double r, double g, double b, double a, int fill, double lw);
 void mos_draw_text(const char *s, double x, double y, double size, int weight, double r, double g, double b, double a);
+/* RGBA de uma cor da plataforma (NSColor/CGColor do mOS) em out[4]; 0 se o objeto não é cor */
+int mos_color_rgba(const void *c, double *out);
 /* timer repetitivo */
 void *mos_timer(double interval, void (*fn)(void *), void *ctx);
 void mos_timer_stop(void *timer);void mos_canvas_input(void *view, void (*mouse)(void *ctx, double x, double y), void (*key)(void *ctx, int ch));

@@ -167,8 +167,8 @@ extension NSViewController {
 
 extension NSView {
     /// Uma região de layout da view: a área segura ou as margens, com adaptação aos cantos arredondados da janela.
-    public struct LayoutRegion: Sendable {
-        public enum AdaptivityAxis: Sendable {
+    public struct LayoutRegion: Hashable, Equatable, Sendable {
+        public enum AdaptivityAxis: Equatable, Sendable {
             case horizontal
             case vertical
         }
@@ -194,6 +194,27 @@ extension NSView {
         case nil: break
         }
         return e
+    }
+
+    /// A região como objeto NSViewLayoutRegion do libSystem (eixo: nenhum 0, horizontal 1, vertical 2).
+    internal static func _akRegion(_ region: LayoutRegion) -> NSViewLayoutRegion {
+        let axis: Int
+        switch region._cornerAdaptation {
+        case .horizontal?: axis = 1
+        case .vertical?: axis = 2
+        case nil: axis = 0
+        }
+        return region._margins ? NSViewLayoutRegion.__mosMargins(axis: axis) : NSViewLayoutRegion.__mosSafeArea(axis: axis)
+    }
+
+    /// A guia de layout que acompanha a região (layoutGuideForLayoutRegion:, appkit_sdk_objs.c).
+    public func layoutGuide(for region: LayoutRegion) -> NSLayoutGuide {
+        __mosLayoutGuide(region: NSView._akRegion(region))
+    }
+
+    /// O retângulo da região no sistema de coordenadas da view (rectForLayoutRegion:).
+    public func rect(for region: LayoutRegion) -> CGRect {
+        __mosRect(region: NSView._akRegion(region))
     }
 }
 
@@ -313,6 +334,7 @@ extension AttributeScopes {
 }
 
 extension AttributeDynamicLookup {
+    @_disfavoredOverload
     public subscript<T: AttributedStringKey>(dynamicMember keyPath: KeyPath<AttributeScopes.AppKitAttributes, T>) -> T {
         self[T.self]
     }
@@ -324,7 +346,7 @@ extension AttributeDynamicLookup {
 /// de cabeçalho por seção quando há sectionHeaderViewProvider).
 open class NSTableViewDiffableDataSource<SectionIdentifierType: Hashable, ItemIdentifierType: Hashable>: NSObject, NSTableViewDataSource {
     public typealias CellProvider = (NSTableView, NSTableColumn, Int, ItemIdentifierType) -> NSView
-    public typealias RowProvider = (NSTableView, Int, ItemIdentifierType) -> NSTableRowView
+    public typealias RowProvider = (NSTableView, Int, AnyHashable) -> NSTableRowView
     public typealias SectionHeaderViewProvider = (NSTableView, Int, SectionIdentifierType) -> NSView
 
     internal weak var _tableView: NSTableView?
@@ -332,6 +354,9 @@ open class NSTableViewDiffableDataSource<SectionIdentifierType: Hashable, ItemId
     internal var _snapshot = NSDiffableDataSourceSnapshot<SectionIdentifierType, ItemIdentifierType>()
 
     open var rowViewProvider: RowProvider?
+    /// A animação das linhas que mudam num apply (no macOS o padrão é .effectFade). A tabela do mOS recarrega sem
+    /// animar, então o valor é guardado e devolvido.
+    open var defaultRowAnimation: NSTableView.AnimationOptions = .effectFade
     open var sectionHeaderViewProvider: SectionHeaderViewProvider?
 
     public init(tableView: NSTableView, cellProvider: @escaping CellProvider) {
