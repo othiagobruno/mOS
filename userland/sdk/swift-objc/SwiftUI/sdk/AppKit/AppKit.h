@@ -139,6 +139,13 @@ typedef NS_ENUM(NSInteger, NSPopoverBehavior) {
 - (void)close;
 @end
 
+/* NSMenu do libSystem (appkit.c): a base do NSHostingMenu */
+@interface NSMenu : NSObject <NSCopying>
+- (instancetype)initWithTitle:(NSString *)title NS_DESIGNATED_INITIALIZER;
+- (instancetype)initWithCoder:(NSCoder *)coder NS_DESIGNATED_INITIALIZER;
+@property (copy) NSString *title;
+@end
+
 @class NSApplication;
 /* NSApplication do libSystem (appkit.c); o SwiftUI só usa o delegate (@NSApplicationDelegateAdaptor) */
 @protocol NSApplicationDelegate <NSObject>
