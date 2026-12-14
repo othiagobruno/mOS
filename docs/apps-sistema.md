@@ -105,8 +105,11 @@ Senhas no Horizonte, na mesma VM, com uma página de login servida pelo host (`h
 formulário mostra a barra "Salvar a senha…", "Salvar Senha" grava no cofre (o app Senhas lista 10.0.2.2 · maria) e, ao
 voltar à página, focar o campo preenche usuário e senha. Esse preenchimento falhava antes: a marca "já preenchido" era o
 ponteiro do documento, e o documento novo reaproveitava o mesmo endereço; agora é um campo da aba, zerado a cada
-documento. Photo Booth abre na VM e mostra "Nenhuma câmera conectada" (o QEMU não tem câmera USB); a captura pela câmera
-não foi vista na VM: o QEMU 11.1.3 do Mac não tem dispositivo de câmera USB (`-device help` não lista nenhum). O
+documento. Photo Booth: o QEMU 11.1.3 do Mac não tem dispositivo de câmera USB (`-device help` não lista nenhum), então a imagem
+do harness ganhou uma câmera de teste no `kernel/dev/uvc.c` (só com a marca `com.mos.teste.mosctl`, 640x480 YUY2 com
+barras de cor e um quadrado que anda, atrás das câmeras reais na API `uvc_k_*`). Com ela, na VM: a imagem ao vivo aparece
+espelhada, o obturador tira a foto e ela entra na tira (que é lida da pasta depois de gravar o PNG). Uma webcam USB real
+não foi testada. O
 caminho depois do quadro (YUY2/NV12/MJPEG → RGB espelhado, os nove efeitos, MJPEG conferido com o `djpeg`) passa no
 `photobooth_host` (82 verificações, macOS).
 O leitor de PDF segue no `tools/pdf_host.py`; o interpretador de páginas do `pdfview.c` não tem teste de host.

@@ -17,6 +17,7 @@
 #include "syscall.h"
 #include "uvc_core.h"
 #include "../include/uvc_k.h"
+#include "vfs.h"
 
 #define MAX_CAMS 4
 enum { VS_PROBE_CONTROL = 1, VS_COMMIT_CONTROL = 2 };
@@ -371,12 +372,50 @@ void uvc_proc_exit(int pid) {
  * O dono é UVC_K_OWNER (nenhum pid de processo): um processo não fecha nem lê a câmera aberta por um app do
  * kernel, e vice-versa. O identificador devolvido pelo open é a vaga da câmera, estável até o close (a lista por
  * índice muda quando uma câmera sai). */
-int uvc_k_count(void) {
+
+/* Câmera de teste: só na imagem do harness (a mesma marca que liga o kernel/ui/mosctl.c), para a VM, que não tem
+ * webcam, exercitar o caminho inteiro dos apps (abrir, ler quadros, tirar a foto). Vem depois das câmeras reais,
+ * 640x480 YUY2 a ~15 quadros/s: barras de cor e um quadrado branco que anda. O identificador dela é VCAM_HD. */
+#define VCAM_HD MAX_CAMS
+#define VCAM_W 640
+#define VCAM_H 480
+static struct { bool open; u64 last; u32 n; } vcam;
+static bool vcam_on(void) { return vfs_lookup("/Sistema/Biblioteca/Preferencias/com.mos.teste.mosctl") != NULL; }
+static int real_count(void) {
     int n = 0;
     for (int j = 0; j < MAX_CAMS; j++) if (cams[j].used && !cams[j].gone) n++;
     return n;
 }
+static void vcam_mode(gui_camera_mode_t *m) {
+    m->fourcc = UVC_FOURCC_YUY2; m->width = VCAM_W; m->height = VCAM_H;
+    m->min_interval = m->max_interval = m->def_interval = 666666;
+    m->max_size = VCAM_W * VCAM_H * 2;
+}
+static void vcam_frame(u8 *p, u32 n) {
+    static const u8 bars[8][3] = {   /* Y, U, V: branco, amarelo, ciano, verde, magenta, vermelho, azul, preto */
+        {235, 128, 128}, {210, 16, 146}, {170, 166, 16}, {145, 54, 34}, {106, 202, 222}, {81, 90, 240}, {41, 240, 110}, {16, 128, 128}};
+    int qx = (int)(n * 8 % (VCAM_W - 80)), qy = VCAM_H / 2 - 40;
+    for (int y = 0; y < VCAM_H; y++)
+        for (int x = 0; x < VCAM_W; x += 2) {
+            const u8 *b = bars[x * 8 / VCAM_W];
+            u8 Y = b[0], U = b[1], V = b[2];
+            if (x >= qx && x < qx + 80 && y >= qy && y < qy + 80) { Y = 235; U = V = 128; }
+            u8 *o = p + ((usize)y * VCAM_W + x) * 2;
+            o[0] = Y; o[1] = U; o[2] = Y; o[3] = V;
+        }
+}
+
+int uvc_k_count(void) { return real_count() + (vcam_on() ? 1 : 0); }
 bool uvc_k_info(int idx, gui_camera_info_t *out) {
+    if (out && idx >= 0 && idx == real_count() && vcam_on()) {
+        memset(out, 0, sizeof *out);
+        snprintf(out->name, sizeof out->name, "Câmera de Teste (harness)");
+        snprintf(out->path, sizeof out->path, "teste");
+        out->nmode = 1;
+        vcam_mode(&out->mode[0]);
+        if (vcam.open) { out->open_pid = UVC_K_OWNER; out->cur = out->mode[0]; out->cur_interval = 666666; out->frames = vcam.n; }
+        return true;
+    }
     cam_t *c = idx >= 0 ? cam_at((u64)idx) : NULL;
     if (!c || !out) return false;
     memset(out, 0, sizeof *out);
@@ -384,6 +423,11 @@ bool uvc_k_info(int idx, gui_camera_info_t *out) {
     return true;
 }
 int uvc_k_open(int idx, u32 w, u32 h, u32 fourcc) {
+    if (idx >= 0 && idx == real_count() && vcam_on()) {
+        if (vcam.open) return -MOS_EBUSY;
+        vcam.open = true; vcam.last = 0; vcam.n = 0;
+        return VCAM_HD;
+    }
     cam_t *c = idx >= 0 ? cam_at((u64)idx) : NULL;
     if (!c) return -MOS_ENXIO;
     int r = cam_open(c, UVC_K_OWNER, w, h, fourcc, 0);
@@ -393,8 +437,22 @@ static cam_t *k_cam(int hd) {
     if (hd < 0 || hd >= MAX_CAMS || !cams[hd].used || cams[hd].open_pid != UVC_K_OWNER) return NULL;
     return &cams[hd];
 }
-bool uvc_k_alive(int hd) { cam_t *c = k_cam(hd); return c && !c->gone; }
+bool uvc_k_alive(int hd) {
+    if (hd == VCAM_HD) return vcam.open;
+    cam_t *c = k_cam(hd); return c && !c->gone; }
 int uvc_k_read(int hd, u8 *buf, u32 cap, u32 *fourcc_out, u32 *w_out, u32 *h_out) {
+    if (hd == VCAM_HD) {
+        if (!vcam.open) return -MOS_EBADF;
+        u64 t = timer_ticks();
+        if (vcam.last && t - vcam.last < 66) return 0;
+        if (cap < VCAM_W * VCAM_H * 2) return -MOS_ENOSPC;
+        vcam.last = t;
+        vcam_frame(buf, vcam.n++);
+        if (fourcc_out) *fourcc_out = UVC_FOURCC_YUY2;
+        if (w_out) *w_out = VCAM_W;
+        if (h_out) *h_out = VCAM_H;
+        return VCAM_W * VCAM_H * 2;
+    }
     cam_t *c = k_cam(hd);
     if (!c) return -MOS_EBADF;
     if (c->gone) return -MOS_ENXIO;
@@ -412,7 +470,11 @@ int uvc_k_read(int hd, u8 *buf, u32 cap, u32 *fourcc_out, u32 *w_out, u32 *h_out
     if (h_out) *h_out = c->frm ? c->frm->height : 0;
     return (int)n;
 }
-u32 uvc_k_frame_cap(int hd) { cam_t *c = k_cam(hd); return c ? c->cap : 0; }
-void uvc_k_close(int hd) { cam_t *c = k_cam(hd); if (c) cam_close(c); }
+u32 uvc_k_frame_cap(int hd) {
+    if (hd == VCAM_HD) return vcam.open ? VCAM_W * VCAM_H * 2 : 0;
+    cam_t *c = k_cam(hd); return c ? c->cap : 0; }
+void uvc_k_close(int hd) {
+    if (hd == VCAM_HD) { vcam.open = false; return; }
+    cam_t *c = k_cam(hd); if (c) cam_close(c); }
 
 const usb_driver_t usb_uvc_driver = { "uvc", uvc_probe_iface, uvc_start, uvc_detach, NULL };
