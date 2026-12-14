@@ -699,6 +699,14 @@ cc -std=gnu11 -O1 -w -fno-builtin -I"$ROOT/userland/libsystem/kshim" -I"$ROOT/us
     -c "$ROOT/userland/libsystem/avaudio_layout.c" -o "$OUT/avaudio_layout_t.o"
 cc -O1 -w -DMOS_HOST_TEST -o "$OUT/avaudio_layout_test" "$ROOT/tools/avaudio_layout_test.c" "$OUT/avaudio_layout_t.o" "$ROOT/userland/libsystem/audio_layout.c"
 "$OUT/avaudio_layout_test"
+echo "==> AVFoundation: rampas do AVAudioMixInputParameters e CMTimeAdd (teste de host contra o AVFoundation do macOS)"
+if [ "$(uname)" = Darwin ]; then
+    clang -fobjc-arc -O1 -w -I"$ROOT/userland/libsystem" -o "$OUT/avaudiomix_test" "$ROOT/tools/avaudiomix_test.m" \
+        "$ROOT/userland/libsystem/avaudiomix_core.c" "$ROOT/userland/libsystem/cmtime.c" -framework AVFoundation -framework CoreMedia -framework Foundation
+    "$OUT/avaudiomix_test" "$OUT"
+else
+    echo "avaudiomix_test: pulado (o oráculo é o AVFoundation do macOS)"
+fi
 ht "$MOS_TOOLS/accelerate_corpus_test.sh" ht_bash "$OUT/accelerate-corpus-test"
 echo "==> Accelerate do corpus (2 apps): vImage de rotação/composição/convolução, CVPixelBuffer e FFT complexa (teste de host)"
 ht "$MOS_TOOLS/accelerate_corpus2_test.sh" ht_bash "$OUT/accelerate-corpus2-test"

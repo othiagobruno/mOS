@@ -23,5 +23,5 @@ void amx_free(amx_list_t *l);
 /* curva de volume no tempo t (segundos), sem a suavização dos saltos */
 double amx_volume_at(const amx_list_t *l, double t);
 /* ganho de n quadros a partir de t0 (segundos), com a suavização dos saltos (estado em st, zerado no começo) */
-typedef struct { double off, prev; int seg, started; } amx_render_t;
+typedef struct { double y; int started; } amx_render_t;
 void amx_gains(const amx_list_t *l, amx_render_t *st, double t0, double rate, unsigned n, float *out);

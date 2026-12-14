@@ -53,9 +53,7 @@ extern cx_class_t NSConstantString_c __asm__("__CFConstantStringClassReference")
     X(NWEndpoint, "NSObject") X(NWHostEndpoint, "NWEndpoint") X(NWTCPConnection, "NSObject") X(NWUDPSession, "NSObject") \
     X(NWPath, "NSObject") \
     /* AVFoundation e AVFAudio */ \
-    X(AVAudioMix, "NSObject") X(AVMutableAudioMix, "AVAudioMix") X(AVAudioMixInputParameters, "NSObject") \
-    X(AVMutableAudioMixInputParameters, "AVAudioMixInputParameters") \
-    X(AVAssetReaderAudioMixOutput, "AVAssetReaderOutput") X(AVAssetReaderVideoCompositionOutput, "AVAssetReaderOutput") \
+    X(AVAssetReaderVideoCompositionOutput, "AVAssetReaderOutput") \
     X(AVPlayerItemLegibleOutput, "AVPlayerItemOutput") X(AVPlayerItemMetadataOutput, "AVPlayerItemOutput") \
     X(AVMetadataGroup, "NSObject") X(AVTimedMetadataGroup, "AVMetadataGroup") X(AVMutableTimedMetadataGroup, "AVTimedMetadataGroup") \
     X(AVPlayerLooper, "NSObject") X(AVAssetWriterInputMetadataAdaptor, "NSObject") \
@@ -233,8 +231,6 @@ void cx_corpus_classes_init(void) {
     cx_add_method(&ICDeviceBrowser_c, "devices", (void *)empty_arr);
     cx_add_method(&ICDeviceBrowser_c, "isBrowsing", (void *)no_m);
     cx_add_method(&ICDeviceBrowser_c, "isSuspended", (void *)no_m);
-    cx_add_method(&AVMutableAudioMix_c, "inputParameters", (void *)empty_arr);
-    cx_add_method(&AVAudioMix_c, "inputParameters", (void *)empty_arr);
     cx_add_method(&MLArrayBatchProvider_c, "count", (void *)vpn_status);
     /* classes_sdk_tab.c: as classes públicas do SDK da cauda dos frameworks pequenos (algumas herdam das daqui) */
     { extern void cx_sdk_tab_classes_init(void); cx_sdk_tab_classes_init(); }

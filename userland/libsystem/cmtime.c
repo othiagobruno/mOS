@@ -145,23 +145,30 @@ cm_time_t CMTimeAdd(cm_time_t a, cm_time_t b) {
     if (a.timescale == b.timescale) {
         i64 v;
         if (!add_ok(a.value, b.value, &v)) return T_BAD;
-        return num_bin(v, a.timescale, a.epoch, 0);
+        return num_bin(v, a.timescale, a.epoch, (a.flags | b.flags) & CMT_ROUNDED);
     }
+    /* escalas diferentes: o resultado fica no mínimo múltiplo comum, sem reduzir (medido no CoreMedia do macOS 27.2:
+     * 1736/600 + 1/1 = 2336/600, 1/4 + 1/6 = 5/12); acima de kCMTimeMaxTimescale, em 1/1000000000, arredondado */
+    /* zero não muda a escala do outro: 0/2 + 1/1 = 1/1, 0/3 + 0/2 = 0/2; o bit de arredondado passa adiante */
+    u32 rnd = (a.flags | b.flags) & CMT_ROUNDED;
+    if (a.value == 0) return num_bin(b.value, b.timescale, a.epoch, rnd);
+    if (b.value == 0) return num_bin(a.value, a.timescale, a.epoch, rnd);
     i64 av, bv, sum;
-    i32 sc;
-    __int128 scale = (__int128)a.timescale * b.timescale;
-    if (scale > 2147483647) return T_BAD;
-    if (!mul_ok(a.value, b.timescale, &av) || !mul_ok(b.value, a.timescale, &bv) || !add_ok(av, bv, &sum)) return T_BAD;
-    sc = (i32)scale;
-    i32 g = gcd_i((i32)(sum < 0 ? -sum : sum) > 0 ? 1 : 1, sc); /* reduzido abaixo */
-    (void)g;
-    /* reduz valor/escala por um divisor comum da escala e do valor, se couber */
-    i64 avs = sum < 0 ? -sum : sum;
-    i32 gs = gcd_i(sc, (i32)(avs > 2147483647 ? 1 : (i32)avs));
-    if (gs > 1 && avs <= 2147483647) { sum /= gs; sc /= gs; }
-    return num_bin(sum, sc, a.epoch, 0);
+    i64 l = (i64)(a.timescale / gcd_i(a.timescale, b.timescale)) * b.timescale;
+    if (l <= 2147483647) {
+        i32 sc = (i32)l;
+        if (!mul_ok(a.value, sc / a.timescale, &av) || !mul_ok(b.value, sc / b.timescale, &bv) || !add_ok(av, bv, &sum)) return T_BAD;
+        return num_bin(sum, sc, a.epoch, rnd);
+    }
+    cm_time_t ca = CMTimeConvertScale(a, 1000000000, 1), cb = CMTimeConvertScale(b, 1000000000, 1);
+    if (!is_num(ca) || !is_num(cb) || !add_ok(ca.value, cb.value, &sum)) return T_BAD;
+    return num_bin(sum, 1000000000, a.epoch, (a.flags | b.flags | ca.flags | cb.flags) & CMT_ROUNDED);
 }
 cm_time_t CMTimeSubtract(cm_time_t a, cm_time_t b) {
+    if (is_num(a) && is_num(b) && b.value == 0 && a.epoch == b.epoch) {   /* a - 0 = a, na escala de a */
+        a.flags |= b.flags & CMT_ROUNDED;
+        return a;
+    }
     if (is_num(b) && b.value == I64_MIN) return T_BAD;
     if (is_num(b)) b.value = -b.value;
     else if (is_pos(b)) b = kCMTimeNegativeInfinity;

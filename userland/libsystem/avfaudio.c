@@ -1466,9 +1466,16 @@ typedef struct {
     void *vfd;                  /* CMVideoFormatDescription das amostras comprimidas */
     int a_done, v_done;
 } avrd_t;
-typedef struct { cx_class_t *isa; id track; int media; u32 fmt; int decoded; } avrdo_t;
+#include "avaudiomix_core.h"
+/* mix: AVAssetReaderAudioMixOutput (tracks, settings, audioMix guardado como cópia, algoritmo de pitch; rs é o estado do
+ * ganho da mistura durante a leitura) */
+typedef struct { cx_class_t *isa; id track; int media; u32 fmt; int decoded; int mix; id tracks, settings, amix, algo; amx_render_t rs; } avrdo_t;
 cx_class_t AVAssetReader_c __asm__("OBJC_CLASS_$_AVAssetReader"), AVAssetReader_m __asm__("OBJC_METACLASS_$_AVAssetReader");
 cx_class_t AVAssetReaderTrackOutput_c __asm__("OBJC_CLASS_$_AVAssetReaderTrackOutput"), AVAssetReaderTrackOutput_m __asm__("OBJC_METACLASS_$_AVAssetReaderTrackOutput");
+cx_class_t AVAssetReaderAudioMixOutput_c __asm__("OBJC_CLASS_$_AVAssetReaderAudioMixOutput"),
+    AVAssetReaderAudioMixOutput_m __asm__("OBJC_METACLASS_$_AVAssetReaderAudioMixOutput");
+int cx_avmix_gains(id mix, i32 tid, amx_render_t *st, double t0, double rate, unsigned n, float *out);
+id cx_avmix_snapshot(id mix);
 #define ARD(o) ((avrd_t *)(o))
 #define ARO(o) ((avrdo_t *)(o))
 static int media_code(id m) {
@@ -1528,6 +1535,7 @@ static BOOL reader_start(id s, SEL c) {
         void *d = AST(r->asset)->dec;
         r->rate = cx_audio_rate(d);
         r->at = 0;
+        memset(&ARO(r->output)->rs, 0, sizeof ARO(r->output)->rs);
     }
     if (r->voutput) {
         int e = 0;
@@ -1567,6 +1575,15 @@ static id reader_copy(id s, SEL c) {
         free(inter); free(st); free(pcm);
         reader_fail(r, -11821, "A amostra de áudio não pôde ser montada.");
         return 0;
+    }
+    avrdo_t *mo = r->output ? ARO(r->output) : 0;
+    if (mo && mo->mix && mo->amix) {   /* AVAssetReaderAudioMixOutput: ganho da mistura, quadro a quadro */
+        float *g = malloc((size_t)got * sizeof(float));
+        id t0 = mo->tracks && MSG0(u64, mo->tracks, "count") ? MSG(id, mo->tracks, "objectAtIndex:", (u64)0) : 0;
+        double rate = r->rate > 0 ? r->rate : 48000;
+        if (g && t0 && cx_avmix_gains(mo->amix, MSG0(i32, t0, "trackID"), &mo->rs, (double)r->at / rate, rate, got, g))
+            for (u32 i = 0; i < got; i++) { inter[i * 2] *= g[i]; inter[i * 2 + 1] *= g[i]; }
+        free(g);
     }
     for (u32 i = 0; i < got; i++) {
         float a = inter[i * 2], b = inter[i * 2 + 1];
@@ -1699,6 +1716,57 @@ static id rout_with(id k, SEL c, id track, id settings) {
     return objc_autorelease(rout_init(cx_alloc_instance(&AVAssetReaderTrackOutput_c), c, track, settings));
 }
 static id rout_track(id s, SEL c) { (void)c; return ARO(s)->track; }
+/* AVAssetReaderAudioMixOutput: as faixas de áudio somadas, com a AVAudioMix aplicada. O mOS decodifica uma faixa de áudio
+ * por arquivo: a saída lê essa faixa, com o ganho da mistura para o trackID da primeira faixa pedida. Como a
+ * AVAssetReaderTrackOutput daqui, sai PCM 16 bits estéreo na taxa do arquivo (as audioSettings são guardadas, não
+ * convertidas). Medido no macOS 27.2: nenhuma faixa ou formato comprimido nas settings lançam exceção; audioMix nil;
+ * audioTimePitchAlgorithm Spectral; alwaysCopiesSampleData SIM; supportsRandomAccess NÃO. */
+extern id AVAudioTimePitchAlgorithmSpectral;
+static void mixo_raise(const char *why) {
+    id e = MSG(id, cls("NSException"), "exceptionWithName:reason:userInfo:", cx_str("NSInvalidArgumentException"), cx_str(why), (id)0);
+    MSG0(void, e, "raise");
+}
+static id mixo_init(id s, SEL c, id tracks, id settings) {
+    (void)c;
+    if (!tracks || MSG0(u64, tracks, "count") < 1) {
+        objc_release(s);
+        mixo_raise("*** -[AVAssetReaderAudioMixOutput initWithAudioTracks:audioSettings:] invalid parameter not satisfying: [audioTracks count] >= 1");
+        return 0;
+    }
+    id fmt = dget(settings, "AVFormatIDKey");
+    if (fmt && (u32)MSG0(i64, fmt, "longLongValue") != FCC('l', 'p', 'c', 'm')) {
+        objc_release(s);
+        mixo_raise("*** -[AVAssetReaderAudioMixOutput initWithAudioTracks:audioSettings:] AVAssetReaderOutput does not currently support compressed output");
+        return 0;
+    }
+    avrdo_t *o = ARO(s);
+    o->mix = 1;
+    o->media = 1;
+    o->tracks = MSG0(id, tracks, "copy");
+    setobj(&o->track, MSG(id, tracks, "objectAtIndex:", (u64)0));
+    if (settings) o->settings = MSG0(id, settings, "copy");
+    setobj(&o->algo, AVAudioTimePitchAlgorithmSpectral);
+    return s;
+}
+static id mixo_with(id k, SEL c, id tracks, id settings) {
+    (void)k;
+    return objc_autorelease(mixo_init(cx_alloc_instance(&AVAssetReaderAudioMixOutput_c), c, tracks, settings));
+}
+static id mixo_tracks(id s, SEL c) { (void)c; return ARO(s)->tracks; }
+static id mixo_settings(id s, SEL c) { (void)c; return ARO(s)->settings; }
+static id mixo_mix(id s, SEL c) { (void)c; return ARO(s)->amix; }
+static void mixo_set_mix(id s, SEL c, id m) {
+    (void)c;
+    id cp = m ? cx_avmix_snapshot(m) : 0;
+    if (ARO(s)->amix) objc_release(ARO(s)->amix);
+    ARO(s)->amix = cp;
+}
+static id mixo_algo(id s, SEL c) { (void)c; return ARO(s)->algo; }
+static void mixo_set_algo(id s, SEL c, id a) { (void)c; setobj(&ARO(s)->algo, a); }
+static id mixo_media(id s, SEL c) { (void)s; (void)c; return AVMediaTypeAudio; }
+static BOOL mixo_yes(id s, SEL c) { (void)s; (void)c; return YES; }
+static BOOL mixo_no(id s, SEL c) { (void)s; (void)c; return NO; }
+static void mixo_set_ignore(id s, SEL c, BOOL v) { (void)s; (void)c; (void)v; }
 static i64 asset_status_key(id s, SEL c, id key, id *err) {
     (void)c; (void)key;
     if (asset_ok(s)) return 2;   /* AVKeyValueStatusLoaded */
@@ -2388,6 +2456,19 @@ void cx_avfaudio_init(void) {
     M(AVAssetReaderTrackOutput, "initWithTrack:outputSettings:", rout_init);
     M(AVAssetReaderTrackOutput, "track", rout_track);
     M(AVAssetReaderTrackOutput, "copyNextSampleBuffer", output_copy);
+    { extern void cx_avaudiomix_init(void); cx_avaudiomix_init(); }   /* AVAudioMix e parâmetros: avaudiomix.c */
+    K(&AVAssetReaderAudioMixOutput_c, &AVAssetReaderAudioMixOutput_m, "AVAssetReaderAudioMixOutput", obj, sizeof(avrdo_t) - 8);
+    CM(AVAssetReaderAudioMixOutput, "assetReaderAudioMixOutputWithAudioTracks:audioSettings:", mixo_with);
+    M(AVAssetReaderAudioMixOutput, "initWithAudioTracks:audioSettings:", mixo_init);
+    M(AVAssetReaderAudioMixOutput, "audioTracks", mixo_tracks); M(AVAssetReaderAudioMixOutput, "audioSettings", mixo_settings);
+    M(AVAssetReaderAudioMixOutput, "audioMix", mixo_mix); M(AVAssetReaderAudioMixOutput, "setAudioMix:", mixo_set_mix);
+    M(AVAssetReaderAudioMixOutput, "audioTimePitchAlgorithm", mixo_algo);
+    M(AVAssetReaderAudioMixOutput, "setAudioTimePitchAlgorithm:", mixo_set_algo);
+    M(AVAssetReaderAudioMixOutput, "mediaType", mixo_media);
+    M(AVAssetReaderAudioMixOutput, "alwaysCopiesSampleData", mixo_yes);
+    M(AVAssetReaderAudioMixOutput, "setAlwaysCopiesSampleData:", mixo_set_ignore);
+    M(AVAssetReaderAudioMixOutput, "supportsRandomAccess", mixo_no);
+    M(AVAssetReaderAudioMixOutput, "copyNextSampleBuffer", output_copy);
     { extern void cx_avwriter_init(void); cx_avwriter_init(); }   /* AVAssetWriter: avwriter.c */
     { extern void cx_avexport_init(void); cx_avexport_init(); }   /* AVAssetExportSession: avexport_objc.c */
     { extern void cx_avmetadata_init(void); cx_avmetadata_init(); }   /* AVMetadataItem: avmetadata.c */

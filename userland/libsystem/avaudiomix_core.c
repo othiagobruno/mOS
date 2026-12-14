@@ -8,14 +8,17 @@
  *    a nova aberta cai dentro de uma rampa finita; uma aberta existente cai dentro da nova rampa finita; duas rampas
  *    finitas se cruzam (duração <= 0 não cruza nada). Uma aberta antes de outra entrada não conflita: ela termina onde a
  *    seguinte começa.
- *  - getVolumeRampForTime: percorre as entradas em ordem de início e devolve a primeira com t < início (como está
- *    guardada, a aberta com duração +infinito) ou com t < fim (a aberta com a duração até a entrada seguinte). Sem
- *    nenhuma, NÃO.
+ *  - getVolumeRampForTime: toma a última entrada com início <= t. Se t está antes do fim dela, devolve essa (a aberta
+ *    com a duração até a entrada seguinte, ou +infinito se é a última); senão devolve a seguinte como está guardada
+ *    (a aberta com +infinito); sem seguinte, NÃO. Antes da primeira entrada, devolve a primeira como está guardada.
  *  - A curva que a leitura aplica (AVAssetReaderAudioMixOutput): 1,0 antes da primeira entrada; dentro de uma rampa
  *    finita, a interpolação linear; depois dela, o volume final até a entrada seguinte; uma aberta vai em linha reta até
- *    o volume inicial da entrada seguinte (sem seguinte, fica no volume dela). Cada salto da curva é suavizado: a
- *    diferença cai 40 por segundo (um salto de 1,0 leva 25 ms). O macOS suaviza um ou dois quadros mais tarde e por
- *    blocos; a diferença medida fica abaixo de 0,005 de ganho.
+ *    o volume inicial da entrada seguinte (sem seguinte, fica no volume dela). O ganho aplicado anda atrás da curva no máximo 40 por
+ *    segundo (um salto de 1,0 leva 25 ms, uma rampa de 1,0 em 2 ms também). O macOS faz isso por blocos e um ou dois quadros mais tarde:
+ *    a diferença medida contra ele fica abaixo de 0,02 de ganho (tools/avaudiomix_test.m). Diverge mais quando o salto é
+ *    seguido de uma rampa íngreme ou no sentido contrário: 0 -> 1 em 5 ms partindo de 1,0 (o macOS desce só até 0,999, o
+ *    mOS até 0,83); 1,0 -> 0,5 subindo a 10/s e 0,2 -> 0,9 descendo a 20/s (o macOS muda de uma execução para outra: 0,02 a
+ *    0,13 de diferença).
  */
 #include "avaudiomix_core.h"
 
@@ -79,18 +82,26 @@ int amx_set_ramp(amx_list_t *l, float v0, float v1, amx_time_t start, amx_time_t
     return insert(l, &n);
 }
 int amx_get(const amx_list_t *l, amx_time_t t, float *v0, float *v1, amx_time_t *rs, amx_time_t *rd) {
-    if (!l || !numeric(t)) return 0;
-    for (int i = 0; i < l->n; i++) {
-        const amx_ramp_t *r = &l->r[i];
-        amx_time_t d = r->d;
-        int hit = cmp(t, r->s) < 0;
-        if (!hit) {
-            if (r->open) {
-                if (i + 1 >= l->n) hit = 1;
-                else if (cmp(t, l->r[i + 1].s) < 0) { hit = 1; d = CMTimeSubtract(l->r[i + 1].s, r->s); }
-            } else hit = cmp(t, CMTimeAdd(r->s, r->d)) < 0;
+    if (!l || !numeric(t) || !l->n) return 0;
+    int k = -1;
+    while (k + 1 < l->n && cmp(l->r[k + 1].s, t) <= 0) k++;
+    int i = k < 0 ? 0 : k;
+    amx_time_t d = l->r[i].d;
+    if (k >= 0) {
+        const amx_ramp_t *r = &l->r[k];
+        int in;
+        if (r->open) {
+            in = k + 1 >= l->n || cmp(t, l->r[k + 1].s) < 0;
+            if (in && k + 1 < l->n) d = CMTimeSubtract(l->r[k + 1].s, r->s);
+        } else in = cmp(t, CMTimeAdd(r->s, r->d)) < 0;
+        if (!in) {
+            if (k + 1 >= l->n) return 0;
+            i = k + 1;   /* entre duas entradas: a seguinte, como está guardada */
+            d = l->r[i].d;
         }
-        if (!hit) continue;
+    }
+    {
+        const amx_ramp_t *r = &l->r[i];
         if (v0) *v0 = r->v0;
         if (v1) *v1 = r->v1;
         if (rs) *rs = r->s;
@@ -150,16 +161,15 @@ double amx_volume_at(const amx_list_t *l, double t) {
     return vol_seg(l, seg_of(l, t), t);
 }
 void amx_gains(const amx_list_t *l, amx_render_t *st, double t0, double rate, unsigned n, float *out) {
-    double step = rate > 0 ? 40.0 / rate : 0;
+    double step = rate > 0 ? 40.0 / rate : 1;
     for (unsigned i = 0; i < n; i++) {
         double t = t0 + (rate > 0 ? i / rate : 0);
-        int k = l && l->n ? seg_of(l, t) : -1;
-        double tgt = l && l->n ? vol_seg(l, k, t) : 1.0;
-        if (!st->started) { st->started = 1; st->seg = k; st->prev = tgt; st->off = 0; }
-        if (k != st->seg) { st->off += st->prev - tgt; st->seg = k; }   /* salto no começo de uma entrada */
-        st->prev = tgt;
-        if (st->off > 0) { st->off -= step; if (st->off < 0) st->off = 0; }
-        else if (st->off < 0) { st->off += step; if (st->off > 0) st->off = 0; }
-        out[i] = (float)(tgt + st->off);
+        double tgt = amx_volume_at(l, t);
+        if (!st->started) { st->started = 1; st->y = tgt; }
+        double d = tgt - st->y;   /* o ganho anda no máximo 40 por segundo atrás da curva */
+        if (d > step) d = step;
+        if (d < -step) d = -step;
+        st->y += d;
+        out[i] = (float)st->y;
     }
 }
