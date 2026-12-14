@@ -1290,7 +1290,7 @@ static void line_band(lctx2_t *C) {
 
 static void finish_line(lctx2_t *C) {
     lay_t *L = C->L;
-    int above = 0, below = 0;
+    int above = 0, below = 0, tbmax = 0;
     {
         int lead = C->slh - (C->sasc + C->sdesc);
         above = C->sasc + lead / 2;
@@ -1303,7 +1303,8 @@ static void finish_line(lctx2_t *C) {
             int ah = a->h + (int)a->m[0] + (int)a->m[2];
             int up = ah, dn = 0;
             if (a->st->valign == VA_MIDDLE) { int xh = (int)(f->st ? f->st->size * 0.3f : 5); up = ah / 2 + xh; dn = ah - up; if (dn < 0) { dn = 0; } }
-            else if (a->st->valign == VA_TOP || a->st->valign == VA_TEXT_TOP) { up = MIN(ah, C->sasc); dn = ah - up; }
+            else if (a->st->valign == VA_TOP || a->st->valign == VA_BOTTOM) { tbmax = MAX(tbmax, ah); continue; }   /* depois, com a linha pronta */
+            else if (a->st->valign == VA_TEXT_TOP) { up = MIN(ah, C->sasc); dn = ah - up; }
             above = MAX(above, up);
             below = MAX(below, dn);
             continue;
@@ -1319,6 +1320,8 @@ static void finish_line(lctx2_t *C) {
         above = MAX(above, A + lead / 2 - shift);
         below = MAX(below, D + lead - lead / 2 + shift);
     }
+    /* top/bottom (CSS 2.1, 10.8): a linha cresce para baixo só o que faltar para caber a caixa */
+    if (tbmax > above + below) below += tbmax - (above + below);
     int lh = above + below;
     int base = C->y + above;
     /* alinhamento */
@@ -1336,6 +1339,7 @@ static void finish_line(lctx2_t *C) {
             int top = base - ah;
             if (a->st->valign == VA_MIDDLE) { int xh = (int)(f->st ? f->st->size * 0.3f : 5); top = base - (ah / 2 + xh); }
             else if (a->st->valign == VA_TOP || a->st->valign == VA_TEXT_TOP) top = C->y;
+            else if (a->st->valign == VA_BOTTOM) top = C->y + lh - ah;
             f->y = top;
             f->h = ah;
             f->base = base;
