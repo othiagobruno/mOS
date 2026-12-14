@@ -15,6 +15,11 @@ while [ $# -gt 0 ]; do
         *) echo "uso: tools/build.sh [--out DIR] [--jobs N]" >&2; exit 2 ;;
     esac
 done
+# binários e logs dos testes de host: numa pasta do próprio build, não no /tmp compartilhado (sessões diferentes
+# rodando o build ao mesmo tempo sobrescreviam os mesmos /tmp/<teste> umas das outras)
+mkdir -p "$OUT/host-tmp"
+HT_TMP=$(cd "$OUT/host-tmp" && pwd)   # absoluto: alguns testes rodam com outro diretório corrente
+
 mkdir -p "$OUT"
 cd "$ROOT"
 # testes de host que ligam símbolos weak indefinidos (viram NULL): o ld do Linux aceita, o do macOS precisa disto
@@ -33,203 +38,203 @@ ht() {
 ht_bash() { local sc=${@: -1}; local a=("${@:1:$#-1}"); ZIG="$ZIG" bash "$sc" "${a[@]}"; }
 HOSTWEAK=()
 [ "$(uname -s)" = Darwin ] && HOSTWEAK=(-Wl,-undefined,dynamic_lookup)
-gcc -O2 -Wall -Wextra -I kernel/include tools/cred_host.c kernel/proc/cred.c -o /tmp/cred_host
-/tmp/cred_host
+gcc -O2 -Wall -Wextra -I kernel/include tools/cred_host.c kernel/proc/cred.c -o $HT_TMP/cred_host
+$HT_TMP/cred_host
 gcc -O2 -Wall -Wextra -DMOS_HOST_TEST -I kernel/include -I tools tools/resto_host.c \
     kernel/proc/cred.c kernel/proc/fdshare.c kernel/proc/fileport.c kernel/mm/commpage.c kernel/mm/swap.c \
-    kernel/mm/vmcomp.c -o /tmp/resto_host
-/tmp/resto_host
+    kernel/mm/vmcomp.c -o $HT_TMP/resto_host
+$HT_TMP/resto_host
 # compressor de memória e swap comprimido (docs/nucleo-plano.md)
 gcc -O2 -Wall -Wextra -DMOS_HOST_TEST -I kernel/include -I tools tools/vmcomp_host.c kernel/mm/vmcomp.c kernel/mm/swap.c \
-    -o /tmp/vmcomp_host
+    -o $HT_TMP/vmcomp_host
 # filas de futex e prioridade do escalonador (docs/nucleo-plano.md)
-gcc -O2 -Wall -Wextra -DMOS_HOST_TEST -I kernel/include -I tools tools/futexq_host.c kernel/proc/futexq.c -o /tmp/futexq_host
-gcc -O2 -Wall -Wextra -I kernel/include tools/vmpolicy_host.c -o /tmp/vmpolicy_host
-/tmp/vmpolicy_host
-/tmp/futexq_host
-gcc -O2 -Wall -Wextra -fno-builtin -DMOS_HOST_TEST -I kernel/include -I kernel/ui tools/wmlevel_host.c -o /tmp/wmlevel_host
-/tmp/wmlevel_host
-/tmp/vmcomp_host
+gcc -O2 -Wall -Wextra -DMOS_HOST_TEST -I kernel/include -I tools tools/futexq_host.c kernel/proc/futexq.c -o $HT_TMP/futexq_host
+gcc -O2 -Wall -Wextra -I kernel/include tools/vmpolicy_host.c -o $HT_TMP/vmpolicy_host
+$HT_TMP/vmpolicy_host
+$HT_TMP/futexq_host
+gcc -O2 -Wall -Wextra -fno-builtin -DMOS_HOST_TEST -I kernel/include -I kernel/ui tools/wmlevel_host.c -o $HT_TMP/wmlevel_host
+$HT_TMP/wmlevel_host
+$HT_TMP/vmcomp_host
 # arquivo de swap no FAT: clusters reservados sem gravar, faixas sem cruzar com outros arquivos (mm/swapfile.c)
 gcc -O1 -DMOS_HOST_TEST -I kernel/include -I tools tools/swapfile_fat_test.c kernel/fs/fat.c kernel/fs/blkdev.c \
     kernel/fs/dfs.c kernel/fs/inflate.c kernel/fs/lzfse.c kernel/fs/bzip2.c kernel/fs/xz.c kernel/fs/dmg.c kernel/fs/apfs.c \
-    kernel/fs/hfsplus.c kernel/fs/hfsplus_wr.c -o /tmp/swapfile_fat
-/tmp/swapfile_fat
+    kernel/fs/hfsplus.c kernel/fs/hfsplus_wr.c -o $HT_TMP/swapfile_fat
+$HT_TMP/swapfile_fat
 # o que o ChatGPT desktop pedia (Spotlight, chave P-256 em PEM, inversa de CATransform3D)
 gcc -std=c11 -Wall -Wextra -I userland/libsystem -DCK_PEM_HOST userland/libsystem/mdq_core.c userland/libsystem/ck_pem.c \
-    userland/libsystem/catransform_inv.c tools/agentes_host.c -o /tmp/agentes_host
-/tmp/agentes_host > /tmp/agentes_host.log || { cat /tmp/agentes_host.log; exit 1; }
-tail -1 /tmp/agentes_host.log
+    userland/libsystem/catransform_inv.c tools/agentes_host.c -o $HT_TMP/agentes_host
+$HT_TMP/agentes_host > $HT_TMP/agentes_host.log || { cat $HT_TMP/agentes_host.log; exit 1; }
+tail -1 $HT_TMP/agentes_host.log
 gcc -O2 -Wall -Wextra -DMOS_HOST_TEST -I kernel/include -I tools tools/r8169_host.c kernel/dev/r8169.c \
-    -o /tmp/r8169_host
-/tmp/r8169_host
+    -o $HT_TMP/r8169_host
+$HT_TMP/r8169_host
 # DisplayServices: brilho por DDC/CI, avisos de mudança e luz ambiente (docs/gpu-amd.md, F4b-1)
 gcc -O1 -Wall -Wno-incompatible-library-redeclaration -I userland/libsystem tools/displayservices_host.c \
-    userland/libsystem/displayservices.c -o /tmp/displayservices_host
-/tmp/displayservices_host
+    userland/libsystem/displayservices.c -o $HT_TMP/displayservices_host
+$HT_TMP/displayservices_host
 # RTL8821CE: tabelas da Realtek contra o estado real do chip, energia, eFuse e firmware (docs/rede-hardware.md)
 gcc -O1 -Wall -Wextra -DMOS_HOST_TEST -I tools -I kernel/include -I kernel/wifi/rtw88 tools/rtw88_host.c \
-    kernel/wifi/rtw88/rtw_core.c kernel/wifi/rtw88/rtw_pwr.c kernel/wifi/rtw88/rtw8821c_table.c -o /tmp/rtw88_host
-/tmp/rtw88_host firmware/rtw88/rtw8821c_fw.bin tools/rtw88-fixture/bb_8821ce_linux.txt | tail -1
+    kernel/wifi/rtw88/rtw_core.c kernel/wifi/rtw88/rtw_pwr.c kernel/wifi/rtw88/rtw8821c_table.c -o $HT_TMP/rtw88_host
+$HT_TMP/rtw88_host firmware/rtw88/rtw8821c_fw.bin tools/rtw88-fixture/bb_8821ce_linux.txt | tail -1
 gcc -O1 -Wall -Wextra -DMOS_HOST_TEST -I tools -I kernel/include -I kernel/wifi/rtw88 tools/rtw88_chip_host.c \
     kernel/wifi/rtw88/rtw8821c.c kernel/wifi/rtw88/rtw_core.c kernel/wifi/rtw88/rtw_pwr.c \
-    kernel/wifi/rtw88/rtw8821c_table.c -o /tmp/rtw88_chip
-/tmp/rtw88_chip firmware/rtw88/rtw8821c_fw.bin 2>/dev/null | tail -1
+    kernel/wifi/rtw88/rtw8821c_table.c -o $HT_TMP/rtw88_chip
+$HT_TMP/rtw88_chip firmware/rtw88/rtw8821c_fw.bin 2>/dev/null | tail -1
 # Bluetooth: servidor SDP e AVRCP (botões do fone)
-gcc -O1 -Wall -Wextra -DMOS_HOST_TEST -I tools -I kernel/include tools/avrcp_host.c kernel/bt/avrcp.c -o /tmp/avrcp_host
-/tmp/avrcp_host | tail -1
+gcc -O1 -Wall -Wextra -DMOS_HOST_TEST -I tools -I kernel/include tools/avrcp_host.c kernel/bt/avrcp.c -o $HT_TMP/avrcp_host
+$HT_TMP/avrcp_host | tail -1
 # WPA3-SAE: vetores do IEEE 802.11-2020 anexo J.10 (caçar-e-bicar e H2E)
 gcc -O1 -Wall -Wextra -DMOS_HOST_TEST -I tools -I kernel/include tools/sae_host.c kernel/wifi/sae.c \
-    kernel/bt/p256.c kernel/net/crypto.c kernel/bt/smp_crypto.c kernel/wifi/wpa.c -o /tmp/sae_host
-/tmp/sae_host 2>/dev/null | tail -1
+    kernel/bt/p256.c kernel/net/crypto.c kernel/bt/smp_crypto.c kernel/wifi/wpa.c -o $HT_TMP/sae_host
+$HT_TMP/sae_host 2>/dev/null | tail -1
 # GPU AMD (Raven/Picasso/Raven2): EDID real do monitor do Thiago e cabeçalhos do firmware/amdgpu
 gcc -O2 -Wall -Wextra -DMOS_HOST_TEST -I kernel/dev/amdgpu tools/amdgpu_host.c kernel/dev/amdgpu/edid.c \
-    kernel/dev/amdgpu/ucode.c -o /tmp/amdgpu_host
-/tmp/amdgpu_host > /tmp/amdgpu_host.log || { cat /tmp/amdgpu_host.log; exit 1; }
-tail -1 /tmp/amdgpu_host.log
+    kernel/dev/amdgpu/ucode.c -o $HT_TMP/amdgpu_host
+$HT_TMP/amdgpu_host > $HT_TMP/amdgpu_host.log || { cat $HT_TMP/amdgpu_host.log; exit 1; }
+tail -1 $HT_TMP/amdgpu_host.log
 # GPU AMD: validador dos IBs PM4 do userland (ABI revisão 3)
-gcc -O2 -Wall -Wextra -DMOS_HOST_TEST -I kernel/dev/amdgpu tools/amdgpu_pm4_host.c kernel/dev/amdgpu/pm4check.c -o /tmp/amdgpu_pm4_host
-/tmp/amdgpu_pm4_host > /tmp/amdgpu_pm4_host.log || { cat /tmp/amdgpu_pm4_host.log; exit 1; }
-tail -1 /tmp/amdgpu_pm4_host.log
+gcc -O2 -Wall -Wextra -DMOS_HOST_TEST -I kernel/dev/amdgpu tools/amdgpu_pm4_host.c kernel/dev/amdgpu/pm4check.c -o $HT_TMP/amdgpu_pm4_host
+$HT_TMP/amdgpu_pm4_host > $HT_TMP/amdgpu_pm4_host.log || { cat $HT_TMP/amdgpu_pm4_host.log; exit 1; }
+tail -1 $HT_TMP/amdgpu_pm4_host.log
 # driver de usuário da GPU AMD (libSystem) contra o validador de PM4 do kernel
-gcc -O1 -DMOS_HOST_TEST -I kernel/dev/amdgpu -c kernel/dev/amdgpu/pm4check.c -o /tmp/pm4check_amdws.o
-gcc -std=gnu11 -O1 -w -fno-builtin -I tools/hostinc -I userland/libsystem tools/amdws_host.c userland/libsystem/amdws.c /tmp/pm4check_amdws.o -o /tmp/amdws_host
-/tmp/amdws_host > /tmp/amdws_host.log || { cat /tmp/amdws_host.log; exit 1; }
-tail -1 /tmp/amdws_host.log
+gcc -O1 -DMOS_HOST_TEST -I kernel/dev/amdgpu -c kernel/dev/amdgpu/pm4check.c -o $HT_TMP/pm4check_amdws.o
+gcc -std=gnu11 -O1 -w -fno-builtin -I tools/hostinc -I userland/libsystem tools/amdws_host.c userland/libsystem/amdws.c $HT_TMP/pm4check_amdws.o -o $HT_TMP/amdws_host
+$HT_TMP/amdws_host > $HT_TMP/amdws_host.log || { cat $HT_TMP/amdws_host.log; exit 1; }
+tail -1 $HT_TMP/amdws_host.log
 # montador GCN/GFX9 (libSystem)
-gcc -std=gnu11 -O1 -w -I userland/libsystem tools/amdisa_host.c userland/libsystem/amdisa.c -o /tmp/amdisa_host
-/tmp/amdisa_host > /tmp/amdisa_host.log || { cat /tmp/amdisa_host.log; exit 1; }
-tail -1 /tmp/amdisa_host.log
+gcc -std=gnu11 -O1 -w -I userland/libsystem tools/amdisa_host.c userland/libsystem/amdisa.c -o $HT_TMP/amdisa_host
+$HT_TMP/amdisa_host > $HT_TMP/amdisa_host.log || { cat $HT_TMP/amdisa_host.log; exit 1; }
+tail -1 $HT_TMP/amdisa_host.log
 # GPU AMD: interpretador ATOM e leitura do VBIOS (VFCT, atomfirmware). Com MOS_VFCT=<cópia da VFCT> confere o VBIOS real.
-gcc -O2 -Wall -Wextra -DMOS_HOST_TEST -I kernel/dev/amdgpu tools/amdgpu_atom_host.c kernel/dev/amdgpu/atom.c -o /tmp/amdgpu_atom_host
-/tmp/amdgpu_atom_host > /tmp/amdgpu_atom_host.log || { cat /tmp/amdgpu_atom_host.log; exit 1; }
-tail -1 /tmp/amdgpu_atom_host.log
-gcc -O2 -Wall -Wextra -DMOS_HOST_TEST -I kernel/dev/amdgpu -I tools tools/amdgpu_vbios_host.c kernel/dev/amdgpu/vbios.c kernel/dev/amdgpu/atom.c -o /tmp/amdgpu_vbios_host
-/tmp/amdgpu_vbios_host > /tmp/amdgpu_vbios_host.log || { cat /tmp/amdgpu_vbios_host.log; exit 1; }
-tail -1 /tmp/amdgpu_vbios_host.log
+gcc -O2 -Wall -Wextra -DMOS_HOST_TEST -I kernel/dev/amdgpu tools/amdgpu_atom_host.c kernel/dev/amdgpu/atom.c -o $HT_TMP/amdgpu_atom_host
+$HT_TMP/amdgpu_atom_host > $HT_TMP/amdgpu_atom_host.log || { cat $HT_TMP/amdgpu_atom_host.log; exit 1; }
+tail -1 $HT_TMP/amdgpu_atom_host.log
+gcc -O2 -Wall -Wextra -DMOS_HOST_TEST -I kernel/dev/amdgpu -I tools tools/amdgpu_vbios_host.c kernel/dev/amdgpu/vbios.c kernel/dev/amdgpu/atom.c -o $HT_TMP/amdgpu_vbios_host
+$HT_TMP/amdgpu_vbios_host > $HT_TMP/amdgpu_vbios_host.log || { cat $HT_TMP/amdgpu_vbios_host.log; exit 1; }
+tail -1 $HT_TMP/amdgpu_vbios_host.log
 # GPU AMD: DML1 (parâmetros de busca do HUBP) contra o registrador vivo do Picasso
-gcc -O2 -Wall -Wextra -DMOS_HOST_TEST -I kernel/dev/amdgpu tools/amdgpu_dml1_host.c kernel/dev/amdgpu/dml1.c -o /tmp/amdgpu_dml1_host
-/tmp/amdgpu_dml1_host > /tmp/amdgpu_dml1_host.log || { cat /tmp/amdgpu_dml1_host.log; exit 1; }
-tail -1 /tmp/amdgpu_dml1_host.log
-gcc -O2 -Wall -Wextra -DMOS_HOST_TEST -I kernel/dev/amdgpu tools/amdgpu_dcnbw_host.c kernel/dev/amdgpu/dcnbw.c kernel/dev/amdgpu/dcnbw_auto.c kernel/dev/amdgpu/dml1.c -o /tmp/amdgpu_dcnbw_host
-/tmp/amdgpu_dcnbw_host > /tmp/amdgpu_dcnbw_host.log || { cat /tmp/amdgpu_dcnbw_host.log; exit 1; }
-tail -1 /tmp/amdgpu_dcnbw_host.log
-gcc -O2 -Wall -Wextra -DMOS_HOST_TEST -I kernel/dev/amdgpu -I tools tools/amdgpu_dcn_host.c kernel/dev/amdgpu/dcn.c kernel/dev/amdgpu/dcnbw.c kernel/dev/amdgpu/dcnbw_auto.c kernel/dev/amdgpu/dml1.c -o /tmp/amdgpu_dcn_host
-/tmp/amdgpu_dcn_host > /tmp/amdgpu_dcn_host.log || { cat /tmp/amdgpu_dcn_host.log; exit 1; }
-tail -1 /tmp/amdgpu_dcn_host.log
+gcc -O2 -Wall -Wextra -DMOS_HOST_TEST -I kernel/dev/amdgpu tools/amdgpu_dml1_host.c kernel/dev/amdgpu/dml1.c -o $HT_TMP/amdgpu_dml1_host
+$HT_TMP/amdgpu_dml1_host > $HT_TMP/amdgpu_dml1_host.log || { cat $HT_TMP/amdgpu_dml1_host.log; exit 1; }
+tail -1 $HT_TMP/amdgpu_dml1_host.log
+gcc -O2 -Wall -Wextra -DMOS_HOST_TEST -I kernel/dev/amdgpu tools/amdgpu_dcnbw_host.c kernel/dev/amdgpu/dcnbw.c kernel/dev/amdgpu/dcnbw_auto.c kernel/dev/amdgpu/dml1.c -o $HT_TMP/amdgpu_dcnbw_host
+$HT_TMP/amdgpu_dcnbw_host > $HT_TMP/amdgpu_dcnbw_host.log || { cat $HT_TMP/amdgpu_dcnbw_host.log; exit 1; }
+tail -1 $HT_TMP/amdgpu_dcnbw_host.log
+gcc -O2 -Wall -Wextra -DMOS_HOST_TEST -I kernel/dev/amdgpu -I tools tools/amdgpu_dcn_host.c kernel/dev/amdgpu/dcn.c kernel/dev/amdgpu/dcnbw.c kernel/dev/amdgpu/dcnbw_auto.c kernel/dev/amdgpu/dml1.c -o $HT_TMP/amdgpu_dcn_host
+$HT_TMP/amdgpu_dcn_host > $HT_TMP/amdgpu_dcn_host.log || { cat $HT_TMP/amdgpu_dcn_host.log; exit 1; }
+tail -1 $HT_TMP/amdgpu_dcn_host.log
 # sysctl do libSystem (docs/darwin-bsd-mach.md, F1): kernel falso de SYS_DARWIN e o CPUID real do host
 # o sysctl_host compara hw.optional.* com o cpuid do host: só num host x86_64 (no Mac arm64 não há cpuid)
 if [ "$(uname -m)" = x86_64 ]; then
-    gcc -O1 -Wall -DMOS_LIBSYS_SYSCALL -I userland/libsystem -c userland/libsystem/sysctl.c -o /tmp/sysctl_ls.o
-    gcc -O1 -Wall tools/sysctl_host.c /tmp/sysctl_ls.o -o /tmp/sysctl_host
-    /tmp/sysctl_host | tail -1
+    gcc -O1 -Wall -DMOS_LIBSYS_SYSCALL -I userland/libsystem -c userland/libsystem/sysctl.c -o $HT_TMP/sysctl_ls.o
+    gcc -O1 -Wall tools/sysctl_host.c $HT_TMP/sysctl_ls.o -o $HT_TMP/sysctl_host
+    $HT_TMP/sysctl_host | tail -1
 else
     echo "sysctl_host: pulado (host $(uname -m), o teste lê o cpuid do x86)"
 fi
 # libproc do libSystem (F2): proc_pidinfo/pidfdinfo/rusage/listpids/terminate contra um kernel falso
-gcc -O1 -Wall -DMOS_LIBSYS_SYSCALL -I userland/libsystem -c userland/libsystem/procinfo.c -o /tmp/procinfo_ls.o
-gcc -O1 -Wall tools/procinfo_host.c /tmp/procinfo_ls.o -o /tmp/procinfo_host
-/tmp/procinfo_host | tail -1
+gcc -O1 -Wall -DMOS_LIBSYS_SYSCALL -I userland/libsystem -c userland/libsystem/procinfo.c -o $HT_TMP/procinfo_ls.o
+gcc -O1 -Wall tools/procinfo_host.c $HT_TMP/procinfo_ls.o -o $HT_TMP/procinfo_host
+$HT_TMP/procinfo_host | tail -1
 # IPC System V do libSystem (F7): semáforos, shm e filas entre processos (fork) sobre MAP_SHARED + futex
 # (os dois emulam o futex do kernel do mOS com o futex(2) do Linux: no macOS ficam de fora)
 if [ "$(uname -s)" = Linux ]; then
-gcc -O1 -Wall -Wno-builtin-declaration-mismatch -DMOS_LIBSYS_SYSCALL -Dopen=h_open -I userland/libsystem -c userland/libsystem/sysv_ipc.c -o /tmp/sysv_ls.o
-gcc -O1 -Wall tools/sysv_ipc_host.c /tmp/sysv_ls.o -o /tmp/sysv_ipc_host
-timeout 60 /tmp/sysv_ipc_host | tail -1
+gcc -O1 -Wall -Wno-builtin-declaration-mismatch -DMOS_LIBSYS_SYSCALL -Dopen=h_open -I userland/libsystem -c userland/libsystem/sysv_ipc.c -o $HT_TMP/sysv_ls.o
+gcc -O1 -Wall tools/sysv_ipc_host.c $HT_TMP/sysv_ls.o -o $HT_TMP/sysv_ipc_host
+timeout 60 $HT_TMP/sysv_ipc_host | tail -1
 # os_unfair_lock (futex), recursivo e os_sync_wait_on_address (F7), com 4 threads disputando
-gcc -O1 -Wall -Wno-builtin-declaration-mismatch -DMOS_LIBSYS_SYSCALL -I userland/libsystem -c userland/libsystem/oslock.c -o /tmp/oslock_ls.o
-gcc -O1 -Wall -pthread tools/oslock_host.c /tmp/oslock_ls.o -o /tmp/oslock_host
-timeout 120 /tmp/oslock_host | tail -1
+gcc -O1 -Wall -Wno-builtin-declaration-mismatch -DMOS_LIBSYS_SYSCALL -I userland/libsystem -c userland/libsystem/oslock.c -o $HT_TMP/oslock_ls.o
+gcc -O1 -Wall -pthread tools/oslock_host.c $HT_TMP/oslock_ls.o -o $HT_TMP/oslock_host
+timeout 120 $HT_TMP/oslock_host | tail -1
 else
     echo "sysv_ipc_host, oslock_host: pulados (usam o futex(2) do Linux)"
 fi
 # kqueue/kevent (F6): todos os filtros contra um kernel falso (journal do VFS, processos, pressão de memória)
-gcc -O1 -Wall -Wno-builtin-declaration-mismatch -DMOS_LIBSYS_SYSCALL -I userland/libsystem -c userland/libsystem/kqueue.c -o /tmp/kqueue_ls.o
-gcc -O1 -Wall tools/kqueue_host.c /tmp/kqueue_ls.o "${HOSTWEAK[@]}" -o /tmp/kqueue_host
-timeout 30 /tmp/kqueue_host | tail -1
+gcc -O1 -Wall -Wno-builtin-declaration-mismatch -DMOS_LIBSYS_SYSCALL -I userland/libsystem -c userland/libsystem/kqueue.c -o $HT_TMP/kqueue_ls.o
+gcc -O1 -Wall tools/kqueue_host.c $HT_TMP/kqueue_ls.o "${HOSTWEAK[@]}" -o $HT_TMP/kqueue_host
+timeout 30 $HT_TMP/kqueue_host | tail -1
 # API cliente do launchd (F9): launch_data_*, launch_msg CheckIn, vproc_*
-gcc -O1 -Wall -Wno-builtin-declaration-mismatch -DMOS_LIBSYS_SYSCALL -I userland/libsystem -c userland/libsystem/launchdata.c -o /tmp/launchdata_ls.o
-gcc -O1 -Wall tools/launchdata_host.c /tmp/launchdata_ls.o -o /tmp/launchdata_host
-/tmp/launchdata_host | tail -1
+gcc -O1 -Wall -Wno-builtin-declaration-mismatch -DMOS_LIBSYS_SYSCALL -I userland/libsystem -c userland/libsystem/launchdata.c -o $HT_TMP/launchdata_ls.o
+gcc -O1 -Wall tools/launchdata_host.c $HT_TMP/launchdata_ls.o -o $HT_TMP/launchdata_host
+$HT_TMP/launchdata_host | tail -1
 # sandbox do libSystem (F10): checagens, extensões com token, contêiner e spawnattrs
-gcc -O1 -w -DMOS_LIBSYS_SYSCALL -I userland/libsystem -c userland/libsystem/darwin.c -o /tmp/darwin_ls.o
-if [ "$(uname -s)" = Darwin ]; then gcc -O1 -c tools/sandbox_host.c -o /tmp/sandbox_host_t.o; python3 tools/mac_undef_stubs.py /tmp/sandbox_undef.c /tmp/darwin_ls.o /tmp/sandbox_host_t.o; IGNUNDEF=(-Wl,-undefined,dynamic_lookup /tmp/sandbox_undef.c); else IGNUNDEF=(-Wl,--unresolved-symbols=ignore-all); fi
-gcc -O1 tools/sandbox_host.c /tmp/darwin_ls.o "${IGNUNDEF[@]}" -o /tmp/sandbox_host
-/tmp/sandbox_host | tail -1
+gcc -O1 -w -DMOS_LIBSYS_SYSCALL -I userland/libsystem -c userland/libsystem/darwin.c -o $HT_TMP/darwin_ls.o
+if [ "$(uname -s)" = Darwin ]; then gcc -O1 -c tools/sandbox_host.c -o $HT_TMP/sandbox_host_t.o; python3 tools/mac_undef_stubs.py $HT_TMP/sandbox_undef.c $HT_TMP/darwin_ls.o $HT_TMP/sandbox_host_t.o; IGNUNDEF=(-Wl,-undefined,dynamic_lookup $HT_TMP/sandbox_undef.c); else IGNUNDEF=(-Wl,--unresolved-symbols=ignore-all); fi
+gcc -O1 tools/sandbox_host.c $HT_TMP/darwin_ls.o "${IGNUNDEF[@]}" -o $HT_TMP/sandbox_host
+$HT_TMP/sandbox_host | tail -1
 # rotinas de portas Mach (F3): mach_port_names/space_info/get_srights/get_set_status/kobject
-gcc -O1 -Wall -Wno-builtin-declaration-mismatch -DMOS_LIBSYS_SYSCALL -I userland/libsystem -c userland/libsystem/machports.c -o /tmp/machports_ls.o
-gcc -O1 -Wall tools/machports_host.c /tmp/machports_ls.o -o /tmp/machports_host
-/tmp/machports_host | tail -1
+gcc -O1 -Wall -Wno-builtin-declaration-mismatch -DMOS_LIBSYS_SYSCALL -I userland/libsystem -c userland/libsystem/machports.c -o $HT_TMP/machports_ls.o
+gcc -O1 -Wall tools/machports_host.c $HT_TMP/machports_ls.o -o $HT_TMP/machports_host
+$HT_TMP/machports_host | tail -1
 # os_activity, bootstrap_* antigos e _dyld_bind_fully (lacunas do corpus da Renata)
-gcc -O1 -Wall -Wno-builtin-declaration-mismatch -DMOS_LIBSYS_SYSCALL -I userland/libsystem -c userland/libsystem/osactivity.c -o /tmp/osactivity_ls.o
-gcc -O1 -w -pthread tools/osactivity_host.c /tmp/osactivity_ls.o -o /tmp/osactivity_host
-/tmp/osactivity_host | tail -1
+gcc -O1 -Wall -Wno-builtin-declaration-mismatch -DMOS_LIBSYS_SYSCALL -I userland/libsystem -c userland/libsystem/osactivity.c -o $HT_TMP/osactivity_ls.o
+gcc -O1 -w -pthread tools/osactivity_host.c $HT_TMP/osactivity_ls.o -o $HT_TMP/osactivity_host
+$HT_TMP/osactivity_host | tail -1
 # notify(3) do libSystem (lacunas da Renata): plain, peek, monitor_file, dump_status contra um notifyd falso
-gcc -O1 -w -DMOS_LIBSYS_SYSCALL -I userland/libsystem -c userland/libsystem/svcclient.c -o /tmp/svc_ls.o
-gcc -O1 -Wall -pthread tools/notify_host.c /tmp/svc_ls.o -o /tmp/notify_host
-timeout 60 /tmp/notify_host | tail -1
+gcc -O1 -w -DMOS_LIBSYS_SYSCALL -I userland/libsystem -c userland/libsystem/svcclient.c -o $HT_TMP/svc_ls.o
+gcc -O1 -Wall -pthread tools/notify_host.c $HT_TMP/svc_ls.o -o $HT_TMP/notify_host
+timeout 60 $HT_TMP/notify_host | tail -1
 # SPI/introspecção do dyld e mach-o/utils.h (lacunas da Renata): o teste usa blocos, então só no macOS (clang -fblocks)
 if [ "$(uname -s)" = Darwin ]; then
-gcc -O1 -Wall -DMOS_LIBSYS_SYSCALL -I userland/libsystem -c userland/libsystem/dyld_spi.c -o /tmp/dyld_spi_ls.o
-gcc -O1 -Wall -DMOS_LIBSYS_SYSCALL -I userland/libsystem -c userland/libsystem/dyld_version.c -o /tmp/dyld_version_ls.o
-gcc -O1 -Wall -DMOS_LIBSYS_SYSCALL -I userland/libsystem -c userland/libsystem/macho_swap.c -o /tmp/macho_swap_ls.o
-gcc -O1 -Wall -fblocks tools/dyld_spi_host.c /tmp/dyld_spi_ls.o /tmp/dyld_version_ls.o /tmp/macho_swap_ls.o -o /tmp/dyld_spi_host
-/tmp/dyld_spi_host | tail -1
+gcc -O1 -Wall -DMOS_LIBSYS_SYSCALL -I userland/libsystem -c userland/libsystem/dyld_spi.c -o $HT_TMP/dyld_spi_ls.o
+gcc -O1 -Wall -DMOS_LIBSYS_SYSCALL -I userland/libsystem -c userland/libsystem/dyld_version.c -o $HT_TMP/dyld_version_ls.o
+gcc -O1 -Wall -DMOS_LIBSYS_SYSCALL -I userland/libsystem -c userland/libsystem/macho_swap.c -o $HT_TMP/macho_swap_ls.o
+gcc -O1 -Wall -fblocks tools/dyld_spi_host.c $HT_TMP/dyld_spi_ls.o $HT_TMP/dyld_version_ls.o $HT_TMP/macho_swap_ls.o -o $HT_TMP/dyld_spi_host
+$HT_TMP/dyld_spi_host | tail -1
 else
     echo "dyld_spi_host: pulado (precisa de blocos: rode no macOS)"
 fi
 # GPU AMD: display, vsync, troca no vblank, buffer duplo, VRAM, SMU, GART, SDMA e IH contra um Picasso simulado
 gcc -O2 -Wall -Wextra -DMOS_HOST_TEST -I kernel/dev/amdgpu -I tools tools/amdgpu_hw_host.c kernel/dev/amdgpu/amdgpu.c kernel/dev/amdgpu/engine.c kernel/dev/amdgpu/irq.c kernel/dev/amdgpu/gfx.c kernel/dev/amdgpu/compute.c kernel/dev/amdgpu/vm.c kernel/dev/amdgpu/abi.c kernel/dev/amdgpu/pm4check.c kernel/dev/amdgpu/pm.c kernel/dev/amdgpu/gfxoff.c kernel/dev/amdgpu/ddc.c kernel/dev/amdgpu/aux.c \
-    kernel/dev/amdgpu/edid.c kernel/dev/amdgpu/ucode.c kernel/dev/amdgpu/dcnbw.c kernel/dev/amdgpu/dcnbw_auto.c kernel/dev/amdgpu/dml1.c kernel/dev/amdgpu/dcn.c kernel/dev/amdgpu/modeset.c kernel/dev/amdgpu/display.c kernel/dev/amdgpu/audio.c kernel/dev/amdgpu/atom.c -o /tmp/amdgpu_hw_host
-/tmp/amdgpu_hw_host > /tmp/amdgpu_hw_host.log || { cat /tmp/amdgpu_hw_host.log; exit 1; }
-tail -1 /tmp/amdgpu_hw_host.log
+    kernel/dev/amdgpu/edid.c kernel/dev/amdgpu/ucode.c kernel/dev/amdgpu/dcnbw.c kernel/dev/amdgpu/dcnbw_auto.c kernel/dev/amdgpu/dml1.c kernel/dev/amdgpu/dcn.c kernel/dev/amdgpu/modeset.c kernel/dev/amdgpu/display.c kernel/dev/amdgpu/audio.c kernel/dev/amdgpu/atom.c -o $HT_TMP/amdgpu_hw_host
+$HT_TMP/amdgpu_hw_host > $HT_TMP/amdgpu_hw_host.log || { cat $HT_TMP/amdgpu_hw_host.log; exit 1; }
+tail -1 $HT_TMP/amdgpu_hw_host.log
 # URL longa no cliente HTTP do kernel (OAuth do Google no Antigravity: invalid_scope com o scope cortado)
-gcc -std=gnu11 -DMOS_HOST_TEST -I kernel/include -I tools tools/http_url_longa_host.c kernel/net/http.c -o /tmp/http_url_longa
-/tmp/http_url_longa > /tmp/http_url_longa.log || { cat /tmp/http_url_longa.log; exit 1; }
-tail -1 /tmp/http_url_longa.log
-gcc -std=gnu11 -w -DMOS_HOST_TEST -I kernel/include -I tools tools/http_keepalive_host.c kernel/net/http.c -o /tmp/http_keepalive
-/tmp/http_keepalive > /tmp/http_keepalive.log || { cat /tmp/http_keepalive.log; exit 1; }
-tail -1 /tmp/http_keepalive.log
+gcc -std=gnu11 -DMOS_HOST_TEST -I kernel/include -I tools tools/http_url_longa_host.c kernel/net/http.c -o $HT_TMP/http_url_longa
+$HT_TMP/http_url_longa > $HT_TMP/http_url_longa.log || { cat $HT_TMP/http_url_longa.log; exit 1; }
+tail -1 $HT_TMP/http_url_longa.log
+gcc -std=gnu11 -w -DMOS_HOST_TEST -I kernel/include -I tools tools/http_keepalive_host.c kernel/net/http.c -o $HT_TMP/http_keepalive
+$HT_TMP/http_keepalive > $HT_TMP/http_keepalive.log || { cat $HT_TMP/http_keepalive.log; exit 1; }
+tail -1 $HT_TMP/http_keepalive.log
 # resolvedor DNS do kernel: vários servidores do DHCP, SERVFAIL/REFUSED no próximo, resposta falsificada ignorada
-gcc -std=gnu11 -w -DMOS_HOST_TEST -I kernel/include -I tools tools/dns_host_test.c kernel/net/dns.c -o /tmp/dns_host_test
-/tmp/dns_host_test > /tmp/dns_host_test.log || { cat /tmp/dns_host_test.log; exit 1; }
-tail -1 /tmp/dns_host_test.log
-gcc -std=gnu11 -w -DMOS_HOST_TEST -I kernel/include -I kernel/net -I tools tools/tcp_host_test.c kernel/net/tcp.c -o /tmp/tcp_host_test
-/tmp/tcp_host_test > /tmp/tcp_host_test.log || { cat /tmp/tcp_host_test.log; exit 1; }
-tail -1 /tmp/tcp_host_test.log
+gcc -std=gnu11 -w -DMOS_HOST_TEST -I kernel/include -I tools tools/dns_host_test.c kernel/net/dns.c -o $HT_TMP/dns_host_test
+$HT_TMP/dns_host_test > $HT_TMP/dns_host_test.log || { cat $HT_TMP/dns_host_test.log; exit 1; }
+tail -1 $HT_TMP/dns_host_test.log
+gcc -std=gnu11 -w -DMOS_HOST_TEST -I kernel/include -I kernel/net -I tools tools/tcp_host_test.c kernel/net/tcp.c -o $HT_TMP/tcp_host_test
+$HT_TMP/tcp_host_test > $HT_TMP/tcp_host_test.log || { cat $HT_TMP/tcp_host_test.log; exit 1; }
+tail -1 $HT_TMP/tcp_host_test.log
 # computer use: AX entre processos (reserva AF_UNIX, páginas, elemento único) e CGEventPostToPid só no pid alvo
 gcc -std=gnu11 -Wall -Wextra -pthread -I userland/libsystem userland/libsystem/axproto.c userland/libsystem/axtransport.c \
-    userland/libsystem/axunix.c userland/libsystem/axremote.c tools/axremote_host.c -o /tmp/axremote_host
-/tmp/axremote_host > /tmp/axremote_host.log || { cat /tmp/axremote_host.log; exit 1; }
-tail -1 /tmp/axremote_host.log
-gcc -std=c11 -Wall -Wextra -I userland/libsystem userland/libsystem/cgpid.c tools/cgpid_host.c -o /tmp/cgpid_host
-/tmp/cgpid_host > /tmp/cgpid_host.log || { cat /tmp/cgpid_host.log; exit 1; }
-tail -1 /tmp/cgpid_host.log
+    userland/libsystem/axunix.c userland/libsystem/axremote.c tools/axremote_host.c -o $HT_TMP/axremote_host
+$HT_TMP/axremote_host > $HT_TMP/axremote_host.log || { cat $HT_TMP/axremote_host.log; exit 1; }
+tail -1 $HT_TMP/axremote_host.log
+gcc -std=c11 -Wall -Wextra -I userland/libsystem userland/libsystem/cgpid.c tools/cgpid_host.c -o $HT_TMP/cgpid_host
+$HT_TMP/cgpid_host > $HT_TMP/cgpid_host.log || { cat $HT_TMP/cgpid_host.log; exit 1; }
+tail -1 $HT_TMP/cgpid_host.log
 # DataDetectorsCore: links, e-mails e telefones achados num texto (datadetectors.c)
 gcc -w -O1 -fno-builtin -DMOS_HOST_TEST -I userland/libsystem -I userland/libsystem/kshim -I kernel/include \
-    tools/datadetectors_hosttest.c -o /tmp/datadetectors_host
+    tools/datadetectors_hosttest.c -o $HT_TMP/datadetectors_host
 # FontServices: faces de sfnt/ttcf com o leitor que confere limites (fontservices.c)
 gcc -w -O1 -fno-builtin -DMOS_HOST_TEST -I userland/libsystem -I userland/libsystem/kshim -I kernel/include \
-    tools/fontservices_hosttest.c -o /tmp/fontservices_host
-/tmp/fontservices_host "$ROOT"
-/tmp/datadetectors_host
+    tools/fontservices_hosttest.c -o $HT_TMP/fontservices_host
+$HT_TMP/fontservices_host "$ROOT"
+$HT_TMP/datadetectors_host
 # SkyLight/CGS: notificações, iterador de janelas, tags, cursores registrados, Space e tela únicos
 gcc -std=gnu11 -O1 -w -ffreestanding -fno-builtin -DMOS_LIBSYS_SYSCALL -I userland/libsystem/kshim -I userland/libsystem/fsinc \
-    -I kernel/include -I userland/libsystem -c userland/libsystem/cg_skylight.c -o /tmp/cg_skylight.o
-gcc -std=gnu11 -O1 -Wall -I kernel/include tools/cg_skylight_host.c /tmp/cg_skylight.o -o /tmp/cg_skylight_host
-/tmp/cg_skylight_host > /tmp/cg_skylight_host.log || { cat /tmp/cg_skylight_host.log; exit 1; }
-tail -1 /tmp/cg_skylight_host.log
+    -I kernel/include -I userland/libsystem -c userland/libsystem/cg_skylight.c -o $HT_TMP/cg_skylight.o
+gcc -std=gnu11 -O1 -Wall -I kernel/include tools/cg_skylight_host.c $HT_TMP/cg_skylight.o -o $HT_TMP/cg_skylight_host
+$HT_TMP/cg_skylight_host > $HT_TMP/cg_skylight_host.log || { cat $HT_TMP/cg_skylight_host.log; exit 1; }
+tail -1 $HT_TMP/cg_skylight_host.log
 
 # OpenGL por software: fixed function, GLSL (core e compat), texturas, FBO, UBO, transform feedback, imaging e GLU
 L=userland/libsystem
 # exp10: no libSystem do mOS e na glibc; no macOS o nome é __exp10
 HOSTMATH=()
 [ "$(uname -s)" = Darwin ] && HOSTMATH=(-Dexp10=__exp10 -Dexp10f=__exp10f)
-gcc -std=gnu11 -O1 -w -fno-builtin "${HOSTMATH[@]}" -I tools/hostinc -I $L -o /tmp/gl_host tools/gl_host.c tools/gl_host_glsl.c tools/gl_host_glu.c \
+gcc -std=gnu11 -O1 -w -fno-builtin "${HOSTMATH[@]}" -I tools/hostinc -I $L -o $HT_TMP/gl_host tools/gl_host.c tools/gl_host_glsl.c tools/gl_host_glu.c \
     $L/gl_ctx.c $L/gl_buf.c $L/gl_tex.c $L/gl_fbo.c $L/gl_raster.c $L/gl_tess.c $L/gl_ffp.c $L/gl_misc.c $L/gl_eval.c $L/gl_arbprog.c $L/gl_debug.c $L/gl_glsl.c $L/gl_glsl_tr.c \
     $L/gl_glsl_pre.c $L/gl_imaging.c $L/glu_mos.c $L/glu_mipmap.c $L/glu_nurbs.c $L/mtltex.c $L/mtlshader.c $L/mtlexec.c $L/mslspirv.c -lm -lpthread
-/tmp/gl_host > /tmp/gl_host.log || { cat /tmp/gl_host.log; exit 1; }
-tail -1 /tmp/gl_host.log
+$HT_TMP/gl_host > $HT_TMP/gl_host.log || { cat $HT_TMP/gl_host.log; exit 1; }
+tail -1 $HT_TMP/gl_host.log
 
 kind_of() {
     local b
