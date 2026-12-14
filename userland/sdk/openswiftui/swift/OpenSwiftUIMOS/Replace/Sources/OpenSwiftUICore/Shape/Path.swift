@@ -245,31 +245,20 @@ public struct Path: Equatable, LosslessStringConvertible, @unchecked Sendable {
         }
 
         package var mosIsEmpty: Bool {
-            kind == .cgPath ? data.cgPath.takeUnretainedValue().elements.isEmpty : mosElements.isEmpty
+            kind == .cgPath ? data.cgPath.takeUnretainedValue().mosVazio : mosElements.isEmpty
         }
 
         /// Acrescenta no próprio CGPath; só deve ser chamado com a caixa referenciada uma única vez.
         package func mosAppendInPlace(_ new: [Path.Element]) -> Bool {
             guard kind == .cgPath else { return false }
-            data.cgPath.takeUnretainedValue().elements.append(contentsOf: new.map(MOSPathGeometry.cgElement))
+            data.cgPath.takeUnretainedValue().mosAcrescentar(new.map(MOSPathGeometry.cgElement))   // MOSCGPathRapido.swift
             return true
         }
 
-        /// Ponto atual sem percorrer o caminho inteiro (de trás para frente).
+        /// Ponto atual sem percorrer o caminho inteiro (MOSCGPathRapido.swift).
         package var mosCurrentPoint: CGPoint? {
             guard kind == .cgPath else { return MOSPathGeometry.currentPoint(mosElements) }
-            let els = data.cgPath.takeUnretainedValue().elements
-            guard let last = els.last else { return nil }
-            func end(_ e: CGPath.Element) -> CGPoint? {
-                switch e {
-                case let .moveToPoint(p), let .addLineToPoint(p), let .addQuadCurveToPoint(_, p), let .addCurveToPoint(_, _, p): return p
-                case .closeSubpath: return nil
-                }
-            }
-            if let p = end(last) { return p }
-            // depois de closeSubpath: início do subcaminho (o último move, ou o primeiro ponto)
-            for e in els.reversed() { if case let .moveToPoint(p) = e { return p } }
-            return els.lazy.compactMap(end).first
+            return data.cgPath.takeUnretainedValue().mosPontoAtual
         }
         #endif
     }
