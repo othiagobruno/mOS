@@ -559,6 +559,16 @@ tem a correção do `lzcnt` sob o CPUID, `30106988`) **passa do PartitionAlloc**
 e o Chromium cai num CHECK por "Couldn't mmap icu data file". O que segura o VS Code agora é a leitura do disco de
 apps (kernel/fs + nvme), não o tradutor nem o Swift.
 
+Rodada 3 (14 dez. 2026, kernel com as correções do NVMe do `27a8be59` via `build-rapido` sobre a mesma ESP,
+`boot --frio --mem 4096 --smp 2`): **nenhuma** linha `pcache[diag]`; o disco de apps lê tudo. O `Code` (pid 3) carrega
+o `libicucore` duas vezes, passa do `notifyd`, procura `Contents/Resources/app.asar` (ENOENT, que é o normal: o
+VS Code traz a pasta `app/`) e tem 9 faltas de escrita (`erro 0x7`) na área de mmap tratadas com o sinal 30, o padrão
+das páginas protegidas do V8. Não houve SIGTRAP nem queda. Depois de 30 min (dois `esperar --app Code` de 600 s e
+1200 s) o processo segue vivo **sem janela**: a thread 5 ficou "rodando" com 1154 s de CPU e a 15 com 446 s, as duas
+no mesmo `rip` do código traduzido (o que elas executam não foi medido). Ainda não se sabe se ele chegaria à janela com mais tempo ou se
+está num laço; o próximo passo é medir onde está essa thread (amostrar o `rip` no despejo) e repetir no WHPX/KVM,
+onde a VM não é emulada.
+
 ### A. AppKit, Foundation e os frameworks ObjC
 
 1. **A1. Métrica de métodos** (ver C2) antes de mais código, para saber o que falta dentro de cada classe.
