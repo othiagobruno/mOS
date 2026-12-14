@@ -868,10 +868,29 @@ número do macOS.
     comparar, então não dá para dizer se isso vem da versão.
   - ~~O `smoke --terceiros` contava a janela do `statusbar-demo` como do app~~, e ~~o `mosctl abrir --env MOS_ARCH=arm64`
     não forçava a fatia arm64~~. As duas foram corrigidas pelo harness em 10877582 (medido lá, não aqui).
-  - **As APIs do 26 e do 27 que os apps passaram a pedir** não foram medidas: o mOS não registra qual ramo do
-    `#available` o app tomou. Nas rodadas acima não apareceu símbolo ausente novo, mas sem base do 14.0 não dá para
-    afirmar. O Applite x86_64 importa 2 símbolos que o libSystem não tem (ex.: `_OBJC_CLASS_$_OS_os_workgroup`). O
-    próximo passo é medir com o `machocheck` e o `sdk-cobertura.py` os apps do corpus que têm ramos 26/27.
+  - **Os ausentes por app com o 27.2** (14 dez.). A lista completa está em
+    [ausentes-27-por-app.tsv](ausentes-27-por-app.tsv).
+    - Como medi: medida estática, com o `machocheck --disco-todo` contra o `libSystem.mos` (ou o
+      `libSystem-arm64.mos`, para os apps só arm64) e todas as dylibs da ESP do build 27.2. A lista que o
+      `dyld-registrar` imprime vem do mesmo cálculo, feito na carga a partir dos imports do binário, então não
+      precisei rodar cada app na VM.
+    - Corpus: os 84 bundles de `/System/Applications`, `/Applications` e as duas `Utilities` deste Mac (macOS
+      27.2.1). Os do sistema são só arm64e e foram medidos pela fatia arm64.
+    - Resultado: 64828 ausentes somados. Desses, 56180 são de frameworks privados da Apple, fora do SDK (ex.:
+      `Calculate.framework`), e não são alvo. Os outros 8648 são públicos (estão no `.tbd` do 27.2), em 6237
+      símbolos distintos. 17 bundles não têm nenhum ausente; entre eles estão os de terceiros Applite, Postico,
+      ChatGPT e Cursor.
+    - **Novos no 27** (no `.tbd` do 27.2 e fora do 26.5): 671 pedidos, em 590 símbolos. Concentram-se no Weather
+      (186), no Xcode (167), no Freeform (70) e no Podcasts (44).
+    - **Novos no 26** não dá para separar. Não há no host SDK anterior ao 26 (só 26, 26.5, 27 e 27.2), e a anotação
+      `API_AVAILABLE(macos(26…))` / `@available(macOS 26` dos headers e swiftinterfaces só marcou 5 símbolos. Isso
+      é um piso, não uma medida.
+    - O maior ausente público era do arm64: `objc_retain_xN`/`objc_release_xN`, pedidos por 16 apps. Entraram em
+      4b29ff3b e deram 4/4 no mOS (processo arm64). A medida acima já conta com eles.
+    - A ESP medida é a do build completo das 11:44. Os novos do 27 mais pedidos são
+      `PreferenceKey._preferenceValuesEqual` (11 apps) e `DynamicProperty._propertyStorageSize` (9), e entraram
+      depois, no lote 53 da frente SwiftUI (e1eb3b6e). Logo atrás vêm `AppIntents.SyncableEntity` (7) e
+      `NSColor.quinaryLabel` (5).
   - ~~O build completo terminou com o `verificar-imagem-arm64` reprovado~~: o `_StoreKit_SwiftUI.framework` (b5fb08ee)
     não tinha fatia arm64. Isso foi corrigido em 67305640. O build completo seguinte, de 14 dez., 11:10:22 às 11:44:34,
     deu `verificar-imagem-arm64: 157 biblioteca(s), 0 problema(s)`.
