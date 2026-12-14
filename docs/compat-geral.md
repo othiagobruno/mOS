@@ -866,16 +866,18 @@ número do macOS.
   - **Applite arm64** (fatia arm64 pelo `preferir-arm64`, `--smp 1`, 1 GiB): o processo sobe pelo tradutor e, em 600 s,
     não abre janela. O serial não mostra sinal, appguard nem pânico. Não há medida do Applite arm64 com o 14.0 para
     comparar, então não dá para dizer se isso vem da versão.
-  - **`smoke --terceiros`**: contou como do Applite a janela do `statusbar-demo`, que abre no boot. O placar "1 ok"
-    dele não vale. A medida certa foi a abertura direta.
-  - **`mosctl abrir --env MOS_ARCH=arm64`** não força a fatia arm64: a variável chega ao processo depois de o
-    carregador escolher a fatia. O arquivo `/Sistema/Biblioteca/a64/preferir-arm64` força.
+  - ~~O `smoke --terceiros` contava a janela do `statusbar-demo` como do app~~, e ~~o `mosctl abrir --env MOS_ARCH=arm64`
+    não forçava a fatia arm64~~. As duas foram corrigidas pelo harness em 10877582 (medido lá, não aqui).
   - **As APIs do 26 e do 27 que os apps passaram a pedir** não foram medidas: o mOS não registra qual ramo do
     `#available` o app tomou. Nas rodadas acima não apareceu símbolo ausente novo, mas sem base do 14.0 não dá para
     afirmar. O Applite x86_64 importa 2 símbolos que o libSystem não tem (ex.: `_OBJC_CLASS_$_OS_os_workgroup`). O
     próximo passo é medir com o `machocheck` e o `sdk-cobertura.py` os apps do corpus que têm ramos 26/27.
-  - **O build completo** terminou com o `verificar-imagem-arm64` reprovado: o `_StoreKit_SwiftUI.framework` (b5fb08ee)
-    não tem fatia arm64. Isso é da frente dos frameworks da onda 8 e não vem da versão.
+  - ~~O build completo terminou com o `verificar-imagem-arm64` reprovado~~: o `_StoreKit_SwiftUI.framework` (b5fb08ee)
+    não tinha fatia arm64. Isso foi corrigido em 67305640. O build completo seguinte, de 14 dez., 11:10:22 às 11:44:34,
+    deu `verificar-imagem-arm64: 157 biblioteca(s), 0 problema(s)`.
+- **Tempo do build completo** (`MOS_BUILD_COMPLETO=1 tools/build-mac.sh --out build/frentes/compat`, Mac do build,
+  máquina compartilhada com outras sessões): **34 min 12 s**. O runtime Swift veio do cache `build/cache/swift-rt`. O
+  build anterior, de 10:08:52 às 10:44:28, levou 35 min 36 s. O CLAUDE.md fala em ~20 min, que não reproduzi aqui.
 
 ### C. Medição
 
