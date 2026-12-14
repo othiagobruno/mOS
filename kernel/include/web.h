@@ -137,7 +137,14 @@ typedef struct style {
     len_t inset[4];
     u8 flt;                        /* float: 0 none, 1 left, 2 right */
     u8 clear;                      /* clear: bit 1 left, bit 2 right */
-    u8 bfc;                        /* display:flow-root (contexto de formatação próprio) */                /* top, right, bottom, left (U_AUTO = auto) */
+    u8 bfc;                        /* display:flow-root (contexto de formatação próprio) */
+    /* background-image: url() e mask-image (a camada de cima de cada uma) */
+    struct bglayer {
+        const char *url;           /* no arena do documento; NULL = none */
+        u8 rep;                    /* 0 repeat, 1 no-repeat, 2 repeat-x, 3 repeat-y */
+        u8 sz;                     /* 0 auto, 1 cover, 2 contain, 3 medidas em szv */
+        len_t pos[2], szv[2];
+    } bgi, mask;                /* top, right, bottom, left (U_AUTO = auto) */
 } style_t;
 enum { FJ_START, FJ_END, FJ_CENTER, FJ_BETWEEN, FJ_AROUND, FJ_EVENLY };
 enum { FA_AUTO, FA_STRETCH, FA_START, FA_END, FA_CENTER, FA_BASELINE };
@@ -258,7 +265,8 @@ typedef struct box {
     int iw, ih;
     /* fora do fluxo: 1 absolute, 2 fixed; sx/sy = posição estática relativa ao pai */
     u8 abspos;
-    u8 flt;                    /* float: 1 esquerda, 2 direita */
+    u8 flt;
+    struct img *bgim, *maskim;    /* imagens de background-image e mask-image (cache do documento) */                    /* float: 1 esquerda, 2 direita */
     int sx, sy;
 } box_t;
 

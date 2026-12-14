@@ -16,6 +16,8 @@ enum {
     P_FLEX, P_FLEX_GROW, P_FLEX_SHRINK, P_FLEX_BASIS, P_FLEX_WRAP, P_FLEX_FLOW, P_JUSTIFY_CONTENT, P_ALIGN_ITEMS,
     P_ALIGN_SELF, P_ALIGN_CONTENT, P_GAP, P_ROW_GAP, P_COLUMN_GAP, P_ORDER,
     P_RIGHT, P_BOTTOM, P_INSET, P_CLEAR,
+    P_BG_REPEAT, P_BG_POSITION, P_BG_SIZE, P_MASK, P_MASK_IMAGE, P_MASK_REPEAT, P_MASK_POSITION, P_MASK_SIZE,
+    P_WK_MASK, P_WK_MASK_IMAGE, P_WK_MASK_REPEAT, P_WK_MASK_POSITION, P_WK_MASK_SIZE,
     P_COUNT
 };
 static const char *prop_names[P_COUNT] = {
@@ -32,6 +34,8 @@ static const char *prop_names[P_COUNT] = {
     "flex", "flex-grow", "flex-shrink", "flex-basis", "flex-wrap", "flex-flow", "justify-content", "align-items",
     "align-self", "align-content", "gap", "row-gap", "column-gap", "order",
     "right", "bottom", "inset", "clear",
+    "background-repeat", "background-position", "background-size", "mask", "mask-image", "mask-repeat", "mask-position", "mask-size",
+    "-webkit-mask", "-webkit-mask-image", "-webkit-mask-repeat", "-webkit-mask-position", "-webkit-mask-size",
 };
 
 static int prop_lookup(const char *n) {
@@ -873,6 +877,7 @@ static int collect(sheet_t *s, node_t *n, rule_t **out, int max) {
 typedef struct {
     float fs, rootfs, zoom;
     int vw, vh;
+    arena_t *a;
 } lctx_t;
 
 #define BC_CURRENT 0x00000001u
@@ -1072,6 +1077,155 @@ typedef struct {
     bool set_align, set_color;
 } extra_t;
 
+/* ------------------------------------------------------------ camadas de imagem (background-image, mask-image) */
+static bool is_hex(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); }
+/* acrescenta s e um espaço em dst (cap bytes), se couber */
+static void cat_tok(char *dst, usize cap, const char *s) {
+    usize a = strlen(dst), b = strlen(s);
+    if (a + b + 2 > cap) return;
+    memcpy(dst + a, s, b);
+    dst[a + b] = ' ';
+    dst[a + b + 1] = 0;
+}
+/* url(...) da primeira camada: tira aspas e escapes de CSS; devolve NULL se não houver */
+static const char *css_url(const char *v, lctx_t *c) {
+    const char *u = v;
+    int depth = 0;
+    char q = 0;
+    /* só a primeira camada (até a vírgula de fora dos parênteses) */
+    for (; *u; u++) {
+        if (q) { if (*u == '\\' && u[1]) u++; else if (*u == q) q = 0; continue; }
+        if (*u == '"' || *u == '\'') q = *u;
+        else if (*u == '(') depth++;
+        else if (*u == ')') depth--;
+        else if (*u == ',' && !depth) break;
+        if (depth == 1 && u[1] && (u - v) >= 3 && !strncasecmp(u - 3, "url(", 4)) break;
+    }
+    if (!*u || *u != '(') return NULL;
+    const char *p = u + 1;
+    while (isspace(*p)) p++;
+    char quote = *p == '"' || *p == '\'' ? *p++ : 0;
+    sbuf_t o = {0};
+    for (; *p; p++) {
+        if (quote ? *p == quote : (*p == ')' || isspace(*p))) break;
+        if (*p == '\\' && p[1]) {
+            p++;
+            if (is_hex(*p)) {
+                /* escape hexadecimal: até 6 dígitos e um espaço opcional */
+                u32 cp = 0;
+                int k = 0;
+                while (k < 6 && is_hex(*p)) { cp = cp * 16 + (u32)(isdigit((u8)*p) ? *p - '0' : (tolower(*p) - 'a' + 10)); p++; k++; }
+                if (*p != ' ') p--;
+                char e[4];
+                int n = utf8_encode(cp, e);
+                sb_putn(&o, e, n);
+                continue;
+            }
+            if (*p == '\n') continue;
+        }
+        sb_putn(&o, p, 1);
+    }
+    if (!o.len) { sb_free(&o); return NULL; }
+    const char *r = c->a ? arena_strndup(c->a, o.p, o.len) : NULL;
+    sb_free(&o);
+    return r;
+}
+
+static void layer_reset(struct bglayer *L) {
+    L->url = NULL;
+    L->rep = 0;
+    L->sz = 0;
+    L->pos[0] = L->pos[1] = (len_t){0, U_PCT};
+    L->szv[0] = L->szv[1] = (len_t){0, U_AUTO};
+}
+
+static void layer_repeat(struct bglayer *L, const char *v) {
+    char t[2][64];
+    int n = split_tokens(v, t, 2);
+    if (n < 1) return;
+    if (!strcasecmp(t[0], "no-repeat") && (n == 1 || !strcasecmp(t[1], "no-repeat"))) L->rep = 1;
+    else if (!strcasecmp(t[0], "repeat-x") || (n == 2 && !strcasecmp(t[0], "repeat") && !strcasecmp(t[1], "no-repeat"))) L->rep = 2;
+    else if (!strcasecmp(t[0], "repeat-y") || (n == 2 && !strcasecmp(t[0], "no-repeat") && !strcasecmp(t[1], "repeat"))) L->rep = 3;
+    else if (!strcasecmp(t[0], "repeat") || !strcasecmp(t[0], "round") || !strcasecmp(t[0], "space")) L->rep = 0;
+}
+
+static bool pos_kw(const char *t, len_t *out, int *axis) {
+    if (!strcasecmp(t, "left")) { *out = (len_t){0, U_PCT}; *axis = 0; return true; }
+    if (!strcasecmp(t, "right")) { *out = (len_t){100, U_PCT}; *axis = 0; return true; }
+    if (!strcasecmp(t, "top")) { *out = (len_t){0, U_PCT}; *axis = 1; return true; }
+    if (!strcasecmp(t, "bottom")) { *out = (len_t){100, U_PCT}; *axis = 1; return true; }
+    if (!strcasecmp(t, "center")) { *out = (len_t){50, U_PCT}; *axis = -1; return true; }
+    return false;
+}
+
+static void layer_pos(struct bglayer *L, const char *v, lctx_t *c) {
+    char t[4][64];
+    int n = split_tokens(v, t, 4);
+    len_t p[2] = {{50, U_PCT}, {50, U_PCT}};
+    int next = 0;
+    for (int i = 0; i < n && i < 4; i++) {
+        len_t l;
+        int ax;
+        if (pos_kw(t[i], &l, &ax)) {
+            if (ax < 0) ax = next;
+            p[ax] = l;
+            next = ax == 0 ? 1 : 0;
+        } else if (parse_len(t[i], c, &l, true)) {
+            p[next] = l;
+            next = next == 0 ? 1 : 0;
+        }
+    }
+    if (n == 1) { len_t l; int ax; if (!pos_kw(t[0], &l, &ax) || ax == 0) p[1] = (len_t){50, U_PCT}; }
+    L->pos[0] = p[0];
+    L->pos[1] = p[1];
+}
+
+static void layer_size(struct bglayer *L, const char *v, lctx_t *c) {
+    char t[2][64];
+    int n = split_tokens(v, t, 2);
+    if (n < 1) return;
+    if (!strcasecmp(t[0], "cover")) { L->sz = 1; return; }
+    if (!strcasecmp(t[0], "contain")) { L->sz = 2; return; }
+    len_t a = {0, U_AUTO}, b = {0, U_AUTO};
+    if (strcasecmp(t[0], "auto")) parse_len(t[0], c, &a, true);
+    if (n > 1 && strcasecmp(t[1], "auto")) parse_len(t[1], c, &b, true);
+    L->sz = a.u == U_AUTO && b.u == U_AUTO ? 0 : 3;
+    L->szv[0] = a;
+    L->szv[1] = b;
+}
+
+/* atalho background/mask: url, repeat, posição e "/ tamanho" */
+static void layer_short(struct bglayer *L, const char *v, lctx_t *c) {
+    layer_reset(L);
+    L->url = css_url(v, c);
+    char t[12][64];
+    int n = split_tokens(v, t, 12);
+    char pos[160] = {0}, size[96] = {0};
+    bool in_size = false;
+    for (int i = 0; i < n; i++) {
+        char *s = t[i];
+        if (!strncasecmp(s, "url(", 4) || strchr(s, '(')) continue;
+        if (!strcasecmp(s, "repeat") || !strcasecmp(s, "no-repeat") || !strcasecmp(s, "repeat-x") || !strcasecmp(s, "repeat-y") ||
+            !strcasecmp(s, "round") || !strcasecmp(s, "space")) { layer_repeat(L, s); continue; }
+        char *slash = strchr(s, '/');
+        if (slash) {
+            *slash = 0;
+            if (*s) cat_tok(pos, sizeof pos, s);
+            in_size = true;
+            if (slash[1]) cat_tok(size, sizeof size, slash + 1);
+            continue;
+        }
+        len_t l;
+        int ax;
+        if (pos_kw(s, &l, &ax) || parse_len(s, c, &l, true) || !strcasecmp(s, "cover") || !strcasecmp(s, "contain") || !strcasecmp(s, "auto")) {
+            if (in_size) cat_tok(size, sizeof size, s);
+            else cat_tok(pos, sizeof pos, s);
+        }
+    }
+    if (pos[0]) layer_pos(L, pos, c);
+    if (size[0]) layer_size(L, size, c);
+}
+
 static void bg_value(style_t *st, const char *v) {
     char tok[8][64];
     int n = split_tokens(v, tok, 8);
@@ -1185,10 +1339,25 @@ static void apply_decl(style_t *st, const style_t *ps, int prop, const char *v, 
         else if (!strcasecmp(v, "currentcolor")) {}
         else if (css_color(v, &col)) { st->color = col; x->set_color = true; }
         break;
-    case P_BACKGROUND: case P_BACKGROUND_IMAGE:
-        if (initial) { st->bg = 0; st->grad_bot = 0; }
-        else bg_value(st, v);
+    case P_BACKGROUND:
+        if (initial) { st->bg = 0; st->grad_bot = 0; layer_reset(&st->bgi); }
+        else { bg_value(st, v); layer_short(&st->bgi, v, c); }
         break;
+    case P_BACKGROUND_IMAGE:
+        if (initial) { st->bg = 0; st->grad_bot = 0; st->bgi.url = NULL; }
+        else { bg_value(st, v); st->bgi.url = css_url(v, c); }
+        break;
+    case P_BG_REPEAT: layer_repeat(&st->bgi, v); break;
+    case P_BG_POSITION: layer_pos(&st->bgi, v, c); break;
+    case P_BG_SIZE: layer_size(&st->bgi, v, c); break;
+    case P_MASK: case P_WK_MASK:
+        if (initial || !strcasecmp(v, "none")) layer_reset(&st->mask);
+        else layer_short(&st->mask, v, c);
+        break;
+    case P_MASK_IMAGE: case P_WK_MASK_IMAGE: st->mask.url = initial ? NULL : css_url(v, c); break;
+    case P_MASK_REPEAT: case P_WK_MASK_REPEAT: layer_repeat(&st->mask, v); break;
+    case P_MASK_POSITION: case P_WK_MASK_POSITION: layer_pos(&st->mask, v, c); break;
+    case P_MASK_SIZE: case P_WK_MASK_SIZE: layer_size(&st->mask, v, c); break;
     case P_BACKGROUND_COLOR:
         if (css_color(v, &col)) { st->bg = col; st->grad_bot = 0; }
         else if (initial) st->bg = 0;
@@ -1755,6 +1924,8 @@ static void reset_noninherited(style_t *st) {
     st->position = 0;
     for (int i = 0; i < 4; i++) st->inset[i] = (len_t){0, U_AUTO};
     st->flt = st->clear = st->bfc = 0;
+    layer_reset(&st->bgi);
+    layer_reset(&st->mask);
 }
 
 static void apply_phase(sctx_t *S, node_t *n, style_t *st, const style_t *ps, rule_t **m, int nm, bool important, bool font_pass, extra_t *x) {
@@ -1882,6 +2053,7 @@ void css_style_tree(node_t *root, sheet_t *ua, sheet_t *author, arena_t *a, floa
     S.author = author;
     S.a = a;
     S.c.zoom = zoom;
+    S.c.a = a;
     S.c.fs = 16 * zoom;
     S.c.rootfs = 16 * zoom;
     S.c.vw = vw;

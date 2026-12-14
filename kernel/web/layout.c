@@ -87,6 +87,7 @@ static line_t *push_line(lay_t *L) {
 }
 
 /* ============================================================ caixas */
+static img_t *doc_css_image(doc_t *d, const char *url);
 static box_t *nbox(lay_t *L, int kind, node_t *n, style_t *st) {
     box_t *b = arena_alloc(L->a, sizeof(box_t));
     if (!b) return NULL;
@@ -94,6 +95,10 @@ static box_t *nbox(lay_t *L, int kind, node_t *n, style_t *st) {
     b->node = n;
     b->st = st;
     b->colspan = b->rowspan = 1;
+    if (n && st && kind != B_LINES) {
+        if (st->bgi.url) b->bgim = doc_css_image(L->d, st->bgi.url);
+        if (st->mask.url) b->maskim = doc_css_image(L->d, st->mask.url);
+    }
     return b;
 }
 static void addc(box_t *p, box_t *c) {
@@ -120,6 +125,32 @@ img_t *doc_image(doc_t *d, const char *src) {
     strncpy(im->url, url, sizeof im->url - 1);
     /* src="" é uma imagem quebrada (evento error), sem pedido */
     im->state = *src ? IMG_PENDING : IMG_ERROR;
+    im->next = d->images;
+    d->images = im;
+    d->nimages++;
+    return im;
+}
+
+/* imagem de background-image/mask-image: data: decodificada na hora (a URL pode passar do limite de img_t.url),
+ * o resto pelo cache e pelo pump das imagens do documento */
+static img_t *doc_css_image(doc_t *d, const char *url) {
+    if (!url || !*url) return NULL;
+    if (strncmp(url, "data:", 5)) return doc_image(d, url);
+    u32 h = 2166136261u;
+    usize n = 0;
+    for (const char *p = url; *p; p++, n++) h = (h ^ (u8)*p) * 16777619u;
+    char key[64];
+    snprintf(key, sizeof key, "data:#css-%08x-%u", h, (unsigned)n);
+    for (img_t *im = d->images; im; im = im->next) if (!strcmp(im->url, key)) return im;
+    if (d->nimages >= 600) return NULL;
+    img_t *im = kcalloc(1, sizeof(img_t));
+    if (!im) return NULL;
+    strcpy(im->url, key);
+    char mime[64];
+    usize len;
+    u8 *data = frame_data_url(url, &len, mime, sizeof mime);
+    if (data) { img_set_data(im, data, len); kfree(data); }
+    im->state = im->surf || im->svg ? IMG_OK : IMG_ERROR;
     im->next = d->images;
     d->images = im;
     d->nimages++;
@@ -2082,6 +2113,82 @@ static int first_baseline(box_t *b) {
 
 static void paint_box(pctx_t *P, box_t *b);
 
+/* ------------------------------------------------------------ camadas de imagem */
+/* tamanho intrínseco; 0 se não houver */
+static void layer_intrinsic(img_t *im, int *iw, int *ih) {
+    *iw = *ih = 0;
+    if (im->svg) { float w, h; if (svg_intrinsic(im->svg, im->svglen, &w, &h)) { *iw = (int)(w + 0.5f); *ih = (int)(h + 0.5f); } }
+    else if (im->surf) { *iw = im->surf->w; *ih = im->surf->h; }
+}
+
+/* tamanho do ladrilho de uma camada numa área w x h (background-size, CSS Backgrounds 3, 3.9) */
+static void layer_tile(const struct bglayer *ly, img_t *im, int w, int h, int *tw, int *th) {
+    int iw, ih;
+    layer_intrinsic(im, &iw, &ih);
+    if (iw <= 0 || ih <= 0) { iw = w; ih = h; }
+    if (ly->sz == 1 || ly->sz == 2) {
+        float sx = (float)w / iw, sy = (float)h / ih;
+        float s = ly->sz == 1 ? MAX(sx, sy) : MIN(sx, sy);
+        *tw = (int)(iw * s + 0.5f);
+        *th = (int)(ih * s + 0.5f);
+    } else if (ly->sz == 3) {
+        bool aw = ly->szv[0].u == U_AUTO, ah = ly->szv[1].u == U_AUTO;
+        int vw = aw ? 0 : rl(ly->szv[0], w), vh = ah ? 0 : rl(ly->szv[1], h);
+        if (!aw && !ah) { *tw = vw; *th = vh; }
+        else if (!aw) { *tw = vw; *th = iw ? vw * ih / iw : vw; }
+        else { *th = vh; *tw = ih ? vh * iw / ih : vh; }
+    } else { *tw = iw; *th = ih; }
+    if (*tw < 1) *tw = 1;
+    if (*th < 1) *th = 1;
+}
+
+/* superfície da imagem no tamanho do ladrilho (SVG redesenhado, bitmap reamostrado), guardada em im->scaled */
+static surface_t *layer_surface(img_t *im, int tw, int th) {
+    if (tw > 4096 || th > 4096) return NULL;
+    if (im->scaled && im->scaled->w == tw && im->scaled->h == th) return im->scaled;
+    surface_t *s = NULL;
+    if (im->svg) s = svg_render_ex(im->svg, im->svglen, tw, th, 0xFF000000u);
+    else if (im->surf) s = im->surf->w == tw && im->surf->h == th ? NULL : image_scale(im->surf, tw, th);
+    if (!s && im->surf && im->surf->w == tw && im->surf->h == th) return im->surf;
+    if (!s) return NULL;
+    surface_free(im->scaled);
+    im->scaled = s;
+    return s;
+}
+
+/* posições dos ladrilhos de uma camada na área (x, y, w, h); chama fn para cada um dentro do recorte */
+static void layer_paint(pctx_t *P, const struct bglayer *ly, img_t *im, int x, int y, int w, int h, u32 mask_color) {
+    if (!im || im->state != IMG_OK || w <= 0 || h <= 0) return;
+    int tw, th;
+    layer_tile(ly, im, w, h, &tw, &th);
+    surface_t *s = layer_surface(im, tw, th);
+    if (!s) return;
+    int px = ly->pos[0].u == U_PCT ? (int)((w - tw) * ly->pos[0].v / 100.0f) : rl(ly->pos[0], w);
+    int py = ly->pos[1].u == U_PCT ? (int)((h - th) * ly->pos[1].v / 100.0f) : rl(ly->pos[1], h);
+    bool rx = ly->rep == 0 || ly->rep == 2, ry = ly->rep == 0 || ly->rep == 3;
+    int x0 = x + px, y0 = y + py;
+    if (rx) { while (x0 > x) x0 -= tw; }
+    if (ry) { while (y0 > y) y0 -= th; }
+    rect_t pc = surface_push_clip(P->s, (rect_t){x, y, w, h});
+    u8 *alpha = NULL;
+    if (mask_color) {
+        alpha = kmalloc((usize)tw * (usize)th);
+        if (!alpha) { surface_pop_clip(P->s, pc); return; }
+        for (int j = 0; j < th; j++) for (int i = 0; i < tw; i++) alpha[j * tw + i] = (u8)(s->px[j * s->stride + i] >> 24);
+    }
+    int n = 0;
+    for (int ty = y0; ty < y + h && n < 2000; ty += th) {
+        for (int tx = x0; tx < x + w && n < 2000; tx += tw, n++) {
+            if (alpha) gfx_mask(P->s, tx, ty, alpha, tw, th, tw, mask_color);
+            else gfx_blit_scaled(P->s, s, tx, ty, tw, th, 255);
+            if (!rx) break;
+        }
+        if (!ry) break;
+    }
+    kfree(alpha);
+    surface_pop_clip(P->s, pc);
+}
+
 static void paint_bg(pctx_t *P, box_t *b) {
     style_t *st = b->st;
     if (!st || st->hidden) return;
@@ -2094,7 +2201,10 @@ static void paint_bg(pctx_t *P, box_t *b) {
     if (r > MIN(w, h) / 2.0f) r = MIN(w, h) / 2.0f;
     bool is_root = b->node && (b->node->tag == T_HTML || b->node->tag == T_BODY);
     if (st->shadow) gfx_shadow(P->s, x, y, w, h, r, 10, 46, 3);
-    if (!is_root || !(C_A(st->bg) && (st->bg | 0xFF000000u) == P->d->canvas_bg)) {
+    if (st->mask.url) {
+        /* mask-image: o fundo só aparece pelo alfa da máscara (o caso dos ícones: cor de fundo + SVG de máscara) */
+        if (C_A(st->bg)) layer_paint(P, &st->mask, b->maskim, x, y, w, h, st->bg);
+    } else if (!is_root || !(C_A(st->bg) && (st->bg | 0xFF000000u) == P->d->canvas_bg)) {
         if (st->grad_bot) {
             gfx_round_rect_grad(P->s, x, y, w, h, r, st->grad_top, st->grad_bot);
         } else if (C_A(st->bg)) {
@@ -2102,8 +2212,9 @@ static void paint_bg(pctx_t *P, box_t *b) {
             else gfx_fill(P->s, x, y, w, h, st->bg);
         }
     }
+    if (b->bgim && !st->mask.url) layer_paint(P, &st->bgi, b->bgim, x, y, w, h, 0);
     float *bw = b->b;
-    if (bw[0] > 0 || bw[1] > 0 || bw[2] > 0 || bw[3] > 0) {
+    if (!st->mask.url && (bw[0] > 0 || bw[1] > 0 || bw[2] > 0 || bw[3] > 0)) {
         bool uniform = bw[0] == bw[1] && bw[1] == bw[2] && bw[2] == bw[3] && st->bc[0] == st->bc[1] && st->bc[1] == st->bc[2] && st->bc[2] == st->bc[3];
         if (uniform && r > 0.5f) gfx_round_rect_stroke(P->s, x, y, w, h, r, bw[0], st->bc[0]);
         else {

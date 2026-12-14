@@ -221,3 +221,26 @@ WEB_HOST_CASE(float_esquerda_lado_a_lado_e_contem) {
     CHECK(px(&p, 150, 42) == 0xFF0000, "irmão depois do contêiner: %06x", px(&p, 150, 42));
     pg_free(&p);
 }
+
+/* ------------------------------------------------------------ background-image e mask-image */
+WEB_HOST_CASE(mask_image_icone_svg) {
+    /* o padrão dos ícones do Vector/Codex: cor de fundo + SVG em data URL como máscara */
+    pg_t p = FLEXPG("<style>.i{width:20px;height:20px;background-color:#0000ff;"
+                    "-webkit-mask-image:url(\"data:image/svg+xml;utf8,<svg xmlns=\\\"http://www.w3.org/2000/svg\\\" width=\\\"20\\\" height=\\\"20\\\">"
+                    "<rect x=\\\"0\\\" y=\\\"0\\\" width=\\\"10\\\" height=\\\"20\\\" fill=\\\"%23000\\\"/></svg>\");"
+                    "mask-image:url(\"data:image/svg+xml;utf8,<svg xmlns=\\\"http://www.w3.org/2000/svg\\\" width=\\\"20\\\" height=\\\"20\\\">"
+                    "<rect x=\\\"0\\\" y=\\\"0\\\" width=\\\"10\\\" height=\\\"20\\\" fill=\\\"%23000\\\"/></svg>\");"
+                    "mask-repeat:no-repeat;mask-size:20px}</style><div class=i></div>");
+    CHECK(px(&p, 4, 10) == 0x0000FF, "metade com máscara pinta: %06x", px(&p, 4, 10));
+    CHECK(px(&p, 15, 10) == 0xFFFFFF, "metade sem máscara fica vazia: %06x", px(&p, 15, 10));
+    pg_free(&p);
+}
+
+WEB_HOST_CASE(background_image_svg_repetido) {
+    pg_t p = FLEXPG("<div style=\"width:40px;height:10px;background:url('data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 "
+                    "width=%2210%22 height=%2210%22%3E%3Crect width=%225%22 height=%2210%22 fill=%22red%22/%3E%3C/svg%3E') repeat-x left top\"></div>");
+    CHECK(px(&p, 2, 5) == 0xFF0000 && px(&p, 7, 5) == 0xFFFFFF && px(&p, 12, 5) == 0xFF0000,
+          "ladrilhos em x: %06x %06x %06x", px(&p, 2, 5), px(&p, 7, 5), px(&p, 12, 5));
+    CHECK(px(&p, 45, 5) == 0xFFFFFF, "fora da caixa: %06x", px(&p, 45, 5));
+    pg_free(&p);
+}
