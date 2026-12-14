@@ -151,6 +151,9 @@ int par_cpus(void) { return ap_ready && !par_off ? ncpus_online : 1; }   /* limi
 void par_set_enabled(bool on) { par_off = !on; }
 /* um par_for está em andamento (o trabalho vive na pilha de quem chamou): ui/appguard.c não desfaz essa pilha */
 bool par_busy(void) { return __atomic_load_n(&par_lock, __ATOMIC_SEQ_CST) != 0; }
+static volatile int par_owner = -1;   /* núcleo que postou o par_for em curso */
+/* este núcleo está no meio de um par_for que ele mesmo postou (arch/cpu.c: a pilha dele ainda é lida pelos outros) */
+bool par_busy_here(void) { return par_busy() && __atomic_load_n(&par_owner, __ATOMIC_SEQ_CST) == this_cpu(); }
 
 static void run_job(job_t *j, int cpu) {
     for (;;) {
@@ -204,6 +207,7 @@ void par_for(int n, int grain, par_fn_t fn, void *ctx) {
     if (n <= 0) return;
     if (grain < 1) grain = 1;
     if (!ap_ready || par_off || n <= grain || __atomic_exchange_n(&par_lock, 1, __ATOMIC_ACQUIRE)) { fn(ctx, 0, n, 0); return; }
+    __atomic_store_n(&par_owner, this_cpu(), __ATOMIC_SEQ_CST);
     job_t j = { fn, ctx, n, grain, 0, ++job_seq ? job_seq : ++job_seq };
     job_posted = j.id;
     __atomic_store_n(&cur_job, &j, __ATOMIC_SEQ_CST);
@@ -211,6 +215,7 @@ void par_for(int n, int grain, par_fn_t fn, void *ctx) {
     run_job(&j, 0);
     __atomic_store_n(&cur_job, (job_t *)NULL, __ATOMIC_SEQ_CST);
     while (__atomic_load_n(&ap_busy, __ATOMIC_SEQ_CST)) __asm__ volatile("pause");
+    __atomic_store_n(&par_owner, -1, __ATOMIC_SEQ_CST);
     __atomic_store_n(&par_lock, 0, __ATOMIC_RELEASE);
 }
 

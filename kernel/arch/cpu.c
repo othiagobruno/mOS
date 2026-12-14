@@ -147,6 +147,109 @@ static void exc_panic(int_frame_t *f) {
     for (;;) { cli(); hlt(); }
 }
 
+/* ---- falha do kernel a serviço de um processo: só ele morre (item 8 de docs/nucleo-plano.md)
+ *
+ * Uma exceção de CPL 0 dentro de uma syscall (ou do tratamento de uma falta vinda do ring 3) era sempre tela de pânico,
+ * mesmo quando o erro só atinge o processo que chamou (um ponteiro do usuário mal conferido, um caso não previsto
+ * numa syscall pouco usada). Agora, quando é seguro desfazer a pilha, a syscall é abandonada e o processo encerrado
+ * com SIGKILL; o resto do sistema segue. Mesmas regras do ui/appguard.c, por thread:
+ *  - a guarda é da thread atual (uma syscall que liga as interrupções pode ser preemptada e voltar em outro núcleo)
+ *    e a falta caiu na pilha do kernel dela, acima do ponto da guarda;
+ *  - nenhuma seção irq_save aberta além das que já estavam na entrada (todo spinlock passa por irq_save), e a trava
+ *    grande com este núcleo;
+ *  - fora de um par_for postado por este núcleo e longe da página de guarda da pilha (estouro continua em pânico);
+ *  - só #DE, #BR, #UD, #NM, #GP, #PF, #MF, #AC e #XM.
+ * O XNU entra em pânico nesses casos. Aqui a troca é a mesma do appguard: o que a syscall alocou ou deixou pela metade
+ * nas estruturas do processo morre com ele; uma estrutura global no meio de uma alteração continua um risco. */
+typedef struct { _Alignas(16) u8 b[256]; } kjmp_buf_t;
+__attribute__((returns_twice)) int kjmp_set(kjmp_buf_t *b);
+__attribute__((noreturn)) void kjmp_go(kjmp_buf_t *b, int v);
+extern bool bkl_held(void);
+typedef struct {
+    kjmp_buf_t jb;
+    thread_t *th;              /* dona da guarda (NULL = livre) */
+    u64 rsp;                   /* rsp do quadro guardado: a falta tem de estar abaixo dele, na mesma pilha */
+    u64 nr;                    /* número da syscall (ou ~vetor da falta do ring 3) */
+    u32 irqoff;                /* g_irqoff na entrada */
+    u8 vec;
+    u64 rip, cr2;
+} sysguard_t;
+static sysguard_t sysg[MAX_CPUS];
+
+static __attribute__((noinline, noreturn)) void sysguard_trampoline(void) {
+    kjmp_go(&sysg[this_cpu()].jb, 1);
+}
+
+/* exceção de CPL 0: true = o frame agora volta à guarda da syscall */
+static bool sysguard_fault(int_frame_t *f) {
+    int me = this_cpu();
+    sysguard_t *g = &sysg[me];
+    thread_t *t = thread_current();
+    if (!t || !t->proc || g->th != t || (f->cs & 3)) return false;
+    switch (f->vector) {
+    case 0: case 5: case 6: case 7: case 13: case 14: case 16: case 17: case 19: break;
+    default: return false;
+    }
+    u64 lo = (u64)t->kstack, hi = t->kstack_top;
+    if (!lo || f->rsp > g->rsp || f->rsp < lo + 4096 + 2048 || f->rsp >= hi) return false;
+    extern bool par_busy_here(void);
+    if (g_irqoff[me] != g->irqoff || !bkl_held() || par_busy_here()) return false;
+    u64 cr2;
+    __asm__ volatile("mov %%cr2,%0" : "=r"(cr2));
+    if (sched_kstack_guard_hit(cr2) || sched_kstack_guard_hit(f->rsp)) return false;
+    g->vec = (u8)f->vector; g->rip = f->rip; g->cr2 = cr2;
+    f->rsp = ((f->rsp - 512) & ~15ULL) - 8;      /* o trampolim roda abaixo do ponto da falha, como numa chamada */
+    f->rip = (u64)sysguard_trampoline;
+    return true;
+}
+
+#if defined(MOS_UNIT_TESTS) || defined(MOS_TESTE_FALHA_KERNEL)
+/* userland/kfalhateste.c: provoca a falha do kernel dentro da syscall (só nos kernels de teste) */
+#define SYS_TESTE_FALHA 0x6B66616CULL
+static __attribute__((noinline)) void teste_falha(int_frame_t *f) {   /* noinline: a falta cai um quadro abaixo */
+    if (f->rax == SYS_TESTE_FALHA) { volatile u64 *nc = (volatile u64 *)0x8000000000000000ULL; *nc = 1; }   /* #GP */
+    if (f->rax == SYS_TESTE_FALHA + 1) __asm__ volatile("ud2");                                            /* #UD */
+}
+#else
+static inline void teste_falha(int_frame_t *f) { (void)f; }
+#endif
+
+/* roda fn (proc_syscall ou proc_fault) com a guarda; se o kernel falhar dentro dela, encerra o processo */
+static u64 sysguard_run(int_frame_t *f, u64 nr, u64 cr2, bool sys) {
+    int me = this_cpu();
+    sysguard_t *g = &sysg[me];
+    thread_t *t = thread_current();
+    if (!t || !t->proc || g->th) return sys ? proc_syscall(f) : proc_fault(f, cr2);   /* sem guarda: como antes */
+    g->th = t;
+    g->nr = nr;
+    g->irqoff = g_irqoff[me];
+    if (kjmp_set(&g->jb)) {
+        /* voltou do trampolim: a syscall foi abandonada no meio. g é o deste núcleo (o trampolim usou this_cpu) */
+        cli();
+        me = this_cpu();
+        g = &sysg[me];
+        g->th = NULL;
+        extern char __ImageBase;
+        u64 kb = (u64)&__ImageBase;
+        process_t *p = t->proc;
+        kprintf("\n*** kernel: %s (vetor %u) em RIP=base+0x%llx CR2=0x%llx %s 0x%llx de %s (pid %d), thread %d: "
+                "o processo é encerrado, o sistema segue [núcleo %d]\n",
+                exc_names[g->vec], g->vec, g->rip - kb, g->cr2, sys ? "na syscall" : "na falta do ring 3, vetor",
+                sys ? g->nr : ~g->nr, p->name, p->pid, t->id, me);
+        if (!proc_kill(p->pid)) exc_panic(f);
+        u64 r = sched_dead_check(f);
+        return r ? r : (u64)f;
+    }
+    g->rsp = (u64)__builtin_frame_address(0);
+    if (sys) teste_falha(f);
+    u64 r = sys ? proc_syscall(f) : proc_fault(f, cr2);
+    /* a syscall pode ter ligado as interrupções, saído da CPU e voltado em outro núcleo: solta a guarda de onde ela está */
+    sysguard_t *h = &sysg[this_cpu()];
+    if (h->th == t) h->th = NULL;
+    if (g != h && g->th == t) g->th = NULL;
+    return r;
+}
+
 /* IRQs do PIC (PIT, PS/2; só chegam ao BSP): rodam sem a trava grande — só mexem nos próprios buffers */
 static void (*msi_handlers[4])(void);
 static int nmsi;
@@ -188,7 +291,7 @@ u64 isr_dispatch(int_frame_t *f) {
         if (r) return sched_kexit(r);
         sched_klock();
         r = sched_dead_check(f);
-        if (!r) r = proc_syscall(f);
+        if (!r) r = sysguard_run(f, f->rax, 0, true);
     } else if (f->vector == 0xE0) {
         msi_dispatch();
         r = (u64)f;
@@ -203,6 +306,7 @@ u64 isr_dispatch(int_frame_t *f) {
     } else if (f->vector < 32) {
         if (f->vector == 2 && app_guard_nmi(f, false)) return sched_kexit((u64)f);   /* NMI do watchdog de apps */
         if ((f->cs & 3) != 3 || f->vector == 8 || f->vector == 2 || f->vector == 18) {
+            if ((f->cs & 3) != 3 && sysguard_fault(f)) return sched_kexit((u64)f);    /* syscall caiu: só o processo */
             if ((f->cs & 3) != 3 && app_guard_fault(f)) return sched_kexit((u64)f);   /* app do sistema caiu: só ele (ui/appguard.c) */
             exc_panic(f);
         }
@@ -210,7 +314,7 @@ u64 isr_dispatch(int_frame_t *f) {
         __asm__ volatile("mov %%cr2,%0" : "=r"(cr2));
         sched_klock();
         r = sched_dead_check(f);
-        if (!r) r = proc_fault(f, cr2);                       /* só o processo morre */
+        if (!r) r = sysguard_run(f, ~(u64)f->vector, cr2, false);   /* só o processo morre */
     } else {
         int irq = pic_irq(f);
         if (irq == 0 && app_guard_watchdog(f)) return sched_kexit((u64)f);   /* app do sistema travado: só ele (ui/appguard.c) */
