@@ -8,7 +8,7 @@
 # (o Foundation; só os módulos que o importam esperam por ele).
 # Saída, como no SDK da Apple (o dono do símbolo no .tbd):
 #   /usr/lib/swift/libswift{CoreAudio,CoreLocation,AVFoundation,Network}.dylib
-#   /System/Library/Frameworks/{CoreMedia,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit}.framework/Versions/A/<Fw>
+#   /System/Library/Frameworks/{CoreMedia,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation}.framework/Versions/A/<Fw>
 # Um binário de framework no disco só entra na árvore se o carregador (kernel/compat/macho.c,
 # framework_has_libsystem_fallback) completa com o libSystem os símbolos C/ObjC que ele não tem; sem isso o app
 # perderia toda a API C do framework, então o script avisa e deixa o framework para o libSystem.
@@ -193,6 +193,12 @@ if tem_foundation && [ -f "$dest/libswiftFoundation.dylib" ]; then
         mapfile -t f < <(swift_of HealthKit)
         build_mod HealthKit -- -import-underlying-module -- "${f[@]}" &&
             link_fw HealthKit "$out/HealthKit.o" "$dest/libswiftFoundation.dylib" "$dest/libswiftUniformTypeIdentifiers.dylib"
+    fi
+    # RealityFoundation (base do RealityKit): cena em memória, malhas, materiais, colisão e física, sem GPU nem motor
+    if want RealityFoundation; then
+        mapfile -t f < <(swift_of RealityFoundation)
+        build_mod RealityFoundation -- -- "${f[@]}" &&
+            link_fw RealityFoundation "$out/RealityFoundation.o" "$dest/libswiftFoundation.dylib"
     fi
     # MusicKit: itens do catálogo, pedidos, biblioteca e players; sem conta nem serviço, a autorização vai a .denied e
     # os pedidos lançam MusicTokenRequestError. Combine (objectWillChange) e Observation entram no link
