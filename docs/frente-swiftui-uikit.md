@@ -95,9 +95,11 @@ O que entrou:
   tipada pelo valor de `Tab(value:)`. Badge, papel, posição, personalização e cabeçalho de seção ficam guardados sem
   efeito: a barra do mOS é uma fila de rótulos, sem barra lateral. Medido no `nm`: 205 dos 225 nomes da família.
   Compila em x86_64 e arm64 (rc=0, 50239 exports no arm64). Faltam três coisas, e nenhuma fecha só no módulo UI:
-  `ForEach`/`Group` como `TabContent` (o `Group` do core fixa `typealias Body = Never` na própria declaração, e o
-  `TabContent` pede um `Body` que seja `TabContent`), `Tab(systemItem:)` (o `TabItemKind` não está na interface do
-  macOS) e o `PresentedWindowContent` genérico (o do upstream é um esboço não genérico em `OpenSwiftUI`).
+  `ForEach`/`Group` como `TabContent` e `Tab(systemItem:)`. O `Group` (e o `ForEach`) do core fixa `typealias Body = Never`
+  na própria declaração, como o da Apple; testado em 14 dez.: o swiftc 6.4.2 recusa a conformidade (`Group<Content>` não
+  conforma a `TabContent`), porque `Never` não é `TabContent` e o `Body` não pode ser `Group`. O `TabItemKind` do
+  `Tab(systemItem:)` não está na interface do macOS. O `PresentedWindowContent` virou genérico (134884bb), substituindo
+  o esboço do upstream.
 
 Os 379 que faltavam ficaram, a partir de 14 dez., com as fatias da compat geral (`Core/Abi`, `UI/Abi`). Entre eles: `SceneStorage` (é `@frozen`, e o app lê os campos direto, então o layout tem de ser o da
 Apple), `WindowGroup(for:)` com `PresentedWindowContent`, `Shader`/`ShaderLibrary` e os efeitos de shader,
