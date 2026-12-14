@@ -45,7 +45,7 @@ VM, então o arrasto e as animações não foram exercitados.
 
 | Framework | Nomes do SDK presentes | Pedidos pelo corpus que faltam |
 |---|---:|---:|
-| SwiftUI | 6822 / 21337 (32.0%) | 330 de 4394 (eram 611; com as fatias da compat geral) |
+| SwiftUI | 9155 / 21337 (42.9%) | 171 de 4394 (eram 611; com as fatias da compat geral) |
 | SwiftUICore | 24406 / 46072 (53.0%) | (contados no SwiftUI) |
 
 O que entrou:
@@ -88,6 +88,14 @@ O que entrou:
   `RBShader` do RenderBox da Apple ficam de fora.
 - `SceneStorage` com o layout `@frozen` e todos os inits da Apple (`UI/MOSFrenteSceneStorage.swift`). O valor dura
   enquanto o processo vive: o mOS ainda não restaura cenas.
+
+- A família `Tab` (66a6ff92, 604e3f73): `TabContent`, `TabContentBuilder` (1 a 6 abas, `if`, `if/else`),
+  `Tab` com todos os inits, `TabRole`, `DefaultTabLabel`, `TabSection`, `AnyTabContent`, os modificadores de aba e o
+  `TabView` com abas. Cada aba vira a página `content.tabItem { label }` da `TabView` do mOS, que agora liga a seleção
+  tipada pelo valor de `Tab(value:)`. Badge, papel, posição, personalização e cabeçalho de seção ficam guardados sem
+  efeito: a barra do mOS é uma fila de rótulos, sem barra lateral. Medido no `nm`: 205 dos 225 nomes da família.
+  Faltam `ForEach`/`Group` como `TabContent`, `Tab(systemItem:)` e o `PresentedWindowContent` genérico (o do upstream
+  é um esboço não genérico).
 
 Os 379 que faltavam ficaram, a partir de 14 dez., com as fatias da compat geral (`Core/Abi`, `UI/Abi`). Entre eles: `SceneStorage` (é `@frozen`, e o app lê os campos direto, então o layout tem de ser o da
 Apple), `WindowGroup(for:)` com `PresentedWindowContent`, `Shader`/`ShaderLibrary` e os efeitos de shader,
