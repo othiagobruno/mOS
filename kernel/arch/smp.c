@@ -61,9 +61,20 @@ static sdt_t *find_table(const char *sig) {
 }
 
 /* ------------------------------------------------------------ HPET */
+static bool hpet_wide;         /* contador de 64 bits (GCAP_ID bit 13); o de 32 bits dá a volta em ~43 s a 100 MHz */
+bool hpet_64(void) { return hpet && hpet_wide; }
 u64 hpet_ns(void) {
     if (!hpet) return 0;
-    u64 c = mmio_r32(hpet, 0xF0) | (u64)mmio_r32(hpet, 0xF4) << 32;
+    /* as duas metades são lidas em separado: se a de baixo virar entre as leituras, o valor salta 2^32 tiques
+       (43 s a 100 MHz). Relê a de cima até ela não mudar. */
+    u32 hi = mmio_r32(hpet, 0xF4), lo, hi2;
+    for (;;) {
+        lo = mmio_r32(hpet, 0xF0);
+        hi2 = mmio_r32(hpet, 0xF4);
+        if (hi2 == hi || !hpet_wide) break;
+        hi = hi2;
+    }
+    u64 c = hpet_wide ? (u64)lo | (u64)hi << 32 : lo;
     /* ns = tiques * fs / 10^6, dividido em duas partes para não estourar 64 bits */
     return c / 1000000 * hpet_fs + (c % 1000000) * hpet_fs / 1000000;
 }
@@ -77,9 +88,11 @@ static void hpet_init(void) {
     hpet = (volatile u8 *)base;
     u64 cap = mmio_r32(hpet, 0) | (u64)mmio_r32(hpet, 4) << 32;
     hpet_fs = cap >> 32;
+    hpet_wide = (cap >> 13) & 1;
     if (!hpet_fs || hpet_fs > 100000000) { hpet = NULL; return; }
     mmio_w32(hpet, 0x10, mmio_r32(hpet, 0x10) | 1);           /* ENABLE_CNF: contador rodando */
-    kprintf("hpet: %llu MHz, %u temporizadores\n", 1000000000000000ULL / hpet_fs / 1000000, (u32)((cap >> 8) & 0x1F) + 1);
+    kprintf("hpet: %llu MHz, %u temporizadores, contador de %d bits\n", 1000000000000000ULL / hpet_fs / 1000000,
+            (u32)((cap >> 8) & 0x1F) + 1, hpet_wide ? 64 : 32);
 }
 
 /* ------------------------------------------------------------ LAPIC */

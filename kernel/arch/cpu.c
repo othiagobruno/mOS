@@ -252,11 +252,17 @@ void pit_init(u32 hz) {
     irq_install(0, pit_irq);
 }
 
-u64 timer_ticks(void) { return ticks_ms; }
+/* O tique do PIT conta interrupções: sob carga (TCG, ou o BSP muito tempo com IF=0 sob a trava grande) as que
+ * chegam juntas viram uma só e o relógio atrasa. Por isso o timer_ticks() lê o relógio de arch/clock.c (TSC
+ * invariante ou HPET) assim que ele está calibrado; o PIT só acorda o núcleo e serve de relógio antes disso e
+ * em máquina sem HPET. */
+u64 pit_ticks(void) { return ticks_ms; }
+extern u64 clock_ms(void);
+u64 timer_ticks(void) { return clock_ms(); }
 
 void sleep_ms(u64 ms) {
-    u64 end = ticks_ms + ms;
-    while (ticks_ms < end) hlt();
+    u64 end = timer_ticks() + ms;
+    while (timer_ticks() < end) hlt();
 }
 
 u64 rdtsc(void) {
