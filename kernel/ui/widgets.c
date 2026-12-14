@@ -811,7 +811,7 @@ void ui_sidebar_header(ui_t *u, rect_t r, const char *label) {
 }
 
 void ui_disclosure(ui_t *u, int x, int y, bool open) {
-    glyph_disclosure(u->s, x, y, 10, T.text2, open ? 1.0f : 0.0f);
+    glyph_disclosure(u->s, x - 1, y - 1, 12, T.text2, open ? 1.0f : 0.0f);
 }
 
 /* ============================================================ UI kit: botões com estilo, circulares e combo box */
@@ -948,7 +948,7 @@ bool ui_combobox(ui_t *u, int id, rect_t r, char *buf, int cap, const char **ite
                     : (state == 0 ? RGB(232, 232, 235) : state == 1 ? RGB(210, 210, 214) : RGB(246, 246, 247));
     u32 fg = state == 2 ? (T.dark ? RGB(90, 90, 94) : RGB(186, 186, 190)) : (T.dark ? RGB(226, 226, 230) : RGB(36, 36, 40));
     gfx_round_rect(u->s, br.x, br.y, br.w, br.h, MAX(4.0f, bs * 0.24f), bg);
-    int gs = MAX(8, bs / 2);
+    int gs = MAX(12, (int)(bs * 0.72f));
     glyph_chevron_down(u->s, br.x + (bs - gs) / 2, br.y + (bs - gs) / 2, gs, fg);
     if (click && n > 0) {
         int sel = 0;

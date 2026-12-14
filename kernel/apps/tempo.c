@@ -249,8 +249,7 @@ static void glyph_cond(surface_t *s, float x, float y, float sz, int code, bool 
             gfx_circle(s, cx, cy, r, sun);
             for (int i = 0; i < 8; i++) { float a = i * PI_F / 4; gfx_line(s, cx + fcos(a) * r * 1.4f, cy + fsin(a) * r * 1.4f, cx + fcos(a) * r * 1.85f, cy + fsin(a) * r * 1.85f, 1.8f * u, sun); }
         } else {
-            gfx_circle(s, cx, cy, r * 1.2f, moon);
-            gfx_circle(s, cx + r * 0.6f, cy - r * 0.4f, r * 1.0f, RGBA(0, 0, 0, 0));
+            glyph_moon(s, (int)(cx - r * 1.5f), (int)(cy - r * 1.5f), (int)(r * 3), moon);   /* lua com o recorte de verdade */
         }
     }
     if (k >= 1) {

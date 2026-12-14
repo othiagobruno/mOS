@@ -212,9 +212,7 @@ public struct ControlGroup<Content>: View where Content: View {
     }
 
     public var body: some View {
-        HStack(spacing: 0) { content }
-            .padding(.horizontal, 4)
-            .overlay(RoundedRectangle(cornerRadius: 5).stroke(Color.gray.opacity(0.5), lineWidth: 1))
+        _MOSControlGroupCorpo(conteudo: AnyView(content), rotulo: AnyView(EmptyView()))   // estilo: MOSEstilos.swift
     }
 }
 

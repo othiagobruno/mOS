@@ -15,6 +15,9 @@ typedef struct {
     int depth;
     box_t **abs;            /* caixas fora do fluxo esperando o bloco de contenção terminar */
     int nabs, cabs;
+    /* floats do contexto de formatação de bloco atual: [flo, nfl) em coordenadas do documento (caixa de margem) */
+    struct flr { int x, y, w, h; u8 side; } *fl;
+    int nfl, cfl, flo;
 } lay_t;
 
 static int rl(len_t l, int cw) {
@@ -458,6 +461,18 @@ static bool gen_abs(lay_t *L, box_t *cont, node_t *c) {
     return true;
 }
 
+/* float: caixa de bloco própria, filha do bloco que contém o texto, posta antes das linhas abertas */
+static bool gen_float(lay_t *L, box_t *cont, node_t *c) {
+    if (!c->st || !c->st->flt || !cont) return false;
+    bool repl = c->tag == T_IMG || c->tag == T_SVG || c->tag == T_IFRAME || c->tag == T_CANVAS || is_ctrl_tag(c->tag);
+    box_t *b = repl ? gen_atom(L, c) : gen_block(L, c);
+    if (!b) return true;
+    b->inline_block = 0;
+    b->flt = c->st->flt;
+    addc(cont, b);
+    return true;
+}
+
 static void lines_begin(lay_t *L, lst_t *ls) {
     if (ls->lines) return;
     ls->lines = nbox(L, B_LINES, NULL, ls->cont->st);
@@ -515,7 +530,7 @@ static void push_spacer(lay_t *L, style_t *st, node_t *n, int w) {
 static void inline_node(lay_t *L, node_t *c, lst_t *ls) {
     style_t *st = c->st;
     int d = st->display;
-    if (gen_abs(L, ls->cont, c)) return;
+    if (gen_abs(L, ls->cont, c) || gen_float(L, ls->cont, c)) return;
     if (c->tag == T_BR) { item_t *it = push_item(L); if (it) { it->kind = IT_BREAK; it->st = st; it->node = c; } return; }
     if (c->tag == T_WBR) { item_t *it = push_item(L); if (it) { it->kind = IT_SPACE; it->w = 0; it->st = st; } return; }
     if (c->tag == T_IMG || c->tag == T_SVG || c->tag == T_IFRAME || c->tag == T_CANVAS || is_ctrl_tag(c->tag) || d == D_INLINE_BLOCK || d == D_INLINE_TABLE) {
@@ -567,7 +582,7 @@ static void gen_children(lay_t *L, box_t *cont, node_t *n, lst_t *ls) {
             continue;
         }
         if (c->type != N_ELEM || !c->st || c->st->display == D_NONE) continue;
-        if (gen_abs(L, cont, c)) continue;
+        if (gen_abs(L, cont, c) || gen_float(L, cont, c)) continue;
         int d = c->st->display;
         if (c->tag != T_IMG && c->tag != T_SVG && c->tag != T_IFRAME && c->tag != T_CANVAS && !is_ctrl_tag(c->tag) && is_block_level(d)) {
             lines_end(L, ls);
@@ -1110,6 +1125,77 @@ static void translate(box_t *b, int dx, int dy) {
 /* ============================================================ layout de linhas */
 static void layout_block(lay_t *L, box_t *b, int x, int y, int w);
 
+/* ------------------------------------------------------------ floats (CSS 2.1, 9.5) */
+#define FL_NONE (-0x7fffffff)
+/* faixa livre [lx, rx) entre os floats que cruzam [y, y+h); *ny = menor fundo entre eles, ou -1 se nenhum cruza */
+static void fl_band(lay_t *L, int y, int h, int cx, int cw, int *lx, int *rx, int *ny) {
+    *lx = cx;
+    *rx = cx + cw;
+    *ny = -1;
+    if (h < 1) h = 1;
+    for (int i = L->flo; i < L->nfl; i++) {
+        struct flr *f = &L->fl[i];
+        if (f->y >= y + h || f->y + f->h <= y || f->h <= 0) continue;
+        if (f->x + f->w <= cx || f->x >= cx + cw) continue;
+        if (f->side == 1) *lx = MAX(*lx, f->x + f->w);
+        else *rx = MIN(*rx, f->x);
+        int b = f->y + f->h;
+        if (*ny < 0 || b < *ny) *ny = b;
+    }
+    if (*rx < *lx) *rx = *lx;
+}
+
+/* fundo mais baixo dos floats de um lado (bit 1 esquerda, bit 2 direita) */
+static int fl_bottom(lay_t *L, int sides) {
+    int b = FL_NONE;
+    for (int i = L->flo; i < L->nfl; i++)
+        if (sides & L->fl[i].side) b = MAX(b, L->fl[i].y + L->fl[i].h);
+    return b;
+}
+
+static void fl_push(lay_t *L, int x, int y, int w, int h, int side) {
+    if (L->nfl == L->cfl) {
+        int nc = L->cfl ? L->cfl * 2 : 32;
+        struct flr *g = kmalloc(sizeof(struct flr) * (usize)nc);
+        if (!g) return;
+        if (L->fl) { memcpy(g, L->fl, sizeof(struct flr) * (usize)L->nfl); kfree(L->fl); }
+        L->fl = g;
+        L->cfl = nc;
+    }
+    L->fl[L->nfl++] = (struct flr){x, y, w, h, (u8)side};
+}
+
+/* caixas que abrem um contexto de formatação próprio: floats de fora não entram, os de dentro ficam dentro */
+static bool is_bfc(box_t *b) {
+    style_t *st = b->st;
+    return !b->parent || b->flt || b->abspos || b->inline_block || b->kind == B_CELL || b->kind == B_TABLE ||
+           st->clip_overflow || st->bfc || st->flex || (b->parent && b->parent->st->flex && b->parent->kind == B_BLOCK);
+}
+
+static void translate(box_t *b, int dx, int dy);
+
+/* posiciona um float: o mais alto possível (não acima dos anteriores), do seu lado, onde couber */
+static void place_float(lay_t *L, box_t *c, int y, int cx, int cw) {
+    metrics(c, cw);
+    int w = used_width(L, c, cw, true);
+    int ml = (int)c->m[3], mr = (int)c->m[1], mt = (int)c->m[0], mb = (int)c->m[2];
+    layout_block(L, c, cx + ml, y + mt, w);
+    int mw = w + ml + mr, mh = c->h + mt + mb;
+    int fy = y;
+    for (int i = L->flo; i < L->nfl; i++) fy = MAX(fy, L->fl[i].y);
+    if (c->st->clear) { int cb = fl_bottom(L, c->st->clear); if (cb > fy) fy = cb; }
+    int fx = c->flt == 1 ? cx : cx + cw - mw;
+    for (int k = 0; k < 256; k++) {
+        int lx, rx, ny;
+        fl_band(L, fy, mh, cx, cw, &lx, &rx, &ny);
+        if (ny < 0 || rx - lx >= mw || (lx == cx && rx == cx + cw)) { fx = c->flt == 1 ? lx : rx - mw; break; }
+        if (ny <= fy) break;
+        fy = ny;
+    }
+    translate(c, fx + ml - c->x, fy + mt - c->y);
+    fl_push(L, fx, fy, mw, mh, c->flt);
+}
+
 static int atom_layout(lay_t *L, box_t *a, int W) {
     metrics(a, W);
     int w = used_width(L, a, W, true);
@@ -1122,11 +1208,20 @@ typedef struct {
     box_t *lb;
     style_t *cst;
     int x0, W, y, fs;
+    int bx, bW;     /* faixa do bloco; x0/W são a faixa da linha atual, menos os floats */
+    int ny;         /* fundo do float mais próximo que estreita a linha (-1: nenhum) */
     int lf;         /* primeiro fragmento da linha atual */
     int lx;         /* posição x atual */
     bool has;
     int sasc, sdesc, slh;
 } lctx2_t;
+
+static void line_band(lctx2_t *C) {
+    int lx, rx;
+    fl_band(C->L, C->y, C->slh, C->bx, C->bW, &lx, &rx, &C->ny);
+    C->x0 = lx;
+    C->W = rx - lx;
+}
 
 static void finish_line(lctx2_t *C) {
     lay_t *L = C->L;
@@ -1197,6 +1292,7 @@ static void finish_line(lctx2_t *C) {
     C->lf = L->nf;
     C->lx = 0;
     C->has = false;
+    line_band(C);
 }
 
 static void place_frag(lctx2_t *C, item_t *it, const char *t, int len, int w) {
@@ -1233,6 +1329,9 @@ static void layout_lines(lay_t *L, box_t *lb, int x, int y, int W, style_t *cst)
     C.sdesc = text_descent(sf, fsize(cst));
     C.slh = line_height_of(cst, C.sasc, C.sdesc);
     C.lx = rl(cst->indent, W);
+    C.bx = x;
+    C.bW = W;
+    line_band(&C);
     int pend = 0;
     int ob = y;
     item_t *its = lb->items;
@@ -1250,14 +1349,16 @@ static void layout_lines(lay_t *L, box_t *lb, int x, int y, int W, style_t *cst)
             else uw += x2->w;
             j++;
         } while (j < n && its[j].glue && its[j].kind != IT_ATOM && its[j].kind != IT_BREAK && its[j].kind != IT_ANCHOR);
-        if (C.has && C.lx + pend + uw > W) { finish_line(&C); pend = 0; }
+        if (C.has && C.lx + pend + uw > C.W) { finish_line(&C); pend = 0; }
+        /* linha vazia estreitada por floats onde a unidade não cabe: desce até o fim do float mais próximo */
+        for (int g = 0; !C.has && uw > C.W && C.W < C.bW && C.ny > C.y && g < 64; g++) { C.y = C.ny; line_band(&C); }
         if (C.has && pend) {
             if (L->nf > C.lf) L->fr[L->nf - 1].sp = pend;
             C.lx += pend;
         }
         pend = 0;
         /* palavra longa demais: quebra por caracteres */
-        if (!C.has && uw > W && W > 24 && j == i + 1 && it->kind == IT_WORD && it->st->ws != WS_PRE && it->st->ws != WS_NOWRAP) {
+        if (!C.has && uw > C.W && C.W > 24 && j == i + 1 && it->kind == IT_WORD && it->st->ws != WS_PRE && it->st->ws != WS_NOWRAP) {
             const char *t = it->t;
             int len = it->len;
             while (len > 0) {
@@ -1266,7 +1367,7 @@ static void layout_lines(lay_t *L, box_t *lb, int x, int y, int W, style_t *cst)
                     int nk = k + 1;
                     while (nk < len && ((u8)t[nk] & 0xC0) == 0x80) nk++;
                     int wn = text_w(it->st, t, nk);
-                    if (wn > W - C.lx && k > 0) break;
+                    if (wn > C.W - C.lx && k > 0) break;
                     k = nk;
                     wk = wn;
                 }
@@ -1344,6 +1445,11 @@ static int layout_children(lay_t *L, box_t *b, int cx, int cy, int cw, int *obp)
     bool first = true;
     for (box_t *c = b->first; c; c = c->next) {
         if (c->abspos) { abs_defer(L, b, c, cx, y + (prev_mb > 0 ? prev_mb : 0)); continue; }
+        if (c->flt) {
+            place_float(L, c, y + (prev_mb > 0 ? prev_mb : 0), cx, cw);
+            ob = MAX(ob, c->ob);
+            continue;
+        }
         if (c->kind == B_LINES) {
             y += prev_mb;
             prev_mb = 0;
@@ -1356,9 +1462,25 @@ static int layout_children(lay_t *L, box_t *b, int cx, int cy, int cw, int *obp)
         metrics(c, cw);
         int mt = (int)c->m[0];
         y += first ? mt : collapse_m(prev_mb, mt);
-        int w = used_width(L, c, cw, c->inline_block);
-        int ml = (int)c->m[3];
-        int freew = cw - w - (int)c->m[3] - (int)c->m[1];
+        if (c->st->clear && L->nfl > L->flo) { int cb = fl_bottom(L, c->st->clear); if (cb > y) y = cb; }
+        /* bloco com contexto próprio (tabela, overflow, flow-root, imagem) não passa por baixo dos floats: fica ao lado */
+        int bx = cx, bw = cw;
+        if (L->nfl > L->flo && (c->kind == B_TABLE || c->kind == B_REPLACED || is_bfc(c))) {
+            for (int k = 0; k < 256; k++) {
+                int lx, rx, ny;
+                fl_band(L, y, 1, cx, cw, &lx, &rx, &ny);
+                if (ny < 0) break;
+                int mh = (int)(c->m[1] + c->m[3]), need;
+                if (c->kind == B_REPLACED || c->st->width.u == U_PX) need = used_width(L, c, rx - lx, c->inline_block) + mh;
+                else { minmax(L, c); need = c->minw + mh; }
+                if (rx - lx >= need) { bx = lx; bw = rx - lx; break; }
+                if (ny <= y) break;
+                y = ny;
+            }
+        }
+        int w = used_width(L, c, bw, c->inline_block);
+        int ml = (int)c->m[3] + (bx - cx);
+        int freew = bw - w - (int)c->m[3] - (int)c->m[1];
         if (freew > 0) {
             bool al = c->st->margin[3].u == U_AUTO, ar = c->st->margin[1].u == U_AUTO;
             if (al && ar) ml += freew / 2;
@@ -1726,6 +1848,9 @@ static void abs_flush(lay_t *L, int mark, int cbx, int cby, int cbw, int cbh, bo
 static void layout_block(lay_t *L, box_t *b, int x, int y, int w) {
     style_t *st = b->st;
     int abs_mark = L->nabs;
+    bool bfc = b->kind != B_LINES && is_bfc(b);
+    int fl_save = L->nfl, flo_save = L->flo;
+    if (bfc) L->flo = L->nfl;
     b->x = x;
     b->y = y;
     b->w = w;
@@ -1738,6 +1863,13 @@ static void layout_block(lay_t *L, box_t *b, int x, int y, int w) {
     else if (b->kind == B_REPLACED) { h = b->ih; ob = cy + h; }
     else if (st->flex && b->kind == B_BLOCK) h = layout_flex(L, b, cx, cy, cw, &ob);
     else h = layout_children(L, b, cx, cy, cw, &ob);
+    if (bfc) {
+        /* a raiz de um contexto de formatação contém os floats dela (CSS 2.1, 10.6.7) */
+        int fb = fl_bottom(L, 3);
+        if (fb != FL_NONE && fb - cy > h) h = fb - cy;
+        L->nfl = fl_save;
+        L->flo = flo_save;
+    }
     if (st->height.u == U_PX && b->kind != B_REPLACED) {
         int eh = rl(st->height, 0);
         if (st->border_box) eh -= vt(b);
@@ -1913,6 +2045,7 @@ void doc_layout(doc_t *d, int width, int vh, float zoom) {
         }
     }
     kfree(L.abs);
+    kfree(L.fl);
     kfree(L.it);
     kfree(L.fr);
     kfree(L.ln);

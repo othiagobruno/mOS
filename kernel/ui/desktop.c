@@ -1592,6 +1592,13 @@ static void draw_dock(surface_t *s) {
     /* barra cinza translúcida uniforme (a mesma nos temas claro e escuro), com borda clara fina */
     glass_t g = G[GLASS_CLEAR];
     g.tint = T.dark ? RGBA(160, 160, 166, 196) : RGBA(150, 150, 156, 168);
+    {   /* mesma escala do nível de vidro do sistema (Central de Controle; "reduzir transparência" = 100) */
+        int al = C_A(g.tint);
+        if (g_glass_level >= 50) al += (250 - al) * (g_glass_level - 50) / 50;
+        else al = al * (20 + g_glass_level * 80 / 50) / 100;
+        g.tint = WITH_ALPHA(g.tint, CLAMP(al, 0, 255));
+        if (g_glass_level >= 100) { g.blur = 0; g.refract = 0; }
+    }
     g.rim = 120;
     g.sheen = 10;
     g.refract = 4;
@@ -2819,10 +2826,7 @@ static void cc_tile(surface_t *s, int idx, const char *title, const char *sub, b
 }
 
 static void g_net(surface_t *s, int x, int y, int sz, u32 c) { if (net_link_up()) glyph_ethernet(s, x, y, sz, c); else glyph_wifi(s, x, y, sz, c, 0); }
-static void g_moon(surface_t *s, int x, int y, int sz, u32 c) {
-    gfx_circle(s, x + sz / 2.0f, y + sz / 2.0f, sz * 0.45f, c);
-    gfx_circle(s, x + sz * 0.68f, y + sz * 0.34f, sz * 0.36f, T.dark ? RGB(255, 255, 255) : RGBA(0, 0, 0, 0));
-}
+static void g_moon(surface_t *s, int x, int y, int sz, u32 c) { glyph_moon(s, x, y, sz, c); }
 static void g_moon_tile(surface_t *s, int x, int y, int sz, u32 c) {
     /* meio círculo preenchido: aparência claro/escuro */
     gfx_circle_stroke(s, x + sz / 2.0f, y + sz / 2.0f, sz * 0.45f, 1.6f, c);

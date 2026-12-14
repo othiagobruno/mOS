@@ -15,7 +15,7 @@ enum {
     P_FLOAT, P_FLEX_DIRECTION, P_CLIP, P_TEXT_DECORATION_LINE, P_BOX_SIZING, P_CONTENT_VIS,
     P_FLEX, P_FLEX_GROW, P_FLEX_SHRINK, P_FLEX_BASIS, P_FLEX_WRAP, P_FLEX_FLOW, P_JUSTIFY_CONTENT, P_ALIGN_ITEMS,
     P_ALIGN_SELF, P_ALIGN_CONTENT, P_GAP, P_ROW_GAP, P_COLUMN_GAP, P_ORDER,
-    P_RIGHT, P_BOTTOM, P_INSET,
+    P_RIGHT, P_BOTTOM, P_INSET, P_CLEAR,
     P_COUNT
 };
 static const char *prop_names[P_COUNT] = {
@@ -31,7 +31,7 @@ static const char *prop_names[P_COUNT] = {
     "float", "flex-direction", "clip", "text-decoration-line", "box-sizing", "content-visibility",
     "flex", "flex-grow", "flex-shrink", "flex-basis", "flex-wrap", "flex-flow", "justify-content", "align-items",
     "align-self", "align-content", "gap", "row-gap", "column-gap", "order",
-    "right", "bottom", "inset",
+    "right", "bottom", "inset", "clear",
 };
 
 static int prop_lookup(const char *n) {
@@ -1067,7 +1067,8 @@ static void four(const char *v, lctx_t *c, len_t out[4], bool allow_neg) {
 typedef struct {
     int position;   /* 0 static, 1 relative, 2 absolute, 3 fixed */
     float left, top;
-    bool has_left, has_top, overflow_hidden, overflow_any, opacity0, flt, column, flex, sticky;
+    bool has_left, has_top, overflow_hidden, overflow_any, opacity0, column, flex, sticky;
+    u8 flt;
     bool set_align, set_color;
 } extra_t;
 
@@ -1178,7 +1179,7 @@ static void apply_decl(style_t *st, const style_t *ps, int prop, const char *v, 
     len_t l;
     u32 col;
     switch (prop) {
-    case P_DISPLAY: { int d = display_of(v); if (d >= 0) st->display = (u8)d; x->flex = !strcasecmp(v, "flex") || !strcasecmp(v, "inline-flex"); break; }
+    case P_DISPLAY: { int d = display_of(v); if (d >= 0) { st->display = (u8)d; st->bfc = !strcasecmp(v, "flow-root"); } x->flex = !strcasecmp(v, "flex") || !strcasecmp(v, "inline-flex"); break; }
     case P_COLOR:
         if (inherit) st->color = ps->color;
         else if (!strcasecmp(v, "currentcolor")) {}
@@ -1331,7 +1332,13 @@ static void apply_decl(style_t *st, const style_t *ps, int prop, const char *v, 
         x->overflow_any = x->overflow_hidden || !strcasecmp(v, "scroll") || !strcasecmp(v, "auto");
         break;
     case P_OPACITY: { const char *p = v; bool ok; float o = parse_num(&p, &ok); x->opacity0 = ok && o < 0.05f; break; }
-    case P_FLOAT: x->flt = !strcasecmp(v, "left") || !strcasecmp(v, "right"); break;
+    case P_FLOAT:
+        x->flt = !strcasecmp(v, "left") || !strcasecmp(v, "inline-start") ? 1 : !strcasecmp(v, "right") || !strcasecmp(v, "inline-end") ? 2 : 0;
+        break;
+    case P_CLEAR:
+        st->clear = !strcasecmp(v, "left") || !strcasecmp(v, "inline-start") ? 1 : !strcasecmp(v, "right") || !strcasecmp(v, "inline-end") ? 2 :
+                    !strcasecmp(v, "both") ? 3 : 0;
+        break;
     case P_FLEX_DIRECTION: flex_dir(st, v); break;
     case P_FLEX_WRAP: flex_wrap(st, v); break;
     case P_FLEX_FLOW: {
@@ -1642,6 +1649,8 @@ static void presentational(sctx_t *S, node_t *n, style_t *st, const style_t *ps,
             }
         }
         if ((v = node_attr(n, "align")) && !strcasecmp(v, "center")) { st->margin[1].u = st->margin[3].u = U_AUTO; }
+        else if (v && !strcasecmp(v, "left")) x->flt = 1;
+        else if (v && !strcasecmp(v, "right")) x->flt = 2;
         break;
     }
     case T_TR: case T_TBODY: case T_THEAD: case T_TFOOT:
@@ -1673,7 +1682,9 @@ static void presentational(sctx_t *S, node_t *n, style_t *st, const style_t *ps,
             if ((v = node_attr(n, "hspace"))) { float h = (float)atoi(v) * z; st->margin[1] = st->margin[3] = (len_t){h, U_PX}; }
             if ((v = node_attr(n, "vspace"))) { float h = (float)atoi(v) * z; st->margin[0] = st->margin[2] = (len_t){h, U_PX}; }
             if ((v = node_attr(n, "align"))) {
-                if (!strcasecmp(v, "middle") || !strcasecmp(v, "absmiddle") || !strcasecmp(v, "center")) st->valign = VA_MIDDLE;
+                if (!strcasecmp(v, "left")) x->flt = 1;
+                else if (!strcasecmp(v, "right")) x->flt = 2;
+                else if (!strcasecmp(v, "middle") || !strcasecmp(v, "absmiddle") || !strcasecmp(v, "center")) st->valign = VA_MIDDLE;
                 else if (!strcasecmp(v, "top") || !strcasecmp(v, "texttop")) st->valign = VA_TOP;
             }
         }
@@ -1743,6 +1754,7 @@ static void reset_noninherited(style_t *st) {
     st->order = 0;
     st->position = 0;
     for (int i = 0; i < 4; i++) st->inset[i] = (len_t){0, U_AUTO};
+    st->flt = st->clear = st->bfc = 0;
 }
 
 static void apply_phase(sctx_t *S, node_t *n, style_t *st, const style_t *ps, rule_t **m, int nm, bool important, bool font_pass, extra_t *x) {
@@ -1826,7 +1838,12 @@ static void style_node(sctx_t *S, node_t *n, const style_t *ps, cvar_t *pv) {
     if (x.position == 3 && st->display != D_NONE) {
         /* barras fixas (cookies, avisos) ficam no fluxo normal */
     }
-    if (x.flt && (st->display == D_BLOCK || st->display == D_LIST_ITEM || st->display == D_TABLE)) st->display = D_INLINE_BLOCK;
+    /* float: sai do fluxo como bloco (CSS 2.1, 9.7); não vale em absolute/fixed nem em item de flex */
+    if (x.flt && st->display != D_NONE && !(x.position >= 2 && x.position <= 3) && !ps->flex) {
+        st->flt = x.flt;
+        if (st->display == D_INLINE || st->display == D_INLINE_BLOCK) st->display = D_BLOCK;
+        else if (st->display == D_INLINE_TABLE) st->display = D_TABLE;
+    }
     /* absolute e fixed saem do fluxo como blocos (o float deixa de valer) */
     st->position = st->display == D_NONE ? 0 : (u8)(x.position == 0 && x.sticky ? 4 : x.position);
     if (st->position >= 2 && st->position <= 3) {

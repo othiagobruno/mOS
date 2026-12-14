@@ -811,6 +811,7 @@ static int s_qaddsub_sd(T *t, int q, int u, int size, int sub, int n, int m, int
 static void s_ld_m(T *t, int q, int size, int m, int lane) {
     if (lane < 0) { if (q) s_ld(t, 1, m); else x_movq_ld(B, 1, VO(m)); return; }
     if (size == 2) { xop2(B, XF_66, 0x70, 1, VO(m)); xe8(B, (a64_u8)(lane * 0x55)); return; }
+    fl_clobber(t);                                  /* o imul do s_replicate destrói o EFLAGS (e o spill, o rax) */
     x_movzx16(B, XAX, VOE(m, 2 * lane));
     s_replicate(t, 1);
     xop2(B, XF_66 | XF_W, 0x6E, 1, XR(XAX));

@@ -252,6 +252,7 @@ public struct TextEditor: View {
     @State private var anchor = 0
 
     public init(text: Binding<String>) { self.text = text }
+    @Environment(\._mosTextEditorSimples) private var simples
 
     public var body: some View {
         configureTarget()
@@ -259,9 +260,11 @@ public struct TextEditor: View {
         let rows = mosEditorRows(value)
         return GeometryReader { _ in
             ZStack(alignment: .topLeading) {
-                RoundedRectangle(cornerRadius: 6).fill(Color.white)
-                RoundedRectangle(cornerRadius: 6)
-                    .strokeBorder(isFocused ? Color.accentColor : Color.gray.opacity(0.45), lineWidth: isFocused ? 2 : 1)
+                if !simples {   // textEditorStyle(.plain): sem fundo nem borda
+                    RoundedRectangle(cornerRadius: 6).fill(Color.white)
+                    RoundedRectangle(cornerRadius: 6)
+                        .strokeBorder(isFocused ? Color.accentColor : Color.gray.opacity(0.45), lineWidth: isFocused ? 2 : 1)
+                }
                 ForEach(0..<rows.count, id: \.self) { index in
                     MOSEditorLine(row: rows[index], index: index, caret: caret, anchor: anchor, focused: isFocused)
                 }

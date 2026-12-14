@@ -134,7 +134,10 @@ typedef struct style {
     int order;
     /* posicionamento: 0 static, 1 relative, 2 absolute, 3 fixed, 4 sticky (bloco de contenção, sem deslocamento) */
     u8 position;
-    len_t inset[4];                /* top, right, bottom, left (U_AUTO = auto) */
+    len_t inset[4];
+    u8 flt;                        /* float: 0 none, 1 left, 2 right */
+    u8 clear;                      /* clear: bit 1 left, bit 2 right */
+    u8 bfc;                        /* display:flow-root (contexto de formatação próprio) */                /* top, right, bottom, left (U_AUTO = auto) */
 } style_t;
 enum { FJ_START, FJ_END, FJ_CENTER, FJ_BETWEEN, FJ_AROUND, FJ_EVENLY };
 enum { FA_AUTO, FA_STRETCH, FA_START, FA_END, FA_CENTER, FA_BASELINE };
@@ -255,6 +258,7 @@ typedef struct box {
     int iw, ih;
     /* fora do fluxo: 1 absolute, 2 fixed; sx/sy = posição estática relativa ao pai */
     u8 abspos;
+    u8 flt;                    /* float: 1 esquerda, 2 direita */
     int sx, sy;
 } box_t;
 

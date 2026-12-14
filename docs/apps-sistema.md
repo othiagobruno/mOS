@@ -58,7 +58,7 @@ para a janela em foco), e Busca/Launchpad abrem os painéis. "Repouso" está no 
 | Tempo | Tempo | Open-Meteo: atual, por hora, 10 dias, detalhes, busca de cidades | `~/Biblioteca/Tempo/locais.tsv` |
 | Bolsa | Bolsa | cotações diárias (Stooq, Yahoo como alternativa), gráfico com períodos, estatísticas | `~/Biblioteca/Bolsa/lista.tsv` |
 | Fotos | Fotos | biblioteca (Imagens, Mesa, Downloads), favoritos, álbuns, visualizador, edição (luz, contraste, cor, filtros, girar) | `~/Biblioteca/Fotos/dados.tsv` |
-| Pré-Visualização | Pré-Visualização | PNG/JPEG/GIF/BMP/PPM, miniaturas da pasta, zoom, girar, espelhar, marcação, ajustar tamanho, exportar BMP | — |
+| Pré-Visualização | Pré-Visualização | PNG/JPEG/GIF/BMP/PPM, miniaturas da pasta, zoom, girar, espelhar, marcação, ajustar tamanho, exportar BMP; PDF (`kernel/apps/pdfview.c` sobre o leitor `pdf_core.c` do libSystem): páginas contínuas, miniaturas, zoom, busca, copiar texto, senha, informações | — |
 | Música | Música | biblioteca WAV e MP3 de `~/Música` (álbuns por pasta), playlists, aleatório/repetir, toca com a janela fechada; faixas de demonstração sintetizadas | `~/Biblioteca/Música/playlists.tsv` |
 | Gravador | Gravador | grava do microfone, forma de onda, ±15 s, renomear, melhorar (normalizar) | `~/Música/Gravações/*.wav` |
 | QuickTime Player | QuickTime Player | gravação de tela (GIF animado), gravação de áudio (WAV), reprodução de GIF, WAV e MP3 | `~/Filmes` |
@@ -75,21 +75,34 @@ para a janela em foco), e Busca/Launchpad abrem os painéis. "Repouso" está no 
 | Livro de Fontes | Livro de Fontes | amostra, repertório de glifos, texto personalizado, métricas | — |
 | Grapher | Grapher | até 6 funções y = f(x), arrastar, zoom, coordenadas sob o cursor | — |
 | Editor de Script | Editor de Script | JavaScript no motor do sistema, resultado e mensagens | `~/Documentos/Scripts` |
+| Planilha | Planilha | grade com fórmulas (SOMA, MÉDIA, SE, PROCV, SOMASE… em pt-BR e inglês), referências relativas/absolutas, formatos (R$, %, data), negrito, alinhamento, cor, ordenar, desfazer, CSV/TSV (`;` ou `,`, vírgula decimal) e formato `.planilha` | `~/Documentos/*.planilha` |
+| Photo Booth | Photo Booth | prévia espelhada da câmera UVC (YUY2, NV12, MJPEG), contagem 3-2-1, flash, sequência de 4 em 2×2, nove efeitos ao vivo, tira de fotos | `~/Imagens/Photo Booth/*.png` |
+| Máquina do Tempo | Máquina do Tempo | backup por hora da pasta pessoal num volume de `/Volumes` (objetos por SHA-256, instantâneos com manifesto), retenção 24 h/dia/semana, exclusões, restauração com linha do tempo e "Manter Ambos" | `/Volumes/<disco>/Backups.mosbackup` |
+| Podcasts | Podcasts | assinar por RSS ou pela busca do iTunes, Novos/Baixados, download de MP3, reprodução em fluxo com ±15/30 s e posição lembrada, atualização a cada 4 h | `~/Biblioteca/Podcasts`, `~/Música/Podcasts` |
+| Utilitário de Compactação | Utilitário de Compactação | expande ZIP (stored/deflate), tar, gz, tgz, bz2, xz; "Comprimir" no menu do Arquivos | — |
 | Utilitários | Monitor de Atividade, Console, Informações do Sistema, Utilitário de Disco, Medidor de Cor Digital, Captura de Tela, Acesso às Chaves, Configuração de Áudio e MIDI | dados reais do hardware, do log do kernel, dos discos e das 118 raízes confiáveis do TLS | — |
 
 Serviços de rede usados (todos públicos, sem conta): Open-Meteo, OpenStreetMap (tiles e Nominatim), OSRM,
 Stooq/Yahoo Finance e Wikimedia (Wikcionário/Wikipédia). Os apps mostram a atribuição exigida por cada um.
+O Podcasts usa a busca pública do iTunes (`itunes.apple.com/search`, sem conta) e os servidores de cada feed, capa e MP3.
+
+Testes de host dos apps novos (macOS, `tools/build.sh`): `planilha_host` 125 ok, `maquinatempo_host` 425 ok,
+`podcasts_host` 68 ok, `photobooth_host` 82 ok (inclui as tabelas Huffman do MJPEG conferidas contra o libjpeg).
+O leitor de PDF segue no `tools/pdf_host.py`; o interpretador de páginas do `pdfview.c` não tem teste de host.
 
 ## Fora do escopo ou com limitação
 
 - **Exigem conta Apple**: App Store, FaceTime, Mensagens (iMessage), Buscar, Casa, TV, News, Espelhamento do iPhone,
   Telefone, Image Playground. Não serão feitos.
-- **Photo Booth** e **Captura de Imagem**: ainda não existem como apps do sistema. O driver de câmera USB já existe
-  (`kernel/dev/uvc.c`, UVC 1.0–1.5, isócrono e bulk, exposto por `DEV_CAMERA_*` em `kernel/include/compat_gui.h` e
-  testado no host por `tools/uvc_core_test.c`); falta o app em cima dele. Não há driver de scanner.
-- **Podcasts**: ainda não existe. O MP3 já toca na Música e no QuickTime (`kernel/apps/audiostream.c`: minimp3, CC0,
-  decodificação aos poucos no `tick`, gapless pelo cabeçalho LAME/Info igual ao ffmpeg; teste de host
-  `tools/audiostream_host.c`). AAC, ALAC e Opus ainda não tocam nos apps do sistema.
+- **Photo Booth**: usa o driver UVC (`kernel/dev/uvc.c`) pela API de kernel `kernel/include/uvc_k.h`. Nunca rodou com
+  câmera de verdade: o QEMU do Mac não tem webcam. Não há driver de scanner.
+- **PDF**: as fontes embutidas não são desenhadas (os glifos são os da Inter, nas posições das larguras do PDF);
+  sombreados, padrões, transparência de grupo, anotações e imagens JPX/JBIG2/CCITT ficam de fora.
+- **Planilha**: uma folha por documento, sem gráficos nem formatação condicional; o CSV grava os valores.
+- **Máquina do Tempo**: o espaço livre do volume não é conhecido (o driver informa 0), então o disco cheio só aparece
+  quando a gravação falha; o que é gravado fica também na RAM do vnode.
+- **Podcasts**: só MP3 (o minimp3 do `audiostream.c`, decodificado em fluxo); episódios AAC/M4A são recusados com
+  aviso. As teclas de mídia ainda vão só para a Música.
 - **Automator**: coberto pelo Atalhos.
 - No QEMU (TCG) o sistema roda abaixo do tempo real; a gravação de tela usa 1/4 da resolução a 2 quadros/s.
 

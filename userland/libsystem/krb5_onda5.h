@@ -167,4 +167,32 @@ krb5_error_code krb5_init_context(krb5_context *);
 void krb5_free_context(krb5_context);
 const char *error_message(long code);
 krb5_error_code krb5_timeofday(krb5_context, krb5_timestamp *);
+/* ---- coleção de caches em memória (krb5_onda5_cc.c): a do tipo "API" é a mesma que o CCAPI enxerga. No macOS ela
+ * vive num servidor por usuário; no mOS ela vive no processo (não há servidor de caches) */
+typedef struct k5_mcred { krb5_creds c; struct k5_mcred *next; } k5_mcred;
+typedef struct k5_mcache {
+    char *name;
+    int api;                                        /* 1 = coleção "API" (CCAPI), 0 = "MEMORY" */
+    krb5_principal princ;
+    k5_mcred *creds;
+    u32 change, last_default;
+    i32 kdc_off; int kdc_off_set;
+    int destroyed, refs, lock;
+    struct k5_mcache *next;
+} k5_mcache;
+void k5_store_lock(void);
+void k5_store_unlock(void);
+k5_mcache *k5_store_list(void);                     /* com o lock tomado */
+k5_mcache *k5_store_find(const char *name, int api);
+k5_mcache *k5_store_create(const char *name, int api);
+void k5_store_clear(k5_mcache *m);
+void k5_store_destroy(k5_mcache *m);
+void k5_store_touch(k5_mcache *m);
+u32 k5_store_change_time(void);
+const char *k5_store_default_api(void);             /* nome do cache padrão da coleção API */
+void k5_store_set_default_api(const char *name);
+krb5_error_code krb5_copy_creds(krb5_context, const krb5_creds *, krb5_creds **);
+void krb5_free_creds(krb5_context, krb5_creds *);
+krb5_error_code krb5_unparse_name_flags(krb5_context, krb5_const_principal, int, char **);
+krb5_error_code krb5_parse_name_flags(krb5_context, const char *, int, krb5_principal *);
 #endif

@@ -455,14 +455,16 @@ public struct NavigationSplitViewColumn: Hashable, Sendable {
 public struct NavigationView<Content>: View where Content: View {
     var content: Content
     public init(@ViewBuilder content: () -> Content) { self.content = content() }
+    @Environment(\._mosNavigationEmPilha) private var emPilha   // navigationViewStyle(.stack)
     public var body: some View {
-        _VariadicView.Tree(_MOSNavigationViewRoot()) { content }
+        _VariadicView.Tree(_MOSNavigationViewRoot(emPilha: emPilha)) { content }
     }
 }
 
 struct _MOSNavigationViewRoot: _VariadicView_MultiViewRoot {
+    var emPilha = false
     func body(children: _VariadicView.Children) -> some View {
-        if children.count >= 2 {
+        if children.count >= 2 && !emPilha {
             NavigationSplitView { children[0] } detail: { children[1] }
         } else {
             NavigationStack { ForEach(children) { $0 } }

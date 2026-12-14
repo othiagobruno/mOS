@@ -190,3 +190,34 @@ WEB_HOST_CASE(media_calc_e_intervalo) {
     CHECK(px(&p, 5, 35) == 0xFF0000, "200px <= width <= 250px não vale: %06x", px(&p, 5, 35));
     pg_free(&p);
 }
+
+/* ------------------------------------------------------------ float */
+WEB_HOST_CASE(float_direita_e_texto) {
+    pg_t p = FLEXPG("<div class=r style='float:right;width:100px;height:60px'></div>"
+                    "<p style='margin:0;color:#0000ff'>palavra palavra palavra palavra palavra palavra palavra palavra palavra "
+                    "palavra palavra palavra palavra palavra palavra palavra</p>"
+                    "<div class=g style='clear:both;height:10px'></div>");
+    CHECK(px(&p, 250, 10) == 0xFF0000, "float à direita: %06x", px(&p, 250, 10));
+    /* nenhum texto azul dentro do float */
+    int azul_no_float = 0, azul_embaixo = 0;
+    for (int y = 0; y < 60; y++) for (int x = 200; x < 300; x++) azul_no_float += (px(&p, x, y) & 0xFFFF00) == 0 && px(&p, x, y) != 0;
+    for (int y = 60; y < 120; y++) for (int x = 200; x < 300; x++) azul_embaixo += px(&p, x, y) != 0xFFFFFF && px(&p, x, y) != 0x00FF00;
+    CHECK(azul_no_float == 0, "texto passa por cima do float: %d px", azul_no_float);
+    CHECK(azul_embaixo > 0, "texto volta à largura toda abaixo do float");
+    /* clear:both desce abaixo do float */
+    int gy = -1;
+    for (int y = 0; y < 200 && gy < 0; y++) if (px(&p, 5, y) == 0x00FF00) gy = y;
+    CHECK(gy >= 60, "clear abaixo do float: y=%d", gy);
+    pg_free(&p);
+}
+
+WEB_HOST_CASE(float_esquerda_lado_a_lado_e_contem) {
+    pg_t p = FLEXPG("<div style='overflow:hidden;background:#00ff00'>"
+                    "<div class=r style='float:left;width:50px;height:40px'></div>"
+                    "<div class=b style='float:left;width:50px;height:20px'></div></div>"
+                    "<div class=r style='height:5px'></div>");
+    CHECK(px(&p, 25, 10) == 0xFF0000 && px(&p, 75, 10) == 0x0000FF, "lado a lado: %06x %06x", px(&p, 25, 10), px(&p, 75, 10));
+    CHECK(px(&p, 150, 30) == 0x00FF00, "overflow:hidden contém os floats: %06x", px(&p, 150, 30));
+    CHECK(px(&p, 150, 42) == 0xFF0000, "irmão depois do contêiner: %06x", px(&p, 150, 42));
+    pg_free(&p);
+}

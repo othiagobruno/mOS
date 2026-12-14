@@ -318,6 +318,16 @@ static int light_ok(a64_u32 w) {
     if (!BIT(w, 24) && !BIT(w, 21) && BIT(w, 10) && !BIT(w, 15) && BITS(w, 23, 21) == 0) return 0;   /* cópia */
     return 1;
 }
+/* A chamada leve conta como instrução nativa na vida das flags (classify: SIMD/FP não lê NZCV), então as
+ * flags de um ADDS/SUBS anterior podem estar mortas nela. Se a palavra der UDF, a saída precisa do NZCV
+ * exato: essa palavra vai pelo fallback comum, que conta como leitura. O UDF do SIMD/FP de dados só depende
+ * da codificação, então basta executá-la uma vez aqui, num estado de rascunho (a tradução roda sob a trava
+ * global). Achado pelo a64fuzz_host com K=8 (SUBS seguido de uma palavra SIMD não alocada e de outro ADDS). */
+static int light_udf(a64_u32 w) {
+    static a64_cpu d;
+    __builtin_memset(&d, 0, sizeof d);
+    return a64_interp_exec(&d, w) == A64_EXIT_UDF;
+}
 static void emit_light(T *t, a64_u32 w) {
 #ifdef _WIN32
     static const int volat[] = { X8, X9, X10, X11 };
@@ -1701,7 +1711,7 @@ static int tr_insn(T *t, a64_u32 w) {
     case 0x5: case 0xD: return tr_dpreg(t, w);
     case 0x7: case 0xF:
         if (tr_simd(t, w)) return 1;
-        if (light_ok(w) && !jit_g.nonative) { fb_log(t, w); emit_light(t, w); return 1; }
+        if (light_ok(w) && !jit_g.nonative && !light_udf(w)) { fb_log(t, w); emit_light(t, w); return 1; }
         return 0;
     default: return 0;                  /* 0..3: UDF/SVE/SME: o interpretador decide */
     }

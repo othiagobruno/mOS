@@ -315,7 +315,7 @@ void glyph_disclosure(surface_t *s, int x, int y, int sz, u32 c, float t) {
     }
     gpath_t g;
     gp_begin(&g, s, x, y, sz, c);
-    gp_weight(&g, 1.35f);
+    gp_weight(&g, sz <= 12 ? 1.55f : 1.35f);
     gp_path(&g, p, 3, false);
     gp_end(&g);
 }
