@@ -157,16 +157,6 @@ C(systemPinkColor, 1, .18, .33, 1) C(systemPurpleColor, .69, .32, .87, 1) C(syst
 - (UIFont *)fontWithSize:(CGFloat)s { UIFont *f = [UIFont fontWithName:_name size:s]; f->_weight = _weight; return f; }
 @end
 
-/* ================================================================ UISceneOpenURLOptions */
-/* as opções de quem pediu para abrir uma URL numa cena: o mOS não as conhece, então ficam vazias */
-@interface UISceneOpenURLOptions : NSObject
-@end
-@implementation UISceneOpenURLOptions
-- (NSString *)sourceApplication { return nil; }
-- (id)annotation { return nil; }
-- (BOOL)openInPlace { return NO; }
-@end
-
 /* ================================================================ UIImage */
 @implementation UIImage
 + (UIImage *)imageWithCGImage:(void *)cg { return [[[self alloc] initWithCGImage:cg] autorelease]; }
