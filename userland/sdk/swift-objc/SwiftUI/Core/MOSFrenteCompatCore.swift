@@ -6,6 +6,8 @@
 #if canImport(CoreData)
 public import Foundation
 public import CoreData
+public import AppKit
+import MOSBridge
 
 /// O contexto padrão do ambiente. No macOS é um contexto sem coordenador, em que a busca falha; aqui é um contexto de
 /// fila principal sem coordenador, em que a busca devolve vazio.
@@ -649,4 +651,23 @@ extension LazyLayout_V1 {
         if let p = oldPlacedSubviews.first(where: { $0._index == oldIndex }) { return _LazyLayout_Placement_V1(p) }
         return _LazyLayout_Placement_V1(position: .zero)
     }
+}
+
+// MARK: WithCurrentWindowAction
+
+/// Entrega a janela do app ao bloco (`EnvironmentValues.withCurrentWindow`). No mOS é a janela-chave do app, ou a
+/// principal; o ambiente ainda não sabe em que janela a view está. Fica no Core porque o `EnvironmentValues` é daqui:
+/// declarado no UI, o membro ganharia o contexto de extensão no nome.
+public struct WithCurrentWindowAction {
+    package init() {}
+
+    public func callAsFunction(_ body: (NSWindow?) -> ()) {
+        let app = mos_send(mos_class("NSApplication"), "sharedApplication")
+        let p = mos_send(app, "keyWindow") ?? mos_send(app, "mainWindow")
+        body(p.map { Unmanaged<NSWindow>.fromOpaque($0).takeUnretainedValue() })
+    }
+}
+
+extension EnvironmentValues {
+    public var withCurrentWindow: WithCurrentWindowAction { WithCurrentWindowAction() }
 }

@@ -14,6 +14,7 @@
 public import Foundation
 public import OpenSwiftUICore
 @_spi(Private) import OpenSwiftUICore
+import MOSBridge
 
 // MARK: - TableColumn com linhas NSObject (SortDescriptor)
 //
@@ -2762,4 +2763,234 @@ struct _MOSAdaptadorLazyLayout<L: LazyLayout_V1>: Layout {
                                                     anchor: .topLeading, proposal: .zero)
         }
     }
+}
+
+// MARK: PrintingCommands
+
+/// Os comandos de impressão do menu Arquivo: "Configurar Página…" e "Imprimir…" (⌘P), no lugar do grupo `.printItem`.
+/// Eles mandam `runPageLayout:` e `print:` pela cadeia de respostas da janela principal, como os itens do macOS. Quem
+/// responde é a view ou o documento em foco.
+public struct PrintingCommands: Commands {
+    public init() {}
+
+    public var body: some Commands {
+        CommandGroup(replacing: .printItem) {
+            Button("Configurar Página…") { _mosMandarPelaCadeia("runPageLayout:") }
+                .keyboardShortcut("p", modifiers: [.command, .shift])
+            Button("Imprimir…") { _mosMandarPelaCadeia("print:") }
+                .keyboardShortcut("p", modifiers: .command)
+        }
+    }
+}
+
+/// `tryToPerform:with:` a partir do primeiro respondedor da janela principal, que sobe a cadeia de respostas até a
+/// janela, como o `sendAction(_:to: nil, from:)` do AppKit. O header do mOS não expõe o `sendAction` ao Swift.
+func _mosMandarPelaCadeia(_ acao: String) {
+    let app = mos_send(mos_class("NSApplication"), "sharedApplication")
+    guard let janela = mos_send(app, "keyWindow") ?? mos_send(app, "mainWindow") else { return }
+    let inicio = mos_send(janela, "firstResponder") ?? janela
+    let sel = unsafeBitCast(Selector(acao), to: UnsafeMutableRawPointer.self)
+    _ = mos_send_pp(inicio, "tryToPerform:with:", sel, nil)
+}
+
+// MARK: PPTTestCase
+
+/// Um teste de desempenho de um app, no formato do harness de testes de desempenho da Apple (`View.onTest`). O mOS não
+/// tem esse harness. O `onTest` chama o tratador ao aparecer só quando o processo sobe com `MOS_PPT_TESTE=<nome do teste>`,
+/// e cada etapa do teste vai para o log (`PPTTestCase: <nome> início/fim/falha`).
+public struct PPTTestCase {
+    /// O nome de um teste.
+    public struct Name: Hashable {
+        package var _valor: String
+        public init(_ valor: String) { _valor = valor }
+    }
+
+    /// Como o teste de rolagem rola.
+    public enum ScrollMode: Hashable {
+        /// Vai e volta.
+        case oscillate
+    }
+
+    package var _nome: Name
+    package var _parametros: [AnyHashable: Any]
+    package init(nome: Name, parametros: [AnyHashable: Any] = [:]) { _nome = nome; _parametros = parametros }
+
+    /// Os parâmetros do teste: as variáveis de ambiente `MOS_PPT_<CHAVE>` do processo, sem o prefixo.
+    public var parameters: [AnyHashable: Any] { _parametros }
+
+    package func _registrar(_ etapa: String) {
+        print("PPTTestCase: \(_nome._valor) \(etapa)")
+    }
+
+    public func startTest() { _registrar("início") }
+    public func finishTest() { _registrar("fim") }
+    public func failTest(reason: String?) { _registrar("falha" + (reason.map { ": \($0)" } ?? "")) }
+
+    /// O teste de rolagem: no mOS ele marca o início e o fim, sem medir quadros.
+    public func performScrollTest(_ proxy: ScrollViewProxy) { performScrollTest(proxy, scrollMode: .oscillate) }
+    public func performScrollTest(_ proxy: ScrollViewProxy, scrollMode: ScrollMode) {
+        startTest()
+        finishTest()
+    }
+    public func performScrollTest(_ proxy: ScrollViewProxy, onComplete: ((PPTTestCase) -> ())?) {
+        performScrollTest(proxy, scrollMode: .oscillate)
+        onComplete?(self)
+    }
+    /// O teste de redimensionamento: no mOS ele marca o início e o fim, sem redimensionar a janela.
+    public func performResizeTest(onComplete: ((PPTTestCase) -> ())?) {
+        startTest()
+        finishTest()
+        onComplete?(self)
+    }
+}
+
+extension View {
+    /// Registra o tratador do teste `name`. Ver `PPTTestCase`.
+    nonisolated public func onTest(_ name: PPTTestCase.Name, handler: @escaping (PPTTestCase) -> ()) -> some View {
+        onAppear {
+            let amb = ProcessInfo.processInfo.environment
+            guard amb["MOS_PPT_TESTE"] == name._valor else { return }
+            var parametros: [AnyHashable: Any] = [:]
+            for (k, v) in amb where k.hasPrefix("MOS_PPT_") && k != "MOS_PPT_TESTE" { parametros[String(k.dropFirst(8))] = v }
+            handler(PPTTestCase(nome: name, parametros: parametros))
+        }
+    }
+}
+
+// MARK: PickerContent
+
+/// O conteúdo de um `Picker` montado por um `PickerBuilder`: opções com valor (`PickerOption`), agrupadas, desligadas ou
+/// com atalho de teclado. Cada conteúdo vira as views marcadas com `tag` que o `Picker` de sempre já sabe mostrar.
+public protocol PickerContent {
+    associatedtype _IdentifiedView: View
+    /// As views das opções, cada uma com o `tag` do seu valor.
+    var _identifiedView: _IdentifiedView { get }
+}
+
+/// Uma opção de um `Picker`: o valor que ela escolhe e a view que a mostra.
+public struct PickerOption<Value: Hashable, Label: View>: PickerContent {
+    package var _valor: Value
+    package var _rotulo: Label
+
+    public init(value: Value, @ViewBuilder content: () -> Label) {
+        _valor = value
+        _rotulo = content()
+    }
+
+    public var _identifiedView: some View { _rotulo.tag(_valor) }
+}
+
+/// Duas partes de um conteúdo de `Picker`, uma depois da outra. O `PickerBuilder` encadeia as opções de um bloco assim.
+public struct _TuplePickerContent<First: PickerContent, Second: PickerContent>: PickerContent {
+    package var _primeiro: First
+    package var _segundo: Second
+    package init(_ primeiro: First, _ segundo: Second) { _primeiro = primeiro; _segundo = segundo }
+
+    public var _identifiedView: TupleView<(First._IdentifiedView, Second._IdentifiedView)> {
+        TupleView((_primeiro._identifiedView, _segundo._identifiedView))
+    }
+}
+
+/// Um conteúdo de `Picker` desligado ou ligado (`PickerContent.disabled(_:)`).
+public struct _DisabledPickerContent<Base: PickerContent>: PickerContent {
+    package var _base: Base
+    package var _desligado: Bool
+
+    public var _identifiedView: some View { _base._identifiedView.disabled(_desligado) }
+}
+
+/// Um conteúdo de `Picker` com um atalho de teclado (`PickerContent.keyboardShortcut(_:modifiers:)`).
+public struct _KeyboardShortcutPickerContent<Base: PickerContent>: PickerContent {
+    package var _base: Base
+    package var _tecla: KeyEquivalent
+    package var _modificadores: EventModifiers
+
+    public var _identifiedView: some View { _base._identifiedView.keyboardShortcut(_tecla, modifiers: _modificadores) }
+}
+
+extension PickerContent {
+    public func disabled(_ disabled: Bool) -> _DisabledPickerContent<Self> {
+        _DisabledPickerContent(_base: self, _desligado: disabled)
+    }
+
+    public func keyboardShortcut(_ key: KeyEquivalent, modifiers: EventModifiers = .command) -> _KeyboardShortcutPickerContent<Self> {
+        _KeyboardShortcutPickerContent(_base: self, _tecla: key, _modificadores: modifiers)
+    }
+}
+
+extension ForEach: PickerContent where Content: PickerContent {
+    /// Um `ForEach` de opções vira um `ForEach` das views das opções, com os mesmos dados e as mesmas identidades.
+    public var _identifiedView: ForEach<Data, ID, Content._IdentifiedView> {
+        ForEach<Data, ID, Content._IdentifiedView>(self) { $0._identifiedView }
+    }
+}
+
+extension ForEach where Content: PickerContent {
+    /// Um `ForEach` de opções de `Picker`, identificadas pelo caminho `id`.
+    public init(_ data: Data, id: KeyPath<Data.Element, ID>, @PickerBuilder<ID> content: @escaping (Data.Element) -> Content) {
+        self.init(data, idGenerator: .keyPath(id), content: content)
+    }
+}
+
+extension ForEach where ID == Data.Element.ID, Content: PickerContent, Data.Element: Identifiable {
+    /// Um `ForEach` de opções de `Picker`, identificadas pelo `id` dos elementos.
+    public init(_ data: Data, @PickerBuilder<ID> content: @escaping (Data.Element) -> Content) {
+        self.init(data, idGenerator: .keyPath(\.id), content: content)
+    }
+}
+
+/// O construtor de resultado do conteúdo de um `Picker` com opções (`Picker(selection:content:label:)`).
+@resultBuilder
+public struct PickerBuilder<SelectionValue: Hashable> {
+    public static func buildExpression<C: PickerContent>(_ content: C) -> C { content }
+    public static func buildPartialBlock<C: PickerContent>(first: C) -> C { first }
+    public static func buildPartialBlock<A: PickerContent, B: PickerContent>(accumulated: A, next: B) -> _TuplePickerContent<A, B> {
+        _TuplePickerContent(accumulated, next)
+    }
+
+    /// O conteúdo montado, como a view que o `Picker` hospeda.
+    public struct Content<C: PickerContent>: View {
+        package var _conteudo: C
+        package init(_ conteudo: C) { _conteudo = conteudo }
+        public var body: some View { _conteudo._identifiedView }
+    }
+}
+
+extension Picker {
+    public init<C: PickerContent>(
+        selection: Binding<SelectionValue>,
+        @PickerBuilder<SelectionValue> content: () -> C,
+        @ViewBuilder label: () -> Label
+    ) where Content == PickerBuilder<SelectionValue>.Content<C> {
+        let montado = PickerBuilder<SelectionValue>.Content(content())
+        self.init(selection: selection, content: { montado }, label: label)
+    }
+}
+
+extension Picker where Label == Text {
+    public init<C: PickerContent>(
+        _ titleKey: LocalizedStringKey,
+        selection: Binding<SelectionValue>,
+        @PickerBuilder<SelectionValue> content: () -> C
+    ) where Content == PickerBuilder<SelectionValue>.Content<C> {
+        let montado = PickerBuilder<SelectionValue>.Content(content())
+        self.init(selection: selection, content: { montado }) { Text(titleKey) }
+    }
+}
+
+// MARK: ScrollEventState
+
+/// O estado de rolagem que um `ScrollEventStateReader` entrega ao seu conteúdo.
+public struct ScrollEventState {
+    package var _rolando: Bool
+    package init(rolando: Bool) { _rolando = rolando }
+    /// Se uma rolagem está em curso. No mOS a rolagem não publica as suas fases, e o valor é sempre `false`.
+    public var isScrolling: Bool { _rolando }
+}
+
+/// Monta o conteúdo a partir do estado de rolagem (`ScrollEventState`).
+public struct ScrollEventStateReader<Content: View>: View {
+    package var _conteudo: (ScrollEventState) -> Content
+    public init(@ViewBuilder content: @escaping (ScrollEventState) -> Content) { _conteudo = content }
+    public var body: some View { _conteudo(ScrollEventState(rolando: false)) }
 }

@@ -196,5 +196,31 @@ check(colocadasPilha.contains(0) && colocadasPilha.contains(1) && !colocadasPilh
 check(_LazyLayout_Subview_V1.SubviewResult<Int>.cancelled.value == nil && _LazyLayout_Subview_V1.SubviewResult.value(3).value == 3,
       "LazyLayout_V1: SubviewResult.value")
 
+// PPTTestCase, PrintingCommands e WindowCascadeBehavior
+let ppt = PPTTestCase.Name("rolagem")
+check(ppt == PPTTestCase.Name("rolagem") && ppt != PPTTestCase.Name("outro"), "PPTTestCase.Name compara pelo nome")
+_ = hospedar("onTest", Text("t").onTest(ppt) { caso in caso.startTest(); caso.finishTest() })
+_ = PrintingCommands().body
+check(true, "PrintingCommands monta o corpo")
+
+// PickerContent, ScrollEventStateReader e withCurrentWindow
+nonisolated(unsafe) var escolhaOpcao = 2
+let opcoes = Picker("Número", selection: Binding(get: { escolhaOpcao }, set: { escolhaOpcao = $0 })) {
+    PickerOption(value: 1) { Text("um") }
+    PickerOption(value: 2) { Text("dois") }.keyboardShortcut("2")
+    PickerOption(value: 3) { Text("três") }.disabled(true)
+    ForEach([4, 5], id: \.self) { n in PickerOption(value: n) { Text("n\(n)") } }
+}
+_ = hospedar("Picker com PickerOption", opcoes)
+nonisolated(unsafe) var leuRolagem: Bool? = nil
+_ = hospedar("ScrollEventStateReader", ScrollEventStateReader { estado in
+    let _ = { leuRolagem = estado.isScrolling }()
+    Text("r")
+})
+check(leuRolagem == false, "ScrollEventStateReader entrega isScrolling false (\(String(describing: leuRolagem)))")
+nonisolated(unsafe) var chamouJanela = false
+EnvironmentValues().withCurrentWindow { _ in chamouJanela = true }
+check(chamouJanela, "withCurrentWindow chama o bloco")
+
 print("swiftui-rolagem: \(passou)/\(total) ok")
 exit(passou == total ? 0 : 1)
