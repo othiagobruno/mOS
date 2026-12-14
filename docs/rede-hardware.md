@@ -44,10 +44,10 @@ kernel/wifi/rtw88/        driver RTL8821CE que implementa wifi_radio_t
 9. [x] Testes de host: tabelas contra o estado do chip no Linux, energia contra um chip simulado, TX/RX/H2C.
 
 ### Pilha 802.11 (`kernel/wifi/ieee80211.c`)
-10. [ ] HT/VHT na associação (IEs de capacidade), A-MPDU RX (ADDBA, reordenação), QoS data.
-11. [~] WPA3-SAE (criptografia pronta: `kernel/wifi/sae.c`, teste `tools/sae_host.c` 16/16 com os vetores J.10; falta ligar na pilha de estação) (hunting-and-pecking e H2E sobre P-256), PMF/802.11w (BIP-CMAC, SA query) — obrigatório no WPA3.
-12. [ ] Roaming: varredura em segundo plano por RSSI, reassociação no mesmo ESS, PMKSA cache.
-13. [ ] Economia de energia: bit PM, null data, LPS do firmware, DTIM.
+10. [x] HT/VHT na associação (IEs de capacidade), A-MPDU RX (ADDBA, reordenação), QoS data. Feito em 14 dez. (detalhe na seção "Pilha 802.11: WPA3, PMF, HT/VHT" abaixo). O rádio declara o que sabe em `wifi_radio_t.caps` (o RTL8821CE: HT40, VHT80, SGI, RX STBC, sem LDPC e sem TX STBC, como o rtw88 do Linux).
+11. [x] WPA3-SAE (caçar e bicar e H2E sobre P-256, token anti-entupimento, redes de transição com volta ao WPA2) e PMF/802.11w (gestão unicast cifrada com CCMP, BIP-CMAC-128 na difusão, IGTK, SA Query). Ligado na pilha em 14 dez. Também PSK-SHA256 (AKM 6). Fora: SAE em placas de firmware (`fw_connect`, o iwlwifi) e SAE-PK.
+12. [~] Roaming. Feito: perda de enlace (8 s sem ouvir o AP, deauth/disassoc com a conexão pronta, SA Query sem resposta) vira nova varredura e entrada no AP de sinal melhor da mesma rede, com a PMK/senha guardadas, até 3 tentativas. Falta: varredura em segundo plano por RSSI antes de cair, reassociação (quadro de reassoc em vez de assoc) e cache de PMKSA.
+13. [~] Economia de energia. Feito: 5 s sem tráfego a pilha chama `radio->powersave(true)` (o LPS do firmware no rtw88, já existente) e acorda antes de transmitir; o DTIM do beacon vai para o driver em `wifi_bss_t`. Falta: medir o LPS no RTL8821CE (não rodou no hardware), modo PS sem firmware (bit PM + null data feito pela pilha).
 14. [~] Varredura de 5 GHz (canais 36–165, passivo nos DFS) e regulatório. Feito: plano de canais do domínio "mundo" (00) em `kernel/wifi/ieee80211.c` (`wifi_scan_channels`): 1–13, 36–64, 100–144 e 149–165, 38 canais; nos DFS (52–64, 100–144) e no 12/13 não sai probe request, o rádio só escuta beacons por 130 ms (~4,5 s a varredura inteira). Só compilado com as flags do kernel: não rodou no RTL8821CE nem no QEMU. Falta: domínio regulatório pelo país (IE Country do AP / eFuse), 40/80 MHz na associação (item 10), detecção de radar não se aplica (o mOS é só estação).
 
 ### Bluetooth (`kernel/bt/`, `kernel/dev/bluetooth.c`)
@@ -59,6 +59,26 @@ kernel/wifi/rtw88/        driver RTL8821CE que implementa wifi_radio_t
 ### Ethernet RTL8168H (`kernel/dev/r8169.c`)
 19. [x] Firmware de PHY `rtl_nic/rtl8168h-2.fw` (no repositório com a licença; interpretador próprio das 211 ações; recusa soma errada e saltos fora da lista).
 20. [x] Afinação do PHY do 8168H, tabela EPHY e `rtl_hw_start_8168h_1` inteiro; link acompanhado (velocidade/duplex e queda no log). Fora: latência de entrada no ASPM (config PCI 0x70F; ASPM desligado). Teste `tools/r8169_host.c`: 61/61.
+
+## Pilha 802.11: WPA3, PMF, HT/VHT (14 dez.)
+
+O que entrou em `kernel/wifi/ieee80211.c`:
+
+- **Varredura**: lê RSN (AKM 2/6/8, cifras, MFPC/MFPR, BIP), RSNXE (H2E), HT/VHT capacidade e operação, WMM, DTIM. Rede só com AKM 802.1X aparece como empresarial e não suportada; transição WPA2/WPA3 aparece como WPA2 Pessoal (como o macOS). Probe request em 5 GHz só com taxas OFDM (o hostapd ignora probe só com 11b em 5 GHz).
+- **Conexão**: prefere SAE quando o AP oferece; se o AP recusa o SAE numa rede de transição, cai no WPA2-PSK. Descritor de chave v2 (HMAC-SHA1), v3 (AES-CMAC, AKM 6) e v0 (AES-CMAC, AKM 8), PTK por PRF-SHA1 ou KDF-SHA256. Senha errada no SAE vira "Senha incorreta".
+- **Associação**: HT (40 MHz, SGI 20/40, RX STBC, A-MPDU 64 KiB), VHT (80 MHz, SGI80, MPDU 3895, A-MPDU 1 MiB) e WMM, conforme `radio->caps`. O driver recebe canal primário, centro e largura (`set_chan`) e a BSS (`bss()`: taxas legadas, MCS HT, mapa VHT, SGI, DTIM).
+- **Dados**: QoS data (TID 0) com WMM, A-MSDU desmontado, PN por TID contra repetição, duplicados por número de sequência, Block Ack (ADDBA/DELBA/BAR) com reordenação na janela pedida (até 64) e desistência do buraco em 100 ms.
+- **PMF**: gestão unicast cifrada (CCMP com o bit de gestão no nonce), BIP-CMAC-128 nos deauth/disassoc de difusão, IGTK pelo KDE 9, deauth em claro com PMF → SA Query (repete a cada 201 ms, desiste em 1 s), resposta às SA Query do AP.
+- **Volta à rede e economia de energia**: itens 12 e 13 acima.
+
+Teste de host `tools/ieee80211_host.c` (no `tools/build.sh`): APs simulados escritos à parte da estação, só com as primitivas de `wpa.c`, `sae.c` e `smp_crypto.c`. **123/123** no macOS arm64 (clang do Xcode), limpo com ASan e UBSan. Vetores conferidos no mesmo teste: CCMP do 802.11 (M.6.4) e AES-CMAC da RFC 4493. Comando:
+```
+gcc -O1 -Wall -Wextra -DMOS_HOST_TEST -I tools/ieee80211-stub -I tools -I kernel/include tools/ieee80211_host.c \
+    kernel/wifi/ieee80211.c kernel/wifi/sae.c kernel/wifi/wpa.c kernel/bt/p256.c kernel/net/crypto.c \
+    kernel/bt/smp_crypto.c -o /tmp/ieee80211_host && /tmp/ieee80211_host
+```
+
+O que **não** foi executado: nada disso rodou no RTL8821CE nem contra um roteador de verdade, nem no QEMU (não há Wi-Fi emulado). Os APs do teste são modelos escritos aqui, não o hostapd. O A-MPDU de TX, o 40 MHz em 2,4 GHz no driver e o LPS medido ficam para o teste no hardware. Os arquivos do kernel (`ieee80211.c`, `wifi.c`, `rtw88/rtw8821c.c`) compilam sem aviso com as flags do kernel; o build completo não foi rodado nesta sessão.
 
 ## Pronto, com teste
 
