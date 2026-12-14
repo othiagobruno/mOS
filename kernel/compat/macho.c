@@ -396,6 +396,7 @@ bool libsystem_dylib_ok(const char *n) {
         "/usr/lib/libSystem.B.dylib", "/usr/lib/libSystem.dylib", "/usr/lib/libc.dylib",
         "/usr/lib/libAppleArchive.dylib",   /* applearchive_onda11.c: AAR, pbz e os fluxos de entradas */
         "/usr/lib/libhvf.dylib",            /* hvf_onda12.c: HVF_*; o Swift no libswifthvf (abaixo) */
+        "/usr/lib/libtidy.A.dylib", "/usr/lib/libtidy.dylib",   /* tidy_onda13_*.c: a api do tidy.h, código do mos */
         "/usr/lib/libapr-1.0.dylib", "/usr/lib/libapr-1.dylib",   /* apr_onda12_*.c: pools, tabelas, arquivos, rede, threads */
         "/usr/lib/libaprutil-1.0.dylib", "/usr/lib/libaprutil-1.dylib",   /* apu_onda13_*.c: buckets, uri, xml, dbm, dbd, memcache/redis */
         "/usr/lib/libm.dylib", "/usr/lib/libdl.dylib", "/usr/lib/libpthread.dylib",
@@ -516,6 +517,7 @@ bool libsystem_dylib_ok(const char *n) {
                                "/System/Library/Frameworks/Charts.framework/",
                                "/System/Library/Frameworks/USDKit.framework/",
                                "/System/Library/Frameworks/Tcl.framework/",
+                               "/System/Library/Frameworks/Tk.framework/",
                                "/System/Library/Frameworks/MusicUnderstanding.framework/",
                                "/System/Library/Frameworks/ManagedAppDistribution.framework/",
                                "/System/Library/Frameworks/DriverKit.framework/",
@@ -704,6 +706,7 @@ static bool syslib_provided_by_libsystem(const char *n) {
         "/usr/lib/libsasl2.2.dylib", "/usr/lib/libpam.2.dylib", "/usr/lib/libpam.1.dylib", "/usr/lib/libIOReport.dylib",
         "/usr/lib/libnetsnmp.25.dylib", "/usr/lib/libnetsnmp.dylib", "/usr/lib/libnetsnmpagent.25.dylib",
         "/usr/lib/libnetsnmpagent.dylib", "/usr/lib/libnetsnmphelpers.25.dylib",
+        "/usr/lib/libtidy.A.dylib", "/usr/lib/libtidy.dylib",
     };
     for (u32 i = 0; i < ARRAY_LEN(usrlib); i++) if (!strcmp(n, usrlib[i])) return true;
     return false;
@@ -788,6 +791,7 @@ static bool framework_has_libsystem_fallback(const char *n) {
         "/System/Library/Frameworks/Charts.framework/",
         "/System/Library/Frameworks/USDKit.framework/",
         "/System/Library/Frameworks/Tcl.framework/",
+        "/System/Library/Frameworks/Tk.framework/",
         "/System/Library/Frameworks/CoreML.framework/",
         "/System/Library/Frameworks/AVFAudio.framework/",
         "/System/Library/Frameworks/MusicUnderstanding.framework/",
