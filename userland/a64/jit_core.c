@@ -455,6 +455,7 @@ static LONG CALLBACK jit_veh(EXCEPTION_POINTERS *e) {
 #if defined(_WIN32) || defined(A64_HOST_TOOL)
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 static void jit_atexit(void) {
     for (int i = 0; i < 128; i++) if (J.nret[i]) fprintf(stderr, "[jit] saida %d: %llu\n", i, (unsigned long long)J.nret[i]);
     fprintf(stderr, "[jit] blocos=%llu esvaziamentos=%llu codigo=%llu bytes falhas_escrita=%llu invalidados=%llu volateis=%llu stale=%llu\n",
@@ -464,9 +465,14 @@ static void jit_atexit(void) {
 static void fbs_line(a64_u32 key, a64_u64 n, void *arg) { (void)arg; fprintf(stderr, "[jit] interp %08x x %llu\n", key, (unsigned long long)n); }
 static void fbs_print(void) { const char *m = getenv("A64JIT_FBSTAT_MAX"); a64_jit_fbstat_dump(fbs_line, NULL, m ? atoi(m) : 60); }
 static int env_lzcnt = -1;          /* A64JIT_LZCNT=0/1 força a CLZ sem/com LZCNT (o Rosetta 2 executa LZCNT sem anunciar) */
+static int env_nehalem;             /* A64JIT_CPU=nehalem: só os recursos do -cpu Nehalem-v2 do qemu-mac.sh */
 static void jit_env(void) {
     const char *s;
     if ((s = getenv("A64JIT_LZCNT")) && (*s == '0' || *s == '1')) env_lzcnt = *s - '0';
+    /* A64JIT_LZCNT=bsr: o JIT de antes do emit_clz no TCG do Nehalem (lzcnt sem CPUID, executado como bsr).
+     * Só para provar que um teste pega o erro; nunca é o padrão. */
+    if ((s = getenv("A64JIT_LZCNT")) && !strcmp(s, "bsr")) env_lzcnt = 2;
+    if ((s = getenv("A64JIT_CPU")) && !strcmp(s, "nehalem")) env_nehalem = 1;
     if ((s = getenv("A64JIT_NONATIVE")) && *s == '1') jit_g.nonative = 1;
     if ((s = getenv("A64JIT_MAXINSNS"))) jit_g.maxinsns = atoi(s);
     if ((s = getenv("A64JIT_NOWP")) && *s == '1') jit_g.nowp = 1;
@@ -476,7 +482,7 @@ static void jit_env(void) {
     if ((s = getenv("A64JIT_STATS")) && *s == '1') atexit(jit_atexit);
 }
 #else
-static const int env_lzcnt = -1;
+static const int env_lzcnt = -1, env_nehalem = 0;
 static void jit_env(void) {}
 #endif
 
@@ -507,6 +513,9 @@ static void jit_cpuid(void) {
     if (a >= 0x80000001u) {
         __asm__ volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(0x80000001u), "c"(0));
         jit_g.lzcnt = (c >> 5) & 1;
+    }
+    if (env_nehalem) {                  /* SSE2..SSE4.2, POPCNT e CX16; sem AES, PCLMUL, AVX/FMA/F16C/AVX2 e ABM */
+        jit_g.aes = jit_g.pclmul = jit_g.fma = jit_g.f16c = jit_g.avx2 = jit_g.lzcnt = 0;
     }
     if (env_lzcnt >= 0) jit_g.lzcnt = env_lzcnt;
     (void)a; (void)b; (void)d;

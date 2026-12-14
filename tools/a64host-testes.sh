@@ -2,7 +2,8 @@
 # Testes ELF do tradutor arm64 (tools/a64tests) no harness Linux tools/a64host.c, interpretador × JIT.
 #   tools/a64host-testes.sh [nome-do-teste...]
 # Compila build/a64host (com JIT) e build/a64tests/*.elf com as mesmas flags do build-a64test.ps1. Para cada teste,
-# roda no interpretador e no JIT e exige a mesma saída e o mesmo código de saída. O código esperado é 0
+# roda no interpretador, no JIT com a CPU do host e no JIT com A64JIT_CPU=nehalem (os recursos da VM padrão) e exige
+# a mesma saída e o mesmo código de saída nos três. As outras variáveis A64JIT_* passam direto (A64_HOST_TOOL). O código esperado é 0
 # (autoverificação), salvo os testes de FAULT (139) e UDF (132) listados em ESPERA abaixo; um teste com a marca
 # "a64cmp: nao-comparavel" só precisa bater entre os motores. Os jit_bench_* só rodam com BENCH=1.
 # Não é o oráculo QEMU (a64cmp.ps1 no Windows): aqui não há comparação com o ARM de referência.
@@ -16,10 +17,10 @@ HOST=$OUT/a64host
 if [ "$(uname -s)" = Darwin ]; then
     # macOS: o harness é x86_64 (nativo ou Rosetta 2) com o clang do Xcode, porque o zig não traz o SDK
     # (mach/mach_vm.h). Num processo arm64 o shared cache do dyld cobre os endereços fixos dos testes.
-    clang -arch x86_64 -O2 -g -mcx16 -Wall -Wno-unused-function -fno-strict-aliasing -DA64_HAVE_JIT \
+    clang -arch x86_64 -O2 -g -mcx16 -Wall -Wno-unused-function -fno-strict-aliasing -DA64_HAVE_JIT -DA64_HOST_TOOL \
         "$ROOT/tools/a64host.c" "$ROOT"/userland/a64/*.c -o "$HOST" -pthread -lm || { echo "a64host: build FALHOU"; exit 1; }
 else
-    "$ZIG" cc -target x86_64-linux-gnu -O2 -g -mcx16 -Wall -Wno-unused-function -fno-strict-aliasing -DA64_HAVE_JIT \
+    "$ZIG" cc -target x86_64-linux-gnu -O2 -g -mcx16 -Wall -Wno-unused-function -fno-strict-aliasing -DA64_HAVE_JIT -DA64_HOST_TOOL \
         "$ROOT/tools/a64host.c" "$ROOT"/userland/a64/*.c -o "$HOST" -pthread -lm || { echo "a64host: build FALHOU"; exit 1; }
 fi
 
@@ -52,11 +53,17 @@ for n in "${names[@]}"; do
     fi
     oi=$(timeout 120 "$HOST" --argv0 prog "$OUT/$n.elf" 2>&1); ci=$?
     oj=$(timeout 120 "$HOST" --jit --argv0 prog "$OUT/$n.elf" 2>&1); cj=$?
+    # a CPU da VM padrão (-cpu Nehalem-v2 do qemu-mac.sh): sem LZCNT, AES, PCLMUL, AVX/FMA/F16C
+    on=$(A64JIT_CPU=nehalem timeout 120 "$HOST" --jit --argv0 prog "$OUT/$n.elf" 2>&1); cn=$?
     selfchk=1; grep -q 'a64cmp: nao-comparavel' "$src" && selfchk=0
     esp=${ESPERA[$n]:-0}
     if [ "$oi" != "$oj" ] || [ $ci -ne $cj ]; then
         echo "FALHA $n: JIT ≠ interpretador (saída $ci × $cj)"
         diff <(echo "$oi") <(echo "$oj") | head -8
+        fail=$((fail + 1))
+    elif [ "$oi" != "$on" ] || [ $ci -ne $cn ]; then
+        echo "FALHA $n: JIT com A64JIT_CPU=nehalem ≠ interpretador (saída $ci × $cn)"
+        diff <(echo "$oi") <(echo "$on") | head -8
         fail=$((fail + 1))
     elif [ $selfchk = 1 ] && [ $ci -ne "$esp" ]; then
         echo "FALHA $n: saída $ci, esperada $esp"; echo "$oi" | tail -5; fail=$((fail + 1))

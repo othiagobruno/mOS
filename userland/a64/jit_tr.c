@@ -956,7 +956,8 @@ static int tr_branch(T *t, a64_u32 w) {
 /* CLZ de 32/64 bits em hd (pode ser o mesmo registrador de src). Sem LZCNT no host, BSR: ZF = (src == 0) e o
  * destino fica indefinido; com -1 no lugar, (largura - 1) - bsr dá a largura. Usa rcx e rdx; muda as flags. */
 static void emit_clz(T *t, int sf, int hd, xo src) {
-    if (jit_g.lzcnt) { x_lzcnt(B, sf, hd, src); return; }
+    if (jit_g.lzcnt == 1) { x_lzcnt(B, sf, hd, src); return; }
+    if (jit_g.lzcnt == 2) { x_bsr(B, sf, hd, src); return; }   /* A64JIT_LZCNT=bsr: o erro antigo, de propósito */
     x_bsr(B, sf, XDX, src);
     x_mov_ri(B, XCX, sf ? ~0ull : 0xFFFFFFFFull);
     x_cmov(B, sf, CC_E, XDX, XR(XCX));

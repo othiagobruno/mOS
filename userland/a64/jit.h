@@ -100,7 +100,7 @@ typedef struct jit_globals {
     int nowp;                       /* depuração: sem proteção de escrita */
     int fblog;                      /* depuração: lista instruções que vão ao interpretador */
     int ssse3, sse41, sse42, fma, aes, pclmul, f16c, avx2;   /* recursos do host (CPUID) */
-    int lzcnt;                      /* LZCNT (CPUID 80000001h ECX.ABM); sem ele F3 0F BD executa como BSR */
+    int lzcnt;                      /* LZCNT (CPUID 80000001h ECX.ABM); sem ele F3 0F BD executa como BSR. 2: bsr cru (harness) */
     int noras;                      /* depuração: sem pilha de retorno nem busca por ponto */
 } jit_globals;
 extern jit_globals jit_g;

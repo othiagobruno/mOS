@@ -186,7 +186,11 @@ static int sob_rosetta(void) {
 #ifdef __APPLE__
     int v = 0;
     size_t n = sizeof v;
-    if (sysctlbyname("sysctl.proc_translated", &v, &n, NULL, 0) == 0) return v == 1;
+    if (sysctlbyname("sysctl.proc_translated", &v, &n, NULL, 0) == 0 && v == 1) return 1;
+    /* o a64host do macOS é sempre x86_64 (tools/a64host-testes.sh): com o fuzzer nativo num Apple Silicon, o
+     * filho roda no Rosetta mesmo que este processo não */
+    v = 0; n = sizeof v;
+    if (sysctlbyname("hw.optional.arm64", &v, &n, NULL, 0) == 0) return v == 1;
 #endif
     return 0;
 }
