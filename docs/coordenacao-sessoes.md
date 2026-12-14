@@ -37,6 +37,8 @@ A sessão **"Coordenação de sessões para main"** é a coordenadora. Ela divid
 
    O `build.sh` ainda copia o `libSystem.mos` para `build/libSystem.mos` e reescreve a linha do hash no `kernel/compat/libsystem_blob.S`. Isso é esperado. Commite o `libsystem_blob.S` só quando o libSystem mudou por causa do seu commit, e nunca brigue com a linha de hash de outra sessão.
 
+   - **Arquivo .c novo no libSystem:** antes do commit, rode `tools/libsystem-dupcheck.sh userland/libsystem/<arquivo>.c`. Ele acusa cada símbolo global que outro arquivo já define. Vários arquivos definindo o mesmo nome param o link do libSystem para todo mundo (foi o caso do `com_err`, no e7e8f68a). Comentário e `extern` também dão alerta: confira à mão.
+
 8. **Arquivos quentes.** Estes arquivos todo mundo mexe. Faça mudanças curtas neles e commite logo:
    `tools/build.sh`, `kernel/apps/registry.c`, `kernel/compat/libsystem_blob.S`, `docs/compat-cobertura.md`, `docs/falta-compat.md`, `docs/compat-geral.md`, `README.md`, `CLAUDE.md`.
 
