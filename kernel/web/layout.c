@@ -383,6 +383,19 @@ static void replaced_size(lay_t *L, box_t *b, int cw, int *w, int *h) {
         int mx = rl(st->max_w, cw);
         if (*w > mx && mx > 0) { if (!hh) *h = *w ? (int)((float)*h * mx / *w + 0.5f) : *h; *w = mx; }
     }
+    /* max-height, min-width e min-height (mantendo a proporção quando a outra dimensão é automática) */
+    if (st->max_h.u == U_PX) {
+        int mx = rl(st->max_h, 0);
+        if (*h > mx && mx >= 0) { if (!hw) *w = *h ? (int)((float)*w * mx / *h + 0.5f) : *w; *h = mx; }
+    }
+    if (st->min_w.u == U_PX) {
+        int mn = rl(st->min_w, 0);
+        if (*w < mn) { if (!hh) *h = *w ? (int)((float)*h * mn / *w + 0.5f) : *h; *w = mn; }
+    }
+    if (st->min_h.u == U_PX) {
+        int mn = rl(st->min_h, 0);
+        if (*h < mn) { if (!hw) *w = *h ? (int)((float)*w * mn / *h + 0.5f) : *w; *h = mn; }
+    }
 }
 
 /* ------------------------------------------------------------ itens inline */
@@ -2245,7 +2258,9 @@ static void layout_block(lay_t *L, box_t *b, int x, int y, int w) {
         /* altura declarada é exata: o que não couber transborda (ob continua cobrindo o conteúdo) */
         h = MAX(0, eh);
     }
-    if (st->min_h.u == U_PX) { int mh = rl(st->min_h, 0); if (mh > h) h = mh; }
+    /* max-height e depois min-height (min vence); valores da caixa de borda em border-box */
+    if (st->max_h.u == U_PX) { int mh = rl(st->max_h, 0) - (st->border_box ? vt(b) : 0); if (h > MAX(0, mh)) h = MAX(0, mh); }
+    if (st->min_h.u == U_PX) { int mh = rl(st->min_h, 0) - (st->border_box ? vt(b) : 0); if (mh > h) h = mh; }
     b->h = h + vt(b);
     b->ob = MAX(ob, b->y + b->h);
     if (st->position && b->kind != B_LINES && L->nabs > abs_mark)

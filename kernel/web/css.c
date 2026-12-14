@@ -1920,7 +1920,11 @@ static void apply_decl(style_t *st, const style_t *ps, int prop, const char *v, 
     case P_MIN_WIDTH: if (parse_len(v, c, &l, false)) st->min_w = l; break;
     case P_MAX_WIDTH: if (parse_len(v, c, &l, false)) st->max_w = l; break;
     case P_MIN_HEIGHT: if (parse_len(v, c, &l, false)) st->min_h = l; break;
-    case P_MAX_HEIGHT: break;
+    case P_MAX_HEIGHT:
+        if (inherit) st->max_h = ps->max_h;
+        else if (!strcasecmp(v, "none")) st->max_h = (len_t){0, U_AUTO};
+        else if (parse_len(v, c, &l, false)) st->max_h = l;
+        break;
     case P_VISIBILITY: st->hidden = !strcasecmp(v, "hidden") || !strcasecmp(v, "collapse"); break;
     case P_VERTICAL_ALIGN:
         st->valign = !strcasecmp(v, "middle") ? VA_MIDDLE : !strcasecmp(v, "top") ? VA_TOP : !strcasecmp(v, "bottom") ? VA_BOTTOM :
@@ -2433,6 +2437,7 @@ static void reset_noninherited(style_t *st) {
     }
     st->width = st->height = (len_t){0, U_AUTO};
     st->min_w = st->min_h = (len_t){0, U_PX};
+    st->max_h = (len_t){0, U_AUTO};
     st->max_w = (len_t){0, U_NONE};
     st->radius = 0;
     st->shadow = 0;

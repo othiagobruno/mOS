@@ -123,6 +123,7 @@ typedef struct style {
     float bw[4];                   /* larguras das bordas (px) */
     u32 bc[4];
     len_t width, height, min_w, max_w, min_h, indent;
+    len_t max_h;                   /* max-height (U_AUTO = none) */
     float radius;
     float spacing;                 /* border-spacing (horizontal) */
     float spacing_v;               /* border-spacing vertical (o segundo valor) */
