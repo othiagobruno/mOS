@@ -2087,30 +2087,32 @@ static void draw_notifications(surface_t *s) {
         if (age > life) continue;
         float slide = age < 300 ? 1 - (age / 300.0f) : age > life - 300 ? (age - (life - 300)) / 300.0f : 0;
         slide = slide * slide;
-        int w = MIN(350, SW - 24);
+        /* kit do macOS 27 (Notifications): 344 x 77, ícone de 32 a 14 pt da borda e centrado, título de 13 pt
+         * negrito e mensagem de 13 pt (linha de 16), horário em 11 pt (Subheadline) à direita */
+        int w = MIN(344, SW - 24);
         int x = SW - w - 12 + (int)(slide * (w + 20)), y = MENUBAR_H + 10;
         nlay_t L;
-        notif_layout(n, x, y, w, 72, &L);
+        notif_layout(n, x, y, w, 77, &L);
         int h = L.h;
         BN.on = true; BN.idx = i; BN.L = L; BN.card = rect_make(x, y, w, h);
         /* pilha: se há outra notificação recente, um cartão menor aparece por baixo */
         int stacked = 0;
         for (int j = 0; j < nnotif; j++) if (j != i && now - notifs[j].t0 < notif_life(&notifs[j])) stacked++;
-        if (stacked) glass_panel(s, x + 18, y + 12, w - 36, h, 22, GLASS_REGULAR);
-        glass_panel(s, x, y, w, h, 24, GLASS_REGULAR);
+        if (stacked) glass_panel(s, x + 18, y + 12, w - 36, h, 18, GLASS_REGULAR);
+        glass_panel(s, x, y, w, h, 20, GLASS_REGULAR);
         /* ícone do app: quadrado arredondado claro (escuro no modo escuro) com o logotipo */
-        float ix = x + 14, iy = y + 18;
-        if (T.dark) gfx_round_rect_grad(s, ix, iy, 36, 36, 9, RGB(58, 58, 62), RGB(36, 36, 40));
-        else gfx_round_rect_grad(s, ix, iy, 36, 36, 9, RGB(255, 255, 255), RGB(236, 236, 240));
-        gfx_specular_rim(s, ix, iy, 36, 36, 9, T.dark ? 60 : 140);
-        glyph_mos_logo(s, ix + 18, iy + 18, 10, T.accent, T.dark ? RGB(48, 48, 52) : RGB(246, 246, 248));
+        float ix = x + 14, iy = y + 22;
+        if (T.dark) gfx_round_rect_grad(s, ix, iy, 32, 32, 8, RGB(58, 58, 62), RGB(36, 36, 40));
+        else gfx_round_rect_grad(s, ix, iy, 32, 32, 8, RGB(255, 255, 255), RGB(236, 236, 240));
+        gfx_specular_rim(s, ix, iy, 32, 32, 8, T.dark ? 60 : 140);
+        glyph_mos_logo(s, ix + 16, iy + 16, 9, T.accent, T.dark ? RGB(48, 48, 52) : RGB(246, 246, 248));
         font_t *fb = font_get(FONT_BOLD), *fr = font_get(FONT_REGULAR);
-        int tw = text_width(fr, 12.5f, "agora");
-        text_draw(s, fr, 12.5f, x + w - 18 - tw, y + 26, T.glass_text2, "agora");
-        text_draw_ellipsis(s, fb, 14, x + 62, y + 30, w - 62 - tw - 30, T.glass_text, n->title);
-        int by = y + 50;
-        if (n->subtitle[0]) { text_draw_ellipsis(s, font_get(FONT_SEMIBOLD), 13, x + 62, by, w - 80, T.glass_text, n->subtitle); by += 18; }
-        text_draw_ellipsis(s, fr, 13.5f, x + 62, by, w - 80, T.glass_text, n->body);
+        int tw = text_width(fr, TS_SUBHEAD, "agora");
+        text_draw(s, fr, TS_SUBHEAD, x + w - 16 - tw, y + 33, T.glass_text2, "agora");
+        text_draw_ellipsis(s, fb, TS_HEADLINE, x + 58, y + 35, w - 58 - tw - 26, T.glass_text, n->title);
+        int by = y + 51;
+        if (n->subtitle[0]) { text_draw_ellipsis(s, font_get(FONT_SEMIBOLD), TS_BODY, x + 58, by, w - 74, T.glass_text, n->subtitle); by += TS_BODY_LH; }
+        text_draw_ellipsis(s, fr, TS_BODY, x + 58, by, w - 74, T.glass_text, n->body);
         notif_draw_extras(s, n, &L);
         shown++;
     }

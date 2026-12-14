@@ -468,6 +468,7 @@ bool ui_button_style(ui_t *u, int id, rect_t r, const char *label, int style, bo
 /* botão circular só com ícone (ex.: seletor ⌃⌄), diâmetro d */
 bool ui_circle_button(ui_t *u, int id, int cx, int cy, int d, glyph_fn icon, bool enabled, bool show_pressed);
 bool ui_disclosure_button(ui_t *u, int id, int cx, int cy, int d, bool open, bool enabled, bool show_pressed); /* kit: 16/20/24 quadrado, 28/36 círculo */
+bool ui_image_well(ui_t *u, int id, rect_t r, bool enabled); /* kit: Image Wells, raio 3, preenchimento quinário */
 /* combo box: campo de texto editável + botão de lista embutido; devolve true se o valor mudou pela lista */
 bool ui_combobox(ui_t *u, int id, rect_t r, char *buf, int cap, const char **items, int n, bool enabled);
 /* desenho puro de um botão estilizado (para superfícies fora de janelas: diálogos do sistema).

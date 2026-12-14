@@ -94,6 +94,11 @@ static void paint_buttons(ui_t *u, int y0) {
             x += dd[i] + 8;
         }
     }
+    /* poços de imagem (kit: Image Wells): 30 e 64, ativo e desativado */
+    int wx = x0 + 640;
+    ui_image_well(u, 1450, rect_make(wx, y0 + 3, 30, 30), true);
+    ui_image_well(u, 1451, rect_make(wx + 40, y0 - 14, 64, 64), true);
+    ui_image_well(u, 1452, rect_make(wx + 114, y0 + 3, 30, 30), false);
 }
 
 static void paint_fields(ui_t *u, int y0) {
@@ -214,6 +219,8 @@ static void paint_form(ui_t *u, int y0) {
         dock_set_badge(&app_componentes, 0);
     if (ui_button_style(u, 3204, rect_make(x, y0 + 180, 200, 28), "Pedir atenção em 3 s", BTN_GRAY, true, NULL))
         attn_at = timer_ticks() + 3000;   /* dá tempo de trocar de app: o ícone pula até você voltar */
+    if (ui_button_style(u, 3205, rect_make(x, y0 + 216, 200, 28), "Notificação", BTN_GRAY, true, NULL))
+        notify("Componentes", "Aviso de exemplo com as medidas do kit.");
 }
 
 /* barra lateral em três tamanhos + busca + progresso */

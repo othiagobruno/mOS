@@ -658,12 +658,16 @@ int ui_popup(ui_t *u, int id, rect_t r, const char **items, int n, int sel) {
         popup_open(cr.x + r.x - 8, cr.y + r.y - 7 - sel * 24, r.w + 14, items, n, sel, u->win, id);
         u->active = 0;
     }
-    draw_push(u, r, false, false, true);
+    /* kit do macOS 27 (Pop-up and Pull-down Buttons): preto a 8% (pressionado mais escuro), raio 1/4 da altura até
+     * 24 pt e cápsula de 28 pt para cima, rótulo a 14 pt da borda no tamanho grande */
+    float rad = r.h >= 28 ? r.h / 2.0f : r.h * 0.25f;
+    bool hov = ui_hit(u, r);
+    gfx_round_rect(u->s, r.x, r.y, r.w, r.h, rad, T.dark ? RGBA(255, 255, 255, held ? 46 : hov ? 34 : 26) : RGBA(0, 0, 0, held ? 46 : hov ? 28 : 20));
     rect_t pr = surface_push_clip(u->s, rect_make(r.x, r.y, r.w - 22, r.h));
     if (sel >= 0 && sel < n) {
         font_t *f = F_UI;
         int base = r.y + (r.h - (text_ascent(f, FONT_UI) + text_descent(f, FONT_UI))) / 2 + text_ascent(f, FONT_UI) - 1;
-        text_draw(u->s, f, FONT_UI, r.x + 9, base, T.control_text, items[sel]);
+        text_draw(u->s, f, FONT_UI, r.x + (r.h >= 28 ? 14 : 9), base, T.control_text, items[sel]);
     }
     surface_pop_clip(u->s, pr);
     /* setas duplas discretas (⌃⌄) à direita da cápsula */
@@ -953,6 +957,25 @@ bool ui_circle_button(ui_t *u, int id, int cx, int cy, int d, glyph_fn icon, boo
     if (state == 0 && enabled && ui_hit(u, r)) gfx_circle(u->s, cx, cy, d / 2.0f, T.dark ? RGBA(255, 255, 255, 12) : RGBA(0, 0, 0, 8));
     int gs = MAX(8, d * 2 / 5);
     if (icon) icon(u->s, cx - gs / 2, cy - gs / 2, gs, fg);
+    return c;
+}
+
+/* poço de imagem do kit do macOS 27 (Image Wells): quadrado com raio 3 em preenchimento quinário (preto a 5%),
+ * sombra interna de 1 px no topo e anel fino; vazio mostra uma moldura de foto esquemática; aceita clique */
+bool ui_image_well(ui_t *u, int id, rect_t r, bool enabled) {
+    bool held = false;
+    bool c = enabled ? behave_f(u, id, r, &held) : false;
+    u32 bg = T.dark ? RGBA(255, 255, 255, held ? 30 : 16) : RGBA(0, 0, 0, held ? 24 : 13);
+    gfx_round_rect(u->s, r.x, r.y, r.w, r.h, 3, bg);
+    gfx_fill(u->s, r.x + 2, r.y, r.w - 4, 1, T.dark ? RGBA(0, 0, 0, 60) : RGBA(0, 0, 0, 22));
+    gfx_round_rect_stroke(u->s, r.x + 0.5f, r.y + 0.5f, r.w - 1, r.h - 1, 3, 1, T.dark ? RGBA(255, 255, 255, 20) : RGBA(0, 0, 0, 16));
+    /* moldura de foto: retângulo com um monte e um sol, no centro, 3/5 do lado */
+    int gw = r.w * 3 / 5, gh = gw * 3 / 4, gx = r.x + (r.w - gw) / 2, gy = r.y + (r.h - gh) / 2;
+    u32 fg = enabled ? (T.dark ? RGBA(255, 255, 255, 120) : RGBA(0, 0, 0, 90)) : (T.dark ? RGBA(255, 255, 255, 50) : RGBA(0, 0, 0, 40));
+    gfx_round_rect_stroke(u->s, gx + 0.5f, gy + 0.5f, gw - 1, gh - 1, 2, 1, fg);
+    float pts[] = {gx + 2, gy + gh - 2, gx + gw * 0.42f, gy + gh * 0.45f, gx + gw * 0.62f, gy + gh * 0.7f, gx + gw * 0.75f, gy + gh * 0.58f, gx + gw - 2, gy + gh - 2};
+    gfx_polygon(u->s, pts, 5, fg);
+    gfx_circle(u->s, gx + gw * 0.74f, gy + gh * 0.3f, MAX(1.5f, gw / 12.0f), fg);
     return c;
 }
 
