@@ -415,3 +415,7 @@ void cx_appkit_privado_init(void) {
     def(&NSToolbarItemViewer_c, &NSToolbarItemViewer_m, "NSToolbarItemViewer", "NSView", 0, 0);
     def(&NSToolbarView_c, &NSToolbarView_m, "NSToolbarView", "NSView", 0, 0);
 }
+
+/* NSSolariumEnabled(): o AppKit diz se o visual de vidro do macOS 26+ (Liquid Glass) está ligado. O mOS desenha o
+ * visual anterior, então responde NO, como o macOS com o recurso desligado; o app segue pelo caminho sem vidro. */
+BOOL NSSolariumEnabled(void) { return NO; }
