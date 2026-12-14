@@ -139,6 +139,11 @@ typedef NS_ENUM(NSInteger, NSPopoverBehavior) {
 - (void)close;
 @end
 
+/* NSGestureRecognizer do libSystem (appkit_more.c): o tipo do NSGestureRecognizerRepresentable */
+@interface NSGestureRecognizer : NSObject
+@property (getter=isEnabled) BOOL enabled;
+@end
+
 /* NSMenu do libSystem (appkit.c): a base do NSHostingMenu */
 @interface NSMenu : NSObject <NSCopying>
 - (instancetype)initWithTitle:(NSString *)title NS_DESIGNATED_INITIALIZER;
