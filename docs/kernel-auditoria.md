@@ -52,6 +52,32 @@ Teste: `userland/parateste.c` ganhou um `SYS_SPAWNVEC` com 48 ações (47 `CLOSE
 - `tools/build.sh`, `tools/build-libcxx.sh` e `tools/swift-rt-grok-teste.sh`: a pasta do zig sai do binário real (`readlink -f`). Com `~/.local/bin/zig` como link, procuravam `lib/` em `~/.local` e paravam em "libunwind: falta any-darwin-any" / "libcxx do zig ausente".
 - `ahci.c:stage_at`: com NCQ, o tag só é reusado com PxCI e PxSACT limpos (mesma regra do `ahci_reap` do PR #231). Hoje o reuso já é protegido pelo lote e pelo `recover_port` nos caminhos de erro; é uma defesa a mais.
 
+### 4. Heap e PMM: tamanhos que estouram (dez. 2026)
+
+| Chamada | Antes | Agora |
+|---|---|---|
+| `kmalloc(n)` com `n` perto de 2^64 | `n + cabeçalho` dava a volta e voltava um bloco de 32 bytes | `NULL` e uma linha no log com o chamador (teto de 1 TiB por pedido) |
+| `kcalloc(n, sz)` com `n * sz` acima de 2^64 | o produto truncado alocava pouco, e o `memset` e quem chamou escreviam `n * sz` bytes | `NULL`, como o `calloc` |
+| `kmalloc_pages(n)` enorme | `pages` dava a volta e o ponteiro devolvido ficava depois do bloco | `NULL` |
+| `krealloc(p, n)` com `p` já liberado ou `n` enorme | lia o tamanho do cabeçalho velho e copiava lixo | `NULL`, e o bloco antigo fica intacto |
+| `pmm_free` fora da RAM | escrevia depois do fim do bitmap | ignora o que passa do topo e avisa no log |
+
+Teste: `tools/kheap_host.c` (no `tools/build.sh`) roda o `kernel/mm/memory.c` sem mudança num processo x86_64 do host. No Mac arm64 deste repositório ele roda pelo Rosetta: o `cli`/`sti` do `irq_save` vira SIGSEGV, e o tratador pula a instrução. São 30 verificações: PMM (contagem, liberação dupla, `pmm_alloc_below`, liberação fora da RAM), heap (pequeno, médio, grande, alinhado à página, `kcalloc`, `krealloc`), os sete pedidos que estouram e 20 000 operações aleatórias com o padrão de cada bloco conferido e `kheap_check` no fim. Resultado no host macOS: 30 de 30. Com o `memory.c` anterior (HEAD `ef495686`), o teste cai com SIGSEGV no `pmm_free` fora da RAM. Sem esse trecho, ele cai logo depois do `kmalloc(~0)`, que devolveu um bloco. O `memory.c` novo também compila com as flags do kernel (`x86_64-uefi-msvc`, sem aviso). Não rodou em QEMU.
+
+### 5. Mach: OOL em memória não mapeada (dez. 2026)
+
+Antes, o `ool_copyin` ignorava a falha do `uvm_copy_in`. A mensagem seguia com zeros no lugar do OOL, e o OOL de portas seguia com nomes zerados. Um `kcalloc` sem memória deixava um ponteiro nulo nos itens. O macOS deste host serviu de oráculo (programa C com `mach_msg` no próprio processo):
+
+| Caso | macOS do host (Darwin 27.2) | mOS agora |
+|---|---|---|
+| OOL de 8 KiB em `0x10` | `0x1000000c` (`MACH_SEND_INVALID_MEMORY`) | igual |
+| OOL de tamanho 0 em `0x10` | sucesso | igual (nenhuma página para copiar) |
+| OOL de portas com `count = 4` em `0x10` | `0x1000000c` | igual. Os nomes são copiados antes de mover qualquer direito |
+| `MOVE_SEND` no cabeçalho com o OOL inválido | erro, e o direito some (urefs 2 → 1) | a mensagem é destruída com os direitos já copiados (`kmsg_abort` → `kmsg_free`) |
+| sem memória para os itens, as páginas ou a lista de portas | — | `0x1000000d` (`MACH_SEND_NO_BUFFER`) |
+
+`kernel/proc/machipc.c` compila com as flags do kernel, sem aviso. Não rodou no mOS: nem QEMU nem teste Mach-O na VM.
+
 ### Revisão do PR #231 (disco), depois do merge
 
 `ahci_reap` com `PxCI | PxSACT`, página do `pcache` nascendo com `stamp`, `evict_one` pulando `valid == 0`, política no `blk_write` e `blk_flush` no `storage_revoke_write`: corretos. Os caminhos de falha e de prazo do NCQ (`wait_batch`) passam por `recover_port`, que limpa PxCI e PxSACT antes de o tag voltar. Única sobra: página criada por um `load_run` cuja leitura falhou fica com `valid == 0` e agora não sai mais pelo `evict_one`; é reaproveitada na próxima leitura do mesmo deslocamento, então o custo é no máximo uma janela de leitura antecipada por erro de disco.
