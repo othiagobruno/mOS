@@ -470,11 +470,56 @@ static void test_connection(void) {
     xpc_release(q);
 }
 
+/* xpc_session / xpc_listener (a API nova do macOS 14): sessão par por cliente, reply_sync, erro rico */
+typedef void *xpc_session_t;
+xpc_object_t xpc_listener_create(const char *svc, void *q, uint64_t flags, void (^h)(xpc_session_t), xpc_object_t *err);
+void xpc_listener_cancel(xpc_object_t l);
+xpc_session_t xpc_session_create_mach_service(const char *name, void *q, uint64_t flags, xpc_object_t *err);
+void xpc_session_set_incoming_message_handler(xpc_session_t s, void (^h)(xpc_object_t));
+xpc_object_t xpc_session_send_message(xpc_session_t s, xpc_object_t m);
+xpc_object_t xpc_session_send_message_with_reply_sync(xpc_session_t s, xpc_object_t m, xpc_object_t *err);
+void xpc_session_cancel(xpc_session_t s);
+char *xpc_rich_error_copy_description(xpc_object_t e);
+static volatile int sessions;
+static void test_session(void) {
+    xpc_object_t err = 0;
+    xpc_object_t lis = xpc_listener_create("org.mos.teste.sessao", 0, 0, ^(xpc_session_t peer) {
+        sessions++;
+        xpc_session_set_incoming_message_handler(peer, ^(xpc_object_t m) {
+            xpc_object_t rep = xpc_dictionary_create_reply(m);
+            if (!rep) return;
+            xpc_dictionary_set_int64(rep, "dobro", 2 * xpc_dictionary_get_int64(m, "x"));
+            xpc_session_send_message(peer, rep);
+            xpc_release(rep);
+        });
+    }, &err);
+    CHECK(lis && !err, "xpc_listener_create");
+    xpc_session_t s = xpc_session_create_mach_service("org.mos.teste.sessao", 0, 0, &err);
+    CHECK(s && !err, "xpc_session_create_mach_service");
+    if (s) {
+        xpc_object_t m = xpc_dictionary_create(0, 0, 0);
+        xpc_dictionary_set_int64(m, "x", 21);
+        xpc_object_t rep = xpc_session_send_message_with_reply_sync(s, m, &err);
+        CHECK(rep && !err && xpc_dictionary_get_int64(rep, "dobro") == 42, "sessão: reply_sync");
+        CHECK(sessions == 1, "o ouvinte recebeu uma sessão par (%d)", sessions);
+        if (rep) xpc_release(rep);
+        xpc_release(m);
+        xpc_session_cancel(s);
+        xpc_release(s);
+    }
+    xpc_session_t nx = xpc_session_create_mach_service("org.mos.sessao.nao.existe", 0, 0, &err);
+    char *d = err ? xpc_rich_error_copy_description(err) : 0;
+    CHECK(!nx && err && d && d[0], "serviço ausente: sessão NULL e erro rico (%s)", d ? d : "-");
+    free(d);
+    if (lis) xpc_listener_cancel(lis);
+}
+
 int main(void) {
     pgsz = (size_t)getpagesize();
     test_shmem_local();
     test_wire();
     test_connection();
+    test_session();
     printf("xpc_host: %d/%d ok%s\n", ok, ok + bad, bad ? " — FALHOU" : "");
     return bad ? 1 : 0;
 }
