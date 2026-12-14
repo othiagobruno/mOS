@@ -8,7 +8,7 @@
 # (o Foundation; só os módulos que o importam esperam por ele).
 # Saída, como no SDK da Apple (o dono do símbolo no .tbd):
 #   /usr/lib/swift/libswift{CoreAudio,CoreLocation,AVFoundation,Network}.dylib
-#   /System/Library/Frameworks/{CoreMedia,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation,Vision}.framework/Versions/A/<Fw>
+#   /System/Library/Frameworks/{CoreMedia,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation,Vision,GroupActivities,ActivityKit}.framework/Versions/A/<Fw>
 # Um binário de framework no disco só entra na árvore se o carregador (kernel/compat/macho.c,
 # framework_has_libsystem_fallback) completa com o libSystem os símbolos C/ObjC que ele não tem; sem isso o app
 # perderia toda a API C do framework, então o script avisa e deixa o framework para o libSystem.
@@ -193,6 +193,22 @@ if tem_foundation && [ -f "$dest/libswiftFoundation.dylib" ]; then
         mapfile -t f < <(swift_of HealthKit)
         build_mod HealthKit -- -import-underlying-module -- "${f[@]}" &&
             link_fw HealthKit "$out/HealthKit.o" "$dest/libswiftFoundation.dylib" "$dest/libswiftUniformTypeIdentifiers.dylib"
+    fi
+    # ActivityKit: só Swift; Activity.request lança ActivityAuthorizationError.unsupported, areActivitiesEnabled é false
+    if want ActivityKit; then
+        mapfile -t f < <(swift_of ActivityKit)
+        build_mod ActivityKit -- -- "${f[@]}" &&
+            link_fw ActivityKit "$out/ActivityKit.o" "$dest/libswiftFoundation.dylib"
+    fi
+    # GroupActivities: GroupActivity, metadados (Codable; a prévia em PNG pelo ImageIO do libSystem), GroupSession,
+    # messenger, journal e GroupStateObserver, como num Mac sem FaceTime: sessions() não entrega nada e activate()
+    # devolve false. Usa o Combine (ObservableObject/@Published) e o CoreGraphics (CGImage)
+    if want GroupActivities; then
+        mapfile -t f < <(swift_of GroupActivities)
+        ga_libs=("$dest/libswiftFoundation.dylib")
+        [ -e "$out/Combine.dylib" ] && ga_libs+=("$out/Combine.dylib")
+        build_mod GroupActivities -- -import-underlying-module -- "${f[@]}" &&
+            link_fw GroupActivities "$out/GroupActivities.o" "${ga_libs[@]}"
     fi
     # -D__CLANG_TGMATH_H (Vision, RealityFoundation): quem importa o simd traria o <tgmath.h> do clang (resource-dir)
     # junto do da Apple (Darwin.C.tgmath) e os __tg_* seriam redefinidos; o tools/build-libswift-real.sh faz o mesmo

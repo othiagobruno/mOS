@@ -1,0 +1,7 @@
+// mOS — módulo clang subjacente do overlay Swift do GroupActivities (../*.swift): o ImageIO do libSystem que o
+// overlay usa para levar a imagem de prévia do GroupActivityMetadata no Codable. tools/build-swift-overlays-sdk.sh
+// passa esta pasta com -I.
+module GroupActivities [system] [extern_c] {
+    header "GroupActivities_mos.h"
+    export *
+}
