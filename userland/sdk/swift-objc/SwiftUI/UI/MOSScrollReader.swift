@@ -236,11 +236,66 @@ extension View {
     }
 }
 
-/// Um tipo que define onde a rolagem para. No mOS os comportamentos não mudam a rolagem (stub honesto: a roda manda).
+/// Um tipo que define onde a rolagem para, com os requisitos do SDK. A rolagem do mOS ainda não pergunta ao
+/// comportamento (a roda manda); os comportamentos do sistema já calculam o alvo, para quando ela perguntar.
 @available(macOS 14.0, *)
-public protocol ScrollTargetBehavior {}
+public protocol ScrollTargetBehavior {
+    func updateTarget(_ target: inout ScrollTarget, context: Self.TargetContext)
+    func properties(context: Self.PropertiesContext) -> Self.Properties
+    typealias TargetContext = ScrollTargetBehaviorContext
+    typealias Properties = ScrollTargetBehaviorProperties
+    typealias PropertiesContext = ScrollTargetBehaviorPropertiesContext
+    static func _makeInputs(_ behavior: _GraphValue<Self>, inputs: inout _ViewInputs)
+    func _updateEnvironment(_ env: inout EnvironmentValues, context: _ScrollTargetBehaviorEnvironmentContext)
+}
 
-/// Para a rolagem alinhada às views do layout alvo (no mOS: sem efeito).
+@available(macOS 14.0, *)
+extension ScrollTargetBehavior {
+    public static func _makeInputs(_ behavior: _GraphValue<Self>, inputs: inout _ViewInputs) {}
+    public func _updateEnvironment(_ env: inout EnvironmentValues, context: _ScrollTargetBehaviorEnvironmentContext) {}
+    public func properties(context: Self.PropertiesContext) -> Self.Properties { ScrollTargetBehaviorProperties() }
+}
+
+// O ScrollTargetBehaviorContext está em Abi/MOSAbiFatia6.swift.
+
+@available(macOS 15.0, *)
+public struct ScrollTargetBehaviorPropertiesContext {
+    public internal(set) var environment: EnvironmentValues
+    public internal(set) var axes: Axis.Set
+}
+
+@available(macOS 15.0, *)
+public struct _ScrollTargetBehaviorEnvironmentContext {}
+
+@available(macOS 15.0, *)
+public struct ScrollTargetBehaviorProperties: Equatable, Sendable {
+    internal var _limita: Bool = false
+    @available(macOS, unavailable)
+    public var limitsScrolls: Bool {
+        get { _limita }
+        set { _limita = newValue }
+    }
+    public init() {}
+}
+
+/// Um comportamento qualquer, apagado o tipo.
+@available(macOS 14.0, *)
+@frozen
+public struct AnyScrollTargetBehavior: ScrollTargetBehavior {
+    public var base: any ScrollTargetBehavior
+    @inlinable public init(_ base: some ScrollTargetBehavior) { self.base = base }
+    @inlinable public func updateTarget(_ target: inout ScrollTarget, context: AnyScrollTargetBehavior.TargetContext) {
+        base.updateTarget(&target, context: context)
+    }
+    @inlinable public func _updateEnvironment(_ env: inout EnvironmentValues, context: _ScrollTargetBehaviorEnvironmentContext) {
+        base._updateEnvironment(&env, context: context)
+    }
+    @inlinable public func properties(context: AnyScrollTargetBehavior.PropertiesContext) -> AnyScrollTargetBehavior.Properties {
+        base.properties(context: context)
+    }
+}
+
+/// Para a rolagem alinhada às views do layout alvo.
 @available(macOS 14.0, *)
 public struct ViewAlignedScrollTargetBehavior: ScrollTargetBehavior {
     /// Quantas views uma rolagem pode passar.
@@ -257,16 +312,51 @@ public struct ViewAlignedScrollTargetBehavior: ScrollTargetBehavior {
     }
 
     var limitBehavior: LimitBehavior
+    var anchor: UnitPoint?
 
     public init(limitBehavior: LimitBehavior = .automatic) {
         self.limitBehavior = limitBehavior
     }
+    @available(macOS 26.0, *)
+    public init(limitBehavior: LimitBehavior, anchor: UnitPoint?) {
+        self.limitBehavior = limitBehavior
+        self.anchor = anchor
+    }
+    @available(macOS 26.0, *)
+    public init(anchor: UnitPoint?) {
+        self.limitBehavior = .automatic
+        self.anchor = anchor
+    }
+
+    /// O mOS não tem a lista das views do layout alvo: o alvo fica onde a rolagem pediu, com a âncora pedida.
+    public func updateTarget(_ target: inout ScrollTarget, context: ViewAlignedScrollTargetBehavior.TargetContext) {
+        if let anchor { target.anchor = anchor }
+    }
 }
 
-/// Para a rolagem em páginas do tamanho do viewport (no mOS: sem efeito).
+/// Para a rolagem em páginas do tamanho do viewport.
 @available(macOS 14.0, *)
 public struct PagingScrollTargetBehavior: ScrollTargetBehavior {
+    var pageCount: Int?
     public init() {}
+    @available(macOS 27.0, *)
+    @usableFromInline internal init(pageCount: Int?) { self.pageCount = pageCount }
+
+    /// Arredonda a origem do alvo para a página mais próxima em cada eixo que rola (a velocidade decide o lado).
+    public func updateTarget(_ target: inout ScrollTarget, context: PagingScrollTargetBehavior.TargetContext) {
+        func pagina(_ v: CGFloat, _ tam: CGFloat, _ vel: CGFloat) -> CGFloat {
+            guard tam > 0 else { return v }
+            let p = v / tam
+            let n = vel > 0 ? p.rounded(.up) : (vel < 0 ? p.rounded(.down) : p.rounded())
+            return n * tam
+        }
+        if context.axes.contains(.horizontal) {
+            target.rect.origin.x = pagina(target.rect.origin.x, context.containerSize.width, context.velocity.dx)
+        }
+        if context.axes.contains(.vertical) {
+            target.rect.origin.y = pagina(target.rect.origin.y, context.containerSize.height, context.velocity.dy)
+        }
+    }
 }
 
 @available(macOS 14.0, *)
@@ -274,6 +364,12 @@ extension ScrollTargetBehavior where Self == ViewAlignedScrollTargetBehavior {
     public static var viewAligned: ViewAlignedScrollTargetBehavior { ViewAlignedScrollTargetBehavior() }
     public static func viewAligned(limitBehavior: ViewAlignedScrollTargetBehavior.LimitBehavior) -> ViewAlignedScrollTargetBehavior {
         ViewAlignedScrollTargetBehavior(limitBehavior: limitBehavior)
+    }
+    @available(macOS 26.0, *)
+    public static func viewAligned(anchor: UnitPoint?) -> Self { .init(anchor: anchor) }
+    @available(macOS 26.0, *)
+    public static func viewAligned(limitBehavior: ViewAlignedScrollTargetBehavior.LimitBehavior, anchor: UnitPoint?) -> Self {
+        .init(limitBehavior: limitBehavior, anchor: anchor)
     }
 }
 
