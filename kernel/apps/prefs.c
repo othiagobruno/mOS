@@ -121,82 +121,90 @@ static void g_wifi(surface_t *s, int x, int y, int z, u32 c) { glyph_wifi(s, x, 
 static void g_speaker(surface_t *s, int x, int y, int z, u32 c) { glyph_speaker(s, x + z / 10, y, z, c, 3); }
 static void g_gear(surface_t *s, int x, int y, int z, u32 c) { glyph_gear(s, x + z / 2.0f, y + z / 2.0f, z / 2.0f, c, RGB(142, 142, 147)); }
 static void g_bell(surface_t *s, int x, int y, int z, u32 c) {
-    float cx = x + z / 2.0f;
-    float pts[] = {cx - z * 0.32f, y + z * 0.72f, cx - z * 0.28f, y + z * 0.38f, cx - z * 0.14f, y + z * 0.16f, cx, y + z * 0.12f,
-                   cx + z * 0.14f, y + z * 0.16f, cx + z * 0.28f, y + z * 0.38f, cx + z * 0.32f, y + z * 0.72f};
-    gfx_polygon(s, pts, 7, c);
-    gfx_round_rect(s, cx - z * 0.4f, y + z * 0.68f, z * 0.8f, z * 0.1f, z * 0.05f, c);
-    gfx_circle(s, cx, y + z * 0.86f, z * 0.09f, c);
+    gpath_t g;
+    gp_begin(&g, s, x, y, z, c);
+    /* sino com a borda alargada e o badalo */
+    float b[] = {3.0f, 11.6f, 3.6f, 6.4f, 5.0f, 3.6f, 8.0f, 2.4f, 11.0f, 3.6f, 12.4f, 6.4f, 13.0f, 11.6f, 14.2f, 12.6f, 14.2f, 13.0f, 1.8f, 13.0f, 1.8f, 12.6f};
+    gp_poly(&g, b, 11);
+    gp_disc(&g, 8.0f, 14.2f, 1.4f);
+    gp_end(&g);
 }
 static void g_appearance(surface_t *s, int x, int y, int z, u32 c) {
-    float cx = x + z / 2.0f, cy = y + z / 2.0f, r = z * 0.38f;
-    gfx_circle_stroke(s, cx, cy, r, MAX(1.4f, z * 0.08f), c);
-    float pts[34];
-    for (int i = 0; i <= 16; i++) {           /* metade direita preenchida */
-        float a = -PI_F / 2 + PI_F * i / 16;
-        pts[i * 2] = cx + fcos(a) * r;
-        pts[i * 2 + 1] = cy + fsin(a) * r;
-    }
-    gfx_polygon(s, pts, 17, c);
+    gpath_t g;
+    gp_begin(&g, s, x, y, z, c);
+    /* aparência: anel com a metade direita cheia */
+    gp_circle(&g, 8, 8, 6.0f);
+    float h[2 * 14];
+    for (int i = 0; i < 13; i++) { float a = (-90 + 15 * i) * PI_F / 180; h[2 * i] = 8 + fcos(a) * 6.0f; h[2 * i + 1] = 8 + fsin(a) * 6.0f; }
+    gp_poly(&g, h, 13);
+    gp_end(&g);
 }
 static void g_dock(surface_t *s, int x, int y, int z, u32 c) {
-    gfx_round_rect_stroke(s, x + z * 0.1f, y + z * 0.18f, z * 0.8f, z * 0.64f, z * 0.1f, MAX(1.3f, z * 0.07f), c);
-    gfx_round_rect(s, x + z * 0.22f, y + z * 0.6f, z * 0.56f, z * 0.12f, z * 0.05f, c);
+    gpath_t g;
+    gp_begin(&g, s, x, y, z, c);
+    /* tela com a barra do Dock embaixo */
+    gp_rrect(&g, 1.6f, 2.8f, 12.8f, 10.4f, 1.6f);
+    gp_rrect_fill(&g, 3.8f, 9.6f, 8.4f, 1.8f, 0.9f);
+    gp_end(&g);
 }
 static void g_monitor(surface_t *s, int x, int y, int z, u32 c) {
-    gfx_round_rect_stroke(s, x + z * 0.08f, y + z * 0.16f, z * 0.84f, z * 0.54f, z * 0.06f, MAX(1.3f, z * 0.07f), c);
-    gfx_fill(s, x + (int)(z * 0.46f), y + (int)(z * 0.7f), MAX(2, z / 12), (int)(z * 0.1f), c);
-    gfx_round_rect(s, x + z * 0.3f, y + z * 0.8f, z * 0.4f, z * 0.07f, z * 0.03f, c);
+    gpath_t g;
+    gp_begin(&g, s, x, y, z, c);
+    /* monitor com o pé */
+    gp_rrect(&g, 1.4f, 2.4f, 13.2f, 8.8f, 1.2f);
+    gp_line(&g, 8.0f, 11.4f, 8.0f, 13.2f);
+    gp_line(&g, 5.0f, 13.6f, 11.0f, 13.6f);
+    gp_end(&g);
 }
-static void g_wallpaper(surface_t *s, int x, int y, int z, u32 c) {
-    float cx = x + z / 2.0f, cy = y + z / 2.0f;
-    for (int i = 0; i < 6; i++) {
-        float a = i * PI_F / 3;
-        gfx_circle(s, cx + fcos(a) * z * 0.2f, cy + fsin(a) * z * 0.2f, z * 0.15f, WITH_ALPHA(c, 210));
-    }
-    gfx_circle(s, cx, cy, z * 0.1f, RGB(50, 173, 230));
-}
+static void g_wallpaper(surface_t *s, int x, int y, int z, u32 c) { glyph_sb_photo(s, x, y, z, c); }   /* imagem de fundo: foto com montanha e sol */
 static void g_hand(surface_t *s, int x, int y, int z, u32 c) {
-    /* escudo */
-    float cx = x + z / 2.0f;
-    float pts[] = {cx, y + z * 0.08f, cx + z * 0.36f, y + z * 0.22f, cx + z * 0.32f, y + z * 0.58f, cx, y + z * 0.92f,
-                   cx - z * 0.32f, y + z * 0.58f, cx - z * 0.36f, y + z * 0.22f};
-    gfx_polygon(s, pts, 6, c);
-    gfx_line(s, cx - z * 0.14f, y + z * 0.5f, cx - z * 0.03f, y + z * 0.62f, MAX(1.5f, z * 0.09f), RGB(10, 132, 255));
-    gfx_line(s, cx - z * 0.03f, y + z * 0.62f, cx + z * 0.17f, y + z * 0.36f, MAX(1.5f, z * 0.09f), RGB(10, 132, 255));
+    gpath_t g;
+    gp_begin(&g, s, x, y, z, c);
+    /* escudo cheio com o visto vazado (privacidade e segurança) */
+    float p[] = {8.0f, 1.2f, 13.6f, 3.4f, 13.2f, 8.6f, 8.0f, 14.8f, 2.8f, 8.6f, 2.4f, 3.4f};
+    gp_poly(&g, p, 6);
+    gp_weight(&g, 0.6f);
+    gp_path(&g, p, 6, true);
+    gp_hole(&g, true);
+    gp_weight(&g, 1.2f);
+    float v[] = {5.4f, 7.8f, 7.4f, 9.8f, 10.8f, 5.8f};
+    gp_path(&g, v, 3, false);
+    gp_end(&g);
 }
 static void g_people(surface_t *s, int x, int y, int z, u32 c) {
-    float cx = x + z / 2.0f;
-    gfx_circle(s, cx + z * 0.16f, y + z * 0.34f, z * 0.13f, WITH_ALPHA(c, 170));
-    gfx_round_rect(s, cx - z * 0.02f, y + z * 0.54f, z * 0.38f, z * 0.26f, z * 0.13f, WITH_ALPHA(c, 170));
-    gfx_circle(s, cx - z * 0.1f, y + z * 0.34f, z * 0.16f, c);
-    gfx_round_rect(s, cx - z * 0.34f, y + z * 0.56f, z * 0.48f, z * 0.3f, z * 0.15f, c);
+    /* duas pessoas: a de trás mais leve */
+    gpath_t g;
+    gp_begin(&g, s, x, y, z, WITH_ALPHA(c, C_A(c) * 65 / 100));
+    gp_disc(&g, 10.6f, 5.2f, 2.1f);
+    gp_rrect_fill(&g, 8.2f, 8.4f, 6.6f, 4.4f, 2.2f);
+    gp_end(&g);
+    gp_begin(&g, s, x, y, z, c);
+    gp_disc(&g, 6.2f, 5.4f, 2.5f);
+    gp_rrect_fill(&g, 1.4f, 9.0f, 9.6f, 5.0f, 2.5f);
+    gp_end(&g);
 }
 static void g_keyboard(surface_t *s, int x, int y, int z, u32 c) {
-    gfx_round_rect_stroke(s, x + z * 0.06f, y + z * 0.24f, z * 0.88f, z * 0.52f, z * 0.08f, MAX(1.3f, z * 0.07f), c);
-    for (int r = 0; r < 2; r++)
-        for (int k = 0; k < 5; k++) gfx_fill(s, x + (int)(z * (0.18f + k * 0.14f)), y + (int)(z * (0.36f + r * 0.13f)), MAX(1, z / 14), MAX(1, z / 14), c);
-    gfx_fill(s, x + (int)(z * 0.3f), y + (int)(z * 0.62f), (int)(z * 0.4f), MAX(1, z / 14), c);
+    gpath_t g;
+    gp_begin(&g, s, x, y, z, c);
+    /* teclado: moldura, duas fileiras de teclas e a barra de espaço */
+    gp_rrect(&g, 1.0f, 3.8f, 14.0f, 8.4f, 1.4f);
+    for (int r = 0; r < 2; r++) for (int k = 0; k < 5; k++) gp_rrect_fill(&g, 3.0f + k * 2.2f, 5.6f + r * 2.0f, 1.2f, 1.1f, 0.3f);
+    gp_rrect_fill(&g, 5.0f, 9.6f, 6.0f, 1.1f, 0.5f);
+    gp_end(&g);
 }
-static void g_info(surface_t *s, int x, int y, int z, u32 c) {
-    gfx_circle_stroke(s, x + z / 2.0f, y + z / 2.0f, z * 0.4f, MAX(1.3f, z * 0.07f), c);
-    gfx_circle(s, x + z / 2.0f, y + z * 0.32f, z * 0.06f, c);
-    gfx_line(s, x + z / 2.0f, y + z * 0.45f, x + z / 2.0f, y + z * 0.7f, MAX(1.5f, z * 0.09f), c);
-}
+static void g_info(surface_t *s, int x, int y, int z, u32 c) { glyph_info(s, x, y, z, c); }
 static void g_update(surface_t *s, int x, int y, int z, u32 c) { g_gear(s, x, y, z, c); }
 static void g_disk(surface_t *s, int x, int y, int z, u32 c) {
-    gfx_round_rect_stroke(s, x + z * 0.1f, y + z * 0.28f, z * 0.8f, z * 0.44f, z * 0.08f, MAX(1.3f, z * 0.07f), c);
-    gfx_circle(s, x + z * 0.72f, y + z * 0.5f, z * 0.06f, c);
+    gpath_t g;
+    gp_begin(&g, s, x, y, z, c);
+    /* disco: gaveta com o led */
+    gp_rrect(&g, 1.6f, 4.4f, 12.8f, 7.2f, 1.4f);
+    gp_disc(&g, 11.4f, 8.0f, 1.0f);
+    gp_end(&g);
 }
 static void g_clock(surface_t *s, int x, int y, int z, u32 c) { glyph_clock(s, x, y, z, c); }
 static void g_globe(surface_t *s, int x, int y, int z, u32 c) { glyph_globe(s, x + 1, y + 1, z - 2, c); }
-static void g_lock(surface_t *s, int x, int y, int z, u32 c) {
-    gfx_ring_arc(s, x + z / 2.0f, y + z * 0.42f, z * 0.2f, MAX(1.4f, z * 0.1f), PI_F * 1.5f, 2 * PI_F, c);   /* topo = 0, horário */
-    gfx_ring_arc(s, x + z / 2.0f, y + z * 0.42f, z * 0.2f, MAX(1.4f, z * 0.1f), 0, PI_F * 0.5f, c);
-    gfx_line(s, x + z * 0.3f, y + z * 0.42f, x + z * 0.3f, y + z * 0.5f, MAX(1.4f, z * 0.1f), c);
-    gfx_line(s, x + z * 0.7f, y + z * 0.42f, x + z * 0.7f, y + z * 0.5f, MAX(1.4f, z * 0.1f), c);
-    gfx_round_rect(s, x + z * 0.2f, y + z * 0.48f, z * 0.6f, z * 0.42f, z * 0.08f, c);
-}
+static void g_lock(surface_t *s, int x, int y, int z, u32 c) { glyph_padlock(s, x, y, z, c); }
 
 #include "prefs_glifos.inc"   /* símbolos dos painéis acrescentados depois */
 

@@ -3,4 +3,5 @@
  * parte. Cada g_<rotina>(k, w, a) segue o esquema do accelerate_lapackref_ent.h. */
 #include "accelerate_lapackref_x5a.h"
 #include "accelerate_lapackref_x5b.h"
+#include "accelerate_lapackref_x5c.h"
 #include "accelerate_lapackref_x5w.h"

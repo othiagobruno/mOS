@@ -553,14 +553,14 @@ static long x5_zhgeqz(int schur, int ilq, int ilz, long n, long ilo, long ihi, c
             cd ad22 = cdv(csc(ascale, H_(ilast, ilast)), csc(bscale, T_(ilast, ilast)));
             cd abi22 = ad22 - cmul(u12, ad21), abi12 = ad12 - cmul(u12, ad11);
             shift = abi22;
-            ctemp = cmul(csqrt(abi12), csqrt(ad21));
+            ctemp = cmul(zsqrt_(abi12), zsqrt_(ad21));
             double temp = cab1(ctemp);
             if (!cz(ctemp)) {
                 cd x = csc(0.5, ad11 - shift);
                 double temp2 = cab1(x);
                 temp = MAX(temp, cab1(x));
                 cd xt = csc(1 / temp, x), ct = csc(1 / temp, ctemp);
-                cd y = csc(temp, csqrt(cmul(xt, xt) + cmul(ct, ct)));
+                cd y = csc(temp, zsqrt_(cmul(xt, xt) + cmul(ct, ct)));
                 if (temp2 > 0) {
                     cd xx = csc(1 / temp2, x);
                     if (CR(xx) * CR(y) + CI(xx) * CI(y) < 0) y = -y;
@@ -1225,16 +1225,15 @@ static long x5_dtgevc(int side, int howmny, const int *sel, long n, const double
     double anorm = fabs(S_(1, 1)), bnorm = fabs(P_(1, 1)), *cs = ral(2 * n + 2);
     cd *x = zal(n + 1), *y = zal(n + 1);
     if (!cs || !x || !y) { free(cs); free(x); free(y); return 0; }
-    if (n > 1) anorm = MAX(anorm, fabs(S_(2, 1)));
+    if (n > 1) anorm += fabs(S_(2, 1));
+    cs[0] = 0; cs[n] = 0;
     for (long j = 2; j <= n; j++) {
         double ts = 0, tp = 0;
-        long iend = j < n && S_(j + 1, j) != 0 ? j + 1 : j;
-        for (long i = 1; i <= iend && i <= n; i++) { if (i < j - 1 || (i == j - 1 && 1)) {} }
-        for (long i = 1; i <= j - 1; i++) { ts += fabs(S_(i, j)); tp += fabs(P_(i, j)); }
+        long iend = S_(j, j - 1) == 0 ? j - 1 : j - 2;
+        for (long i = 1; i <= iend; i++) { ts += fabs(S_(i, j)); tp += fabs(P_(i, j)); }
         cs[j - 1] = ts; cs[n + j - 1] = tp;
-        anorm = MAX(anorm, ts + fabs(S_(j, j)) + (j < n ? fabs(S_(j + 1, j)) : 0));
-        bnorm = MAX(bnorm, tp + fabs(P_(j, j)));
-        (void)iend;
+        for (long i = iend + 1; i <= MIN(j + 1, n); i++) { ts += fabs(S_(i, j)); tp += fabs(P_(i, j)); }
+        anorm = MAX(anorm, ts); bnorm = MAX(bnorm, tp);
     }
     double ascale = 1 / MAX(anorm, safmin), bscale = 1 / MAX(bnorm, safmin);
     long info = 0;
@@ -1590,8 +1589,8 @@ static void g_tgevc(int k, int w, void **a) {
         cd *VL = cl ? ldm(k, a[8], ldvl, n, mm) : 0, *VR = cr ? ldm(k, a[10], ldvr, n, mm) : 0;
         if (n == 0 || (S && P && (!cl || VL) && (!cr || VR))) {
             inf = x5_ztgevc(sd, hw, sel, n, S, P, VL, VR, mm, &m, KFLT(k));
-            if (inf == -1000) { la_xe(k, "TGEVC", 13); }
-            else if (inf == -2000) is(info, 0, -2000 == inf ? (cl || cr ? 0 : 0) : 0), la_xe(k, "TGEVC", 0);
+            if (inf == -1000) { free(S); free(P); free(VL); free(VR); free(sel); XE("TGEVC", 13); }
+            else if (inf == -2000) { free(S); free(P); free(VL); free(VR); free(sel); XE("TGEVC", 6); }
             else {
                 is(VI(13), 0, m);
                 if (VL) stm(k, a[8], ldvl, VL, n, m);
@@ -1604,7 +1603,8 @@ static void g_tgevc(int k, int w, void **a) {
         double *VL = cl ? ldrm(k, a[8], ldvl, n, mm) : 0, *VR = cr ? ldrm(k, a[10], ldvr, n, mm) : 0;
         if (n == 0 || (S && P && (!cl || VL) && (!cr || VR))) {
             inf = x5_dtgevc(sd, hw, sel, n, S, P, VL, VR, mm, &m, KFLT(k));
-            if (inf == -1000) la_xe(k, "TGEVC", 13);
+            if (inf == -1000) { free(S); free(P); free(VL); free(VR); free(sel); XE("TGEVC", 13); }
+            else if (inf == -2000) { free(S); free(P); free(VL); free(VR); free(sel); XE("TGEVC", 6); }
             else {
                 is(VI(13), 0, m);
                 if (inf > 0) is(info, 0, inf);
