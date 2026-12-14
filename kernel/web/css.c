@@ -663,6 +663,56 @@ static bool parse_selector(sheet_t *s, const char *p, const char *e, rule_t *r) 
     return true;
 }
 
+/* propriedades lógicas (CSS Logical Properties 1) no modo de escrita horizontal-tb, ltr: viram as físicas. split: o valor
+ * tem até dois componentes (início e fim); sem split, o valor inteiro vai para as duas. */
+static const struct { const char *n, *a, *b; bool split; } logical_props[] = {
+    {"margin-inline", "margin-left", "margin-right", true}, {"margin-block", "margin-top", "margin-bottom", true},
+    {"margin-inline-start", "margin-left", NULL, false}, {"margin-inline-end", "margin-right", NULL, false},
+    {"margin-block-start", "margin-top", NULL, false}, {"margin-block-end", "margin-bottom", NULL, false},
+    {"padding-inline", "padding-left", "padding-right", true}, {"padding-block", "padding-top", "padding-bottom", true},
+    {"padding-inline-start", "padding-left", NULL, false}, {"padding-inline-end", "padding-right", NULL, false},
+    {"padding-block-start", "padding-top", NULL, false}, {"padding-block-end", "padding-bottom", NULL, false},
+    {"inset-inline", "left", "right", true}, {"inset-block", "top", "bottom", true},
+    {"inset-inline-start", "left", NULL, false}, {"inset-inline-end", "right", NULL, false},
+    {"inset-block-start", "top", NULL, false}, {"inset-block-end", "bottom", NULL, false},
+    {"inline-size", "width", NULL, false}, {"block-size", "height", NULL, false},
+    {"min-inline-size", "min-width", NULL, false}, {"max-inline-size", "max-width", NULL, false},
+    {"min-block-size", "min-height", NULL, false}, {"max-block-size", "max-height", NULL, false},
+    {"border-inline", "border-left", "border-right", false}, {"border-block", "border-top", "border-bottom", false},
+    {"border-inline-start", "border-left", NULL, false}, {"border-inline-end", "border-right", NULL, false},
+    {"border-block-start", "border-top", NULL, false}, {"border-block-end", "border-bottom", NULL, false},
+    {"border-inline-width", "border-left-width", "border-right-width", true},
+    {"border-block-width", "border-top-width", "border-bottom-width", true},
+    {"border-inline-color", "border-left-color", "border-right-color", true},
+    {"border-block-color", "border-top-color", "border-bottom-color", true},
+    {"border-inline-style", "border-left-style", "border-right-style", true},
+    {"border-block-style", "border-top-style", "border-bottom-style", true},
+    {"border-inline-start-width", "border-left-width", NULL, false}, {"border-inline-end-width", "border-right-width", NULL, false},
+    {"border-block-start-width", "border-top-width", NULL, false}, {"border-block-end-width", "border-bottom-width", NULL, false},
+    {"border-inline-start-color", "border-left-color", NULL, false}, {"border-inline-end-color", "border-right-color", NULL, false},
+    {"border-block-start-color", "border-top-color", NULL, false}, {"border-block-end-color", "border-bottom-color", NULL, false},
+    {"border-inline-start-style", "border-left-style", NULL, false}, {"border-inline-end-style", "border-right-style", NULL, false},
+    {"border-block-start-style", "border-top-style", NULL, false}, {"border-block-end-style", "border-bottom-style", NULL, false},
+    {"border-start-start-radius", "border-top-left-radius", NULL, false}, {"border-start-end-radius", "border-top-right-radius", NULL, false},
+    {"border-end-start-radius", "border-bottom-left-radius", NULL, false}, {"border-end-end-radius", "border-bottom-right-radius", NULL, false},
+};
+
+/* divide um valor em até dois componentes de primeiro nível (fora de parênteses); devolve quantos achou */
+static int split2(const char *vs, const char *ve, const char **s0, const char **e0, const char **s1, const char **e1) {
+    int n = 0, depth = 0;
+    const char *p = vs;
+    while (p < ve) {
+        while (p < ve && isspace(*p)) p++;
+        if (p >= ve) break;
+        const char *st = p;
+        while (p < ve && (depth > 0 || !isspace(*p))) { if (*p == '(') depth++; else if (*p == ')') depth--; p++; }
+        if (n == 0) { *s0 = st; *e0 = p; }
+        else if (n == 1) { *s1 = st; *e1 = p; }
+        n++;
+    }
+    return n;
+}
+
 /* lê declarações "a: b; c: d" para um vetor no arena */
 static int parse_decls(arena_t *a, const char *p, const char *e, decl_t **out) {
     decl_t stk[64], *tmp = stk;
@@ -695,6 +745,43 @@ static int parse_decls(arena_t *a, const char *p, const char *e, decl_t **out) {
         name[nl] = 0;
         bool custom = ne - ns > 2 && ns[0] == '-' && ns[1] == '-';
         int prop = custom ? P_CUSTOM : prop_lookup(name);
+        int lg = -1;
+        if (!prop && !custom)
+            for (u32 i = 0; i < ARRAY_LEN(logical_props); i++) if (!strcmp(logical_props[i].n, name)) { lg = (int)i; break; }
+        if (lg >= 0) {
+            bool limp = false;
+            const char *lve = ve, *lb = NULL;
+            for (const char *q = vs; q < lve; q++) if (*q == '!') lb = q;
+            if (lb) {
+                const char *q = skip_ws(lb + 1, lve);
+                if (lve - q >= 9 && !strncasecmp(q, "important", 9)) { limp = true; lve = lb; while (lve > vs && isspace(lve[-1])) lve--; }
+            }
+            const char *s0 = vs, *e0 = lve, *s1 = vs, *e1 = lve;
+            if (logical_props[lg].split) {
+                int k = split2(vs, lve, &s0, &e0, &s1, &e1);
+                if (k == 1) { s1 = s0; e1 = e0; }
+                else if (k != 2) { s0 = s1 = vs; e0 = e1 = lve; }   /* 0 ou 3+ componentes: o valor inteiro (inválido de todo jeito) */
+            }
+            for (int w = 0; w < 2; w++) {
+                const char *pn = w ? logical_props[lg].b : logical_props[lg].a;
+                int pp = pn ? prop_lookup(pn) : 0;
+                if (!pp) continue;
+                if (n == cap) {
+                    decl_t *g = kmalloc(sizeof(decl_t) * (usize)cap * 2);
+                    if (!g) break;
+                    memcpy(g, tmp, sizeof(decl_t) * (usize)n);
+                    if (tmp != stk) kfree(tmp);
+                    tmp = g;
+                    cap *= 2;
+                }
+                tmp[n].prop = (u16)pp;
+                tmp[n].important = limp;
+                tmp[n].val = w ? arena_strndup(a, s1, (int)(e1 - s1)) : arena_strndup(a, s0, (int)(e0 - s0));
+                tmp[n].cname = NULL;
+                n++;
+            }
+            continue;
+        }
         if (!prop) {
             if (!strcmp(name, "-webkit-box-shadow")) prop = P_BOX_SHADOW;
             else if (!strcmp(name, "grid-gap")) prop = P_GAP;
@@ -2178,7 +2265,7 @@ static void apply_decl(style_t *st, const style_t *ps, int prop, const char *v, 
     switch (prop) {
     case P_DISPLAY: {
         int d = display_of(v);
-        if (d >= 0) { st->display = (u8)d; st->bfc = !strcasecmp(v, "flow-root"); }
+        if (d >= 0) { st->display = (u8)d; st->bfc = !strcasecmp(v, "flow-root"); st->contents = !strcasecmp(v, "contents"); }
         x->flex = !strcasecmp(v, "flex") || !strcasecmp(v, "inline-flex");
         x->grid = !strcasecmp(v, "grid") || !strcasecmp(v, "inline-grid");
         break;
@@ -2226,6 +2313,7 @@ static void apply_decl(style_t *st, const style_t *ps, int prop, const char *v, 
         st->center_block = !strcasecmp(v, "-webkit-center") || !strcasecmp(v, "-moz-center");
         break;
     case P_TEXT_DECORATION: case P_TEXT_DECORATION_LINE:
+        if (inherit) { st->underline = ps->underline; st->strike = ps->strike; break; }   /* o preflight do Tailwind: a{text-decoration:inherit} */
         if (strstr(v, "none") || initial) { st->underline = 0; st->strike = 0; }
         if (strstr(v, "underline")) st->underline = 1;
         if (strstr(v, "line-through")) st->strike = 1;
@@ -2841,6 +2929,7 @@ static void presentational(sctx_t *S, node_t *n, style_t *st, const style_t *ps,
 
 static void reset_noninherited(style_t *st) {
     st->display = D_INLINE;
+    st->contents = 0;
     st->bg = 0;
     st->grad_top = st->grad_bot = 0;
     for (int i = 0; i < 4; i++) {
@@ -2983,6 +3072,8 @@ static void style_node(sctx_t *S, node_t *n, const style_t *ps, cvar_t *pv) {
     }
     st->flex = x.flex && st->display != D_NONE && st->display != D_TABLE && st->display != D_INLINE_TABLE;
     st->grid = x.grid && st->display != D_NONE && st->display != D_TABLE && st->display != D_INLINE_TABLE;
+    /* display: contents não gera caixa: os filhos são itens do container do pai (blockificação incluída) */
+    if (st->contents && st->display != D_NONE) { st->flex = ps->flex; st->grid = ps->grid; }
     if (n->tag == T_TD || n->tag == T_TH) st->collapse = ps->collapse;
 }
 

@@ -118,6 +118,7 @@ typedef struct style {
     u8 display, ws, align, weight, list, valign, transform;
     u8 italic, underline, strike, mono, hidden, collapse, nowrap_cell, center_block, flexrow, border_box;
     u8 rtl;                /* direction: rtl (herdada) */
+    u8 contents;           /* display: contents: não gera caixa; os filhos entram no lugar dele (CSS Display 3, 2.5) */
     u8 ahem;                       /* font-family Ahem: a fonte de teste do WPT (glifos quadrados de 1em, desenhada pelo motor) */
     float size;            /* px (já com zoom) */
     float lh;              /* altura de linha: lh_mode 0 normal, 1 fator, 2 px */

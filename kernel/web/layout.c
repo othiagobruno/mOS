@@ -576,17 +576,42 @@ static void push_anchor(lay_t *L, node_t *n) {
 
 static void inline_node(lay_t *L, node_t *c, lst_t *ls);
 
-/* filhos para a geração de caixas: ::before, os filhos do DOM, ::after */
-static node_t *vfirst(node_t *n) { return n->pse[0] ? n->pse[0] : n->first ? n->first : n->pse[1]; }
-static node_t *vnext(node_t *n, node_t *c) {
-    if (c == n->pse[1]) return NULL;
-    if (c == n->pse[0]) return n->first ? n->first : n->pse[1];
-    return c->next ? c->next : n->pse[1];
+/* filhos para a geração de caixas: ::before, os filhos do DOM, ::after; um elemento com display: contents some e os
+ * filhos dele (com os ::before/::after dele) entram no lugar, recursivamente (CSS Display 3, 2.5) */
+static node_t *raw_first(node_t *n) { return n->pse[0] ? n->pse[0] : n->first ? n->first : n->pse[1]; }
+static node_t *raw_next(node_t *p, node_t *c) {
+    if (c == p->pse[1]) return NULL;
+    if (c == p->pse[0]) return p->first ? p->first : p->pse[1];
+    return c->next ? c->next : p->pse[1];
 }
+static bool is_contents(node_t *c) { return c->type == N_ELEM && c->st && c->st->contents && c->st->display != D_NONE; }
+/* o próximo depois de c (sem descer em c), subindo dos elementos contents até n */
+static node_t *vadv(node_t *n, node_t *c) {
+    for (int guard = 0; c && guard < 64; guard++) {
+        node_t *p = c->parent;
+        if (!p) return NULL;
+        node_t *nx = raw_next(p, c);
+        if (nx) return nx;
+        if (p == n) return NULL;
+        c = p;
+    }
+    return NULL;
+}
+/* a partir do candidato c, o primeiro nó que gera caixa (desce nos contents, pula os vazios) */
+static node_t *vsettle(node_t *n, node_t *c) {
+    for (int guard = 0; c && guard < 100000; guard++) {
+        if (!is_contents(c)) return c;
+        node_t *f = raw_first(c);
+        c = f ? f : vadv(n, c);
+    }
+    return NULL;
+}
+static node_t *vfirst(node_t *n) { return vsettle(n, raw_first(n)); }
+static node_t *vnext(node_t *n, node_t *c) { return vsettle(n, vadv(n, c)); }
 
 static void inline_children(lay_t *L, node_t *n, lst_t *ls) {
     for (node_t *c = vfirst(n); c; c = vnext(n, c)) {
-        if (c->type == N_TEXT) collect_text(L, c, n->st, n);
+        if (c->type == N_TEXT) collect_text(L, c, c->parent && c->parent != n && c->parent->st ? c->parent->st : n->st, c->parent && c->parent != n ? c->parent : n);
         else if (c->type == N_ELEM && c->st && c->st->display != D_NONE) inline_node(L, c, ls);
     }
 }
@@ -664,7 +689,7 @@ static void gen_children(lay_t *L, box_t *cont, node_t *n, lst_t *ls) {
                 if (ws) continue;
             }
             lines_begin(L, ls);
-            collect_text(L, c, n->st, n);
+            collect_text(L, c, c->parent && c->parent != n && c->parent->st ? c->parent->st : n->st, c->parent && c->parent != n ? c->parent : n);
             continue;
         }
         if (c->type != N_ELEM || !c->st || c->st->display == D_NONE) continue;

@@ -71,10 +71,11 @@ WEB_HOST_CASE(pagina_js) {
     web_host_verbose = getenv("WEB_HOST_VERBOSE") != NULL;   /* o console da página (JS erro/aviso) vai para o stderr */
     dg_t g;
     g.d = doc_parse(buf, n, url);
-    g.js = js_page_new2(g.d, url, 1280, 900, NULL, NULL);
+    int vw = getenv("WEB_HOST_W") ? atoi(getenv("WEB_HOST_W")) : 1280;   /* largura da janela (breakpoints da página) */
+    g.js = js_page_new2(g.d, url, vw, 900, NULL, NULL);
     int ticks = getenv("WEB_HOST_TICKS") ? atoi(getenv("WEB_HOST_TICKS")) : 300;
     for (int i = 0; i < ticks; i++) { doc_pump_images(g.d); js_page_tick(g.js); }
-    doc_layout(g.d, 1280, 900, 1.0f);
+    doc_layout(g.d, vw, 900, 1.0f);
     host_printf("  pagina_js: %s, altura %d\n", url, g.d->height);
     const char *probe = getenv("WEB_HOST_EVAL");
     if (probe) host_printf("  pagina_js: %s -> %s\n", probe, run(&g, probe));
