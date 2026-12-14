@@ -71,17 +71,26 @@ static bool is_sel(fstate_t *s, int i);
 static void paint(window_t *w, ui_t *u);   /* janelas de navegação (as de "Obter Informações" pintam com outra) */
 
 static void glyph_eject(surface_t *sf, int x, int y, int sz, u32 c) {
-    float tri[] = {x + sz / 2.0f, y + 1.0f, x + sz - 1.0f, y + sz * 0.58f, x + 1.0f, y + sz * 0.58f};
-    gfx_polygon(sf, tri, 3, c);
-    gfx_fill(sf, x + 1, y + (int)(sz * 0.72f), sz - 2, MAX(2, sz / 6), c);
+    gp_t g;
+    gp_begin(&g, sf, x, y, sz, c);
+    float tri[] = {8, 2.0f, 14.2f, 9.2f, 1.8f, 9.2f};
+    gp_poly(&g, tri, 3);
+    gp_weight(&g, 0.7f);
+    gp_path(&g, tri, 3, true);
+    gp_rrect_fill(&g, 1.8f, 11.4f, 12.4f, 2.6f, 0.8f);
+    gp_end(&g);
 }
 
 /* cadeado do volume: fechado = somente leitura (padrão), aberto = gravação permitida pelo usuário */
 static void glyph_vol_lock(surface_t *sf, int x, int y, int sz, u32 c, bool open) {
-    gfx_round_rect(sf, x + 1, y + sz * 0.45f, sz - 2, sz * 0.5f, 2, c);
-    float cx = x + sz * 0.5f, r = sz * 0.26f;
-    if (open) gfx_ring_arc(sf, cx + sz * 0.22f, y + sz * 0.4f, r, 1.6f, 3.4f, 6.1f, c);
-    else gfx_ring_arc(sf, cx, y + sz * 0.42f, r, 1.6f, 3.1416f, 6.2832f, c);
+    if (!open) { glyph_padlock(sf, x, y, sz, c); return; }
+    gp_t g;
+    gp_begin(&g, sf, x, y, sz, c);
+    gp_rrect_fill(&g, 1.2f, 7.0f, 10.0f, 8.0f, 1.8f);
+    gp_weight(&g, 1.15f);
+    gp_arc(&g, 12.0f, 5.4f, 2.8f, 180, 360);
+    gp_line(&g, 14.8f, 5.4f, 14.8f, 7.0f);
+    gp_end(&g);
 }
 
 static char consent_path[300];
