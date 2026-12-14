@@ -9,8 +9,8 @@
  * opções, mensagens e o motor no fio da conexão) é todo de nwnet.c.
  *
  * Limites, com o porquê:
- *   - nw_browser e nw_browse_descriptor_create_bonjour_service moram em chrome.c e não criam objetos até a etapa de
- *     mDNS; por isso os resultados de busca nunca chegam ao app, e as funções do browser recebem NULL.
+ *   - o nw_browser em si (objeto, fila, estados, busca DNS-SD) mora em nwnet_onda5.c; aqui ficam o descritor e o
+ *     resultado, com cx_nw_browse_result_new para o browser montar os resultados.
  *   - canal Ethernet: o kernel do mOS não dá a um processo acesso ao enlace (nem BPF, nem canal de interface);
  *     o canal falha ao iniciar com ENOTSUP, como no macOS sem o direito de protocolo próprio.
  *   - grupo multiplex: precisa de um transporte multiplexado (QUIC), que o mOS ainda não tem: falha com
@@ -68,6 +68,9 @@ id nw_protocol_copy_udp_definition(void);
 u8 nw_protocol_definition_is_equal(void *a, void *b);
 int nw_interface_get_type(void *i);
 const char *nw_interface_get_name(void *i);
+const char *nw_endpoint_get_bonjour_service_name(void *e);
+const char *nw_endpoint_get_bonjour_service_type(void *e);
+const char *nw_endpoint_get_bonjour_service_domain(void *e);
 
 enum { ED_INVALID, ED_POSIX, ED_DNS, ED_TLS };
 
@@ -352,6 +355,13 @@ typedef struct { cx_class_t *isa; char *type, *domain, *app_service; int include
 #define BD(o) ((NWBrowseD_t *)(o))
 static void bd_dealloc(id s, SEL c) { free(BD(s)->type); free(BD(s)->domain); free(BD(s)->app_service); super_dealloc(s, c); }
 static int is_bd(void *o) { return isa_is(o, &OS_nw_browse_descriptor_c); }
+/* domínio NULL: os domínios padrão de busca (no macOS, local. mais os de área ampla) */
+id nw_browse_descriptor_create_bonjour_service(const char *type, const char *domain) {
+    if (!type) return 0;
+    id d = xnew(&OS_nw_browse_descriptor_c, sizeof(NWBrowseD_t));
+    BD(d)->type = dupc(type); BD(d)->domain = dupc(domain);
+    return d;
+}
 id nw_browse_descriptor_create_application_service(const char *svc) {
     if (!svc) return 0;
     id d = xnew(&OS_nw_browse_descriptor_c, sizeof(NWBrowseD_t));
@@ -365,9 +375,9 @@ void nw_browse_descriptor_set_include_txt_record(void *d, u8 v) { if (is_bd(d)) 
 u8 nw_browse_descriptor_get_include_txt_record(void *d) { return is_bd(d) && BD(d)->include_txt; }
 
 /* resultado de uma busca: o endpoint encontrado, as interfaces em que apareceu e o TXT */
-typedef struct { cx_class_t *isa; id ifs[8]; int nifs; id txt; } NWBrowseR_t;
+typedef struct { cx_class_t *isa; id ifs[8]; int nifs; id txt; id endpoint; } NWBrowseR_t;
 #define BR(o) ((NWBrowseR_t *)(o))
-static void br_dealloc(id s, SEL c) { for (int i = 0; i < BR(s)->nifs; i++) rel(BR(s)->ifs[i]); rel(BR(s)->txt); super_dealloc(s, c); }
+static void br_dealloc(id s, SEL c) { for (int i = 0; i < BR(s)->nifs; i++) rel(BR(s)->ifs[i]); rel(BR(s)->txt); rel(BR(s)->endpoint); super_dealloc(s, c); }
 static int is_br(void *o) { return isa_is(o, &OS_nw_browse_result_c); }
 size_t nw_browse_result_get_interfaces_count(void *r) { return is_br(r) ? (size_t)BR(r)->nifs : 0; }
 id nw_browse_result_copy_txt_record_object(void *r) { return is_br(r) ? nw_txt_record_copy(BR(r)->txt) : 0; }
@@ -375,9 +385,44 @@ void nw_browse_result_enumerate_interfaces(void *r, void *blk) {
     if (!is_br(r) || !blk) return;
     for (int i = 0; i < BR(r)->nifs; i++) if (!((u8 (*)(void *, id))BLK(blk)->invoke)(blk, BR(r)->ifs[i])) break;
 }
-/* o nw_browser_create de chrome.c não cria browser até a etapa de mDNS: o que chega aqui é NULL */
-id nw_browser_copy_parameters(void *b) { (void)b; return 0; }
-id nw_browser_copy_browse_descriptor(void *b) { (void)b; return 0; }
+id nw_browse_result_copy_endpoint(void *r) { return is_br(r) ? retain(BR(r)->endpoint) : 0; }
+/* para nwnet_onda5.c (nw_browser): resultado +1 com o endpoint, o TXT (copiado) e as interfaces (retidas) */
+id cx_nw_browse_result_new(id ep, id txt, id *ifs, int nifs) {
+    id r = xnew(&OS_nw_browse_result_c, sizeof(NWBrowseR_t));
+    BR(r)->endpoint = retain(ep); BR(r)->txt = txt ? nw_txt_record_copy(txt) : 0;
+    for (int i = 0; i < nifs && i < 8; i++) BR(r)->ifs[BR(r)->nifs++] = retain(ifs[i]);
+    return r;
+}
+static int str_eq(const char *a, const char *b) { return a == b || (a && b && !strcmp(a, b)); }
+static int ep_same(void *a, void *b) {
+    if (a == b) return 1;
+    if (!a || !b || nw_endpoint_get_type(a) != nw_endpoint_get_type(b)) return 0;
+    if (nw_endpoint_get_type(a) == 3)      /* nw_endpoint_type_bonjour_service */
+        return str_eq(nw_endpoint_get_bonjour_service_name(a), nw_endpoint_get_bonjour_service_name(b)) &&
+               str_eq(nw_endpoint_get_bonjour_service_type(a), nw_endpoint_get_bonjour_service_type(b)) &&
+               str_eq(nw_endpoint_get_bonjour_service_domain(a), nw_endpoint_get_bonjour_service_domain(b));
+    return 0;
+}
+static int if_in(id i, NWBrowseR_t *r) {
+    for (int k = 0; k < r->nifs; k++)
+        if (r->ifs[k] == i || str_eq(nw_interface_get_name(r->ifs[k]), nw_interface_get_name(i))) return 1;
+    return 0;
+}
+/* nw_browse_result_change_t: identical 0x01, result_added 0x02, result_removed 0x04, interface_added 0x08,
+ * interface_removed 0x10, txt_record_changed 0x20 */
+u64 nw_browse_result_get_changes(void *o, void *n) {
+    if (!o && !n) return 0;
+    if (!o) return is_br(n) ? 0x02 : 0;
+    if (!n) return is_br(o) ? 0x04 : 0;
+    if (!is_br(o) || !is_br(n)) return 0;
+    if (!ep_same(BR(o)->endpoint, BR(n)->endpoint)) return 0x04 | 0x02;   /* outro serviço: sai um, entra outro */
+    u64 ch = 0;
+    for (int k = 0; k < BR(n)->nifs; k++) if (!if_in(BR(n)->ifs[k], BR(o))) { ch |= 0x08; break; }
+    for (int k = 0; k < BR(o)->nifs; k++) if (!if_in(BR(o)->ifs[k], BR(n))) { ch |= 0x10; break; }
+    id ta = BR(o)->txt, tb = BR(n)->txt;
+    if ((ta || tb) && !(ta && tb && nw_txt_record_is_equal(ta, tb))) ch |= 0x20;
+    return ch ? ch : 0x01;
+}
 
 /* ---------------------------------------------------------------- resolvedor, proxies, contexto de privacidade */
 enum { RC_HTTPS = 1, RC_TLS = 2 };

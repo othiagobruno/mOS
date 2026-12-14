@@ -289,16 +289,7 @@ kern_return_t IOConnectCallStructMethod(unsigned c, unsigned sel, const void *in
 /* MDItemCreate: mdquery.c */
 Boolean MDItemSetAttribute(void *item, id_ name, id_ value) { (void)item; (void)name; (void)value; return 0; }
 
-/* ---- Network.framework: nw_browser (Bonjour) até a etapa de mDNS; o resto do nw_* está em nwnet.c */
-void *nw_browse_descriptor_create_bonjour_service(const char *type, const char *domain) { (void)type; (void)domain; return 0; }
-void *nw_browser_create(void *desc, void *params) { (void)desc; (void)params; return 0; }
-void nw_browser_set_queue(void *b, void *q) { (void)b; (void)q; }
-void nw_browser_set_state_changed_handler(void *b, void *h) { (void)b; (void)h; }
-void nw_browser_set_browse_results_changed_handler(void *b, void *h) { (void)b; (void)h; }
-void nw_browser_start(void *b) { (void)b; }
-void nw_browser_cancel(void *b) { (void)b; }
-void *nw_browse_result_copy_endpoint(void *r) { (void)r; return 0; }
-u64 nw_browse_result_get_changes(void *a, void *b) { (void)a; (void)b; return 0; }
+/* ---- Network.framework: nw_browser em nwnet_onda5.c; descritor e resultado de busca em nwnet_ext.c */
 
 /* ---- MediaAccessibility: legendas com a aparência padrão */
 /* No macOS as cores nunca são NULL: o Chrome (CaptionStyle) converte cada uma para sRGB e exige 4 componentes

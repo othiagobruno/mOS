@@ -191,7 +191,8 @@ static void g_disk(surface_t *s, int x, int y, int z, u32 c) {
 static void g_clock(surface_t *s, int x, int y, int z, u32 c) { glyph_clock(s, x, y, z, c); }
 static void g_globe(surface_t *s, int x, int y, int z, u32 c) { glyph_globe(s, x + 1, y + 1, z - 2, c); }
 static void g_lock(surface_t *s, int x, int y, int z, u32 c) {
-    gfx_ring_arc(s, x + z / 2.0f, y + z * 0.42f, z * 0.2f, MAX(1.4f, z * 0.1f), PI_F, 2 * PI_F, c);
+    gfx_ring_arc(s, x + z / 2.0f, y + z * 0.42f, z * 0.2f, MAX(1.4f, z * 0.1f), PI_F * 1.5f, 2 * PI_F, c);   /* topo = 0, horário */
+    gfx_ring_arc(s, x + z / 2.0f, y + z * 0.42f, z * 0.2f, MAX(1.4f, z * 0.1f), 0, PI_F * 0.5f, c);
     gfx_line(s, x + z * 0.3f, y + z * 0.42f, x + z * 0.3f, y + z * 0.5f, MAX(1.4f, z * 0.1f), c);
     gfx_line(s, x + z * 0.7f, y + z * 0.42f, x + z * 0.7f, y + z * 0.5f, MAX(1.4f, z * 0.1f), c);
     gfx_round_rect(s, x + z * 0.2f, y + z * 0.48f, z * 0.6f, z * 0.42f, z * 0.08f, c);

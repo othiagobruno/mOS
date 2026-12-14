@@ -398,18 +398,24 @@ static inline bool mt_under(const char *rel, const char *dir) {
     if (!l) return true;
     return !strncmp(rel, dir, l) && (rel[l] == 0 || rel[l] == '/');
 }
-/* "Docs/a.txt" -> "Docs/a (original).txt"; "Docs/.bashrc" -> "Docs/.bashrc (original)" */
-static inline void mt_both_name(const char *rel, char *out, usize cap) {
+/* "Docs/a.txt" -> "Docs/a (original).txt"; "Docs/.bashrc" -> "Docs/.bashrc (original)". k > 1 numera: "a (original 2).txt".
+ * Não cabe em cap: out vazio. */
+static inline void mt_both_name_k(const char *rel, int k, char *out, usize cap) {
     const char *base = strrchr(rel, '/');
     base = base ? base + 1 : rel;
     const char *dot = strrchr(base, '.');
     if (!dot || dot == base) dot = rel + strlen(rel);
     usize pre = (usize)(dot - rel);
-    if (pre + strlen(" (original)") + strlen(dot) + 1 > cap) { if (cap) out[0] = 0; return; }
+    char suf[32];
+    if (k > 1) snprintf(suf, sizeof suf, " (original %d)", k);
+    else snprintf(suf, sizeof suf, " (original)");
+    usize sl = strlen(suf);
+    if (pre + sl + strlen(dot) + 1 > cap) { if (cap) out[0] = 0; return; }
     memcpy(out, rel, pre);
-    memcpy(out + pre, " (original)", 11);
-    strcpy(out + pre + 11, dot);
+    memcpy(out + pre, suf, sl);
+    strcpy(out + pre + sl, dot);
 }
+static inline void mt_both_name(const char *rel, char *out, usize cap) { mt_both_name_k(rel, 1, out, cap); }
 
 /* ================================================================== conjunto de hashes (tabela aberta, chave de 32 bytes)
  * Objetos já no disco (deduplicação) e hashes que algum manifesto usa (coleta de lixo). */

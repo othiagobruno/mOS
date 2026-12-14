@@ -132,6 +132,9 @@ typedef struct style {
     len_t basis;                   /* U_AUTO = auto (usa width/height ou o conteúdo) */
     float gap_row, gap_col;        /* px */
     int order;
+    /* posicionamento: 0 static, 1 relative, 2 absolute, 3 fixed, 4 sticky (bloco de contenção, sem deslocamento) */
+    u8 position;
+    len_t inset[4];                /* top, right, bottom, left (U_AUTO = auto) */
 } style_t;
 enum { FJ_START, FJ_END, FJ_CENTER, FJ_BETWEEN, FJ_AROUND, FJ_EVENLY };
 enum { FA_AUTO, FA_STRETCH, FA_START, FA_END, FA_CENTER, FA_BASELINE };
@@ -250,6 +253,9 @@ typedef struct box {
     const char *marker;
     /* B_REPLACED */
     int iw, ih;
+    /* fora do fluxo: 1 absolute, 2 fixed; sx/sy = posição estática relativa ao pai */
+    u8 abspos;
+    int sx, sy;
 } box_t;
 
 /* ============================================================ documento */
@@ -283,6 +289,9 @@ typedef struct doc {
     char ctype[48];             /* document.contentType */
     int ctrl_base;              /* ids dos controles no ui_t (0 = 100000); cada iframe tem a sua faixa */
     struct canvas2d *canvases;  /* bitmaps dos <canvas> (kernel/web/canvas.c) */
+    struct box **fixed;         /* caixas position:fixed (pintadas por cima, presas à rolagem) */
+    int nfixed;
+    int paint_scroll;           /* rolagem da última pintura (teste de clique nas fixas) */
 } doc_t;
 
 /* <canvas> (kernel/web/canvas.c): tamanho intrínseco (atributos width/height) e bitmap atual (NULL se vazio) */

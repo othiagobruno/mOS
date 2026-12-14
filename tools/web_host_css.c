@@ -148,3 +148,30 @@ WEB_HOST_CASE(flex_texto_e_inline) {
     CHECK(azul15 && !azul50, "inline-flex encolhe: %d %d", azul15, azul50);
     pg_free(&p);
 }
+
+/* ------------------------------------------------------------ position */
+WEB_HOST_CASE(position_absolute) {
+    pg_t p = FLEXPG("<div style='position:relative;height:50px;background:#00ff00'>"
+                    "<div class=r style='position:absolute;right:10px;top:10px;width:20px;height:20px'></div>"
+                    "<span class=b style='position:absolute;left:0;bottom:0;width:30px;height:10px'></span>texto</div>"
+                    "<div class=b style='height:10px'></div>"
+                    "<div style='position:absolute;top:150px;left:100px;width:10px;height:10px;background:#ff0000'></div>");
+    CHECK(px(&p, 280, 20) == 0xFF0000 && px(&p, 265, 20) == 0x00FF00, "top/right: %06x %06x", px(&p, 280, 20), px(&p, 265, 20));
+    CHECK(px(&p, 15, 45) == 0x0000FF && px(&p, 35, 45) != 0x0000FF, "left/bottom do span: %06x %06x", px(&p, 15, 45), px(&p, 35, 45));
+    CHECK(px(&p, 150, 55) == 0x0000FF, "fora do fluxo, o irmão sobe: %06x", px(&p, 150, 55));
+    CHECK(px(&p, 105, 155) == 0xFF0000, "contido pela janela: %06x", px(&p, 105, 155));
+    pg_free(&p);
+}
+
+WEB_HOST_CASE(position_relativa_e_oculta) {
+    pg_t p = FLEXPG("<div class=r style='position:relative;left:20px;top:5px;width:20px;height:10px'></div>"
+                    "<div class=g style='height:10px'></div>"
+                    "<button style='height:20px'><span>ícone</span><span style='position:absolute;width:1px;height:1px;overflow:hidden'>"
+                    "Rótulo escondido</span></button>");
+    CHECK(px(&p, 30, 8) == 0xFF0000 && px(&p, 10, 8) == 0xFFFFFF, "relative desloca: %06x %06x", px(&p, 30, 8), px(&p, 10, 8));
+    CHECK(px(&p, 10, 13) == 0x00FF00, "irmão não se move: %06x", px(&p, 10, 13));
+    int larg = 0;
+    for (int x = 0; x < 300; x++) if (px(&p, x, 30) != 0xFFFFFF) larg = x;
+    CHECK(larg < 120, "botão sem o rótulo escondido: até x=%d", larg);
+    pg_free(&p);
+}

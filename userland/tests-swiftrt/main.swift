@@ -147,5 +147,42 @@ registro.notice("swiftrt-log inteiro \(numero) texto \(rotulo, privacy: .public)
 os_log("swiftrt-log legado %d", log: .default, type: .default, 7)
 confere(true, "Logger e os_log sem queda (o texto sai no log do sistema)")
 
+// formatos estendidos do OSLogMessage (macOS 11+): o especificador sai constante do código inline do app
+let ligado = true, erro: Int32 = 2, bytes = 4096, pequeno: UInt8 = 9
+var uuidBytes: (UInt64, UInt64) = (0x0123_4567_89ab_cdef, 0xfedc_ba98_7654_3210)
+withUnsafeBytes(of: &uuidBytes) { u in
+    registro.notice("swiftrt-log ext \(ligado) \(erro, format: .darwinErrno) \(bytes, format: .byteCount) \(pequeno) \(u.baseAddress!, bytes: 16, format: .uuid, privacy: .public)")
+}
+_checkFormatStringAndBuffer("x \(numero) \(rotulo, privacy: .public)") { fmt, buf in
+    confere(fmt == "x %ld %{public}s" && buf.count == 2 + 10 + 10, "OSLogMessage: formato e buffer do layout @frozen do SDK")
+}
+
+// signposts: OSSignposter com intervalo e animação, e os_signpost(.animationBegin) com formato
+let postes = OSSignposter(subsystem: "com.mos.teste", category: "swiftrt")
+let idPoste = postes.makeSignpostID()
+let estado = postes.beginInterval("intervalo", id: idPoste, "n=\(numero)")
+postes.endInterval("intervalo", estado)
+os_signpost(.animationBegin, log: .default, name: "animacao", "quadro %d", 3)
+confere(true, "OSSignposter e os_signpost(.animationBegin) sem queda")
+
+// trava do os com flags e precondition
+let travaOS = OSAllocatedUnfairLock(initialState: 0)
+travaOS.precondition(.notOwner)
+let somaOS = travaOS.withLock(flags: .adaptiveSpin) { (v: inout Int) -> Int in v += 5; return v }
+confere(somaOS == 5, "OSAllocatedUnfairLock.withLock(flags:) e precondition(.notOwner)")
+
+// workgroup: um paralelo, join/leave, e um workloop ligado a ele
+if let grupo = WorkGroupParallel(name: "swiftrt") {
+    let ficha = grupo.join()
+    grupo.leave(token: ficha)
+    let laco = DispatchWorkloop(label: "swiftrt.workloop", osWorkgroup: grupo)
+    let feito = DispatchSemaphore(value: 0)
+    laco.async { feito.signal() }
+    confere(feito.wait(timeout: .now() + 5) == .success && !grupo.isCancelled,
+            "WorkGroupParallel, join/leave e DispatchWorkloop(osWorkgroup:)")
+} else {
+    confere(false, "WorkGroupParallel(name:) devolveu nil")
+}
+
 print("swiftrt: \(falhas == 0 ? "APROVADO" : "\(falhas) FALHA(S)")")
 exit(falhas == 0 ? 0 : 1)

@@ -15,6 +15,7 @@ enum {
     P_FLOAT, P_FLEX_DIRECTION, P_CLIP, P_TEXT_DECORATION_LINE, P_BOX_SIZING, P_CONTENT_VIS,
     P_FLEX, P_FLEX_GROW, P_FLEX_SHRINK, P_FLEX_BASIS, P_FLEX_WRAP, P_FLEX_FLOW, P_JUSTIFY_CONTENT, P_ALIGN_ITEMS,
     P_ALIGN_SELF, P_ALIGN_CONTENT, P_GAP, P_ROW_GAP, P_COLUMN_GAP, P_ORDER,
+    P_RIGHT, P_BOTTOM, P_INSET,
     P_COUNT
 };
 static const char *prop_names[P_COUNT] = {
@@ -30,6 +31,7 @@ static const char *prop_names[P_COUNT] = {
     "float", "flex-direction", "clip", "text-decoration-line", "box-sizing", "content-visibility",
     "flex", "flex-grow", "flex-shrink", "flex-basis", "flex-wrap", "flex-flow", "justify-content", "align-items",
     "align-self", "align-content", "gap", "row-gap", "column-gap", "order",
+    "right", "bottom", "inset",
 };
 
 static int prop_lookup(const char *n) {
@@ -1003,7 +1005,7 @@ static void four(const char *v, lctx_t *c, len_t out[4], bool allow_neg) {
 typedef struct {
     int position;   /* 0 static, 1 relative, 2 absolute, 3 fixed */
     float left, top;
-    bool has_left, has_top, overflow_hidden, overflow_any, opacity0, flt, column, flex;
+    bool has_left, has_top, overflow_hidden, overflow_any, opacity0, flt, column, flex, sticky;
     bool set_align, set_color;
 } extra_t;
 
@@ -1242,11 +1244,26 @@ static void apply_decl(style_t *st, const style_t *ps, int prop, const char *v, 
     case P_BORDER_SPACING: if (parse_len(v, c, &l, false) && l.u == U_PX) st->spacing = l.v; break;
     case P_BORDER_COLLAPSE: st->collapse = !strcasecmp(v, "collapse"); break;
     case P_POSITION:
-        x->position = !strcasecmp(v, "relative") ? 1 : !strcasecmp(v, "absolute") ? 2 : !strcasecmp(v, "fixed") ? 3 :
-                      !strcasecmp(v, "sticky") ? 1 : 0;
+        x->position = !strcasecmp(v, "relative") ? 1 : !strcasecmp(v, "absolute") ? 2 : !strcasecmp(v, "fixed") ? 3 : 0;
+        x->sticky = !strcasecmp(v, "sticky") || !strcasecmp(v, "-webkit-sticky");
         break;
-    case P_LEFT: if (parse_len(v, c, &l, true) && l.u == U_PX) { x->left = l.v / c->zoom; x->has_left = true; } break;
-    case P_TOP: if (parse_len(v, c, &l, true) && l.u == U_PX) { x->top = l.v / c->zoom; x->has_top = true; } break;
+    case P_LEFT:
+        if (parse_len(v, c, &l, true)) { st->inset[3] = l; if (l.u == U_PX) { x->left = l.v / c->zoom; x->has_left = true; } }
+        else st->inset[3] = (len_t){0, U_AUTO};
+        break;
+    case P_TOP:
+        if (parse_len(v, c, &l, true)) { st->inset[0] = l; if (l.u == U_PX) { x->top = l.v / c->zoom; x->has_top = true; } }
+        else st->inset[0] = (len_t){0, U_AUTO};
+        break;
+    case P_RIGHT: st->inset[1] = parse_len(v, c, &l, true) ? l : (len_t){0, U_AUTO}; break;
+    case P_BOTTOM: st->inset[2] = parse_len(v, c, &l, true) ? l : (len_t){0, U_AUTO}; break;
+    case P_INSET: {
+        len_t o[4];
+        for (int i = 0; i < 4; i++) o[i] = (len_t){0, U_AUTO};
+        four(v, c, o, true);
+        for (int i = 0; i < 4; i++) st->inset[i] = o[i];
+        break;
+    }
     case P_OVERFLOW:
         x->overflow_hidden = !strcasecmp(v, "hidden") || !strcasecmp(v, "clip");
         x->overflow_any = x->overflow_hidden || !strcasecmp(v, "scroll") || !strcasecmp(v, "auto");
@@ -1662,6 +1679,8 @@ static void reset_noninherited(style_t *st) {
     st->basis = (len_t){0, U_AUTO};
     st->gap_row = st->gap_col = 0;
     st->order = 0;
+    st->position = 0;
+    for (int i = 0; i < 4; i++) st->inset[i] = (len_t){0, U_AUTO};
 }
 
 static void apply_phase(sctx_t *S, node_t *n, style_t *st, const style_t *ps, rule_t **m, int nm, bool important, bool font_pass, extra_t *x) {
@@ -1746,6 +1765,12 @@ static void style_node(sctx_t *S, node_t *n, const style_t *ps, cvar_t *pv) {
         /* barras fixas (cookies, avisos) ficam no fluxo normal */
     }
     if (x.flt && (st->display == D_BLOCK || st->display == D_LIST_ITEM || st->display == D_TABLE)) st->display = D_INLINE_BLOCK;
+    /* absolute e fixed saem do fluxo como blocos (o float deixa de valer) */
+    st->position = st->display == D_NONE ? 0 : (u8)(x.position == 0 && x.sticky ? 4 : x.position);
+    if (st->position >= 2 && st->position <= 3) {
+        if (st->display == D_INLINE || st->display == D_INLINE_BLOCK || st->display == D_LIST_ITEM) st->display = D_BLOCK;
+        else if (st->display == D_INLINE_TABLE) st->display = D_TABLE;
+    }
     /* itens de um container flex são sempre de bloco (blockification); float não vale dentro dele */
     if (ps->flex && st->display != D_NONE) {
         if (st->display == D_INLINE || st->display == D_INLINE_BLOCK) st->display = D_BLOCK;

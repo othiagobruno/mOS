@@ -282,6 +282,10 @@ static void t_caminhos(void) {
     CHECK(!strcmp(o, "Pasta (original)"));
     mt_both_name("v1.2/LEIA", o, sizeof o);
     CHECK(!strcmp(o, "v1.2/LEIA (original)"));
+    mt_both_name_k("Docs/a.txt", 3, o, sizeof o);
+    CHECK(!strcmp(o, "Docs/a (original 3).txt"));
+    mt_both_name_k("Pasta", 2, o, sizeof o);
+    CHECK(!strcmp(o, "Pasta (original 2)"));
     mt_both_name("x.tar.gz", o, 8);
     CHECK(o[0] == 0);
 

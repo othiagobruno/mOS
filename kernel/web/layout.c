@@ -13,6 +13,8 @@ typedef struct {
     int nl, cl;
     u32 cur_bg;
     int depth;
+    box_t **abs;            /* caixas fora do fluxo esperando o bloco de contenção terminar */
+    int nabs, cabs;
 } lay_t;
 
 static int rl(len_t l, int cw) {
@@ -183,6 +185,16 @@ static void collect_opts(lay_t *L, node_t *n, ctrl_t *c, const char **labs, cons
     }
 }
 
+/* texto que aparece na tela: pula subárvores com display:none (inclui o padrão "visually hidden" do css.c) */
+static void visible_text(node_t *n, sbuf_t *out, int depth) {
+    if (depth > 64) return;
+    for (node_t *k = n->first; k; k = k->next) {
+        if (k->type == N_TEXT) { sb_putn(out, k->text, k->len); continue; }
+        if (k->type != N_ELEM || (k->st && k->st->display == D_NONE) || k->tag == T_SCRIPT || k->tag == T_STYLE) continue;
+        visible_text(k, out, depth + 1);
+    }
+}
+
 static ctrl_t *make_ctrl(lay_t *L, node_t *n) {
     if (n->ctrl) return n->ctrl;
     doc_t *d = L->d;
@@ -214,10 +226,13 @@ static ctrl_t *make_ctrl(lay_t *L, node_t *n) {
     } else if (n->tag == T_BUTTON) {
         c->kind = (type && !strcasecmp(type, "button")) ? C_BUTTON : (type && !strcasecmp(type, "reset")) ? C_RESET : C_SUBMIT;
         sbuf_t t = {0};
-        node_text_content(n, &t);
+        visible_text(n, &t, 0);
         collapse_ws(t.p ? t.p : "", t.len, c->label, sizeof c->label);
         sb_free(&t);
-        if (!c->label[0]) strcpy(c->label, "Enviar");
+        /* botão só com ícone (elementos, sem texto visível) fica sem rótulo; vazio de verdade é "Enviar" */
+        bool elems = false;
+        for (node_t *k = n->first; k && !elems; k = k->next) elems = k->type == N_ELEM;
+        if (!c->label[0] && !elems && c->kind == C_SUBMIT) strcpy(c->label, "Enviar");
     } else if (n->tag == T_SELECT) {
         c->kind = C_SELECT;
         const char **labs = arena_alloc(&d->arena, sizeof(char *) * 48);
@@ -429,6 +444,18 @@ static box_t *gen_block(lay_t *L, node_t *n);
 static box_t *gen_atom(lay_t *L, node_t *n);
 static void gen_children(lay_t *L, box_t *cont, node_t *n, lst_t *ls);
 
+/* absolute/fixed: caixa própria, filha do bloco que a contém no DOM, fora das linhas e do fluxo */
+static bool gen_abs(lay_t *L, box_t *cont, node_t *c) {
+    if (!c->st || c->st->position < 2 || c->st->position > 3 || !cont) return false;
+    bool repl = c->tag == T_IMG || c->tag == T_SVG || c->tag == T_IFRAME || c->tag == T_CANVAS || is_ctrl_tag(c->tag);
+    box_t *b = repl ? gen_atom(L, c) : gen_block(L, c);
+    if (!b) return true;
+    b->inline_block = 0;
+    b->abspos = c->st->position == 3 ? 2 : 1;
+    addc(cont, b);
+    return true;
+}
+
 static void lines_begin(lay_t *L, lst_t *ls) {
     if (ls->lines) return;
     ls->lines = nbox(L, B_LINES, NULL, ls->cont->st);
@@ -486,6 +513,7 @@ static void push_spacer(lay_t *L, style_t *st, node_t *n, int w) {
 static void inline_node(lay_t *L, node_t *c, lst_t *ls) {
     style_t *st = c->st;
     int d = st->display;
+    if (gen_abs(L, ls->cont, c)) return;
     if (c->tag == T_BR) { item_t *it = push_item(L); if (it) { it->kind = IT_BREAK; it->st = st; it->node = c; } return; }
     if (c->tag == T_WBR) { item_t *it = push_item(L); if (it) { it->kind = IT_SPACE; it->w = 0; it->st = st; } return; }
     if (c->tag == T_IMG || c->tag == T_SVG || c->tag == T_IFRAME || c->tag == T_CANVAS || is_ctrl_tag(c->tag) || d == D_INLINE_BLOCK || d == D_INLINE_TABLE) {
@@ -537,6 +565,7 @@ static void gen_children(lay_t *L, box_t *cont, node_t *n, lst_t *ls) {
             continue;
         }
         if (c->type != N_ELEM || !c->st || c->st->display == D_NONE) continue;
+        if (gen_abs(L, cont, c)) continue;
         int d = c->st->display;
         if (c->tag != T_IMG && c->tag != T_SVG && c->tag != T_IFRAME && c->tag != T_CANVAS && !is_ctrl_tag(c->tag) && is_block_level(d)) {
             lines_end(L, ls);
@@ -1000,6 +1029,7 @@ static void minmax(lay_t *L, box_t *b) {
     bool frow = st->flex && !st->flex_col && b->kind == B_BLOCK;
     int nk = 0;
     for (box_t *c = b->first; c; c = c->next) {
+        if (c->abspos) continue;
         minmax(L, c);
         int m = 0;
         if (c->kind != B_LINES) m = pxo(c->st->margin[1]) + pxo(c->st->margin[3]);
@@ -1291,10 +1321,27 @@ static int collapse_m(int a, int b) {
 
 static int layout_table(lay_t *L, box_t *t, int x, int y, int cw);
 
+/* guarda uma caixa fora do fluxo com a posição estática (relativa ao pai, que ainda pode ser deslocado) */
+static void abs_defer(lay_t *L, box_t *parent, box_t *c, int x, int y) {
+    c->sx = x - parent->x;
+    c->sy = y - parent->y;
+    c->x = x; c->y = y; c->w = 0; c->h = 0; c->ob = y;
+    if (L->nabs == L->cabs) {
+        int nc = L->cabs ? L->cabs * 2 : 64;
+        box_t **g = kmalloc(sizeof(box_t *) * (usize)nc);
+        if (!g) return;
+        if (L->abs) { memcpy(g, L->abs, sizeof(box_t *) * (usize)L->nabs); kfree(L->abs); }
+        L->abs = g;
+        L->cabs = nc;
+    }
+    L->abs[L->nabs++] = c;
+}
+
 static int layout_children(lay_t *L, box_t *b, int cx, int cy, int cw, int *obp) {
     int y = cy, prev_mb = 0, ob = cy;
     bool first = true;
     for (box_t *c = b->first; c; c = c->next) {
+        if (c->abspos) { abs_defer(L, b, c, cx, y + (prev_mb > 0 ? prev_mb : 0)); continue; }
         if (c->kind == B_LINES) {
             y += prev_mb;
             prev_mb = 0;
@@ -1448,17 +1495,19 @@ static void flex_place(lay_t *L, box_t *fc, box_t *c, int x, int y, int w) {
 static int layout_flex(lay_t *L, box_t *b, int cx, int cy, int cw, int *obp) {
     style_t *fst = b->st;
     int n = 0;
-    for (box_t *c = b->first; c; c = c->next) n++;
+    for (box_t *c = b->first; c; c = c->next) { if (c->abspos) abs_defer(L, b, c, cx, cy); else n++; }
     *obp = cy;
     if (!n) return 0;
     fitem_t *v = kcalloc((usize)n, sizeof(fitem_t));
     float *pos = kcalloc((usize)n, sizeof(float));
     if (!v || !pos) { kfree(v); kfree(pos); return layout_children(L, b, cx, cy, cw, obp); }
     int k = 0;
-    for (box_t *c = b->first; c; c = c->next, k++) {
+    for (box_t *c = b->first; c; c = c->next) {
+        if (c->abspos) continue;
         v[k].b = c;
         v[k].st = c->kind == B_LINES ? NULL : c->st;
         v[k].idx = k;
+        k++;
     }
     /* order (estável) */
     for (int i = 1; i < n; i++) {
@@ -1623,8 +1672,58 @@ static int layout_flex(lay_t *L, box_t *b, int cx, int cy, int cw, int *obp) {
     return total;
 }
 
+/* ------------------------------------------------------------ position: absolute e fixed (CSS 2.1, 10.3.7 e 10.6.4) */
+static void layout_abs(lay_t *L, box_t *c, int cbx, int cby, int cbw, int cbh) {
+    style_t *st = c->st;
+    metrics(c, cbw);
+    box_t *p = c->parent;
+    int sx = p ? p->x + c->sx : cbx, sy = p ? p->y + c->sy : cby;
+    len_t *in = st->inset;
+    bool ht = in[0].u != U_AUTO, hr = in[1].u != U_AUTO, hb = in[2].u != U_AUTO, hl = in[3].u != U_AUTO;
+    int t = ht ? rl(in[0], cbh) : 0, r = hr ? rl(in[1], cbw) : 0, bo = hb ? rl(in[2], cbh) : 0, l = hl ? rl(in[3], cbw) : 0;
+    int mh = (int)(c->m[1] + c->m[3]);
+    int w;
+    if (c->kind == B_REPLACED || st->width.u != U_AUTO) w = used_width(L, c, cbw, true);
+    else if (hl && hr) {
+        w = cbw - l - r - mh;
+        if (st->max_w.u == U_PX || st->max_w.u == U_PCT) { int mx = rl(st->max_w, cbw) + (st->border_box ? 0 : hz(c)); if (w > mx) w = mx; }
+        if (w < hz(c)) w = hz(c);
+    } else {
+        int avail = cbw - (hl ? l : 0) - (hr ? r : 0);
+        w = used_width(L, c, avail < 0 ? 0 : avail, true);
+    }
+    int x = hl ? cbx + l + (int)c->m[3] : hr ? cbx + cbw - r - (int)c->m[1] - w : sx + (int)c->m[3];
+    int y = ht ? cby + t + (int)c->m[0] : sy + (int)c->m[0];
+    layout_block(L, c, x, y, w);
+    if (ht && hb && st->height.u == U_AUTO && c->kind != B_REPLACED) {
+        int hh = cbh - t - bo - (int)c->m[0] - (int)c->m[2];
+        if (hh > c->h) { c->h = hh; c->ob = MAX(c->ob, c->y + c->h); }
+    } else if (!ht && hb) {
+        int ny = cby + cbh - bo - (int)c->m[2] - c->h;
+        translate(c, 0, ny - c->y);
+    }
+}
+
+/* posiciona as caixas guardadas desde mark no bloco de contenção (x, y, w, h = caixa de padding).
+ * stop: até onde o transbordo sobe na árvore; fixed só sai na raiz (root) */
+static void abs_flush(lay_t *L, int mark, int cbx, int cby, int cbw, int cbh, box_t *stop, bool root) {
+    int keep = mark;
+    for (int i = mark; i < L->nabs; i++) {
+        box_t *c = L->abs[i];
+        if (c->abspos == 2 && !root) { L->abs[keep++] = c; continue; }
+        layout_abs(L, c, cbx, cby, cbw, cbh);
+        for (box_t *q = c->parent; q && q != stop; q = q->parent) q->ob = MAX(q->ob, c->ob);
+        if (root && c->abspos == 2 && L->d->nfixed < 256) {
+            if (!L->d->fixed) L->d->fixed = arena_alloc(L->a, sizeof(box_t *) * 256);
+            if (L->d->fixed) L->d->fixed[L->d->nfixed++] = c;
+        }
+    }
+    L->nabs = keep;
+}
+
 static void layout_block(lay_t *L, box_t *b, int x, int y, int w) {
     style_t *st = b->st;
+    int abs_mark = L->nabs;
     b->x = x;
     b->y = y;
     b->w = w;
@@ -1645,6 +1744,16 @@ static void layout_block(lay_t *L, box_t *b, int x, int y, int w) {
     if (st->min_h.u == U_PX) { int mh = rl(st->min_h, 0); if (mh > h) h = mh; }
     b->h = h + vt(b);
     b->ob = MAX(ob, b->y + b->h);
+    if (st->position && b->kind != B_LINES && L->nabs > abs_mark)
+        abs_flush(L, abs_mark, b->x + (int)b->b[3], b->y + (int)b->b[0], b->w - (int)(b->b[1] + b->b[3]),
+                  b->h - (int)(b->b[0] + b->b[2]), b->parent, false);
+    if (st->position == 1 && !b->abspos) {
+        /* relative: desloca a caixa pronta, sem mexer no fluxo dos irmãos */
+        len_t *in = st->inset;
+        int dx = in[3].u != U_AUTO ? rl(in[3], w) : in[1].u != U_AUTO ? -rl(in[1], w) : 0;
+        int dy = in[0].u != U_AUTO && in[0].u != U_PCT ? rl(in[0], 0) : in[2].u != U_AUTO && in[2].u != U_PCT ? -rl(in[2], 0) : 0;
+        if (dx || dy) translate(b, dx, dy);
+    }
 }
 
 static int layout_table(lay_t *L, box_t *t, int x, int y, int cw) {
@@ -1794,9 +1903,14 @@ void doc_layout(doc_t *d, int width, int vh, float zoom) {
         if (d->rootbox) {
             metrics(d->rootbox, width);
             int w = used_width(&L, d->rootbox, width, false);
+            d->fixed = NULL;
+            d->nfixed = 0;
             layout_block(&L, d->rootbox, (int)d->rootbox->m[3], (int)d->rootbox->m[0], w);
+            /* sem ancestral posicionado: bloco de contenção inicial (a janela) */
+            abs_flush(&L, 0, 0, 0, width, vh > 0 ? vh : 600, NULL, true);
         }
     }
+    kfree(L.abs);
     kfree(L.it);
     kfree(L.fr);
     kfree(L.ln);
@@ -2006,8 +2120,13 @@ static void paint_box(pctx_t *P, box_t *b) {
     paint_bg(P, b);
     if (b->kind == B_REPLACED) { if (!b->st->hidden) paint_replaced(P, b); return; }
     if (b->marker) paint_marker(P, b);
+    bool past = false;
     for (box_t *c = b->first; c; c = c->next) {
-        if (c->y > P->bot + 40 && c->kind != B_ROW) break;
+        if (c->abspos == 2) continue;   /* fixed: pintadas por último, presas à rolagem */
+        if (!c->abspos) {
+            if (past) continue;
+            if (c->y > P->bot + 40 && c->kind != B_ROW) { past = true; continue; }
+        }
         paint_box(P, c);
     }
 }
@@ -2019,6 +2138,11 @@ void doc_paint(doc_t *d, ui_t *u, rect_t view, int scroll, node_t *hover) {
     rect_t pc = surface_push_clip(s, view);
     pctx_t P = {u, s, d, view.x, view.y - scroll, scroll, scroll + view.h, hover};
     paint_box(&P, d->rootbox);
+    d->paint_scroll = scroll;
+    if (d->nfixed) {
+        pctx_t F = {u, s, d, view.x, view.y, 0, view.h, hover};
+        for (int i = 0; i < d->nfixed; i++) paint_box(&F, d->fixed[i]);
+    }
     surface_pop_clip(s, pc);
 }
 
@@ -2036,11 +2160,15 @@ static box_t *atom_in(box_t *b, int x, int y) {
         }
         return NULL;
     }
-    for (box_t *c = b->first; c; c = c->next) { box_t *r = atom_in(c, x, y); if (r) return r; }
+    for (box_t *c = b->first; c; c = c->next) { if (c->abspos == 2) continue; box_t *r = atom_in(c, x, y); if (r) return r; }
     return NULL;
 }
 
-box_t *doc_hit_atom(doc_t *d, int x, int y) { return d && d->rootbox ? atom_in(d->rootbox, x, y) : NULL; }
+box_t *doc_hit_atom(doc_t *d, int x, int y) {
+    if (!d || !d->rootbox) return NULL;
+    for (int i = d->nfixed - 1; i >= 0; i--) { box_t *r = atom_in(d->fixed[i], x, y - d->paint_scroll); if (r) return r; }
+    return atom_in(d->rootbox, x, y);
+}
 
 static frag_t *hit_box(box_t *b, int x, int y, box_t **owner) {
     if (y < b->y - 2 || y > b->ob + 2) return NULL;
@@ -2079,6 +2207,7 @@ static frag_t *hit_box(box_t *b, int x, int y, box_t **owner) {
     }
     frag_t *res = NULL;
     for (box_t *c = b->first; c; c = c->next) {
+        if (c->abspos == 2) continue;   /* fixas: doc_hit testa com a rolagem */
         frag_t *r = hit_box(c, x, y, owner);
         if (r) res = r;
     }
@@ -2087,6 +2216,14 @@ static frag_t *hit_box(box_t *b, int x, int y, box_t **owner) {
 
 frag_t *doc_hit(doc_t *d, int x, int y, box_t **owner) {
     if (!d || !d->rootbox) return NULL;
+    /* fixas ficam por cima e não rolam */
+    for (int i = d->nfixed - 1; i >= 0; i--) {
+        box_t *f = d->fixed[i];
+        int fy = y - d->paint_scroll;
+        if (x < f->x || x >= f->x + f->w || fy < f->y || fy >= f->y + f->h) continue;
+        frag_t *r = hit_box(f, x, fy, owner);
+        if (r) return r;
+    }
     return hit_box(d->rootbox, x, y, owner);
 }
 

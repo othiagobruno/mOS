@@ -1,7 +1,7 @@
 // mOS — overlay Swift do Network.framework: NWBrowser (procura de serviços Bonjour) por cima de nw_browser_* do
-// libSystem. O mOS ainda não tem mDNS: o nw_browser_create do libSystem devolve NULL (chrome.c). Nesse caso o
-// browser vai para .failed(.dns(kDNSServiceErr_ServiceNotRunning)), o erro que o macOS dá quando o mDNSResponder
-// não responde. Se o libSystem passar a criar o browser, o caminho completo abaixo (resultados e mudanças) já vale.
+// libSystem (nwnet_onda5.c). O mOS não tem mDNS: em local. o nw_browser do libSystem vai para
+// .failed(.dns(kDNSServiceErr_ServiceNotRunning)), o erro que o macOS dá quando o mDNSResponder não responde; num
+// domínio de área ampla ele busca por DNS-SD unicast. Se o nw_browser_create devolver NULL, o erro é o mesmo.
 // Declarações do Network.swiftinterface.
 import Dispatch
 import Foundation

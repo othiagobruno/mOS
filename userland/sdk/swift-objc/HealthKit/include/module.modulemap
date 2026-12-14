@@ -1,0 +1,7 @@
+// mOS — módulo clang subjacente do overlay Swift do HealthKit (../*.swift): as classes ObjC do HealthKit do libSystem
+// (userland/libsystem/healthkit_classes.c e healthkit_unit.c). tools/build-swift-overlays-sdk.sh passa esta pasta
+// com -I.
+module HealthKit [system] [extern_c] {
+    header "HealthKit_mos.h"
+    export *
+}

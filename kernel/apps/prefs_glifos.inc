@@ -8,7 +8,9 @@ static void g_vpn(surface_t *s, int x, int y, int z, u32 c) {
     glyph_globe(s, x + 1, y + 1, z - 2, c);
     gfx_round_rect(s, x + z * 0.52f, y + z * 0.58f, z * 0.4f, z * 0.32f, z * 0.06f, RGB(10, 132, 255));
     gfx_round_rect(s, x + z * 0.56f, y + z * 0.62f, z * 0.32f, z * 0.24f, z * 0.05f, c);
-    gfx_ring_arc(s, x + z * 0.72f, y + z * 0.6f, z * 0.1f, LW(z) * 0.8f, PI_F, 2 * PI_F, c);
+    /* gfx_ring_arc conta do topo, no sentido horário: a metade de cima é [1.5π, 2π] + [0, 0.5π] */
+    gfx_ring_arc(s, x + z * 0.72f, y + z * 0.6f, z * 0.1f, LW(z) * 0.8f, PI_F * 1.5f, 2 * PI_F, c);
+    gfx_ring_arc(s, x + z * 0.72f, y + z * 0.6f, z * 0.1f, LW(z) * 0.8f, 0, PI_F * 0.5f, c);
 }
 static void g_moon(surface_t *s, int x, int y, int z, u32 c) { glyph_focus_moon(s, x + z / 10, y + z / 10, z - z / 5, c); }
 static void g_ampulheta(surface_t *s, int x, int y, int z, u32 c) {
@@ -72,8 +74,10 @@ static void g_impressora(surface_t *s, int x, int y, int z, u32 c) {
 }
 static void g_airdrop(surface_t *s, int x, int y, int z, u32 c) {
     float cx = x + z / 2.0f, cy = y + z * 0.62f;
-    for (int i = 0; i < 3; i++)
-        gfx_ring_arc(s, cx, cy, z * (0.14f + i * 0.13f), LW(z), PI_F * 1.15f, PI_F * 1.85f, WITH_ALPHA(c, 255 - i * 50));
+    for (int i = 0; i < 3; i++) {   /* ondas abertas para cima: ±0.35π em volta do topo */
+        gfx_ring_arc(s, cx, cy, z * (0.14f + i * 0.13f), LW(z), PI_F * 1.65f, 2 * PI_F, WITH_ALPHA(c, 255 - i * 50));
+        gfx_ring_arc(s, cx, cy, z * (0.14f + i * 0.13f), LW(z), 0, PI_F * 0.35f, WITH_ALPHA(c, 255 - i * 50));
+    }
     gfx_circle(s, cx, cy, z * 0.07f, c);
 }
 static void g_compart(surface_t *s, int x, int y, int z, u32 c) {
