@@ -198,6 +198,8 @@ bool     css_media_ok(const char *query, int viewport_w);          /* NULL ou va
 /* CSSOM: valor em cascata (regras, inline, !important, var(), herança; senão o inicial) de uma propriedade */
 int      css_cascaded(node_t *n, sheet_t *author, const char *name, char *out, int cap, float vw, float vh);
 bool     css_len_px(const char *v, float fs, float rootfs, float vw, float vh, float *px);
+/* <length-percentage> (também calc/min/max/clamp) resolvido em px, com % sobre basis */
+bool     css_lp_px(const char *v, float fs, float rootfs, float vw, float vh, float basis, float *px);
 bool     css_supports(const char *cond);                                   /* @supports e CSS.supports(condição) */
 bool     css_supports_decl(const char *name, int nl, const char *val, int vl);   /* CSS.supports(propriedade, valor) */
 /* web_cssom.c: CSS que o CSSOM escreveu numa folha (insertRule...); NULL = vale o texto do <style>/<link> */

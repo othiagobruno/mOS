@@ -4240,6 +4240,19 @@ bool css_calc_text(const char *v, float fs, float rootfs, float vw, float vh, ch
     return true;
 }
 
+bool css_lp_px(const char *v, float fs, float rootfs, float vw, float vh, float basis, float *px) {
+    lctx_t c = {0};
+    c.fs = fs; c.rootfs = rootfs; c.zoom = 1; c.vw = (int)vw; c.vh = (int)vh;
+    c.basis = basis; c.has_basis = true;
+    while (*v == ' ') v++;
+    if (!strcmp(v, "0")) { *px = 0; return true; }
+    len_t L = {0};
+    if (!parse_len(v, &c, &L, true)) return false;
+    if (L.u == U_PX) { *px = L.v; return true; }
+    if (L.u == U_PCT) { *px = L.cx ? css_calc_resolve(L.cx, basis) : L.v * basis / 100.0f + L.px; return true; }
+    return false;
+}
+
 bool css_len_px(const char *v, float fs, float rootfs, float vw, float vh, float *px) {
     lctx_t c = {0};
     c.fs = fs; c.rootfs = rootfs; c.zoom = 1; c.vw = (int)vw; c.vh = (int)vh;

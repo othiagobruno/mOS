@@ -2643,6 +2643,29 @@ static jsv computed_get(js_page_t *p, node_t *n, const char *prop) {
             fmt_px(b, sizeof b, (l ? bx->x - bx->m[3] : bx->y - bx->m[0]) - cb);
             return jv_str(js_strz(b));
         }
+        /* inset de caixa relativa: o valor usado (CSSOM 9). % sobre o bloco de contenção (o conteúdo do pai);
+           auto vira o oposto negado, ou 0px (CSS 2.2 9.4.3) */
+        if (st->position == 1 && (!strcmp(prop, "top") || !strcmp(prop, "bottom") || !strcmp(prop, "left") || !strcmp(prop, "right"))) {
+            bool vert = prop[0] == 't' || prop[0] == 'b';
+            const char *opp = !strcmp(prop, "top") ? "bottom" : !strcmp(prop, "bottom") ? "top" : !strcmp(prop, "left") ? "right" : "left";
+            float basis = 0;
+            box_t *pb = n->parent && n->parent->type == N_ELEM ? find_box(p->doc->rootbox, n->parent, 0) : NULL;
+            if (pb) basis = vert ? pb->h - pb->p[0] - pb->p[2] - pb->b[0] - pb->b[2] : pb->w - pb->p[1] - pb->p[3] - pb->b[1] - pb->b[3];
+            if (basis < 0) basis = 0;
+            float fs = st->size, rfs = root_fs(p), px = 0;
+            int vw2 = p->vw ? p->vw : 1024, vh2 = p->vh ? p->vh : 640;
+            char v[160];
+            css_cascaded(n, p->doc->sheet, prop, v, sizeof v, vw2, vh2);
+            bool ok = false;
+            if (v[0] && strcasecmp(v, "auto")) ok = css_lp_px(v, fs, rfs, vw2, vh2, basis, &px);
+            else {
+                css_cascaded(n, p->doc->sheet, opp, v, sizeof v, vw2, vh2);
+                if (v[0] && strcasecmp(v, "auto") && css_lp_px(v, fs, rfs, vw2, vh2, basis, &px)) px = -px;
+                else px = 0;
+                ok = true;
+            }
+            if (ok) { fmt_px(b, sizeof b, px); return jv_str(js_strz(b)); }
+        }
         if (!strcmp(prop, "width") || !strcmp(prop, "height")) {
             bool w = prop[0] == 'w';
             float v = w ? (float)bx->w : (float)bx->h;
