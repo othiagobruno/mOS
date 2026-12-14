@@ -7,6 +7,8 @@
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 OUT=${1:-$ROOT/build/libarchive-mos-test}
+# absoluto: o teste faz chdir para extrair e abre os arquivos pelo caminho de OUT (com --out relativo do build falhava)
+mkdir -p "$OUT" && OUT=$(cd "$OUT" && pwd)
 ZIG=${ZIG:-$(command -v zig)}
 # lib/include ao lado do binário (tarball do zig) ou lib/zig/include (Homebrew)
 ZD=$(dirname "$(readlink -f "$ZIG")")
