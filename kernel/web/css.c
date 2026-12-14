@@ -77,6 +77,9 @@ typedef struct {
     int nparts, spec, order;
     decl_t *decls;
     int ndecls;
+    /* chaves (tag, id, classe) que algum ancestral tem de ter: filtro de Bloom do caminho até a raiz */
+    u16 anc[6];
+    u8 nanc;
 } rule_t;
 
 typedef struct { u8 type; int tag; const char *name; int rule; int next; } ientry_t;
@@ -715,9 +718,54 @@ static void index_add(sheet_t *s, u8 type, const char *name, int rule, int tag) 
     s->nix++;
 }
 
+/* ------------------------------------------------------------ filtro de Bloom dos ancestrais
+ * Contador por posição: cada elemento soma as chaves dele ao descer e tira ao voltar. Uma regra cujo seletor exige
+ * um ancestral com tal classe/id/tag é descartada sem subir a árvore quando a chave não está no filtro. */
+#define BLOOM_N 8192
+static u16 bloom_key(u8 type, const char *s, int len, int tag) {
+    u32 h = 2166136261u ^ type;
+    if (type == 2) h = (h ^ (u32)tag) * 16777619u;
+    else for (int i = 0; i < len; i++) h = (h ^ (u8)s[i]) * 16777619u;
+    return (u16)((h ^ (h >> 13)) % BLOOM_N);
+}
+
+static void rule_anc(rule_t *r) {
+    r->nanc = 0;
+    for (int i = 0; i + 1 < r->nparts; i++) {
+        char c = r->parts[i + 1].comb;
+        if (c != ' ' && c != '>') continue;
+        spart_t *p = &r->parts[i];
+        if (p->id && r->nanc < 6) r->anc[r->nanc++] = bloom_key(0, p->id, (int)strlen(p->id), 0);
+        for (int k = 0; k < p->ncls && r->nanc < 6; k++) r->anc[r->nanc++] = bloom_key(1, p->cls[k], (int)strlen(p->cls[k]), 0);
+        if (p->tag > 0 && r->nanc < 6) r->anc[r->nanc++] = bloom_key(2, NULL, 0, p->tag);
+    }
+}
+
+/* soma (d = 1) ou tira (d = -1) as chaves de um elemento */
+static void bloom_node(u16 *bf, node_t *n, int d) {
+    if (!bf || n->type != N_ELEM) return;
+    if (n->tag > 0) bf[bloom_key(2, NULL, 0, n->tag)] += (u16)d;
+    const char *id = node_attr(n, "id");
+    if (id && *id) bf[bloom_key(0, id, (int)strlen(id), 0)] += (u16)d;
+    const char *cls = node_attr(n, "class");
+    for (const char *p = cls; p && *p;) {
+        while (*p && isspace(*p)) p++;
+        const char *st = p;
+        while (*p && !isspace(*p)) p++;
+        if (p > st) bf[bloom_key(1, st, (int)(p - st), 0)] += (u16)d;
+    }
+}
+
+static bool bloom_pass(const u16 *bf, const rule_t *r) {
+    if (!bf) return true;
+    for (int i = 0; i < r->nanc; i++) if (!bf[r->anc[i]]) return false;
+    return true;
+}
+
 static void build_index(sheet_t *s) {
     s->nix = 0;
     for (int i = 0; i < IBUCKETS; i++) s->buckets[i] = -1;
+    for (int i = 0; i < s->n; i++) rule_anc(&s->rules[i]);
     for (int i = 0; i < s->n; i++) {
         spart_t *r = &s->rules[i].parts[s->rules[i].nparts - 1];
         if (r->id) index_add(s, 0, r->id, i, 0);
@@ -814,7 +862,7 @@ static bool match_from(rule_t *r, int i, node_t *n) {
 }
 
 /* coleta regras candidatas e testa */
-static int collect(sheet_t *s, node_t *n, rule_t **out, int max) {
+static int collect(sheet_t *s, node_t *n, rule_t **out, int max, const u16 *bf) {
     if (!s || !s->n) return 0;
     if (!s->indexed) build_index(s);
     int k = 0;
@@ -843,7 +891,7 @@ static int collect(sheet_t *s, node_t *n, rule_t **out, int max) {
                     /* evita duplicar se a classe aparece duas vezes */
                     bool dup = false;
                     for (int q = 0; q < k; q++) if (out[q] == r) { dup = true; break; }
-                    if (!dup && k < max && match_from(r, r->nparts - 1, n)) out[k++] = r;
+                    if (!dup && k < max && bloom_pass(bf, r) && match_from(r, r->nparts - 1, n)) out[k++] = r;
                 }
             }
             continue;
@@ -855,7 +903,7 @@ static int collect(sheet_t *s, node_t *n, rule_t **out, int max) {
                 ientry_t *en = &s->ix[e];
                 if (en->type != 2 || en->tag != n->tag) continue;
                 rule_t *r = &s->rules[en->rule];
-                if (k < max && match_from(r, r->nparts - 1, n)) out[k++] = r;
+                if (k < max && bloom_pass(bf, r) && match_from(r, r->nparts - 1, n)) out[k++] = r;
             }
             continue;
         }
@@ -866,7 +914,7 @@ static int collect(sheet_t *s, node_t *n, rule_t **out, int max) {
             ientry_t *en = &s->ix[e];
             if (en->type != type || strcmp(en->name, key)) continue;
             rule_t *r = &s->rules[en->rule];
-            if (k < max && match_from(r, r->nparts - 1, n)) out[k++] = r;
+            if (k < max && bloom_pass(bf, r) && match_from(r, r->nparts - 1, n)) out[k++] = r;
         }
     }
     /* ordena por especificidade e ordem (inserção; listas curtas) */
@@ -1955,6 +2003,7 @@ typedef struct {
     bool has_link_color;
     arena_t scratch;       /* declarações de style="" e variáveis (descartadas ao fim) */
     struct cvar *vars;     /* variáveis CSS do nó que está sendo estilizado */
+    u16 *bloom;            /* filtro de Bloom dos ancestrais (BLOOM_N contadores) */
 } sctx_t;
 
 /* ------------------------------------------------------------ propriedades personalizadas (var())
@@ -2293,9 +2342,9 @@ static void style_node(sctx_t *S, node_t *n, const style_t *ps, cvar_t *pv) {
     extra_t x = {0};
     /* regras */
     rule_t **mu = S->match;
-    int nu = collect(S->ua, n, mu, S->maxmatch / 2);
+    int nu = collect(S->ua, n, mu, S->maxmatch / 2, S->bloom);
     rule_t **ma = S->match + nu;
-    int na = collect(S->author, n, ma, S->maxmatch - nu);
+    int na = collect(S->author, n, ma, S->maxmatch - nu, S->bloom);
     decl_t *sd = NULL;
     int nsd = 0;
     const char *sattr = node_attr(n, "style");
@@ -2358,6 +2407,7 @@ static void style_rec(sctx_t *S, node_t *n, const style_t *ps, cvar_t *pv, int d
     if (n->link == NULL) n->link = (n->tag == T_A && node_attr(n, "href")) ? n : (n->parent ? n->parent->link : NULL);
     if (n->st->display == D_NONE) return;
     bool hb = false;
+    bloom_node(S->bloom, n, 1);
     for (node_t *c = n->first; c; c = c->next) {
         if (c->type == N_TEXT) { c->link = n->link; c->st = n->st; continue; }
         if (c->type != N_ELEM) continue;
@@ -2366,6 +2416,7 @@ static void style_rec(sctx_t *S, node_t *n, const style_t *ps, cvar_t *pv, int d
         style_rec(S, c, n->st, mine, depth + 1);
         if (c->st && (is_blockish(c->st->display) || c->has_block)) hb = true;
     }
+    bloom_node(S->bloom, n, -1);
     n->has_block = hb;
 }
 
@@ -2383,6 +2434,7 @@ void css_style_tree(node_t *root, sheet_t *ua, sheet_t *author, arena_t *a, floa
     S.maxmatch = 512;
     S.match = kmalloc(sizeof(rule_t *) * (usize)S.maxmatch);
     if (!S.match) return;
+    S.bloom = kcalloc(BLOOM_N, sizeof(u16));      /* sem memória: casa sem o filtro */
     style_t init = {0};
     init.display = D_BLOCK;
     init.size = 16 * zoom;
@@ -2394,6 +2446,7 @@ void css_style_tree(node_t *root, sheet_t *ua, sheet_t *author, arena_t *a, floa
     reset_noninherited(&init);
     init.display = D_BLOCK;
     for (node_t *c = root->first; c; c = c->next) if (c->type == N_ELEM) style_rec(&S, c, &init, NULL, 0);
+    kfree(S.bloom);
     kfree(S.match);
     arena_free(&S.scratch);
 }
