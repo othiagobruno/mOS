@@ -24,8 +24,9 @@ static surface_t *wpt_render(const char *rel, int w, int h) {
     doc_t *d = doc_parse(src, n, url);
     kfree(src);
     js_page_t *js = js_page_new2(d, url, w, h, NULL, NULL);
-    for (int i = 0; i < 300 && js_page_busy(js); i++) js_page_tick(js);
-    js_page_tick(js);
+    for (int i = 0; i < 300 && js_page_busy(js); i++) { doc_pump_images(d); js_page_tick(js); }
+    /* imagens (o servidor do host responde na hora, então poucas voltas bastam) */
+    for (int i = 0; i < 20; i++) { doc_pump_images(d); js_page_tick(js); }
     doc_layout(d, w, h, 1.0f);
     surface_t *s = surface_new(w, h);
     ui_t u;
