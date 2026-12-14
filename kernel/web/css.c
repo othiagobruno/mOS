@@ -54,7 +54,7 @@ static int prop_lookup(const char *n) {
 /* ============================================================ estruturas */
 enum { PS_LINK = 1, PS_FIRST = 2, PS_LAST = 4, PS_ROOT = 8, PS_NEVER = 16, PS_EMPTY = 32, PS_NTH = 64, PS_ONLY = 128,
        PS_CHECKED = 256, PS_ENABLED = 512, PS_DISABLED = 1024, PS_NTH_LAST = 2048, PS_OF_TYPE = 4096, PS_REQUIRED = 8192,
-       PS_OPTIONAL = 16384 };
+       PS_OPTIONAL = 16384, PS_FOCUS = 32768, PS_FOCUS_WITHIN = 65536 };
 enum { AOP_EXISTS, AOP_EQ, AOP_WORD, AOP_PREFIX, AOP_SUFFIX, AOP_SUBSTR, AOP_DASH };
 
 typedef struct { const char *name, *val; u8 op; } aselt_t;
@@ -66,7 +66,7 @@ typedef struct spart {
     int ncls;
     aselt_t *attrs;
     int nattrs;
-    u16 pseudo;
+    u32 pseudo;
     short nth_a, nth_b;
     char comb;             /* combinador com a parte anterior */
     struct spart *neg;     /* :not(...) de um seletor só (o caso comum) */
@@ -367,12 +367,14 @@ static bool parse_compound(sheet_t *s, const char **pp, const char *e, spart_t *
             else if (!strcmp(id, "last-of-type")) sp->pseudo |= PS_LAST | PS_OF_TYPE;
             else if (!strcmp(id, "only-of-type")) sp->pseudo |= PS_ONLY | PS_OF_TYPE;
             else if (!strcmp(id, "enabled")) sp->pseudo |= PS_ENABLED;
+            /* foco do documento (focus() do JS ou controle clicado); sem ponteiro, :focus-visible segue :focus */
+            else if (!strcmp(id, "focus") || !strcmp(id, "focus-visible")) sp->pseudo |= PS_FOCUS;
+            else if (!strcmp(id, "focus-within")) sp->pseudo |= PS_FOCUS_WITHIN;
             else if (!strcmp(id, "disabled")) sp->pseudo |= PS_DISABLED;
             else if (!strcmp(id, "required")) sp->pseudo |= PS_REQUIRED;
             else if (!strcmp(id, "optional")) sp->pseudo |= PS_OPTIONAL;
             else if (!strcmp(id, "read-write") || !strcmp(id, "read-only") || !strcmp(id, "placeholder-shown") ||
-                     !strcmp(id, "hover") || !strcmp(id, "focus") || !strcmp(id, "active") || !strcmp(id, "focus-visible") ||
-                     !strcmp(id, "focus-within") || !strcmp(id, "target") || !strcmp(id, "indeterminate") || !strcmp(id, "invalid") ||
+                     !strcmp(id, "hover") || !strcmp(id, "active") || !strcmp(id, "target") || !strcmp(id, "indeterminate") || !strcmp(id, "invalid") ||
                      !strcmp(id, "-moz-focusring") || !strcmp(id, "fullscreen") || !strcmp(id, "modal") || !strcmp(id, "popover-open"))
                 sp->pseudo |= PS_NEVER;   /* estados de interação: o layout estático não os tem */
             else if (!strcmp(id, "valid") || !strcmp(id, "defined") || !strcmp(id, "scope")) {}
@@ -900,6 +902,8 @@ static bool attr_match(node_t *n, aselt_t *a) {
 static bool match_part(spart_t *p, node_t *n) {
     if (n->type != N_ELEM) return false;
     if (p->pseudo & PS_NEVER) return false;
+    if ((p->pseudo & PS_FOCUS) && n->focus != 1) return false;
+    if ((p->pseudo & PS_FOCUS_WITHIN) && !n->focus) return false;
     if (p->tag > 0 && n->tag != p->tag) return false;
     if (p->tag < 0 && (n->tag != T_UNKNOWN || strcmp(n->name, p->tagname))) return false;
     if (p->id) { const char *v = node_attr(n, "id"); if (!v || strcmp(v, p->id)) return false; }

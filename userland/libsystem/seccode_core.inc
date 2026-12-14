@@ -45,6 +45,8 @@ typedef struct {
     const u8 *cms; u32 cmslen;        /* o conteúdo do blob, sem o cabeçalho de 8 bytes; 0 = ad hoc */
     u32 cputype, cpusubtype, filetype;
     u64 slice_len;
+    const u8 *cd0; u32 cd0len;        /* o CodeDirectory do tipo 0: é o conteúdo que o CMS assina */
+    u8 cdhashes[5][20]; u32 ncdhash;  /* o cdhash de cada CodeDirectory; o primeiro é o do mais forte */
 } sc_info;
 
 static u32 sc_be32(const u8 *p) { return ((u32)p[0] << 24) | ((u32)p[1] << 16) | ((u32)p[2] << 8) | p[3]; }
@@ -206,6 +208,9 @@ static int sc_parse(const u8 *m, u64 len, sc_info *o) {
     u32 sblen = sc_be32(sb + 4), count = sc_be32(sb + 8);
     if (sblen > sigsize || 12 + (u64)count * 8 > sblen) return SC_BAD;
     int best = -1;
+    const u8 *cd0 = 0;
+    u32 cd0len = 0, nh = 0;
+    u8 hs[5][20];
     for (u32 i = 0; i < count; i++) {
         u32 type = sc_be32(sb + 12 + i * 8), off = sc_be32(sb + 16 + i * 8);
         if (off + 8 > sblen) return SC_BAD;
@@ -215,6 +220,8 @@ static int sc_parse(const u8 *m, u64 len, sc_info *o) {
         if (type == 0 || (type >= 0x1000 && type < 0x1005)) {
             sc_info t = *o;
             if (bm != SC_MAGIC_CD || !sc_read_cd(b, bl, &t)) return SC_BAD;
+            if (type == 0) { cd0 = b; cd0len = t.cdlen; }
+            if (nh < 5) memcpy(hs[nh++], t.cdhash, 20);
             if (sc_hash_rank(t.hash_type) > best) {
                 best = sc_hash_rank(t.hash_type);
                 const u8 *r = o->reqs, *e = o->ents, *ed = o->entsder, *c = o->cms;
@@ -229,6 +236,12 @@ static int sc_parse(const u8 *m, u64 len, sc_info *o) {
         else if (type == 0x10000 && bm == SC_MAGIC_CMS) { o->cms = bl > 8 ? b + 8 : 0; o->cmslen = bl > 8 ? bl - 8 : 0; }
     }
     if (best < 0) return SC_BAD;
+    o->cd0 = cd0 ? cd0 : o->cd;
+    o->cd0len = cd0 ? cd0len : o->cdlen;
+    memcpy(o->cdhashes[0], o->cdhash, 20);
+    o->ncdhash = 1;
+    for (u32 i = 0; i < nh; i++)
+        if (memcmp(hs[i], o->cdhash, 20)) memcpy(o->cdhashes[o->ncdhash++], hs[i], 20);
     return SC_OK;
 }
 

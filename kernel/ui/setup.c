@@ -24,11 +24,11 @@
 #include "senhas.h"
 
 enum { FL_MEDIUM, FL_FIRSTBOOT, FL_INSTALLER };
-enum { SC_LANG, SC_KBD, SC_MODE, SC_PERSIST, SC_USER, SC_WELCOME, SC_TARGET, SC_LAYOUT, SC_FORMAT, SC_REVIEW, SC_RUN, SC_DONE, SC_FAIL,
+enum { SC_LANG, SC_KBD, SC_MODE, SC_PERSIST, SC_USER, SC_WELCOME, SC_TARGET, SC_RUN, SC_DONE, SC_FAIL,
        SC_HELLO, SC_REGION };
 enum { M_LIVE, M_PERSIST, M_INSTALL };
 enum { K_BTN, K_ROW, K_FIELD, K_PW, K_CHECK, K_LROW };
-enum { ID_BACK = 1, ID_NEXT, ID_EXTRA, ID_CHECK, ID_FNAME, ID_FUSER, ID_FPW1, ID_FPW2, ID_FTYPED, ID_FKBD, ID_MINUS, ID_PLUS, ID_AV = 60, ID_ROW = 100 };
+enum { ID_BACK = 1, ID_NEXT, ID_EXTRA, ID_CHECK, ID_FNAME, ID_FUSER, ID_FPW1, ID_FPW2, ID_FTYPED, ID_FKBD, ID_AV = 60, ID_ROW = 100 };
 #define DONE_AUTO_MS 15000        /* tela "concluída" da mídia: reinicia sozinha depois disto */
 
 typedef struct { int kind, id; rect_t r; bool en; } ctrl_t;
@@ -81,16 +81,12 @@ static trow_t rows[64];
 static int nrows, sel_row = -1, scroll;
 static ptable_t *tabs[16];
 static u8 sel_snap[32];
-static int sel_mode_inst;
-/* ---- 1º o DISCO (um item por disco físico), 2º o que fazer nele (opções daquele disco) */
-static int drow[16], ndrow, sel_disk = -1; static bool dany[16];           /* índices em rows[] das linhas de disco (part == 0) */
-enum { OP_WHOLE, OP_SPLIT, OP_GAP, OP_PART };
-typedef struct { int kind, row; bool ok; char t[110], s[170]; } opt_t;
-static opt_t opts[8];
-static int nopt, sel_opt = -1;
-/* ---- layout (disco inteiro x particionar; tamanho) e formatação */
-static bool lay_split, zero_sel;
-static u64 size_sel, size_min, size_max, size_step;
+/* ---- destinos: um item por VOLUME (partição) dos discos, como no instalador do macOS. Apagar, particionar ou criar
+ * volumes é com o Utilitário de Disco (kernel/apps/disco.c), aberto daqui por cima desta tela. */
+static int drow[64], ndrow, sel_disk = -1; static bool dany[64];           /* índices em rows[] das linhas de volume (part > 0) */
+static bool util_open;            /* o Utilitário de Disco está aberto por cima do instalador */
+extern void disco_open_installer(void);
+extern window_t *disco_window(void);
 static u64 done_at;               /* quando a tela "concluída" apareceu (reinício automático) */
 static bool done_hold;            /* o usuário pediu para ficar */
 
@@ -163,107 +159,41 @@ static void target_scan(void) {
             snprintf(q->s, sizeof q->s, "      %s%s", q->ok ? "" : "— ", q->ok ? tr(S_ROW_GAP_OK) : tr(install_reason_str(gr)));
         }
     }
-    /* seletor de disco: um item por disco, com um resumo; o disco é elegível se ALGUMA opção nele for */
+    /* seletor de volume: cada partição de cada disco; elegível se o instalador aceita aquela partição (INST_PART) */
     ndrow = 0; sel_disk = -1;
-    for (int i = 0; i < nrows && ndrow < 16; i++) {
-        if (rows[i].part != 0) continue;
-        int d = rows[i].disk, nparts = 0, firstbad = rows[i].ok ? -1 : rows[i].ir;
-        u64 freeb = 0;
-        bool any = rows[i].ok;
-        for (int j = i + 1; j < nrows && rows[j].disk == d; j++) {
-            if (rows[j].part > 0) nparts++;
-            else freeb += (rows[j].gap.last - rows[j].gap.first + 1) * 512;
-            if (rows[j].ok) any = true;
-        }
-        ptable_t *t = tabs[d];
-        char sz[32], fr[32];
-        fmt_size(storage_disk(d)->size, sz, sizeof sz);
-        fmt_size(freeb, fr, sizeof fr);
-        const char *kn = !t ? "?" : t->kind == PT_GPT ? "GPT" : t->kind == PT_MBR ? "MBR" : t->kind == PT_BAD ? tr(S_TBL_BAD) : tr(S_TBL_NONE);
-        int o = snprintf(rows[i].s, sizeof rows[i].s, "%s · %s · %s", storage_disk_name(d), sz, kn);
-        if (nparts) o += snprintf(rows[i].s + o, sizeof rows[i].s - o, " · %d %s", nparts, nparts == 1 ? tr(S_DISK_PART1) : tr(S_DISK_PARTN));
-        if (freeb) o += snprintf(rows[i].s + o, sizeof rows[i].s - o, " · %s %s", fr, tr(S_DISK_FREE));
-        if (!any) snprintf(rows[i].s + o, sizeof rows[i].s - o, " — %s", tr(install_reason_str(firstbad >= 0 ? firstbad : IR_NOT_DEDICATED)));
-        dany[ndrow] = any;
+    for (int i = 0; i < nrows && ndrow < 64; i++) {
+        if (rows[i].part <= 0) continue;
+        dany[ndrow] = rows[i].ok;
         drow[ndrow++] = i;
-        if (any && sel_disk < 0) sel_disk = ndrow - 1;
+        if (rows[i].ok && sel_disk < 0) sel_disk = ndrow - 1;
     }
+}
+
+/* nome do volume: o da GPT (o Utilitário de Disco grava o nome escolhido) ou "Volume N" */
+static void vol_label(const trow_t *r, char *o, usize n) {
+    const ptable_t *t = tabs[r->disk];
+    for (int i = 0; t && i < t->n; i++)
+        if (t->p[i].number == r->part) {
+            if (t->p[i].name[0]) { snprintf(o, n, "%s", t->p[i].name); return; }
+            break;
+        }
+    snprintf(o, n, "Volume %d", r->part);
+}
+static u64 vol_bytes(const trow_t *r) {
+    const ptable_t *t = tabs[r->disk];
+    for (int i = 0; t && i < t->n; i++) if (t->p[i].number == r->part) return (t->p[i].last - t->p[i].first + 1) * 512;
+    return 0;
 }
 
 static bool disk_eligible(int k) { return k >= 0 && k < ndrow && dany[k]; }
 
-static u64 disk_usable(int disk);
-/* opções do disco escolhido: inteiro, particionar, cada espaço livre, cada partição existente */
-static void opts_build(void) {
-    nopt = 0; sel_opt = -1;
-    if (sel_disk < 0) return;
-    int i = drow[sel_disk], d = rows[i].disk;
-    u64 need = install_min_bytes();
-    char sz[32];
-    fmt_size(storage_disk(d)->size, sz, sizeof sz);
-    opt_t *o = &opts[nopt++];
-    o->kind = OP_WHOLE; o->row = i; o->ok = rows[i].ok;
-    snprintf(o->t, sizeof o->t, "%s (%s)", tr(S_LAYOUT_WHOLE), sz);
-    snprintf(o->s, sizeof o->s, "%s", o->ok ? tr(S_LAYOUT_WHOLE_SUB) : tr(install_reason_str(rows[i].ir)));
-    o = &opts[nopt++];
-    o->kind = OP_SPLIT; o->row = i;
-    bool fits = disk_usable(d) >= need + INSTALL_DATA_MIN;
-    o->ok = rows[i].ok && fits;
-    snprintf(o->t, sizeof o->t, "%s", tr(S_LAYOUT_SPLIT));
-    snprintf(o->s, sizeof o->s, "%s", o->ok ? tr(S_LAYOUT_SPLIT_SUB) : !rows[i].ok ? opts[0].s : tr(S_IR_TOO_SMALL));
-    for (int j = i + 1; j < nrows && rows[j].disk == d && nopt < (int)ARRAY_LEN(opts); j++) {
-        o = &opts[nopt++];
-        o->kind = rows[j].part < 0 ? OP_GAP : OP_PART; o->row = j; o->ok = rows[j].ok;
-        const char *t = rows[j].t, *s = rows[j].s;
-        while (*t == ' ') t++;
-        while (*s == ' ') s++;
-        snprintf(o->t, sizeof o->t, "%s", t);
-        snprintf(o->s, sizeof o->s, "%s", s);
-    }
-}
-
-static void size_setup(const trow_t *r);
-static void opt_choose(int k) {
-    if (k < 0 || k >= nopt || !opts[k].ok) return;
-    bool changed = k != sel_opt;
-    sel_opt = k;
-    sel_row = opts[k].row;
-    int kind = opts[k].kind;
-    sel_mode_inst = kind == OP_GAP ? INST_NEWPART : kind == OP_PART ? INST_PART : INST_DISK;
-    lay_split = kind == OP_SPLIT;
-    if (changed) size_setup(&rows[sel_row]);
-}
-
-/* limites do tamanho da partição do mOS para o destino escolhido */
-static u64 disk_usable(int disk) { return ((storage_disk(disk)->size / 512 - 34 + 1) / 2048 * 2048 - 2048) * 512; }
-static void size_setup(const trow_t *r) {
-    size_min = install_min_bytes();
-    size_max = r->part < 0 ? (r->gap.last - r->gap.first + 1) * 512 : disk_usable(r->disk) - INSTALL_DATA_MIN;
-    if (size_max < size_min) size_max = size_min;
-    size_step = size_max >= (8ull << 30) ? (1ull << 30) : (64ull << 20);
-    if (r->part < 0) size_sel = size_max;                                   /* espaço livre: por padrão, todo ele */
-    else {
-        size_sel = MAX(size_min, disk_usable(r->disk) / 2 / size_step * size_step);   /* particionar: metade */
-        if (size_sel > size_max) size_sel = size_max;
-    }
-}
-static void size_adjust(int dir) {
-    u64 v = size_sel;
-    if (dir > 0) v = v / size_step * size_step + size_step;
-    else v = v % size_step ? v / size_step * size_step : v - size_step;
-    if (dir < 0 && v > size_sel) v = size_min;     /* estouro para baixo */
-    size_sel = CLAMP(v, size_min, size_max);
-}
-
+/* sempre no volume escolhido (INST_PART): só o interior dele é formatado; a tabela e os outros volumes não mudam */
 static void current_plan(install_plan_t *pl) {
     trow_t *r = &rows[sel_row];
     memset(pl, 0, sizeof *pl);
-    pl->mode = sel_mode_inst;
+    pl->mode = INST_PART;
     pl->disk = r->disk;
-    pl->part_number = r->part > 0 ? r->part : 0;
-    if (sel_mode_inst == INST_DISK && lay_split) pl->mos_bytes = size_sel;
-    if (sel_mode_inst == INST_NEWPART) { pl->mos_bytes = size_sel; pl->gap_first = r->gap.first; pl->gap_last = r->gap.last; }
-    pl->zero_fill = zero_sel;
+    pl->part_number = r->part;
 }
 
 /* ------------------------------------------------------------------ desenho: controles */
@@ -456,26 +386,26 @@ static void emblem(surface_t *s, float cx, float cy, int R) {
     gfx_blend(s, emb, (int)(cx - R - 1), (int)(cy - R - 1), 255);
 }
 
-/* disco (ícone do sistema) com o nome e o tamanho embaixo; usado na escolha do destino e no progresso */
-static void disk_tile(surface_t *s, rect_t r, int d, const char *line2, u32 c2, bool selected, bool en) {
-    char sz[32], t[64];
+/* volume (ícone de disco) com o nome, o tamanho e o disco embaixo; usado na escolha do destino */
+static void disk_tile(surface_t *s, rect_t r, const trow_t *row, const char *line2, u32 c2, bool selected, bool en) {
+    char sz[32], t[96], nm[64], dn[64];
     if (selected) gfx_round_rect(s, r.x, r.y, r.w, r.h, 14, T.dark ? RGBA(255, 255, 255, 30) : RGBA(0, 0, 0, 18));
     else if (en && hover(r)) gfx_round_rect(s, r.x, r.y, r.w, r.h, 14, T.dark ? RGBA(255, 255, 255, 14) : RGBA(0, 0, 0, 7));
     int isz = MIN(96, r.w - 40);
     icon_disk(s, r.x + (r.w - isz) / 2, r.y + 14, isz);
     int ty = r.y + 14 + isz + 22;
-    /* o nome sem o tamanho entre parênteses (o tamanho vem na linha de baixo) */
-    char nm[64];
-    snprintf(nm, sizeof nm, "%s", storage_disk_desc(d));
-    char *pa = strstr(nm, " (");
-    if (pa && pa > nm) *pa = 0;
+    vol_label(row, nm, sizeof nm);
     int nw = text_width(font_get(FONT_MEDIUM), 15, nm);
     if (nw <= r.w - 12) text_draw(s, font_get(FONT_MEDIUM), 15, r.x + (r.w - nw) / 2, ty, en ? T.text : T.text3, nm);
     else text_draw_ellipsis(s, font_get(FONT_MEDIUM), 15, r.x + 6, ty, r.w - 12, en ? T.text : T.text3, nm);
-    fmt_size(storage_disk(d)->size, sz, sizeof sz);
+    fmt_size(vol_bytes(row), sz, sizeof sz);
     snprintf(t, sizeof t, "%s %s", sz, tr(S_INST_TOTAL));
     text_draw_center(s, font_get(FONT_REGULAR), 12, rect_make(r.x, ty + 6, r.w, 18), T.text2, t);
+    snprintf(dn, sizeof dn, "%s", storage_disk_desc(row->disk));
+    char *pa = strstr(dn, " (");
+    if (pa && pa > dn) *pa = 0;
     if (line2 && line2[0]) text_wrap(s, font_get(FONT_REGULAR), 11.5f, rect_make(r.x + 8, ty + 26, r.w - 16, 34), 15, c2, line2, true);
+    else text_draw_ellipsis(s, font_get(FONT_REGULAR), 11.5f, r.x + 8, ty + 38, r.w - 16, T.text3, dn);
 }
 
 static void para(surface_t *s, rect_t r, const char *t, float size, u32 col) { text_wrap(s, font_get(FONT_REGULAR), size, r, (int)(size * 1.45f), col, t, true); }
@@ -542,8 +472,7 @@ static void start_install(void) {
     install_plan_t pl;
     current_plan(&pl);
     install_confirm_phrase(&pl, phrase, sizeof phrase);
-    if (strcmp(f_typed, phrase)) { snprintf(msg, sizeof msg, "%s", tr(S_ERR_CONFIRM)); return; }
-    if (!install_begin(&pl, sel_snap, f_typed, lang_code(), kbd_code())) {
+    if (!install_begin(&pl, sel_snap, phrase, lang_code(), kbd_code())) {
         snprintf(msg, sizeof msg, "%s", install_status()->error);
         to_step(SC_FAIL);
         return;
@@ -597,19 +526,10 @@ static void go_next(void) {
     case SC_WELCOME: finish_session(); break;
     case SC_TARGET:
         if (!disk_eligible(sel_disk)) break;
-        {
-            int d = rows[drow[sel_disk]].disk;
-            if (tabs[d]) memcpy(sel_snap, tabs[d]->snap, 32);
-            f_typed[0] = 0;
-            zero_sel = false;
-            opts_build();
-            for (int k = 0; k < nopt; k++) if (opts[k].ok) { opt_choose(k); break; }   /* 1ª opção possível já marcada */
-            to_step(SC_LAYOUT);
-        }
+        sel_row = drow[sel_disk];
+        if (tabs[rows[sel_row].disk]) memcpy(sel_snap, tabs[rows[sel_row].disk]->snap, 32);
+        start_install();
         break;
-    case SC_LAYOUT: if (sel_opt >= 0 && opts[sel_opt].ok) to_step(SC_FORMAT); break;
-    case SC_FORMAT: f_typed[0] = 0; to_step(SC_REVIEW); break;
-    case SC_REVIEW: start_install(); break;
     case SC_DONE: if (flow == FL_INSTALLER) desktop_shutdown_dialog(1); else desktop_request_restart(); break;
     case SC_FAIL: to_step(SC_TARGET); target_scan(); break;
     }
@@ -627,9 +547,6 @@ static void go_back(void) {
         if (flow == FL_INSTALLER) { active = false; free_tabs(); if (bg) { surface_free(bg); bg = NULL; } wm_damage_all(); }
         else to_step(SC_MODE);
         break;
-    case SC_LAYOUT: to_step(SC_TARGET); break;
-    case SC_FORMAT: to_step(SC_LAYOUT); break;
-    case SC_REVIEW: to_step(SC_FORMAT); break;
     case SC_DONE: if (flow == FL_INSTALLER) { active = false; free_tabs(); if (bg) { surface_free(bg); bg = NULL; } wm_damage_all(); } else to_step(SC_MODE); break;
     case SC_FAIL: if (flow == FL_INSTALLER) { active = false; free_tabs(); wm_damage_all(); } else to_step(SC_MODE); break;
     default: break;
@@ -971,7 +888,7 @@ static void draw_target(surface_t *s, rect_t p) {
     text_draw_center(s, font_get(FONT_BOLD), 30, rect_make(p.x, p.y + 184, p.w, 40), T.text, prod_title());
     char t[200];
     if (!ndrow) snprintf(t, sizeof t, "%s", tr(S_TARGET_NONE));
-    else if (disk_eligible(sel_disk)) snprintf(t, sizeof t, "%s \xE2\x80\x9C%s\xE2\x80\x9D.", tr(S_INST_WILL), storage_disk_desc(rows[drow[sel_disk]].disk));
+    else if (disk_eligible(sel_disk)) { char vn[64]; vol_label(&rows[drow[sel_disk]], vn, sizeof vn); snprintf(t, sizeof t, "%s \xE2\x80\x9C%s\xE2\x80\x9D.", tr(S_INST_WILL), vn); }
     else snprintf(t, sizeof t, "%s", tr(S_INST_PICK));
     para_center(s, rect_make(p.x + 40, p.y + 232, p.w - 80, 40), t, 14.5f, T.text);
     if (focus_id == 0) for (int k = 0; k < ndrow; k++) if (disk_eligible(k)) { focus_id = ID_ROW + k; break; }
@@ -989,120 +906,13 @@ static void draw_target(surface_t *s, rect_t p) {
         char l2[120];
         if (en) l2[0] = 0;
         else snprintf(l2, sizeof l2, "%s", tr(install_reason_str(r->ok ? IR_NOT_DEDICATED : r->ir)));
-        disk_tile(s, rr, r->disk, l2, en ? T.text3 : RGB(206, 110, 60), sel_disk == k, en);
+        disk_tile(s, rr, r, l2, en ? T.text3 : RGB(206, 110, 60), sel_disk == k, en);
         if (focus_id == ID_ROW + k) gfx_round_rect_stroke(s, rr.x - 2, rr.y - 2, rr.w + 4, rr.h + 4, 16, 2.5f, WITH_ALPHA(T.accent, 190));
     }
     if (tile_scroll > 0) glyph_chevron_left(s, p.x + 18, y0 + th / 2 - 8, 16, T.text3);
     if (tile_scroll + shown < ndrow) glyph_chevron_right(s, p.x + p.w - 34, y0 + th / 2 - 8, 16, T.text3);
-    if (sel_disk >= 0) {
-        const char *sm = rows[drow[sel_disk]].s;
-        text_draw_center(s, font_get(FONT_REGULAR), 12, rect_make(p.x + 30, y0 + th + 6, p.w - 60, 18), T.text2, sm);
-    }
-    footer(s, p, true, tr(S_CONTINUE), disk_eligible(sel_disk), NULL);
-}
-
-/* − valor + (tamanho da partição do mOS) */
-static void draw_size(surface_t *s, rect_t p, int y, const char *label) {
-    int x = p.x + 28, w = p.w - 56;
-    char v[40], a[32], b[32], line[200];
-    text_draw(s, font_get(FONT_MEDIUM), 12.5f, x, y, T.text2, label);
-    draw_button(s, ID_MINUS, rect_make(x, y + 12, 44, 34), "−", false, size_sel > size_min);
-    fmt_size(size_sel, v, sizeof v);
-    text_draw_center(s, font_get(FONT_BOLD), 18, rect_make(x + 52, y + 12, 160, 34), T.text, v);
-    draw_button(s, ID_PLUS, rect_make(x + 220, y + 12, 44, 34), "+", false, size_sel < size_max);
-    trow_t *r = &rows[sel_row];
-    u64 rest = r->part < 0 ? size_max - size_sel : disk_usable(r->disk) - size_sel;
-    fmt_size(rest, a, sizeof a);
-    fmt_size(size_min, b, sizeof b);
-    snprintf(line, sizeof line, "%s %s   ·   %s %s", r->part < 0 ? tr(S_LAYOUT_LEFT) : tr(S_LAYOUT_DATA), rest ? a : "—", tr(S_LAYOUT_RANGE), b);
-    text_draw_ellipsis(s, font_get(FONT_REGULAR), 12.5f, x + 284, y + 34, w - 284, T.text2, line);
-    para(s, rect_make(x, y + 56, w, 20), tr(S_LAYOUT_KEYS), 11.5f, T.text3);
-}
-
-static void draw_layout(surface_t *s, rect_t p) {
-    int d = rows[drow[sel_disk]].disk;
-    char t[200];
-    snprintf(t, sizeof t, "%s (%s) — %s", storage_disk_desc(d), storage_disk_name(d), tr(S_LAYOUT_SUB));
-    screen_title(s, p, tr(S_LAYOUT_TITLE), t);
-    int y0 = p.y + 112, rh = 54, shown = MIN(nopt, 5);
-    if (focus_id == 0) focus_id = ID_ROW + MAX(sel_opt, 0);
-    for (int k = 0; k < shown; k++)
-        draw_row(s, ID_ROW + k, rect_make(p.x + 28, y0 + k * (rh + 6), p.w - 56, rh), opts[k].t, opts[k].s, sel_opt == k, opts[k].ok);
-    if (sel_opt >= 0 && (opts[sel_opt].kind == OP_SPLIT || opts[sel_opt].kind == OP_GAP))
-        draw_size(s, p, y0 + shown * (rh + 6) + 14, tr(S_LAYOUT_SIZE));
-    footer(s, p, true, tr(S_CONTINUE), sel_opt >= 0 && opts[sel_opt].ok, NULL);
-}
-
-static void draw_format(surface_t *s, rect_t p) {
-    screen_title(s, p, tr(S_FMT_TITLE), tr(S_FMT_SUB));
-    if (focus_id == 0) focus_id = ID_ROW + (zero_sel ? 1 : 0);
-    draw_row(s, ID_ROW + 0, rect_make(p.x + 28, p.y + 118, p.w - 56, 64), tr(S_FMT_QUICK), tr(S_FMT_QUICK_SUB), !zero_sel, true);
-    draw_row(s, ID_ROW + 1, rect_make(p.x + 28, p.y + 190, p.w - 56, 64), tr(S_FMT_FULL), tr(S_FMT_FULL_SUB), zero_sel, true);
-    if (zero_sel) {
-        char t[200], sz[32];
-        install_plan_t pl;
-        current_plan(&pl);
-        u64 n = pl.mode == INST_DISK ? storage_disk(pl.disk)->size : pl.mode == INST_NEWPART ? size_sel : 0;
-        if (pl.mode == INST_PART && tabs[pl.disk])
-            for (int i = 0; i < tabs[pl.disk]->n; i++) if (tabs[pl.disk]->p[i].number == pl.part_number) n = (tabs[pl.disk]->p[i].last - tabs[pl.disk]->p[i].first + 1) * 512;
-        fmt_size(n, sz, sizeof sz);
-        snprintf(t, sizeof t, "%s (%s).", pl.mode == INST_DISK ? tr(S_FMT_WHOLE) : tr(S_FMT_PART), sz);
-        para(s, rect_make(p.x + 28, p.y + 268, p.w - 56, 40), t, 13, RGB(220, 120, 0));
-    }
-    footer(s, p, true, tr(S_CONTINUE), true, NULL);
-}
-
-static void draw_review(surface_t *s, rect_t p) {
-    trow_t *r = &rows[sel_row];
-    blkdev_t *bd = storage_disk(r->disk);
-    char sz[32], t[1400];
-    fmt_size(bd->size, sz, sizeof sz);
-    screen_title(s, p, sel_mode_inst == INST_DISK ? tr(S_REV_TITLE_DISK) : sel_mode_inst == INST_NEWPART ? tr(S_REV_TITLE_NEW) : tr(S_REV_TITLE_PART), NULL);
-    gfx_round_rect(s, p.x + 28, p.y + 92, p.w - 56, 200, 12, T.dark ? RGBA(255, 80, 60, 30) : RGBA(255, 80, 60, 20));
-    gfx_round_rect_stroke(s, p.x + 28, p.y + 92, p.w - 56, 200, 12, 1, RGBA(230, 80, 60, 70));
-    ptable_t *tb = tabs[r->disk];
-    int o = 0;
-    if (sel_mode_inst == INST_DISK) {
-        o += snprintf(t + o, sizeof t - o, "%s \"%s\" (%s, %s).\n%s\n", tr(S_REV_ERASE_DISK), storage_disk_desc(r->disk), storage_disk_name(r->disk), sz, tr(S_REV_ERASE_LIST));
-        for (int i = 0; tb && i < tb->n && i < 3; i++)
-            o += snprintf(t + o, sizeof t - o, " • %s %d: %s, %s\n", tr(S_PARTITION), tb->p[i].number, part_type_name(&tb->p[i]), part_fs_name(tb->p[i].fs));
-        if (tb && tb->n > 3) o += snprintf(t + o, sizeof t - o, " • … +%d\n", tb->n - 3);
-        if (!tb || !tb->n) o += snprintf(t + o, sizeof t - o, " • %s\n", tr(S_REV_NOPARTS));
-        if (lay_split) {
-            char a[32], b[32];
-            fmt_size(size_sel, a, sizeof a);
-            fmt_size(disk_usable(r->disk) - size_sel, b, sizeof b);
-            o += snprintf(t + o, sizeof t - o, "%s %s %s %s.\n", tr(S_REV_LAYOUT_SPLIT), a, tr(S_REV_LAYOUT_DATA), b);
-        }
-        o += snprintf(t + o, sizeof t - o, "%s", lay_split ? tr(S_REV_META_SPLIT) : tr(S_REV_META_DISK));
-    } else if (sel_mode_inst == INST_NEWPART) {
-        char a[32];
-        fmt_size(size_sel, a, sizeof a);
-        o += snprintf(t + o, sizeof t - o, "%s %s %s \"%s\" (%s).\n", tr(S_REV_NEW1), a, tr(S_REV_NEW2), storage_disk_desc(r->disk), storage_disk_name(r->disk));
-        o += snprintf(t + o, sizeof t - o, "%s %d %s\n", tr(S_REV_KEEP1), tb ? tb->n : 0, tr(S_REV_KEEP2));
-        o += snprintf(t + o, sizeof t - o, "%s", tr(S_REV_META_NEW));
-    } else {
-        const part_t *pp = NULL;
-        for (int i = 0; tb && i < tb->n; i++) if (tb->p[i].number == r->part) pp = &tb->p[i];
-        char ps[32];
-        fmt_size(pp ? (pp->last - pp->first + 1) * 512 : 0, ps, sizeof ps);
-        o += snprintf(t + o, sizeof t - o, "%s %d (%s, %s) %s \"%s\".\n", tr(S_REV_ERASE_PART), r->part, ps, pp ? part_fs_name(pp->fs) : "?", tr(S_REV_ON), storage_disk_name(r->disk));
-        o += snprintf(t + o, sizeof t - o, "%s %d %s\n", tr(S_REV_KEEP1), tb ? tb->n - 1 : 0, tr(S_REV_KEEP2));
-        o += snprintf(t + o, sizeof t - o, "%s", tr(S_REV_META_PART));
-    }
-    o += snprintf(t + o, sizeof t - o, "\n%s", zero_sel ? tr(S_REV_FMT_FULL) : tr(S_REV_FMT_QUICK));
-    if (!rng_ok()) o += snprintf(t + o, sizeof t - o, "\n%s", tr(S_RNG_REVIEW));
-    para(s, rect_make(p.x + 44, p.y + 102, p.w - 88, 186), t, 12.5f, T.text);
-    char phrase[40];
-    install_plan_t pl;
-    current_plan(&pl);
-    install_confirm_phrase(&pl, phrase, sizeof phrase);
-    char lab[160];
-    snprintf(lab, sizeof lab, "%s \"%s\"", tr(S_REV_TYPE), phrase);
-    if (focus_id == 0) focus_id = ID_FTYPED;
-    draw_field(s, ID_FTYPED, rect_make(p.x + 28, p.y + 322, p.w - 56, 34), lab, f_typed, false, phrase);
-    if (msg[0]) para(s, rect_make(p.x + 28, p.y + 364, p.w - 56, 30), msg, 13, RGB(220, 70, 60));
-    footer(s, p, true, tr(S_REV_BTN), !strcmp(f_typed, phrase), NULL);
+    if (ndrow) text_draw_center(s, font_get(FONT_REGULAR), 12, rect_make(p.x + 30, y0 + th + 8, p.w - 60, 18), T.text2, tr(S_INST_ERASE_HINT));
+    footer(s, p, true, tr(S_CONTINUE), disk_eligible(sel_disk), tr(S_INST_DISKUTIL));
 }
 
 /* tempo restante estimado pela fração já feita (fases de cópia e verificação têm pesos diferentes: é uma estimativa) */
@@ -1119,8 +929,11 @@ static void remaining_text(char *o, usize n, int pct) {
 /* disco do destino: ícone e nome, centrado (progresso e conclusão) */
 static void target_disk(surface_t *s, rect_t p, int y, int d) {
     int cx = p.x + p.w / 2;
+    char vn[64];
+    if (sel_row >= 0 && sel_row < nrows) vol_label(&rows[sel_row], vn, sizeof vn);
+    else snprintf(vn, sizeof vn, "%s", storage_disk_desc(d));
     icon_disk(s, cx - 38, y, 76);
-    text_draw_center(s, font_get(FONT_REGULAR), 15, rect_make(p.x, y + 82, p.w, 22), T.text, storage_disk_desc(d));
+    text_draw_center(s, font_get(FONT_REGULAR), 15, rect_make(p.x, y + 82, p.w, 22), T.text, vn);
 }
 
 static void draw_run(surface_t *s, rect_t p) {
@@ -1129,7 +942,9 @@ static void draw_run(surface_t *s, rect_t p) {
     emblem(s, cx, p.y + 92, 80);
     text_draw_center(s, font_get(FONT_BOLD), 30, rect_make(p.x, p.y + 184, p.w, 40), T.text, prod_title());
     char t[200];
-    snprintf(t, sizeof t, "%s \xE2\x80\x9C%s\xE2\x80\x9D.", tr(S_INST_RUNNING), storage_disk_desc(st->disk));
+    char vn[64];
+    if (sel_row >= 0 && sel_row < nrows) vol_label(&rows[sel_row], vn, sizeof vn); else snprintf(vn, sizeof vn, "%s", storage_disk_desc(st->disk));
+    snprintf(t, sizeof t, "%s \xE2\x80\x9C%s\xE2\x80\x9D.", tr(S_INST_RUNNING), vn);
     para_center(s, rect_make(p.x + 40, p.y + 232, p.w - 80, 40), t, 14.5f, T.text);
     target_disk(s, p, p.y + 270, st->disk);
     int bw = MIN(420, p.w - 120), bx = cx - bw / 2, by = p.y + 400;
@@ -1221,9 +1036,6 @@ void setup_draw(surface_t *s) {
         rect_t p = draw_inst_window(s, W, H);
         switch (step) {
         case SC_TARGET: draw_target(s, p); break;
-        case SC_LAYOUT: draw_layout(s, p); break;
-        case SC_FORMAT: draw_format(s, p); break;
-        case SC_REVIEW: draw_review(s, p); break;
         case SC_RUN: draw_run(s, p); break;
         case SC_DONE: draw_done(s, p); break;
         case SC_FAIL: draw_fail(s, p); break;
@@ -1246,6 +1058,19 @@ void setup_draw(surface_t *s) {
         case SC_WELCOME: draw_welcome(s); break;
         }
         text_draw_center(s, font_get(FONT_SEMIBOLD), 12.5f, rect_make(0, card_r.y + card_r.h + 22, W, 18), RGBA(255, 255, 255, 230), tr(S_HINT_KEYS));
+    }
+    /* Utilitário de Disco aberto daqui: a janela dele (do window server) é desenhada sobre a tela do instalador, sem o
+     * desktop atrás; ao fechar, a lista de volumes é relida */
+    if (util_open) {
+        window_t *uw = disco_window();
+        if (!uw) { util_open = false; target_scan(); focus_id = 0; }
+        else if (uw->visible && uw->surf) {
+            rect_t dr = display_rect(0);
+            int x = uw->x - dr.x, y = uw->y - dr.y;
+            gfx_fill(s, 0, 0, W, H, RGBA(0, 0, 0, 60));
+            gfx_shadow(s, x, y, uw->w, uw->h, 12, 40, T.dark ? 170 : 110, 16);
+            gfx_blend(s, uw->surf, x, y, 255);
+        }
     }
     /* origem do sistema (transparência sobre o que o assistente sabe), discreta no pé da tela */
     const origin_t *o = origin_get();
@@ -1270,8 +1095,7 @@ static void activate(int id) {
     if (id == ID_BACK) { go_back(); return; }
     if (id == ID_NEXT) { go_next(); return; }
     if (id == ID_CHECK) { consent_check = !consent_check; return; }
-    if (id == ID_MINUS) { size_adjust(-1); return; }
-    if (id == ID_PLUS) { size_adjust(1); return; }
+    if (id == ID_EXTRA && step == SC_TARGET) { util_open = true; disco_open_installer(); return; }
     if (id == ID_EXTRA && step == SC_DONE) { done_hold = true; to_step(SC_MODE); return; }
     if (id >= ID_AV && id < ID_AV + ACCOUNT_PHOTOS) { sel_av = id - ID_AV; return; }
     if (id >= ID_ROW) {
@@ -1282,8 +1106,6 @@ static void activate(int id) {
         case SC_KBD: sel_kbd = i; apply_kbd(); break;
         case SC_MODE: { int why; if (mode_enabled(i, &why)) sel_mode = i; break; }
         case SC_TARGET: if (disk_eligible(i)) sel_disk = i; break;
-        case SC_LAYOUT: opt_choose(i); break;
-        case SC_FORMAT: zero_sel = i == 1; break;
         }
     }
 }
@@ -1325,10 +1147,6 @@ static void move_selection(int dir) {
         int why, n = sel_mode;
         for (int k = 0; k < 3; k++) { n = CLAMP(n + dir, 0, 2); if (mode_enabled(n, &why)) { sel_mode = n; break; } }
         focus_id = ID_ROW + sel_mode;
-    } else if (step == SC_LAYOUT) {
-        int n = focus_id >= ID_ROW ? focus_id - ID_ROW : sel_opt;
-        for (int k = 0; k < nopt; k++) { n += dir; if (n < 0 || n >= MIN(nopt, 5)) break; if (opts[n].ok) { opt_choose(n); focus_id = ID_ROW + n; break; } }
-    } else if (step == SC_FORMAT) { zero_sel = dir > 0; focus_id = ID_ROW + (zero_sel ? 1 : 0);
     } else if (step == SC_TARGET) {
         int n = focus_id >= ID_ROW ? focus_id - ID_ROW : sel_disk >= 0 ? sel_disk : (dir > 0 ? -1 : ndrow);
         for (int k = 0; k < ndrow; k++) { n += dir; if (n < 0 || n >= ndrow) break; if (disk_eligible(n)) { sel_disk = n; focus_id = ID_ROW + n; break; } }
@@ -1337,6 +1155,19 @@ static void move_selection(int dir) {
 
 bool setup_handle_event(input_event_t *e) {
     if (!active) return false;
+    if (util_open && disco_window()) {
+        /* o Utilitário de Disco recebe o teclado e o mouse sobre a janela dele (ou num arrasto que começou nela) */
+        static bool drag;
+        window_t *uw = disco_window();
+        if (e->type != EV_MOUSE) return false;
+        rect_t dr = display_rect(0);
+        bool in = rect_contains(rect_make(uw->x - dr.x, uw->y - dr.y, uw->w, uw->h), e->dx, e->dy);
+        if ((e->buttons & 1) && in) drag = true;
+        bool pass = in || drag;
+        if (!(e->buttons & 1)) drag = false;
+        wm_damage_all();
+        return !pass;
+    }
     if (e->type == EV_KEY_DOWN) {
         crypto_rng_add_entropy(&e->key, sizeof e->key);          /* temporização das teclas alimenta o RNG (a senha é digitada aqui) */
         int cap = 0;
@@ -1383,12 +1214,11 @@ bool setup_handle_event(input_event_t *e) {
             if (focus_id == ID_FUSER) user_edited = true;
             else if (focus_id == ID_FNAME) user_from_name();
         }
-        else if ((e->key == KEY_LEFT || e->key == KEY_RIGHT) && (focus_id == ID_MINUS || focus_id == ID_PLUS)) size_adjust(e->key == KEY_RIGHT ? 1 : -1);
         else if (e->key == KEY_UP || e->key == KEY_LEFT) { if (focus_id >= ID_ROW) move_selection(-1); else move_focus(-1); }
         else if (e->key == KEY_DOWN || e->key == KEY_RIGHT) { if (focus_id >= ID_ROW) move_selection(1); else move_focus(1); }
         else if (e->key == KEY_ENTER || e->key == ' ') {
             if (focus_id >= ID_ROW || focus_id == ID_CHECK) { activate(focus_id); if (e->key == KEY_ENTER && focus_id >= ID_ROW) go_next(); }
-            else if (focus_id == ID_BACK || focus_id == ID_NEXT || focus_id == ID_EXTRA || focus_id == ID_MINUS || focus_id == ID_PLUS || (focus_id >= ID_AV && focus_id < ID_AV + ACCOUNT_PHOTOS)) activate(focus_id);
+            else if (focus_id == ID_BACK || focus_id == ID_NEXT || focus_id == ID_EXTRA || (focus_id >= ID_AV && focus_id < ID_AV + ACCOUNT_PHOTOS)) activate(focus_id);
             else go_next();
         }
         wm_damage_all();
@@ -1426,6 +1256,7 @@ void setup_tick(void) {
         wm_damage_all();
         return;
     }
+    if (util_open && !disco_window()) { util_open = false; target_scan(); focus_id = 0; wm_damage_all(); }
     if (step == SC_DONE && flow != FL_INSTALLER && !done_hold && timer_ticks() - done_at >= DONE_AUTO_MS) { done_hold = true; desktop_request_restart(); }
     if (step == SC_USER && creating) { do_create_user(); wm_damage_all(); return; }
     u64 now = timer_ticks();

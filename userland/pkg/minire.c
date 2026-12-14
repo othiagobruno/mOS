@@ -8,8 +8,9 @@
  * Fora: lookbehind, classes Unicode (\p{...}) e o modo u de verdade: o casamento é por byte, então '.' casa
  * um byte de um caractere UTF-8 de vários bytes.
  *
- * Casamento por retrocesso com continuações. Há limite de passos: um padrão catastrófico dá "não casou"
- * em vez de travar o installer.
+ * Casamento por retrocesso com continuações. Há limite de passos e de profundidade (cerca de um nível por
+ * byte casado dentro de um laço): passando dele, re_exec devolve 0 com M->over, e o minijs lança RangeError
+ * em vez de travar o installer ou responder errado.
  * Incluído por minijs.c; a memória vem de uma função de alocação do chamador (a arena do interpretador).
  */
 #ifndef MINIRE_C
@@ -19,6 +20,7 @@
 enum { RE_CHAR, RE_ANY, RE_CLASS, RE_BOL, RE_EOL, RE_WORDB, RE_NWORDB, RE_GROUP, RE_ALT, RE_REP, RE_BACKREF, RE_LOOK };
 #define RE_MAXGRP 32
 #define RE_MAXSTEPS 4000000
+#define RE_MAXDEPTH 6000                        /* recursão: ~1 nível por byte casado num laço; texto de pacote é curto */
 
 typedef struct rn {
     int op;
@@ -45,6 +47,7 @@ typedef struct {
     int cap[RE_MAXGRP][2];
     int end;
     long steps; int depth;
+    int over;                                   /* passou do limite de passos ou de profundidade: o resultado é "não casou" */
 } rm_t;
 
 typedef void *(*re_alloc_fn)(void *ud, size_t n);
@@ -292,6 +295,7 @@ static re_t *re_compile(const char *pat, const char *flags, re_alloc_fn al, void
 /* ------------------------------------------------------------------ casamento */
 typedef struct rc { int kind; rn *n; struct rc *up; int count, start; } rc;   /* 0 seguir n; 1 fim do grupo n; 2 volta da repetição; 3 fim do lookahead */
 static int rm_node(rm_t *M, rn *n, int i, rc *k);
+static int rm_look(rm_t *M, rn *n, int i, rc *k);
 static int rm_cont(rm_t *M, int i, rc *k) {
     if (!k) { M->end = i; return 1; }
     switch (k->kind) {
@@ -333,8 +337,20 @@ static int rm_class(const re_t *R, const rn *x, int c) {
     }
     return x->neg ? !hit : hit;
 }
+/* (?=...) e (?!...): fora do rm_node para o quadro dele ficar pequeno (a recursão vai a um quadro por byte) */
+static int rm_look(rm_t *M, rn *n, int i, rc *k) {
+    int save[RE_MAXGRP][2], end = M->end, r = 0;
+    memcpy(save, M->cap, sizeof save);
+    rc nk = {3, 0, 0, 0, 0};
+    int hit = rm_node(M, n->body, i, &nk);
+    M->end = end;
+    if (!n->c) memcpy(M->cap, save, sizeof save);
+    if (hit == n->c) r = rm_node(M, n->next, i, k);
+    if (!r) memcpy(M->cap, save, sizeof save);
+    return r;
+}
 static int rm_node(rm_t *M, rn *n, int i, rc *k) {
-    if (++M->steps > RE_MAXSTEPS || M->depth > 50000) return 0;
+    if (++M->steps > RE_MAXSTEPS || M->depth > RE_MAXDEPTH) { M->over = 1; return 0; }
     if (!n) return rm_cont(M, i, k);
     const re_t *R = M->R;
     M->depth++;
@@ -391,17 +407,7 @@ static int rm_node(rm_t *M, rn *n, int i, rc *k) {
         if (ok) r = rm_node(M, n->next, i + l, k);
         break;
     }
-    case RE_LOOK: {
-        int save[RE_MAXGRP][2], end = M->end;
-        memcpy(save, M->cap, sizeof save);
-        rc nk = {3, 0, 0, 0, 0};
-        int hit = rm_node(M, n->body, i, &nk);
-        M->end = end;
-        if (!n->c) memcpy(M->cap, save, sizeof save);
-        if (hit == n->c) r = rm_node(M, n->next, i, k);
-        if (!r) memcpy(M->cap, save, sizeof save);
-        break;
-    }
+    case RE_LOOK: r = rm_look(M, n, i, k); break;
     }
     M->depth--;
     return r;
@@ -415,7 +421,7 @@ static int re_exec(const re_t *R, const char *s, int n, int from, rm_t *M) {
         for (int g = 0; g < RE_MAXGRP; g++) M->cap[g][0] = M->cap[g][1] = -1;
         M->depth = 0;
         if (rm_node(M, R->root, st, 0)) { M->cap[0][0] = st; M->cap[0][1] = M->end; return 1; }
-        if (R->sticky || M->steps > RE_MAXSTEPS) break;
+        if (R->sticky || M->over) break;
     }
     return 0;
 }

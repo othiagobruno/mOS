@@ -311,8 +311,8 @@ extension NSObject {
             let obj = object
             let kp = keyPath
             let wantPrior = options.contains(.prior)
-            let observer = _MOSKVOHelper { [weak sub] change in
-                let prior = (change?.object(forKey: _mosNSString("notificationIsPrior")) as? NSNumber)?.boolValue ?? false
+            let observer = _MOSKVOHelper { [weak sub] _, change in
+                let prior = (_MOSKVOChange.entry(change, "notificationIsPrior") as? NSNumber)?.boolValue ?? false
                 if prior && !wantPrior { return }
                 sub?.send(obj[keyPath: kp])
             }

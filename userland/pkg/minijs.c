@@ -1683,6 +1683,11 @@ static jv m_arr_splice(js *J, jv self, jv *a, int n) {
 
 /* ======================================================================== RegExp */
 static void *jre_alloc(void *ud, size_t n) { return ja((js *)ud, n); }
+static int jre_run(js *J, const re_t *R, const char *s, int n, int from, rm_t *M) {
+    int r = re_exec(R, s, n, from, M);
+    if (M->over) jthrow(J, "RangeError: a regex passou do limite de passos ou de profundidade");
+    return r && !M->over;
+}
 static int is_regex(jv v) { return v.t == JO && v.o->kind == JK_REGEX; }
 static jv jre_new(js *J, const char *src, const char *flags, int literal) {
     const char *err = 0;
@@ -1731,7 +1736,7 @@ static jv jre_exec(js *J, jo *ro, const char *s, rm_t *M, int *hit) {
         from = isnan(li) || li < 0 ? 0 : (int)li;
         if (from > len) { jset(J, ro, "lastIndex", jnum(0)); return jnull(); }
     }
-    if (!re_exec(R, s, len, from, M)) { if (gl) jset(J, ro, "lastIndex", jnum(0)); return jnull(); }
+    if (!jre_run(J, R, s, len, from, M)) { if (gl) jset(J, ro, "lastIndex", jnum(0)); return jnull(); }
     if (gl) jset(J, ro, "lastIndex", jnum(M->cap[0][1]));
     *hit = 1;
     return jre_result(J, R, s, M);
@@ -1757,7 +1762,7 @@ static jv m_str_match(js *J, jv self, jv *a, int n) {
     if (!R->global) return jre_exec(J, re.o, s, &M, &hit);
     jo *r = jnewarr(J);
     int len = (int)strlen(s), from = 0;
-    while (from <= len && re_exec(R, s, len, from, &M)) {
+    while (from <= len && jre_run(J, R, s, len, from, &M)) {
         int a0 = M.cap[0][0], b0 = M.cap[0][1];
         jarr_push(J, r, jsv(jstrn(J, s + a0, (size_t)(b0 - a0))));
         from = b0 > a0 ? b0 : b0 + 1;
@@ -1770,7 +1775,7 @@ static jv m_str_search(js *J, jv self, jv *a, int n) {
     jv re = jre_from(J, n ? a[0] : jundef());
     if (!LIVE) return jundef();
     rm_t M;
-    return jnum(re_exec(re.o->ud, s, (int)strlen(s), 0, &M) ? M.cap[0][0] : -1);
+    return jnum(jre_run(J, re.o->ud, s, (int)strlen(s), 0, &M) ? M.cap[0][0] : -1);
 }
 /* texto de troca do replace: $$ $& $` $' $n $nn $<nome> */
 typedef struct { char *b; size_t n, cap; js *J; } jbuf;
@@ -1838,7 +1843,7 @@ static jv str_replace_impl(js *J, jv self, jv *a, int n, int all) {
         if (all && !R->global) { jthrow(J, "TypeError: replaceAll com regex sem a flag g"); return jundef(); }
         int from = R->global ? 0 : (R->sticky ? (int)jtonum(J, getprop(J, pat, "lastIndex")) : 0), last = 0;
         rm_t M;
-        while (from <= len && re_exec(R, s, len, from, &M)) {
+        while (from <= len && jre_run(J, R, s, len, from, &M)) {
             int ms = M.cap[0][0], me = M.cap[0][1];
             jb_add(&B, s + last, (size_t)(ms - last));
             jre_replace_one(J, &B, rep, s, ms, me, R, &M);
@@ -1887,10 +1892,10 @@ static jv m_str_split_re(js *J, jv self, jv *a, int n) {
     if (!lim) return jobjv(r);
     int len = (int)strlen(s);
     rm_t M;
-    if (!len) { if (!re_exec(&base, s, 0, 0, &M)) jarr_push(J, r, jsv("")); return jobjv(r); }
+    if (!len) { if (!jre_run(J, &base, s, 0, 0, &M)) jarr_push(J, r, jsv("")); return jobjv(r); }
     int p = 0, q = 0;
     while (q < len) {
-        if (!re_exec(&base, s, len, q, &M)) { q++; continue; }
+        if (!jre_run(J, &base, s, len, q, &M)) { if (!LIVE) return jundef(); q++; continue; }
         int e = M.cap[0][1];
         if (e == p) { q++; continue; }
         jarr_push(J, r, jsv(jstrn(J, s + p, (size_t)(q - p))));

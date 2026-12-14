@@ -24,7 +24,9 @@ static long mb_pull(wchar_t_ *out, const unsigned char *s, size_t n, cx_mbstate_
     size_t i = 0;
     if (st->need == 0) {                             /* começo de um caractere */
         unsigned c = s[0];
-        int len = c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c & 0xF8) == 0xF0 ? 4 : 0;
+        /* como o macOS (e a tabela de bem-formado do Unicode): C0, C1 e F5..FF nunca começam caractere, e o erro sai
+         * já no primeiro byte, sem esperar a continuação (antes F5..F7 davam -2 e o fgetwc ia até o fim do arquivo) */
+        int len = c < 0x80 ? 1 : (c >= 0xC2 && c <= 0xDF) ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c >= 0xF0 && c <= 0xF4) ? 4 : 0;
         if (!len) { cx_errno = CX_EILSEQ; return -1; }
         if (len == 1) { if (out) *out = (wchar_t_)c; return c ? 1 : 0; }
         st->len = len; st->need = len - 1; st->acc = c & (0x7Fu >> len);
@@ -33,6 +35,13 @@ static long mb_pull(wchar_t_ *out, const unsigned char *s, size_t n, cx_mbstate_
     while (st->need && i < n) {
         unsigned b = s[i];
         if ((b & 0xC0) != 0x80) { st->need = 0; cx_errno = CX_EILSEQ; return -1; }
+        if (st->need == st->len - 1) {               /* segundo byte: recusa já a longa demais, o substituto e > U+10FFFF */
+            unsigned lead = st->acc;                 /* bits do primeiro byte */
+            if ((st->len == 3 && lead == 0x0 && b < 0xA0) || (st->len == 3 && lead == 0xD && b > 0x9F) ||
+                (st->len == 4 && lead == 0x0 && b < 0x90) || (st->len == 4 && lead == 0x4 && b > 0x8F)) {
+                st->need = 0; cx_errno = CX_EILSEQ; return -1;
+            }
+        }
         st->acc = st->acc << 6 | (b & 0x3F);
         st->need--; i++;
     }

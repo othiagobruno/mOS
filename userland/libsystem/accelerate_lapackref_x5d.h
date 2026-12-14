@@ -587,3 +587,330 @@ static long x5_dtgex2(int wq_, int wz, long n, cd *A, long lda, cd *B, long ldb,
 #undef LI_
 #undef IR_
 }
+/* (wantq, wantz, n, a, lda, b, ldb, q, ldq, z, ldz, j1, n1, n2, work, lwork, info) real;
+ * (wantq, wantz, n, a, lda, b, ldb, q, ldq, z, ldz, j1, info) complexo */
+static void g_tgex2(int k, int w, void **a) {
+    int c = KCPLX(k);
+    INF(c ? 12 : 16);
+    int wq_ = ig(VI(0), 0) != 0, wz = ig(VI(1), 0) != 0;
+    long n = NI(2), lda = NI(4), ldb = NI(6), ldq = NI(8), ldz = NI(10), j1 = NI(11), n1 = c ? 1 : NI(12), n2 = c ? 1 : NI(13);
+    if (n <= 1 || n1 <= 0 || n2 <= 0) return;
+    if (n1 > n || j1 + n1 > n || j1 < 1 || j1 + n1 + n2 - 1 > n) return;
+    if (!c) {
+        long m = n1 + n2, lmin = MAX(n * m, 2 * m * m);
+        if (NI(15) < lmin) { is(info, 0, -16); wq(k, a[14], (double)lmin); return; }
+    }
+    cd *A = ldm(k, a[3], lda, n, n), *B = ldm(k, a[5], ldb, n, n);
+    cd *Q = wq_ ? ldm(k, a[7], ldq, n, n) : 0, *Z = wz ? ldm(k, a[9], ldz, n, n) : 0;
+    if (A && B && (!wq_ || Q) && (!wz || Z)) {
+        long r = c ? x5_ztgex2(wq_, wz, n, A, n, B, n, Q, n, Z, n, j1, KFLT(k)) : x5_dtgex2(wq_, wz, n, A, n, B, n, Q, n, Z, n, j1, n1, n2, KFLT(k));
+        stm(k, a[3], lda, A, n, n); stm(k, a[5], ldb, B, n, n);
+        if (Q) stm(k, a[7], ldq, Q, n, n);
+        if (Z) stm(k, a[9], ldz, Z, n, n);
+        is(info, 0, r);
+    }
+    free(A); free(B); free(Q); free(Z);
+}
+
+/* ---------------------------------------------------------------- xTGEXC */
+static long x5_dtgexc(int wq_, int wz, long n, cd *A, cd *B, cd *Q, cd *Z, long *pifst, long *pilst, int flt) {
+#define A_(i, j) A[((i) - 1) + ((j) - 1) * n]
+#define EX(j, p1, p2) x5_dtgex2(wq_, wz, n, A, n, B, n, Q, n, Z, n, j, p1, p2, flt)
+#define TRY(e) do { if ((e) != 0) { *pilst = here; return 1; } } while (0)
+    long ifst = *pifst, ilst = *pilst, here, nbf, nbl, nbnext;
+    if (n <= 1) return 0;
+    if (ifst > 1 && !cz(A_(ifst, ifst - 1))) ifst--;
+    nbf = 1;
+    if (ifst < n && !cz(A_(ifst + 1, ifst))) nbf = 2;
+    if (ilst > 1 && !cz(A_(ilst, ilst - 1))) ilst--;
+    nbl = 1;
+    if (ilst < n && !cz(A_(ilst + 1, ilst))) nbl = 2;
+    *pifst = ifst;
+    *pilst = ilst;
+    if (ifst == ilst) return 0;
+    if (ifst < ilst) {
+        if (nbf == 2 && nbl == 1) ilst--;
+        if (nbf == 1 && nbl == 2) ilst++;
+        here = ifst;
+        do {
+            if (nbf == 1 || nbf == 2) {
+                nbnext = 1;
+                if (here + nbf + 1 <= n && !cz(A_(here + nbf + 1, here + nbf))) nbnext = 2;
+                TRY(EX(here, nbf, nbnext));
+                here += nbnext;
+                if (nbf == 2 && cz(A_(here + 1, here))) nbf = 3;
+            } else {
+                nbnext = 1;
+                if (here + 3 <= n && !cz(A_(here + 3, here + 2))) nbnext = 2;
+                TRY(EX(here + 1, 1, nbnext));
+                if (nbnext == 1) { TRY(EX(here, 1, 1)); here++; }
+                else {
+                    if (cz(A_(here + 2, here + 1))) nbnext = 1;
+                    if (nbnext == 2) { TRY(EX(here, 1, nbnext)); here += 2; }
+                    else { TRY(EX(here, 1, 1)); here++; TRY(EX(here, 1, 1)); here++; }
+                }
+            }
+        } while (here < ilst);
+    } else {
+        here = ifst;
+        do {
+            if (nbf == 1 || nbf == 2) {
+                nbnext = 1;
+                if (here >= 3 && !cz(A_(here - 1, here - 2))) nbnext = 2;
+                TRY(EX(here - nbnext, nbnext, nbf));
+                here -= nbnext;
+                if (nbf == 2 && cz(A_(here + 1, here))) nbf = 3;
+            } else {
+                nbnext = 1;
+                if (here >= 3 && !cz(A_(here - 1, here - 2))) nbnext = 2;
+                TRY(EX(here - nbnext, nbnext, 1));
+                if (nbnext == 1) { TRY(EX(here, nbnext, 1)); here--; }
+                else {
+                    if (cz(A_(here, here - 1))) nbnext = 1;
+                    if (nbnext == 2) { TRY(EX(here - 1, 2, 1)); here -= 2; }
+                    else { TRY(EX(here, 1, 1)); here--; TRY(EX(here, 1, 1)); here--; }
+                }
+            }
+        } while (here > ilst);
+    }
+    *pilst = here;
+    return 0;
+#undef TRY
+#undef EX
+#undef A_
+}
+static long x5_ztgexc(int wq_, int wz, long n, cd *A, cd *B, cd *Q, cd *Z, long ifst, long *pilst, int flt) {
+    long ilst = *pilst, here;
+    if (n <= 1 || ifst == ilst) return 0;
+    if (ifst < ilst) {
+        here = ifst;
+        do {
+            if (x5_ztgex2(wq_, wz, n, A, n, B, n, Q, n, Z, n, here, flt)) { *pilst = here; return 1; }
+            here++;
+        } while (here < ilst);
+        here--;
+    } else {
+        here = ifst - 1;
+        do {
+            if (x5_ztgex2(wq_, wz, n, A, n, B, n, Q, n, Z, n, here, flt)) { *pilst = here; return 1; }
+            here--;
+        } while (here >= ilst);
+        here++;
+    }
+    *pilst = here;
+    return 0;
+}
+/* (wantq, wantz, n, a, lda, b, ldb, q, ldq, z, ldz, ifst, ilst, [work, lwork,] info) */
+static void g_tgexc(int k, int w, void **a) {
+    int c = KCPLX(k);
+    INF(c ? 13 : 15);
+    int wq_ = ig(VI(0), 0) != 0, wz = ig(VI(1), 0) != 0;
+    long n = NI(2), lda = NI(4), ldb = NI(6), ldq = NI(8), ldz = NI(10), ifst = NI(11), ilst = NI(12);
+    CK(n < 0, "TGEXC", 3); CK(lda < MAX(1, n), "TGEXC", 5); CK(ldb < MAX(1, n), "TGEXC", 7);
+    CK(ldq < 1 || (wq_ && ldq < MAX(1, n)), "TGEXC", 9); CK(ldz < 1 || (wz && ldz < MAX(1, n)), "TGEXC", 11);
+    CK(ifst < 1 || ifst > n, "TGEXC", 12); CK(ilst < 1 || ilst > n, "TGEXC", 13);
+    if (!c) {
+        long lw = NI(14), lwmin = n <= 1 ? 1 : 4 * n + 16;
+        wq(k, a[13], (double)lwmin);
+        CK(lw < lwmin && lw != -1, "TGEXC", 15);
+        if (lw == -1) return;
+    }
+    if (n <= 1) return;
+    cd *A = ldm(k, a[3], lda, n, n), *B = ldm(k, a[5], ldb, n, n);
+    cd *Q = wq_ ? ldm(k, a[7], ldq, n, n) : 0, *Z = wz ? ldm(k, a[9], ldz, n, n) : 0;
+    if (A && B && (!wq_ || Q) && (!wz || Z)) {
+        long r = c ? x5_ztgexc(wq_, wz, n, A, B, Q, Z, ifst, &ilst, KFLT(k)) : x5_dtgexc(wq_, wz, n, A, B, Q, Z, &ifst, &ilst, KFLT(k));
+        stm(k, a[3], lda, A, n, n); stm(k, a[5], ldb, B, n, n);
+        if (Q) stm(k, a[7], ldq, Q, n, n);
+        if (Z) stm(k, a[9], ldz, Z, n, n);
+        if (!c) is(VI(11), 0, ifst);
+        is(VI(12), 0, ilst);
+        is(info, 0, r);
+        if (!c) wq(k, a[13], (double)(4 * n + 16));
+    }
+    free(A); free(B); free(Q); free(Z);
+}
+
+/* ---------------------------------------------------------------- xTGSEN */
+static long x5_tgsen_m(int cplx, const int *sel, long n, const cd *A) {
+    long m = 0;
+    int pair = 0;
+    for (long kk = 1; kk <= n; kk++) {
+        if (cplx) { if (sel[kk - 1]) m++; continue; }
+        if (pair) { pair = 0; continue; }
+        if (kk < n) {
+            if (cz(A[kk + (kk - 1) * n])) { if (sel[kk - 1]) m++; }
+            else { pair = 1; if (sel[kk - 1] || sel[kk]) m += 2; }
+        } else if (sel[n - 1]) m++;
+    }
+    return m;
+}
+/* autovalores do par na forma de Schur e normalização (rótulo 60/70 da referência) */
+static void x5_tgsen_eig(int cplx, int wq_, long n, cd *A, cd *B, cd *Q, cd *alpha, double *beta, int flt) {
+#define A_(i, j) A[((i) - 1) + ((j) - 1) * n]
+#define B_(i, j) B[((i) - 1) + ((j) - 1) * n]
+    if (cplx) {
+        double safmin = x5_safmin(flt);
+        for (long kk = 1; kk <= n; kk++) {
+            double ds = cab(B_(kk, kk));
+            if (ds > safmin) {
+                cd t1 = ccj(csc(1 / ds, B_(kk, kk))), t2 = csc(1 / ds, B_(kk, kk));
+                B_(kk, kk) = ds;
+                for (long j = kk + 1; j <= n; j++) B_(kk, j) = cmul(t1, B_(kk, j));
+                for (long j = kk; j <= n; j++) A_(kk, j) = cmul(t1, A_(kk, j));
+                if (wq_) for (long i = 0; i < n; i++) Q[i + (kk - 1) * n] = cmul(t2, Q[i + (kk - 1) * n]);
+            } else B_(kk, kk) = 0;
+            alpha[kk - 1] = A_(kk, kk);
+            beta[kk - 1] = CR(B_(kk, kk));
+        }
+        return;
+    }
+    double eps = x5_ulp(flt), smlnum = x5_safmin(flt) / eps;
+    int pair = 0;
+    for (long kk = 1; kk <= n; kk++) {
+        if (pair) { pair = 0; continue; }
+        if (kk < n && !cz(A_(kk + 1, kk))) pair = 1;
+        if (pair) {
+            double w1[4] = {CR(A_(kk, kk)), CR(A_(kk + 1, kk)), CR(A_(kk, kk + 1)), CR(A_(kk + 1, kk + 1))};
+            double w2[4] = {CR(B_(kk, kk)), CR(B_(kk + 1, kk)), CR(B_(kk, kk + 1)), CR(B_(kk + 1, kk + 1))}, ar1, ar2, ai;
+            x5_lag2(w1, 2, w2, 2, smlnum * eps, &beta[kk - 1], &beta[kk], &ar1, &ar2, &ai);
+            alpha[kk - 1] = CM(ar1, ai); alpha[kk] = CM(ar2, -ai);
+        } else {
+            if (signbit(CR(B_(kk, kk))))
+                for (long i = 1; i <= n; i++) {
+                    A_(kk, i) = -A_(kk, i); B_(kk, i) = -B_(kk, i);
+                    if (wq_) Q[(i - 1) + (kk - 1) * n] = -Q[(i - 1) + (kk - 1) * n];
+                }
+            alpha[kk - 1] = CM(CR(A_(kk, kk)), 0);
+            beta[kk - 1] = CR(B_(kk, kk));
+        }
+    }
+#undef A_
+#undef B_
+}
+/* A, B, Q, Z com ld n; devolve 0 ou 1 (troca recusada) */
+static long x5_tgsen(int cplx, int ijob, int wq_, int wz, const int *sel, long n, cd *A, cd *B, cd *Q, cd *Z, cd *alpha, double *beta,
+                     long *pm, double *pl, double *pr, double *dif, int flt) {
+    int wantp = ijob == 1 || ijob >= 4, wantd1 = ijob == 2 || ijob == 4, wantd2 = ijob == 3 || ijob == 5, wantd = wantd1 || wantd2;
+    long m = x5_tgsen_m(cplx, sel, n, A), info = 0;
+    *pm = m;
+    if (m == n || m == 0) {
+        if (wantp) { *pl = 1; *pr = 1; }
+        if (wantd) {
+            double s = 0, q = 1;
+            for (long j = 0; j < n; j++) { x5_lassq(n, &A[j * n], 1, cplx, &s, &q); x5_lassq(n, &B[j * n], 1, cplx, &s, &q); }
+            dif[0] = dif[1] = s * sqrt(q);
+        }
+        x5_tgsen_eig(cplx, wq_, n, A, B, Q, alpha, beta, flt);
+        return 0;
+    }
+    long ks = 0;
+    int pair = 0, rej = 0;
+    for (long kk = 1; kk <= n && !rej; kk++) {
+        if (cplx) {
+            if (!sel[kk - 1]) continue;
+            ks++;
+            if (kk != ks && x5_ztgexc(wq_, wz, n, A, B, Q, Z, kk, &ks, flt) > 0) rej = 1;
+            continue;
+        }
+        if (pair) { pair = 0; continue; }
+        int swap = sel[kk - 1];
+        if (kk < n && !cz(A[kk + (kk - 1) * n])) { pair = 1; swap = swap || sel[kk]; }
+        if (swap) {
+            ks++;
+            long kf = kk;
+            if (kk != ks && x5_dtgexc(wq_, wz, n, A, B, Q, Z, &kf, &ks, flt) > 0) rej = 1;
+            else if (pair) ks++;
+        }
+    }
+    if (rej) {
+        info = 1;
+        if (wantp) { *pl = 0; *pr = 0; }
+        if (wantd) { dif[0] = 0; dif[1] = 0; }
+        x5_tgsen_eig(cplx, wq_, n, A, B, Q, alpha, beta, flt);
+        return info;
+    }
+    long n1 = m, n2 = n - m, mn = n1 * n2;
+    cd *W = zal(2 * mn), *A22 = &A[n1 + n1 * n], *B22 = &B[n1 + n1 * n];
+    double dscale = 1, dtmp = 0;
+    if (W && wantp) {
+        for (long j = 0; j < n2; j++) for (long i = 0; i < n1; i++) { W[i + j * n1] = A[i + (n1 + j) * n]; W[mn + i + j * n1] = B[i + (n1 + j) * n]; }
+        x5_tgsyl(cplx, 0, 0, n1, n2, A, n, A22, n, W, n1, B, n, B22, n, W + mn, n1, &dscale, &dtmp, flt);
+        for (int t = 0; t < 2; t++) {
+            double rs = 0, ds = 1, p;
+            x5_lassq(mn, W + t * mn, 1, cplx, &rs, &ds);
+            p = rs * sqrt(ds);
+            p = p == 0 ? 1 : dscale / (sqrt(dscale * dscale / p + p) * sqrt(p));
+            if (t) *pr = p; else *pl = p;
+        }
+    }
+    if (W && wantd) {
+        if (wantd1) {
+            x5_tgsyl(cplx, 0, 3, n1, n2, A, n, A22, n, W, n1, B, n, B22, n, W + mn, n1, &dscale, &dif[0], flt);
+            x5_tgsyl(cplx, 0, 3, n2, n1, A22, n, A, n, W, n2, B22, n, B, n, W + mn, n2, &dscale, &dif[1], flt);
+        } else {
+            long mn2 = 2 * mn, *sg = lal(mn2), sv[3] = {0, 0, 0};
+            cd *v = zal(mn2);
+            int kase = 0;
+            double est = 0;
+            for (int t = 0; t < 2 && v && sg; t++) {
+                long p1 = t ? n2 : n1, p2 = t ? n1 : n2;
+                cd *Aa = t ? A22 : A, *Ab = t ? A : A22, *Ba = t ? B22 : B, *Bb = t ? B : B22;
+                est = 0; kase = 0;
+                for (int g = 0; g < 1000; g++) {
+                    lacn2_cd(cplx, mn2, v, W, sg, &est, &kase, sv);
+                    if (!kase) break;
+                    x5_tgsyl(cplx, kase != 1, 0, p1, p2, Aa, n, Ab, n, W, p1, Ba, n, Bb, n, W + mn, p1, &dscale, &dtmp, flt);
+                }
+                dif[t] = dscale / est;
+            }
+            free(v); free(sg);
+        }
+    }
+    free(W);
+    x5_tgsen_eig(cplx, wq_, n, A, B, Q, alpha, beta, flt);
+    return info;
+}
+/* real: (ijob, wantq, wantz, select, n, a, lda, b, ldb, alphar, alphai, beta, q, ldq, z, ldz, m, pl, pr, dif, work, lwork,
+ *        iwork, liwork, info); complexo: alpha, beta no lugar de alphar, alphai, beta */
+static void g_tgsen(int k, int w, void **a) {
+    int c = KCPLX(k), o = c;
+    INF(24 - o);
+    long ijob = NI(0), n = NI(4), lda = NI(6), ldb = NI(8), ldq = NI(13 - o), ldz = NI(15 - o), lw = NI(21 - o), liw = NI(23 - o);
+    int wq_ = ig(VI(1), 0) != 0, wz = ig(VI(2), 0) != 0, lq = lw == -1 || liw == -1;
+    CK(ijob < 0 || ijob > 5, "TGSEN", 1); CK(n < 0, "TGSEN", 5);
+    CK(lda < MAX(1, n), "TGSEN", 7); CK(ldb < MAX(1, n), "TGSEN", 9);
+    CK(ldq < 1 || (wq_ && ldq < n), "TGSEN", 14 - o); CK(ldz < 1 || (wz && ldz < n), "TGSEN", 16 - o);
+    int *sl = (int *)calloc((size_t)(n + 1), sizeof(int));
+    cd *A = ldm(k, a[5], lda, n, n), *B = ldm(k, a[7], ldb, n, n);
+    if (!sl || !A || !B) { free(sl); free(A); free(B); return; }
+    for (long i = 0; i < n; i++) sl[i] = ig(VI(3), i) != 0;
+    long m = (!lq || ijob != 0) ? x5_tgsen_m(c, sl, n, A) : 0, lwmin, liwmin, mm = m * (n - m);
+    if (c && (!lq || ijob != 0)) for (long i = 0; i < n; i++) { sel(k, a[9], i, A[i + i * n]); sel(k, a[10], i, B[i + i * n]); }
+    if (ijob == 1 || ijob == 2 || ijob == 4) { lwmin = c ? MAX(1, 2 * mm) : MAX(MAX(1, 4 * n + 16), 2 * mm); liwmin = MAX(1, n + (c ? 2 : 6)); }
+    else if (ijob == 3 || ijob == 5) { lwmin = c ? MAX(1, 4 * mm) : MAX(MAX(1, 4 * n + 16), 4 * mm); liwmin = MAX(MAX(1, 2 * mm), n + (c ? 2 : 6)); }
+    else { lwmin = c ? 1 : MAX(1, 4 * n + 16); liwmin = 1; }
+    is(VI(16 - o), 0, m);
+    wq(k, a[20 - o], (double)lwmin);
+    is(VI(22 - o), 0, liwmin);
+    if (lw < lwmin && !lq) { free(sl); free(A); free(B); XE("TGSEN", 22 - o); }
+    if (liw < liwmin && !lq) { free(sl); free(A); free(B); XE("TGSEN", 24 - o); }
+    if (lq) { free(sl); free(A); free(B); return; }
+    cd *Q = wq_ ? ldm(k, a[12 - o], ldq, n, n) : 0, *Z = wz ? ldm(k, a[14 - o], ldz, n, n) : 0, *al = zal(n);
+    double *be = ral(n), pl = 0, pr = 0, dif[2] = {0, 0};
+    if (al && be && (!wq_ || Q) && (!wz || Z)) {
+        long r = x5_tgsen(c, (int)ijob, wq_, wz, sl, n, A, B, Q, Z, al, be, &m, &pl, &pr, dif, KFLT(k));
+        stm(k, a[5], lda, A, n, n); stm(k, a[7], ldb, B, n, n);
+        if (Q) stm(k, a[12 - o], ldq, Q, n, n);
+        if (Z) stm(k, a[14 - o], ldz, Z, n, n);
+        if (c) { for (long i = 0; i < n; i++) { sel(k, a[9], i, al[i]); sel(k, a[10], i, be[i]); } }
+        else for (long i = 0; i < n; i++) { srl(k, a[9], i, CR(al[i])); srl(k, a[10], i, CI(al[i])); srl(k, a[11], i, be[i]); }
+        is(VI(16 - o), 0, m);
+        if (ijob == 1 || ijob >= 4) { srl(k, a[17 - o], 0, pl); srl(k, a[18 - o], 0, pr); }
+        if (ijob >= 2) { srl(k, a[19 - o], 0, dif[0]); srl(k, a[19 - o], 1, dif[1]); }
+        is(info, 0, r);
+        wq(k, a[20 - o], (double)lwmin);
+        is(VI(22 - o), 0, liwmin);
+    }
+    free(sl); free(A); free(B); free(Q); free(Z); free(al); free(be);
+}

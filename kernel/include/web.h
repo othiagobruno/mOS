@@ -79,6 +79,7 @@ typedef struct node {
     u8 svgdirty;           /* <svg> inline mudado pelo JS: re-serializar e redesenhar */
     int index;             /* ordem no documento */
     struct node *pse[2];   /* ::before e ::after: nós sintéticos (fora da árvore do DOM), refeitos a cada estilização */
+    u8 focus;              /* 1: o nó tem o foco (:focus); 2: ele ou um descendente tem (:focus-within) */
 } node_t;
 
 const char *node_attr(node_t *n, const char *name);

@@ -752,10 +752,10 @@ typedef NS_ENUM(NSUInteger, NSKeyValueChange) {
     NSKeyValueChangeReplacement = 4,
 };
 typedef NS_ENUM(NSUInteger, NSKeyValueSetMutationKind) {
-    NSKeyValueUnionSetMutation = 1,
-    NSKeyValueMinusSetMutation = 2,
-    NSKeyValueIntersectSetMutation = 3,
-    NSKeyValueSetSetMutation = 4,
+    NSKeyValueUnionSetMutation __attribute__((swift_name("union"))) = 1,
+    NSKeyValueMinusSetMutation __attribute__((swift_name("minus"))) = 2,
+    NSKeyValueIntersectSetMutation __attribute__((swift_name("intersect"))) = 3,
+    NSKeyValueSetSetMutation __attribute__((swift_name("set"))) = 4,
 };
 
 @interface NSIndexSet : NSObject <NSCopying, NSMutableCopying, NSSecureCoding>

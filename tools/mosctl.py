@@ -6,7 +6,8 @@ agente lê as janelas (id, app, título, quadro, foco), abre apps por nome, clic
 uma janela e espera uma janela aparecer. O guia está em docs/harness-ia.md.
 
   tools/mosctl.py preparar [--out build]           imagem de teste: build/harness/mOS.img (uma vez por build)
-  tools/mosctl.py boot [--nome N] [--janela]       sobe a VM em segundo plano e espera o canal responder
+  tools/mosctl.py snapshot [--sem-apps]            salva o desktop pronto (uma vez por imagem): boot em ~1 s
+  tools/mosctl.py boot [--nome N] [--janela] [--frio]   sobe a VM em segundo plano e espera o canal responder
   tools/mosctl.py janelas | apps | estado | ping   (qualquer comando do mOS passa direto; "ajuda" lista todos)
   tools/mosctl.py abrir Calculadora
   tools/mosctl.py esperar --app Calculadora [--titulo T] [--sumir] [--timeout 30]
@@ -17,7 +18,8 @@ uma janela e espera uma janela aparecer. O guia está em docs/harness-ia.md.
   tools/mosctl.py parar [--nome N]
 
 Cada VM tem nome (padrão "padrao", ou MOS_HARNESS_NOME) e pasta própria em build/harness/<nome>: sockets, pid, log serial
-e capturas. A imagem roda com -snapshot: nada grava nela, e várias VMs (de várias sessões) usam a mesma imagem.
+e capturas. Nada grava na imagem: sem snapshot a VM roda com -snapshot; com snapshot, cada boot grava num clone dos
+arquivos do snapshot na pasta da VM. Várias VMs (de várias sessões) usam a mesma imagem ao mesmo tempo.
 Saída: uma linha JSON por comando; código de saída 1 quando o mOS responde "ok": false ou o tempo acaba."""
 
 import argparse, json, os, re, signal, socket, struct, subprocess, sys, time, zlib
@@ -70,6 +72,7 @@ def preparar(out, dest):
     subprocess.run(["rm", "-rf", ovl])
     if r.returncode:
         die("preparar: mkimg falhou: " + r.stderr.strip()[-400:])
+    subprocess.run(["rm", "-rf", os.path.join(os.path.dirname(dest), "snapshot")])   # o snapshot era da imagem antiga
     print(json.dumps({"ok": True, "imagem": dest, "mib": mib}, ensure_ascii=False))
 
 
@@ -269,55 +272,184 @@ def ler_pid(d):
         return 0
 
 
-def boot(a):
-    d = run_dir(a.nome)
-    pid = ler_pid(d)
-    if pid and pid_vivo(pid):
-        die(f"boot: a VM '{a.nome}' já está de pé (pid {pid}); tools/mosctl.py parar --nome {a.nome}")
-    img = os.path.abspath(a.img or os.path.join(BASE, "mOS.img"))
-    if not os.path.exists(img):
-        die(f"boot: falta {img} (tools/mosctl.py preparar)")
-    ctl, qsock = os.path.join(d, "ctl.sock"), os.path.join(d, "qmp.sock")
-    if len(ctl) > 100:
-        die(f"boot: caminho de socket longo demais ({ctl}); use MOS_HARNESS_DIR mais curto")
-    for f in (ctl, qsock):
-        if os.path.exists(f):
-            os.remove(f)
-    log = os.path.join(d, "serial.log")
-    cmd = ["bash", os.path.join(ROOT, "tools", "qemu-mac.sh"), "--img", img, "--ctl", ctl, "--qmp", qsock,
-           "--snapshot", "--log", log]
-    if not a.janela:
-        cmd.append("--sem-janela")
-    apps = a.apps or os.path.join(ROOT, "build", "apps.img")
-    cmd += ["--apps", os.path.abspath(apps) if not a.sem_apps else "/nao-existe"]
-    if a.smp:
-        cmd += ["--smp", str(a.smp)]
-    if a.mem:
-        cmd += ["--mem", str(a.mem)]
-    t0 = time.time()
-    p = subprocess.Popen(cmd, stdout=open(os.path.join(d, "qemu.log"), "w"), stderr=subprocess.STDOUT,
-                         start_new_session=True)
-    open(os.path.join(d, "pid"), "w").write(str(p.pid))      # o qemu-mac.sh faz exec: é o pid do QEMU
-    m = Mos(a.nome)
-    fim = time.time() + a.timeout
+def apps_de(a):
+    """o disco de apps desta execução: caminho absoluto ou "" (sem disco)"""
+    if a.sem_apps:
+        return ""
+    apps = os.path.abspath(a.apps or os.path.join(ROOT, "build", "apps.img"))
+    return apps if os.path.exists(apps) else ""
+
+
+def esperar_canal(nome, p, t0, timeout, log):
+    """repete "estado" até o canal responder; devolve a resposta"""
+    d = run_dir(nome)
+    ctl = os.path.join(d, "ctl.sock")
+    m = Mos(nome)
+    fim = time.time() + timeout
     while time.time() < fim:
         if p.poll() is not None:
-            die("boot: o QEMU saiu: " + open(os.path.join(d, "qemu.log")).read().strip()[-400:])
+            die("o QEMU saiu: " + open(os.path.join(d, "qemu.log")).read().strip()[-400:])
         if os.path.exists(ctl):
             try:
                 m.conectar(levantar=True)
                 r = m.cmd("estado", timeout=1)
                 if r.get("ok"):
-                    r.update(nome=a.nome, pid=p.pid, boot_s=round(time.time() - t0, 1), pasta=d)
-                    print(json.dumps(r, ensure_ascii=False))
-                    return
+                    r.update(nome=nome, pid=p.pid, boot_s=round(time.time() - t0, 2), pasta=d)
+                    return r
                 m.s.close()
                 m.s = None
             except ConnectionError:
                 m.s = None
-        time.sleep(0.5)
+        time.sleep(0.1)
     tail = open(log, errors="replace").read()[-600:] if os.path.exists(log) else ""
-    die(f"boot: o canal não respondeu em {a.timeout} s (imagem sem mosctl? kernel antigo?). Fim do serial: {tail}")
+    die(f"o canal não respondeu em {timeout} s (imagem sem mosctl? kernel antigo?). Fim do serial: {tail}")
+
+
+def iniciar_vm(nome, img, apps, janela=False, smp=None, mem=None, vars_=None, loadvm=None, efemera=True):
+    """sobe o QEMU (qemu-mac.sh) em segundo plano para a VM <nome>; devolve (Popen, t0, log)"""
+    d = run_dir(nome)
+    pid = ler_pid(d)
+    if pid and pid_vivo(pid):
+        die(f"a VM '{nome}' já está de pé (pid {pid}); tools/mosctl.py parar --nome {nome}")
+    ctl, qsock = os.path.join(d, "ctl.sock"), os.path.join(d, "qmp.sock")
+    if len(ctl) > 100:
+        die(f"caminho de socket longo demais ({ctl}); use MOS_HARNESS_DIR mais curto")
+    for f in (ctl, qsock):
+        if os.path.exists(f):
+            os.remove(f)
+    log = os.path.join(d, "serial.log")
+    cmd = ["bash", os.path.join(ROOT, "tools", "qemu-mac.sh"), "--img", img, "--ctl", ctl, "--qmp", qsock,
+           "--log", log, "--apps", apps or "/nao-existe"]
+    if efemera:
+        cmd.append("--snapshot")
+    if vars_:
+        cmd += ["--vars", vars_]
+    if loadvm:
+        cmd += ["--loadvm", loadvm]
+    if not janela:
+        cmd.append("--sem-janela")
+    if smp:
+        cmd += ["--smp", str(smp)]
+    if mem:
+        cmd += ["--mem", str(mem)]
+    t0 = time.time()
+    p = subprocess.Popen(cmd, stdout=open(os.path.join(d, "qemu.log"), "w"), stderr=subprocess.STDOUT,
+                         start_new_session=True)
+    open(os.path.join(d, "pid"), "w").write(str(p.pid))      # o qemu-mac.sh faz exec: é o pid do QEMU
+    return p, t0, log
+
+
+# ------------------------------------------------------------------ snapshot do desktop pronto
+# build/harness/snapshot/: desktop.qcow2 (sobre o mOS.img), vars.qcow2 (o estado salvo fica nele), apps.qcow2 (sobre o
+# disco de apps, se houver) e info.json. O savevm pede todos os discos graváveis em qcow2. Cada boot clona os três com
+# cp -c (APFS: cópia por referência, instantânea) e grava só na cópia dele.
+SNAP = os.path.join(BASE, "snapshot")
+SNAP_TAG = "desktop"
+CLONES = ("desktop.qcow2", "vars.qcow2", "apps.qcow2")
+
+
+def edk2_vars():
+    brew = subprocess.run(["brew", "--prefix"], capture_output=True, text=True).stdout.strip() or "/opt/homebrew"
+    return os.path.join(brew, "share", "qemu", "edk2-i386-vars.fd")
+
+
+def qemu_img(*args):
+    r = subprocess.run(["qemu-img", *args], capture_output=True, text=True)
+    if r.returncode:
+        die("qemu-img " + " ".join(args[:2]) + ": " + r.stderr.strip()[-300:])
+
+
+def assinatura(img, apps):
+    """o que o snapshot precisa casar: a imagem e o disco de apps (caminho, tamanho e data)"""
+    def st(f):
+        if not f:
+            return None
+        s = os.stat(f)
+        return [f, s.st_size, int(s.st_mtime)]
+    return {"imagem": st(img), "apps": st(apps)}
+
+
+def snapshot_valido(img, apps):
+    try:
+        info = json.load(open(os.path.join(SNAP, "info.json")))
+    except (OSError, ValueError):
+        return False
+    return info.get("assinatura") == assinatura(img, apps) and all(
+        os.path.exists(os.path.join(SNAP, f)) for f in CLONES[:2])
+
+
+def snapshot(a):
+    img = os.path.abspath(a.img or os.path.join(BASE, "mOS.img"))
+    if not os.path.exists(img):
+        die(f"snapshot: falta {img} (tools/mosctl.py preparar)")
+    apps = apps_de(a)
+    subprocess.run(["rm", "-rf", SNAP])
+    os.makedirs(SNAP)
+    desk, vars_, appsq = (os.path.join(SNAP, f) for f in CLONES)
+    qemu_img("create", "-q", "-f", "qcow2", "-b", img, "-F", "raw", desk)
+    qemu_img("convert", "-O", "qcow2", edk2_vars(), vars_)
+    if apps:
+        qemu_img("create", "-q", "-f", "qcow2", "-b", apps, "-F", "raw", appsq)
+    nome = "_snapshot"
+    p, t0, log = iniciar_vm(nome, desk, appsq if apps else "", smp=a.smp, mem=a.mem, vars_=vars_, efemera=False)
+    try:
+        esperar_canal(nome, p, t0, a.timeout, log)
+        # o desktop se acomoda (serviços de login, apps que abrem sozinhos): espera a lista de janelas parar de mudar
+        m = Mos(nome).conectar()
+        fim, ultima, desde = time.time() + a.timeout, None, time.time()
+        while time.time() < fim:
+            ws = [(w["id"], w["titulo"]) for w in m.janelas()]
+            if ws != ultima:
+                ultima, desde = ws, time.time()
+            elif time.time() - desde >= a.calmo:
+                break
+            time.sleep(0.3)
+        m.s.close()
+        t1 = time.time()
+        r = qmp(nome, "human-monitor-command", **{"command-line": f"savevm {SNAP_TAG}"})
+        if "error" in r or r.get("return"):
+            die("snapshot: savevm falhou: " + json.dumps(r, ensure_ascii=False))
+        t_save = time.time() - t1
+        qmp(nome, "quit")
+        p.wait(timeout=30)
+    finally:
+        if p.poll() is None:
+            p.kill()
+    info = {"assinatura": assinatura(img, apps), "janelas": [{"id": i, "titulo": t} for i, t in ultima or []],
+            "criado": time.strftime("%Y-%m-%d %H:%M:%S"), "smp": a.smp, "mem": a.mem}
+    json.dump(info, open(os.path.join(SNAP, "info.json"), "w"), ensure_ascii=False, indent=1)
+    print(json.dumps({"ok": True, "snapshot": SNAP, "boot_e_calma_s": round(t1 - t0, 1), "savevm_s": round(t_save, 1),
+                      "janelas": info["janelas"]}, ensure_ascii=False))
+
+
+def clonar(src, dst):
+    if os.path.exists(dst):
+        os.remove(dst)
+    if subprocess.run(["/bin/cp", "-c", src, dst], capture_output=True).returncode:
+        subprocess.run(["cp", src, dst], check=True)          # fora do APFS: cópia comum
+
+
+def boot(a):
+    img = os.path.abspath(a.img or os.path.join(BASE, "mOS.img"))
+    if not os.path.exists(img):
+        die(f"boot: falta {img} (tools/mosctl.py preparar)")
+    apps = apps_de(a)
+    d = run_dir(a.nome)
+    usar = not a.frio and snapshot_valido(img, apps)
+    if usar:
+        info = json.load(open(os.path.join(SNAP, "info.json")))
+        for f in CLONES:
+            if os.path.exists(os.path.join(SNAP, f)):
+                clonar(os.path.join(SNAP, f), os.path.join(d, f))
+        # o estado salvo tem a CPU e a memória da hora do snapshot: smp/mem diferentes não restauram
+        p, t0, log = iniciar_vm(a.nome, os.path.join(d, CLONES[0]), os.path.join(d, CLONES[2]) if apps else "",
+                                janela=a.janela, smp=info.get("smp"), mem=info.get("mem"),
+                                vars_=os.path.join(d, CLONES[1]), loadvm=SNAP_TAG, efemera=False)
+    else:
+        p, t0, log = iniciar_vm(a.nome, img, apps, janela=a.janela, smp=a.smp, mem=a.mem)
+    r = esperar_canal(a.nome, p, t0, a.timeout, log)
+    r["snapshot"] = usar
+    print(json.dumps(r, ensure_ascii=False))
 
 
 def parar(nome):
@@ -331,7 +463,7 @@ def parar(nome):
             time.sleep(0.1)
         else:
             os.kill(pid, signal.SIGKILL)
-    for f in ("pid", "ctl.sock", "qmp.sock"):
+    for f in ("pid", "ctl.sock", "qmp.sock") + CLONES:
         try:
             os.remove(os.path.join(d, f))
         except OSError:
@@ -399,12 +531,23 @@ def main():
         p.add_argument("--apps")
         p.add_argument("--sem-apps", action="store_true")
         p.add_argument("--janela", action="store_true", help="mostra a tela do QEMU (padrão: sem janela)")
+        p.add_argument("--frio", action="store_true", help="boot do zero mesmo com snapshot válido")
         p.add_argument("--smp", type=int)
         p.add_argument("--mem", type=int)
         p.add_argument("--timeout", type=float, default=180)
         o = p.parse_args(argv[1:])
         o.nome = nome
         boot(o)
+    elif c == "snapshot":
+        p = argparse.ArgumentParser(prog="snapshot")
+        p.add_argument("--img")
+        p.add_argument("--apps")
+        p.add_argument("--sem-apps", action="store_true")
+        p.add_argument("--smp", type=int)
+        p.add_argument("--mem", type=int)
+        p.add_argument("--calmo", type=float, default=6, help="segundos sem mudança nas janelas antes do savevm")
+        p.add_argument("--timeout", type=float, default=180)
+        snapshot(p.parse_args(argv[1:]))
     elif c == "parar":
         parar(nome)
     elif c == "serial":

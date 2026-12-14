@@ -229,6 +229,30 @@ static void collapse(const char *s, int n, char *out, int cap) {
     out[k] = 0;
 }
 
+static void page_dirty(js_page_t *p, node_t *n);
+
+/* elementos que recebem foco (HTML, "focusable area"): controles habilitados, links, tabindex, contenteditable */
+static bool focusable(node_t *n) {
+    if (!n || n->type != N_ELEM) return false;
+    if (node_attr(n, "tabindex") || node_attr(n, "contenteditable")) return true;
+    switch (n->tag) {
+    case T_INPUT: { const char *t = node_attr(n, "type"); if (t && !strcasecmp(t, "hidden")) return false; }
+    /* fallthrough */
+    case T_SELECT: case T_TEXTAREA: case T_BUTTON: return !node_attr(n, "disabled");
+    case T_A: return node_attr(n, "href") != NULL;
+    case T_IFRAME: return true;
+    default: return false;
+    }
+}
+
+/* troca o elemento com foco e marca a cadeia de ancestrais para :focus e :focus-within */
+static void set_focus(js_page_t *p, node_t *n) {
+    if (p->focus == n) return;
+    if (p->focus) { for (node_t *a = p->focus; a; a = a->parent) a->focus = 0; page_dirty(p, p->focus); }
+    p->focus = n;
+    if (n) { n->focus = 1; for (node_t *a = n->parent; a; a = a->parent) a->focus = 2; page_dirty(p, n); }
+}
+
 static void page_dirty(js_page_t *p, node_t *n) {
     doc_t *d = p->doc;
     d->need_style = true;
@@ -3036,8 +3060,8 @@ NATIVE(el_misc) {
     node_t *n = this_node(thisv, "focus");
     if (!n) return JS_EXC;
     switch (self->u.nat.magic) {
-    case 0: p->focus = n; break;                                  /* focus */
-    case 1: if (p->focus == n) p->focus = NULL; break;            /* blur */
+    case 0: if (focusable(n)) set_focus(p, n); break;            /* focus */
+    case 1: if (p->focus == n) set_focus(p, NULL); break;         /* blur */
     case 2: {                                                     /* click */
         jsobj *ev = new_event(p, js_intern("click", -1), true);
         dispatch(p, n, ev);
@@ -4113,8 +4137,8 @@ bool js_page_event(js_page_t *p, node_t *target, int type, int key, u16 mods) {
         js_defn(ev, "button", jv_int(0), 0);
         js_defn(ev, "detail", jv_int(1), 0);
     }
-    if (type == JSE_FOCUS) p->focus = target;
-    if (type == JSE_BLUR && p->focus == target) p->focus = NULL;
+    if (type == JSE_FOCUS) set_focus(p, target);
+    if (type == JSE_BLUR && p->focus == target) set_focus(p, NULL);
     js_defn(ev, "shiftKey", jv_bool(mods & MOD_SHIFT), 0);
     js_defn(ev, "ctrlKey", jv_bool(mods & MOD_CTRL), 0);
     js_defn(ev, "altKey", jv_bool(mods & MOD_ALT), 0);
