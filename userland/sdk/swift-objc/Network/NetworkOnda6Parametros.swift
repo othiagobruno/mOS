@@ -130,26 +130,32 @@ public struct NWParametersBuilder<Top, each P>: NWParametersProvider where Top: 
     public var parameters: NWParameters
     internal let _topo: Top
 
-    internal init(_pilha: (Top, repeat each P), iniciais: NWParameters?) {
-        let elementos = _NWMontagem.elementos(_pilha)
+    /// a pilha chega como Any: o swift-frontend 6.4.2 cai no SILGen ao passar adiante a tupla de pacote
+    /// (Top, repeat each P) devolvida pelo fechamento, então ela vira Any logo na chamada
+    internal init(_valor: Any, iniciais: NWParameters?) {
+        let elementos = _NWMontagem.elementos(_valor)
         // o primeiro elemento da tupla (ou o valor sozinho, sem protocolos abaixo) é o do topo
         _topo = elementos.first as! Top
-        parameters = _NWMontagem.parametros(de: _pilha, iniciais: iniciais)
+        parameters = _NWMontagem.parametros(de: _valor, iniciais: iniciais)
     }
 
     public static func parameters(@ProtocolStackBuilder<Top, repeat each P> _ builder: () -> (Top, repeat each P)) -> NWParametersBuilder<Top, repeat each P> {
-        NWParametersBuilder<Top, repeat each P>(_pilha: builder(), iniciais: nil)
+        let v: Any = builder()
+        return Self(_valor: v, iniciais: nil)
     }
 
     public static func parameters(initialParameters: NWParameters, @ProtocolStackBuilder<Top, repeat each P> _ builder: () -> (Top, repeat each P)) -> NWParametersBuilder<Top, repeat each P> {
-        NWParametersBuilder<Top, repeat each P>(_pilha: builder(), iniciais: initialParameters)
+        let v: Any = builder()
+        return Self(_valor: v, iniciais: initialParameters)
     }
 
     public init(auto: () -> (Top, repeat each P)) {
-        self.init(_pilha: auto(), iniciais: nil)
+        let v: Any = auto()
+        self.init(_valor: v, iniciais: nil)
     }
 
     public init(@ProtocolStackBuilder<Top, repeat each P> _ builder: () -> (Top, repeat each P)) {
-        self.init(_pilha: builder(), iniciais: nil)
+        let v: Any = builder()
+        self.init(_valor: v, iniciais: nil)
     }
 }
