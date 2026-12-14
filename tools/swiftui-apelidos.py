@@ -12,7 +12,7 @@
 # é OpenSwiftUICore, que vem antes de Swift (…ColorVyACxcSHRzAA10ShapeStyleRz… contra …ColorVyACxcAA10ShapeStyleRzSHRz…).
 # O par só entra se os dois nomes têm os mesmos caracteres, o candidato é único e o swift-demangle dá o mesmo texto
 # com as cláusulas where ordenadas. O terceiro: um nome do SDK que temos definido mas oculto na tabela de símbolos
-# (override de membro ObjC de outro módulo, como NSHostingView.isFlipped) entra como "<nome> <nome>". Só nomes do .tbd ou das tabelas de lacunas do corpus (docs/lacunas) entram.
+# (override de membro ObjC de outro módulo, como NSHostingView.isFlipped) entra como "<nome> <nome>". Só nomes do .tbd, das tabelas de lacunas do corpus (docs/lacunas) ou dos imports dos apps (docs/swiftui-imports-faltam.tsv) entram.
 import os
 import re
 import subprocess
@@ -77,6 +77,13 @@ def main():
                 for linha in open(os.path.join(lac, f), encoding='utf-8'):
                     if '| SwiftUI.framework |' in linha or '| SwiftUICore.framework |' in linha:
                         sdk_nomes |= set(re.findall(r'`(_\$s[^`]+)`', linha))
+    # e os que os apps instalados num Mac importam (docs/swiftui-imports-faltam.tsv, o nm -u de 65 apps, primeira coluna
+    # sem o "_"): compilados com o SDK interno, pedem a forma sem o contexto de extensão (EnvironmentValuesV13dismiss…)
+    tsv = os.path.join(ROOT, 'docs', 'swiftui-imports-faltam.tsv')
+    if os.path.exists(tsv):
+        for linha in open(tsv, encoding='utf-8'):
+            if linha.startswith('$s'):
+                sdk_nomes.add('_' + linha.split('\t', 1)[0].strip())
     sys.path.insert(0, os.path.join(ROOT, 'tools'))
     import importlib.util
     spec = importlib.util.spec_from_file_location('macho_alias', os.path.join(ROOT, 'tools', 'macho-alias.py'))
