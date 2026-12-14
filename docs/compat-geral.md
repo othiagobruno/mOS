@@ -551,7 +551,13 @@ pelo tradutor):**
 fora do git): `rc=0`, `verificar-imagem-arm64: 106 biblioteca(s), 0 problema(s)` (com o `lipo-mos --copiar-sem-par`
 do `487ef893` as `libswift_DarwinFoundation1/2/3` entram e o `libswiftDarwin` arm64 fecha). Runtime Swift x86_64 real
 na ESP (exports da fatia x86_64 por `nm -gU`): `libswiftCore` 16060, `libswift_Concurrency` 1490,
-`libswiftCoreGraphics` 391, `libswiftDarwin` 189, `libswift_DarwinFoundation1` 134; todas universais. Não rodado na VM.
+`libswiftCoreGraphics` 391, `libswiftDarwin` 189, `libswift_DarwinFoundation1` 134; todas universais.
+Na VM (QEMU/TCG, harness, mesma ESP): `swiftrtteste` deu `swiftrt: APROVADO`. O VS Code arm64 com o JIT (que já
+tem a correção do `lzcnt` sob o CPUID, `30106988`) **passa do PartitionAlloc**, sem SIGTRAP. Rodada 1: chega ao
+`notifyd` e fica parado mais de 6 min, sem janela. Rodada 2: 16 leituras do disco de apps falham no page cache
+(`pcache[diag]: leitura falhou`, `dfs: não foi possível ler resources.pak / v8_context_snapshot.arm64.bin / icudtl`)
+e o Chromium cai num CHECK por "Couldn't mmap icu data file". O que segura o VS Code agora é a leitura do disco de
+apps (kernel/fs + nvme), não o tradutor nem o Swift.
 
 ### A. AppKit, Foundation e os frameworks ObjC
 
