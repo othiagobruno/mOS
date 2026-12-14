@@ -137,24 +137,6 @@ NS_SWIFT_NAME(Thread) @interface NSThread : NSObject
 + (void)sleepUntilDate:(NSDate *)date;
 @end
 
-NS_SWIFT_NAME(Progress) @interface NSProgress : NSObject
-+ (nullable NSProgress *)currentProgress;
-+ (NSProgress *)progressWithTotalUnitCount:(int64_t)unitCount;
-- (instancetype)initWithParent:(nullable NSProgress *)parentProgressOrNil userInfo:(nullable NSDictionary *)userInfoOrNil NS_DESIGNATED_INITIALIZER;
-@property int64_t totalUnitCount;
-@property int64_t completedUnitCount;
-@property (readonly) double fractionCompleted;
-@property (readonly, getter=isIndeterminate) BOOL indeterminate;
-@property (readonly, getter=isFinished) BOOL finished;
-@property (getter=isCancellable) BOOL cancellable;
-@property (getter=isPausable) BOOL pausable;
-@property (readonly, getter=isCancelled) BOOL cancelled;
-@property (readonly, getter=isPaused) BOOL paused;
-@property (null_resettable, copy) NSString *localizedDescription;
-@property (null_resettable, copy) NSString *localizedAdditionalDescription;
-- (void)cancel;
-- (void)pause;
-- (void)resume;
-@end
+/* NSProgress (Progress) mora no Foundation.h do SDK */
 
 NS_ASSUME_NONNULL_END

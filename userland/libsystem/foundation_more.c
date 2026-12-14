@@ -1870,15 +1870,226 @@ static void act_become(id s, SEL c) { (void)s; (void)c; }
 static void act_resign(id s, SEL c) { (void)s; (void)c; }
 static void act_inv(id s, SEL c) { (void)c; BOX(s)->fl = 1; }
 
+/* ---------------------------------------------------------------- NSItemProvider
+ * Representações registradas (dado ou arquivo, cada uma com o loadHandler do app) mais o objeto do initWithObject:.
+ * Pedir um tipo procura a primeira representação que conforma (UTTypeConformsTo) e converte se preciso: dado pedido
+ * a uma representação de arquivo lê o arquivo; arquivo pedido a uma de dado grava um arquivo temporário. Os blocos de
+ * conclusão que o mOS passa ao loadHandler são globais (flag 1<<28), alocados aqui e soltos na primeira chamada. */
+u8 UTTypeConformsTo(id a, id b);
+typedef struct { id type; int kind; void *blk; } ip_reg_t;   /* kind 0 = dado, 1 = arquivo */
+typedef struct { ip_reg_t *r; int n, cap; } ip_regs_t;
+typedef struct { void *isa; int flags, reserved; void *invoke; void *desc; void *user; int mode; id type; id name; int done; } ip_blk_t;
+static struct { unsigned long reserved, size; } ip_desc = { 0, sizeof(ip_blk_t) };
+extern char _NSConcreteGlobalBlock[];
+void *_Block_copy(const void *b);
+void _Block_release(const void *b);
+static void *ip_invoke_of(void *b) { return *(void **)((u8 *)b + 16); }
+static ip_regs_t *ip_regs(id s) { return (ip_regs_t *)BOX(s)->p; }
+static void ipv_add(id s, id type, int kind, void *blk) {
+    if (!type) return;
+    ip_regs_t *g = ip_regs(s);
+    if (!g) { g = calloc(1, sizeof *g); BOX(s)->p = g; }
+    if (g->n == g->cap) { g->cap = g->cap ? g->cap * 2 : 4; g->r = realloc(g->r, (size_t)g->cap * sizeof *g->r); }
+    g->r[g->n].type = MSG0(id, type, "copy"); g->r[g->n].kind = kind; g->r[g->n].blk = blk ? _Block_copy(blk) : 0;
+    g->n++;
+}
+/* o tipo do objeto do initWithObject: (o que o macOS registra para NSString, NSData e NSURL) */
+static const char *ip_obj_type(id o) {
+    if (!o) return 0;
+    if (cx_is_str(o)) return "public.utf8-plain-text";
+    if (is_cls(o, &NSData_c)) return "public.data";
+    if (is_cls(o, cx_class_named("NSURL"))) return MSG0(BOOL, o, "isFileURL") ? "public.file-url" : "public.url";
+    return 0;
+}
+static int ip_conf(id have, id want) { return have && want && (UTTypeConformsTo(have, want) || !strcmp(cs(have), cs(want))); }
+static id ip_err(long code, const char *msg) {
+    id d = mutdict(); dset(d, ns("NSLocalizedDescription"), ns(msg));
+    id dom = ns("NSItemProviderErrorDomain");
+    id e = MSG(id, (id)&NSError_c, "errorWithDomain:code:userInfo:", dom, code, d);
+    rel(dom); rel(d);
+    return e;
+}
+static id ip_progress(void) {
+    id p = MSG(id, (id)&NSProgress_c, "progressWithTotalUnitCount:", (long long)1);
+    return p;
+}
+static void ip_done(id prog) { if (prog) MSG(void, prog, "setCompletedUnitCount:", (long long)1); }
+static id ip_tmp_url(id name, id type) {
+    static int seq;
+    char path[512];
+    const char *n = name ? cs(name) : 0;
+    const char *t = type ? cs(type) : "";
+    const char *ext = !strcmp(t, "public.utf8-plain-text") || !strcmp(t, "public.plain-text") ? "txt" :
+                      !strcmp(t, "public.png") ? "png" : !strcmp(t, "public.jpeg") ? "jpg" : !strcmp(t, "public.json") ? "json" :
+                      !strcmp(t, "com.adobe.pdf") ? "pdf" : !strcmp(t, "public.html") ? "html" : 0;
+    mkdir("/tmp/NSItemProvider", 0700);
+    if (n && *n && !strchr(n, '/')) snprintf(path, sizeof path, "/tmp/NSItemProvider/%d-%d-%s%s%s", getpid(), ++seq, n, ext && !strchr(n, '.') ? "." : "", ext && !strchr(n, '.') ? ext : "");
+    else snprintf(path, sizeof path, "/tmp/NSItemProvider/%d-%d%s%s", getpid(), ++seq, ext ? "." : "", ext ? ext : "");
+    id p = ns(path);
+    id u = MSG(id, (id)cx_class_named("NSURL"), "fileURLWithPath:", p);
+    rel(p);
+    return u;
+}
+enum { IPM_DATA_FROM_DATA, IPM_DATA_FROM_FILE, IPM_FILE_FROM_DATA, IPM_FILE_FROM_FILE, IPM_INPLACE_FROM_FILE, IPM_INPLACE_FROM_DATA };
+/* conclusões do loadHandler: (NSData *, NSError *) para representação de dado; (NSURL *, BOOL, NSError *) para arquivo */
+static void ip_fwd_finish(ip_blk_t *b) { if (b->user) _Block_release(b->user); rel(b->type); rel(b->name); b->done = 1; free(b); }
+static void ip_fwd_data(ip_blk_t *b, id data, id err) {
+    if (b->done) return;
+    void *u = b->user;
+    if (b->mode == IPM_DATA_FROM_DATA) ((void (*)(void *, id, id))ip_invoke_of(u))(u, data, err);
+    else {
+        id url = 0, e = err;
+        if (data && !err) {
+            url = ip_tmp_url(b->name, b->type);
+            if (!MSG(BOOL, data, "writeToURL:atomically:", url, YES)) { url = 0; e = ip_err(-1000, "não deu para gravar o arquivo temporário"); }
+        }
+        if (b->mode == IPM_FILE_FROM_DATA) ((void (*)(void *, id, id))ip_invoke_of(u))(u, url, e);
+        else ((void (*)(void *, id, BOOL, id))ip_invoke_of(u))(u, url, NO, e);
+    }
+    ip_fwd_finish(b);
+}
+static void ip_fwd_file(ip_blk_t *b, id url, BOOL coordinated, id err) {
+    (void)coordinated;
+    if (b->done) return;
+    void *u = b->user;
+    if (b->mode == IPM_DATA_FROM_FILE) {
+        id data = url && !err ? MSG(id, (id)&NSData_c, "dataWithContentsOfURL:", url) : 0;
+        ((void (*)(void *, id, id))ip_invoke_of(u))(u, data, data || err ? err : ip_err(-1000, "arquivo da representação ilegível"));
+    } else if (b->mode == IPM_FILE_FROM_FILE) ((void (*)(void *, id, id))ip_invoke_of(u))(u, url, err);
+    else ((void (*)(void *, id, BOOL, id))ip_invoke_of(u))(u, url, NO, err);
+    ip_fwd_finish(b);
+}
+static ip_blk_t *ip_fwd(void *user, int mode, id type, id name, int file) {
+    ip_blk_t *b = calloc(1, sizeof *b);
+    b->isa = _NSConcreteGlobalBlock; b->flags = 1 << 28; b->desc = &ip_desc;
+    b->invoke = file ? (void *)ip_fwd_file : (void *)ip_fwd_data;
+    b->user = _Block_copy(user); b->mode = mode; b->type = retain(type); b->name = retain(name);
+    return b;
+}
+/* dado do objeto inicial: NSData tal qual, NSString em UTF-8, NSURL de arquivo lido do disco */
+static id ip_obj_data(id o) {
+    if (!o) return 0;
+    if (is_cls(o, &NSData_c)) return o;
+    if (cx_is_str(o)) return MSG(id, (id)&NSData_c, "dataWithBytes:length:", cs(o), (u64)strlen(cs(o)));
+    if (is_cls(o, cx_class_named("NSURL"))) {
+        if (MSG0(BOOL, o, "isFileURL")) return MSG(id, (id)&NSData_c, "dataWithContentsOfURL:", o);
+        id a = MSG0(id, o, "absoluteString");
+        return a ? MSG(id, (id)&NSData_c, "dataWithBytes:length:", cs(a), (u64)strlen(cs(a))) : 0;
+    }
+    return 0;
+}
+static ip_reg_t *ip_find(id s, id want) {
+    ip_regs_t *g = ip_regs(s);
+    for (int i = 0; g && i < g->n; i++) if (ip_conf(g->r[i].type, want)) return &g->r[i];
+    return 0;
+}
+static int ip_obj_conforms(id s, id want) {
+    const char *t = ip_obj_type(BOX(s)->a);
+    if (BOX(s)->c) return ip_conf(BOX(s)->c, want);
+    if (!t) return 0;
+    id tt = ns(t); int r = ip_conf(tt, want); rel(tt);
+    return r;
+}
+/* pedido genérico: want = tipo; out = 0 dado, 1 arquivo, 2 arquivo no lugar */
+static id ip_load(id s, id want, void *done, int out) {
+    if (!done) return 0;
+    id prog = ip_progress();
+    ip_reg_t *r = ip_find(s, want);
+    if (r && r->blk) {
+        int mode = r->kind == 0 ? (out == 0 ? IPM_DATA_FROM_DATA : out == 1 ? IPM_FILE_FROM_DATA : IPM_INPLACE_FROM_DATA)
+                                : (out == 0 ? IPM_DATA_FROM_FILE : out == 1 ? IPM_FILE_FROM_FILE : IPM_INPLACE_FROM_FILE);
+        ip_blk_t *b = ip_fwd(done, mode, r->type, BOX(s)->b, r->kind == 1);
+        ((id (*)(void *, void *))ip_invoke_of(r->blk))(r->blk, b);
+        ip_done(prog);
+        return prog;
+    }
+    id data = ip_obj_conforms(s, want) ? ip_obj_data(BOX(s)->a) : 0;
+    id err = data ? 0 : ip_err(-1000, "o provedor não tem representação desse tipo");
+    if (out == 0) ((void (*)(void *, id, id))ip_invoke_of(done))(done, data, err);
+    else {
+        id url = 0;
+        if (data && is_cls(BOX(s)->a, cx_class_named("NSURL")) && MSG0(BOOL, BOX(s)->a, "isFileURL")) url = BOX(s)->a;
+        else if (data) {
+            url = ip_tmp_url(BOX(s)->b, want);
+            if (!MSG(BOOL, data, "writeToURL:atomically:", url, YES)) { url = 0; err = ip_err(-1000, "não deu para gravar o arquivo temporário"); }
+        }
+        if (out == 1) ((void (*)(void *, id, id))ip_invoke_of(done))(done, url, err);
+        else ((void (*)(void *, id, BOOL, id))ip_invoke_of(done))(done, url, url == BOX(s)->a, err);
+    }
+    ip_done(prog);
+    return prog;
+}
 static id item_init(id s, SEL c, id obj) { (void)c; BOX(s)->a = retain(obj); return s; }
-static void item_load(id s, SEL c, id type, void *block) {
-    (void)c; (void)type;
+static id item_init_plain(id s, SEL c) { (void)c; return s; }
+static id item_init_typed(id s, SEL c, id item, id type) { (void)c; BOX(s)->a = retain(item); BOX(s)->c = type ? MSG0(id, type, "copy") : 0; return s; }
+static id item_init_url(id s, SEL c, id url) {
+    (void)c;
+    if (!url) { rel(s); return 0; }
+    BOX(s)->a = retain(url);
+    id last = MSG0(id, url, "lastPathComponent");
+    if (last) BOX(s)->b = MSG0(id, last, "copy");
+    return s;
+}
+static void item_dealloc(id s, SEL c) {
+    ip_regs_t *g = ip_regs(s);
+    for (int i = 0; g && i < g->n; i++) { rel(g->r[i].type); if (g->r[i].blk) _Block_release(g->r[i].blk); }
+    if (g) { free(g->r); free(g); BOX(s)->p = 0; }
+    box_dealloc(s, c);
+}
+static void item_reg_data(id s, SEL c, id type, long vis, void *blk) { (void)c; (void)vis; ipv_add(s, type, 0, blk); }
+static void item_reg_file(id s, SEL c, id type, long opts, long vis, void *blk) { (void)c; (void)opts; (void)vis; ipv_add(s, type, 1, blk); }
+static void item_reg_object(id s, SEL c, id obj, long vis) { (void)c; (void)vis; rel(BOX(s)->a); BOX(s)->a = retain(obj); }
+static id item_types(id s, SEL c) {
+    (void)c;
+    id arr = mutarr();
+    ip_regs_t *g = ip_regs(s);
+    for (int i = 0; g && i < g->n; i++) MSG(void, arr, "addObject:", g->r[i].type);
+    const char *t = ip_obj_type(BOX(s)->a);
+    if (BOX(s)->c) MSG(void, arr, "addObject:", BOX(s)->c);
+    else if (t) { id tt = ns(t); MSG(void, arr, "addObject:", tt); rel(tt); }
+    return ar(arr);
+}
+static id item_types_opts(id s, SEL c, long o) { (void)o; return item_types(s, c); }
+static BOOL item_has(id s, SEL c, id want) { (void)c; return want && (ip_find(s, want) || ip_obj_conforms(s, want)) ? YES : NO; }
+static BOOL item_has_opts(id s, SEL c, id want, long o) { (void)o; return item_has(s, c, want); }
+static id item_load(id s, SEL c, id type, void *block) { (void)c; return ip_load(s, type, block, 0); }
+static id item_load_file(id s, SEL c, id type, void *block) { (void)c; return ip_load(s, type, block, 1); }
+static id item_load_inplace(id s, SEL c, id type, void *block) { (void)c; return ip_load(s, type, block, 2); }
+/* loadItemForTypeIdentifier:options:completionHandler: entrega o objeto inicial quando ele conforma, senão o dado */
+static void item_load_item(id s, SEL c, id type, id opts, void *block) {
+    (void)c; (void)opts;
     if (!block) return;
-    id data = 0;
-    if (BOX(s)->a && is_cls(BOX(s)->a, &NSData_c)) data = BOX(s)->a;
-    else if (BOX(s)->a && cx_is_str(BOX(s)->a)) data = MSG(id, (id)&NSData_c, "dataWithBytes:length:", cs(BOX(s)->a), strlen(cs(BOX(s)->a)));
-    void (*inv)(void *, id, id) = *(void **)((u8 *)block + 16);
-    inv(block, data, 0);
+    if (BOX(s)->a && ip_obj_conforms(s, type) && !ip_find(s, type)) { ((void (*)(void *, id, id))ip_invoke_of(block))(block, BOX(s)->a, 0); return; }
+    ip_load(s, type, block, 0);
+}
+static BOOL item_can_load(id s, SEL c, id cls) {
+    (void)c;
+    if (BOX(s)->a && cx_is_subclass(BOX(s)->a->isa, (cx_class_t *)cls)) return YES;
+    if ((cx_class_t *)cls == &NSString_c || cx_is_subclass((cx_class_t *)cls, &NSString_c)) {
+        id t = ns("public.plain-text"); BOOL r = item_has(s, 0, t); rel(t); return r;
+    }
+    return NO;
+}
+/* loadObjectOfClass: com NSString lê o texto; com a classe do objeto inicial entrega o objeto */
+typedef struct { void *isa; int flags, reserved; void *invoke; void *desc; void *user; } ip_str_blk_t;
+static void ip_str_done(ip_str_blk_t *b, id data, id err) {
+    id str = data ? MSG(id, MSG0(id, (id)&NSString_c, "alloc"), "initWithData:encoding:", data, (u64)4) : 0;
+    ((void (*)(void *, id, id))ip_invoke_of(b->user))(b->user, ar(str), str ? 0 : err);
+    _Block_release(b->user); free(b);
+}
+static id item_load_object(id s, SEL c, id cls, void *block) {
+    (void)c;
+    if (!block) return 0;
+    if (BOX(s)->a && cx_is_subclass(BOX(s)->a->isa, (cx_class_t *)cls)) {
+        ((void (*)(void *, id, id))ip_invoke_of(block))(block, BOX(s)->a, 0);
+        id p = ip_progress(); ip_done(p); return p;
+    }
+    ip_str_blk_t *b = calloc(1, sizeof *b);
+    b->isa = _NSConcreteGlobalBlock; b->flags = 1 << 28; b->desc = &ip_desc; b->invoke = (void *)ip_str_done; b->user = _Block_copy(block);
+    id t = ns("public.plain-text");
+    id p = ip_load(s, t, b, 0);
+    rel(t);
+    return p;
 }
 
 static id aed_with_str(id cls, SEL c, id s) { (void)c; box_t *o = (box_t *)cx_alloc_instance((cx_class_t *)cls); o->a = retain(s); return ar((id)o); }
@@ -2281,9 +2492,23 @@ void cx_foundation_more_init(void) {
     M(NSUserActivity, "resignCurrent", act_resign); M(NSUserActivity, "invalidate", act_inv);
     DEF(&NSItemProvider_c, &NSItemProvider_m, "NSItemProvider", ob, BEX);
     CM(NSItemProvider, "alloc", lock_alloc);
-    M(NSItemProvider, "initWithObject:", item_init);
+    M(NSItemProvider, "init", item_init_plain); M(NSItemProvider, "initWithObject:", item_init);
+    M(NSItemProvider, "initWithItem:typeIdentifier:", item_init_typed); M(NSItemProvider, "initWithContentsOfURL:", item_init_url);
+    M(NSItemProvider, "dealloc", item_dealloc);
+    M(NSItemProvider, "suggestedName", get_b); M(NSItemProvider, "setSuggestedName:", set_b);
+    M(NSItemProvider, "registerDataRepresentationForTypeIdentifier:visibility:loadHandler:", item_reg_data);
+    M(NSItemProvider, "registerFileRepresentationForTypeIdentifier:fileOptions:visibility:loadHandler:", item_reg_file);
+    M(NSItemProvider, "registerObject:visibility:", item_reg_object);
+    M(NSItemProvider, "registeredTypeIdentifiers", item_types);
+    M(NSItemProvider, "registeredTypeIdentifiersWithFileOptions:", item_types_opts);
+    M(NSItemProvider, "hasItemConformingToTypeIdentifier:", item_has);
+    M(NSItemProvider, "hasRepresentationConformingToTypeIdentifier:fileOptions:", item_has_opts);
     M(NSItemProvider, "loadDataRepresentationForTypeIdentifier:completionHandler:", item_load);
-    M(NSItemProvider, "registerDataRepresentationForTypeIdentifier:visibility:loadHandler:", noop);
+    M(NSItemProvider, "loadFileRepresentationForTypeIdentifier:completionHandler:", item_load_file);
+    M(NSItemProvider, "loadInPlaceFileRepresentationForTypeIdentifier:completionHandler:", item_load_inplace);
+    M(NSItemProvider, "loadItemForTypeIdentifier:options:completionHandler:", item_load_item);
+    M(NSItemProvider, "canLoadObjectOfClass:", item_can_load);
+    M(NSItemProvider, "loadObjectOfClass:completionHandler:", item_load_object);
 
     DEF(&NSAppleEventDescriptor_c, &NSAppleEventDescriptor_m, "NSAppleEventDescriptor", ob, BEX);
     CM(NSAppleEventDescriptor, "descriptorWithString:", aed_with_str);

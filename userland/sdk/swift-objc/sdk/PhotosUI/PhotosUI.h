@@ -10,15 +10,11 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-/* Photos e Foundation: o mínimo que o overlay usa (as classes estão no libSystem / Photos.framework do mOS) */
+/* Photos: o mínimo que o overlay usa (as classes estão no libSystem / Photos.framework do mOS) */
 @interface PHPhotoLibrary : NSObject
 + (PHPhotoLibrary *)sharedPhotoLibrary NS_SWIFT_NAME(shared());
 @end
-@interface NSItemProvider : NSObject
-@property (nonatomic, readonly, copy) NSArray<NSString *> *registeredTypeIdentifiers;
-@property (nonatomic, copy, nullable) NSString *suggestedName;
-- (BOOL)hasItemConformingToTypeIdentifier:(NSString *)typeIdentifier;
-@end
+/* NSItemProvider vem do Foundation.h do SDK (foundation_more.c) */
 
 typedef NS_OPTIONS(NSUInteger, PHPickerCapabilities) {
     PHPickerCapabilitiesNone = 0,

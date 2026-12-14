@@ -1,0 +1,4 @@
+# Data, URL, JSONEncoder, AttributedString, Progress e NSItemProvider do Foundation Swift; UTType do
+# UniformTypeIdentifiers; TopLevelEncoder/TopLevelDecoder do Combine
+Foundation
+UniformTypeIdentifiers

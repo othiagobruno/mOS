@@ -1095,6 +1095,57 @@ typedef unsigned int UTF32Char;
 @property (readonly, copy) NSData *bitmapRepresentation;
 @end
 
+
+/* ---- NSProgress e NSItemProvider (foundation_more.c). No Swift: Progress e NSItemProvider, como no SDK da Apple */
+NS_SWIFT_NAME(Progress) @interface NSProgress : NSObject
++ (nullable NSProgress *)currentProgress;
++ (NSProgress *)progressWithTotalUnitCount:(int64_t)unitCount;
++ (NSProgress *)discreteProgressWithTotalUnitCount:(int64_t)unitCount;
+- (instancetype)initWithParent:(nullable NSProgress *)parentProgressOrNil userInfo:(nullable NSDictionary *)userInfoOrNil NS_DESIGNATED_INITIALIZER;
+@property int64_t totalUnitCount;
+@property int64_t completedUnitCount;
+@property (readonly) double fractionCompleted;
+@property (readonly, getter=isIndeterminate) BOOL indeterminate;
+@property (readonly, getter=isFinished) BOOL finished;
+@property (getter=isCancellable) BOOL cancellable;
+@property (getter=isPausable) BOOL pausable;
+@property (readonly, getter=isCancelled) BOOL cancelled;
+@property (readonly, getter=isPaused) BOOL paused;
+@property (null_resettable, copy) NSString *localizedDescription;
+@property (null_resettable, copy) NSString *localizedAdditionalDescription;
+- (void)cancel;
+- (void)pause;
+- (void)resume;
+@end
+
+typedef NS_ENUM(NSInteger, NSItemProviderRepresentationVisibility) {
+    NSItemProviderRepresentationVisibilityAll = 0,
+    NSItemProviderRepresentationVisibilityTeam = 1,
+    NSItemProviderRepresentationVisibilityGroup = 2,
+    NSItemProviderRepresentationVisibilityOwnProcess = 3,
+};
+typedef NS_OPTIONS(NSInteger, NSItemProviderFileOptions) {
+    NSItemProviderFileOptionOpenInPlace = 1,
+};
+@interface NSItemProvider : NSObject
+- (instancetype)init NS_DESIGNATED_INITIALIZER;
+- (instancetype)initWithObject:(id)object;
+- (instancetype)initWithItem:(nullable id)item typeIdentifier:(nullable NSString *)typeIdentifier;
+- (nullable instancetype)initWithContentsOfURL:(NSURL *)fileURL;
+@property (copy, readonly) NSArray<NSString *> *registeredTypeIdentifiers;
+- (NSArray<NSString *> *)registeredTypeIdentifiersWithFileOptions:(NSItemProviderFileOptions)fileOptions;
+- (BOOL)hasItemConformingToTypeIdentifier:(NSString *)typeIdentifier;
+- (BOOL)hasRepresentationConformingToTypeIdentifier:(NSString *)typeIdentifier fileOptions:(NSItemProviderFileOptions)fileOptions;
+@property (nonatomic, copy, nullable) NSString *suggestedName;
+- (void)registerDataRepresentationForTypeIdentifier:(NSString *)typeIdentifier visibility:(NSItemProviderRepresentationVisibility)visibility loadHandler:(NSProgress * _Nullable (^)(void (^completionHandler)(NSData * _Nullable data, NSError * _Nullable error)))loadHandler;
+- (void)registerFileRepresentationForTypeIdentifier:(NSString *)typeIdentifier fileOptions:(NSItemProviderFileOptions)fileOptions visibility:(NSItemProviderRepresentationVisibility)visibility loadHandler:(NSProgress * _Nullable (^)(void (^completionHandler)(NSURL * _Nullable url, BOOL coordinated, NSError * _Nullable error)))loadHandler;
+- (void)registerObject:(id)object visibility:(NSItemProviderRepresentationVisibility)visibility;
+- (NSProgress *)loadDataRepresentationForTypeIdentifier:(NSString *)typeIdentifier completionHandler:(void (^)(NSData * _Nullable data, NSError * _Nullable error))completionHandler;
+- (NSProgress *)loadFileRepresentationForTypeIdentifier:(NSString *)typeIdentifier completionHandler:(void (^)(NSURL * _Nullable url, NSError * _Nullable error))completionHandler;
+- (nullable NSProgress *)loadInPlaceFileRepresentationForTypeIdentifier:(NSString *)typeIdentifier completionHandler:(void (^)(NSURL * _Nullable url, BOOL isInPlace, NSError * _Nullable error))completionHandler;
+- (BOOL)canLoadObjectOfClass:(Class)aClass;
+@end
+
 /* ---- NSPathUtilities: funções C do libSystem (foundation.c, foundation_more.c) */
 FOUNDATION_EXPORT NSString *NSUserName(void);
 FOUNDATION_EXPORT NSString *NSFullUserName(void);

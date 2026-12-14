@@ -1,0 +1,5 @@
+// mOS — módulo clang subjacente do CoreTransferable (só a parte Swift)
+module CoreTransferable [system] {
+    header "CoreTransferable_mos.h"
+    export *
+}

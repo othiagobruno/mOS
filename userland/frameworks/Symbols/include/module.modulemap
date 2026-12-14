@@ -1,0 +1,5 @@
+// mOS — módulo clang subjacente do Symbols (a parte Swift; as classes NSSymbolEffect ficam no libSystem.mos)
+module Symbols [system] {
+    header "Symbols_mos.h"
+    export *
+}

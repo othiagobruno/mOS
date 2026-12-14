@@ -25,10 +25,7 @@ typedef CGPoint NSPoint;
 - (void)scrollWheel:(NSEvent *)event;
 @end
 
-/* NSItemProvider é do Foundation da Apple; o mOS tem a classe no libSystem (foundation_more.c), e o SwiftUI só
- * precisa do tipo (onDrop/onDrag/DropInfo) */
-@interface NSItemProvider : NSObject
-@end
+/* NSItemProvider vem do Foundation.h do SDK (é do Foundation da Apple; a classe está no foundation_more.c) */
 
 @interface NSWindow : NSResponder
 @property (copy) NSString *title;
@@ -128,6 +125,20 @@ typedef NS_ENUM(NSInteger, NSPopoverBehavior) {
 @interface NSApplication : NSResponder
 @property (class, readonly, strong) NSApplication *sharedApplication;
 @property (nullable, weak) id<NSApplicationDelegate> delegate;
+@end
+
+/* NSPasteboard do libSystem (appkit.c): o ShareLink do mOS põe os itens na área de transferência geral */
+@interface NSPasteboardItem : NSObject
+- (BOOL)setData:(NSData *)data forType:(NSString *)type;
+- (BOOL)setString:(NSString *)string forType:(NSString *)type;
+@end
+@interface NSPasteboard : NSObject
+@property (class, readonly, strong) NSPasteboard *generalPasteboard;
+- (NSInteger)clearContents;
+- (BOOL)setString:(NSString *)string forType:(NSString *)dataType;
+- (BOOL)setData:(nullable NSData *)data forType:(NSString *)dataType;
+- (nullable NSString *)stringForType:(NSString *)dataType;
+- (BOOL)writeObjects:(NSArray *)objects;
 @end
 
 NS_ASSUME_NONNULL_END
