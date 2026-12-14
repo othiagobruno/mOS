@@ -933,7 +933,7 @@ typedef struct {
     struct { int page; int zkey; surface_t *s; u64 used; } cache[CACHE];
     struct { int page; surface_t *s; u64 used; } thumb[THUMBS];
     u64 clock;
-    bool sidebar, info;
+    bool info;
     char **text;              /* texto de cada página (busca), extraído aos poucos */
     int text_done;
     char query[96], last_query[96];
@@ -1035,23 +1035,24 @@ static bool has_term(const char *t, const char *q) {
     return false;
 }
 
-static void g_side(surface_t *s, int x, int y, int sz, u32 c) { glyph_sidebar_toggle(s, x, y, sz, c); }
 
 static void pdf_paint(window_t *w, ui_t *u) {
     pdfw_t *v = w->data;
     surface_t *s = u->s;
-    int sb = v->sidebar && !v->locked ? 170 : 0;
-    w->sidebar_w = sb;
+    /* a barra lateral é do WM (o botão dele alterna sidebar_w); bloqueado, ela fica guardada */
+    if (v->locked && w->sidebar_w) { w->sidebar_saved = w->sidebar_w; w->sidebar_w = 0; }
+    else if (!v->locked && !w->sidebar_w && !w->sidebar_saved) w->sidebar_w = 170;
+    int sb = w->sidebar_w;
     int top = w->toolbar_h;
     rect_t area = rect_make(sb, top, u->cw - sb - (v->info ? 240 : 0), u->ch - top);
     gfx_fill(s, sb, top, u->cw - sb, u->ch - top, T.dark ? RGB(40, 40, 42) : RGB(226, 226, 230));
     double z = v->locked ? 1 : eff_zoom(v, area.w);
     /* barra de ferramentas */
-    if (ui_button_icon(u, UI_ID, rect_make(96, TOOLBAR_Y(28), 34, 28), g_side, !v->locked)) v->sidebar = !v->sidebar;
     char sub[64];
     if (v->npages) snprintf(sub, sizeof sub, "Página %d de %d", v->cur + 1, v->npages); else sub[0] = 0;
     int tx = u->cw - 12 - 190;
-    ui_title(u, 140, 4, 36, MAX(60, tx - 150 - 16), v->name, v->locked ? "Protegido por senha" : sub);
+    int title_x = sb ? sb + 16 : 140;
+    ui_title(u, title_x, 4, 36, MAX(60, tx - title_x - 16 - 150), v->name, v->locked ? "Protegido por senha" : sub);
     if (!v->locked) {
         if (ui_searchfield(u, 141000, rect_make(tx, TOOLBAR_Y(28), 190, 28), v->query, sizeof v->query)) {}
         tx -= 8 + 50;
@@ -1246,7 +1247,6 @@ void pdfview_open_file(const char *path) {
     v->doc = doc;
     snprintf(v->path, sizeof v->path, "%s", path);
     snprintf(v->name, sizeof v->name, "%s", n->name);
-    v->sidebar = true;
     if (pdf_is_encrypted(doc) && !pdf_is_unlocked(doc)) v->locked = true;
     else doc_ready(v);
     window_t *win = wm_create(&app_visualizador, v->name, -1, -1, 900, 760, WIN_RESIZABLE);
@@ -1258,6 +1258,7 @@ void pdfview_open_file(const char *path) {
     win->toolbar_h = TOOLBAR_H;
     win->min_w = 520;
     win->min_h = 400;
+    if (!v->locked) win->sidebar_w = 170;
     win->title_x = -1;
     kprintf("pdfview: %s (%d páginas%s)\n", path, v->npages, v->locked ? ", cifrado" : "");
 }
