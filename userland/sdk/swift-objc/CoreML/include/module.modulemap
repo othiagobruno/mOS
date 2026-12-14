@@ -1,0 +1,7 @@
+// mOS — módulo clang subjacente do overlay Swift do CoreML (../*.swift): as classes ObjC do CoreML do libSystem
+// (userland/libsystem/coreml.c, coreml_onda8.c, coreml_onda9.c). tools/build-swift-overlays-sdk.sh passa esta pasta
+// com -I.
+module CoreML [system] [extern_c] {
+    header "CoreML_mos.h"
+    export *
+}

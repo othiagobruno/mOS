@@ -1,0 +1,6 @@
+// mOS — módulo clang subjacente do overlay Swift do MusicUnderstanding (../MusicUnderstandingOnda9*.swift): só o
+// seletor -URL do AVURLAsset do libSystem (userland/libsystem/avfaudio.c), que o init(asset:) usa para abrir o áudio.
+module MusicUnderstanding [system] [extern_c] {
+    header "MusicUnderstanding_mos.h"
+    export *
+}

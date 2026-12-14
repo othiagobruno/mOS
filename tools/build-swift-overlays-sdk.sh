@@ -8,7 +8,7 @@
 # (o Foundation; só os módulos que o importam esperam por ele).
 # Saída, como no SDK da Apple (o dono do símbolo no .tbd):
 #   /usr/lib/swift/libswift{CoreAudio,CoreLocation,AVFoundation,Network,Accelerate,Spatial,ARKit}.dylib
-#   /System/Library/Frameworks/{CoreMedia,CoreVideo,ImageIO,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation,RealityKit,Vision,GroupActivities,ActivityKit,CoreHID,ManagedSettings,MetricKit,Speech,SoundAnalysis,TabularData,CreateML,CreateMLComponents,CoreTelephony,TelephonyMessagingKit,DeviceActivity,ImmersiveMediaSupport,SensitiveContentAnalysis,ManagedAppDistribution}.framework/Versions/A/<Fw>
+#   /System/Library/Frameworks/{CoreMedia,CoreVideo,ImageIO,Network,VideoToolbox,ScreenCaptureKit,StoreKit,HealthKit,FinanceKit,WeatherKit,MusicKit,RealityFoundation,RealityKit,Vision,GroupActivities,ActivityKit,CoreHID,ManagedSettings,MetricKit,Speech,SoundAnalysis,TabularData,CreateML,CreateMLComponents,CoreTelephony,TelephonyMessagingKit,DeviceActivity,ImmersiveMediaSupport,SensitiveContentAnalysis,ManagedAppDistribution,CoreML,AVFAudio,MusicUnderstanding}.framework/Versions/A/<Fw>
 # Um binário de framework no disco só entra na árvore se o carregador (kernel/compat/macho.c,
 # framework_has_libsystem_fallback) completa com o libSystem os símbolos C/ObjC que ele não tem; sem isso o app
 # perderia toda a API C do framework, então o script avisa e deixa o framework para o libSystem.
@@ -431,6 +431,29 @@ if tem_foundation && [ -f "$dest/libswiftFoundation.dylib" ]; then
         [ -e "$out/CoreMedia.dylib" ] && cm=("$out/CoreMedia.dylib")
         build_mod AVFoundation -- -import-underlying-module -- "${f[@]}" &&
             link_lib libswiftAVFoundation "$out/AVFoundation.o" "${cm[@]}" "$dest/libswiftFoundation.dylib"
+    fi
+    # CoreML: MLTensor com as operações na CPU, MLShapedArray, MLComputePlan/MLComputeDevice e o MLModel async sobre
+    # as classes do libSystem (coreml*.c)
+    if want CoreML; then
+        mapfile -t f < <(swift_of CoreML)
+        build_mod CoreML -- -import-underlying-module -- "${f[@]}" &&
+            link_fw CoreML "$out/CoreML.o" "$dest/libswiftFoundation.dylib"
+    fi
+    # AVFAudio: AVReadOnlyAudioPCMBuffer, os ChannelData com Span e as extensões Swift de arquivo, tap e nós
+    if want AVFAudio; then
+        mapfile -t f < <(swift_of AVFAudio)
+        build_mod AVFAudio -- -import-underlying-module -enable-experimental-feature Lifetimes -- "${f[@]}" &&
+            link_fw AVFAudio "$out/AVFAudio.o" "$dest/libswiftFoundation.dylib" "$dest/libswiftCoreAudio.dylib"
+    fi
+    # MusicUnderstanding: loudness (BS.1770-4), ritmo, tonalidade, andamento e estrutura na CPU, sem modelo
+    if want MusicUnderstanding && [ -e "$out/AVFAudio.dylib" ]; then
+        mapfile -t f < <(swift_of MusicUnderstanding)
+        mu=("$out/AVFAudio.dylib")
+        [ -e "$out/CoreML.dylib" ] && mu+=("$out/CoreML.dylib")
+        [ -e "$out/CoreMedia.dylib" ] && mu+=("$out/CoreMedia.dylib")
+        build_mod MusicUnderstanding -- -import-underlying-module -enable-experimental-feature Lifetimes -- "${f[@]}" &&
+            link_fw MusicUnderstanding "$out/MusicUnderstanding.o" "${mu[@]}" "$dest/libswiftAVFoundation.dylib" \
+                "$dest/libswiftFoundation.dylib"
     fi
     # ImmersiveMediaSupport: modelo de apresentação imersiva, leitor de descritores, validação de AIVU e a prévia
     # remota sobre o Network; depois do AVFoundation, do Network, do CoreMedia e do Spatial

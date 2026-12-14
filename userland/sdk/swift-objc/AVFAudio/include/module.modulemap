@@ -1,0 +1,7 @@
+// mOS — módulo clang subjacente do overlay Swift do AVFAudio (../AVFAudioOnda9*.swift): os buffers, formatos, arquivo e
+// nós do AVFAudio do libSystem (userland/libsystem/avfaudio.c). O script de overlays passa esta pasta e a do CoreAudio
+// (AudioBufferList) com -I.
+module AVFAudio [system] [extern_c] {
+    header "AVFAudio_mos.h"
+    export *
+}
