@@ -110,6 +110,36 @@ host, nada na VM:
   SwiftUI Table/Gauge/List com filhos (615 nomes, compilados contra a interface real no host). O placar acima ainda não
   conta a maior parte do Swift novo, porque o build Swift não fechou.
 
+O que as ondas 6 a 8 da cobertura puseram no `main` (14 dez., 10 agentes por onda, arquivos `*_onda6*`, `*_onda7*`,
+`*_onda8*`). **Nada disso foi medido no placar acima nem rodado na VM.** Cada `.c` passou pela compilação de arquivo
+único (x86_64 e arm64) e cada módulo Swift pela compilação do próprio módulo com as flags do build `pend` (rc=0 nos dois
+alvos); o link das dylibs e o build completo ficam para o fim das ondas. As contagens são dos agentes: nomes da lista
+de ausentes que o objeto compilado exporta.
+
+- **Onda 6** (C e Swift): Carbon/HIToolbox, CF, OpenGL e sincronização em C; vBigNum/vImage e mais LAPACK; ncurses,
+  ATS e Tcl; overlays Swift de AppIntents, MusicKit, WeatherKit, Network (protocolos, parâmetros, conexão, listener),
+  RealityFoundation e Vision (com as observações no `vision.c`). O `CFRetain`/`CFRelease` passaram a atender os
+  objetos CF puros do HIToolbox.
+- **Onda 7** (Swift quase todo): RealityFoundation/RealityKit (animação, áudio, partículas, eventos: 5.596 + 133),
+  Charts (1.551 de 2.156) e SwiftData (1.643 de 1.889), GroupActivities e ActivityKit, TabularData (1.550 de 1.569) e
+  CreateML tabular (1.023 de 3.830, treino na CPU), FoundationModels refeito com a ABI do SDK (1.194 de 4.112), Speech
+  (897 de 3.424) e SoundAnalysis, libswiftAccelerate (1.052 de 4.101) e libswiftSpatial (1.620 de 2.050), CoreVideo e
+  CoreMedia em C, CloudKit/StoreKit Swift, Contacts com grupos e histórico, CoreHID (3.728 de 3.728), ManagedSettings,
+  MetricKit, ExtensionFoundation e o Cocoa Scripting/NSXMLDTD do Foundation em C.
+- **Onda 8**: PaperKit (1.095 de 7.889), CoreMedia Swift (`CMSampleBuffer`, `CMBlockBuffer`, `CMBufferQueue`, tags:
+  1.094 de 2.478), CoreTelephony Swift (71 de 71) e TelephonyMessagingKit (2.230 de 3.521), CreateMLComponents (3.048
+  de 5.185), libswiftARKit (1.668), ImmersiveMediaSupport (878), SensitiveContentAnalysis, WidgetKit (+305) e
+  MediaIntents, CoreGraphics e AppKit Swift (+244), DeviceActivity, FinanceKitUI, ImagePlayground e
+  `_StoreKit_SwiftUI` (1.711 juntos), as 35 classes públicas do CoreML, Matter (1.541 de 1.554), a API C pública do
+  DriverKit (87) e ManagedAppDistribution (195).
+- **O que as ondas não cobrem, e por quê**: a maior parte do que sobra nesses frameworks é SPI (sem declaração em header
+  público nem no `.swiftinterface`): ~10.700 nomes do CoreTelephony, os 11.637 nomes C do CoreMedia/MediaToolbox, ~5.000
+  de Intents/Security/IOKit, a maior parte do PaperKit, do ManagedSettings e do FinanceKitUI. Ficam de fora também o
+  que pede peças que o mOS não tem: o módulo Swift do CoreML (MLTensor, MLShapedArray: 1.101 nomes), um overlay do
+  CoreVideo (`CVReadOnlyPixelBuffer`), o PencilKit em Swift, o CoreMedia Swift com Foundation, os modelos do CreateML
+  que dependem de redes da Apple e o MusicUnderstanding. SwiftUI/SwiftUICore e o overlay Swift do Foundation são de
+  outras frentes e não entraram nas ondas.
+
 Leitura:
 
 - **O corpus atual não mede mais nada.** Com 100% do que os 94 binários importam, o corpus de 3 pacotes Electron não
