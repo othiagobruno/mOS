@@ -427,3 +427,59 @@ Fica para depois: HEIC/HEIF/AVIF (passo 3 do plano), `CTFontShapeGlyphs`/`Transf
 `CGPathIntersectsRect` e `CGPDFPageLayoutGetAreaOfInterestAtPoint` (assinatura não confirmada), a árvore de estrutura
 do `CGPDFContext` (macOS 27) e o `CGRenderingBuffer`/`CGBitmapContextCreateAdaptive` (macOS 26). Os `CPS*` são da
 frente de processos.
+
+### Passo 10 — lacunas restantes do corpus: orientação do CGImage, CGPathIntersectsRect e shaping de glifos (main, 14 dez. 2026)
+
+Conferido antes contra o `build/libSystem.mos` de 13 dez.: dos 231 nomes de `docs/lacunas/mariana.md`, os que ainda
+faltavam no libSystem eram `CGImageSetProperty`, `CGPathIntersectsRect`, `CTFontShapeGlyphs`,
+`CTFontTransformGlyphsWithLanguage`, `CGPDFPageLayoutGetAreaOfInterestAtPoint`, `CPSGetWindowOwner` e as duas chaves
+`IKPictureTakerOutputImageMaxSizeKey`/`ShowEffectsKey` (os `$s...` do overlay Swift e as classes de `classes_corpus.c`
+já existem com outro nome no fonte). As assinaturas das SPI foram tiradas do uso dos registradores no CoreGraphics e no
+CoreText do macOS 27 do host (lldb), e o comportamento foi medido chamando as funções da Apple no host (caixa-preta).
+Nenhum código da Apple entrou: só os valores de saída viraram casos de teste.
+
+- **CGImage, orientação e propriedades** (`cg_spi2.inc`, campos `orient`/`iprops` em `coregraphics.c`): `CGImageGetOrientation`,
+  `CreateCopyWithOrientation` (mesma imagem retida se não muda, NULL fora de 1..8), `GetSizeAfterOrientation` (5..8 trocam
+  os lados), `GetTransformForOrientation(AndSize)` (as 8 matrizes EXIF do macOS; identidade com orientação inválida ou lado
+  zero), `SetProperty` (a chave `com.apple.ImageIO.orientation` com CFNumber 1..8 muda a orientação; outra chave guarda o
+  valor retido, `kCFNull` incluído), `GetProperty`, `CopyProperty`. `CGImageCreateCopy` leva as propriedades e volta a
+  orientação a 1, como no macOS. Diferenças conhecidas: no macOS o `CopyProperty` lê outro depósito da imagem (não
+  identificado; a chamada cai quando ele está vazio), aqui é o mesmo do `SetProperty`; as imagens que saem do ImageIO
+  da Apple têm orientação crua 0, as do mOS respondem 1.
+- **CGPathIntersectsRect** (`cg_pathbool.c`): o caminho do retângulo contra o path com `CGPathIntersectsPath` par-ímpar,
+  como faz o macOS.
+- **Shaping de glifos** (`ct_shape.c`, novo, C puro; cola em `coretext_spi.inc`): GSUB tipos 1, 4, 5, 6 (formatos 1 a 3) e 7,
+  GPOS `kern` tipos 2 (formatos 1 e 2), 7, 8 e 9, tabela `kern` antiga (formato 0), LookupFlag com as classes do GDEF,
+  MarkAttachmentType e MarkFilteringSet. Features ligadas: ccmp, locl, rlig, liga, clig, calt, rclt, e kern no
+  posicionamento. `CTFontTransformGlyphsWithLanguage(font, glyphs, advances, count, options, language, block)`: bit 0
+  substitui, bit 1 posiciona, 0 = os dois; a contagem não muda (componente de ligadura vira 0xFFFF com avanço zero; o
+  glifo trocado pega o avanço do hmtx; o kerning soma no avanço da esquerda); devolve 0. `CTFontShapeGlyphs(font,
+  glyphs, advances, origins, offsets, chars, count, options, language, block)`: substitui sempre, bit 0 = kerning, bit 2 =
+  direita para a esquerda (inverte glifos, avanços e offsets antes, como o macOS faz); origens intocadas; devolve
+  CGSize zero. As tabelas das faces do kernel ficam guardadas por face (publicadas com CAS, sem despejo). O idioma só
+  escolhe o script (`ar/fa/ur` → arab, `he`, `el`, `ru/uk/bg/sr` → cyrl).
+  **Não feito**: formas de junção do árabe (init/medi/fina pedem a análise dos caracteres), substituição múltipla e
+  alternada (GSUB 2/3), encadeado reverso (8), marcas (mark/mkmk, que precisam de origens), AAT (`morx`/`kerx`); o bloco
+  de realocação nunca é chamado. O `CTLine`/`CTRun` do mOS **continua sem** ligaduras e sem kerning da fonte: o
+  `ct_shape.c` só é usado pelas duas SPI.
+
+Medido, no macOS (host arm64, Apple clang):
+- `tools/ct_shape_host.c` (bloco novo no `tools/build.sh`): **23 ok, 0 falhas** — 14 casos com a Inter (kerning de
+  pares por classe, `->`/`-->` por `calt`, kerning depois da ligadura) e 9 com a JetBrains Mono (ligaduras de
+  programação por contexto encadeado, sem mudar a contagem), todos iguais à saída do CoreText do macOS 27 nas mesmas
+  fontes (glifos e avanços com tolerância de 0,0006 pt no corpo 12). Também rodou com ASan+UBSan, e um fuzz de 3000
+  mutações aleatórias do GSUB/GPOS das duas fontes (fora do repositório) passou sem erro.
+- `tools/cg_pathbool_host.c` (no macOS com `-D__CFConstantStringClassReference=_CFConstantStringClassReference`):
+  **37 ok, 0 falhas**, com 4 casos novos (`CGPathIntersectsRect`, `CreateCopyWithOrientation`, as 8 matrizes de
+  orientação, `Set/Get/CopyProperty`).
+- `coregraphics.c`, `cg_pathbool.c`, `coretext.c` e `ct_shape.c` compilados com as flags x86_64 freestanding e com as
+  arm64 do `tools/build-libsystem-arm64.sh`, sem erro; `nm` mostra os 13 nomes novos.
+
+**Não rodados**: o build completo, o QEMU, o `machocheck` e o `coretext_host` (que só liga em Linux ELF). As duas SPI de
+Core Text foram testadas pelo motor (`ct_shape.c`), não pela cola com o CTFont do kernel.
+
+Fica para depois: HEIC/HEIF/AVIF; a família `CGPDFPageLayout*` (35 nomes no `.tbd`, só
+`GetAreaOfInterestAtPoint` no corpus: precisa do layout de texto da página, que hoje só existe no PDFKit); ligar o
+`ct_shape.c` ao `CTLine` (kerning e ligaduras padrão do Core Text, com cache por face e o mapa glifo → caractere com
+0xFFFF removido); `IKPictureTaker*Key` (ficam no `imagekit_chaves_sdk.c`, da frente de cobertura); `CPSGetWindowOwner`
+(frente de processos).
