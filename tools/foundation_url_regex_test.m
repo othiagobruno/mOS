@@ -2,11 +2,22 @@
  * clang -arch x86_64 -fobjc-arc -Iuserland/sdk/include tools/foundation_url_regex_test.m -Wl,-undefined,dynamic_lookup -o URLRegex */
 #import <Foundation/Foundation.h>
 #include <stdio.h>
+#include <pthread.h>
+#include <stdlib.h>
 #ifndef NSFoundationVersionNumber10_0
 __attribute__((objc_root_class))
 @interface NSProxy { Class isa; }
 + (instancetype)allocWithZone:(void *)zone;
 + (Class)class;
+@end
+@interface NSData (BufferTest)
+- (instancetype)initWithBytesNoCopy:(void *)bytes length:(NSUInteger)n deallocator:(void (^)(void *, NSUInteger))dispose;
+@end
+@interface NSError (ErrorTest)
++ (instancetype)errorWithDomain:(NSString *)domain code:(NSInteger)code userInfo:(NSDictionary *)info;
+@property(readonly) NSInteger code;
+@property(readonly) NSString *domain;
+@property(readonly) NSDictionary *userInfo;
 @end
 @interface NSObject (CodingTest)
 - (Class)classForCoder;
@@ -53,6 +64,15 @@ __attribute__((objc_root_class))
 @end
 extern size_t class_getInstanceSize(Class);
 
+static void *testErrors(void *arg) {
+    for (int i = 0; i < 100; i++) @autoreleasepool {
+        NSInteger code = *(int *)arg - i;
+        NSError *error = [NSError errorWithDomain:@"mOS" code:code userInfo:@{@"key":@"value"}];
+        if (error.code != code || ![error.domain isEqual:@"mOS"] || ![error.userInfo[@"key"] isEqual:@"value"]) return arg;
+    }
+    return NULL;
+}
+
 int main(void) {
     @autoreleasepool {
         NSURLComponents *u = [[NSURLComponents alloc] initWithString:@"https://example.org:8443/a%20b/?x=y#f"];
@@ -90,6 +110,30 @@ int main(void) {
         ProxyTeste *proxy = [[ProxyTeste allocWithZone:NULL] init];
         int raiz = proxy && proxy->valor == 123 && class_getInstanceSize([ProxyTeste class]) == 2 * sizeof(void *);
         printf("URLRegex: subclasse de NSProxy %d\n", raiz);
-        return !(ok && padrao && regex && objetos && raiz);
+        pthread_t worker;
+        int codes[] = {-25300, 900};
+        void *result = NULL;
+        int errors = !pthread_create(&worker, NULL, testErrors, codes);
+        if (errors) {
+            int mainOK = testErrors(codes + 1) == NULL;
+            errors = !pthread_join(worker, &result) && !result && mainOK;
+        }
+        printf("URLRegex: NSError em duas threads %d\n", errors);
+        static int freed;
+        int dataOK = 0;
+        @autoreleasepool {
+            unsigned char *bytes = malloc(1);
+            *bytes = 42;
+            NSData *data = [[NSData alloc] initWithBytesNoCopy:bytes length:1 deallocator:^(void *p, NSUInteger length) {
+                if (length == 1 && *(unsigned char *)p == 42) freed++;
+                free(p);
+            }];
+            dataOK = data.length == 1 && *(const unsigned char *)data.bytes == 42;
+#if !__has_feature(objc_arc)
+            [data release];
+#endif
+        }
+        printf("URLRegex: bytes %d, liberações %d\n", dataOK, freed);
+        return !(ok && padrao && regex && objetos && raiz && errors && dataOK && freed == 1);
     }
 }

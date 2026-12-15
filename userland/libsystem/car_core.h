@@ -26,7 +26,8 @@ typedef struct {
     uint32_t pixel_format;                /* 'ARGB', 'GA8 ', 'RGB5', 'DATA'... */
     double color[4]; int ncolor;          /* CAR_COLOR: componentes (sRGB ou cinza) */
     const uint8_t *data; long data_len;   /* CAR_DATA: PNG/JPEG/PDF/SVG */
-    char name[129];
+    char name[129], uti[129];
+    int compressed;
 } car_rendition;
 
 /* atributos de busca (identificadores do KEYFORMAT: 7 aparência, 12 escala, 15 idiom...) */

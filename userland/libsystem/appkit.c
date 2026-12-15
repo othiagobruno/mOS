@@ -262,7 +262,7 @@ void cx_cg_note_blend(int mode) { ctx.blend = mode; }
 /* aplica o alfa global (CGContextSetAlpha) a uma cor ARGB */
 static u32 ga(u32 argb) { if (ctx.galpha >= 1) return argb; u32 a = (u32)((argb >> 24) * (ctx.galpha > 0 ? ctx.galpha : 0) + 0.5); return (a << 24) | (argb & 0xFFFFFF); }
 u32 cx_cg_fill_argb(void) { return ctx.fill; }
-static ctx_t ctx_stack[16];
+static ctx_t ctx_stack[128];
 static int ctx_sp;
 
 static void cl_set(id self, SEL c) { (void)c; ctx.fill = ctx.stroke = argb(self); }
@@ -844,9 +844,20 @@ static void as_draw_at(id self, SEL c, NSPoint pt) { (void)c; draw_str_at(cx_cst
 static NSSize as_size(id self, SEL c) { return str_size(MSG0(id, self, "string"), c, as_attrs0(self)); }
 
 /* ================================================================ NSGraphicsContext / CoreGraphics */
-static id gc_current(id cls, SEL c) { (void)c; static id g; if (!g) g = cx_alloc_instance((cx_class_t *)cls); return g; }
-static void gc_save(id cls, SEL c) { (void)cls; (void)c; if (ctx_sp < 16) ctx_stack[ctx_sp++] = ctx; }
-static void gc_restore(id cls, SEL c) { (void)cls; (void)c; if (ctx_sp > 0) ctx = ctx_stack[--ctx_sp]; g_unclip(); }
+static id gc_window;
+static id gc_current(id cls, SEL c) {
+    if (!gc_window) gc_window = cx_alloc_instance((cx_class_t *)cls);
+    return gc_window;
+}
+/* O contexto de janela passa pelo mesmo save/restore dos comandos do
+ * AppKit. O eixo vertical do UIKit cresce para baixo (view flipped). */
+void cx_gc_translate(void *context, double x, double y) {
+    if (!context || context != gc_window) return;
+    ctx.tlx += x;
+    ctx.tly += ctx.flipped ? y : -y;
+}
+static void gc_save(id cls, SEL c) { (void)cls; (void)c; if (ctx_sp < 128) ctx_stack[ctx_sp] = ctx; ctx_sp++; }
+static void gc_restore(id cls, SEL c) { (void)cls; (void)c; if (ctx_sp > 0 && --ctx_sp < 128) ctx = ctx_stack[ctx_sp]; g_unclip(); }
 static id gc_cg(id self, SEL c) { (void)c; return self; }
 typedef NSRect CGRect;
 typedef NSPoint CGPoint;

@@ -22,11 +22,9 @@ extern void CGContextFillEllipseInRect(CGContextRef c, CGRect r);
 /* texto com fonte e cor (AppKit do mOS), alinhado no retângulo */
 static void mos_draw_text(NSString *t, UIFont *f, UIColor *col, CGRect r, NSInteger align) {
     if (!t.length) return;
-    CGFloat size = f ? f->_size : 13;
-    NSFont *nf = [NSFont systemFontOfSize:size];
-    NSColor *nc = [NSColor colorWithRed:col->_r green:col->_g blue:col->_b alpha:col->_a];
-    NSDictionary *a = [NSDictionary dictionaryWithObjectsAndKeys:nf, NSFontAttributeName, nc, NSForegroundColorAttributeName, nil];
-    CGFloat w = ceil(t.length * size * 0.55), h = ceil(size * 1.2);
+    t = mos_visible_text(t);
+    NSDictionary *a = mos_text_attributes(f, col);
+    CGFloat w = ceil([t sizeWithAttributes:a].width), h = ceil((f ? f.pointSize : 13) * 1.2);
     CGFloat x = align == 1 ? r.origin.x + (r.size.width - w) / 2 : align == 2 ? r.origin.x + r.size.width - w : r.origin.x;
     [t drawAtPoint:NSMakePoint(x, r.origin.y + (r.size.height - h) / 2) withAttributes:a];
 }
@@ -37,14 +35,22 @@ static void mos_draw_text(NSString *t, UIFont *f, UIColor *col, CGRect r, NSInte
     (void)r;
     NSString *t = [self titleForState:0];
     if (!t.length) return;
-    UIColor *c = _buttonType == 0 ? [UIColor labelColor] : [self tintColor];
+    UIColor *c = [self titleColorForState:_disabled ? 2 : _highlighted ? 1 : 0];
+    if (!c) c = _buttonType == 0 ? [UIColor labelColor] : [self tintColor];
     if (_highlighted) c = [c colorWithAlphaComponent:c->_a * 0.5];
-    if (_disabled) c = [UIColor colorWithWhite:0.6 alpha:1];
-    mos_draw_text(t, [UIFont systemFontOfSize:13], c, CGRectMake(0, 0, _frame.size.width, _frame.size.height), 1);
+    UIEdgeInsets i = _buttonInsets;
+    mos_draw_text(t, self.titleLabel->_font, c, CGRectMake(i.left, i.top,
+        _frame.size.width - i.left - i.right, _frame.size.height - i.top - i.bottom), 1);
 }
-- (CGSize)sizeThatFits:(CGSize)s { (void)s; NSString *t = [self titleForState:0]; return CGSizeMake(ceil(t.length * 13 * 0.55) + 20, 24); }
+- (CGSize)sizeThatFits:(CGSize)s {
+    NSString *t = mos_visible_text([self titleForState:0]);
+    UIFont *font = self.titleLabel->_font ?: [UIFont systemFontOfSize:13];
+    CGFloat w = t.length ? ceil([t sizeWithAttributes:mos_text_attributes(font, nil)].width) : 0;
+    CGFloat h = ceil(font.pointSize * 1.2);
+    UIEdgeInsets i = _buttonInsets;
+    return _hasInsets ? CGSizeMake(w + i.left + i.right, h + i.top + i.bottom) : CGSizeMake(w + 20, h + 8);
+}
 - (CGSize)intrinsicContentSize { return [self sizeThatFits:CGSizeMake(0, 0)]; }
-- (UILabel *)titleLabel { return nil; }
 @end
 
 /* ================================================================ UITextField */

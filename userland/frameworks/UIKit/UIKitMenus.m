@@ -131,7 +131,7 @@
 @implementation UIButton
 + (instancetype)buttonWithType:(NSInteger)type { UIButton *b = [[[self alloc] initWithFrame:CGRectMake(0, 0, 0, 0)] autorelease]; b->_buttonType = type; return b; }
 + (instancetype)systemButtonWithPrimaryAction:(UIAction *)a { UIButton *b = [self buttonWithType:1]; if (a) [b addAction:a forControlEvents:1 << 13]; return b; }
-- (void)dealloc { [_titles release]; [super dealloc]; }
+- (void)dealloc { [_titleColors release]; [_titleLabel release]; [_titles release]; [super dealloc]; }
 - (NSInteger)buttonType { return _buttonType; }
 - (void)setTitle:(NSString *)t forState:(NSUInteger)s {
     if (!_titles) _titles = [[NSMutableDictionary alloc] init];
@@ -142,7 +142,19 @@
 - (NSString *)titleForState:(NSUInteger)s { return [_titles objectForKey:[NSNumber numberWithUnsignedInteger:s]]; }
 - (NSString *)currentTitle { NSString *t = [self titleForState:0]; return t; }
 - (void)setImage:(UIImage *)i forState:(NSUInteger)s { (void)i; (void)s; }
-- (void)setTitleColor:(UIColor *)c forState:(NSUInteger)s { (void)c; (void)s; }
+- (void)setTitleColor:(UIColor *)c forState:(NSUInteger)s {
+    if (!_titleColors) _titleColors = [[NSMutableDictionary alloc] init];
+    NSNumber *key = [NSNumber numberWithUnsignedInteger:s];
+    if (c) [_titleColors setObject:c forKey:key]; else [_titleColors removeObjectForKey:key];
+    [self setNeedsDisplay];
+}
+- (UIColor *)titleColorForState:(NSUInteger)s { return _titleColors[@(s)] ?: _titleColors[@0]; }
+- (UIEdgeInsets)contentEdgeInsets { return _buttonInsets; }
+- (void)setContentEdgeInsets:(UIEdgeInsets)i { _buttonInsets = i; _hasInsets = YES; [self setNeedsLayout]; }
+- (UILabel *)titleLabel {
+    if (!_titleLabel) _titleLabel = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, 0, 0)];
+    return _titleLabel;
+}
 @end
 
 /* UISheetPresentationController.preferredCornerRadius (o overlay Swift usa NaN para "nil") */

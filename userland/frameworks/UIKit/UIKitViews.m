@@ -715,7 +715,7 @@ ANC(firstBaselineAnchor, 12)
 - (CGSize)systemLayoutSizeFittingSize:(CGSize)s withHorizontalFittingPriority:(float)h verticalFittingPriority:(float)v { (void)h; (void)v; return [self systemLayoutSizeFittingSize:s]; }
 
 /* ---- resolvedor: atributos por view (coordenadas do superview), propagando as igualdades */
-typedef struct { double v[13]; float pr[13]; unsigned known; } mos_lv_t;
+typedef struct { double v[13], inset[5]; float pr[13]; unsigned known, pinned; } mos_lv_t;
 static int norm_attr(int a) { return a == 5 ? 1 : a == 6 ? 2 : a == 11 ? 4 : a == 12 ? 3 : a; }
 static double frame_attr(CGRect f, int a) {
     switch (norm_attr(a)) {
@@ -758,7 +758,22 @@ static NSUInteger mos_index(NSArray *a, id o) { NSUInteger n = a.count; for (NSU
         while (j > 0 && prio[ord[j - 1]] < prio[x]) { ord[j] = ord[j - 1]; j--; }
         ord[j] = x;
     }
-    for (int round = 0; round < 2; round++) {
+    /* Restrições de borda podem vir em qualquer sentido. Um contêiner
+     * sem tamanho intrínseco deve caber ao redor de um filho preso aos
+     * dois lados. As coordenadas do filho são locais ao contêiner. */
+    for (unsigned i = 0; i < n; i++) {
+        id a, b; int aa, rel, ba; double m, k; float p;
+        if (!cx_layout_constraint_info(cs[i], &a, &aa, &rel, &b, &ba, &m, &k, &p) || rel || m != 1) continue;
+        int edge = norm_attr(aa);
+        if (edge < 1 || edge > 4 || edge != norm_attr(ba) || !is_uiview(a) || !is_uiview(b)) continue;
+        if ([a superview] == b) { id tmp = a; a = b; b = tmp; k = -k; }
+        if ([b superview] != a) continue;
+        NSUInteger child = mos_index(views, b);
+        if (child == NSNotFound) continue;
+        lv[child].pinned |= 1u << edge;
+        lv[child].inset[edge] = edge == 1 || edge == 3 ? -k : k;
+    }
+    for (int round = 0; round < 3; round++) {
         for (NSUInteger i = 0; i < nv; i++) lv[i].known = 0;
         for (int pass = 0; pass < 6; pass++) {
             for (unsigned oi = 0; oi < n; oi++) {
@@ -768,11 +783,21 @@ static NSUInteger mos_index(NSArray *a, id o) { NSUInteger n = a.count; for (NSU
                 NSUInteger ia = is_uiview(a) ? mos_index(views, a) : NSNotFound;
                 NSUInteger ib = is_uiview(b) ? mos_index(views, b) : NSNotFound;
                 UIView *t; int tat; id s; int sat; BOOL inverse = NO;
-                if (ia != NSNotFound) { t = a; tat = aa; s = b; sat = ba; }
+                if (ia != NSNotFound && ib != NSNotFound && [b superview] == a) {
+                    t = b; tat = ba; s = a; sat = aa; inverse = YES;
+                }
+                else if (ia != NSNotFound) { t = a; tat = aa; s = b; sat = ba; }
                 else if (ib != NSNotFound) { t = b; tat = ba; s = a; sat = aa; inverse = YES; }
                 else continue;
                 NSUInteger it = mos_index(views, t);
                 int nt = norm_attr(tat);
+                /* A razão pode determinar a altura quando a largura já é conhecida. */
+                if (s == t && (nt == 7 || nt == 8) && sat == 15 - nt &&
+                    (lv[it].known & (1u << nt)) && m != 0) {
+                    sat = nt;
+                    nt = 15 - nt;
+                    inverse = YES;
+                }
                 if ((lv[it].known & (1u << nt)) && lv[it].pr[nt] >= prio[i]) continue;   /* já fixado por uma de prioridade maior ou igual */
                 double sv;
                 if (!s) { if (inverse) continue; sv = 0; }
@@ -783,6 +808,8 @@ static NSUInteger mos_index(NSArray *a, id o) { NSUInteger n = a.count; for (NSU
                     int ns = norm_attr(sat);
                     if (sview == t->_superview) sv = frame_attr(CGRectMake(0, 0, sview->_frame.size.width, sview->_frame.size.height), ns);
                     else if (is != NSNotFound && (lv[is].known & (1u << ns)) && sview->_superview == t->_superview) sv = lv[is].v[ns];
+                    else if (round && is != NSNotFound && sview->_superview == t->_superview)
+                        sv = frame_attr(sview->_frame, ns);
                     else if (is != NSNotFound) continue;                            /* ainda não resolvida: próxima passada */
                     else if (t->_superview) sv = frame_attr([sview convertRect:[sview bounds] toView:t->_superview], ns);
                     else sv = frame_attr(sview->_frame, ns);
@@ -800,10 +827,22 @@ static NSUInteger mos_index(NSArray *a, id o) { NSUInteger n = a.count; for (NSU
             unsigned K = L->known;
             CGSize in = [v intrinsicContentSize];
             CGRect f = v->_frame;
+            if (in.width <= 0 || in.height <= 0) for (UIView *child in v->_subviews) {
+                NSUInteger ci = mos_index(views, child);
+                if (ci == NSNotFound || !lv[ci].pinned) continue;
+                mos_lv_t *cl = &lv[ci];
+                CGSize size = child.intrinsicContentSize;
+                if (in.width <= 0 && (cl->pinned & 6) == 6 && size.width > 0)
+                    in.width = size.width + cl->inset[1] + cl->inset[2];
+                if (in.height <= 0 && (cl->pinned & 24) == 24 && size.height > 0)
+                    in.height = size.height + cl->inset[3] + cl->inset[4];
+            }
             double w = (K & 1u << 7) ? L->v[7] : ((K & 1u << 1) && (K & 1u << 2)) ? L->v[2] - L->v[1]
                      : ((K & 1u << 1) && (K & 1u << 9)) ? 2 * (L->v[9] - L->v[1]) : in.width >= 0 ? in.width : f.size.width;
             double h = (K & 1u << 8) ? L->v[8] : ((K & 1u << 3) && (K & 1u << 4)) ? L->v[4] - L->v[3]
                      : ((K & 1u << 3) && (K & 1u << 10)) ? 2 * (L->v[10] - L->v[3]) : in.height >= 0 ? in.height : f.size.height;
+            if ((L->pinned & 6) == 6 && w <= 0 && in.width > 0) w = in.width;
+            if ((L->pinned & 24) == 24 && h <= 0 && in.height > 0) h = in.height;
             double x = (K & 1u << 1) ? L->v[1] : (K & 1u << 2) ? L->v[2] - w : (K & 1u << 9) ? L->v[9] - w / 2 : f.origin.x;
             double y = (K & 1u << 3) ? L->v[3] : (K & 1u << 4) ? L->v[4] - h : (K & 1u << 10) ? L->v[10] - h / 2 : f.origin.y;
             /* limites (>=, <=), constantes ou relativos a outra view; da menor para a maior prioridade (a maior vence),
@@ -904,6 +943,10 @@ static NSUInteger mos_index(NSArray *a, id o) { NSUInteger n = a.count; for (NSU
     CGSize bounds = self.bounds.size;
     CGFloat width = _axis ? bounds.width : bounds.height;
     CGFloat pos = 0, gap = 0, cross = 0;
+    id *rules;
+    unsigned nr = cx_layout_constraints(&rules);
+    CGFloat anchor = 0;
+    float anchorPriority = 0;
     NSUInteger count = 0;
     for (UIView *v in _arranged) if (![v isHidden]) count++;
     for (NSUInteger i = 0; i < _arranged.count; i++) {
@@ -912,6 +955,21 @@ static NSUInteger mos_index(NSArray *a, id o) { NSUInteger n = a.count; for (NSU
         CGSize s = v.intrinsicContentSize;
         if (s.width < 0) s.width = v.frame.size.width;
         if (s.height < 0) s.height = v.frame.size.height;
+        /* O tamanho intrínseco não substitui dimensões explícitas do item. */
+        CGFloat ratio = 0, maxWidth = __DBL_MAX__;
+        BOOL fixedWidth = NO, fixedHeight = NO;
+        for (unsigned j = 0; j < nr; j++) {
+            id a, b; int aa, rel, ba; double m, k; float p;
+            if (!cx_layout_constraint_info(rules[j], &a, &aa, &rel, &b, &ba, &m, &k, &p) || a != v) continue;
+            if (!b && aa == 7 && rel < 0) maxWidth = __builtin_fmin(maxWidth, k);
+            if (rel) continue;
+            if (!b && aa == 7) { s.width = k; fixedWidth = YES; }
+            if (!b && aa == 8) { s.height = k; fixedHeight = YES; }
+            if (b == v && aa == 7 && ba == 8 && !k && m > 0) ratio = m;
+        }
+        s.width = __builtin_fmin(s.width, maxWidth);
+        if (ratio && fixedWidth && !fixedHeight) s.height = s.width / ratio;
+        if (ratio && fixedHeight && !fixedWidth) s.width = s.height * ratio;
         CGFloat length = _axis ? s.height : s.width, breadth = _axis ? s.width : s.height;
         if (breadth > cross) cross = breadth;
         pos += gap;
@@ -921,9 +979,21 @@ static NSUInteger mos_index(NSArray *a, id o) { NSUInteger n = a.count; for (NSU
             CGFloat offset = _alignment == 3 ? (width - breadth) / 2 : _alignment == 4 ? width - breadth : 0;
             CGRect f = _axis ? CGRectMake(offset, pos, breadth, length) : CGRectMake(pos, offset, length, breadth);
             v.frame = f;
+            /* Uma âncora externa em um item posiciona a pilha inteira. */
+            for (unsigned j = 0; j < nr; j++) {
+                id a, b; int aa, rel, ba; double m, k; float p;
+                if (!cx_layout_constraint_info(rules[j], &a, &aa, &rel, &b, &ba, &m, &k, &p) ||
+                    rel || a != v || !b || b != _superview || aa != (_axis ? 10 : 9) || p <= anchorPriority) continue;
+                anchor = frame_attr(_superview.bounds, ba) * m + k - pos - length / 2;
+                anchorPriority = p;
+            }
         }
         pos += length;
         gap = _gaps[i] == [NSNull null] ? _spacing : [_gaps[i] doubleValue];
+    }
+    if (place && anchorPriority > 0) {
+        if (_axis) _frame.origin.y = __builtin_fmax(0, __builtin_fmin(anchor, _superview.bounds.size.height - pos));
+        else _frame.origin.x = __builtin_fmax(0, __builtin_fmin(anchor, _superview.bounds.size.width - pos));
     }
     return _axis ? CGSizeMake(cross, pos) : CGSizeMake(pos, cross);
 }

@@ -1161,7 +1161,12 @@ static void ctm_concat(cgobj_t *o, double a, double b, double c, double d, doubl
     double nu = o->ca * tx + o->cc * ty + o->cu, nv = o->cb * tx + o->cd * ty + o->cv;
     o->ca = na; o->cb = nb; o->cc = nc; o->cd = nd; o->cu = nu; o->cv = nv;
 }
-void CGContextTranslateCTM(void *c, double tx, double ty) { cgobj_t *o = as_kind(c, CGK_BM); if (o) ctm_concat(o, 1, 0, 0, 1, tx, ty); }
+extern void cx_gc_translate(void *context, double x, double y) __attribute__((weak));
+void CGContextTranslateCTM(void *c, double tx, double ty) {
+    cgobj_t *o = as_kind(c, CGK_BM);
+    if (o) ctm_concat(o, 1, 0, 0, 1, tx, ty);
+    else if (cx_gc_translate) cx_gc_translate(c, tx, ty);
+}
 void CGContextScaleCTM(void *c, double sx, double sy) { cgobj_t *o = as_kind(c, CGK_BM); if (o) ctm_concat(o, sx, 0, 0, sy, 0, 0); }
 void CGContextConcatCTM(void *c, CGAffineTransform t) { cgobj_t *o = as_kind(c, CGK_BM); if (o) ctm_concat(o, t.a, t.b, t.c, t.d, t.tx, t.ty); }
 CGAffineTransform CGContextGetCTM(void *c) {

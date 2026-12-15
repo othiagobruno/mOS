@@ -138,6 +138,9 @@ static id url_error(int code, const char *detail, id url) {
     if (detail && *detail && code != MNET_E_CANCELLED) snprintf(buf, sizeof buf, "%s (%s)", t, detail);
     else snprintf(buf, sizeof buf, "%s", t);
     id d = ns(buf); dset(info, "NSLocalizedDescription", d); rel(d);
+    id reason = ns(t);
+    dset(info, "NSLocalizedFailureReason", reason);
+    rel(reason);
     if (url) {
         dset(info, "NSErrorFailingURLKey", url);
         id s = MSG0(id, url, "absoluteString");
@@ -2327,7 +2330,10 @@ static id s_ws_req(id s, SEL c, id r) {
     return t;
 }
 static id ws_err(int code, const char *txt) {
-    id info = mutdict(); dset(info, "NSLocalizedDescription", ar(ns(txt)));
+    id info = mutdict();
+    id description = ar(ns(txt));
+    dset(info, "NSLocalizedDescription", description);
+    dset(info, "NSLocalizedFailureReason", description);
     id e = MSG(id, cls("NSError"), "errorWithDomain:code:userInfo:", ar(ns("NSPOSIXErrorDomain")), (long)code, info);
     rel(info);
     return retain(e);

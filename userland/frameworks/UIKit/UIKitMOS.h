@@ -363,8 +363,13 @@ typedef struct CATransform3D {
 @interface UIButton : UIControl {
 @public
     NSInteger _buttonType;
-    NSMutableDictionary *_titles;
+    NSMutableDictionary *_titles, *_titleColors;
+    UILabel *_titleLabel;
+    UIEdgeInsets _buttonInsets;
+    BOOL _hasInsets;
 }
+- (UIColor *)titleColorForState:(NSUInteger)state;
+- (UILabel *)titleLabel;
 + (instancetype)buttonWithType:(NSInteger)type;
 @end
 
@@ -550,4 +555,10 @@ typedef struct CATransform3D {
 @public
     UIView *_owningView;            /* não retido */
 }
+@end
+
+NSString *mos_visible_text(NSString *text);
+NSDictionary *mos_text_attributes(UIFont *font, UIColor *color);
+@interface NSAttributedString (MOSAttributes)
+- (NSDictionary *)attributesAtIndex:(NSUInteger)i effectiveRange:(NSRange *)range;
 @end
