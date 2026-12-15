@@ -26,7 +26,7 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
-typedef uint64_t u64;
+typedef unsigned long long u64;     /* = a64rt_u64: no Linux o uint64_t é unsigned long e os ponteiros não batem */
 
 static int falhas, antigo;
 #define CHECK(nome, cond) do { \
