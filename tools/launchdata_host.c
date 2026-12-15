@@ -7,6 +7,11 @@
 #include <string.h>
 #include <stdlib.h>
 #include <stdint.h>
+#ifndef __APPLE__
+/* no macOS vem da libSystem do host; no Linux o bootstrap_status do launchdata.c fica sem ela (o teste não o chama) */
+int bootstrap_look_up(unsigned bp, const char *name, unsigned *sp) { (void)bp; (void)name; if (sp) *sp = 0; return 1102; }
+void dispatch_async_f(void *q, void *ctx, void (*fn)(void *)) { (void)q; if (fn) fn(ctx); }
+#endif
 typedef void *ld;
 ld launch_data_alloc(int); void launch_data_free(ld); int launch_data_get_type(ld);
 int launch_data_dict_insert(ld, ld, const char *); ld launch_data_dict_lookup(ld, const char *);

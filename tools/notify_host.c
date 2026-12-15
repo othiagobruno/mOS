@@ -13,6 +13,11 @@
 #include <fcntl.h>
 #include <sys/stat.h>
 #include <pthread.h>
+#ifndef __APPLE__
+/* runtime de blocos: no macOS vem da libSystem do host; no Linux o teste não registra bloco, então basta o par mínimo */
+void *_Block_copy(const void *b) { return (void *)b; }
+void _Block_release(const void *b) { (void)b; }
+#endif
 #define MOS_SSIZE_T_DEFINED
 #define MOS_OFF_T_DEFINED
 #include "../kernel/include/syscall.h"
@@ -131,6 +136,10 @@ int main(void) {
     usleep(700000);
     CHECK(gen_now("com.teste.arquivo") == 3, "remoção vira post: %u", gen_now("com.teste.arquivo"));
 
+#ifndef __APPLE__
+    /* o svcclient.c abre com as flags do macOS (0x601 = O_WRONLY|O_CREAT|O_TRUNC lá); na glibc 0x601 não tem O_CREAT */
+    close(open(dump, O_WRONLY | O_CREAT | O_TRUNC, 0644));
+#endif
     CHECK(notify_dump_status(dump) == 0, "dump_status");
     char buf[1024] = { 0 };
     fd = open(dump, O_RDONLY);
