@@ -53,7 +53,27 @@
 @end
 K(UISearchTextField, UITextField)
 K(UISearchBar, UIView) K(UIToolbar, UIView)
-K(UIVisualEffectView, UIView) K(UIActivityIndicatorView, UIView) K(UIProgressView, UIView) K(UIPickerView, UIView)
+@interface UIVisualEffectView : UIView {
+    UIView *_contentView;
+}
+@property(nonatomic, retain) id effect;
+@end
+@implementation UIVisualEffectView
+- (instancetype)initWithEffect:(id)effect {
+    if ((self = [self initWithFrame:CGRectMake(0,0,0,0)])) self.effect = effect;
+    return self;
+}
+- (UIView *)contentView {
+    if (!_contentView) {
+        _contentView = [[UIView alloc] initWithFrame:self.bounds];
+        [self addSubview:_contentView];
+    }
+    return _contentView;
+}
+- (void)layoutSubviews { [super layoutSubviews]; _contentView.frame = self.bounds; }
+- (void)dealloc { [_effect release]; [_contentView release]; [super dealloc]; }
+@end
+K(UIActivityIndicatorView, UIView) K(UIProgressView, UIView) K(UIPickerView, UIView)
 K(UIDatePicker, UIControl) K(UISlider, UIControl) K(UIStepper, UIControl)
 K(UISegmentedControl, UIControl) K(UIPageControl, UIControl) K(UIRefreshControl, UIControl) K(UIInputView, UIView)
 K(UITableViewHeaderFooterView, UIView)
@@ -87,7 +107,19 @@ K(UISwipeActionsConfiguration, NSObject) K(UIActivity, NSObject) K(UIApplication
 K(UIApplicationShortcutIcon, NSObject)
 
 /* ---- efeitos, animação, feedback, dinâmica */
-K(UIVisualEffect, NSObject) K(UIBlurEffect, UIVisualEffect) K(UIVibrancyEffect, UIVisualEffect)
+K(UIVisualEffect, NSObject)
+@interface UIBlurEffect : UIVisualEffect
+@property(nonatomic) NSInteger style;
+@end
+@implementation UIBlurEffect
++ (instancetype)effectWithStyle:(NSInteger)style {
+    UIBlurEffect *effect = [[[self alloc] init] autorelease];
+    effect.style = style;
+    return effect;
+}
+- (id)copyWithZone:(NSZone *)zone { return [self retain]; }
+@end
+ K(UIVibrancyEffect, UIVisualEffect)
 K(UIMotionEffect, NSObject) K(UIInterpolatingMotionEffect, UIMotionEffect) K(UIMotionEffectGroup, UIMotionEffect)
 K(UIFeedbackGenerator, NSObject) K(UIImpactFeedbackGenerator, UIFeedbackGenerator)
 K(UISelectionFeedbackGenerator, UIFeedbackGenerator) K(UINotificationFeedbackGenerator, UIFeedbackGenerator)

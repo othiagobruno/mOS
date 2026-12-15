@@ -5934,13 +5934,19 @@ static id lc_with_item(id cls, SEL c, id a, i64 aa, i64 rel, id b, i64 ba, doubl
 }
 static void lc_activate_all(id cls, SEL c, id arr) {
     (void)cls; (void)c;
-    nsarr_t *r = (nsarr_t *)arr;
-    for (u64 i = 0; arr && i < r->n; i++) lc_set_active(r->items[i], 0, YES);
+    /* NSArray também pode ser uma ponte Swift, sem o armazenamento de nsarr_t. */
+    u64 count = arr ? MSG0(u64, arr, "count") : 0;
+    for (u64 i = 0; i < count; i++) {
+        id constraint = MSG(id, arr, "objectAtIndex:", i);
+        if (constraint) MSG(void, constraint, "setActive:", YES);
+    }
 }
 static void lc_deactivate_all(id cls, SEL c, id arr) {
     (void)cls; (void)c;
-    nsarr_t *r = (nsarr_t *)arr;
-    for (u64 i = r ? r->n : 0; i-- > 0;) lc_set_active(r->items[i], 0, NO);
+    for (u64 i = arr ? MSG0(u64, arr, "count") : 0; i-- > 0;) {
+        id constraint = MSG(id, arr, "objectAtIndex:", i);
+        if (constraint) MSG(void, constraint, "setActive:", NO);
+    }
 }
 
 /* ---- âncoras */

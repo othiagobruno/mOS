@@ -64,6 +64,8 @@ static NSNumber *num(double d) { return [NSNumber numberWithDouble:d]; }
 }
 - (CGSize)contentSize { return _contentSize; }
 - (void)setContentSize:(CGSize)s { _contentSize = s; [self setNeedsDisplay]; }
+- (UIEdgeInsets)verticalScrollIndicatorInsets { return _verticalScrollIndicatorInsets; }
+- (void)setVerticalScrollIndicatorInsets:(UIEdgeInsets)i { _verticalScrollIndicatorInsets = i; }
 - (UIEdgeInsets)contentInset { return _contentInset; }
 - (void)setContentInset:(UIEdgeInsets)i { _contentInset = i; }
 - (UIEdgeInsets)adjustedContentInset { return _contentInset; }
@@ -669,7 +671,7 @@ ANC(leadingAnchor, 5) ANC(trailingAnchor, 6) ANC(leftAnchor, 1) ANC(rightAnchor,
 ANC(widthAnchor, 7) ANC(heightAnchor, 8) ANC(centerXAnchor, 9) ANC(centerYAnchor, 10)
 @end
 
-static char k_safe, k_margins;
+static char k_safe, k_margins, k_marginInsets;
 @implementation UIView (MOSAutoLayout)
 #undef ANC
 #define ANC(name, attr) - (id)name { return cx_layout_anchor(self, attr); }
@@ -686,9 +688,17 @@ ANC(firstBaselineAnchor, 12)
 - (UILayoutGuide *)readableContentGuide { return [self _mosGuide:&k_margins]; }
 - (UILayoutGuide *)keyboardLayoutGuide { return [self _mosGuide:&k_safe]; }
 - (UIEdgeInsets)safeAreaInsets { UIEdgeInsets z = {0, 0, 0, 0}; return z; }
-- (UIEdgeInsets)layoutMargins { UIEdgeInsets m = {8, 8, 8, 8}; return m; }
-- (void)setLayoutMargins:(UIEdgeInsets)m { (void)m; }
-- (void)setDirectionalLayoutMargins:(UIEdgeInsets)m { (void)m; }
+- (UIEdgeInsets)layoutMargins {
+    NSData *data = objc_getAssociatedObject(self, &k_marginInsets);
+    return data ? *(const UIEdgeInsets *)data.bytes : (UIEdgeInsets){8, 8, 8, 8};
+}
+- (void)setLayoutMargins:(UIEdgeInsets)m {
+    NSData *data = [NSData dataWithBytes:&m length:sizeof m];
+    objc_setAssociatedObject(self, &k_marginInsets, data, OBJC_ASSOCIATION_RETAIN);
+    [self setNeedsLayout];
+}
+- (UIEdgeInsets)directionalLayoutMargins { return self.layoutMargins; }
+- (void)setDirectionalLayoutMargins:(UIEdgeInsets)m { self.layoutMargins = m; }
 - (void)setPreservesSuperviewLayoutMargins:(BOOL)p { (void)p; }
 - (void)setInsetsLayoutMarginsFromSafeArea:(BOOL)p { (void)p; }
 - (void)addLayoutGuide:(UILayoutGuide *)g { if (g) g->_owningView = self; }
@@ -716,7 +726,27 @@ ANC(firstBaselineAnchor, 12)
 
 /* ---- resolvedor: atributos por view (coordenadas do superview), propagando as igualdades */
 typedef struct { double v[13], inset[5]; float pr[13]; unsigned known, pinned; } mos_lv_t;
-static int norm_attr(int a) { return a == 5 ? 1 : a == 6 ? 2 : a == 11 ? 4 : a == 12 ? 3 : a; }
+/* As âncoras de margem (13 a 20) usam o mesmo eixo da borda.
+ * Não indexar os vetores de atributos com os valores brutos do SDK. */
+static int norm_attr(int a) {
+    if (a >= 13 && a <= 18) a -= 12;
+    if (a == 19 || a == 20) a -= 10;
+    if (a < 1 || a > 12) return 0;
+    return a == 5 ? 1 : a == 6 ? 2 : a == 11 ? 4 : a == 12 ? 3 : a;
+}
+static double margin_offset(UIView *v, int a) {
+    if (!v || a < 13 || a > 20) return 0;
+    UIEdgeInsets m = [v layoutMargins];
+    switch (norm_attr(a)) {
+    case 1: return m.left;
+    case 2: return -m.right;
+    case 3: return m.top;
+    case 4: return -m.bottom;
+    case 9: return (m.left - m.right)/2;
+    case 10: return (m.top - m.bottom)/2;
+    }
+    return 0;
+}
 static double frame_attr(CGRect f, int a) {
     switch (norm_attr(a)) {
     case 1: return f.origin.x; case 2: return f.origin.x + f.size.width; case 3: return f.origin.y;
@@ -773,7 +803,7 @@ static NSUInteger mos_index(NSArray *a, id o) { NSUInteger n = a.count; for (NSU
         lv[child].pinned |= 1u << edge;
         lv[child].inset[edge] = edge == 1 || edge == 3 ? -k : k;
     }
-    for (int round = 0; round < 3; round++) {
+    for (int round = 0; round < 8; round++) {
         for (NSUInteger i = 0; i < nv; i++) lv[i].known = 0;
         for (int pass = 0; pass < 6; pass++) {
             for (unsigned oi = 0; oi < n; oi++) {
@@ -791,6 +821,7 @@ static NSUInteger mos_index(NSArray *a, id o) { NSUInteger n = a.count; for (NSU
                 else continue;
                 NSUInteger it = mos_index(views, t);
                 int nt = norm_attr(tat);
+                if (!nt) continue;
                 /* A razão pode determinar a altura quando a largura já é conhecida. */
                 if (s == t && (nt == 7 || nt == 8) && sat == 15 - nt &&
                     (lv[it].known & (1u << nt)) && m != 0) {
@@ -806,6 +837,7 @@ static NSUInteger mos_index(NSArray *a, id o) { NSUInteger n = a.count; for (NSU
                     if (!is_uiview(sview)) continue;
                     NSUInteger is = mos_index(views, sview);
                     int ns = norm_attr(sat);
+                    if (!ns) continue;
                     if (sview == t->_superview) sv = frame_attr(CGRectMake(0, 0, sview->_frame.size.width, sview->_frame.size.height), ns);
                     else if (is != NSNotFound && (lv[is].known & (1u << ns)) && sview->_superview == t->_superview) sv = lv[is].v[ns];
                     else if (round && is != NSNotFound && sview->_superview == t->_superview)
@@ -813,9 +845,10 @@ static NSUInteger mos_index(NSArray *a, id o) { NSUInteger n = a.count; for (NSU
                     else if (is != NSNotFound) continue;                            /* ainda não resolvida: próxima passada */
                     else if (t->_superview) sv = frame_attr([sview convertRect:[sview bounds] toView:t->_superview], ns);
                     else sv = frame_attr(sview->_frame, ns);
+                    sv += margin_offset(sview, sat);
                 }
                 double val = !s ? k : inverse ? (m != 0 ? (sv - k) / m : sv) : m * sv + k;
-                lv[it].v[nt] = val;
+                lv[it].v[nt] = val - margin_offset(t, tat);
                 lv[it].known |= 1u << nt;
                 lv[it].pr[nt] = prio[i];
             }
@@ -857,9 +890,11 @@ static NSUInteger mos_index(NSArray *a, id o) { NSUInteger n = a.count; for (NSU
                     UIView *bv = b;
                     CGRect br = bv == v->_superview ? CGRectMake(0, 0, bv->_frame.size.width, bv->_frame.size.height)
                               : v->_superview ? [bv convertRect:[bv bounds] toView:v->_superview] : bv->_frame;
-                    lim = m * frame_attr(br, ba) + k;
+                    lim = m * (frame_attr(br, ba) + margin_offset(bv, ba)) + k;
                 }
                 int na = norm_attr(aa);
+                if (!na) continue;
+                lim -= margin_offset(v, aa);
                 CGRect cur = CGRectMake(x, y, w, h);
                 double val = frame_attr(cur, aa);
                 if (!(rel > 0 ? val < lim : val > lim)) continue;              /* já satisfeito */
@@ -892,6 +927,7 @@ static NSUInteger mos_index(NSArray *a, id o) { NSUInteger n = a.count; for (NSU
     NSInteger _axis, _alignment, _distribution;
     CGFloat _spacing;
 }
+@property(nonatomic, getter=isLayoutMarginsRelativeArrangement) BOOL layoutMarginsRelativeArrangement;
 @end
 @implementation UIStackView
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -941,6 +977,9 @@ static NSUInteger mos_index(NSArray *a, id o) { NSUInteger n = a.count; for (NSU
 - (void)setSpacing:(CGFloat)n { _spacing = n; [self setNeedsLayout]; }
 - (CGSize)_mosStackLayout:(BOOL)place {
     CGSize bounds = self.bounds.size;
+    UIEdgeInsets insets = _layoutMarginsRelativeArrangement ? self.layoutMargins : (UIEdgeInsets){0};
+    bounds.width = __builtin_fmax(0, bounds.width - insets.left - insets.right);
+    bounds.height = __builtin_fmax(0, bounds.height - insets.top - insets.bottom);
     CGFloat width = _axis ? bounds.width : bounds.height;
     CGFloat pos = 0, gap = 0, cross = 0;
     id *rules;
@@ -978,13 +1017,15 @@ static NSUInteger mos_index(NSArray *a, id o) { NSUInteger n = a.count; for (NSU
             if (!_alignment || breadth > width) breadth = width;
             CGFloat offset = _alignment == 3 ? (width - breadth) / 2 : _alignment == 4 ? width - breadth : 0;
             CGRect f = _axis ? CGRectMake(offset, pos, breadth, length) : CGRectMake(pos, offset, length, breadth);
+            f.origin.x += insets.left;
+            f.origin.y += insets.top;
             v.frame = f;
             /* Uma âncora externa em um item posiciona a pilha inteira. */
             for (unsigned j = 0; j < nr; j++) {
                 id a, b; int aa, rel, ba; double m, k; float p;
                 if (!cx_layout_constraint_info(rules[j], &a, &aa, &rel, &b, &ba, &m, &k, &p) ||
                     rel || a != v || !b || b != _superview || aa != (_axis ? 10 : 9) || p <= anchorPriority) continue;
-                anchor = frame_attr(_superview.bounds, ba) * m + k - pos - length / 2;
+                anchor = frame_attr(_superview.bounds, ba) * m + k - (_axis ? f.origin.y : f.origin.x) - length / 2;
                 anchorPriority = p;
             }
         }
@@ -995,7 +1036,8 @@ static NSUInteger mos_index(NSArray *a, id o) { NSUInteger n = a.count; for (NSU
         if (_axis) _frame.origin.y = __builtin_fmax(0, __builtin_fmin(anchor, _superview.bounds.size.height - pos));
         else _frame.origin.x = __builtin_fmax(0, __builtin_fmin(anchor, _superview.bounds.size.width - pos));
     }
-    return _axis ? CGSizeMake(cross, pos) : CGSizeMake(pos, cross);
+    return CGSizeMake((_axis ? cross : pos) + insets.left + insets.right,
+                      (_axis ? pos : cross) + insets.top + insets.bottom);
 }
 - (CGSize)intrinsicContentSize { return [self _mosStackLayout:NO]; }
 - (void)layoutSubviews { [super layoutSubviews]; [self _mosStackLayout:YES]; }

@@ -19,12 +19,22 @@
 @interface NSTextStorage : NSMutableAttributedString
 - (void)addLayoutManager:(NSLayoutManager *)manager;
 @end
+/* Assim como um NSArray de ponte Swift, só expõe os itens pelos métodos. */
+@interface ConstraintList : NSObject
+@property(nonatomic, retain) NSArray *items;
+@end
+@implementation ConstraintList
+- (NSUInteger)count { return _items.count; }
+- (id)objectAtIndex:(NSUInteger)i { return _items[i]; }
+- (void)dealloc { [_items release]; [super dealloc]; }
+@end
 @interface PanelControl : UIView @end
 @implementation PanelControl
 - (CGSize)intrinsicContentSize { return CGSizeMake(92, 24); }
 @end
 @interface UIView (PanelHit)
 @property BOOL translatesAutoresizingMaskIntoConstraints;
+@property UIEdgeInsets layoutMargins;
 @property(readonly) NSLayoutDimension *widthAnchor, *heightAnchor;
 @property(readonly) NSLayoutXAxisAnchor *leadingAnchor, *trailingAnchor, *centerXAnchor;
 @property(readonly) NSLayoutYAxisAnchor *topAnchor, *bottomAnchor;
@@ -64,11 +74,15 @@ int main(void) {
         art.translatesAutoresizingMaskIntoConstraints = NO;
         [stack addArrangedSubview:art];
         NSArray *square = @[[art.widthAnchor constraintEqualToConstant:60], [art.widthAnchor constraintEqualToAnchor:art.heightAnchor]];
-        [NSLayoutConstraint activateConstraints:square];
+        ConstraintList *list = [[ConstraintList alloc] init];
+        list.items = square;
+        [NSLayoutConstraint activateConstraints:(NSArray *)list];
         [stack _mosSolveLayout];
         [stack layoutIfNeeded];
         layout &= art.frame.size.width == 60 && art.frame.size.height == 60;
-        [NSLayoutConstraint deactivateConstraints:square];
+        [NSLayoutConstraint deactivateConstraints:(NSArray *)list];
+        layout &= ![(NSLayoutConstraint *)square[0] isActive];
+        [list release];
         [art release];
         UIButton *styled = [UIButton buttonWithType:0];
         [styled setTitle:@"Avançar" forState:0];
@@ -109,6 +123,18 @@ int main(void) {
             [root hitTest:CGPointMake(450, 620) withEvent:nil] == button;
         printf("PanelTest: botão ancorado %d\n", pinned);
         [NSLayoutConstraint deactivateConstraints:constraints];
+        /* NS...Margin do UIKit, incluindo a restrição em sentido inverso. */
+        root.layoutMargins = (UIEdgeInsets){2, 13, 17, 23};
+        NSArray *edges = @[
+            [NSLayoutConstraint constraintWithItem:wrapper attribute:5 relatedBy:0 toItem:root attribute:17 multiplier:1 constant:0],
+            [NSLayoutConstraint constraintWithItem:root attribute:18 relatedBy:0 toItem:wrapper attribute:6 multiplier:1 constant:0],
+            [NSLayoutConstraint constraintWithItem:root attribute:16 relatedBy:0 toItem:wrapper attribute:4 multiplier:1 constant:0]];
+        [NSLayoutConstraint activateConstraints:edges];
+        [root _mosSolveLayout];
+        int margins = wrapper.frame.origin.x == 13 && wrapper.frame.size.width == 864 &&
+            wrapper.frame.origin.y + wrapper.frame.size.height == 623;
+        printf("PanelTest: margens %d\n", margins);
+        [NSLayoutConstraint deactivateConstraints:edges];
         [button release]; [wrapper release]; [root release];
         UILocalizedIndexedCollation *coll = [UILocalizedIndexedCollation currentCollation];
         int index = coll.sectionTitles.count == 27 && [coll sectionForObject:@"Água" collationStringSelector:@selector(description)] == 0 &&
@@ -121,6 +147,6 @@ int main(void) {
         free(lines);
         printf("PanelTest: layout %d, índice %d, barra %d, pilha %d\n", layout, index, bar, symbols);
         [stack release]; [a release]; [b release]; [nav release];
-        return !(style && text && pinned && layout && index && bar && symbols);
+        return !(margins && style && text && pinned && layout && index && bar && symbols);
     }
 }

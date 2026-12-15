@@ -454,7 +454,7 @@ typedef struct CATransform3D {
 @interface UIScrollView : UIView {
 @public
     CGSize _contentSize;
-    UIEdgeInsets _contentInset;
+    UIEdgeInsets _contentInset, _verticalScrollIndicatorInsets;
     id _scrollDelegate;             /* não retido */
     BOOL _scrollDisabled;
     CGPoint _dragLast;
