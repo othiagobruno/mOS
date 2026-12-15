@@ -1749,12 +1749,13 @@ void cx_foundation_init(void) {
     cx_define_class(&NSObject_c, &NSObject_m, "NSObject", 0, 0);
     CM(NSObject, "alloc", o_alloc); CM(NSObject, "allocWithZone:", o_alloc_zone); CM(NSObject, "new", o_new);
     CM(NSObject, "class", o_class_self); CM(NSObject, "self", o_class_self); CM(NSObject, "superclass", c_superclass);
+    CM(NSObject, "classForCoder", o_class_self); CM(NSObject, "classForKeyedArchiver", o_class_self);
     CM(NSObject, "description", c_description); CM(NSObject, "isSubclassOfClass:", c_is_subclass);
     CM(NSObject, "instancesRespondToSelector:", c_instances_respond); CM(NSObject, "initialize", o_void); CM(NSObject, "load", o_void);
     M(NSObject, "init", i_init); M(NSObject, "dealloc", o_dealloc); M(NSObject, "finalize", o_void);
     M(NSObject, "retain", o_retain); M(NSObject, "release", o_release); M(NSObject, "autorelease", o_autorelease); M(NSObject, "retainCount", o_retain_count);
     M(NSObject, "class", o_class); M(NSObject, "superclass", o_superclass); M(NSObject, "self", i_self); M(NSObject, "zone", o_zone);
-    M(NSObject, "classForCoder", o_class);
+    M(NSObject, "classForCoder", o_class); M(NSObject, "classForKeyedArchiver", o_class);
     M(NSObject, "isKindOfClass:", o_is_kind); M(NSObject, "isMemberOfClass:", o_is_member); M(NSObject, "respondsToSelector:", o_responds);
     M(NSObject, "conformsToProtocol:", o_conforms); M(NSObject, "performSelector:", o_perform); M(NSObject, "performSelector:withObject:", o_perform1);
     M(NSObject, "performSelector:withObject:withObject:", o_perform2); M(NSObject, "performSelectorOnMainThread:withObject:waitUntilDone:", o_perform_main);
