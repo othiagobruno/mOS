@@ -18,13 +18,14 @@ ROOT=$(cd "$(dirname "$0")/.." && pwd)
 IMG=$ROOT/build/mOS.img
 APPS=$ROOT/build/apps.img
 CPU="Nehalem-v2,+fsgsbase,+rdrand,-spec-ctrl"
-SMP=$(( $(sysctl -n hw.perflevel0.physicalcpu 2>/dev/null || sysctl -n hw.ncpu) ))
+SMP=$(( $(sysctl -n hw.perflevel0.physicalcpu 2>/dev/null || sysctl -n hw.ncpu 2>/dev/null || nproc) ))
 [ "$SMP" -gt 8 ] && SMP=8
 [ "$SMP" -lt 2 ] && SMP=2
 MEM=4096
 DROP=
 TB=2048      # MiB do cache de tradução do TCG; o harness usa menos (--tb)
 DISPLAY_ARGS=(-display cocoa,zoom-to-fit=on)
+[ "$(uname -s)" = Darwin ] || DISPLAY_ARGS=(-display gtk,zoom-to-fit=on)
 CTL= QMP= SNAP= LOG= VARS= LOADVM=
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -46,11 +47,31 @@ while [ $# -gt 0 ]; do
     esac
 done
 [ -f "$IMG" ] || { echo "qemu-mac: falta $IMG (tools/build.sh ou tools/build-mac.sh)" >&2; exit 1; }
-BREW=$(command -v brew >/dev/null 2>&1 && brew --prefix || echo /opt/homebrew)
-CODE=$BREW/share/qemu/edk2-x86_64-code.fd
+# firmware UEFI: no macOS o edk2 do QEMU do Homebrew; no Linux o OVMF do pacote (Ubuntu/Debian: ovmf, 4 MiB; os
+# arquivos de código e de variáveis têm de ser do mesmo par). MOS_OVMF_CODE/MOS_OVMF_VARS trocam os dois.
+if [ "$(uname -s)" = Darwin ]; then
+    BREW=$(command -v brew >/dev/null 2>&1 && brew --prefix || echo /opt/homebrew)
+    CODE=$BREW/share/qemu/edk2-x86_64-code.fd VARS0=$BREW/share/qemu/edk2-i386-vars.fd
+else
+    CODE= VARS0=
+    for par in /usr/share/OVMF/OVMF_CODE_4M.fd:/usr/share/OVMF/OVMF_VARS_4M.fd \
+               /usr/share/qemu/edk2-x86_64-code.fd:/usr/share/qemu/edk2-i386-vars.fd \
+               /usr/share/edk2/ovmf/OVMF_CODE.fd:/usr/share/edk2/ovmf/OVMF_VARS.fd \
+               /usr/share/OVMF/OVMF_CODE.fd:/usr/share/OVMF/OVMF_VARS.fd; do
+        if [ -f "${par%%:*}" ] && [ -f "${par#*:}" ]; then CODE=${par%%:*} VARS0=${par#*:}; break; fi
+    done
+fi
+CODE=${MOS_OVMF_CODE:-$CODE} VARS0=${MOS_OVMF_VARS:-$VARS0}
+[ -f "$CODE" ] || { echo "qemu-mac: sem firmware UEFI (apt install ovmf, ou MOS_OVMF_CODE/MOS_OVMF_VARS)" >&2; exit 1; }
 fmt() { case "$1" in *.qcow2) echo qcow2 ;; *) echo raw ;; esac; }
 VARS=${VARS:-${IMG%.img}.vars.fd}
-[ -f "$VARS" ] || cp "$BREW/share/qemu/edk2-i386-vars.fd" "$VARS"
+[ -f "$VARS" ] || cp "$VARS0" "$VARS"
+# aceleração: TCG no macOS; no Linux, KVM quando /dev/kvm abre para leitura e escrita (MOS_QEMU_ACCEL=tcg força o TCG)
+ACCEL=${MOS_QEMU_ACCEL:-}
+if [ -z "$ACCEL" ]; then
+    if [ "$(uname -s)" != Darwin ] && [ -r /dev/kvm ] && [ -w /dev/kvm ]; then ACCEL=kvm; else ACCEL=tcg; fi
+fi
+if [ "$ACCEL" = kvm ]; then ACCEL_ARGS=(-accel kvm); else ACCEL_ARGS=(-accel "tcg,thread=multi,tb-size=$TB"); fi
 EXTRA=()
 # MOS_QEMU_EXTRA: argumentos a mais para o QEMU (ex.: -monitor unix:/tmp/m.sock,server,nowait para screendump)
 [ -n "${MOS_QEMU_EXTRA:-}" ] && read -r -a EXTRA <<< "$MOS_QEMU_EXTRA"
@@ -64,11 +85,19 @@ LOG=${LOG:-${IMG%.img}.serial.log}
 [ -n "$LOADVM" ] && EXTRA+=(-loadvm "$LOADVM")
 SERIAL=(-serial "file:$LOG")
 [ -n "$CTL" ] && SERIAL+=(-serial "unix:$CTL,server=on,wait=off")   # depois do log: a ordem dá COM1, COM2
-echo "qemu-mac: $IMG, cpu $CPU, $SMP núcleos, $MEM MiB; log em $LOG"
+echo "qemu-mac: $IMG, $ACCEL, cpu $CPU, $SMP núcleos, $MEM MiB; log em $LOG"
 # só leitura: o savevm do snapshot ignora discos que não gravam (um raw gravável impediria o snapshot)
-[ -n "$DROP" ] && EXTRA+=(-drive "file=$DROP,format=raw,if=none,id=drop,readonly=on" -device nvme,drive=drop,serial=mosdrop)
-exec qemu-system-x86_64 -name mOS -machine q35 -accel tcg,thread=multi,tb-size="$TB" -cpu "$CPU" -smp "$SMP" -m "$MEM" \
+# barramento: NVMe no macOS; no Linux o QEMU 10.2 recusa o savevm com NVMe ("non-migratable device"), então vai como
+# pendrive no xHCI (o kernel acha o disco pelo cabeçalho MOSDROP1 em qualquer blkdev). MOS_QEMU_DROP_BUS=nvme|usb.
+DROP_BUS=${MOS_QEMU_DROP_BUS:-$([ "$(uname -s)" = Darwin ] && echo nvme || echo usb)}
+if [ -n "$DROP" ] && [ "$DROP_BUS" = usb ]; then
+    EXTRA+=(-drive "file=$DROP,format=raw,if=none,id=drop,readonly=on" -device usb-storage,drive=drop,serial=mosdrop,bus=xhci.0)
+elif [ -n "$DROP" ]; then
+    EXTRA+=(-drive "file=$DROP,format=raw,if=none,id=drop,readonly=on" -device nvme,drive=drop,serial=mosdrop)
+fi
+exec qemu-system-x86_64 -name mOS -machine q35 "${ACCEL_ARGS[@]}" -cpu "$CPU" -smp "$SMP" -m "$MEM" \
     -drive "if=pflash,format=raw,readonly=on,file=$CODE" -drive "if=pflash,format=$(fmt "$VARS"),file=$VARS" \
-    -drive "file=$IMG,format=$(fmt "$IMG"),if=ide,index=0" ${EXTRA[@]+"${EXTRA[@]}"} \
-    -vga std "${DISPLAY_ARGS[@]}" -device qemu-xhci -device usb-tablet -device usb-kbd -nic user,model=e1000 \
+    -drive "file=$IMG,format=$(fmt "$IMG"),if=ide,index=0" \
+    -vga std "${DISPLAY_ARGS[@]}" -device qemu-xhci,id=xhci -device usb-tablet -device usb-kbd -nic user,model=e1000 \
+    ${EXTRA[@]+"${EXTRA[@]}"} \
     "${SERIAL[@]}" -no-reboot

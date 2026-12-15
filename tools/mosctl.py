@@ -458,8 +458,19 @@ CLONES = ("desktop.qcow2", "vars.qcow2", "apps.qcow2")
 
 
 def edk2_vars():
-    brew = subprocess.run(["brew", "--prefix"], capture_output=True, text=True).stdout.strip() or "/opt/homebrew"
-    return os.path.join(brew, "share", "qemu", "edk2-i386-vars.fd")
+    """o modelo das variáveis UEFI, do mesmo par que o qemu-mac.sh escolhe para o código do firmware"""
+    if os.environ.get("MOS_OVMF_VARS"):
+        return os.environ["MOS_OVMF_VARS"]
+    if sys.platform == "darwin":
+        brew = subprocess.run(["brew", "--prefix"], capture_output=True, text=True).stdout.strip() or "/opt/homebrew"
+        return os.path.join(brew, "share", "qemu", "edk2-i386-vars.fd")
+    for code, vars_ in (("/usr/share/OVMF/OVMF_CODE_4M.fd", "/usr/share/OVMF/OVMF_VARS_4M.fd"),
+                        ("/usr/share/qemu/edk2-x86_64-code.fd", "/usr/share/qemu/edk2-i386-vars.fd"),
+                        ("/usr/share/edk2/ovmf/OVMF_CODE.fd", "/usr/share/edk2/ovmf/OVMF_VARS.fd"),
+                        ("/usr/share/OVMF/OVMF_CODE.fd", "/usr/share/OVMF/OVMF_VARS.fd")):
+        if os.path.exists(code) and os.path.exists(vars_):
+            return vars_
+    die("sem firmware UEFI (apt install ovmf, ou MOS_OVMF_CODE/MOS_OVMF_VARS)")
 
 
 def qemu_img(*args):
@@ -536,7 +547,9 @@ def snapshot(a):
 def clonar(src, dst):
     if os.path.exists(dst):
         os.remove(dst)
-    if subprocess.run(["/bin/cp", "-c", src, dst], capture_output=True).returncode:
+    if sys.platform != "darwin":                               # Linux: reflink no btrfs/xfs, cópia comum no ext4
+        subprocess.run(["cp", "--reflink=auto", src, dst], check=True)
+    elif subprocess.run(["/bin/cp", "-c", src, dst], capture_output=True).returncode:
         subprocess.run(["cp", src, dst], check=True)          # fora do APFS: cópia comum
 
 
