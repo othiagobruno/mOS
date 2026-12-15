@@ -6,7 +6,14 @@
 # Uso: . tools/zig-link.sh; zig_link "$ZIG" cc -target x86_64-macos -shared -o out.dylib -Wl,... objs...
 zig_link() {
     local zig=$1 drv=$2; shift 2
-    "$zig" "$drv" "$@" && return 0
+    # dylib com LC_REEXPORT_DYLIB (libswiftDarwin -> _DarwinFoundation1/2/3): o linker do zig procura a reexportada
+    # pelo nome nas pastas do -L e, sem achar, cai com SIGSEGV. Cada .dylib da linha põe a pasta dele no -L.
+    local ldirs=() x d
+    for x in "$@"; do
+        case "$x" in *.dylib) [ -f "$x" ] || continue; d=$(dirname "$x")
+            case " ${ldirs[*]-} " in *" -L$d "*) ;; *) ldirs+=("-L$d") ;; esac ;; esac
+    done
+    "$zig" "$drv" "$@" ${ldirs[@]+"${ldirs[@]}"} && return 0
     local rc=$? out="" tgt="" a=() prev=""
     if [ "$(uname -s)" != Darwin ] || ! xcrun --find clang >/dev/null 2>&1; then return $rc; fi
     for x in "$@"; do
