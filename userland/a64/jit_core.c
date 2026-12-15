@@ -60,6 +60,7 @@ static inline void lk(jlock *l) {
     while (__atomic_exchange_n(l, 1, __ATOMIC_ACQUIRE)) while (*l) a64_host_spin(n++);
 }
 static inline void ulk(jlock *l) { __atomic_store_n(l, 0, __ATOMIC_RELEASE); }
+static inline int trylk(jlock *l) { return !*l && !__atomic_exchange_n(l, 1, __ATOMIC_ACQUIRE); }
 
 /* ---------------------------------------------------------------------------------------------
  * Estado global
@@ -105,6 +106,7 @@ static struct {
     int (*enter)(a64_cpu *, void *);
     a64_u64 nflush, ntrans, nwfault, nstale, ninval, nvol;
     a64_u64 ninvcall, ninvpages, ninvbig, nh_interp, nh_exec, ninterp_run;   /* perfil (a64_jit_prof) */
+    a64_u64 nfast, nlinkskip;       /* falta do jc resolvida sem J.lock; elo adiado porque a trava estava ocupada */
     a64_u64 nret[128];               /* saídas do código gerado por motivo (estatística) */
 } J;
 
@@ -126,10 +128,24 @@ static jblk *hash_find(a64_u64 pc) {
     for (jblk *b = J.hash[hpc(pc)]; b; b = b->hnext) if (b->pc == pc && !b->dead) return b;
     return NULL;
 }
+/* A tabela também é lida sem J.lock (hash_find_lf), por quem está com in_jit = 1: o esvaziamento espera essas
+ * threads antes de zerar a tabela e reusar a arena, e kill_block não solta memória (o bloco morto continua lá até o
+ * esvaziamento). Inserção pela cabeça com o bloco já preenchido (release); remoção religa o anterior, e quem estava
+ * em cima do removido segue pelo hnext dele, que não muda. */
+static void hash_insert(jblk *b) {
+    jblk **h = &J.hash[hpc(b->pc)];
+    b->hnext = *h;
+    __atomic_store_n(h, b, __ATOMIC_RELEASE);
+}
+static jblk *hash_find_lf(a64_u64 pc) {
+    for (jblk *b = __atomic_load_n(&J.hash[hpc(pc)], __ATOMIC_ACQUIRE); b; b = __atomic_load_n(&b->hnext, __ATOMIC_ACQUIRE))
+        if (b->pc == pc && !__atomic_load_n(&b->dead, __ATOMIC_ACQUIRE)) return b;
+    return NULL;
+}
 static void hash_remove(jblk *b) {
     jblk **pp = &J.hash[hpc(b->pc)];
     while (*pp && *pp != b) pp = &(*pp)->hnext;
-    if (*pp) *pp = b->hnext;
+    if (*pp) __atomic_store_n(pp, b->hnext, __ATOMIC_RELEASE);
 }
 static jpage *page_find(a64_u64 pg) {
     for (jpage *p = J.pgh[hpg(pg)]; p; p = p->next) if (p->page == pg) return p;
@@ -251,7 +267,9 @@ static void kick_all(void) {
  * ------------------------------------------------------------------------------------------- */
 static void kill_block(jblk *b) {           /* J.lock tomada */
     if (b->dead) return;
-    b->dead = 1;
+    /* seq_cst: a marca fica visível antes da leitura dos jc abaixo; quem achou o bloco sem trava publica no jc,
+     * passa por uma barreira e relê dead (jit_loop): ou vê a marca, ou o laço abaixo vê o pc dele e apaga */
+    __atomic_store_n(&b->dead, 1, __ATOMIC_SEQ_CST);
     J.ninval++;
     hash_remove(b);
     for (jlink *l = b->in; l; l = l->next) __atomic_store_n((a64_u32 *)l->site, 0u, __ATOMIC_RELEASE);
@@ -668,15 +686,13 @@ static jblk *install_shared(jpage *p, a64_u64 pc, a64_u64 pg, const a64_u8 *code
     b->hi = pc + glen;
     b->code = dst;
     b->len = len;
-    b->hnext = J.hash[hpc(pc)];
-    J.hash[hpc(pc)] = b;
     J.order[J.nblk] = b;
     __atomic_store_n(&J.nblk, J.nblk + 1, __ATOMIC_RELEASE);
     b->npg = 1;
     b->pg[0] = pg;
     b->pgnext[0] = p->blocks;
     p->blocks = b;
-    return b;
+    return b;                                   /* hash_insert depois da proteção (get_block) */
 }
 
 static jblk *get_block(jthr *self, a64_u64 pc) {   /* J.lock tomada */
@@ -702,7 +718,7 @@ static jblk *get_block(jthr *self, a64_u64 pc) {   /* J.lock tomada */
                 if (p->wp) p->wp_ever = 1;
             }
             ulk(&J.wplock);
-            if (b) { J.ntrans++; return b; }
+            if (b) { hash_insert(b); J.ntrans++; return b; }
         }
     }
     b = (p && J.nblk < MAX_BLKS) ? jit_translate(pc, vol) : NULL;
@@ -716,8 +732,6 @@ static jblk *get_block(jthr *self, a64_u64 pc) {   /* J.lock tomada */
         vol = 0;
     }
     J.ntrans++;
-    b->hnext = J.hash[hpc(pc)];
-    J.hash[hpc(pc)] = b;
     J.order[J.nblk] = b;
     __atomic_store_n(&J.nblk, J.nblk + 1, __ATOMIC_RELEASE);
     lk(&J.wplock);
@@ -735,6 +749,7 @@ static jblk *get_block(jthr *self, a64_u64 pc) {   /* J.lock tomada */
         if (p2) { b->pg[1] = pg2; b->npg = 2; b->pgnext[1] = p2->blocks; p2->blocks = b; }
     }
     ulk(&J.wplock);
+    hash_insert(b);                             /* visível sem trava só com a página já protegida */
     if (b && p && p->ro_state == 1 && b->len && b->len <= JIT_SHARE_HOST && b->end > b->pc && b->end - b->pc <= 4096)
         jit_share_publish(p->file_id, p->file_off + (b->pc - pg), b->pc,
                           jit_share_hash((const void *)(uintptr_t)b->pc, (a64_u32)(b->end - b->pc)),
@@ -791,6 +806,17 @@ static int jit_loop(a64_cpu *c, jthr *t) {
             if (__atomic_load_n(&e->pc, __ATOMIC_ACQUIRE) != c->pc) code = NULL;
         }
         if (!code) {
+            /* bloco já traduzido (por outra thread, ou que saiu do jc por colisão): sem J.lock. Enquanto uma thread
+             * traduz com a trava, as outras seguem nos blocos que já existem em vez de girar em lk(&J.lock). */
+            jblk *fb = hash_find_lf(c->pc);
+            if (fb) {
+                __atomic_store_n(&e->code, fb->code, __ATOMIC_RELAXED);
+                __atomic_store_n(&e->pc, c->pc, __ATOMIC_RELEASE);
+                __atomic_thread_fence(__ATOMIC_SEQ_CST);
+                if (!__atomic_load_n(&fb->dead, __ATOMIC_ACQUIRE)) { J.nfast++; continue; }
+                a64_u64 me = c->pc;
+                __atomic_compare_exchange_n(&e->pc, &me, ~0ull, 0, __ATOMIC_RELEASE, __ATOMIC_RELAXED);
+            }
             __atomic_store_n(&t->in_jit, 0, __ATOMIC_SEQ_CST);
             a64_u64 pc = c->pc;
             jit_probe(pc);                      /* falha de busca aqui: estado já consistente (pc = alvo) */
@@ -816,7 +842,9 @@ static int jit_loop(a64_cpu *c, jthr *t) {
         switch (r) {
         case JX_LINK: {
             jit_probe(c->pc);                   /* sonda fora da trava: falha aqui = busca em c->pc */
-            lk(&J.lock);
+            /* trava ocupada (outra thread traduzindo): não espera para remendar o elo. O topo do laço acha o destino
+             * sem trava se ele já existe; o elo fica para a próxima passagem por este ponto de saída. */
+            if (!trylk(&J.lock)) { J.nlinkskip++; break; }
             a64_u8 *site = (a64_u8 *)(uintptr_t)t->link_site;
             jblk *src = block_by_host(site);
             a64_u64 gen = J.nflush;
@@ -939,6 +967,7 @@ void a64_jit_counters_get(a64_jit_counters *o) {
     o->code_bytes = J.inited ? (a64_u64)(J.code_ptr - J.code_start) : 0;
     o->nh_interp = J.nh_interp; o->nh_exec = J.nh_exec; o->ninterp_run = J.ninterp_run;
     o->nlink = J.nret[JX_LINK]; o->nind = J.nret[JX_IND & 127]; o->nicache = J.nret[A64_EXIT_ICACHE & 127];
+    o->nfast = J.nfast; o->nlinkskip = J.nlinkskip;
 }
 
 void a64_jit_stats(a64_u64 *ntrans, a64_u64 *nflush, a64_u64 *code_bytes) {

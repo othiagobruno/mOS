@@ -354,6 +354,7 @@ int a64_jit_where(a64_cpu *c, a64_u64 rip, a64_u64 *gpc);
 typedef struct a64_jit_counters {
     a64_u64 ntrans, nflush, code_bytes, nwfault, ninval, nvol, nstale, ninvcall, ninvpages, ninvbig;
     a64_u64 nh_interp, nh_exec, ninterp_run, nlink, nind, nicache;
+    a64_u64 nfast, nlinkskip;    /* falta do jc resolvida sem J.lock; elo adiado com a trava ocupada */
 } a64_jit_counters;
 void a64_jit_prof(int on);
 void a64_jit_counters_get(a64_jit_counters *o);

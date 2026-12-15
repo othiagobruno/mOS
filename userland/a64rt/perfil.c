@@ -220,8 +220,9 @@ void rt_perfil_dump(const char *quando) {
     a64_jit_counters_get(&j);
     rt_log("%s jit blocos=%lu esvaziamentos=%lu codigo=%lu KiB falhas_escrita=%lu invalidados=%lu volateis=%lu stale=%lu\n",
            pre, j.ntrans, j.nflush, j.code_bytes >> 10, j.nwfault, j.ninval, j.nvol, j.nstale);
-    rt_log("%s jit inval_chamadas=%lu inval_paginas=%lu inval_largas=%lu h_interp=%lu h_exec=%lu interp_run=%lu link=%lu ind=%lu icache=%lu\n",
-           pre, j.ninvcall, j.ninvpages, j.ninvbig, j.nh_interp, j.nh_exec, j.ninterp_run, j.nlink, j.nind, j.nicache);
+    rt_log("%s jit inval_chamadas=%lu inval_paginas=%lu inval_largas=%lu h_interp=%lu h_exec=%lu interp_run=%lu link=%lu ind=%lu icache=%lu sem_trava=%lu elo_adiado=%lu\n",
+           pre, j.ninvcall, j.ninvpages, j.ninvbig, j.nh_interp, j.nh_exec, j.ninterp_run, j.nlink, j.nind, j.nicache,
+           j.nfast, j.nlinkskip);
 #endif
     rt_log("%s wx trocas=%lu publica_tudo=%lu publica_paginas=%lu\n", pre, rt_perfil_wp, rt_perfil_pub_all, rt_perfil_pub_pages);
     /* threads: a principal (entrada 0) e as que mais amostras tiveram fora de syscall */

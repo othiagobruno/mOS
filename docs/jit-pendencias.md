@@ -76,6 +76,10 @@ revisão (o Mac da sessão não executa x86_64: o Rosetta 2 estava travado). A t
   registradores através de saídas encadeadas.
 - Medir de novo com a máquina livre (as outras sessões carregam a CPU) e atualizar a linha JIT do
   Estado em `docs/tradutor-arm64.md`.
+- Contenção da `J.lock` (2026-12-15): a falta no jc com o bloco já traduzido não toma mais a trava, e o `JX_LINK`
+  não espera a trava ocupada (`docs/tradutor-arm64.md`, rodada de 2026-12-15; teste `a64jit_mt`). Falta: a tradução
+  em si continua serializada pela `J.lock` (duas threads não traduzem ao mesmo tempo) e o custo por bloco do
+  codificador (`xmodrm`, `x_mov_ri`) continua o mesmo; medir o VS Code arm64 com o perfil na VM.
 
 ## 5. Validação a repetir depois de cada mudança
 

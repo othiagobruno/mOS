@@ -64,6 +64,24 @@ if [ $# -eq 0 ] || [[ " $* " == *" a64rt_mem "* ]]; then
     [ $# -gt 0 ] && names=("${names[@]/a64rt_mem}")
 fi
 
+# várias threads no JIT: falta no jc resolvida sem J.lock (hash_find_lf), elo adiado com a trava ocupada, invalidação
+# concorrente e SMC com a ordem "escreve, invalida, publica" conferida por chamada (tools/a64jit_mt_host.c). 2 threads
+# de leitura (regra de CPU do time) e as duas de estresse.
+if [ $# -eq 0 ] || [[ " $* " == *" a64jit_mt "* ]]; then
+    MTT=$OUT/a64jit_mt
+    if [ "$(uname -s)" = Darwin ]; then cc_mt=(clang -arch x86_64); else cc_mt=("$ZIG" cc -target x86_64-linux-gnu); fi
+    if ! "${cc_mt[@]}" -O2 -g -mcx16 -Wall -Wno-unused-function -fno-strict-aliasing -DA64_HAVE_JIT -DA64_HOST_TOOL \
+        -I"$ROOT/userland/a64" "$ROOT/tools/a64jit_mt_host.c" "$ROOT"/userland/a64/*.c -o "$MTT" -pthread -lm \
+        2>"$OUT/a64jit_mt.cc.txt"; then
+        echo "FALHA a64jit_mt: não compilou ($(head -1 "$OUT/a64jit_mt.cc.txt"))"; fail=$((fail + 1))
+    else
+        om=$(timeout 300 "$MTT" 2 60 1 2>&1); cm=$?
+        if [ $cm -ne 0 ]; then echo "FALHA a64jit_mt: saída $cm"; echo "$om" | tail -4; fail=$((fail + 1))
+        else echo "ok   a64jit_mt ($(echo "$om" | grep -o 'sem_trava=[0-9]*'), SMC e invalidação concorrentes)"; pass=$((pass + 1)); fi
+    fi
+    [ $# -gt 0 ] && names=("${names[@]/a64jit_mt}")
+fi
+
 # sigaltstack do tratador de sinal do runtime (userland/a64rt/sig.c): falta com o rsp do host inválido ainda chega
 # a um tratador SA_ONSTACK, que acha a thread pelo rt_self() a partir da sigaltstack no bloco da pilha do host
 if [ $# -eq 0 ] || [[ " $* " == *" a64rt_altstack "* ]]; then

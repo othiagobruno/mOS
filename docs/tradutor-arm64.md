@@ -976,6 +976,33 @@ Rodada de 2026-12-14, noite (frente vscode-spin; o VS Code arm64 parado sem jane
     Logs fora do repositório: `scratchpad/perfil64/serial-antes.log`, `serial-depois64.log`, `serial-depois256.log`,
     `antes-janela.png`, `depois64-janela.png` e `depois64-720.png`.
 
+Rodada de 2026-12-15 (Renan; Ubuntu 26.04 x86_64, testes de host, sem VM):
+- **Suíte do tradutor no Linux.** `tools/a64host-testes.sh` nunca tinha rodado no Linux. Deu 75/76: o
+  `a64rt_mem_test.c` não compilava (`uint64_t` é `unsigned long` no Linux e o `a64rt_u64` é `unsigned long long`).
+  Corrigido no próprio teste: **76/76**. O `a64hostcheck` (só Linux) também passou (`a64hostcheck: ok`).
+- **Falta no jc sem J.lock** (`userland/a64/jit_core.c`). Antes, toda falta no cache de saltos por thread tomava a
+  `J.lock` global, mesmo quando o bloco já existia (traduzido por outra thread ou expulso do jc por colisão). Com uma
+  thread traduzindo, as outras giravam na trava: era a espera de 13 % das amostras da thread principal do VS Code
+  (perfil64, acima). Agora o despachante procura primeiro na tabela compartilhada sem trava (`hash_find_lf`), com
+  `in_jit = 1`, que já impede o esvaziamento de zerar a tabela e reusar a arena. A inserção publica o bloco com
+  release e só depois que a página ganhou a proteção de escrita. O `kill_block` grava `dead` com seq_cst antes de
+  varrer os jc, e quem achou o bloco sem trava publica no jc, passa por uma barreira e relê `dead`: um dos dois
+  sempre vê o outro. O `JX_LINK` não espera mais a trava ocupada (`trylk`): o elo fica para a próxima passagem, e o
+  topo do laço acha o destino sem trava. Contadores novos no perfil: `sem_trava` e `elo_adiado`.
+- **Teste de host novo:** `tools/a64jit_mt_host.c` (no `a64host-testes.sh` como `a64jit_mt`). Duas threads chamam por
+  BLR 8192 funções em passos de 8 bytes (o jc tem 4096 entradas, então quase toda chamada é falta), enquanto uma
+  thread invalida faixas aleatórias e outra reescreve uma função (`adr x0, #g`), invalida e só depois publica g. Por
+  chamada, cada thread confere que a função devolve pelo menos o g lido antes com LDAR (módulo 2^20), e a soma de
+  cada rodada tem de ser exata. Uma primeira versão com `movz` (16 bits) acusou falso positivo nas duas versões do
+  JIT: uma thread parada por mais de 2^15 versões. Com 20 bits e um freio de 20 µs nas threads de estresse, passa.
+- **Medido** (Linux, `mos-run`, 2 threads, a máquina com outros bots, duas rodadas cada; o "antes" é o
+  `jit_core.c` do HEAD compilado ao lado): sem estresse, 2 × 1500 rodadas × 8192 chamadas, **2033 e 2152 ms → 1399
+  e 1292 ms**. Com invalidação e SMC, 2 × 200 rodadas, **6356 e 5156 ms → 3611 e 2470 ms**. As duas versões deram
+  `ok` na conferência de SMC. `a64host-testes.sh` **77/77**, `a64litmus` ok (JIT e interpretador, 250 mil por teste),
+  e o `a64rt.mos` compila com o comando do `tools/build.sh`.
+- **Não executado:** a VM (o build e o harness ainda estão sendo preparados neste Linux), o VS Code arm64 com o
+  perfil para ver a fração de espera na `J.lock` depois disto, mais de 2 threads (regra de CPU do time) e WHPX/KVM.
+
 Rodada de 2026-12-14, manhã (frente locale64; o `Locale(identifier: "fr_FR")` arm64 preso, suspeita de regressão
 do d7c5adfd, 8ff4f369, 1aff33db ou 11308109):
 - **Não é regressão.** É o mesmo CLZ sem LZCNT do VS Code (acima), corrigido no 30106988. A frente de compat rodou
