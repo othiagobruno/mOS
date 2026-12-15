@@ -732,7 +732,10 @@ NSDictionary *mos_text_attributes(UIFont *font, UIColor *color) {
 - (void)setNumberOfLines:(NSInteger)n { _lines = n; }
 - (NSAttributedString *)attributedText { return _text ? [[[NSAttributedString alloc] initWithString:_text] autorelease] : nil; }
 - (void)setAttributedText:(NSAttributedString *)a {
-    [self setText:a.string];
+    NSString *string = [a.string copy];
+    [_text release];
+    _text = string;
+    [self setNeedsDisplay];
     if (!a.string.length) return;
     NSDictionary *attrs = [a attributesAtIndex:0 effectiveRange:NULL];
     if ([attrs[NSFontAttributeName] isKindOfClass:[UIFont class]]) self.font = attrs[NSFontAttributeName];
@@ -745,11 +748,13 @@ NSDictionary *mos_text_attributes(UIFont *font, UIColor *color) {
 }
 - (CGSize)intrinsicContentSize { return [self sizeThatFits:CGSizeMake(0, 0)]; }
 - (void)drawRect:(CGRect)r {
-    if (!_text.length) return;
+    NSString *title = self.text;
+    if (!title.length) title = self.attributedText.string;
+    if (!title.length) return;
     NSDictionary *attrs = mos_text_attributes(self.font, self.textColor);
     CGSize s = [self sizeThatFits:CGSizeMake(0, 0)];
     CGFloat w = _frame.size.width, x = _alignment == 1 ? (w - s.width) / 2 : _alignment == 2 ? w - s.width : 0;
-    [mos_visible_text(_text) drawAtPoint:NSMakePoint(x, (_frame.size.height - s.height) / 2) withAttributes:attrs];
+    [mos_visible_text(title) drawAtPoint:NSMakePoint(x, (_frame.size.height - s.height) / 2) withAttributes:attrs];
 }
 @end
 

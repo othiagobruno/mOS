@@ -1394,9 +1394,11 @@ static u32 img_sample(const cgobj_t *im, double u, double v, int bilinear) {
     if (y0 >= (int)im->h) y0 = (int)im->h - 1;
     return lerp_px(lerp_px(img_pm(im, x0, y0), img_pm(im, x1, y0), tx), lerp_px(img_pm(im, x0, y1), img_pm(im, x1, y1), tx), ty);
 }
+extern void cx_gc_draw_image(void *context, CGRect rect, void *image) __attribute__((weak));
 void CGContextDrawImage(void *c, CGRect rect, void *image) {
     cgobj_t *o = as_kind(c, CGK_BM);
     cgobj_t *im = as_kind(image, CGK_IM);
+    if (!o && im && cx_gc_draw_image) { cx_gc_draw_image(c, rect, image); return; }
     if (!o || !im || !o->data || !im->data || rect.size.width == 0 || rect.size.height == 0) return;
     double det = o->ca * o->cd - o->cb * o->cc;
     if (det > -1e-12 && det < 1e-12) return;

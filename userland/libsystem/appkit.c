@@ -5129,6 +5129,22 @@ static void blit_image(imgst_t *s, double x, double y, double w, double h, doubl
     }
     free(buf);
 }
+/* Imagens CG do Catalyst chegam no contexto da janela, que já está
+ * orientado como a view e não possui buffer próprio de bitmap. */
+void cx_gc_draw_image(void *context, NSRect rect, void *image) {
+    if (!context || context != gc_window || !image) return;
+    const u8 *src; long bpr; int w, h, premul;
+    if (!cx_cgimage_src(image, &src, &bpr, &w, &h, &premul) || w <= 0 || h <= 0) return;
+    imgst_t s = {0};
+    s.px = malloc((size_t)w * h * sizeof(u32));
+    if (!s.px) return;
+    s.w = w; s.h = h;
+    cx_px_import(src, bpr, w, h, premul, s.px);
+    double x, y, width, height;
+    px_rect(rect, &x, &y, &width, &height);
+    blit_image(&s, x, y, width, height, 1, 2);
+    free(s.px);
+}
 static void im_draw_in(id self, SEL c, NSRect r) { (void)c; double x, y, w, h; px_rect(r, &x, &y, &w, &h); blit_image(im(self), x, y, w, h, 1, 2); }
 static void im_draw_in_frac(id self, SEL c, NSRect r, NSRect from, u64 op, double f) { (void)c; (void)from; double x, y, w, h; px_rect(r, &x, &y, &w, &h); blit_image(im(self), x, y, w, h, f, (u32)op); }
 static void im_draw_at(id self, SEL c, NSPoint p, NSRect from, u64 op, double f) { (void)from; imgst_t *s = im(self); NSRect r = {p, {s->dw, s->dh}}; im_draw_in_frac(self, c, r, r, op, f); }
