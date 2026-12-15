@@ -21,6 +21,24 @@ extern NSString *const UIWindowSceneSessionRoleApplication;
 - (void)setSelectedIndex:(NSInteger)i;
 - (id)selectedViewController;
 - (BOOL)isCollapsed;
+- (void)setModalPresentationStyle:(NSInteger)s;
+- (id)popoverPresentationController;
+- (void)setSourceView:(id)v;
+- (void)setSourceRect:(CGRect)r;
+- (void)setPermittedArrowDirections:(NSUInteger)d;
+- (NSUInteger)arrowDirection;
+- (void)setPreferredContentSize:(CGSize)s;
+- (CGSize)preferredContentSize;
+@end
+/* delegate do popover: conta o fim e pode recusar o toque de fora */
+static int popFechou, popPreparou;
+static BOOL popRecusa;
+@interface PopDelegado : NSObject
+@end
+@implementation PopDelegado
+- (void)prepareForPopoverPresentation:(id)p { (void)p; popPreparou++; }
+- (BOOL)presentationControllerShouldDismiss:(id)p { (void)p; return !popRecusa; }
+- (void)presentationControllerDidDismiss:(id)p { (void)p; popFechou++; }
 @end
 
 static int ok, total;
@@ -313,6 +331,47 @@ static Alvo *alvo;
     CGPoint pa = [bApagar convertPoint:CGPointMake(10, 10) toView:nil];
     clicar(w, pa);
     CHECK(bApagar && apagou == 1 && [tela presentedViewController] == nil, "UIAlertController: toque na ação chama o handler e fecha");
+    /* popover: ao lado da âncora, sem escurecer, fecha com toque fora (o delegate pode recusar) */
+    UIViewController *semPop = [[UIViewController alloc] init];
+    CHECK([semPop popoverPresentationController] == nil, "popoverPresentationController é nil fora do estilo popover");
+    UIView *ancora = [[UIView alloc] initWithFrame:CGRectMake(100, 100, 40, 20)];
+    [root addSubview:ancora];
+    UIViewController *pop = [[UIViewController alloc] init];
+    [pop setModalPresentationStyle:7];
+    [pop setPreferredContentSize:CGSizeMake(200, 150)];
+    id pc = [pop popoverPresentationController];
+    PopDelegado *pdel = [[PopDelegado alloc] init];
+    [pc setDelegate:pdel];
+    [pc setSourceView:ancora];
+    [pc setSourceRect:ancora.bounds];
+    CGPoint ancW = [ancora convertPoint:CGPointMake(0, 0) toView:nil];
+    [tela presentViewController:pop animated:YES completion:nil];
+    CGRect pf = pop.view.frame;
+    CGPoint pfW = [pop.view convertPoint:CGPointMake(0, 0) toView:nil];
+    CHECK(pc && [pop preferredContentSize].width == 200 && pf.size.width == 200 && pf.size.height == 150 && [pc arrowDirection] == 1
+          && fabs(pfW.y - (ancW.y + 20 + 8)) < 0.5 && fabs(pfW.x + 100 - (ancW.x + 20)) < 0.5 && popPreparou == 1,
+          "popover embaixo da âncora, centrado (%g, %g, %g x %g; âncora %g, %g; seta %lu)", pfW.x, pfW.y, pf.size.width, pf.size.height,
+          ancW.x, ancW.y, (unsigned long)[pc arrowDirection]);
+    clicar(w, CGPointMake(pfW.x + 20, pfW.y + 20));
+    CHECK([tela presentedViewController] == pop && popFechou == 0, "toque dentro do popover não fecha");
+    popRecusa = YES;
+    clicar(w, CGPointMake(pfW.x + 400, pfW.y + 100));
+    CHECK([tela presentedViewController] == pop && popFechou == 0, "delegate recusa o toque de fora");
+    popRecusa = NO;
+    clicar(w, CGPointMake(pfW.x + 400, pfW.y + 100));
+    CHECK([tela presentedViewController] == nil && pop.view.superview == nil && popFechou == 1, "toque fora fecha o popover e avisa o delegate");
+    /* sem espaço embaixo nem em cima com a seta só para a esquerda: popover à direita da âncora */
+    UIViewController *pv2 = [[UIViewController alloc] init];
+    [pv2 setModalPresentationStyle:7];
+    [pv2 setPreferredContentSize:CGSizeMake(120, 80)];
+    id pc2 = [pv2 popoverPresentationController];
+    [pc2 setSourceView:ancora];
+    [pc2 setPermittedArrowDirections:4];
+    [tela presentViewController:pv2 animated:NO completion:nil];
+    CGPoint p2W = [pv2.view convertPoint:CGPointMake(0, 0) toView:nil];
+    CHECK([pc2 arrowDirection] == 4 && fabs(p2W.x - (ancW.x + 40 + 8)) < 0.5, "popover à direita com a seta para a esquerda (x %g)", p2W.x);
+    [pv2 dismissViewControllerAnimated:NO completion:nil];
+    [ancora removeFromSuperview];
     /* animações: o modelo vai direto ao final; a apresentação anda no relógio */
     UIView *bola = [[UIView alloc] initWithFrame:CGRectMake(600, 500, 50, 50)];
     bola.backgroundColor = [UIColor systemBlueColor];

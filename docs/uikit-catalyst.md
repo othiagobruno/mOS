@@ -177,3 +177,21 @@ Apps Catalyst (o WhatsApp para Mac é um) ligam o UIKit pelo caminho do Catalyst
 - Medido no host (machotest + `build/libSystem.mos` do build de 15 dez.): **catalyst 61/61**, script sai 0. Depois do
   placar o processo ainda cai no laço com SIGSEGV em `cx_lookup` (objeto cujo isa é texto de um caminho:
   memória reaproveitada), o mesmo sintoma já anotado em `docs/testes-linux.md`. Não isolado.
+
+## Popover (15 dez. 2026)
+
+- `UIKitModal.m`: `UIPopoverPresentationController` (subclasse de `UIPresentationController`). Como no UIKit,
+  `popoverPresentationController` só devolve o controlador quando `modalPresentationStyle == UIModalPresentationPopover`
+  (7); `presentationController` devolve o mesmo objeto. Guarda `sourceView`, `sourceRect` (sem ele, os bounds da
+  `sourceView`), `barButtonItem`/`sourceItem` (âncora pela `customView`), `permittedArrowDirections`, `passthroughViews`,
+  `backgroundColor`, `popoverLayoutMargins`, `canOverlapSourceViewRect` e o delegate.
+- Ao apresentar: `prepareForPopoverPresentation:`, a view vai para o primeiro lado permitido que couber (embaixo, em
+  cima, à direita, à esquerda; senão o de mais espaço), a 8 pt da âncora, centrada nela e presa a 8 pt das bordas da
+  janela; `arrowDirection` diz o lado. O tamanho é o `preferredContentSize` (padrão 320×320). A janela não escurece.
+- Toque fora fecha: respeita `isModalInPresentation`, `presentationControllerShouldDismiss:` e
+  `popoverPresentationControllerShouldDismissPopover:`; depois `presentationControllerWillDismiss:`/`DidDismiss:` e
+  `popoverPresentationControllerDidDismissPopover:`. Toque dentro do popover não fecha.
+- `preferredContentSize` do `UIViewController` passou a guardar o valor (antes devolvia sempre zero; a folha modal
+  também o usa).
+- Sem seta desenhada nem animação. `passthroughViews` é guardado, mas o toque fora nessas views ainda fecha o popover.
+- Medido no host (machotest): **catalyst 67/67** (6 casos novos de popover).
