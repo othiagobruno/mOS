@@ -151,7 +151,35 @@ static id catalog_color(id bundle, id name) {
 static id color_named(id cls, SEL c, id name) { (void)cls; (void)c; return catalog_color(0, name); }
 static id color_named_bundle(id cls, SEL c, id name, id bundle) { (void)cls; (void)c; return catalog_color(bundle, name); }
 
+/* NSDataAsset do Catalyst compartilha o catálogo aberto pelo AppKit. */
+static id bundle_data_asset(id bundle, SEL cmd, id name, id *type) {
+    (void)cmd;
+    if (!name || !cx_is_str(name)) return 0;
+    cat_t *c = catalog_for(bundle);
+    if (!c) return 0;
+    car_rendition r;
+    uint16_t key[32];
+    int nk = 0, dark = dark_mode();
+    lock();
+    int found = car_find(&c->f, cx_cstr(name), 0, dark, &r, key, &nk);
+    unlock();
+    if (!found || r.kind != CAR_DATA || r.data_len <= 0) return 0;
+    if (type) *type = cx_str(r.uti[0] ? r.uti : "public.data");
+    if (!r.compressed) return MSG(id, (id)kls("NSData"), "dataWithBytes:length:", r.data, (usize)r.data_len);
+    /* O decodificador retorna a capacidade quando o destino ficou curto. */
+    for (usize cap = 65536; cap <= 64UL * 1024 * 1024; cap *= 2) {
+        u8 *buf = malloc(cap);
+        if (!buf) return 0;
+        usize n = compression_decode_buffer(buf, cap, r.data, r.data_len, 0, 0x801);
+        id data = n && n < cap ? MSG(id, (id)kls("NSData"), "dataWithBytes:length:", buf, n) : 0;
+        free(buf);
+        if (n < cap) return data;
+    }
+    return 0;
+}
+
 void cx_appkit_catalog_init(void) {
+    cx_add_method(kls("NSBundle"), "_mosDataAssetNamed:type:", (void *)bundle_data_asset);
     cx_class_t *k = kls("NSColor");
     if (k) {
         cx_add_cmethod(k, "colorNamed:", (void *)color_named);

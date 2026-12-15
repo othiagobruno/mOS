@@ -160,7 +160,36 @@ K(UIGraphicsRendererFormat, NSObject) K(UIGraphicsImageRendererFormat, UIGraphic
 K(UIGraphicsRenderer, NSObject) K(UIGraphicsImageRenderer, UIGraphicsRenderer) K(UIGraphicsPDFRenderer, UIGraphicsRenderer)
 K(UIBezierPath, NSObject) K(UIPrintFormatter, NSObject) K(UISimpleTextPrintFormatter, UIPrintFormatter)
 K(UIPrintInteractionController, NSObject) K(UIPrintInfo, NSObject) K(UIPrintPageRenderer, NSObject)
-K(NSDataAsset, NSObject) K(UINib, NSObject) K(UIStoryboard, NSObject)
+@interface NSBundle (MOSDataAsset)
+- (NSData *)_mosDataAssetNamed:(NSString *)name type:(NSString **)type;
+@end
+@interface NSDataAsset : NSObject <NSCopying> {
+    NSString *_name;
+    NSData *_data;
+    NSString *_type;
+}
+@end
+@implementation NSDataAsset
+- (instancetype)initWithName:(NSString *)name bundle:(NSBundle *)bundle {
+    if ((self = [super init])) {
+        if (!bundle) bundle = [NSBundle mainBundle];
+        NSString *type = nil;
+        _data = [[bundle _mosDataAssetNamed:name type:&type] retain];
+        _type = [type copy];
+        printf("ASSET %s %s %lu\n", name.UTF8String, bundle.resourcePath.UTF8String, _data.length);
+        if (!_data) { [self release]; return nil; }
+        _name = [name copy];
+    }
+    return self;
+}
+- (instancetype)initWithName:(NSString *)name { return [self initWithName:name bundle:nil]; }
+- (NSString *)name { return _name; }
+- (NSData *)data { return _data; }
+- (NSString *)typeIdentifier { return _type; }
+- (id)copyWithZone:(NSZone *)zone { return [self retain]; }
+- (void)dealloc { [_type release]; [_data release]; [_name release]; [super dealloc]; }
+@end
+ K(UINib, NSObject) K(UIStoryboard, NSObject)
 
 /* ---- apresentação, cenas, sistema */
 K(UIPresentationController, NSObject) K(UISheetPresentationController, UIPresentationController)

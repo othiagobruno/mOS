@@ -180,6 +180,15 @@ static int fill_rendition(const csi *s, car_rendition *out) {
     if (s->data_len >= 12 && le32(s->data) == FCC('R', 'A', 'W', 'D')) {
         long l = le32(s->data + 8);
         if (12 + l > s->data_len) l = s->data_len - 12;
+        long len;
+        const uint8_t *type = tlv_find(s, 1005, &len);
+        if (type && len >= 8) {
+            long n = le32(type);
+            if (n > len - 8) n = len - 8;
+            for (long i = 0; i < n && i < 128 && type[8+i]; i++) out->uti[i] = type[8+i];
+        }
+        const uint8_t *compression = tlv_find(s, 1006, &len);
+        out->compressed = compression && len >= 4 && le32(compression) == 1;
         out->data = s->data + 12; out->data_len = l; out->kind = CAR_DATA;
         return 1;
     }
