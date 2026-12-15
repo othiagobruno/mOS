@@ -9,6 +9,11 @@ typedef unsigned char u8;
 typedef unsigned short u16;
 typedef unsigned int u32;
 typedef unsigned long long u64;
+#if __STDC_HOSTED__ && defined(__linux__) && !defined(__GLIBC__)
+/* teste de host no Linux com este arquivo antes de qualquer cabeçalho da glibc: lá o int64_t é long, não long long,
+ * e o <stdint.h> que vem depois brigava com as definições abaixo */
+#include <stdint.h>
+#endif
 #ifndef __GLIBC__
 typedef unsigned char uint8_t;
 typedef unsigned short uint16_t;
