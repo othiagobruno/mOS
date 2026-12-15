@@ -684,6 +684,8 @@ echo "==> serviços ausentes e libc pequena (vis, wordexp, TXT do DNS-SD, GLU; t
 ht "$MOS_TOOLS/services_corpus_hosttest.sh" ht_bash "$OUT/services-corpus-hosttest"
 echo "==> libpcap: arquivos pcap/pcapng, BPF e nomes, contra o libpcap do host quando existe (teste de host)"
 ht "$MOS_TOOLS/libpcap_hosttest.sh" ht_bash "$OUT/libpcap-hosttest"
+echo "==> IOUSBHost: percorrer descritores USB (configuração, BOS) e campos de endpoint (teste de host)"
+ht "$MOS_TOOLS/iousbhost_desc_hosttest.sh" ht_bash "$OUT/iousbhost-desc-hosttest"
 echo "==> Security: hash da assinatura do certificado (SecCertificateGetSignatureHashAlgorithm; teste de host)"
 ht "$MOS_TOOLS/sighashtest.sh" ht_bash "$OUT/sighash-test"
 echo "==> StoreKit 2 em Swift: sem loja, payload JWS, VerificationResult (teste de host)"
