@@ -146,6 +146,22 @@ C(systemPinkColor, 1, .18, .33, 1) C(systemPurpleColor, .69, .32, .87, 1) C(syst
 + (instancetype)preferredFontDescriptorWithTextStyle:(NSString *)style {
     return [[[self alloc] initWithFont:[UIFont preferredFontForTextStyle:style]] autorelease];
 }
++ (instancetype)preferredFontDescriptorWithTextStyle:(NSString *)style compatibleWithTraitCollection:(id)traits {
+    return [self preferredFontDescriptorWithTextStyle:style];
+}
+- (NSUInteger)symbolicTraits { return _font->_weight >= 0.4 ? 2 : 0; }
+- (UIFontDescriptor *)fontDescriptorWithSymbolicTraits:(NSUInteger)traits {
+    UIFont *font = [_font fontWithSize:_font.pointSize];
+    font->_weight = traits & 2 ? 0.4 : 0;
+    return [[[UIFontDescriptor alloc] initWithFont:font] autorelease];
+}
+- (UIFontDescriptor *)fontDescriptorByAddingAttributes:(NSDictionary *)attrs {
+    CGFloat size = [attrs[@"NSFontSizeAttribute"] doubleValue];
+    UIFont *font = [_font fontWithSize:size > 0 ? size : _font.pointSize];
+    NSNumber *weight = attrs[@"NSCTFontTraitsAttribute"][@"NSCTFontWeightTrait"];
+    if (weight) font->_weight = weight.doubleValue;
+    return [[[UIFontDescriptor alloc] initWithFont:font] autorelease];
+}
 - (CGFloat)pointSize { return _font.pointSize; }
 - (NSString *)postscriptName { return _font.fontName; }
 - (UIFontDescriptor *)fontDescriptorWithSize:(CGFloat)size {
@@ -364,6 +380,7 @@ static CGFloat mos_alpha_prod(UIView *v) {
 static char k_mos_view;
 static int g_t3_sync;
 @interface CALayer : NSObject
+- (CGFloat)cornerRadius;
 - (void)setTransform:(CATransform3D)t;
 - (CATransform3D)transform;
 @end
@@ -589,7 +606,10 @@ static CGRect mos_rect_aabb(CGPoint q[4]) {
     if (_clipsToBounds) CGContextClipToRect(c, CGRectMake(0, 0, b.size.width, b.size.height));
     if (_backgroundColor && _backgroundColor->_a > 0) {
         CGContextSetFillColorWithColor(c, [_backgroundColor CGColor]);
-        CGContextFillRect(c, CGRectMake(0, 0, b.size.width, b.size.height));
+        CGFloat radius = [(CALayer *)_layer cornerRadius];
+        NSRect rect = NSMakeRect(0, 0, b.size.width, b.size.height);
+        if (radius > 0) [[NSBezierPath bezierPathWithRoundedRect:rect xRadius:radius yRadius:radius] fill];
+        else CGContextFillRect(c, rect);
     }
     UIGraphicsPushContext(c);
     [self drawRect:CGRectMake(b.origin.x, b.origin.y, b.size.width, b.size.height)];
@@ -677,6 +697,21 @@ static CGRect mos_rect_aabb(CGPoint q[4]) {
 - (NSUInteger)_mosHandlerEvents:(NSUInteger)i { return ((_UIControlHandler *)[_handlers objectAtIndex:i])->_events; }
 @end
 
+/* Marcas de direção não têm glifo visível nem avanço. */
+NSString *mos_visible_text(NSString *text) {
+    for (NSUInteger i = 0; i < text.length; i++) {
+        unsigned ch = [text characterAtIndex:i];
+        if (ch == 0x200e || ch == 0x200f || (ch >= 0x202a && ch <= 0x202e) || (ch >= 0x2066 && ch <= 0x2069))
+            return [text stringByReplacingOccurrencesOfString:[text substringWithRange:NSMakeRange(i, 1)] withString:@""];
+    }
+    return text;
+}
+NSDictionary *mos_text_attributes(UIFont *font, UIColor *color) {
+    NSFont *nf = font ? [NSFont systemFontOfSize:font->_size weight:font->_weight] : [NSFont systemFontOfSize:13];
+    if (!color) color = [UIColor labelColor];
+    NSColor *nc = [NSColor colorWithRed:color->_r green:color->_g blue:color->_b alpha:color->_a];
+    return [NSDictionary dictionaryWithObjectsAndKeys:nf, NSFontAttributeName, nc, NSForegroundColorAttributeName, nil];
+}
 @implementation UILabel
 - (instancetype)initWithFrame:(CGRect)f { if ((self = [super initWithFrame:f])) { _lines = 1; _userInteraction = NO; } return self; }
 - (void)dealloc { [_text release]; [_font release]; [_textColor release]; [super dealloc]; }
@@ -691,20 +726,25 @@ static CGRect mos_rect_aabb(CGPoint q[4]) {
 - (NSInteger)numberOfLines { return _lines; }
 - (void)setNumberOfLines:(NSInteger)n { _lines = n; }
 - (NSAttributedString *)attributedText { return _text ? [[[NSAttributedString alloc] initWithString:_text] autorelease] : nil; }
-- (void)setAttributedText:(NSAttributedString *)a { [self setText:a.string]; }
-- (CGSize)sizeThatFits:(CGSize)s { (void)s; CGFloat p = [[self font] pointSize]; return CGSizeMake(ceil(_text.length * p * 0.55), ceil(p * 1.2)); }
+- (void)setAttributedText:(NSAttributedString *)a {
+    [self setText:a.string];
+    if (!a.string.length) return;
+    NSDictionary *attrs = [a attributesAtIndex:0 effectiveRange:NULL];
+    if ([attrs[NSFontAttributeName] isKindOfClass:[UIFont class]]) self.font = attrs[NSFontAttributeName];
+    if ([attrs[NSForegroundColorAttributeName] isKindOfClass:[UIColor class]]) self.textColor = attrs[NSForegroundColorAttributeName];
+}
+- (CGSize)sizeThatFits:(CGSize)s {
+    UIFont *font = self.font;
+    CGSize size = [mos_visible_text(_text) sizeWithAttributes:mos_text_attributes(font, nil)];
+    return CGSizeMake(ceil(size.width), ceil(font.pointSize * 1.2));
+}
 - (CGSize)intrinsicContentSize { return [self sizeThatFits:CGSizeMake(0, 0)]; }
 - (void)drawRect:(CGRect)r {
-    (void)r;
     if (!_text.length) return;
-    UIFont *f = [self font];
-    NSFont *nf = [NSFont systemFontOfSize:f->_size];
-    UIColor *tc = [self textColor];
-    NSColor *nc = [NSColor colorWithRed:tc->_r green:tc->_g blue:tc->_b alpha:tc->_a];
-    NSDictionary *attrs = [NSDictionary dictionaryWithObjectsAndKeys:nf, NSFontAttributeName, nc, NSForegroundColorAttributeName, nil];
+    NSDictionary *attrs = mos_text_attributes(self.font, self.textColor);
     CGSize s = [self sizeThatFits:CGSizeMake(0, 0)];
     CGFloat w = _frame.size.width, x = _alignment == 1 ? (w - s.width) / 2 : _alignment == 2 ? w - s.width : 0;
-    [_text drawAtPoint:NSMakePoint(x, (_frame.size.height - s.height) / 2) withAttributes:attrs];
+    [mos_visible_text(_text) drawAtPoint:NSMakePoint(x, (_frame.size.height - s.height) / 2) withAttributes:attrs];
 }
 @end
 
