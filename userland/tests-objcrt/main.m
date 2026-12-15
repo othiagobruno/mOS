@@ -100,6 +100,11 @@ static void check(int cond, const char *what) {
 @end
 @implementation Quadrado
 @end
+@interface QuadradoFilho : Quadrado
+@end
+@implementation QuadradoFilho
+@end
+static int baseDinamica(id self, SEL cmd) { (void)self; (void)cmd; return 2; }
 @interface Forma (Cat) <Categoria>
 @end
 @implementation Forma (Cat)
@@ -175,6 +180,12 @@ int main(void) {
         check(pl && np == 2, "class_copyProtocolList (Desenhavel + Categoria)");
         free(pl);
         check([@"x" conformsToProtocol:@protocol(NSCopying)], "classes nativas do mOS seguem conformando (NSString/NSCopying)");
+
+        QuadradoFilho *filho = [QuadradoFilho new];
+        check([filho baseMethod] == 1 &&
+              class_addMethod([Quadrado class], @selector(baseMethod), (IMP)baseDinamica, "i@:") &&
+              [filho baseMethod] == 2 && [[Forma new] baseMethod] == 1,
+              "class_addMethod invalida o método herdado no cache da subclasse");
 
         /* objetos associados */
         Solta *dono = [Solta new];

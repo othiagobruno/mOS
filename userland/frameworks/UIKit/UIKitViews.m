@@ -575,11 +575,23 @@ static char k_navitem, k_navctl;
     if ((self = [self init])) { if (root) [self pushViewController:root animated:NO]; }
     return self;
 }
-- (instancetype)init { if ((self = [super init])) _vcs = [[NSMutableArray alloc] init]; return self; }
-- (void)dealloc { [_vcs release]; [_bar release]; [super dealloc]; }
+- (instancetype)initWithNavigationBarClass:(Class)barClass toolbarClass:(Class)toolbarClass {
+    if ((self = [super init])) {
+        _vcs = [[NSMutableArray alloc] init];
+        _barClass = barClass ?: [UINavigationBar class];
+        _toolbarClass = toolbarClass ?: NSClassFromString(@"UIToolbar");
+    }
+    return self;
+}
+- (instancetype)init { return [self initWithNavigationBarClass:Nil toolbarClass:Nil]; }
+- (UIView *)toolbar {
+    if (!_toolbar) _toolbar = [[_toolbarClass alloc] initWithFrame:CGRectMake(0, 0, 0, 44)];
+    return _toolbar;
+}
+- (void)dealloc { [_vcs release]; [_bar release]; [_toolbar release]; [super dealloc]; }
 - (void)loadView {
     [super loadView];
-    _bar = [[UINavigationBar alloc] initWithFrame:CGRectMake(0, 0, 0, 44)];
+    _bar = [[_barClass alloc] initWithFrame:CGRectMake(0, 0, 0, 44)];
     _bar->_navController = self;
     [_view addSubview:_bar];
     [self _mosShowTop];

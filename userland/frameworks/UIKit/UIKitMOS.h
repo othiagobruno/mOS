@@ -117,6 +117,7 @@ typedef struct CATransform3D {
 - (instancetype)initWithCGImage:(void *)cg;
 - (instancetype)initWithData:(NSData *)d;
 - (void *)CGImage;
+- (void)drawInRect:(CGRect)rect;
 - (CGSize)size;
 - (CGFloat)scale;
 @end
@@ -537,6 +538,8 @@ typedef struct CATransform3D {
 @public
     NSMutableArray *_vcs;
     UINavigationBar *_bar;
+    Class _barClass, _toolbarClass;
+    UIView *_toolbar;
     BOOL _barHidden;
 }
 - (void)pushViewController:(UIViewController *)vc animated:(BOOL)a;

@@ -800,6 +800,18 @@ static id re_matches(id self, SEL c, id str, u64 opt, rng_t range) {
     }
     return ar(a);
 }
+/* NSString já faz a busca com ICU e devolve os índices em UTF-16. */
+static rng_t re_first_range(id self, SEL c, id str, u64 opt, rng_t range) {
+    (void)c;
+    u64 flags = (BOX(self)->i & 4) ? 2 : 1024; /* literal ou expressão regular */
+    if (BOX(self)->i & 1) flags |= 1;
+    if (opt & 4) flags |= 8; /* NSMatchingAnchored */
+    return MSG(rng_t, str, "rangeOfString:options:range:", BOX(self)->a, flags, range);
+}
+static id re_first(id self, SEL c, id str, u64 opt, rng_t range) {
+    rng_t r = re_first_range(self, c, str, opt, range);
+    return r.location == NSNotFound ? 0 : ar(tcr_make(r.location, r.length, 0x400, 0));
+}
 static u64 re_count(id self, SEL c, id str, u64 opt, rng_t range) {
     id a = re_matches(self, c, str, opt, range);
     u64 n = a ? MSG0(u64, a, "count") : 0;
@@ -1367,21 +1379,6 @@ static void fh_set_rh(id s, SEL c, void *b) {
 static void *fh_rh(id s, SEL c) { (void)c; fh_rh_t *r = (fh_rh_t *)BOX(s)->p; return r ? r->blk : 0; }
 
 /* ---------------------------------------------------------------- URL e sessão */
-static int url_split(const char *s, char *scheme, char *host, int *port, const char **path) {
-    const char *p = strstr(s, "://");
-    if (!p) return 0;
-    u64 sl = (u64)(p - s); if (sl > 15) sl = 15;
-    memcpy(scheme, s, sl); scheme[sl] = 0;
-    p += 3;
-    const char *h = p, *slash = strchr(p, '/'), *colon = 0;
-    const char *end = slash ? slash : p + strlen(p);
-    for (const char *q = h; q < end; q++) if (*q == ':') colon = q;
-    u64 hl = (u64)((colon ? colon : end) - h); if (hl > 255) hl = 255;
-    memcpy(host, h, hl); host[hl] = 0;
-    *port = colon ? atoi(colon + 1) : (!strcmp(scheme, "https") ? 443 : 80);
-    *path = slash ? slash : "/";
-    return 1;
-}
 static void req_ext_copy(id dst, id src);
 static void resp_parse_ct(id s, id ct);
 static id hdr_value(id dict, id field);
@@ -1686,29 +1683,57 @@ static id resp_copy_zone(id s, SEL c, void *z) { (void)z; return resp_copy(s, c)
 static void resp_dealloc(id s, SEL c) { if (BOX(s)->p) { rel((id)BOX(s)->p); BOX(s)->p = 0; } box_dealloc(s, c); }
 
 
-static id comp_make(id cls, SEL c, id s) {
+static id comp_init(id self, SEL c, id str) {
     (void)c;
-    char scheme[16], host[256]; int port = 0; const char *path = "/";
-    if (!url_split(cs(s), scheme, host, &port, &path)) { scheme[0] = 0; strlcpy(host, "", 2); }
-    box_t *o = (box_t *)cx_alloc_instance((cx_class_t *)cls);
-    o->a = ns(scheme); o->b = ns(host); o->c = ns(path); o->i = port; o->e = retain(s);
-    return ar((id)o);
+    if (!str) { rel(self); return 0; }
+    BOX(self)->e = MSG0(id, str, "copy");
+    return self;
 }
-static id comp_scheme(id s, SEL c) { (void)c; return BOX(s)->a; }
-static id comp_host(id s, SEL c) { (void)c; return BOX(s)->b; }
-static id comp_path(id s, SEL c) { (void)c; return BOX(s)->c; }
-static long comp_port(id s, SEL c) { (void)c; return (long)BOX(s)->i; }
+static id comp_make(id cls, SEL c, id s) {
+    return ar(comp_init(cx_alloc_instance((cx_class_t *)cls), c, s));
+}
 static id comp_url(id s, SEL c) { (void)c; return BOX(s)->e ? MSG(id, (id)cx_class_named("NSURL"), "URLWithString:", BOX(s)->e) : 0; }
+/* A porta é um NSNumber opcional. Uma URL sem porta explícita não ganha a porta do protocolo. */
+static id comp_part(id s, SEL c) {
+    id url = comp_url(s, c);
+    return url ? ((id (*)(id, SEL))objc_msgSend)(url, c) : 0;
+}
+void cx_url_path_range(const char *text, size_t *start, size_t *end);
+static id comp_path(id s, SEL c) {
+    const char *u = BOX(s)->e ? cs(BOX(s)->e) : "";
+    size_t start, end;
+    cx_url_path_range(u, &start, &end);
+    return MSG0(id, ar(cx_str_n(u + start, end - start)), "stringByRemovingPercentEncoding");
+}
+static void comp_set_path(id s, SEL c, id path) {
+    const char *u = BOX(s)->e ? cs(BOX(s)->e) : "";
+    size_t start, end;
+    cx_url_path_range(u, &start, &end);
+    id allowed = MSG0(id, (id)cx_class_named("NSCharacterSet"), "URLPathAllowedCharacterSet");
+    id part = path ? MSG(id, path, "stringByAddingPercentEncodingWithAllowedCharacters:", allowed) : 0;
+    id out = MSG(id, (id)cx_class_named("NSMutableString"), "stringWithString:", ar(cx_str_n(u, start)));
+    if (part) MSG(void, out, "appendString:", part);
+    MSG(void, out, "appendString:", ar(cx_str(u + end)));
+    id old = BOX(s)->e;
+    BOX(s)->e = MSG0(id, out, "copy");
+    rel(old);
+}
 /* queryItems / setQueryItems: a consulta (depois do '?', antes do '#') da URL guardada em e, com % decodificado nos
  * itens lidos e codificado nos gravados (o Sparkle monta a URL do appcast com eles) */
 static id qitem_make(id cls, SEL c, id n, id v);
-static id comp_query_items(id s, SEL c) {
+static id comp_encoded_query(id s, SEL c) {
     const char *u = BOX(s)->e ? cs(BOX(s)->e) : 0;
     const char *q = u ? strchr(u, '?') : 0;
-    if (!q) return 0;
+    const char *end = u ? strchr(u, '#') : 0;
+    if (!q || (end && end < q)) return 0;
     q++;
-    const char *end = strchr(q, '#');
-    u64 qn = end ? (u64)(end - q) : strlen(q);
+    return cx_str_n(q, end ? (u64)(end - q) : strlen(q));
+}
+static id comp_query_items(id s, SEL c) {
+    id encoded = comp_encoded_query(s, c);
+    if (!encoded) return 0;
+    const char *q = cs(encoded);
+    u64 qn = strlen(q);
     id arr = MSG0(id, (id)cx_class_named("NSMutableArray"), "array");
     for (u64 i = 0; i <= qn;) {
         u64 j = i;
@@ -1724,18 +1749,30 @@ static id comp_query_items(id s, SEL c) {
     }
     return arr;
 }
-static void comp_set_query_items(id s, SEL c, id items) {
+static void comp_set_encoded_query(id s, SEL c, id encoded) {
     (void)c;
     const char *u = BOX(s)->e ? cs(BOX(s)->e) : "";
     const char *q = strchr(u, '?'), *h = strchr(u, '#');
+    if (h && q && h < q) q = 0;
     u64 base = q ? (u64)(q - u) : h ? (u64)(h - u) : strlen(u);
     id out = MSG(id, (id)cx_class_named("NSMutableString"), "stringWithString:", cx_str_n(u, base));
+    if (encoded) {
+        MSG(void, out, "appendString:", cx_str("?"));
+        MSG(void, out, "appendString:", encoded);
+    }
+    if (h) MSG(void, out, "appendString:", cx_str(h));
+    id old = BOX(s)->e;
+    BOX(s)->e = MSG0(id, out, "copy");
+    if (old) objc_release(old);
+}
+static void comp_set_query_items(id s, SEL c, id items) {
+    id out = MSG(id, (id)cx_class_named("NSMutableString"), "stringWithString:", cx_str(""));
     id allowed = MSG0(id, (id)cx_class_named("NSCharacterSet"), "URLQueryAllowedCharacterSet");
     u64 n = items ? MSG0(u64, items, "count") : 0;
     for (u64 i = 0; i < n; i++) {
         id it = MSG(id, items, "objectAtIndex:", i);
         id nm = MSG0(id, it, "name"), v = MSG0(id, it, "value");
-        MSG(void, out, "appendString:", cx_str(i ? "&" : "?"));
+        if (i) MSG(void, out, "appendString:", cx_str("&"));
         id en = allowed ? MSG(id, nm, "stringByAddingPercentEncodingWithAllowedCharacters:", allowed) : nm;
         MSG(void, out, "appendString:", en ? en : nm);
         if (v) {
@@ -1744,10 +1781,7 @@ static void comp_set_query_items(id s, SEL c, id items) {
             MSG(void, out, "appendString:", ev ? ev : v);
         }
     }
-    if (h) MSG(void, out, "appendString:", cx_str(h));
-    id old = BOX(s)->e;
-    BOX(s)->e = retain(MSG0(id, out, "copy"));
-    if (old) objc_release(old);
+    comp_set_encoded_query(s, c, items ? out : 0);
 }
 static id qitem_make(id cls, SEL c, id n, id v) { (void)c; box_t *o = (box_t *)cx_alloc_instance((cx_class_t *)cls); o->a = retain(n); o->b = retain(v); return ar((id)o); }
 static id qitem_name(id s, SEL c) { (void)c; return BOX(s)->a; }
@@ -2099,6 +2133,15 @@ static void mt_dealloc(id s, SEL c) {
     box_dealloc(s, c);
 }
 typedef struct { u64 pos; id *items; i64 *mutations; u64 extra[5]; } mt_enum_t;
+id cx_enumerator_new(id array);
+static id mt_enumerator(id s, SEL c) {
+    cxmap_t *m = BOX(s)->p;
+    id items = MSG0(id, (id)cx_class_named("NSMutableArray"), "array");
+    int keys = c == sel_registerName("keyEnumerator");
+    for (u32 i = 0; m && i < m->n; i++)
+        MSG(void, items, "addObject:", (id)(keys ? m->k[i] : m->v[i]));
+    return cx_enumerator_new(items);
+}
 static u64 mt_enum(id s, SEL c, mt_enum_t *st, id *buf, u64 cap) {
     cxmap_t *m = BOX(s)->p;
     if (!m || st->pos >= m->n) return 0;
@@ -2524,6 +2567,12 @@ static void resreq_begin(id s, SEL c, void *block) {
 }
 /* A base não encaminha. methodSignature nil faz o _objc_msgForward parar; a subclasse
  * implementa os dois. Não é o doesNotRecognizeSelector: da Apple. */
+/* NSProxy é raiz, sem os métodos de alocação herdados de NSObject.
+ * O primeiro ivar de uma subclasse vem logo depois do isa. */
+void cx_object_free(id obj);
+static id proxy_alloc_zone(id cls, SEL c, void *zone) { return cx_alloc_instance((cx_class_t *)cls); }
+static void proxy_dealloc(id s, SEL c) { cx_object_free(s); }
+static id proxy_class(id s, SEL c) { return (id)s->isa; }
 static id proxy_sig(id s, SEL c, SEL sel) { (void)s; (void)c; (void)sel; return nil; }
 static void proxy_fwd(id s, SEL c, id inv) { (void)s; (void)c; (void)inv; }
 static id proxy_desc(id s, SEL c) { (void)s; (void)c; return ar(ns("<NSProxy>")); }
@@ -2564,9 +2613,10 @@ static id fh_stderr(id cls, SEL c) { return fh_std(cls, c, 2); }
 void cx_foundation_more_init(void) {
     cx_class_t *ob = &NSObject_c;
 
-    DEF(&NSProxy_c, &NSProxy_m, "NSProxy", 0, BEX);
-    CM(NSProxy, "alloc", lock_alloc);
-    M(NSProxy, "init", box_init); M(NSProxy, "dealloc", noop); M(NSProxy, "description", proxy_desc);
+    DEF(&NSProxy_c, &NSProxy_m, "NSProxy", 0, 0);
+    CM(NSProxy, "alloc", lock_alloc); CM(NSProxy, "allocWithZone:", proxy_alloc_zone);
+    CM(NSProxy, "class", box_init); M(NSProxy, "class", proxy_class); M(NSProxy, "self", box_init);
+    M(NSProxy, "init", box_init); M(NSProxy, "dealloc", proxy_dealloc); M(NSProxy, "description", proxy_desc);
     M(NSProxy, "isKindOfClass:", proxy_kind); M(NSProxy, "forwardInvocation:", proxy_fwd);
     M(NSProxy, "methodSignatureForSelector:", proxy_sig);
     { extern void cx_foundation_corpus_init(void); cx_foundation_corpus_init(); }   /* NSPort, NSConnection, NSArchiver... (foundation_corpus.c) */
@@ -2615,6 +2665,8 @@ void cx_foundation_more_init(void) {
     M(NSRegularExpression, "initWithPattern:options:error:", re_init);
     M(NSRegularExpression, "dealloc", box_dealloc);
     M(NSRegularExpression, "pattern", get_a);
+    M(NSRegularExpression, "rangeOfFirstMatchInString:options:range:", re_first_range);
+    M(NSRegularExpression, "firstMatchInString:options:range:", re_first);
     M(NSRegularExpression, "matchesInString:options:range:", re_matches);
     M(NSRegularExpression, "numberOfMatchesInString:options:range:", re_count);
     M(NSRegularExpression, "stringByReplacingMatchesInString:options:range:withTemplate:", re_replace);
@@ -2722,8 +2774,12 @@ void cx_foundation_more_init(void) {
 
     DEF(&NSURLComponents_c, &NSURLComponents_m, "NSURLComponents", ob, BEX);
     CM(NSURLComponents, "componentsWithString:", comp_make);
-    M(NSURLComponents, "scheme", comp_scheme); M(NSURLComponents, "host", comp_host); M(NSURLComponents, "path", comp_path);
-    M(NSURLComponents, "port", comp_port); M(NSURLComponents, "URL", comp_url); M(NSURLComponents, "string", get_e);
+    M(NSURLComponents, "initWithString:", comp_init); M(NSURLComponents, "dealloc", box_dealloc);
+    M(NSURLComponents, "query", comp_part); M(NSURLComponents, "fragment", comp_part);
+    M(NSURLComponents, "scheme", comp_part); M(NSURLComponents, "host", comp_part); M(NSURLComponents, "path", comp_path);
+    M(NSURLComponents, "setPath:", comp_set_path);
+    M(NSURLComponents, "port", comp_part); M(NSURLComponents, "URL", comp_url); M(NSURLComponents, "string", get_e);
+    M(NSURLComponents, "percentEncodedQuery", comp_encoded_query); M(NSURLComponents, "setPercentEncodedQuery:", comp_set_encoded_query);
     M(NSURLComponents, "queryItems", comp_query_items); M(NSURLComponents, "setQueryItems:", comp_set_query_items);
     DEF(&NSURLQueryItem_c, &NSURLQueryItem_m, "NSURLQueryItem", ob, BEX);
     CM(NSURLQueryItem, "queryItemWithName:value:", qitem_make);
@@ -2771,6 +2827,7 @@ void cx_foundation_more_init(void) {
     CM(NSMapTable, "strongToStrongObjectsMapTable", mt_alloc); CM(NSMapTable, "alloc", mt_alloc);
     CM(NSMapTable, "allocWithZone:", mt_alloc);
     M(NSMapTable, "count", mt_count); M(NSMapTable, "removeAllObjects", mt_clear);
+    M(NSMapTable, "objectEnumerator", mt_enumerator); M(NSMapTable, "keyEnumerator", mt_enumerator);
     M(NSMapTable, "countByEnumeratingWithState:objects:count:", mt_enum);
     M(NSMapTable, "dealloc", mt_dealloc);
     M(NSMapTable, "setObject:forKey:", mt_set); M(NSMapTable, "objectForKey:", mt_get); M(NSMapTable, "removeObjectForKey:", mt_del);

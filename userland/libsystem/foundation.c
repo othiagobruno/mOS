@@ -642,7 +642,10 @@ static id n_int32(id cls, SEL c, int v) { (void)cls; (void)c; return cx_num_i(v)
 static id n_double(id cls, SEL c, double v) { (void)cls; (void)c; return cx_num_d(v); }
 static id n_float(id cls, SEL c, float v) { (void)cls; (void)c; return cx_num_d(v); }
 static id n_bool(id cls, SEL c, BOOL v) { (void)cls; (void)c; return (id)(v ? &kcf_true : &kcf_false); }
+static id n_init_bool(id self, SEL c, BOOL v) { (void)c; objc_release(self); return cx_num_bool(v); }
+static short n_short(id self, SEL c) { (void)c; return (short)((nsnum_t *)self)->i; }
 static id n_init_int(id self, SEL c, i64 v) { (void)c; nsnum_t *n = (nsnum_t *)self; n->kind = 0; n->i = v; n->d = (double)v; return self; }
+static id n_init_short(id self, SEL c, short v) { return n_init_int(self, c, v); }
 static id n_init_double(id self, SEL c, double v) { (void)c; nsnum_t *n = (nsnum_t *)self; n->kind = 1; n->d = v; n->i = (i64)v; return self; }
 static i64 n_ival(id self, SEL c) { (void)c; return ((nsnum_t *)self)->i; }
 static int n_ival32(id self, SEL c) { (void)c; return (int)((nsnum_t *)self)->i; }
@@ -908,6 +911,7 @@ static void d_add_entries(id self, SEL c, id o) {
 }
 static void d_set_dict(id self, SEL c, id o) { if (!self || o == self) return; d_remove_all(self, c); d_add_entries(self, c, o); }
 static id d_copy(id self, SEL c) { return d_with_dict((id)&NSDictionary_c, c, self); }
+static id d_copy_zone(id self, SEL c, void *zone) { return d_copy(self, c); }
 static id d_mcopy(id self, SEL c) { return d_with_dict((id)&NSMutableDictionary_c, c, self); }
 
 /* ================================================================ NSLog e funções */
@@ -1750,6 +1754,7 @@ void cx_foundation_init(void) {
     M(NSObject, "init", i_init); M(NSObject, "dealloc", o_dealloc); M(NSObject, "finalize", o_void);
     M(NSObject, "retain", o_retain); M(NSObject, "release", o_release); M(NSObject, "autorelease", o_autorelease); M(NSObject, "retainCount", o_retain_count);
     M(NSObject, "class", o_class); M(NSObject, "superclass", o_superclass); M(NSObject, "self", i_self); M(NSObject, "zone", o_zone);
+    M(NSObject, "classForCoder", o_class);
     M(NSObject, "isKindOfClass:", o_is_kind); M(NSObject, "isMemberOfClass:", o_is_member); M(NSObject, "respondsToSelector:", o_responds);
     M(NSObject, "conformsToProtocol:", o_conforms); M(NSObject, "performSelector:", o_perform); M(NSObject, "performSelector:withObject:", o_perform1);
     M(NSObject, "performSelector:withObject:withObject:", o_perform2); M(NSObject, "performSelectorOnMainThread:withObject:waitUntilDone:", o_perform_main);
@@ -1799,6 +1804,8 @@ void cx_foundation_init(void) {
     CM(NSNumber, "numberWithLongLong:", n_int_ar); CM(NSNumber, "numberWithUnsignedInt:", n_uint_ar); CM(NSNumber, "numberWithUnsignedInteger:", n_uint_ar);
     CM(NSNumber, "numberWithUnsignedLongLong:", n_uint_ar); CM(NSNumber, "numberWithShort:", n_int32_ar); CM(NSNumber, "numberWithChar:", n_int32_ar); CM(NSNumber, "numberWithUnsignedShort:", n_uint_ar); CM(NSNumber, "numberWithUnsignedChar:", n_uint_ar);
     CM(NSNumber, "numberWithDouble:", n_double_ar); CM(NSNumber, "numberWithFloat:", n_float_ar); CM(NSNumber, "numberWithBool:", n_bool);
+    M(NSNumber, "initWithShort:", n_init_short);
+    M(NSNumber, "initWithBool:", n_init_bool); M(NSNumber, "shortValue", n_short);
     M(NSNumber, "initWithInt:", n_init_int); M(NSNumber, "initWithInteger:", n_init_int); M(NSNumber, "initWithDouble:", n_init_double);
     M(NSNumber, "intValue", n_ival32); M(NSNumber, "integerValue", n_ival); M(NSNumber, "longValue", n_ival); M(NSNumber, "longLongValue", n_ival);
     M(NSNumber, "unsignedIntValue", n_ival32); M(NSNumber, "unsignedIntegerValue", n_ival); M(NSNumber, "doubleValue", n_dval); M(NSNumber, "floatValue", n_fval);
@@ -1834,6 +1841,7 @@ void cx_foundation_init(void) {
     M(NSDictionary, "dealloc", dict_dealloc); M(NSDictionary, "initWithObjects:forKeys:count:", d_init_objs_keys); M(NSDictionary, "objectForKey:", d_get); M(NSDictionary, "objectForKeyedSubscript:", d_get);
     M(NSDictionary, "valueForKey:", d_get); M(NSDictionary, "count", d_count); M(NSDictionary, "allKeys", d_keys); M(NSDictionary, "allValues", d_vals);
     M(NSDictionary, "countByEnumeratingWithState:objects:count:", d_fast); M(NSDictionary, "enumerateKeysAndObjectsUsingBlock:", d_enum_block);
+    M(NSDictionary, "copyWithZone:", d_copy_zone);
     M(NSDictionary, "description", d_description); M(NSDictionary, "copy", d_copy); M(NSDictionary, "mutableCopy", d_mcopy);
     M(NSMutableDictionary, "setObject:forKey:", d_setobj); M(NSMutableDictionary, "addEntriesFromDictionary:", d_add_entries);
     M(NSMutableDictionary, "setObject:forKeyedSubscript:", d_setobj);

@@ -882,6 +882,15 @@ static bool framework_disk_present(const char *n) {
     return dep_read(alt, &len) != NULL;
 }
 
+/* Sem versão própria em iOSSupport, o Catalyst usa o framework compartilhado
+ * do sistema antes de recorrer aos símbolos do libSystem. */
+static const char *framework_disk_path(const char *path) {
+    static const char prefix[] = "/System/iOSSupport/System/Library/Frameworks/";
+    if (!strncmp(path, prefix, sizeof prefix - 1) && !framework_disk_present(path))
+        return path + sizeof("/System/iOSSupport") - 1;
+    return path;
+}
+
 /* libc++ e libc++abi: vêm da dylib do LLVM no disco quando ela existe (link_image e dyld_open); o libSystem só as
  * substitui quando ela falta */
 #define LIBCXX_DISK "/usr/lib/libc++.1.dylib"
@@ -2119,7 +2128,7 @@ static int link_add(link_t *K, const char *path, const u8 *file, usize flen, boo
         }
         if (framework_has_libsystem_fallback(dn)) {
             /* a dylib do disco (Postico / overlay Swift) ganha; sem arquivo, o libSystem abaixo */
-            int d = link_abs_dep(K, dn);
+            int d = link_abs_dep(K, framework_disk_path(dn));
             if (d == -2) return -1;
             if (d >= 0) { I->dep[i] = (i16)d; continue; }
         }
@@ -2532,9 +2541,10 @@ static i64 dyld_open(process_t *p, link_t *K, const char *req, u64 out_va, u64 c
     memset(&o, 0, sizeof o);
     K->lasterr[0] = 0;
     usize cxx_len;
+    const char *fwpath = framework_has_libsystem_fallback(req) ? framework_disk_path(req) : NULL;
     if (libcxx_name(req) && dep_read(LIBCXX_DISK, &cxx_len)) req = LIBCXX_DISK;   /* a libc++ do disco, como no link_image */
     else if (!strcmp(req, LIBICU_DISK) && dep_read(LIBICU_DISK, &cxx_len)) { /* o ICU do disco, como no link_image */ }
-    else if (framework_has_libsystem_fallback(req) && framework_disk_present(req)) { /* o framework do disco, como no link_image */ }
+    else if (fwpath && framework_disk_present(fwpath)) req = fwpath;
     else if (syslib_provided_by_libsystem(req)) {
         usize zl;
         if (!dep_read(req, &zl)) return DYLD_H_LIBSYSTEM;   /* sem o dylib no disco: símbolos no libSystem */
