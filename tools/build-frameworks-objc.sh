@@ -188,6 +188,20 @@ PY
     [ -f "$TMP/${name}_swift.o" ] && [ -z "$swdylib" ] && mapfile -t swrt < <(swift_rt "$fw")
     # o zig não aceita o binário do framework sem extensão: liga o SwiftUI por um link .dylib
     if [ -n "$suirsp" ]; then ln -sf "$suibin" "$TMP/SwiftUI.dylib"; swrt+=("$TMP/SwiftUI.dylib"); fi
+    # o SwiftUI reexporta frameworks (CoreTransferable): o zig procura cada um como lib<Nome>.dylib nas pastas do link
+    if [ -n "$suirsp" ]; then
+        python3 -c '
+import struct, sys
+d = open(sys.argv[1], "rb").read(); n = struct.unpack_from("<I", d, 16)[0]; o = 32
+for _ in range(n):
+    c, z = struct.unpack_from("<II", d, o)
+    if c == 0x8000001F:
+        p = d[o + struct.unpack_from("<I", d, o + 8)[0]:o + z].split(b"\0")[0].decode()
+        if ".framework/" in p: print(p)
+    o += z' "$suibin" | while IFS= read -r rx; do
+            [ -f "$DST$rx" ] && ln -sf "$DST$rx" "$TMP/lib$(basename "$rx").dylib"
+        done
+    fi
     if ! zig_link "$ZIG" cc -target "$TARGET" -shared -o "$out" "-Wl,-install_name,$install" -Wl,-undefined,dynamic_lookup "${objs[@]}" \
             "${swrt[@]}" 2>"$TMP/$name.link"; then
         head -8 "$TMP/$name.link" | sed 's/^/  /' >&2
