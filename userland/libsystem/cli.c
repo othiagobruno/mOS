@@ -303,32 +303,23 @@ K(NSPasteboardURLReadingFileURLsOnlyKey, "NSPasteboardURLReadingFileURLsOnlyKey"
 
 /* proxies: CFNetworkCopyProxiesForURL e as chaves kCFProxy* em cfproxy.c; PAC em cfpac.c */
 
-/* CFError: um NSError do mOS (CFGetTypeID = TID_ERROR); domínio e código numa tabela ao lado, porque o NSError do
- * mOS não guarda campos. A tabela é circular (256 erros vivos bastam: erros CF são curtos). */
-static struct { id_ e; id_ domain; long code; } errs[256];
-static int nerrs;
-static volatile int errs_lock;
+/* CFError: um NSError do mOS (CFGetTypeID = TID_ERROR), como no macOS. O initWithDomain:code:userInfo: guarda
+ * domínio, código e o userInfo (o CFErrorCreate antigo ignorava o info, e um CFError sem userInfo fazia
+ * CFErrorCopyFailureReason devolver NULL: o WhatsApp caiu em std::string(NULL) no tratamento de erro do Tigon). */
 id_ CFErrorCreate(void *alloc, id_ domain, long code, id_ info) {
-    (void)alloc; (void)info;
+    (void)alloc;
     id_ e = MSG0(id_, CLS("NSError"), "alloc");
-    if (e) e = MSG0(id_, e, "init");
-    if (!e) return 0;
-    while (__sync_lock_test_and_set(&errs_lock, 1)) ;
-    int i = nerrs++ & 255;
-    errs[i].e = e; errs[i].domain = domain ? CFRetain(domain) : 0; errs[i].code = code;
-    __sync_lock_release(&errs_lock);
+    if (e) e = ((id_ (*)(id_, void *, id_, long, id_))objc_msgSend)(e, sel_registerName("initWithDomain:code:userInfo:"), domain, code, info);
     return e;
 }
-static int err_find(id_ e, id_ *domain, long *code) {
-    int r = 0;
-    while (__sync_lock_test_and_set(&errs_lock, 1)) ;
-    for (int i = 0; i < 256; i++)
-        if (errs[i].e == e && e) { if (domain) *domain = errs[i].domain; if (code) *code = errs[i].code; r = 1; break; }
-    __sync_lock_release(&errs_lock);
-    return r;
+long CFErrorGetCode(id_ e) {
+    if (!e) return 0;
+    return ((long (*)(id_, void *))objc_msgSend)(e, sel_registerName("code"));
 }
-long CFErrorGetCode(id_ e) { long c = 0; err_find(e, 0, &c); return c; }
-id_ CFErrorGetDomain(id_ e) { id_ d = 0; err_find(e, &d, 0); return d; }
+id_ CFErrorGetDomain(id_ e) {
+    if (!e) return 0;
+    return ((id_ (*)(id_, void *))objc_msgSend)(e, sel_registerName("domain"));
+}
 
 /* CFURL: as que nsurl.c (sessão do VS Code) ainda não tem */
 id_ CFURLCreateWithString(void *alloc, id_ s, id_ base) {

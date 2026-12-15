@@ -15,6 +15,7 @@ void objc_release(id o);
 id objc_autorelease(id o);
 id CFStringCreateWithCString(void *alloc, const char *s, unsigned enc);
 long CFStringGetLength(id s);
+int cx_fdprintf(int fd, const char *fmt, ...);
 id CFArrayCreateMutable(void *alloc, long cap, const void *cb);
 void CFArrayAppendValue(id a, id v);
 long CFArrayGetCount(id a);
@@ -264,6 +265,13 @@ id CFErrorCopyFailureReason(id e) {
     }
     info = MSG0(id, e, "userInfo");
     v = info ? MSG(id, info, "objectForKey:", cx_str("NSLocalizedFailureReason")) : 0;
+    if (!v) {
+        id dom = MSG0(id, e, "domain");
+        id desc = info ? MSG(id, info, "objectForKey:", cx_str("NSLocalizedDescription")) : 0;
+        cx_fdprintf(2, "cferr[diag]: reason nil e=%p class=%s domain=%s code=%lld info=%p desc=%s\n", (void *)e,
+                    object_getClass(e) ? cx_class_name(object_getClass(e)) : "?", dom ? C(dom) : "nil",
+                    (long long)MSG0(long long, e, "code"), (void *)info, desc ? C(desc) : "nil");
+    }
     return v ? objc_retain(v) : 0;
 }
 u64 CFNotificationCenterGetTypeID(void) { return 46; }

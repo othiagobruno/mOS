@@ -23,6 +23,7 @@
 
 void *realloc(void *p, size_t n);
 void *calloc(size_t a, size_t b);
+size_t malloc_size(const void *p);
 char *strdup(const char *s);
 int strncmp(const char *a, const char *b, size_t n);
 id objc_retain(id o);
@@ -366,7 +367,18 @@ void objc_setAssociatedObject(id obj, const void *key, id value, u64 policy) {
     assoc_t **head = assoc_bucket(obj);
     lk();
     assoc_t **link = head;
-    while (*link && ((*link)->obj != obj || (*link)->key != key)) link = &(*link)->next;
+    u32 _ds = 0;
+    while (*link && ((*link)->obj != obj || (*link)->key != key)) {
+        if (++_ds == 200000) {
+            cx_fdprintf(2, "assoc[diag]: obj=%p key=%p head=%p steps=%u\n", obj, key, (void *)head, _ds);
+            assoc_t *q = *head;
+            for (int _i = 0; q && _i < 48; _i++, q = q->next)
+                cx_fdprintf(2, "assoc[diag]: [%d] node=%p obj=%p key=%p val=%p policy=%lx next=%p\n",
+                            _i, (void *)q, q->obj, q->key, q->val, (unsigned long)q->policy, (void *)q->next);
+            abort();
+        }
+        link = &(*link)->next;
+    }
     assoc_t *old = *link;
     if (fresh) {
         *fresh = (assoc_t){obj, key, held, policy, old ? old->next : 0};
@@ -384,8 +396,18 @@ id objc_getAssociatedObject(id obj, const void *key) {
     assoc_t **head = assoc_bucket(obj);
     if (!__atomic_load_n(head, __ATOMIC_ACQUIRE)) return 0;
     lk();
-    for (assoc_t *e = *head; e; e = e->next)
+    u32 _gs = 0;
+    for (assoc_t *e = *head; e; e = e->next) {
+        if (++_gs == 200000) {
+            cx_fdprintf(2, "assoc[diag-get]: obj=%p key=%p head=%p steps=%u\n", obj, key, (void *)head, _gs);
+            assoc_t *q = *head;
+            for (int _i = 0; q && _i < 48; _i++, q = q->next)
+                cx_fdprintf(2, "assoc[diag-get]: [%d] node=%p sz=%lu obj=%p key=%p val=%p policy=%lx next=%p\n",
+                            _i, (void *)q, (unsigned long)malloc_size(q), q->obj, q->key, q->val, (unsigned long)q->policy, (void *)q->next);
+            abort();
+        }
         if (e->obj == obj && e->key == key) { v = e->val; break; }
+    }
     ul();
     return v;
 }
@@ -394,7 +416,16 @@ void objc_removeAssociatedObjects(id obj) {
     if (!__atomic_load_n(head, __ATOMIC_ACQUIRE)) return;
     assoc_t *removed = 0;
     lk();
+    u32 _rs = 0;
     for (assoc_t **link = head; *link;) {
+        if (++_rs == 200000) {
+            cx_fdprintf(2, "assoc[diag-rem]: obj=%p head=%p removed=%p steps=%u\n", obj, (void *)head, (void *)removed, _rs);
+            assoc_t *q = *head;
+            for (int _i = 0; q && _i < 48; _i++, q = q->next)
+                cx_fdprintf(2, "assoc[diag-rem]: [%d] node=%p sz=%lu obj=%p key=%p val=%p policy=%lx next=%p\n",
+                            _i, (void *)q, (unsigned long)malloc_size(q), q->obj, q->key, q->val, (unsigned long)q->policy, (void *)q->next);
+            abort();
+        }
         assoc_t *e = *link;
         if (e->obj != obj) { link = &e->next; continue; }
         assoc_set_link(head, link, e->next);

@@ -1418,10 +1418,96 @@ id objc_claimAutoreleasedReturnValue(id o) { return objc_retain(o); }
 id objc_unsafeClaimAutoreleasedReturnValue(id o) { return o; }
 id objc_autoreleaseReturnValue(id o) { return objc_autorelease(o); }
 id objc_retainAutoreleaseReturnValue(id o) { return objc_autorelease(objc_retain(o)); }
-void objc_storeStrong(id *loc, id v) { objc_retain(v); id old = *loc; *loc = v; objc_release(old); }int objc_sync_enter(id o) { (void)o; return 0; }
-int objc_sync_exit(id o) { (void)o; return 0; }
-/* @synchronized não bloqueia no mOS (objc_sync_enter acima): a tentativa sempre consegue, OBJC_SYNC_SUCCESS */
-int objc_sync_try_enter(id o) { return objc_sync_enter(o); }
+void objc_storeStrong(id *loc, id v) { objc_retain(v); id old = *loc; *loc = v; objc_release(old); }
+/* @synchronized: trava recursiva POR OBJETO, como no libobjc da Apple. Antes era um no-op: código que protegia
+ * um NSMutableDictionary ou um estado compartilhado com @synchronized corria em paralelo e corrompia as chaves
+ * (o WhatsApp caiu em d_set com uma chave liberada/reusada). O dono é pthread_self() e a espera usa futex; a
+ * tabela é um hash de listas encadeadas, com a entrada solta quando ninguém a espera nem a segura. */
+typedef struct sync_ent {
+    id obj;
+    void *owner;
+    u32 count, waiters;
+    volatile int seq;
+    struct sync_ent *next;
+} sync_ent_t;
+#define SYNC_NBUCKETS 256
+static sync_ent_t *sync_tab[SYNC_NBUCKETS];
+static volatile int sync_tab_lock;
+static void syl(void) {
+    int c = __sync_val_compare_and_swap(&sync_tab_lock, 0, 1);
+    if (!c) return;
+    if (c != 2) c = __sync_lock_test_and_set(&sync_tab_lock, 2);
+    while (c) { cx_futex_wait(&sync_tab_lock, 2, -1); c = __sync_lock_test_and_set(&sync_tab_lock, 2); }
+}
+static void syu(void) { if (__sync_fetch_and_sub(&sync_tab_lock, 1) != 1) { sync_tab_lock = 0; cx_futex_wake(&sync_tab_lock, 1); } }
+static u32 syh(id o) { u64 x = (u64)o >> 4; x *= 0x9E3779B97F4A7C15ull; return (u32)(x >> (64 - 8)); }
+static sync_ent_t *sy_find(id o, int criar) {
+    u32 h = syh(o);
+    for (sync_ent_t *e = sync_tab[h]; e; e = e->next) if (e->obj == o) return e;
+    if (!criar) return 0;
+    sync_ent_t *e = calloc(1, sizeof *e);
+    if (!e) return 0;
+    e->obj = o;
+    e->next = sync_tab[h];
+    sync_tab[h] = e;
+    return e;
+}
+int objc_sync_enter(id o) {
+    if (!o) return 0;
+    void *me = pthread_self();
+    syl();
+    sync_ent_t *e = sy_find(o, 1);
+    if (!e) { syu(); return 0; }
+    for (;;) {
+        if (e->count == 0) { e->owner = me; e->count = 1; break; }
+        if (e->owner == me) { e->count++; break; }
+        int s = e->seq;
+        e->waiters++;
+        syu();
+        cx_futex_wait(&e->seq, s, -1);
+        syl();
+        e->waiters--;
+    }
+    syu();
+    return 0;
+}
+int objc_sync_exit(id o) {
+    if (!o) return 0;
+    void *me = pthread_self();
+    int acordar = 0, soltar = 0;
+    syl();
+    sync_ent_t *e = sy_find(o, 0);
+    if (e && e->owner == me && e->count > 0 && --e->count == 0) {
+        e->owner = 0;
+        __sync_fetch_and_add(&e->seq, 1);
+        if (e->waiters) acordar = 1;
+        else {
+            u32 h = syh(o);
+            for (sync_ent_t **pp = &sync_tab[h]; *pp; pp = &(*pp)->next)
+                if (*pp == e) { *pp = e->next; break; }
+            free(e);
+            soltar = 1;
+        }
+    }
+    syu();
+    if (soltar) { /* e já foi liberado */ }
+    else if (acordar) cx_futex_wake(&e->seq, 1);
+    return 0;
+}
+/* tenta sem esperar: 0 = pegou (inclusive recursivo), 1 = outra thread é dona, como OBJC_SYNC_NOT_OWNING_THREAD_ERROR */
+int objc_sync_try_enter(id o) {
+    if (!o) return 0;
+    void *me = pthread_self();
+    syl();
+    sync_ent_t *e = sy_find(o, 1);
+    int r = 1;
+    if (e) {
+        if (e->count == 0) { e->owner = me; e->count = 1; r = 0; }
+        else if (e->owner == me) { e->count++; r = 0; }
+    } else r = 0;
+    syu();
+    return r;
+}
 static void (*mutation_handler)(id);
 void objc_setEnumerationMutationHandler(void (*h)(id)) { mutation_handler = h; }
 void objc_enumerationMutation(id o) {
