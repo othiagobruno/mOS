@@ -682,6 +682,8 @@ echo "==> libedit nativo: history, el_*, tok_* contra a saída do libedit do mac
 ht "$MOS_TOOLS/libedit_hosttest.sh" ht_bash "$OUT/libedit-hosttest"
 echo "==> serviços ausentes e libc pequena (vis, wordexp, TXT do DNS-SD, GLU; teste de host)"
 ht "$MOS_TOOLS/services_corpus_hosttest.sh" ht_bash "$OUT/services-corpus-hosttest"
+echo "==> libpcap: arquivos pcap/pcapng, BPF e nomes, contra o libpcap do host quando existe (teste de host)"
+ht "$MOS_TOOLS/libpcap_hosttest.sh" ht_bash "$OUT/libpcap-hosttest"
 echo "==> Security: hash da assinatura do certificado (SecCertificateGetSignatureHashAlgorithm; teste de host)"
 ht "$MOS_TOOLS/sighashtest.sh" ht_bash "$OUT/sighash-test"
 echo "==> StoreKit 2 em Swift: sem loja, payload JWS, VerificationResult (teste de host)"

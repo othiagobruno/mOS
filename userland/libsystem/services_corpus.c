@@ -4,7 +4,7 @@
  *   - OpenCL: nenhuma plataforma (CL_PLATFORM_NOT_FOUND_KHR); o app cai no caminho de CPU;
  *   - vmnet: sem a extensão de virtualização (VMNET_FAILURE; o Hypervisor fica em hypervisor.c);
  *   - NetworkStatistics (NStat*): o kernel não tem o ntstat; o gerente existe e as consultas terminam sem fontes;
- *   - libpcap: sem dispositivo de captura (o PC/SC fica em pcsc.c);
+ *   - (o libpcap foi para libpcap.c; o PC/SC fica em pcsc.c);
  *   - libxar: arquivo sem assinatura (o nw_framer saiu daqui: é de verdade no nwnet.c);
  *   - DNS-SD: o mDNSResponder não roda (kDNSServiceErr_ServiceNotRunning, igual ao bunsys.c);
  *   - GLU (gluCheckExtension, gluUnProject) e VNImageRectForNormalizedRect: matemática de verdade;
@@ -194,24 +194,7 @@ u32 vmnet_interface_set_event_callback(void *iface, u32 mask, void *queue, void 
 void *vmnet_copy_shared_interface_list(void) { return 0; }
 
 /* ================================================================ libpcap, libxar (o PC/SC fica em pcsc.c) */
-/* libpcap: sem BPF no mOS. pcap_create devolve NULL com a mensagem no errbuf (PCAP_ERRBUF_SIZE = 256) */
-#define PCAP_ERRBUF_SIZE 256
-static const char pcap_msg[] = "captura de pacotes indisponível no mOS (sem /dev/bpf)";
-static void pcap_err(char *e) { if (e) { size_t n = sizeof pcap_msg; if (n > PCAP_ERRBUF_SIZE) n = PCAP_ERRBUF_SIZE; memcpy(e, pcap_msg, n); e[n - 1] = 0; } }
-void *pcap_create(const char *dev, char *err) { (void)dev; pcap_err(err); return 0; }
-void *pcap_open_live(const char *dev, int snap, int promisc, int ms, char *err) { (void)dev; (void)snap; (void)promisc; (void)ms; pcap_err(err); return 0; }
-int pcap_findalldevs(void **devs, char *err) { if (devs) *devs = 0; (void)err; return 0; }   /* nenhuma interface */
-void pcap_freealldevs(void *devs) { (void)devs; }
-int pcap_set_timeout(void *p, int ms) { (void)p; (void)ms; return -1; }
-int pcap_set_snaplen(void *p, int n) { (void)p; (void)n; return -1; }
-int pcap_set_promisc(void *p, int on) { (void)p; (void)on; return -1; }
-int pcap_set_immediate_mode(void *p, int on) { (void)p; (void)on; return -1; }
-int pcap_set_buffer_size(void *p, int n) { (void)p; (void)n; return -1; }
-int pcap_activate(void *p) { (void)p; return -1; }                 /* PCAP_ERROR */
-void pcap_close(void *p) { (void)p; }
-int pcap_next_ex(void *p, void **hdr, const u8 **data) { (void)p; if (hdr) *hdr = 0; if (data) *data = 0; return -1; }
-char *pcap_geterr(void *p) { (void)p; return (char *)pcap_msg; }
-const char *pcap_lib_version(void) { return "libpcap (mOS, sem captura)"; }
+/* libpcap: em libpcap.c (arquivos de captura, BPF e nomes; sem captura ao vivo) */
 /* libxar: os arquivos (.pkg) que o instalador do mOS abre não trazem assinatura para estas funções */
 void *xar_signature_first(void *x) { (void)x; return 0; }
 void *xar_signature_next(void *s) { (void)s; return 0; }

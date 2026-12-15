@@ -5,7 +5,7 @@
  *     pequeno (unmount/acct sem suporte, __truncdfhf2, __floatuntixf, _Unwind_Resume_or_Rethrow);
  *   - CoreFoundation: CFTree, kCFAllocatorUseContext; Foundation: NSZoneName, chaves do NSMetadata;
  *   - CoreGraphics: regiões do CGS, modos de tela do CGS, CGContextGetType; IOKit: I2C, HID e kexts sem nada a mostrar;
- *   - libpcap: pcap_open_dead e os arquivos .pcap (pcap_dump_*), nomes de DLT e de carimbo de tempo, filtro vazio;
+ *   - (o libpcap foi para libpcap.c);
  *   - CoreServices/CoreVideo/AudioToolbox/QuartzCore/VideoToolbox/SystemConfiguration/CoreText/ImageIO/CFNetwork:
  *     constantes e funções pequenas; libsasl2 e libpam sem mecanismo; Metal, AppKit, PrintCore, CGPSConverter.
  * Entra no libSystem.mos pelo glob de tools/build.sh. Teste: tools/corpus2_hosttest.sh e o corpusteste no mOS.
@@ -591,98 +591,7 @@ int IOFBGetI2CInterfaceCount(u32 fb, u32 *n) { (void)fb; if (n) *n = 0; return 0
 int IOFBCopyI2CInterfaceForBus(u32 fb, u32 bus, u32 *iface) { (void)fb; (void)bus; if (iface) *iface = 0; return kIOReturnBadArgument; }
 /* IOHIDEventSystemClient, IOHIDServiceClient e IOHIDEvent: iohid_eventsystem.c */
 
-/* ================================================================ libpcap: pcap_open_dead e arquivos de captura */
-typedef struct { int dead; int linktype; int snaplen; char err[256]; } c2pcap_t;
-typedef struct { long sec, usec; u32 caplen, len; } c2pkthdr_t;            /* struct pcap_pkthdr (timeval de 64 bits) */
-typedef struct { u16 code; u8 jt, jf; u32 k; } bpf_insn_t;
-typedef struct { u32 len; bpf_insn_t *insns; } bpf_prog_t;
-FILE_ *fopen(const char *p, const char *m);
-size_t fwrite(const void *b, size_t s, size_t n, FILE_ *f);
-int fclose(FILE_ *f);
-int fflush(FILE_ *f);
-void *pcap_open_dead(int linktype, int snaplen) {
-    c2pcap_t *p = calloc(1, sizeof *p);
-    if (p) { p->dead = 0x50434150; p->linktype = linktype; p->snaplen = snaplen > 0 ? snaplen : 262144; }
-    return p;
-}
-void *pcap_open_dead_with_tstamp_precision(int linktype, int snaplen, u32 prec) { (void)prec; return pcap_open_dead(linktype, snaplen); }
-static c2pcap_t *pc(void *p) { return p && ((c2pcap_t *)p)->dead == 0x50434150 ? (c2pcap_t *)p : 0; }
-int pcap_datalink(void *p) { return pc(p) ? pc(p)->linktype : -3; }       /* PCAP_ERROR_NOT_ACTIVATED */
-int pcap_snapshot(void *p) { return pc(p) ? pc(p)->snaplen : -3; }
-int pcap_list_datalinks(void *p, int **out) {
-    if (!pc(p) || !out) return -1;
-    *out = malloc(sizeof(int));
-    if (!*out) return -1;
-    **out = pc(p)->linktype;
-    return 1;
-}
-void pcap_free_datalinks(int *l) { free(l); }
-int pcap_set_datalink(void *p, int dlt) { return pc(p) && pc(p)->linktype == dlt ? 0 : -1; }
-int pcap_list_tstamp_types(void *p, int **out) { (void)p; if (out) *out = 0; return 0; }
-void pcap_free_tstamp_types(int *l) { free(l); }
-int pcap_set_tstamp_type(void *p, int t) { (void)p; (void)t; return 3; }   /* PCAP_WARNING_TSTAMP_TYPE_NOTSUP */
-int pcap_set_rfmon(void *p, int on) { (void)p; (void)on; return -1; }
-int pcap_can_set_rfmon(void *p) { (void)p; return 0; }
-void pcap_breakloop(void *p) { (void)p; }
-int pcap_stats(void *p, void *st) { (void)st; if (pc(p)) strcpy(pc(p)->err, "estatísticas indisponíveis numa captura morta"); return -1; }
-int pcap_lookupnet(const char *dev, u32 *net, u32 *mask, char *err) {
-    (void)dev;
-    if (net) *net = 0;
-    if (mask) *mask = 0;
-    if (err) strcpy(err, "sem interface de captura no mOS");
-    return -1;
-}
-/* o único filtro que o mOS compila é o vazio: aceita tudo (BPF_RET|BPF_K snaplen) */
-int pcap_compile(void *p, bpf_prog_t *prog, const char *expr, int opt, u32 mask) {
-    (void)opt; (void)mask;
-    if (!prog) return -1;
-    while (expr && (*expr == ' ' || *expr == '\t')) expr++;
-    if (expr && *expr) { if (pc(p)) strcpy(pc(p)->err, "o mOS não compila filtros BPF"); return -1; }
-    prog->insns = malloc(sizeof(bpf_insn_t));
-    if (!prog->insns) return -1;
-    prog->insns[0] = (bpf_insn_t){0x06, 0, 0, pc(p) ? (u32)pc(p)->snaplen : 262144};
-    prog->len = 1;
-    return 0;
-}
-void pcap_freecode(bpf_prog_t *prog) { if (prog) { free(prog->insns); prog->insns = 0; prog->len = 0; } }
-int pcap_setfilter(void *p, bpf_prog_t *prog) { (void)prog; return pc(p) ? 0 : -1; }
-/* pcap_dump_*: o formato clássico (magia a1b2c3d4, versão 2.4, cabeçalho de pacote com segundos/micros de 32 bits) */
-void *pcap_dump_open(void *p, const char *fname) {
-    c2pcap_t *x = pc(p);
-    if (!x || !fname) return 0;
-    FILE_ *f = fopen(fname, "wb");
-    if (!f) { strcpy(x->err, "não consegui criar o arquivo"); return 0; }
-    u32 h[6] = {0xa1b2c3d4, 0x00040002, 0, 0, (u32)x->snaplen, (u32)x->linktype};
-    fwrite(h, 1, sizeof h, f);
-    return f;
-}
-void pcap_dump(u8 *user, const c2pkthdr_t *hdr, const u8 *data) {
-    if (!user || !hdr) return;
-    u32 r[4] = {(u32)hdr->sec, (u32)hdr->usec, hdr->caplen, hdr->len};
-    fwrite(r, 1, sizeof r, (FILE_ *)user);
-    if (data && hdr->caplen) fwrite(data, 1, hdr->caplen, (FILE_ *)user);
-}
-int pcap_dump_flush(void *d) { return d ? fflush((FILE_ *)d) : -1; }
-void pcap_dump_close(void *d) { if (d) fclose((FILE_ *)d); }
-static const struct { int v; const char *name, *desc; } dlts[] = {
-    {0, "NULL", "BSD loopback"}, {1, "EN10MB", "Ethernet"}, {9, "PPP", "PPP"}, {12, "RAW", "Raw IP"},
-    {105, "IEEE802_11", "802.11"}, {108, "LOOP", "OpenBSD loopback"}, {113, "LINUX_SLL", "Linux cooked v1"},
-    {127, "IEEE802_11_RADIO", "802.11 plus radiotap header"}, {147, "USER0", "USER0"}, {228, "IPV4", "Raw IPv4"},
-    {229, "IPV6", "Raw IPv6"}, {276, "LINUX_SLL2", "Linux cooked v2"},
-};
-static int ci_eq(const char *a, const char *b) {
-    for (; *a && *b; a++, b++) { char x = *a >= 'a' && *a <= 'z' ? *a - 32 : *a, y = *b >= 'a' && *b <= 'z' ? *b - 32 : *b; if (x != y) return 0; }
-    return *a == *b;
-}
-const char *pcap_datalink_val_to_name(int v) { for (unsigned i = 0; i < sizeof dlts / sizeof dlts[0]; i++) if (dlts[i].v == v) return dlts[i].name; return 0; }
-const char *pcap_datalink_val_to_description(int v) { for (unsigned i = 0; i < sizeof dlts / sizeof dlts[0]; i++) if (dlts[i].v == v) return dlts[i].desc; return 0; }
-int pcap_datalink_name_to_val(const char *n) { if (n) for (unsigned i = 0; i < sizeof dlts / sizeof dlts[0]; i++) if (ci_eq(n, dlts[i].name)) return dlts[i].v; return -1; }
-static const char *const tst_names[] = {"host", "host_lowprec", "host_hiprec", "adapter", "adapter_unsynced", "host_hiprec_unsynced"};
-static const char *const tst_desc[] = {"Host", "Host, low precision", "Host, high precision, synced with the system clock",
-                                       "Adapter", "Adapter, not synced with the system clock", "Host, high precision, not synced with the system clock"};
-const char *pcap_tstamp_type_val_to_name(int v) { return v >= 0 && v < 6 ? tst_names[v] : 0; }
-const char *pcap_tstamp_type_val_to_description(int v) { return v >= 0 && v < 6 ? tst_desc[v] : 0; }
-int pcap_tstamp_type_name_to_val(const char *n) { if (n) for (int i = 0; i < 6; i++) if (ci_eq(n, tst_names[i])) return i; return -1; }
+/* libpcap: em libpcap.c */
 
 /* ================================================================ OpenCL: sem plataforma (clGetPlatformIDs dá -1001) */
 #define CL_INVALID_VALUE (-30)
