@@ -195,3 +195,18 @@ Apps Catalyst (o WhatsApp para Mac é um) ligam o UIKit pelo caminho do Catalyst
   também o usa).
 - Sem seta desenhada nem animação. `passthroughViews` é guardado, mas o toque fora nessas views ainda fecha o popover.
 - Medido no host (machotest): **catalyst 67/67** (6 casos novos de popover).
+
+## UITextView (15 dez. 2026)
+
+- `UIKitText.m` (novo; a classe saiu da lista vazia do `UIKitClasses.m`): `UITextView : UIScrollView` com texto de
+  várias linhas. Quebra por palavra na largura menos o `textContainerInset` (padrão 8/0/8/0), `"\n"` abre linha,
+  `contentSize` acompanha o texto, `sizeThatFits:` dá a altura para a largura, `scrollRangeToVisible:`.
+- Edição: toque o torna primeiro respondedor (se `editable`); o teclado (`insertText:`/`deleteBackward`) troca a
+  `selectedRange`; Return insere `"\n"`; depois de cada mudança rola até o cursor. Delegate:
+  `textViewShouldBeginEditing:`, `textViewDidBeginEditing:`, `textView:shouldChangeTextInRange:replacementText:`,
+  `textViewDidChangeSelection:`, `textViewDidChange:`, `textViewShouldEndEditing:`, `textViewDidEndEditing:`, e as três
+  notificações `UITextViewTextDid…`. `setText:` não chama o delegate (como no UIKit).
+- Desenho: só as linhas visíveis e o cursor na cor de destaque. A medida é a mesma aproximação do `UILabel`
+  (0,55 do corpo por caractere). Fora: texto com atributos (o `attributedText` vira texto simples), seleção desenhada,
+  clique posicionando o cursor, `textStorage`/`layoutManager` (nil).
+- Medido no host (machotest): **catalyst 73/73** (6 casos novos).

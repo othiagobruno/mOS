@@ -30,6 +30,26 @@ extern NSString *const UIWindowSceneSessionRoleApplication;
 - (void)setPreferredContentSize:(CGSize)s;
 - (CGSize)preferredContentSize;
 @end
+/* delegate do UITextView: conta as chamadas e recusa o "x" */
+static int tvComecou, tvMudou, tvTerminou;
+@interface TVDelegado : NSObject
+@end
+@implementation TVDelegado
+- (void)textViewDidBeginEditing:(id)t { (void)t; tvComecou++; }
+- (void)textViewDidChange:(id)t { (void)t; tvMudou++; }
+- (void)textViewDidEndEditing:(id)t { (void)t; tvTerminou++; }
+- (BOOL)textView:(id)t shouldChangeTextInRange:(NSRange)r replacementText:(NSString *)s { (void)t; (void)r; return ![s isEqualToString:@"x"]; }
+@end
+@interface NSObject (MOSTesteTextView)
+- (NSString *)text;
+- (void)setText:(NSString *)t;
+- (NSRange)selectedRange;
+- (void)setSelectedRange:(NSRange)r;
+- (CGSize)contentSize;
+- (CGPoint)contentOffset;
+- (BOOL)isFirstResponder;
+- (BOOL)resignFirstResponder;
+@end
 /* delegate do popover: conta o fim e pode recusar o toque de fora */
 static int popFechou, popPreparou;
 static BOOL popRecusa;
@@ -545,6 +565,30 @@ static Alvo *alvo;
     [(_UIHostingView *)w->_nsWindow.contentView _mosPointerMovedTo:hp];
     CHECK(hovers >= 1, "ponteiro vira UIHoverGestureRecognizer (%d)", hovers);
     (void)alvoHover;
+    /* UITextView: toque edita, teclado na seleção, Return abre linha, quebra por palavra e rolagem até o cursor */
+    id texto = [[NSClassFromString(@"UITextView") alloc] initWithFrame:CGRectMake(560, 40, 200, 60)];
+    TVDelegado *tvd = [[TVDelegado alloc] init];
+    [texto setDelegate:tvd];
+    [root addSubview:texto];
+    CGPoint tvp = [texto convertPoint:CGPointMake(20, 20) toView:nil];
+    clicar(w, tvp);
+    CHECK([texto isFirstResponder] && w->_firstResponder == texto && tvComecou == 1, "toque no UITextView começa a edição");
+    [h _mosTypeText:@"a"]; [h _mosTypeText:@"b"]; [h _mosTypeText:@"x"]; [h _mosTypeText:@"\r"]; [h _mosTypeText:@"c"]; [h _mosTypeText:@"\x7f"];
+    CHECK([[texto text] isEqualToString:@"ab\n"] && tvMudou == 5 && [texto selectedRange].location == 3,
+          "teclado no UITextView (Return abre linha, delegate recusa o x; %d mudanças, cursor %lu)", tvMudou, (unsigned long)[texto selectedRange].location);
+    [texto setSelectedRange:NSMakeRange(1, 1)];
+    [h _mosTypeText:@"Z"];
+    CHECK([[texto text] isEqualToString:@"aZ\n"], "digitar troca a seleção");
+    int antes = tvMudou;
+    [texto setText:@"palavra palavra palavra palavra palavra palavra palavra palavra palavra palavra"];
+    CGSize tcs = [texto contentSize];
+    CHECK(tvMudou == antes && tcs.height > 60 && tcs.height < 200, "setText não chama o delegate; quebra por palavra (altura %g)", tcs.height);
+    [texto setSelectedRange:NSMakeRange([[texto text] length], 0)];
+    [h _mosTypeText:@"!"];
+    CHECK([texto contentOffset].y > 0 && [texto contentOffset].y + 60 >= tcs.height - 1, "rola até o cursor no fim (offset %g)", [texto contentOffset].y);
+    [texto resignFirstResponder];
+    CHECK(![texto isFirstResponder] && tvTerminou == 1 && w->_firstResponder == nil, "resignFirstResponder termina a edição");
+    [texto removeFromSuperview];
     printf("catalyst: %d/%d ok\n", ok, total);
     fflush(stdout);
 }
