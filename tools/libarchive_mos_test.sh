@@ -42,10 +42,11 @@ if [ "$(uname)" != Darwin ]; then
         "lchflags mos_lchflags_mac" "fchflags mos_fchflags_mac" >> "$OUT/redef.txt"
 fi
 "$OBJCOPY" --redefine-syms="$OUT/redef.txt" "$OUT/libarchive_mos.o" "$OUT/libarchive_mos_mos.o"
+CRYPTO=(); [ "$(uname)" = Darwin ] || CRYPTO=(-lcrypto)   # SHA-1/MD5 do xar (os CC_* do teste)
 # liblzma do host (xz e lzma); sem ela o teste usa stubs e pula essas combinações
 LZMA=(-llzma)
 echo 'int main(void){return 0;}' | cc -x c - "${EXTRA[@]}" -llzma -o "$OUT/lzma-probe" 2>/dev/null || LZMA=(-DSEM_LZMA)
 Z="$ROOT/userland/third_party/lz4"
 cc -O1 -w -ffunction-sections $GC -I"$Z" -o "$OUT/libarchive_mos_test" "$ROOT/tools/libarchive_mos_test.c" \
-    "$OUT/libarchive_mos_mos.o" "$Z/lz4.c" "$Z/lz4hc.c" "$Z/lz4frame.c" "$Z/xxhash.c" "${EXTRA[@]}" "${LZMA[@]}" -lm -lz -lbz2
+    "$OUT/libarchive_mos_mos.o" "$Z/lz4.c" "$Z/lz4hc.c" "$Z/lz4frame.c" "$Z/xxhash.c" "${EXTRA[@]}" "${LZMA[@]}" -lm -lz -lbz2 ${CRYPTO[@]+"${CRYPTO[@]}"}
 "$OUT/libarchive_mos_test" "$OUT"

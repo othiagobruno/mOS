@@ -32,7 +32,12 @@ STAGE=$OUT/mos
 GIT=$STAGE/usr/bin/git
 
 . "$ROOT/tools/baixar.sh"
-baixar "https://mirrors.edge.kernel.org/pub/software/scm/git/git-$VER.tar.xz" "$DL/git-$VER.tar.xz" "$SHA" || exit 1
+# o mirrors.edge deixou de ter o 2.56.1 (404 em 15 dez. 2026); cdn e www têm o mesmo arquivo (o SHA confere)
+ok=0
+for m in https://cdn.kernel.org https://www.kernel.org https://mirrors.edge.kernel.org; do
+    baixar "$m/pub/software/scm/git/git-$VER.tar.xz" "$DL/git-$VER.tar.xz" "$SHA" && { ok=1; break; }
+done
+[ $ok = 1 ] || exit 1
 
 # libz e libcurl primeiro (a libcurl chama build-libz.sh)
 MOS_ZIG="$ZIG" bash "$ROOT/tools/build-libcurl.sh"

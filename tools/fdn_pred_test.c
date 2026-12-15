@@ -365,6 +365,7 @@ static void numtxt(sb *b, const fnum_t *n, int isbool) {
     if (n->type == FN_DEC) { sadd(b, "D:"); fdn_dec_to_str(&n->dec, t, sizeof t, "."); sadd(b, t); return; }
     double d = ndbl(n);
     if (fabs(d) < 1e18 && d == (double)(long long)d) {   /* o mesmo teste do oráculo, sem UB */ snprintf(t, sizeof t, "%lld", (long long)d); sadd(b, t); return; }
+    if (isnan(d)) { sadd(b, "nan"); return; }            /* a libc do macOS imprime nan sem sinal; a glibc, -nan */
     snprintf(t, sizeof t, "%.15g", d);
     if (strtod(t, 0) != d) snprintf(t, sizeof t, "%.17g", d);
     sadd(b, t);

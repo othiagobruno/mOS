@@ -11,9 +11,15 @@
 #ifdef __APPLE__
 int res_9_dn_expand(const unsigned char *, const unsigned char *, const unsigned char *, char *, int);
 int dn_expand(const unsigned char *m, const unsigned char *e, const unsigned char *s, char *d, int n) { return res_9_dn_expand(m, e, s, d, n); }
+#elif defined(__GLIBC__) && (__GLIBC__ > 2 || __GLIBC_MINOR__ >= 34)
+/* glibc 2.34+: dn_expand é da própria libc e o __dn_expand ficou só como símbolo de compatibilidade (não liga) */
 #else
 int __dn_expand(const unsigned char *, const unsigned char *, const unsigned char *, char *, int);
 int dn_expand(const unsigned char *m, const unsigned char *e, const unsigned char *s, char *d, int n) { return __dn_expand(m, e, s, d, n); }
+#endif
+#ifndef __APPLE__
+#include <errno.h>
+int *__error(void) { return &errno; }    /* o errno do macOS, que o resolv_ns.c usa; na glibc é o __errno_location */
 #endif
 int res_init(void) { return 0; }
 int res_query(const char *a, int b, int c, unsigned char *d, int e) { (void)a; (void)b; (void)c; (void)d; (void)e; return -1; }

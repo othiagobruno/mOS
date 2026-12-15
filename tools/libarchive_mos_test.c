@@ -20,6 +20,18 @@
 #include <zlib.h>
 #include <sys/stat.h>
 #include <sys/time.h>
+#ifndef __APPLE__
+/* CommonCrypto do macOS (hash do xar): no Linux, o SHA-1/MD5 da libcrypto; os contextos cabem no cc_ctx de 128 B */
+#define OPENSSL_SUPPRESS_DEPRECATED
+#include <openssl/sha.h>
+#include <openssl/md5.h>
+int CC_SHA1_Init(void *c) { return SHA1_Init(c); }
+int CC_SHA1_Update(void *c, const void *d, unsigned n) { return SHA1_Update(c, d, n); }
+int CC_SHA1_Final(unsigned char *md, void *c) { return SHA1_Final(md, c); }
+int CC_MD5_Init(void *c) { return MD5_Init(c); }
+int CC_MD5_Update(void *c, const void *d, unsigned n) { return MD5_Update(c, d, n); }
+int CC_MD5_Final(unsigned char *md, void *c) { return MD5_Final(md, c); }
+#endif
 #ifdef __APPLE__
 #include <dlfcn.h>
 #include <sys/xattr.h>
@@ -578,6 +590,7 @@ static void testes_rodada5(const char *dir) {
 
 int main(int argc, char **argv) {
     const char *dir = argc > 1 ? argv[1] : "/tmp";
+    umask(022);   /* os arquivos de entrada saem 644 como no macOS (o Ubuntu usa 002: 664 e o 7z reprovava) */
     char cmd[4096], p[1024];
     unsigned s = 12345;
     for (size_t i = 0; i < sizeof big; i++) { s = s * 1103515245u + 12345u; big[i] = i < 100000 ? (unsigned char)(s >> 24) : (unsigned char)("mOS libarchive "[i % 15]); }
