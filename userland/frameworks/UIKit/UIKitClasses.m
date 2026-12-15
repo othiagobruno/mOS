@@ -81,8 +81,8 @@ K(UIBarAppearance, NSObject) K(UINavigationBarAppearance, UIBarAppearance)
 K(UIToolbarAppearance, UIBarAppearance) K(UITabBarAppearance, UIBarAppearance)
 /* UIMenuElement, UIMenu, UIAction, UICommand, UIKeyCommand, UIBarItem, UIBarButtonItem, UIButton: UIKitMenus.m */
 K(UIDeferredMenuElement, UIMenuElement) K(UIMenuSystem, NSObject)
-K(UIMenuController, NSObject) K(UIMenuItem, NSObject) K(UIContextMenuConfiguration, NSObject)
-K(UIContextMenuInteraction, NSObject) K(UIContextualAction, NSObject)
+K(UIMenuController, NSObject) K(UIMenuItem, NSObject)
+K(UIContextualAction, NSObject)
 K(UISwipeActionsConfiguration, NSObject) K(UIActivity, NSObject) K(UIApplicationShortcutItem, NSObject)
 K(UIApplicationShortcutIcon, NSObject)
 

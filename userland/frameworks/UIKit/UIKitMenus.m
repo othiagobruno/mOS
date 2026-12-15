@@ -60,6 +60,15 @@
 @end
 
 @implementation UICommand
+/* os construtores ObjC do SDK (iOS 13+) */
++ (instancetype)commandWithTitle:(NSString *)t image:(UIImage *)i action:(SEL)a propertyList:(id)p alternates:(NSArray *)alt {
+    UICommand *c = [[[self alloc] init] autorelease];
+    c.title = t; c.image = i; c->_action = a; c->_propertyList = [p retain]; c->_alternates = [alt copy];
+    return c;
+}
++ (instancetype)commandWithTitle:(NSString *)t image:(UIImage *)i action:(SEL)a propertyList:(id)p {
+    return [self commandWithTitle:t image:i action:a propertyList:p alternates:nil];
+}
 - (void)dealloc { [_propertyList release]; [_alternates release]; [_discoverabilityTitle release]; [super dealloc]; }
 - (SEL)action { return _action; }
 - (void)setAction:(SEL)a { _action = a; }

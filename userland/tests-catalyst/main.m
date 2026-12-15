@@ -6,6 +6,7 @@
 #import "../frameworks/UIKit/UIKitMOS.h"
 #include <stdio.h>
 #include <objc/runtime.h>
+#include <objc/message.h>
 #include <math.h>
 #include <stdlib.h>
 
@@ -81,6 +82,55 @@ static NSArray *docURLs;
 @end
 extern NSString *NSTemporaryDirectory(void);
 static void nada_present(id self, SEL _c, id host) { (void)self; (void)_c; (void)host; }
+/* menu de contexto: o delegate monta um menu com ação, submenu, item em linha e um comando pela cadeia de resposta */
+@interface NSObject (MOSTesteMenus)
++ (id)actionWithTitle:(NSString *)t image:(id)i identifier:(NSString *)ident handler:(void (^)(UIAction *))h;
++ (id)menuWithTitle:(NSString *)t children:(NSArray *)c;
++ (id)menuWithTitle:(NSString *)t image:(id)i identifier:(NSString *)ident options:(NSUInteger)o children:(NSArray *)c;
++ (id)commandWithTitle:(NSString *)t image:(id)i action:(SEL)a propertyList:(id)p;
+- (void)setAttributes:(NSUInteger)a;
+@end
+static int ctxAcao, ctxComando, ctxMostrou, ctxTerminou;
+static CGPoint ctxPonto;
+@interface CtxDelegado : NSObject
+@end
+@implementation CtxDelegado
+- (id)contextMenuInteraction:(id)i configurationForMenuAtLocation:(CGPoint)p {
+    (void)i; ctxPonto = p;
+    Class Cfg = NSClassFromString(@"UIContextMenuConfiguration");
+    return ((id (*)(id, SEL, id, id, id))objc_msgSend)(Cfg, NSSelectorFromString(@"configurationWithIdentifier:previewProvider:actionProvider:"), nil, nil,
+        ^id(NSArray *sugestoes) {
+            (void)sugestoes;
+            UIAction *copiar = [UIAction actionWithTitle:@"Copiar" image:nil identifier:nil handler:^(UIAction *a) { (void)a; ctxAcao++; }];
+            UIAction *off = [UIAction actionWithTitle:@"Desligada" image:nil identifier:nil handler:^(UIAction *a) { (void)a; ctxAcao += 100; }];
+            [off setAttributes:1];
+            UIMenu *sub = [UIMenu menuWithTitle:@"Compartilhar" children:@[[UIAction actionWithTitle:@"Mail" image:nil identifier:nil handler:^(UIAction *a) { (void)a; }]]];
+            UIMenu *linha = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:1 children:@[[UICommand commandWithTitle:@"Apagar" image:nil action:@selector(mosApagar:) propertyList:nil]]];
+            return [UIMenu menuWithTitle:@"" children:@[copiar, off, sub, linha]];
+        });
+}
+- (void)contextMenuInteraction:(id)i willDisplayMenuForConfiguration:(id)c animator:(id)a { (void)i; (void)c; (void)a; ctxMostrou++; }
+- (void)contextMenuInteraction:(id)i willEndForConfiguration:(id)c animator:(id)a { (void)i; (void)c; (void)a; ctxTerminou++; }
+@end
+@interface CtxView : UIView
+@end
+@implementation CtxView
+- (void)mosApagar:(id)s { (void)s; ctxComando++; }
+@end
+@interface NSObject (MOSTesteCtx)
+- (instancetype)initWithDelegate:(id)d;
+- (void)addInteraction:(id)i;
+- (NSArray *)interactions;
+- (id)_mosContextNSMenuAt:(CGPoint)p;
+- (NSArray *)itemArray;
+- (id)itemAtIndex:(NSInteger)i;
+- (NSString *)title;
+- (id)submenu;
+- (BOOL)isSeparatorItem;
+- (BOOL)isEnabled;
+- (id)target;
+- (SEL)action;
+@end
 /* delegate do popover: conta o fim e pode recusar o toque de fora */
 static int popFechou, popPreparou;
 static BOOL popRecusa;
@@ -657,6 +707,29 @@ static Alvo *alvo;
     CHECK(escreveu && docURLs.count == 1 && [fm fileExistsAtPath:copia] && [fm fileExistsAtPath:orig],
           "exportar com cópia grava na pasta escolhida e mantém o original (escreveu %d, urls %lu, cópia %d, original %d)",
           escreveu, (unsigned long)docURLs.count, [fm fileExistsAtPath:copia], [fm fileExistsAtPath:orig]);
+    /* menu de contexto: clique secundário numa view com UIContextMenuInteraction */
+    CtxView *cv = [[CtxView alloc] initWithFrame:CGRectMake(560, 120, 100, 40)];
+    [root addSubview:cv];
+    CtxDelegado *cdel = [[CtxDelegado alloc] init];
+    id cix = [[NSClassFromString(@"UIContextMenuInteraction") alloc] initWithDelegate:cdel];
+    [cv addInteraction:cix];
+    CHECK([[cv interactions] count] == 1 && [cix view] == cv, "addInteraction guarda a interação e liga a view");
+    CGPoint cvp = [cv convertPoint:CGPointMake(10, 5) toView:nil];
+    id nsm = [h _mosContextNSMenuAt:cvp];
+    NSArray *its = [nsm itemArray];
+    CHECK(nsm && its.count == 5 && [[[its objectAtIndex:0] title] isEqualToString:@"Copiar"] && ![[its objectAtIndex:1] isEnabled]
+          && [[its objectAtIndex:2] submenu] && [[its objectAtIndex:3] isSeparatorItem] && [[[its objectAtIndex:4] title] isEqualToString:@"Apagar"]
+          && fabs(ctxPonto.x - 10) < 0.5 && fabs(ctxPonto.y - 5) < 0.5 && ctxMostrou == 1,
+          "UIMenu vira NSMenu (ação, desligada, submenu, separador, comando; %lu itens, ponto %g,%g)", (unsigned long)its.count, ctxPonto.x, ctxPonto.y);
+    id it0 = [its objectAtIndex:0];
+    ((void (*)(id, SEL, id))objc_msgSend)([it0 target], [it0 action], it0);
+    CHECK(ctxAcao == 1 && ctxTerminou == 1, "escolher a UIAction chama o handler e o willEnd");
+    nsm = [h _mosContextNSMenuAt:cvp];
+    id it4 = [[nsm itemArray] objectAtIndex:4];
+    ((void (*)(id, SEL, id))objc_msgSend)([it4 target], [it4 action], it4);
+    CHECK(ctxComando == 1, "UICommand sobe pela cadeia de resposta até a view");
+    CHECK([h _mosContextNSMenuAt:[root convertPoint:CGPointMake(5, 5) toView:nil]] == nil, "sem interação no caminho, sem menu");
+    [cv removeFromSuperview];
     printf("catalyst: %d/%d ok\n", ok, total);
     fflush(stdout);
 }

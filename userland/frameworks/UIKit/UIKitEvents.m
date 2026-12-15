@@ -7,6 +7,7 @@
  */
 #import "UIKitMOS.h"
 #import <objc/runtime.h>
+#import <objc/message.h>
 
 static NSTimeInterval mos_now(void) { return [[NSProcessInfo processInfo] systemUptime]; }
 
@@ -91,9 +92,7 @@ static NSTimeInterval mos_now(void) { return [[NSProcessInfo processInfo] system
 - (void)removeGestureRecognizer:(UIGestureRecognizer *)g {
     for (NSInteger i = (NSInteger)_gestures.count - 1; i >= 0; i--) if ([_gestures objectAtIndex:(NSUInteger)i] == g) { g->_view = nil; [_gestures removeObjectAtIndex:(NSUInteger)i]; }
 }
-- (void)addInteraction:(id)i { (void)i; }
-- (void)removeInteraction:(id)i { (void)i; }
-- (NSArray *)interactions { return [NSArray array]; }
+/* addInteraction:/removeInteraction:/interactions: UIKitContextMenu.m */
 @end
 
 /* ================================================================ gestos */
@@ -280,10 +279,16 @@ static CGFloat mos_dist(CGPoint a, CGPoint b) { CGFloat dx = a.x - b.x, dy = a.y
     [self setNeedsDisplay:YES];
 }
 - (void)mouseDown:(NSEvent *)e { [self _mosTouchDownAt:[self _mosPoint:e] clickCount:e.clickCount]; }
-- (void)rightMouseDown:(NSEvent *)e { [self _mosTouchDownAt:[self _mosPoint:e] clickCount:e.clickCount]; }
+/* clique secundário: menu de contexto da UIContextMenuInteraction no caminho (UIKitContextMenu.m), senão um toque */
+- (void)rightMouseDown:(NSEvent *)e {
+    CGPoint p = [self _mosPoint:e];
+    if ([self respondsToSelector:@selector(_mosShowContextMenuAt:event:)]
+        && ((BOOL (*)(id, SEL, CGPoint, id))objc_msgSend)(self, @selector(_mosShowContextMenuAt:event:), p, e)) { _mosCtxMenu = YES; return; }
+    [self _mosTouchDownAt:p clickCount:e.clickCount];
+}
 - (void)mouseDragged:(NSEvent *)e { [self _mosTouchMoveTo:[self _mosPoint:e]]; }
 - (void)mouseUp:(NSEvent *)e { [self _mosTouchUpAt:[self _mosPoint:e]]; }
-- (void)rightMouseUp:(NSEvent *)e { [self _mosTouchUpAt:[self _mosPoint:e]]; }
+- (void)rightMouseUp:(NSEvent *)e { if (_mosCtxMenu) { _mosCtxMenu = NO; return; } [self _mosTouchUpAt:[self _mosPoint:e]]; }
 
 /* ponteiro sem botão (NSEvent mouseMoved/Entered) -> UIHoverGestureRecognizer na view do hitTest */
 - (void)_mosPointerMovedTo:(CGPoint)p {

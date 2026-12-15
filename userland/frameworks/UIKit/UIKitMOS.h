@@ -423,6 +423,7 @@ typedef struct CATransform3D {
     UITouch *_touch;                /* o toque em curso (botão do mouse apertado) */
     NSArray *_touchGestures;        /* os gestos que estão acompanhando o toque */
     UIView *_hoverView;             /* view sob o ponteiro (sem botão) */
+    BOOL _mosCtxMenu;               /* o clique secundário abriu um menu de contexto: o rightMouseUp não vira toque */
 }
 @end
 

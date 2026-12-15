@@ -226,3 +226,21 @@ Apps Catalyst (o WhatsApp para Mac é um) ligam o UIKit pelo caminho do Catalyst
 - Medido no host (machotest): **catalyst 78/78** (5 casos: painel configurado, pilha de apresentação, escolha,
   cancelar, exportar com cópia em disco). O painel aberto de verdade (clique no OK) não foi exercitado: no machotest
   ele só roda no laço depois do placar. Não medido na VM.
+
+## Menus de contexto (15 dez. 2026)
+
+- `UIKitContextMenu.m` (novo; as duas classes saíram da lista vazia do `UIKitClasses.m`): `UIContextMenuConfiguration`
+  (`configurationWithIdentifier:previewProvider:actionProvider:`) e `UIContextMenuInteraction` (`initWithDelegate:`,
+  `view`, `locationInView:`, `dismissMenu`). `-[UIView addInteraction:]`/`removeInteraction:`/`interactions` passaram a
+  guardar as interações (antes não guardavam nada) e chamam `willMoveToView:`/`didMoveToView:` de qualquer `UIInteraction`.
+- Clique secundário (`rightMouseDown:` da NSView hospedeira): sobe do `hitTest:` até a primeira view com a interação,
+  pede a configuração ao delegate no ponto da view, roda o `actionProvider` e mostra o `UIMenu` como `NSMenu`
+  (`popUpContextMenu:withEvent:forView:` do libSystem). `UIMenu` filho vira submenu ou, com `DisplayInline`, seção
+  entre separadores; `UIAction` desligada fica cinza, escondida não entra, `state` vira marca. Escolher uma `UIAction`
+  chama o handler (com a view como `sender`); um `UICommand` manda a ação pela cadeia de resposta a partir da view.
+  Avisos `willDisplayMenuForConfiguration:` e `willEndForConfiguration:`. Sem interação no caminho, continua um toque.
+- `UIKitMenus.m`: `+[UICommand commandWithTitle:image:action:propertyList:(alternates:)]`, os construtores ObjC do SDK
+  (faltavam: a mensagem caía no vazio).
+- Medido no host (machotest): **catalyst 83/83** (5 casos novos, montando o `NSMenu` sem abrir o menu na tela). Fora:
+  prévia (`previewProvider`), menus de contexto de `UITableView`/`UICollectionView` pelo delegate, e o menu aberto na
+  VM.
