@@ -11,6 +11,18 @@
 static int checks, fails;
 #define CHECK(c) do { checks++; if (!(c)) { fprintf(stderr, "FAIL %s:%d %s\n", __FILE__, __LINE__, #c); fails++; } } while (0)
 
+typedef struct { cd_store *store; unsigned long id; const char *name; } reader_arg;
+static void *read_shared(void *arg) {
+    reader_arg *r = arg;
+    for (int i = 0; i < 500; i++) {
+        const char *value = cd_get_str(r->store, r->id, "name");
+        if (!value || strcmp(value, r->name)) return arg;
+        const char *entity = cd_entity_of(r->store, r->id);
+        if (!entity || strcmp(entity, "Person")) return arg;
+    }
+    return NULL;
+}
+
 static unsigned nfetch(cd_store *s, const char *ent, const char *k, const char *v) {
     unsigned n = 0;
     unsigned long *ids = cd_fetch(s, ent, k, v, 0, 0, &n);
@@ -58,6 +70,16 @@ int main(void) {
 
     b = cd_open_file(path);
     CHECK(b != 0);
+    CHECK(sqlite3_threadsafe() && sqlite3_db_mutex(b->db));
+    pthread_t threads[2];
+    reader_arg args[] = {{b, p, "Ana"}, {b, q, "Bob\t\n"}};
+    int started = 0;
+    while (started < 2 && !pthread_create(&threads[started], NULL, read_shared, &args[started])) started++;
+    CHECK(started == 2);
+    for (int i = 0; i < started; i++) {
+        void *result = NULL;
+        CHECK(!pthread_join(threads[i], &result) && !result);
+    }
     CHECK(nfetch(b, "Person", 0, 0) == 2);
     CHECK(nfetch(b, "Team", 0, 0) == 1);
     CHECK(nfetch(b, "Person", "name", "Ana") == 1);

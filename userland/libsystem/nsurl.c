@@ -66,9 +66,8 @@ static const char *u_fsrep(id self, SEL c) { (void)c; return c_str(URL(self)->pa
  * NSURL que vira GURL (net::GURLWithNSURL); antes caíam no "ainda não implementado" e voltavam nil. O -path de
  * URLs que não são de arquivo continua nil, como antes. */
 typedef struct { const char *t; size_t sch, rs, auth, an, q, qn, f, fn; int has_auth, has_q, has_f; } uparts_t;
-static void u_split(id self, uparts_t *p) {
+static void u_split_text(const char *t, uparts_t *p) {
     memset(p, 0, sizeof *p);
-    const char *t = URL(self)->file ? 0 : c_str(URL(self)->string);
     if (!t) return;
     p->t = t;
     size_t i = 0;
@@ -86,6 +85,9 @@ static void u_split(id self, uparts_t *p) {
         while (k < n && t[k] != '/' && t[k] != '?' && t[k] != '#') k++;
         p->an = k - p->auth;
     }
+}
+static void u_split(id self, uparts_t *p) {
+    u_split_text(URL(self)->file ? 0 : c_str(URL(self)->string), p);
 }
 /* autoridade = [usuário[:senha]@]host[:porta]; host IPv6 entre colchetes */
 static void u_hostport(const uparts_t *p, size_t *h, size_t *hn, size_t *ui, size_t *uin, long *port) {
@@ -106,6 +108,13 @@ static void u_hostport(const uparts_t *p, size_t *h, size_t *hn, size_t *ui, siz
         for (; k < e && p->t[k] >= '0' && p->t[k] <= '9'; k++) v = v * 10 + (p->t[k] - '0');
         if (k == e) *port = v;
     }
+}
+/* NSURLComponents preserva o caminho vazio e a barra final. */
+void cx_url_path_range(const char *text, size_t *start, size_t *end) {
+    uparts_t p;
+    u_split_text(text, &p);
+    *start = p.has_auth ? p.auth + p.an : p.rs;
+    *end = p.has_q ? p.q - 1 : p.has_f ? p.f - 1 : strlen(text);
 }
 static id u_scheme(id self, SEL c) {
     (void)c;

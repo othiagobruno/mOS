@@ -71,6 +71,15 @@ void UIRectFillUsingBlendMode(CGRect r, int mode) { (void)mode; UIRectFill(r); }
 
 /* ================================================================ UIColor */
 @implementation UIColor
+- (instancetype)initWithDynamicProvider:(UIColor *(^)(UITraitCollection *))provider {
+    UIColor *resolved = provider ? provider([UITraitCollection currentTraitCollection]) : nil;
+    [resolved retain];
+    [self release];
+    return resolved;
+}
++ (UIColor *)colorWithDynamicProvider:(UIColor *(^)(UITraitCollection *))provider {
+    return [[[self alloc] initWithDynamicProvider:provider] autorelease];
+}
 + (UIColor *)colorWithRed:(CGFloat)r green:(CGFloat)g blue:(CGFloat)b alpha:(CGFloat)a {
     return [[[self alloc] initWithRed:r green:g blue:b alpha:a] autorelease];
 }
@@ -122,7 +131,47 @@ C(systemPinkColor, 1, .18, .33, 1) C(systemPurpleColor, .69, .32, .87, 1) C(syst
 @end
 
 /* ================================================================ UIFont */
+@interface UIFontDescriptor : NSObject <NSCopying> {
+@public
+    UIFont *_font;
+}
+@end
+@implementation UIFontDescriptor
+- (instancetype)initWithFont:(UIFont *)font {
+    if ((self = [super init])) _font = [font retain];
+    return self;
+}
+- (void)dealloc { [_font release]; [super dealloc]; }
+- (id)copyWithZone:(NSZone *)zone { return [self retain]; }
++ (instancetype)preferredFontDescriptorWithTextStyle:(NSString *)style {
+    return [[[self alloc] initWithFont:[UIFont preferredFontForTextStyle:style]] autorelease];
+}
+- (CGFloat)pointSize { return _font.pointSize; }
+- (NSString *)postscriptName { return _font.fontName; }
+- (UIFontDescriptor *)fontDescriptorWithSize:(CGFloat)size {
+    return [[[UIFontDescriptor alloc] initWithFont:[_font fontWithSize:size]] autorelease];
+}
+@end
+
+/* A categoria de tamanho padrão do Catalyst usa escala 1. */
+@interface UIFontMetrics : NSObject
+@end
+@implementation UIFontMetrics
++ (instancetype)defaultMetrics { return [[[self alloc] init] autorelease]; }
++ (instancetype)metricsForTextStyle:(NSString *)style { return [self defaultMetrics]; }
+- (CGFloat)scaledValueForValue:(CGFloat)value { return value; }
+- (UIFont *)scaledFontForFont:(UIFont *)font { return font; }
+- (UIFont *)scaledFontForFont:(UIFont *)font maximumPointSize:(CGFloat)max {
+    return max > 0 && font.pointSize > max ? [font fontWithSize:max] : font;
+}
+@end
+
 @implementation UIFont
+- (UIFontDescriptor *)fontDescriptor { return [[[UIFontDescriptor alloc] initWithFont:self] autorelease]; }
++ (UIFont *)fontWithDescriptor:(UIFontDescriptor *)descriptor size:(CGFloat)size {
+    if (!descriptor || !descriptor->_font) return [self systemFontOfSize:size];
+    return size > 0 ? [descriptor->_font fontWithSize:size] : [[descriptor->_font retain] autorelease];
+}
 + (UIFont *)fontWithName:(NSString *)n size:(CGFloat)s {
     UIFont *f = [[[self alloc] init] autorelease];
     f->_name = [n copy]; f->_size = s > 0 ? s : 13;
@@ -755,6 +804,7 @@ __attribute__((visibility("default"))) NSView *mos_uikit_vista_hospedeira(UIView
 
 /* ================================================================ UIWindow */
 @implementation UIWindow
+- (UIScreen *)screen { return [UIScreen mainScreen]; }
 - (instancetype)initWithFrame:(CGRect)f {
     if ((self = [super initWithFrame:f])) _backgroundColor = [[UIColor systemBackgroundColor] retain];
     return self;

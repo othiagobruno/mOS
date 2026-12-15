@@ -130,19 +130,14 @@ static void add_meth(cx_rw_t *rw, SEL sel, IMP imp, const char *types) {
 }
 
 typedef struct { SEL sel; IMP imp; } cache_ent_t;
-static volatile int cache_trava;
-static inline void cache_pausa(void) {
-#if defined(__x86_64__)
-    __builtin_ia32_pause();
-#elif defined(__aarch64__)
-    __asm__ volatile("yield");
-#endif
-}
-static void cache_lock(void) { while (__atomic_exchange_n(&cache_trava, 1, __ATOMIC_ACQUIRE)) while (__atomic_load_n(&cache_trava, __ATOMIC_RELAXED)) cache_pausa(); }
-static void cache_unlock(void) { __atomic_store_n(&cache_trava, 0, __ATOMIC_RELEASE); }
+/* A busca lenta e os escritores do cache usam a mesma trava recursiva.
+ * Assim um leitor não republica um IMP antigo após a invalidação, e os
+ * concorrentes dormem no futex enquanto outra thread limpa as tabelas. */
+static void rtl(void);
+static void rtu(void);
 static inline u32 cache_mask_of(const cache_ent_t *t) { return (u32)(u64)t[-1].sel; }
 static void flush_caches(void) {
-    cache_lock();
+    rtl();
     for (u32 i = 0; i < nclasses; i++) {
         cx_class_t *cls[2] = {all_classes[i], all_classes[i]->isa};
         for (int k = 0; k < 2; k++) {
@@ -154,7 +149,7 @@ static void flush_caches(void) {
             }
         }
     }
-    cache_unlock();
+    rtu();
 }
 
 static void load_methods(cx_rw_t *rw, const u8 *ml) {
@@ -430,15 +425,14 @@ static IMP find_method(cx_class_t *c, SEL sel) {
 /* cache de métodos lido sem trava por todas as threads (objc_msgSend): a tabela é uma alocação só, com a máscara
  * na entrada [-1], e é publicada inteira (store release) — o leitor usa a máscara da tabela que leu, nunca uma
  * tabela já liberada (a velha fica: no máximo dobra a memória do cache) nem um seletor sem o IMP (o IMP é gravado
- * antes). Escritores (cache_put, flush) se revezam numa trava de giro. Antes, com o Swift Concurrency e o GCD em
+ * antes). Os escritores usam a trava do runtime. Antes, com o Swift Concurrency e o GCD em
  * várias threads, o leitor via o seletor com IMP 0 ("ainda não implementado" falso) ou caía no vetor liberado. */
 static void cache_put(cx_rw_t *rw, SEL sel, IMP imp) {
-    cache_lock();
     cache_ent_t *t = (cache_ent_t *)rw->cache;
     u32 m = t ? cache_mask_of(t) : 0;
     if (t) {                                              /* outra thread já pôs */
         for (u32 i = (u32)((u64)sel >> 3) & m; t[i].sel; i = (i + 1) & m)
-            if (t[i].sel == sel) { cache_unlock(); return; }
+            if (t[i].sel == sel) return;
     }
     if (!t || (rw->cache_used + 1) * 4 > (m + 1) * 3) {
         u32 nm = t ? (m + 1) * 2 : 16, used = 0;
@@ -462,7 +456,6 @@ static void cache_put(cx_rw_t *rw, SEL sel, IMP imp) {
     t[i].imp = imp;
     __atomic_store_n(&t[i].sel, sel, __ATOMIC_RELEASE);
     rw->cache_used++;
-    cache_unlock();
 }
 
 static id missing_imp(id self, SEL sel);
@@ -485,9 +478,8 @@ IMP cx_lookup(cx_class_t *c, SEL sel) {
     }
     rtl();                                                /* espera realização/anexo em andamento */
     IMP imp = find_method(c, sel);
+    if (imp) cache_put(rw, sel, imp);
     rtu();
-    if (!imp) return 0;
-    cache_put(rw, sel, imp);
     return imp;
 }
 
@@ -684,7 +676,13 @@ cx_class_t *object_setClass(id o, cx_class_t *c) { cx_class_t *old = o ? o->isa 
 const char *object_getClassName(id o) { return o ? cx_class_name(o->isa) : "nil"; }
 const char *class_getName(cx_class_t *c) { return c ? cx_class_name(c) : "nil"; }
 cx_class_t *class_getSuperclass(cx_class_t *c) { return c ? c->super : 0; }
-u64 class_getInstanceSize(cx_class_t *c) { return c ? (cx_instance_size(c) + 7ULL) & ~7ULL : 0; }
+u64 class_getInstanceSize(cx_class_t *c) {
+    if (!c) return 0;
+    /* +alloc pode ter realizado apenas a metaclasse. O layout da instância
+     * Swift só está disponível depois de chamar o inicializador da classe. */
+    if (!rw_of(c)) realize(c);
+    return (cx_instance_size(c) + 7ULL) & ~7ULL;
+}
 BOOL class_isMetaClass(cx_class_t *c) { cx_rw_t *rw = rw_of(c); return rw && (rw->meta & 1); }
 BOOL class_respondsToSelector(cx_class_t *c, SEL s) { return c && cx_lookup(c, s) != 0; }
 static cx_class_t *class_by_hook(const char *name);
@@ -786,9 +784,12 @@ BOOL class_addMethod(cx_class_t *c, SEL s, IMP imp, const char *types) {
     if (!rw) return NO;
     rtl();
     for (u32 i = 0; i < rw->nm; i++) if (rw->m[i].sel == s) { rtu(); return NO; }
+    /* Ausências não entram no cache. Só uma implementação herdada pode
+     * ter sido memorizada para este seletor na classe ou nas subclasses. */
+    int herdado = c->super && find_method(c->super, s);
     add_meth(rw, s, imp, types);
+    if (herdado) flush_caches();
     rtu();
-    flush_caches();
     return YES;
 }
 IMP class_replaceMethod(cx_class_t *c, SEL s, IMP imp, const char *types) {

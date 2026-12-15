@@ -6,7 +6,10 @@
 #define NDEBUG 1
 #define SQLITE_OS_OTHER 1
 #define SQLITE_OMIT_LOAD_EXTENSION 1
-#define SQLITE_THREADSAFE 0
+/* Core Data e as filas do GCD compartilham conexões. OS_OTHER seleciona
+ * mutexes vazios por padrão, mesmo com SQLITE_THREADSAFE=1. */
+#define SQLITE_THREADSAFE 1
+#define SQLITE_MUTEX_PTHREADS
 #define SQLITE_MAX_MMAP_SIZE 0
 #define SQLITE_OMIT_WAL 1
 #define SQLITE_OMIT_DATETIME_FUNCS 1

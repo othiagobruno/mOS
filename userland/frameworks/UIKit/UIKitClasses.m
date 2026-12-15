@@ -9,7 +9,44 @@
 #define K(N, S) @interface N : S @end @implementation N @end
 
 /* ---- views */
-K(UIImageView, UIView) 
+@interface UIImageView : UIView {
+    UIImage *_image;
+}
+@property(nonatomic, retain) UIImage *image;
+@end
+@implementation UIImageView
+- (instancetype)initWithImage:(UIImage *)image {
+    CGSize size = image ? image.size : CGSizeMake(0, 0);
+    if ((self = [super initWithFrame:CGRectMake(0, 0, size.width, size.height)]))
+        _image = [image retain];
+    return self;
+}
+- (void)dealloc { [_image release]; [super dealloc]; }
+- (UIImage *)image { return _image; }
+- (void)setImage:(UIImage *)image {
+    if (_image == image) return;
+    [_image release];
+    _image = [image retain];
+    [self.superview setNeedsLayout];
+    [self setNeedsDisplay];
+}
+- (CGSize)intrinsicContentSize { return _image ? _image.size : [super intrinsicContentSize]; }
+- (CGSize)sizeThatFits:(CGSize)size { return _image ? _image.size : CGSizeMake(0, 0); }
+- (void)drawRect:(CGRect)dirty {
+    if (!_image) return;
+    CGRect r = self.bounds;
+    CGSize s = _image.size;
+    if (s.width <= 0 || s.height <= 0) return;
+    if (_contentMode == 1 || _contentMode == 2 || _contentMode == 4) {
+        CGFloat x = r.size.width / s.width, y = r.size.height / s.height;
+        CGFloat scale = _contentMode == 4 ? 1 : (_contentMode == 1 ? (x < y ? x : y) : (x > y ? x : y));
+        r.origin.x += (r.size.width - s.width * scale) / 2;
+        r.origin.y += (r.size.height - s.height * scale) / 2;
+        r.size = CGSizeMake(s.width * scale, s.height * scale);
+    }
+    [_image drawInRect:r];
+}
+@end
 K(UITextView, UIScrollView) K(UISearchTextField, UITextField)
 K(UISearchBar, UIView) K(UIToolbar, UIView) K(UIStackView, UIView)
 K(UIVisualEffectView, UIView) K(UIActivityIndicatorView, UIView) K(UIProgressView, UIView) K(UIPickerView, UIView)
@@ -76,12 +113,40 @@ K(NSCollectionLayoutSupplementaryItem, NSCollectionLayoutItem)
 K(NSCollectionLayoutBoundarySupplementaryItem, NSCollectionLayoutSupplementaryItem)
 K(NSCollectionLayoutDecorationItem, NSCollectionLayoutItem)
 K(UIListContentConfiguration, NSObject) K(UIBackgroundConfiguration, NSObject) K(UIButtonConfiguration, NSObject)
-K(UICellAccessoryCustomView, NSObject) K(UILocalizedIndexedCollation, NSObject)
+K(UICellAccessoryCustomView, NSObject)
+/* Índice latino (português e inglês). Nomes sem inicial alfabética vão para #. */
+@interface UILocalizedIndexedCollation : NSObject
+@end
+@implementation UILocalizedIndexedCollation
++ (instancetype)currentCollation {
+    static UILocalizedIndexedCollation *current;
+    @synchronized(self) {
+        if (!current) current = [[self alloc] init];
+        return current;
+    }
+}
+- (NSArray *)sectionTitles {
+    return @[@"A", @"B", @"C", @"D", @"E", @"F", @"G", @"H", @"I", @"J", @"K", @"L", @"M",
+             @"N", @"O", @"P", @"Q", @"R", @"S", @"T", @"U", @"V", @"W", @"X", @"Y", @"Z", @"#"];
+}
+- (NSArray *)sectionIndexTitles { return self.sectionTitles; }
+- (NSInteger)sectionForSectionIndexTitleAtIndex:(NSInteger)index { return index; }
+- (NSInteger)sectionForObject:(id)object collationStringSelector:(SEL)selector {
+    NSString *text = [object performSelector:selector];
+    if (!text.length) return 26;
+    unsigned short ch = [text.uppercaseString characterAtIndex:0];
+    if (ch >= 'A' && ch <= 'Z') return ch - 'A';
+    NSString *accented = @"ÀÁÂÃÄÅÇÈÉÊËÌÍÎÏÑÒÓÔÕÖÙÚÛÜÝ";
+    for (NSUInteger i = 0; i < accented.length; i++)
+        if ([accented characterAtIndex:i] == ch) return "AAAAAACEEEEIIIINOOOOOUUUUY"[i] - 'A';
+    return 26;
+}
+@end
 
 /* ---- texto */
 K(NSTextStorage, NSMutableAttributedString) K(NSLayoutManager, NSObject) K(NSTextContainer, NSObject)
 K(NSTextContentManager, NSObject) K(NSTextContentStorage, NSTextContentManager) K(NSTextTab, NSObject)
-K(NSStringDrawingContext, NSObject) K(UIFontDescriptor, NSObject) K(UIFontMetrics, NSObject) K(UITextPosition, NSObject)
+K(NSStringDrawingContext, NSObject) K(UITextPosition, NSObject)
 K(UITextRange, NSObject) K(UITextSelectionRect, NSObject) K(UITextInputMode, NSObject)
 K(UITextInputStringTokenizer, NSObject) K(UISearchToken, NSObject)
 

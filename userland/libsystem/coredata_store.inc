@@ -13,6 +13,8 @@
 #define _POSIX_C_SOURCE 200809L
 #endif
 #include <stdio.h>
+#include <pthread.h>
+#include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
@@ -22,6 +24,13 @@ typedef FILE cd_file;
 #include <stddef.h>
 #include <stdint.h>
 typedef void cd_file;
+typedef unsigned long pthread_key_t;
+typedef struct { long sig; char opaque[8]; } pthread_once_t;
+#define PTHREAD_ONCE_INIT {0, {0}}
+extern int pthread_once(pthread_once_t *, void (*)(void));
+extern int pthread_key_create(pthread_key_t *, void (*)(void *));
+extern void *pthread_getspecific(pthread_key_t);
+extern int pthread_setspecific(pthread_key_t, const void *);
 extern void *fopen(const char *p, const char *m);
 extern int fclose(void *f);
 extern int fgetc(void *f);
@@ -68,7 +77,6 @@ typedef struct cd_store {
     int memory;
     char *path;
     sqlite3 *db;
-    char *scratch;
     cd_row *rows;
     int n, cap;
     unsigned long next_id;
@@ -87,7 +95,6 @@ static cd_store *cd_new(int memory, const char *path) {
     s->memory = memory;
     s->path = path ? strdup(path) : 0;
     s->db = 0;
-    s->scratch = 0;
     s->rows = 0;
     s->n = s->cap = 0;
     s->next_id = 1;
@@ -112,7 +119,6 @@ static void cd_row_clear(cd_row *r) {
 static void cd_close(cd_store *s) {
     if (!s) return;
     if (s->db) sqlite3_close(s->db);
-    free(s->scratch);
     for (int i = 0; i < s->n; i++) cd_row_clear(&s->rows[i]);
     free(s->rows);
     free(s->path);
@@ -425,7 +431,23 @@ static int cd_set_f64(cd_store *s, unsigned long id, const char *key, double v) 
     return cd_set_raw(s, id, key, 3, 0, (long long)v, v);
 }
 
-static int cd_sql_kind(cd_store *s, unsigned long id, const char *key, long long *iv, double *dv, int copy_text) {
+/* A trava do SQLite acaba no finalize. A cópia devolvida ao chamador
+ * permanece válida até a próxima leitura de texto na mesma thread. */
+static pthread_key_t cd_text_key;
+static pthread_once_t cd_text_once = PTHREAD_ONCE_INIT;
+static int cd_text_error;
+static void cd_text_init(void) { cd_text_error = pthread_key_create(&cd_text_key, free); }
+static const char *cd_text_copy(const char *text) {
+    pthread_once(&cd_text_once, cd_text_init);
+    if (cd_text_error) return 0;
+    char *old = pthread_getspecific(cd_text_key);
+    char *copy = strdup(text ? text : "");
+    if (pthread_setspecific(cd_text_key, copy)) { free(copy); return 0; }
+    free(old);
+    return copy;
+}
+
+static int cd_sql_kind(cd_store *s, unsigned long id, const char *key, long long *iv, double *dv, const char **copy_text) {
     sqlite3_stmt *st = 0;
     int kind = 0, rc;
     if (sqlite3_prepare_v2(s->db, "SELECT kind,vtext,vint,vreal FROM mos_attr WHERE obj=? AND key=?", -1, &st, 0) != SQLITE_OK) return 0;
@@ -439,8 +461,7 @@ static int cd_sql_kind(cd_store *s, unsigned long id, const char *key, long long
         if (dv) *dv = sqlite3_column_double(st, 3);
         if (copy_text && kind == 1) {
             t = (const char *)sqlite3_column_text(st, 1);
-            free(s->scratch);
-            s->scratch = strdup(t ? t : "");
+            *copy_text = cd_text_copy(t);
         }
     }
     sqlite3_finalize(st);
@@ -459,8 +480,9 @@ static int cd_get_kind(cd_store *s, unsigned long id, const char *key) {
 static const char *cd_get_str(cd_store *s, unsigned long id, const char *key) {
     cd_row *r;
     if (s && s->db) {
-        if (cd_sql_kind(s, id, key, 0, 0, 1) != 1) return 0;
-        return s->scratch;
+        const char *text = 0;
+        cd_sql_kind(s, id, key, 0, 0, &text);
+        return text;
     }
     r = cd_row_of(s, id);
     int i;
@@ -495,15 +517,15 @@ static const char *cd_entity_of(cd_store *s, unsigned long id) {
     sqlite3_stmt *st = 0;
     cd_row *r;
     if (s && s->db) {
+        const char *text = 0;
         if (sqlite3_prepare_v2(s->db, "SELECT entity FROM mos_object WHERE id=? AND deleted=0", -1, &st, 0) != SQLITE_OK) return 0;
         sqlite3_bind_int64(st, 1, (sqlite3_int64)id);
         if (sqlite3_step(st) == SQLITE_ROW) {
             const char *t = (const char *)sqlite3_column_text(st, 0);
-            free(s->scratch);
-            s->scratch = strdup(t ? t : "");
+            text = cd_text_copy(t);
         }
         sqlite3_finalize(st);
-        return s->scratch;
+        return text;
     }
     r = cd_row_of(s, id);
     return r ? r->entity : 0;
@@ -553,8 +575,9 @@ static unsigned long *cd_fetch(cd_store *s, const char *entity, const char *pk, 
             long long iv = 0;
             double dv = 0;
             if (pk) {
-                kind = cd_sql_kind(s, id, pk, &iv, &dv, 1);
-                if (kind == 1) got = s->scratch;
+                const char *text = 0;
+                kind = cd_sql_kind(s, id, pk, &iv, &dv, &text);
+                if (kind == 1) got = text;
                 else if (kind == 2) { snprintf(num, sizeof num, "%lld", iv); got = num; }
                 else if (kind == 3) { snprintf(num, sizeof num, "%.17g", dv); got = num; }
                 if (!got || !pv || strcmp(got, pv) != 0) continue;

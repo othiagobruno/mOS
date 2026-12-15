@@ -1,0 +1,95 @@
+/* Mesmo teste em Foundation do macOS e no mOS, com os cabeçalhos mínimos do SDK local.
+ * clang -arch x86_64 -fobjc-arc -Iuserland/sdk/include tools/foundation_url_regex_test.m -Wl,-undefined,dynamic_lookup -o URLRegex */
+#import <Foundation/Foundation.h>
+#include <stdio.h>
+#ifndef NSFoundationVersionNumber10_0
+__attribute__((objc_root_class))
+@interface NSProxy { Class isa; }
++ (instancetype)allocWithZone:(void *)zone;
++ (Class)class;
+@end
+@interface NSObject (CodingTest)
+- (Class)classForCoder;
+@end
+@interface NSNumber (NumberTest)
+- (instancetype)initWithShort:(short)value;
+- (instancetype)initWithBool:(BOOL)value;
+- (short)shortValue;
+@end
+@interface NSDictionary (CopyTest)
+- (id)copyWithZone:(void *)zone;
+@end
+@interface NSEnumerator : NSObject
+- (id)nextObject;
+@end
+@interface NSMapTable : NSObject
++ (instancetype)strongToStrongObjectsMapTable;
+- (void)setObject:(id)obj forKey:(id)key;
+- (NSEnumerator *)objectEnumerator;
+- (NSEnumerator *)keyEnumerator;
+@end
+@interface NSURLComponents : NSObject
+- (instancetype)initWithString:(NSString *)s;
++ (instancetype)componentsWithString:(NSString *)s;
+@property(readonly) NSString *scheme, *host, *query, *fragment, *string;
+@property(copy) NSString *percentEncodedQuery, *path;
+@property(readonly) NSNumber *port;
+@end
+@interface NSTextCheckingResult : NSObject
+@property(readonly) NSRange range;
+@end
+@interface NSRegularExpression : NSObject
+- (instancetype)initWithPattern:(NSString *)pattern options:(NSUInteger)o error:(NSError **)error;
+- (NSRange)rangeOfFirstMatchInString:(NSString *)s options:(NSUInteger)o range:(NSRange)range;
+- (NSTextCheckingResult *)firstMatchInString:(NSString *)s options:(NSUInteger)o range:(NSRange)range;
+@end
+#endif
+
+@interface ProxyTeste : NSProxy { @public long valor; }
+- (instancetype)init;
+@end
+@implementation ProxyTeste
+- (instancetype)init { valor = 123; return self; }
+@end
+extern size_t class_getInstanceSize(Class);
+
+int main(void) {
+    @autoreleasepool {
+        NSURLComponents *u = [[NSURLComponents alloc] initWithString:@"https://example.org:8443/a%20b/?x=y#f"];
+        int ok = [u.scheme isEqualToString:@"https"] && [u.host isEqualToString:@"example.org"] &&
+            u.port.integerValue == 8443 && [u.path isEqualToString:@"/a b/"] &&
+            [u.query isEqualToString:@"x=y"] && [u.fragment isEqualToString:@"f"];
+        u.percentEncodedQuery = @"x=a%20b";
+        ok &= [u.percentEncodedQuery isEqualToString:@"x=a%20b"] &&
+              [u.string isEqualToString:@"https://example.org:8443/a%20b/?x=a%20b#f"];
+        u.percentEncodedQuery = nil;
+        ok &= !u.percentEncodedQuery && [u.string isEqualToString:@"https://example.org:8443/a%20b/#f"];
+        u.percentEncodedQuery = @"";
+        ok &= [u.percentEncodedQuery isEqualToString:@""] && [u.string isEqualToString:@"https://example.org:8443/a%20b/?#f"];
+        u.path = @"/um dois/?";
+        ok &= [u.string isEqualToString:@"https://example.org:8443/um%20dois/%3F?#f"];
+        NSURLComponents *v = [NSURLComponents componentsWithString:@"https://example.org?x=1"];
+        int padrao = v && !v.port && [v.path isEqualToString:@""] && [v.host isEqualToString:@"example.org"];
+        NSRegularExpression *re = [[NSRegularExpression alloc] initWithPattern:@"a[0-9]+" options:1 error:NULL];
+        NSString *s = @"é A42 a3";
+        NSRange r = [re rangeOfFirstMatchInString:s options:0 range:NSMakeRange(0, 8)];
+        NSRange segundo = [re firstMatchInString:s options:0 range:NSMakeRange(5, 3)].range;
+        NSRange vazio = [re rangeOfFirstMatchInString:s options:0 range:NSMakeRange(0, 2)];
+        int regex = r.location == 2 && r.length == 3 && segundo.location == 6 && segundo.length == 2 &&
+            vazio.location == NSNotFound && vazio.length == 0;
+        printf("URLRegex: componentes %d, porta implícita %d, faixas UTF-16 %d\n", ok, padrao, regex);
+        NSMapTable *map = [NSMapTable strongToStrongObjectsMapTable];
+        NSNumber *n = [[NSNumber alloc] initWithShort:-123];
+        [map setObject:n forKey:@"x"];
+        NSEnumerator *values = map.objectEnumerator;
+        NSDictionary *d = [@{@"key":n} copyWithZone:NULL];
+        int objetos = [map.keyEnumerator.nextObject isEqual:@"x"] && values.nextObject == n &&
+            !values.nextObject && [d[@"key"] shortValue] == -123 && [[NSNumber alloc] initWithBool:YES].shortValue == 1 &&
+            [NSObject new].classForCoder == [NSObject class];
+        printf("URLRegex: enumeração, cópia, números e classe %d\n", objetos);
+        ProxyTeste *proxy = [[ProxyTeste allocWithZone:NULL] init];
+        int raiz = proxy && proxy->valor == 123 && class_getInstanceSize([ProxyTeste class]) == 2 * sizeof(void *);
+        printf("URLRegex: subclasse de NSProxy %d\n", raiz);
+        return !(ok && padrao && regex && objetos && raiz);
+    }
+}
