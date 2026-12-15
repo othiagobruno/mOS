@@ -200,7 +200,7 @@ PY
         mkdir -p "$(dirname "$DST$swdylib")"
         # o runtime Swift real em dois níveis, quando existe (swift_rt acima)
         swcore=()
-        mapfile -t swcore < <(swift_rt "$fw")
+        mapfile -t swcore < <(swift_rt "$fw" | grep -v -x -F "$DST$swdylib")   # import AppKit no overlay: não a própria saída
         if ! zig_link "$ZIG" cc -target "$TARGET" -shared -o "$DST$swdylib" "-Wl,-install_name,$swdylib" -Wl,-undefined,dynamic_lookup \
                 "${swobjs[@]}" "${swcore[@]}" 2>"$TMP/$name.swlink"; then
             head -8 "$TMP/$name.swlink" | sed 's/^/  /' >&2

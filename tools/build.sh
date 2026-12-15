@@ -1237,13 +1237,23 @@ done
 KEY=${MOS_CHAVE_ATUALIZACAO:-$ROOT/tools/chave-atualizacao.semente}
 REV=$(git -C "$ROOT" rev-parse --short HEAD 2>/dev/null || echo local)
 VER="0.1-$(date +%Y%m%d.%H%M)-$REV"
-BYTES=$(find "$ESP" "$ROOT/root-live" -type f -printf '%s\n' 2>/dev/null | awk '{s+=$1} END {print s+0}')
+# o mkimg segue os links (Versions/Current -> A dos frameworks viram cópias) e arredonda cada arquivo para o cluster:
+# find -L e + 1 KiB por arquivo. Se ainda faltar espaço, cresce 50% e tenta de novo (como o mosctl.py preparar)
+BYTES=$(find -L "$ESP" "$ROOT/root-live" -type f -printf '%s\n' 2>/dev/null | awk '{s+=$1+1024} END {print s+0}')
 MIB=$(( (BYTES * 5 / 4 + 1048575) / 1048576 ))
 if [ "$MIB" -lt 128 ]; then MIB=128; fi
-MIB=$(( (MIB + 15) / 16 * 16 ))
-echo "==> imagem ${MIB} MiB"
-rm -f "$OUT/mOS.img"
-"$OUT/mkimg" "$OUT/mOS.img" "$ESP" "$MIB" --live-overlay "$ROOT/root-live" --key "$KEY" --manifest-out "$OUT/manifesto.txt" --versao "$VER"
+for tentativa in 1 2 3 4; do
+    MIB=$(( (MIB + 15) / 16 * 16 ))
+    echo "==> imagem ${MIB} MiB"
+    rm -f "$OUT/mOS.img"
+    if "$OUT/mkimg" "$OUT/mOS.img" "$ESP" "$MIB" --live-overlay "$ROOT/root-live" --key "$KEY" \
+            --manifest-out "$OUT/manifesto.txt" --versao "$VER" 2> "$OUT/mkimg.err"; then
+        cat "$OUT/mkimg.err" >&2; break
+    fi
+    cat "$OUT/mkimg.err" >&2
+    grep -q "pequena demais" "$OUT/mkimg.err" && [ "$tentativa" -lt 4 ] || exit 1
+    MIB=$(( MIB * 3 / 2 ))
+done
 echo "OK: $OUT/mOS.img"
 ls -lh "$OUT/BOOTX64.EFI" "$OUT/mOS.img"
 python3 "$MOS_TOOLS/verificar-imagem-apps.py" "$ESP"

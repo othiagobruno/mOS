@@ -1148,7 +1148,13 @@ def stage_link():
         p = os.path.join(dy, 'usr/lib/swift/libswift%s.dylib' % m)
         if os.path.exists(p):
             libs.append(p)
-    code, txt = run([ZIG, 'c++', '-target', ZIGT, '-shared', '-o', out, '-Wl,-install_name,' + install, '-Wl,-undefined,dynamic_lookup'] + objs + libs)
+    # -L da pasta do runtime: o libswiftDarwin reexporta as _DarwinFoundation1/2/3 e o zig, sem achá-las, cai com SIGSEGV
+    code, txt = run([ZIG, 'c++', '-target', ZIGT, '-shared', '-o', out, '-Wl,-install_name,' + install, '-Wl,-undefined,dynamic_lookup',
+                     '-L' + os.path.join(dy, 'usr/lib/swift')] + objs + libs)
+    # fora do macOS não há o clang do Xcode para o -reexport_library do CoreTransferable (abaixo): troca o LC_LOAD_DYLIB
+    if not code and sys.platform != 'darwin' and any(os.path.basename(l) == 'CoreTransferable.dylib' for l in libs):
+        code, txt = run([sys.executable, os.path.join(ROOT, 'tools', 'macho-reexport.py'), out,
+                         '/System/Library/Frameworks/CoreTransferable.framework/Versions/A/CoreTransferable'])
     # no macOS o link vai sempre pelo clang do Xcode quando há o CoreTransferable: só ele reexporta (acima)
     if not code and sys.platform == 'darwin' and shutil.which('xcrun') and any(os.path.basename(l) == 'CoreTransferable.dylib' for l in libs):
         code = -1
