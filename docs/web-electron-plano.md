@@ -142,6 +142,21 @@ Cada item fecha com teste de host (`tools/web_host.sh`) ou, quando depende da VM
    `forMainFrameOnly:NO` nos iframes. O motor passou a rodar cada função no reino em que nasceu. Testes:
    `tools/web_host_history.c`, `tools/web_host_frames.c`. Falta: `decidePolicyForNavigationAction` para
    navegações de iframe (hoje só o quadro principal passa pela política).
+6l. ✅ **Cookies HTTP** (15 dez.; `kernel/net/cookies.c`, `kernel/net/cookies_disk.c`, `kernel/include/cookies.h`): até
+   aqui o motor não tinha pote de cookies (o `Set-Cookie` era ignorado e nenhum pedido mandava `Cookie`, então login de
+   site não se mantinha). Agora há um pote do sistema pela RFC 6265/6265bis: datas do 5.1.1, `Domain` com recusa de
+   sufixo público (todo TLD e uma lista curta de sufixos de registro, não a lista inteira da Mozilla), `Path`, `Secure`,
+   `HttpOnly`, `SameSite` guardado, prefixos `__Secure-`/`__Host-`, "deixe os Secure em paz", 50 por domínio e 3000 no
+   total. O cliente HTTP do kernel manda e guarda em cada salto, inclusive nos redirecionamentos
+   (`HTTP_REQ_NO_COOKIES` desliga); o `document.cookie` de páginas http(s) usa o pote sem os HttpOnly; o fetch segue
+   `credentials` (omit/same-origin/include) e o XHR, a mesma origem ou `withCredentials`. Os persistentes vão para
+   `~/Biblioteca/Cookies/cookies.tsv` da conta da sessão (o Horizonte e o `SYS_WEB` chamam `cookies_sync`). No
+   Horizonte, `about:dados` lista e remove os dados por site, e "Limpar Histórico" apaga os cookies também, como no
+   Safari. Testes: `tools/cookies_host.c` (101 verificações, também com ASan/UBSan), caso 9 do
+   `tools/http_keepalive_host.c` (49/49) e `tools/web_host_cookies.c` (web_host 866/866), todos no host Linux.
+   **Falta:** SameSite e bloqueio de cookies de terceiros não são aplicados (o cliente HTTP não sabe o site de nível
+   superior); o `WKHTTPCookieStore` do WebKit.framework (sobre o `NSHTTPCookieStorage`) ainda não enxerga este pote;
+   nada disso rodou na VM.
 7. **WebGL 1/2** sobre o OpenGL do mOS (frente do Otavio) com reserva por software.
 8. **`<video>`/`<audio>`**: o motor publica o elemento; o `WebKit.framework` decodifica com AVFoundation/
    VideoToolbox (frente da Isabela) e devolve quadros e relógio ao motor; controles nativos desenhados pela vista.
@@ -210,6 +225,8 @@ Cada item fecha com teste de host (`tools/web_host.sh`) ou, quando depende da VM
 - Igor (corpus): reexecutar os apps Electron depois de cada fechamento.
 
 ## Diário
+
+- 15 dez. (Íris, Linux): pote de cookies HTTP do sistema; `cookies_host` 101/101, `http_keepalive` 49/49, `web_host` 866/866.
 
 - 13 dez.: lacunas do corpus da frente zeradas no `nm` (WebKit, SafariServices, JSC, `libswiftWebKit`); `jsc_host` 54/54 (também ASan+UBSan).
 

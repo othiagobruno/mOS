@@ -2,6 +2,7 @@
  * implementa a interface pública js.h usada pelo Horizonte. */
 #include "js_int.h"
 #include "selector.h"
+#include "cookies.h"
 
 #define NATIVE(name) static jsv name(jsv thisv, int argc, jsv *argv, jsobj *self, int flags)
 #define TRYV(x) do { if ((x) == JS_EXC) return JS_EXC; } while (0)
@@ -3328,7 +3329,18 @@ static jsv node_get(jsobj *o, jsstr *k, bool *found) {
         if (keyis(k, "xmlVersion")) return d->xml ? jv_str(js_strz("1.0")) : JS_NULL;
         if (keyis(k, "nodeName")) return jv_str(js_strz("#document"));
         if (keyis(k, "defaultView")) return d == p->doc ? jv_obj(p->realm->global) : JS_NULL;
-        if (keyis(k, "cookie")) return jv_str(js_strz(p->cookie));
+        if (keyis(k, "cookie")) {
+            /* http(s): o pote do sistema, sem os HttpOnly (o mesmo que o cliente HTTP manda); outros esquemas: só a página */
+            if (!strncmp(d->url, "http://", 7) || !strncmp(d->url, "https://", 8)) {
+                char *cb = kmalloc(8192);
+                if (!cb) return jv_str(A[A_empty]);
+                cookie_header(d->url, false, cookie_now(), cb, 8192);
+                jsv r = jv_str(js_strz(cb));
+                kfree(cb);
+                return r;
+            }
+            return jv_str(js_strz(p->cookie));
+        }
         if (keyis(k, "characterSet") || keyis(k, "charset")) return jv_str(js_strz("UTF-8"));
         if (keyis(k, "referrer")) return jv_str(A[A_empty]);
         if (keyis(k, "domain")) {
@@ -3528,6 +3540,10 @@ static int node_set(jsobj *o, jsstr *k, jsv v) {
         if (keyis(k, "cookie")) {
             jsstr *s = js_tostr(v);
             if (!s) return -1;
+            if (!strncmp(d->url, "http://", 7) || !strncmp(d->url, "https://", 8)) {
+                cookie_store(d->url, s->d, false, cookie_now());
+                return 1;
+            }
             const char *semi = strchr(s->d, ';');
             int l = semi ? (int)(semi - s->d) : (int)s->len;
             int cl = (int)strlen(p->cookie);
@@ -5453,7 +5469,7 @@ NATIVE(doc_create) {
     js_page_t *p = page_of(thisv);
     if (!p) return JS_NULL;
     node_t *dn = node_of(thisv);
-    doc_t *dd = dn ? doc_for(p, dn) : dd;   /* o documento em que o método foi chamado (DOMParser, createHTMLDocument) */
+    doc_t *dd = dn ? doc_for(p, dn) : p->doc;   /* o documento em que o método foi chamado (DOMParser, createHTMLDocument) */
     jsstr *s = js_tostr(ARG(0));
     if (!s) return JS_EXC;
     node_t *n;

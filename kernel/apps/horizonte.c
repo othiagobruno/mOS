@@ -5,6 +5,7 @@
 #include "js.h"
 #include "launchsvc.h"
 #include "senhas.h"
+#include "cookies.h"
 
 #define MAX_TABS 12
 #define HIST     48
@@ -437,7 +438,8 @@ static void gen_historico(sbuf_t *s, const char *url) {
     about_page_head(s, "Histórico");
     sb_puts(s, "<h1>Histórico</h1><form action=\"about:historico\" method=get><input type=search name=q size=40 placeholder=\"Buscar no histórico\" value=\"");
     sb_html(s, q);
-    sb_puts(s, "\"> <input type=submit value=\"Buscar\"> <a class=act href=\"about:historico?limpar=1\">Limpar Histórico…</a></form>");
+    sb_puts(s, "\"> <input type=submit value=\"Buscar\"> <a class=act href=\"about:historico?limpar=1\">Limpar Histórico…</a>"
+               " <a class=act href=\"about:dados\">Dados de Sites…</a></form>");
     int shown = 0, ly = -1, lm = -1, ld = -1;
     datetime_t now;
     rtc_now(&now);
@@ -471,6 +473,32 @@ static void fmt_size(char *out, int n, u64 b) {
     if (b < 1024) snprintf(out, n, "%u bytes", (u32)b);
     else if (b < 1024 * 1024) snprintf(out, n, "%u KB", (u32)((b + 512) / 1024));
     else snprintf(out, n, "%u,%u MB", (u32)(b / (1024 * 1024)), (u32)(b % (1024 * 1024) * 10 / (1024 * 1024)));
+}
+
+/* about:dados — "Gerenciar Dados de Sites" do Safari: os domínios com cookie no pote do sistema; remover um ou todos */
+static void gen_dados(sbuf_t *s, const char *url) {
+    char arg[128];
+    if (url_param(url, "remover", arg, sizeof arg) && arg[0]) cookie_clear_domain(arg);
+    if (url_param(url, "todos", arg, sizeof arg)) cookie_clear_all();
+    cookies_sync();
+    about_page_head(s, "Dados de Sites");
+    sb_puts(s, "<h1>Dados de Sites</h1><p>Estes sites guardaram cookies no mOS. Remover os dados de um site encerra as sessões "
+               "abertas nele. <a class=act href=\"about:dados?todos=1\">Remover Todos</a></p>");
+    static char doms[256][128];
+    int n = cookie_domains(doms, 256, cookie_now());
+    if (!n) sb_puts(s, "<p class=vazio>Nenhum site guardou dados.</p>");
+    else {
+        sb_printf(s, "<h2>%d site%s · %d cookie%s</h2><div class=card>", n, n == 1 ? "" : "s", cookie_count(), cookie_count() == 1 ? "" : "s");
+        for (int i = 0; i < n; i++) {
+            sb_puts(s, "<div class=it><span>");
+            sb_html(s, doms[i]);
+            sb_puts(s, "</span><a class=rm href=\"about:dados?remover=");
+            sb_html(s, doms[i]);
+            sb_puts(s, "\">remover</a></div>");
+        }
+        sb_puts(s, "</div>");
+    }
+    sb_puts(s, "</div></body></html>");
 }
 
 static void gen_downloads(sbuf_t *s) {
@@ -1018,10 +1046,11 @@ static bool load_local(tab_t *t, const char *url, bool record, int scroll) {
             gen_inicio(&s);
         }
         else if (!strncmp(name, "historico", 9) || !strncmp(name, "history", 7)) {
-            if (url_param(url, "limpar", arg, sizeof arg)) gh_clear();
+            if (url_param(url, "limpar", arg, sizeof arg)) { gh_clear(); cookie_clear_all(); }   /* como no Safari: cookies também */
             gen_historico(&s, url);
         }
         else if (!strncmp(name, "downloads", 9)) gen_downloads(&s);
+        else if (!strncmp(name, "dados", 5)) gen_dados(&s, url);
         else if (!strncmp(name, "ajuda", 5) || !strncmp(name, "help", 4)) gen_ajuda(&s);
         else if (!strncmp(name, "blank", 5)) sb_puts(&s, "<html><body></body></html>");
         else { show_error(t, url, "Esta página interna não existe.", NULL, record); return true; }
@@ -2337,6 +2366,7 @@ static void tick(app_t *a) {
     u64 now = timer_ticks();
     if (now - last < 10) return;
     last = now;
+    cookies_sync();   /* pote de cookies em ~/Biblioteca/Cookies (carrega na troca de conta, grava o que mudou) */
     for (bwin_t *b = bwins; b; b = b->next) {
         if (b->w->closing) continue;
         bool changed = false;
@@ -2390,6 +2420,7 @@ void horizonte_legado_abrir(const char *url) {
 }
 
 static void launch(app_t *a) {
+    cookies_sync();
     if (horizonte_motor_abrir(NULL)) return;   /* o motor Chromium: abre ou traz as janelas dele */
     bwin_t *b = front_bwin();
     if (b) {
@@ -2480,7 +2511,7 @@ static void on_menu(app_t *a, int act) {
     if (b->w) wm_invalidate(b->w);
 }
 
-static void on_quit(app_t *a) { (void)a; horizonte_motor_encerrar(); }   /* o motor Chromium encerra junto */
+static void on_quit(app_t *a) { (void)a; cookies_sync(); cookies_save_now(); horizonte_motor_encerrar(); }   /* o motor Chromium encerra junto */
 
 app_t app_horizonte = {
     .name = "Horizonte", .exec = "horizonte", .draw_icon = icon_horizonte, .launch = launch, .tick = tick, .on_menu = on_menu,

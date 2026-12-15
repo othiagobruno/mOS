@@ -96,6 +96,8 @@ nos binários públicos. A tabela e o que foi implementado por causa dela estão
   a política `Download`); a resposta que o motor não sabe exibir não vira download sozinha
   (`navigationResponse:didBecomeDownload:` não é chamado). O download grava o arquivo só no fim (sem progresso
   parcial nem retomada real).
+- **Cookies.** As cargas da vista usam o pote de cookies do sistema (`kernel/net/cookies.c`, o mesmo do Horizonte).
+  O `WKHTTPCookieStore` continua sobre o `NSHTTPCookieStorage` do processo e não enxerga esse pote.
 - **Instant back.** `shouldGoToBackForwardListItem:willUseInstantBack:` é chamado com `willUseInstantBack = NO`.
 
 ## Teste

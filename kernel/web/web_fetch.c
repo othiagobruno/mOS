@@ -8,6 +8,7 @@
 #include "net.h"
 #include "vfs.h"
 #include "crypto.h"
+#include "cookies.h"
 
 #define NATIVE(name) static jsv name(jsv thisv, int argc, jsv *argv, jsobj *self, int flags)
 #define UNUSED_ARGS (void)thisv; (void)argc; (void)argv; (void)self; (void)flags
@@ -1307,14 +1308,17 @@ NATIVE(fetch_abort_algo) {
     return JS_UNDEF;
 }
 
-static wf_t *wf_start(js_page_t *page, jsobj *owner, const char *url, const char *method, const char *hdrs, const u8 *body, u32 blen, int redirect) {
+/* cookies: o pote do sistema vai junto se cookies = true (fetch: credentials "include", ou "same-origin" para a mesma
+ * origem; XHR: mesma origem ou withCredentials) */
+static wf_t *wf_start(js_page_t *page, jsobj *owner, const char *url, const char *method, const char *hdrs, const u8 *body, u32 blen, int redirect,
+                      bool cookies) {
     wf_t *w = kcalloc(1, sizeof *w);
     if (!w) return NULL;
     w->page = page;
     w->owner = owner;
     snprintf(w->url, sizeof w->url, "%s", url);
     if (!strncmp(url, "http:", 5) || !strncmp(url, "https:", 6)) {
-        w->req = http_request(url, method, hdrs, body, blen, redirect == 2 ? 1 : 0);
+        w->req = http_request(url, method, hdrs, body, blen, (redirect == 2 ? HTTP_REQ_MANUAL : 0) | (cookies ? 0 : HTTP_REQ_NO_COOKIES));
         if (!w->req) { w->status = -1; w->sync_ready = true; }
     } else {
         w->sync_ready = true;
@@ -1380,8 +1384,11 @@ static void fetch_start(jsobj *pr, jsobj *req) {
     const u8 *bd = jv_iscls(bv, CL_ARRAYBUFFER) ? jv_o(bv)->u.buf.data : NULL;
     u32 bl = jv_iscls(bv, CL_ARRAYBUFFER) ? jv_o(bv)->u.buf.len : 0;
     const char *redir = jv_s(SLOT(x, R_REDIRECT))->d;
-    wf_t *w = wf_start(js_cur_page(), owner, jv_s(SLOT(x, R_URL))->d, jv_s(SLOT(x, R_METHOD))->d, hw.p ? hw.p : "", bd, bl,
-                       !strcmp(redir, "manual") ? 2 : 0);
+    const char *cred = jv_isstr(SLOT(x, R_CRED)) ? jv_s(SLOT(x, R_CRED))->d : "same-origin";
+    const char *furl = jv_s(SLOT(x, R_URL))->d;
+    bool ck = !strcmp(cred, "include") || (!strcmp(cred, "same-origin") && same_origin(js_cur_page(), furl));
+    wf_t *w = wf_start(js_cur_page(), owner, furl, jv_s(SLOT(x, R_METHOD))->d, hw.p ? hw.p : "", bd, bl,
+                       !strcmp(redir, "manual") ? 2 : 0, ck);
     sb_free(&hw);
     if (!w) { js_promise_reject(pr, reject_value(E_RANGE, "sem memória")); return; }
     jsobj *algo = js_newnative(fetch_abort_algo, "abortar", 1, 0);
@@ -1755,7 +1762,9 @@ NATIVE(xhr_method) {
         headers_wire(hx, &hw);
         jsv ownv[2] = { jv_int(1), thisv };
         jsobj *owner = js_arr_from(ownv, 2);
-        wf_t *w = wf_start(page, owner, jv_s(SLOT(x, X_URL))->d, meth, hw.p ? hw.p : "", buf ? buf->u.buf.data : NULL, bl, 0);
+        const char *xurl = jv_s(SLOT(x, X_URL))->d;
+        wf_t *w = wf_start(page, owner, xurl, meth, hw.p ? hw.p : "", buf ? buf->u.buf.data : NULL, bl, 0,
+                           same_origin(page, xurl) || js_truthy(SLOT(x, X_CREDS)));
         sb_free(&hw);
         if (!w) return js_throw_err(E_RANGE, "sem memória");
         if (!async) {

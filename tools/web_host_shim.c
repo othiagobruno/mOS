@@ -9,6 +9,7 @@
 #include <string.h>
 #include <stdarg.h>
 #include <stdint.h>
+#include <stdbool.h>
 #include <time.h>
 #include <math.h>
 
@@ -97,6 +98,11 @@ void mono_draw(surface_t *s, float size, int x, int b, u32 c, const char *t, int
 /* a pintura chama isto para controles de formulário; o teste só precisa que exista */
 void web_paint_control(void *u, void *d, void *c, rect_t r) { (void)u; (void)d; (void)c; (void)r; }
 
+/* pote de cookies do kernel (kernel/net/cookies.c, ligado ao web_host) */
+long long cookie_now(void);
+bool cookie_store(const char *url, const char *set_cookie, bool from_http, long long now);
+int  cookie_header(const char *url, bool for_http, long long now, char *out, int cap);
+
 /* ---------- HTTP de mentira: http://teste/<nome> lê WEB_HOST_DIR/<nome> */
 #define MOS_URL_MAX 8192
 typedef struct http_req {
@@ -160,7 +166,7 @@ http_req_t *http_request(const char *url, const char *method, const char *hdrs, 
         return r;
     }
     if (!strncmp(url, rd, strlen(rd))) {
-        if (redirect == 1) {
+        if (redirect & 1) {
             http_req_t *r = calloc(1, sizeof *r);
             snprintf(r->url, sizeof r->url, "%s", url); snprintf(r->location, sizeof r->location, "%s", url);
             r->status = 302; r->state = 1; r->body = calloc(1, 1);
@@ -169,6 +175,30 @@ http_req_t *http_request(const char *url, const char *method, const char *hdrs, 
         }
         http_req_t *r = http_request(eco, method, hdrs, body, len, 0);
         r->redirects = 1;
+        return r;
+    }
+    /* <qualquer host>/__cookie: responde "cookie:<o que o cliente HTTP do kernel mandaria>" (ou "-" sem cookies, como
+     * com HTTP_REQ_NO_COOKIES); __setcookie?<Set-Cookie> grava como um Set-Cookie da resposta */
+    const char *ckp = strstr(url, "/__cookie"), *scp = strstr(url, "/__setcookie?");
+    if (ckp || scp) {
+        http_req_t *r = calloc(1, sizeof *r);
+        snprintf(r->url, sizeof r->url, "%s", url); snprintf(r->location, sizeof r->location, "%s", url);
+        char ck[4096] = "-";
+        if (scp && !(redirect & 0x100)) {
+            char v[1024]; int k = 0;
+            for (const char *q = scp + 13; *q && k < 1023; q++) {   /* %XX e + */
+                if (*q == '%' && q[1] && q[2]) { char h[3] = { q[1], q[2], 0 }; v[k++] = (char)strtol(h, NULL, 16); q += 2; }
+                else v[k++] = *q == '+' ? ' ' : *q;
+            }
+            v[k] = 0;
+            cookie_store(url, v, true, cookie_now());
+        }
+        if (!(redirect & 0x100) && !scp) { char t[4000]; if (cookie_header(url, true, cookie_now(), t, sizeof t)) snprintf(ck, sizeof ck, "%s", t); else strcpy(ck, ""); }
+        r->body = malloc(strlen(ck) + 16);
+        r->body_len = (u32)sprintf((char *)r->body, "cookie:%s", ck);
+        r->status = 200; r->state = 1;
+        snprintf(r->content_type, sizeof r->content_type, "text/plain");
+        r->headers = strdup("Content-Type: text/plain\r\n");
         return r;
     }
     if (!strncmp(url, eco, strlen(eco))) {

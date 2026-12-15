@@ -8,8 +8,11 @@
  * qualquer byte da resposta, a requisição sai de novo, uma vez, numa conexão nova.
  * Compressão: pede "Accept-Encoding: gzip" (menos em pedidos com Range); um corpo com "Content-Encoding: gzip" é
  * descomprimido no fim (kernel/fs/inflate.c), com o tamanho do trailer ISIZE conferido. Quem chamou recebe o corpo já
- * descomprimido; os cabeçalhos (Content-Encoding, Content-Length) ficam como o servidor mandou. */
+ * descomprimido; os cabeçalhos (Content-Encoding, Content-Length) ficam como o servidor mandou.
+ * Cookies: cada salto (inclusive os redirecionamentos) manda o Cookie do pote do sistema e guarda os Set-Cookie
+ * (kernel/net/cookies.c), salvo HTTP_REQ_NO_COOKIES ou um Cookie dado pelo chamador. */
 #include "netpriv.h"
+#include "cookies.h"
 
 #define HTTP_TIMEOUT_MS   15000
 #define HTTP_MAX_REDIR    5
@@ -31,6 +34,7 @@ typedef struct {
     char req_ct[96];
     char *req_hdrs;         /* cabeçalhos extras da requisição ("Nome: valor\r\n"...) */
     bool manual_redirect;
+    bool no_cookies;        /* HTTP_REQ_NO_COOKIES: nem manda nem guarda */
     char *resp_hdrs; u32 resp_len;
     u8  *req_body;
     u32  req_len;
@@ -297,19 +301,29 @@ static bool start_url(http_req_t *r, const char *url) {
     bool has_body = p->req_len || !strcmp(p->method, "POST") || !strcmp(p->method, "PUT") || !strcmp(p->method, "PATCH");
     /* cabeçalhos do chamador, menos os que o cliente controla; User-Agent e Accept só se ele não deu */
     const char *xh = p->req_hdrs ? p->req_hdrs : "";
-    bool has_ua = false, has_accept = false, has_ct = false, has_range = false;
+    bool has_ua = false, has_accept = false, has_ct = false, has_range = false, has_cookie = false;
     for (const char *l = xh; *l;) {
         const char *e = strstr(l, "\r\n");
         usize ln = e ? (usize)(e - l) : strlen(l);
+        if (!strncasecmp(l, "Cookie:", 7)) has_cookie = true;
         if (!strncasecmp(l, "User-Agent:", 11)) has_ua = true;
         if (!strncasecmp(l, "Accept:", 7)) has_accept = true;
         if (!strncasecmp(l, "Content-Type:", 13)) has_ct = true;
         if (!strncasecmp(l, "Range:", 6)) has_range = true;
         l += ln + (e ? 2 : 0);
     }
-    hcap += strlen(xh);
+    /* Cookie do pote (o chamador que deu o seu fica com ele) */
+    char *ck = NULL;
+    int ckl = 0;
+    if (!p->no_cookies && !has_cookie && (ck = kmalloc(8192 + 12))) {
+        memcpy(ck, "Cookie: ", 8);
+        ckl = cookie_header(p->cur, true, cookie_now(), ck + 8, 8192);
+        if (ckl) { memcpy(ck + 8 + ckl, "\r\n", 3); ckl += 10; }
+        else ck[0] = 0;
+    }
+    hcap += strlen(xh) + (usize)ckl;
     char *hb = kmalloc(hcap);
-    if (!hb) { kfree(head); snprintf(r->error, sizeof r->error, "sem memória"); r->state = -1; return false; }
+    if (!hb) { kfree(ck); kfree(head); snprintf(r->error, sizeof r->error, "sem memória"); r->state = -1; return false; }
     usize k = 0;
     for (const char *l = xh; *l;) {
         const char *e = strstr(l, "\r\n");
@@ -319,6 +333,8 @@ static bool start_url(http_req_t *r, const char *url) {
         if (!skip && k + ln + 3 < hcap) { memcpy(hb + k, l, ln); k += ln; hb[k++] = '\r'; hb[k++] = '\n'; }
         l += ln + (e ? 2 : 0);
     }
+    if (ckl && k + (usize)ckl < hcap) { memcpy(hb + k, ck, (usize)ckl); k += (usize)ckl; }
+    kfree(ck);
     hb[k] = 0;
     char ctl[128] = "";
     if (has_body && !has_ct && (p->req_len || p->req_ct[0])) snprintf(ctl, sizeof ctl, "Content-Type: %s\r\n", p->req_ct[0] ? p->req_ct : "application/octet-stream");
@@ -384,7 +400,8 @@ http_req_t *http_request(const char *url, const char *method, const char *header
     http_req_t *r = req_new(url, method && *method ? method : "GET");
     if (!r || r->state) return r;
     hp_t *p = r->priv;
-    p->manual_redirect = redirect == 1;
+    p->manual_redirect = (redirect & HTTP_REQ_MANUAL) != 0;
+    p->no_cookies = (redirect & HTTP_REQ_NO_COOKIES) != 0;
     if (headers && *headers) {
         usize hl = strlen(headers);
         p->req_hdrs = kmalloc(hl + 1);
@@ -619,7 +636,9 @@ static int on_header(http_req_t *r, u32 end) {
                     nb[p->resp_len] = 0;
                 }
             }
-            if (!strcasecmp(name, "Content-Length")) {
+            if (!strcasecmp(name, "Set-Cookie")) {
+                if (!p->no_cookies) cookie_store(p->cur, val, true, cookie_now());
+            } else if (!strcasecmp(name, "Content-Length")) {
                 i64 v = 0;
                 bool ok = isdigit(*val);
                 for (char *q = val; isdigit(*q); q++) v = v * 10 + (*q - '0');

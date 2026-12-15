@@ -14,6 +14,7 @@
  *       -o /tmp/http-keepalive && /tmp/http-keepalive
  */
 #include "net.h"
+#include "cookies.h"
 int printf(const char *fmt, ...);
 int vprintf(const char *fmt, va_list ap);
 void *malloc(usize n);
@@ -270,6 +271,33 @@ int main(void) {
     check(rz->state == 1 && strstr(conn[2].sent, "Accept-Encoding: identity") && !strcmp((char *)rz->body, "parte"),
           "pedido com Range pede identity");
     http_free(rz);
+
+    /* 9. cookies: Set-Cookie guardado (também no salto de redirecionamento), Cookie mandado no próximo pedido,
+     *    HTTP_REQ_NO_COOKIES e o Cookie do chamador */
+    reset();
+    script[0][0] = "HTTP/1.1 302 Found\r\nSet-Cookie: sid=abc; Path=/; HttpOnly\r\nLocation: /dentro\r\nContent-Length: 0\r\n\r\n";
+    script[1][0] = "HTTP/1.1 200 OK\r\nSet-Cookie: tema=escuro; Max-Age=3600\r\nSet-Cookie: lixo=1; Domain=outro.example\r\nContent-Length: 2\r\n\r\nok";
+    script[1][1] = OK5("depoi");
+    script[1][2] = OK5("sem-c");
+    check(get_ok("http://ck.example/entrar", "ok"), "login com redirecionamento");
+    const char *seg = strstr(conn[1].sent, "GET /dentro");
+    check(seg && strstr(seg, "Cookie: sid=abc\r\n"), "o salto do redirecionamento manda o cookie que o 302 gravou");
+    check(get_ok("http://ck.example/conta", "depoi"), "pedido seguinte");
+    seg = strstr(conn[1].sent, "GET /conta");
+    check(seg && strstr(seg, "Cookie: sid=abc; tema=escuro\r\n"), "o pedido seguinte manda os dois (o de outro domínio foi recusado)");
+    http_req_t *rc = http_request("http://ck.example/x", "GET", NULL, NULL, 0, HTTP_REQ_NO_COOKIES);
+    for (int i = 0; i < 2000 && !http_poll(rc); i++) now_ms += 1;
+    seg = strstr(conn[1].sent, "GET /x");
+    check(rc->state == 1 && seg && !strstr(seg, "Cookie:"), "HTTP_REQ_NO_COOKIES não manda cookie");
+    http_free(rc);
+    script[2][0] = OK5("cham1");
+    rc = http_request("http://ck.example/y", "GET", "Cookie: meu=1\r\n", NULL, 0, 0);
+    for (int i = 0; i < 2000 && !http_poll(rc); i++) now_ms += 1;
+    int ci = nconn - 1;
+    seg = strstr(conn[ci].sent, "GET /y");
+    check(rc->state == 1 && seg && strstr(seg, "Cookie: meu=1\r\n") && !strstr(seg, "sid=abc"), "o Cookie do chamador fica sozinho");
+    http_free(rc);
+    cookie_clear_all();
 
     reset();
     printf("http-keepalive: %d/%d\n", ok, total);

@@ -14,7 +14,7 @@ sed -i -e 's/__asm__ volatile("cli")/(void)0/' -e 's/__asm__ volatile("sti")/(vo
 KF=(-std=gnu11 -O1 -g -w -ffreestanding -fno-builtin -mno-red-zone -fno-pie -I"$OUT/inc" -I"$ROOT")
 objs=()
 for f in $(ls "$ROOT"/kernel/web/*.c | grep -v /webview.c) \
-         "$ROOT"/kernel/gfx/gfx.c "$ROOT"/kernel/gfx/font.c "$ROOT/tools/web_host.c" $(ls "$ROOT"/tools/web_host_*.c 2>/dev/null | grep -v shim); do
+         "$ROOT"/kernel/gfx/gfx.c "$ROOT"/kernel/gfx/font.c "$ROOT"/kernel/net/cookies.c "$ROOT/tools/web_host.c" $(ls "$ROOT"/tools/web_host_*.c 2>/dev/null | grep -v shim); do
     o="$OUT/obj/$(basename "$f" .c).o"
     if [ ! -f "$o" ] || [ "$f" -nt "$o" ] || [ -n "$(find "$ROOT/kernel/include" "$ROOT/kernel/web" -newer "$o" -name '*.h' | head -1)" ]; then
         "$CC" ${XCFLAGS:-} "${KF[@]}" -c "$f" -o "$o"

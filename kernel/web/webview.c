@@ -17,6 +17,7 @@
 #include "syscall.h"
 #include "gfx.h"
 #include "ui.h"
+#include "cookies.h"
 
 bool uvm_copy_in(process_t *p, void *dst, u64 va, usize len);
 bool uvm_copy_out(process_t *p, u64 va, const void *src, usize len);
@@ -1411,6 +1412,7 @@ static i64 wv_dispatch(void *arg) {
     wvcall_t *c = arg;
     process_t *p = c->p;
     u64 op = c->op, id = c->id, a = c->a, b = c->b;
+    cookies_sync();   /* pote de cookies da conta da sessão carregado, mudanças gravadas */
     if (op == MOS_WEB_NEW) {
         int slot = -1;
         for (int i = 0; i < WV_MAX; i++) if (!views[i]) { slot = i; break; }
