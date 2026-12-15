@@ -30,5 +30,7 @@ fi
     -c "$ROOT/userland/libsystem/libc_corpus4.c" -o "$OUT/libc_corpus4.o"
 "$NM" --defined-only -g "$OUT/libc_corpus4.o" | awk -v p="$PFX" '{s=$NF; print s" "p"mos_"substr(s, length(p)+1)}' > "$OUT/redef.txt"
 "$OBJCOPY" --redefine-syms="$OUT/redef.txt" "$OUT/libc_corpus4.o" "$OUT/libc_corpus4_mos.o"
-cc -O1 -ffunction-sections $GC -o "$OUT/libc_corpus4_hosttest" "$ROOT/tools/libc_corpus4_hosttest.c" "$OUT/libc_corpus4_mos.o" -lm
+# o teste usa ext_vector_type (simd_double4x4), que só o clang conhece: no Linux o cc é o gcc
+HCC=${CC:-$(command -v clang || echo cc)}
+"$HCC" -O1 -ffunction-sections $GC -o "$OUT/libc_corpus4_hosttest" "$ROOT/tools/libc_corpus4_hosttest.c" "$OUT/libc_corpus4_mos.o" -lm
 "$OUT/libc_corpus4_hosttest" "$OUT"

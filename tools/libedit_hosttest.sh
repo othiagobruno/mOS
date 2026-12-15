@@ -10,7 +10,9 @@ ORACULO=0
 [ "${1:-}" = --oraculo ] && { ORACULO=1; shift; }
 OUT=${1:-$ROOT/build/libedit-hosttest}
 mkdir -p "$OUT"
-CC=${CC:-cc}
+# clang primeiro: é o compilador do libSystem de verdade (zig cc). Com o gcc 15 do Ubuntu 26.04 os el_get de
+# signal/editmode/fp/prompt saíam sem escrever o valor (v=-5); com o clang 21 o mesmo fonte dá as 223 linhas do macOS
+CC=${CC:-$(command -v clang || echo cc)}
 command -v "$CC" >/dev/null || CC=gcc
 ESP="$ROOT/tools/libedit_hosttest.esperado"
 "$CC" -std=gnu11 -O1 -w -DMOS_HOST_TEST "$ROOT/tools/libedit_hosttest.c" "$ROOT/userland/libsystem/libedit_mos.c" \

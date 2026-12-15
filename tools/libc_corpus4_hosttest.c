@@ -3,6 +3,9 @@
  * ndbm com arquivo de verdade (gravar, fechar, reabrir, apagar), open_memstream/fmemopen, hash_*, swscanf, strfmon,
  * inet_net_pton, __udivmodti4, __truncsfhf2, inversas do simd e os complexos contra a libm do host.
  */
+#ifndef __APPLE__
+#define _GNU_SOURCE                     /* fopencookie */
+#endif
 #include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
@@ -44,6 +47,39 @@ unsigned short mos___gnu_f2h_ieee(float);
 double _Complex mos_csin(double _Complex), mos_ccos(double _Complex), mos_ctan(double _Complex),
     mos_casinh(double _Complex), mos_cacosh(double _Complex), mos_casin(double _Complex), mos_cacos(double _Complex),
     mos_catan(double _Complex), mos_ctanh(double _Complex), mos_csinh(double _Complex), mos_ccosh(double _Complex);
+#ifndef __APPLE__
+/* no macOS o objeto liga com __error e funopen da libSystem do host; na glibc: errno e fopencookie */
+#include <errno.h>
+int *__error(void) { return &errno; }
+typedef struct {
+    void *c;
+    int (*r)(void *, char *, int);
+    int (*w)(void *, const char *, int);
+    long long (*s)(void *, long long, int);
+    int (*cl)(void *);
+} fun_t;
+static ssize_t fun_r(void *p, char *b, size_t n) { fun_t *f = p; return f->r ? f->r(f->c, b, (int)n) : -1; }
+static ssize_t fun_w(void *p, const char *b, size_t n) { fun_t *f = p; return f->w ? f->w(f->c, b, (int)n) : -1; }
+static int fun_s(void *p, off64_t *o, int wh) {
+    fun_t *f = p;
+    if (!f->s) return -1;
+    long long r = f->s(f->c, *o, wh);
+    if (r < 0) return -1;
+    *o = r;
+    return 0;
+}
+static int fun_c(void *p) { fun_t *f = p; int r = f->cl ? f->cl(f->c) : 0; free(f); return r; }
+FILE *funopen(const void *cookie, int (*readfn)(void *, char *, int), int (*writefn)(void *, const char *, int),
+              long long (*seekfn)(void *, long long, int), int (*closefn)(void *)) {
+    fun_t *f = malloc(sizeof *f);
+    if (!f) return NULL;
+    *f = (fun_t){ (void *)cookie, readfn, writefn, seekfn, closefn };
+    cookie_io_functions_t io = { fun_r, fun_w, fun_s, fun_c };
+    FILE *fp = fopencookie(f, readfn && writefn ? "r+" : readfn ? "r" : "w", io);
+    if (!fp) free(f);
+    return fp;
+}
+#endif
 typedef double d4v __attribute__((ext_vector_type(4)));
 typedef struct { d4v c[4]; } simd_double4x4;
 simd_double4x4 mos___invert_d4(simd_double4x4);
