@@ -15,7 +15,11 @@ zig_link() {
     done
     "$zig" "$drv" "$@" ${ldirs[@]+"${ldirs[@]}"} && return 0
     local rc=$? out="" tgt="" a=() prev=""
-    if [ "$(uname -s)" != Darwin ] || ! xcrun --find clang >/dev/null 2>&1; then return $rc; fi
+    if [ "$(uname -s)" != Darwin ] || ! xcrun --find clang >/dev/null 2>&1; then
+        # sem o fallback: apaga a saída quebrada (um .dylib vazio vira "NotLibStub" no próximo link e no próximo build)
+        prev=""; for x in "$@"; do [ "$prev" = -o ] && rm -f "$x"; prev=$x; done
+        return $rc
+    fi
     for x in "$@"; do
         if [ "$prev" = -target ]; then tgt=$x; prev=""; continue; fi
         if [ "$prev" = -o ]; then out=$x; fi
