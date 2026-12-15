@@ -10,6 +10,21 @@ typedef struct { void *isa; unsigned long long flags; const char *s; unsigned lo
 #define K(var, text) static cfk_t var##_s = {cx_cfconst_isa, 0x7c8, text, sizeof(text) - 1}; const void *var = &var##_s;
 
 /* headers públicos */
+K(MDLVertexAttributeAnisotropy, "anisotropy")
+K(MDLVertexAttributeBinormal, "binormal")
+K(MDLVertexAttributeBitangent, "bitangent")
+K(MDLVertexAttributeColor, "color")
+K(MDLVertexAttributeEdgeCrease, "edgeCrease")
+K(MDLVertexAttributeJointIndices, "jointIndices")
+K(MDLVertexAttributeJointWeights, "jointWeights")
+K(MDLVertexAttributeNormal, "normal")
+K(MDLVertexAttributeOcclusionValue, "occlusionValue")
+K(MDLVertexAttributePosition, "position")
+K(MDLVertexAttributeShadingBasisU, "shadingBasisU")
+K(MDLVertexAttributeShadingBasisV, "shadingBasisV")
+K(MDLVertexAttributeSubdivisionStencil, "subdivisionStencil")
+K(MDLVertexAttributeTangent, "tangent")
+K(MDLVertexAttributeTextureCoordinate, "textureCoordinate")
 K(kUTType3dObject, "public.geometry-definition-format")
 K(kUTTypeAlembic, "public.alembic")
 K(kUTTypePolygon, "public.polygon-file-format")

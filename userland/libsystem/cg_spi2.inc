@@ -388,6 +388,27 @@ bool CGContextGetShouldSubpixelPositionFonts(void *c) { cgobj_t *o = bm(c); retu
 bool CGContextGetAllowsFontSubpixelQuantization(void *c) { cgobj_t *o = bm(c); return !o || !(o->ffl & 16); }
 bool CGContextGetShouldSubpixelQuantizeFonts(void *c) { cgobj_t *o = bm(c); return !o || !(o->ffl & 32); }
 bool CGContextGetShouldAntialiasFonts(void *c) { cgobj_t *o = bm(c); return !o || !(o->ffl & 64); }
+/* CGFontRenderingStyle: 1 antisserrilhado, 2 suavização, 4 posição subpixel, 8 quantização subpixel (0x200,
+ * "plataforma", não muda o desenho aqui e não é guardado). O estilo é a soma dos bits "Should*" do contexto e o
+ * permitido, a dos "Allows*" (o antisserrilhado permitido é o geral, CGContextSetAllowsAntialiasing). */
+bool CGContextGetAllowsAntialiasing(void *c);
+void CGContextSetFontRenderingStyle(void *c, u32 style) {
+    if (!bm(c)) return;
+    CGContextSetShouldAntialiasFonts(c, (style & 1) != 0);
+    CGContextSetShouldSmoothFonts(c, (style & 2) != 0);
+    CGContextSetShouldSubpixelPositionFonts(c, (style & 4) != 0);
+    CGContextSetShouldSubpixelQuantizeFonts(c, (style & 8) != 0);
+}
+u32 CGContextGetFontRenderingStyle(void *c) {
+    if (!bm(c)) return 0;
+    return (CGContextGetShouldAntialiasFonts(c) ? 1u : 0) | (CGContextGetShouldSmoothFonts(c) ? 2u : 0) |
+           (CGContextGetShouldSubpixelPositionFonts(c) ? 4u : 0) | (CGContextGetShouldSubpixelQuantizeFonts(c) ? 8u : 0);
+}
+u32 CGContextGetAllowedFontRenderingStyle(void *c) {
+    if (!bm(c)) return 0;
+    return (CGContextGetAllowsAntialiasing(c) ? 1u : 0) | (CGContextGetAllowsFontSmoothing(c) ? 2u : 0) |
+           (CGContextGetAllowsFontSubpixelPositioning(c) ? 4u : 0) | (CGContextGetAllowsFontSubpixelQuantization(c) ? 8u : 0);
+}
 /* a base é o que CGContextResetCTM restaura: a troca de eixo do bitmap (origem embaixo à esquerda, y para cima), ou a
  * que CGContextSetBaseCTM pôs; é também a transformação padrão do espaço do usuário para o do dispositivo */
 CGAffineTransform CGContextGetBaseCTM(void *c) {
