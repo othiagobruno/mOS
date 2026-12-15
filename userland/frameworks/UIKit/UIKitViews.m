@@ -843,3 +843,90 @@ static NSUInteger mos_index(NSArray *a, id o) { NSUInteger n = a.count; for (NSU
     free(lv); free(ord); free(prio);
 }
 @end
+
+/* UIStackView: a ordem dos itens do layout é independente da ordem de desenho. */
+@interface NSNull : NSObject
++ (instancetype)null;
+@end
+@interface UIStackView : UIView {
+    NSMutableArray *_arranged, *_gaps;
+    NSInteger _axis, _alignment, _distribution;
+    CGFloat _spacing;
+}
+@end
+@implementation UIStackView
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        _arranged = [[NSMutableArray alloc] init];
+        _gaps = [[NSMutableArray alloc] init];
+    }
+    return self;
+}
+- (void)dealloc { [_arranged release]; [_gaps release]; [super dealloc]; }
+- (NSArray *)arrangedSubviews { return [[_arranged copy] autorelease]; }
+- (void)insertArrangedSubview:(UIView *)v atIndex:(NSUInteger)i {
+    if (!v || [_arranged containsObject:v] || i > _arranged.count) return;
+    [_arranged insertObject:v atIndex:i];
+    [_gaps insertObject:[NSNull null] atIndex:i];
+    if (v.superview != self) [self addSubview:v];
+    [self setNeedsLayout];
+}
+- (void)addArrangedSubview:(UIView *)v { [self insertArrangedSubview:v atIndex:_arranged.count]; }
+- (instancetype)initWithArrangedSubviews:(NSArray *)views {
+    if ((self = [self initWithFrame:CGRectMake(0, 0, 0, 0)]))
+        for (UIView *v in views) [self addArrangedSubview:v];
+    return self;
+}
+- (void)removeArrangedSubview:(UIView *)v {
+    for (NSUInteger i = 0; i < _arranged.count; i++) if (_arranged[i] == v) {
+        [_arranged removeObjectAtIndex:i]; [_gaps removeObjectAtIndex:i];
+        [self setNeedsLayout];
+        break;
+    }
+}
+- (void)setCustomSpacing:(CGFloat)gap afterView:(UIView *)v {
+    for (NSUInteger i = 0; i < _arranged.count; i++) if (_arranged[i] == v) {
+        [_gaps removeObjectAtIndex:i];
+        [_gaps insertObject:[NSNumber numberWithDouble:gap] atIndex:i];
+        [self setNeedsLayout];
+        break;
+    }
+}
+- (NSInteger)axis { return _axis; }
+- (void)setAxis:(NSInteger)n { _axis = n; [self setNeedsLayout]; }
+- (NSInteger)alignment { return _alignment; }
+- (void)setAlignment:(NSInteger)n { _alignment = n; [self setNeedsLayout]; }
+- (NSInteger)distribution { return _distribution; }
+- (void)setDistribution:(NSInteger)n { _distribution = n; [self setNeedsLayout]; }
+- (CGFloat)spacing { return _spacing; }
+- (void)setSpacing:(CGFloat)n { _spacing = n; [self setNeedsLayout]; }
+- (CGSize)_mosStackLayout:(BOOL)place {
+    CGSize bounds = self.bounds.size;
+    CGFloat width = _axis ? bounds.width : bounds.height;
+    CGFloat pos = 0, gap = 0, cross = 0;
+    NSUInteger count = 0;
+    for (UIView *v in _arranged) if (![v isHidden]) count++;
+    for (NSUInteger i = 0; i < _arranged.count; i++) {
+        UIView *v = _arranged[i];
+        if ([v isHidden]) continue;
+        CGSize s = v.intrinsicContentSize;
+        if (s.width < 0) s.width = v.frame.size.width;
+        if (s.height < 0) s.height = v.frame.size.height;
+        CGFloat length = _axis ? s.height : s.width, breadth = _axis ? s.width : s.height;
+        if (breadth > cross) cross = breadth;
+        pos += gap;
+        if (place) {
+            if (_distribution == 1 && count) length = ((_axis ? bounds.height : bounds.width) - (count - 1) * _spacing) / count;
+            if (!_alignment || breadth > width) breadth = width;
+            CGFloat offset = _alignment == 3 ? (width - breadth) / 2 : _alignment == 4 ? width - breadth : 0;
+            CGRect f = _axis ? CGRectMake(offset, pos, breadth, length) : CGRectMake(pos, offset, length, breadth);
+            v.frame = f;
+        }
+        pos += length;
+        gap = _gaps[i] == [NSNull null] ? _spacing : [_gaps[i] doubleValue];
+    }
+    return _axis ? CGSizeMake(cross, pos) : CGSizeMake(pos, cross);
+}
+- (CGSize)intrinsicContentSize { return [self _mosStackLayout:NO]; }
+- (void)layoutSubviews { [super layoutSubviews]; [self _mosStackLayout:YES]; }
+@end

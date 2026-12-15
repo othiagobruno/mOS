@@ -48,7 +48,7 @@
 }
 @end
 K(UITextView, UIScrollView) K(UISearchTextField, UITextField)
-K(UISearchBar, UIView) K(UIToolbar, UIView) K(UIStackView, UIView)
+K(UISearchBar, UIView) K(UIToolbar, UIView)
 K(UIVisualEffectView, UIView) K(UIActivityIndicatorView, UIView) K(UIProgressView, UIView) K(UIPickerView, UIView)
 K(UIDatePicker, UIControl) K(UISlider, UIControl) K(UIStepper, UIControl)
 K(UISegmentedControl, UIControl) K(UIPageControl, UIControl) K(UIRefreshControl, UIControl) K(UIInputView, UIView)
