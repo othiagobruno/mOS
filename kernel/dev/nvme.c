@@ -4,9 +4,12 @@
  * e o buffer não começa em página. MSI-X, senão MSI, senão polling da fase do CQE.
  * Cada namespace ativo vira um blkdev_t gravável registrado como "nvme<c>n<ns>".
  * SSD sem DRAM (HMPRE no IDENTIFY) recebe o Host Memory Buffer: blocos contíguos da RAM, feature 0Dh.
+ * Repouso (dev/pm.c): FLUSH; no S3, desligamento normal (CC.SHN) e, na volta, controlador refeito com as mesmas
+ * filas e o mesmo HMB (MR = 1: o conteúdo continua válido).
  */
 #include "storage.h"
 #include "nvme_xfer.h"
+#include "pm.h"
 
 /* ---- registradores do controlador */
 #define R_CAP   0x00
@@ -18,6 +21,10 @@
 #define R_ASQ   0x28
 #define R_ACQ   0x30
 #define CC_EN   (1u << 0)
+#define CC_SHN_NORMAL (1u << 14)
+#define CC_SHN_MASK   (3u << 14)
+#define CSTS_SHST_MASK (3u << 2)
+#define CSTS_SHST_DONE (2u << 2)
 #define CSTS_RDY (1u << 0)
 #define CSTS_CFS (1u << 1)
 
@@ -87,6 +94,7 @@ struct nvme_ctrl {
     char model[41], serial[21], fw[9];
     u32 hmb_pages, hmb_n;       /* Host Memory Buffer entregue ao controlador (0 = sem) */
     u64 hmb_desc_phys;
+    u32 shutdown_ms;            /* RTD3E do IDENTIFY, entre 5 s e 60 s */
     nvme_ns_t ns[MAX_NS];
     int nns;
     pci_dev_t *pci;
@@ -530,6 +538,19 @@ static bool arm_msi(pci_dev_t *pd, u32 addr, u32 addr_hi, u32 data) {
 /* Host Memory Buffer: o SSD sem DRAM guarda a tabela de mapeamento na RAM do host. Sem ele o controlador funciona,
  * mas relê a tabela da NAND a cada acesso aleatório. Blocos de 4 MiB, metade a cada falta de memória contígua, até
  * o HMMINDS; teto = min(HMPRE, 128 MiB, 1/64 da RAM). A memória fica com o controlador até o desligamento. */
+/* Set Features 0Dh. mr = Memory Return: a mesma memória de antes, com o conteúdo que o controlador deixou nela */
+static int hmb_set(nvme_ctrl_t *c, u32 pages, u64 desc_phys, u32 n, bool mr) {
+    sqe_t cmd = {0};
+    cmd.cdw[0] = ADM_SET_FEAT;
+    cmd.cdw[10] = FEAT_HMB;
+    cmd.cdw[11] = 1u | (mr ? 2u : 0u);                /* EHM | MR */
+    cmd.cdw[12] = pages;                               /* HSIZE em páginas de 4 KiB (CC.MPS = 0) */
+    cmd.cdw[13] = (u32)desc_phys;
+    cmd.cdw[14] = (u32)(desc_phys >> 32);
+    cmd.cdw[15] = n;
+    return submit(c, &c->admin, &cmd, ADMIN_TIMEOUT_MS, NULL);
+}
+
 static void hmb_enable(nvme_ctrl_t *c, u32 hmpre, u32 hmmin, u32 hmminds, u32 hmmaxd) {
     if (!hmpre) return;
     u64 ram = pmm_total_pages();
@@ -563,15 +584,7 @@ static void hmb_enable(nvme_ctrl_t *c, u32 hmpre, u32 hmmin, u32 hmminds, u32 hm
         return;
     }
     for (u32 i = 0; i < got; i++) nvme_hmb_desc(desc + 16 * i, blocos[i], chunk);
-    sqe_t cmd = {0};
-    cmd.cdw[0] = ADM_SET_FEAT;
-    cmd.cdw[10] = FEAT_HMB;
-    cmd.cdw[11] = 1;                                   /* EHM; MR = 0: memória nova, sem conteúdo anterior */
-    cmd.cdw[12] = got * chunk;                         /* HSIZE em páginas de 4 KiB (CC.MPS = 0) */
-    cmd.cdw[13] = (u32)desc_phys;
-    cmd.cdw[14] = (u32)(desc_phys >> 32);
-    cmd.cdw[15] = got;
-    int st = submit(c, &c->admin, &cmd, ADMIN_TIMEOUT_MS, NULL);
+    int st = hmb_set(c, got * chunk, desc_phys, got, false);
     if (st) {
         kprintf("nvme%d: Set Features HMB recusado (status %x); segue sem\n", c->idx, st);
         for (u32 i = 0; i < got; i++) pmm_free(blocos[i], chunk);
@@ -637,6 +650,8 @@ static bool setup(pci_dev_t *pd) {
     c->sgl = (le32(c->buf + 536) & 3u) != 0;
     u32 hmpre = le32(c->buf + 272), hmmin = le32(c->buf + 276);
     u32 hmminds = le32(c->buf + 324), hmmaxd = (u32)(c->buf[328] | c->buf[329] << 8);
+    u32 rtd3e = le32(c->buf + 88);                    /* microssegundos para desligar; 0 = não informado */
+    c->shutdown_ms = (u32)CLAMP((u64)rtd3e / 1000, 5000, 60000);
 
     /* A MSI usa o LAPIC, que o smp_init ainda não mapeou. Até lá, uma fila do BSP em polling. */
     c->intr = NVME_INTR_POLL;
@@ -695,12 +710,15 @@ static bool setup(pci_dev_t *pd) {
     return true;
 }
 
+static const pm_ops_t nvme_pm;      /* no fim do arquivo, com o repouso */
+
 void nvme_init(void) {
     for (int nth = 0; nctrls < MAX_CTRL; nth++) {
         pci_dev_t *pd = pci_find_class(1, 8, nth);
         if (!pd) break;
         if (pd->progif == 2) setup(pd);
     }
+    if (nctrls) pm_register(&nvme_pm);
 }
 
 static bool delete_ioq(nvme_ctrl_t *c, u16 qid) {
@@ -782,6 +800,87 @@ void nvme_smp_ready(void) {
                 hi, lo);
     }
 }
+
+/* ---- repouso (dev/pm.c) */
+static void ns_flush_all(nvme_ctrl_t *c) {
+    for (int i = 0; i < c->nns; i++)
+        if (!ns_flush(&c->ns[i].dev)) kprintf("nvme%d: FLUSH antes do repouso falhou (ns %u)\n", c->idx, c->ns[i].nsid);
+}
+
+/* desligamento normal (CC.SHN = 01b): o controlador grava o que tem em cache e a tabela de mapeamento */
+static bool ctrl_shutdown(nvme_ctrl_t *c) {
+    rw(c, R_CC, (rr(c, R_CC) & ~CC_SHN_MASK) | CC_SHN_NORMAL);
+    u64 end = timer_ticks() + (c->shutdown_ms ? c->shutdown_ms : 5000);
+    while ((rr(c, R_CSTS) & CSTS_SHST_MASK) != CSTS_SHST_DONE) {
+        if (timer_ticks() > end) return false;
+        __asm__ volatile("pause");
+    }
+    return true;
+}
+
+/* controlador do zero com a fila de administração já alocada (volta do S3: CC, AQA/ASQ/ACQ e filas se perderam) */
+static bool admin_restart(nvme_ctrl_t *c) {
+    rw(c, R_CC, rr(c, R_CC) & ~(CC_EN | CC_SHN_MASK));
+    if (!wait_ready(c, false)) return false;
+    queue_t *a = &c->admin;
+    memset((void *)a->sq, 0, (usize)a->depth * sizeof(sqe_t));
+    memset((void *)a->cq, 0, (usize)a->depth * sizeof(cqe_t));
+    a->head = a->tail = 0;
+    a->phase = 1;
+    rw(c, R_AQA, (u32)(a->depth - 1) << 16 | (u32)(a->depth - 1));
+    rw64(c, R_ASQ, a->sq_phys);
+    rw64(c, R_ACQ, a->cq_phys);
+    rw(c, R_INTMS, 0xFFFFFFFFu);
+    rw(c, R_CC, CC_EN | (6u << 16) | (4u << 20));
+    return wait_ready(c, true);
+}
+
+static int nvme_pm_suspend(int state) {
+    for (int i = 0; i < nctrls; i++) {
+        nvme_ctrl_t *c = ctrls[i];
+        if (!c) continue;
+        ns_flush_all(c);
+        if (state == 3 && !ctrl_shutdown(c))
+            kprintf("nvme%d: desligamento (CC.SHN) não terminou em %u ms\n", c->idx, c->shutdown_ms);
+    }
+    return 0;
+}
+
+static void nvme_pm_resume(int state) {
+    if (state != 3) return;
+    for (int i = 0; i < nctrls; i++) {
+        nvme_ctrl_t *c = ctrls[i];
+        if (!c) continue;
+        if (!admin_restart(c)) { kprintf("nvme%d: não voltou do S3 (CSTS %08x)\n", c->idx, rr(c, R_CSTS)); continue; }
+        sqe_t cmd = {0};
+        u32 want = (u32)(c->granted > 0 ? c->granted : 1);
+        cmd.cdw[0] = ADM_SET_FEAT;
+        cmd.cdw[10] = FEAT_NQUEUES;
+        cmd.cdw[11] = ((want - 1) << 16) | (want - 1);
+        submit(c, &c->admin, &cmd, ADMIN_TIMEOUT_MS, NULL);   /* o valor não muda entre resets; erro aqui é aviso */
+        if (c->hmb_pages && hmb_set(c, c->hmb_pages, c->hmb_desc_phys, c->hmb_n, true))
+            kprintf("nvme%d: HMB não voltou do S3; segue sem\n", c->idx);
+        /* a tabela MSI-X fica na BAR do controlador e some no D3cold; o pm.c só refaz o espaço de configuração */
+        u32 lo = 0, hi = 0, data = 0;
+        if (c->intr != NVME_INTR_POLL && c->pci &&
+            !nvme_msi_compose(smp_lapic_base(), smp_apic_id(0), smp_x2apic(), MSI_VECTOR, &lo, &hi, &data)) {
+            bool ok = c->intr == NVME_INTR_MSIX ? arm_msix(c->pci, lo, hi, data) : arm_msi(c->pci, lo, hi, data);
+            if (!ok) c->intr = NVME_INTR_POLL;
+        }
+        u32 ien = c->intr != NVME_INTR_POLL ? 1u << 1 : 0;
+        int made = 0;
+        for (int q = 0; q < c->nio; q++) {
+            if (!create_ioq(c, (u32)q, ien)) break;
+            made++;
+        }
+        if (!made) { kprintf("nvme%d: filas de E/S não voltaram do S3\n", c->idx); c->nio = 0; continue; }
+        c->nio = made;
+        nvme_flights_init(&c->flight, (int)c->qd > 1 ? (int)c->qd - 1 : 1);
+        kprintf("nvme%d: de volta do S3, %d fila(s) de E/S%s\n", c->idx, c->nio, c->hmb_pages ? ", HMB" : "");
+    }
+}
+
+static const pm_ops_t nvme_pm = { "nvme", 0, nvme_pm_suspend, nvme_pm_resume, NULL };
 
 int nvme_disk_count(void) {
     int n = 0;
