@@ -75,3 +75,22 @@ int  nvme_flight_claim(nvme_flights_t *f, u16 qid); /* índice ou -1 se a janela
 int  nvme_flight_complete(nvme_flights_t *f, u16 qid, u16 cid, u16 status, u32 dw0);
 int  nvme_flight_outstanding(const nvme_flights_t *f);
 void nvme_flight_release(nvme_flights_t *f, int idx);
+
+/* Host Memory Buffer (NVMe 1.4 §5.21.1.13, feature 0Dh): SSDs sem DRAM (o YEESTOR GMT1000 do R2544 recebe 64 MiB do
+ * Linux) guardam a tabela de mapeamento na RAM do host. Unidades: páginas de 4 KiB (CC.MPS = 0). Campos do IDENTIFY:
+ * HMPRE (bytes 272..275, preferido), HMMIN (276..279, mínimo), HMMINDS (324..327, menor bloco), HMMAXD (328..329,
+ * máximo de blocos; 0 = sem limite). */
+#define NVME_HMB_MAX_DESC 256          /* a lista de descritores (16 B cada) cabe numa página */
+typedef struct {
+    u32 total;         /* páginas a pedir (múltiplo de chunk) */
+    u32 chunk;         /* páginas por bloco contíguo */
+    u32 n;             /* blocos */
+} nvme_hmb_plan_t;
+
+/* Plano para blocos de `chunk` páginas: total = min(hmpre, teto), arredondado para blocos inteiros sem passar do
+ * teto, com no máximo HMMAXD (e NVME_HMB_MAX_DESC) blocos. 0 = ok; -1 se não há HMB (hmpre 0), se o bloco é menor
+ * que HMMINDS ou se o que cabe fica abaixo de HMMIN. */
+int nvme_hmb_plan(u32 hmpre, u32 hmmin, u32 hmminds, u32 hmmaxd, u32 teto, u32 chunk, nvme_hmb_plan_t *out);
+
+/* Descritor da lista (16 bytes): BADD (endereço do bloco, alinhado à página) e BSIZE (páginas). */
+void nvme_hmb_desc(u8 *slot16, u64 addr, u32 pages);

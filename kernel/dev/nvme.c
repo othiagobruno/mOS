@@ -3,6 +3,7 @@
  * IDENTIFY, READ/WRITE/FLUSH. DMA por PRP; SGL Data Block quando o controlador anuncia SGLS
  * e o buffer não começa em página. MSI-X, senão MSI, senão polling da fase do CQE.
  * Cada namespace ativo vira um blkdev_t gravável registrado como "nvme<c>n<ns>".
+ * SSD sem DRAM (HMPRE no IDENTIFY) recebe o Host Memory Buffer: blocos contíguos da RAM, feature 0Dh.
  */
 #include "storage.h"
 #include "nvme_xfer.h"
@@ -29,6 +30,8 @@
 #define IO_READ       0x02
 #define ADM_SET_FEAT  0x09
 #define FEAT_NQUEUES  0x07
+#define FEAT_HMB      0x0D
+#define HMB_TETO_PAGES 32768u       /* 128 MiB, o teto padrão do Linux (max_host_mem_size_mb) */
 
 #define QDEPTH       32
 #define NVME_MAX_IOQ 8
@@ -82,6 +85,8 @@ struct nvme_ctrl {
     u32 max_xfer;               /* bytes por comando (MDTS e bounce) */
     u32 dmax;                   /* bytes por comando no DMA direto (MDTS, até 1 MiB) */
     char model[41], serial[21], fw[9];
+    u32 hmb_pages, hmb_n;       /* Host Memory Buffer entregue ao controlador (0 = sem) */
+    u64 hmb_desc_phys;
     nvme_ns_t ns[MAX_NS];
     int nns;
     pci_dev_t *pci;
@@ -522,6 +527,66 @@ static bool arm_msi(pci_dev_t *pd, u32 addr, u32 addr_hi, u32 data) {
     return true;
 }
 
+/* Host Memory Buffer: o SSD sem DRAM guarda a tabela de mapeamento na RAM do host. Sem ele o controlador funciona,
+ * mas relê a tabela da NAND a cada acesso aleatório. Blocos de 4 MiB, metade a cada falta de memória contígua, até
+ * o HMMINDS; teto = min(HMPRE, 128 MiB, 1/64 da RAM). A memória fica com o controlador até o desligamento. */
+static void hmb_enable(nvme_ctrl_t *c, u32 hmpre, u32 hmmin, u32 hmminds, u32 hmmaxd) {
+    if (!hmpre) return;
+    u64 ram = pmm_total_pages();
+    u32 teto = (u32)MIN((u64)HMB_TETO_PAGES, ram / 64);
+    u64 desc_phys = 0;
+    u8 *desc = dma_alloc(4096, &desc_phys);
+    u64 *blocos = kcalloc(NVME_HMB_MAX_DESC, sizeof(u64));
+    if (!desc || !blocos) {
+        if (desc) pmm_free(desc_phys, 1);
+        kfree(blocos);
+        return;
+    }
+    u32 got = 0, chunk = 0;
+    for (chunk = 1024; chunk >= 1 && chunk >= hmminds; chunk /= 2) {
+        nvme_hmb_plan_t pl;
+        if (nvme_hmb_plan(hmpre, hmmin, hmminds, hmmaxd, teto, chunk, &pl)) continue;
+        for (got = 0; got < pl.n; got++) {
+            u64 a = pmm_alloc(chunk);
+            if (!a) break;
+            blocos[got] = a;
+        }
+        if (got && (u64)got * chunk >= hmmin) break;
+        for (u32 i = 0; i < got; i++) pmm_free(blocos[i], chunk);
+        got = 0;
+    }
+    if (!got) {
+        kprintf("nvme%d: HMB pedido (%u KiB, mínimo %u KiB) sem memória contígua; segue sem\n",
+                c->idx, hmpre * 4, hmmin * 4);
+        pmm_free(desc_phys, 1);
+        kfree(blocos);
+        return;
+    }
+    for (u32 i = 0; i < got; i++) nvme_hmb_desc(desc + 16 * i, blocos[i], chunk);
+    sqe_t cmd = {0};
+    cmd.cdw[0] = ADM_SET_FEAT;
+    cmd.cdw[10] = FEAT_HMB;
+    cmd.cdw[11] = 1;                                   /* EHM; MR = 0: memória nova, sem conteúdo anterior */
+    cmd.cdw[12] = got * chunk;                         /* HSIZE em páginas de 4 KiB (CC.MPS = 0) */
+    cmd.cdw[13] = (u32)desc_phys;
+    cmd.cdw[14] = (u32)(desc_phys >> 32);
+    cmd.cdw[15] = got;
+    int st = submit(c, &c->admin, &cmd, ADMIN_TIMEOUT_MS, NULL);
+    if (st) {
+        kprintf("nvme%d: Set Features HMB recusado (status %x); segue sem\n", c->idx, st);
+        for (u32 i = 0; i < got; i++) pmm_free(blocos[i], chunk);
+        pmm_free(desc_phys, 1);
+        kfree(blocos);
+        return;
+    }
+    c->hmb_pages = got * chunk;
+    c->hmb_n = got;
+    c->hmb_desc_phys = desc_phys;
+    kprintf("nvme%d: HMB de %u KiB (%u bloco(s) de %u KiB; preferido %u KiB, mínimo %u KiB)\n",
+            c->idx, c->hmb_pages * 4, got, chunk * 4, hmpre * 4, hmmin * 4);
+    kfree(blocos);
+}
+
 static bool setup(pci_dev_t *pd) {
     u64 base = pci_bar_addr(pd, 0);
     if (!base) return false;
@@ -570,6 +635,8 @@ static bool setup(pci_dev_t *pd) {
     if (mdts && mdts < 20 && (4096u << mdts) < c->dmax) c->dmax = 4096u << mdts;
     u32 nn = le32(c->buf + 516);
     c->sgl = (le32(c->buf + 536) & 3u) != 0;
+    u32 hmpre = le32(c->buf + 272), hmmin = le32(c->buf + 276);
+    u32 hmminds = le32(c->buf + 324), hmmaxd = (u32)(c->buf[328] | c->buf[329] << 8);
 
     /* A MSI usa o LAPIC, que o smp_init ainda não mapeou. Até lá, uma fila do BSP em polling. */
     c->intr = NVME_INTR_POLL;
@@ -589,6 +656,7 @@ static bool setup(pci_dev_t *pd) {
     if (want < 1) want = 1;
     if (want > NVME_MAX_IOQ) want = NVME_MAX_IOQ;
     c->granted = (int)want;
+    hmb_enable(c, hmpre, hmmin, hmminds, hmmaxd);
 
     u32 ien = 0;                                  /* polling até o nvme_smp_ready */
     want = 1;                                     /* o conjunto por CPU nasce depois do SMP */

@@ -296,7 +296,29 @@ static void test_dsm(void) {
     expect(ahci_dsm_pack(e, 64, &first, 5) == 0, "trim: faixa vazia");
 }
 
+static void test_hmb(void) {
+    nvme_hmb_plan_t h;
+    /* GMT1000 do R2544: o Linux deu 64 MiB (HMPRE = 16384 páginas) */
+    expect(nvme_hmb_plan(16384, 0, 0, 0, 32768, 1024, &h) == 0 && h.total == 16384 && h.n == 16 && h.chunk == 1024,
+           "hmb: 64 MiB em blocos de 4 MiB");
+    expect(nvme_hmb_plan(16384, 0, 0, 0, 2048, 1024, &h) == 0 && h.total == 2048 && h.n == 2, "hmb: teto de 8 MiB");
+    expect(nvme_hmb_plan(16384, 4096, 0, 0, 2048, 1024, &h) != 0, "hmb: teto abaixo do HMMIN");
+    expect(nvme_hmb_plan(16384, 0, 0, 4, 32768, 1024, &h) == 0 && h.n == 4 && h.total == 4096, "hmb: HMMAXD limita");
+    expect(nvme_hmb_plan(16384, 8192, 0, 4, 32768, 1024, &h) != 0, "hmb: HMMAXD x bloco abaixo do HMMIN");
+    expect(nvme_hmb_plan(16384, 0, 512, 0, 32768, 256, &h) != 0, "hmb: bloco menor que HMMINDS");
+    expect(nvme_hmb_plan(0, 0, 0, 0, 32768, 1024, &h) != 0, "hmb: controlador sem HMB");
+    expect(nvme_hmb_plan(100, 0, 0, 0, 32768, 64, &h) == 0 && h.n == 2 && h.total == 128, "hmb: arredonda para cima");
+    expect(nvme_hmb_plan(100, 0, 0, 0, 100, 64, &h) == 0 && h.n == 1 && h.total == 64, "hmb: sem passar do teto");
+    expect(nvme_hmb_plan(16384, 0, 0, 0, 1u << 20, 16, &h) == 0 && h.n == NVME_HMB_MAX_DESC, "hmb: lista numa página");
+    u8 d[16];
+    memset(d, 0xAA, sizeof d);
+    nvme_hmb_desc(d, 0x123456789000ull, 1024);
+    expect(d[0] == 0x00 && d[1] == 0x90 && d[5] == 0x12 && d[8] == 0x00 && d[9] == 0x04 && d[12] == 0 && d[15] == 0,
+           "hmb: descritor little-endian");
+}
+
 int main(void) {
+    test_hmb();
     test_prp_sgl_queue();
     test_ncq();
     test_dsm();

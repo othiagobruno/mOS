@@ -117,3 +117,26 @@ void nvme_flight_release(nvme_flights_t *f, int idx) {
     f->slot[idx].used = 0;
     f->slot[idx].done = 0;
 }
+
+int nvme_hmb_plan(u32 hmpre, u32 hmmin, u32 hmminds, u32 hmmaxd, u32 teto, u32 chunk, nvme_hmb_plan_t *out) {
+    if (!out || !hmpre || !chunk || !teto) return -1;
+    if (hmminds && chunk < hmminds) return -1;
+    u32 want = hmpre < teto ? hmpre : teto;
+    u32 maxd = hmmaxd && hmmaxd < NVME_HMB_MAX_DESC ? hmmaxd : NVME_HMB_MAX_DESC;
+    u64 n = ((u64)want + chunk - 1) / chunk;
+    if (n > maxd) n = maxd;
+    while (n && n * chunk > teto) n--;          /* o último bloco inteiro não pode passar do teto */
+    if (!n) return -1;
+    u64 total = n * chunk;
+    if (total < hmmin) return -1;
+    out->total = (u32)total;
+    out->chunk = chunk;
+    out->n = (u32)n;
+    return 0;
+}
+
+void nvme_hmb_desc(u8 *e, u64 addr, u32 pages) {
+    for (int i = 0; i < 8; i++) e[i] = (u8)(addr >> (8 * i));
+    for (int i = 0; i < 4; i++) e[8 + i] = (u8)(pages >> (8 * i));
+    for (int i = 12; i < 16; i++) e[i] = 0;
+}
