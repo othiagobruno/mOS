@@ -174,6 +174,4 @@ int backtrace(void **buffer, int size) {
     if (size <= 0) return 0;
     return backtrace_from_fp(__builtin_frame_address(0), buffer, size);
 }
-char **backtrace_symbols(void *const *buffer, int size) { (void)buffer; (void)size; return 0; }
-void backtrace_symbols_fd(void *const *buffer, int size, int fd) { (void)buffer; (void)size; (void)fd; }
 void backtrace_image_offsets(void *const *array, void *image_offsets, int size) { (void)array; (void)image_offsets; (void)size; }

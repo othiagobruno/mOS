@@ -15,9 +15,13 @@
 @property(nonatomic, retain) UIImage *image;
 @end
 @implementation UIImageView
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) _userInteraction = NO;
+    return self;
+}
 - (instancetype)initWithImage:(UIImage *)image {
     CGSize size = image ? image.size : CGSizeMake(0, 0);
-    if ((self = [super initWithFrame:CGRectMake(0, 0, size.width, size.height)]))
+    if ((self = [self initWithFrame:CGRectMake(0, 0, size.width, size.height)]))
         _image = [image retain];
     return self;
 }
@@ -48,7 +52,7 @@
 }
 @end
 K(UITextView, UIScrollView) K(UISearchTextField, UITextField)
-K(UISearchBar, UIView) K(UIToolbar, UIView) K(UIStackView, UIView)
+K(UISearchBar, UIView) K(UIToolbar, UIView)
 K(UIVisualEffectView, UIView) K(UIActivityIndicatorView, UIView) K(UIProgressView, UIView) K(UIPickerView, UIView)
 K(UIDatePicker, UIControl) K(UISlider, UIControl) K(UIStepper, UIControl)
 K(UISegmentedControl, UIControl) K(UIPageControl, UIControl) K(UIRefreshControl, UIControl) K(UIInputView, UIView)

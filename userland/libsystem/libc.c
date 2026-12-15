@@ -914,6 +914,36 @@ int cx_sock_get_nonblock(int fd) __attribute__((weak));
 typedef struct { const char *dli_fname; void *dli_fbase; const char *dli_sname; void *dli_saddr; } cx_dlinfo_t;
 int dladdr(const void *addr, cx_dlinfo_t *info);
 int snprintf(char *b, size_t n, const char *fmt, ...);
+/* execinfo: o vetor e todas as linhas pertencem ao mesmo bloco, liberado
+ * pelo chamador com um único free. Sem símbolo, usa a base da imagem. */
+enum { BT_LINE = 512 };
+static void bt_format(char *line, int i, const void *pc) {
+    cx_dlinfo_t info = {0};
+    dladdr(pc, &info);
+    const char *name = info.dli_fname ? info.dli_fname : "???";
+    const char *slash = strrchr(name, '/');
+    if (slash) name = slash + 1;
+    const void *base = info.dli_saddr ? info.dli_saddr : info.dli_fbase;
+    snprintf(line, BT_LINE, "%d   %s  %p  %s + %lu", i, name, pc,
+             info.dli_sname ? info.dli_sname : name, (unsigned long)pc - (unsigned long)base);
+}
+char **backtrace_symbols(void *const *buffer, int size) {
+    if (!buffer || size <= 0) return 0;
+    char **lines = malloc((size_t)size * (sizeof(char *) + BT_LINE));
+    if (!lines) return 0;
+    for (int i = 0; i < size; i++) {
+        lines[i] = (char *)(lines + size) + (size_t)i * BT_LINE;
+        bt_format(lines[i], i, buffer[i]);
+    }
+    return lines;
+}
+void backtrace_symbols_fd(void *const *buffer, int size, int fd) {
+    char line[BT_LINE];
+    for (int i = 0; buffer && i < size; i++) {
+        bt_format(line, i, buffer[i]);
+        cx_fdprintf(fd, "%s\n", line);
+    }
+}
 /* cadeia de frames (rbp) para o stderr, como imagem+deslocamento e o símbolo exportado mais próximo, quando há:
  * o abort e o diagnóstico do Mojo usam, e o log da morte do processo só tem endereços absolutos */
 void cx_pilha_stderr(const char *rotulo) {
