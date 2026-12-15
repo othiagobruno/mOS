@@ -861,7 +861,41 @@ static id d_with_objs_and_keys(id cls, SEL c, id first, ...) {
     return cx_autorelease(d);
 }
 static id d_with_dict(id cls, SEL c, id o) { id d = d_dict(cls, c); nsdict_t *s = (nsdict_t *)o; for (u64 i = 0; o && i < s->n; i++) d_set(d, s->vals[i], s->keys[i]); return d; }
-static id d_get(id self, SEL c, id k) { (void)c; nsdict_t *d = (nsdict_t *)self; for (u64 i = 0; i < d->n; i++) if (obj_eq(d->keys[i], k)) return d->vals[i]; return 0; }
+static int diag_ptr_ok(u64 p) { return p && !(p & 7) && p >= 0x400000000000ull && p < 0x440000000000ull; }
+static void diag_dict_bad(id self, u64 i, id key, id k) {
+    nsdict_t *d = (nsdict_t *)self;
+    const char *clsn = "?";
+    cx_rw_t *_rw = ((id)self)->isa ? (cx_rw_t *)((id)self)->isa->vtable : 0;
+    if (_rw && _rw->magic == RW_MAGIC) clsn = _rw->name;
+    const char *ks = "?";
+    if (k && cx_is_str(k)) ks = cx_cstr(k);
+    cx_fdprintf(2, "diag[dict]: self=%p cls=%s n=%llu cap=%llu keys=%p i=%llu key=%p k=%p kstr=%s\n",
+                (void *)self, clsn, (unsigned long long)d->n, (unsigned long long)d->cap, (void *)d->keys,
+                (unsigned long long)i, (void *)key, (void *)k, ks);
+    for (u64 j = 0; j < d->n && j < 64; j++) {
+        id p = d->keys[j];
+        u64 isa = 0, hm = 0;
+        if (diag_ptr_ok((u64)p)) { isa = *(u64 *)p; hm = *(u64 *)((char *)p - 16); }
+        cx_fdprintf(2, "diag[dict]:   [%llu] key=%p isa=%lx hdr=%lx\n", (unsigned long long)j, (void *)p,
+                    (unsigned long)isa, (unsigned long)hm);
+    }
+}
+static id d_get(id self, SEL c, id k) {
+    (void)c;
+    nsdict_t *d = (nsdict_t *)self;
+    for (u64 i = 0; i < d->n; i++) {
+        id a = d->keys[i];
+        if (a) {
+            u64 isa = 0;
+            int ok = diag_ptr_ok((u64)a);
+            if (ok) { isa = *(u64 *)a; ok = diag_ptr_ok(isa); }
+            if (!ok) { diag_dict_bad(self, i, a, k); return 0; }
+            (void)isa;
+        }
+        if (obj_eq(a, k)) return d->vals[i];
+    }
+    return 0;
+}
 static u64 d_count(id self, SEL c) { (void)c; return ((nsdict_t *)self)->n; }
 static id d_keys(id self, SEL c) { nsdict_t *d = (nsdict_t *)self; return a_with_objs_count((id)&NSArray_c, c, d->keys, d->n); }
 static id d_vals(id self, SEL c) { nsdict_t *d = (nsdict_t *)self; return a_with_objs_count((id)&NSArray_c, c, d->vals, d->n); }
