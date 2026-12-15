@@ -2464,8 +2464,36 @@ static void tagger_enum(id s, SEL c, rng_t range, u64 opt, id scheme, void *bloc
 }
 static id tagger_init(id s, SEL c, id str) { (void)c; BOX(s)->a = retain(str); return s; }
 
+static id xml_parser_error(id s, SEL c) { (void)c; return BOX(s)->c; }
+static BOOL xml_invalid(id s) {
+    rel(BOX(s)->c);
+    BOX(s)->c = make_err("NSXMLParserErrorDomain", 5, "Elemento XML incompleto");
+    return NO;
+}
+static id xml_attributes(const char *p, const char *end) {
+    id attrs = mutdict();
+    while (p < end) {
+        while (p < end && *p <= ' ') p++;
+        if (p == end || *p == '/') break;
+        const char *key = p;
+        while (p < end && *p > ' ' && *p != '=') p++;
+        long len = p - key;
+        while (p < end && *p <= ' ') p++;
+        if (!len || p == end || *p++ != '=') break;
+        while (p < end && *p <= ' ') p++;
+        if (p == end || (*p != 39 && *p != '"')) break;
+        char quote = *p++;
+        const char *value = p;
+        while (p < end && *p != quote) p++;
+        if (p == end) break;
+        dset(attrs, copystr(key, len), copystr(value, p - value));
+        p++;
+    }
+    return attrs;
+}
 static BOOL xml_parse(id s, SEL c) {
     (void)c;
+    if (!BOX(s)->a) return xml_invalid(s);
     const char *p = cs(BOX(s)->a);
     id del = BOX(s)->b;
     if (del && MSG(BOOL, del, "respondsToSelector:", sel_registerName("parserDidStartDocument:"))) MSG(void, del, "parserDidStartDocument:", s);
@@ -2477,6 +2505,7 @@ static BOOL xml_parse(id s, SEL c) {
             MSG(void, del, "parser:foundCharacters:", s, t);
             rel(t);
         }
+        if (!strchr(lt, '>')) return xml_invalid(s);
         if (lt[1] == '/') {
             const char *gt = strchr(lt, '>');
             char name[64]; u64 n = gt ? (u64)(gt - lt - 2) : 0; if (n > 63) n = 63;
@@ -2489,9 +2518,13 @@ static BOOL xml_parse(id s, SEL c) {
             const char *gt = strchr(lt, '>');
             char name[64]; u64 n = 0;
             const char *q = lt + 1;
-            while (q < gt && *q != ' ' && *q != '/' && n < 63) name[n++] = *q++;
+            while (q < gt && *q > ' ' && *q != '/' && n < 63) name[n++] = *q++;
             name[n] = 0;
-            if (del) MSG(void, del, "parser:didStartElement:namespaceURI:qualifiedName:attributes:", s, ns(name), 0, ns(name), mutdict());
+            if (del) {
+                id attrs = xml_attributes(q, gt), tag = ns(name);
+                MSG(void, del, "parser:didStartElement:namespaceURI:qualifiedName:attributes:", s, tag, 0, tag, attrs);
+                rel(attrs); rel(tag);
+            }
             int empty = gt && gt > lt && gt[-1] == '/';
             if (empty && del) MSG(void, del, "parser:didEndElement:namespaceURI:qualifiedName:", s, ns(name), 0, ns(name));
             p = gt ? gt + 1 : lt + 1;
@@ -2500,7 +2533,16 @@ static BOOL xml_parse(id s, SEL c) {
     if (del && MSG(BOOL, del, "respondsToSelector:", sel_registerName("parserDidEndDocument:"))) MSG(void, del, "parserDidEndDocument:", s);
     return YES;
 }
-static id xml_init_str(id s, SEL c, id str) { (void)c; BOX(s)->a = retain(str); return s; }
+static id xml_init_str(id s, SEL c, id input) {
+    (void)c;
+    if (cx_is_str(input)) BOX(s)->a = retain(input);
+    else {
+        id data = input && MSG(BOOL, input, "isKindOfClass:", (id)cx_class_named("NSURL"))
+            ? MSG(id, (id)&NSData_c, "dataWithContentsOfURL:", input) : input;
+        BOX(s)->a = data ? MSG(id, MSG0(id, (id)&NSString_c, "alloc"), "initWithData:encoding:", data, (u64)4) : 0;
+    }
+    return s;
+}
 static void xml_set_del(id s, SEL c, id d) { (void)c; rel(BOX(s)->b); BOX(s)->b = retain(d); }
 static id xml_del(id s, SEL c) { (void)c; return BOX(s)->b; }
 
@@ -2896,7 +2938,7 @@ void cx_foundation_more_init(void) {
     M(NSLinguisticTagger, "enumerateTagsInRange:scheme:options:usingBlock:", tagger_enum);
 
     DEF(&NSXMLParser_c, &NSXMLParser_m, "NSXMLParser", ob, BEX);
-    CM(NSXMLParser, "alloc", lock_alloc);
+    CM(NSXMLParser, "alloc", lock_alloc); M(NSXMLParser, "parserError", xml_parser_error); M(NSXMLParser, "dealloc", box_dealloc);
     M(NSXMLParser, "initWithData:", xml_init_str); M(NSXMLParser, "initWithContentsOfURL:", xml_init_str);
     M(NSXMLParser, "setDelegate:", xml_set_del); M(NSXMLParser, "delegate", xml_del); M(NSXMLParser, "parse", xml_parse);
     { extern void cx_xmldom_init(void); cx_xmldom_init(); }   /* NSXMLDocument/NSXMLElement/NSXMLNode: xmldom.c */
