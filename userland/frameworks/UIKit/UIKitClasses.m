@@ -65,7 +65,7 @@ K(UIListContentView, UIView)
 K(UITableViewController, UIViewController)
 K(UICollectionViewController, UIViewController)
 K(UISearchController, UIViewController) K(UIPageViewController, UIViewController)
-K(UIActivityViewController, UIViewController) K(UIDocumentPickerViewController, UIViewController)
+K(UIActivityViewController, UIViewController)
 K(UIImagePickerController, UINavigationController)
 
 /* ---- gestos */

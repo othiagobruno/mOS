@@ -5,6 +5,7 @@
  * Imprime "catalyst: N/N ok" quando a cena fica ativa; o laço do NSApplication segue até o watchdog do harness. */
 #import "../frameworks/UIKit/UIKitMOS.h"
 #include <stdio.h>
+#include <objc/runtime.h>
 #include <math.h>
 #include <stdlib.h>
 
@@ -50,6 +51,36 @@ static int tvComecou, tvMudou, tvTerminou;
 - (BOOL)isFirstResponder;
 - (BOOL)resignFirstResponder;
 @end
+/* delegate do UIDocumentPickerViewController */
+static int docCancelou;
+static NSArray *docURLs;
+@interface DocDelegado : NSObject
+@end
+@implementation DocDelegado
+- (void)documentPicker:(id)p didPickDocumentsAtURLs:(NSArray *)u { (void)p; docURLs = u; }
+- (void)documentPickerWasCancelled:(id)p { (void)p; docCancelou++; }
+@end
+@interface NSObject (MOSTesteDocPicker)
+- (instancetype)initWithDocumentTypes:(NSArray *)t inMode:(NSInteger)m;
+- (instancetype)initForExportingURLs:(NSArray *)u asCopy:(BOOL)c;
+- (void)setAllowsMultipleSelection:(BOOL)m;
+- (BOOL)allowsMultipleSelection;
+- (id)_mosPreparePanel;
+- (void)_mosFinish:(NSInteger)r urls:(NSArray *)u;
+- (BOOL)canChooseFiles;
+- (BOOL)canChooseDirectories;
+- (NSArray *)allowedFileTypes;
++ (id)fileURLWithPath:(NSString *)p;
++ (id)fileURLWithPath:(NSString *)p isDirectory:(BOOL)d;
+- (NSString *)path;
++ (id)defaultManager;
+- (BOOL)fileExistsAtPath:(NSString *)p;
+- (BOOL)removeItemAtPath:(NSString *)p error:(id *)e;
+- (BOOL)createDirectoryAtPath:(NSString *)p withIntermediateDirectories:(BOOL)i attributes:(id)a error:(id *)e;
+- (BOOL)writeToFile:(NSString *)p atomically:(BOOL)a encoding:(NSUInteger)e error:(id *)err;
+@end
+extern NSString *NSTemporaryDirectory(void);
+static void nada_present(id self, SEL _c, id host) { (void)self; (void)_c; (void)host; }
 /* delegate do popover: conta o fim e pode recusar o toque de fora */
 static int popFechou, popPreparou;
 static BOOL popRecusa;
@@ -589,6 +620,43 @@ static Alvo *alvo;
     [texto resignFirstResponder];
     CHECK(![texto isFirstResponder] && tvTerminou == 1 && w->_firstResponder == nil, "resignFirstResponder termina a edição");
     [texto removeFromSuperview];
+    /* UIDocumentPickerViewController: o painel de arquivos do Mac e a resposta ao delegate */
+    Class DP = NSClassFromString(@"UIDocumentPickerViewController");
+    id dp = [[DP alloc] initWithDocumentTypes:@[@"public.plain-text"] inMode:1];
+    DocDelegado *dd = [[DocDelegado alloc] init];
+    [dp setDelegate:dd];
+    [dp setAllowsMultipleSelection:YES];
+    id painel = [dp _mosPreparePanel];
+    CHECK(painel && [painel canChooseFiles] && ![painel canChooseDirectories] && [painel allowsMultipleSelection]
+          && [[painel allowedFileTypes] containsObject:@"public.plain-text"], "seletor de documentos monta o NSOpenPanel (tipos, múltipla)");
+    Class Teste = objc_allocateClassPair(DP, "PickerSemPainel", 0);
+    class_addMethod(Teste, @selector(_mosPresentFrom:), (IMP)nada_present, "v@:@");
+    objc_registerClassPair(Teste);
+    id dp2 = [[Teste alloc] initWithDocumentTypes:@[@"public.data"] inMode:1];
+    [dp2 setDelegate:dd];
+    [tela presentViewController:dp2 animated:YES completion:nil];
+    CHECK([tela presentedViewController] == dp2 && [dp2 presentingViewController] == tela, "seletor de documentos entra na pilha de apresentação");
+    id u1 = [NSClassFromString(@"NSURL") fileURLWithPath:@"/tmp/a.txt"];
+    [dp2 _mosFinish:1 urls:@[u1]];
+    CHECK(docURLs.count == 1 && [docURLs objectAtIndex:0] == u1 && [tela presentedViewController] == nil,
+          "escolha entrega as URLs (modo Open, sem cópia) e sai da pilha");
+    [dp _mosFinish:0 urls:nil];
+    CHECK(docCancelou == 1, "cancelar chama documentPickerWasCancelled:");
+    id fm = [NSClassFromString(@"NSFileManager") defaultManager];
+    NSString *tmp = NSTemporaryDirectory();
+    NSString *orig = [tmp stringByAppendingPathComponent:@"mos-doc-orig.txt"];
+    NSString *destDir = [tmp stringByAppendingPathComponent:@"mos-doc-destino"];
+    [fm createDirectoryAtPath:destDir withIntermediateDirectories:YES attributes:nil error:NULL];
+    [fm removeItemAtPath:[destDir stringByAppendingPathComponent:@"mos-doc-orig.txt"] error:NULL];   /* rodada anterior */
+    BOOL escreveu = [@"conteúdo" writeToFile:orig atomically:NO encoding:4 error:NULL];
+    id ex = [[DP alloc] initForExportingURLs:@[[NSClassFromString(@"NSURL") fileURLWithPath:orig]] asCopy:YES];
+    [ex setDelegate:dd];
+    docURLs = nil;
+    [ex _mosFinish:1 urls:@[[NSClassFromString(@"NSURL") fileURLWithPath:destDir isDirectory:YES]]];
+    NSString *copia = [destDir stringByAppendingPathComponent:@"mos-doc-orig.txt"];
+    CHECK(escreveu && docURLs.count == 1 && [fm fileExistsAtPath:copia] && [fm fileExistsAtPath:orig],
+          "exportar com cópia grava na pasta escolhida e mantém o original (escreveu %d, urls %lu, cópia %d, original %d)",
+          escreveu, (unsigned long)docURLs.count, [fm fileExistsAtPath:copia], [fm fileExistsAtPath:orig]);
     printf("catalyst: %d/%d ok\n", ok, total);
     fflush(stdout);
 }

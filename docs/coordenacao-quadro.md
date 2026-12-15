@@ -56,4 +56,5 @@ O `scratchpad/hzwt` era do navegador, e o `horizonte.c` dele já está na main.
 
 Trabalho achado que não é da sua frente: descreva aqui em uma linha, e a coordenadora distribui.
 
+- (Tomás, 15 dez.) libSystem: `-[NSString writeToFile:atomically:]` (o antigo, sem encoding) não existe; no macOS grava com a codificação padrão. Medido no `tools/test-catalyst.sh` (devolve NO). Frente C/Foundation (Lara).
 - 

@@ -210,3 +210,19 @@ Apps Catalyst (o WhatsApp para Mac é um) ligam o UIKit pelo caminho do Catalyst
   (0,55 do corpo por caractere). Fora: texto com atributos (o `attributedText` vira texto simples), seleção desenhada,
   clique posicionando o cursor, `textStorage`/`layoutManager` (nil).
 - Medido no host (machotest): **catalyst 73/73** (6 casos novos).
+
+## UIDocumentPickerViewController (15 dez. 2026)
+
+- `UIKitDocumentPicker.m` (novo; a classe saiu da lista vazia do `UIKitClasses.m`). Como no Catalyst, apresentar o
+  seletor abre o painel de arquivos do Mac: o `presentViewController:` chama `-_mosPresentFrom:`, que monta um
+  `NSOpenPanel` do libSystem (`appkit_panel.c`) e o abre com `beginWithCompletionHandler:`; nada entra na janela UIKit.
+- Abrir: `initForOpeningContentTypes:(asCopy:)` (UTType → `allowedContentTypes`) e `initWithDocumentTypes:inMode:`
+  (UTI → `allowedFileTypes`), `allowsMultipleSelection`, `directoryURL`. Com `asCopy`/modo Import, cada arquivo é
+  copiado para uma pasta nova no `NSTemporaryDirectory()`.
+- Exportar/mover: `initForExportingURLs:(asCopy:)`, `initWithURL(s):inMode:`; o painel escolhe a pasta (só pastas,
+  "Nova pasta" ligada) e os arquivos são copiados ou movidos para lá.
+- Delegate: `documentPicker:didPickDocumentsAtURLs:` (ou o antigo `didPickDocumentAtURL:`, um por URL) e
+  `documentPickerWasCancelled:`; o seletor sai da pilha de apresentação antes do delegate.
+- Medido no host (machotest): **catalyst 78/78** (5 casos: painel configurado, pilha de apresentação, escolha,
+  cancelar, exportar com cópia em disco). O painel aberto de verdade (clique no OK) não foi exercitado: no machotest
+  ele só roda no laço depois do placar. Não medido na VM.

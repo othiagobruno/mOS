@@ -48,6 +48,7 @@ static BOOL mos_rect_empty(CGRect r) { return r.size.width <= 0 || r.size.height
 - (void)presentationControllerDidDismiss:(id)p;
 - (void)popoverPresentationControllerDidDismissPopover:(id)p;
 - (void)_mosDismissFromOutside;
+- (void)_mosPresentFrom:(id)host;
 - (id)customView;
 @end
 /* UIModalPresentationPopover. Como no UIKit, o controlador só existe quando o estilo é popover. */
@@ -147,6 +148,12 @@ static BOOL mos_rect_empty(CGRect r) { return r.size.width <= 0 || r.size.height
     UIWindow *w = [host _mosPresentationWindow];
     objc_setAssociatedObject(host, &k_presented, vc, OBJC_ASSOCIATION_RETAIN);
     objc_setAssociatedObject(vc, &k_presenting, host, OBJC_ASSOCIATION_ASSIGN);
+    /* controladores que o Catalyst mostra numa janela do AppKit (UIDocumentPickerViewController → NSOpenPanel) */
+    if ([vc respondsToSelector:@selector(_mosPresentFrom:)]) {
+        [vc _mosPresentFrom:host];
+        if (c) c();
+        return;
+    }
     NSInteger st = [vc modalPresentationStyle];
     UIPopoverPresentationController *pop = st == 7 ? [vc popoverPresentationController] : nil;
     if (pop) {
@@ -191,6 +198,14 @@ static BOOL mos_rect_empty(CGRect r) { return r.size.width <= 0 || r.size.height
     objc_setAssociatedObject(host, &k_presented, nil, OBJC_ASSOCIATION_RETAIN);
     [w setNeedsDisplay];
     if (c) c();
+}
+/* tira da pilha de apresentação sem mexer em views (o seletor de documentos não tem view na janela) */
+- (void)_mosDetachPresentation {
+    UIViewController *host = [self presentingViewController];
+    if (!host) return;
+    [[self retain] autorelease];
+    objc_setAssociatedObject(self, &k_presenting, nil, OBJC_ASSOCIATION_ASSIGN);
+    objc_setAssociatedObject(host, &k_presented, nil, OBJC_ASSOCIATION_RETAIN);
 }
 - (void)showViewController:(UIViewController *)vc sender:(id)s {
     (void)s;
