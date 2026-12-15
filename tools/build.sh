@@ -943,6 +943,11 @@ echo "==> libswift"
 if [ "${MOS_SWIFT_FETCH:-}" = 1 ] || { [ -z "${MOS_SWIFT_FETCH:-}" ] && [ -z "${CI:-}" ]; }; then
     bash "$MOS_TOOLS/fetch-swift-toolchain.sh" || echo "aviso: toolchain Swift 6.4.2 não baixou; as libswift* continuam stub" >&2
 fi
+# Linux: o clang do swift-frontend achava o /usr/include da glibc (tgmath.h) e o módulo Darwin não compilava; o
+# wrapper põe -Xcc -nostdlibinc em cada -frontend (tools/swift-fe-linux.sh). Os scripts Swift leem o SWIFTC.
+if [ "$(uname -s)" != Darwin ] && [ -z "${SWIFTC:-}" ] && [ -x "$ROOT/.tools/swift-6.4.2/usr/bin/swift-frontend" ]; then
+    SWIFTC=$(bash "$MOS_TOOLS/swift-fe-linux.sh" "$ROOT/.tools/swift-6.4.2/usr/bin/swift-frontend" "$OUT/swift-fe") && export SWIFTC
+fi
 if [ -f "$MOS_TOOLS/build-libswift-real.sh" ]; then
     MOS_ZIG="$ZIG" bash "$MOS_TOOLS/build-libswift-real.sh" || echo "aviso: build-libswift-real.sh falhou; o que faltar continua stub" >&2
 fi

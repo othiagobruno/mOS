@@ -622,10 +622,14 @@ echo "==> dylibs"
 for m in _DarwinFoundation1 _DarwinFoundation2 _DarwinFoundation3; do
     link_one "libswift$m" "$out/$m.o"
 done
+# o linker do zig não aceita -reexport_library (no macOS o zig_link caía no clang do Xcode; no Linux falhava): liga
+# as três como dependência comum e o tools/macho-reexport.py troca o LC_LOAD_DYLIB por LC_REEXPORT_DYLIB
 link_one libswiftDarwin "$out/Darwin.o" "$out/_Builtin_float.o" \
-    -Wl,-reexport_library,"$dest/libswift_DarwinFoundation1.dylib" \
-    -Wl,-reexport_library,"$dest/libswift_DarwinFoundation2.dylib" \
-    -Wl,-reexport_library,"$dest/libswift_DarwinFoundation3.dylib"
+    "$dest/libswift_DarwinFoundation1.dylib" "$dest/libswift_DarwinFoundation2.dylib" \
+    "$dest/libswift_DarwinFoundation3.dylib"
+for m in 1 2 3; do
+    python3 "$root/tools/macho-reexport.py" "$dest/libswiftDarwin.dylib" "/usr/lib/swift/libswift_DarwinFoundation$m.dylib"
+done
 link_one libswiftObjectiveC "$out/ObjectiveC.o"
 link_one libswiftCoreGraphics "$out/CoreGraphics.o"
 # no SDK o CGFloat ($s12CoreGraphics7CGFloatV...) é do libswiftCoreFoundation; aqui ele sai do overlay CoreGraphics.
