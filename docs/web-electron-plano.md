@@ -157,6 +157,17 @@ Cada item fecha com teste de host (`tools/web_host.sh`) ou, quando depende da VM
    **Falta:** SameSite e bloqueio de cookies de terceiros não são aplicados (o cliente HTTP não sabe o site de nível
    superior); o `WKHTTPCookieStore` do WebKit.framework (sobre o `NSHTTPCookieStorage`) ainda não enxerga este pote;
    nada disso rodou na VM.
+6m. ✅ **WebSocket** (15 dez.; `kernel/web/web_net.c` + `web_net.js`, transporte `kernel/net/nstream.c`): cliente da
+   RFC 6455 com a API do WHATWG. Handshake com `Sec-WebSocket-Key`/`Accept` (SHA-1), `Origin`, subprotocolos e o
+   `Cookie` do pote do sistema (o `Set-Cookie` da resposta 101 é guardado); `ws:` recusado em página https; quadros
+   mascarados, texto em UTF-8 estrito, binário como Blob ou ArrayBuffer, fragmentação, ping/pong, close com código e
+   motivo (1000 e 3000–4999), `bufferedAmount`, "falhar a conexão" com error + close 1006. O fluxo TCP/TLS é do kernel
+   (DNS → TCP → TLS com ALPN http/1.1); o tick da página bombeia as conexões e a página que fecha fecha as suas.
+   Teste: `tools/web_host_ws.c` (servidor RFC 6455 falso no próprio teste: eco, falhas de handshake, quadro mascarado
+   do servidor, UTF-8 inválido, queda, entrega em pedaços de 3 bytes, cookies), web_host 920/920 no host Linux.
+   **Falta:** WebSocket em Workers, `permessage-deflate`, proxy; não rodou na VM nem contra servidor de verdade.
+   Com `XCFLAGS=-fsanitize=address,undefined`, 79 casos antigos da bateria caem no limite de aninhamento do parser
+   (a pilha do ASan é maior); nenhum erro de memória apareceu.
 7. **WebGL 1/2** sobre o OpenGL do mOS (frente do Otavio) com reserva por software.
 8. **`<video>`/`<audio>`**: o motor publica o elemento; o `WebKit.framework` decodifica com AVFoundation/
    VideoToolbox (frente da Isabela) e devolve quadros e relógio ao motor; controles nativos desenhados pela vista.
@@ -226,6 +237,7 @@ Cada item fecha com teste de host (`tools/web_host.sh`) ou, quando depende da VM
 
 ## Diário
 
+- 15 dez. (Íris, Linux): WebSocket (RFC 6455) com transporte TCP/TLS do kernel; `web_host` 920/920.
 - 15 dez. (Íris, Linux): pote de cookies HTTP do sistema; `cookies_host` 101/101, `http_keepalive` 49/49, `web_host` 866/866.
 
 - 13 dez.: lacunas do corpus da frente zeradas no `nm` (WebKit, SafariServices, JSC, `libswiftWebKit`); `jsc_host` 54/54 (também ASan+UBSan).

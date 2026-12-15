@@ -6492,6 +6492,7 @@ void js_dom_init(jsrealm *r) {
     js_obs_init(r);     /* MutationObserver, ResizeObserver, IntersectionObserver */
     js_worker_init(r);  /* Worker, BroadcastChannel */
     js_stream_init(r);  /* ReadableStream e companhia (carregados na primeira vez) */
+    js_net_init(r);     /* WebSocket (carregado na primeira vez) */
     js_cssom_init(r);   /* CSSOM (carregado na primeira vez) */
     jsobj *dpp = js_newobj(op);
     js_defnative(dpp, "parseFromString", domparser_parse, 2, 0);
@@ -6802,6 +6803,7 @@ void js_page_free(js_page_t *p) {
     for (int i = 0; i < p->nnets; i++) { if (p->nets[i].req) http_free(p->nets[i].req); kfree(p->nets[i].body); }
     kfree(p->nets);
     web_fetch_drop(p);
+    web_net_drop(p);
     web_worker_drop(p);
     web_bc_realm_gone(p->realm);
     for (int i = 0; i < p->nxdocs; i++) doc_free(p->xdocs[i]);
@@ -6837,6 +6839,7 @@ bool js_page_tick(js_page_t *p) {
     if (p->scroll_ev && p->doc && p->doc->root) { p->scroll_ev = false; fire_simple(p, p->doc->root, "scroll", true); }
     if (p->nnets) pump_nets(p);
     web_fetch_pump(p);
+    web_net_pump(p);      /* WebSocket */
     web_worker_pump(p);   /* workers desta página e as mensagens deles */
     js_run_jobs();
     web_obs_tick(p);   /* ResizeObserver e IntersectionObserver, depois do layout */
@@ -6852,7 +6855,7 @@ bool js_page_tick(js_page_t *p) {
 
 int js_page_next_ms(js_page_t *p) {
     if (!p) return -1;
-    if (p->spos < p->nscripts || p->mpos < p->nscripts || p->nnets || web_fetch_pending(p) || web_worker_busy(p)) return 10;
+    if (p->spos < p->nscripts || p->mpos < p->nscripts || p->nnets || web_fetch_pending(p) || web_net_pending(p) || web_worker_busy(p)) return 10;
     u64 now = timer_ticks();
     int best = -1;
     for (int i = 0; i < p->ntimers; i++) {

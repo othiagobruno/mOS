@@ -689,6 +689,11 @@ jsv    js_structured_clone(jsv v);
 void   js_obs_init(jsrealm *r);
 /* Web Workers e BroadcastChannel (web_worker.c) */
 void   js_worker_init(jsrealm *r);
+/* WebSocket (web_net.c + web_net.js) */
+void   js_net_init(jsrealm *r);
+void   web_net_pump(struct js_page *p);
+bool   web_net_pending(struct js_page *p);
+void   web_net_drop(struct js_page *p);
 /* Streams (web_stream.c + web_stream.js) */
 void   js_stream_init(jsrealm *r);
 void   js_dom2_after_dispatch(jsv target, struct node *n, jsstr *type, jsobj *ev);   /* web_dom2.c: ativação de popovertarget */
