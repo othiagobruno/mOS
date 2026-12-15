@@ -3,7 +3,7 @@
 # /System/Library/Frameworks/<Nome>.framework/Versions/A/<Nome> (ou o caminho do arquivo install-path)
 # dentro de <destino>, a mesma árvore que o machocheck --disco e o machotest leem.
 # Overlays *.swift (CoreData, CryptoKit) usam o swift-frontend 6.4.2 (SWIFTC ou .tools/swift-6.4.2) e o
-# runtime de tools/build-libswift-real.sh (Swift.swiftmodule, overlays e /tmp/mos-swift-resdir); sem eles o
+# runtime de tools/build-libswift-real.sh (Swift.swiftmodule, overlays e objc/tmp/resdir); sem eles o
 # framework sai só com a parte ObjC/C, e o aviso diz isso.
 #   tools/build-frameworks-objc.sh [destino] [Nome,...]     destino padrão: build/swift/objc/dylib
 # MOS_ARCH=arm64: a fatia arm64 (processo arm64 do tradutor, docs/runtime-arm64-plano.md) em build/swift/objc-arm64/dylib,
@@ -22,7 +22,7 @@ ZIG=${MOS_ZIG:-$(command -v zig || true)}
 if [ -z "$ZIG" ] || [ ! -x "$ZIG" ]; then echo "build-frameworks-objc: falta zig (MOS_ZIG ou PATH)" >&2; exit 1; fi
 TARGET=${MOS_ZIG_TARGET:-$ZT}
 FE=${SWIFTC:-$ROOT/.tools/swift-6.4.2/usr/bin/swift-frontend}
-RES=/tmp/mos-swift-resdir
+RES="$OBJC/tmp/resdir"
 TMP=$(mktemp -d)
 trap 'rm -rf "$TMP"' EXIT
 fails=0

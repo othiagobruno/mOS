@@ -29,19 +29,14 @@ esac
 out="$objc/overlays"
 inc="$objc/sdk/include"
 sdk="$root/userland/sdk/swift-objc"
-res=/tmp/mos-swift-resdir
+res="$objc/tmp/resdir"
 if [ -z "$zig" ] || [ -z "$fe" ] || [ ! -x "$fe" ]; then
     echo "build-swift-uikit-objc: falta zig ou swift-frontend 6.4.2" >&2; exit 1
 fi
 if [ ! -e "$out/Foundation.swiftmodule" ]; then
     echo "build-swift-uikit-objc: falta o Foundation (tools/build-swift-foundation-objc.sh)" >&2; exit 1
 fi
-if [ ! -d "$res/shims" ]; then
-    tc=$(cd "$(dirname "$fe")/../lib/swift" && pwd)
-    mkdir -p "$res/shims"
-    [ -d "$tc/clang" ] && ln -sfn "$tc/clang" "$res/clang"
-    find "$tc/shims" -maxdepth 1 -type f ! -name 'module.modulemap' -exec cp {} "$res/shims/" \;
-fi
+[ -d "$res/shims" ] || { echo "Faltam os recursos em $res. Rode tools/build-libswift-real.sh para esta arquitetura." >&2; exit 1; }
 # o módulo clang UIKit vai junto dos outros cabeçalhos da variante
 mkdir -p "$inc" "$out/uikit"
 cp -f "$sdk/sdk/module.modulemap" "$inc/module.modulemap"

@@ -68,7 +68,7 @@ def _where_ordenado(txt):
 
 def main():
     binario = sys.argv[1]
-    sdk = sys.argv[2] if len(sys.argv) > 2 else subprocess.check_output(['xcrun', '--show-sdk-path'], text=True).strip()
+    sdk = sys.argv[2] if len(sys.argv) > 2 else subprocess.check_output(['xcrun', '--sdk', 'macosx', '--show-sdk-path'], text=True).strip()
     sdk_nomes = set()
     for fw in ('SwiftUI', 'SwiftUICore'):
         sdk_nomes |= tbd('%s/System/Library/Frameworks/%s.framework/Versions/A/%s.tbd' % (sdk, fw, fw))

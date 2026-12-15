@@ -9,7 +9,8 @@ case "${1:-}" in
     *) echo "uso: $0 mac|rolagem|compat" >&2; exit 2 ;;
 esac
 root=$(cd "$(dirname "$0")/.." && pwd)
-fe=$(xcrun --find swift-frontend)
+unset SDKROOT
+fe=${SWIFTC:-$(xcrun --sdk macosx --find swift-frontend)}
 arch=${MOS_ARCH:-x86_64}
 case "$arch" in
     x86_64) sufixo= ;;
@@ -54,7 +55,7 @@ for b in libswiftCore libswift_Concurrency libswiftCoreFoundation libswiftCoreGr
          libswiftDispatch libswiftFoundation libswift_StringProcessing libswiftObservation; do
     [ -f "$sw/$b.dylib" ] && libs+=("$sw/$b.dylib")
 done
-xcrun clang -target "$arch-apple-macos14" -o "$t/$app" "$t/$app.o" "${libs[@]}" -Wl,-undefined,dynamic_lookup >> "$t/compilacao.txt" 2>&1 \
+xcrun --sdk macosx clang -target "$arch-apple-macos14" -o "$t/$app" "$t/$app.o" "${libs[@]}" -Wl,-undefined,dynamic_lookup >> "$t/compilacao.txt" 2>&1 \
   || { tail -20 "$t/compilacao.txt" >&2; exit 1; }
 A=$t/$app.app/Contents
 mkdir -p "$A/MacOS"

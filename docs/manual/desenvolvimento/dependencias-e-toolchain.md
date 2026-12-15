@@ -44,11 +44,11 @@ Onde obter o zig:
 
 ## Swift 6.4.2
 
-O runtime Swift real (`libswiftCore` e companhia), o Combine, o Foundation Swift e o SwiftUI só saem com o Swift 6.4.2. Sem ele, as `libswift*` da imagem são stubs (marcador `STUB mOS libswift`) e o build continua.
+O runtime Swift real (`libswiftCore` e companhia), o Combine, o Foundation Swift e o SwiftUI usam o fonte 6.4.2. Sem as dependências, as `libswift*` da imagem são stubs (marcador `STUB mOS libswift`) e o build continua.
 
 | Host | De onde vem o `swift-frontend` |
 |---|---|
-| macOS | o do Xcode, se `xcrun --find swift-frontend` responder `Swift version 6.4.2`. O `build-mac.sh` exporta `SWIFTC` nesse caso |
+| macOS | o do Xcode, se `xcrun --sdk macosx swift-frontend -version` indicar 6.4.x. O `build-mac.sh` exporta `SWIFTC` nesse caso |
 | Linux | `.tools/swift-6.4.2`: o toolchain oficial `swift-6.4.2-RELEASE` para Ubuntu 24.04, baixado por [tools/fetch-swift-toolchain.sh](../../../tools/fetch-swift-toolchain.sh) |
 | Windows | `.tools\swift\...`: o `build.ps1` só compila o CryptoKit se achar o toolchain lá |
 
@@ -56,7 +56,7 @@ O fonte (`.tools/swift-src`, tag `swift-6.4.2-RELEASE` do GitHub) é sempre nece
 
 Scripts da cadeia Swift, na ordem em que o `build.sh` os chama:
 
-1. [tools/build-libswift-real.sh](../../../tools/build-libswift-real.sh): runtime e stdlib. Aceita `MOS_SWIFT_REBUILD=1` e `MOS_ARCH=arm64`. Sem zig, `swift-frontend` 6.4.2 ou fonte, avisa e sai 0.
+1. [tools/build-libswift-real.sh](../../../tools/build-libswift-real.sh): runtime e stdlib. Aceita `MOS_SWIFT_REBUILD=1` e `MOS_ARCH=arm64`. Sem zig, frontend ou fonte, avisa e sai 0.
 2. [tools/build-frameworks-objc.sh](../../../tools/build-frameworks-objc.sh): frameworks ObjC do mOS (UIKit do Catalyst, CoreData, ImageIO...).
 3. [tools/build-swift-combine.sh](../../../tools/build-swift-combine.sh): OpenCombine 0.14.0 como módulo `Combine`, em `.tools/openswiftui/deps/`.
 4. [tools/build-swift-foundation-objc.sh](../../../tools/build-swift-foundation-objc.sh): o swift-foundation.

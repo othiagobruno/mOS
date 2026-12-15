@@ -349,8 +349,8 @@ Dispatch no fim. No libSystem:
 
 ### 6. SwiftUI.framework (pronto para o Postico, 2026-11-08)
 
-**Atualização de 14 dez.** — O [framework com interop Objective-C](frente-swiftui-uikit.md#estado)
-compilou para x86_64 e arm64. Na VM x86_64, SwiftUI passou em 65/65 e rolagem em 55/55.
+**Atualização de 15 dez.** — O [framework com interop Objective-C](frente-swiftui-uikit.md#estado)
+passou na VM em x86_64 e arm64 pelo tradutor. Em cada alvo, SwiftUI passou em 65/65, rolagem em 55/55 e compatibilidade em 18/18.
 O texto a seguir registra a etapa de novembro.
 
 `tools/build-swiftui-objc.ps1` gera `/System/Library/Frameworks/SwiftUI.framework/Versions/A/SwiftUI` em

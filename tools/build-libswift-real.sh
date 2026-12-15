@@ -40,16 +40,6 @@ for m in $pequenos; do
         falta_pequeno=$m
     fi
 done
-if [ -z "${MOS_SWIFT_REBUILD:-}" ] && [ -f "$core" ] && ! grep -a -q 'STUB mOS libswift' "$core"; then
-    if [ -z "$falta_pequeno" ]; then
-        echo "libswift real já está em $dest (MOS_SWIFT_REBUILD=1 para refazer)"
-        exit 0
-    fi
-    # só faltam os módulos pequenos (árvore de antes deles): reaproveita a stdlib e o runtime já compilados
-    if [ -f "$objc/swiftCore.o" ]; then MOS_SWIFT_SKIP_CORE=1; fi
-    echo "libswift real em $dest sem libswift$falta_pequeno.dylib: refaz o resto"
-fi
-
 zig=${MOS_ZIG:-}
 if [ -z "$zig" ]; then
     for z in "$root"/.tools/zig-*/zig; do
@@ -71,6 +61,27 @@ if [ -z "$zig" ] || [ ! -x "$zig" ] || [ -z "$fe" ] || [ ! -x "$fe" ] || [ ! -f 
     exit 0
 fi
 
+# Um .swiftmodule binário pode ficar ilegível até entre versões de correção do Xcode.
+# Verifique com o próprio frontend antes de aceitar a árvore local ou pular a stdlib.
+if [ -f "$objc/swiftCore.o" ] || [ -f "$core" ]; then
+    if [ ! -d "$objc/tmp/resdir/shims" ] || [ ! -f "$objc/Swift.swiftmodule/$smod.swiftmodule" ] ||
+       ! "$fe" -frontend -typecheck -target "$st" -resource-dir "$objc/tmp/resdir" -I "$objc" \
+           -I "$src/stdlib/public/SwiftShims/swift/shims" -module-cache-path "$objc/modcache" \
+           -disable-implicit-string-processing-module-import -disable-implicit-concurrency-module-import \
+           - <<< 'import Swift' >/dev/null 2>&1; then
+        echo "libswift real: módulo Swift ausente ou incompatível com $fe, recompilando"
+        unset MOS_SWIFT_SKIP_CORE
+    elif [ -z "${MOS_SWIFT_REBUILD:-}" ] && [ -f "$core" ] && ! grep -a -q 'STUB mOS libswift' "$core"; then
+        if [ -z "$falta_pequeno" ]; then
+            echo "libswift real já está em $dest (MOS_SWIFT_REBUILD=1 para refazer)"
+            exit 0
+        fi
+        # só faltam os módulos pequenos (árvore de antes deles): reaproveita a stdlib e o runtime já compilados
+        if [ -f "$objc/swiftCore.o" ]; then MOS_SWIFT_SKIP_CORE=1; fi
+        echo "libswift real em $dest sem libswift$falta_pequeno.dylib: refaz o resto"
+    fi
+fi
+
 # cache compartilhado entre as frentes (build/frentes/*): a árvore do runtime só depende das entradas abaixo, então
 # uma frente nova copia (cp -c, clone do APFS: instantâneo e sem ocupar espaço) a árvore de quem já compilou, em vez de
 # recompilar a stdlib (vários minutos por arquitetura). MOS_SWIFT_CACHE=0 desliga; MOS_SWIFT_REBUILD=1 também ignora.
@@ -87,7 +98,7 @@ if [ "$cache_raiz" != 0 ] && [ -z "${MOS_SWIFT_REBUILD:-}" ] && command -v git >
         git -C "$root" ls-files -s -- "${entradas[@]}"
         git -C "$root" diff HEAD -- "${entradas[@]}"
         git -C "$root" ls-files -o --exclude-standard -z -- "${entradas[@]}" | (cd "$root" && xargs -0 cat 2>/dev/null)
-        ls -ln "$fe" "$zig"; "$zig" version 2>/dev/null
+        ls -ln "$fe" "$zig"; "$fe" -version; "$zig" version 2>/dev/null
         ls -lnd "$src" "$src/stdlib/public/core" "$root"/.tools/swift-overlays-525 2>/dev/null
     } | shasum -a 256 | cut -c1-16)
     cache="$cache_raiz/${MOS_ARCH:-x86_64}-$chave"

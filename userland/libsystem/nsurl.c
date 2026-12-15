@@ -17,7 +17,7 @@ void objc_release(id o);
 id objc_autorelease(id o);
 int cx_fdprintf(int fd, const char *fmt, ...);
 
-typedef struct { cx_class_t *isa; id path; id string; BOOL file; } nsurl_t;
+typedef struct { cx_class_t *isa; id path; id string; BOOL file, directory; } nsurl_t;
 #define URL(o) ((nsurl_t *)(o))
 
 cx_class_t NSURL_c __asm__("OBJC_CLASS_$_NSURL");
@@ -31,11 +31,20 @@ static id url_make(id path, BOOL file, id string) {
     u->path = path ? objc_retain(path) : 0;
     u->string = string ? objc_retain(string) : 0;
     u->file = file;
+    if (file && path) {
+        const char *p = c_str(path);
+        size_t len = strlen(p);
+        u->directory = len && p[len - 1] == '/';
+    }
     return (id)u;
 }
 
 static id u_file_path(id cls, SEL c, id path) { (void)cls; (void)c; return path ? objc_autorelease(url_make(path, YES, 0)) : 0; }
-static id u_file_path_dir(id cls, SEL c, id path, BOOL dir) { (void)dir; return u_file_path(cls, c, path); }
+static id u_file_path_dir(id cls, SEL c, id path, BOOL dir) {
+    id u = u_file_path(cls, c, path);
+    if (u && dir) URL(u)->directory = YES;
+    return u;
+}
 /* +fileURLWithPathComponents: os componentes juntados como no +[NSString pathWithComponents:]; nil sem componentes */
 static id u_file_path_comps(id cls, SEL c, id comps) {
     if (!comps || !MSG0(u64, comps, "count")) return 0;
@@ -57,7 +66,10 @@ static BOOL u_is_file(id self, SEL c) { (void)c; return URL(self)->file; }
 static id u_absolute(id self, SEL c) {
     (void)c;
     if (!URL(self)->file) return URL(self)->string;
-    return MSG(id, (id)cx_class_named("NSString"), "stringWithFormat:", ns_str("file://%@"), URL(self)->path);
+    const char *path = c_str(URL(self)->path);
+    size_t len = strlen(path);
+    BOOL slash = URL(self)->directory && len && path[len-1] != '/';
+    return MSG(id, (id)cx_class_named("NSString"), "stringWithFormat:", ns_str(slash ? "file://%@/" : "file://%@"), URL(self)->path);
 }
 static const char *u_fsrep(id self, SEL c) { (void)c; return c_str(URL(self)->path); }
 
@@ -155,6 +167,15 @@ static id u_userinfo_part(id self, int want_pass) {
     if (!want_pass) return cx_str_n(p.t + ui, colon);
     return colon < uin ? cx_str_n(p.t + ui + colon + 1, uin - colon - 1) : 0;
 }
+static BOOL u_directory(id self, SEL c) {
+    (void)c;
+    if (URL(self)->file) return URL(self)->directory;
+    uparts_t p; u_split(self, &p);
+    if (!p.t) return NO;
+    size_t end = p.has_q ? p.q - 1 : p.has_f ? p.f - 1 : strlen(p.t);
+    size_t start = p.has_auth ? p.auth + p.an : p.rs;
+    return end > start && p.t[end - 1] == '/';
+}
 static id u_user(id self, SEL c) { (void)c; return u_userinfo_part(self, 0); }
 static id u_password(id self, SEL c) { (void)c; return u_userinfo_part(self, 1); }
 static id u_query(id self, SEL c) { (void)c; uparts_t p; u_split(self, &p); return p.has_q ? cx_str_n(p.t + p.q, p.qn) : 0; }
@@ -164,7 +185,11 @@ static id u_append(id self, SEL c, id comp) {
     id p = MSG(id, URL(self)->path, "stringByAppendingPathComponent:", comp);
     return objc_autorelease(url_make(p, YES, 0));
 }
-static id u_append_dir(id self, SEL c, id comp, BOOL dir) { (void)dir; return u_append(self, c, comp); }
+static id u_append_dir(id self, SEL c, id comp, BOOL dir) {
+    id u = u_append(self, c, comp);
+    if (u && dir) URL(u)->directory = YES;
+    return u;
+}
 static id u_delete_last(id self, SEL c) {
     (void)c;
     id p = MSG0(id, URL(self)->path, "stringByDeletingLastPathComponent");
@@ -757,6 +782,7 @@ void cx_darwin_init(void) {
     cx_add_cmethod(&NSURL_c, "URLWithString:encodingInvalidCharacters:", (void *)u_with_string_enc);
     cx_add_method(&NSURL_c, "initWithString:encodingInvalidCharacters:", (void *)u_init_string_enc);
     cx_add_method(&NSURL_c, "path", (void *)u_path);
+    cx_add_method(&NSURL_c, "hasDirectoryPath", (void *)u_directory);
     cx_add_method(&NSURL_c, "isFileURL", (void *)u_is_file);
     cx_add_method(&NSURL_c, "absoluteString", (void *)u_absolute);
     cx_add_method(&NSURL_c, "description", (void *)u_absolute);

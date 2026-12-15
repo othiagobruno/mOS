@@ -9,13 +9,13 @@ set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 zig=${MOS_ZIG:-$(command -v zig || true)}
 fe=${SWIFTC:-$root/.tools/swift-6.4.2/usr/bin/swift-frontend}
-objc="$root/build/swift/objc"
+objc="${MOS_SWIFT_BUILD:-$root/build/swift}/objc"
 dy="$objc/dylib"
 sw="$dy/usr/lib/swift"
 fw="$dy/System/iOSSupport/System/Library/Frameworks/UIKit.framework/Versions/A/UIKit"
 uk="$dy/System/iOSSupport/usr/lib/swift/libswiftUIKit.dylib"
 t="$root/build/swiftobjctest/uikit"
-res=/tmp/mos-swift-resdir
+res="$objc/tmp/resdir"
 for f in "$root/build/machotest" "$root/build/libSystem.mos" "$fe" "$sw/libswiftCore.dylib" "$sw/libswiftFoundation.dylib" "$fw" "$uk"; do
     [ -e "$f" ] || { echo "test-uikit-swift: falta $f" >&2; exit 2; }
 done

@@ -123,8 +123,9 @@ O ChatGPT desktop e o WhatsApp ainda não chegam a uma janela nesta data: o What
 
 **14 dez. 2026** — A imagem incremental x86_64 exporta **252.452 de 671.995 símbolos** do SDK macOS 27.2 (37,6%).
 Os 94 binários de três pacotes Electron encontram os 6.802 símbolos do SDK que importam. Essa comparação é estática.
-Na VM, SwiftUI passou em **65/65** testes e a suíte de rolagem em **55/55**. A API pública de SwiftUICore e SwiftUI
-soma 20.646 de 21.719 símbolos (95,1%). Consulte o [placar por framework](docs/compat-cobertura.md),
+
+**15 dez. 2026** — A VM passou em **138/138 verificações por arquitetura**, em x86_64 e em arm64 pelo tradutor.
+No SDK 27.3, SwiftUICore e SwiftUI juntos alcançam 94,9% dos nomes públicos nas duas arquiteturas. Consulte o [placar por framework](docs/compat-cobertura.md),
 a [validação do SwiftUI](docs/frente-swiftui-uikit.md#estado) e as [pendências](docs/falta-compat.md).
 
 "Ausente" no `machocheck` (`tools/machocheck.c`) é um import que não está no `libSystem.mos` nem no próprio bundle, e não é weak. Os binários dos apps não estão no repositório. FairPlay e qualquer outro DRM ficam como limitação: o instalador recusa um bundle com `Contents/SC_Info` (`ls_install_app` devolve -2, PR #6) e não há descriptografia.
@@ -201,7 +202,7 @@ Os resultados abaixo indicam a plataforma e a origem de cada rodada.
 
 | Suíte | Como rodar | Último resultado publicado | Origem |
 |---|---|---|---|
-| SwiftUI e rolagem | Montar com `tools/test-swiftui-mac.sh` e `tools/test-swiftui-rolagem.sh`, abrir os dois apps no mOS | 65/65 e 55/55 no QEMU/TCG x86_64 | [14 dez. 2026](docs/frente-swiftui-uikit.md#estado) |
+| SwiftUI | `python3 tools/test-swiftui-vm.py IMAGEM --arch arm64 --compat` e repetir com a imagem x86_64 | 65/65, rolagem 55/55 e compatibilidade 18/18 por arquitetura | [15 dez. 2026](docs/frente-swiftui-uikit.md#estado) |
 | `a64fuzz` | No Windows, `build\a64fuzz.exe` (o harness `tools/a64test.c` é Windows). Flags em [docs/tradutor-arm64.md](docs/tradutor-arm64.md): `--grupo`, `--casos`, `--k`, `--semente`, `--jit` | Placar de `tools/a64placar.ps1` em **2026-11-08 16:22**, semente 20261115, 2000 casos/grupo, com JIT, oráculo QEMU 11.1 `-cpu max`. INT: 65764/65764 execuções batem, 0 divergências, 1 "devia ser UDF". FP: 15545/15545, 0 divergências. SIMD: 72357 batem de 72359 execuções, 0 divergências, 2 na coluna FMA?. Sequências K=8: 27900 casos, 2 divergentes, 0 JIT diferente do interpretador | O arquivo do placar na `main`. O PR #28 (10 nov., QEMU 11.1.0 e LLVM 23.1.5) reclassificou essas três sobras: o UDF de `br.reg` é um `STXR` no rascunho com monitor vazio (o ARM deixa indefinido); as duas sequências são `CMPBR`, recurso que o tradutor não anuncia e o QEMU executa; os dois FMA? batem com o QEMU 11.1 do Linux. O JIT não foi reexecutado nesse PR e o placar do arquivo não foi regerado |
 | Monitor exclusivo | `tools/a64xmon_host.c` no host | `a64xmon: ok` (ABA, `STXR`, litígio store-buffer, JIT com `STR` entre `LDXR` e `STXR`) | PR #33. A troca de contexto em `kernel/proc/sched.c` só passou em `clang -fsyntax-only`. `tools/a64tests/int_xmon.S` não rodou no harness QEMU |
 | `mmshared` | Comando OVMF do PR #27, acima; ou `.\build.ps1 -Tests` quando o binário está na imagem | `mmshared: TODOS OS TESTES OK` (escrita visível no outro mapeamento, `msync` parcial, `munmap` parcial, `MAP_SHARED\|MAP_ANON`, NX entregue como SIGBUS, W^X do JIT) | PR #27. Paginação para disco não existe ([docs/mm-shared.md](docs/mm-shared.md)) |

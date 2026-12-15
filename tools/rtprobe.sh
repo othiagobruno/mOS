@@ -13,18 +13,13 @@ mkdir -p "$out"
 out=$(cd "$out" && pwd)
 zig=${MOS_ZIG:-$(command -v zig)}
 fe=${SWIFTC:-$root/.tools/swift-6.4.2/usr/bin/swift-frontend}
-objc="$root/build/swift/objc"
+objc="${MOS_SWIFT_BUILD:-$root/build/swift}/objc"
 dy="$objc/dylib/usr/lib/swift"
 for f in "$src/esp/EFI/BOOT/BOOTX64.EFI" "$src/mkimg" "$dy/libswiftSynchronization.dylib" "$dy/libswiftRegexBuilder.dylib" "$fe"; do
     [ -e "$f" ] || { echo "rtprobe: falta $f" >&2; exit 1; }
 done
-res=/tmp/mos-swift-resdir
-if [ ! -d "$res/shims" ]; then
-    tc=$(cd "$(dirname "$fe")/../lib/swift" && pwd)
-    mkdir -p "$res/shims"
-    [ -d "$tc/clang" ] && ln -sfn "$tc/clang" "$res/clang"
-    find "$tc/shims" -maxdepth 1 -type f ! -name 'module.modulemap' -exec cp {} "$res/shims/" \;
-fi
+res="$objc/tmp/resdir"
+[ -d "$res/shims" ] || { echo "Faltam os recursos em $res. Rode tools/build-libswift-real.sh para esta arquitetura." >&2; exit 1; }
 
 echo "==> rtprobe (Swift)"
 rm -rf "$out/mc"

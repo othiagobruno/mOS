@@ -4,7 +4,7 @@
 # ($s7Combine...). Sai como /System/Library/Frameworks/Combine.framework/Versions/A/Combine em
 # build/swift/objc/dylib, que o carregador lê do disco antes do libSystem.
 #
-# Antes: tools/build-libswift-real.sh (Swift.swiftmodule, Dispatch e o resource dir em /tmp/mos-swift-resdir).
+# Antes: tools/build-libswift-real.sh (Swift.swiftmodule, Dispatch e o resource dir em objc/tmp/resdir).
 # O libswiftCore entra no link em dois níveis (ver o link_one do build-libswift-real.sh).
 # Fonte: OpenCombine 0.14.0 (tag do GitHub, SHA-256 conferido) em .tools/openswiftui/deps/OpenCombine-0.14.0.
 #   tools/build-swift-combine.sh
@@ -26,7 +26,7 @@ if [ -d "$inc" ]; then
     cp -f "$root/userland/sdk/swift-objc/sdk/module.modulemap" "$inc/module.modulemap"
     mkdir -p "$inc/os" && cp -f "$root/userland/sdk/swift-objc/sdk/os/log.h" "$inc/os/log.h"
 fi
-res=/tmp/mos-swift-resdir
+res="$objc/tmp/resdir"
 OCVER=0.14.0
 OCSHA=161bb7907052a5a4e65356fdc3883ab1df463f1891cc8412166608d88a8d356a
 ocdir="$root/.tools/openswiftui/deps/OpenCombine-$OCVER"

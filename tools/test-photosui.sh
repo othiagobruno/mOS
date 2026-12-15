@@ -8,14 +8,14 @@ set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 zig=${MOS_ZIG:-$(command -v zig || true)}
 fe=${SWIFTC:-$root/.tools/swift-6.4.2/usr/bin/swift-frontend}
-objc="$root/build/swift/objc"
+objc="${MOS_SWIFT_BUILD:-$root/build/swift}/objc"
 dy="$objc/dylib"
 sw="$dy/usr/lib/swift"
 ios="$dy/System/iOSSupport"
 fw="$ios/System/Library/Frameworks/UIKit.framework/Versions/A/UIKit"
 pfw="$ios/System/Library/Frameworks/PhotosUI.framework/Versions/A/PhotosUI"
 t="$root/build/swiftobjctest/photosui"
-res=/tmp/mos-swift-resdir
+res="$objc/tmp/resdir"
 for f in "$root/build/machotest" "$root/build/libSystem.mos" "$fe" "$sw/libswiftCore.dylib" "$fw" "$pfw" \
          "$ios/usr/lib/swift/libswiftUIKit.dylib" "$ios/usr/lib/swift/libswiftPhotosUI.dylib" \
          "$dy/System/Library/Frameworks/Photos.framework/Versions/A/Photos"; do

@@ -60,8 +60,10 @@ Em uma comparação com os mesmos binários, a leitura incluiu 1.680 apelidos qu
 O restante da diferença com 13 dez. também reflete a troca de build e de bibliotecas.
 
 A imagem expõe os 15.017 símbolos de `libswiftCore` listados no SDK. No recorte público de SwiftUICore e SwiftUI,
-faltam 1.073 símbolos. Na VM x86_64, os apps de teste passaram em 65/65 e 55/55. A versão arm64 do framework
-compilou e ligou. Consulte [a metodologia e os casos exercitados](frente-swiftui-uikit.md#estado).
+faltam 1.073 símbolos. Esse recorte é do SDK 27.2.
+
+Em 15 dez., a medição com o SDK 27.3 encontrou 20.654/21.759 nomes públicos em x86_64 e 20.654/21.753
+em arm64. Na VM, as três suítes passaram em 138/138 verificações por arquitetura. Consulte [a metodologia e os casos exercitados](frente-swiftui-uikit.md#estado).
 
 ## Histórico de 13 dez. 2026
 

@@ -7,11 +7,12 @@
 # compilado com o swiftc do Xcode dá as respostas do Foundation do macOS.
 set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
-fe=$(xcrun --find swift-frontend)
+unset SDKROOT
+fe=${SWIFTC:-$(xcrun --sdk macosx --find swift-frontend)}
 # MOS_ARCH=arm64: a fatia arm64 (objc-arm64), que na VM roda pelo tradutor a64rt
 case "${MOS_ARCH:-x86_64}" in
-    x86_64) st=x86_64-apple-macos26; ct=x86_64-apple-macos14; padrao=$root/build/swift/objc ;;
-    arm64) st=arm64-apple-macos26; ct=arm64-apple-macos14; padrao=$root/build/swift/objc-arm64 ;;
+    x86_64) st=x86_64-apple-macos26; ct=x86_64-apple-macos14; padrao=${MOS_SWIFT_BUILD:-$root/build/swift}/objc ;;
+    arm64) st=arm64-apple-macos26; ct=arm64-apple-macos14; padrao=${MOS_SWIFT_BUILD:-$root/build/swift}/objc-arm64 ;;
     *) echo "test-foundation-fi: MOS_ARCH ${MOS_ARCH} desconhecida" >&2; exit 2 ;;
 esac
 objc=${MOS_SWIFT_OBJC:-$padrao}
@@ -19,7 +20,7 @@ sw=$objc/dylib/usr/lib/swift
 t=${MOS_TESTE_OUT:-$root/build/swiftobjctest/foundation-fi-${MOS_ARCH:-x86_64}}
 mkdir -p "$t"; rm -rf "$t/mc" "$t/FoundationFITest" "$t/FoundationFITest.o"
 # as mesmas opções de importação do build_mod do tools/build-swift-foundation-objc.sh
-"$fe" -frontend -c -target $st -resource-dir /tmp/mos-swift-resdir -module-name FoundationFITest \
+"$fe" -frontend -c -target $st -resource-dir "$objc/tmp/resdir" -module-name FoundationFITest \
     -swift-version 5 -O -I "$objc" -I "$objc/overlays" -I "$root/.tools/swift-src/stdlib/public/SwiftShims/swift/shims" -module-cache-path "$t/mc" \
     -Xcc "-isystem$objc/sdk/include" -Xcc -nostdlibinc -Xcc -DMOS_SWIFT_OBJC=1 -Xcc -Wno-nullability-completeness \
     -Xcc -D__CLANG_TGMATH_H "$root/userland/tests-swiftobjc/foundation-fi/main.swift" -o "$t/FoundationFITest.o" \
@@ -29,7 +30,7 @@ for b in libswiftCore libswift_Concurrency libswiftCoreFoundation libswiftDispat
          libswift_StringProcessing libswiftSynchronization; do
     [ -f "$sw/$b.dylib" ] && libs+=("$sw/$b.dylib")
 done
-xcrun clang -target $ct -o "$t/FoundationFITest" "$t/FoundationFITest.o" "${libs[@]}" \
+xcrun --sdk macosx clang -target $ct -o "$t/FoundationFITest" "$t/FoundationFITest.o" "${libs[@]}" \
     -Wl,-undefined,dynamic_lookup >> "$t/compilacao.txt" 2>&1 || { tail -20 "$t/compilacao.txt"; echo "link FALHOU"; exit 1; }
 A=$t/FoundationFITest.app/Contents; mkdir -p "$A/MacOS"; cp "$t/FoundationFITest" "$A/MacOS/"
 cat > "$A/Info.plist" <<'PL'

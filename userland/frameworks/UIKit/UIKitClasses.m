@@ -82,7 +82,7 @@ K(UIListContentView, UIView)
 
 /* ---- view controllers */
 /* UITabBar, UITabBarItem, UITabBarController, UISplitViewController: UIKitContainers.m */
-K(UITableViewController, UIViewController)
+/* UITableViewController: UIKitViews.m */
 K(UICollectionViewController, UIViewController)
 K(UISearchController, UIViewController) K(UIPageViewController, UIViewController)
 K(UIActivityViewController, UIViewController)

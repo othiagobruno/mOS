@@ -140,6 +140,7 @@ def elf_exports(dados):
     return out
 
 
+MAGIAS_MACHO = (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe", b"\xca\xfe\xba\xbf")
 CPU_X64, CPU_A64 = 0x01000007, 0x0100000C
 
 
@@ -220,14 +221,17 @@ def exports_disco(pastas):
                 if os.path.islink(p) or not os.path.isfile(p) or os.path.getsize(p) < 32:
                     continue
                 with open(p, "rb") as f:
-                    if f.read(4) not in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe"):
+                    if f.read(4) not in MAGIAS_MACHO:
                         continue
                 dados = open(p, "rb").read()
-                if STUB_MARK in dados:
+                # O denominador do SDK é x86_64. Um stub arm64 não invalida a outra fatia.
+                m = dict(fatias(dados)).get(CPU_X64)
+                if m is None:
+                    continue
+                if STUB_MARK in m:
                     pulados.append(p)
                     continue
-                m = fatia_preferida(dados)
-                if m is None or struct.unpack_from("<I", m, 12)[0] not in (6, 8):   # MH_DYLIB, MH_BUNDLE
+                if struct.unpack_from("<I", m, 12)[0] not in (6, 8):   # MH_DYLIB, MH_BUNDLE
                     continue
                 out |= macho_exports(m)
                 usados.append(p)
@@ -262,7 +266,7 @@ def binarios_dos_apps(fontes):
                     if (info.external_attr >> 16) & 0o170000 == 0o120000:
                         continue
                     with z.open(info) as h:
-                        if h.read(4) not in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe"):
+                        if h.read(4) not in MAGIAS_MACHO:
                             continue
                     yield os.path.basename(f) + ":" + info.filename, z.read(info)
         else:
@@ -272,7 +276,7 @@ def binarios_dos_apps(fontes):
                     if os.path.islink(p) or not os.path.isfile(p) or os.path.getsize(p) < 4096:
                         continue
                     with open(p, "rb") as h:
-                        if h.read(4) not in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe"):
+                        if h.read(4) not in MAGIAS_MACHO:
                             continue
                     yield p, open(p, "rb").read()
 
@@ -389,7 +393,8 @@ def main():
          "- **Presente** = o nome está exportado no mOS. Não quer dizer que a implementação está certa nem completa.",
          "- **Vazio** = exportado só como corpo vazio em `sys_zerados.c`/`swiftui_imports.c`: conta como ausente.",
          "- Classes ObjC contam a classe, não os métodos.",
-         ] + ["- " + x for x in a.nota] + [
+         ] + (["- O corpus usa a fatia x86_64 quando disponível e arm64 nos demais binários. "
+               "A comparação verifica nomes exportados em x86_64."] if a.apps else []) + ["- " + x for x in a.nota] + [
          "",
          "## Total",
          "",

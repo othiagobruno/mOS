@@ -40,6 +40,7 @@ def main():
     parser.add_argument("--arch", choices=("x86_64", "arm64"), required=True)
     parser.add_argument("--timeout", type=int, default=900, help="segundos por suíte")
     parser.add_argument("--compat", action="store_true", help="rodar também o SwiftUICompatTest")
+    parser.add_argument("--foundation", action="store_true", help="rodar também o FoundationFITest")
     args = parser.parse_args()
     if not args.imagem.is_file():
         parser.error("imagem de teste inexistente")
@@ -55,6 +56,8 @@ def main():
     try:
         controle("boot", "--img", str(args.imagem.resolve()), "--sem-apps", "--frio", "--mem", "2048")
         suites = SUITES + (("SwiftUICompatTest", "swiftui-compat"),) if args.compat else SUITES
+        if args.foundation:
+            suites += (("FoundationFITest", "foundation-fi"),)
         for app, suite in suites:
             inicio = log.stat().st_size
             controle("abrir", f"/Aplicativos/{app}.app")

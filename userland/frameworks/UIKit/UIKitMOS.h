@@ -481,13 +481,23 @@ typedef struct CATransform3D {
 @public
     id _dataSource, _tvDelegate;    /* não retidos */
     CGFloat _rowHeight, _headerHeight;
+    NSInteger _tableStyle;
     NSMutableDictionary *_registered;   /* identificador -> classe */
     NSMutableDictionary *_cells;        /* "seção:linha" -> célula visível */
     NSMutableArray *_rowY;              /* [seção][linha] -> NSNumber y */
     NSInteger _selSection, _selRow;
     CGPoint _touchStart;
 }
+- (instancetype)initWithFrame:(CGRect)frame style:(NSInteger)style;
+- (NSInteger)style;
+- (void)setDelegate:(id)d;
 - (void)reloadData;
+@end
+@interface UITableViewController : UIViewController {
+    NSInteger _tableStyle;
+}
+- (instancetype)initWithStyle:(NSInteger)style;
+@property(nonatomic, retain) UITableView *tableView;
 @end
 @interface UICollectionReusableView : UIView {
 @public

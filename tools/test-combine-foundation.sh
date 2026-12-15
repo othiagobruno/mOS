@@ -7,12 +7,12 @@ set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 zig=${MOS_ZIG:-$(command -v zig || true)}
 fe=${SWIFTC:-$root/.tools/swift-6.4.2/usr/bin/swift-frontend}
-objc="$root/build/swift/objc"
+objc="${MOS_SWIFT_BUILD:-$root/build/swift}/objc"
 dy="$objc/dylib"
 sw="$dy/usr/lib/swift"
 cmb="$dy/System/Library/Frameworks/Combine.framework/Versions/A/Combine"
 t="$root/build/swiftobjctest/combine-foundation"
-res=/tmp/mos-swift-resdir
+res="$objc/tmp/resdir"
 for f in "$root/build/machotest" "$root/build/libSystem.mos" "$fe" "$sw/libswiftCore.dylib" "$sw/libswiftFoundation.dylib" "$cmb"; do
     [ -e "$f" ] || { echo "test-combine-foundation: falta $f" >&2; exit 2; }
 done

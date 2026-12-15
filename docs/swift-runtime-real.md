@@ -2,8 +2,8 @@
 
 **14 dez. 2026** — A imagem incremental x86_64 cobre todos os nomes do [SDK macOS 27.2](compat-cobertura.md)
 para `libswiftCore` (15.017), `libswiftRuntime` (1.940), `libswift_Concurrency` (1.343) e `libswiftDispatch` (749).
-Esses totais medem exportações. Os [120 testes de SwiftUI na VM](frente-swiftui-uikit.md#estado) exercitam
-parte do runtime. A validação de cada API continua pendente.
+Esses totais medem exportações. Em 15 dez., os [138 testes de SwiftUI por arquitetura](frente-swiftui-uikit.md#estado) exercitaram
+parte do runtime em x86_64 e arm64 pelo tradutor. A validação de cada API continua pendente.
 
 As `libswift*` de `tools/gen-libswift-stubs.c` continuam existindo só para o nome de
 dylib que esta cadeia não chegou a compilar. O que está em
@@ -20,6 +20,14 @@ A ABI estável é a do Swift 5 (`-enable-library-evolution`, `-swift-version 5`)
 O VS Code 1.145.2 e o OpenBot 0.66.0 importam símbolos dessa ABI. Um stdlib mais
 novo exporta os símbolos estáveis antigos; o que falta abaixo é overlay, não a
 versão do `libswiftCore`.
+
+## Compilação no Mac em 15 dez. 2026
+
+O frontend Swift 6.4.4 do Xcode compilou o runtime nas duas arquiteturas com os fontes 6.4.2.
+Os módulos binários gerados pelo 6.4.2 precisam ser regenerados. O build testa `import Swift` antes
+de reaproveitar a pasta local e inclui a versão do frontend na chave do cache compartilhado.
+Os recursos ficam em `objc/tmp/resdir` e `objc-arm64/tmp/resdir` sob `MOS_SWIFT_BUILD`.
+O `build-mac.sh` remove `SDKROOT` do ambiente para evitar importar dois módulos Darwin.
 
 ## Como reproduzir
 

@@ -28,7 +28,53 @@ O caminho que importa é o do **Linux** (`tools/build.sh`, o que o `build-final.
 
 ## Estado
 
-### Validação de 14 dez. 2026
+### Estado em 15 dez. 2026
+
+As três suítes passaram nas duas imagens incrementais. Em cada uma, a VM x86_64 executou aplicativos
+de uma única arquitetura contra bibliotecas universais. O serial confirmou o tradutor do mOS nos três
+processos arm64. Essa rodada usou Swift 6.4.2 e antecedeu os testes novos de altura de linha.
+
+| Aplicativos | SwiftUITeste | SwiftUIRolagemTest | SwiftUICompatTest | Total |
+|---|---:|---:|---:|---:|
+| x86_64 | 65/65 | 55/55 | 18/18 | 138/138 |
+| arm64 pelo tradutor | 65/65 | 55/55 | 18/18 | 138/138 |
+
+A medição estática seguinte já inclui as alterações de ambiente em `headerProminence`, `_appearsActive`
+e `lineHeight`. Ela compara cada fatia com a interface pública correspondente do SDK macOS 27.3.
+O SDK lista 40 nomes adicionais em SwiftUI desde o 27.2. A comparação usa arm64e do SDK para a fatia arm64.
+
+| Alvo mOS | SwiftUICore | SwiftUI | Conjunto | Faltam | Cobertura |
+|---|---:|---:|---:|---:|---:|
+| x86_64 | 10.576/10.931 | 10.078/10.828 | 20.654/21.759 | 1.105 | 94,9% |
+| arm64 | 10.576/10.925 | 10.078/10.828 | 20.654/21.753 | 1.099 | 94,9% |
+
+Ainda faltam a validação em apps Catalyst e os casos de layout sem janela ou área de rolagem no ambiente.
+O [placar geral do SDK](compat-cobertura.md) usa o build de 14 dez. e tem outro denominador.
+
+### Como reproduzir no Mac
+
+Use a mesma versão do frontend para o runtime, os frameworks e os aplicativos. Após trocar o Xcode,
+reconstrua os módulos Swift das duas arquiteturas. O frontend precisa dos cabeçalhos Darwin do mOS.
+Deixe `SDKROOT` vazio durante a compilação e use `xcrun --sdk macosx` para as ferramentas do host.
+
+```bash
+export MOS_SWIFT_BUILD="$PWD/build/swift"
+export MOS_ARCH=arm64  # repita com x86_64
+objc="$MOS_SWIFT_BUILD/objc"
+if [ "$MOS_ARCH" = arm64 ]; then objc="$objc-arm64"; fi
+fw="$objc/dylib/System/Library/Frameworks/SwiftUI.framework/Versions/A/SwiftUI"
+python3 tools/swiftui-api-publica.py --arch "$MOS_ARCH" --dylib "$fw"
+for suite in mac rolagem compat; do
+    MOS_TESTE_OUT="$PWD/build/testes/$MOS_ARCH/$suite" bash "tools/test-swiftui-$suite.sh"
+done
+```
+
+Instale os três `.app` de `build/testes/$MOS_ARCH` em `/Aplicativos` na imagem com os mesmos frameworks.
+Com `IMAGEM` apontando para o disco preparado, execute
+`python3 tools/test-swiftui-vm.py "$IMAGEM" --arch "$MOS_ARCH" --compat`. O script inicia a VM,
+confere a arquitetura e os totais no serial e para a VM ao terminar.
+
+### Histórico de 14 dez. 2026
 
 O framework compilou e ligou em x86_64 e arm64 com Swift 6.4.2. Cada fatia tem 54.852 nomes na árvore de
 exportação. A medição abaixo usa a interface pública x86_64 do SDK macOS 27.2, filtrada pela disponibilidade no Mac.
@@ -56,28 +102,13 @@ o kernel, o libSystem e o SwiftUI recompilados. `SwiftUITeste` passou em **65/65
 - `NSColor` aceita RGB calibrado, preserva o alfa ao converter para cinza e recusa um espaço desconhecido.
   Antes, a ida e volta por `Color` passava mesmo quando faltava o seletor, pois usava a cor de entrada.
 
-Para medir uma saída já compilada no Mac, ajuste `MOS_SWIFT_OBJC` para a pasta da arquitetura.
-
-```bash
-export MOS_SWIFT_OBJC="$PWD/build/meta-core/swift/objc"
-FW="$MOS_SWIFT_OBJC/dylib/System/Library/Frameworks/SwiftUI.framework/Versions/A/SwiftUI"
-python3 tools/swiftui-api-publica.py --dylib "$FW" --faltando build/meta-core/depois
-MOS_TESTE_OUT="$PWD/build/meta-core/test" bash tools/test-swiftui-mac.sh
-MOS_TESTE_OUT="$PWD/build/meta-core/rol" bash tools/test-swiftui-rolagem.sh
-```
-
-Os scripts montam os aplicativos. Para validar o comportamento, instale os dois `.app` em `/Aplicativos`
-na imagem com o mesmo framework e abra cada um pelo [harness](harness-ia.md). Confira no serial os totais
-`swiftui: 65/65 ok` e `swiftui-rolagem: 55/55 ok`. Ainda faltam a execução dessas suítes em arm64,
-a validação em apps Catalyst e os casos de layout sem janela ou área de rolagem no ambiente.
-
 ### Histórico das etapas
 
 - [x] 1 libswiftUIKit no Linux (15 nov.): `tools/build-swift-uikit-objc.sh` no `build.sh`; ligação em dois níveis (0 `_swift_*` em busca plana); `tools/test-uikit-swift.sh` **28/28** no `build/machotest`; os 278 `$s5UIKit…` saíram de `sys_zerados.c` (o overlay exporta os 278 com o mesmo nome)
 - [x] 2 PhotosUI do Catalyst (15 nov.): framework ObjC + `libswiftPhotosUI`, `tools/test-photosui.sh` **18/18**, 27 stubs fora; detalhes em `docs/photosui.md`. Falta o PhotosUI do macOS (AppKit)
 - [x] 3 Combine × Foundation (16 nov.): `userland/sdk/swift-objc/Foundation/CombinePublishers.swift` (Timer.publish/TimerPublisher, NotificationCenter.Publisher, URLSession.DataTaskPublisher, KeyValueObservingPublisher, RunLoop e OperationQueue como Scheduler; JSONDecoder: TopLevelDecoder já vinha do swift-foundation); `tools/test-combine-foundation.sh` **17/17**; os 6 stubs `…7Combine…` restantes saíram. O DataTaskPublisher só foi provado no caminho de erro: o fetch real depende do NSURLSession (frente da Patricia)
 - [x] 4 SwiftUI.framework no build: `tools/build-swiftui-objc.py` (Deps, Core, UI, Link), chamado pelo `tools/build.sh` (x86_64 e arm64). No macOS o link do zig cai e o script repete com o `clang++` do Xcode
-- [ ] 5 SwiftUI completo — em andamento, com 1.073 símbolos públicos pendentes
+- [ ] 5 SwiftUI completo — em andamento, com 1.105 nomes públicos pendentes em x86_64 e 1.099 em arm64 no SDK 27.3
 
 - [ ] 6 UIKit Catalyst completo
 - [ ] 7 Apps e build final

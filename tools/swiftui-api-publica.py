@@ -89,8 +89,8 @@ def main():
     ap.add_argument('--arch', choices=('x86_64', 'arm64'), default='x86_64')
     ap.add_argument('--faltando')
     a = ap.parse_args()
-    sdk = sh('xcrun', '--show-sdk-path')
-    versao = sh('xcrun', '--show-sdk-version')
+    sdk = sh('xcrun', '--sdk', 'macosx', '--show-sdk-path')
+    versao = sh('xcrun', '--sdk', 'macosx', '--show-sdk-version')
     # No SDK 27.2 a interface de Apple Silicon é arm64e. O mOS usa arm64 sem PAC.
     alvo = 'arm64e' if a.arch == 'arm64' else 'x86_64'
     pasta = 'objc-arm64' if a.arch == 'arm64' else 'objc'

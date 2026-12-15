@@ -2,8 +2,8 @@
 
 **14 dez. 2026** — A imagem incremental x86_64 cobre todos os nomes do [SDK macOS 27.2](../../compat-cobertura.md)
 para `libswiftCore` (15.017), `libswiftRuntime` (1.940), `libswift_Concurrency` (1.343) e `libswiftDispatch` (749).
-Esses totais medem exportações. Os [120 testes de SwiftUI na VM](../../frente-swiftui-uikit.md#estado) exercitam
-parte do runtime. A validação de cada API continua pendente.
+Esses totais medem exportações. Em 15 dez., os [138 testes de SwiftUI por arquitetura](../../frente-swiftui-uikit.md#estado) exercitaram
+parte do runtime em x86_64 e arm64 pelo tradutor. A validação de cada API continua pendente.
 
 Um binário Swift de macOS importa símbolos de `/usr/lib/swift/libswiftCore.dylib`, `libswift_Concurrency.dylib`, `libswiftFoundation.dylib` e dos overlays (`libswiftDarwin`, `libswiftDispatch`, `libswiftObjectiveC`...). No mOS há quatro caminhos para atender esses imports, e qual deles vale depende de como a imagem foi gerada.
 
@@ -21,7 +21,7 @@ flowchart TD
 
 ## 1. O runtime real (Swift 6.4.2)
 
-[tools/build-libswift-real.sh](../../../tools/build-libswift-real.sh) compila, a partir do fonte `swift-6.4.2-RELEASE`, a `libswiftCore` e as demais dylibs como Mach-O x86_64 com alvo `x86_64-apple-macos26` (`MOS_ARCH=arm64` gera a fatia arm64), e grava em `build/swift/objc/dylib/usr/lib/swift`. Precisa do zig 0.17.1, do `swift-frontend` 6.4.2 e do fonte. Se o resultado já existe, o script para; `MOS_SWIFT_REBUILD=1` refaz. **Sem a toolchain, ele avisa e sai com 0, e a imagem fica com stubs.**
+[tools/build-libswift-real.sh](../../../tools/build-libswift-real.sh) compila, a partir do fonte `swift-6.4.2-RELEASE`, a `libswiftCore` e as demais dylibs como Mach-O x86_64 com alvo `x86_64-apple-macos26` (`MOS_ARCH=arm64` gera a fatia arm64), e grava em `build/swift/objc/dylib/usr/lib/swift`. Precisa do zig 0.17.1, do frontend Swift (6.4.x no Xcode) e do fonte. Antes de reaproveitar o runtime, o script testa se o frontend importa o módulo Swift da arquitetura; `MOS_SWIFT_REBUILD=1` refaz. **Sem a toolchain, ele avisa e sai com 0, e a imagem fica com stubs.**
 
 Por cima vêm [tools/build-swift-foundation-objc.sh](../../../tools/build-swift-foundation-objc.sh) (Foundation Swift), [tools/build-swiftui-objc.py](../../../tools/build-swiftui-objc.py) (SwiftUI.framework) e os overlays em [userland/sdk/swift-objc](../../../userland/sdk/swift-objc) (AVFoundation, Combine, Concurrency, CoreGraphics, Dispatch, Foundation, os, XPC...). O `build.sh` tolera a falha de cada um ("continua o stub").
 
@@ -75,7 +75,7 @@ Esses resultados valem para imagens **com** o runtime real. Com stubs, não se a
 
 ## O que não existe ou é parcial
 
-- Runtime real no build do Mac sem a toolchain Swift 6.4.2 (vira stub).
+- Runtime real no build do Mac sem a toolchain Swift compatível (vira stub).
 - `swift_conformsToProtocol` e casts para protocolo sem a `libswiftCore` real.
 - Executor do Concurrency sobre a libdispatch (`dispatch_async_swift_job`).
 - Cobertura da API Swift do SDK: 0,1% dos nomes Swift em [../../compat-cobertura.md](../../compat-cobertura.md) (medido sem a cadeia real, 13/12/2026).

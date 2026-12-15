@@ -965,6 +965,8 @@ if [ -f "$MOS_SWIFT_BUILD/objc/dylib/usr/lib/swift/libswiftCore.dylib" ]; then
 fi
 # overlays Swift dos frameworks fechados (Network, CoreMedia, CoreAudio, AVFoundation, ScreenCaptureKit...): depois do Foundation
 if [ -f "$MOS_SWIFT_BUILD/objc/dylib/usr/lib/swift/libswiftCore.dylib" ]; then
+    # AppleArchive importa SymmetricKey e P256 do módulo Swift de CryptoKit.
+    MOS_ZIG="$ZIG" bash "$MOS_TOOLS/build-frameworks-objc.sh" "" "CryptoKit" || echo "aviso: CryptoKit não compilou antes do AppleArchive" >&2
     MOS_ZIG="$ZIG" bash "$MOS_TOOLS/build-swift-overlays-sdk.sh" || echo "aviso: overlays Swift do SDK (Network, CoreMedia, AVFoundation...) não compilaram" >&2
 fi
 # frameworks cujo overlay Swift importa o Foundation acima (arquivo swift-needs, ex.: CloudKit): segunda passada.
@@ -1188,6 +1190,8 @@ rm -rf "$A64FW/System"
 if [ -f "$A64FW/usr/lib/swift/libswiftCore.dylib" ]; then
     MOS_ZIG="$ZIG" MOS_ARCH=arm64 bash "$MOS_TOOLS/build-swift-combine.sh" || echo "aviso: Combine arm64 não compilou" >&2
     MOS_ZIG="$ZIG" MOS_ARCH=arm64 bash "$MOS_TOOLS/build-swift-foundation-objc.sh" || echo "aviso: Foundation Swift arm64 não compilou" >&2
+    # AppleArchive importa SymmetricKey e P256 do módulo Swift de CryptoKit.
+    MOS_ZIG="$ZIG" MOS_ARCH=arm64 bash "$MOS_TOOLS/build-frameworks-objc.sh" "$A64FW" "CryptoKit" || echo "aviso: CryptoKit não compilou antes do AppleArchive" >&2
     MOS_ZIG="$ZIG" MOS_ARCH=arm64 bash "$MOS_TOOLS/build-swift-overlays-sdk.sh" || echo "aviso: overlays Swift do SDK arm64 não compilaram" >&2
     MOS_ZIG="$ZIG" MOS_ARCH=arm64 bash "$MOS_TOOLS/build-frameworks-objc.sh" "$A64FW" "DeveloperToolsSupport,Symbols,UniformTypeIdentifiers" || echo "aviso: DeveloperToolsSupport/Symbols/UniformTypeIdentifiers arm64 não compilaram" >&2
     # o SwiftUI importa o CoreTransferable (swift-needs: UniformTypeIdentifiers, logo acima): sem o módulo Swift arm64,

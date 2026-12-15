@@ -44,13 +44,15 @@ ln -sfn "$ZLIB" "$ZD/lib"
 export MOS_ZIG="$ZD/zig" ZIG="$ZD/zig"
 echo "build-mac: zig $("$MOS_ZIG" version) em $ZD (lib -> $ZLIB)"
 
-# ---- Swift: o swift-frontend do Xcode, se for o 6.4.2 que o build pede (o toolchain baixado é o do Linux)
-if [ -z "${SWIFTC:-}" ] && FE=$(xcrun --find swift-frontend 2>/dev/null); then
-    if "$FE" -version 2>&1 | grep -q "Swift version 6\.4\.2"; then
+# O frontend importa Darwin do mOS. SDKROOT herdado do Xcode também carrega o Darwin da Apple.
+unset SDKROOT
+if [ -z "${SWIFTC:-}" ]; then
+    if FE=$(xcrun --sdk macosx --find swift-frontend 2>/dev/null) &&
+       "$FE" -version 2>&1 | grep -E 'Swift version 6\.4\.[0-9]+' >/dev/null; then
         export SWIFTC="$FE"
         echo "build-mac: swift-frontend do Xcode ($FE)"
     else
-        echo "build-mac: aviso: o Swift do Xcode não é o 6.4.2; as libswift* podem sair stub" >&2
+        echo "build-mac: aviso: falta Swift 6.4.x no Xcode; as libswift* podem sair stub" >&2
     fi
 fi
 

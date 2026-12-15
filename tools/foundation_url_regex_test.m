@@ -5,6 +5,13 @@
 #include <pthread.h>
 #include <stdlib.h>
 #ifndef NSFoundationVersionNumber10_0
+@interface NSURL : NSObject
++ (instancetype)fileURLWithPath:(NSString *)path isDirectory:(BOOL)dir;
++ (instancetype)URLWithString:(NSString *)url;
+- (NSURL *)URLByAppendingPathComponent:(NSString *)name isDirectory:(BOOL)dir;
+@property(readonly) BOOL hasDirectoryPath;
+@property(readonly) NSString *absoluteString;
+@end
 @protocol NSXMLParserDelegate @end
 @interface NSXMLParser : NSObject
 - (instancetype)initWithData:(NSData *)data;
@@ -162,6 +169,13 @@ int main(void) {
         parser.delegate = probe;
         int xml = [parser parse] && !parser.parserError && probe.sawTag && [probe.characters isEqual:@"Política"];
         printf("URLRegex: XML com atributos %d\n", xml);
-        return !(xml && ok && padrao && regex && objetos && raiz && errors && dataOK && freed == 1);
+        NSURL *base = [NSURL fileURLWithPath:@"/tmp" isDirectory:YES];
+        NSURL *folder = [base URLByAppendingPathComponent:@"teste" isDirectory:YES];
+        int dir = base.hasDirectoryPath && folder.hasDirectoryPath &&
+            [folder.absoluteString isEqual:@"file:///tmp/teste/"] &&
+            [NSURL URLWithString:@"https://example.org/a/?x=1"].hasDirectoryPath &&
+            ![NSURL URLWithString:@"https://example.org/a?x=/"].hasDirectoryPath;
+        printf("URLRegex: diretórios %d\n", dir);
+        return !(dir && xml && ok && padrao && regex && objetos && raiz && errors && dataOK && freed == 1);
     }
 }

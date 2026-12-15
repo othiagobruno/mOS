@@ -48,8 +48,8 @@ def find_tool(env, cands):
 ZIG = find_tool('MOS_ZIG', [shutil.which('zig')])
 FE = find_tool('SWIFTC', [os.path.join(ROOT, '.tools/swift-6.4.2/usr/bin/swift-frontend')])
 SWSRC = os.environ.get('SWIFT_SRC', os.path.join(ROOT, '.tools', 'swift-src'))
-RES = '/tmp/mos-swift-resdir'
 OBJC = os.path.join(SWB, 'objc' + SFX)
+RES = os.path.join(OBJC, 'tmp', 'resdir')
 OV = os.path.join(OBJC, 'overlays')
 FI = os.path.exists(os.path.join(OV, 'Foundation.fi'))   # Foundation com o FoundationInternationalization
 INC = os.path.join(OBJC, 'sdk', 'include')
@@ -1245,13 +1245,7 @@ def main():
     if not ZIG or not FE or not os.path.exists(FE):
         sys.exit('build-swiftui-objc: falta zig ou swift-frontend 6.4.2')
     if not os.path.isdir(os.path.join(RES, 'shims')):
-        tc = os.path.realpath(os.path.join(os.path.dirname(FE), '..', 'lib', 'swift'))
-        os.makedirs(os.path.join(RES, 'shims'), exist_ok=True)
-        if os.path.isdir(os.path.join(tc, 'clang')) and not os.path.exists(os.path.join(RES, 'clang')):
-            os.symlink(os.path.join(tc, 'clang'), os.path.join(RES, 'clang'))
-        for f in os.listdir(os.path.join(tc, 'shims')):
-            if f != 'module.modulemap':
-                shutil.copy(os.path.join(tc, 'shims', f), os.path.join(RES, 'shims'))
+        sys.exit(f'Faltam os recursos em {RES}. Rode tools/build-libswift-real.sh para {ARCH}.')
     if 'Src' in stages:
         stage_src()
     if 'Native' in stages:

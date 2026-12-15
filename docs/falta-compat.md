@@ -1,13 +1,13 @@
 # O que ainda falta para rodar todos os apps de macOS nativamente
 
-Atualizado em 14 dez. 2026. O alvo é a [API do macOS inteira](compat-geral.md). As seções numeradas preservam
+Atualizado em 15 dez. 2026. O alvo é a [API do macOS inteira](compat-geral.md). As seções numeradas preservam
 o histórico de cada frente. Os resultados abaixo separam cobertura de símbolos e execução.
 
-## Estado em 14 dez. 2026
+## Estado em 15 dez. 2026
 
-**Imagem incremental x86_64.** Sobre a ESP de `build/frentes/compat`, foram recompilados o kernel, o libSystem e o
-SwiftUI na árvore de trabalho de `cf6a3aff`. No QEMU/TCG, SwiftUI passou em 65/65 e rolagem em 55/55. A fatia arm64
-do SwiftUI compilou e ligou, sem execução nesta rodada.
+**Imagens incrementais.** As três suítes de SwiftUI passaram em 138/138 verificações por arquitetura no QEMU/TCG.
+A VM x86_64 rodou os aplicativos arm64 pelo tradutor. O [placar geral](compat-cobertura.md) continua
+referente ao SDK 27.2. A medição pública do SwiftUI já usa o SDK 27.3.
 
 **Build.** O build completo da main fecha. Na cópia congelada de `357b8921` (rodada 5 das pendências): `exit=0`,
 `verificar-imagem-apps` ok, `verificar-imagem-arm64` com 123 bibliotecas e 0 problemas, e o runtime Swift x86_64 real
@@ -37,8 +37,8 @@ ChatGPT e Cursor. A lista está em [ausentes-27-por-app.tsv](ausentes-27-por-app
 
 - **Apps do sistema:** com o build 27.2, `smoke` de 50 ok e 1 ok sem janela, de 51, sem appguard, pânico nem SIGSEGV
   (`d25278aa`).
-- **SwiftUI** passou em 120 testes nas duas suítes x86_64. A [API pública](frente-swiftui-uikit.md#estado)
-  chegou a 95,1%. Em rodadas anteriores, `swiftui-compat` passou em 18/18 e Desenho e Abas responderam a cliques
+- **SwiftUI** passou nas três suítes. A [API pública](frente-swiftui-uikit.md#estado)
+  chegou a 94,9% com o SDK 27.3. Em rodadas anteriores, Desenho e Abas responderam a cliques
   (`d25278aa`, `cf6ac2be`).
 
 - **Foundation Swift:** o FoundationInternationalization sobre o `libicucore` (`b25da48c`, atrás de `MOS_FI=1`), 23/23
@@ -77,7 +77,7 @@ ChatGPT e Cursor. A lista está em [ausentes-27-por-app.tsv](ausentes-27-por-app
 |---|---|---|
 | Runtime Swift real (Core, Concurrency, Darwin, Dispatch, simd, Runtime, os) | ✅ no build | `libswiftCore` 16.204 exports no build de `357b8921`; `swiftrtteste` na VM |
 | Foundation Swift | 🟡 80,6% dos símbolos Swift de Foundation | `FDN-OK 34/34` e FI 44/44 (arm64) na VM; `#Predicate` e KVO só no host |
-| SwiftUI (OpenSwiftUI) | 🟡 95,1% da API pública conjunta | SwiftUI 65/65 e rolagem 55/55 na VM x86_64 |
+| SwiftUI (OpenSwiftUI) | 🟡 94,9% da API pública conjunta | 138/138 por arquitetura, x86_64 e arm64 traduzido |
 | AppKit | 🟡 73,8% do C/ObjC, 289/701 classes | Applite e Postico na VM com defeitos de desenho e de seleção |
 | WebKit / motor web | ✅ | 55/55 e 34/34 no QEMU (antigos); WPT 1.940/3.107 no host |
 | Áudio / vídeo | 🟡 | LPCM, MP3, ALAC, AAC e Opus no host; H.264 em software; HEVC é stub; o AVPlayer não produz quadro |
@@ -87,8 +87,8 @@ ChatGPT e Cursor. A lista está em [ausentes-27-por-app.tsv](ausentes-27-por-app
 
 ## O que falta, em ordem
 
-0. **Repetir o autoteste geral num build completo** e comparar com a imagem incremental. Rodar também as duas
-   suítes SwiftUI em arm64 e ampliar o corpus do SDK além dos três pacotes Electron.
+0. **Repetir o autoteste geral num build completo** e comparar com a imagem incremental. Validar também apps Catalyst
+   e ampliar o corpus do SDK além dos três pacotes Electron.
 
 1. **Comportamento do SwiftUI e do AppKit em apps reais**, não nomes:
    - O Applite trava a seleção da barra lateral depois de "Updates", com a thread principal redesenhando sem parar

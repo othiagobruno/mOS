@@ -10,10 +10,10 @@ set -uo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 zig=${MOS_ZIG:-$(command -v zig || true)}
 fe=${SWIFTC:-$root/.tools/swift-6.4.2/usr/bin/swift-frontend}
-objc="$root/build/swift/objc"
+objc="${MOS_SWIFT_BUILD:-$root/build/swift}/objc"
 dy="$objc/dylib"
 sw="$dy/usr/lib/swift"
-res=/tmp/mos-swift-resdir
+res="$objc/tmp/resdir"
 [ $# -gt 0 ] || { echo "uso: $0 <Framework> [...]" >&2; exit 2; }
 for f in "$root/build/machotest" "$root/build/libSystem.mos" "$fe" "$sw/libswiftCore.dylib"; do
     [ -e "$f" ] || { echo "test-frameworks-swift: falta $f" >&2; exit 2; }

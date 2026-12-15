@@ -157,8 +157,40 @@ static NSNumber *num(double d) { return [NSNumber numberWithDouble:d]; }
 
 /* ================================================================ UITableView */
 typedef id (*mos_cell_fn)(id, SEL, id, id);
+@implementation UITableViewController
+- (instancetype)initWithStyle:(NSInteger)style {
+    if ((self = [super init])) _tableStyle = style;
+    return self;
+}
+- (void)loadView {
+    UITableView *table = [[UITableView alloc] initWithFrame:[[UIScreen mainScreen] bounds] style:_tableStyle];
+    table.backgroundColor = [UIColor systemBackgroundColor];
+    self.tableView = table;
+    [table release];
+}
+- (UITableView *)tableView { return (UITableView *)self.view; }
+- (void)setTableView:(UITableView *)table {
+    if (_view == table) return;
+    [self setView:table];
+    if (table) {
+        /* Só consulte o dataSource depois de viewDidLoad, quando as classes
+         * das células já foram registradas pela subclasse. */
+        table->_dataSource = self;
+        [table setDelegate:self];
+    }
+}
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self.tableView reloadData];
+}
+@end
+
 @implementation UITableView
-- (instancetype)initWithFrame:(CGRect)f style:(NSInteger)s { (void)s; return [self initWithFrame:f]; }
+- (instancetype)initWithFrame:(CGRect)f style:(NSInteger)s {
+    if ((self = [self initWithFrame:f])) _tableStyle = s;
+    return self;
+}
+- (NSInteger)style { return _tableStyle; }
 - (instancetype)initWithFrame:(CGRect)f {
     if ((self = [super initWithFrame:f])) { _rowHeight = 44; _registered = [[NSMutableDictionary alloc] init]; _cells = [[NSMutableDictionary alloc] init]; _rowY = [[NSMutableArray alloc] init]; _selSection = -1; }
     return self;
@@ -975,6 +1007,35 @@ static NSUInteger mos_index(NSArray *a, id o) { NSUInteger n = a.count; for (NSU
 - (void)setDistribution:(NSInteger)n { _distribution = n; [self setNeedsLayout]; }
 - (CGFloat)spacing { return _spacing; }
 - (void)setSpacing:(CGFloat)n { _spacing = n; [self setNeedsLayout]; }
+/* A pilha determina o tamanho final do item depois do resolvedor.
+ * Propaga as bordas fixadas aos dois lados para o conteúdo desse item. */
+static void fitPinnedContent(UIView *item, id *rules, unsigned nr) {
+    for (UIView *child in item->_subviews) {
+        if (child->_tamic) continue;
+        unsigned edges = 0;
+        double offset[5] = {0};
+        for (unsigned j = 0; j < nr; j++) {
+            id a, b; int aa, rel, ba; double m, k; float p;
+            if (!cx_layout_constraint_info(rules[j], &a, &aa, &rel, &b, &ba, &m, &k, &p) || rel || m != 1) continue;
+            if (a == item && b == child) { int t = aa; aa = ba; ba = t; k = -k; }
+            else if (a != child || b != item) continue;
+            int edge = norm_attr(aa);
+            if (edge < 1 || edge > 4 || edge != norm_attr(ba)) continue;
+            edges |= 1u << edge;
+            offset[edge] = k + margin_offset(item, ba) - margin_offset(child, aa);
+        }
+        CGRect frame = child->_frame;
+        if ((edges & 6) == 6) {
+            frame.origin.x = offset[1];
+            frame.size.width = __builtin_fmax(0, item->_frame.size.width + offset[2] - offset[1]);
+        }
+        if ((edges & 24) == 24) {
+            frame.origin.y = offset[3];
+            frame.size.height = __builtin_fmax(0, item->_frame.size.height + offset[4] - offset[3]);
+        }
+        child->_frame = frame;
+    }
+}
 - (CGSize)_mosStackLayout:(BOOL)place {
     CGSize bounds = self.bounds.size;
     UIEdgeInsets insets = _layoutMarginsRelativeArrangement ? self.layoutMargins : (UIEdgeInsets){0};
@@ -1020,6 +1081,7 @@ static NSUInteger mos_index(NSArray *a, id o) { NSUInteger n = a.count; for (NSU
             f.origin.x += insets.left;
             f.origin.y += insets.top;
             v.frame = f;
+            fitPinnedContent(v, rules, nr);
             /* Uma âncora externa em um item posiciona a pilha inteira. */
             for (unsigned j = 0; j < nr; j++) {
                 id a, b; int aa, rel, ba; double m, k; float p;

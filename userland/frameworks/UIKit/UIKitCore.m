@@ -743,7 +743,9 @@ NSDictionary *mos_text_attributes(UIFont *font, UIColor *color) {
 }
 - (CGSize)sizeThatFits:(CGSize)s {
     UIFont *font = self.font;
-    CGSize size = [mos_visible_text(_text) sizeWithAttributes:mos_text_attributes(font, nil)];
+    NSString *title = self.text;
+    if (!title.length) title = self.attributedText.string;
+    CGSize size = [mos_visible_text(title) sizeWithAttributes:mos_text_attributes(font, nil)];
     return CGSizeMake(ceil(size.width), ceil(font.pointSize * 1.2));
 }
 - (CGSize)intrinsicContentSize { return [self sizeThatFits:CGSizeMake(0, 0)]; }
@@ -752,9 +754,10 @@ NSDictionary *mos_text_attributes(UIFont *font, UIColor *color) {
     if (!title.length) title = self.attributedText.string;
     if (!title.length) return;
     NSDictionary *attrs = mos_text_attributes(self.font, self.textColor);
-    CGSize s = [self sizeThatFits:CGSizeMake(0, 0)];
+    title = mos_visible_text(title);
+    CGSize s = [title sizeWithAttributes:attrs];
     CGFloat w = _frame.size.width, x = _alignment == 1 ? (w - s.width) / 2 : _alignment == 2 ? w - s.width : 0;
-    [mos_visible_text(title) drawAtPoint:NSMakePoint(x, (_frame.size.height - s.height) / 2) withAttributes:attrs];
+    [title drawAtPoint:NSMakePoint(x, (_frame.size.height - s.height) / 2) withAttributes:attrs];
 }
 @end
 

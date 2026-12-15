@@ -26,7 +26,9 @@ O que você tem no fim:
    ```
 
    O `brew install grep` é opcional. Os scripts que extraem `.tar.xz` (expat, libxml2, git) usam o GNU tar, que chama o `xz` externo. Se o `xz` faltar, instale com `brew install xz`. O `build-mac.sh` não confere o `xz`.
-3. Opcional: Xcode com o Swift 6.4.2. O `build-mac.sh` usa o `swift-frontend` do Xcode quando `xcrun --find swift-frontend` responde `Swift version 6.4.2`. Com outra versão, ele avisa `o Swift do Xcode não é o 6.4.2; as libswift* podem sair stub` e o build continua.
+3. Para gerar as bibliotecas Swift reais, instale o Xcode com Swift 6.4.x. Confira com
+   `xcrun --sdk macosx swift-frontend -version`. O build aceita `SWIFTC` explícito. Sem frontend compatível,
+   ele avisa e pode gerar bibliotecas vazias. Ao mudar de Xcode, recompile também os frameworks e apps.
 
 Por que tudo isso: o `build.sh` usa sintaxe do GNU (`sed -i`, `stat -c`, `readlink -f`, `mapfile`, `find -printf`). O `/bin/bash` do macOS é o 3.2, que não tem `mapfile`. O `build-mac.sh` cuida disso:
 

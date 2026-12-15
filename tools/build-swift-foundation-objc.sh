@@ -73,13 +73,8 @@ if [ ! -d "$out/Darwin.swiftmodule" ] && [ ! -f "$out/Darwin.swiftmodule" ]; the
     exit 1
 fi
 # o mesmo resource dir de tools/build-libswift-real.sh: o do toolchain Linux sem shims/module.modulemap
-res=/tmp/mos-swift-resdir
-if [ ! -d "$res/shims" ]; then
-    tc=$(cd "$(dirname "$fe")/../lib/swift" && pwd)
-    mkdir -p "$res/shims"
-    [ -d "$tc/clang" ] && ln -sfn "$tc/clang" "$res/clang"
-    find "$tc/shims" -maxdepth 1 -type f ! -name 'module.modulemap' -exec cp {} "$res/shims/" \;
-fi
+res="$objc/tmp/resdir"
+[ -d "$res/shims" ] || { echo "Faltam os recursos em $res. Rode tools/build-libswift-real.sh para esta arquitetura." >&2; exit 1; }
 # cache de módulos próprio e limpo: dois .pcm do mesmo módulo com flags diferentes dão "module X is defined in both"
 rm -rf "$objc/modcache-foundation"
 # os cabeçalhos do Foundation ObjC e do UTType (o build-libswift-real.sh os copia; aqui de novo, para valer a última versão)

@@ -80,7 +80,7 @@ O `build.sh` roda [tools/fetch-swift-toolchain.sh](../../../tools/fetch-swift-to
 - `MOS_SWIFT_FETCH=1`; ou
 - `MOS_SWIFT_FETCH` não está definido e `CI` também não.
 
-`MOS_SWIFT_FETCH=0` desliga o download. Com `SWIFTC` definido (no Mac, o `build-mac.sh` define quando o Xcode tem o 6.4.2), o script baixa só o fonte (`.tools/swift-src`), não o toolchain do Linux. Sem toolchain e sem fonte, o [tools/build-libswift-real.sh](../../../tools/build-libswift-real.sh) avisa `sem zig, swift-frontend 6.4.2 ou fonte swift-6.4.2. As libswift* que faltarem continuam stub` e sai 0. `MOS_SWIFT_REBUILD=1` força refazer o runtime.
+`MOS_SWIFT_FETCH=0` desliga o download. Com `SWIFTC` definido (no Mac, o `build-mac.sh` define quando o Xcode tem Swift 6.4.x), o script baixa só o fonte (`.tools/swift-src`), não o toolchain do Linux. Sem toolchain e sem fonte, o [tools/build-libswift-real.sh](../../../tools/build-libswift-real.sh) avisa `sem zig, swift-frontend 6.4.2 ou fonte swift-6.4.2. As libswift* que faltarem continuam stub` e sai 0. `MOS_SWIFT_REBUILD=1` força refazer o runtime.
 
 ## O `--out` não muda tudo
 
