@@ -263,3 +263,4 @@ static void ztrmm_r(int up, int md, int unit, long m, long n, const cd *T, long 
 #include "accelerate_lapackref_nomes2.h"
 #include "accelerate_lapackref_x5n.h"
 #include "accelerate_lapackref_x6n.h"
+#include "accelerate_lapackref_x5r.h"
