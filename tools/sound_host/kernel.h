@@ -30,6 +30,8 @@ static inline void kfree(void *p) { free(p); }
 static inline float fsin(float x) { return sinf(x); }
 static inline float fexp(float x) { return expf(x); }
 static inline float fpow(float b, float e) { return powf(b, e); }
+/* glibc 2.42+ (C23, padrão do gcc 15) declara fsqrt(double) em <math.h>: o nome do kernel vira outro símbolo aqui */
+#define fsqrt mos_fsqrt
 static inline float fsqrt(float x) { return sqrtf(x); }
 u32  rand32(void);
 u64  timer_ticks(void);

@@ -8,6 +8,13 @@ set -euo pipefail
 # execução no meio. Por isso roda numa cópia. A cópia é apagada logo no início: o bash continua lendo pelo fd aberto.
 if [ -z "${MOS_BUILD_COPIA:-}" ]; then
     ROOT=$(cd "$(dirname "$0")/.." && pwd)
+    # raiz com espaço ("~/Área de trabalho" no Ubuntu): roda de um link sem espaço (tools/raiz-sem-espaco.sh)
+    case "$ROOT" in *' '*)
+        LINK=$(bash "$ROOT/tools/raiz-sem-espaco.sh" "$ROOT") || exit 1
+        case "$PWD" in "$ROOT"|"$ROOT"/*) cd "$LINK${PWD#"$ROOT"}" ;; esac
+        A=(); for x in "$@"; do case "$x" in "$ROOT"|"$ROOT"/*) x=$LINK${x#"$ROOT"} ;; esac; A+=("$x"); done
+        exec bash "$LINK/tools/build.sh" ${A[@]+"${A[@]}"} ;;
+    esac
     COPIA=$(mktemp "${TMPDIR:-/tmp}/mos-build.XXXXXX")
     cp "$0" "$COPIA"
     MOS_BUILD_COPIA=$COPIA MOS_BUILD_ROOT=$ROOT exec bash "$COPIA" "$@"
@@ -29,6 +36,7 @@ done
 # (build/frentes/<frente>), como o libarchive_mos_test, que não achava mais o ditto.zip
 mkdir -p "$OUT"
 OUT=$(cd "$OUT" && pwd)
+case "$OUT" in *' '*) echo "build.sh: --out com espaço ($OUT); use um caminho sem espaço ou relativo à raiz" >&2; exit 2 ;; esac
 # árvore Swift (runtime, overlays, Foundation, SwiftUI, frameworks) dentro do --out: os scripts Swift leem a
 # variável, então dois builds com --out diferente não gravam no mesmo build/swift
 export MOS_SWIFT_BUILD="${MOS_SWIFT_BUILD:-$OUT/swift}"

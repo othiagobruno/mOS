@@ -116,7 +116,17 @@ int main(void) {
     sigaction(SIGSEGV, &sa, 0);
     sigaction(SIGILL, &sa, 0);
     sigaction(SIGBUS, &sa, 0);
-    void *ram = mmap(0, RAM_PAGES * 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    /* o bitmap do PMM cobre de 0 ao topo da RAM: a faixa tem de ficar baixa. No macOS o mmap já devolve endereço
+     * baixo; no Linux ele dá ~0x7f... (128 TiB de topo, bitmap de 4 GiB, "PMM: sem espaço para o bitmap"). Por isso
+     * pede primeiro uma faixa fixa a partir de 1 GiB, sem sobrescrever nada mapeado (MAP_FIXED_NOREPLACE). */
+    void *ram = MAP_FAILED;
+#ifdef MAP_FIXED_NOREPLACE
+    for (u64 dica = 1ULL << 30; ram == MAP_FAILED && dica < (64ULL << 30); dica += 1ULL << 30)
+        ram = mmap((void *)(uintptr_t)dica, RAM_PAGES * 4096, PROT_READ | PROT_WRITE,
+                   MAP_PRIVATE | MAP_ANON | MAP_FIXED_NOREPLACE, -1, 0);
+#endif
+    if (ram == MAP_FAILED)
+        ram = mmap(0, RAM_PAGES * 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
     if (ram == MAP_FAILED) { perror("mmap"); return 2; }
     RAM_BASE = (u64)(uintptr_t)ram;
 
