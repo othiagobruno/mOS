@@ -69,6 +69,18 @@ typedef struct {
 } kvo_reg_t;
 static kvo_reg_t *regs;                 /* na ordem de registro */
 static int nregs, capregs;
+/* O dealloc de qualquer NSObject passa aqui. Contar registros por balde
+ * evita disputar a trava de KVO para objetos nunca observados. Colisões
+ * só causam uma busca extra, sempre conferida por identidade sob a trava. */
+static u32 watch_counts[4096];
+static u32 *watch_count(id obj) {
+    u64 x = (u64)obj >> 4;
+    return &watch_counts[(x ^ (x >> 12)) & 4095];
+}
+static void watch_delta(const kvo_reg_t *r, int delta) {
+    __atomic_fetch_add(watch_count(r->obj), delta, __ATOMIC_RELEASE);
+    if (r->obj != r->robj) __atomic_fetch_add(watch_count(r->robj), delta, __ATOMIC_RELEASE);
+}
 static u32 next_id;
 
 /* método interceptado: o setter ou um dos métodos de mutação de coleção da chave (kind H_*) */
@@ -275,6 +287,7 @@ static u32 add_node(id o, id key, id rest, int chain, u32 parent, u32 root, id v
     }
     n.id = ++next_id;
     n.root = root ? root : n.id;
+    watch_delta(&n, 1);
     regs[nregs++] = n;
     unlock();
     cx_class_t *isa = object_getClass(o);
@@ -320,8 +333,10 @@ static void drop(int how, u32 nid, id via, id obj) {
     kvo_reg_t *dead = nm ? malloc((u64)nm * sizeof *dead) : 0;
     int nd = 0, w = 0;
     for (int i = 0; i < nregs; i++) {
-        if (mark[i] && dead) dead[nd++] = regs[i];
-        else if (!mark[i] || !dead) regs[w++] = regs[i];
+        if (mark[i] && dead) {
+            watch_delta(&regs[i], -1);
+            dead[nd++] = regs[i];
+        } else regs[w++] = regs[i];
     }
     nregs = w;
     unlock();
@@ -718,7 +733,7 @@ void cx_kvo_remove(id self, SEL c, id obs, id path) { cx_kvo_remove_ctx(self, c,
 /* o objeto morreu: saem os registros que ele observava, os nós que estavam nele e os descendentes (chamado pelo
  * dealloc do NSObject) */
 void cx_kvo_forget(id self) {
-    if (!nregs) return;
+    if (!__atomic_load_n(watch_count(self), __ATOMIC_ACQUIRE)) return;
     int hit = 0;
     lock();
     for (int i = 0; i < nregs && !hit; i++) hit = regs[i].obj == self || regs[i].robj == self;

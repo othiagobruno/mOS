@@ -355,6 +355,20 @@ static id data_url_opts(id cls, SEL s, id url, u64 opts, id *err) {
     if (!path) { if (err) *err = 0; return data_err(0, err); }
     return data_file_opts(cls, s, path, opts, err);
 }
+static id data_init_url(id self, SEL s, id url) {
+    id path = url && MSG0(BOOL, url, "isFileURL") ? MSG0(id, url, "path") : 0;
+    if (path) return MSG(id, self, "initWithContentsOfFile:", path);
+    objc_release(self);
+    return 0;
+}
+/* Como CFDataCreateWithBytesNoCopy, o armazenamento do mOS é próprio.
+ * Ao terminar a cópia devolvemos o buffer original ao desalocador. */
+typedef struct { void *isa; int flags, reserved; void (*invoke)(void *, void *, u64); } data_disposer_t;
+static id data_init_disposer(id self, SEL s, void *bytes, u64 length, data_disposer_t *block) {
+    id data = MSG(id, self, "initWithBytes:length:", bytes, length);
+    if (block) block->invoke(block, bytes, length);
+    return data;
+}
 static id data_init_file_opts(id self, SEL s, id path, u64 opts, id *err) {
     id d = data_file_opts((id)object_getClass(self), s, path, opts, err);
     objc_release(self);
@@ -439,6 +453,8 @@ static void data_opts_init(void) {
         {d, "writeToURL:options:error:", (void *)data_write_url_opts},
         {meta, "dataWithContentsOfURL:options:error:", (void *)data_url_opts},
         {meta, "dataWithContentsOfFile:options:error:", (void *)data_file_opts},
+        {d, "initWithContentsOfURL:", (void *)data_init_url},
+        {d, "initWithBytesNoCopy:length:deallocator:", (void *)data_init_disposer},
         {d, "initWithContentsOfURL:options:error:", (void *)data_init_url_opts},
         {d, "initWithContentsOfFile:options:error:", (void *)data_init_file_opts},
     };

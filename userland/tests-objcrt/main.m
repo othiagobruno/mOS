@@ -208,6 +208,25 @@ int main(void) {
         objc_removeAssociatedObjects(dono);
         check(objc_getAssociatedObject(dono, &k2) == nil, "objc_removeAssociatedObjects");
 
+        /* Mais donos do que baldes: substituir e remover uma associação
+         * não deve alterar os demais donos com a mesma chave. */
+        @autoreleasepool {
+            NSMutableArray *owners = [NSMutableArray array];
+            for (int i = 0; i < 4200; i++) {
+                NSObject *owner = [NSObject new];
+                [owners addObject:owner];
+                objc_setAssociatedObject(owner, &k1, @"antes", OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                objc_setAssociatedObject(owner, &k1, @(i), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+            for (int i = 0; i < 4200; i += 2) objc_removeAssociatedObjects(owners[i]);
+            int okAssoc = 1;
+            for (int i = 0; i < 4200; i++) {
+                NSNumber *n = objc_getAssociatedObject(owners[i], &k1);
+                if (i % 2 ? n.integerValue != i : n != nil) okAssoc = 0;
+            }
+            check(okAssoc, "associações preservam donos que compartilham o mesmo balde");
+        }
+
         /* introspecção */
         unsigned nm = 0, ni = 0, npr = 0;
         Method *ml = class_copyMethodList([Forma class], &nm);

@@ -246,38 +246,38 @@ void *NSProtocolFromString(id s) { extern void *objc_getProtocol(const char *); 
 id NSStringFromProtocol(void *p) { extern const char *protocol_getName(void *); return ar(ns(p ? protocol_getName(p) : "nil")); }
 
 /* ---------------------------------------------------------------- erros */
-typedef struct { id obj, domain, info; i64 code; } erec_t;
-static erec_t *erecs;
-static u32 nerec, cerec;
-static erec_t *erec_of(id o) { for (u32 i = 0; i < nerec; i++) if (erecs[i].obj == o) return &erecs[i]; return 0; }
+/* A tabela de associações do runtime sincroniza as threads e remove os
+ * valores ao destruir o objeto, mesmo quando o endereço volta a ser usado.
+ * Assim não acrescentamos ivars às subclasses nativas de erro do Swift. */
+id objc_getAssociatedObject(id obj, const void *key);
+void objc_setAssociatedObject(id obj, const void *key, id value, u64 policy);
+static char err_domain_key, err_code_key, err_info_key;
+static id err_init(id self, SEL c, id dom, i64 code, id info) {
+    if (!self) return 0;
+    id n = num_i(code);
+    objc_setAssociatedObject(self, &err_domain_key, dom, 1);
+    objc_setAssociatedObject(self, &err_info_key, info, 1);
+    objc_setAssociatedObject(self, &err_code_key, n, 1);
+    rel(n);
+    return self;
+}
 static id make_err(const char *dom, i64 code, const char *desc) {
-    id o = cx_alloc_instance(&NSError_c);
-    if (nerec == cerec) { cerec = cerec ? cerec * 2 : 16; erecs = realloc(erecs, cerec * sizeof *erecs); }
+    id domain = ns(dom ? dom : "NSCocoaErrorDomain");
     id info = mutdict();
     if (desc) dset(info, ns("NSLocalizedDescription"), ns(desc));
-    erecs[nerec++] = (erec_t){o, ns(dom ? dom : "NSCocoaErrorDomain"), info, code};
+    id o = err_init(cx_alloc_instance(&NSError_c), 0, domain, code, info);
+    rel(domain); rel(info);
     return o;
 }
 static id err_with(id cls, SEL c, id dom, i64 code, id info) {
-    (void)c;
-    id o = cx_alloc_instance(cls ? (cx_class_t *)cls : &NSError_c);
-    if (nerec == cerec) { cerec = cerec ? cerec * 2 : 16; erecs = realloc(erecs, cerec * sizeof *erecs); }
-    erecs[nerec++] = (erec_t){o, retain(dom), retain(info), code};
-    return ar(o);
+    return ar(err_init(cx_alloc_instance(cls ? (cx_class_t *)cls : &NSError_c), c, dom, code, info));
 }
-static id err_domain(id s, SEL c) { (void)c; erec_t *e = erec_of(s); return e ? e->domain : ns("NSCocoaErrorDomain"); }
-static i64 err_code(id s, SEL c) { (void)c; erec_t *e = erec_of(s); return e ? e->code : 0; }
-static id err_info(id s, SEL c) { (void)c; erec_t *e = erec_of(s); return e ? e->info : 0; }
-/* -initWithDomain:code:userInfo: (o NSError(domain:code:userInfo:) do Swift; também em subclasses) */
-static id err_init(id self, SEL c, id dom, i64 code, id info) {
-    (void)c;
-    if (!self) return 0;
-    erec_t *e = erec_of(self);
-    if (e) { e->domain = retain(dom); e->info = retain(info); e->code = code; return self; }
-    if (nerec == cerec) { cerec = cerec ? cerec * 2 : 16; erecs = realloc(erecs, cerec * sizeof *erecs); }
-    erecs[nerec++] = (erec_t){self, retain(dom), retain(info), code};
-    return self;
+static id err_domain(id s, SEL c) {
+    id domain = objc_getAssociatedObject(s, &err_domain_key);
+    return domain ? domain : ar(ns("NSCocoaErrorDomain"));
 }
+static i64 err_code(id s, SEL c) { return ival(objc_getAssociatedObject(s, &err_code_key)); }
+static id err_info(id s, SEL c) { return objc_getAssociatedObject(s, &err_info_key); }
 /* as descrições perguntam ao próprio objeto (-userInfo/-domain/-code): o __SwiftNativeNSError do runtime Swift (erro
  * Swift visto como NSError) sobrescreve esses três e não tem registro aqui */
 static id err_desc(id s, SEL c) {

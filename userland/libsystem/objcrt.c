@@ -335,10 +335,19 @@ proto_t **class_copyProtocolList(cx_class_t *c, u32 *count) {
 
 /* ================================================================ objetos associados */
 enum { OBJC_ASSOCIATION_ASSIGN = 0 };
-typedef struct { id obj; const void *key; id val; u64 policy; } assoc_t;
-static assoc_t *g_assoc;
-static u32 g_nassoc, g_capassoc;
-int cx_assoc_any;                                       /* objc.c só procura se houver alguma */
+/* Consultado a cada dealloc. A maioria dos objetos não tem associações.
+ * Um balde vazio dispensa a trava. Só se percorre a lista sob lk(), que
+ * também protege as associações durante o fork. */
+typedef struct assoc { id obj; const void *key; id val; u64 policy; struct assoc *next; } assoc_t;
+static assoc_t *assoc_table[4096];
+static assoc_t **assoc_bucket(id obj) {
+    u64 x = (u64)obj >> 4;
+    return &assoc_table[(x ^ (x >> 12)) & 4095];
+}
+static void assoc_set_link(assoc_t **head, assoc_t **link, assoc_t *next) {
+    if (link == head) __atomic_store_n(head, next, __ATOMIC_RELEASE);
+    else *link = next;
+}
 
 static id assoc_hold(id v, u64 policy) {
     if (!v) return 0;
@@ -353,48 +362,54 @@ void objc_setAssociatedObject(id obj, const void *key, id value, u64 policy) {
     { extern int cx_is_crr(id o);   /* objeto Swift: avisa, para o dealloc dele passar por objc_destructInstance */
       if (value && cx_is_crr(obj)) ((void (*)(id, SEL))objc_msgSend)(obj, sel_registerName("_noteAssociatedObjects")); }
     id held = assoc_hold(value, policy);
-    id old = 0;
-    u64 oldpol = 0;
+    assoc_t *fresh = held ? malloc(sizeof *fresh) : 0;
+    assoc_t **head = assoc_bucket(obj);
     lk();
-    u32 i = 0;
-    for (; i < g_nassoc; i++) if (g_assoc[i].obj == obj && g_assoc[i].key == key) break;
-    if (i < g_nassoc) {
-        old = g_assoc[i].val; oldpol = g_assoc[i].policy;
-        if (held) { g_assoc[i].val = held; g_assoc[i].policy = policy; }
-        else g_assoc[i] = g_assoc[--g_nassoc];
+    assoc_t **link = head;
+    while (*link && ((*link)->obj != obj || (*link)->key != key)) link = &(*link)->next;
+    assoc_t *old = *link;
+    if (fresh) {
+        *fresh = (assoc_t){obj, key, held, policy, old ? old->next : 0};
+        assoc_set_link(head, link, fresh);
     } else if (held) {
-        if (g_nassoc == g_capassoc) {
-            g_capassoc = g_capassoc ? g_capassoc * 2 : 256;
-            g_assoc = realloc(g_assoc, g_capassoc * sizeof *g_assoc);
-        }
-        g_assoc[g_nassoc].obj = obj; g_assoc[g_nassoc].key = key;
-        g_assoc[g_nassoc].val = held; g_assoc[g_nassoc++].policy = policy;
-        cx_assoc_any = 1;
-    }
+        ul();
+        assoc_drop(held, policy);
+        return;
+    } else if (old) assoc_set_link(head, link, old->next);
     ul();
-    assoc_drop(old, oldpol);
+    if (old) { assoc_drop(old->val, old->policy); free(old); }
 }
 id objc_getAssociatedObject(id obj, const void *key) {
     id v = 0;
+    assoc_t **head = assoc_bucket(obj);
+    if (!__atomic_load_n(head, __ATOMIC_ACQUIRE)) return 0;
     lk();
-    for (u32 i = 0; i < g_nassoc; i++) if (g_assoc[i].obj == obj && g_assoc[i].key == key) { v = g_assoc[i].val; break; }
+    for (assoc_t *e = *head; e; e = e->next)
+        if (e->obj == obj && e->key == key) { v = e->val; break; }
     ul();
     return v;
 }
 void objc_removeAssociatedObjects(id obj) {
-    for (;;) {                                         /* solta fora da trava: o dealloc do valor pode associar */
-        id v = 0;
-        u64 pol = 0;
-        int found = 0;
-        lk();
-        for (u32 i = 0; i < g_nassoc; i++)
-            if (g_assoc[i].obj == obj) { v = g_assoc[i].val; pol = g_assoc[i].policy; g_assoc[i] = g_assoc[--g_nassoc]; found = 1; break; }
-        ul();
-        if (!found) return;
-        assoc_drop(v, pol);
+    assoc_t **head = assoc_bucket(obj);
+    if (!__atomic_load_n(head, __ATOMIC_ACQUIRE)) return;
+    assoc_t *removed = 0;
+    lk();
+    for (assoc_t **link = head; *link;) {
+        assoc_t *e = *link;
+        if (e->obj != obj) { link = &e->next; continue; }
+        assoc_set_link(head, link, e->next);
+        e->next = removed;
+        removed = e;
+    }
+    ul();
+    while (removed) {  /* solta fora da trava: o dealloc do valor pode associar */
+        assoc_t *e = removed;
+        removed = e->next;
+        assoc_drop(e->val, e->policy);
+        free(e);
     }
 }
-void cx_assoc_remove_all(id obj) { if (cx_assoc_any) objc_removeAssociatedObjects(obj); }
+void cx_assoc_remove_all(id obj) { objc_removeAssociatedObjects(obj); }
 
 /* ================================================================ introspecção de classes */
 cx_meth_t **class_copyMethodList(cx_class_t *c, u32 *count) {
