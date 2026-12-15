@@ -3,6 +3,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <execinfo.h>
+@interface UIView (PanelHit)
+- (UIView *)hitTest:(CGPoint)p withEvent:(id)event;
+@end
 @interface UIStackView : UIView
 @property NSInteger axis, alignment;
 @property CGFloat spacing;
@@ -33,6 +36,10 @@ int main(void) {
         [stack setCustomSpacing:9 afterView:a];
         [stack layoutIfNeeded];
         int layout = a.frame.origin.x == 50 && b.frame.origin.y == 29 && stack.intrinsicContentSize.height == 54;
+        UILabel *label = [[UILabel alloc] initWithFrame:a.bounds];
+        [a addSubview:label];
+        [label release];
+        layout &= [stack hitTest:CGPointMake(70, 10) withEvent:nil] == a;
         UILocalizedIndexedCollation *coll = [UILocalizedIndexedCollation currentCollation];
         int index = coll.sectionTitles.count == 27 && [coll sectionForObject:@"Água" collationStringSelector:@selector(description)] == 0 &&
             [coll sectionForObject:@"7" collationStringSelector:@selector(description)] == 26;

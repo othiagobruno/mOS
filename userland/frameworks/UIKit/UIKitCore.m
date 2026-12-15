@@ -678,7 +678,7 @@ static CGRect mos_rect_aabb(CGPoint q[4]) {
 @end
 
 @implementation UILabel
-- (instancetype)initWithFrame:(CGRect)f { if ((self = [super initWithFrame:f])) { _lines = 1; } return self; }
+- (instancetype)initWithFrame:(CGRect)f { if ((self = [super initWithFrame:f])) { _lines = 1; _userInteraction = NO; } return self; }
 - (void)dealloc { [_text release]; [_font release]; [_textColor release]; [super dealloc]; }
 - (NSString *)text { return _text; }
 - (void)setText:(NSString *)t { [_text release]; _text = [t copy]; [self setNeedsDisplay]; }
