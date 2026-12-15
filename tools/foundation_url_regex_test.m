@@ -5,6 +5,16 @@
 #include <pthread.h>
 #include <stdlib.h>
 #ifndef NSFoundationVersionNumber10_0
+@protocol NSXMLParserDelegate @end
+@interface NSXMLParser : NSObject
+- (instancetype)initWithData:(NSData *)data;
+- (BOOL)parse;
+@property(assign) id<NSXMLParserDelegate> delegate;
+@property(readonly) NSError *parserError;
+@end
+@interface NSString (XMLTest)
+- (NSData *)dataUsingEncoding:(NSUInteger)encoding;
+@end
 __attribute__((objc_root_class))
 @interface NSProxy { Class isa; }
 + (instancetype)allocWithZone:(void *)zone;
@@ -73,6 +83,18 @@ static void *testErrors(void *arg) {
     return NULL;
 }
 
+@interface XMLProbe : NSObject <NSXMLParserDelegate>
+@property BOOL sawTag;
+@property(copy) NSString *characters;
+@end
+@implementation XMLProbe
+- (void)parser:(NSXMLParser *)parser didStartElement:(NSString *)tag namespaceURI:(NSString *)uri
+    qualifiedName:(NSString *)full attributes:(NSDictionary *)attrs {
+    self.sawTag = [tag isEqual:@"a"] && [attrs[@"href"] isEqual:@"local"] && [attrs[@"title"] isEqual:@"Ler mais"];
+}
+- (void)parser:(NSXMLParser *)parser foundCharacters:(NSString *)text { self.characters = [(self.characters ?: @"") stringByAppendingString:text]; }
+- (void)parser:(NSXMLParser *)parser didEndElement:(NSString *)tag namespaceURI:(NSString *)uri qualifiedName:(NSString *)full {}
+@end
 int main(void) {
     @autoreleasepool {
         NSURLComponents *u = [[NSURLComponents alloc] initWithString:@"https://example.org:8443/a%20b/?x=y#f"];
@@ -134,6 +156,12 @@ int main(void) {
 #endif
         }
         printf("URLRegex: bytes %d, liberações %d\n", dataOK, freed);
-        return !(ok && padrao && regex && objetos && raiz && errors && dataOK && freed == 1);
+        XMLProbe *probe = [[XMLProbe alloc] init];
+        NSData *source = [@"<a href='local' title=\"Ler mais\">Política</a>" dataUsingEncoding:NSUTF8StringEncoding];
+        NSXMLParser *parser = [[NSXMLParser alloc] initWithData:source];
+        parser.delegate = probe;
+        int xml = [parser parse] && !parser.parserError && probe.sawTag && [probe.characters isEqual:@"Política"];
+        printf("URLRegex: XML com atributos %d\n", xml);
+        return !(xml && ok && padrao && regex && objetos && raiz && errors && dataOK && freed == 1);
     }
 }

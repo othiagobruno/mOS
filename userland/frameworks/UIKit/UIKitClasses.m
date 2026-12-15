@@ -148,7 +148,113 @@ K(UICellAccessoryCustomView, NSObject)
 @end
 
 /* ---- texto */
-K(NSTextStorage, NSMutableAttributedString) K(NSLayoutManager, NSObject) K(NSTextContainer, NSObject)
+/* TextKit: texto mutável, contêiner em pontos e desenho pelo AppKit. */
+@interface NSTextContainer : NSObject
+@property(nonatomic) CGSize size;
+@property(nonatomic) CGFloat lineFragmentPadding;
+@property(nonatomic) NSUInteger maximumNumberOfLines;
+@end
+@implementation NSTextContainer
+- (instancetype)initWithSize:(CGSize)size {
+    if ((self = [super init])) { _size = size; _lineFragmentPadding = 5; }
+    return self;
+}
+- (instancetype)init { return [self initWithSize:CGSizeMake(0, 0)]; }
+@end
+@class NSTextStorage;
+@interface NSLayoutManager : NSObject
+@property(nonatomic, assign) NSTextStorage *textStorage;
+@property(nonatomic, retain) NSTextContainer *container;
+@property(nonatomic) BOOL usesFontLeading;
+@end
+@interface NSTextStorage : NSMutableAttributedString {
+    NSMutableArray *_managers;
+}
+@end
+@implementation NSTextStorage
+- (void)addLayoutManager:(NSLayoutManager *)manager {
+    if (!_managers) _managers = [[NSMutableArray alloc] init];
+    [_managers addObject:manager];
+    manager.textStorage = self;
+}
+- (void)removeLayoutManager:(NSLayoutManager *)manager {
+    [_managers removeObject:manager];
+    if (manager.textStorage == self) manager.textStorage = nil;
+}
+- (void)dealloc {
+    for (NSLayoutManager *m in _managers) m.textStorage = nil;
+    [_managers release];
+    [super dealloc];
+}
+@end
+@implementation NSLayoutManager
+- (void)dealloc { [_container release]; [super dealloc]; }
+- (void)addTextContainer:(NSTextContainer *)container { self.container = container; }
+- (void)ensureLayoutForTextContainer:(NSTextContainer *)container { self.container = container; }
+- (NSUInteger)numberOfGlyphs { return _textStorage.string.length; }
+- (NSRange)glyphRangeForTextContainer:(NSTextContainer *)container { return NSMakeRange(0, self.numberOfGlyphs); }
+/* A medição e o desenho percorrem os mesmos intervalos UTF-16. */
+- (CGFloat)_line:(NSRange)range at:(CGPoint)point draw:(BOOL)draw {
+    NSUInteger end = range.location + range.length;
+    CGFloat x = 0;
+    for (NSUInteger i = range.location; i < end;) {
+        NSRange run = {0, 0};
+        NSDictionary *attrs = [_textStorage attributesAtIndex:i effectiveRange:&run];
+        NSUInteger stop = run.location + run.length;
+        if (stop <= i || stop > end) stop = end;
+        UIFont *font = attrs[NSFontAttributeName];
+        UIColor *color = attrs[NSForegroundColorAttributeName];
+        if (![font isKindOfClass:[UIFont class]]) font = [UIFont systemFontOfSize:13];
+        if (![color isKindOfClass:[UIColor class]]) color = attrs[@"NSLink"] ? [UIColor systemBlueColor] : [UIColor labelColor];
+        NSDictionary *style = mos_text_attributes(font, color);
+        NSString *text = mos_visible_text([_textStorage.string substringWithRange:NSMakeRange(i, stop-i)]);
+        if (draw) [text drawAtPoint:NSMakePoint(point.x + x, point.y) withAttributes:style];
+        x += [text sizeWithAttributes:style].width;
+        i = stop;
+    }
+    return x;
+}
+- (CGRect)_layout:(NSTextContainer *)container range:(NSRange)range at:(CGPoint)point draw:(BOOL)draw {
+    NSString *text = _textStorage.string;
+    if (!text.length || range.location >= text.length || !range.length) return CGRectMake(0, 0, 0, 0);
+    NSUInteger end = range.length > text.length - range.location ? text.length : range.location + range.length;
+    NSDictionary *attrs = [_textStorage attributesAtIndex:range.location effectiveRange:NULL];
+    UIFont *font = attrs[NSFontAttributeName];
+    if (![font isKindOfClass:[UIFont class]]) font = [UIFont systemFontOfSize:13];
+    CGFloat padding = container.lineFragmentPadding, limit = container.size.width - 2 * padding;
+    CGFloat height = __builtin_ceil(font.pointSize * 1.25), widest = 0;
+    NSUInteger lines = 0, start = range.location;
+    while (start < end) {
+        NSUInteger stop = start;
+        CGFloat width = 0;
+        for (NSUInteger i = start; i <= end; i++) {
+            unsigned ch = i == end ? '\n' : [text characterAtIndex:i];
+            if (ch != ' ' && ch != '\n') continue;
+            CGFloat w = [self _line:NSMakeRange(start, i-start) at:point draw:NO];
+            if (limit > 0 && w > limit && stop > start) break;
+            stop = i;
+            width = w;
+            if (ch == '\n') break;
+        }
+        if (width > widest) widest = width;
+        if (draw) {
+            CGFloat x = limit > width && limit < 100000 ? (limit - width) / 2 : 0;
+            [self _line:NSMakeRange(start, stop-start) at:CGPointMake(point.x + padding + x, point.y + lines * height) draw:YES];
+        }
+        lines++;
+        if (container.maximumNumberOfLines && lines >= container.maximumNumberOfLines) break;
+        start = stop + 1;
+    }
+    return CGRectMake(0, 0, widest + 2 * padding, lines * height);
+}
+- (CGRect)usedRectForTextContainer:(NSTextContainer *)container {
+    return [self _layout:container range:[self glyphRangeForTextContainer:container] at:CGPointMake(0, 0) draw:NO];
+}
+- (void)drawGlyphsForGlyphRange:(NSRange)range atPoint:(CGPoint)p {
+    [self _layout:_container range:range at:p draw:YES];
+}
+@end
+
 K(NSTextContentManager, NSObject) K(NSTextContentStorage, NSTextContentManager) K(NSTextTab, NSObject)
 K(NSStringDrawingContext, NSObject) K(UITextPosition, NSObject)
 K(UITextRange, NSObject) K(UITextSelectionRect, NSObject) K(UITextInputMode, NSObject)
@@ -176,9 +282,10 @@ K(UIPrintInteractionController, NSObject) K(UIPrintInfo, NSObject) K(UIPrintPage
         NSString *type = nil;
         _data = [[bundle _mosDataAssetNamed:name type:&type] retain];
         _type = [type copy];
-        printf("ASSET %s %s %lu\n", name.UTF8String, bundle.resourcePath.UTF8String, _data.length);
         if (!_data) { [self release]; return nil; }
         _name = [name copy];
+        extern void mos_vector_asset(NSString *, NSString *, NSData *);
+        mos_vector_asset(_name, _type, _data);
     }
     return self;
 }

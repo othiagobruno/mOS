@@ -3,12 +3,29 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <execinfo.h>
+@interface UIButton (PanelTest)
+@property UIEdgeInsets contentEdgeInsets;
+- (void)setTitle:(NSString *)s forState:(NSUInteger)state;
+- (void)setTitleColor:(UIColor *)c forState:(NSUInteger)state;
+@end
+@interface NSTextContainer : NSObject
+- (instancetype)initWithSize:(CGSize)size;
+@end
+@interface NSLayoutManager : NSObject
+- (void)addTextContainer:(NSTextContainer *)container;
+- (CGRect)usedRectForTextContainer:(NSTextContainer *)container;
+- (NSRange)glyphRangeForTextContainer:(NSTextContainer *)container;
+@end
+@interface NSTextStorage : NSMutableAttributedString
+- (void)addLayoutManager:(NSLayoutManager *)manager;
+@end
 @interface PanelControl : UIView @end
 @implementation PanelControl
 - (CGSize)intrinsicContentSize { return CGSizeMake(92, 24); }
 @end
 @interface UIView (PanelHit)
 @property BOOL translatesAutoresizingMaskIntoConstraints;
+@property(readonly) NSLayoutDimension *widthAnchor, *heightAnchor;
 @property(readonly) NSLayoutXAxisAnchor *leadingAnchor, *trailingAnchor, *centerXAnchor;
 @property(readonly) NSLayoutYAxisAnchor *topAnchor, *bottomAnchor;
 - (UIView *)hitTest:(CGPoint)p withEvent:(id)event;
@@ -43,6 +60,33 @@ int main(void) {
         [stack setCustomSpacing:9 afterView:a];
         [stack layoutIfNeeded];
         int layout = a.frame.origin.x == 50 && b.frame.origin.y == 29 && stack.intrinsicContentSize.height == 54;
+        UIView *art = [[UIView alloc] init];
+        art.translatesAutoresizingMaskIntoConstraints = NO;
+        [stack addArrangedSubview:art];
+        NSArray *square = @[[art.widthAnchor constraintEqualToConstant:60], [art.widthAnchor constraintEqualToAnchor:art.heightAnchor]];
+        [NSLayoutConstraint activateConstraints:square];
+        [stack _mosSolveLayout];
+        [stack layoutIfNeeded];
+        layout &= art.frame.size.width == 60 && art.frame.size.height == 60;
+        [NSLayoutConstraint deactivateConstraints:square];
+        [art release];
+        UIButton *styled = [UIButton buttonWithType:0];
+        [styled setTitle:@"Avançar" forState:0];
+        [styled setTitleColor:[UIColor whiteColor] forState:0];
+        styled.contentEdgeInsets = (UIEdgeInsets){8, 12, 8, 12};
+        CGFloat width = styled.intrinsicContentSize.width;
+        styled.contentEdgeInsets = (UIEdgeInsets){8, 20, 8, 20};
+        int style = styled.titleLabel && [styled titleColorForState:0] && styled.intrinsicContentSize.width == width + 16;
+        NSTextStorage *storage = [[NSTextStorage alloc] initWithString:@"Um texto com várias palavras para quebrar linhas."];
+        NSTextContainer *container = [[NSTextContainer alloc] initWithSize:CGSizeMake(110, 200)];
+        NSLayoutManager *manager = [[NSLayoutManager alloc] init];
+        [storage addLayoutManager:manager];
+        [manager addTextContainer:container];
+        CGRect used = [manager usedRectForTextContainer:container];
+        int text = used.size.height > 20 && used.size.width <= 110 &&
+            [manager glyphRangeForTextContainer:container].length == storage.string.length;
+        printf("PanelTest: estilo %d, texto %d\n", style, text);
+        [storage release]; [manager release]; [container release];
         UILabel *label = [[UILabel alloc] initWithFrame:a.bounds];
         [a addSubview:label];
         [label release];
@@ -77,6 +121,6 @@ int main(void) {
         free(lines);
         printf("PanelTest: layout %d, índice %d, barra %d, pilha %d\n", layout, index, bar, symbols);
         [stack release]; [a release]; [b release]; [nav release];
-        return !(pinned && layout && index && bar && symbols);
+        return !(style && text && pinned && layout && index && bar && symbols);
     }
 }

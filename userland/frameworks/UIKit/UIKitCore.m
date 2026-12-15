@@ -612,6 +612,8 @@ static CGRect mos_rect_aabb(CGPoint q[4]) {
         else CGContextFillRect(c, rect);
     }
     UIGraphicsPushContext(c);
+    extern void mos_vector_preview(UIView *, CGSize);
+    if (!_subviews.count) mos_vector_preview(self, b.size);
     [self drawRect:CGRectMake(b.origin.x, b.origin.y, b.size.width, b.size.height)];
     UIGraphicsPopContext();
     for (UIView *s in _subviews) {
@@ -702,7 +704,10 @@ NSString *mos_visible_text(NSString *text) {
     for (NSUInteger i = 0; i < text.length; i++) {
         unsigned ch = [text characterAtIndex:i];
         if (ch == 0x200e || ch == 0x200f || (ch >= 0x202a && ch <= 0x202e) || (ch >= 0x2066 && ch <= 0x2069))
-            return [text stringByReplacingOccurrencesOfString:[text substringWithRange:NSMakeRange(i, 1)] withString:@""];
+        {
+            text = [text stringByReplacingOccurrencesOfString:[text substringWithRange:NSMakeRange(i, 1)] withString:@""];
+            i--;
+        }
     }
     return text;
 }
@@ -762,6 +767,8 @@ void mos_anim_restore(void);
     CGContextSaveGState(c);
     mos_anim_present();                                  /* valores das animações em curso (UIKitAnimation.m) */
     [_uiWindow _mosRender:c];
+    extern void mos_vector_end_frame(void);
+    mos_vector_end_frame();
     mos_anim_restore();
     CGContextRestoreGState(c);
 }
