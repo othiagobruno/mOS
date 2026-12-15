@@ -6,9 +6,22 @@
 #import "../frameworks/UIKit/UIKitMOS.h"
 #include <stdio.h>
 #include <math.h>
+#include <stdlib.h>
 
 int UIApplicationMain(int argc, char *argv[], NSString *principal, NSString *delegate);
 extern NSString *const UIWindowSceneSessionRoleApplication;
+
+/* seletores de UITabBarController/UISplitViewController (declarados só no UIKitContainers.m): com ARC, o clang recusa
+ * mensagem a id com seletor que nenhum @interface visível declara */
+@interface NSObject (MOSTesteContainers)
+- (void)setViewControllers:(NSArray *)vcs animated:(BOOL)a;
+- (void)setViewControllers:(NSArray *)vcs;
+- (void)viewDidLayoutSubviews;
+- (NSInteger)selectedIndex;
+- (void)setSelectedIndex:(NSInteger)i;
+- (id)selectedViewController;
+- (BOOL)isCollapsed;
+@end
 
 static int ok, total;
 #define CHECK(c, ...) do { total++; if (c) { ok++; printf("  ok   "); } else printf("  FALHA "); printf(__VA_ARGS__); printf("\n"); fflush(stdout); } while (0)
@@ -392,7 +405,8 @@ static Alvo *alvo;
     [pai addSubview:filhoA];
     unsigned char pxa[4];
     int tema = px_at(pai, 20, 20, pxa);
-    CHECK(tema && pxa[0] > 200 && pxa[3] > 100 && pxa[3] < 160, "alfa do ancestral multiplica o preenchimento (A %u)", pxa[3]);
+    /* o contexto do UIGraphics é premultiplicado (como no UIKit): vermelho a 50% sai R ~128, A ~128 */
+    CHECK(tema && pxa[3] > 100 && pxa[3] < 160 && abs((int)pxa[0] - (int)pxa[3]) < 8 && pxa[2] < 20, "alfa do ancestral multiplica o preenchimento (R %u G %u B %u A %u)", pxa[0], pxa[1], pxa[2], pxa[3]);
     /* animação do transform: o modelo já é a escala final; a apresentação anda */
     UIView *cresce = [[UIView alloc] initWithFrame:CGRectMake(800, 20, 40, 20)];
     [root addSubview:cresce];
@@ -432,7 +446,7 @@ static Alvo *alvo;
     int t0 = px_at(troca, 20, 20, p0);
     [UIView _mosAdvanceAnimationClock:0.5];
     int t1 = px_at(troca, 20, 20, p1);
-    CHECK(t0 && p0[0] > 200 && p0[2] < 40, "transitionWithView no início é o snapshot vermelho (R %u B %u)", p0[0], p0[2]);
+    CHECK(t0 && p0[0] > 200 && p0[2] < 40, "transitionWithView no início é o snapshot vermelho (R %u G %u B %u A %u)", p0[0], p0[1], p0[2], p0[3]);
     CHECK(t1 && p1[0] > 80 && p1[0] < 180 && p1[2] > 80 && p1[2] < 180, "transitionWithView no meio cruza as cores (R %u B %u)", p1[0], p1[2]);
     [UIView _mosAdvanceAnimationClock:0.6];
     CHECK(trocou == 1 && [UIView _mosRunningAnimationCount] == 0, "transitionWithView chama o completion");
@@ -464,11 +478,14 @@ static Alvo *alvo;
     [split viewDidLayoutSubviews];
     CHECK([split isCollapsed] && fabs(sec.view.frame.size.width - 400) < 1, "split estreito fica collapsed no detalhe");
     hovers = 0;
-    id hg = [[NSClassFromString(@"UIHoverGestureRecognizer") alloc] initWithTarget:[[HoverAlvo alloc] init] action:@selector(mosHover:)];
+    /* o reconhecedor não retém o alvo (como no UIKit): com ARC, o alvo precisa de uma referência forte aqui */
+    HoverAlvo *alvoHover = [[HoverAlvo alloc] init];
+    id hg = [[NSClassFromString(@"UIHoverGestureRecognizer") alloc] initWithTarget:alvoHover action:@selector(mosHover:)];
     [faixa addGestureRecognizer:hg];
     CGPoint hp = [faixa convertPoint:CGPointMake(10, 10) toView:nil];
     [(_UIHostingView *)w->_nsWindow.contentView _mosPointerMovedTo:hp];
     CHECK(hovers >= 1, "ponteiro vira UIHoverGestureRecognizer (%d)", hovers);
+    (void)alvoHover;
     printf("catalyst: %d/%d ok\n", ok, total);
     fflush(stdout);
 }

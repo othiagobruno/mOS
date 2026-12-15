@@ -358,6 +358,7 @@ extern void *CGImageRetain(void *);
 extern void CGImageRelease(void *);
 extern void CGContextDrawImage(void *, CGRect, void *);
 extern size_t CGImageGetWidth(void *), CGImageGetHeight(void *);
+extern uint32_t CGImageGetBitmapInfo(void *);
 
 static const uint32_t *mos_img_px(UIImage *im, int *w, int *h, id *rel) {
     *rel = nil; *w = *h = 0;
@@ -401,7 +402,10 @@ static void *mos_crossfade(UIImage *a, UIImage *b, double f) {
     }
     CFRelease(ra); CFRelease(rb);
     void *prov = CGDataProviderCreateWithData(0, buf, n * 4, 0);
-    void *img = CGImageCreate((size_t)wa, (size_t)ha, 8, 32, (size_t)wa * 4, 0, 2 | 0x2000 /* PremultipliedFirst, 32 little: buf é u32 ARGB */, prov, 0, 0, 0);
+    /* a mistura é canal a canal, sem olhar a ordem: a imagem nova leva o formato do snapshot de origem (o contexto do
+     * UIGraphics é RGBA premultiplicado, kCGImageAlphaPremultipliedLast). Com um formato fixo ARGB o vermelho saía azul. */
+    uint32_t info = CGImageGetBitmapInfo([a CGImage]);
+    void *img = CGImageCreate((size_t)wa, (size_t)ha, 8, 32, (size_t)wa * 4, 0, info ? info : 1, prov, 0, 0, 0);
     CGDataProviderRelease(prov);
     free(buf);
     return img;

@@ -159,3 +159,21 @@ Apps Catalyst (o WhatsApp para Mac é um) ligam o UIKit pelo caminho do Catalyst
 - `tools/test-uikit-swift.sh` liga `userland/tests-swiftobjc/uikit/main.swift` como binário da Apple (dylibs) e roda no
   `build/machotest` com `build/swift/objc/dylib` como raiz: **uikit 28/28**.
 - Os 278 `$s5UIKit…` de `sys_zerados.c` saíram: o `libswiftUIKit.dylib` exporta todos com o mesmo nome.
+
+## Linux, Ubuntu 26.04 e zig 0.17.1 (15 dez. 2026)
+
+- `tools/test-catalyst.sh` não compilava mais o `main.m`: com ARC, o clang recusa mensagem a `id` cujo seletor nenhum
+  `@interface` visível declara (abas, split, `userInterfaceIdiom`, `addGestureRecognizer:`). O `UIKitMOS.h` declara
+  agora `-[UIDevice userInterfaceIdiom]` e `UIView (MOSGestures)`; o teste declara os seletores de `UITabBarController`/
+  `UISplitViewController` numa categoria própria.
+- O teste do `UIHoverGestureRecognizer` passava o alvo sem referência forte (o reconhecedor não retém o alvo, como no
+  UIKit): com ARC o alvo era liberado e o ponteiro caía em `cx_lookup` com memória já liberada. Agora o alvo fica numa
+  variável local.
+- `transitionWithView:` com crossfade montava a imagem intermediária como ARGB, mas o snapshot vem do contexto do
+  `UIGraphics` (RGBA premultiplicado): o vermelho do início saía azul (o meio, 128/128, não mostrava). A imagem nova
+  leva o `CGImageGetBitmapInfo` do snapshot.
+- O teste do alfa dos ancestrais esperava pixel não premultiplicado; o contexto é premultiplicado, como no UIKit. A
+  verificação agora é R ≈ A ≈ 128.
+- Medido no host (machotest + `build/libSystem.mos` do build de 15 dez.): **catalyst 61/61**, script sai 0. Depois do
+  placar o processo ainda cai no laço com SIGSEGV em `cx_lookup` (objeto cujo isa é texto de um caminho:
+  memória reaproveitada), o mesmo sintoma já anotado em `docs/testes-linux.md`. Não isolado.

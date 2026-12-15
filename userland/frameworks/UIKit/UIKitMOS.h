@@ -130,6 +130,7 @@ typedef struct CATransform3D {
 
 @interface UIDevice : NSObject
 + (UIDevice *)currentDevice;
+- (NSInteger)userInterfaceIdiom;
 @end
 
 @interface UITraitCollection : NSObject
@@ -198,6 +199,11 @@ typedef struct CATransform3D {
 - (CATransform3D)transform3D;
 - (void)setTransform3D:(CATransform3D)t;
 - (UIImage *)_mosSnapshotImage;
+@end
+@class UIGestureRecognizer;
+@interface UIView (MOSGestures)
+- (void)addGestureRecognizer:(UIGestureRecognizer *)g;
+- (void)removeGestureRecognizer:(UIGestureRecognizer *)g;
 @end
 @interface UIView (MOSAnimation)
 + (BOOL)areAnimationsEnabled;
