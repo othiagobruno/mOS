@@ -77,6 +77,13 @@ typedef struct { unsigned char addr[6]; char name[122]; } etherent_t;
 etherent_t *mos_pcap_next_etherent(FILE *);
 void mos_bpf_dump(const prog_t *, int);
 
+/* No macOS o errno da libc do host é __error; o libpcap.c do mOS (compilado freestanding aqui) chama
+ * __errno_location, que só existe no libc do mOS e na glibc. */
+#ifdef __APPLE__
+int *__error(void);
+int *__errno_location(void) { return __error(); }
+#endif
+
 static int ok, falhas;
 #define CHECK(c, ...) do { if (c) ok++; else { falhas++; printf("FALHA %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
