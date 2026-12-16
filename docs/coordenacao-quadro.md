@@ -60,4 +60,5 @@ O `scratchpad/hzwt` era do navegador, e o `horizonte.c` dele já está na main.
 Trabalho achado que não é da sua frente: descreva aqui em uma linha, e a coordenadora distribui.
 
 - (Tomás, 15 dez.) libSystem: `-[NSString writeToFile:atomically:]` (o antigo, sem encoding) não existe; no macOS grava com a codificação padrão. Medido no `tools/test-catalyst.sh` (devolve NO). Frente C/Foundation (Lara).
+- (OpenCode, 16 dez.) Security/secrestest: `/Applications/Unity Hub.app` falha nos modos 0 e 2 com -67021 (`errSecCSBadNestedCode`) enquanto o macOS dá 0. O `Contents/Frameworks/Squirrel.framework` não tem executável (nem `CFBundleExecutable`); o `codesign` sela o bundle usando o `Info.plist` como executável principal (`codesign -dvv` mostra `Executable=…/Resources/Info.plist`). O `rs_nested_exe` do `secres_core.inc` não acha executável e devolve -67021. Enquanto não for corrigido, o build neste Mac precisa de `MOS_SECRES_APPS=0`. Frente de segurança.
 - 
