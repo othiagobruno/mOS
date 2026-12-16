@@ -60,9 +60,10 @@ Scripts da cadeia Swift, na ordem em que o `build.sh` os chama:
 2. [tools/build-frameworks-objc.sh](../../../tools/build-frameworks-objc.sh): frameworks ObjC do mOS (UIKit do Catalyst, CoreData, ImageIO...).
 3. [tools/build-swift-combine.sh](../../../tools/build-swift-combine.sh): OpenCombine 0.14.0 como módulo `Combine`, em `.tools/openswiftui/deps/`.
 4. [tools/build-swift-foundation-objc.sh](../../../tools/build-swift-foundation-objc.sh): o swift-foundation.
-5. [tools/build-swift-uikit-objc.sh](../../../tools/build-swift-uikit-objc.sh): o overlay do UIKit.
-6. [tools/build-swiftui-objc.py](../../../tools/build-swiftui-objc.py): OpenSwiftUI e dependências fixados por commit e SHA-256, em `.tools/osui-src`.
-7. [tools/stage-libswift.sh](../../../tools/stage-libswift.sh): stubs para o que faltar.
+5. [tools/build-swift-overlays-sdk.sh](../../../tools/build-swift-overlays-sdk.sh) compila os overlays do SDK. O build prepara CryptoKit logo após Foundation para que AppleArchive encontre `SymmetricKey` e `P256` nas duas arquiteturas.
+6. [tools/build-swift-uikit-objc.sh](../../../tools/build-swift-uikit-objc.sh): o overlay do UIKit.
+7. [tools/build-swiftui-objc.py](../../../tools/build-swiftui-objc.py): OpenSwiftUI e dependências fixados por commit e SHA-256, em `.tools/osui-src`.
+8. [tools/stage-libswift.sh](../../../tools/stage-libswift.sh): stubs para o que faltar.
 
 ## Bibliotecas de terceiros compiladas do fonte
 

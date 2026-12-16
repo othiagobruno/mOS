@@ -3,19 +3,32 @@
 # Observation, Synchronization, os, System e Regex/RegexBuilder. Compila tools/rtprobe/main.swift contra build/swift/objc,
 # põe o binário como serviço do launchd numa cópia da esp de um build e gera uma imagem de teste.
 #   tools/rtprobe.sh <OutDir do tools/build.sh> <pasta de saída>
+#   MOS_ARCH=arm64 tools/rtprobe.sh --app <saída>   # só RTProbe.app para uma imagem universal
 # No serial: "RT-OK n/m" e um "RT-FAIL <item>" por falha.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/.." && pwd)
 src=${1:?uso: tools/rtprobe.sh <OutDir do build> <saída>}
 out=${2:?uso: tools/rtprobe.sh <OutDir do build> <saída>}
-src=$(cd "$src" && pwd)
+arch=${MOS_ARCH:-x86_64}
+case "$arch" in
+    x86_64) sufixo=; alvo=x86_64-macos ;;
+    arm64) sufixo=-arm64; alvo=aarch64-macos ;;
+    *) echo "rtprobe: arquitetura desconhecida $arch" >&2; exit 2 ;;
+esac
+if [ "$src" != --app ]; then
+    src=$(cd "$src" && pwd)
+    test -f "$src/esp/EFI/BOOT/BOOTX64.EFI" && test -f "$src/mkimg" || { echo "rtprobe: build incompleto em $src" >&2; exit 1; }
+fi
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
-zig=${MOS_ZIG:-$(command -v zig)}
+if [ "$(uname -s)" = Darwin ]; then
+    unset SDKROOT
+    SWIFTC=${SWIFTC:-$(xcrun --sdk macosx --find swift-frontend)}
+fi
 fe=${SWIFTC:-$root/.tools/swift-6.4.2/usr/bin/swift-frontend}
-objc="${MOS_SWIFT_BUILD:-$root/build/swift}/objc"
+objc="${MOS_SWIFT_BUILD:-$root/build/swift}/objc$sufixo"
 dy="$objc/dylib/usr/lib/swift"
-for f in "$src/esp/EFI/BOOT/BOOTX64.EFI" "$src/mkimg" "$dy/libswiftSynchronization.dylib" "$dy/libswiftRegexBuilder.dylib" "$fe"; do
+for f in "$dy/libswiftSynchronization.dylib" "$dy/libswiftRegexBuilder.dylib" "$fe"; do
     [ -e "$f" ] || { echo "rtprobe: falta $f" >&2; exit 1; }
 done
 res="$objc/tmp/resdir"
@@ -23,15 +36,35 @@ res="$objc/tmp/resdir"
 
 echo "==> rtprobe (Swift)"
 rm -rf "$out/mc"
-"$fe" -frontend -c -target x86_64-apple-macos26 -resource-dir "$res" -module-name rtprobe -swift-version 5 -O \
+"$fe" -frontend -c -target "$arch-apple-macos26" -resource-dir "$res" -module-name rtprobe -swift-version 5 -O \
     -parse-as-library -I "$objc" -I "$objc/overlays" -I "$root/.tools/swift-src/stdlib/public/SwiftShims/swift/shims" \
     -module-cache-path "$out/mc" -Xcc "-isystem$objc/sdk/include" -Xcc -nostdlibinc -Xcc -DMOS_SWIFT_OBJC=1 \
     -Xcc -Wno-nullability-completeness "$root/tools/rtprobe/main.swift" -o "$out/rtprobe.o"
 libs=()
 for l in libswiftCore libswift_Concurrency libswiftDispatch libswiftDarwin libswiftObjectiveC libswiftos libswiftObservation \
          libswiftSynchronization libswift_StringProcessing libswift_RegexParser libswiftRegexBuilder libswiftSystem; do libs+=("$dy/$l.dylib"); done
-"$zig" cc -target x86_64-macos -o "$out/rtprobe" "$out/rtprobe.o" "${libs[@]}" \
-    -Wl,-undefined,dynamic_lookup
+if [ "$(uname -s)" = Darwin ]; then
+    linker=(xcrun --sdk macosx clang -target "$arch-apple-macos14")
+else
+    linker=("${MOS_ZIG:-zig}" cc -target "$alvo")
+fi
+"${linker[@]}" -o "$out/rtprobe" "$out/rtprobe.o" "${libs[@]}" -Wl,-undefined,dynamic_lookup
+
+if [ "$src" = --app ]; then
+    app="$out/RTProbe.app/Contents"
+    mkdir -p "$app/MacOS"
+    cp "$out/rtprobe" "$app/MacOS/RTProbe"
+    cat > "$app/Info.plist" <<'PL'
+<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>RTProbe</string>
+<key>CFBundleIdentifier</key><string>local.mos.teste.rtprobe</string>
+<key>CFBundleName</key><string>RTProbe</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+</dict></plist>
+PL
+    exit 0
+fi
 
 echo "==> esp de teste"
 esp="$out/esp"

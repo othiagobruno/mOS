@@ -11,7 +11,7 @@ O que você tem no fim:
 ## Antes de começar
 
 - **Espaço e rede.** O build baixa e compila do fonte a libc++, zlib, SQLite, libcurl com mbed TLS, ICU, expat, libxml2, git, codecs de mídia e o runtime Swift 6.4.2. Cada download é conferido por SHA-256 em [tools/baixar.sh](../../../tools/baixar.sh) e guardado em `.tools/`, de modo que o segundo build não baixa de novo. O toolchain Swift do Linux tem ~1,1 GB baixado e ~4 GB extraído, segundo o comentário de [tools/fetch-swift-toolchain.sh](../../../tools/fetch-swift-toolchain.sh). Sem rede, o build não fecha a imagem.
-- **Toolchain.** O build pede o Zig 0.17.1 e, para o runtime Swift real, o Swift 6.4.2 ([dependencias-e-toolchain.md](dependencias-e-toolchain.md)).
+- **Toolchain.** O build pede o Zig 0.17.1 e, para o runtime Swift real, o Swift 6.4.2 no Linux ou 6.4.x no Xcode ([dependencias-e-toolchain.md](dependencias-e-toolchain.md)).
 - **Os apps de terceiros não vão no `mOS.img`.** Eles ficam num segundo disco, o `build/apps.img`, gerado à parte por [tools/build-apps-img.sh](../../../tools/build-apps-img.sh) ([rodar-no-qemu.md](rodar-no-qemu.md#disco-de-apps)).
 
 ## macOS (Apple silicon ou Intel)

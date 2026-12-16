@@ -14,6 +14,8 @@ SUITES = (("SwiftUITeste", "swiftui"), ("SwiftUIRolagemTest", "swiftui-rolagem")
 
 def esperar(log, inicio, suite, arch, limite):
     placar = re.compile(rf"^{re.escape(suite)}: (\d+)/(\d+) ok$", re.MULTILINE)
+    if suite == "rtprobe":
+        placar = re.compile(r"^RT-OK (\d+)/(\d+)$", re.MULTILINE)
     fim = time.monotonic() + limite
     with log.open("rb") as serial:
         serial.seek(inicio)
@@ -41,6 +43,7 @@ def main():
     parser.add_argument("--timeout", type=int, default=900, help="segundos por suíte")
     parser.add_argument("--compat", action="store_true", help="rodar também o SwiftUICompatTest")
     parser.add_argument("--foundation", action="store_true", help="rodar também o FoundationFITest")
+    parser.add_argument("--runtime", action="store_true", help="rodar também o RTProbe")
     args = parser.parse_args()
     if not args.imagem.is_file():
         parser.error("imagem de teste inexistente")
@@ -58,6 +61,8 @@ def main():
         suites = SUITES + (("SwiftUICompatTest", "swiftui-compat"),) if args.compat else SUITES
         if args.foundation:
             suites += (("FoundationFITest", "foundation-fi"),)
+        if args.runtime:
+            suites += (("RTProbe", "rtprobe"),)
         for app, suite in suites:
             inicio = log.stat().st_size
             controle("abrir", f"/Aplicativos/{app}.app")
